@@ -139,12 +139,6 @@ def skip(queue_id):
         pass
 
 
-async def something():
-    while True:
-        await thing()
-        # do some other stuff?
-
-
 async def thing():
     try:
         while get_var("paused"):

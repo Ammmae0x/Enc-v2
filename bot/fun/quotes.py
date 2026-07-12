@@ -17,9 +17,9 @@ def enquotes():
             r = RandomWords()
             w = r.get_random_word()
             res = quote(w, limit=1)
-            for i in range(len(res)):
-                result = res[i]["quote"]
-                result2 = res[i]["author"]
+            if res:
+                result = res[-1]["quote"]
+                result2 = res[-1]["author"]
                 output = (result[:2045] + "…") if len(result) > 2046 else result
                 output = f"{em} **{result2}:** `{output}`"
         except Exception:

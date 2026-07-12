@@ -30,15 +30,26 @@ async def q_dup_check(event):
 async def queue_status(event):
     try:
         if _bot.queue_status:
+            msg_ids_to_delete = []
+            q_ids_to_remove = []
+
             for q_id in _bot.queue_status:
                 _chat_id, _msg_id = q_id.split()
                 if event.chat_id == int(_chat_id):
-                    msg = await pyro.get_messages(int(_chat_id), int(_msg_id))
+                    msg_ids_to_delete.append(int(_msg_id))
+                    q_ids_to_remove.append(q_id)
+
+            if msg_ids_to_delete:
+                try:
+                    await pyro.delete_messages(event.chat_id, msg_ids_to_delete)
+                except Exception:
+                    pass
+                for q_id in q_ids_to_remove:
                     try:
-                        await msg.delete()
                         _bot.queue_status.remove(q_id)
-                    except Exception:
+                    except ValueError:
                         pass
+
             return _bot.queue_status.append(str(event.chat_id) + " " + str(event.id))
         else:
             _bot.queue_status.append(str(event.chat_id) + " " + str(event.id))

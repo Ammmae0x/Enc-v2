@@ -20,9 +20,6 @@ from pyrogram import filters
 from . import LOGS, conf, events, pyro, re, tele
 from .startup.after import on_startup
 from .utils.msg_utils import event_handler
-from .workers.handlers.dev import bash
-from .workers.handlers.dev import eval as eval_
-from .workers.handlers.dev import eval_message_p
 from .workers.handlers.e_callbacks import dl_stat, pres, skip, skip_jobs, stats
 from .workers.handlers.manage import (
     allowgroupenc,
@@ -299,9 +296,6 @@ async def _(e):
 ########## Direct ###########
 
 
-@tele.on(events.NewMessage(pattern=command(["eval"])))
-async def _(e):
-    await event_handler(e, eval_, pyro, True)
 
 
 @tele.on(events.NewMessage(pattern=command(["leech", "l"])))
@@ -354,9 +348,6 @@ async def _(e):
     await event_handler(e, en_mux, pyro, require_args=True)
 
 
-@pyro.on_message(filters.incoming & filters.command([f"peval{cmd_suffix}"]))
-async def _(pyro, message):
-    await event_handler(message, eval_message_p, tele, require_args=True)
 
 
 @pyro.on_message(
@@ -367,9 +358,6 @@ async def _(pyro, message):
     await event_handler(message, fc_forward)
 
 
-@tele.on(events.NewMessage(pattern=command(["bash"])))
-async def _(e):
-    await event_handler(e, bash, require_args=True)
 
 
 @tele.on(events.NewMessage(pattern=command(["airing"])))

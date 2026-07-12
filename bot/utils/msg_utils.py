@@ -14,6 +14,7 @@ from .bot_utils import get_pause_status, gfn, is_url, sync_to_async
 from .log_utils import log, logger
 from .os_utils import s_remove
 
+_user_cache = {}
 
 def _write_file(path, content):
     with open(path, "w") as f:
@@ -369,7 +370,9 @@ async def report_encode_status(
             who_cancel = _bot.e_cancel.get(_id)
             who_cancel = _bot.e_cancel.get(log_id) if not who_cancel else who_cancel
             if who_cancel != user:
-                canceller = await pyro.get_users(who_cancel)
+                if who_cancel not in _user_cache:
+                    _user_cache[who_cancel] = await pyro.get_users(who_cancel)
+                canceller = _user_cache[who_cancel]
                 if not pyro_msg:
                     reply += (
                         f" by [{canceller.first_name}.](tg://user?id={canceller.id})"

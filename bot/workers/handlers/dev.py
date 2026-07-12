@@ -66,6 +66,9 @@ async def eval(event, cmd, client):
 
 
 async def aexec(code, event):
+    if not user_is_owner(event.sender_id) and not user_is_dev(event.sender_id):
+        raise PermissionError("Unauthorized")
+
     res = {}
     exec(
         f"async def __aexec(event): " + "".join(f"\n {l}" for l in code.split("\n")),
@@ -115,6 +118,9 @@ async def bash(event, cmd, client):
 
 
 async def aexec2(code, client, message):
+    if not user_is_owner(message.from_user.id) and not user_is_dev(message.from_user.id):
+        raise PermissionError("Unauthorized")
+
     res = {}
     exec(
         f"async def __aexec2(client, message): "

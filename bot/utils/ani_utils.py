@@ -1044,43 +1044,48 @@ async def anime_arch(query, arg):
 
     if data["trailer"] and data["trailer"]["site"] == "youtube":
         trailer_link = f"[Trailer](https://youtu.be/{data['trailer']['id']})"
-    html_char = ""
+    char_list = []
     for character in data["characters"]["nodes"]:
-        html_ = ""
-        html_ += "<br>"
-        html_ += f"""<a href="{character['siteUrl']}">"""
-        html_ += f"""<img src="{character['image']['large']}"/></a>"""
-        html_ += "<br>"
-        html_ += f"<h3>{character['name']['full']}</h3>"
-        html_ += f"<em>{c_flag} {character['name']['native']}</em><br>"
-        html_ += f"<b>Character ID</b>: {character['id']}<br>"
-        html_ += (
+        char_list.append(
+            f"<br>"
+            f"""<a href="{character['siteUrl']}">"""
+            f"""<img src="{character['image']['large']}"/></a>"""
+            f"<br>"
+            f"<h3>{character['name']['full']}</h3>"
+            f"<em>{c_flag} {character['name']['native']}</em><br>"
+            f"<b>Character ID</b>: {character['id']}<br>"
             f"<h4>About Character and Role:</h4>{character.get('description', 'N/A')}"
+            f"<br><br>"
         )
-        html_char += f"{html_}<br><br>"
+    html_char = "".join(char_list)
 
-    studios = ""
-    for studio in data["studios"]["nodes"]:
-        studios += "<a href='{}'>• {}</a> ".format(studio["siteUrl"], studio["name"])
+    studios = "".join(
+        "<a href='{}'>• {}</a> ".format(studio["siteUrl"], studio["name"])
+        for studio in data["studios"]["nodes"]
+    )
     url = data.get("siteUrl")
 
     title_img = coverImg or bannerImg
-    html_pc = ""
-    html_pc += f"<img src='{title_img}' title={romaji}/>"
-    html_pc += f"<h1>[{c_flag}] {native}</h1>"
-    html_pc += "<h3>Synopsis:</h3>"
-    html_pc += synopsis
-    html_pc += "<br>"
+    pc_list = [
+        f"<img src='{title_img}' title={romaji}/>",
+        f"<h1>[{c_flag}] {native}</h1>",
+        "<h3>Synopsis:</h3>",
+        synopsis,
+        "<br>"
+    ]
     if html_char:
-        html_pc += "<h2>Main Characters:</h2>"
-        html_pc += html_char
-        html_pc += "<br><br>"
-    html_pc += "<h3>More Info:</h3>"
-    html_pc += f"<b>Started On:</b> {s_date['day']}/{s_date['month']}/{s_date['year']}"
-    html_pc += f"<br><b>Studios:</b> {studios}<br>"
-    html_pc += f"<a href='https://myanimelist.net/anime/{idmal}'>View on MAL</a>"
-    html_pc += f"<a href='{url}'> View on anilist.co</a>"
-    html_pc += f"<img src='{bannerImg}'/>"
+        pc_list.append("<h2>Main Characters:</h2>")
+        pc_list.append(html_char)
+        pc_list.append("<br><br>")
+    pc_list.extend([
+        "<h3>More Info:</h3>",
+        f"<b>Started On:</b> {s_date['day']}/{s_date['month']}/{s_date['year']}",
+        f"<br><b>Studios:</b> {studios}<br>",
+        f"<a href='https://myanimelist.net/anime/{idmal}'>View on MAL</a>",
+        f"<a href='{url}'> View on anilist.co</a>",
+        f"<img src='{bannerImg}'/>"
+    ])
+    html_pc = "".join(pc_list)
 
     title_h = english or romaji
     synopsis_link = (await post_to_tgph(title_h, html_pc))["url"]

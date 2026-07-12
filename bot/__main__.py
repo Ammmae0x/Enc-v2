@@ -433,11 +433,6 @@ async def _(e):
     await event_handler(e, save_thumb, disable_help=True)
 
 
-# @tele.on(events.NewMessage(incoming=True))
-# async def _(e):
-#    await encod(e)
-
-
 @pyro.on_message(filters.incoming & (filters.video | filters.document))
 async def _(pyro, message):
     await pencode(message)

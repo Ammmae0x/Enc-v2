@@ -23,12 +23,12 @@ def _write_file(path, content):
 
 def user_is_allowed(user: str | int):
     user = str(user)
-    return user in conf.OWNER or user in _bot.temp_users
+    return user in conf.OWNER.split() or user in _bot.temp_users
 
 
 def user_is_owner(user: str | int):
     user = str(user)
-    return user in conf.OWNER
+    return user in conf.OWNER.split()
 
 
 def user_is_dev(user):

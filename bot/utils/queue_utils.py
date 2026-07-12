@@ -57,8 +57,29 @@ async def get_queue_msg():
             globals()["STATUS_START"] = (STATUS_LIMIT * PAGES) - 9
             globals()["PAGE_NO"] = PAGES
 
+        page_items = list(_bot.queue.values())[STATUS_START : STATUS_LIMIT + STATUS_START]
+        user_ids = set()
+        for file in page_items:
+            _, u_msg, _ = file
+            user_id, _ = u_msg
+            user_id = (
+                777000 if not user_id or str(user_id).startswith("-100") else user_id
+            )
+            user_ids.add(user_id)
+
+        users_map = {}
+        if user_ids:
+            try:
+                fetched_users = await pyro.get_users(list(user_ids))
+                if not isinstance(fetched_users, list):
+                    fetched_users = [fetched_users]
+                for u in fetched_users:
+                    users_map[u.id] = u
+            except Exception:
+                pass
+
         for file, _no in zip(
-            list(_bot.queue.values())[STATUS_START : STATUS_LIMIT + STATUS_START],
+            page_items,
             itertools.count(STATUS_START),
         ):
             file_name, u_msg, ver_fil = file
@@ -69,7 +90,8 @@ async def get_queue_msg():
             user_id = (
                 777000 if not user_id or str(user_id).startswith("-100") else user_id
             )
-            user = await pyro.get_users(user_id)
+            user = users_map.get(user_id)
+            user_name = user.first_name if user else "Unknown"
             ver, fil, mode, rname, ani_uri = ver_fil
 
             if fil and len(fil.split("\n")) > 2:
@@ -83,7 +105,7 @@ async def get_queue_msg():
             msg += (
                 f"{_no}. `{file_name}`\n  ├**Filter:** {fil}\n  ├**Release version:** {ver}\n"
                 f"{batch}{force_rnm}{anilist}"
-                f"  └**Added by:** [{user.first_name}](tg://user?id={user_id})\n\n"
+                f"  └**Added by:** [{user_name}](tg://user?id={user_id})\n\n"
             )
 
         if not msg:

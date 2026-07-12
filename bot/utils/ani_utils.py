@@ -370,6 +370,7 @@ async def filter_name(name, _filter):
 
 
 def conconvert(iso2_codes):
+    iso3_codes = iso2_codes
     try:
         iso3_codes = coco.convert(names=iso2_codes, to="ISO3").capitalize()
     except Exception:

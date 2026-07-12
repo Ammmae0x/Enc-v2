@@ -14,6 +14,7 @@ from .bot_utils import get_pause_status, gfn, is_url, sync_to_async
 from .log_utils import log, logger
 from .os_utils import s_remove
 
+_user_cache = {}
 
 def _write_file(path, content):
     with open(path, "w") as f:
@@ -22,12 +23,12 @@ def _write_file(path, content):
 
 def user_is_allowed(user: str | int):
     user = str(user)
-    return user in conf.OWNER or user in _bot.temp_users
+    return user in conf.OWNER.split() or user in _bot.temp_users
 
 
 def user_is_owner(user: str | int):
     user = str(user)
-    return user in conf.OWNER
+    return user in conf.OWNER.split()
 
 
 def user_is_dev(user):
@@ -296,26 +297,35 @@ async def reply_message(message, text, quote=True):
     return replied
 
 
-async def bc_msg(text, except_user=None, mlist=[]):
+async def bc_msg(text, except_user=None, mlist=None):
     """Broadcast a message to every registered user in bot and optionally return a list of the messages"""
-    for u in conf.OWNER.split():
-        if except_user == (u := int(u)):
-            continue
+    if mlist is None:
+        mlist = []
+
+    owner_users = {int(u) for u in conf.OWNER.split()}
+    if except_user is not None:
+        owner_users.discard(except_user)
+
+    for u in owner_users:
         try:
             e = await pyro.send_message(u, text)
             mlist.append(e)
         except Exception:
             log(Exception)
 
-    for u in _bot.temp_users:
-        if except_user == (u := int(u)):
-            continue
+    temp_users = {int(u) for u in _bot.temp_users}
+    if except_user is not None:
+        temp_users.discard(except_user)
+    temp_users.difference_update(owner_users)
+
+    for u in temp_users:
         try:
             e = await pyro.send_message(u, text)
             mlist.append(e)
         except Exception:
             pass
             # log(Exception)
+
     if conf.LOG_CHANNEL:
         try:
             e = await pyro.send_message(
@@ -360,7 +370,9 @@ async def report_encode_status(
             who_cancel = _bot.e_cancel.get(_id)
             who_cancel = _bot.e_cancel.get(log_id) if not who_cancel else who_cancel
             if who_cancel != user:
-                canceller = await pyro.get_users(who_cancel)
+                if who_cancel not in _user_cache:
+                    _user_cache[who_cancel] = await pyro.get_users(who_cancel)
+                canceller = _user_cache[who_cancel]
                 if not pyro_msg:
                     reply += (
                         f" by [{canceller.first_name}.](tg://user?id={canceller.id})"

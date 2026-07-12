@@ -13,7 +13,6 @@
 # License can be found in
 # <https://github.com/Nubuki-all/Enc/blob/main/License> .
 
-import asyncio
 import itertools
 
 from pyrogram import filters
@@ -21,7 +20,7 @@ from pyrogram import filters
 from . import LOGS, conf, events, pyro, re, tele
 from .startup.after import on_startup
 from .utils.msg_utils import event_handler
-from .workers.handlers.e_callbacks import pres, skip, skip_jobs, stats
+from .workers.handlers.e_callbacks import dl_stat, pres, skip, skip_jobs, stats
 from .workers.handlers.manage import (
     allowgroupenc,
     auto_rename,
@@ -98,12 +97,7 @@ except Exception as er:
 
 
 ####### CMD FILTER ########
-async def get_me():
-    globals()["me"] = await tele.get_me()
-
-
-loop = asyncio.get_event_loop()
-loop.run_until_complete(get_me())
+me = tele.loop.run_until_complete(tele.get_me())
 
 LOGS.info(f"@{me.username} is ready!")
 
@@ -280,6 +274,7 @@ async def _(e):
 
 @tele.on(events.callbackquery.CallbackQuery(data=re.compile(b"cancel_dl(.*)")))
 async def _(e):
+    from .workers.handlers.e_callbacks import cancel_turn_callback as cancel_dl
     await cancel_dl(e)
 
 
@@ -419,11 +414,6 @@ async def _(e):
 @tele.on(events.NewMessage(incoming=True))
 async def _(e):
     await event_handler(e, save_thumb, disable_help=True)
-
-
-# @tele.on(events.NewMessage(incoming=True))
-# async def _(e):
-#    await encod(e)
 
 
 @pyro.on_message(filters.incoming & (filters.video | filters.document))

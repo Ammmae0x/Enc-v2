@@ -320,9 +320,10 @@ parallel_transfer_locks: DefaultDict[int, asyncio.Lock] = defaultdict(
 )
 
 
-def stream_file(file_to_stream: BinaryIO, chunk_size=1024):
+async def stream_file(file_to_stream: BinaryIO, chunk_size=1024) -> AsyncGenerator[bytes, None]:
+    loop = asyncio.get_running_loop()
     while True:
-        data_read = file_to_stream.read(chunk_size)
+        data_read = await loop.run_in_executor(None, file_to_stream.read, chunk_size)
         if not data_read:
             break
         yield data_read
@@ -338,7 +339,7 @@ async def _internal_transfer_to_telegram(
     uploader = ParallelTransferrer(client)
     part_size, part_count, is_large = await uploader.init_upload(file_id, file_size)
     buffer = bytearray()
-    for data in stream_file(response):
+    async for data in stream_file(response):
         if progress_callback:
             r = progress_callback(response.tell(), file_size)
             if inspect.isawaitable(r):

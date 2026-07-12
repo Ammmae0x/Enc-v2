@@ -2,6 +2,7 @@ import asyncio
 import html
 import io
 import sys
+import shlex
 import aiofiles
 import traceback
 
@@ -91,9 +92,19 @@ async def bash(event, cmd, client):
     if not user_is_owner(event.sender_id):
         if not user_is_dev(event.sender_id):
             return
-    process = await asyncio.create_subprocess_shell(
-        cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-    )
+    try:
+        args = shlex.split(cmd)
+    except ValueError as e:
+        await event.reply(f"Error parsing command: {e}")
+        return
+
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+    except Exception as e:
+        await event.reply(f"Error executing command: {e}")
+        return
     stdout, stderr = await process.communicate()
     e = stderr.decode()
     if not e:

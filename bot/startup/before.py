@@ -1,5 +1,3 @@
-import pickle
-
 from pymongo import MongoClient
 
 from bot import *
@@ -99,6 +97,8 @@ def load_db(_db, _key, var, var_type=None):
 
     if not raw:
         return
+    import pickle
+
     out = pickle.loads(raw)
     if not out:
         return

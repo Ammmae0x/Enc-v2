@@ -296,26 +296,35 @@ async def reply_message(message, text, quote=True):
     return replied
 
 
-async def bc_msg(text, except_user=None, mlist=[]):
+async def bc_msg(text, except_user=None, mlist=None):
     """Broadcast a message to every registered user in bot and optionally return a list of the messages"""
-    for u in conf.OWNER.split():
-        if except_user == (u := int(u)):
-            continue
+    if mlist is None:
+        mlist = []
+
+    owner_users = {int(u) for u in conf.OWNER.split()}
+    if except_user is not None:
+        owner_users.discard(except_user)
+
+    for u in owner_users:
         try:
             e = await pyro.send_message(u, text)
             mlist.append(e)
         except Exception:
             log(Exception)
 
-    for u in _bot.temp_users:
-        if except_user == (u := int(u)):
-            continue
+    temp_users = {int(u) for u in _bot.temp_users}
+    if except_user is not None:
+        temp_users.discard(except_user)
+    temp_users.difference_update(owner_users)
+
+    for u in temp_users:
         try:
             e = await pyro.send_message(u, text)
             mlist.append(e)
         except Exception:
             pass
             # log(Exception)
+
     if conf.LOG_CHANNEL:
         try:
             e = await pyro.send_message(

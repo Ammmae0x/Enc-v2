@@ -1,9 +1,5 @@
 import asyncio
-import importlib
-import os
-import shutil
 import signal
-import subprocess
 import sys
 
 from bot import LOGS, pyro, tele
@@ -17,105 +13,6 @@ from bot.workers.auto.status import autostat
 from bot.workers.auto.transcode import thing
 
 from .before import entime, version_file
-
-
-aria2p = importlib.import_module("aria2p")
-
-
-async def start_aria2p():
-    """Connect to the local aria2 RPC daemon without adding any download."""
-    try:
-        aria2 = aria2p.API(
-            aria2p.Client(host="http://localhost", port=conf.ARIA2_PORT, secret="")
-        )
-        await asyncio.to_thread(aria2.get_version)
-    except Exception:
-        LOGS.warning("aria2 RPC is unavailable; direct-link and torrent jobs will wait.")
-        return False
-
-    _bot.aria2 = aria2
-    _bot.sas = True
-    return True
-
-
-async def start_qbit():
-    qbit = shutil.which("qbittorrent-nox")
-    if not qbit:
-        LOGS.warning("qbittorrent-nox is unavailable; torrent jobs will wait.")
-        return False
-
-    commands = (
-        [
-            qbit,
-            "-d",
-            f"--webui-port={conf.QBIT_PORT}",
-            f"--profile={os.getcwd()}/qbit",
-        ],
-        [
-            qbit,
-            "-d",
-            f"--webui-port={conf.QBIT_PORT2}",
-            f"--profile={os.getcwd()}/qbit",
-            "--configuration=1",
-        ],
-    )
-    try:
-        for command in commands:
-            await asyncio.to_thread(
-                subprocess.run,
-                command,
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-    except subprocess.CalledProcessError:
-        LOGS.warning("qBittorrent failed to start; torrent jobs will wait.")
-        return False
-
-    _bot.sqs = True
-    return True
-
-
-async def start_rpc():
-    aria2c = shutil.which("aria2c")
-    if not aria2c:
-        LOGS.warning("aria2c is unavailable; direct-link and torrent jobs will wait.")
-        return False
-
-    command = [
-        aria2c,
-        "--enable-rpc=true",
-        "--rpc-max-request-size=1024M",
-        f"--rpc-listen-port={conf.ARIA2_PORT}",
-        "--seed-time=0",
-        "--follow-torrent=mem",
-        "--summary-interval=0",
-        "--daemon=true",
-        "--allow-overwrite=true",
-        "--user-agent=Wget/1.12",
-        "--max-connection-per-server=10",
-        "--http-accept-gzip=true",
-        "--split=10",
-        "--disk-cache=40M",
-        "--min-split-size=10M",
-        "--optimize-concurrent-downloads=true",
-    ]
-    try:
-        await asyncio.to_thread(
-            subprocess.run,
-            command,
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except subprocess.CalledProcessError:
-        LOGS.warning("aria2c failed to start; direct-link and torrent jobs will wait.")
-        return False
-
-    if not _bot.started:
-        await asyncio.sleep(1)
-        return await start_aria2p()
-    return True
 
 
 async def onrestart():
@@ -181,6 +78,18 @@ async def on_termination():
 
 async def something():
     while True:
+        try:
+            queued_item = next(iter(_bot.queue.values()))
+            uri = queued_item[2][4][1]
+        except (IndexError, KeyError, StopIteration, TypeError):
+            uri = None
+        if uri:
+            LOGS.warning(
+                "Direct-link and torrent queue processing is disabled; "
+                "leaving the queued job unchanged."
+            )
+            await asyncio.sleep(60)
+            continue
         await thing()
 
 
@@ -188,8 +97,6 @@ async def on_startup():
     try:
         scheduler.start()
         asyncio.create_task(autostat())
-        asyncio.create_task(start_rpc())
-        asyncio.create_task(start_qbit())
         loop = asyncio.get_running_loop()
         for signame in {"SIGINT", "SIGTERM", "SIGABRT"}:
             loop.add_signal_handler(

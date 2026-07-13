@@ -142,6 +142,7 @@ def skip(queue_id):
 
 
 async def thing():
+    download = None
     try:
         while get_var("paused"):
             await asyncio.sleep(10)

@@ -91,7 +91,7 @@ LOGS.info("Starting...")
 
 try:
     tele.start(bot_token=conf.BOT_TOKEN)
-    pyro.start()
+    tele.loop.run_until_complete(pyro.start())
 except Exception as er:
     LOGS.info(er)
 

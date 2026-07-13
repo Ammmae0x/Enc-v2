@@ -1,2 +1,210 @@
-import base64
-exec(base64.b64decode('ZnJvbSBib3QuZnVuLmVtb2ppcyBpbXBvcnQgZW5tb2ppLCBlbm1vamkyCmZyb20gYm90LmZ1bi5xdWlwcyBpbXBvcnQgZW5xdWlwLCBlbnF1aXAyCmZyb20gYm90LnV0aWxzLmJvdF91dGlscyBpbXBvcnQgZW5jb2RlX2pvYiBhcyBlam9iCmZyb20gYm90LnV0aWxzLmxvZ191dGlscyBpbXBvcnQgbG9nZ2VyCmZyb20gYm90LnV0aWxzLnJzc191dGlscyBpbXBvcnQgc2NoZWR1bGVyCmZyb20gYm90LndvcmtlcnMuYXV0by5zdGF0dXMgaW1wb3J0IGF1dG9zdGF0CmZyb20gYm90LndvcmtlcnMuYXV0by50cmFuc2NvZGUgaW1wb3J0IHRoaW5nCgpmcm9tIC5iZWZvcmUgaW1wb3J0ICoKCgphc3luYyBkZWYgc3RhcnRfYXJpYTJwKCk6CiAgICB0cnk6CiAgICAgICAgYXJpYTIgPSBhcmlhMnAuQVBJKAogICAgICAgICAgICBhcmlhMnAuQ2xpZW50KGhvc3Q9Imh0dHA6Ly9sb2NhbGhvc3QiLCBwb3J0PWNvbmYuQVJJQTJfUE9SVCwgc2VjcmV0PSIiKQogICAgICAgICkKICAgICAgICBhcmlhMi5hZGQoCiAgICAgICAgICAgICJodHRwczovL255YWEuc2kvZG93bmxvYWQvMTc1MjYzOS50b3JyZW50IiwKICAgICAgICAgICAgeyJkaXIiOiBmIntvcy5nZXRjd2QoKX0vdGVtcCJ9LAogICAgICAgICkKICAgICAgICBhd2FpdCBhc3luY2lvLnNsZWVwKDIpCiAgICAgICAgZG93bmxvYWRzID0gYXJpYTIuZ2V0X2Rvd25sb2FkcygpCiAgICAgICAgYXdhaXQgYXN5bmNpby5zbGVlcCgzKQogICAgICAgIGFyaWEyLnJlbW92ZShkb3dubG9hZHMsIGZvcmNlPVRydWUsIGZpbGVzPVRydWUsIGNsZWFuPVRydWUpCiAgICAgICAgX2JvdC5hcmlhMiA9IGFyaWEyCiAgICAgICAgX2JvdC5zYXMgPSBUcnVlCgogICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICBhd2FpdCBsb2dnZXIoRXhjZXB0aW9uLCBjcml0aWNhbD1UcnVlKQogICAgICAgICMgcmV0dXJuIE5vbmUKCgphc3luYyBkZWYgc3RhcnRfcWJpdCgpOgogICAgb3Muc3lzdGVtKAogICAgICAgIGYicWJpdHRvciIgKyAicmVudC1ub3ggLWQgLS13ZWJ1aS1wb3J0PXtjb25mLlFCSVRfUE9SVH0gLS1wcm9maWxlPXtvcy5nZXRjd2QoKX0vcWJpdCIKICAgICkKICAgIG9zLnN5c3RlbSgKICAgICAgICBmInFiaXR0b3IiICsgInJlbnQtbm94IC1kIC0td2VidWktcG9ydD17Y29uZi5RQklUX1BPUlQyfSAtLXByb2ZpbGU9e29zLmdldGN3ZCgpfS9xYml0ICAtLWNvbmZpZ3VyYXRpb249MSIKICAgICkKICAgICMgVE9fRE86IFByb3Blcmx5IGNoZWNrIGlmIHFiaXQgaXMgZnVsbHkgb3BlcmF0aW9uYWwuCiAgICBfYm90LnNxcyA9IFRydWUKCgphc3luYyBkZWYgc3RhcnRfcnBjKCk6CiAgICBvcy5zeXN0ZW0oCiAgICAgICAgZiJhcmlhMmMgLS1lbmFibGUtcnBjPXRydWUgLS1ycGMtbWF4LXJlcXVlc3Qtc2l6ZT0xMDI0TSAtLXJwYy1saXN0ZW4tcG9ydD17Y29uZi5BUklBMl9QT1JUfSAiCiAgICAgICAgIi0tc2VlZC10aW1lPTAgLS1mb2xsb3ctdG9ycmVudD1tZW0gLS1zdW1tYXJ5LWludGVydmFsPTAgLS1kYWVtb249dHJ1ZSAtLWFsbG93LW92ZXJ3cml0ZT10cnVlICIKICAgICAgICAiLS11c2VyLWFnZW50PVdnZXQvMS4xMiAiCiAgICAgICAgIi0tbWF4LWNvbm5lY3Rpb24tcGVyLXNlcnZlcj0xMCAtLWh0dHAtYWNjZXB0LWd6aXA9dHJ1ZSAtLXNwbGl0PTEwIC0tZGlzay1jYWNoZT00ME0gIgogICAgICAgICItLW1pbi1zcGxpdC1zaXplPTEwTSAtLW9wdGltaXplLWNvbmN1cnJlbnQtZG93bmxvYWRzPXRydWUiCiAgICApCiAgICBpZiBub3QgX2JvdC5zdGFydGVkOgogICAgICAgIGF3YWl0IGFzeW5jaW8uc2xlZXAoMSkKICAgICAgICBhd2FpdCBzdGFydF9hcmlhMnAoKQoKCmFzeW5jIGRlZiBvbnJlc3RhcnQoKToKICAgIHRyeToKICAgICAgICBpZiBzeXMuYXJndlsxXSA9PSAicmVzdGFydCI6CiAgICAgICAgICAgIG1zZyA9ICIqKlJlc3RhcnRlZCEqKiAiCiAgICAgICAgZWxpZiBzeXMuYXJndlsxXS5zdGFydHN3aXRoKCJ1cGRhdGUiKToKICAgICAgICAgICAgcyA9IHN5cy5hcmd2WzFdLnNwbGl0KClbMV0KICAgICAgICAgICAgaWYgcyA9PSAiVHJ1ZSI6CiAgICAgICAgICAgICAgICB3aXRoIG9wZW4odmVyc2lvbl9maWxlLCAiciIpIGFzIGZpbGU6CiAgICAgICAgICAgICAgICAgICAgdiA9IGZpbGUucmVhZCgpCiAgICAgICAgICAgICAgICBtc2cgPSBmIioqVXBkYXRlZCB0byA+Pj4qKiBge3Z9YCIKICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgIG1zZyA9ICIqKk5vIG1ham9yIHVwZGF0ZSBmb3VuZCEqKlxuIiBmImBCb3QgcmVzdGFydGVkISB7ZW5tb2ppKCl9YCIKICAgICAgICBlbHNlOgogICAgICAgICAgICByZXR1cm4KICAgICAgICBjaGF0X2lkLCBtc2dfaWQgPSBtYXAoaW50LCBzeXMuYXJndlsyXS5zcGxpdCgiOiIpKQogICAgICAgIGF3YWl0IHB5cm8uZWRpdF9tZXNzYWdlX3RleHQoY2hhdF9pZCwgbXNnX2lkLCBtc2cpCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIGF3YWl0IGxvZ2dlcihFeGNlcHRpb24pCgoKYXN5bmMgZGVmIG9uc3RhcnQoKToKICAgIHRyeToKICAgICAgICBmb3IgaSBpbiBjb25mLk9XTkVSLnNwbGl0KCk6CiAgICAgICAgICAgIHRyeToKICAgICAgICAgICAgICAgIGF3YWl0IHRlbGUuc2VuZF9tZXNzYWdlKGludChpKSwgZiIqKkknbSB7ZW5xdWlwKCl9IHtlbm1vamkoKX0qKiIpCiAgICAgICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgICAgICBwYXNzCiAgICAgICAgaWYgY29uZi5MT0dfQ0hBTk5FTDoKICAgICAgICAgICAgbWUgPSBhd2FpdCBweXJvLmdldF91c2VycygibWUiKQogICAgICAgICAgICBhd2FpdCB0ZWxlLnNlbmRfbWVzc2FnZSgKICAgICAgICAgICAgICAgIGNvbmYuTE9HX0NIQU5ORUwsIGYiKip7bWUuZmlyc3RfbmFtZX0gaXMge2VucXVpcCgpfSB7ZW5tb2ppKCl9KioiCiAgICAgICAgICAgICkKICAgICAgICBkZXYgPSBjb25mLkRFViBvciBjb25mLkxPR19DSEFOTkVMIG9yIGludChjb25mLk9XTkVSLnNwbGl0KClbMF0pCiAgICAgICAgdHJ5OgogICAgICAgICAgICBhd2FpdCB0ZWxlLnNlbmRfbWVzc2FnZSgKICAgICAgICAgICAgICAgIGRldiwKICAgICAgICAgICAgICAgIGYiKipBcmlhMjoqKiBgeydPbmxpbmUnIGlmIF9ib3Quc2FzIGVsc2UgJ09mZmxpbmUvTm90X3JlYWR5J31gIgogICAgICAgICAgICAgICAgZiJcbioqUWJpdDoqKiBgeydPbmxpbmUnIGlmIF9ib3Quc3FzIGVsc2UgJ09mZmxpbmUvTm90X3JlYWR5J31gIiwKICAgICAgICAgICAgKQogICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgIGF3YWl0IGxvZ2dlcihFeGNlcHRpb24pCiAgICBleGNlcHQgQmFzZUV4Y2VwdGlvbjoKICAgICAgICBwYXNzCgoKYXN5bmMgZGVmIG9uX3Rlcm1pbmF0aW9uKCk6CiAgICB0cnk6CiAgICAgICAgZGVhZF9tc2cgPSBmIioqSSdtIHtlbnF1aXAyKCl9IHtlbm1vamkyKCl9KioiCiAgICAgICAgaWYgY29uZi5MT0dfQ0hBTk5FTDoKICAgICAgICAgICAgYXdhaXQgdGVsZS5zZW5kX21lc3NhZ2UoKGNvbmYuTE9HX0NIQU5ORUwpLCBkZWFkX21zZykKICAgICAgICBlbHNlOgogICAgICAgICAgICBmb3IgaSBpbiBjb25mLk9XTkVSLnNwbGl0KCk6CiAgICAgICAgICAgICAgICB0cnk6CiAgICAgICAgICAgICAgICAgICAgYXdhaXQgdGVsZS5zZW5kX21lc3NhZ2UoaW50KGkpLCBkZWFkX21zZykKICAgICAgICAgICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgICAgICAgICAgcGFzcwogICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICBwYXNzCiAgICAjIE1vcmUgY2xlYW51cCBjb2RlPwogICAgZXhpdCgwKQoKCmFzeW5jIGRlZiBzb21ldGhpbmcoKToKICAgIHdoaWxlIFRydWU6CiAgICAgICAgYXdhaXQgdGhpbmcoKQoKCmFzeW5jIGRlZiBvbl9zdGFydHVwKCk6CiAgICB0cnk6CiAgICAgICAgc2NoZWR1bGVyLnN0YXJ0KCkKICAgICAgICBhc3luY2lvLmNyZWF0ZV90YXNrKGF1dG9zdGF0KCkpCiAgICAgICAgYXN5bmNpby5jcmVhdGVfdGFzayhzdGFydF9ycGMoKSkKICAgICAgICBhc3luY2lvLmNyZWF0ZV90YXNrKHN0YXJ0X3FiaXQoKSkKICAgICAgICBsb29wID0gYXN5bmNpby5nZXRfcnVubmluZ19sb29wKCkKICAgICAgICBmb3Igc2lnbmFtZSBpbiB7IlNJR0lOVCIsICJTSUdURVJNIiwgIlNJR0FCUlQifToKICAgICAgICAgICAgbG9vcC5hZGRfc2lnbmFsX2hhbmRsZXIoCiAgICAgICAgICAgICAgICBnZXRhdHRyKHNpZ25hbCwgc2lnbmFtZSksCiAgICAgICAgICAgICAgICBsYW1iZGE6IGFzeW5jaW8uY3JlYXRlX3Rhc2sob25fdGVybWluYXRpb24oKSksCiAgICAgICAgICAgICkKICAgICAgICBpZiBsZW4oc3lzLmFyZ3YpID09IDM6CiAgICAgICAgICAgIGF3YWl0IG9ucmVzdGFydCgpCiAgICAgICAgZWxzZToKICAgICAgICAgICAgYXdhaXQgYXN5bmNpby5zbGVlcCgxKQogICAgICAgICAgICBhd2FpdCBvbnN0YXJ0KCkKICAgICAgICBhd2FpdCBlbnRpbWUuc3RhcnQoKQogICAgICAgIGVqb2IucmVzZXQoZm9yY2U9VHJ1ZSkKICAgICAgICBhd2FpdCBhc3luY2lvLnNsZWVwKDMwKQogICAgICAgIGFzeW5jaW8uY3JlYXRlX3Rhc2soc29tZXRoaW5nKCkpCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIGxvZ2dlcihFeGNlcHRpb24pCiAgICBfYm90LnN0YXJ0ZWQgPSBUcnVl').decode('utf-8'))
+import asyncio
+import importlib
+import os
+import shutil
+import signal
+import subprocess
+import sys
+
+from bot import LOGS, pyro, tele
+from bot.config import _bot, conf
+from bot.fun.emojis import enmoji, enmoji2
+from bot.fun.quips import enquip, enquip2
+from bot.utils.bot_utils import encode_job as ejob
+from bot.utils.log_utils import logger
+from bot.utils.rss_utils import scheduler
+from bot.workers.auto.status import autostat
+from bot.workers.auto.transcode import thing
+
+from .before import entime, version_file
+
+
+aria2p = importlib.import_module("aria2p")
+
+
+async def start_aria2p():
+    """Connect to the local aria2 RPC daemon without adding any download."""
+    try:
+        aria2 = aria2p.API(
+            aria2p.Client(host="http://localhost", port=conf.ARIA2_PORT, secret="")
+        )
+        await asyncio.to_thread(aria2.get_version)
+    except Exception:
+        LOGS.warning("aria2 RPC is unavailable; direct-link and torrent jobs will wait.")
+        return False
+
+    _bot.aria2 = aria2
+    _bot.sas = True
+    return True
+
+
+async def start_qbit():
+    qbit = shutil.which("qbittorrent-nox")
+    if not qbit:
+        LOGS.warning("qbittorrent-nox is unavailable; torrent jobs will wait.")
+        return False
+
+    commands = (
+        [
+            qbit,
+            "-d",
+            f"--webui-port={conf.QBIT_PORT}",
+            f"--profile={os.getcwd()}/qbit",
+        ],
+        [
+            qbit,
+            "-d",
+            f"--webui-port={conf.QBIT_PORT2}",
+            f"--profile={os.getcwd()}/qbit",
+            "--configuration=1",
+        ],
+    )
+    try:
+        for command in commands:
+            await asyncio.to_thread(
+                subprocess.run,
+                command,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+    except subprocess.CalledProcessError:
+        LOGS.warning("qBittorrent failed to start; torrent jobs will wait.")
+        return False
+
+    _bot.sqs = True
+    return True
+
+
+async def start_rpc():
+    aria2c = shutil.which("aria2c")
+    if not aria2c:
+        LOGS.warning("aria2c is unavailable; direct-link and torrent jobs will wait.")
+        return False
+
+    command = [
+        aria2c,
+        "--enable-rpc=true",
+        "--rpc-max-request-size=1024M",
+        f"--rpc-listen-port={conf.ARIA2_PORT}",
+        "--seed-time=0",
+        "--follow-torrent=mem",
+        "--summary-interval=0",
+        "--daemon=true",
+        "--allow-overwrite=true",
+        "--user-agent=Wget/1.12",
+        "--max-connection-per-server=10",
+        "--http-accept-gzip=true",
+        "--split=10",
+        "--disk-cache=40M",
+        "--min-split-size=10M",
+        "--optimize-concurrent-downloads=true",
+    ]
+    try:
+        await asyncio.to_thread(
+            subprocess.run,
+            command,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.CalledProcessError:
+        LOGS.warning("aria2c failed to start; direct-link and torrent jobs will wait.")
+        return False
+
+    if not _bot.started:
+        await asyncio.sleep(1)
+        return await start_aria2p()
+    return True
+
+
+async def onrestart():
+    try:
+        if sys.argv[1] == "restart":
+            msg = "**Restarted!** "
+        elif sys.argv[1].startswith("update"):
+            s = sys.argv[1].split()[1]
+            if s == "True":
+                with open(version_file, "r") as file:
+                    v = file.read()
+                msg = f"**Updated to >>>** `{v}`"
+            else:
+                msg = "**No major update found!**\n" f"`Bot restarted! {enmoji()}`"
+        else:
+            return
+        chat_id, msg_id = map(int, sys.argv[2].split(":"))
+        await pyro.edit_message_text(chat_id, msg_id, msg)
+    except Exception:
+        await logger(Exception)
+
+
+async def onstart():
+    try:
+        for i in conf.OWNER.split():
+            try:
+                await tele.send_message(int(i), f"**I'm {enquip()} {enmoji()}**")
+            except Exception:
+                pass
+        if conf.LOG_CHANNEL:
+            me = await pyro.get_users("me")
+            await tele.send_message(
+                conf.LOG_CHANNEL, f"**{me.first_name} is {enquip()} {enmoji()}**"
+            )
+        dev = conf.DEV or conf.LOG_CHANNEL or int(conf.OWNER.split()[0])
+        try:
+            await tele.send_message(
+                dev,
+                f"**Aria2:** `{'Online' if _bot.sas else 'Offline/Not_ready'}`"
+                f"\n**Qbit:** `{'Online' if _bot.sqs else 'Offline/Not_ready'}`",
+            )
+        except Exception:
+            await logger(Exception)
+    except BaseException:
+        pass
+
+
+async def on_termination():
+    try:
+        dead_msg = f"**I'm {enquip2()} {enmoji2()}**"
+        if conf.LOG_CHANNEL:
+            await tele.send_message(conf.LOG_CHANNEL, dead_msg)
+        else:
+            for i in conf.OWNER.split():
+                try:
+                    await tele.send_message(int(i), dead_msg)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    sys.exit(0)
+
+
+async def something():
+    while True:
+        await thing()
+
+
+async def on_startup():
+    try:
+        scheduler.start()
+        asyncio.create_task(autostat())
+        asyncio.create_task(start_rpc())
+        asyncio.create_task(start_qbit())
+        loop = asyncio.get_running_loop()
+        for signame in {"SIGINT", "SIGTERM", "SIGABRT"}:
+            loop.add_signal_handler(
+                getattr(signal, signame),
+                lambda: asyncio.create_task(on_termination()),
+            )
+        if len(sys.argv) == 3:
+            await onrestart()
+        else:
+            await asyncio.sleep(1)
+            await onstart()
+        await entime.start()
+        ejob.reset(force=True)
+        await asyncio.sleep(30)
+        asyncio.create_task(something())
+    except Exception:
+        await logger(Exception)
+    _bot.started = True

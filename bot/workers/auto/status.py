@@ -24,7 +24,7 @@ async def batch_status_preview(msg, v, f):
     if left:
         msg += f"__+{left} more…__\n"
     if not blist and encode_info.current:
-        loc = await sync_to_async(enquotes)
+        loc = await enquotes()
         msg += f"Nothing Here; While you wait:\n\n{loc}\n"
     return msg
 
@@ -69,7 +69,7 @@ async def encodestat():
         else:
             msg = await queue_status_preview(i, msg, _bot.queue)
         if len(_bot.queue) == 1 and single and encode_info.current:
-            loc = await sync_to_async(enquotes)
+            loc = await enquotes()
             msg += f"Nothing Here; While you wait:\n\n{loc}"
         elif not single and (r := (len(_bot.queue) - 1)):
             msg += f"\n__(+{r} more item(s) on queue.)__ \n"

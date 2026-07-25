@@ -486,7 +486,7 @@ async def get_message_from_link(link, pyrogram=True):
 
 async def enquoter(msg, rply):
     try:
-        quotes = await sync_to_async(enquotes)
+        quotes = await enquotes()
         await rply.edit(f"**{msg}**\n\n~while you wait~\n\n{quotes}")
         await asyncio.sleep(1.5)
     except Exception:

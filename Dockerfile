@@ -15,10 +15,10 @@ RUN dnf -qq -y update && \
 
 # 3. Install ffmpeg
 RUN arch=$(arch | sed s/aarch64/arm64/ | sed s/x86_64/64/) && \
-    wget -q https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-linux${arch}-gpl-7.1.tar.xz && \
-    tar -xvf *xz && \
-    cp *7.1/bin/* /usr/bin && \
-    rm -rf *xz *7.1
+    wget -q https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux${arch}-gpl.tar.xz && \
+    tar -xf ffmpeg-master-latest-linux${arch}-gpl.tar.xz && \
+    cp ffmpeg-master-latest-linux${arch}-gpl/bin/* /usr/bin/ && \
+    rm -rf ffmpeg-master-latest-linux${arch}-gpl*
 
 # 4. Copy project
 COPY . .

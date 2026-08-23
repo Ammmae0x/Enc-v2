@@ -59,9 +59,11 @@ if which ffmpeg >/dev/null; then
 else
     echo -e "${GREEN}ffmpeg is not installed.${NC}"
     echo -e "${GREEN}Downloading and installing latest ffmpeg…${NC}"
-    wget https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n6.0-latest-linux64-gpl-6.0.tar.xz && tar -xvf *xz && cp *6.0/bin/* /usr/bin
-    echo -e "${GREEN}Cleaning up…${NC}"
-    rm -rf *xz && rm -rf *6.0
+    wget -q https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz && \
+    tar -xf ffmpeg-master-latest-linux64-gpl.tar.xz && \
+    cp ffmpeg-master-latest-linux64-gpl/bin/* /usr/bin/ && \
+    echo -e "${GREEN}Cleaning up…${NC}" && \
+    rm -rf ffmpeg-master-latest-linux64-gpl*
 fi
 
 sleep 2

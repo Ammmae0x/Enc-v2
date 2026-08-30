@@ -181,9 +181,18 @@ async def thing():
         param_file = ejob.pending()
         sender_id, message = u_msg
         if not message:
-            message = await pyro.get_messages(chat_id, msg_id)
+            try:
+                message = await asyncio.wait_for(
+                    pyro.get_messages(chat_id, msg_id),
+                    timeout=8,
+                )
+            except Exception:
+                message = None
         else:
-            message._client = pyro
+            try:
+                message._client = pyro
+            except Exception:
+                pass
 
         # Batches shenanigans
         if m[1].lower() == "batch.":
@@ -201,32 +210,67 @@ async def thing():
                 return
 
         try:
-            msg_p = await message.reply("`Download Pending…`", quote=True)
+            if message:
+                msg_p = await message.reply("`Download Pending…`", quote=True)
+            else:
+                msg_p = await pyro.send_message(chat_id, "`Download Pending…`")
         except Exception:
             msg_p = await pyro.send_message(chat_id, "`Download Pending…`")
-            message = msg_p if einfo.uri else message
-        await asyncio.sleep(2)
-        msg_t = await tele.edit_message(
-            chat_id, msg_p.id, "`Waiting for download handler…`"
-        )
+        message = msg_p if (einfo.uri or not message) else message
 
-        ejob.id = _id = f"{msg_t.chat_id}:{msg_t.id}"
-        if not sender_id or str(sender_id).startswith("-100"):
-            sender_id = 777000
-        sender = await pyro.get_users(sender_id)
-        if chat_id == log_channel:
-            await tele.send_message(
-                log_channel,
-                "**#WARNING: Logging disabled!**\nReason: `Encoding in log_channel`",
+        await asyncio.sleep(2)
+        try:
+            msg_t = await tele.edit_message(
+                chat_id, msg_p.id, "`Waiting for download handler…`"
             )
-            op = None
-        elif log_channel:
-            op = await tele.send_message(
-                log_channel,
-                f"[{sender.first_name}](tg://user?id={sender_id}) `Currently Downloading A Video…`",
-            )
+            ejob.id = _id = f"{msg_t.chat_id}:{msg_t.id}"
+        except Exception:
+            ejob.id = _id = f"{chat_id}:{msg_p.id}"
+            msg_t = msg_p
+        sender_id_num = sender_id
+        if not sender_id_num or str(sender_id_num).startswith("-100"):
+            sender_id_num = 777000
         else:
-            op = None
+            try:
+                sender_id_num = int(sender_id_num)
+            except Exception:
+                sender_id_num = 777000
+
+        try:
+            sender = await asyncio.wait_for(pyro.get_users(sender_id_num), timeout=8)
+        except Exception:
+            sender = None
+
+        if not sender:
+            class _FallbackSender:
+                def __init__(self, uid):
+                    self.id = uid
+                    self.first_name = f"User {uid}"
+                    self.username = None
+
+                def mention(self, style="md"):
+                    return f"[{self.first_name}](tg://user?id={self.id})"
+
+            sender = _FallbackSender(sender_id_num)
+
+        op = None
+        if chat_id == log_channel:
+            try:
+                await tele.send_message(
+                    log_channel,
+                    "**#WARNING: Logging disabled!**\nReason: `Encoding in log_channel`",
+                )
+            except Exception:
+                pass
+        elif log_channel:
+            try:
+                op = await tele.send_message(
+                    log_channel,
+                    f"[{sender.first_name}](tg://user?id={sender_id_num}) `Currently Downloading A Video…`",
+                )
+            except Exception:
+                op = None
+
         try:
             dl = "downloads/" + name
             if einfo.uri:
@@ -239,23 +283,29 @@ async def thing():
                 raise (AlreadyDl)
 
             sdt = time.time()
-            # await mssg_r.edit("`Waiting for download to complete.`")
+            try:
+                await tele.edit_message(chat_id, msg_p.id, "`Starting download…`")
+            except Exception:
+                pass
             download = downloader(
-                sender_id, op, _id, uri=einfo.uri, dl_info=True, qbit=einfo.qbit
+                sender_id_num, op, _id, uri=einfo.uri, dl_info=True, qbit=einfo.qbit
             )
             download._sender = sender
             downloaded = await download.start(
                 name, None, message, msg_p, select=einfo.select
             )
             if download.is_cancelled or download.download_error:
-                f_msg = await report_failed_download(download, msg_p, name, sender_id)
+                f_msg = await report_failed_download(download, msg_p, name, sender_id_num)
                 if op:
-                    await pyro.edit_message_text(
-                        log_channel,
-                        op.id,
-                        f"[{sender.first_name}'s](tg://user?id={sender_id}) "
-                        + f_msg.text.markdown,
-                    )
+                    try:
+                        await pyro.edit_message_text(
+                            log_channel,
+                            op.id,
+                            f"[{sender.first_name}'s](tg://user?id={sender_id_num}) "
+                            + f_msg.text.markdown,
+                        )
+                    except Exception:
+                        pass
             if not downloaded or download.is_cancelled:
                 ejob.complete()
                 skip(queue_id)
@@ -273,7 +323,7 @@ async def thing():
             sdt = time.time()
             download = ejob.prev_dl_client
             dl = download.path if download else dl
-            rslt = await get_cached(dl, sender, sender_id, msg_t, op)
+            rslt = await get_cached(dl, sender, sender_id_num, msg_t, op)
             await msg_r.delete()
             if rslt is False:
                 await msg_p.delete()

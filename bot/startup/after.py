@@ -99,10 +99,15 @@ async def on_startup():
         asyncio.create_task(autostat())
         loop = asyncio.get_running_loop()
         for signame in {"SIGINT", "SIGTERM", "SIGABRT"}:
-            loop.add_signal_handler(
-                getattr(signal, signame),
-                lambda: asyncio.create_task(on_termination()),
-            )
+            try:
+                sig = getattr(signal, signame, None)
+                if sig is not None:
+                    loop.add_signal_handler(
+                        sig,
+                        lambda: asyncio.create_task(on_termination()),
+                    )
+            except (NotImplementedError, AttributeError, RuntimeError):
+                pass
         if len(sys.argv) == 3:
             await onrestart()
         else:

@@ -639,8 +639,8 @@ async def thing():
         if upload_stage.turbo and upload_stage.turbo.success:
             _ti = upload_stage.turbo
             turbo_stats = [f"Status: `{_ti.state}`"]
-            if _ti.used_slots and _ti.total_slots:
-                turbo_stats.append(f"Slots: `{_ti.used_slots}/{_ti.total_slots}`")
+            if _ti.video_id:
+                turbo_stats.append(f"video_id: `{_ti.video_id}`")
             remote_info += f"\n\n**TurboViPlay:**\n" + "\n".join(turbo_stats)
 
         if upload_stage.dood and upload_stage.dood.success:
@@ -692,8 +692,7 @@ async def thing():
         await save2db()
         await save2db("batches")
         s_remove(thumb2)
-        if not upload_stage.has_remote_consumers:
-            s_remove(out)
+        s_remove(out)
 
     except Exception as _exc:
         import traceback as _tb

@@ -42,13 +42,13 @@ Upload (Telegram / TurboViPlay / DoodStream)
 Safe Retention & Cleanup
 ```
 
-### Multi-Destination Upload Targets
+### Multi-Destination Direct Upload Targets
 
-The bot delivers validated encoded media to any combination of destinations configured via `UPLOAD_TARGETS`:
+The bot delivers validated encoded media directly to any combination of destinations configured via `UPLOAD_TARGETS`:
 
 - **`telegram`**: Direct streaming upload via Telegram (Pyrogram).
-- **`turbo`**: Remote URL upload to TurboViPlay (`https://api.turboviplay.com/uploadUrl`).
-- **`dood`**: Remote URL upload to DoodStream (`https://doodapi.co/api/upload/url`) with asynchronous background polling.
+- **`turbo`**: Direct Web Upload to TurboViPlay (multipart/form-data via dynamically discovered upload server).
+- **`dood`**: Direct Local Upload to DoodStream (multipart/form-data via dynamically discovered upload server).
 
 #### Example Target Configurations
 ```bash
@@ -70,12 +70,12 @@ UPLOAD_TARGETS=telegram,turbo,dood
 
 *(Legacy `UPLOAD_MODE=telegram|turbo|both` remains fully supported for backward compatibility).*
 
-#### Temporary Media Gateway Architecture
-When remote upload targets (`turbo` or `dood`) are enabled:
-1. The bot exposes an internal, non-buffering, asynchronous media gateway on `PORT` (default: 8080, Railway dynamic port compatible).
-2. A cryptographically secure, signed URL (`GET /media/{token}/{safe_filename}`) is generated for the validated output file.
-3. The media gateway supports HTTP `Range: bytes=start-end` requests, `206 Partial Content`, and streams chunks directly from disk to keep RAM bounded.
-4. The local file is retained safely until DoodStream finishes its download and TurboViPlay's conservative retention window elapses.
+#### Direct Streaming Architecture
+1. Output file is encoded and validated locally.
+2. The `UploadCoordinator` dispatches direct streaming uploads to each selected destination.
+3. Uploads stream binary data directly from disk via `aiohttp` multipart payload (no full file loading into RAM).
+4. Each destination failure is isolated; one destination failing does not prevent others from finishing.
+5. Once all selected destinations finish, the local output file is cleaned up immediately.
 
 ---
 
@@ -92,21 +92,15 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `BOT_TOKEN` | Telegram bot token from [@BotFather](https://t.me/botfather) |
 | `OWNER` | Space-separated user IDs of bot owners (at least one required) |
 
-### Upload & Media Gateway Configuration
+### Direct Upload Configuration
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
 | `UPLOAD_TARGETS` | str | `telegram` | Comma-separated list of upload destinations (`telegram`, `turbo`, `dood`) |
-| `PUBLIC_BASE_URL` | str | None | Externally reachable public URL (e.g. `https://my-app.up.railway.app`) **required** for `turbo` or `dood` |
-| `MEDIA_PORT` | int | 8080 | Port for media gateway HTTP server (automatically inherits `PORT` on Railway) |
-| `MEDIA_TOKEN_TTL_SECONDS` | int | 3600 | Lifetime of signed media access tokens in seconds |
 | `TURBO_API_KEY` | str | None | TurboViPlay API key (**required** if `turbo` is in `UPLOAD_TARGETS`) |
-| `TURBO_FOLDER_NAME` | str | None | TurboViPlay folder name (`nameFolder`) |
-| `TURBO_RETENTION_SECONDS` | int | 1800 | Retention window for local file to allow Turbo remote download (default: 30m) |
+| `TURBO_FOLDER_ID` | str | None | TurboViPlay folder ID / name |
 | `DOOD_API_KEY` | str | None | DoodStream API key (**required** if `dood` is in `UPLOAD_TARGETS`) |
 | `DOOD_FOLDER_ID` | str | None | DoodStream target folder ID (`fld_id`) |
-| `DOOD_POLL_INTERVAL_SECONDS` | int | 20 | Polling interval for DoodStream upload status (seconds) |
-| `DOOD_POLL_TIMEOUT_SECONDS` | int | 1800 | Maximum timeout for DoodStream remote download (seconds) |
 | `UPLOAD_AS_VIDEO` | bool | False | Force Telegram upload as video (not document) |
 | `UPLOAD_VIDEO_AS_SPOILER` | bool | False | Mark video uploads as spoiler |
 

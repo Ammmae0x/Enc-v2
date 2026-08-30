@@ -9,7 +9,6 @@ from bot.fun.quips import enquip, enquip2
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.log_utils import logger
 from bot.utils.rss_utils import scheduler
-from bot.media_gateway import media_gateway
 from bot.workers.auto.status import autostat
 from bot.workers.auto.transcode import thing
 
@@ -63,10 +62,6 @@ async def onstart():
 
 async def on_termination():
     try:
-        await media_gateway.stop()
-    except Exception:
-        pass
-    try:
         dead_msg = f"**I'm {enquip2()} {enmoji2()}**"
         if conf.LOG_CHANNEL:
             await tele.send_message(conf.LOG_CHANNEL, dead_msg)
@@ -100,12 +95,6 @@ async def something():
 
 async def on_startup():
     try:
-        # Start the temporary media gateway HTTP server for remote uploads
-        try:
-            await media_gateway.start(port=conf.MEDIA_PORT)
-        except Exception as _gw_err:
-            LOGS.error(f"[startup] Failed to start Media Gateway: {_gw_err}")
-
         scheduler.start()
         asyncio.create_task(autostat())
         loop = asyncio.get_running_loop()

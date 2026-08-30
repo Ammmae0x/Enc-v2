@@ -99,7 +99,7 @@ class Config:
             self.UVS = config("UPLOAD_VIDEO_AS_SPOILER", default=False, cast=bool)
             self.WORKERS = config("WORKERS", default=2, cast=int)
 
-            # --- Multi-Destination Upload Configuration ---
+            # --- Direct Multi-Destination Upload Configuration ---
             raw_upload_targets = config("UPLOAD_TARGETS", default=None)
             legacy_upload_mode = config("UPLOAD_MODE", default="telegram", cast=str).strip().lower()
 
@@ -133,38 +133,23 @@ class Config:
             else:
                 self.UPLOAD_MODE = "telegram"
 
-            # Media Gateway & Public URL configuration
-            self.PUBLIC_BASE_URL = config("PUBLIC_BASE_URL", default=None)
-            if self.PUBLIC_BASE_URL:
-                self.PUBLIC_BASE_URL = self.PUBLIC_BASE_URL.strip().rstrip("/")
-
-            # Media Gateway Port: check PORT (Railway standard) then MEDIA_PORT (default 8080)
-            self.MEDIA_PORT = config("PORT", default=config("MEDIA_PORT", default=8080, cast=int), cast=int)
-            self.MEDIA_TOKEN_TTL_SECONDS = config("MEDIA_TOKEN_TTL_SECONDS", default=3600, cast=int)
-
-            # TurboViPlay Remote Upload Config
+            # TurboViPlay Direct Web Upload Config
             self.TURBO_API_KEY = config("TURBO_API_KEY", default=None)
-            self.TURBO_FOLDER_NAME = config(
-                "TURBO_FOLDER_NAME",
-                default=config("TURBO_FOLDER_ID", default=None),
+            self.TURBO_FOLDER_ID = config(
+                "TURBO_FOLDER_ID",
+                default=config("TURBO_FOLDER_NAME", default=None),
             )
-            self.TURBO_FOLDER_ID = self.TURBO_FOLDER_NAME  # Backward compatibility alias
-            self.TURBO_RETENTION_SECONDS = config("TURBO_RETENTION_SECONDS", default=1800, cast=int)
+            self.TURBO_FOLDER_NAME = self.TURBO_FOLDER_ID  # Backward compatibility alias
 
-            # DoodStream Remote Upload Config
+            # DoodStream Direct Local Upload Config
             self.DOOD_API_KEY = config("DOOD_API_KEY", default=None)
             self.DOOD_FOLDER_ID = config("DOOD_FOLDER_ID", default=None)
-            self.DOOD_POLL_INTERVAL_SECONDS = config("DOOD_POLL_INTERVAL_SECONDS", default=20, cast=int)
-            self.DOOD_POLL_TIMEOUT_SECONDS = config("DOOD_POLL_TIMEOUT_SECONDS", default=1800, cast=int)
 
             # Validation & Diagnostics
             if "turbo" in self.UPLOAD_TARGETS and not self.TURBO_API_KEY:
                 print("WARNING: 'turbo' is in UPLOAD_TARGETS but TURBO_API_KEY is not set.")
             if "dood" in self.UPLOAD_TARGETS and not self.DOOD_API_KEY:
                 print("WARNING: 'dood' is in UPLOAD_TARGETS but DOOD_API_KEY is not set.")
-            if ("turbo" in self.UPLOAD_TARGETS or "dood" in self.UPLOAD_TARGETS) and not self.PUBLIC_BASE_URL:
-                print("WARNING: Remote upload targets configured, but PUBLIC_BASE_URL is not set.")
-                print("Remote services will not be able to fetch media unless PUBLIC_BASE_URL is reachable.")
 
         except Exception:
             print("Environment vars Missing; or")

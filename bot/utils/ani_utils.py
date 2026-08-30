@@ -136,13 +136,21 @@ query ($id: Int, $mediaId: Int, $notYetAired: Boolean) {
 
 
 async def get_ani_info(title=None, query=anime_query, var=None):
-    variables = var or {"search": title, "type": "ANIME"}
-    async with aiohttp.ClientSession() as requests:
-        result = await requests.post(url, json={"query": query, "variables": variables})
-        if var:
-            return await result.json()
-        info = (await result.json())["data"].get("Media")
-    return info
+    try:
+        variables = var or {"search": title, "type": "ANIME"}
+        timeout = aiohttp.ClientTimeout(total=15)
+        async with aiohttp.ClientSession(timeout=timeout) as requests:
+            async with requests.post(url, json={"query": query, "variables": variables}) as result:
+                if result.status != 200:
+                    return None
+                data = await result.json()
+                if var:
+                    return data
+                if isinstance(data, dict) and "data" in data and isinstance(data["data"], dict):
+                    return data["data"].get("Media")
+                return None
+    except Exception:
+        return None
 
 
 _filter_cache = {
@@ -441,12 +449,15 @@ async def parse(
             if file_exists(parse_file) or not anilist:
                 raise Exception("Anilist parsing Turned off")
             json = await get_ani_info(title)
-            title = json["title"]["english"]
-            title = json["title"]["romaji"] if not title else title
-            con = f"{json['countryOfOrigin']}"
+            if not json or not isinstance(json, dict) or not isinstance(json.get("title"), dict):
+                raise Exception("No AniList match")
+            ani_title = json["title"].get("english") or json["title"].get("romaji")
+            if ani_title:
+                title = ani_title
+            con = f"{json.get('countryOfOrigin', '')}"
             con = await sync_to_async(conconvert, con)
-            te = f"{json.get('episodes')}"
-            te = "0" + str(te) if epi.startswith("0") else te
+            te = f"{json.get('episodes')}" if json.get('episodes') is not None else None
+            te = "0" + str(te) if te and epi.startswith("0") else te
             title = string.capwords(title)
         except Exception:
             # log(Exception)
@@ -548,24 +559,31 @@ async def dynamicthumb(name, thum="thumb2.jpg", anilist=True, _filter=None):
             raise Exception("Parsing turned off")
         try:
             json = await get_ani_info(title)
-            t_title = json["title"]["english"]
-            t_title = json["title"]["romaji"] if not t_title else t_title
+            if json and isinstance(json, dict) and isinstance(json.get("title"), dict):
+                t_title = json["title"].get("english") or json["title"].get("romaji") or title
+            else:
+                t_title = title
         except Exception:
             t_title = title
         s_title = t_title
         if sn:
             s_title += " " + sn
+        link = None
         try:
             json = await get_ani_info(s_title)
-            link = json.get("coverImage")["extraLarge"]
+            if json and isinstance(json, dict) and isinstance(json.get("coverImage"), dict):
+                link = json.get("coverImage").get("extraLarge")
         except Exception:
+            pass
+        if not link:
             try:
                 json = await get_ani_info(title)
-                link = json.get("coverImage")["extraLarge"]
+                if json and isinstance(json, dict) and isinstance(json.get("coverImage"), dict):
+                    link = json.get("coverImage").get("extraLarge")
             except Exception:
                 pass
-                # await logger(Exception)
-        await sync_to_async(p_dl, link, thum)
+        if link:
+            await sync_to_async(p_dl, link, thum)
     except Exception:
         pass
         # log(Exception)
@@ -655,14 +673,19 @@ async def custcap(
             if file_exists(parse_file) or not anilist:
                 raise Exception("Parsing turned off")
             json = await get_ani_info(title)
-            title = json["title"]["english"]
-            title = json["title"]["romaji"] if not title else title
+            if not json or not isinstance(json, dict) or not isinstance(json.get("title"), dict):
+                raise Exception("No AniList match")
+            ani_title = json["title"].get("english") or json["title"].get("romaji")
+            if ani_title:
+                title = ani_title
             if sn:
-                json = await get_ani_info(f"{title} {sn}")
-            te = str(json.get("episodes"))
-            te = "0" + str(te) if epi and epi.startswith("0") else te
+                json_s = await get_ani_info(f"{title} {sn}")
+                if json_s and isinstance(json_s, dict):
+                    json = json_s
+            te = str(json.get("episodes")) if json and json.get("episodes") is not None else None
+            te = "0" + str(te) if epi and epi.startswith("0") and te else te
         except Exception:
-            log(Exception)
+            pass
 
         title = string.capwords(title)
         ar = txt_to_str(rename_file)
@@ -778,12 +801,17 @@ async def simplecap(
             if file_exists(parse_file) or not anilist:
                 raise Exception("Parsing turned off")
             json = await get_ani_info(title)
-            title = json["title"]["english"]
-            title = json["title"]["romaji"] if not title else title
+            if not json or not isinstance(json, dict) or not isinstance(json.get("title"), dict):
+                raise Exception("No AniList match")
+            ani_title = json["title"].get("english") or json["title"].get("romaji")
+            if ani_title:
+                title = ani_title
             if sn:
-                json = await get_ani_info(f"{title} {sn}")
-            te = str(json.get("episodes"))
-            te = "0" + str(te) if epi.startswith("0") else te
+                json_s = await get_ani_info(f"{title} {sn}")
+                if json_s and isinstance(json_s, dict):
+                    json = json_s
+            te = str(json.get("episodes")) if json and json.get("episodes") is not None else None
+            te = "0" + str(te) if epi and epi.startswith("0") and te else te
         except Exception:
             # log(Exception)
             pass
@@ -897,23 +925,22 @@ async def f_post(
             if file_exists(parse_file) or not anilist or direct:
                 raise Exception("Parsing turned off")
             json = await get_ani_info(title)
+            if not json or not isinstance(json, dict) or not isinstance(json.get("title"), dict):
+                raise Exception("No AniList match")
             if sn:
                 s_title = title + " " + sn
-                json2 = await get_ani_info(s_title)
+                json2 = await get_ani_info(s_title) or json
             else:
                 json2 = json
-            title = json["title"]["english"]
-            title = json["title"]["romaji"] if title is None else title
-            title_r = json["title"]["romaji"]
-            try:
-                id_ = json2["id"]
-            except Exception:
-                id_ = json["id"]
-            pic_url = f"https://img.anili.st/media/{id_}"
-            con = f"{json['countryOfOrigin']}"
+            ani_title = json["title"].get("english") or json["title"].get("romaji")
+            if ani_title:
+                title = ani_title
+            title_r = json["title"].get("romaji") or "N/A"
+            id_ = (json2.get("id") if isinstance(json2, dict) else None) or (json.get("id") if isinstance(json, dict) else None)
+            pic_url = f"https://img.anili.st/media/{id_}" if id_ else "https://upload.wikimedia.org/wikipedia/commons/d/d1/Image_not_available.png"
+            con = f"{json.get('countryOfOrigin', '')}"
             gen = json.get("genres")
             genre = str()
-
         except Exception:
             title_r = "N/A"
             cflag = con = "?"
@@ -1005,11 +1032,16 @@ async def anime_arch(query, arg):
             vars_ = {"id": int(query), "asHtml": True, "type": "ANIME"}
 
     result = await get_ani_info(query=anime_query, var=vars_)
+    if not result or not isinstance(result, dict):
+        raise Exception("Anime not found on AniList")
     error = result.get("errors")
     if error:
         log(e=f"**ANILIST RETURNED FOLLOWING ERROR:**\n\n`{error}`")
         error_sts = error[0].get("message")
         raise Exception(f"[{error_sts}]")
+
+    if not result.get("data") or not result["data"].get("Media"):
+        raise Exception("Anime not found on AniList")
 
     data = result["data"]["Media"]
     # Data of all fields in returned json
@@ -1100,11 +1132,16 @@ async def airing_anim(query):
     if query.isdigit():
         vars_ = {"id": int(query), "asHtml": True, "type": "ANIME"}
     result = await get_ani_info(query=anime_query, var=vars_)
+    if not result or not isinstance(result, dict):
+        raise Exception("Anime not found on AniList")
     error = result.get("errors")
     if error:
         log(e=f"**ANILIST RETURNED FOLLOWING ERROR:**\n\n`{error}`")
         error_sts = error[0].get("message")
         raise Exception(f"[{error_sts}]")
+
+    if not result.get("data") or not result["data"].get("Media"):
+        raise Exception("Anime not found on AniList")
 
     data = result["data"]["Media"]
 

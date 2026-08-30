@@ -1,5 +1,6 @@
 """
 Unit tests for TurboViPlay Direct Multipart Web Uploader (100% offline mocks).
+Includes Shape A (production), Shape B (nested), and Shape C payloads.
 """
 
 import asyncio
@@ -71,19 +72,20 @@ async def test_turbo_upload_server_discovery(start_server):
 
 
 @pytest.mark.asyncio
-async def test_turbo_direct_upload_success(start_server, temp_video_file):
+async def test_turbo_direct_upload_shape_a_production(start_server, temp_video_file):
+    """Test Production Shape A: {'videoID': '6a93fbcfa8beb', 'title': '...'} without status/msg."""
     app = web.Application()
     received_data = {}
+    upload_attempts = 0
 
     async def handle_server(request):
-        # Dynamically use the incoming host:port
         return web.json_response({
-            "msg": "OK",
-            "status": 200,
             "result": f"http://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):
+        nonlocal upload_attempts
+        upload_attempts += 1
         reader = await request.multipart()
         while True:
             part = await reader.next()
@@ -98,16 +100,10 @@ async def test_turbo_direct_upload_success(start_server, temp_video_file):
                 content = await part.read()
                 received_data["content_len"] = len(content)
 
+        # Exact production response shape
         return web.json_response({
-            "msg": "OK",
-            "status": 200,
-            "result": [
-                {
-                    "filecode": "turbo_abc123",
-                    "title": "custom_sample.mp4",
-                    "slug": "turbo-video-slug",
-                }
-            ],
+            "videoID": "6a93fbcfa8beb",
+            "title": "production_sample.mp4",
         })
 
     app.router.add_get("/uploadserver", handle_server)
@@ -119,7 +115,112 @@ async def test_turbo_direct_upload_success(start_server, temp_video_file):
 
         res = await upload_to_turbo_direct(
             filepath=temp_video_file,
-            title="custom_sample.mp4",
+            title="production_sample.mp4",
+            api_base=base_url,
+        )
+
+        assert res.success is True
+        assert res.state == "SUCCESS"
+        assert res.video_id == "6a93fbcfa8beb"
+        assert res.filecode == "6a93fbcfa8beb"
+        assert res.title == "production_sample.mp4"
+        assert res.folder_id == "folder_99"
+
+        assert upload_attempts == 1  # No duplicate upload
+        assert received_data.get("keyapi") == "test_turbo_key"
+        assert received_data.get("folder_id") == "folder_99"
+        assert received_data.get("filename") == "production_sample.mp4"
+        assert received_data.get("content_len") > 0
+
+
+@pytest.mark.asyncio
+async def test_turbo_direct_upload_shape_b_nested(start_server, temp_video_file):
+    """Test Shape B: {'videoID': {'status': 0, 'slug': '...', 'title': '...', 'folder_id': 13}}."""
+    app = web.Application()
+
+    async def handle_server(request):
+        return web.json_response({
+            "result": f"http://{request.host}/upload_receiver",
+        })
+
+    async def handle_upload(request):
+        reader = await request.multipart()
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            await part.read()
+
+        return web.json_response({
+            "videoID": {
+                "status": 0,
+                "slug": "abc123slug",
+                "title": "nested_sample.mp4",
+                "format": "mp4",
+                "folder_id": 13,
+            },
+            "title": "nested_sample.mp4",
+        })
+
+    app.router.add_get("/uploadserver", handle_server)
+    app.router.add_post("/upload_receiver", handle_upload)
+    base_url = await start_server(app)
+
+    with patch.object(conf, "TURBO_API_KEY", "test_turbo_key"):
+        res = await upload_to_turbo_direct(
+            filepath=temp_video_file,
+            title="nested_sample.mp4",
+            api_base=base_url,
+        )
+
+        assert res.success is True
+        assert res.state == "SUCCESS"
+        assert res.video_id == "abc123slug"
+        assert res.slug == "abc123slug"
+        assert res.title == "nested_sample.mp4"
+        assert res.folder_id == "13"
+
+
+@pytest.mark.asyncio
+async def test_turbo_direct_upload_shape_c_legacy(start_server, temp_video_file):
+    """Test Shape C: result list format with status: 200 and msg: OK."""
+    app = web.Application()
+
+    async def handle_server(request):
+        return web.json_response({
+            "msg": "OK",
+            "status": 200,
+            "result": f"http://{request.host}/upload_receiver",
+        })
+
+    async def handle_upload(request):
+        reader = await request.multipart()
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            await part.read()
+
+        return web.json_response({
+            "msg": "OK",
+            "status": 200,
+            "result": [
+                {
+                    "filecode": "turbo_abc123",
+                    "title": "legacy_sample.mp4",
+                    "slug": "turbo-video-slug",
+                }
+            ],
+        })
+
+    app.router.add_get("/uploadserver", handle_server)
+    app.router.add_post("/upload_receiver", handle_upload)
+    base_url = await start_server(app)
+
+    with patch.object(conf, "TURBO_API_KEY", "test_turbo_key"):
+        res = await upload_to_turbo_direct(
+            filepath=temp_video_file,
+            title="legacy_sample.mp4",
             api_base=base_url,
         )
 
@@ -128,12 +229,44 @@ async def test_turbo_direct_upload_success(start_server, temp_video_file):
         assert res.filecode == "turbo_abc123"
         assert res.video_id == "turbo_abc123"
         assert res.slug == "turbo-video-slug"
-        assert res.title == "custom_sample.mp4"
+        assert res.title == "legacy_sample.mp4"
 
-        assert received_data.get("keyapi") == "test_turbo_key"
-        assert received_data.get("folder_id") == "folder_99"
-        assert received_data.get("filename") == "custom_sample.mp4"
-        assert received_data.get("content_len") > 0
+
+@pytest.mark.asyncio
+async def test_turbo_direct_upload_malformed_200_no_retry(start_server, temp_video_file):
+    """Test HTTP 200 with missing videoID: treated as FAILED without blind retry."""
+    app = web.Application()
+    attempts = 0
+
+    async def handle_server(request):
+        return web.json_response({
+            "result": f"http://{request.host}/upload_receiver",
+        })
+
+    async def handle_upload(request):
+        nonlocal attempts
+        attempts += 1
+        reader = await request.multipart()
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            await part.read()
+        return web.json_response({"msg": "Something failed on server", "status": 200})
+
+    app.router.add_get("/uploadserver", handle_server)
+    app.router.add_post("/upload_receiver", handle_upload)
+    base_url = await start_server(app)
+
+    with patch.object(conf, "TURBO_API_KEY", "test_turbo_key"):
+        res = await upload_to_turbo_direct(
+            filepath=temp_video_file,
+            api_base=base_url,
+        )
+        assert res.success is False
+        assert res.state == "FAILED"
+        assert res.retryable is False
+        assert attempts == 1  # Did NOT blindly retry
 
 
 @pytest.mark.asyncio
@@ -158,8 +291,6 @@ async def test_turbo_direct_upload_4xx_rejected(start_server, temp_video_file):
 
     async def handle_server(request):
         return web.json_response({
-            "msg": "OK",
-            "status": 200,
             "result": f"http://{request.host}/upload_receiver",
         })
 
@@ -187,8 +318,6 @@ async def test_turbo_direct_upload_retry_on_5xx(start_server, temp_video_file):
 
     async def handle_server(request):
         return web.json_response({
-            "msg": "OK",
-            "status": 200,
             "result": f"http://{request.host}/upload_receiver",
         })
 
@@ -198,9 +327,8 @@ async def test_turbo_direct_upload_retry_on_5xx(start_server, temp_video_file):
         if attempts < 2:
             return web.Response(text="Server Error", status=500)
         return web.json_response({
-            "msg": "OK",
-            "status": 200,
-            "result": [{"filecode": "retry_success_code", "title": "video.mp4"}],
+            "videoID": "retry_success_code",
+            "title": "video.mp4",
         })
 
     app.router.add_get("/uploadserver", handle_server)
@@ -214,5 +342,5 @@ async def test_turbo_direct_upload_retry_on_5xx(start_server, temp_video_file):
             api_base=base_url,
         )
         assert res.success is True
-        assert res.filecode == "retry_success_code"
+        assert res.video_id == "retry_success_code"
         assert attempts == 2

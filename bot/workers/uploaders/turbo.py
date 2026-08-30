@@ -12,7 +12,7 @@ Directly uploads local media files to TurboViPlay using dynamic upload server di
 import asyncio
 import os
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Optional
 
 import aiohttp
 
@@ -40,6 +40,98 @@ class TurboUploadResult:
     http_status: Optional[int] = None
 
 
+def _extract_turbo_success_payload(
+    body: Any,
+    default_filename: str,
+    default_folder: Optional[str] = None,
+) -> Optional[dict]:
+    """
+    Defensively extracts success fields (video_id, slug, title, folder_id) from Turbo response.
+    Returns a dict with extracted fields if a valid video ID/filecode is found, else None.
+
+    Supported success shapes:
+      - Shape A: {"videoID": "6a93fbcfa8beb", "title": "..."}
+      - Shape B: {"videoID": {"status": 0, "slug": "...", "title": "...", "format": "mp4", "folder_id": 13}, "title": "..."}
+      - Shape C: {"msg": "OK", "status": 200, "result": [{"filecode": "...", "title": "..."}]}
+    """
+    if not isinstance(body, dict):
+        return None
+
+    video_id = None
+    slug = None
+    res_title = default_filename
+    res_folder = default_folder
+
+    # 1. Check top-level "videoID" (or "videoid", "video_id")
+    video_id_val = body.get("videoID") or body.get("videoid") or body.get("video_id")
+    if video_id_val is not None:
+        if isinstance(video_id_val, str) and video_id_val.strip():
+            video_id = video_id_val.strip()
+            res_title = body.get("title") or res_title
+            res_folder = body.get("folder_id") or res_folder
+            slug = body.get("slug")
+        elif isinstance(video_id_val, dict):
+            slug = video_id_val.get("slug")
+            video_id = str(
+                slug
+                or video_id_val.get("id")
+                or video_id_val.get("videoID")
+                or video_id_val.get("filecode")
+                or ""
+            ).strip() or None
+            res_title = video_id_val.get("title") or body.get("title") or res_title
+            res_folder = video_id_val.get("folder_id") or body.get("folder_id") or res_folder
+        elif isinstance(video_id_val, (int, float)):
+            video_id = str(video_id_val)
+            res_title = body.get("title") or res_title
+            res_folder = body.get("folder_id") or res_folder
+
+    # 2. Check top-level "filecode" / "id"
+    if not video_id:
+        filecode_val = body.get("filecode") or body.get("id")
+        if filecode_val is not None and isinstance(filecode_val, (str, int)) and str(filecode_val).strip():
+            video_id = str(filecode_val).strip()
+            slug = body.get("slug")
+            res_title = body.get("title") or res_title
+            res_folder = body.get("folder_id") or res_folder
+
+    # 3. Check "result" key (list or dict)
+    if not video_id and "result" in body:
+        result_data = body.get("result")
+        first_item = None
+        if isinstance(result_data, list) and result_data:
+            first_item = result_data[0]
+        elif isinstance(result_data, dict):
+            first_item = result_data
+
+        if isinstance(first_item, dict):
+            v_val = first_item.get("videoID") or first_item.get("videoid") or first_item.get("video_id")
+            if isinstance(v_val, str) and v_val.strip():
+                video_id = v_val.strip()
+            elif isinstance(v_val, dict):
+                slug = v_val.get("slug")
+                video_id = str(slug or v_val.get("id") or v_val.get("filecode") or "").strip() or None
+                res_folder = v_val.get("folder_id") or res_folder
+            if not video_id:
+                fc = first_item.get("filecode") or first_item.get("id")
+                if fc is not None and str(fc).strip():
+                    video_id = str(fc).strip()
+            slug = first_item.get("slug") or slug
+            res_title = first_item.get("title") or res_title
+            res_folder = first_item.get("folder_id") or res_folder
+
+    if video_id:
+        return {
+            "video_id": str(video_id),
+            "filecode": str(video_id),
+            "slug": str(slug) if slug else None,
+            "title": str(res_title) if res_title else default_filename,
+            "folder_id": str(res_folder) if res_folder else None,
+        }
+
+    return None
+
+
 async def get_turbo_upload_server(
     api_key: str,
     api_base: Optional[str] = None,
@@ -63,11 +155,11 @@ async def get_turbo_upload_server(
 
                 data = await resp.json(content_type=None)
                 if isinstance(data, dict):
-                    status = data.get("status")
-                    msg = str(data.get("msg", "")).upper()
-                    result = data.get("result")
-                    if (status in (200, "200") or msg == "OK") and result:
+                    result = data.get("result") or data.get("server") or data.get("upload_server")
+                    if result:
                         return str(result).strip()
+                    if "url" in data:
+                        return str(data["url"]).strip()
                 return None
     except Exception as exc:
         LOGS.warning(f"[turbo] Error during upload server discovery: {exc}")
@@ -200,50 +292,39 @@ async def upload_to_turbo_direct(
                                 raw_response=body if isinstance(body, dict) else None,
                             )
 
-                        # Parse success payload
-                        status_val = body.get("status") if isinstance(body, dict) else None
-                        msg_val = str(body.get("msg", "")).upper() if isinstance(body, dict) else ""
-                        result_data = body.get("result") if isinstance(body, dict) else None
+                        # Parse success payload (videoID Shape A, Shape B, Shape C)
+                        parsed_success = _extract_turbo_success_payload(
+                            body=body,
+                            default_filename=filename,
+                            default_folder=str(target_folder) if target_folder else None,
+                        )
 
-                        if status_val in (200, "200") or msg_val == "OK":
-                            filecode = None
-                            res_title = filename
-                            slug = None
-
-                            if isinstance(result_data, list) and result_data:
-                                first_item = result_data[0]
-                                if isinstance(first_item, dict):
-                                    filecode = first_item.get("filecode") or first_item.get("id")
-                                    res_title = first_item.get("title") or res_title
-                                    slug = first_item.get("slug")
-                            elif isinstance(result_data, dict):
-                                filecode = result_data.get("filecode") or result_data.get("id")
-                                res_title = result_data.get("title") or res_title
-                                slug = result_data.get("slug")
-
+                        if parsed_success:
+                            v_id = parsed_success["video_id"]
+                            res_title = parsed_success["title"]
                             LOGS.info(
-                                f"[turbo] DIRECT/TURBO SUCCESS | filecode={filecode} | "
+                                f"[turbo] DIRECT/TURBO SUCCESS | video_id={v_id} | "
                                 f"title={res_title}"
                             )
                             return TurboUploadResult(
                                 success=True,
                                 state="SUCCESS",
                                 http_status=resp.status,
-                                video_id=str(filecode) if filecode else None,
-                                filecode=str(filecode) if filecode else None,
-                                slug=str(slug) if slug else None,
-                                title=str(res_title),
-                                folder_id=str(target_folder) if target_folder else None,
+                                video_id=v_id,
+                                filecode=parsed_success["filecode"],
+                                slug=parsed_success["slug"],
+                                title=res_title,
+                                folder_id=parsed_success["folder_id"],
                                 raw_response=body,
                             )
                         else:
                             err_msg = body.get("msg", str(body)) if isinstance(body, dict) else str(body)
-                            LOGS.error(f"[turbo] TurboViPlay rejected file: {err_msg}")
+                            LOGS.error(f"[turbo] TurboViPlay rejected file or missing videoID: {body}")
                             return TurboUploadResult(
                                 success=False,
                                 state="FAILED",
                                 http_status=resp.status,
-                                error=f"TurboViPlay rejected upload: {err_msg}",
+                                error=f"TurboViPlay rejected upload (no videoID): {err_msg}",
                                 retryable=False,
                                 raw_response=body if isinstance(body, dict) else None,
                             )

@@ -1,2 +1,213 @@
-import base64
-exec(base64.b64decode('IyAgICBUaGlzIGZpbGUgaXMgcGFydCBvZiB0aGUgRW5jb2RlciBkaXN0cmlidXRpb24uCiMgICAgQ29weXJpZ2h0IChjKSAyMDIxIERhbmlzaF8wMCwgTnVidWtpLWFsbAojCiMgICAgVGhpcyBwcm9ncmFtIGlzIGZyZWUgc29mdHdhcmU6IHlvdSBjYW4gcmVkaXN0cmlidXRlIGl0IGFuZC9vciBtb2RpZnkKIyAgICBpdCB1bmRlciB0aGUgdGVybXMgb2YgdGhlIEdOVSBHZW5lcmFsIFB1YmxpYyBMaWNlbnNlIGFzIHB1Ymxpc2hlZCBieQojICAgIHRoZSBGcmVlIFNvZnR3YXJlIEZvdW5kYXRpb24sIHZlcnNpb24gMy4KIwojICAgIFRoaXMgcHJvZ3JhbSBpcyBkaXN0cmlidXRlZCBpbiB0aGUgaG9wZSB0aGF0IGl0IHdpbGwgYmUgdXNlZnVsLCBidXQKIyAgICBXSVRIT1VUIEFOWSBXQVJSQU5UWTsgd2l0aG91dCBldmVuIHRoZSBpbXBsaWVkIHdhcnJhbnR5IG9mCiMgICAgTUVSQ0hBTlRBQklMSVRZIG9yIEZJVE5FU1MgRk9SIEEgUEFSVElDVUxBUiBQVVJQT1NFLiBTZWUgdGhlIEdOVQojICAgIEdlbmVyYWwgUHVibGljIExpY2Vuc2UgZm9yIG1vcmUgZGV0YWlscy4KIwojIExpY2Vuc2UgY2FuIGJlIGZvdW5kIGluIDwKIyBodHRwczovL2dpdGh1Yi5jb20vTnVidWtpLWFsbC9FbmMvYmxvYi9tYWluL0xpY2Vuc2U+IC4KaW1wb3J0IHRyYWNlYmFjawoKZnJvbSBkZWNvdXBsZSBpbXBvcnQgY29uZmlnCgoKY2xhc3MgQ29uZmlnOgogICAgZGVmIF9faW5pdF9fKHNlbGYpOgogICAgICAgIHRyeToKICAgICAgICAgICAgc2VsZi5BRExfVElNRU9VVCA9IGNvbmZpZygiQVJJQTJfRExfVElNRU9VVCIsIGRlZmF1bHQ9MCwgY2FzdD1pbnQpCiAgICAgICAgICAgIHNlbGYuQUxXQVlTX0RFUExPWV9MQVRFU1QgPSBjb25maWcoCiAgICAgICAgICAgICAgICAiQUxXQVlTX0RFUExPWV9MQVRFU1QiLCBkZWZhdWx0PUZhbHNlLCBjYXN0PWJvb2wKICAgICAgICAgICAgKQogICAgICAgICAgICBzZWxmLkFMTE9XX0FDVElPTiA9IGNvbmZpZygiQUxMT1dfQUNUSU9OIiwgZGVmYXVsdD1UcnVlLCBjYXN0PWJvb2wpCiAgICAgICAgICAgIHNlbGYuQVBQX0lEID0gY29uZmlnKCJBUFBfSUQiLCBjYXN0PWludCkKICAgICAgICAgICAgc2VsZi5BUElfSEFTSCA9IGNvbmZpZygiQVBJX0hBU0giKQogICAgICAgICAgICBzZWxmLkFSSUEyX1BPUlQgPSBjb25maWcoIkFSSUEyX1BPUlQiLCBkZWZhdWx0PTY4MDAsIGNhc3Q9aW50KQogICAgICAgICAgICBzZWxmLkJPVF9UT0tFTiA9IGNvbmZpZygiQk9UX1RPS0VOIikKICAgICAgICAgICAgc2VsZi5DQUNIRV9ETCA9IGNvbmZpZygiQ0FDSEVfREwiLCBkZWZhdWx0PUZhbHNlLCBjYXN0PWJvb2wpCiAgICAgICAgICAgIHNlbGYuQ0FQX0RFQ08gPSBjb25maWcoIkNBUF9ERUNPIiwgZGVmYXVsdD0i4peJIikKICAgICAgICAgICAgc2VsZi5DX0xJTksgPSBjb25maWcoIkNfTElOSyIsIGRlZmF1bHQ9IkBBTmlfTWlORSIpCiAgICAgICAgICAgIHNlbGYuQ01EX1NVRkZJWCA9IGNvbmZpZygiQ01EX1NVRkZJWCIsIGRlZmF1bHQ9c3RyKCkpCiAgICAgICAgICAgIHNlbGYuQ09NUF9NT0RFID0gY29uZmlnKCJDT01QQVRJQklMSVRZX01PREUiLCBkZWZhdWx0PVRydWUsIGNhc3Q9Ym9vbCkKICAgICAgICAgICAgc2VsZi5DVVNUT01fUkVOQU1FID0gY29uZmlnKCJDVVNUT01fUkVOQU1FIiwgZGVmYXVsdD1Ob25lKQogICAgICAgICAgICBzZWxmLkRBVEFCQVNFX1VSTCA9IGNvbmZpZygiREFUQUJBU0VfVVJMIiwgZGVmYXVsdD1Ob25lKQogICAgICAgICAgICBzZWxmLkRCTkFNRSA9IGNvbmZpZygiREJOQU1FIiwgZGVmYXVsdD0iRU5DIikKICAgICAgICAgICAgc2VsZi5ERVYgPSBjb25maWcoIkRFViIsIGRlZmF1bHQ9MCwgY2FzdD1pbnQpCiAgICAgICAgICAgIHNlbGYuRExfU1RVRkYgPSBjb25maWcoIkRMX1NUVUZGIiwgZGVmYXVsdD1Ob25lKQogICAgICAgICAgICBzZWxmLkRVTVBfQ0hBTk5FTCA9IGNvbmZpZygiRFVNUF9DSEFOTkVMIiwgZGVmYXVsdD0wLCBjYXN0PWludCkKICAgICAgICAgICAgc2VsZi5EVU1QX0xFRUNIID0gY29uZmlnKCJEVU1QX0xFRUNIIiwgZGVmYXVsdD1UcnVlLCBjYXN0PWJvb2wpCiAgICAgICAgICAgIHNlbGYuRFlOTyA9IGNvbmZpZygiRFlOTyIsIGRlZmF1bHQ9Tm9uZSkKICAgICAgICAgICAgc2VsZi5FTkNPREVSID0gY29uZmlnKCJFTkNPREVSIiwgZGVmYXVsdD1Ob25lKQogICAgICAgICAgICBzZWxmLkVYVF9DQVAgPSBjb25maWcoIkVYVEVOREVEX0NBUFRJT05TIiwgZGVmYXVsdD1UcnVlLCBjYXN0PWJvb2wpCiAgICAgICAgICAgIHNlbGYuRkJBTk5FUiA9IGNvbmZpZygiRkJBTk5FUiIsIGRlZmF1bHQ9RmFsc2UsIGNhc3Q9Ym9vbCkKICAgICAgICAgICAgc2VsZi5GQ0hBTk5FTCA9IGNvbmZpZygiRkNIQU5ORUwiLCBkZWZhdWx0PTAsIGNhc3Q9aW50KQogICAgICAgICAgICBzZWxmLkZDSEFOTkVMX1NUQVQgPSBjb25maWcoIkZDSEFOTkVMX1NUQVQiLCBkZWZhdWx0PTAsIGNhc3Q9aW50KQogICAgICAgICAgICBzZWxmLkZDT0RFQyA9IGNvbmZpZygiRkNPREVDIiwgZGVmYXVsdD1Ob25lKQogICAgICAgICAgICBzZWxmLkZGTVBFRyA9IGNvbmZpZygKICAgICAgICAgICAgICAgICJGRk1QRUciLAogICAgICAgICAgICAgICAgZGVmYXVsdD0nZmZtcGVnIC1pICJ7fSIgLXByZXNldCB1bHRyYWZhc3QgLWM6diBsaWJ4MjY1IC1jcmYgMjcgLW1hcCAwOnYgLWM6YSBhYWMgLW1hcCAwOmEgLWM6cyBjb3B5IC1tYXAgMDpzPyAie30iJywKICAgICAgICAgICAgKQogICAgICAgICAgICBzZWxmLkZGTVBFRzIgPSBjb25maWcoIkZGTVBFRzIiLCBkZWZhdWx0PU5vbmUpCiAgICAgICAgICAgIHNlbGYuRkZNUEVHMyA9IGNvbmZpZygiRkZNUEVHMyIsIGRlZmF1bHQ9Tm9uZSkKICAgICAgICAgICAgc2VsZi5GRk1QRUc0ID0gY29uZmlnKCJGRk1QRUc0IiwgZGVmYXVsdD1Ob25lKQogICAgICAgICAgICBzZWxmLkZJTklTSEVEX1BST0dSRVNTX1NUUiA9IGNvbmZpZygiRklOSVNIRURfUFJPR1JFU1NfU1RSIiwgZGVmYXVsdD0i8J+noSIpCiAgICAgICAgICAgIHNlbGYuRkxfQ0FQID0gY29uZmlnKCJGSUxFTkFNRV9BU19DQVBUSU9OIiwgZGVmYXVsdD1GYWxzZSwgY2FzdD1ib29sKQogICAgICAgICAgICBzZWxmLkZTX1RIUkVTSE9MRCA9IGNvbmZpZygiRkxPT0RfU0xFRVBfVEhSRVNIT0xEIiwgZGVmYXVsdD02MDAsIGNhc3Q9aW50KQogICAgICAgICAgICBzZWxmLkZTVElDS0VSID0gY29uZmlnKCJGU1RJQ0tFUiIsIGRlZmF1bHQ9Tm9uZSkKICAgICAgICAgICAgc2VsZi5MT0NLX09OX1NUQVJUVVAgPSBjb25maWcoIkxPQ0tfT05fU1RBUlRVUCIsIGRlZmF1bHQ9RmFsc2UsIGNhc3Q9Ym9vbCkKICAgICAgICAgICAgc2VsZi5MT0dfQ0hBTk5FTCA9IGNvbmZpZygiTE9HX0NIQU5ORUwiLCBkZWZhdWx0PTAsIGNhc3Q9aW50KQogICAgICAgICAgICBzZWxmLkxPR1NfSU5fQ0hBTk5FTCA9IGNvbmZpZygiTE9HU19JTl9DSEFOTkVMIiwgZGVmYXVsdD1GYWxzZSwgY2FzdD1ib29sKQogICAgICAgICAgICBzZWxmLk1JX0NBUCA9IGNvbmZpZygiTUlfSU5fQ0FQVElPTiIsIGRlZmF1bHQ9VHJ1ZSwgY2FzdD1ib29sKQogICAgICAgICAgICBzZWxmLk1VWF9BUkdTID0gY29uZmlnKCJNVVhfQVJHUyIsIGRlZmF1bHQ9Tm9uZSkKICAgICAgICAgICAgc2VsZi5OT19CQU5ORVIgPSBjb25maWcoIk5PX0JBTk5FUiIsIGRlZmF1bHQ9RmFsc2UsIGNhc3Q9Ym9vbCkKICAgICAgICAgICAgc2VsZi5OT19URU1QX1BNID0gY29uZmlnKCJOT19URU1QX1BNIiwgZGVmYXVsdD1GYWxzZSwgY2FzdD1ib29sKQogICAgICAgICAgICBzZWxmLk9WUiA9IGNvbmZpZygiT1ZSIiwgZGVmYXVsdD1Ob25lKQogICAgICAgICAgICBzZWxmLk9XTkVSID0gY29uZmlnKCJPV05FUiIpCiAgICAgICAgICAgIHNlbGYuUEFVU0VfT05fRExfSU5GTyA9IGNvbmZpZygiUE9ESSIsIGRlZmF1bHQ9VHJ1ZSwgY2FzdD1ib29sKQogICAgICAgICAgICBzZWxmLlFETF9USU1FT1VUID0gY29uZmlnKCJRQklUX0RMX1RJTUVPVVQiLCBkZWZhdWx0PTAsIGNhc3Q9aW50KQogICAgICAgICAgICBzZWxmLlFCSVRfUE9SVCA9IGNvbmZpZygiUUJJVF9QT1JUIiwgZGVmYXVsdD04MDkwLCBjYXN0PWludCkKICAgICAgICAgICAgc2VsZi5RQklUX1BPUlQyID0gY29uZmlnKCJRQklUX1BPUlQyIiwgZGVmYXVsdD05MDkwLCBjYXN0PWludCkKICAgICAgICAgICAgc2VsZi5RQklUX1RJTUVPVVQgPSBjb25maWcoIlFCSVRfVElNRU9VVCIsIGRlZmF1bHQ9MjAsIGNhc3Q9aW50KQogICAgICAgICAgICBzZWxmLlJFTEVBU0VSID0gY29uZmlnKCJSRUxFQVNFUiIsIGRlZmF1bHQ9IkEtTXxBTmktTWlORSIpCiAgICAgICAgICAgIHNlbGYuUkVQT1JUX0ZBSUxFRCA9IGNvbmZpZygiUkVQT1JUX0ZBSUxFRCIsIGRlZmF1bHQ9VHJ1ZSwgY2FzdD1ib29sKQogICAgICAgICAgICBzZWxmLlJFUE9SVF9GQUlMRURfREwgPSBjb25maWcoIlJFUE9SVF9GQUlMRURfREwiLCBkZWZhdWx0PUZhbHNlLCBjYXN0PWJvb2wpCiAgICAgICAgICAgIHNlbGYuUkVQT1JUX0ZBSUxFRF9FTkMgPSBjb25maWcoCiAgICAgICAgICAgICAgICAiUkVQT1JUX0ZBSUxFRF9FTkMiLCBkZWZhdWx0PUZhbHNlLCBjYXN0PWJvb2wKICAgICAgICAgICAgKQogICAgICAgICAgICBzZWxmLlJTU19DSEFUID0gY29uZmlnKCJSU1NfQ0hBVCIsIGRlZmF1bHQ9MCwgY2FzdD1zdHIpCiAgICAgICAgICAgIHNlbGYuUlNTX0RFTEFZID0gY29uZmlnKCJSU1NfREVMQVkiLCBkZWZhdWx0PTYwLCBjYXN0PWludCkKICAgICAgICAgICAgc2VsZi5SU1NfRElSRUNUID0gY29uZmlnKCJSU1NfRElSRUNUIiwgZGVmYXVsdD1UcnVlLCBjYXN0PWJvb2wpCiAgICAgICAgICAgIHNlbGYuVEVMRUdSQVBIX0FQSSA9IGNvbmZpZygKICAgICAgICAgICAgICAgICJURUxFR1JBUEhfQVBJIiwgZGVmYXVsdD0iaHR0cHM6Ly9hcGkudGVsZWdyYS5waCIKICAgICAgICAgICAgKQogICAgICAgICAgICBzZWxmLlRFTEVHUkFQSF9BVVRIT1IgPSBjb25maWcoIlRFTEVHUkFQSF9BVVRIT1IiLCBkZWZhdWx0PU5vbmUpCiAgICAgICAgICAgIHNlbGYuVEVNUF9VU0VSID0gY29uZmlnKCJURU1QX1VTRVJTIiwgZGVmYXVsdD1zdHIoKSkKICAgICAgICAgICAgc2VsZi5UR19ETF9DTElFTlQgPSBjb25maWcoIlRHX0RMX0NMSUVOVCIsIGRlZmF1bHQ9InB5cm9ncmFtIikKICAgICAgICAgICAgc2VsZi5UR19VTF9DTElFTlQgPSBjb25maWcoIlRHX1VMX0NMSUVOVCIsIGRlZmF1bHQ9InB5cm9ncmFtIikKICAgICAgICAgICAgc2VsZi5USFVNQiA9IGNvbmZpZygiVEhVTUJOQUlMIiwgZGVmYXVsdD1Ob25lKQogICAgICAgICAgICBzZWxmLlVOX0ZJTklTSEVEX1BST0dSRVNTX1NUUiA9IGNvbmZpZygKICAgICAgICAgICAgICAgICJVTl9GSU5JU0hFRF9QUk9HUkVTU19TVFIiLCBkZWZhdWx0PSLwn6SNIgogICAgICAgICAgICApCiAgICAgICAgICAgIHNlbGYuVUFWID0gY29uZmlnKCJVUExPQURfQVNfVklERU8iLCBkZWZhdWx0PUZhbHNlLCBjYXN0PWJvb2wpCiAgICAgICAgICAgIHNlbGYuVVNFX0FOSUxJU1QgPSBjb25maWcoIlVTRV9BTklMSVNUIiwgZGVmYXVsdD1UcnVlLCBjYXN0PWJvb2wpCiAgICAgICAgICAgIHNlbGYuVVNFX0NBUFRJT04gPSBjb25maWcoIlVTRV9DQVBUSU9OIiwgZGVmYXVsdD1UcnVlLCBjYXN0PWJvb2wpCiAgICAgICAgICAgIHNlbGYuVVZTID0gY29uZmlnKCJVUExPQURfVklERU9fQVNfU1BPSUxFUiIsIGRlZmF1bHQ9RmFsc2UsIGNhc3Q9Ym9vbCkKICAgICAgICAgICAgc2VsZi5XT1JLRVJTID0gY29uZmlnKCJXT1JLRVJTIiwgZGVmYXVsdD0yLCBjYXN0PWludCkKICAgICAgICAgICAgc2VsZi5VUExPQURfTU9ERSA9IGNvbmZpZygiVVBMT0FEX01PREUiLCBkZWZhdWx0PSJ0ZWxlZ3JhbSIsIGNhc3Q9c3RyKS5zdHJpcCgpLmxvd2VyKCkKICAgICAgICAgICAgc2VsZi5UVVJCT19BUElfS0VZID0gY29uZmlnKCJUVVJCT19BUElfS0VZIiwgZGVmYXVsdD1Ob25lKQogICAgICAgICAgICBzZWxmLlRVUkJPX0ZPTERFUl9JRCA9IGNvbmZpZygiVFVSQk9fRk9MREVSX0lEIiwgZGVmYXVsdD1Ob25lKQogICAgICAgICAgICBpZiBzZWxmLlVQTE9BRF9NT0RFIG5vdCBpbiAoInRlbGVncmFtIiwgInR1cmJvIiwgImJvdGgiKToKICAgICAgICAgICAgICAgIHNlbGYuVVBMT0FEX01PREUgPSAidGVsZWdyYW0iCiAgICAgICAgICAgIGlmIHNlbGYuVVBMT0FEX01PREUgPT0gInR1cmJvIiBhbmQgbm90IHNlbGYuVFVSQk9fQVBJX0tFWToKICAgICAgICAgICAgICAgIHByaW50KCJFUlJPUjogVVBMT0FEX01PREUgaXMgdHVyYm8gYnV0IFRVUkJPX0FQSV9LRVkgaXMgbm90IHNldC4iKQogICAgICAgICAgICAgICAgcHJpbnQoIlR1cmJvVmlQbGF5IHJlcXVpcmVzIFRVUkJPX0FQSV9LRVkuIFNldCBpdCBvciBjaGFuZ2UgVVBMT0FEX01PREUgdG8gdGVsZWdyYW0uIikKICAgICAgICAgICAgICAgIGV4aXQoMSkKICAgICAgICAgICAgaWYgc2VsZi5VUExPQURfTU9ERSA9PSAiYm90aCIgYW5kIG5vdCBzZWxmLlRVUkJPX0FQSV9LRVk6CiAgICAgICAgICAgICAgICBwcmludCgiV0FSTklORzogVVBMT0FEX01PREUgaXMgYm90aCBidXQgVFVSQk9fQVBJX0tFWSBpcyBtaXNzaW5nLiIpCiAgICAgICAgICAgICAgICBwcmludCgiVHVyYm9WaVBsYXkgZGlzYWJsZWQ6IFRVUkJPX0FQSV9LRVkgaXMgbWlzc2luZy4gVGVsZWdyYW0gdXBsb2FkIHJlbWFpbnMgYWN0aXZlLiIpCiAgICAgICAgICAgICAgICBzZWxmLlVQTE9BRF9NT0RFID0gInRlbGVncmFtIgogICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgIHByaW50KCJFbnZpcm9ubWVudCB2YXJzIE1pc3Npbmc7IG9yIikKICAgICAgICAgICAgcHJpbnQoIlNvbWV0aGluZyB3ZW50IHdyb25nOiIpCiAgICAgICAgICAgIHByaW50KHRyYWNlYmFjay5mb3JtYXRfZXhjKCkpCiAgICAgICAgICAgIGV4aXQoKQoKCmNsYXNzIFJ1bnRpbWVfQ29uZmlnOgogICAgZGVmIF9faW5pdF9fKHNlbGYpOgogICAgICAgIHNlbGYuYXJpYTIgPSBOb25lCiAgICAgICAgc2VsZi5iYXRjaF9pbmcgPSBbXQogICAgICAgIHNlbGYuYmF0Y2hfcXVldWUgPSB7fQogICAgICAgIHNlbGYuY2FjaGVkID0gRmFsc2UKICAgICAgICBzZWxmLmNhY2hlZF9kbCA9IEZhbHNlCiAgICAgICAgc2VsZi5jdXN0b21fcmVuYW1lID0gTm9uZQogICAgICAgIHNlbGYuZGlzcGxheV9hZGRpdGlvbmFsX2RsX2luZm8gPSBGYWxzZQogICAgICAgIHNlbGYuZG9ja2VyX2RlcGxveWVkID0gRmFsc2UKICAgICAgICBzZWxmLmVfY2FuY2VsID0ge30KICAgICAgICBzZWxmLmdyb3VwX2VuYyA9IEZhbHNlCiAgICAgICAgc2VsZi5ncm91cGVuYyA9IFtdCiAgICAgICAgc2VsZi5tYXhfbWVzc2FnZV9sZW5ndGggPSA0MDk2CiAgICAgICAgc2VsZi5vbmx5X293bmVyX3BtID0gRmFsc2UKICAgICAgICBzZWxmLnBhdXNlX3N0YXR1cyA9IDAKICAgICAgICBzZWxmLnBhdXNlZCA9IFtdCiAgICAgICAgc2VsZi5wcmV2aWV3X2JhdGNoID0ge30KICAgICAgICBzZWxmLnByZXZpZXdfbGlzdCA9IFtdCiAgICAgICAgc2VsZi5xdWV1ZSA9IHt9CiAgICAgICAgc2VsZi5xdWV1ZV9zdGF0dXMgPSBbXQogICAgICAgIHNlbGYucl9xdWV1ZSA9IFtdCiAgICAgICAgc2VsZi5yZXBvX2JyYW5jaCA9IE5vbmUKICAgICAgICBzZWxmLnJlcG9ydF9mYWlsZWRfZGwgPSBGYWxzZQogICAgICAgIHNlbGYucmVwb3J0X2ZhaWxlZF9lbmMgPSBGYWxzZQogICAgICAgIHNlbGYucnNzX2RpY3QgPSB7fQogICAgICAgIHNlbGYucnNzX3Jhbl9vbmNlID0gRmFsc2UKICAgICAgICBzZWxmLnNhcyA9IEZhbHNlCiAgICAgICAgc2VsZi5zcXMgPSBGYWxzZQogICAgICAgIHNlbGYuc3RhcnRlZCA9IEZhbHNlCiAgICAgICAgc2VsZi50ZW1wX29ubHlfaW5fZ3JvdXAgPSBGYWxzZQogICAgICAgIHNlbGYudGVtcF91c2VycyA9IFtdCiAgICAgICAgc2VsZi51X2NhbmNlbCA9IFtdCiAgICAgICAgc2VsZi52ZXJzaW9uMiA9IFtdCgoKY29uZiA9IENvbmZpZygpCl9ib3QgPSBSdW50aW1lX0NvbmZpZygpCg==').decode('utf-8'))
+#    This file is part of the Encoder distribution.
+#    Copyright (c) 2021 Danish_00, Nubuki-all
+#
+#    This program is free software: you can redistribute it and/or modify
+#    it under the terms of the GNU General Public License as published by
+#    the Free Software Foundation, version 3.
+#
+#    This program is distributed in the hope that it will be useful, but
+#    WITHOUT ANY WARRANTY; without even the implied warranty of
+#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+#    General Public License for more details.
+#
+# License can be found in <
+# https://github.com/Nubuki-all/Enc/blob/main/License> .
+import os
+import traceback
+from decouple import config
+
+
+class Config:
+    def __init__(self):
+        try:
+            self.ADL_TIMEOUT = config("ARIA2_DL_TIMEOUT", default=0, cast=int)
+            self.ALWAYS_DEPLOY_LATEST = config(
+                "ALWAYS_DEPLOY_LATEST", default=False, cast=bool
+            )
+            self.ALLOW_ACTION = config("ALLOW_ACTION", default=True, cast=bool)
+            self.APP_ID = config("APP_ID", cast=int)
+            self.API_HASH = config("API_HASH")
+            self.ARIA2_PORT = config("ARIA2_PORT", default=6800, cast=int)
+            self.BOT_TOKEN = config("BOT_TOKEN")
+            self.CACHE_DL = config("CACHE_DL", default=False, cast=bool)
+            self.CAP_DECO = config("CAP_DECO", default="✧")
+            self.C_LINK = config("C_LINK", default="@ANi_MiNE")
+            self.CMD_SUFFIX = config("CMD_SUFFIX", default=str())
+            self.COMP_MODE = config("COMPATIBILITY_MODE", default=True, cast=bool)
+            self.CUSTOM_RENAME = config("CUSTOM_RENAME", default=None)
+            self.DATABASE_URL = config("DATABASE_URL", default=None)
+            self.DBNAME = config("DBNAME", default="ENC")
+            self.DEV = config("DEV", default=0, cast=int)
+            self.DL_STUFF = config("DL_STUFF", default=None)
+            self.DUMP_CHANNEL = config("DUMP_CHANNEL", default=0, cast=int)
+            self.DUMP_LEECH = config("DUMP_LEECH", default=True, cast=bool)
+            self.DYNO = config("DYNO", default=None)
+            self.ENCODER = config("ENCODER", default=None)
+            self.EXT_CAP = config("EXTENDED_CAPTIONS", default=True, cast=bool)
+            self.FBANNER = config("FBANNER", default=False, cast=bool)
+            self.FCHANNEL = config("FCHANNEL", default=0, cast=int)
+            self.FCHANNEL_STAT = config("FCHANNEL_STAT", default=0, cast=int)
+            self.FCODEC = config("FCODEC", default=None)
+            self.FFMPEG = config(
+                "FFMPEG",
+                default='ffmpeg -i "{}" -preset ultrafast -c:v libx265 -crf 27 -map 0:v -c:a aac -map 0:a -c:s copy -map 0:s? "{}"',
+            )
+            self.FFMPEG2 = config("FFMPEG2", default=None)
+            self.FFMPEG3 = config("FFMPEG3", default=None)
+            self.FFMPEG4 = config("FFMPEG4", default=None)
+            self.FINISHED_PROGRESS_STR = config("FINISHED_PROGRESS_STR", default="█")
+            self.FL_CAP = config("FILENAME_AS_CAPTION", default=False, cast=bool)
+            self.FS_THRESHOLD = config("FLOOD_SLEEP_THRESHOLD", default=600, cast=int)
+            self.FSTICKER = config("FSTICKER", default=None)
+            self.LOCK_ON_STARTUP = config("LOCK_ON_STARTUP", default=False, cast=bool)
+            self.LOG_CHANNEL = config("LOG_CHANNEL", default=0, cast=int)
+            self.LOGS_IN_CHANNEL = config("LOGS_IN_CHANNEL", default=False, cast=bool)
+            self.MI_CAP = config("MI_IN_CAPTION", default=True, cast=bool)
+            self.MUX_ARGS = config("MUX_ARGS", default=None)
+            self.NO_BANNER = config("NO_BANNER", default=False, cast=bool)
+            self.NO_TEMP_PM = config("NO_TEMP_PM", default=False, cast=bool)
+            self.OVR = config("OVR", default=None)
+            self.OWNER = config("OWNER")
+            self.PAUSE_ON_DL_INFO = config("PODI", default=True, cast=bool)
+            self.QDL_TIMEOUT = config("QBIT_DL_TIMEOUT", default=0, cast=int)
+            self.QBIT_PORT = config("QBIT_PORT", default=8090, cast=int)
+            self.QBIT_PORT2 = config("QBIT_PORT2", default=9090, cast=int)
+            self.QBIT_TIMEOUT = config("QBIT_TIMEOUT", default=20, cast=int)
+            self.RELEASER = config("RELEASER", default="A-M|ANi-MiNE")
+            self.REPORT_FAILED = config("REPORT_FAILED", default=True, cast=bool)
+            self.REPORT_FAILED_DL = config("REPORT_FAILED_DL", default=False, cast=bool)
+            self.REPORT_FAILED_ENC = config(
+                "REPORT_FAILED_ENC", default=False, cast=bool
+            )
+            self.RSS_CHAT = config("RSS_CHAT", default=0, cast=str)
+            self.RSS_DELAY = config("RSS_DELAY", default=60, cast=int)
+            self.RSS_DIRECT = config("RSS_DIRECT", default=True, cast=bool)
+            self.TELEGRAPH_API = config(
+                "TELEGRAPH_API", default="https://api.telegra.ph"
+            )
+            self.TELEGRAPH_AUTHOR = config("TELEGRAPH_AUTHOR", default=None)
+            self.TEMP_USER = config("TEMP_USERS", default=str())
+            self.TG_DL_CLIENT = config("TG_DL_CLIENT", default="pyrogram")
+            self.TG_UL_CLIENT = config("TG_UL_CLIENT", default="pyrogram")
+            self.THUMB = config("THUMBNAIL", default=None)
+            self.UN_FINISHED_PROGRESS_STR = config(
+                "UN_FINISHED_PROGRESS_STR", default="░"
+            )
+            self.UAV = config("UPLOAD_AS_VIDEO", default=False, cast=bool)
+            self.USE_ANILIST = config("USE_ANILIST", default=True, cast=bool)
+            self.USE_CAPTION = config("USE_CAPTION", default=True, cast=bool)
+            self.UVS = config("UPLOAD_VIDEO_AS_SPOILER", default=False, cast=bool)
+            self.WORKERS = config("WORKERS", default=2, cast=int)
+
+            # --- Multi-Destination Upload Configuration ---
+            raw_upload_targets = config("UPLOAD_TARGETS", default=None)
+            legacy_upload_mode = config("UPLOAD_MODE", default="telegram", cast=str).strip().lower()
+
+            if raw_upload_targets:
+                # Comma-separated list: "telegram,turbo,dood"
+                parsed_targets = [
+                    t.strip().lower() for t in raw_upload_targets.split(",") if t.strip()
+                ]
+                # Remove duplicates while preserving order
+                seen = set()
+                targets = []
+                for t in parsed_targets:
+                    if t in ("telegram", "turbo", "dood") and t not in seen:
+                        seen.add(t)
+                        targets.append(t)
+                self.UPLOAD_TARGETS = targets if targets else ["telegram"]
+            else:
+                # Fallback to legacy UPLOAD_MODE
+                if legacy_upload_mode == "both":
+                    self.UPLOAD_TARGETS = ["telegram", "turbo"]
+                elif legacy_upload_mode == "turbo":
+                    self.UPLOAD_TARGETS = ["turbo"]
+                else:
+                    self.UPLOAD_TARGETS = ["telegram"]
+
+            # Keep legacy UPLOAD_MODE property consistent
+            if set(self.UPLOAD_TARGETS) == {"telegram", "turbo"}:
+                self.UPLOAD_MODE = "both"
+            elif self.UPLOAD_TARGETS == ["turbo"]:
+                self.UPLOAD_MODE = "turbo"
+            else:
+                self.UPLOAD_MODE = "telegram"
+
+            # Media Gateway & Public URL configuration
+            self.PUBLIC_BASE_URL = config("PUBLIC_BASE_URL", default=None)
+            if self.PUBLIC_BASE_URL:
+                self.PUBLIC_BASE_URL = self.PUBLIC_BASE_URL.strip().rstrip("/")
+
+            # Media Gateway Port: check PORT (Railway standard) then MEDIA_PORT (default 8080)
+            self.MEDIA_PORT = config("PORT", default=config("MEDIA_PORT", default=8080, cast=int), cast=int)
+            self.MEDIA_TOKEN_TTL_SECONDS = config("MEDIA_TOKEN_TTL_SECONDS", default=3600, cast=int)
+
+            # TurboViPlay Remote Upload Config
+            self.TURBO_API_KEY = config("TURBO_API_KEY", default=None)
+            self.TURBO_FOLDER_NAME = config(
+                "TURBO_FOLDER_NAME",
+                default=config("TURBO_FOLDER_ID", default=None),
+            )
+            self.TURBO_FOLDER_ID = self.TURBO_FOLDER_NAME  # Backward compatibility alias
+            self.TURBO_RETENTION_SECONDS = config("TURBO_RETENTION_SECONDS", default=1800, cast=int)
+
+            # DoodStream Remote Upload Config
+            self.DOOD_API_KEY = config("DOOD_API_KEY", default=None)
+            self.DOOD_FOLDER_ID = config("DOOD_FOLDER_ID", default=None)
+            self.DOOD_POLL_INTERVAL_SECONDS = config("DOOD_POLL_INTERVAL_SECONDS", default=20, cast=int)
+            self.DOOD_POLL_TIMEOUT_SECONDS = config("DOOD_POLL_TIMEOUT_SECONDS", default=1800, cast=int)
+
+            # Validation & Diagnostics
+            if "turbo" in self.UPLOAD_TARGETS and not self.TURBO_API_KEY:
+                print("WARNING: 'turbo' is in UPLOAD_TARGETS but TURBO_API_KEY is not set.")
+            if "dood" in self.UPLOAD_TARGETS and not self.DOOD_API_KEY:
+                print("WARNING: 'dood' is in UPLOAD_TARGETS but DOOD_API_KEY is not set.")
+            if ("turbo" in self.UPLOAD_TARGETS or "dood" in self.UPLOAD_TARGETS) and not self.PUBLIC_BASE_URL:
+                print("WARNING: Remote upload targets configured, but PUBLIC_BASE_URL is not set.")
+                print("Remote services will not be able to fetch media unless PUBLIC_BASE_URL is reachable.")
+
+        except Exception:
+            print("Environment vars Missing; or")
+            print("Something went wrong:")
+            print(traceback.format_exc())
+            exit()
+
+
+class Runtime_Config:
+    def __init__(self):
+        self.aria2 = None
+        self.batch_ing = []
+        self.batch_queue = {}
+        self.cached = False
+        self.cached_dl = False
+        self.custom_rename = None
+        self.display_additional_dl_info = False
+        self.docker_deployed = False
+        self.e_cancel = {}
+        self.group_enc = False
+        self.groupenc = []
+        self.max_message_length = 4096
+        self.only_owner_pm = False
+        self.pause_status = 0
+        self.paused = []
+        self.preview_batch = {}
+        self.preview_list = []
+        self.queue = {}
+        self.queue_status = []
+        self.r_queue = []
+        self.repo_branch = None
+        self.report_failed_dl = False
+        self.report_failed_enc = False
+        self.rss_dict = {}
+        self.rss_ran_once = False
+        self.sas = False
+        self.sqs = False
+        self.started = False
+        self.temp_only_in_group = False
+        self.temp_users = []
+        self.u_cancel = []
+        self.version2 = []
+
+
+conf = Config()
+_bot = Runtime_Config()

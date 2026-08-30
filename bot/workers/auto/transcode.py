@@ -597,6 +597,9 @@ async def thing():
             tr_result = upload_stage.turbo
             if tr_result and not tr_result.success:
                 _errors.append(f"Turbo: {tr_result.error}")
+            dd_result = upload_stage.dood
+            if dd_result and not dd_result.success:
+                _errors.append(f"Dood: {dd_result.error}")
             _err_detail = "; ".join(_errors) if _errors else "unknown"
             LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
             try:
@@ -631,17 +634,21 @@ async def thing():
                 forward_(name, out, up, mi, f, ani, n, param_file)
             )
 
-        # Build upload stats (Turbo info if available)
-        turbo_info = ""
+        # Build upload stats (Turbo & Dood info if available)
+        remote_info = ""
         if upload_stage.turbo and upload_stage.turbo.success:
             _ti = upload_stage.turbo
-            turbo_stats = []
-            if _ti.video_id:
-                turbo_stats.append(f"video_id: `{_ti.video_id}`")
-            if _ti.slug:
-                turbo_stats.append(f"slug: `{_ti.slug}`")
-            if turbo_stats:
-                turbo_info = f"\n\n**TurboViPlay:**\n" + "\n".join(turbo_stats)
+            turbo_stats = [f"Status: `{_ti.state}`"]
+            if _ti.used_slots and _ti.total_slots:
+                turbo_stats.append(f"Slots: `{_ti.used_slots}/{_ti.total_slots}`")
+            remote_info += f"\n\n**TurboViPlay:**\n" + "\n".join(turbo_stats)
+
+        if upload_stage.dood and upload_stage.dood.success:
+            _di = upload_stage.dood
+            dood_stats = [f"Status: `{_di.state}`"]
+            if _di.filecode:
+                dood_stats.append(f"filecode: `{_di.filecode}`")
+            remote_info += f"\n\n**DoodStream:**\n" + "\n".join(dood_stats)
 
         text += f"**Source:** `[{rlsgrp}]`"
         if mi:
@@ -659,14 +666,14 @@ async def thing():
                 f"`{hbs(org_s)}`\nEncoded Size: `{hbs(out_s)}`\n"
                 f"Encoded Percentage: `{per}`\n\n"
                 f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
-                f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{turbo_info}",
+                f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{remote_info}",
                 disable_web_page_preview=True,
                 quote=True,
             )
             await st_msg.copy(chat_id=log_channel) if op else None
             await forward_task
         else:
-            # Turbo-only mode: log stats to LOG_CHANNEL via op if available
+            # Remote-only mode: log stats to LOG_CHANNEL via op if available
             if op:
                 try:
                     _stats_text = (
@@ -674,7 +681,7 @@ async def thing():
                         f"Encoded Size: `{hbs(out_s)}`\n"
                         f"Encoded Percentage: `{per}`\n\n"
                         f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
-                        f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{turbo_info}"
+                        f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{remote_info}"
                     )
                     await op.reply(_stats_text, disable_web_page_preview=True)
                 except Exception:
@@ -685,7 +692,8 @@ async def thing():
         await save2db()
         await save2db("batches")
         s_remove(thumb2)
-        s_remove(out)
+        if not upload_stage.has_remote_consumers:
+            s_remove(out)
 
     except Exception as _exc:
         import traceback as _tb

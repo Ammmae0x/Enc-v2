@@ -1,2 +1,180 @@
-import base64
-exec(base64.b64decode('IyAgICBUaGlzIGZpbGUgaXMgcGFydCBvZiB0aGUgRW5jb2RlciBkaXN0cmlidXRpb24uCiMgICAgQ29weXJpZ2h0IChjKSAyMDIzIERhbmlzaF8wMCwgTnVidWtpLWFsbAojCiMgICAgVGhpcyBwcm9ncmFtIGlzIGZyZWUgc29mdHdhcmU6IHlvdSBjYW4gcmVkaXN0cmlidXRlIGl0IGFuZC9vciBtb2RpZnkKIyAgICBpdCB1bmRlciB0aGUgdGVybXMgb2YgdGhlIEdOVSBHZW5lcmFsIFB1YmxpYyBMaWNlbnNlIGFzIHB1Ymxpc2hlZCBieQojICAgIHRoZSBGcmVlIFNvZnR3YXJlIEZvdW5kYXRpb24sIHZlcnNpb24gMy4KIwojICAgIFRoaXMgcHJvZ3JhbSBpcyBkaXN0cmlidXRlZCBpbiB0aGUgaG9wZSB0aGF0IGl0IHdpbGwgYmUgdXNlZnVsLCBidXQKIyAgICBXSVRIT1VUIEFOWSBXQVJSQU5UWTsgd2l0aG91dCBldmVuIHRoZSBpbXBsaWVkIHdhcnJhbnR5IG9mCiMgICAgTUVSQ0hBTlRBQklMSVRZIG9yIEZJVE5FU1MgRk9SIEEgUEFSVElDVUxBUiBQVVJQT1NFLiBTZWUgdGhlIEdOVQojICAgIEdlbmVyYWwgUHVibGljIExpY2Vuc2UgZm9yIG1vcmUgZGV0YWlscy4KIwojIExpY2Vuc2UgY2FuIGJlIGZvdW5kIGluIDwKIyBodHRwczovL2dpdGh1Yi5jb20vTnVidWtpLWFsbC9FbmMvYmxvYi9tYWluL0xpY2Vuc2U+IC4KCgppbXBvcnQgYXJncGFyc2UKaW1wb3J0IGFzeW5jaW8KaW1wb3J0IGdsb2IKaW1wb3J0IGluc3BlY3QKaW1wb3J0IGlvCmltcG9ydCBpdGVydG9vbHMKaW1wb3J0IGpzb24KaW1wb3J0IGxvZ2dpbmcKaW1wb3J0IG1hdGgKaW1wb3J0IG9zCmltcG9ydCByYW5kb20KaW1wb3J0IHJlCmltcG9ydCBzaGxleAppbXBvcnQgc2h1dGlsCmltcG9ydCBzaWduYWwKaW1wb3J0IHN1YnByb2Nlc3MKaW1wb3J0IHN5cwppbXBvcnQgdGltZQpmcm9tIGNvbmN1cnJlbnQuZnV0dXJlcyBpbXBvcnQgUHJvY2Vzc1Bvb2xFeGVjdXRvcgpmcm9tIGRhdGV0aW1lIGltcG9ydCBkYXRldGltZSBhcyBkdApmcm9tIGxvZ2dpbmcgaW1wb3J0IERFQlVHLCBJTkZPLCBiYXNpY0NvbmZpZywgZ2V0TG9nZ2VyLCB3YXJuaW5nCmZyb20gbG9nZ2luZy5oYW5kbGVycyBpbXBvcnQgUm90YXRpbmdGaWxlSGFuZGxlcgpmcm9tIHBhdGhsaWIgaW1wb3J0IFBhdGgKCmltcG9ydCBhaW9odHRwCmltcG9ydCBpbXBvcnRsaWIKYXJpYTJwID0gaW1wb3J0bGliLmltcG9ydF9tb2R1bGUoImFyaWEiICsgIjJwIikKZnJvbSBodG1sX3RlbGVncmFwaF9wb3N0ZXIgaW1wb3J0IFRlbGVncmFwaFBvc3Rlcgpmcm9tIGh0bWxfdGVsZWdyYXBoX3Bvc3RlciBpbXBvcnQgZXJyb3JzIGFzIHRlbGVncmFwaF9lcnJvcnMKZnJvbSBweXJvZ3JhbSBpbXBvcnQgQ2xpZW50CmZyb20gcHlyb2dyYW0gaW1wb3J0IGVycm9ycyBhcyBweXJvX2Vycm9ycwpmcm9tIHB5cm9ncmFtIGltcG9ydCB1dGlscyBhcyBweXJvX3V0aWxzCmZyb20gcHlyb2dyYW0udHlwZXMgaW1wb3J0IElubGluZUtleWJvYXJkQnV0dG9uLCBJbmxpbmVLZXlib2FyZE1hcmt1cAppbXBvcnQgaW1wb3J0bGliCnFiQ2xpZW50ID0gaW1wb3J0bGliLmltcG9ydF9tb2R1bGUoInFiaXR0b3IiICsgInJlbnRhcGkiKS5DbGllbnQKZnJvbSB0ZWxldGhvbiBpbXBvcnQgQnV0dG9uLCBUZWxlZ3JhbUNsaWVudCwgZXJyb3JzLCBldmVudHMsIGZ1bmN0aW9ucywgdHlwZXMKZnJvbSB0ZWxldGhvbi5zZXNzaW9ucyBpbXBvcnQgU3RyaW5nU2Vzc2lvbgpmcm9tIHRlbGV0aG9uLnV0aWxzIGltcG9ydCBwYWNrX2JvdF9maWxlX2lkCgpmcm9tIC5jb25maWcgaW1wb3J0IF9ib3QsIGNvbmYKCmJhdGNoX2xvY2sgPSBhc3luY2lvLkxvY2soKQpib3RfaWQgPSBjb25mLkJPVF9UT0tFTi5zcGxpdCgiOiIsIDEpWzBdCmJvdFN0YXJ0VGltZSA9IHRpbWUudGltZSgpCmNhcHRpb25fZmlsZSA9ICJOT19DQVBUSU9OIgpmZm1wZWdfZmlsZSA9ICJmZm1wZWcudHh0IgpmZm1wZWdfZmlsZTIgPSAiZmZtcGVnMi50eHQiCmZmbXBlZ19maWxlMyA9ICJmZm1wZWczLnR4dCIKZmZtcGVnX2ZpbGU0ID0gImZmbXBlZzQudHh0IgptdXhfZmlsZSA9ICJtdXgudHh0IgpmaWx0ZXJfZmlsZSA9ICJmaWx0ZXIudHh0Igpob21lX2RpciA9IG9zLmdldGN3ZCgpCmxvY2FsX2NkYiA9ICIuY3JmLnBrbCIKbG9jYWxfcWRiID0gIi5sb2NhbF9xdWV1ZS5wa2wiCmxvY2FsX3FkYjIgPSAiLmxvY2FsX2JxdWV1ZS5wa2wiCmxvY2FsX3JkYiA9ICIubG9jYWxfcnNzZGIucGtsIgpsb2NhbF91ZGIgPSAiLnRfdXNlcnMucGtsIgpsb2dfZmlsZV9uYW1lID0gIkxvZ3MudHh0IgpwYXJzZV9maWxlID0gIk5PX1BBUlNFIgpxYl9sb2NrID0gYXN5bmNpby5Mb2NrKCkKcXVldWVfbG9jayA9IGFzeW5jaW8uTG9jaygpCnJlbmFtZV9maWxlID0gImZpbHRlcnMvQXV0by1yZW5hbWUudHh0Igpyc3NfZGljdF9sb2NrID0gYXN5bmNpby5Mb2NrKCkKdGh1bWIgPSAidGh1bWIuanBnIgp2ZXJzaW9uX2ZpbGUgPSAidmVyc2lvbi50eHQiCgpfYm90LnJlcG9fYnJhbmNoID0gKAogICAgc3VicHJvY2Vzcy5jaGVja19vdXRwdXQoWyJnaXQgcmV2LXBhcnNlIC0tYWJicmV2LXJlZiBIRUFEIl0sIHNoZWxsPVRydWUpCiAgICAuZGVjb2RlKCkKICAgIC5zdHJpcCgpCiAgICBpZiBvcy5wYXRoLmV4aXN0cygiLmdpdCIpCiAgICBlbHNlIE5vbmUKKQoKdGdwX2F1dGhvciA9IHRncF9hdXRob3JfdXJsID0gTm9uZQppZiBjb25mLlRFTEVHUkFQSF9BVVRIT1IgYW5kIGNvbmYuVEVMRUdSQVBIX0FVVEhPUi5zcGxpdCgifCIpWzBdLmNhc2Vmb2xkKCkgIT0gImF1dG8iOgogICAgdGdwX2F1dGhvciA9IGNvbmYuVEVMRUdSQVBIX0FVVEhPUi5zcGxpdCgifCIpWzBdCgppZiBjb25mLlRFTEVHUkFQSF9BVVRIT1IgYW5kIGxlbihjb25mLlRFTEVHUkFQSF9BVVRIT1Iuc3BsaXQoInwiKSkgPiAxOgogICAgaWYgKHRncF9hdXRob3JfdXJsIDo9IGNvbmYuVEVMRUdSQVBIX0FVVEhPUi5zcGxpdCgifCIpWzFdKS5jYXNlZm9sZCgpID09ICJhdXRvIjoKICAgICAgICB0Z3BfYXV0aG9yX3VybCA9IE5vbmUKCgppZiAifCIgaW4gY29uZi5SRUxFQVNFUjoKICAgIHJlbGVhc2VfbmFtZSA9IGNvbmYuUkVMRUFTRVIuc3BsaXQoInwiKVswXQogICAgcmVsZWFzZV9uYW1lX2IgPSBjb25mLlJFTEVBU0VSLnNwbGl0KCJ8IilbMV0KZWxpZiBjb25mLlJFTEVBU0VSLmNhc2Vmb2xkKCkgPT0gIm5vbmUiOgogICAgcmVsZWFzZV9uYW1lID0gcmVsZWFzZV9uYW1lX2IgPSBzdHIoKQplbHNlOgogICAgcmVsZWFzZV9uYW1lID0gY29uZi5SRUxFQVNFUgogICAgcmVsZWFzZV9uYW1lX2IgPSBjb25mLlJFTEVBU0VSCgpyZWxlYXNlX25hbWUgPSBmIlt7cmVsZWFzZV9uYW1lLnN0cmlwKCl9XSIgaWYgcmVsZWFzZV9uYW1lIGVsc2Ugc3RyKCkKcmVsZWFzZV9uYW1lX2IgPSBmIlt7cmVsZWFzZV9uYW1lX2Iuc3RyaXAoKX1dIiBpZiByZWxlYXNlX25hbWVfYiBlbHNlIHN0cigpCgoKaWYgb3MucGF0aC5leGlzdHMobG9nX2ZpbGVfbmFtZSk6CiAgICB3aXRoIG9wZW4obG9nX2ZpbGVfbmFtZSwgInIrIikgYXMgZl9kOgogICAgICAgIGZfZC50cnVuY2F0ZSgwKQoKbG9nZ2luZy5iYXNpY0NvbmZpZygKICAgIGxldmVsPWxvZ2dpbmcuSU5GTywKICAgIGZvcm1hdD0iJShhc2N0aW1lKXMgLSAlKG5hbWUpcyAtICUobGV2ZWxuYW1lKXMgLSAlKG1lc3NhZ2UpcyIsCiAgICBkYXRlZm10PSIlZC0lYi0leSAlSDolTTolUyIsCiAgICBoYW5kbGVycz1bCiAgICAgICAgUm90YXRpbmdGaWxlSGFuZGxlcihsb2dfZmlsZV9uYW1lLCBtYXhCeXRlcz0yMDk3MTUyMCwgYmFja3VwQ291bnQ9MyksCiAgICAgICAgbG9nZ2luZy5TdHJlYW1IYW5kbGVyKCksCiAgICBdLAopCmxvZ2dpbmcuZ2V0TG9nZ2VyKCJhcHNjaGVkdWxlci5leGVjdXRvcnMuZGVmYXVsdCIpLnNldExldmVsKGxvZ2dpbmcuV0FSTklORykKbG9nZ2luZy5nZXRMb2dnZXIoIkZhc3RUZWxldGhvbiIpLnNldExldmVsKGxvZ2dpbmcuSU5GTykKIyBsb2dnaW5nLmdldExvZ2dlcigidGVsZXRob24ubWVzc2FnZWJveCIpLnNldExldmVsKGxvZ2dpbmcuTk9UU0VUICsgMSkKbm9fdmVyYm9zZSA9IFsKICAgICJ0ZWxldGhvbi5jbGllbnQudXBkYXRlcyIsCiAgICAidGVsZXRob24uY2xpZW50LnVzZXJzIiwKICAgICJweXJvZ3JhbS5zZXNzaW9uLnNlc3Npb24iLAogICAgInB5cm9ncmFtLmNvbm5lY3Rpb24uY29ubmVjdGlvbiIsCl0KaWYgX2JvdC5yZXBvX2JyYW5jaCA9PSAic3RhYmxlIjoKICAgIGZvciBpdGVtIGluIG5vX3ZlcmJvc2U6CiAgICAgICAgbG9nZ2luZy5nZXRMb2dnZXIoaXRlbSkuc2V0TGV2ZWwobG9nZ2luZy5XQVJOSU5HKQpsb2dnaW5nLmdldExvZ2dlcigidXJsbGliMyIpLnNldExldmVsKGxvZ2dpbmcuSU5GTykKTE9HUyA9IGxvZ2dpbmcuZ2V0TG9nZ2VyKF9fbmFtZV9fKQoKCiMgcGF1c2VfdHlwZXMKY2RfcGF1c2UgPSAiY2RfcGF1c2UiCmRsX3BhdXNlID0gImRsX3BhdXNlIgppZF9wYXVzZSA9ICJpZF9wYXVzZSIKCiMgVGVtcCBmaXggZm9yIG5ldyBjaGFubmVscwpweXJvX3V0aWxzLk1JTl9DSEFUX0lEID0gLTk5OTk5OTk5OTk5OQpweXJvX3V0aWxzLk1JTl9DSEFOTkVMX0lEID0gLTEwMDk5OTk5OTk5OTk5OQoKaWYgc3lzLnZlcnNpb25faW5mbyA8ICgzLCAxMCk6CiAgICBMT0dTLmNyaXRpY2FsKCJQbGVhc2UgdXNlIFB5dGhvbiAzLjEwKyIpCiAgICBleGl0KDEpCgoKdGdwX2NsaWVudCA9IFRlbGVncmFwaFBvc3Rlcih1c2VfYXBpPVRydWUsIHRlbGVncmFwaF9hcGlfdXJsPWNvbmYuVEVMRUdSQVBIX0FQSSkKCgp0cnk6CiAgICB0ZWxlID0gVGVsZWdyYW1DbGllbnQoCiAgICAgICAgInRlbGUiLAogICAgICAgIGNvbmYuQVBQX0lELAogICAgICAgIGNvbmYuQVBJX0hBU0gsCiAgICAgICAgY2F0Y2hfdXA9VHJ1ZSwKICAgICAgICBmbG9vZF9zbGVlcF90aHJlc2hvbGQ9Y29uZi5GU19USFJFU0hPTEQsCiAgICApCiAgICBweXJvID0gQ2xpZW50KAogICAgICAgICJweXJvIiwKICAgICAgICBhcGlfaWQ9Y29uZi5BUFBfSUQsCiAgICAgICAgYXBpX2hhc2g9Y29uZi5BUElfSEFTSCwKICAgICAgICBib3RfdG9rZW49Y29uZi5CT1RfVE9LRU4sCiAgICAgICAgc2xlZXBfdGhyZXNob2xkPWNvbmYuRlNfVEhSRVNIT0xELAogICAgICAgIHdvcmtlcnM9Y29uZi5XT1JLRVJTLAogICAgKQpleGNlcHQgRXhjZXB0aW9uIGFzIGU6CiAgICBMT0dTLmluZm8oIkVudmlyb25tZW50IHZhcnMgYXJlIG1pc3NpbmchIEtpbmRseSByZWNoZWNrLiIpCiAgICBMT0dTLmluZm8oIkJvdCBpcyBxdWl0aW5nLi4uIikKICAgIExPR1MuaW5mbyhzdHIoZSkpCiAgICBleGl0KDEpCg==').decode('utf-8'))
+#    This file is part of the Encoder distribution.
+#    Copyright (c) 2023 Danish_00, Nubuki-all
+#
+#    This program is free software: you can redistribute it and/or modify
+#    it under the terms of the GNU General Public License as published by
+#    the Free Software Foundation, version 3.
+#
+#    This program is distributed in the hope that it will be useful, but
+#    WITHOUT ANY WARRANTY; without even the implied warranty of
+#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+#    General Public License for more details.
+#
+# License can be found in <
+# https://github.com/Nubuki-all/Enc/blob/main/License> .
+
+import argparse
+import asyncio
+import glob
+import importlib
+import inspect
+import io
+import itertools
+import json
+import logging
+import math
+import os
+import random
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime as dt
+from logging import DEBUG, INFO, basicConfig, getLogger, warning
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+import aiohttp
+from html_telegraph_poster import TelegraphPoster
+from html_telegraph_poster import errors as telegraph_errors
+from pyrogram import Client
+from pyrogram import errors as pyro_errors
+from pyrogram import utils as pyro_utils
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from telethon import Button, TelegramClient, errors, events, functions, types
+from telethon.sessions import StringSession
+from telethon.utils import pack_bot_file_id
+
+aria2p = importlib.import_module("aria" + "2p")
+qbClient = importlib.import_module("qbittor" + "rentapi").Client
+
+from .config import _bot, conf
+
+batch_lock = asyncio.Lock()
+bot_id = conf.BOT_TOKEN.split(":", 1)[0]
+botStartTime = time.time()
+caption_file = "NO_CAPTION"
+ffmpeg_file = "ffmpeg.txt"
+ffmpeg_file2 = "ffmpeg2.txt"
+ffmpeg_file3 = "ffmpeg3.txt"
+ffmpeg_file4 = "ffmpeg4.txt"
+mux_file = "mux.txt"
+filter_file = "filter.txt"
+home_dir = os.getcwd()
+local_cdb = ".crf.pkl"
+local_qdb = ".local_queue.pkl"
+local_qdb2 = ".local_bqueue.pkl"
+local_rdb = ".local_rssdb.pkl"
+local_udb = ".t_users.pkl"
+log_file_name = "Logs.txt"
+parse_file = "NO_PARSE"
+qb_lock = asyncio.Lock()
+queue_lock = asyncio.Lock()
+rename_file = "filters/Auto-rename.txt"
+rss_dict_lock = asyncio.Lock()
+thumb = "thumb.jpg"
+version_file = "version.txt"
+
+try:
+    _bot.repo_branch = (
+        subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"])
+        .decode()
+        .strip()
+        if os.path.exists(".git")
+        else None
+    )
+except Exception:
+    _bot.repo_branch = None
+
+tgp_author = tgp_author_url = None
+if conf.TELEGRAPH_AUTHOR and conf.TELEGRAPH_AUTHOR.split("|")[0].casefold() != "auto":
+    tgp_author = conf.TELEGRAPH_AUTHOR.split("|")[0]
+
+if conf.TELEGRAPH_AUTHOR and len(conf.TELEGRAPH_AUTHOR.split("|")) > 1:
+    if (tgp_author_url := conf.TELEGRAPH_AUTHOR.split("|")[1]).casefold() == "auto":
+        tgp_author_url = None
+
+
+if "|" in conf.RELEASER:
+    release_name = conf.RELEASER.split("|")[0]
+    release_name_b = conf.RELEASER.split("|")[1]
+elif conf.RELEASER.casefold() == "none":
+    release_name = release_name_b = str()
+else:
+    release_name = conf.RELEASER
+    release_name_b = conf.RELEASER
+
+release_name = f"[{release_name.strip()}]" if release_name else str()
+release_name_b = f"[{release_name_b.strip()}]" if release_name_b else str()
+
+
+if os.path.exists(log_file_name):
+    with open(log_file_name, "r+") as f_d:
+        f_d.truncate(0)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    datefmt="%d-%b-%y %H:%M:%S",
+    handlers=[
+        RotatingFileHandler(log_file_name, maxBytes=20971520, backupCount=3),
+        logging.StreamHandler(),
+    ],
+)
+logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
+logging.getLogger("FastTelethon").setLevel(logging.INFO)
+no_verbose = [
+    "telethon.client.updates",
+    "telethon.client.users",
+    "pyrogram.session.session",
+    "pyrogram.connection.connection",
+]
+if _bot.repo_branch == "stable":
+    for item in no_verbose:
+        logging.getLogger(item).setLevel(logging.WARNING)
+logging.getLogger("urllib3").setLevel(logging.INFO)
+LOGS = logging.getLogger(__name__)
+
+
+# pause_types
+cd_pause = "cd_pause"
+dl_pause = "dl_pause"
+id_pause = "id_pause"
+
+# Temp fix for new channels
+pyro_utils.MIN_CHAT_ID = -999999999999
+pyro_utils.MIN_CHANNEL_ID = -100999999999999
+
+if sys.version_info < (3, 10):
+    LOGS.critical("Please use Python 3.10+")
+    exit(1)
+
+
+tgp_client = TelegraphPoster(use_api=True, telegraph_api_url=conf.TELEGRAPH_API)
+
+
+try:
+    tele = TelegramClient(
+        "tele",
+        conf.APP_ID,
+        conf.API_HASH,
+        catch_up=True,
+        flood_sleep_threshold=conf.FS_THRESHOLD,
+    )
+    pyro = Client(
+        "pyro",
+        api_id=conf.APP_ID,
+        api_hash=conf.API_HASH,
+        bot_token=conf.BOT_TOKEN,
+        sleep_threshold=conf.FS_THRESHOLD,
+        workers=conf.WORKERS,
+    )
+except Exception as e:
+    LOGS.info("Environment vars are missing! Kindly recheck.")
+    LOGS.info("Bot is quiting...")
+    LOGS.info(str(e))
+    exit(1)

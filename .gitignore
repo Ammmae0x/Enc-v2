@@ -8,3 +8,5 @@ Logs.txt
 # Environment
 .env
 tele.session
+.pytest_cache/
+.freebuff/

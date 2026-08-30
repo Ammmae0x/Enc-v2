@@ -37,62 +37,47 @@ Optional Mux
   ↓
 Final Validation
   ↓
-Upload (Telegram / TurboViPlay / Both)
+Upload (Telegram / TurboViPlay / DoodStream)
   ↓
-Cleanup
+Safe Retention & Cleanup
 ```
 
-### Upload Modes
+### Multi-Destination Upload Targets
 
-The bot supports three upload destinations configured via `UPLOAD_MODE`:
+The bot delivers validated encoded media to any combination of destinations configured via `UPLOAD_TARGETS`:
 
-#### `telegram` (default)
-Uploads encoded videos to Telegram only. Preserves existing bot behavior.
+- **`telegram`**: Direct streaming upload via Telegram (Pyrogram).
+- **`turbo`**: Remote URL upload to TurboViPlay (`https://api.turboviplay.com/uploadUrl`).
+- **`dood`**: Remote URL upload to DoodStream (`https://doodapi.co/api/upload/url`) with asynchronous background polling.
 
-```
-Encode → Validate → Telegram → Cleanup
-```
+#### Example Target Configurations
+```bash
+# Upload to Telegram only (default)
+UPLOAD_TARGETS=telegram
 
-#### `turbo`
-Uploads encoded videos to TurboViPlay only using streaming upload (bounded RAM).
+# Upload to Telegram and TurboViPlay
+UPLOAD_TARGETS=telegram,turbo
 
-```
-Encode → Validate → TurboViPlay → Cleanup
-```
+# Upload to Telegram and DoodStream
+UPLOAD_TARGETS=telegram,dood
 
-**Requirements:**
-- `TURBO_API_KEY` must be configured
-- TurboViPlay API account
+# Upload to TurboViPlay and DoodStream without Telegram
+UPLOAD_TARGETS=turbo,dood
 
-**Missing API Key:** If `TURBO_API_KEY` is not set when `UPLOAD_MODE=turbo`, **the bot exits with an error on startup**. This is intentional — Turbo mode cannot function without the key.
-
-#### `both`
-Uploads encoded videos to both Telegram and TurboViPlay sequentially using the same encoded file.
-
-```
-Encode once → Validate once → Telegram → TurboViPlay → Cleanup
+# Upload to all three destinations
+UPLOAD_TARGETS=telegram,turbo,dood
 ```
 
-**Features:**
-- No double encoding (single encode, multiple destinations)
-- Independent failure handling (one failure doesn't abort the other)
-- Partial success tracking (upload result per destination)
+*(Legacy `UPLOAD_MODE=telegram|turbo|both` remains fully supported for backward compatibility).*
 
-**Requirements:**
-- `TURBO_API_KEY` must be configured
+#### Temporary Media Gateway Architecture
+When remote upload targets (`turbo` or `dood`) are enabled:
+1. The bot exposes an internal, non-buffering, asynchronous media gateway on `PORT` (default: 8080, Railway dynamic port compatible).
+2. A cryptographically secure, signed URL (`GET /media/{token}/{safe_filename}`) is generated for the validated output file.
+3. The media gateway supports HTTP `Range: bytes=start-end` requests, `206 Partial Content`, and streams chunks directly from disk to keep RAM bounded.
+4. The local file is retained safely until DoodStream finishes its download and TurboViPlay's conservative retention window elapses.
 
-**Missing API Key:** If `TURBO_API_KEY` is not set when `UPLOAD_MODE=both`, the bot prints a warning and **automatically falls back to `telegram` mode**. Telegram upload remains fully functional.
-
-#### Upload Mode Validation Summary
-
-| `UPLOAD_MODE` | `TURBO_API_KEY` | Result |
-|---------------|-----------------|--------|
-| (empty/invalid) | any | Defaults to `telegram` |
-| `telegram` | any | Telegram only |
-| `turbo` | set | TurboViPlay only |
-| `turbo` | missing | **Bot exits with error** |
-| `both` | set | Telegram + TurboViPlay |
-| `both` | missing | Falls back to `telegram` |
+---
 
 ## Configuration
 
@@ -107,43 +92,22 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `BOT_TOKEN` | Telegram bot token from [@BotFather](https://t.me/botfather) |
 | `OWNER` | Space-separated user IDs of bot owners (at least one required) |
 
-### Core Optional Variables
+### Upload & Media Gateway Configuration
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `WORKERS` | int | 2 | Pyrogram worker threads for concurrent handling |
-| `LOG_CHANNEL` | int | 0 | Channel/group ID for bot logs (bot must be admin) |
-| `LOGS_IN_CHANNEL` | bool | False | Send error traces to log channel |
-| `CMD_SUFFIX` | str | "" | Bot only responds to commands ending with this suffix |
-| `LOCK_ON_STARTUP` | bool | False | Start bot in paused state |
-| `ALLOW_ACTION` | bool | True | Show "playing game" action during encoding |
-
-### FFmpeg / Encoding
-
-| Variable | Type | Default | Description |
-|----------|------|---------|-------------|
-| `FFMPEG` | str | *(see below)* | Primary FFmpeg encoding command with `"{}"` placeholders for input/output |
-| `FFMPEG2` | str | None | Secondary encoding preset |
-| `FFMPEG3` | str | None | Tertiary encoding preset |
-| `FFMPEG4` | str | None | Quaternary encoding preset |
-| `MUX_ARGS` | str | None | FFmpeg muxing arguments |
-| `ENCODER` | str | None | Encoder name/tag to include in captions |
-
-**Default FFMPEG command:**
-```bash
-ffmpeg -i "{}" -preset ultrafast -c:v libx265 -crf 27 -map 0:v -c:a aac -map 0:a -c:s copy -map 0:s? "{}"
-```
-
-**Note:** Use `"""{}"""` as placeholders for input (first) and output (second) file paths. Escape quotes if deploying locally.
-
-### Upload Configuration
-
-| Variable | Type | Default | Description |
-|----------|------|---------|-------------|
-| `UPLOAD_MODE` | str | `telegram` | Upload destination: `telegram`, `turbo`, or `both` |
-| `TURBO_API_KEY` | str | None | TurboViPlay API key (**required** when `UPLOAD_MODE` is `turbo` or `both`) |
-| `TURBO_FOLDER_ID` | str | None | TurboViPlay folder ID (optional, uploads to root if not set) |
-| `UPLOAD_AS_VIDEO` | bool | False | Force upload as video (not document) |
+| `UPLOAD_TARGETS` | str | `telegram` | Comma-separated list of upload destinations (`telegram`, `turbo`, `dood`) |
+| `PUBLIC_BASE_URL` | str | None | Externally reachable public URL (e.g. `https://my-app.up.railway.app`) **required** for `turbo` or `dood` |
+| `MEDIA_PORT` | int | 8080 | Port for media gateway HTTP server (automatically inherits `PORT` on Railway) |
+| `MEDIA_TOKEN_TTL_SECONDS` | int | 3600 | Lifetime of signed media access tokens in seconds |
+| `TURBO_API_KEY` | str | None | TurboViPlay API key (**required** if `turbo` is in `UPLOAD_TARGETS`) |
+| `TURBO_FOLDER_NAME` | str | None | TurboViPlay folder name (`nameFolder`) |
+| `TURBO_RETENTION_SECONDS` | int | 1800 | Retention window for local file to allow Turbo remote download (default: 30m) |
+| `DOOD_API_KEY` | str | None | DoodStream API key (**required** if `dood` is in `UPLOAD_TARGETS`) |
+| `DOOD_FOLDER_ID` | str | None | DoodStream target folder ID (`fld_id`) |
+| `DOOD_POLL_INTERVAL_SECONDS` | int | 20 | Polling interval for DoodStream upload status (seconds) |
+| `DOOD_POLL_TIMEOUT_SECONDS` | int | 1800 | Maximum timeout for DoodStream remote download (seconds) |
+| `UPLOAD_AS_VIDEO` | bool | False | Force Telegram upload as video (not document) |
 | `UPLOAD_VIDEO_AS_SPOILER` | bool | False | Mark video uploads as spoiler |
 
 ### Database / Persistence

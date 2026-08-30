@@ -1,4 +1,5 @@
 import os
+import signal
 import shutil
 from pathlib import Path
 
@@ -121,7 +122,18 @@ async def skip(e, skip_jobs=False):
         _bot.cached = False
 
     await e.answer(ans)
-    process.kill()
+    # Kill the entire process group (sh + ffmpeg) to avoid orphaned encoder.
+    # create_subprocess_shell uses start_new_session=True, so the shell and
+    # its children share a process group that we can safely terminate.
+    try:
+        pgid = os.getpgid(process.pid)
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        # Fallback: kill shell directly (may leave orphan ffmpeg)
+        try:
+            process.kill()
+        except (ProcessLookupError, Exception):
+            pass
     # await e.delete()
     # s_remove(dl)
     s_remove(en)

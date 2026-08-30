@@ -4,7 +4,7 @@ from shutil import copy2 as copy_file
 import asyncio
 import time
 
-from bot import mux_file, pyro, tele
+from bot import LOGS, mux_file, pyro, tele
 from bot.config import conf
 from bot.others.exceptions import AlreadyDl
 from bot.startup.before import entime
@@ -29,12 +29,12 @@ from bot.utils.msg_utils import (
     report_encode_status,
     report_failed_download,
 )
-from bot.utils.os_utils import file_exists, info, pos_in_stm, s_remove, size_of
+from bot.utils.os_utils import file_exists, info, pos_in_stm, s_remove, size_of, validate_input_file, validate_output_file, get_file_duration
 from bot.workers.downloaders.dl_helpers import cache_dl
 from bot.workers.downloaders.download import Downloader as downloader
-from bot.workers.encoders.encode import Encoder as encoder
+from bot.workers.encoders.encode import Encoder as encoder, _classify_stderr
 from bot.workers.uploaders.dump import dumpdl
-from bot.workers.uploaders.upload import Uploader as uploader
+from bot.workers.uploaders.coordinator import upload_to_all, UploadStageResult
 
 thumb2 = "thumb2.jpg"
 
@@ -42,16 +42,18 @@ thumb2 = "thumb2.jpg"
 async def another(text, title, epi, sea, metadata, dl):
     a_auto_disp = "-disposition:a auto"
     s_auto_disp = "-disposition:s auto"
-    a_pos_in_stm, s_pos_in_stm = await pos_in_stm(dl)
+    _stm_result = await pos_in_stm(dl)
+    a_pos_in_stm = _stm_result[0] if _stm_result else None
+    s_pos_in_stm = _stm_result[1] if _stm_result else None
 
     if title:
         if "This Episode" in text:
-            info = title
+            ep_info = title
             if epi:
-                info = f"Episode {epi} of {title}"
+                ep_info = f"Episode {epi} of {title}"
             if sea:
-                info += f" Season {sea}"
-            text = text.replace(f"This Episode", info)
+                ep_info += f" Season {sea}"
+            text = text.replace(f"This Episode", ep_info)
 
     if "Fileinfo" in text:
         text = text.replace(f"Fileinfo", metadata)
@@ -156,11 +158,23 @@ async def thing():
             if len(queue) == queue_no:
                 break
             await asyncio.sleep(10)
-        queue_id = list(queue.keys())[0]
+        # Guard against race: queue may have been emptied between stability check and access
+        if not queue:
+            await asyncio.sleep(1.5)
+            return
+        _keys = list(queue.keys())
+        if not _keys:
+            await asyncio.sleep(1.5)
+            return
+        queue_id = _keys[0]
         chat_id, msg_id = queue_id
         download = None
         log_channel = conf.LOG_CHANNEL
-        name, u_msg, v_f = list(queue.values())[0]
+        _vals = list(queue.values())
+        if not _vals or queue_id not in queue:
+            await asyncio.sleep(1.5)
+            return
+        name, u_msg, v_f = _vals[0]
         v, f, m, n, au = v_f
         ani = au[0]
         einfo.uri = au[1]
@@ -319,6 +333,26 @@ async def thing():
         _set = time.time()
         einfo.current = file_name
         einfo._current = name
+
+        # Validate input file before expensive encode
+        is_valid, val_err = await validate_input_file(dl)
+        if not is_valid:
+            LOGS.error(f"[thing] Input validation failed: {val_err}")
+            try:
+                if op:
+                    await op.edit(f"`Input validation failed: {val_err}`")
+                await msg_p.edit(f"`Input validation failed: {val_err}`")
+            except Exception:
+                pass
+            skip(queue_id)
+            mark_file_as_done(einfo.select, queue_id)
+            await save2db()
+            await save2db("batches")
+            return
+
+        # Capture input duration for output validation later
+        input_duration = await get_file_duration(dl)
+
         cmd = ffmpeg.format(dl, out)
         encode = encoder(_id, sender, msg_t, op, True)
         # await mssg_r.edit("`Waiting For Encoding To Complete`")
@@ -337,6 +371,14 @@ async def thing():
             exe_prefix=ffmpeg.split(maxsplit=1)[0],
         )
         if encode.process.returncode != 0:
+            # Classify the FFmpeg error for diagnostics
+            stderr_text = encode.get_stderr_text() if hasattr(encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
+            err_type, err_detail = _classify_stderr(stderr_text)
+            LOGS.error(
+                f"[thing] ENCODE FAILED | rc={encode.process.returncode} | "
+                f"type={err_type} | detail={err_detail} | "
+                f"input={dl} | output={out} | cmd_prefix={ffmpeg.split(maxsplit=1)[0]}"
+            )
             s_remove(out)
             skip(queue_id)
             mark_file_as_done(einfo.select, queue_id)
@@ -346,6 +388,26 @@ async def thing():
             return
         eet = time.time()
         etime = tf(eet - _set)
+
+        # Validate output file before proceeding to mux/upload
+        out_valid, out_err = await validate_output_file(out, dl, input_duration)
+        if not out_valid:
+            LOGS.error(f"[thing] Output validation failed: {out_err}")
+            stderr_summary = encode.get_stderr_text()[-500:] if hasattr(encode, 'get_stderr_text') else ''
+            if stderr_summary:
+                LOGS.error(f"[thing] FFmpeg stderr tail: {stderr_summary}")
+            try:
+                if op:
+                    await op.edit(f"`Output validation failed: {out_err}`")
+                await msg_p.edit(f"`Output validation failed: {out_err}`")
+            except Exception:
+                pass
+            s_remove(out)
+            skip(queue_id)
+            mark_file_as_done(einfo.select, queue_id)
+            await save2db()
+            await save2db("batches")
+            return
 
         await asyncio.sleep(3)
         await enpause(msg_p)
@@ -388,6 +450,13 @@ async def thing():
                 log_msg=op,
             )
             if encode.process.returncode != 0:
+                mux_stderr_text = encode.get_stderr_text() if hasattr(encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
+                mux_err_type, mux_err_detail = _classify_stderr(mux_stderr_text)
+                LOGS.error(
+                    f"[thing] MUX FAILED | rc={encode.process.returncode} | "
+                    f"type={mux_err_type} | detail={mux_err_detail} | "
+                    f"input={o_out} | output={_out}"
+                )
                 s_remove(out, _out)
                 skip(queue_id)
                 mark_file_as_done(einfo.select, queue_id)
@@ -400,6 +469,25 @@ async def thing():
             s_remove(_out)
             emt = time.time()
             mtime = tf(emt - smt)
+
+        # Final validation: validate the file that will actually be uploaded.
+        # If mux was performed, this validates the muxed output.
+        # If no mux, this re-validates the encode output.
+        final_valid, final_err = await validate_output_file(out, dl, input_duration)
+        if not final_valid:
+            LOGS.error(f"[thing] FINAL OUTPUT VALIDATION FAILED: {final_err}")
+            try:
+                if op:
+                    await op.edit(f"`Final output validation failed: {final_err}`")
+                await msg_p.edit(f"`Final output validation failed: {final_err}`")
+            except Exception:
+                pass
+            s_remove(out)
+            skip(queue_id)
+            mark_file_as_done(einfo.select, queue_id)
+            await save2db()
+            await save2db("batches")
+            return
 
         sut = time.time()
         fname = path_split(out)[1]
@@ -414,15 +502,27 @@ async def thing():
             p_file=param_file,
         )
         await op.edit(f"`Uploading…` `{out}`") if op else None
-        upload = uploader(sender_id, _id)
-        up = await upload.start(msg_t.chat_id, out, msg_p, thumb2, pcap, message)
-        if upload.is_cancelled:
-            m = f"`Upload of {out} was cancelled`"
-            if sender_id != upload.canceller:
-                canceller = await pyro.get_users(upload.canceller)
-                # m += f"by [{canceller.first_name}](tg://user?id={upload.canceller})"
-                m += f"by {canceller.mention()}"
-            m += "!"
+
+        # --- Multi-destination upload via coordinator ---
+        upload_stage = await upload_to_all(
+            filepath=out,
+            chat_id=msg_t.chat_id,
+            reply_msg=msg_p,
+            thumb=thumb2,
+            caption=pcap,
+            message=message,
+            sender_id=sender_id,
+            _id=_id,
+            title=name,
+        )
+        eut = time.time()
+        utime = tf(eut - sut)
+
+        # Check if Telegram upload was cancelled
+        tg_result = upload_stage.telegram
+        if tg_result and not tg_result.success and tg_result.error == "Upload was cancelled":
+            # Preserve original cancellation behavior
+            m = f"`Upload of {out} was cancelled!`"
             await msg_p.edit(m)
             if op:
                 await op.edit(m)
@@ -432,12 +532,40 @@ async def thing():
             await save2db("batches")
             s_remove(thumb2, out)
             return
-        eut = time.time()
-        utime = tf(eut - sut)
+
+        # Get the Telegram message object for subsequent operations (copy, forward, reply)
+        up = tg_result.message if tg_result and tg_result.success else None
+
+        # Log upload stage summary
+        LOGS.info(f"[thing] {upload_stage.summary}")
+
+        # If no destination succeeded, fail the job
+        if not upload_stage.overall_success:
+            _errors = []
+            if tg_result and not tg_result.success:
+                _errors.append(f"Telegram: {tg_result.error}")
+            tr_result = upload_stage.turbo
+            if tr_result and not tr_result.success:
+                _errors.append(f"Turbo: {tr_result.error}")
+            _err_detail = "; ".join(_errors) if _errors else "unknown"
+            LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
+            try:
+                await msg_p.edit(f"`Upload failed: {_err_detail}`")
+                if op:
+                    await op.edit(f"`Upload failed: {_err_detail}`")
+            except Exception:
+                pass
+            skip(queue_id)
+            mark_file_as_done(einfo.select, queue_id)
+            await save2db()
+            await save2db("batches")
+            s_remove(thumb2, out)
+            return
 
         await msg_p.delete()
         await op.delete() if op else None
-        await up.copy(chat_id=log_channel) if op else None
+        if up:
+            await up.copy(chat_id=log_channel) if op else None
 
         org_s = size_of(dl)
         out_s = size_of(out)
@@ -447,31 +575,60 @@ async def thing():
 
         text = str()
         mi = ejob.sminfo = await info(dl) if not ejob.sminfo else ejob.sminfo
-        forward_task = asyncio.create_task(
-            forward_(name, out, up, mi, f, ani, n, param_file)
-        )
+        forward_task = None
+        if up:
+            forward_task = asyncio.create_task(
+                forward_(name, out, up, mi, f, ani, n, param_file)
+            )
+
+        # Build upload stats (Turbo info if available)
+        turbo_info = ""
+        if upload_stage.turbo and upload_stage.turbo.success:
+            _ti = upload_stage.turbo
+            turbo_stats = []
+            if _ti.video_id:
+                turbo_stats.append(f"video_id: `{_ti.video_id}`")
+            if _ti.slug:
+                turbo_stats.append(f"slug: `{_ti.slug}`")
+            if turbo_stats:
+                turbo_info = f"\n\n**TurboViPlay:**\n" + "\n".join(turbo_stats)
 
         text += f"**Source:** `[{rlsgrp}]`"
         if mi:
             text += f"\n\nMediainfo: **[(Source)]({mi})**"
-        mi_msg = await up.reply(
-            text,
-            disable_web_page_preview=True,
-            quote=True,
-        )
-        await mi_msg.copy(chat_id=log_channel) if op else None
+        if up:
+            mi_msg = await up.reply(
+                text,
+                disable_web_page_preview=True,
+                quote=True,
+            )
+            await mi_msg.copy(chat_id=log_channel) if op else None
 
-        st_msg = await up.reply(
-            f"**Encode Stats:**\n\nOriginal Size: "
-            f"`{hbs(org_s)}`\nEncoded Size: `{hbs(out_s)}`\n"
-            f"Encoded Percentage: `{per}`\n\n"
-            f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
-            f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`",
-            disable_web_page_preview=True,
-            quote=True,
-        )
-        await st_msg.copy(chat_id=log_channel) if op else None
-        await forward_task
+            st_msg = await up.reply(
+                f"**Encode Stats:**\n\nOriginal Size: "
+                f"`{hbs(org_s)}`\nEncoded Size: `{hbs(out_s)}`\n"
+                f"Encoded Percentage: `{per}`\n\n"
+                f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
+                f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{turbo_info}",
+                disable_web_page_preview=True,
+                quote=True,
+            )
+            await st_msg.copy(chat_id=log_channel) if op else None
+            await forward_task
+        else:
+            # Turbo-only mode: log stats to LOG_CHANNEL via op if available
+            if op:
+                try:
+                    _stats_text = (
+                        f"**Encode Stats:**\n\nOriginal Size: `{hbs(org_s)}`\n"
+                        f"Encoded Size: `{hbs(out_s)}`\n"
+                        f"Encoded Percentage: `{per}`\n\n"
+                        f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
+                        f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{turbo_info}"
+                    )
+                    await op.reply(_stats_text, disable_web_page_preview=True)
+                except Exception:
+                    pass
 
         skip(queue_id)
         mark_file_as_done(einfo.select, queue_id)
@@ -480,15 +637,59 @@ async def thing():
         s_remove(thumb2)
         s_remove(out)
 
-    except Exception:
+    except Exception as _exc:
+        import traceback as _tb
+        _tb_str = _tb.format_exc()
         await logger(Exception)
-        error = (
-            "Due to an unknown error "
-            "bot has been paused indefinitely\n"
-            "check logs for more info."
-        )
-        l_msg = await bc_msg(error)
-        entime.pause_indefinitely(l_msg)
+        # Classify error: only pause on truly critical/fatal errors.
+        # For transient errors (network, Telegram API, etc.) skip the job and continue.
+        _exc_lower = str(_exc).lower()
+        _critical = any(x in _exc_lower for x in [
+            'pickle', 'database', 'mongodb',
+            'permission denied', 'memoryerror',
+            'out of memory', 'cannot allocate',
+        ])
+        # Always attempt cleanup regardless of critical/non-critical.
+        # Use try/except around cleanup so a failure in cleanup does not
+        # hide the original exception.
+        try:
+            # Clean up any partially-encoded output file
+            if 'out' in dir() and out:
+                s_remove(out)
+            # Clean up mux intermediate file if present
+            if '_out' in dir() and _out:
+                s_remove(_out)
+        except Exception:
+            pass
+        try:
+            # Update queue state — guard against variables not yet defined
+            _q_id = queue_id if 'queue_id' in dir() else None
+            _e_id = _id if '_id' in dir() else None
+            if _q_id is not None:
+                skip(_q_id)
+            if 'einfo' in dir() and einfo.select is not None:
+                mark_file_as_done(einfo.select, _q_id)
+            if _e_id and 'e_cancel' in dir():
+                e_cancel().pop(_e_id)
+            await save2db()
+            await save2db("batches")
+        except Exception:
+            pass
+        if _critical:
+            LOGS.error(
+                f"[thing] CRITICAL error: {type(_exc).__name__}: {_exc}\n"
+                f"Traceback: {_tb_str}"
+            )
+            error = (
+                f"Critical error in encoding pipeline:\n"
+                f"`{type(_exc).__name__}: {_exc}`\n"
+                "Bot has been paused. Use /pause to unpause."
+            )
+            l_msg = await bc_msg(error)
+            entime.pause_indefinitely(l_msg)
+        else:
+            LOGS.error(f"[thing] Non-critical error: {type(_exc).__name__}: {_exc}")
+            LOGS.error(f"[thing] Traceback: {_tb_str}")
 
     finally:
         einfo.reset()

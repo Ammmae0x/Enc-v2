@@ -13,7 +13,6 @@ from unittest.mock import patch, AsyncMock
 
 from bot.config import conf
 from bot.workers.uploaders.turbo import upload_to_turbo_direct
-from bot.workers.uploaders.dood import upload_to_dood_direct
 
 
 @pytest.fixture
@@ -61,9 +60,8 @@ async def test_turbo_file_closed_on_success(start_server, temp_sample_file):
                 break
             await part.read()
         return web.json_response({
-            "msg": "OK",
-            "status": 200,
-            "result": [{"filecode": "turbo_safe_1", "title": "video.mp4"}],
+            "videoID": "turbo_safe_1",
+            "title": "video.mp4",
         })
 
     app.router.add_get("/uploadserver", handle_server)
@@ -97,8 +95,6 @@ async def test_turbo_file_closed_on_4xx(start_server, temp_sample_file):
 
     async def handle_server(request):
         return web.json_response({
-            "msg": "OK",
-            "status": 200,
             "result": f"http://{request.host}/upload_receiver",
         })
 
@@ -136,8 +132,6 @@ async def test_turbo_file_closed_on_timeout(start_server, temp_sample_file):
 
     async def handle_server(request):
         return web.json_response({
-            "msg": "OK",
-            "status": 200,
             "result": f"http://{request.host}/upload_receiver",
         })
 
@@ -171,15 +165,13 @@ async def test_turbo_file_closed_on_timeout(start_server, temp_sample_file):
 
 
 @pytest.mark.asyncio
-async def test_dood_fresh_file_handle_per_retry(start_server, temp_sample_file):
+async def test_turbo_fresh_file_handle_per_retry(start_server, temp_sample_file):
     app = web.Application()
     attempts = 0
 
     async def handle_server(request):
         return web.json_response({
-            "msg": "OK",
-            "status": 200,
-            "result": f"http://{request.host}/dood_receiver",
+            "result": f"http://{request.host}/upload_receiver",
         })
 
     async def handle_upload(request):
@@ -188,13 +180,12 @@ async def test_dood_fresh_file_handle_per_retry(start_server, temp_sample_file):
         if attempts < 2:
             return web.Response(text="Server Error", status=500)
         return web.json_response({
-            "msg": "OK",
-            "status": 200,
-            "result": [{"filecode": "dood_retry_code", "title": "video.mp4"}],
+            "videoID": "turbo_retry_code",
+            "title": "video.mp4",
         })
 
-    app.router.add_get("/api/upload/server", handle_server)
-    app.router.add_post("/dood_receiver", handle_upload)
+    app.router.add_get("/uploadserver", handle_server)
+    app.router.add_post("/upload_receiver", handle_upload)
     base_url = await start_server(app)
 
     opened_handles = []
@@ -205,11 +196,11 @@ async def test_dood_fresh_file_handle_per_retry(start_server, temp_sample_file):
         opened_handles.append(fh)
         return fh
 
-    with patch.object(conf, "DOOD_API_KEY", "key"), \
+    with patch.object(conf, "TURBO_API_KEY", "key"), \
          patch("builtins.open", side_effect=tracking_open), \
          patch("asyncio.sleep", new_callable=AsyncMock):
 
-        res = await upload_to_dood_direct(
+        res = await upload_to_turbo_direct(
             filepath=temp_sample_file,
             api_base=base_url,
         )

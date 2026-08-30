@@ -37,7 +37,7 @@ Optional Mux
   ↓
 Final Validation
   ↓
-Upload (Telegram / TurboViPlay / DoodStream)
+Upload (Telegram / TurboViPlay)
   ↓
 Safe Retention & Cleanup
 ```
@@ -48,7 +48,6 @@ The bot delivers validated encoded media directly to any combination of destinat
 
 - **`telegram`**: Direct streaming upload via Telegram (Pyrogram).
 - **`turbo`**: Direct Web Upload to TurboViPlay (multipart/form-data via dynamically discovered upload server).
-- **`dood`**: Direct Local Upload to DoodStream (multipart/form-data via dynamically discovered upload server).
 
 #### Example Target Configurations
 ```bash
@@ -58,14 +57,8 @@ UPLOAD_TARGETS=telegram
 # Upload to Telegram and TurboViPlay
 UPLOAD_TARGETS=telegram,turbo
 
-# Upload to Telegram and DoodStream
-UPLOAD_TARGETS=telegram,dood
-
-# Upload to TurboViPlay and DoodStream without Telegram
-UPLOAD_TARGETS=turbo,dood
-
-# Upload to all three destinations
-UPLOAD_TARGETS=telegram,turbo,dood
+# Upload to TurboViPlay only
+UPLOAD_TARGETS=turbo
 ```
 
 *(Legacy `UPLOAD_MODE=telegram|turbo|both` remains fully supported for backward compatibility).*
@@ -96,11 +89,9 @@ All configuration is handled via environment variables. For local/VPS deployment
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `UPLOAD_TARGETS` | str | `telegram` | Comma-separated list of upload destinations (`telegram`, `turbo`, `dood`) |
+| `UPLOAD_TARGETS` | str | `telegram` | Comma-separated list of upload destinations (`telegram`, `turbo`) |
 | `TURBO_API_KEY` | str | None | TurboViPlay API key (**required** if `turbo` is in `UPLOAD_TARGETS`) |
 | `TURBO_FOLDER_ID` | str | None | TurboViPlay folder ID / name |
-| `DOOD_API_KEY` | str | None | DoodStream API key (**required** if `dood` is in `UPLOAD_TARGETS`) |
-| `DOOD_FOLDER_ID` | str | None | DoodStream target folder ID (`fld_id`) |
 | `UPLOAD_AS_VIDEO` | bool | False | Force Telegram upload as video (not document) |
 | `UPLOAD_VIDEO_AS_SPOILER` | bool | False | Mark video uploads as spoiler |
 

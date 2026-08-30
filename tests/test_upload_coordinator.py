@@ -13,7 +13,6 @@ from bot.workers.uploaders.coordinator import (
     UploadResult,
     upload_to_all,
 )
-from bot.workers.uploaders.dood import DoodUploadResult
 from bot.workers.uploaders.turbo import TurboUploadResult
 
 
@@ -62,7 +61,6 @@ async def test_coordinator_telegram_only(temp_output_file, mock_tg_msg):
         assert stage.overall_status == "SUCCESS"
         assert stage.telegram is not None and stage.telegram.success is True
         assert stage.turbo is None
-        assert stage.dood is None
         assert mock_tg.call_count == 1
 
 
@@ -95,47 +93,13 @@ async def test_coordinator_turbo_only(temp_output_file, mock_tg_msg):
         assert stage.telegram is None
         assert stage.turbo is not None and stage.turbo.success is True
         assert stage.turbo.video_id == "turbo_id_123"
-        assert stage.dood is None
 
 
 @pytest.mark.asyncio
-async def test_coordinator_dood_only(temp_output_file, mock_tg_msg):
-    with patch.object(conf, "UPLOAD_TARGETS", ["dood"]), \
-         patch("bot.workers.uploaders.coordinator.upload_to_dood_direct", new_callable=AsyncMock) as mock_dood:
-
-        mock_dood.return_value = DoodUploadResult(
-            success=True,
-            state="SUCCESS",
-            filecode="dood_code_456",
-            download_url="https://dood.to/d/dood_code_456",
-            title="video.mp4",
-        )
-
-        stage = await upload_to_all(
-            filepath=temp_output_file,
-            chat_id=123,
-            reply_msg=mock_tg_msg,
-            thumb="thumb.jpg",
-            caption="test_caption",
-            message=mock_tg_msg,
-            sender_id=777,
-            _id="job_3",
-        )
-
-        assert stage.overall_success is True
-        assert stage.overall_status == "SUCCESS"
-        assert stage.telegram is None
-        assert stage.turbo is None
-        assert stage.dood is not None and stage.dood.success is True
-        assert stage.dood.filecode == "dood_code_456"
-
-
-@pytest.mark.asyncio
-async def test_coordinator_all_three_destinations(temp_output_file, mock_tg_msg):
-    with patch.object(conf, "UPLOAD_TARGETS", ["telegram", "turbo", "dood"]), \
+async def test_coordinator_both_telegram_and_turbo(temp_output_file, mock_tg_msg):
+    with patch.object(conf, "UPLOAD_TARGETS", ["telegram", "turbo"]), \
          patch("bot.workers.uploaders.coordinator._upload_telegram", new_callable=AsyncMock) as mock_tg, \
-         patch("bot.workers.uploaders.coordinator.upload_to_turbo_direct", new_callable=AsyncMock) as mock_turbo, \
-         patch("bot.workers.uploaders.coordinator.upload_to_dood_direct", new_callable=AsyncMock) as mock_dood:
+         patch("bot.workers.uploaders.coordinator.upload_to_turbo_direct", new_callable=AsyncMock) as mock_turbo:
 
         mock_tg.return_value = UploadResult(
             destination="telegram",
@@ -147,12 +111,6 @@ async def test_coordinator_all_three_destinations(temp_output_file, mock_tg_msg)
             success=True,
             state="SUCCESS",
             video_id="turbo_111",
-            title="video.mp4",
-        )
-        mock_dood.return_value = DoodUploadResult(
-            success=True,
-            state="SUCCESS",
-            filecode="dood_222",
             title="video.mp4",
         )
 
@@ -171,16 +129,14 @@ async def test_coordinator_all_three_destinations(temp_output_file, mock_tg_msg)
         assert stage.overall_status == "SUCCESS"
         assert stage.telegram.success is True
         assert stage.turbo.success is True
-        assert stage.dood.success is True
 
 
 @pytest.mark.asyncio
 async def test_coordinator_failure_isolation(temp_output_file, mock_tg_msg):
-    # Telegram succeeds, Turbo fails, Dood succeeds -> overall PARTIAL_SUCCESS
-    with patch.object(conf, "UPLOAD_TARGETS", ["telegram", "turbo", "dood"]), \
+    # Telegram succeeds, Turbo fails -> overall PARTIAL_SUCCESS
+    with patch.object(conf, "UPLOAD_TARGETS", ["telegram", "turbo"]), \
          patch("bot.workers.uploaders.coordinator._upload_telegram", new_callable=AsyncMock) as mock_tg, \
-         patch("bot.workers.uploaders.coordinator.upload_to_turbo_direct", new_callable=AsyncMock) as mock_turbo, \
-         patch("bot.workers.uploaders.coordinator.upload_to_dood_direct", new_callable=AsyncMock) as mock_dood:
+         patch("bot.workers.uploaders.coordinator.upload_to_turbo_direct", new_callable=AsyncMock) as mock_turbo:
 
         mock_tg.return_value = UploadResult(
             destination="telegram",
@@ -192,12 +148,6 @@ async def test_coordinator_failure_isolation(temp_output_file, mock_tg_msg):
             success=False,
             state="FAILED",
             error="Turbo server down",
-        )
-        mock_dood.return_value = DoodUploadResult(
-            success=True,
-            state="SUCCESS",
-            filecode="dood_isolated_333",
-            title="video.mp4",
         )
 
         stage = await upload_to_all(
@@ -215,5 +165,4 @@ async def test_coordinator_failure_isolation(temp_output_file, mock_tg_msg):
         assert stage.overall_status == "PARTIAL_SUCCESS"
         assert stage.telegram.success is True
         assert stage.turbo.success is False
-        assert stage.dood.success is True
         assert "Reason: Turbo server down" in stage.summary

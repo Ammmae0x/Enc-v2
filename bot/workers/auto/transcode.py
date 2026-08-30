@@ -597,9 +597,6 @@ async def thing():
             tr_result = upload_stage.turbo
             if tr_result and not tr_result.success:
                 _errors.append(f"Turbo: {tr_result.error}")
-            dd_result = upload_stage.dood
-            if dd_result and not dd_result.success:
-                _errors.append(f"Dood: {dd_result.error}")
             _err_detail = "; ".join(_errors) if _errors else "unknown"
             LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
             try:
@@ -634,7 +631,7 @@ async def thing():
                 forward_(name, out, up, mi, f, ani, n, param_file)
             )
 
-        # Build upload stats (Turbo & Dood info if available)
+        # Build upload stats (Turbo info if available)
         remote_info = ""
         if upload_stage.turbo and upload_stage.turbo.success:
             _ti = upload_stage.turbo
@@ -642,13 +639,6 @@ async def thing():
             if _ti.video_id:
                 turbo_stats.append(f"video_id: `{_ti.video_id}`")
             remote_info += f"\n\n**TurboViPlay:**\n" + "\n".join(turbo_stats)
-
-        if upload_stage.dood and upload_stage.dood.success:
-            _di = upload_stage.dood
-            dood_stats = [f"Status: `{_di.state}`"]
-            if _di.filecode:
-                dood_stats.append(f"filecode: `{_di.filecode}`")
-            remote_info += f"\n\n**DoodStream:**\n" + "\n".join(dood_stats)
 
         text += f"**Source:** `[{rlsgrp}]`"
         if mi:

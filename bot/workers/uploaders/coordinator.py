@@ -4,7 +4,6 @@ UploadCoordinator — orchestrates direct multi-destination delivery of validate
 Supports destinations in any combination:
   - telegram: Direct streaming upload via Pyrogram
   - turbo: Direct Web Upload via TurboViPlay API (streamed multipart/form-data)
-  - dood: Direct Local Upload via DoodStream API (streamed multipart/form-data)
 
 Guarantees:
   1. Single encoding/muxing work is reused across all destinations.
@@ -15,15 +14,11 @@ Guarantees:
 """
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Optional
 
 from bot import LOGS
 from bot.config import conf
-from bot.workers.uploaders.dood import (
-    DoodUploadResult,
-    upload_to_dood_direct,
-)
 from bot.workers.uploaders.turbo import (
     TurboUploadResult,
     upload_to_turbo_direct,
@@ -42,9 +37,6 @@ class UploadResult:
     video_id: Optional[str] = None
     slug: Optional[str] = None
     turbo_title: Optional[str] = None
-    # Dood
-    filecode: Optional[str] = None
-    download_url: Optional[str] = None
     # Errors & Diagnostics
     error: Optional[str] = None
     retryable: bool = False
@@ -54,17 +46,16 @@ class UploadResult:
 class UploadStageResult:
     telegram: Optional[UploadResult] = None
     turbo: Optional[UploadResult] = None
-    dood: Optional[UploadResult] = None
 
     @property
     def overall_success(self) -> bool:
         """True if at least one enabled destination succeeded."""
-        results = [r for r in (self.telegram, self.turbo, self.dood) if r is not None]
+        results = [r for r in (self.telegram, self.turbo) if r is not None]
         return any(r.success for r in results)
 
     @property
     def overall_status(self) -> str:
-        results = [r for r in (self.telegram, self.turbo, self.dood) if r is not None]
+        results = [r for r in (self.telegram, self.turbo) if r is not None]
         if not results:
             return "FAILED"
 
@@ -95,14 +86,6 @@ class UploadStageResult:
                     lines.append(f"    video_id: {self.turbo.video_id}")
             elif self.turbo.error:
                 lines.append(f"    Reason: {self.turbo.error}")
-
-        if self.dood:
-            icon = "✅" if self.dood.success else "❌"
-            lines.append(f"  DoodStream: {icon} ({self.dood.state})")
-            if self.dood.filecode:
-                lines.append(f"    filecode: {self.dood.filecode}")
-            if not self.dood.success and self.dood.error:
-                lines.append(f"    Reason: {self.dood.error}")
 
         return "\n".join(lines)
 
@@ -157,10 +140,6 @@ async def upload_to_all(
     # Destination 2: TurboViPlay direct Web Upload
     if "turbo" in targets:
         stage.turbo = await _upload_turbo(filepath, title, _id)
-
-    # Destination 3: DoodStream direct Local Upload
-    if "dood" in targets:
-        stage.dood = await _upload_dood(filepath, title, _id)
 
     LOGS.info(f"[coordinator] Finished direct uploads | status={stage.overall_status}")
     return stage
@@ -229,35 +208,6 @@ async def _upload_turbo(
         LOGS.error(f"[coordinator] TURBO DIRECT UPLOAD EXCEPTION | {_err_str}")
         return UploadResult(
             destination="turbo",
-            success=False,
-            state="FAILED",
-            error=_err_str,
-            retryable=True,
-        )
-
-
-async def _upload_dood(
-    filepath: str,
-    title: Optional[str],
-    _id: str,
-) -> UploadResult:
-    """Perform direct multipart Local Upload to DoodStream."""
-    try:
-        res: DoodUploadResult = await upload_to_dood_direct(filepath=filepath, title=title)
-        return UploadResult(
-            destination="dood",
-            success=res.success,
-            state=res.state,
-            filecode=res.filecode,
-            download_url=res.download_url,
-            error=res.error,
-            retryable=res.retryable,
-        )
-    except Exception as exc:
-        _err_str = str(exc)
-        LOGS.error(f"[coordinator] DOOD DIRECT UPLOAD EXCEPTION | {_err_str}")
-        return UploadResult(
-            destination="dood",
             success=False,
             state="FAILED",
             error=_err_str,

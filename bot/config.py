@@ -104,7 +104,7 @@ class Config:
             legacy_upload_mode = config("UPLOAD_MODE", default="telegram", cast=str).strip().lower()
 
             if raw_upload_targets:
-                # Comma-separated list: "telegram,turbo,dood"
+                # Comma-separated list: "telegram,turbo"
                 parsed_targets = [
                     t.strip().lower() for t in raw_upload_targets.split(",") if t.strip()
                 ]
@@ -112,7 +112,7 @@ class Config:
                 seen = set()
                 targets = []
                 for t in parsed_targets:
-                    if t in ("telegram", "turbo", "dood") and t not in seen:
+                    if t in ("telegram", "turbo") and t not in seen:
                         seen.add(t)
                         targets.append(t)
                 self.UPLOAD_TARGETS = targets if targets else ["telegram"]
@@ -141,15 +141,9 @@ class Config:
             )
             self.TURBO_FOLDER_NAME = self.TURBO_FOLDER_ID  # Backward compatibility alias
 
-            # DoodStream Direct Local Upload Config
-            self.DOOD_API_KEY = config("DOOD_API_KEY", default=None)
-            self.DOOD_FOLDER_ID = config("DOOD_FOLDER_ID", default=None)
-
             # Validation & Diagnostics
             if "turbo" in self.UPLOAD_TARGETS and not self.TURBO_API_KEY:
                 print("WARNING: 'turbo' is in UPLOAD_TARGETS but TURBO_API_KEY is not set.")
-            if "dood" in self.UPLOAD_TARGETS and not self.DOOD_API_KEY:
-                print("WARNING: 'dood' is in UPLOAD_TARGETS but DOOD_API_KEY is not set.")
 
         except Exception:
             print("Environment vars Missing; or")

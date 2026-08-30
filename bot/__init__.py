@@ -131,9 +131,10 @@ no_verbose = [
     "telethon.client.updates",
     "telethon.client.users",
     "pyrogram.session.session",
+    "pyrogram.session.auth",
     "pyrogram.connection.connection",
 ]
-if _bot.repo_branch == "stable":
+if not conf.DEV:
     for item in no_verbose:
         logging.getLogger(item).setLevel(logging.WARNING)
 logging.getLogger("urllib3").setLevel(logging.INFO)

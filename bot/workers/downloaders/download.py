@@ -172,6 +172,7 @@ class Downloader:
                         await e.edit(media_mssg)
                     except Exception:
                         pass
+                LOGS.info(f"[download] Starting Telegram media download | file={os.path.basename(dl)}")
                 download_task = await pyro.download_media(
                     message=message,
                     file_name=dl,
@@ -179,20 +180,25 @@ class Downloader:
                     progress_args=(pyro, media_mssg, e, ttt),
                 )
             else:
+                LOGS.info(f"[download] Starting Telegram media download from file object | file={os.path.basename(dl)}")
                 download_task = await pyro.download_media(
                     message=file,
                     file_name=dl,
                 )
             if self.is_cancelled:
+                LOGS.info(f"[download] Download cancelled by user | file={os.path.basename(dl)}")
                 await self.clean_download()
                 self.un_register()
                 return None
             if not download_task or not file_exists(download_task) or os.path.getsize(download_task) == 0:
                 if not self.is_cancelled:
                     self.download_error = self.download_error or "Telegram download failed or timed out."
+                LOGS.warning(f"[download] Download incomplete or empty | file={os.path.basename(dl)} | error={self.download_error}")
                 await self.clean_download()
                 self.un_register()
                 return None
+            dl_size = os.path.getsize(download_task)
+            LOGS.info(f"[download] Telegram media download complete | file={os.path.basename(dl)} | size={hbs(dl_size)}")
             await self.wait()
             if self.is_cancelled:
                 await self.clean_download()
@@ -201,6 +207,7 @@ class Downloader:
 
         except pyro_errors.BadRequest as err:
             self.download_error = f"Telegram BadRequest: {err}"
+            LOGS.warning(f"[download] BadRequest from Telegram API: {err}")
             self.un_register()
             await logger(Exception)
             return None

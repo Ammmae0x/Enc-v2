@@ -6,7 +6,7 @@ from bot.config import conf
 from bot.fun.emojis import enhearts, enmoji, enmoji2
 from bot.utils.bot_utils import code, decode, hbs, time_formatter
 from bot.utils.log_utils import logger
-from bot.utils.os_utils import file_exists, get_video_thumbnail
+from bot.utils.os_utils import file_exists, get_video_metadata, get_video_thumbnail, prepare_thumbnail
 
 
 class Uploader:
@@ -41,10 +41,11 @@ class Uploader:
             async with tele.action(from_user_id, "file"):
                 await reply.edit("🔺Uploading🔺")
                 self.time = u_start = time.time()
+                final_thumb = await prepare_thumbnail(filepath, thum=thum) if thum else None
                 s = await message.reply_document(
                     document=filepath,
                     quote=True,
-                    thumb=thum,
+                    thumb=final_thumb or thum,
                     caption=caption,
                     progress=self.progress_for_pyrogram,
                     progress_args=(
@@ -79,18 +80,19 @@ class Uploader:
     async def upload_video(
         self, caption, filepath, fm, from_user_id, message, reply, thum
     ):
-        thum = "thumb2.jpg" if not thum or thum == thumb else thum
-        out = await get_video_thumbnail(filepath, thum, with_dur=True)
-        thum, dur = out if len(out) > 1 else (out, 0)
+        dur, width, height = await get_video_metadata(filepath)
+        final_thumb = await prepare_thumbnail(filepath, thum=thum, duration=dur)
         async with tele.action(from_user_id, "file"):
             await reply.edit("🔺Uploading🔺")
             self.time = u_start = time.time()
             s = await message.reply_video(
                 video=filepath,
                 quote=True,
-                thumb=thum,
+                thumb=final_thumb,
                 caption=caption,
                 duration=dur,
+                width=width,
+                height=height,
                 has_spoiler=conf.UVS,
                 supports_streaming=True,
                 progress=self.progress_for_pyrogram,

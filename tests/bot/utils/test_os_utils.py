@@ -33,3 +33,23 @@ def test_p_dl_no_command_injection(mock_bashrun):
     # Verify the arguments are passed safely, not as a single shell string
     mock_bashrun.assert_called_once_with(["wget", link, "-O", pic])
     assert result == 0
+
+
+@pytest.mark.asyncio
+async def test_get_video_metadata_integration():
+    from bot.utils.os_utils import get_video_metadata
+    from unittest.mock import AsyncMock
+
+    payload = {
+        "format": {"duration": "100.0"},
+        "streams": [{"codec_type": "video", "width": 1280, "height": 720}]
+    }
+    with patch("bot.utils.os_utils.Path.is_file", return_value=True), \
+         patch("bot.utils.os_utils.enshell", new_callable=AsyncMock) as mock_enshell:
+        import json
+        mock_enshell.return_value = (MagicMock(), json.dumps(payload), "")
+        dur, w, h = await get_video_metadata("sample.mp4")
+        assert dur == 100
+        assert w == 1280
+        assert h == 720
+

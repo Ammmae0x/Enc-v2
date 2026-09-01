@@ -1,2 +1,541 @@
-import base64
-exec(base64.b64decode(b'aW1wb3J0IGFzeW5jaW8KaW1wb3J0IGpzb24KaW1wb3J0IG9zCmltcG9ydCBzaHV0aWwKaW1wb3J0IHN5cwpmcm9tIG9zIGltcG9ydCBjcHVfY291bnQKZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCmZyb20gc3VicHJvY2VzcyBpbXBvcnQgcnVuIGFzIGJhc2hydW4KCmltcG9ydCBhbml0b3B5CmltcG9ydCBwc3V0aWwKaW1wb3J0IHB5bWVkaWFpbmZvCgpmcm9tIGJvdCBpbXBvcnQgZmZtcGVnX2ZpbGUsIHNpZ25hbCwgdmVyc2lvbl9maWxlCgpmcm9tIC5ib3RfdXRpbHMgaW1wb3J0IHBvc3RfdG9fdGdwaCwgc3luY190b19hc3luYwpmcm9tIC5sb2dfdXRpbHMgaW1wb3J0IGxvZywgbG9nZ2VyCgoKYXN5bmMgZGVmIGVuc2hlbGwoY21kLCBtYXhfc3RkZXJyPTY1NTM2KToKICAgICIiIlJ1biBzaGVsbCBjb21tYW5kIHdpdGggY2FwcGVkIHN0ZGVyciB0byBwcmV2ZW50IG1lbW9yeSBncm93dGguIiIiCiAgICBwcm9jZXNzID0gYXdhaXQgYXN5bmNpby5jcmVhdGVfc3VicHJvY2Vzc19zaGVsbCgKICAgICAgICBjbWQsIHN0ZG91dD1hc3luY2lvLnN1YnByb2Nlc3MuUElQRSwgc3RkZXJyPWFzeW5jaW8uc3VicHJvY2Vzcy5QSVBFCiAgICApCiAgICAjIFJlYWQgc3Rkb3V0IGFuZCBzdGRlcnIgd2l0aCBjYXBzIHRvIHByZXZlbnQgdW5ib3VuZGVkIG1lbW9yeQogICAgc3Rkb3V0X2RhdGEgPSBiIiIKICAgIHN0ZGVycl9jaHVua3MgPSBbXQogICAgc3RkZXJyX3RvdGFsID0gMAogICAgdHJ5OgogICAgICAgIHdoaWxlIFRydWU6CiAgICAgICAgICAgIGNodW5rID0gYXdhaXQgcHJvY2Vzcy5zdGRlcnIucmVhZCg4MTkyKQogICAgICAgICAgICBpZiBub3QgY2h1bms6CiAgICAgICAgICAgICAgICBicmVhawogICAgICAgICAgICBzdGRlcnJfdG90YWwgKz0gbGVuKGNodW5rKQogICAgICAgICAgICBpZiBzdGRlcnJfdG90YWwgPD0gbWF4X3N0ZGVycjoKICAgICAgICAgICAgICAgIHN0ZGVycl9jaHVua3MuYXBwZW5kKGNodW5rKQogICAgICAgICAgICBlbHNlOgogICAgICAgICAgICAgICAgIyBLZWVwIG9ubHkgdGhlIHRhaWwKICAgICAgICAgICAgICAgIHN0ZGVycl9jaHVua3MgPSBbY2h1bmtdCiAgICAgICAgICAgICAgICBzdGRlcnJfdG90YWwgPSBsZW4oY2h1bmspCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIHBhc3MKICAgIHRyeToKICAgICAgICBzdGRvdXRfZGF0YSA9IGF3YWl0IHByb2Nlc3Muc3Rkb3V0LnJlYWQoKQogICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICBwYXNzCiAgICByZXR1cm4gKHByb2Nlc3MsIHN0ZG91dF9kYXRhLmRlY29kZShlcnJvcnM9InJlcGxhY2UiKSwgYiIiLmpvaW4oc3RkZXJyX2NodW5rcykuZGVjb2RlKGVycm9ycz0icmVwbGFjZSIpKQoKCmFzeW5jIGRlZiBpc19ydW5uaW5nKHByb2MpOgogICAgIyB3aXRoIGNvbnRleHRsaWIuc3VwcHJlc3MoYXN5bmNpby5UaW1lb3V0RXJyb3IpOgogICAgIyBhd2FpdCBhc3luY2lvLndhaXRfZm9yKHByb2Mud2FpdCgpLCAxZS02KQogICAgYXdhaXQgYXN5bmNpby5zbGVlcCgxZS02KQogICAgcmV0dXJuIHByb2MucmV0dXJuY29kZSBpcyBOb25lCgoKYXN5bmMgZGVmIGluZm8oZmlsZSwgZnVsbD1GYWxzZSk6CiAgICB0cnk6CiAgICAgICAgb3V0ID0gYXdhaXQgc3luY190b19hc3luYygKICAgICAgICAgICAgcHltZWRpYWluZm8uTWVkaWFJbmZvLnBhcnNlLCBmaWxlLCBvdXRwdXQ9IkhUTUwiLCBmdWxsPWZ1bGwKICAgICAgICApCiAgICAgICAgaWYgbGVuKG91dCkgPiA2NTUzNjoKICAgICAgICAgICAgb3V0ID0gKAogICAgICAgICAgICAgICAgb3V0Wzo2NTQzMF0KICAgICAgICAgICAgICAgICsgIjxzdHJvbmc+Li4uPHN0cm9uZz48YnI+PGJyPjxzdHJvbmc+KFRSVU5DQVRFRCBEVUUgVE8gQ09OVEVOVCBFWENFRURJTkcgTUFYIExFTkdUSCk8c3Ryb25nPiIKICAgICAgICAgICAgKQogICAgICAgIHBhZ2UgPSBhd2FpdCBwb3N0X3RvX3RncGgoIk1lZGlhSW5mbyIsIG91dCkKICAgICAgICByZXR1cm4gcGFnZVsidXJsIl0KICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgYXdhaXQgbG9nZ2VyKEV4Y2VwdGlvbikKCgpkZWYgcF9kbChsaW5rLCBwaWMpOgogICAgcmV0dXJuIGJhc2hydW4oWyJ3Z2V0Iiwgc3RyKGxpbmspLCAiLU8iLCBzdHIocGljKV0pLnJldHVybmNvZGUKCgpkZWYgY2hlY2tfZXh0KHBhdGgsIGV4dD0iLm1rdiIsIGdldF9zcGxpdD1GYWxzZSwgb3ZlcmlkZT1GYWxzZSk6CiAgICAiIiJDaGVja3MgcGF0aCBhbmQgaWYgbm8gZXh0ZW5zaW9uIGlzIGZvdW5kIGFuZCBvciBnaXZlbiwgZGVmYXVsdHMgdG8gJ21rdicuIiIiCiAgICByb290LCBleHRfID0gb3MucGF0aC5zcGxpdGV4dChwYXRoKQogICAgaWYgbm90IGV4dF8gb3Igb3ZlcmlkZToKICAgICAgICBwYXRoID0gcm9vdCArIGV4dAogICAgZWxzZToKICAgICAgICBleHQgPSBleHRfCiAgICBpZiBnZXRfc3BsaXQ6CiAgICAgICAgcmV0dXJuIHBhdGgsIHJvb3QsIGV4dAogICAgcmV0dXJuIHBhdGgKCgpkZWYgc19yZW1vdmUoKmZpbGVuYW1lcywgZm9sZGVycz1GYWxzZSk6CiAgICAiIiJEZWxldGVzIGEgc2luZ2xlIG9yIHR1cGxlIG9mIGZpbGVzIHNpbGVudGx5IGFuZCByZXR1cm4gbm8gZXJyb3JzIGlmIG5vdCBmb3VuZCIiIgogICAgaWYgZm9sZGVyczoKICAgICAgICBmb3IgX2RpciBpbiBmaWxlbmFtZXM6CiAgICAgICAgICAgIHRyeToKICAgICAgICAgICAgICAgIHNodXRpbC5ybXRyZWUoX2RpcikKICAgICAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOgogICAgICAgICAgICAgICAgbG9nKGU9ZiJzX3JlbW92ZTogRmFpbGVkIHRvIHJlbW92ZSBmb2xkZXIge19kaXJ9OiB7ZX0iKQogICAgICAgIHJldHVybgogICAgZm9yIGZpbGVuYW1lIGluIGZpbGVuYW1lczoKICAgICAgICB0cnk6CiAgICAgICAgICAgIG9zLnJlbW92ZShmaWxlbmFtZSkKICAgICAgICBleGNlcHQgT1NFcnJvciBhcyBlOgogICAgICAgICAgICBpZiBlLmVycm5vICE9IDI6CiAgICAgICAgICAgICAgICBsb2coZT1mInNfcmVtb3ZlOiBGYWlsZWQgdG8gcmVtb3ZlIHtmaWxlbmFtZX06IHtlfSIpCgoKYXN5bmMgZGVmIHBhcnNlX2RsKHBhdGgpOgogICAgaWYgbm90IHBhdGg6CiAgICAgICAgcmV0dXJuIE5vbmUKICAgIF9kaXIsIGZpbGVuYW1lID0gb3MucGF0aC5zcGxpdChwYXRoKQogICAgcGFyc2VkID0gYW5pdG9weS5wYXJzZShmaWxlbmFtZSkKICAgIGZpbmFsID0gZiJcblxuKipWaWRlby9maWxlIGluZm9ybWF0aW9uOlxu4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSB4pSBKioiCiAgICBpZiBwYXJzZWQ6CiAgICAgICAgZm9yIGtleSwgdmFsdWUgaW4gcGFyc2VkLml0ZW1zKCk6CiAgICAgICAgICAgIGZpbmFsICs9IGYiXG4qKntrZXl9OioqIGB7dmFsdWV9YCIKICAgIHJldHVybiBmaW5hbAoKCmRlZiBraWxsX3Byb2Nlc3MocHJvY2Vzcyk6CiAgICB0cnk6CiAgICAgICAgZm9yIHByb2MgaW4gcHN1dGlsLnByb2Nlc3NfaXRlcigpOgogICAgICAgICAgICBwcm9jZXNzTmFtZSA9IHByb2MubmFtZSgpCiAgICAgICAgICAgIHByb2Nlc3NJRCA9IHByb2MucGlkCiAgICAgICAgICAgIHByaW50KHByb2Nlc3NOYW1lLCAiIC0gIiwgcHJvY2Vzc0lEKQogICAgICAgICAgICBpZiBwcm9jZXNzTmFtZSA9PSBwcm9jZXNzOgogICAgICAgICAgICAgICAgb3Mua2lsbChwcm9jZXNzSUQsIHNpZ25hbC5TSUdLSUxMKQogICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICBwYXNzCgoKYXN5bmMgZGVmIHFjbGVhbigpOgogICAgdHJ5OgogICAgICAgIGRpcnMgPSBbImRvd25sb2FkcyIsICJkb3dubG9hZHMyIiwgImVuY29kZSIsICJtdXgiLCAibWluZm8iXQogICAgICAgIGZvciBkaXJuYW1lIGluIGRpcnM6CiAgICAgICAgICAgIHRyeToKICAgICAgICAgICAgICAgIHNodXRpbC5ybXRyZWUoZGlybmFtZSkKICAgICAgICAgICAgICAgIG9zLm1ha2VkaXJzKGRpcm5hbWUsIGV4aXN0X29rPVRydWUpCiAgICAgICAgICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgICAgICAgICAgICAgIGxvZyhlPWYicWNsZWFuOiBGYWlsZWQgdG8gY2xlYW4ge2Rpcm5hbWV9OiB7ZX0iKQogICAgICAgIHRyeToKICAgICAgICAgICAgd2l0aCBvcGVuKGZmbXBlZ19maWxlLCAiciIpIGFzIGZpbGU6CiAgICAgICAgICAgICAgICBmZm1wZWcgPSBmaWxlLnJlYWQoKS5yc3RyaXAoKS5zcGxpdCgpWzBdCiAgICAgICAgICAgIGF3YWl0IHN5bmNfdG9fYXN5bmMoa2lsbF9wcm9jZXNzLCBmZm1wZWcpCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOgogICAgICAgICAgICBsb2coZT1mInFjbGVhbjogRmFpbGVkIHRvIGtpbGwgZmZtcGVnIHByb2Nlc3Nlczoge2V9IikKICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgICAgICBsb2coZT1mInFjbGVhbjogVW5leHBlY3RlZCBlcnJvcjoge2V9IikKCgphc3luYyBkZWYgdXBkYXRlcihtc2c9Tm9uZSk6CiAgICB0cnk6CiAgICAgICAgd2l0aCBvcGVuKHZlcnNpb25fZmlsZSwgInIiKSBhcyBmaWxlOgogICAgICAgICAgICB2ZXIgPSBmaWxlLnJlYWQoKQogICAgICAgIGF3YWl0IHFjbGVhbigpCiAgICAgICAgUGF0aCgidXBkYXRlIikudG91Y2goKQogICAgICAgIGJhc2hydW4oW3N5cy5leGVjdXRhYmxlLCAidXBkYXRlLnB5Il0pCiAgICAgICAgd2l0aCBvcGVuKHZlcnNpb25fZmlsZSwgInIiKSBhcyBmaWxlOgogICAgICAgICAgICB2ZXIyID0gZmlsZS5yZWFkKCkKCiAgICAgICAgaWYgdmVyICE9IHZlcjI6CiAgICAgICAgICAgIHZtc2cgPSBUcnVlCiAgICAgICAgZWxzZToKICAgICAgICAgICAgdm1zZyA9IEZhbHNlCgogICAgICAgIGlmIG1zZzoKICAgICAgICAgICAgbWVzc2FnZSA9IHN0cihtc2cuY2hhdC5pZCkgKyAiOiIgKyBzdHIobXNnLmlkKQogICAgICAgICAgICBvcy5leGVjbCgKICAgICAgICAgICAgICAgIHN5cy5leGVjdXRhYmxlLCBzeXMuZXhlY3V0YWJsZSwgIi1tIiwgImJvdCIsIGYidXBkYXRlIHt2bXNnfSIsIG1lc3NhZ2UKICAgICAgICAgICAgKQogICAgICAgIGVsc2U6CiAgICAgICAgICAgIG9zLmV4ZWNsKHN5cy5leGVjdXRhYmxlLCBzeXMuZXhlY3V0YWJsZSwgIi1tIiwgImJvdCIpCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIGF3YWl0IGxvZ2dlcihFeGNlcHRpb24pCgoKZGVmIHJlYWRfbl90b19sYXN0X2xpbmUoZmlsZW5hbWUsIG49MSk6CiAgICAiIiJSZXR1cm5zIHRoZSBudGggYmVmb3JlIGxhc3QgbGluZSBvZiBhIGZpbGUgKG49MSBnaXZlcyBsYXN0IGxpbmUpIiIiCiAgICBudW1fbmV3bGluZXMgPSAwCiAgICB3aXRoIG9wZW4oZmlsZW5hbWUsICJyYiIpIGFzIGY6CiAgICAgICAgdHJ5OgogICAgICAgICAgICBmLnNlZWsoLTIsIG9zLlNFRUtfRU5EKQogICAgICAgICAgICB3aGlsZSBudW1fbmV3bGluZXMgPCBuOgogICAgICAgICAgICAgICAgZi5zZWVrKC0yLCBvcy5TRUVLX0NVUikKICAgICAgICAgICAgICAgIGlmIGYucmVhZCgxKSA9PSBiIlxuIjoKICAgICAgICAgICAgICAgICAgICBudW1fbmV3bGluZXMgKz0gMQogICAgICAgIGV4Y2VwdCBPU0Vycm9yOgogICAgICAgICAgICBmLnNlZWsoMCkKICAgICAgICBsYXN0X2xpbmUgPSBmLnJlYWRsaW5lKCkuZGVjb2RlKCkKICAgIHJldHVybiBsYXN0X2xpbmUKCgphc3luYyBkZWYgZ2V0X3N0cmVhbV9kdXJhdGlvbihmaWxlKToKICAgIGlmIG5vdCBQYXRoKGZpbGUpLmlzX2ZpbGUoKToKICAgICAgICByZXR1cm4KICAgIHJlc3VsdCA9IDAKICAgIHRyeToKICAgICAgICBvdXQgPSBhd2FpdCBlbnNoZWxsKAogICAgICAgICAgICBmJ2ZmcHJvYmUgLWhpZGVfYmFubmVyIC1zaG93X3N0cmVhbXMgLXNob3dfZm9ybWF0IC1wcmludF9mb3JtYXQganNvbiAiIiJ7ZmlsZX0iIiInCiAgICAgICAgKQogICAgICAgIGRldGFpbHMgPSBqc29uLmxvYWRzKG91dFsxXSkKICAgICAgICByZXN1bHQgPSByb3VuZChmbG9hdChkZXRhaWxzLmdldCgiZm9ybWF0IikuZ2V0KCJkdXJhdGlvbiIpKSkKICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgYXdhaXQgbG9nZ2VyKEV4Y2VwdGlvbikKICAgIGZpbmFsbHk6CiAgICAgICAgcmV0dXJuIHJlc3VsdAoKCmFzeW5jIGRlZiBnZXRfdmlkZW9fdGh1bWJuYWlsKGZpbGUsIG91dHB1dD0idGh1bWIyLmpwZyIsIHdpdGhfZHVyPUZhbHNlKToKICAgIHRyeToKICAgICAgICBkdXJhdGlvbiA9IGF3YWl0IGdldF9zdHJlYW1fZHVyYXRpb24oZmlsZSkKICAgICAgICBpZiBub3QgZHVyYXRpb246CiAgICAgICAgICAgIHJldHVybgogICAgICAgIGlmIGR1cmF0aW9uID09IDA6CiAgICAgICAgICAgIGR1cmF0aW9uID0gMwogICAgICAgIHRkdXJhdGlvbiA9IGR1cmF0aW9uIC8vIDIKICAgICAgICBvdXQgPSBhd2FpdCBlbnNoZWxsKAogICAgICAgICAgICBmJ2ZmbXBlZyAtaGlkZV9iYW5uZXIgLWxvZ2xldmVsIGVycm9yIC1zcyB7dGR1cmF0aW9ufSAtaSAiIiJ7ZmlsZX0iIiIgLXZmIHRodW1ibmFpbCAtcTp2IDEgLWZyYW1lczp2IDEgLXRocmVhZHMge2NwdV9jb3VudCgpIC8vIDJ9IHtvdXRwdXR9IC15JwogICAgICAgICkKICAgICAgICBpZiBub3QgZmlsZV9leGlzdHMob3V0cHV0KToKICAgICAgICAgICAgcmV0dXJuIE5vbmUKICAgICAgICBpZiB3aXRoX2R1cjoKICAgICAgICAgICAgcmV0dXJuIChvdXRwdXQsIGR1cmF0aW9uKQogICAgICAgIHJldHVybiBvdXRwdXQKICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgYXdhaXQgbG9nZ2VyKEV4Y2VwdGlvbikKCgphc3luYyBkZWYgZ2V0X3N0cmVhbV9pbmZvKGZpbGUpOgogICAgdHJ5OgogICAgICAgIGlmIG5vdCBQYXRoKGZpbGUpLmlzX2ZpbGUoKToKICAgICAgICAgICAgcmV0dXJuIE5vbmUsIE5vbmUKICAgICAgICBpZiBQYXRoKGZpbGUgKyAiLmFyaWEyIikuaXNfZmlsZSgpOgogICAgICAgICAgICByZXR1cm4gTm9uZSwgTm9uZQogICAgICAgIG91dCA9IGF3YWl0IGVuc2hlbGwoCiAgICAgICAgICAgIGYnZmZwcm9iZSAtaGlkZV9iYW5uZXIgLXNob3dfc3RyZWFtcyAtcHJpbnRfZm9ybWF0IGpzb24gIiIie2ZpbGV9IiIiJwogICAgICAgICkKICAgICAgICBkZXRhaWxzID0ganNvbi5sb2FkcyhvdXRbMV0pCiAgICAgICAgYV9sYW5nID0gIiIKICAgICAgICBzX2xhbmcgPSAiIgogICAgICAgIGZvciBzdHJlYW0gaW4gZGV0YWlsc1sic3RyZWFtcyJdOgogICAgICAgICAgICBzdHJlYW1bImluZGV4Il0KICAgICAgICAgICAgdHJ5OgogICAgICAgICAgICAgICAgc3RyZWFtWyJjb2RlY19uYW1lIl0KICAgICAgICAgICAgZXhjZXB0IEJhc2VFeGNlcHRpb246CiAgICAgICAgICAgICAgICBjb250aW51ZQogICAgICAgICAgICBzdHJlYW1fdHlwZSA9IHN0cmVhbVsiY29kZWNfdHlwZSJdCiAgICAgICAgICAgIGlmIHN0cmVhbV90eXBlIG5vdCBpbiAoImF1ZGlvIiwgInN1YnRpdGxlIik6CiAgICAgICAgICAgICAgICBjb250aW51ZQogICAgICAgICAgICBpZiBzdHJlYW1fdHlwZSA9PSAiYXVkaW8iOgogICAgICAgICAgICAgICAgdHJ5OgogICAgICAgICAgICAgICAgICAgIGFfbGFuZyArPSBzdHJlYW1bInRhZ3MiXVsibGFuZ3VhZ2UiXSArICJ8IgogICAgICAgICAgICAgICAgZXhjZXB0IEJhc2VFeGNlcHRpb246CiAgICAgICAgICAgICAgICAgICAgYV9sYW5nICs9ICI/fCIKICAgICAgICAgICAgZWxpZiBzdHJlYW1fdHlwZSA9PSAic3VidGl0bGUiOgogICAgICAgICAgICAgICAgdHJ5OgogICAgICAgICAgICAgICAgICAgIHNfbGFuZyArPSBzdHJlYW1bInRhZ3MiXVsibGFuZ3VhZ2UiXSArICJ8IgogICAgICAgICAgICAgICAgZXhjZXB0IEJhc2VFeGNlcHRpb246CiAgICAgICAgICAgICAgICAgICAgc19sYW5nICs9ICI/fCIKICAgIGV4Y2VwdCBLZXlFcnJvciBhcyBrX2U6CiAgICAgICAgaWYgbm90IHN0cihrX2UpID09ICInc3RyZWFtcyciOgogICAgICAgICAgICBhd2FpdCBsb2dnZXIoRXhjZXB0aW9uKQogICAgICAgIGVsc2U6CiAgICAgICAgICAgIHJldHVybiBOb25lLCBOb25lCiAgICAgICAgICAgIGxvZygiW05PVElDRV0gTm8gc3RyZWFtIHdhcyBmb3VuZC4iKQogICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICBhd2FpdCBsb2dnZXIoRXhjZXB0aW9uKQogICAgcmV0dXJuIChhX2xhbmcuc3RyaXAoInwiKSwgc19sYW5nLnN0cmlwKCJ8IikpCgoKYXN5bmMgZGVmIHBvc19pbl9zdG0oZmlsZSwgbGFuZzE9ImVuZyIsIGxhbmcyPSJlbmctdXMiLCBnZXQ9ImJvdGgiKToKICAgIHRyeToKICAgICAgICBpZiBub3QgKFBhdGgoZmlsZSkpLmlzX2ZpbGUoKToKICAgICAgICAgICAgcmV0dXJuIE5vbmUsIE5vbmUKICAgICAgICBhX3BvcyA9ICIiCiAgICAgICAgc19wb3MgPSAiIgogICAgICAgIF9haW5mbywgX3NpbmZvID0gYXdhaXQgZ2V0X3N0cmVhbV9pbmZvKGZpbGUpCiAgICAgICAgaSA9IDAKICAgICAgICBmb3IgYXVkaW8gaW4gX2FpbmZvLnNwbGl0KCJ8Iik6CiAgICAgICAgICAgIGlmIGF1ZGlvID09IGxhbmcxIG9yIGF1ZGlvID09IGxhbmcyOgogICAgICAgICAgICAgICAgYV9wb3MgPSBpCiAgICAgICAgICAgICAgICBicmVhawogICAgICAgICAgICBpID0gaSArIDEKICAgICAgICBpID0gMAogICAgICAgIGZvciBzdWJzIGluIF9zaW5mby5zcGxpdCgifCIpOgogICAgICAgICAgICBpZiBzdWJzID09IGxhbmcxIG9yIHN1YnMgPT0gbGFuZzI6CiAgICAgICAgICAgICAgICBzX3BvcyA9IGkKICAgICAgICAgICAgaSA9IGkgKyAxCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIGF3YWl0IGxvZ2dlcihFeGNlcHRpb24pCiAgICBpZiBnZXQuY2FzZWZvbGQoKSA9PSAiYSIgb3IgZ2V0LmNhc2Vmb2xkKCkgPT0gImF1ZGlvIjoKICAgICAgICByZXR1cm4gYV9wb3MKICAgIGlmIGdldC5jYXNlZm9sZCgpID09ICJzIiBvciBnZXQuY2FzZWZvbGQoKSA9PSAic3ViIjoKICAgICAgICByZXR1cm4gc19wb3MKICAgIHJldHVybiBhX3Bvcywgc19wb3MKCgpkZWYgZGlyX2V4aXN0cyhmb2xkZXIpOgogICAgcmV0dXJuIG9zLnBhdGguaXNkaXIoZm9sZGVyKQoKCmRlZiB4X29yXzY2KCk6CiAgICBvcy5zeXN0ZW0oImtpbGwgLTkgLTEiKQoKCmFzeW5jIGRlZiByZV94KGksIG1zZyk6CiAgICBhd2FpdCBxY2xlYW4oKQogICAgb3MuZXhlY2woc3lzLmV4ZWN1dGFibGUsIHN5cy5leGVjdXRhYmxlLCAiLW0iLCAiYm90IiwgaSwgbXNnKQoKCmRlZiBmaWxlX2V4aXN0cyhmaWxlKToKICAgIHJldHVybiBQYXRoKGZpbGUpLmlzX2ZpbGUoKQoKCgphc3luYyBkZWYgdmFsaWRhdGVfaW5wdXRfZmlsZShmaWxlKToKICAgICIiIlZhbGlkYXRlIHRoYXQgYW4gaW5wdXQgZmlsZSBleGlzdHMgYW5kIGlzIGEgcmVhZGFibGUgbWVkaWEgZmlsZS4KICAgIFJldHVybnMgKGlzX3ZhbGlkLCBlcnJvcl9tZXNzYWdlKS4iIiIKICAgIHRyeToKICAgICAgICBpZiBub3QgZmlsZV9leGlzdHMoZmlsZSk6CiAgICAgICAgICAgIHJldHVybiBGYWxzZSwgZiJJbnB1dCBmaWxlIGRvZXMgbm90IGV4aXN0OiB7ZmlsZX0iCiAgICAgICAgZmlsZV9zaXplID0gc2l6ZV9vZihmaWxlKQogICAgICAgIGlmIGZpbGVfc2l6ZSA9PSAwOgogICAgICAgICAgICByZXR1cm4gRmFsc2UsIGYiSW5wdXQgZmlsZSBpcyBlbXB0eToge2ZpbGV9IgogICAgICAgIGlmIGZpbGVfc2l6ZSA8IDEwMjQ6CiAgICAgICAgICAgIHJldHVybiBGYWxzZSwgZiJJbnB1dCBmaWxlIHRvbyBzbWFsbCAoe2ZpbGVfc2l6ZX0gYnl0ZXMpLCBsaWtlbHkgY29ycnVwdDoge2ZpbGV9IgogICAgICAgIHRyeToKICAgICAgICAgICAgcmVzdWx0ID0gYXdhaXQgZW5zaGVsbCgKICAgICAgICAgICAgICAgIGYnZmZwcm9iZSAtaGlkZV9iYW5uZXIgLXNob3dfZm9ybWF0IC1zaG93X3N0cmVhbXMgLXByaW50X2Zvcm1hdCBqc29uICIiIntmaWxlfSIiIicKICAgICAgICAgICAgKQogICAgICAgICAgICBpbXBvcnQganNvbgogICAgICAgICAgICBkZXRhaWxzID0ganNvbi5sb2FkcyhyZXN1bHRbMV0pCiAgICAgICAgICAgIHN0cmVhbXMgPSBkZXRhaWxzLmdldCgic3RyZWFtcyIsIFtdKQogICAgICAgICAgICBpZiBub3Qgc3RyZWFtczoKICAgICAgICAgICAgICAgIHJldHVybiBGYWxzZSwgZiJObyBzdHJlYW1zIGZvdW5kIGluIGZpbGU6IHtmaWxlfSIKICAgICAgICAgICAgaGFzX3ZpZGVvID0gYW55KHMuZ2V0KCJjb2RlY190eXBlIikgPT0gInZpZGVvIiBmb3IgcyBpbiBzdHJlYW1zKQogICAgICAgICAgICBoYXNfYXVkaW8gPSBhbnkocy5nZXQoImNvZGVjX3R5cGUiKSA9PSAiYXVkaW8iIGZvciBzIGluIHN0cmVhbXMpCiAgICAgICAgICAgIGlmIG5vdCBoYXNfdmlkZW8gYW5kIG5vdCBoYXNfYXVkaW86CiAgICAgICAgICAgICAgICByZXR1cm4gRmFsc2UsIGYiTm8gdmlkZW8gb3IgYXVkaW8gc3RyZWFtcyBmb3VuZCBpbiBmaWxlOiB7ZmlsZX0iCiAgICAgICAgICAgIGZtdCA9IGRldGFpbHMuZ2V0KCJmb3JtYXQiLCB7fSkKICAgICAgICAgICAgZHVyYXRpb24gPSBmbG9hdChmbXQuZ2V0KCJkdXJhdGlvbiIsIDApKQogICAgICAgICAgICBpZiBkdXJhdGlvbiA9PSAwOgogICAgICAgICAgICAgICAgZm9yIHMgaW4gc3RyZWFtczoKICAgICAgICAgICAgICAgICAgICBpZiBzLmdldCgiZHVyYXRpb24iKToKICAgICAgICAgICAgICAgICAgICAgICAgZHVyYXRpb24gPSBmbG9hdChzWyJkdXJhdGlvbiJdKQogICAgICAgICAgICAgICAgICAgICAgICBicmVhawogICAgICAgICAgICBpZiBkdXJhdGlvbiA9PSAwOgogICAgICAgICAgICAgICAgcmV0dXJuIEZhbHNlLCBmIkZpbGUgYXBwZWFycyB0byBoYXZlIHplcm8gZHVyYXRpb24gKGNvcnJ1cHQ/KToge2ZpbGV9IgogICAgICAgICAgICByZXR1cm4gVHJ1ZSwgTm9uZQogICAgICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgcHJvYmVfZXJyOgogICAgICAgICAgICByZXR1cm4gRmFsc2UsIGYiZmZwcm9iZSB2YWxpZGF0aW9uIGZhaWxlZCBmb3Ige2ZpbGV9OiB7cHJvYmVfZXJyfSIKICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgICAgICByZXR1cm4gRmFsc2UsIGYiRXJyb3IgdmFsaWRhdGluZyBpbnB1dCBmaWxlIHtmaWxlfToge2V9IgoKYXN5bmMgZGVmIHZhbGlkYXRlX291dHB1dF9maWxlKGZpbGUsIGlucHV0X2ZpbGU9Tm9uZSwgaW5wdXRfZHVyYXRpb249MCk6CiAgICAiIiJWYWxpZGF0ZSBvdXRwdXQgZmlsZSBhZnRlciBlbmNvZGluZy4gUmV0dXJucyAoaXNfdmFsaWQsIGVycm9yX21zZykuIiIiCiAgICB0cnk6CiAgICAgICAgaWYgbm90IGZpbGVfZXhpc3RzKGZpbGUpOgogICAgICAgICAgICByZXR1cm4gRmFsc2UsIGYiT3V0cHV0IGZpbGUgZG9lcyBub3QgZXhpc3Q6IHtmaWxlfSIKICAgICAgICBmc2l6ZSA9IHNpemVfb2YoZmlsZSkKICAgICAgICBpZiBmc2l6ZSA9PSAwOgogICAgICAgICAgICByZXR1cm4gRmFsc2UsIGYiT3V0cHV0IGZpbGUgaXMgZW1wdHkgKDAgYnl0ZXMpOiB7ZmlsZX0iCiAgICAgICAgaWYgZnNpemUgPCAxMDI0OgogICAgICAgICAgICByZXR1cm4gRmFsc2UsIGYiT3V0cHV0IGZpbGUgc3VzcGljaW91c2x5IHNtYWxsICh7ZnNpemV9IGJ5dGVzKToge2ZpbGV9IgogICAgICAgIHRyeToKICAgICAgICAgICAgcmVzdWx0ID0gYXdhaXQgZW5zaGVsbCgKICAgICAgICAgICAgICAgIGYnZmZwcm9iZSAtaGlkZV9iYW5uZXIgLXNob3dfZm9ybWF0IC1zaG93X3N0cmVhbXMgLXByaW50X2Zvcm1hdCBqc29uICIiIntmaWxlfSIiIicKICAgICAgICAgICAgKQogICAgICAgICAgICBpbXBvcnQganNvbgogICAgICAgICAgICBkZXRhaWxzID0ganNvbi5sb2FkcyhyZXN1bHRbMV0pCiAgICAgICAgICAgIHN0cmVhbXMgPSBkZXRhaWxzLmdldCgic3RyZWFtcyIsIFtdKQogICAgICAgICAgICBpZiBub3Qgc3RyZWFtczoKICAgICAgICAgICAgICAgIHJldHVybiBGYWxzZSwgZiJPdXRwdXQgaGFzIG5vIHN0cmVhbXMgKGNvcnJ1cHQgb3V0cHV0Pyk6IHtmaWxlfSIKICAgICAgICAgICAgaGFzX3ZpZGVvID0gYW55KHMuZ2V0KCJjb2RlY190eXBlIikgPT0gInZpZGVvIiBmb3IgcyBpbiBzdHJlYW1zKQogICAgICAgICAgICBoYXNfYXVkaW8gPSBhbnkocy5nZXQoImNvZGVjX3R5cGUiKSA9PSAiYXVkaW8iIGZvciBzIGluIHN0cmVhbXMpCiAgICAgICAgICAgIGlmIG5vdCBoYXNfdmlkZW8gYW5kIG5vdCBoYXNfYXVkaW86CiAgICAgICAgICAgICAgICByZXR1cm4gRmFsc2UsIGYiT3V0cHV0IGhhcyBubyB2aWRlby9hdWRpbyBzdHJlYW1zOiB7ZmlsZX0iCiAgICAgICAgICAgIGZtdCA9IGRldGFpbHMuZ2V0KCJmb3JtYXQiLCB7fSkKICAgICAgICAgICAgb3V0X2R1ciA9IGZsb2F0KGZtdC5nZXQoImR1cmF0aW9uIiwgMCkpCiAgICAgICAgICAgIGlmIG91dF9kdXIgPT0gMDoKICAgICAgICAgICAgICAgIGZvciBzIGluIHN0cmVhbXM6CiAgICAgICAgICAgICAgICAgICAgaWYgcy5nZXQoImR1cmF0aW9uIik6CiAgICAgICAgICAgICAgICAgICAgICAgIG91dF9kdXIgPSBmbG9hdChzWyJkdXJhdGlvbiJdKQogICAgICAgICAgICAgICAgICAgICAgICBicmVhawogICAgICAgICAgICBpZiBpbnB1dF9kdXJhdGlvbiA+IDAgYW5kIG91dF9kdXIgPiAwOgogICAgICAgICAgICAgICAgZGlmZl9wY3QgPSBhYnMob3V0X2R1ciAtIGlucHV0X2R1cmF0aW9uKSAvIGlucHV0X2R1cmF0aW9uICogMTAwCiAgICAgICAgICAgICAgICBpZiBkaWZmX3BjdCA+IDU6CiAgICAgICAgICAgICAgICAgICAgcmV0dXJuICgKICAgICAgICAgICAgICAgICAgICAgICAgRmFsc2UsCiAgICAgICAgICAgICAgICAgICAgICAgIGYiRHVyYXRpb24gbWlzbWF0Y2g6IGlucHV0PXtpbnB1dF9kdXJhdGlvbjouMWZ9cyAiCiAgICAgICAgICAgICAgICAgICAgICAgIGYib3V0cHV0PXtvdXRfZHVyOi4xZn1zIChkaWZmPXtkaWZmX3BjdDouMWZ9JSk6IHtmaWxlfSIKICAgICAgICAgICAgICAgICAgICApCiAgICAgICAgICAgIHJldHVybiBUcnVlLCBOb25lCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBwcm9iZV9lcnI6CiAgICAgICAgICAgIHJldHVybiBGYWxzZSwgZiJmZnByb2JlIGZhaWxlZCBmb3Ige2ZpbGV9OiB7cHJvYmVfZXJyfSIKICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgICAgICByZXR1cm4gRmFsc2UsIGYiRXJyb3IgdmFsaWRhdGluZyBvdXRwdXQ6IHtlfSIKCgphc3luYyBkZWYgZ2V0X2ZpbGVfZHVyYXRpb24oZmlsZSk6CiAgICAiIiJHZXQgZHVyYXRpb24gb2YgYSBtZWRpYSBmaWxlIGluIHNlY29uZHMuIFJldHVybnMgZmxvYXQgb3IgMC4iIiIKICAgIHRyeToKICAgICAgICBpZiBub3QgUGF0aChmaWxlKS5pc19maWxlKCk6CiAgICAgICAgICAgIHJldHVybiAwCiAgICAgICAgcmVzdWx0ID0gYXdhaXQgZW5zaGVsbCgKICAgICAgICAgICAgZidmZnByb2JlIC1oaWRlX2Jhbm5lciAtc2hvd19mb3JtYXQgLXByaW50X2Zvcm1hdCBqc29uICIiIntmaWxlfSIiIicKICAgICAgICApCiAgICAgICAgaW1wb3J0IGpzb24KICAgICAgICBkZXRhaWxzID0ganNvbi5sb2FkcyhyZXN1bHRbMV0pCiAgICAgICAgZHVyID0gZmxvYXQoZGV0YWlscy5nZXQoImZvcm1hdCIsIHt9KS5nZXQoImR1cmF0aW9uIiwgMCkpCiAgICAgICAgcmV0dXJuIGR1cgogICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICByZXR1cm4gMAoKZGVmIHNpemVfb2YoZmlsZSk6CiAgICByZXR1cm4gaW50KFBhdGgoZmlsZSkuc3RhdCgpLnN0X3NpemUpCg==').decode(chr(39)+chr(117)+chr(116)+chr(102)+chr(45)+chr(56)+chr(39)))
+import asyncio
+import json
+import os
+import shutil
+import sys
+from os import cpu_count
+from pathlib import Path
+from subprocess import run as bashrun
+
+import anitopy
+import psutil
+import pymediainfo
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+from bot import ffmpeg_file, signal, version_file
+from .bot_utils import post_to_tgph, sync_to_async
+from .log_utils import log, logger
+
+
+async def enshell(cmd, max_stderr=65536):
+    """Run shell command with capped stderr to prevent memory growth."""
+    process = await asyncio.create_subprocess_shell(
+        cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    # Read stdout and stderr with caps to prevent unbounded memory
+    stdout_data = b""
+    stderr_chunks = []
+    stderr_total = 0
+    try:
+        while True:
+            chunk = await process.stderr.read(8192)
+            if not chunk:
+                break
+            stderr_total += len(chunk)
+            if stderr_total <= max_stderr:
+                stderr_chunks.append(chunk)
+            else:
+                # Keep only the tail
+                stderr_chunks = [chunk]
+                stderr_total = len(chunk)
+    except Exception:
+        pass
+    try:
+        stdout_data = await process.stdout.read()
+    except Exception:
+        pass
+    return (process, stdout_data.decode(errors="replace"), b"".join(stderr_chunks).decode(errors="replace"))
+
+
+async def is_running(proc):
+    await asyncio.sleep(1e-6)
+    return proc.returncode is None
+
+
+async def info(file, full=False):
+    try:
+        out = await sync_to_async(
+            pymediainfo.MediaInfo.parse, file, output="HTML", full=full
+        )
+        if len(out) > 65536:
+            out = (
+                out[:65430]
+                + "<strong>...<strong><br><br><strong>(TRUNCATED DUE TO CONTENT EXCEEDING MAX LENGTH)<strong>"
+            )
+        page = await post_to_tgph("MediaInfo", out)
+        return page["url"]
+    except Exception:
+        await logger(Exception)
+
+
+def p_dl(link, pic):
+    return bashrun(["wget", str(link), "-O", str(pic)]).returncode
+
+
+def check_ext(path, ext=".mkv", get_split=False, override=False):
+    """Checks path and if no extension is found and or given, defaults to 'mkv'."""
+    root, ext_ = os.path.splitext(path)
+    if not ext_ or override:
+        path = root + ext
+    else:
+        ext = ext_
+    if get_split:
+        return path, root, ext
+    return path
+
+
+def s_remove(*filenames, folders=False):
+    """Deletes a single or tuple of files silently and return no errors if not found"""
+    if folders:
+        for _dir in filenames:
+            try:
+                shutil.rmtree(_dir)
+            except Exception as e:
+                log(e=f"s_remove: Failed to remove folder {_dir}: {e}")
+        return
+    for filename in filenames:
+        try:
+            os.remove(filename)
+        except OSError as e:
+            if e.errno != 2:
+                log(e=f"s_remove: Failed to remove {filename}: {e}")
+
+
+async def parse_dl(path):
+    if not path:
+        return None
+    _dir, filename = os.path.split(path)
+    parsed = anitopy.parse(filename)
+    final = "\n\n**Video/file information:\n▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬**"
+    if parsed:
+        for key, value in parsed.items():
+            final += f"\n**{key}:** `{value}`"
+    return final
+
+
+def kill_process(process):
+    try:
+        for proc in psutil.process_iter():
+            processName = proc.name()
+            processID = proc.pid
+            print(processName, " - ", processID)
+            if processName == process:
+                os.kill(processID, signal.SIGKILL)
+    except Exception:
+        pass
+
+
+async def qclean():
+    try:
+        dirs = ["downloads", "downloads2", "encode", "mux", "minfo"]
+        for dirname in dirs:
+            try:
+                shutil.rmtree(dirname)
+                os.makedirs(dirname, exist_ok=True)
+            except Exception as e:
+                log(e=f"qclean: Failed to clean {dirname}: {e}")
+        try:
+            with open(ffmpeg_file, "r") as file:
+                ffmpeg = file.read().rstrip().split()[0]
+            await sync_to_async(kill_process, ffmpeg)
+        except Exception as e:
+            log(e=f"qclean: Failed to kill ffmpeg processes: {e}")
+    except Exception as e:
+        log(e=f"qclean: Unexpected error: {e}")
+
+
+async def updater(msg=None):
+    try:
+        with open(version_file, "r") as file:
+            ver = file.read()
+        await qclean()
+        Path("update").touch()
+        bashrun([sys.executable, "update.py"])
+        with open(version_file, "r") as file:
+            ver2 = file.read()
+
+        if ver != ver2:
+            vmsg = True
+        else:
+            vmsg = False
+        if msg:
+            message = str(msg.chat.id) + ":" + str(msg.id)
+            os.execl(
+                sys.executable, sys.executable, "-m", "bot", f"update {vmsg}", message
+            )
+        else:
+            os.execl(sys.executable, sys.executable, "-m", "bot")
+    except Exception:
+        await logger(Exception)
+
+
+def read_n_to_last_line(filename, n=1):
+    """Returns the nth before last line of a file (n=1 gives last line)"""
+    num_newlines = 0
+    with open(filename, "rb") as f:
+        try:
+            f.seek(-2, os.SEEK_END)
+            while num_newlines < n:
+                f.seek(-2, os.SEEK_CUR)
+                if f.read(1) == b"\n":
+                    num_newlines += 1
+        except OSError:
+            f.seek(0)
+        last_line = f.readline().decode()
+    return last_line
+
+
+async def get_stream_duration(file):
+    if not Path(file).is_file():
+        return 0
+    result = 0
+    try:
+        out = await enshell(
+            f'ffprobe -hide_banner -show_streams -show_format -print_format json """{file}"""'
+        )
+        details = json.loads(out[1])
+        fmt = details.get("format", {})
+        if fmt.get("duration"):
+            result = round(float(fmt["duration"]))
+        else:
+            for s in details.get("streams", []):
+                if s.get("duration"):
+                    result = round(float(s["duration"]))
+                    break
+    except Exception:
+        await logger(Exception)
+    finally:
+        return result
+
+
+async def get_video_metadata(file):
+    """
+    Extract duration, width, and height from a media file via ffprobe.
+    Accounts for stream rotation (e.g. smartphone vertical videos).
+    Returns (duration: int, width: int, height: int).
+    """
+    if not Path(file).is_file():
+        return 0, 0, 0
+    duration = 0
+    width = 0
+    height = 0
+    try:
+        out = await enshell(
+            f'ffprobe -hide_banner -show_streams -show_format -print_format json """{file}"""'
+        )
+        details = json.loads(out[1])
+        streams = details.get("streams", [])
+        video_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+
+        fmt = details.get("format", {})
+        if fmt.get("duration"):
+            try:
+                duration = round(float(fmt["duration"]))
+            except (ValueError, TypeError):
+                duration = 0
+        elif video_stream and video_stream.get("duration"):
+            try:
+                duration = round(float(video_stream["duration"]))
+            except (ValueError, TypeError):
+                duration = 0
+
+        if video_stream:
+            width = int(video_stream.get("width", 0))
+            height = int(video_stream.get("height", 0))
+
+            rotate = 0
+            tags = video_stream.get("tags", {})
+            if "rotate" in tags:
+                try:
+                    rotate = int(tags["rotate"])
+                except (ValueError, TypeError):
+                    rotate = 0
+            if not rotate:
+                for sd in video_stream.get("side_data_list", []):
+                    if "rotation" in sd:
+                        try:
+                            rotate = int(sd["rotation"])
+                            break
+                        except (ValueError, TypeError):
+                            rotate = 0
+            if abs(rotate) in (90, 270):
+                width, height = height, width
+
+        return duration, width, height
+    except Exception:
+        await logger(Exception)
+        return duration, width, height
+
+
+async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
+    """
+    Extract a representative video frame using FFmpeg, scaled to fit within
+    Telegram's 320x320 bounding box while strictly preserving the aspect ratio.
+    """
+    try:
+        dur, width, height = await get_video_metadata(file)
+        if not dur:
+            dur = await get_stream_duration(file)
+        if not dur or dur == 0:
+            dur = 3
+        tduration = dur // 2
+
+        # Scale filter: fits within 320x320 box preserving aspect ratio, even dimensions
+        scale_filter = "thumbnail,scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
+        out = await enshell(
+            f'ffmpeg -hide_banner -loglevel error -ss {tduration} -i """{file}""" -vf "{scale_filter}" -q:v 2 -frames:v 1 -threads {cpu_count() // 2} """{output}""" -y'
+        )
+        if not file_exists(output):
+            return None
+        if with_dur:
+            return (output, dur)
+        return output
+    except Exception:
+        await logger(Exception)
+        return None
+
+
+async def resize_thumbnail_file(input_path, output_path="thumb2.jpg", max_size=320):
+    """
+    Resizes an image file to fit within (max_size x max_size) while preserving aspect ratio,
+    saving as an optimized JPEG.
+    Uses Pillow if available, falling back to FFmpeg.
+    """
+    if not file_exists(input_path):
+        return None
+    try:
+        if Image is not None:
+            def _pil_resize():
+                with Image.open(input_path) as img:
+                    img = img.convert("RGB")
+                    img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+                    img.save(output_path, "JPEG", quality=90, optimize=True)
+                return output_path
+
+            return await sync_to_async(_pil_resize)
+    except Exception:
+        pass
+
+    try:
+        scale_filter = f"scale='if(gt(iw,ih),min({max_size},iw),-2)':'if(gt(iw,ih),-2,min({max_size},ih))'"
+        await enshell(
+            f'ffmpeg -hide_banner -loglevel error -i """{input_path}""" -vf "{scale_filter}" -q:v 2 """{output_path}""" -y'
+        )
+        if file_exists(output_path):
+            return output_path
+    except Exception:
+        pass
+
+    return input_path if file_exists(input_path) else None
+
+
+async def prepare_thumbnail(filepath, thum=None, output="thumb2.jpg", duration=0):
+    """
+    Prepares a Telegram-compatible thumbnail (max 320x320, aspect-ratio preserved, JPEG format):
+    - If `thum` exists (custom thumbnail or AniList cover), it is resized/converted proportionally without distortion.
+    - If `thum` does not exist or is None, a frame is extracted from `filepath` using aspect-ratio scaling.
+    Returns the path to the prepared thumbnail or None.
+    """
+    try:
+        if thum and file_exists(thum):
+            resized = await resize_thumbnail_file(thum, output_path=output)
+            if resized:
+                return resized
+
+        return await get_video_thumbnail(filepath, output=output)
+    except Exception:
+        await logger(Exception)
+        return None
+
+
+async def get_stream_info(file):
+    try:
+        if not Path(file).is_file():
+            return None, None
+        if Path(file + ".aria2").is_file():
+            return None, None
+        out = await enshell(
+            f'ffprobe -hide_banner -show_streams -print_format json """{file}"""'
+        )
+        details = json.loads(out[1])
+        a_lang = ""
+        s_lang = ""
+        for stream in details["streams"]:
+            stream["index"]
+            try:
+                stream["codec_name"]
+            except BaseException:
+                continue
+            stream_type = stream["codec_type"]
+            if stream_type not in ("audio", "subtitle"):
+                continue
+            if stream_type == "audio":
+                try:
+                    a_lang += stream["tags"]["language"] + "|"
+                except BaseException:
+                    a_lang += "?|"
+            elif stream_type == "subtitle":
+                try:
+                    s_lang += stream["tags"]["language"] + "|"
+                except BaseException:
+                    s_lang += "?|"
+    except KeyError as k_e:
+        if not str(k_e) == "'streams'":
+            await logger(Exception)
+        else:
+            return None, None
+            log("[NOTICE] No stream was found.")
+    except Exception:
+        await logger(Exception)
+    return (a_lang.strip("|"), s_lang.strip("|"))
+
+
+async def pos_in_stm(file, lang1="eng", lang2="eng-us", get="both"):
+    try:
+        if not (Path(file)).is_file():
+            return None, None
+        a_pos = ""
+        s_pos = ""
+        _ainfo, _sinfo = await get_stream_info(file)
+        i = 0
+        for audio in _ainfo.split("|"):
+            if audio == lang1 or audio == lang2:
+                a_pos = i
+                break
+            i = i + 1
+        i = 0
+        for subs in _sinfo.split("|"):
+            if subs == lang1 or subs == lang2:
+                s_pos = i
+                break
+            i = i + 1
+    except Exception:
+        await logger(Exception)
+    if get.casefold() == "a" or get.casefold() == "audio":
+        return a_pos
+    if get.casefold() == "s" or get.casefold() == "sub":
+        return s_pos
+    return a_pos, s_pos
+
+
+def dir_exists(folder):
+    return os.path.isdir(folder)
+
+
+def x_or_66():
+    os.system("kill -9 -1")
+
+
+async def re_x(i, msg):
+    await qclean()
+    os.execl(sys.executable, sys.executable, "-m", "bot", i, msg)
+
+
+def file_exists(file):
+    return Path(file).is_file()
+
+
+async def validate_input_file(file):
+    """Validate that an input file exists and is a readable media file.
+    Returns (is_valid, error_message)."""
+    try:
+        if not file_exists(file):
+            return False, f"Input file does not exist: {file}"
+        file_size = size_of(file)
+        if file_size == 0:
+            return False, f"Input file is empty: {file}"
+        if file_size < 1024:
+            return False, f"Input file too small ({file_size} bytes), likely corrupt: {file}"
+        try:
+            result = await enshell(
+                f'ffprobe -hide_banner -show_format -show_streams -print_format json """{file}"""'
+            )
+            details = json.loads(result[1])
+            streams = details.get("streams", [])
+            if not streams:
+                return False, f"No streams found in file: {file}"
+            has_video = any(s.get("codec_type") == "video" for s in streams)
+            has_audio = any(s.get("codec_type") == "audio" for s in streams)
+            if not has_video and not has_audio:
+                return False, f"No video or audio streams found in file: {file}"
+            fmt = details.get("format", {})
+            duration = float(fmt.get("duration", 0))
+            if duration == 0:
+                for s in streams:
+                    if s.get("duration"):
+                        duration = float(s["duration"])
+                        break
+            if duration == 0:
+                return False, f"File appears to have zero duration (corrupt?): {file}"
+            return True, None
+        except Exception as probe_err:
+            return False, f"ffprobe validation failed for {file}: {probe_err}"
+    except Exception as e:
+        return False, f"Error validating input file {file}: {e}"
+
+
+async def validate_output_file(file, input_file=None, input_duration=0):
+    """Validate output file after encoding. Returns (is_valid, error_msg)."""
+    try:
+        if not file_exists(file):
+            return False, f"Output file does not exist: {file}"
+        fsize = size_of(file)
+        if fsize == 0:
+            return False, f"Output file is empty (0 bytes): {file}"
+        if fsize < 1024:
+            return False, f"Output file suspiciously small ({fsize} bytes): {file}"
+        try:
+            result = await enshell(
+                f'ffprobe -hide_banner -show_format -show_streams -print_format json """{file}"""'
+            )
+            details = json.loads(result[1])
+            streams = details.get("streams", [])
+            if not streams:
+                return False, f"Output has no streams (corrupt output?): {file}"
+            has_video = any(s.get("codec_type") == "video" for s in streams)
+            has_audio = any(s.get("codec_type") == "audio" for s in streams)
+            if not has_video and not has_audio:
+                return False, f"Output has no video/audio streams: {file}"
+            fmt = details.get("format", {})
+            out_dur = float(fmt.get("duration", 0))
+            if out_dur == 0:
+                for s in streams:
+                    if s.get("duration"):
+                        out_dur = float(s["duration"])
+                        break
+            if input_duration > 0 and out_dur > 0:
+                diff_pct = abs(out_dur - input_duration) / input_duration * 100
+                if diff_pct > 5:
+                    return (
+                        False,
+                        f"Duration mismatch: input={input_duration:.1f}s "
+                        f"output={out_dur:.1f}s (diff={diff_pct:.1f}%): {file}"
+                    )
+            return True, None
+        except Exception as probe_err:
+            return False, f"ffprobe failed for {file}: {probe_err}"
+    except Exception as e:
+        return False, f"Error validating output: {e}"
+
+
+async def get_file_duration(file):
+    """Get duration of a media file in seconds. Returns float or 0."""
+    try:
+        if not Path(file).is_file():
+            return 0
+        result = await enshell(
+            f'ffprobe -hide_banner -show_format -print_format json """{file}"""'
+        )
+        details = json.loads(result[1])
+        dur = float(details.get("format", {}).get("duration", 0))
+        return dur
+    except Exception:
+        return 0
+
+
+def size_of(file):
+    return int(Path(file).stat().st_size)

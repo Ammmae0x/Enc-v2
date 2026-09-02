@@ -167,16 +167,20 @@ class EnTimer:
         asyncio.create_task(self.timer())
 
     async def timer(self):
+        last_logged_pause = 0
         while True:
             while self.ind_pause or self.time > 0:
                 _bot.paused.append(0) if not _bot.paused else None
                 await asyncio.sleep(1)
-                str_ = "Paused "
-                if self.ind_pause:
-                    str_ += "Indefinitely!"
-                else:
-                    str_ += f"for {self.time}"
-                print(str_)
+                now = time.time()
+                if now - last_logged_pause >= 300:
+                    last_logged_pause = now
+                    str_ = "Paused "
+                    if self.ind_pause:
+                        str_ += "Indefinitely!"
+                    else:
+                        str_ += f"for {self.time}s"
+                    LOGS.info(f"[EnTimer] {str_}")
                 if self.time:
                     self.ind_pause = False
                     self.time = self.time - 1

@@ -1,54 +1,86 @@
+import os
 import pickle
 
-from bot import _bot, local_cdb, local_qdb, local_qdb2, local_rdb, local_udb
+from bot import LOGS, _bot, local_cdb, local_qdb, local_qdb2, local_rdb, local_udb
 
 from .bot_utils import list_to_str
 from .os_utils import file_exists
 
 
+def _atomic_pickle_dump(obj, filepath):
+    tmp_path = f"{filepath}.tmp"
+    try:
+        with open(tmp_path, "wb") as file:
+            pickle.dump(obj, file)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(tmp_path, filepath)
+    except Exception as e:
+        LOGS.error(f"[local_db] Failed to save {filepath} atomically: {e}")
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
 def load_local_db():
     if file_exists(local_qdb):
-        with open(local_qdb, "rb") as file:
-            local_queue = pickle.load(file)
-        _bot.queue.update(local_queue)
+        try:
+            with open(local_qdb, "rb") as file:
+                local_queue = pickle.load(file)
+            if isinstance(local_queue, dict):
+                _bot.queue.update(local_queue)
+        except Exception as e:
+            LOGS.error(f"[local_db] Corrupted or unreadable {local_qdb}: {e}")
 
     if file_exists(local_qdb2):
-        with open(local_qdb2, "rb") as file:
-            local_queue = pickle.load(file)
-        _bot.batch_queue.update(local_queue)
+        try:
+            with open(local_qdb2, "rb") as file:
+                local_queue = pickle.load(file)
+            if isinstance(local_queue, dict):
+                _bot.batch_queue.update(local_queue)
+        except Exception as e:
+            LOGS.error(f"[local_db] Corrupted or unreadable {local_qdb2}: {e}")
 
     if file_exists(local_rdb):
-        with open(local_rdb, "rb") as file:
-            local_dict = pickle.load(file)
-        _bot.rss_dict.update(local_dict)
+        try:
+            with open(local_rdb, "rb") as file:
+                local_dict = pickle.load(file)
+            if isinstance(local_dict, dict):
+                _bot.rss_dict.update(local_dict)
+        except Exception as e:
+            LOGS.error(f"[local_db] Corrupted or unreadable {local_rdb}: {e}")
 
     if file_exists(local_udb):
-        with open(local_udb, "rb") as file:
-            local_users = pickle.load(file)
-        for user in local_users.split():
-            if user not in _bot.temp_users:
-                _bot.temp_users.append(user)
+        try:
+            with open(local_udb, "rb") as file:
+                local_users = pickle.load(file)
+            if isinstance(local_users, str):
+                for user in local_users.split():
+                    if user not in _bot.temp_users:
+                        _bot.temp_users.append(user)
+        except Exception as e:
+            LOGS.error(f"[local_db] Corrupted or unreadable {local_udb}: {e}")
 
     if file_exists(local_cdb):
-        with open(local_cdb, "rb") as file:
-            local_format = pickle.load(file)
-        _bot.custom_rename = local_format
+        try:
+            with open(local_cdb, "rb") as file:
+                local_format = pickle.load(file)
+            _bot.custom_rename = local_format
+        except Exception as e:
+            LOGS.error(f"[local_db] Corrupted or unreadable {local_cdb}: {e}")
 
 
 def save2db_lcl():
-    with open(local_qdb, "wb") as file:
-        pickle.dump(_bot.queue, file)
-    with open(local_qdb2, "wb") as file:
-        pickle.dump(_bot.batch_queue, file)
+    _atomic_pickle_dump(_bot.queue, local_qdb)
+    _atomic_pickle_dump(_bot.batch_queue, local_qdb2)
 
 
 def save2db_lcl2(db):
     if db is None:
-        with open(local_udb, "wb") as file:
-            pickle.dump(list_to_str(_bot.temp_users), file)
+        _atomic_pickle_dump(list_to_str(_bot.temp_users), local_udb)
     elif db == "rss":
-        with open(local_rdb, "wb") as file:
-            pickle.dump(_bot.rss_dict, file)
+        _atomic_pickle_dump(_bot.rss_dict, local_rdb)
     elif db == "cus_rename":
-        with open(local_cdb, "wb") as file:
-            pickle.dump(_bot.custom_rename, file)
+        _atomic_pickle_dump(_bot.custom_rename, local_cdb)

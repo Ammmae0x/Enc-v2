@@ -1,2 +1,133 @@
-import base64
-exec(base64.b64decode('aW1wb3J0IGFzeW5jaW8KCmZyb20gZmVlZHBhcnNlciBpbXBvcnQgcGFyc2UgYXMgZmVlZHBhcnNlCgpmcm9tIGJvdCBpbXBvcnQgcHlybywgcnNzX2RpY3RfbG9jawpmcm9tIGJvdC5jb25maWcgaW1wb3J0IF9ib3QsIGNvbmYKZnJvbSBib3Qud29ya2Vycy5hdXRvLnNjaGVkdWxlIGltcG9ydCBhZGRqb2IsIHNjaGVkdWxlcgpmcm9tIGJvdC53b3JrZXJzLmhhbmRsZXJzLnF1ZXVlIGltcG9ydCBlbmxlZWNoLCBlbmxlZWNoMgoKZnJvbSAuYm90X3V0aWxzIGltcG9ydCBjaGVja19jbWRzLCBnZXRfaHRtbCwgcGF1c2UsIHJtX3BhdXNlCmZyb20gLmRiX3V0aWxzIGltcG9ydCBzYXZlMmRiMgpmcm9tIC5sb2dfdXRpbHMgaW1wb3J0IGxvZwpmcm9tIC5tc2dfdXRpbHMgaW1wb3J0IHNlbmRfcnNzCgoKYXN5bmMgZGVmIHJzc19tb25pdG9yKCk6CiAgICAiIiIKICAgIEFuIGFzeW5jaHJvbm91cyBmdW5jdGlvbiB0byBnZXQgcnNzIGxpbmtzCiAgICAiIiIKICAgIGlmIG5vdCAoX2JvdC5zYXMgYW5kIF9ib3Quc3FzKToKICAgICAgICBhd2FpdCBhc3luY2lvLnNsZWVwKDEwKQogICAgICAgIGlmIF9ib3Quc2FzIGFuZCBfYm90LnNxczoKICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgbG9nKAogICAgICAgICAgICBlPSJSU1Mgc2NoZWR1bGVyIGhhcyBiZWVuIHBhdXNlZCBzaW5jZSBhIGRvd25sb2FkIHNlcnZpY2UgaXMgbm90IHJlc3BvbmRpbmfigKYiCiAgICAgICAgKQogICAgICAgIGlmIF9ib3Quc3RhcnRlZDoKICAgICAgICAgICAgc2NoZWR1bGVyLnBhdXNlKCkKICAgICAgICByZXR1cm4KICAgIGlmIG5vdCBjb25mLlJTU19DSEFUOgogICAgICAgIGxvZyhlPSJSU1NfQ0hBVCBub3QgYWRkZWQhIFNodXR0aW5nIGRvd24gcnNzIHNjaGVkdWxlci4uLiIpCiAgICAgICAgc2NoZWR1bGVyLnNodXRkb3duKHdhaXQ9RmFsc2UpCiAgICAgICAgcmV0dXJuCiAgICBpZiBsZW4oX2JvdC5yc3NfZGljdCkgPT0gMDoKICAgICAgICBzY2hlZHVsZXIucGF1c2UoKQogICAgICAgIHJldHVybgogICAgcGF1c2Uoc3RhdHVzPSJyc3MiKQogICAgYWxsX3BhdXNlZCA9IFRydWUKICAgIGZvciB0aXRsZSwgZGF0YSBpbiBsaXN0KF9ib3QucnNzX2RpY3QuaXRlbXMoKSk6CiAgICAgICAgdHJ5OgogICAgICAgICAgICBpZiBkYXRhWyJwYXVzZWQiXToKICAgICAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgICAgIGh0bWwgPSBhd2FpdCBnZXRfaHRtbChkYXRhWyJsaW5rIl0pCiAgICAgICAgICAgIHJzc19kID0gZmVlZHBhcnNlKGh0bWwpCiAgICAgICAgICAgIHRyeToKICAgICAgICAgICAgICAgIGxhc3RfbGluayA9IHJzc19kLmVudHJpZXNbMF1bImxpbmtzIl1bMV1bImhyZWYiXQogICAgICAgICAgICBleGNlcHQgSW5kZXhFcnJvcjoKICAgICAgICAgICAgICAgIGxhc3RfbGluayA9IHJzc19kLmVudHJpZXNbMF1bImxpbmsiXQogICAgICAgICAgICBmaW5hbGx5OgogICAgICAgICAgICAgICAgYWxsX3BhdXNlZCA9IEZhbHNlCiAgICAgICAgICAgIGxhc3RfdGl0bGUgPSByc3NfZC5lbnRyaWVzWzBdWyJ0aXRsZSJdCiAgICAgICAgICAgIGlmIGRhdGFbImxhc3RfZmVlZCJdID09IGxhc3RfbGluayBvciBkYXRhWyJsYXN0X3RpdGxlIl0gPT0gbGFzdF90aXRsZToKICAgICAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgICAgIGlmIG5vdCBfYm90LnJzc19yYW5fb25jZToKICAgICAgICAgICAgICAgIGRhdGFbImFsbG93X3Jzc19zcGFtIl0gPSBUcnVlCiAgICAgICAgICAgIGZlZWRfY291bnQgPSAwCiAgICAgICAgICAgIGZlZWRfbGlzdCA9IFtdCiAgICAgICAgICAgIHdoaWxlIFRydWU6CiAgICAgICAgICAgICAgICB0cnk6CiAgICAgICAgICAgICAgICAgICAgaXRlbV90aXRsZSA9IHJzc19kLmVudHJpZXNbZmVlZF9jb3VudF1bInRpdGxlIl0KICAgICAgICAgICAgICAgICAgICB0cnk6CiAgICAgICAgICAgICAgICAgICAgICAgIHVybCA9IHJzc19kLmVudHJpZXNbZmVlZF9jb3VudF1bImxpbmtzIl1bMV1bImhyZWYiXQogICAgICAgICAgICAgICAgICAgIGV4Y2VwdCBJbmRleEVycm9yOgogICAgICAgICAgICAgICAgICAgICAgICB1cmwgPSByc3NfZC5lbnRyaWVzW2ZlZWRfY291bnRdWyJsaW5rIl0KICAgICAgICAgICAgICAgICAgICBpZiBkYXRhWyJsYXN0X2ZlZWQiXSA9PSB1cmwgb3IgZGF0YVsibGFzdF90aXRsZSJdID09IGl0ZW1fdGl0bGU6CiAgICAgICAgICAgICAgICAgICAgICAgIGJyZWFrCiAgICAgICAgICAgICAgICBleGNlcHQgSW5kZXhFcnJvcjoKICAgICAgICAgICAgICAgICAgICBsb2coCiAgICAgICAgICAgICAgICAgICAgICAgIGU9ZiJSZWFjaGVkIE1heCBpbmRleCBuby4ge2ZlZWRfY291bnR9IGZvciB0aGlzIGZlZWQ6IHt0aXRsZX0uIE1heWJlIHlvdSBuZWVkIHRvIHVzZSBsZXNzIFJTU19ERUxBWSB0byBub3QgbWlzcyBzb21lIHRvcnJlbnRzIgogICAgICAgICAgICAgICAgICAgICkKICAgICAgICAgICAgICAgICAgICBpZiBub3QgZGF0YS5nZXQoImFsbG93X3Jzc19zcGFtIik6CiAgICAgICAgICAgICAgICAgICAgICAgIGxvZyhlPSJEdWUgdG8gc3BhbSBwcmV2ZW50aW9uLCBSU1MgZmVlZCBoYXMgYmVlbiByZXNldC4iKQogICAgICAgICAgICAgICAgICAgICAgICBmZWVkX2xpc3QgPSBbXQogICAgICAgICAgICAgICAgICAgIGJyZWFrCiAgICAgICAgICAgICAgICBwYXJzZSA9IFRydWUKICAgICAgICAgICAgICAgIGZvciBmbGlzdCBpbiBkYXRhWyJpbmYiXToKICAgICAgICAgICAgICAgICAgICBpZiBhbGwoeCBub3QgaW4gaXRlbV90aXRsZS5sb3dlcigpIGZvciB4IGluIGZsaXN0KToKICAgICAgICAgICAgICAgICAgICAgICAgcGFyc2UgPSBGYWxzZQogICAgICAgICAgICAgICAgICAgICAgICBmZWVkX2NvdW50ICs9IDEKICAgICAgICAgICAgICAgICAgICAgICAgYnJlYWsKICAgICAgICAgICAgICAgIGZvciBmbGlzdCBpbiBkYXRhWyJleGYiXToKICAgICAgICAgICAgICAgICAgICBpZiBhbnkoeCBpbiBpdGVtX3RpdGxlLmxvd2VyKCkgZm9yIHggaW4gZmxpc3QpOgogICAgICAgICAgICAgICAgICAgICAgICBwYXJzZSA9IEZhbHNlCiAgICAgICAgICAgICAgICAgICAgICAgIGZlZWRfY291bnQgKz0gMQogICAgICAgICAgICAgICAgICAgICAgICBicmVhawogICAgICAgICAgICAgICAgaWYgbm90IHBhcnNlOgogICAgICAgICAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgICAgICAgICBjbWQgPSBkYXRhWyJjb21tYW5kIl0uc3BsaXQobWF4c3BsaXQ9MSkKICAgICAgICAgICAgICAgIGNtZC5pbnNlcnQoMSwgdXJsKQogICAgICAgICAgICAgICAgZmVlZF9tc2cgPSAiICIuam9pbihjbWQpCiAgICAgICAgICAgICAgICBpZiBub3QgZmVlZF9tc2cuc3RhcnRzd2l0aCgiLyIpOgogICAgICAgICAgICAgICAgICAgIGZlZWRfbXNnID0gZiIve2ZlZWRfbXNnfSIKICAgICAgICAgICAgICAgIGZlZWRfbGlzdC5hcHBlbmQoZmVlZF9tc2cpCiAgICAgICAgICAgICAgICBmZWVkX2NvdW50ICs9IDEKICAgICAgICAgICAgZm9yIGZlZWRfbXNnIGluIHJldmVyc2VkKGZlZWRfbGlzdCk6CiAgICAgICAgICAgICAgICBldmVudCA9IGF3YWl0IHNlbmRfcnNzKGZlZWRfbXNnLCBkYXRhWyJjaGF0Il0pCiAgICAgICAgICAgICAgICBpZiBldmVudCBhbmQgZGF0YS5nZXQoImRpcmVjdCIsIFRydWUpOgogICAgICAgICAgICAgICAgICAgIGF3YWl0IGZha2VfZXZlbnRfaGFuZGxlcihldmVudCkKICAgICAgICAgICAgICAgIGF3YWl0IGFzeW5jaW8uc2xlZXAoMSkKICAgICAgICAgICAgYXN5bmMgd2l0aCByc3NfZGljdF9sb2NrOgogICAgICAgICAgICAgICAgX2JvdC5yc3NfZGljdFt0aXRsZV0udXBkYXRlKAogICAgICAgICAgICAgICAgICAgIHsKICAgICAgICAgICAgICAgICAgICAgICAgImFsbG93X3Jzc19zcGFtIjogRmFsc2UsCiAgICAgICAgICAgICAgICAgICAgICAgICJsYXN0X2ZlZWQiOiBsYXN0X2xpbmssCiAgICAgICAgICAgICAgICAgICAgICAgICJsYXN0X3RpdGxlIjogbGFzdF90aXRsZSwKICAgICAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgICAgICApCiAgICAgICAgICAgIGF3YWl0IHNhdmUyZGIyKF9ib3QucnNzX2RpY3QsICJyc3MiKQogICAgICAgICAgICBsb2coZT1mIkZlZWQgTmFtZToge3RpdGxlfSIpCiAgICAgICAgICAgIGxvZyhlPWYiTGFzdCBpdGVtOiB7bGFzdF9saW5rfSIpCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOgogICAgICAgICAgICBsb2coZT1mIntlfSAtIEZlZWQgTmFtZToge3RpdGxlfSAtIEZlZWQgTGluazoge2RhdGFbJ2xpbmsnXX0iKQogICAgICAgICAgICBjb250aW51ZQogICAgYXdhaXQgcm1fcGF1c2UoInJzcyIpCiAgICBpZiBhbGxfcGF1c2VkOgogICAgICAgIHNjaGVkdWxlci5wYXVzZSgpCiAgICAgICAgbG9nKGU9Ik5vIGFjdGl2ZSByc3MgZmVlZFxuUnNzIE1vbml0b3IgaGFzIGJlZW4gcGF1c2VkISIpCiAgICBlbGlmIG5vdCBfYm90LnJzc19yYW5fb25jZToKICAgICAgICBfYm90LnJzc19yYW5fb25jZSA9IFRydWUKCgphc3luYyBkZWYgZmFrZV9ldmVudF9oYW5kbGVyKGV2ZW50KToKICAgICIiIgogICAgUGFzc2VzIHRoZSByc3MgbWVzc2FnZSB0byB0aGUgYm90IGFzIGEgbmV3IGV2ZW50LgogICAgICAgIEFyZ3M6CiAgICAgICAgICAgIGV2ZW50ICh0ZWxldGhvbi5ldmVudHMpOiBfZGVzY3JpcHRpb25fCiAgICAiIiIKICAgIGNvbW1hbmQsIGFyZ3MgPSBldmVudC50ZXh0LnNwbGl0KG1heHNwbGl0PTEpCiAgICBpZiBub3QgY2hlY2tfY21kcyhjb21tYW5kLCAiL2wiLCAiL3FsIiwgIi9xYmxlZWNoIiwgIi9sZWVjaCIpOgogICAgICAgIHJldHVybgogICAgaWYgY2hlY2tfY21kcyhjb21tYW5kLCAiL2wiLCAiL2xlZWNoIik6CiAgICAgICAgYXN5bmNpby5jcmVhdGVfdGFzayhlbmxlZWNoKGV2ZW50LCBhcmdzLCBweXJvLCBUcnVlKSkKICAgIGVsaWYgY2hlY2tfY21kcyhjb21tYW5kLCAiL3FsIiwgIi9xYmxlZWNoIik6CiAgICAgICAgYXN5bmNpby5jcmVhdGVfdGFzayhlbmxlZWNoMihldmVudCwgYXJncywgcHlybywgVHJ1ZSkpCiAgICBhd2FpdCBhc3luY2lvLnNsZWVwKDMpCgoKZGVmIHNjaGVkdWxlX3JzcygpOgogICAgYWRkam9iKGNvbmYuUlNTX0RFTEFZLCByc3NfbW9uaXRvcikKCgpzY2hlZHVsZV9yc3MoKQojIHNjaGVkdWxlci5zdGFydCgpCg==').decode('utf-8'))
+import asyncio
+
+from feedparser import parse as feedparse
+
+from bot import pyro, rss_dict_lock
+from bot.config import _bot, conf
+from bot.workers.auto.schedule import addjob, scheduler
+from bot.workers.handlers.queue import enleech, enleech2
+
+from .bot_utils import check_cmds, get_html, pause, rm_pause
+from .db_utils import save2db2
+from .log_utils import log
+from .msg_utils import send_rss
+
+
+async def rss_monitor():
+    """
+    An asynchronous function to get rss links
+    """
+    if not conf.RSS_CHAT:
+        log(e="RSS_CHAT not added! Shutting down rss scheduler...")
+        scheduler.shutdown(wait=False)
+        return
+    if len(_bot.rss_dict) == 0:
+        scheduler.pause()
+        return
+    pause(status="rss")
+    all_paused = True
+    for title, data in list(_bot.rss_dict.items()):
+        try:
+            if data["paused"]:
+                continue
+            html = await get_html(data["link"])
+            rss_d = feedparse(html)
+            try:
+                last_link = rss_d.entries[0]["links"][1]["href"]
+            except IndexError:
+                last_link = rss_d.entries[0]["link"]
+            finally:
+                all_paused = False
+            last_title = rss_d.entries[0]["title"]
+            if data["last_feed"] == last_link or data["last_title"] == last_title:
+                continue
+            if not _bot.rss_ran_once:
+                data["allow_rss_spam"] = True
+            feed_count = 0
+            feed_list = []
+            while True:
+                try:
+                    item_title = rss_d.entries[feed_count]["title"]
+                    try:
+                        url = rss_d.entries[feed_count]["links"][1]["href"]
+                    except IndexError:
+                        url = rss_d.entries[feed_count]["link"]
+                    if data["last_feed"] == url or data["last_title"] == item_title:
+                        break
+                except IndexError:
+                    log(
+                        e=f"Reached Max index no. {feed_count} for this feed: {title}. Maybe you need to use less RSS_DELAY to not miss some torrents"
+                    )
+                    if not data.get("allow_rss_spam"):
+                        log(e="Due to spam prevention, RSS feed has been reset.")
+                        feed_list = []
+                    break
+                parse = True
+                for flist in data["inf"]:
+                    if all(x not in item_title.lower() for x in flist):
+                        parse = False
+                        feed_count += 1
+                        break
+                for flist in data["exf"]:
+                    if any(x in item_title.lower() for x in flist):
+                        parse = False
+                        feed_count += 1
+                        break
+                if not parse:
+                    continue
+                cmd = data["command"].split(maxsplit=1)
+                cmd.insert(1, url)
+                feed_msg = " ".join(cmd)
+                if not feed_msg.startswith("/"):
+                    feed_msg = f"/{feed_msg}"
+                feed_list.append(feed_msg)
+                feed_count += 1
+            for feed_msg in reversed(feed_list):
+                event = await send_rss(feed_msg, data["chat"])
+                if event and data.get("direct", True):
+                    await fake_event_handler(event)
+                await asyncio.sleep(1)
+            async with rss_dict_lock:
+                _bot.rss_dict[title].update(
+                    {
+                        "allow_rss_spam": False,
+                        "last_feed": last_link,
+                        "last_title": last_title,
+                    }
+                )
+            await save2db2(_bot.rss_dict, "rss")
+            log(e=f"Feed Name: {title}")
+            log(e=f"Last item: {last_link}")
+        except Exception as e:
+            log(e=f"{e} - Feed Name: {title} - Feed Link: {data['link']}")
+            continue
+    await rm_pause("rss")
+    if all_paused:
+        scheduler.pause()
+        log(e="No active rss feed\nRss Monitor has been paused!")
+    elif not _bot.rss_ran_once:
+        _bot.rss_ran_once = True
+
+
+async def fake_event_handler(event):
+    """
+    Passes the rss message to the bot as a new event.
+        Args:
+            event (telethon.events): _description_
+    """
+    command, args = event.text.split(maxsplit=1)
+    if not check_cmds(command, "/l", "/ql", "/qbleech", "/leech"):
+        return
+    if check_cmds(command, "/l", "/leech"):
+        asyncio.create_task(enleech(event, args, pyro, True))
+    elif check_cmds(command, "/ql", "/qbleech"):
+        asyncio.create_task(enleech2(event, args, pyro, True))
+    await asyncio.sleep(3)
+
+
+def schedule_rss():
+    addjob(conf.RSS_DELAY, rss_monitor)
+
+
+schedule_rss()
+# scheduler.start()

@@ -170,7 +170,7 @@ class Encoder:
         # own session/process group, so os.killpg() in _force_kill() can
         # terminate the entire tree without affecting other processes.
         process = await asyncio.create_subprocess_shell(
-            cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             start_new_session=True
         )
         self.process = process
@@ -368,13 +368,8 @@ class Encoder:
                 except asyncio.CancelledError:
                     pass
 
-            # Get stdout (if any)
-            try:
-                stdout_data = await asyncio.wait_for(
-                    self.process.stdout.read(), timeout=5
-                )
-            except Exception:
-                stdout_data = b''
+            # Stdout is routed to DEVNULL; stdout_data is empty
+            stdout_data = b""
 
             stderr_data = b''.join(self._stderr_chunks)
 

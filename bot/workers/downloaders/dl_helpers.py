@@ -1,2 +1,284 @@
-import base64
-exec(base64.b64decode('aW1wb3J0IHV1aWQKCmZyb20gYm90IGltcG9ydCBhc3luY2lvLCBtYXRoLCBvcywgcHlybywgcWJfbG9jaywgcWJDbGllbnQsIHRpbWUKZnJvbSBib3QuY29uZmlnIGltcG9ydCBfYm90LCBjb25mCmZyb20gYm90LnV0aWxzLmJvdF91dGlscyBpbXBvcnQgKAogICAgUWJpdF9jLAogICAgZ2V0X2FyaWEyLAogICAgZ2V0X3F1ZXVlLAogICAgcmVwbGFjZV9wcm94eSwKICAgIHN5bmNfdG9fYXN5bmMsCikKZnJvbSBib3QudXRpbHMubG9nX3V0aWxzIGltcG9ydCBsb2csIGxvZ2dlcgoKCmRlZiBjbGVhbl9hcmlhX2RsKGRvd25sb2FkKToKICAgIGFyaWEyID0gZ2V0X2FyaWEyKCkKICAgIGRvd25sb2FkLnJlbW92ZShmb3JjZT1UcnVlLCBmaWxlcz1UcnVlKQogICAgaWYgZG93bmxvYWQuZm9sbG93aW5nX2lkOgogICAgICAgIGRvd25sb2FkID0gYXJpYTIuZ2V0X2Rvd25sb2FkKGRvd25sb2FkLmZvbGxvd2luZ19pZCkKICAgICAgICBkb3dubG9hZC5yZW1vdmUoZm9yY2U9VHJ1ZSwgZmlsZXM9VHJ1ZSkKCgpkZWYgcm1fbGVlY2hfZmlsZSgqZ2lkcyk6CiAgICBmb3IgZ2lkIGluIGdpZHM6CiAgICAgICAgdHJ5OgogICAgICAgICAgICBpZiBub3QgZ2lkOgogICAgICAgICAgICAgICAgYnJlYWsKICAgICAgICAgICAgYXJpYTIgPSBnZXRfYXJpYTIoKQogICAgICAgICAgICBkb3dubG9hZCA9IGFyaWEyLmdldF9kb3dubG9hZChnaWQpCiAgICAgICAgICAgIGRvd25sb2FkLnJlbW92ZShmb3JjZT1UcnVlLCBmaWxlcz1UcnVlKQogICAgICAgICAgICBpZiBkb3dubG9hZC5mb2xsb3dlZF9ieV9pZHM6CiAgICAgICAgICAgICAgICBkb3dubG9hZCA9IGFyaWEyLmdldF9kb3dubG9hZChkb3dubG9hZC5mb2xsb3dlZF9ieV9pZHNbMF0pCiAgICAgICAgICAgICAgICBkb3dubG9hZC5yZW1vdmUoZm9yY2U9VHJ1ZSwgZmlsZXM9VHJ1ZSkKICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBsb2coRXhjZXB0aW9uKQoKCmRlZiBnZXRfcWJjbGllbnQodGVtcD1GYWxzZSk6CiAgICBwb3J0ID0gY29uZi5RQklUX1BPUlQgaWYgbm90IHRlbXAgZWxzZSBjb25mLlFCSVRfUE9SVDIKICAgIHJldHVybiBxYkNsaWVudCgKICAgICAgICBob3N0PSJsb2NhbGhvc3QiLAogICAgICAgIHBvcnQ9cG9ydCwKICAgICAgICBWRVJJRllfV0VCVUlfQ0VSVElGSUNBVEU9RmFsc2UsCiAgICAgICAgUkVRVUVTVFNfQVJHUz17InRpbWVvdXQiOiAoMzAsIDYwKX0sCiAgICApCgoKYXN5bmMgZGVmIHJtX3RvcnJlbnRfZmlsZSgqaGFzaGVzLCBxYj1Ob25lKToKICAgIGlmIG5vdCBxYjoKICAgICAgICBxYiA9IGF3YWl0IHN5bmNfdG9fYXN5bmMoZ2V0X3FiY2xpZW50KQogICAgZm9yIGhhc2ggaW4gaGFzaGVzOgogICAgICAgIHRyeToKICAgICAgICAgICAgYXdhaXQgc3luY190b19hc3luYygKICAgICAgICAgICAgICAgIHFiLnRvcnJlbnRzX2RlbGV0ZSwgZGVsZXRlX2ZpbGVzPVRydWUsIHRvcnJlbnRfaGFzaGVzPWhhc2gKICAgICAgICAgICAgKQogICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgIGxvZyhFeGNlcHRpb24pCgoKYXN5bmMgZGVmIHJtX3RvcnJlbnRfdGFnKCp0YWdzLCBxYj1Ob25lKToKICAgIGlmIG5vdCBxYjoKICAgICAgICBxYiA9IGF3YWl0IHN5bmNfdG9fYXN5bmMoZ2V0X3FiY2xpZW50KQogICAgZm9yIHRhZyBpbiB0YWdzOgogICAgICAgIHRyeToKICAgICAgICAgICAgYXdhaXQgc3luY190b19hc3luYyhxYi50b3JyZW50c19kZWxldGVfdGFncywgdGFncz10YWcpCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICAgICAgbG9nKEV4Y2VwdGlvbikKCgphc3luYyBkZWYgZ2V0X2ZpbGVzX2Zyb21fdG9ycmVudChoYXNoLCB0YWc9Tm9uZSwgcWI9Tm9uZSk6CiAgICAjIHFiLmxvZ2luKCkKICAgIHFiID0gYXdhaXQgc3luY190b19hc3luYyhnZXRfcWJjbGllbnQpIGlmIG5vdCBxYiBlbHNlIHFiCiAgICB0b3JyZW50ID0gYXdhaXQgc3luY190b19hc3luYyhxYi50b3JyZW50c19pbmZvLCB0b3JyZW50X2hhc2g9aGFzaCwgdGFnPXRhZykKICAgIGZpbGVzID0gdG9ycmVudFswXS5maWxlcwogICAgZmlsZV9saXN0ID0gW2ZpbGVbIm5hbWUiXSBmb3IgZmlsZSBpbiBmaWxlc10KICAgIHJldHVybiBmaWxlX2xpc3QKCgphc3luYyBkZWYgZG93bmxvYWQyKGRsLCBmaWxlLCBtZXNzYWdlPU5vbmUsIGU9Tm9uZSk6CiAgICB0cnk6CiAgICAgICAgaWYgbm90IG1lc3NhZ2U6CiAgICAgICAgICAgIHJldHVybiBhc3luY2lvLmNyZWF0ZV90YXNrKAogICAgICAgICAgICAgICAgcHlyby5kb3dubG9hZF9tZWRpYSgKICAgICAgICAgICAgICAgICAgICBtZXNzYWdlPWZpbGUsCiAgICAgICAgICAgICAgICAgICAgZmlsZV9uYW1lPWRsLAogICAgICAgICAgICAgICAgKQogICAgICAgICAgICApCiAgICAgICAgdHR0ID0gdGltZS50aW1lKCkKICAgICAgICBtZWRpYV90eXBlID0gc3RyKG1lc3NhZ2UubWVkaWEpCiAgICAgICAgaWYgbWVkaWFfdHlwZSA9PSAiTWVzc2FnZU1lZGlhVHlwZS5ET0NVTUVOVCI6CiAgICAgICAgICAgIG1lZGlhX21zc2cgPSAiYERvd25sb2FkaW5nIGEgZmlsZeKApmBcbiIKICAgICAgICBlbHNlOgogICAgICAgICAgICBtZWRpYV9tc3NnID0gImBEb3dubG9hZGluZyBhIHZpZGVv4oCmYFxuIgogICAgICAgIGRvd25sb2FkX3Rhc2sgPSBhc3luY2lvLmNyZWF0ZV90YXNrKAogICAgICAgICAgICBweXJvLmRvd25sb2FkX21lZGlhKAogICAgICAgICAgICAgICAgbWVzc2FnZT1tZXNzYWdlLAogICAgICAgICAgICAgICAgZmlsZV9uYW1lPWRsLAogICAgICAgICAgICAgICAgcHJvZ3Jlc3M9cHJvZ3Jlc3NfZm9yX3B5cm9ncmFtLAogICAgICAgICAgICAgICAgcHJvZ3Jlc3NfYXJncz0ocHlybywgbWVkaWFfbXNzZywgZSwgdHR0KSwKICAgICAgICAgICAgKQogICAgICAgICkKICAgICAgICByZXR1cm4gZG93bmxvYWRfdGFzawogICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICBhd2FpdCBsb2dnZXIoRXhjZXB0aW9uKQoKCmFzeW5jIGRlZiBnZXRfbGVlY2hfbmFtZSh1cmwpOgogICAgYXJpYTIgPSBnZXRfYXJpYTIoKQogICAgZGluZm8gPSBRYml0X2MoKQogICAgdHJ5OgogICAgICAgIHVybCA9IHJlcGxhY2VfcHJveHkodXJsKQogICAgICAgIGRvd25sb2FkcyA9IGF3YWl0IHN5bmNfdG9fYXN5bmMoYXJpYTIuYWRkLCB1cmwsIHsiZGlyIjogZiJ7b3MuZ2V0Y3dkKCl9L3RlbXAifSkKICAgICAgICBjX3RpbWUgPSB0aW1lLnRpbWUoKQogICAgICAgIHdoaWxlIFRydWU6CiAgICAgICAgICAgIGRvd25sb2FkID0gYXdhaXQgc3luY190b19hc3luYyhhcmlhMi5nZXRfZG93bmxvYWQsIGRvd25sb2Fkc1swXS5naWQpCiAgICAgICAgICAgIGRvd25sb2FkID0gZG93bmxvYWQubGl2ZQogICAgICAgICAgICBpZiBkb3dubG9hZC5mb2xsb3dlZF9ieV9pZHM6CiAgICAgICAgICAgICAgICBnaWQgPSBkb3dubG9hZC5mb2xsb3dlZF9ieV9pZHNbMF0KICAgICAgICAgICAgICAgIGRvd25sb2FkID0gYXdhaXQgc3luY190b19hc3luYyhhcmlhMi5nZXRfZG93bmxvYWQsIGdpZCkKICAgICAgICAgICAgaWYgdGltZS50aW1lKCkgLSBjX3RpbWUgPiAzMDA6CiAgICAgICAgICAgICAgICBkaW5mby5lcnJvciA9ICJFNDA4OiBHZXR0aW5nIGZpbGVuYW1lIHRpbWVkIG91dC4iCiAgICAgICAgICAgICAgICBicmVhawogICAgICAgICAgICBpZiBkb3dubG9hZC5zdGF0dXMgPT0gImVycm9yIjoKICAgICAgICAgICAgICAgIGRpbmZvLmVycm9yID0gIkUiICsgZG93bmxvYWQuZXJyb3JfY29kZSArICI6ICIgKyBkb3dubG9hZC5lcnJvcl9tZXNzYWdlCiAgICAgICAgICAgICAgICBicmVhawogICAgICAgICAgICBpZiBkb3dubG9hZC5uYW1lLnN0YXJ0c3dpdGgoIltNRVRBREFUQV0iKSBvciBkb3dubG9hZC5uYW1lLmVuZHN3aXRoKAogICAgICAgICAgICAgICAgIi50b3JyZW50IgogICAgICAgICAgICApOgogICAgICAgICAgICAgICAgYXdhaXQgYXN5bmNpby5zbGVlcCgxKQogICAgICAgICAgICAgICAgY29udGludWUKICAgICAgICAgICAgaWYgbm90IGRvd25sb2FkLnRvdGFsX2xlbmd0aCBhbmQgKAogICAgICAgICAgICAgICAgbm90IChleHQgOj0gb3MucGF0aC5zcGxpdGV4dChkb3dubG9hZC5uYW1lKVsxXSkgb3IgIj8iIGluIGV4dAogICAgICAgICAgICApOgogICAgICAgICAgICAgICAgYXdhaXQgYXN5bmNpby5zbGVlcCgxKQogICAgICAgICAgICAgICAgY29udGludWUKICAgICAgICAgICAgaWYgbm90IGRvd25sb2FkLmJpdHRvcnJlbnQ6CiAgICAgICAgICAgICAgICBmaWxlX3BhdGggPSBzdHIoZG93bmxvYWQuZmlsZXNbMF0ucGF0aC5hYnNvbHV0ZSgpKQogICAgICAgICAgICAgICAgZGlyX3BhdGggPSBzdHIoZG93bmxvYWQuZGlyLmFic29sdXRlKCkpCiAgICAgICAgICAgICAgICBpZiBub3QgZmlsZV9wYXRoLnN0YXJ0c3dpdGgoZGlyX3BhdGgpOgogICAgICAgICAgICAgICAgICAgIGF3YWl0IGFzeW5jaW8uc2xlZXAoMSkKICAgICAgICAgICAgICAgICAgICBjb250aW51ZQoKICAgICAgICAgICAgZGluZm8ubmFtZSA9IGRvd25sb2FkLm5hbWUKICAgICAgICAgICAgYnJlYWsKICAgICAgICBhd2FpdCBzeW5jX3RvX2FzeW5jKGNsZWFuX2FyaWFfZGwsIGRvd25sb2FkKQogICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOgogICAgICAgIGRpbmZvLmVycm9yID0gZQogICAgICAgIGF3YWl0IGxvZ2dlcihFeGNlcHRpb24pCiAgICBmaW5hbGx5OgogICAgICAgIHJldHVybiBkaW5mbwoKCmFzeW5jIGRlZiBiYXNlX2dldF90b3JyZW50KHVybCk6CiAgICBxaW5mbyA9IFFiaXRfYygpCiAgICB0YWcgPSAicWJfZGwiICsgc3RyKHV1aWQudXVpZDQoKSkKICAgIHVybCA9IHJlcGxhY2VfcHJveHkodXJsKQogICAgdHJ5OgogICAgICAgIHFiID0gYXdhaXQgc3luY190b19hc3luYyhnZXRfcWJjbGllbnQsIFRydWUpCiAgICAgICAgb3AgPSBhd2FpdCBzeW5jX3RvX2FzeW5jKAogICAgICAgICAgICBxYi50b3JyZW50c19hZGQsCiAgICAgICAgICAgIHVybCwKICAgICAgICAgICAgc2F2ZV9wYXRoPW9zLmdldGN3ZCgpICsgIi90ZW1wIiwKICAgICAgICAgICAgc2VlZGluZ190aW1lX2xpbWl0PTAsCiAgICAgICAgICAgIGlzX3BhdXNlZD1GYWxzZSwKICAgICAgICAgICAgdGFncz10YWcsCiAgICAgICAgKQogICAgICAgIHN0ID0gdGltZS50aW1lKCkKICAgICAgICBpZiBvcC5sb3dlcigpID09ICJvay4iOgogICAgICAgICAgICB0b3JfaW5mbyA9IGF3YWl0IHN5bmNfdG9fYXN5bmMocWIudG9ycmVudHNfaW5mbywgdGFnPXRhZykKICAgICAgICAgICAgaWYgbGVuKHRvcl9pbmZvKSA9PSAwOgogICAgICAgICAgICAgICAgd2hpbGUgVHJ1ZToKICAgICAgICAgICAgICAgICAgICB0b3JfaW5mbyA9IGF3YWl0IHN5bmNfdG9fYXN5bmMocWIudG9ycmVudHNfaW5mbywgdGFnPXRhZykKICAgICAgICAgICAgICAgICAgICBpZiBsZW4odG9yX2luZm8pID4gMDoKICAgICAgICAgICAgICAgICAgICAgICAgYnJlYWsKICAgICAgICAgICAgICAgICAgICBlbGlmIHRpbWUudGltZSgpIC0gc3QgPj0gY29uZi5RQklUX1RJTUVPVVQ6CiAgICAgICAgICAgICAgICAgICAgICAgIHFpbmZvLmVycm9yID0gIkZhaWxlZCB0byBhZGQgdG9ycmVudOKApiIKICAgICAgICAgICAgICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgZWxzZToKICAgICAgICAgICAgcWluZm8uZXJyb3IgPSAiVGhpcyBUb3JyZW50IGFscmVhZHkgYWRkZWQgb3IgdW5zdXBwb3J0ZWQvaW52YWxpZCBsaW5rL2ZpbGUiCiAgICAgICAgICAgIHJldHVybgogICAgICAgIGlmIHRvcl9pbmZvWzBdLnN0YXRlID09ICJtZXRhREwiOgogICAgICAgICAgICBzdCA9IHRpbWUudGltZSgpCiAgICAgICAgICAgIHdoaWxlIFRydWU6CiAgICAgICAgICAgICAgICB0b3JfaW5mbyA9IGF3YWl0IHN5bmNfdG9fYXN5bmMocWIudG9ycmVudHMuaW5mbywgdGFnPXRhZykKICAgICAgICAgICAgICAgIGlmIHRvcl9pbmZvWzBdLnN0YXRlICE9ICJtZXRhREwiOgogICAgICAgICAgICAgICAgICAgIGJyZWFrCiAgICAgICAgICAgICAgICBlbGlmIHRpbWUudGltZSgpIC0gc3QgPj0gMzYwOgogICAgICAgICAgICAgICAgICAgIHFpbmZvLmVycm9yID0gIkZhaWxlZCB0byBnZXQgbWV0YWRhdGHigKYiCiAgICAgICAgICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgaWYgdG9yX2luZm9bMF0uc3RhdGUgPT0gImVycm9yIjoKICAgICAgICAgICAgcWluZm8uZXJyb3IgPSAiQW4gdW5rbm93biBlcnJvciBvY2N1cnJlZC4iCiAgICAgICAgICAgIHJldHVybgogICAgICAgIHFpbmZvLmhhc2ggPSB0b3JfaW5mb1swXS5oYXNoCiAgICAgICAgYXdhaXQgc3luY190b19hc3luYyhxYi50b3JyZW50c19wYXVzZSwgdG9ycmVudF9oYXNoZXM9cWluZm8uaGFzaCkKICAgICAgICBxaW5mby5maWxlX2xpc3QgPSBhd2FpdCBnZXRfZmlsZXNfZnJvbV90b3JyZW50KHFpbmZvLmhhc2gsIHRhZywgcWIpCiAgICAgICAgcWluZm8uY291bnQgPSBsZW4ocWluZm8uZmlsZV9saXN0KQogICAgICAgIG5hbWUgPSAob3MucGF0aC5zcGxpdChxaW5mby5maWxlX2xpc3RbMF0pKVsxXSBpZiBxaW5mby5jb3VudCA9PSAxIGVsc2UgTm9uZQogICAgICAgIHFpbmZvLm5hbWUgPSBuYW1lIG9yIHRvcl9pbmZvWzBdLm5hbWUKICAgICAgICBhd2FpdCBybV90b3JyZW50X2ZpbGUocWluZm8uaGFzaCwgcWI9cWIpCiAgICAgICAgYXdhaXQgcm1fdG9ycmVudF90YWcodGFnLCBxYj1xYikKICAgICAgICByZXR1cm4KICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgICAgICBxaW5mby5lcnJvciA9IGUKICAgICAgICBhd2FpdCBsb2dnZXIoRXhjZXB0aW9uKQogICAgZmluYWxseToKICAgICAgICByZXR1cm4gcWluZm8KCgphc3luYyBkZWYgZ2V0X3RvcnJlbnQodXJsKToKICAgIGFzeW5jIHdpdGggcWJfbG9jazoKICAgICAgICByZXR1cm4gYXdhaXQgYmFzZV9nZXRfdG9ycmVudCh1cmwpCgoKYXN5bmMgZGVmIGNhY2hlX2RsKGNoZWNrPUZhbHNlLCBjYWNoZWQ9RmFsc2UpOgogICAgaWYgY2hlY2s6CiAgICAgICAgcmV0dXJuIF9ib3QuY2FjaGVkCiAgICBpZiBjYWNoZWQ6CiAgICAgICAgX2JvdC5jYWNoZWQgPSBUcnVlCiAgICAgICAgcmV0dXJuCiAgICB0cnk6CiAgICAgICAgcXVldWUgPSBnZXRfcXVldWUoKQogICAgICAgIGNoYXRfaWQsIG1zZ19pZCA9IGxpc3QocXVldWUua2V5cygpKVsxXQogICAgICAgIGZpbGVuYW1lLCB1X21zZywgdiA9IGxpc3QocXVldWUudmFsdWVzKCkpWzFdCiAgICAgICAgZGwgPSAiZG93bmxvYWRzLyIgKyBmaWxlbmFtZQogICAgICAgIHVzZXIsIG1zZyA9IHVfbXNnCiAgICAgICAgaWYgbm90IG1zZzoKICAgICAgICAgICAgbXNnID0gYXdhaXQgcHlyby5nZXRfbWVzc2FnZXMoY2hhdF9pZCwgbXNnX2lkKQogICAgICAgIGVsc2U6CiAgICAgICAgICAgIG1zZy5fY2xpZW50ID0gcHlybwogICAgICAgIGlmIG1zZy50ZXh0OgogICAgICAgICAgICByZXR1cm4KICAgICAgICBtZWRpYV90eXBlID0gc3RyKG1zZy5tZWRpYSkKICAgICAgICBpZiBtZWRpYV90eXBlID09ICJNZXNzYWdlTWVkaWFUeXBlLlZJREVPIjoKICAgICAgICAgICAgZmlsZSA9IG1zZy52aWRlby5maWxlX2lkCiAgICAgICAgZWxzZToKICAgICAgICAgICAgZmlsZSA9IG1zZy5kb2N1bWVudC5maWxlX2lkCiAgICAgICAgYXdhaXQgZG93bmxvYWQyKGRsLCBmaWxlKQogICAgICAgIF9ib3QuY2FjaGVkID0gVHJ1ZQogICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICBhd2FpdCBsb2dnZXIoRXhjZXB0aW9uKQogICAgICAgIF9ib3QuY2FjaGVkID0gRmFsc2UKCgphc3luYyBkZWYgcHJvZ3Jlc3NfZm9yX3B5cm9ncmFtKGN1cnJlbnQsIHRvdGFsLCBib3QsIHVkX3R5cGUsIG1lc3NhZ2UsIHN0YXJ0KToKICAgIG5vdyA9IHRpbWUudGltZSgpCiAgICBkaWZmID0gbm93IC0gc3RhcnQKICAgIGlmIHJvdW5kKGRpZmYgJSAxMC4wMCkgPT0gMCBvciBjdXJyZW50ID09IHRvdGFsOgogICAgICAgICMgaWYgcm91bmQoY3VycmVudCAvIHRvdGFsICogMTAwLCAwKSAlIDUgPT0gMDoKICAgICAgICBwZXJjZW50YWdlID0gY3VycmVudCAqIDEwMCAvIHRvdGFsCiAgICAgICAgc3RhdHVzID0gImRvd25sb2FkcyIgKyAiL3N0YXR1cy5qc29uIgogICAgICAgIGlmIG9zLnBhdGguZXhpc3RzKHN0YXR1cyk6CiAgICAgICAgICAgIHdpdGggb3BlbihzdGF0dXMsICJyKyIpIGFzIGY6CiAgICAgICAgICAgICAgICBzdGF0dXNNc2cgPSBqc29uLmxvYWQoZikKICAgICAgICAgICAgICAgIGlmIG5vdCBzdGF0dXNNc2dbInJ1bm5pbmciXToKICAgICAgICAgICAgICAgICAgICBib3Quc3RvcF90cmFuc21pc3Npb24oKQogICAgICAgIHNwZWVkID0gY3VycmVudCAvIGRpZmYKICAgICAgICB0aW1lX3RvX2NvbXBsZXRpb24gPSB0aW1lX2Zvcm1hdHRlcihpbnQoKHRvdGFsIC0gY3VycmVudCkgLyBzcGVlZCkpCiAgICAgICAgcHJvZ3Jlc3MgPSAiezB9ezF9IFxuPGI+UHJvZ3Jlc3M6PC9iPiB7Mn0lXG4iLmZvcm1hdCgKICAgICAgICAgICAgIiIuam9pbigKICAgICAgICAgICAgICAgIFtjb25mLkZJTklTSEVEX1BST0dSRVNTX1NUUiBmb3IgaSBpbiByYW5nZShtYXRoLmZsb29yKHBlcmNlbnRhZ2UgLyAxMCkpXQogICAgICAgICAgICApLAogICAgICAgICAgICAiIi5qb2luKAogICAgICAgICAgICAgICAgWwogICAgICAgICAgICAgICAgICAgIGNvbmYuVU5fRklOSVNIRURfUFJPR1JFU1NfU1RSCiAgICAgICAgICAgICAgICAgICAgZm9yIGkgaW4gcmFuZ2UoMTAgLSBtYXRoLmZsb29yKHBlcmNlbnRhZ2UgLyAxMCkpCiAgICAgICAgICAgICAgICBdCiAgICAgICAgICAgICksCiAgICAgICAgICAgIHJvdW5kKHBlcmNlbnRhZ2UsIDIpLAogICAgICAgICkKCiAgICAgICAgdG1wID0gcHJvZ3Jlc3MgKyAiezB9IG9mIHsxfVxuU3BlZWQ6IHsyfS9zXG5FVEE6IHszfVxuIi5mb3JtYXQoCiAgICAgICAgICAgIGhicyhjdXJyZW50KSwKICAgICAgICAgICAgaGJzKHRvdGFsKSwKICAgICAgICAgICAgaGJzKHNwZWVkKSwKICAgICAgICAgICAgIyBlbGFwc2VkX3RpbWUgaWYgZWxhcHNlZF90aW1lICE9ICcnIGVsc2UgIjAgcyIsCiAgICAgICAgICAgIHRpbWVfdG9fY29tcGxldGlvbiBpZiB0aW1lX3RvX2NvbXBsZXRpb24gZWxzZSAiMCBzIiwKICAgICAgICApCiAgICAgICAgdHJ5OgogICAgICAgICAgICBpZiBub3QgbWVzc2FnZS5waG90bzoKICAgICAgICAgICAgICAgIGF3YWl0IG1lc3NhZ2UuZWRpdF90ZXh0KHRleHQ9Int9XG4ge30iLmZvcm1hdCh1ZF90eXBlLCB0bXApKQogICAgICAgICAgICBlbHNlOgogICAgICAgICAgICAgICAgYXdhaXQgbWVzc2FnZS5lZGl0X2NhcHRpb24oY2FwdGlvbj0ie31cbiB7fSIuZm9ybWF0KHVkX3R5cGUsIHRtcCkpCiAgICAgICAgZXhjZXB0IEJhc2VFeGNlcHRpb246CiAgICAgICAgICAgIHBhc3MK').decode('utf-8'))
+import uuid
+
+from bot import asyncio, math, os, pyro, qb_lock, qbClient, time
+from bot.config import _bot, conf
+from bot.utils.bot_utils import (
+    Qbit_c,
+    get_aria2,
+    get_queue,
+    replace_proxy,
+    sync_to_async,
+)
+from bot.utils.log_utils import log, logger
+
+
+def clean_aria_dl(download):
+    aria2 = get_aria2()
+    download.remove(force=True, files=True)
+    if download.following_id:
+        download = aria2.get_download(download.following_id)
+        download.remove(force=True, files=True)
+
+
+def rm_leech_file(*gids):
+    for gid in gids:
+        try:
+            if not gid:
+                break
+            aria2 = get_aria2()
+            download = aria2.get_download(gid)
+            download.remove(force=True, files=True)
+            if download.followed_by_ids:
+                download = aria2.get_download(download.followed_by_ids[0])
+                download.remove(force=True, files=True)
+        except Exception:
+            log(Exception)
+
+
+def get_qbclient(temp=False):
+    port = conf.QBIT_PORT if not temp else conf.QBIT_PORT2
+    return qbClient(
+        host="localhost",
+        port=port,
+        VERIFY_WEBUI_CERTIFICATE=False,
+        REQUESTS_ARGS={"timeout": (30, 60)},
+    )
+
+
+async def rm_torrent_file(*hashes, qb=None):
+    if not qb:
+        qb = await sync_to_async(get_qbclient)
+    for hash in hashes:
+        try:
+            await sync_to_async(
+                qb.torrents_delete, delete_files=True, torrent_hashes=hash
+            )
+        except Exception:
+            log(Exception)
+
+
+async def rm_torrent_tag(*tags, qb=None):
+    if not qb:
+        qb = await sync_to_async(get_qbclient)
+    for tag in tags:
+        try:
+            await sync_to_async(qb.torrents_delete_tags, tags=tag)
+        except Exception:
+            log(Exception)
+
+
+async def get_files_from_torrent(hash, tag=None, qb=None):
+    # qb.login()
+    qb = await sync_to_async(get_qbclient) if not qb else qb
+    torrent = await sync_to_async(qb.torrents_info, torrent_hash=hash, tag=tag)
+    files = torrent[0].files
+    file_list = [file["name"] for file in files]
+    return file_list
+
+
+async def download2(dl, file, message=None, e=None):
+    try:
+        if not message:
+            return asyncio.create_task(
+                pyro.download_media(
+                    message=file,
+                    file_name=dl,
+                )
+            )
+        ttt = time.time()
+        media_type = str(message.media)
+        if media_type == "MessageMediaType.DOCUMENT":
+            media_mssg = "`Downloading a file…`\n"
+        else:
+            media_mssg = "`Downloading a video…`\n"
+        download_task = asyncio.create_task(
+            pyro.download_media(
+                message=message,
+                file_name=dl,
+                progress=progress_for_pyrogram,
+                progress_args=(pyro, media_mssg, e, ttt),
+            )
+        )
+        return download_task
+    except Exception:
+        await logger(Exception)
+
+
+async def get_leech_name(url):
+    aria2 = get_aria2()
+    dinfo = Qbit_c()
+    try:
+        url = replace_proxy(url)
+        downloads = await sync_to_async(aria2.add, url, {"dir": f"{os.getcwd()}/temp"})
+        c_time = time.time()
+        while True:
+            download = await sync_to_async(aria2.get_download, downloads[0].gid)
+            download = download.live
+            if download.followed_by_ids:
+                gid = download.followed_by_ids[0]
+                download = await sync_to_async(aria2.get_download, gid)
+            if time.time() - c_time > 300:
+                dinfo.error = "E408: Getting filename timed out."
+                break
+            if download.status == "error":
+                dinfo.error = "E" + download.error_code + ": " + download.error_message
+                break
+            if download.name.startswith("[METADATA]") or download.name.endswith(
+                ".torrent"
+            ):
+                await asyncio.sleep(1)
+                continue
+            if not download.total_length and (
+                not (ext := os.path.splitext(download.name)[1]) or "?" in ext
+            ):
+                await asyncio.sleep(1)
+                continue
+            if not download.bittorrent:
+                file_path = str(download.files[0].path.absolute())
+                dir_path = str(download.dir.absolute())
+                if not file_path.startswith(dir_path):
+                    await asyncio.sleep(1)
+                    continue
+
+            dinfo.name = download.name
+            break
+        await sync_to_async(clean_aria_dl, download)
+    except Exception as e:
+        dinfo.error = e
+        await logger(Exception)
+    finally:
+        return dinfo
+
+
+async def base_get_torrent(url):
+    qinfo = Qbit_c()
+    tag = "qb_dl" + str(uuid.uuid4())
+    url = replace_proxy(url)
+    try:
+        qb = await sync_to_async(get_qbclient, True)
+        op = await sync_to_async(
+            qb.torrents_add,
+            url,
+            save_path=os.getcwd() + "/temp",
+            seeding_time_limit=0,
+            is_paused=False,
+            tags=tag,
+        )
+        st = time.time()
+        if op.lower() == "ok.":
+            tor_info = await sync_to_async(qb.torrents_info, tag=tag)
+            if len(tor_info) == 0:
+                while True:
+                    tor_info = await sync_to_async(qb.torrents_info, tag=tag)
+                    if len(tor_info) > 0:
+                        break
+                    elif time.time() - st >= conf.QBIT_TIMEOUT:
+                        qinfo.error = "Failed to add torrent…"
+                        return
+        else:
+            qinfo.error = "This Torrent already added or unsupported/invalid link/file"
+            return
+        if tor_info[0].state == "metaDL":
+            st = time.time()
+            while True:
+                tor_info = await sync_to_async(qb.torrents.info, tag=tag)
+                if tor_info[0].state != "metaDL":
+                    break
+                elif time.time() - st >= 360:
+                    qinfo.error = "Failed to get metadata…"
+                    return
+        if tor_info[0].state == "error":
+            qinfo.error = "An unknown error occurred."
+            return
+        qinfo.hash = tor_info[0].hash
+        await sync_to_async(qb.torrents_pause, torrent_hashes=qinfo.hash)
+        qinfo.file_list = await get_files_from_torrent(qinfo.hash, tag, qb)
+        qinfo.count = len(qinfo.file_list)
+        name = (os.path.split(qinfo.file_list[0]))[1] if qinfo.count == 1 else None
+        qinfo.name = name or tor_info[0].name
+        await rm_torrent_file(qinfo.hash, qb=qb)
+        await rm_torrent_tag(tag, qb=qb)
+        return
+    except Exception as e:
+        qinfo.error = e
+        await logger(Exception)
+    finally:
+        return qinfo
+
+
+async def get_torrent(url):
+    async with qb_lock:
+        return await base_get_torrent(url)
+
+
+async def cache_dl(check=False, cached=False):
+    if check:
+        return _bot.cached
+    if cached:
+        _bot.cached = True
+        return
+    try:
+        queue = get_queue()
+        chat_id, msg_id = list(queue.keys())[1]
+        filename, u_msg, v = list(queue.values())[1]
+        dl = "downloads/" + filename
+        user, msg = u_msg
+        if not msg:
+            msg = await pyro.get_messages(chat_id, msg_id)
+        else:
+            msg._client = pyro
+        if msg.text:
+            return
+        media_type = str(msg.media)
+        if media_type == "MessageMediaType.VIDEO":
+            file = msg.video.file_id
+        else:
+            file = msg.document.file_id
+        await download2(dl, file)
+        _bot.cached = True
+    except Exception:
+        await logger(Exception)
+        _bot.cached = False
+
+
+async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
+    now = time.time()
+    diff = now - start
+    if round(diff % 10.00) == 0 or current == total:
+        # if round(current / total * 100, 0) % 5 == 0:
+        percentage = current * 100 / total
+        status = "downloads" + "/status.json"
+        if os.path.exists(status):
+            with open(status, "r+") as f:
+                statusMsg = json.load(f)
+                if not statusMsg["running"]:
+                    bot.stop_transmission()
+        speed = current / diff
+        time_to_completion = time_formatter(int((total - current) / speed))
+        progress = "{0}{1} \n<b>Progress:</b> {2}%\n".format(
+            "".join(
+                [conf.FINISHED_PROGRESS_STR for i in range(math.floor(percentage / 10))]
+            ),
+            "".join(
+                [
+                    conf.UN_FINISHED_PROGRESS_STR
+                    for i in range(10 - math.floor(percentage / 10))
+                ]
+            ),
+            round(percentage, 2),
+        )
+
+        tmp = progress + "{0} of {1}\nSpeed: {2}/s\nETA: {3}\n".format(
+            hbs(current),
+            hbs(total),
+            hbs(speed),
+            # elapsed_time if elapsed_time != '' else "0 s",
+            time_to_completion if time_to_completion else "0 s",
+        )
+        try:
+            if not message.photo:
+                await message.edit_text(text="{}\n {}".format(ud_type, tmp))
+            else:
+                await message.edit_caption(caption="{}\n {}".format(ud_type, tmp))
+        except BaseException:
+            pass

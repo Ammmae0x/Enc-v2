@@ -2,10 +2,11 @@ import asyncio
 import shutil
 from os.path import split as path_split
 
-from bot import Path, pyro, pyro_errors
+from bot import LOGS, Path, pyro, pyro_errors
 from bot.config import conf
 from bot.utils.log_utils import logger
 from bot.utils.os_utils import parse_dl, s_remove
+from bot.utils.tg_gate import tg_gate
 from bot.workers.uploaders.upload import Uploader as uploader
 
 h_sticker = "CAACAgEAAxkBAAI0aWKx36P2GY9Fq6xvN0SBU1V2xZYIAAKXAgACJ_hhR9HcWzoditT7HgQ"
@@ -47,11 +48,10 @@ async def dumpdl(dl, name, thum, user, message):
             if dp is not None:
                 await dp.copy(chat_id=chat)
     except pyro_errors.FloodWait as e:
-        await asyncio.sleep(e.value)
-        await dumpdl(dl, name, thum, user, message)
-    except pyro_errors.BadRequest:
-        await asyncio.sleep(20)
-        await dumpdl(dl, name, thum, user, message)
+        await tg_gate.record_flood_wait(e.value)
+        LOGS.warning(f"[dumpdl] FloodWait during dump: {e.value}s")
+    except pyro_errors.BadRequest as e:
+        LOGS.error(f"[dumpdl] Dump upload failed with BadRequest: {e}")
     except Exception:
         await logger(Exception)
     finally:

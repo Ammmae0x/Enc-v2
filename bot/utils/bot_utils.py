@@ -1,2 +1,780 @@
-import base64
-exec(base64.b64decode('aW1wb3J0IGZ1bmN0b29scwppbXBvcnQgb3MKaW1wb3J0IHpsaWIKZnJvbSBjb25jdXJyZW50LmZ1dHVyZXMgaW1wb3J0IFRocmVhZFBvb2xFeGVjdXRvcgpmcm9tIGZ1bmN0b29scyBpbXBvcnQgcGFydGlhbApmcm9tIHBhdGhsaWIgaW1wb3J0IFBhdGgKZnJvbSByZSBpbXBvcnQgbWF0Y2ggYXMgcmVfbWF0Y2gKCmltcG9ydCBhbml0b3B5CmltcG9ydCByZXF1ZXN0cwpmcm9tIGFpb2h0dHAgaW1wb3J0IENsaWVudFNlc3Npb24KCmZyb20gYm90IGltcG9ydCAoCiAgICBMT0dTLAogICAgYXN5bmNpbywKICAgIGNhcHRpb25fZmlsZSwKICAgIGR0LAogICAgZmZtcGVnX2ZpbGUsCiAgICBmZm1wZWdfZmlsZTIsCiAgICBmZm1wZWdfZmlsZTMsCiAgICBmZm1wZWdfZmlsZTQsCiAgICBmaWx0ZXJfZmlsZSwKICAgIGl0ZXJ0b29scywKICAgIHRlbGUsCiAgICB0ZWxlZ3JhcGhfZXJyb3JzLAogICAgdGdwX2F1dGhvciwKICAgIHRncF9hdXRob3JfdXJsLAogICAgdGdwX2NsaWVudCwKICAgIHRpbWUsCikKZnJvbSBib3QuY29uZmlnIGltcG9ydCBfYm90LCBjb25mCgpPSyA9IHt9CnN1ZmZpeCA9IGNvbmYuQ01EX1NVRkZJWAoKCmRlZiBhZGRfdGVtcF91c2VyKGlkKToKICAgIF9ib3QudGVtcF91c2Vycy5hcHBlbmQoaWQpCgoKZGVmIGJvdF9pc19wYXVzZWQoKToKICAgIGlmIF9ib3QucGF1c2VkOgogICAgICAgIHJldHVybiBUcnVlCgoKZGVmIHVfY2FuY2VsbGVkKCk6CiAgICByZXR1cm4gX2JvdC51X2NhbmNlbAoKCmRlZiBlbmNfY2FuY2VsbGVyKCk6CiAgICByZXR1cm4gX2JvdC5lX2NhbmNlbAoKCmRlZiBnZXRfZigpOgogICAgaWYgbm90IFBhdGgoZmlsdGVyX2ZpbGUpLmlzX2ZpbGUoKToKICAgICAgICByZXR1cm4KICAgIHdpdGggb3BlbihmaWx0ZXJfZmlsZSwgInIiKSBhcyBmaWxlOgogICAgICAgIF9mID0gZmlsZS5yZWFkKCkuc3RyaXAoKQogICAgcmV0dXJuIF9mCgoKZGVmIGdldF9icXVldWUoKToKICAgIHJldHVybiBfYm90LmJhdGNoX3F1ZXVlCgoKZGVmIGdldF9wcmV2aWV3KGxpc3Q9RmFsc2UpOgogICAgcmV0dXJuIF9ib3QucHJldmlld19iYXRjaCBpZiBub3QgbGlzdCBlbHNlIF9ib3QucHJldmlld19saXN0CgoKZGVmIGdldF9wcmV2aWV3ZXIoKToKICAgIHJldHVybiBfYm90LmJhdGNoX2luZ1swXSBpZiBfYm90LmJhdGNoX2luZyBlbHNlIE5vbmUKCgpkZWYgZ2V0X3F1ZXVlKCk6CiAgICByZXR1cm4gX2JvdC5xdWV1ZQoKCmRlZiBnZXRfcGF1c2Vfc3RhdHVzKCk6CiAgICByZXR1cm4gX2JvdC5wYXVzZWRbMF0gaWYgX2JvdC5wYXVzZWQgZWxzZSBOb25lCgoKZGVmIGdldF9hcmlhMigpOgogICAgcmV0dXJuIF9ib3QuYXJpYTIKCgpkZWYgZ2V0X3Zhcih2YXIpOgogICAgdmFyX2RpY3QgPSBkaWN0KCkKICAgIHZhcl9kaWN0LnVwZGF0ZSgKICAgICAgICB7CiAgICAgICAgICAgICJncm91cGVuYyI6IF9ib3QuZ3JvdXBlbmMsCiAgICAgICAgICAgICJ2ZXJzaW9uMiI6IF9ib3QudmVyc2lvbjIsCiAgICAgICAgICAgICJwYXVzZWQiOiBfYm90LnBhdXNlZCwKICAgICAgICB9CiAgICApCiAgICByZXR1cm4gdmFyX2RpY3QuZ2V0KHZhci5jYXNlZm9sZCgpKQoKCmRlZiBnZXRfdigpOgogICAgcmV0dXJuIF9ib3QudmVyc2lvbjJbMF0gaWYgX2JvdC52ZXJzaW9uMiBlbHNlIE5vbmUKCgpkZWYgaWZfcXVldWVkKCk6CiAgICBpZiBfYm90LnF1ZXVlOgogICAgICAgIHJldHVybiBUcnVlCgoKZGVmIHBhdXNlKHVucGF1c2U9RmFsc2UsIHN0YXR1cz0xKToKICAgIHJldHVybiBfYm90LnBhdXNlZC5jbGVhcigpIGlmIHVucGF1c2UgZWxzZSBfYm90LnBhdXNlZC5hcHBlbmQoc3RhdHVzKQoKCmFzeW5jIGRlZiBybV9wYXVzZShtYXRjaD1Ob25lLCB0aW1lPTApOgogICAgaWYgYm90X2lzX3BhdXNlZCgpOgogICAgICAgIGlmIG1hdGNoIGFuZCBtYXRjaCA9PSBnZXRfcGF1c2Vfc3RhdHVzKCk6CiAgICAgICAgICAgIGF3YWl0IGFzeW5jaW8uc2xlZXAodGltZSkKICAgICAgICAgICAgcGF1c2UodW5wYXVzZT1UcnVlKQogICAgICAgIGVsaWYgbm90IG1hdGNoOgogICAgICAgICAgICBhd2FpdCBhc3luY2lvLnNsZWVwKHRpbWUpCiAgICAgICAgICAgIHBhdXNlKHVucGF1c2U9VHJ1ZSkKCgpkZWYgcm1fdGVtcF91c2VyKGlkKToKICAgIF9ib3QudGVtcF91c2Vycy5yZW1vdmUoaWQpCgoKY2xhc3MgUWJpdF9jOgogICAgZGVmIF9faW5pdF9fKHNlbGYsIGNvdW50PU5vbmUsIGZsaXN0PU5vbmUsIGVycm9yPU5vbmUpOgogICAgICAgIHNlbGYuY291bnQgPSBjb3VudAogICAgICAgIHNlbGYuZmlsZV9saXN0ID0gZmxpc3QKICAgICAgICBzZWxmLmVycm9yID0gZXJyb3IKICAgICAgICBzZWxmLmhhc2ggPSBOb25lCiAgICAgICAgc2VsZi5uYW1lID0gTm9uZQoKICAgIGRlZiBfX3N0cl9fKHNlbGYpOgogICAgICAgIHJldHVybiBzZWxmLmVycm9yIG9yIHNlbGYubmFtZQoKCmNsYXNzIEVuY29kZV9pbmZvOgogICAgZGVmIF9faW5pdF9fKHNlbGYpOgogICAgICAgIHNlbGYucHJldmlvdXMgPSBOb25lCiAgICAgICAgc2VsZi5yZXNldCgpCgogICAgZGVmIF9fc3RyX18oc2VsZik6CiAgICAgICAgcmV0dXJuIHNlbGYuY3VycmVudAoKICAgIGRlZiByZXNldChzZWxmKToKICAgICAgICBzZWxmLmN1cnJlbnQgPSBOb25lCiAgICAgICAgc2VsZi5iYXRjaCA9IEZhbHNlCiAgICAgICAgc2VsZi5jYWNoZWRfZGwgPSBGYWxzZQogICAgICAgIHNlbGYucWJpdCA9IEZhbHNlCiAgICAgICAgc2VsZi5zZWxlY3QgPSBOb25lCiAgICAgICAgc2VsZi51cmkgPSBOb25lCiAgICAgICAgc2VsZi5fY3VycmVudCA9IE5vbmUKCgplbmNvZGVfaW5mbyA9IEVuY29kZV9pbmZvKCkKCgpjbGFzcyBFbmNvZGVfam9iOgogICAgZGVmIF9faW5pdF9fKHNlbGYpOgogICAgICAgIHNlbGYucmVzZXQoZm9yY2U9VHJ1ZSkKCiAgICBjbGFzcyBKb2JzOgogICAgICAgIGRlZiBfX2luaXRfXyhzZWxmKToKICAgICAgICAgICAgc2VsZi5mMSA9IFRydWUKICAgICAgICAgICAgc2VsZi5mMiA9IFBhdGgoZmZtcGVnX2ZpbGUyKS5pc19maWxlKCkKICAgICAgICAgICAgc2VsZi5mMyA9IFBhdGgoZmZtcGVnX2ZpbGUzKS5pc19maWxlKCkKICAgICAgICAgICAgc2VsZi5mNCA9IFBhdGgoZmZtcGVnX2ZpbGU0KS5pc19maWxlKCkKCiAgICBkZWYgam9icyhzZWxmLCBsaXN0PUZhbHNlKToKICAgICAgICBqb2IgPSBbXQogICAgICAgIGZvciB4IGluIChzZWxmLmlucy5mMSwgc2VsZi5pbnMuZjIsIHNlbGYuaW5zLmYzLCBzZWxmLmlucy5mNCk6CiAgICAgICAgICAgIGpvYi5hcHBlbmQoeCkgaWYgeCBlbHNlIE5vbmUKICAgICAgICBpZiBsaXN0OgogICAgICAgICAgICByZXR1cm4gam9iCiAgICAgICAgcmV0dXJuIGxlbihqb2IpCgogICAgZGVmIGNvbXBsZXRlKHNlbGYpOgogICAgICAgIGZvciBpIGluIHNlbGYuam9icyhsaXN0PVRydWUpOgogICAgICAgICAgICBzZWxmLmRvbmUoKQoKICAgIGRlZiBkb25lKHNlbGYpOgogICAgICAgIGlmIHNlbGYuaW5zLmYxOgogICAgICAgICAgICBzZWxmLmlucy5mMSA9IE5vbmUKICAgICAgICBlbGlmIHNlbGYuaW5zLmYyOgogICAgICAgICAgICBzZWxmLmlucy5mMiA9IE5vbmUKICAgICAgICBlbGlmIHNlbGYuaW5zLmYzOgogICAgICAgICAgICBzZWxmLmlucy5mMyA9IE5vbmUKICAgICAgICBlbGlmIHNlbGYuaW5zLmY0OgogICAgICAgICAgICBzZWxmLmlucy5mNCA9IE5vbmUKCiAgICBkZWYgZ2V0X3BlbmRpbmcoc2VsZik6CiAgICAgICAgbGlzdCA9IFtdCiAgICAgICAgaWYgc2VsZi5pbnMuZjE6CiAgICAgICAgICAgIGxpc3QuYXBwZW5kKGZmbXBlZ19maWxlKQogICAgICAgIGlmIHNlbGYuaW5zLmYyOgogICAgICAgICAgICBsaXN0LmFwcGVuZChmZm1wZWdfZmlsZTIpCiAgICAgICAgaWYgc2VsZi5pbnMuZjM6CiAgICAgICAgICAgIGxpc3QuYXBwZW5kKGZmbXBlZ19maWxlMykKICAgICAgICBpZiBzZWxmLmlucy5mNDoKICAgICAgICAgICAgbGlzdC5hcHBlbmQoZmZtcGVnX2ZpbGU0KQogICAgICAgIHJldHVybiBsaXN0CgogICAgZGVmIGdldF9wZW5kaW5nX2luZGV4KHNlbGYpOgogICAgICAgIGlmIHNlbGYuaW5zLmYxOgogICAgICAgICAgICByZXR1cm4gMQogICAgICAgIGVsaWYgc2VsZi5pbnMuZjI6CiAgICAgICAgICAgIHJldHVybiAyCiAgICAgICAgZWxpZiBzZWxmLmlucy5mMzoKICAgICAgICAgICAgcmV0dXJuIDMKICAgICAgICBlbGlmIHNlbGYuaW5zLmY0OgogICAgICAgICAgICByZXR1cm4gNAoKICAgIGRlZiBnZXRfcGVuZGluZ19wb3Moc2VsZik6CiAgICAgICAgaWYgc2VsZi5pbnMuZjE6CiAgICAgICAgICAgIHJldHVybgogICAgICAgIGVsaWYgc2VsZi5pbnMuZjI6CiAgICAgICAgICAgIHJldHVybiAiMm5kIgogICAgICAgIGVsaWYgc2VsZi5pbnMuZjM6CiAgICAgICAgICAgIHJldHVybiAiM3JkIgogICAgICAgIGVsaWYgc2VsZi5pbnMuZjQ6CiAgICAgICAgICAgIHJldHVybiAiNHRoIgoKICAgIGRlZiBwZW5kaW5nKHNlbGYpOgogICAgICAgIGlmIHNlbGYuaW5zLmYxOgogICAgICAgICAgICByZXR1cm4gZmZtcGVnX2ZpbGUKICAgICAgICBlbGlmIHNlbGYuaW5zLmYyOgogICAgICAgICAgICByZXR1cm4gZmZtcGVnX2ZpbGUyCiAgICAgICAgZWxpZiBzZWxmLmlucy5mMzoKICAgICAgICAgICAgcmV0dXJuIGZmbXBlZ19maWxlMwogICAgICAgIGVsaWYgc2VsZi5pbnMuZjQ6CiAgICAgICAgICAgIHJldHVybiBmZm1wZWdfZmlsZTQKCiAgICBkZWYgcmVzZXQoc2VsZiwgZm9yY2U9RmFsc2UpOgogICAgICAgIGlmIG5vdCBmb3JjZSBhbmQgc2VsZi5idXN5OgogICAgICAgICAgICByZXR1cm4KICAgICAgICBzZWxmLmlucyA9IHNlbGYuSm9icygpCiAgICAgICAgc2VsZi5idXN5ID0gRmFsc2UKICAgICAgICBzZWxmLmlkID0gTm9uZQogICAgICAgIHNlbGYuc21pbmZvID0gTm9uZQogICAgICAgIHNlbGYucHJldl9kbF9jbGllbnQgPSBOb25lCgoKZW5jb2RlX2pvYiA9IEVuY29kZV9qb2IoKQoKCmRlZiBteV9kZWNvcmF0b3IoZik6CiAgICBAZnVuY3Rvb2xzLndyYXBzKGYpCiAgICBkZWYgcGF0Y2hfcGFyc2UoZmlsZW5hbWUsIG9wdGlvbnM9Tm9uZSk6CiAgICAgICAgaWYgbGVuKGZpbGVuYW1lLnNwbGl0KCIuIikpID4gMjoKICAgICAgICAgICAgcm9vdCwgZXh0ID0gb3MucGF0aC5zcGxpdGV4dChmaWxlbmFtZSkKICAgICAgICAgICAgZmlsZW5hbWUgPSByb290LnJlcGxhY2UoIi4iLCAiICIpICsgZXh0CiAgICAgICAgaWYgInZhcnlnIiBpbiBmaWxlbmFtZS5jYXNlZm9sZCgpOgogICAgICAgICAgICBmaWxlbmFtZSA9ICJbVkFSWUddICIgKyBmaWxlbmFtZQogICAgICAgIGt3YXJncyA9IHsiZmlsZW5hbWUiOiBmaWxlbmFtZX0KICAgICAgICBpZiBvcHRpb25zOgogICAgICAgICAgICBrd2FyZ3MudXBkYXRlKHsib3B0aW9ucyI6IG9wdGlvbnN9KQogICAgICAgIHRyeToKICAgICAgICAgICAgcmV0dXJuIGYoKiprd2FyZ3MpCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICAgICAgcmV0dXJuIHt9CgogICAgcmV0dXJuIHBhdGNoX3BhcnNlCgoKYW5pdG9weS5wYXJzZSA9IG15X2RlY29yYXRvcihhbml0b3B5LnBhcnNlKQoKc2RpY3QgPSBkaWN0KCkKc2RpY3QudXBkYXRlKAogICAgewogICAgICAgIDM6ICJOb3QgYSB2aWRlby4iLAogICAgICAgIDI6ICJET05FISIsCiAgICAgICAgMTogIuKchSIsCiAgICAgICAgMDogIuKdjCIsCiAgICAgICAgTm9uZTogIk5PVCBTRVQhIiwKICAgIH0KKQoKClRIUkVBRFBPT0wgPSBUaHJlYWRQb29sRXhlY3V0b3IobWF4X3dvcmtlcnM9MTYpCk1BR05FVF9SRUdFWCA9IHIibWFnbmV0Olw/eHQ9dXJuOlthLXowLTldKzpbYS16QS1aMC05XXszMn0iClVSTF9SRUdFWCA9IHIiXihodHRwcz86Ly98ZnRwOi8vKT8od3d3XC4pP1teL1xzXStcLlteL1xzOl0rKDpcZCspPygvW14/XHNdKltcc1xTXSopPyhcP1teI1xzXSpbXHNcU10qKT8oIy4qKT8kIgpTSVpFX1VOSVRTID0gWyJCIiwgIktCIiwgIk1CIiwgIkdCIiwgIlRCIiwgIlBCIl0KCgp2aWRlb19taW1ldHlwZSA9IFsKICAgICJ2aWRlby94LWZsdiIsCiAgICAidmlkZW8vbXA0IiwKICAgICJhcHBsaWNhdGlvbi94LW1wZWdVUkwiLAogICAgInZpZGVvL01QMlQiLAogICAgInZpZGVvLzNncHAiLAogICAgInZpZGVvL3F1aWNrdGltZSIsCiAgICAidmlkZW8veC1tc3ZpZGVvIiwKICAgICJ2aWRlby94LW1zLXdtdiIsCiAgICAidmlkZW8veC1tYXRyb3NrYSIsCiAgICAidmlkZW8vd2VibSIsCiAgICAidmlkZW8veC1tNHYiLAogICAgInZpZGVvL3F1aWNrdGltZSIsCiAgICAidmlkZW8vbXBlZyIsCl0KCgpkZWYgaXNfbWFnbmV0KG1hZ25ldF9saW5rKToKICAgIHJldHVybiBib29sKHJlX21hdGNoKE1BR05FVF9SRUdFWCwgbWFnbmV0X2xpbmspKQoKCmRlZiBpc191cmwodXJsKToKICAgIHVybCA9IHJlX21hdGNoKFVSTF9SRUdFWCwgdXJsKQogICAgcmV0dXJuIGJvb2wodXJsKQoKCmRlZiByZXBsYWNlX3Byb3h5KHVybCk6CiAgICBmaWxlID0gInJlcGxhY2VfcHJveHkudHh0IgogICAgaWYgbm90ICh1cmwgYW5kIFBhdGgoZmlsZSkuaXNfZmlsZSgpKToKICAgICAgICByZXR1cm4gdXJsCiAgICB3aXRoIG9wZW4oZmlsZSwgInIiKSBhcyBmaWxlOgogICAgICAgIHJlcF9wcm94aWVzID0gZmlsZS5yZWFkKCkuc3BsaXRsaW5lcygpCiAgICBmb3IgcmVwX3Byb3h5IGluIHJlcF9wcm94aWVzOgogICAgICAgIGlmIG5vdCAocmVwX3Byb3h5IGFuZCBsZW4ocmVwX3Byb3h5LnNwbGl0KCkpID4gMSk6CiAgICAgICAgICAgIHJldHVybiB1cmwKICAgICAgICBkX3NlYXJjaCwgcHJveHkgPSByZXBfcHJveHkuc3BsaXQoKQogICAgICAgIGlmIG5vdCB1cmwuc3RhcnRzd2l0aChkX3NlYXJjaCk6CiAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgaWYgcHJveHkuZW5kc3dpdGgoIj0iKToKICAgICAgICAgICAgdXJsID0gZiJ7cHJveHl9e3VybH0iCiAgICAgICAgZWxzZToKICAgICAgICAgICAgdXJsID0gdXJsLnJlcGxhY2UoZF9zZWFyY2gsIHByb3h5KQogICAgICAgIGJyZWFrCiAgICByZXR1cm4gdXJsCgoKZGVmIGNoZWNrX2NtZHMoY29tbWFuZDogc3RyLCAqbWF0Y2hlczogc3RyKToKICAgIGRlZiBjaGVja19jbWQoY29tbWFuZDogc3RyLCBtYXRjaDogc3RyKToKICAgICAgICBtYXRjaCArPSBzdWZmaXgKICAgICAgICBjID0gY29tbWFuZC5zcGxpdChtYXRjaCwgbWF4c3BsaXQ9MSkKICAgICAgICByZXR1cm4gbGVuKGMpID09IDIgYW5kIG5vdCBjWzFdCgogICAgZm9yIG1hdGNoIGluIG1hdGNoZXM6CiAgICAgICAgaWYgY2hlY2tfY21kKGNvbW1hbmQsIG1hdGNoKToKICAgICAgICAgICAgcmV0dXJuIFRydWUKICAgIHJldHVybiBGYWxzZQoKCmRlZiBnZm4oZm4pOgogICAgImdldHMgbW9kdWxlIHBhdGgiCiAgICByZXR1cm4gIi4iLmpvaW4oW2ZuLl9fbW9kdWxlX18sIGZuLl9fcXVhbG5hbWVfX10pCgoKZGVmIHN0cmluZ19lc2NhcGUoczogc3RyLCBlbmNvZGluZz0idXRmLTgiKToKICAgICJ1bmVzY2FwZSBlc2NhcGVkIGNoYXJhY3RlcnMgaW4gc3RyaW5nIgogICAgIyBodHRwczovL3N0YWNrb3ZlcmZsb3cuY29tL3F1ZXN0aW9ucy8xNDgyMDQyOS9ob3ctZG8taS1kZWNvZGVzdHJpbmctZXNjYXBlLWluLXB5dGhvbi0zCiAgICByZXR1cm4gKAogICAgICAgICgKICAgICAgICAgICAgcy5lbmNvZGUoImxhdGluMSIpICAjIFRvIGJ5dGVzLCByZXF1aXJlZCBieSAndW5pY29kZS1lc2NhcGUnCiAgICAgICAgICAgICMgUGVyZm9ybSB0aGUgYWN0dWFsIG9jdGFsLWVzY2FwaW5nIGRlY29kZQogICAgICAgICAgICAuZGVjb2RlKCJ1bmljb2RlLWVzY2FwZSIpCiAgICAgICAgICAgIC5lbmNvZGUoImxhdGluMSIpICAjIDE6MSBtYXBwaW5nIGJhY2sgdG8gYnl0ZXMKICAgICAgICAgICAgLmRlY29kZShlbmNvZGluZykKICAgICAgICApCiAgICAgICAgaWYgcwogICAgICAgIGVsc2UgcwogICAgKQoKCmRlZiBsaXN0X3RvX3N0cihsc3Q6IGxpc3QsIHNlcD0iICIsIHN0YXJ0OiBpbnQgPSBOb25lLCBtZD1UcnVlKToKICAgIHN0cmluZyA9IHN0cigpCiAgICB0X3N0YXJ0ID0gc3RhcnQgaWYgaXNpbnN0YW5jZShzdGFydCwgaW50KSBlbHNlIDEKICAgIGZvciBpLCBjb3VudCBpbiB6aXAobHN0LCBpdGVydG9vbHMuY291bnQodF9zdGFydCkpOgogICAgICAgIGlmIHN0YXJ0IGlzIE5vbmU6CiAgICAgICAgICAgIHN0cmluZyArPSBzdHIoaSkgKyBzZXAKICAgICAgICAgICAgY29udGludWUKICAgICAgICBlbnRyeSA9IGYiYHtpfWAiCiAgICAgICAgc3RyaW5nICs9IGYie2NvdW50fS4ge2VudHJ5fSB7c2VwfSIKCiAgICByZXR1cm4gc3RyaW5nLnJzdHJpcChzZXApCgoKZGVmIHR4dF90b19zdHIodHh0OiBzdHIpOgogICAgaWYgUGF0aCh0eHQpLmlzX2ZpbGUoKToKICAgICAgICB3aXRoIG9wZW4odHh0LCAiciIpIGFzIGZpbGU6CiAgICAgICAgICAgIHN0cmluZyA9IGZpbGUucmVhZCgpLnN0cmlwKCkKICAgICAgICAgICAgZmlsZS5jbG9zZSgpCiAgICBlbHNlOgogICAgICAgIHN0cmluZyA9IE5vbmUKICAgIHJldHVybiBzdHJpbmcKCgpkZWYgaXNfYXVkaW9fZmlsZShmaWxlbmFtZTogc3RyKToKICAgIGF1ZGlvX2ZpbGVfZXh0ZW5zaW9ucyA9ICgKICAgICAgICAiLmFhYyIsCiAgICAgICAgIi5tcDMiLAogICAgICAgICIubTRhIiwKICAgICAgICAiLmZsYWMiLAogICAgICAgICIub3B1cyIsCiAgICAgICAgIi53YXYiLAogICAgKQogICAgaWYgZmlsZW5hbWUuZW5kc3dpdGgoKGF1ZGlvX2ZpbGVfZXh0ZW5zaW9ucykpOgogICAgICAgIHJldHVybiBUcnVlCgoKZGVmIGlzX3N1YnRpdGxlX2ZpbGUoZmlsZW5hbWU6IHN0cik6CiAgICBzdWJfZmlsZV9leHRlbnNpb25zID0gKAogICAgICAgICIuYXNzIiwKICAgICAgICAiLnNydCIsCiAgICAgICAgIi50eHQiLAogICAgICAgICIucGdzIiwKICAgICkKICAgIGlmIGZpbGVuYW1lLmVuZHN3aXRoKChzdWJfZmlsZV9leHRlbnNpb25zKSk6CiAgICAgICAgcmV0dXJuIFRydWUKCgpkZWYgaXNfdmlkZW9fZmlsZShmaWxlbmFtZTogc3RyKToKICAgIHZpZGVvX2ZpbGVfZXh0ZW5zaW9ucyA9ICgKICAgICAgICAiLjNnMiIsCiAgICAgICAgIi4zZ3AiLAogICAgICAgICIuM2dwMiIsCiAgICAgICAgIi4zZ3BwIiwKICAgICAgICAiLmF2YyIsCiAgICAgICAgIi5hdmQiLAogICAgICAgICIuYXZpIiwKICAgICAgICAiLmV2byIsCiAgICAgICAgIi5mbGkiLAogICAgICAgICIuZmx2IiwKICAgICAgICAiLmZseCIsCiAgICAgICAgIi5tNHUiLAogICAgICAgICIubTR2IiwKICAgICAgICAiLm1rdiIsCiAgICAgICAgIi5tb3YiLAogICAgICAgICIubW92aWUiLAogICAgICAgICIubXAyMSIsCiAgICAgICAgIi5tcDIxIiwKICAgICAgICAiLm1wMnYiLAogICAgICAgICIubXA0IiwKICAgICAgICAiLm1wNHYiLAogICAgICAgICIubXBlZyIsCiAgICAgICAgIi5tcGVnMSIsCiAgICAgICAgIi5tcGVnNCIsCiAgICAgICAgIi5tcGYiLAogICAgICAgICIubXBnIiwKICAgICAgICAiLm1wZzIiLAogICAgICAgICIueHZpZCIsCiAgICApCiAgICBpZiBmaWxlbmFtZS5lbmRzd2l0aCgodmlkZW9fZmlsZV9leHRlbnNpb25zKSk6CiAgICAgICAgcmV0dXJuIFRydWUKCgpkZWYgaXNfc3VwcG9ydGVkX2ZpbGUoZmlsZW5hbWU6IHN0cik6CiAgICBmb3Igc3VwcG9ydCBpbiAoaXNfYXVkaW9fZmlsZSwgaXNfc3VidGl0bGVfZmlsZSwgaXNfdmlkZW9fZmlsZSk6CiAgICAgICAgaWYgc3VwcG9ydChmaWxlbmFtZSk6CiAgICAgICAgICAgIHJldHVybiBUcnVlCiAgICByZXR1cm4gRmFsc2UKCgpkZWYgZ2V0X3JlYWRhYmxlX2ZpbGVfc2l6ZShzaXplX2luX2J5dGVzOiBpbnQpIC0+IHN0cjoKICAgIGlmIHNpemVfaW5fYnl0ZXMgaXMgTm9uZToKICAgICAgICByZXR1cm4gIjBCIgogICAgaW5kZXggPSAwCiAgICB3aGlsZSBzaXplX2luX2J5dGVzID49IDEwMjQ6CiAgICAgICAgc2l6ZV9pbl9ieXRlcyAvPSAxMDI0CiAgICAgICAgaW5kZXggKz0gMQogICAgdHJ5OgogICAgICAgIHJldHVybiBmIntyb3VuZChzaXplX2luX2J5dGVzLCAyKX17U0laRV9VTklUU1tpbmRleF19IgogICAgZXhjZXB0IEluZGV4RXJyb3I6CiAgICAgICAgcmV0dXJuICJGaWxlIHRvbyBsYXJnZSIKCgphc3luYyBkZWYgZ2V0X2h0bWwobGluayk6CiAgICBhc3luYyB3aXRoIENsaWVudFNlc3Npb24odHJ1c3RfZW52PVRydWUpIGFzIHNlc3Npb246CiAgICAgICAgYXN5bmMgd2l0aCBzZXNzaW9uLmdldChyZXBsYWNlX3Byb3h5KGxpbmspKSBhcyByZXM6CiAgICAgICAgICAgIHJldHVybiBhd2FpdCByZXMudGV4dCgpCgoKZGVmIGNyZWF0ZV9hcGlfdG9rZW4ocmV0cmllcz0xMCk6CiAgICB0ZWxncnBoX3Rrbl9lcnJfbXNnID0gIkNvdWxkbid0IG5vdCBzdWNjZXNzZnVsbHkgY3JlYXRlIHRlbGVncmFwaCBhcGkgdG9rZW4hLiIKICAgIHdoaWxlIHJldHJpZXM6CiAgICAgICAgdHJ5OgogICAgICAgICAgICB0Z3BfY2xpZW50LmNyZWF0ZV9hcGlfdG9rZW4oIk1lZGlhaW5mbyIpCiAgICAgICAgICAgIGJyZWFrCiAgICAgICAgZXhjZXB0IChyZXF1ZXN0cy5leGNlcHRpb25zLkNvbm5lY3Rpb25FcnJvciwgQ29ubmVjdGlvbkVycm9yKSBhcyBlOgogICAgICAgICAgICByZXRyaWVzIC09IDEKICAgICAgICAgICAgaWYgbm90IHJldHJpZXM6CiAgICAgICAgICAgICAgICBMT0dTLmluZm8odGVsZ3JwaF90a25fZXJyX21zZykKICAgICAgICAgICAgICAgIGJyZWFrCiAgICAgICAgICAgIHRpbWUuc2xlZXAoMSkKICAgIHJldHVybiByZXRyaWVzCgoKYXN5bmMgZGVmIHBvc3RfdG9fdGdwaCh0aXRsZSwgb3V0KToKICAgIGF1dGhvciA9IHRncF9hdXRob3Igb3IgKChhd2FpdCB0ZWxlLmdldF9tZSgpKS5maXJzdF9uYW1lKQogICAgYXV0aG9yX3VybCA9ICgKICAgICAgICBmImh0dHBzOi8vdC5tZS97KChhd2FpdCB0ZWxlLmdldF9tZSgpKS51c2VybmFtZSl9IgogICAgICAgIGlmIG5vdCAodGdwX2F1dGhvcl91cmwgYW5kIGlzX3VybCh0Z3BfYXV0aG9yX3VybCkpCiAgICAgICAgZWxzZSB0Z3BfYXV0aG9yX3VybAogICAgKQoKICAgIHJldHJpZXMgPSAxMAogICAgd2hpbGUgcmV0cmllczoKICAgICAgICB0cnk6CiAgICAgICAgICAgIHBhZ2UgPSBhd2FpdCBzeW5jX3RvX2FzeW5jKAogICAgICAgICAgICAgICAgdGdwX2NsaWVudC5wb3N0LAogICAgICAgICAgICAgICAgdGl0bGU9dGl0bGUsCiAgICAgICAgICAgICAgICBhdXRob3I9YXV0aG9yLAogICAgICAgICAgICAgICAgYXV0aG9yX3VybD1hdXRob3JfdXJsLAogICAgICAgICAgICAgICAgdGV4dD1vdXQsCiAgICAgICAgICAgICkKICAgICAgICAgICAgcmV0dXJuIHBhZ2UKICAgICAgICBleGNlcHQgdGVsZWdyYXBoX2Vycm9ycy5BUElUb2tlblJlcXVpcmVkRXJyb3IgYXMgZToKICAgICAgICAgICAgcmVzdWx0ID0gYXdhaXQgc3luY190b19hc3luYyhjcmVhdGVfYXBpX3Rva2VuKQogICAgICAgICAgICBpZiBub3QgcmVzdWx0OgogICAgICAgICAgICAgICAgcmFpc2UgZQogICAgICAgIGV4Y2VwdCAocmVxdWVzdHMuZXhjZXB0aW9ucy5Db25uZWN0aW9uRXJyb3IsIENvbm5lY3Rpb25FcnJvcikgYXMgZToKICAgICAgICAgICAgcmV0cmllcyAtPSAxCiAgICAgICAgICAgIGlmIG5vdCByZXRyaWVzOgogICAgICAgICAgICAgICAgcmFpc2UgZQogICAgICAgICAgICBhd2FpdCBhc3luY2lvLnNsZWVwKDEpCgoKZGVmIGdldF9maWxlbmFtZShtZXNzYWdlKToKICAgIG1lZGlhX3R5cGUgPSBzdHIobWVzc2FnZS5tZWRpYSkKICAgIGlmIG1lZGlhX3R5cGUgPT0gIk1lc3NhZ2VNZWRpYVR5cGUuVklERU8iOgogICAgICAgIGRvYyA9IG1lc3NhZ2UudmlkZW8KICAgIGVsc2U6CiAgICAgICAgZG9jID0gbWVzc2FnZS5kb2N1bWVudAogICAgbWNhcCA9IG1lc3NhZ2UuY2FwdGlvbgogICAgbXBjYXAgPSBOb25lIGlmIG1jYXAgYW5kICJcbiIgaW4gbWNhcCBlbHNlIG1jYXAKICAgIGZpbGVfbmFtZSA9IG1wY2FwIGlmIG1wY2FwIGFuZCBub3QgUGF0aChjYXB0aW9uX2ZpbGUpLmlzX2ZpbGUoKSBlbHNlIGRvYy5maWxlX25hbWUKICAgIGlmIG5vdCBmaWxlX25hbWU6CiAgICAgICAgZmlsZV9uYW1lID0gInZpZGVvXyIgKyBkdC5ub3coKS5pc29mb3JtYXQoIl8iLCAic2Vjb25kcyIpICsgIi5tcDQiCiAgICByb290LCBleHQgPSBvcy5wYXRoLnNwbGl0ZXh0KGZpbGVfbmFtZSkKICAgIGZpbGVfbmFtZSA9IHJvb3QgKyAiLm1rdiIgaWYgbm90IGV4dCBlbHNlIGZpbGVfbmFtZQoKICAgIHJldHVybiBmaWxlX25hbWUKCgphc3luYyBkZWYgc3BsaXRfdGV4dCh0ZXh0OiBzdHIsIHNwbGl0PSJcbiIsIHByZT1GYWxzZSk6CiAgICBjdXJyZW50X2xpc3QgPSAiIgogICAgbGlzdF9zaXplID0gNDAwMAogICAgbWVzc2FnZV9saXN0ID0gW10KICAgIGZvciBzdHJpbmcgaW4gdGV4dC5zcGxpdChzcGxpdCk6CiAgICAgICAgbGluZSA9IHN0cmluZyArIHNwbGl0IGlmIG5vdCBwcmUgZWxzZSBzcGxpdCArIHN0cmluZwogICAgICAgIGlmIGxlbihjdXJyZW50X2xpc3QpICsgbGVuKGxpbmUpIDw9IGxpc3Rfc2l6ZToKICAgICAgICAgICAgY3VycmVudF9saXN0ICs9IGxpbmUKICAgICAgICBlbHNlOgogICAgICAgICAgICAjIEFkZCBjdXJyZW50X2xpc3QgdG8gYWNjb3VudF9saXN0CiAgICAgICAgICAgIG1lc3NhZ2VfbGlzdC5hcHBlbmQoY3VycmVudF9saXN0KQogICAgICAgICAgICAjIFJlc2V0IHRoZSBjdXJyZW50X2xpc3Qgd2l0aCBhIG5ldyAibGluZSIuCiAgICAgICAgICAgIGN1cnJlbnRfbGlzdCA9IGxpbmUKICAgICMgQWRkIHRoZSBsYXN0IGxpbmUgaW50byBsaXN0LgogICAgbWVzc2FnZV9saXN0LmFwcGVuZChjdXJyZW50X2xpc3QpCiAgICByZXR1cm4gbWVzc2FnZV9saXN0CgoKZGVmIGNvZGUoZGF0YSwgaW5maWxlPU5vbmUsIG91dGZpbGU9Tm9uZSwgdXNlcj1Ob25lLCBzdGltZT1Ob25lLCBpbmRleD1Ob25lKToKICAgIGlmIG5vdCBpbmRleDoKICAgICAgICBPSy51cGRhdGUoe2xlbihPSyk6IGRhdGF9KQogICAgICAgIHJldHVybiBzdHIobGVuKE9LKSAtIDEpCiAgICBPSy51cGRhdGUoe2luZGV4OiAoZGF0YSwgaW5maWxlLCBvdXRmaWxlLCB1c2VyLCBzdGltZSl9KQogICAgIyBTYWZldHk6IGlmIE9LIGRpY3QgZ3Jvd3MgYmV5b25kIDIwMCBlbnRyaWVzLCBwdXJnZSBvbGRlc3QgMTAwCiAgICAjIFRoaXMgcHJldmVudHMgbWVtb3J5IGdyb3d0aCBmcm9tIGxlYWtlZCBlbnRyaWVzIG92ZXIgbG9uZyBydW5zLgogICAgaWYgbGVuKE9LKSA+IDIwMDoKICAgICAgICBrZXlzID0gbGlzdChPSy5rZXlzKCkpCiAgICAgICAgZm9yIGsgaW4ga2V5c1s6MTAwXToKICAgICAgICAgICAgT0sucG9wKGssIE5vbmUpCiAgICByZXR1cm4KCgojIGRlZiBjb2RlKGRhdGEpOgojIE9LLnVwZGF0ZSh7bGVuKE9LKTogZGF0YX0pCiMgcmV0dXJuIHN0cihsZW4oT0spIC0gMSkKCgpkZWYgZGVjb2RlKGtleTogc3RyIHwgaW50LCBwb3A9RmFsc2UpOgogICAga2V5ID0gaW50KGtleSkgaWYgaXNpbnN0YW5jZShrZXksIHN0cikgYW5kIGtleS5pc2RpZ2l0KCkgZWxzZSBrZXkKICAgIGlmIHBvcDoKICAgICAgICByZXR1cm4gT0sucG9wKGtleSkKICAgIHJldHVybiBPSy5nZXQoa2V5KQoKCmRlZiB2YWx1ZV9jaGVjayh2YWx1ZSk6CiAgICBpZiBub3QgdmFsdWU6CiAgICAgICAgcmV0dXJuICItIgogICAgcmV0dXJuIHZhbHVlCgoKZGVmIHN0ZHIoc2Vjb25kczogaW50KSAtPiBzdHI6CiAgICBtaW51dGVzLCBzZWNvbmRzID0gZGl2bW9kKHNlY29uZHMsIDYwKQogICAgaG91cnMsIG1pbnV0ZXMgPSBkaXZtb2QobWludXRlcywgNjApCiAgICBpZiBsZW4oc3RyKG1pbnV0ZXMpKSA9PSAxOgogICAgICAgIG1pbnV0ZXMgPSAiMCIgKyBzdHIobWludXRlcykKICAgIGlmIGxlbihzdHIoaG91cnMpKSA9PSAxOgogICAgICAgIGhvdXJzID0gIjAiICsgc3RyKGhvdXJzKQogICAgaWYgbGVuKHN0cihzZWNvbmRzKSkgPT0gMToKICAgICAgICBzZWNvbmRzID0gIjAiICsgc3RyKHNlY29uZHMpCiAgICBkdXIgPSAoCiAgICAgICAgKChzdHIoaG91cnMpICsgIjoiKSBpZiBob3VycyBlbHNlICIwMDoiKQogICAgICAgICsgKChzdHIobWludXRlcykgKyAiOiIpIGlmIG1pbnV0ZXMgZWxzZSAiMDA6IikKICAgICAgICArICgoc3RyKHNlY29uZHMpKSBpZiBzZWNvbmRzIGVsc2UgIiIpCiAgICApCiAgICByZXR1cm4gZHVyCgoKZGVmIHRpbWVfZm9ybWF0dGVyKHNlY29uZHM6IGZsb2F0KSAtPiBzdHI6CiAgICAiIiJodW1hbml6ZSB0aW1lIiIiCiAgICBtaW51dGVzLCBzZWNvbmRzID0gZGl2bW9kKGludChzZWNvbmRzKSwgNjApCiAgICBob3VycywgbWludXRlcyA9IGRpdm1vZChtaW51dGVzLCA2MCkKICAgIGRheXMsIGhvdXJzID0gZGl2bW9kKGhvdXJzLCAyNCkKICAgIHRtcCA9ICgKICAgICAgICAoKHN0cihkYXlzKSArICJkLCAiKSBpZiBkYXlzIGVsc2UgIiIpCiAgICAgICAgKyAoKHN0cihob3VycykgKyAiaCwgIikgaWYgaG91cnMgZWxzZSAiIikKICAgICAgICArICgoc3RyKG1pbnV0ZXMpICsgIm0sICIpIGlmIG1pbnV0ZXMgZWxzZSAiIikKICAgICAgICArICgoc3RyKHNlY29uZHMpICsgInMsICIpIGlmIHNlY29uZHMgZWxzZSAiIikKICAgICkKICAgIHJldHVybiB0bXBbOi0yXQoKCmRlZiBUaW1lRm9ybWF0dGVyKG1pbGxpc2Vjb25kczogaW50KSAtPiBzdHI6CiAgICBzZWNvbmRzLCBtaWxsaXNlY29uZHMgPSBkaXZtb2QoaW50KG1pbGxpc2Vjb25kcyksIDEwMDApCiAgICBtaW51dGVzLCBzZWNvbmRzID0gZGl2bW9kKHNlY29uZHMsIDYwKQogICAgaG91cnMsIG1pbnV0ZXMgPSBkaXZtb2QobWludXRlcywgNjApCiAgICBkYXlzLCBob3VycyA9IGRpdm1vZChob3VycywgMjQpCiAgICB0bXAgPSAoCiAgICAgICAgKChzdHIoZGF5cykgKyAiZCwgIikgaWYgZGF5cyBlbHNlICIiKQogICAgICAgICsgKChzdHIoaG91cnMpICsgImgsICIpIGlmIGhvdXJzIGVsc2UgIiIpCiAgICAgICAgKyAoKHN0cihtaW51dGVzKSArICJtLCAiKSBpZiBtaW51dGVzIGVsc2UgIiIpCiAgICAgICAgKyAoKHN0cihzZWNvbmRzKSArICJzLCAiKSBpZiBzZWNvbmRzIGVsc2UgIiIpCiAgICApCiAgICByZXR1cm4gdG1wWzotMl0KCgpkZWYgdHMobWlsbGlzZWNvbmRzOiBpbnQpIC0+IHN0cjoKICAgIHNlY29uZHMsIG1pbGxpc2Vjb25kcyA9IGRpdm1vZChpbnQobWlsbGlzZWNvbmRzKSwgMTAwMCkKICAgIG1pbnV0ZXMsIHNlY29uZHMgPSBkaXZtb2Qoc2Vjb25kcywgNjApCiAgICBob3VycywgbWludXRlcyA9IGRpdm1vZChtaW51dGVzLCA2MCkKICAgIGRheXMsIGhvdXJzID0gZGl2bW9kKGhvdXJzLCAyNCkKICAgIHRtcCA9ICgKICAgICAgICAoKHN0cihkYXlzKSArICJkLCAiKSBpZiBkYXlzIGVsc2UgIiIpCiAgICAgICAgKyAoKHN0cihob3VycykgKyAiaCwgIikgaWYgaG91cnMgZWxzZSAiIikKICAgICAgICArICgoc3RyKG1pbnV0ZXMpICsgIm0sICIpIGlmIG1pbnV0ZXMgZWxzZSAiIikKICAgICAgICArICgoc3RyKHNlY29uZHMpICsgInMsICIpIGlmIHNlY29uZHMgZWxzZSAiIikKICAgICAgICArICgoc3RyKG1pbGxpc2Vjb25kcykgKyAibXMsICIpIGlmIG1pbGxpc2Vjb25kcyBlbHNlICIiKQogICAgKQogICAgcmV0dXJuIHRtcFs6LTJdCgoKZGVmIGhicyhzaXplOiBpbnQpOgogICAgaWYgbm90IHNpemU6CiAgICAgICAgcmV0dXJuICIiCiAgICBwb3dlciA9IDIqKjEwCiAgICByYWlzZWRfdG9fcG93ID0gMAogICAgZGljdF9wb3dlcl9uID0gezA6ICJCIiwgMTogIksiLCAyOiAiTSIsIDM6ICJHIiwgNDogIlQiLCA1OiAiUCJ9CiAgICB3aGlsZSBzaXplID4gcG93ZXI6CiAgICAgICAgc2l6ZSAvPSBwb3dlcgogICAgICAgIHJhaXNlZF90b19wb3cgKz0gMQogICAgcmV0dXJuIHN0cihyb3VuZChzaXplLCAyKSkgKyAiICIgKyBkaWN0X3Bvd2VyX25bcmFpc2VkX3RvX3Bvd10gKyAiQiIKCgphc3luYyBkZWYgY3JjMzIoZmlsZW5hbWU6IHN0ciwgY2h1bmtzaXplPTY1NTM2KToKICAgICIiIkNvbXB1dGUgdGhlIENSQy0zMiBjaGVja3N1bSBvZiB0aGUgY29udGVudHMgb2YgdGhlIGdpdmVuIGZpbGVuYW1lIiIiCiAgICB3aXRoIG9wZW4oZmlsZW5hbWUsICJyYiIpIGFzIGY6CiAgICAgICAgY2hlY2tzdW0gPSAwCiAgICAgICAgd2hpbGUgY2h1bmsgOj0gZi5yZWFkKGNodW5rc2l6ZSk6CiAgICAgICAgICAgIGNoZWNrc3VtID0gemxpYi5jcmMzMihjaHVuaywgY2hlY2tzdW0pCiAgICAgICAgcmV0dXJuICIlWCIgJSAoY2hlY2tzdW0gJiAweEZGRkZGRkZGKQoKCmFzeW5jIGRlZiBnZXRfY29kZWNzKGZpbGVzKToKICAgIG91dCA9IHN0cigpCiAgICBmb3IgZmlsZSBpbiBmaWxlczoKICAgICAgICBvdXQgKz0gYXdhaXQgZ2V0X2NvZGVjKGZpbGUpCiAgICAgICAgb3V0ICs9ICIsICIKICAgIHJldHVybiBvdXQuc3RyaXAoIiwgIikKCgphc3luYyBkZWYgZ2V0X2NvZGVjKGZpbGU9ImZmbXBlZy50eHQiKToKICAgICIiIkdldCBmaWxlIGNvZGVjIGZyb20gZmZtcGVnIGVuY29kaW5nIHBhcmFtZXRlcnMiIiIKICAgIGlmIG5vdCBmaWxlOgogICAgICAgIHJldHVybiAiIgogICAgd2l0aCBvcGVuKGZpbGUsICJyIikgYXMgZmlsZToKICAgICAgICBmZl9jb2RlID0gZmlsZS5yZWFkKCkucnN0cmlwKCkKICAgICAgICBmaWxlLmNsb3NlKCkKICAgIHNfY2hlY2sgPSBkaWN0KCkKICAgIF9fb3V0ID0gIiIKICAgIHNfY2hlY2sudXBkYXRlKAogICAgICAgIHsKICAgICAgICAgICAgIjM2MCI6ICIzNjBwIiwKICAgICAgICAgICAgIjQ4MCI6ICI0ODBwIiwKICAgICAgICAgICAgIjcyMCI6ICI3MjBwIiwKICAgICAgICAgICAgIjEwODAiOiAiMTA4MHAiLAogICAgICAgICAgICAieDI2NCI6ICJBVkMiLAogICAgICAgICAgICAieDI2NSI6ICJIRVZDIiwKICAgICAgICAgICAgImxpYnN2dGF2MSI6ICJBVjEiLAogICAgICAgICAgICAic3Z0X2F2MSI6ICJBVjEiLAogICAgICAgIH0KICAgICkKICAgIGZvciBrZXksIHZhbHVlIGluIHNfY2hlY2suaXRlbXMoKToKICAgICAgICBpZiBrZXkgaW4gZmZfY29kZToKICAgICAgICAgICAgX19vdXQgKz0gZiJbe3ZhbHVlfV0gIgogICAgcmV0dXJuIF9fb3V0LnN0cmlwKCkKCgphc3luYyBkZWYgYXV0b19yZW5hbWUoCiAgICBwYXJzZWRfbmFtZTogc3RyLCBvcmlnaW5hbF9uYW1lOiBzdHIsIHJlZnVuYzogc3RyLCBjYXB0aW9uPUZhbHNlLCBnZW5lcmFsPUZhbHNlCikgLT4gc3RyOgogICAgIiIiCiAgICBBdXRvLXJlbmFtZSBmaWxlL2NhcHRpb24gbmFtZSwgaWYgaXQgbWF0Y2hlcyBnaXZlbiBzdHJpbmcgb3IgbGlzdCBvZiBzdHJpbmdzIHNlcGVyYXRlZCBieSBuZXdsaW5lcwogICAgIiIiCiAgICBvdXRfbmFtZSA9ICIiCiAgICBjYXB0aW9uID0gVHJ1ZSBpZiBnZW5lcmFsIGVsc2UgY2FwdGlvbgogICAgaWYgcmVmdW5jOgogICAgICAgIGZvciByZW4gaW4gcmVmdW5jLnNwbGl0KCJcbiIpOgogICAgICAgICAgICByZW4gPSByZW4uc3RyaXAoKQogICAgICAgICAgICBkZV9uYW1lID0gcmVuLnNwbGl0KCJ8IilbMF0uc3RyaXAoKQogICAgICAgICAgICByZV9uYW1lID0gcmVuLnNwbGl0KCJ8IilbMV0uc3RyaXAoKQogICAgICAgICAgICBpZiBvcmlnaW5hbF9uYW1lLmNhc2Vmb2xkKCkgPT0gZGVfbmFtZS5jYXNlZm9sZCgpOgogICAgICAgICAgICAgICAgb3V0X25hbWUgPSByZV9uYW1lCiAgICAgICAgICAgIGVsc2U6CiAgICAgICAgICAgICAgICBjb250aW51ZQogICAgICAgICAgICBpZiBjYXB0aW9uIGFuZCBsZW4ocmVuLnNwbGl0KCJ8IikpID4gMjoKICAgICAgICAgICAgICAgIGNhcF9uYW1lID0gcmVuLnNwbGl0KCJ8IilbMl0uc3RyaXAoKQogICAgICAgICAgICAgICAgaWYgc3RyKGNhcF9uYW1lKSA9PSAiMCI6CiAgICAgICAgICAgICAgICAgICAgb3V0X25hbWUgPSBwYXJzZWRfbmFtZQogICAgICAgICAgICAgICAgZWxpZiBzdHIoY2FwX25hbWUpID09ICIxIjoKICAgICAgICAgICAgICAgICAgICBvdXRfbmFtZSA9IHJlX25hbWUKICAgICAgICAgICAgICAgIGVsc2U6CiAgICAgICAgICAgICAgICAgICAgb3V0X25hbWUgPSBjYXBfbmFtZQogICAgICAgICAgICBpZiBnZW5lcmFsOgogICAgICAgICAgICAgICAgaWYgbGVuKHJlbi5zcGxpdCgifCIpKSA+IDM6CiAgICAgICAgICAgICAgICAgICAga2V5ID0gcmVuLnNwbGl0KCJ8IilbMl0uc3RyaXAoKQogICAgICAgICAgICAgICAgICAgIGlmIHN0cihrZXkpID09ICIwMCI6CiAgICAgICAgICAgICAgICAgICAgICAgIHJldHVybiBGYWxzZSwgb3JpZ2luYWxfbmFtZQogICAgICAgICAgICAgICAgICAgIGVsaWYgc3RyKGtleSkgPT0gIjAiOgogICAgICAgICAgICAgICAgICAgICAgICByZXR1cm4gRmFsc2UsIG91dF9uYW1lCiAgICAgICAgICAgICAgICAgICAgZWxpZiBzdHIoa2V5KSA9PSAiMSI6CiAgICAgICAgICAgICAgICAgICAgICAgIHJldHVybiBUcnVlLCBvdXRfbmFtZQogICAgICAgICAgICAgICAgICAgIGVsc2U6CiAgICAgICAgICAgICAgICAgICAgICAgIHJldHVybiBUcnVlLCBrZXkKICAgICAgICAgICAgICAgIGVsc2U6CiAgICAgICAgICAgICAgICAgICAgcmV0dXJuIFRydWUsIG9yaWdpbmFsX25hbWUKCiAgICBpZiBnZW5lcmFsOgogICAgICAgIHJldHVybiBUcnVlLCBvcmlnaW5hbF9uYW1lCiAgICBpZiBub3Qgb3V0X25hbWU6CiAgICAgICAgb3V0X25hbWUgPSBwYXJzZWRfbmFtZQogICAgZWxpZiBzdHIob3V0X25hbWUpID09ICIwMCI6CiAgICAgICAgb3V0X25hbWUgPSBvcmlnaW5hbF9uYW1lCiAgICByZXR1cm4gb3V0X25hbWUKCgphc3luYyBkZWYgdGV4dF9maWx0ZXIoKToKICAgICIiIlJlYWQgdGhyZWUgZmlsdGVyICgudHh0KSBmaWxlcyBhbmQgcmV0dXJucyB0aGUgY29udGVudHMiIiIKICAgIG5mdCA9IFBhdGgoImZpbHRlcnMvTmFtZWZpbHRlci50eHQiKQogICAgcmZ0ID0gUGF0aCgiZmlsdGVycy9SZWxlYXNlZmlsdGVyLnR4dCIpCiAgICByY3QgPSBQYXRoKCJmaWx0ZXJzL1JlbGVhc2VfY2FwdGlvbi50eHQiKQoKICAgIGlmIG5mdC5pc19maWxlKCk6CiAgICAgICAgd2l0aCBvcGVuKG5mdCwgInIiKSBhcyBmaWxlOgogICAgICAgICAgICBuZiA9IGZpbGUucmVhZCgpLnN0cmlwKCkKICAgICAgICAgICAgZmlsZS5jbG9zZSgpCiAgICBlbHNlOgogICAgICAgIG5mID0gTm9uZQogICAgaWYgcmZ0LmlzX2ZpbGUoKToKICAgICAgICB3aXRoIG9wZW4ocmZ0LCAiciIpIGFzIGZpbGU6CiAgICAgICAgICAgIHJmID0gZmlsZS5yZWFkKCkuc3RyaXAoKQogICAgICAgICAgICBmaWxlLmNsb3NlKCkKICAgIGVsc2U6CiAgICAgICAgcmYgPSBOb25lCiAgICBpZiByY3QuaXNfZmlsZSgpOgogICAgICAgIHdpdGggb3BlbihyY3QsICJyIikgYXMgZmlsZToKICAgICAgICAgICAgcmMgPSBmaWxlLnJlYWQoKS5zdHJpcCgpCiAgICAgICAgICAgIGZpbGUuY2xvc2UoKQogICAgZWxzZToKICAgICAgICByYyA9IE5vbmUKICAgIHJldHVybiBuZiwgcmYsIHJjCgoKYXN5bmMgZGVmIHN5bmNfdG9fYXN5bmMoZnVuYywgKmFyZ3MsIHdhaXQ9VHJ1ZSwgKiprd2FyZ3MpOgogICAgcGZ1bmMgPSBwYXJ0aWFsKGZ1bmMsICphcmdzLCAqKmt3YXJncykKICAgIGxvb3AgPSBhc3luY2lvLmdldF9ldmVudF9sb29wKCkKICAgIGZ1dHVyZSA9IGxvb3AucnVuX2luX2V4ZWN1dG9yKFRIUkVBRFBPT0wsIHBmdW5jKQogICAgcmV0dXJuIGF3YWl0IGZ1dHVyZSBpZiB3YWl0IGVsc2UgZnV0dXJlCgo=').decode('utf-8'))
+import functools
+import os
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from pathlib import Path
+from re import match as re_match
+
+import anitopy
+import requests
+from aiohttp import ClientSession
+
+from bot import (
+    LOGS,
+    asyncio,
+    caption_file,
+    dt,
+    ffmpeg_file,
+    ffmpeg_file2,
+    ffmpeg_file3,
+    ffmpeg_file4,
+    filter_file,
+    itertools,
+    tele,
+    telegraph_errors,
+    tgp_author,
+    tgp_author_url,
+    tgp_client,
+    time,
+)
+from bot.config import _bot, conf
+
+OK = {}
+suffix = conf.CMD_SUFFIX
+
+
+def add_temp_user(id):
+    _bot.temp_users.append(id)
+
+
+def bot_is_paused():
+    if _bot.paused:
+        return True
+
+
+def u_cancelled():
+    return _bot.u_cancel
+
+
+def enc_canceller():
+    return _bot.e_cancel
+
+
+def get_f():
+    if not Path(filter_file).is_file():
+        return
+    with open(filter_file, "r") as file:
+        _f = file.read().strip()
+    return _f
+
+
+def get_bqueue():
+    return _bot.batch_queue
+
+
+def get_preview(list=False):
+    return _bot.preview_batch if not list else _bot.preview_list
+
+
+def get_previewer():
+    return _bot.batch_ing[0] if _bot.batch_ing else None
+
+
+def get_queue():
+    return _bot.queue
+
+
+def get_pause_status():
+    return _bot.paused[0] if _bot.paused else None
+
+
+def get_aria2():
+    return _bot.aria2
+
+
+def get_var(var):
+    var_dict = dict()
+    var_dict.update(
+        {
+            "groupenc": _bot.groupenc,
+            "version2": _bot.version2,
+            "paused": _bot.paused,
+        }
+    )
+    return var_dict.get(var.casefold())
+
+
+def get_v():
+    return _bot.version2[0] if _bot.version2 else None
+
+
+def if_queued():
+    if _bot.queue:
+        return True
+
+
+def pause(unpause=False, status=1):
+    return _bot.paused.clear() if unpause else _bot.paused.append(status)
+
+
+async def rm_pause(match=None, time=0):
+    if bot_is_paused():
+        if match and match == get_pause_status():
+            await asyncio.sleep(time)
+            pause(unpause=True)
+        elif not match:
+            await asyncio.sleep(time)
+            pause(unpause=True)
+
+
+def rm_temp_user(id):
+    _bot.temp_users.remove(id)
+
+
+class Qbit_c:
+    def __init__(self, count=None, flist=None, error=None):
+        self.count = count
+        self.file_list = flist
+        self.error = error
+        self.hash = None
+        self.name = None
+
+    def __str__(self):
+        return self.error or self.name
+
+
+class Encode_info:
+    def __init__(self):
+        self.previous = None
+        self.reset()
+
+    def __str__(self):
+        return self.current
+
+    def reset(self):
+        self.current = None
+        self.batch = False
+        self.cached_dl = False
+        self.qbit = False
+        self.select = None
+        self.uri = None
+        self._current = None
+
+
+encode_info = Encode_info()
+
+
+class Encode_job:
+    def __init__(self):
+        self.reset(force=True)
+
+    class Jobs:
+        def __init__(self):
+            self.f1 = True
+            self.f2 = Path(ffmpeg_file2).is_file()
+            self.f3 = Path(ffmpeg_file3).is_file()
+            self.f4 = Path(ffmpeg_file4).is_file()
+
+    def jobs(self, list=False):
+        job = []
+        for x in (self.ins.f1, self.ins.f2, self.ins.f3, self.ins.f4):
+            job.append(x) if x else None
+        if list:
+            return job
+        return len(job)
+
+    def complete(self):
+        for i in self.jobs(list=True):
+            self.done()
+
+    def done(self):
+        if self.ins.f1:
+            self.ins.f1 = None
+        elif self.ins.f2:
+            self.ins.f2 = None
+        elif self.ins.f3:
+            self.ins.f3 = None
+        elif self.ins.f4:
+            self.ins.f4 = None
+
+    def get_pending(self):
+        list = []
+        if self.ins.f1:
+            list.append(ffmpeg_file)
+        if self.ins.f2:
+            list.append(ffmpeg_file2)
+        if self.ins.f3:
+            list.append(ffmpeg_file3)
+        if self.ins.f4:
+            list.append(ffmpeg_file4)
+        return list
+
+    def get_pending_index(self):
+        if self.ins.f1:
+            return 1
+        elif self.ins.f2:
+            return 2
+        elif self.ins.f3:
+            return 3
+        elif self.ins.f4:
+            return 4
+
+    def get_pending_pos(self):
+        if self.ins.f1:
+            return
+        elif self.ins.f2:
+            return "2nd"
+        elif self.ins.f3:
+            return "3rd"
+        elif self.ins.f4:
+            return "4th"
+
+    def pending(self):
+        if self.ins.f1:
+            return ffmpeg_file
+        elif self.ins.f2:
+            return ffmpeg_file2
+        elif self.ins.f3:
+            return ffmpeg_file3
+        elif self.ins.f4:
+            return ffmpeg_file4
+
+    def reset(self, force=False):
+        if not force and self.busy:
+            return
+        self.ins = self.Jobs()
+        self.busy = False
+        self.id = None
+        self.sminfo = None
+        self.prev_dl_client = None
+
+
+encode_job = Encode_job()
+
+
+def my_decorator(f):
+    @functools.wraps(f)
+    def patch_parse(filename, options=None):
+        if len(filename.split(".")) > 2:
+            root, ext = os.path.splitext(filename)
+            filename = root.replace(".", " ") + ext
+        if "varyg" in filename.casefold():
+            filename = "[VARYG] " + filename
+        kwargs = {"filename": filename}
+        if options:
+            kwargs.update({"options": options})
+        try:
+            return f(**kwargs)
+        except Exception:
+            return {}
+
+    return patch_parse
+
+
+anitopy.parse = my_decorator(anitopy.parse)
+
+sdict = dict()
+sdict.update(
+    {
+        3: "Not a video.",
+        2: "DONE!",
+        1: "✅",
+        0: "❌",
+        None: "NOT SET!",
+    }
+)
+
+
+THREADPOOL = ThreadPoolExecutor(max_workers=16)
+MAGNET_REGEX = r"magnet:\?xt=urn:[a-z0-9]+:[a-zA-Z0-9]{32}"
+URL_REGEX = r"^(https?://|ftp://)?(www\.)?[^/\s]+\.[^/\s:]+(:\d+)?(/[^?\s]*[\s\S]*)?(\?[^#\s]*[\s\S]*)?(#.*)?$"
+SIZE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"]
+
+
+video_mimetype = [
+    "video/x-flv",
+    "video/mp4",
+    "application/x-mpegURL",
+    "video/MP2T",
+    "video/3gpp",
+    "video/quicktime",
+    "video/x-msvideo",
+    "video/x-ms-wmv",
+    "video/x-matroska",
+    "video/webm",
+    "video/x-m4v",
+    "video/quicktime",
+    "video/mpeg",
+]
+
+
+def is_magnet(magnet_link):
+    return bool(re_match(MAGNET_REGEX, magnet_link))
+
+
+def is_url(url):
+    url = re_match(URL_REGEX, url)
+    return bool(url)
+
+
+def replace_proxy(url):
+    file = "replace_proxy.txt"
+    if not (url and Path(file).is_file()):
+        return url
+    with open(file, "r") as file:
+        rep_proxies = file.read().splitlines()
+    for rep_proxy in rep_proxies:
+        if not (rep_proxy and len(rep_proxy.split()) > 1):
+            return url
+        d_search, proxy = rep_proxy.split()
+        if not url.startswith(d_search):
+            continue
+        if proxy.endswith("="):
+            url = f"{proxy}{url}"
+        else:
+            url = url.replace(d_search, proxy)
+        break
+    return url
+
+
+def check_cmds(command: str, *matches: str):
+    def check_cmd(command: str, match: str):
+        match += suffix
+        c = command.split(match, maxsplit=1)
+        return len(c) == 2 and not c[1]
+
+    for match in matches:
+        if check_cmd(command, match):
+            return True
+    return False
+
+
+def gfn(fn):
+    "gets module path"
+    return ".".join([fn.__module__, fn.__qualname__])
+
+
+def string_escape(s: str, encoding="utf-8"):
+    "unescape escaped characters in string"
+    # https://stackoverflow.com/questions/14820429/how-do-i-decodestring-escape-in-python-3
+    return (
+        (
+            s.encode("latin1")  # To bytes, required by 'unicode-escape'
+            # Perform the actual octal-escaping decode
+            .decode("unicode-escape")
+            .encode("latin1")  # 1:1 mapping back to bytes
+            .decode(encoding)
+        )
+        if s
+        else s
+    )
+
+
+def list_to_str(lst: list, sep=" ", start: int = None, md=True):
+    string = str()
+    t_start = start if isinstance(start, int) else 1
+    for i, count in zip(lst, itertools.count(t_start)):
+        if start is None:
+            string += str(i) + sep
+            continue
+        entry = f"`{i}`"
+        string += f"{count}. {entry} {sep}"
+
+    return string.rstrip(sep)
+
+
+def txt_to_str(txt: str):
+    if Path(txt).is_file():
+        with open(txt, "r") as file:
+            string = file.read().strip()
+            file.close()
+    else:
+        string = None
+    return string
+
+
+def is_audio_file(filename: str):
+    audio_file_extensions = (
+        ".aac",
+        ".mp3",
+        ".m4a",
+        ".flac",
+        ".opus",
+        ".wav",
+    )
+    if filename.endswith((audio_file_extensions)):
+        return True
+
+
+def is_subtitle_file(filename: str):
+    sub_file_extensions = (
+        ".ass",
+        ".srt",
+        ".txt",
+        ".pgs",
+    )
+    if filename.endswith((sub_file_extensions)):
+        return True
+
+
+def is_video_file(filename: str):
+    video_file_extensions = (
+        ".3g2",
+        ".3gp",
+        ".3gp2",
+        ".3gpp",
+        ".avc",
+        ".avd",
+        ".avi",
+        ".evo",
+        ".fli",
+        ".flv",
+        ".flx",
+        ".m4u",
+        ".m4v",
+        ".mkv",
+        ".mov",
+        ".movie",
+        ".mp21",
+        ".mp21",
+        ".mp2v",
+        ".mp4",
+        ".mp4v",
+        ".mpeg",
+        ".mpeg1",
+        ".mpeg4",
+        ".mpf",
+        ".mpg",
+        ".mpg2",
+        ".xvid",
+    )
+    if filename.endswith((video_file_extensions)):
+        return True
+
+
+def is_supported_file(filename: str):
+    for support in (is_audio_file, is_subtitle_file, is_video_file):
+        if support(filename):
+            return True
+    return False
+
+
+def get_readable_file_size(size_in_bytes: int) -> str:
+    if size_in_bytes is None:
+        return "0B"
+    index = 0
+    while size_in_bytes >= 1024:
+        size_in_bytes /= 1024
+        index += 1
+    try:
+        return f"{round(size_in_bytes, 2)}{SIZE_UNITS[index]}"
+    except IndexError:
+        return "File too large"
+
+
+async def get_html(link):
+    async with ClientSession(trust_env=True) as session:
+        async with session.get(replace_proxy(link)) as res:
+            return await res.text()
+
+
+def create_api_token(retries=10):
+    telgrph_tkn_err_msg = "Couldn't not successfully create telegraph api token!."
+    while retries:
+        try:
+            tgp_client.create_api_token("Mediainfo")
+            break
+        except (requests.exceptions.ConnectionError, ConnectionError) as e:
+            retries -= 1
+            if not retries:
+                LOGS.info(telgrph_tkn_err_msg)
+                break
+            time.sleep(1)
+    return retries
+
+
+async def post_to_tgph(title, out):
+    author = tgp_author or ((await tele.get_me()).first_name)
+    author_url = (
+        f"https://t.me/{((await tele.get_me()).username)}"
+        if not (tgp_author_url and is_url(tgp_author_url))
+        else tgp_author_url
+    )
+
+    retries = 10
+    while retries:
+        try:
+            page = await sync_to_async(
+                tgp_client.post,
+                title=title,
+                author=author,
+                author_url=author_url,
+                text=out,
+            )
+            return page
+        except telegraph_errors.APITokenRequiredError as e:
+            result = await sync_to_async(create_api_token)
+            if not result:
+                raise e
+        except (requests.exceptions.ConnectionError, ConnectionError) as e:
+            retries -= 1
+            if not retries:
+                raise e
+            await asyncio.sleep(1)
+
+
+def get_filename(message):
+    media_type = str(message.media)
+    if media_type == "MessageMediaType.VIDEO":
+        doc = message.video
+    else:
+        doc = message.document
+    mcap = message.caption
+    mpcap = None if mcap and "\n" in mcap else mcap
+    file_name = mpcap if mpcap and not Path(caption_file).is_file() else doc.file_name
+    if not file_name:
+        file_name = "video_" + dt.now().isoformat("_", "seconds") + ".mp4"
+    root, ext = os.path.splitext(file_name)
+    file_name = root + ".mkv" if not ext else file_name
+
+    return file_name
+
+
+async def split_text(text: str, split="\n", pre=False):
+    current_list = ""
+    list_size = 4000
+    message_list = []
+    for string in text.split(split):
+        line = string + split if not pre else split + string
+        if len(current_list) + len(line) <= list_size:
+            current_list += line
+        else:
+            # Add current_list to account_list
+            message_list.append(current_list)
+            # Reset the current_list with a new "line".
+            current_list = line
+    # Add the last line into list.
+    message_list.append(current_list)
+    return message_list
+
+
+def code(data, infile=None, outfile=None, user=None, stime=None, index=None):
+    if not index:
+        OK.update({len(OK): data})
+        return str(len(OK) - 1)
+    OK.update({index: (data, infile, outfile, user, stime)})
+    # Safety: if OK dict grows beyond 200 entries, purge oldest 100
+    # This prevents memory growth from leaked entries over long runs.
+    if len(OK) > 200:
+        keys = list(OK.keys())
+        for k in keys[:100]:
+            OK.pop(k, None)
+    return
+
+
+# def code(data):
+# OK.update({len(OK): data})
+# return str(len(OK) - 1)
+
+
+def decode(key: str | int, pop=False):
+    key = int(key) if isinstance(key, str) and key.isdigit() else key
+    if pop:
+        return OK.pop(key)
+    return OK.get(key)
+
+
+def value_check(value):
+    if not value:
+        return "-"
+    return value
+
+
+def stdr(seconds: int) -> str:
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if len(str(minutes)) == 1:
+        minutes = "0" + str(minutes)
+    if len(str(hours)) == 1:
+        hours = "0" + str(hours)
+    if len(str(seconds)) == 1:
+        seconds = "0" + str(seconds)
+    dur = (
+        ((str(hours) + ":") if hours else "00:")
+        + ((str(minutes) + ":") if minutes else "00:")
+        + ((str(seconds)) if seconds else "")
+    )
+    return dur
+
+
+def time_formatter(seconds: float) -> str:
+    """humanize time"""
+    minutes, seconds = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    tmp = (
+        ((str(days) + "d, ") if days else "")
+        + ((str(hours) + "h, ") if hours else "")
+        + ((str(minutes) + "m, ") if minutes else "")
+        + ((str(seconds) + "s, ") if seconds else "")
+    )
+    return tmp[:-2]
+
+
+def TimeFormatter(milliseconds: int) -> str:
+    seconds, milliseconds = divmod(int(milliseconds), 1000)
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    tmp = (
+        ((str(days) + "d, ") if days else "")
+        + ((str(hours) + "h, ") if hours else "")
+        + ((str(minutes) + "m, ") if minutes else "")
+        + ((str(seconds) + "s, ") if seconds else "")
+    )
+    return tmp[:-2]
+
+
+def ts(milliseconds: int) -> str:
+    seconds, milliseconds = divmod(int(milliseconds), 1000)
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    tmp = (
+        ((str(days) + "d, ") if days else "")
+        + ((str(hours) + "h, ") if hours else "")
+        + ((str(minutes) + "m, ") if minutes else "")
+        + ((str(seconds) + "s, ") if seconds else "")
+        + ((str(milliseconds) + "ms, ") if milliseconds else "")
+    )
+    return tmp[:-2]
+
+
+def hbs(size: int):
+    if not size:
+        return ""
+    power = 2**10
+    raised_to_pow = 0
+    dict_power_n = {0: "B", 1: "K", 2: "M", 3: "G", 4: "T", 5: "P"}
+    while size > power:
+        size /= power
+        raised_to_pow += 1
+    return str(round(size, 2)) + " " + dict_power_n[raised_to_pow] + "B"
+
+
+async def crc32(filename: str, chunksize=65536):
+    """Compute the CRC-32 checksum of the contents of the given filename"""
+    with open(filename, "rb") as f:
+        checksum = 0
+        while chunk := f.read(chunksize):
+            checksum = zlib.crc32(chunk, checksum)
+        return "%X" % (checksum & 0xFFFFFFFF)
+
+
+async def get_codecs(files):
+    out = str()
+    for file in files:
+        out += await get_codec(file)
+        out += ", "
+    return out.strip(", ")
+
+
+async def get_codec(file="ffmpeg.txt"):
+    """Get file codec from ffmpeg encoding parameters"""
+    if not file:
+        return ""
+    with open(file, "r") as file:
+        ff_code = file.read().rstrip()
+        file.close()
+    s_check = dict()
+    __out = ""
+    s_check.update(
+        {
+            "360": "360p",
+            "480": "480p",
+            "720": "720p",
+            "1080": "1080p",
+            "x264": "AVC",
+            "x265": "HEVC",
+            "libsvtav1": "AV1",
+            "svt_av1": "AV1",
+        }
+    )
+    for key, value in s_check.items():
+        if key in ff_code:
+            __out += f"[{value}] "
+    return __out.strip()
+
+
+async def auto_rename(
+    parsed_name: str, original_name: str, refunc: str, caption=False, general=False
+) -> str:
+    """
+    Auto-rename file/caption name, if it matches given string or list of strings seperated by newlines
+    """
+    out_name = ""
+    caption = True if general else caption
+    if refunc:
+        for ren in refunc.split("\n"):
+            ren = ren.strip()
+            de_name = ren.split("|")[0].strip()
+            re_name = ren.split("|")[1].strip()
+            if original_name.casefold() == de_name.casefold():
+                out_name = re_name
+            else:
+                continue
+            if caption and len(ren.split("|")) > 2:
+                cap_name = ren.split("|")[2].strip()
+                if str(cap_name) == "0":
+                    out_name = parsed_name
+                elif str(cap_name) == "1":
+                    out_name = re_name
+                else:
+                    out_name = cap_name
+            if general:
+                if len(ren.split("|")) > 3:
+                    key = ren.split("|")[2].strip()
+                    if str(key) == "00":
+                        return False, original_name
+                    elif str(key) == "0":
+                        return False, out_name
+                    elif str(key) == "1":
+                        return True, out_name
+                    else:
+                        return True, key
+                else:
+                    return True, original_name
+
+    if general:
+        return True, original_name
+    if not out_name:
+        out_name = parsed_name
+    elif str(out_name) == "00":
+        out_name = original_name
+    return out_name
+
+
+async def text_filter():
+    """Read three filter (.txt) files and returns the contents"""
+    nft = Path("filters/Namefilter.txt")
+    rft = Path("filters/Releasefilter.txt")
+    rct = Path("filters/Release_caption.txt")
+
+    if nft.is_file():
+        with open(nft, "r") as file:
+            nf = file.read().strip()
+            file.close()
+    else:
+        nf = None
+    if rft.is_file():
+        with open(rft, "r") as file:
+            rf = file.read().strip()
+            file.close()
+    else:
+        rf = None
+    if rct.is_file():
+        with open(rct, "r") as file:
+            rc = file.read().strip()
+            file.close()
+    else:
+        rc = None
+    return nf, rf, rc
+
+
+async def sync_to_async(func, *args, wait=True, **kwargs):
+    pfunc = partial(func, *args, **kwargs)
+    loop = asyncio.get_event_loop()
+    future = loop.run_in_executor(THREADPOOL, pfunc)
+    return await future if wait else future
+

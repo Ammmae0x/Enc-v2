@@ -78,17 +78,13 @@ async def on_termination():
 
 async def something():
     while True:
-        try:
-            queued_item = next(iter(_bot.queue.values()))
-            uri = queued_item[2][4][1]
-        except (IndexError, KeyError, StopIteration, TypeError):
-            uri = None
-        if uri:
-            LOGS.warning(
-                "Direct-link and torrent queue processing is disabled; "
-                "leaving the queued job unchanged."
-            )
-            await asyncio.sleep(60)
+        from bot.workers.auto.transcode import get_next_processable_job
+
+        q_id, _ = get_next_processable_job(_bot.queue)
+        if not q_id:
+            # If queue has items but none are processable, sleep without busy-looping
+            sleep_time = 30 if _bot.queue else 2
+            await asyncio.sleep(sleep_time)
             continue
         await thing()
 

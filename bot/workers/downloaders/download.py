@@ -552,8 +552,7 @@ class Downloader:
             await asyncio.sleep(10)
 
         except pyro_errors.BadRequest:
-            await asyncio.sleep(10)
-            download = await self.progress_for_aria2(download, start, message, silent)
+            pass
 
         except pyro_errors.FloodWait as e:
             await asyncio.sleep(e.value)
@@ -656,8 +655,7 @@ class Downloader:
             await asyncio.sleep(10)
 
         except pyro_errors.BadRequest:
-            await asyncio.sleep(10)
-            download = await self.progress_for_qbit()
+            pass
 
         except pyro_errors.FloodWait as e:
             await asyncio.sleep(e.value)

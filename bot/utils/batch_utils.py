@@ -1,2 +1,258 @@
-import base64
-exec(base64.b64decode('aW1wb3J0IGNvcHkKCmZyb20gdGVsZXRob24gaW1wb3J0IGV2ZW50cwoKZnJvbSBib3QgaW1wb3J0IEJ1dHRvbiwgYXN5bmNpbywgYmF0Y2hfbG9jaywgY29uZiwgZXJyb3JzLCBpdGVydG9vbHMsIG9zLCByZSwgdGVsZQpmcm9tIGJvdC5jb25maWcgaW1wb3J0IF9ib3QKCmZyb20gLmFuaV91dGlscyBpbXBvcnQgcXBhcnNlCmZyb20gLmJvdF91dGlscyBpbXBvcnQgKAogICAgZW5jb2RlX2pvYiwKICAgIGdldF9icXVldWUsCiAgICBnZXRfcHJldmlldywKICAgIGdldF9xdWV1ZSwKICAgIGlzX3ZpZGVvX2ZpbGUsCiAgICBzZGljdCwKKQpmcm9tIC5kYl91dGlscyBpbXBvcnQgc2F2ZTJkYgpmcm9tIC5sb2dfdXRpbHMgaW1wb3J0IGxvZywgbG9nZ2VyCmZyb20gLm1zZ191dGlscyBpbXBvcnQgZWRpdF9tZXNzYWdlCgpTVEFUVVNfU1RBUlQgPSAwClBBR0VTID0gMQpQQUdFX05PID0gMQpTVEFUVVNfTElNSVQgPSAxMgpQQVJTRV9TVEFUVVMgPSBGYWxzZQoKCmFzeW5jIGRlZiBjbGVhbl9iYXRjaChhcmdzPU5vbmUsIGtleT1Ob25lKToKICAgIGJhdGNoX3F1ZXVlID0gZ2V0X2JxdWV1ZSgpCiAgICBpZiBub3QgKGFyZ3Mgb3Iga2V5KToKICAgICAgICByZXR1cm4KICAgIGlmIGtleToKICAgICAgICBpZiBiYXRjaF9xdWV1ZS5nZXQoa2V5KToKICAgICAgICAgICAgYXN5bmMgd2l0aCBiYXRjaF9sb2NrOgogICAgICAgICAgICAgICAgYmF0Y2hfcXVldWUucG9wKGtleSkKICAgICAgICByZXR1cm4KICAgIGFyZ3MgPSBpbnQoYXJncykKICAgIHF1ZXVlID0gZ2V0X3F1ZXVlKCkKICAgIGlmIGFyZ3MgPiAobGVuKHF1ZXVlKSAtIDEpOgogICAgICAgIHJldHVybgogICAgX25vbmUsIG5vbmVfLCB2Zm0gPSBsaXN0KHF1ZXVlLnZhbHVlcygpKVthcmdzXQogICAgaWYgKHZmbVsyXSlbMV0ubG93ZXIoKSAhPSAiYmF0Y2guIjoKICAgICAgICByZXR1cm4KICAgIGtleSA9IGxpc3QocXVldWUua2V5cygpKVthcmdzXQogICAgYXdhaXQgY2xlYW5fYmF0Y2goa2V5PWtleSkKCgphc3luYyBkZWYgZ2V0X3ByZXZpZXdfbXNnKGZpbGVfbGlzdCwgYmF0Y2hfcXVldWUsIHZlcj1Ob25lLCBmaWw9Tm9uZSk6CiAgICBtc2cgPSBzdHIoKQogICAgYnV0dG9uID0gW10KICAgIGNtZF9zID0gY29uZi5DTURfU1VGRklYLnN0cmlwKCkKICAgIHFuID0gc3VtKDEgZm9yIHN0IGluIGJhdGNoX3F1ZXVlLnZhbHVlcygpIGlmIHN0ID09IDEpCiAgICB0cnk6CiAgICAgICAgaSA9IGxlbihiYXRjaF9xdWV1ZSkKICAgICAgICBnbG9iYWxzKClbIlBBR0VTIl0gPSAoaSArIFNUQVRVU19MSU1JVCAtIDEpIC8vIFNUQVRVU19MSU1JVAogICAgICAgIGlmIFBBR0VfTk8gPiBQQUdFUyBhbmQgUEFHRVMgIT0gMDoKICAgICAgICAgICAgZ2xvYmFscygpWyJTVEFUVVNfU1RBUlQiXSA9IChTVEFUVVNfTElNSVQgKiBQQUdFUykgLSAxMgogICAgICAgICAgICBnbG9iYWxzKClbIlBBR0VfTk8iXSA9IFBBR0VTCgogICAgICAgIGZvciBpbmRleF9ubywgX25vIGluIHppcCgKICAgICAgICAgICAgbGlzdChiYXRjaF9xdWV1ZS5rZXlzKCkpW1NUQVRVU19TVEFSVCA6IFNUQVRVU19MSU1JVCArIFNUQVRVU19TVEFSVF0sCiAgICAgICAgICAgIGl0ZXJ0b29scy5jb3VudChTVEFUVVNfU1RBUlQpLAogICAgICAgICk6CiAgICAgICAgICAgIHN0YXR1cyA9IGJhdGNoX3F1ZXVlLmdldChpbmRleF9ubykKICAgICAgICAgICAgZmlsZV9uYW1lID0gZmlsZV9saXN0W2luZGV4X25vXQogICAgICAgICAgICBmaWxlX25hbWUgPSAob3MucGF0aC5zcGxpdChmaWxlX25hbWUpKVsxXQogICAgICAgICAgICBpZiBQQVJTRV9TVEFUVVMgYW5kIHN0YXR1cyAhPSAzOgogICAgICAgICAgICAgICAgZmlsZV9uYW1lID0gYXdhaXQgcXBhcnNlKGZpbGVfbmFtZSwgdmVyPXZlciwgZmlsPWZpbCkKCiAgICAgICAgICAgIG1zZyArPSBmIntfbm99LiBge2ZpbGVfbmFtZX1gXG4gIOKUlCoqU3RhdHVzOioqIGB7c2RpY3QuZ2V0KHN0YXR1cyl9YFxuXG4iCgogICAgICAgIGlmIG5vdCBtc2c6CiAgICAgICAgICAgIHJldHVybiBOb25lLCBOb25lCiAgICAgICAgaWYgaSA+IFNUQVRVU19MSU1JVDoKICAgICAgICAgICAgIyBDcmVhdGUgdGhlIElubGluZSBidXR0b24KICAgICAgICAgICAgYnRuX3ByZXYgPSBCdXR0b24uaW5saW5lKCI8PCIsIGRhdGE9InByZXZpZXcgcHJldiIpCiAgICAgICAgICAgIGJ0bl9pbmZvID0gQnV0dG9uLmlubGluZSgKICAgICAgICAgICAgICAgIGYie1BBR0VfTk99L3tQQUdFU30gKHtxbn0gb2Yge2l9KSIsIGRhdGE9InN0YXR1cyDwn5mGIgogICAgICAgICAgICApCiAgICAgICAgICAgIGJ0bl9uZXh0ID0gQnV0dG9uLmlubGluZSgiPj4iLCBkYXRhPSJwcmV2aWV3IG5leHQiKQogICAgICAgICAgICAjIERlZmluZSB0aGUgYnV0dG9uIGxheW91dAogICAgICAgICAgICBidXR0b24uYXBwZW5kKFtidG5fcHJldiwgYnRuX2luZm8sIGJ0bl9uZXh0XSkKICAgICAgICBlbHNlOgogICAgICAgICAgICBtc2cgKz0gZiIqKlBlbmRpbmcgVGFza3M6Kioge3FufSBvZiB7aX1cbiIKICAgICAgICBidG5fY2FuY2VsID0gQnV0dG9uLmlubGluZSgiQ2FuY2VsIiwgZGF0YT0icHJldmlldyBjYW5jZWwiKQogICAgICAgIGJ0bl9kb25lID0gQnV0dG9uLmlubGluZSgiRG9uZSIsIGRhdGE9InByZXZpZXcgZG9uZSIpCiAgICAgICAgYnRuX3BhcnNlID0gQnV0dG9uLmlubGluZSgKICAgICAgICAgICAgZiJ7J1BhcnNlJyBpZiBub3QgUEFSU0VfU1RBVFVTIGVsc2UgJ1Jhdyd9IiwgZGF0YT0icHJldmlldyBwYXJzZSIKICAgICAgICApCiAgICAgICAgYnV0dG9uLmFwcGVuZChbYnRuX3BhcnNlLCBidG5fZG9uZV0pCiAgICAgICAgYnV0dG9uLmFwcGVuZChbYnRuX2NhbmNlbF0pCiAgICAgICAgbXNnICs9IGYiXG4qKvCfk4wgVGlwOiBUbyBjaGFuZ2UgdGhlIHN0YXRlIG9mIGFuIGl0ZW0gdXNlKiogL3NlbGVjdHtjbWRfc30gPGl0ZW0gbnVtYmVyKHMpPiIKCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIGF3YWl0IGxvZ2dlcihFeGNlcHRpb24pCiAgICAgICAgbXNnID0gIl9fQW4gZXJyb3Igb2NjdXJyZWQuX18iCiAgICByZXR1cm4gbXNnLCBidXR0b24KCgphc3luYyBkZWYgcHJldmlld19hY3Rpb25zKGV2ZW50KToKICAgIHRyeToKICAgICAgICBkYXRhID0gZXZlbnQucGF0dGVybl9tYXRjaC5ncm91cCgxKS5kZWNvZGUoKS5zdHJpcCgpCiAgICAgICAgZ2xvYmFsIFNUQVRVU19TVEFSVCwgUEFHRV9OTywgUEFHRVMsIFBBUlNFX1NUQVRVUwogICAgICAgIGFzeW5jIHdpdGggYmF0Y2hfbG9jazoKICAgICAgICAgICAgaWYgZGF0YSA9PSAibmV4dCI6CiAgICAgICAgICAgICAgICBpZiBQQUdFX05PID09IFBBR0VTOgogICAgICAgICAgICAgICAgICAgIFNUQVRVU19TVEFSVCA9IDAKICAgICAgICAgICAgICAgICAgICBQQUdFX05PID0gMQogICAgICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgICAgICBTVEFUVVNfU1RBUlQgKz0gU1RBVFVTX0xJTUlUCiAgICAgICAgICAgICAgICAgICAgUEFHRV9OTyArPSAxCiAgICAgICAgICAgIGVsaWYgZGF0YSA9PSAicHJldiI6CiAgICAgICAgICAgICAgICBpZiBQQUdFX05PID09IDE6CiAgICAgICAgICAgICAgICAgICAgU1RBVFVTX1NUQVJUID0gU1RBVFVTX0xJTUlUICogKFBBR0VTIC0gMSkKICAgICAgICAgICAgICAgICAgICBQQUdFX05PID0gUEFHRVMKICAgICAgICAgICAgICAgIGVsc2U6CiAgICAgICAgICAgICAgICAgICAgU1RBVFVTX1NUQVJUIC09IFNUQVRVU19MSU1JVAogICAgICAgICAgICAgICAgICAgIFBBR0VfTk8gLT0gMQogICAgICAgICAgICBlbGlmIGRhdGEgPT0gImNhbmNlbCI6CiAgICAgICAgICAgICAgICBnZXRfcHJldmlldygpLmNsZWFyKCkKICAgICAgICAgICAgICAgIGdldF9wcmV2aWV3KGxpc3Q9VHJ1ZSkuY2xlYXIoKQogICAgICAgICAgICAgICAgX2JvdC5iYXRjaF9pbmcuY2xlYXIoKQogICAgICAgICAgICBlbGlmIGRhdGEgPT0gImRvbmUiOgogICAgICAgICAgICAgICAgX2JvdC5iYXRjaF9pbmcuY2xlYXIoKQogICAgICAgICAgICBlbGlmIGRhdGEgPT0gInBhcnNlIjoKICAgICAgICAgICAgICAgIFBBUlNFX1NUQVRVUyA9IG5vdCBQQVJTRV9TVEFUVVMKCiAgICAgICAgYXdhaXQgZXZlbnQuYW5zd2VyKGYie2RhdGF94oCmIikKCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIGF3YWl0IGxvZ2dlcihFeGNlcHRpb24pCgoKYXN5bmMgZGVmIGJhdGNoX3ByZXZpZXcoCiAgICBldmVudCwgdG9ycmVudCwgY2hhdF9pZCwgZV9pZCwgdiwgZiwgcmV1c2U9RmFsc2UsIHVzZXI9Tm9uZSwgc2VsZWN0X2FsbD1GYWxzZQopOgogICAgaWYgX2JvdC5iYXRjaF9pbmcgYW5kIG5vdCBzZWxlY3RfYWxsOgogICAgICAgIGF3YWl0IGV2ZW50LnJlcGx5KCJgQ2Fubm90IGVkaXQgdHdvIGJhdGNoZXMgc2ltdWx0YW5lb3VzbHkuYCIpCiAgICAgICAgcmV0dXJuCiAgICB1c2VyID0gdXNlciBvciBldmVudC5zZW5kZXJfaWQKICAgIF9ib3QuYmF0Y2hfaW5nLmFwcGVuZCh1c2VyKSBpZiBub3Qgc2VsZWN0X2FsbCBlbHNlIE5vbmUKICAgIGV2ZW50MiA9IGF3YWl0IGV2ZW50LnJlcGx5KCLigKYiKQogICAgcHJldmlld19xdWV1ZSA9IGdldF9wcmV2aWV3KCkKICAgIHByZXZpZXdfbGlzdCA9IGdldF9wcmV2aWV3KGxpc3Q9VHJ1ZSkKICAgIHJlc3VsdCA9IE5vbmUKICAgIHRyeToKICAgICAgICBwcmV2aWV3X2xpc3QuZXh0ZW5kKHRvcnJlbnQuZmlsZV9saXN0KQogICAgICAgIGlmIG5vdCByZXVzZToKICAgICAgICAgICAgZm9yIGZpbGUsIG5vIGluIHppcCh0b3JyZW50LmZpbGVfbGlzdCwgaXRlcnRvb2xzLmNvdW50KCkpOgogICAgICAgICAgICAgICAgc3RhdGUgPSAxIGlmIHNlbGVjdF9hbGwgZWxzZSBOb25lCiAgICAgICAgICAgICAgICBwcmV2aWV3X3F1ZXVlLnVwZGF0ZSh7bm86IHN0YXRlIGlmIGlzX3ZpZGVvX2ZpbGUoZmlsZSkgZWxzZSAzfSkKICAgICAgICBlbHNlOgogICAgICAgICAgICBiYXRjaF9kYiA9IGdldF9icXVldWUoKS5nZXQoKGNoYXRfaWQsIGVfaWQpKQogICAgICAgICAgICBpZiBub3QgYmF0Y2hfZGI6CiAgICAgICAgICAgICAgICByZXR1cm4KICAgICAgICAgICAgcHJldmlld19xdWV1ZS51cGRhdGUoYmF0Y2hfZGJbMV0pCiAgICAgICAgYXdhaXQgYXN5bmNpby5zbGVlcCgzKQogICAgICAgIHdoaWxlIFRydWU6CiAgICAgICAgICAgIGlmIHNlbGVjdF9hbGw6CiAgICAgICAgICAgICAgICBicmVhawogICAgICAgICAgICBpZiByZXVzZSBhbmQgbm90IGdldF9xdWV1ZSgpLmdldCgoY2hhdF9pZCwgZV9pZCkpOgogICAgICAgICAgICAgICAgYXdhaXQgZWRpdF9tZXNzYWdlKAogICAgICAgICAgICAgICAgICAgIGV2ZW50MiwgImBCYXRjaCBubyBsb25nZXIgcHJlc2VudCBpbiBxdWV1ZSwgZXhpdGluZ+KApmAiCiAgICAgICAgICAgICAgICApCiAgICAgICAgICAgICAgICBnZXRfcHJldmlldygpLmNsZWFyKCkKICAgICAgICAgICAgICAgIGdldF9wcmV2aWV3KGxpc3Q9VHJ1ZSkuY2xlYXIoKQogICAgICAgICAgICAgICAgX2JvdC5iYXRjaF9pbmcuY2xlYXIoKQogICAgICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgICAgIGlmIG5vdCBfYm90LmJhdGNoX2luZzoKICAgICAgICAgICAgICAgIGlmIG5vdCBwcmV2aWV3X3F1ZXVlOgogICAgICAgICAgICAgICAgICAgIHJldHVybgogICAgICAgICAgICAgICAgYnJlYWsKICAgICAgICAgICAgYXN5bmMgd2l0aCBiYXRjaF9sb2NrOgogICAgICAgICAgICAgICAgbXNnLCBidXR0b24gPSBhd2FpdCBnZXRfcHJldmlld19tc2coCiAgICAgICAgICAgICAgICAgICAgdG9ycmVudC5maWxlX2xpc3QsIHByZXZpZXdfcXVldWUsIHYsIGYKICAgICAgICAgICAgICAgICkKICAgICAgICAgICAgdHJ5OgogICAgICAgICAgICAgICAgYXdhaXQgZXZlbnQyLmVkaXQobXNnLCBidXR0b25zPWJ1dHRvbikKICAgICAgICAgICAgICAgIGF3YWl0IGFzeW5jaW8uc2xlZXAoNSkKICAgICAgICAgICAgZXhjZXB0IGVycm9ycy5ycGNlcnJvcmxpc3QuTWVzc2FnZU5vdE1vZGlmaWVkRXJyb3I6CiAgICAgICAgICAgICAgICBhd2FpdCBhc3luY2lvLnNsZWVwKDgpCiAgICAgICAgICAgICAgICBjb250aW51ZQogICAgICAgICAgICBleGNlcHQgZXJyb3JzLkZsb29kV2FpdEVycm9yIGFzIGU6CiAgICAgICAgICAgICAgICBhd2FpdCBhc3luY2lvLnNsZWVwKGUuc2Vjb25kcykKICAgICAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgICAgICBicmVhawoKICAgICAgICBwcmVfcXVldWUgPSBjb3B5LmRlZXBjb3B5KHByZXZpZXdfcXVldWUpCiAgICAgICAgYmF0Y2hfcXVldWUgPSBnZXRfYnF1ZXVlKCkKICAgICAgICBiYXRjaF9xdWV1ZS51cGRhdGUoeyhjaGF0X2lkLCBlX2lkKTogW3RvcnJlbnQsIHByZV9xdWV1ZV19KQogICAgICAgIHJlc3VsdCA9IDEKICAgICAgICBhd2FpdCBzYXZlMmRiKCJiYXRjaGVzIikKICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgYXdhaXQgbG9nZ2VyKEV4Y2VwdGlvbikKICAgIGZpbmFsbHk6CiAgICAgICAgcHJldmlld19saXN0LmNsZWFyKCkKICAgICAgICBwcmV2aWV3X3F1ZXVlLmNsZWFyKCkKICAgICAgICBhd2FpdCBldmVudDIuZGVsZXRlKCkKICAgICAgICByZXR1cm4gcmVzdWx0CgoKYXN5bmMgZGVmIGdldF9iYXRjaF9saXN0KAogICAgZXhjbHVkZT1Ob25lLCBsaW1pdD02LCB2PU5vbmUsIGY9Tm9uZSwgZ2V0X25sZWZ0PUZhbHNlLCBwYXJzZT1UcnVlCik6CiAgICB0cnk6CiAgICAgICAgYnF1ZXVlID0gZ2V0X2JxdWV1ZSgpCiAgICAgICAgcV9iYXRjaCA9IGxpc3QoYnF1ZXVlLnZhbHVlcygpKVswXVsxXQogICAgICAgIHFfbGlzdCA9IGxpc3QoYnF1ZXVlLnZhbHVlcygpKVswXVswXS5maWxlX2xpc3QKICAgICAgICBhbGx3ZF9saXN0ID0gW10KICAgICAgICBydG5fbGlzdCA9IFtdCiAgICAgICAgZm9yIGsgaW4gbGlzdChxX2JhdGNoLmtleXMoKSk6CiAgICAgICAgICAgIGlmIHFfYmF0Y2guZ2V0KGspID09IDE6CiAgICAgICAgICAgICAgICBpZiAoZmlsZV9uYW1lIDo9IG9zLnBhdGguc3BsaXQocV9saXN0W2tdKVsxXSkgIT0gZXhjbHVkZToKICAgICAgICAgICAgICAgICAgICBhbGx3ZF9saXN0LmFwcGVuZChmaWxlX25hbWUpCiAgICAgICAgbGVuZ3RoID0gbGVuKGFsbHdkX2xpc3QpCiAgICAgICAgZm9yIG5hbWUgaW4gYWxsd2RfbGlzdFs6bGltaXRdOgogICAgICAgICAgICBxID0gYXdhaXQgcXBhcnNlKG5hbWUsIHZlcj12LCBmaWw9ZikgaWYgcGFyc2UgZWxzZSBuYW1lCiAgICAgICAgICAgIHJ0bl9saXN0LmFwcGVuZChxKQogICAgICAgIGlmIGdldF9ubGVmdDoKICAgICAgICAgICAgbmxlZnQgPSAobGVuZ3RoIC0gbGltaXQpIGlmIGxlbmd0aCA+IGxpbWl0IGVsc2UgTm9uZQogICAgICAgICAgICByZXR1cm4gcnRuX2xpc3QsIG5sZWZ0CiAgICAgICAgcmV0dXJuIHJ0bl9saXN0CiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIGxvZyhFeGNlcHRpb24pCgoKZGVmIGdldF9kb3dubG9hZGFibGVfYmF0Y2gocV9pZCk6CiAgICBicXVldWUgPSBnZXRfYnF1ZXVlKCkKICAgIGZpbGVfbmFtZSA9IGsgPSBuYW1lID0gTm9uZQogICAgdmFsdWUgPSBicXVldWUuZ2V0KHFfaWQsIEZhbHNlKQogICAgaWYgdmFsdWUgaXMgRmFsc2U6CiAgICAgICAgcmV0dXJuIE5vbmUsIE5vbmUsIE5vbmUKICAgIHFfYmF0Y2ggPSB2YWx1ZVsxXQogICAgcV9saXN0ID0gdmFsdWVbMF0uZmlsZV9saXN0CiAgICBmb3IgayBpbiBsaXN0KHFfYmF0Y2gua2V5cygpKToKICAgICAgICBpZiBxX2JhdGNoLmdldChrKSA9PSAxOgogICAgICAgICAgICBmaWxlX25hbWUsIG5hbWUgPSBxX2xpc3Rba10sIG9zLnBhdGguc3BsaXQocV9saXN0W2tdKVsxXQogICAgICAgICAgICBicmVhawogICAgcmV0dXJuIGZpbGVfbmFtZSwgaywgbmFtZQoKCmRlZiBtYXJrX2ZpbGVfYXNfZG9uZShmaWxlX2lkLCBxX2lkKToKICAgIGlmIGZpbGVfaWQgaXMgTm9uZToKICAgICAgICByZXR1cm4KICAgIGlmIGVuY29kZV9qb2IucGVuZGluZygpOgogICAgICAgIHJldHVybgogICAgYnF1ZXVlID0gZ2V0X2JxdWV1ZSgpCiAgICB2YWx1ZSA9IGJxdWV1ZS5nZXQocV9pZCwgRmFsc2UpCiAgICBpZiB2YWx1ZSBpcyBGYWxzZToKICAgICAgICByZXR1cm4KICAgIHFfYmF0Y2ggPSB2YWx1ZVsxXQogICAgcV9iYXRjaC51cGRhdGUoe2ZpbGVfaWQ6IDJ9KQoKCnRlbGUuYWRkX2V2ZW50X2hhbmRsZXIoCiAgICBwcmV2aWV3X2FjdGlvbnMsIGV2ZW50cy5jYWxsYmFja3F1ZXJ5LkNhbGxiYWNrUXVlcnkoZGF0YT1yZS5jb21waWxlKGIicHJldmlldyguKikiKSkKKQo=').decode('utf-8'))
+import copy
+
+from telethon import events
+
+from bot import Button, asyncio, batch_lock, conf, errors, itertools, os, re, tele
+from bot.config import _bot
+
+from .ani_utils import qparse
+from .bot_utils import (
+    encode_job,
+    get_bqueue,
+    get_preview,
+    get_queue,
+    is_video_file,
+    sdict,
+)
+from .db_utils import save2db
+from .log_utils import log, logger
+from .msg_utils import edit_message
+
+STATUS_START = 0
+PAGES = 1
+PAGE_NO = 1
+STATUS_LIMIT = 12
+PARSE_STATUS = False
+
+
+async def clean_batch(args=None, key=None):
+    batch_queue = get_bqueue()
+    if not (args or key):
+        return
+    if key:
+        if batch_queue.get(key):
+            async with batch_lock:
+                batch_queue.pop(key)
+        return
+    args = int(args)
+    queue = get_queue()
+    if args > (len(queue) - 1):
+        return
+    _none, none_, vfm = list(queue.values())[args]
+    if (vfm[2])[1].lower() != "batch.":
+        return
+    key = list(queue.keys())[args]
+    await clean_batch(key=key)
+
+
+async def get_preview_msg(file_list, batch_queue, ver=None, fil=None):
+    msg = str()
+    button = []
+    cmd_s = conf.CMD_SUFFIX.strip()
+    qn = sum(1 for st in batch_queue.values() if st == 1)
+    try:
+        i = len(batch_queue)
+        globals()["PAGES"] = (i + STATUS_LIMIT - 1) // STATUS_LIMIT
+        if PAGE_NO > PAGES and PAGES != 0:
+            globals()["STATUS_START"] = (STATUS_LIMIT * PAGES) - 12
+            globals()["PAGE_NO"] = PAGES
+
+        for index_no, _no in zip(
+            list(batch_queue.keys())[STATUS_START : STATUS_LIMIT + STATUS_START],
+            itertools.count(STATUS_START),
+        ):
+            status = batch_queue.get(index_no)
+            file_name = file_list[index_no]
+            file_name = (os.path.split(file_name))[1]
+            if PARSE_STATUS and status != 3:
+                file_name = await qparse(file_name, ver=ver, fil=fil)
+
+            msg += f"{_no}. `{file_name}`\n  └**Status:** `{sdict.get(status)}`\n\n"
+
+        if not msg:
+            return None, None
+        if i > STATUS_LIMIT:
+            # Create the Inline button
+            btn_prev = Button.inline("<<", data="preview prev")
+            btn_info = Button.inline(
+                f"{PAGE_NO}/{PAGES} ({qn} of {i})", data="status 🙆"
+            )
+            btn_next = Button.inline(">>", data="preview next")
+            # Define the button layout
+            button.append([btn_prev, btn_info, btn_next])
+        else:
+            msg += f"**Pending Tasks:** {qn} of {i}\n"
+        btn_cancel = Button.inline("Cancel", data="preview cancel")
+        btn_done = Button.inline("Done", data="preview done")
+        btn_parse = Button.inline(
+            f"{'Parse' if not PARSE_STATUS else 'Raw'}", data="preview parse"
+        )
+        button.append([btn_parse, btn_done])
+        button.append([btn_cancel])
+        msg += f"\n**📌 Tip: To change the state of an item use** /select{cmd_s} <item number(s)>"
+
+    except Exception:
+        await logger(Exception)
+        msg = "__An error occurred.__"
+    return msg, button
+
+
+async def preview_actions(event):
+    try:
+        data = event.pattern_match.group(1).decode().strip()
+        global STATUS_START, PAGE_NO, PAGES, PARSE_STATUS
+        async with batch_lock:
+            if data == "next":
+                if PAGE_NO == PAGES:
+                    STATUS_START = 0
+                    PAGE_NO = 1
+                else:
+                    STATUS_START += STATUS_LIMIT
+                    PAGE_NO += 1
+            elif data == "prev":
+                if PAGE_NO == 1:
+                    STATUS_START = STATUS_LIMIT * (PAGES - 1)
+                    PAGE_NO = PAGES
+                else:
+                    STATUS_START -= STATUS_LIMIT
+                    PAGE_NO -= 1
+            elif data == "cancel":
+                get_preview().clear()
+                get_preview(list=True).clear()
+                _bot.batch_ing.clear()
+            elif data == "done":
+                _bot.batch_ing.clear()
+            elif data == "parse":
+                PARSE_STATUS = not PARSE_STATUS
+
+        await event.answer(f"{data}…")
+
+    except Exception:
+        await logger(Exception)
+
+
+async def batch_preview(
+    event, torrent, chat_id, e_id, v, f, reuse=False, user=None, select_all=False
+):
+    if _bot.batch_ing and not select_all:
+        await event.reply("`Cannot edit two batches simultaneously.`")
+        return
+    user = user or event.sender_id
+    _bot.batch_ing.append(user) if not select_all else None
+    event2 = await event.reply("…")
+    preview_queue = get_preview()
+    preview_list = get_preview(list=True)
+    result = None
+    try:
+        preview_list.extend(torrent.file_list)
+        if not reuse:
+            for file, no in zip(torrent.file_list, itertools.count()):
+                state = 1 if select_all else None
+                preview_queue.update({no: state if is_video_file(file) else 3})
+        else:
+            batch_db = get_bqueue().get((chat_id, e_id))
+            if not batch_db:
+                return
+            preview_queue.update(batch_db[1])
+        await asyncio.sleep(3)
+        while True:
+            if select_all:
+                break
+            if reuse and not get_queue().get((chat_id, e_id)):
+                await edit_message(
+                    event2, "`Batch no longer present in queue, exiting…`"
+                )
+                get_preview().clear()
+                get_preview(list=True).clear()
+                _bot.batch_ing.clear()
+                return
+            if not _bot.batch_ing:
+                if not preview_queue:
+                    return
+                break
+            async with batch_lock:
+                msg, button = await get_preview_msg(
+                    torrent.file_list, preview_queue, v, f
+                )
+            try:
+                await event2.edit(msg, buttons=button)
+                await asyncio.sleep(5)
+            except errors.rpcerrorlist.MessageNotModifiedError:
+                await asyncio.sleep(8)
+                continue
+            except errors.FloodWaitError as e:
+                await asyncio.sleep(e.seconds)
+                continue
+            except Exception:
+                break
+
+        pre_queue = copy.deepcopy(preview_queue)
+        batch_queue = get_bqueue()
+        batch_queue.update({(chat_id, e_id): [torrent, pre_queue]})
+        result = 1
+        await save2db("batches")
+    except Exception:
+        await logger(Exception)
+    finally:
+        preview_list.clear()
+        preview_queue.clear()
+        await event2.delete()
+        return result
+
+
+async def get_batch_list(
+    exclude=None, limit=6, v=None, f=None, get_nleft=False, parse=True
+):
+    try:
+        bqueue = get_bqueue()
+        q_batch = list(bqueue.values())[0][1]
+        q_list = list(bqueue.values())[0][0].file_list
+        allwd_list = []
+        rtn_list = []
+        for k in list(q_batch.keys()):
+            if q_batch.get(k) == 1:
+                if (file_name := os.path.split(q_list[k])[1]) != exclude:
+                    allwd_list.append(file_name)
+        length = len(allwd_list)
+        for name in allwd_list[:limit]:
+            q = await qparse(name, ver=v, fil=f) if parse else name
+            rtn_list.append(q)
+        if get_nleft:
+            nleft = (length - limit) if length > limit else None
+            return rtn_list, nleft
+        return rtn_list
+    except Exception:
+        log(Exception)
+
+
+def get_downloadable_batch(q_id):
+    bqueue = get_bqueue()
+    file_name = k = name = None
+    value = bqueue.get(q_id, False)
+    if value is False:
+        return None, None, None
+    q_batch = value[1]
+    q_list = value[0].file_list
+    for k in list(q_batch.keys()):
+        if q_batch.get(k) == 1:
+            file_name, name = q_list[k], os.path.split(q_list[k])[1]
+            break
+    return file_name, k, name
+
+
+def mark_file_as_done(file_id, q_id):
+    if file_id is None:
+        return
+    if encode_job.pending():
+        return
+    bqueue = get_bqueue()
+    value = bqueue.get(q_id, False)
+    if value is False:
+        return
+    q_batch = value[1]
+    q_batch.update({file_id: 2})
+
+
+tele.add_event_handler(
+    preview_actions, events.callbackquery.CallbackQuery(data=re.compile(b"preview(.*)"))
+)

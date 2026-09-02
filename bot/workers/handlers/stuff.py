@@ -1,2 +1,339 @@
-import base64
-exec(base64.b64decode('aW1wb3J0IG9zCmltcG9ydCBzaHV0aWwKaW1wb3J0IHRpbWUKCmltcG9ydCBwc3V0aWwKCmZyb20gYm90IGltcG9ydCBCdXR0b24sIGJvdFN0YXJ0VGltZSwgZHQsIHN1YnByb2Nlc3MsIHZlcnNpb25fZmlsZQpmcm9tIGJvdC5jb25maWcgaW1wb3J0IF9ib3QsIGNvbmYKZnJvbSBib3QuZnVuLmVtb2ppcyBpbXBvcnQgZW5tb2ppCmZyb20gYm90LnV0aWxzLmJvdF91dGlscyBpbXBvcnQgYWRkX3RlbXBfdXNlciwgZ2V0X3JlYWRhYmxlX2ZpbGVfc2l6ZSwgcm1fdGVtcF91c2VyCmZyb20gYm90LnV0aWxzLmJvdF91dGlscyBpbXBvcnQgdGltZV9mb3JtYXR0ZXIgYXMgdGYKZnJvbSBib3QudXRpbHMuZGJfdXRpbHMgaW1wb3J0IHNhdmUyZGIyCmZyb20gYm90LnV0aWxzLm1zZ191dGlscyBpbXBvcnQgKAogICAgZWRpdF9tZXNzYWdlLAogICAgcG1faXNfYWxsb3dlZCwKICAgIHJlcGx5X21lc3NhZ2UsCiAgICB0ZW1wX2lzX2FsbG93ZWQsCiAgICB1c2VyX2lzX2FsbG93ZWQsCiAgICB1c2VyX2lzX293bmVyLAopCmZyb20gYm90LnV0aWxzLm9zX3V0aWxzIGltcG9ydCBmaWxlX2V4aXN0cwoKCmFzeW5jIGRlZiB1cChldmVudCwgYXJncywgY2xpZW50KToKICAgICIiInBpbmcgYm90ISIiIgogICAgaWYgbm90IHVzZXJfaXNfYWxsb3dlZChldmVudC5zZW5kZXJfaWQpOgogICAgICAgIHJldHVybiBhd2FpdCBldmVudC5kZWxldGUoKQogICAgaXN0ID0gZHQubm93KCkKICAgIG1zZyA9IGF3YWl0IHJlcGx5X21lc3NhZ2UoZXZlbnQsICLigKYiKQogICAgc3QgPSBkdC5ub3coKQogICAgaW1zID0gKHN0IC0gaXN0KS5taWNyb3NlY29uZHMgLyAxMDAwCiAgICBtc2cxID0gIioqUG9uZyEg4oCU4oCUKiogYHt9YF9fbXNfXyIKICAgIHN0ID0gZHQubm93KCkKICAgIGF3YWl0IGVkaXRfbWVzc2FnZShtc2csIG1zZzEuZm9ybWF0KGltcykpCiAgICBlZCA9IGR0Lm5vdygpCiAgICBtcyA9IChlZCAtIHN0KS5taWNyb3NlY29uZHMgLyAxMDAwCiAgICBhd2FpdCBlZGl0X21lc3NhZ2UobXNnLCBmIjEuIHttc2cxLmZvcm1hdChpbXMpfVxuMi4ge21zZzEuZm9ybWF0KG1zKX0iKQoKCmFzeW5jIGRlZiBzdGF0dXMoZXZlbnQsIGFyZ3MsIGNsaWVudCk6CiAgICAiIiJHZXRzIHN0YXR1cyBvZiBib3QgYW5kIHNlcnZlciB3aGVyZSBib3QgaXMgaG9zdGVkLgogICAgUmVxdWlyZXMgbm8gYXJndW1lbnRzLiIiIgogICAgaWYgbm90IHVzZXJfaXNfYWxsb3dlZChldmVudC5zZW5kZXJfaWQpOgogICAgICAgIHJldHVybiBhd2FpdCBldmVudC5kZWxldGUoKQogICAgYnJhbmNoID0gX2JvdC5yZXBvX2JyYW5jaCBvciAi4p2TIgogICAgbGFzdF9jb21taXQgPSAiVU5BVkFJTEFCTEUhIgogICAgaWYgb3MucGF0aC5leGlzdHMoIi5naXQiKToKICAgICAgICB0cnk6CiAgICAgICAgICAgIGxhc3RfY29tbWl0ID0gc3VicHJvY2Vzcy5jaGVja19vdXRwdXQoCiAgICAgICAgICAgICAgICBbImdpdCBsb2cgLTEgLS1kYXRlPXNob3J0IC0tcHJldHR5PWZvcm1hdDonJWNkIHx8ICVjciciXSwgc2hlbGw9VHJ1ZQogICAgICAgICAgICApLmRlY29kZSgpCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICAgICAgcGFzcwoKICAgIGlmIGZpbGVfZXhpc3RzKHZlcnNpb25fZmlsZSk6CiAgICAgICAgd2l0aCBvcGVuKHZlcnNpb25fZmlsZSwgInIiKSBhcyBmaWxlOgogICAgICAgICAgICB2ZXJjaGVjayA9IGZpbGUucmVhZCgpLnN0cmlwKCkKICAgICAgICAgICAgZmlsZS5jbG9zZSgpCiAgICBlbHNlOgogICAgICAgIHZlcmNoZWNrID0gIlRmPyIKICAgIGN1cnJlbnRUaW1lID0gdGYodGltZS50aW1lKCkgLSBib3RTdGFydFRpbWUpCiAgICBvc3RpbWUgPSB0Zih0aW1lLnRpbWUoKSAtIHBzdXRpbC5ib290X3RpbWUoKSkKICAgIHN3YXAgPSBwc3V0aWwuc3dhcF9tZW1vcnkoKQogICAgdG90YWwsIHVzZWQsIGZyZWUgPSBzaHV0aWwuZGlza191c2FnZSgiLiIpCiAgICB0b3RhbCA9IGdldF9yZWFkYWJsZV9maWxlX3NpemUodG90YWwpCiAgICB1c2VkID0gZ2V0X3JlYWRhYmxlX2ZpbGVfc2l6ZSh1c2VkKQogICAgZnJlZSA9IGdldF9yZWFkYWJsZV9maWxlX3NpemUoZnJlZSkKICAgIHNlbnQgPSBnZXRfcmVhZGFibGVfZmlsZV9zaXplKHBzdXRpbC5uZXRfaW9fY291bnRlcnMoKS5ieXRlc19zZW50KQogICAgcmVjdiA9IGdldF9yZWFkYWJsZV9maWxlX3NpemUocHN1dGlsLm5ldF9pb19jb3VudGVycygpLmJ5dGVzX3JlY3YpCiAgICBjcHVVc2FnZSA9IHBzdXRpbC5jcHVfcGVyY2VudChpbnRlcnZhbD0wLjUpCiAgICBwX2NvcmVzID0gcHN1dGlsLmNwdV9jb3VudChsb2dpY2FsPUZhbHNlKQogICAgdF9jb3JlcyA9IHBzdXRpbC5jcHVfY291bnQobG9naWNhbD1UcnVlKQogICAgbWVtb3J5ID0gcHN1dGlsLnZpcnR1YWxfbWVtb3J5KCkKICAgIGRpc2sgPSBwc3V0aWwuZGlza191c2FnZSgiLyIpLnBlcmNlbnQKICAgIGF3YWl0IGV2ZW50LnJlcGx5KAogICAgICAgIGYiKipWZXJzaW9uOioqIGB7dmVyY2hlY2t9YFxuIgogICAgICAgIGYiKipCcmFuY2g6KiogYHticmFuY2h9YFxuIgogICAgICAgIGYiKipDb21taXQgRGF0ZToqKiBge2xhc3RfY29tbWl0fWBcblxuIgogICAgICAgIGYiKipEb2NrZXI6KiogYHsnWWVzJyBpZiBfYm90LmRvY2tlcl9kZXBsb3llZCBlbHNlICdObyd9YFxuIgogICAgICAgIGYiKipCb3QgVXB0aW1lOioqIGB7Y3VycmVudFRpbWV9YFxuIgogICAgICAgIGYiKipTeXN0ZW0gVXB0aW1lOioqIGB7b3N0aW1lfWBcblxuIgogICAgICAgIGYiKipUb3RhbCBEaXNrIFNwYWNlOioqIGB7dG90YWx9YFxuIgogICAgICAgIGYiKipVc2VkOioqIGB7dXNlZH1gICIKICAgICAgICBmIioqRnJlZToqKiBge2ZyZWV9YFxuXG4iCiAgICAgICAgZiIqKlNXQVA6KiogYHtnZXRfcmVhZGFibGVfZmlsZV9zaXplKHN3YXAudG90YWwpfWAiCiAgICAgICAgZiIqKiB8ICoqIgogICAgICAgIGYiKipVc2VkOioqIGB7c3dhcC5wZXJjZW50fSVgXG5cbiIKICAgICAgICBmIioqVXBsb2FkOioqIGB7c2VudH1gXG4iCiAgICAgICAgZiIqKkRvd25sb2FkOioqIGB7cmVjdn1gXG5cbiIKICAgICAgICBmIioqUGh5c2ljYWwgQ29yZXM6KiogYHtwX2NvcmVzfWBcbiIKICAgICAgICBmIioqVG90YWwgQ29yZXM6KiogYHt0X2NvcmVzfWBcblxuIgogICAgICAgIGYiKipDUFU6KiogYHtjcHVVc2FnZX0lYCAiCiAgICAgICAgZiIqKlJBTToqKiBge21lbW9yeS5wZXJjZW50fSVgICIKICAgICAgICBmIioqRElTSzoqKiBge2Rpc2t9JWBcblxuIgogICAgICAgIGYiKipUb3RhbCBSQU06KiogYHtnZXRfcmVhZGFibGVfZmlsZV9zaXplKG1lbW9yeS50b3RhbCl9YFxuIgogICAgICAgIGYiKipVc2VkOioqIGB7Z2V0X3JlYWRhYmxlX2ZpbGVfc2l6ZShtZW1vcnkudXNlZCl9YCAiCiAgICAgICAgZiIqKkZyZWU6KiogYHtnZXRfcmVhZGFibGVfZmlsZV9zaXplKG1lbW9yeS5hdmFpbGFibGUpfWAiCiAgICApCgoKYXN5bmMgZGVmIHN0YXJ0KGV2ZW50LCBhcmdzLCBjbGllbnQpOgogICAgIiIiQSBmdW5jdGlvbiBmb3IgdGhlIHN0YXJ0IGNvbW1hbmQsIGFjY2VwdHMgbm8gYXJndW1lbnRzIHlldCEiIiIKICAgIGN1cnJlbnRUaW1lID0gdGYodGltZS50aW1lKCkgLSBib3RTdGFydFRpbWUpCiAgICBtc2cgPSAiIgogICAgbXNnMSA9IGYiSGkgYHtldmVudC5zZW5kZXIuZmlyc3RfbmFtZX1gXG4iCiAgICBtc2cyID0gKAogICAgICAgIGYie21zZzF9SSd2ZSBiZWVuIGFsaXZlIGZvciBge2N1cnJlbnRUaW1lfWAgYW5kIGknbSByZWFkeSB0byBlbmNvZGUgdmlkZW9zIPCfmJciCiAgICApCiAgICBtc2czID0gZiJ7bXNnMn1cbmFuZCBieSB0aGUgd2F5IHlvdSdyZSBhIHRlbXBvcmFyeSB1c2VyIgogICAgdXNlciA9IGV2ZW50LnNlbmRlcl9pZAogICAgaWYgbm90IHVzZXJfaXNfb3duZXIodXNlcikgYW5kIGV2ZW50LmlzX3ByaXZhdGU6CiAgICAgICAgaWYgbm90IHBtX2lzX2FsbG93ZWQoaW5fcG09VHJ1ZSk6CiAgICAgICAgICAgIHJldHVybiBhd2FpdCBldmVudC5kZWxldGUoKQogICAgaWYgdGVtcF9pc19hbGxvd2VkKHVzZXIpOgogICAgICAgIG1zZyA9IG1zZzMKICAgIGVsaWYgbm90IHVzZXJfaXNfYWxsb3dlZCh1c2VyKToKICAgICAgICBwcml2ID0gYXdhaXQgZXZlbnQuY2xpZW50LmdldF9lbnRpdHkoaW50KGNvbmYuT1dORVIuc3BsaXQoKVswXSkpCiAgICAgICAgbXNnID0gZiJ7bXNnMX1Zb3UncmUgbm90IGFsbG93ZWQgYWNjZXNzIHRvIHRoaXMgYm90IgogICAgICAgIG1zZyArPSBmIlxuQXNrIFt7cHJpdi5maXJzdF9uYW1lfV0odGc6Ly91c2VyP2lkPXtjb25mLk9XTkVSLnNwbGl0KClbMF19KSAiCiAgICAgICAgbXNnICs9ICIobmljZWx5KSB0byBncmFudCB5b3UgYWNjZXNzLiIKCiAgICBpZiBub3QgbXNnOgogICAgICAgIG1zZyA9IG1zZzIKICAgIGF3YWl0IGV2ZW50LnJlcGx5KAogICAgICAgIG1zZywKICAgICAgICBidXR0b25zPVsKICAgICAgICAgICAgW0J1dHRvbi5pbmxpbmUoIkhlbHAiLCBkYXRhPSJpaGVscCIpXSwKICAgICAgICAgICAgWwogICAgICAgICAgICAgICAgQnV0dG9uLnVybCgKICAgICAgICAgICAgICAgICAgICAiU291cmNlLUNvZGUgKE9yaWdpbmFsKSIsCiAgICAgICAgICAgICAgICAgICAgdXJsPSJnaXRodWIuY29tLzFEYW5pc2gtMDAvY29tcHJlc3NvcnF1ZXVlIiwKICAgICAgICAgICAgICAgICksCiAgICAgICAgICAgICAgICBCdXR0b24udXJsKCJEZXZlbG9wZXIgKE9yaWdpbmFsKSIsIHVybD0idC5tZS9kYW5pc2hfMDAiKSwKICAgICAgICAgICAgXSwKICAgICAgICAgICAgW0J1dHRvbi51cmwoIkZvcmsgTWFpbnRhaW5lciIsIHVybD0idC5tZS9Db2xfc2VycmEiKV0sCiAgICAgICAgXSwKICAgICkKCgphc3luYyBkZWYgaGVscChldmVudCwgYXJncywgY2xpZW50KToKICAgIHJldHVybiBhd2FpdCBzdGFydChldmVudCwgYXJncywgY2xpZW50KQoKCmFzeW5jIGRlZiBpaGVscChldmVudCk6CiAgICBhd2FpdCBldmVudC5lZGl0KAogICAgICAgICIqKuKbqe+4jyBBbiBFbmNvZGUgYm90KipcblxuKyIKICAgICAgICAiVGhpcyBib3QgZW5jb2RlcyB2aWRlb3MgV2l0aCB5b3VyIGN1c3RvbSBmZm1wZWcgb3IgaGFuZGJyYWtlLWNsaSBzZXR0aW5ncy4iCiAgICAgICAgIlxuK0Vhc3kgdG8gVXNlIChEZXBlbmRzKVxuIgogICAgICAgICItRHVlIHRvIHlvdXIgY3VzdG9tIFNldHRpbmdzICYgaG9zdGluZyBzZXJ2ZXIgYm90IG1heSBvciBtYXkgbm90IHRha2UgYSBsb25nIHRpbWUgdG8gZW5jb2RlIgogICAgICAgICIuXG5cbkp1c3QgRm9yd2FyZCBhIFZpZGVv4oCmL3ZpZGVvcyIKICAgICAgICAiXG5cbkZvciBhdmFpbGFibGUgY29tbWFuZHMgY2xpY2sgdGhlIENvbW1hbmRzIGJ1dHRvbiBiZWxvdy4iLAogICAgICAgIGJ1dHRvbnM9WwogICAgICAgICAgICBbQnV0dG9uLmlubGluZSgiQ29tbWFuZHMiLCBkYXRhPSJpY29tbWFuZHMiKV0sCiAgICAgICAgICAgIFtCdXR0b24uaW5saW5lKCLwn5SZIEJhY2siLCBkYXRhPSJiZWNrIildLAogICAgICAgIF0sCiAgICApCgoKYXN5bmMgZGVmIGJlY2soZXZlbnQpOgogICAgc2VuZGVyID0gZXZlbnQucXVlcnkudXNlcl9pZAogICAgY3VycmVudFRpbWUgPSB0Zih0aW1lLnRpbWUoKSAtIGJvdFN0YXJ0VGltZSkKICAgIG1zZyA9ICIiCiAgICBtc2cxID0gZiJIaSBge2V2ZW50LnNlbmRlci5maXJzdF9uYW1lfWBcbiIKICAgIG1zZzIgPSAoCiAgICAgICAgZiJ7bXNnMX1JJ3ZlIGJlZW4gYWxpdmUgZm9yIGB7Y3VycmVudFRpbWV9YCBhbmQgaSdtIHJlYWR5IHRvIGVuY29kZSB2aWRlb3Mg8J+YlyIKICAgICkKICAgIG1zZzMgPSBmInttc2cyfVxuYW5kIGJ5IHRoZSB3YXkgeW91J3JlIGEgdGVtcG9yYXJ5IHVzZXIiCiAgICBpZiB0ZW1wX2lzX2FsbG93ZWQoc2VuZGVyKToKICAgICAgICBtc2cgPSBtc2czCiAgICBlbGlmIG5vdCB1c2VyX2lzX2FsbG93ZWQoc2VuZGVyKToKICAgICAgICBwcml2ID0gYXdhaXQgZXZlbnQuY2xpZW50LmdldF9lbnRpdHkoaW50KGNvbmYuT1dORVIuc3BsaXQoKVswXSkpCiAgICAgICAgbXNnID0gZiJ7bXNnMX1Zb3UncmUgbm90IGFsbG93ZWQgYWNjZXNzIHRvIHRoaXMgYm90IgogICAgICAgIG1zZyArPSBmIlxuQXNrIFt7cHJpdi5maXJzdF9uYW1lfV0odGc6Ly91c2VyP2lkPXtjb25mLk9XTkVSLnNwbGl0KClbMF19KSAiCiAgICAgICAgbXNnICs9ICIobmljZWx5KSB0byBncmFudCB5b3UgYWNjZXNzLiIKICAgIGlmIG5vdCBtc2c6CiAgICAgICAgbXNnID0gbXNnMgogICAgYXdhaXQgZXZlbnQuZWRpdCgKICAgICAgICBtc2csCiAgICAgICAgYnV0dG9ucz1bCiAgICAgICAgICAgIFtCdXR0b24uaW5saW5lKCJIZWxwIiwgZGF0YT0iaWhlbHAiKV0sCiAgICAgICAgICAgIFsKICAgICAgICAgICAgICAgIEJ1dHRvbi51cmwoCiAgICAgICAgICAgICAgICAgICAgIlNvdXJjZS1Db2RlIChPcmlnaW5hbCkiLAogICAgICAgICAgICAgICAgICAgIHVybD0iZ2l0aHViLmNvbS8xRGFuaXNoLTAwL2NvbXByZXNzb3JxdWV1ZSIsCiAgICAgICAgICAgICAgICApLAogICAgICAgICAgICAgICAgQnV0dG9uLnVybCgiRGV2ZWxvcGVyIChPcmlnaW5hbCkiLCB1cmw9InQubWUvZGFuaXNoXzAwIiksCiAgICAgICAgICAgIF0sCiAgICAgICAgICAgIFtCdXR0b24udXJsKCJGb3JrIE1haW50YWluZXIiLCB1cmw9InQubWUvQ29sX3NlcnJhIildLAogICAgICAgIF0sCiAgICApCgoKYXN5bmMgZGVmIHRlbXBfdW5hdXRoKGV2ZW50LCBhcmdzLCBjbGllbnQpOgogICAgIiIiCiAgICBVbi1hdXRob3Jpc2UgYSB1c2VyIG9yIGNoYXQKICAgIFJlcXVpcmVzIGVpdGhlciByZXBseSB0byBtZXNzYWdlIG9yIHVzZXJfaWQgYXMgYXJncwogICAgIiIiCiAgICBzZW5kZXIgPSBldmVudC5zZW5kZXJfaWQKICAgIGVycm9yID0gIkZhaWxlZCEsXG5DYW4ndCByZW1vdmUgZnJvbSB0ZW1wb3JhcmlseSBhbGxvd2VkIHVzZXJzIgogICAgaWYgbm90IHVzZXJfaXNfb3duZXIoc2VuZGVyKToKICAgICAgICByZXR1cm4gZXZlbnQucmVwbHkoIk5vdCBIYXBwZW5pbmcuIikKICAgIGlmIGV2ZW50LmlzX3JlcGx5OgogICAgICAgIHJlcF9ldmVudCA9IGF3YWl0IGV2ZW50LmdldF9yZXBseV9tZXNzYWdlKCkKICAgICAgICBuZXdfaWQgPSByZXBfZXZlbnQuc2VuZGVyX2lkCiAgICBlbHNlOgogICAgICAgIGlmIGFyZ3MgaXMgbm90IE5vbmU6CiAgICAgICAgICAgIGFyZ3MgPSBhcmdzLnN0cmlwKCkKICAgICAgICAgICAgaWYgYXJncy5sc3RyaXAoIi0iKS5pc2RpZ2l0KCk6CiAgICAgICAgICAgICAgICBuZXdfaWQgPSBpbnQoYXJncykKICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgIHJldHVybiBhd2FpdCBldmVudC5yZXBseSgKICAgICAgICAgICAgICAgICAgICBmIldoYXQgZG8geW91IG1lYW4gYnkgIGB7YXJnc31gID9cbm5lZWQgaGVscD8gc2VuZCAvdW5wZXJtaXQiCiAgICAgICAgICAgICAgICApCiAgICAgICAgZWxzZToKICAgICAgICAgICAgcmV0dXJuIGF3YWl0IGV2ZW50LnJlcGx5KAogICAgICAgICAgICAgICAgIkVpdGhlciByZXBseSB0byBhIG1lc3NhZ2Ugc2VudCBieSB0aGUgdXNlciB5b3Ugd2FudCB0byByZW1vdmUgZnJvbSB0ZW1wb3JhcmlseSBhbGxvd2VkIHVzZXJzIG9yIHNlbmQgL3VucGVybWl0ICh1c2VyLWlkKVxuRXhhbXBsZTpcbiAgL3VucGVybWl0IDEyMzQ1NiIKICAgICAgICAgICAgKQogICAgaWYgbmV3X2lkID09IHNlbmRlcjoKICAgICAgICByZXR1cm4gYXdhaXQgZXZlbnQucmVwbHkoIldoeSwgb2ggd2h5IGRpZCB5b3UgdHJ5IHRvIHVucGVybWl0IHlvdXJzZWxmPyIpCiAgICBpZiB1c2VyX2lzX293bmVyKG5ld19pZCk6CiAgICAgICAgcmV0dXJuIGF3YWl0IGV2ZW50LnJlcGx5KGYie2Vycm9yfSBiZWNhdXNlIHVzZXIgaXMgYWxyZWFkeSBhIHByaXZpbGVnZWQgdXNlciIpCiAgICBpZiBub3QgdXNlcl9pc19hbGxvd2VkKG5ld19pZCk6CiAgICAgICAgcmV0dXJuIGF3YWl0IGV2ZW50LnJlcGx5KAogICAgICAgICAgICBmIntlcnJvcn0gYmVjYXVzZSB1c2VyIGlzIG5vdCBpbiB0aGUgdGVtcG9yYXJ5IGFsbG93ZWQgdXNlciBsaXN0IgogICAgICAgICkKICAgIHRyeToKICAgICAgICBuZXdfdXNlciA9IGF3YWl0IGV2ZW50LmNsaWVudC5nZXRfZW50aXR5KG5ld19pZCkKICAgICAgICBuZXdfdXNlciA9IG5ld191c2VyLmZpcnN0X25hbWUKICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgbmV3X3VzZXIgPSBuZXdfaWQKICAgIHJtX3RlbXBfdXNlcihzdHIobmV3X2lkKSkKICAgIGF3YWl0IHNhdmUyZGIyKCkKICAgIHJldHVybiBhd2FpdCBldmVudC5yZXBseSgKICAgICAgICBmIlJlbW92ZWQgYHtuZXdfdXNlcn1gIGZyb20gdGVtcG9yYXJpbHkgYWxsb3dlZCB1c2VycyB7ZW5tb2ppKCl9IgogICAgKQoKCmFzeW5jIGRlZiB0ZW1wX2F1dGgoZXZlbnQsIGFyZ3MsIGNsaWVudCk6CiAgICAiIiIKICAgIEF1dGhvcml6ZXMgYSBjaGF0IG9yIHVzZXIsCiAgICBSZXF1aXJlcyBlaXRoZXIgYSByZXBseSB0byBtZXNzYWdlIG9yIHVzZXJfaWQgYXMgYXJndW1lbnQKICAgICIiIgogICAgc2VuZGVyID0gZXZlbnQuc2VuZGVyX2lkCiAgICBlcnJvciA9ICJGYWlsZWQhLFxuQ2FuJ3QgYWRkIHRvIHRlbXBvcmFyaWx5IGFsbG93ZWQgdXNlcnMiCiAgICBpZiBub3QgdXNlcl9pc19vd25lcihzZW5kZXIpOgogICAgICAgIHJldHVybiBldmVudC5yZXBseSgiTm9wZSwgbm90IGhhcHBlbmluZy4iKQogICAgaWYgZXZlbnQuaXNfcmVwbHk6CiAgICAgICAgcmVwX2V2ZW50ID0gYXdhaXQgZXZlbnQuZ2V0X3JlcGx5X21lc3NhZ2UoKQogICAgICAgIG5ld19pZCA9IHJlcF9ldmVudC5zZW5kZXJfaWQKICAgIGVsc2U6CiAgICAgICAgaWYgYXJncyBpcyBub3QgTm9uZToKICAgICAgICAgICAgYXJncyA9IGFyZ3Muc3RyaXAoKQogICAgICAgICAgICBpZiBhcmdzLmxzdHJpcCgiLSIpLmlzZGlnaXQoKToKICAgICAgICAgICAgICAgIG5ld19pZCA9IGFyZ3MKICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgIHJldHVybiBhd2FpdCBldmVudC5yZXBseSgKICAgICAgICAgICAgICAgICAgICBmIldoYXQgZG8geW91IG1lYW4gYnkgIGB7YXJnc31gID9cbm5lZWQgaGVscD8gc2VuZCAvcGVybWl0IgogICAgICAgICAgICAgICAgKQogICAgICAgIGVsc2U6CiAgICAgICAgICAgIHJldHVybiBhd2FpdCBldmVudC5yZXBseSgKICAgICAgICAgICAgICAgICJFaXRoZXIgcmVwbHkgdG8gYSBtZXNzYWdlIHNlbnQgYnkgdGhlIHVzZXIgeW91IHdhbnQgdG8gYWRkIHRvIHRlbXBvcmFyaWx5IGFsbG93ZWQgdXNlcnMgb3Igc2VuZCAvcGVybWl0ICh1c2VyLWlkKVxuRXhhbXBsZTpcbiAgL3Blcm1pdCAxMjM0NTYiCiAgICAgICAgICAgICkKICAgIG5ld19pZCA9IGludChuZXdfaWQpCiAgICBpZiBuZXdfaWQgPT0gc2VuZGVyOgogICAgICAgIHJldHVybiBhd2FpdCBldmVudC5yZXBseSgiV2h5LCBvaCB3aHkgZGlkIHlvdSB0cnkgdG8gcGVybWl0IHlvdXJzZWxmPyIpCiAgICBpZiB1c2VyX2lzX293bmVyKG5ld19pZCk6CiAgICAgICAgcmV0dXJuIGF3YWl0IGV2ZW50LnJlcGx5KGYie2Vycm9yfSBiZWNhdXNlIHVzZXIgaXMgYWxyZWFkeSBhIHByaXZpbGVnZWQgdXNlciIpCiAgICBpZiB1c2VyX2lzX2FsbG93ZWQobmV3X2lkKToKICAgICAgICByZXR1cm4gYXdhaXQgZXZlbnQucmVwbHkoZiJ7ZXJyb3J9IGJlY2F1c2UgdXNlciBpcyBhbHJlYWR5IGFkZGVkIikKICAgIHRyeToKICAgICAgICBuZXdfdXNlciA9IGF3YWl0IGV2ZW50LmNsaWVudC5nZXRfZW50aXR5KG5ld19pZCkKICAgICAgICBuZXdfdXNlciA9IG5ld191c2VyLmZpcnN0X25hbWUKICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgbmV3X3VzZXIgPSBuZXdfaWQKICAgIGFkZF90ZW1wX3VzZXIoc3RyKG5ld19pZCkpCiAgICBhd2FpdCBzYXZlMmRiMigpCiAgICByZXR1cm4gYXdhaXQgZXZlbnQucmVwbHkoCiAgICAgICAgZiJBZGRlZCBge25ld191c2VyfWAgdG8gdGVtcG9yYXJpbHkgYWxsb3dlZCB1c2VycyB7ZW5tb2ppKCl9IgogICAgKQoKCmFzeW5jIGRlZiBpY29tbWFuZHMoZXZlbnQpOgogICAgcyA9IGNvbmYuQ01EX1NVRkZJWCBvciBzdHIoKQogICAgYXdhaXQgZXZlbnQuZWRpdCgKICAgICAgICBmIiIiYApzdGFydHtzfSAtIGNoZWNrIGlmIGJvdCBpcyBhd2FrZSBhbmQgZ2V0IHVzYWdlLgpyZXN0YXJ0e3N9IC0gIHJlc3RhcnQgYm90CnVwZGF0ZXtzfSAtIHVwZGF0ZSBib3QKbnVrZXtzfSAtIOKYou+4jyBudWtlIGJvdApiYXNoe3N9IC0gL2Jhc2ggKyBjb21tYW5kCmV2YWx7c30gLSBldmFsdWF0ZSBjb2RlCnBhdXNle3N9IC0gcHJldmVudCBib3QgZnJvbSBlbmNvZGluZwpwZXZhbHtzfSAtIHNhbWUgYXMgZXZhbCBidXQgd2l0aCBweXJvZ3JhbQpwaW5nIC0gcGluZyEKcGVybWl0e3N9IC0gYWRkIGEgdGVtcG9yYXJ5IHVzZXIKdW5wZXJtaXR7c30gLSByZW1vdmVzIGEgdGVtcG9yYXJ5IHVzZXIKYWRke3N9IC0gYWRkIHZpZGVvIHRvIHF1ZXVlCmx7c30gLSBhZGQgbGluayB0byBxdWV1ZQpxbHtzfSAtIGFkZCB0b3JyZW50IGxpbmsgdG8gcXVldWUKc3tzfSAtIHNlbGVjdCBmaWxlcyBmcm9tIHRvcnJlbnQgdG8gZW5jb2RlCnF1ZXVle3N9IC0gbGlzdCBxdWV1ZQpiYXRjaHtzfSAtIHByZXZpZXcgYmF0Y2hlcwpsaXN0e3N9IC0gbGlzdCBhbGwgZmlsZXMgaW4gYSB0b3JyZW50CmZvcndhcmR7c30gLSBtYW51YWxseSBmb3J3YXJkIGEgbWVzc2FnZSB0byBmY2hhbm5lbAp2e3N9IC0gdHVybiB2MiwzLDTigKYgb24gKHdpdGggbWVzc2FnZSkgb3Igb2ZmCmRvd25sb2Fke3N9IC0gZG93bmxvYWQgYSBmaWxlIG9yIGxpbmsgdG8gYm90CnVwbG9hZHtzfSAtIHVwbG9hZCBmcm9tIGEgbG9jYWwgZGlyZWN0b3J5IG9yIGxpbmsKcmVuYW1le3N9IC0gcmVuYW1lIGEgdmlkZW8gZmlsZS9saW5rCm17c30gLSBnZXQgdGhlIG1lZGlhIGluZm8gb2YgYSByZXBsaWVkIGZpbGUvbGluawptdXh7c30gLSByZW11eCBhIGZpbGUKZ2V0e3N9IC0gZ2V0IGN1cnJlbnQgZmZtcGVnIGNvZGUKc2V0e3N9IC0gc2V0IGN1c3RvbSBmZm1wZWcgY29kZQpyZXNldHtzfSAtIHJlc2V0IGRlZmF1bHQgZmZtcGVnIGNvZGUKbXNldHtzfSAtIHNldCwgcmVzZXQsIGRpc2FibGUgbXV4X2FyZ3MKbWdldHtzfSAtIHZpZXcgY3VycmVudCBtdXhfYXJncwpmaWx0ZXJ7c30gLSBmaWx0ZXIgJiBzdHVmZgp2ZmlsdGVye3N9IC0gdmlldyBmaWx0ZXIKZ3JvdXBlbmN7c30gLSBhbGxvdyBlbmNvZGluZyBpbiBncm91cCB0b2dnbGUKZGVsZmlsdGVye3N9IC0gZGVsZXRlIGZpbHRlcgphaXJpbmd7c30gLSBnZXQgYW5pbWUgYWlyaW5nIGluZm8KYW5pbWV7c30gLSBnZXQgYW5pbWUgaW5mbwpuYW1le3N9IC0gcXVpY2sgZmlsdGVyIHdpdGggYW5pbWVfdGl0bGUKdm5hbWV7c30gLSBnZXQgbGlzdCBvZiBuYW1lIGZpbHRlcgpkZWxuYW1le3N9IC0gZGVsZXRlIG5hbWUgZmlsdGVyCnNldHJlbmFtZXtzfSAtIHNldCBjdXN0b21fcmVuYW1lIGZvcm1hdApyc3N7c30gLSBlZGl0LCBkZWxldGUgJiBzdWJzY3JpYmUgcnNzIGZlZWRzCnN0YXR1c3tzfSAtIPCfhpUgZ2V0IGJvdCdzIHN0YXR1cwpzaG93dGh1bWJ7c30gLSDwn5a877iPIHNob3cgY3VycmVudCB0aHVtYm5haWwKcGFyc2V7c30gLSB0b2dnbGUgcGFyc2luZyB3aXRoIGNhcHRpb25zIG9yIGFuaWxpc3QKZ3JvdXBlbmN7c30gLSB0dXJuIG9mZi9vbiBlbmNvZGluZyBpbiBncm91cHMKY2FuY2VsYWxse3N9IC0g4p2MIGNsZWFyIGNhY2hlZCBkb3dubG9hZHMgJiBxdWV1ZWQgZmlsZXMKY2xlYXJ7c30gLSBjbGVhciBxdWV1ZWQgZmlsZXMKbG9nc3tzfSAtIGdldCBib3QgbG9ncwpoZWxwe3N9IC0gc2FtZSBhcyBzdGFydGAKCkFsbCBhYm92ZSBjb21tYW5kcyBhY2NlcHQgJy1oJyAvICctLWhlbHAnIGFyZ3VtZW50cyB0byBnZXQgbW9yZSBkZXRhaWxlZCBoZWxwIGFib3V0IGVhY2ggY29tbWFuZC4KICAgICAgICAiIiIsCiAgICAgICAgYnV0dG9ucz1bQnV0dG9uLmlubGluZSgi8J+UmSBCYWNrIiwgZGF0YT0iaWhlbHAiKV0sCiAgICApCg==').decode('utf-8'))
+import os
+import shutil
+import time
+
+import psutil
+
+from bot import Button, botStartTime, dt, subprocess, version_file
+from bot.config import _bot, conf
+from bot.fun.emojis import enmoji
+from bot.utils.bot_utils import add_temp_user, get_readable_file_size, rm_temp_user
+from bot.utils.bot_utils import time_formatter as tf
+from bot.utils.db_utils import save2db2
+from bot.utils.msg_utils import (
+    edit_message,
+    pm_is_allowed,
+    reply_message,
+    temp_is_allowed,
+    user_is_allowed,
+    user_is_owner,
+)
+from bot.utils.os_utils import file_exists
+
+
+async def up(event, args, client):
+    """ping bot!"""
+    if not user_is_allowed(event.sender_id):
+        return await event.delete()
+    ist = dt.now()
+    msg = await reply_message(event, "…")
+    st = dt.now()
+    ims = (st - ist).microseconds / 1000
+    msg1 = "**Pong! ——** `{}`__ms__"
+    st = dt.now()
+    await edit_message(msg, msg1.format(ims))
+    ed = dt.now()
+    ms = (ed - st).microseconds / 1000
+    await edit_message(msg, f"1. {msg1.format(ims)}\n2. {msg1.format(ms)}")
+
+
+async def status(event, args, client):
+    """Gets status of bot and server where bot is hosted.
+    Requires no arguments."""
+    if not user_is_allowed(event.sender_id):
+        return await event.delete()
+    branch = _bot.repo_branch or "❓"
+    last_commit = "UNAVAILABLE!"
+    if os.path.exists(".git"):
+        try:
+            last_commit = subprocess.check_output(
+                ["git log -1 --date=short --pretty=format:'%cd || %cr'"], shell=True
+            ).decode()
+        except Exception:
+            pass
+
+    if file_exists(version_file):
+        with open(version_file, "r") as file:
+            vercheck = file.read().strip()
+            file.close()
+    else:
+        vercheck = "Tf?"
+    currentTime = tf(time.time() - botStartTime)
+    ostime = tf(time.time() - psutil.boot_time())
+    swap = psutil.swap_memory()
+    total, used, free = shutil.disk_usage(".")
+    total = get_readable_file_size(total)
+    used = get_readable_file_size(used)
+    free = get_readable_file_size(free)
+    sent = get_readable_file_size(psutil.net_io_counters().bytes_sent)
+    recv = get_readable_file_size(psutil.net_io_counters().bytes_recv)
+    cpuUsage = psutil.cpu_percent(interval=0.5)
+    p_cores = psutil.cpu_count(logical=False)
+    t_cores = psutil.cpu_count(logical=True)
+    memory = psutil.virtual_memory()
+    disk = psutil.disk_usage("/").percent
+    await event.reply(
+        f"**Version:** `{vercheck}`\n"
+        f"**Branch:** `{branch}`\n"
+        f"**Commit Date:** `{last_commit}`\n\n"
+        f"**Docker:** `{'Yes' if _bot.docker_deployed else 'No'}`\n"
+        f"**Bot Uptime:** `{currentTime}`\n"
+        f"**System Uptime:** `{ostime}`\n\n"
+        f"**Total Disk Space:** `{total}`\n"
+        f"**Used:** `{used}` "
+        f"**Free:** `{free}`\n\n"
+        f"**SWAP:** `{get_readable_file_size(swap.total)}`"
+        f"** | **"
+        f"**Used:** `{swap.percent}%`\n\n"
+        f"**Upload:** `{sent}`\n"
+        f"**Download:** `{recv}`\n\n"
+        f"**Physical Cores:** `{p_cores}`\n"
+        f"**Total Cores:** `{t_cores}`\n\n"
+        f"**CPU:** `{cpuUsage}%` "
+        f"**RAM:** `{memory.percent}%` "
+        f"**DISK:** `{disk}%`\n\n"
+        f"**Total RAM:** `{get_readable_file_size(memory.total)}`\n"
+        f"**Used:** `{get_readable_file_size(memory.used)}` "
+        f"**Free:** `{get_readable_file_size(memory.available)}`"
+    )
+
+
+async def start(event, args, client):
+    """A function for the start command, accepts no arguments yet!"""
+    currentTime = tf(time.time() - botStartTime)
+    msg = ""
+    msg1 = f"Hi `{event.sender.first_name}`\n"
+    msg2 = (
+        f"{msg1}I've been alive for `{currentTime}` and i'm ready to encode videos 😗"
+    )
+    msg3 = f"{msg2}\nand by the way you're a temporary user"
+    user = event.sender_id
+    if not user_is_owner(user) and event.is_private:
+        if not pm_is_allowed(in_pm=True):
+            return await event.delete()
+    if temp_is_allowed(user):
+        msg = msg3
+    elif not user_is_allowed(user):
+        priv = await event.client.get_entity(int(conf.OWNER.split()[0]))
+        msg = f"{msg1}You're not allowed access to this bot"
+        msg += f"\nAsk [{priv.first_name}](tg://user?id={conf.OWNER.split()[0]}) "
+        msg += "(nicely) to grant you access."
+
+    if not msg:
+        msg = msg2
+    await event.reply(
+        msg,
+        buttons=[
+            [Button.inline("Help", data="ihelp")],
+            [
+                Button.url(
+                    "Source-Code (Original)",
+                    url="github.com/1Danish-00/compressorqueue",
+                ),
+                Button.url("Developer (Original)", url="t.me/danish_00"),
+            ],
+            [Button.url("Fork Maintainer", url="t.me/Col_serra")],
+        ],
+    )
+
+
+async def help(event, args, client):
+    return await start(event, args, client)
+
+
+async def ihelp(event):
+    await event.edit(
+        "**⛩️ An Encode bot**\n\n+"
+        "This bot encodes videos With your custom ffmpeg or handbrake-cli settings."
+        "\n+Easy to Use (Depends)\n"
+        "-Due to your custom Settings & hosting server bot may or may not take a long time to encode"
+        ".\n\nJust Forward a Video…/videos"
+        "\n\nFor available commands click the Commands button below.",
+        buttons=[
+            [Button.inline("Commands", data="icommands")],
+            [Button.inline("🔙 Back", data="beck")],
+        ],
+    )
+
+
+async def beck(event):
+    sender = event.query.user_id
+    currentTime = tf(time.time() - botStartTime)
+    msg = ""
+    msg1 = f"Hi `{event.sender.first_name}`\n"
+    msg2 = (
+        f"{msg1}I've been alive for `{currentTime}` and i'm ready to encode videos 😗"
+    )
+    msg3 = f"{msg2}\nand by the way you're a temporary user"
+    if temp_is_allowed(sender):
+        msg = msg3
+    elif not user_is_allowed(sender):
+        priv = await event.client.get_entity(int(conf.OWNER.split()[0]))
+        msg = f"{msg1}You're not allowed access to this bot"
+        msg += f"\nAsk [{priv.first_name}](tg://user?id={conf.OWNER.split()[0]}) "
+        msg += "(nicely) to grant you access."
+    if not msg:
+        msg = msg2
+    await event.edit(
+        msg,
+        buttons=[
+            [Button.inline("Help", data="ihelp")],
+            [
+                Button.url(
+                    "Source-Code (Original)",
+                    url="github.com/1Danish-00/compressorqueue",
+                ),
+                Button.url("Developer (Original)", url="t.me/danish_00"),
+            ],
+            [Button.url("Fork Maintainer", url="t.me/Col_serra")],
+        ],
+    )
+
+
+async def temp_unauth(event, args, client):
+    """
+    Un-authorise a user or chat
+    Requires either reply to message or user_id as args
+    """
+    sender = event.sender_id
+    error = "Failed!,\nCan't remove from temporarily allowed users"
+    if not user_is_owner(sender):
+        return event.reply("Not Happening.")
+    if event.is_reply:
+        rep_event = await event.get_reply_message()
+        new_id = rep_event.sender_id
+    else:
+        if args is not None:
+            args = args.strip()
+            if args.lstrip("-").isdigit():
+                new_id = int(args)
+            else:
+                return await event.reply(
+                    f"What do you mean by  `{args}` ?\nneed help? send /unpermit"
+                )
+        else:
+            return await event.reply(
+                "Either reply to a message sent by the user you want to remove from temporarily allowed users or send /unpermit (user-id)\nExample:\n  /unpermit 123456"
+            )
+    if new_id == sender:
+        return await event.reply("Why, oh why did you try to unpermit yourself?")
+    if user_is_owner(new_id):
+        return await event.reply(f"{error} because user is already a privileged user")
+    if not user_is_allowed(new_id):
+        return await event.reply(
+            f"{error} because user is not in the temporary allowed user list"
+        )
+    try:
+        new_user = await event.client.get_entity(new_id)
+        new_user = new_user.first_name
+    except Exception:
+        new_user = new_id
+    rm_temp_user(str(new_id))
+    await save2db2()
+    return await event.reply(
+        f"Removed `{new_user}` from temporarily allowed users {enmoji()}"
+    )
+
+
+async def temp_auth(event, args, client):
+    """
+    Authorizes a chat or user,
+    Requires either a reply to message or user_id as argument
+    """
+    sender = event.sender_id
+    error = "Failed!,\nCan't add to temporarily allowed users"
+    if not user_is_owner(sender):
+        return event.reply("Nope, not happening.")
+    if event.is_reply:
+        rep_event = await event.get_reply_message()
+        new_id = rep_event.sender_id
+    else:
+        if args is not None:
+            args = args.strip()
+            if args.lstrip("-").isdigit():
+                new_id = args
+            else:
+                return await event.reply(
+                    f"What do you mean by  `{args}` ?\nneed help? send /permit"
+                )
+        else:
+            return await event.reply(
+                "Either reply to a message sent by the user you want to add to temporarily allowed users or send /permit (user-id)\nExample:\n  /permit 123456"
+            )
+    new_id = int(new_id)
+    if new_id == sender:
+        return await event.reply("Why, oh why did you try to permit yourself?")
+    if user_is_owner(new_id):
+        return await event.reply(f"{error} because user is already a privileged user")
+    if user_is_allowed(new_id):
+        return await event.reply(f"{error} because user is already added")
+    try:
+        new_user = await event.client.get_entity(new_id)
+        new_user = new_user.first_name
+    except Exception:
+        new_user = new_id
+    add_temp_user(str(new_id))
+    await save2db2()
+    return await event.reply(
+        f"Added `{new_user}` to temporarily allowed users {enmoji()}"
+    )
+
+
+async def icommands(event):
+    s = conf.CMD_SUFFIX or str()
+    await event.edit(
+        f"""`
+start{s} - check if bot is awake and get usage.
+restart{s} -  restart bot
+update{s} - update bot
+nuke{s} - ☢️ nuke bot
+bash{s} - /bash + command
+eval{s} - evaluate code
+pause{s} - prevent bot from encoding
+peval{s} - same as eval but with pyrogram
+ping - ping!
+permit{s} - add a temporary user
+unpermit{s} - removes a temporary user
+add{s} - add video to queue
+l{s} - add link to queue
+ql{s} - add torrent link to queue
+s{s} - select files from torrent to encode
+queue{s} - list queue
+batch{s} - preview batches
+list{s} - list all files in a torrent
+forward{s} - manually forward a message to fchannel
+v{s} - turn v2,3,4… on (with message) or off
+download{s} - download a file or link to bot
+upload{s} - upload from a local directory or link
+rename{s} - rename a video file/link
+m{s} - get the media info of a replied file/link
+mux{s} - remux a file
+get{s} - get current ffmpeg code
+set{s} - set custom ffmpeg code
+reset{s} - reset default ffmpeg code
+mset{s} - set, reset, disable mux_args
+mget{s} - view current mux_args
+filter{s} - filter & stuff
+vfilter{s} - view filter
+groupenc{s} - allow encoding in group toggle
+delfilter{s} - delete filter
+airing{s} - get anime airing info
+anime{s} - get anime info
+name{s} - quick filter with anime_title
+vname{s} - get list of name filter
+delname{s} - delete name filter
+setrename{s} - set custom_rename format
+rss{s} - edit, delete & subscribe rss feeds
+status{s} - 🆕 get bot's status
+showthumb{s} - 🖼️ show current thumbnail
+parse{s} - toggle parsing with captions or anilist
+groupenc{s} - turn off/on encoding in groups
+cancelall{s} - ❌ clear cached downloads & queued files
+clear{s} - clear queued files
+logs{s} - get bot logs
+help{s} - same as start`
+
+All above commands accept '-h' / '--help' arguments to get more detailed help about each command.
+        """,
+        buttons=[Button.inline("🔙 Back", data="ihelp")],
+    )

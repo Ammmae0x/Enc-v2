@@ -144,6 +144,35 @@ def skip(queue_id):
         pass
 
 
+def get_next_processable_job(queue):
+    """
+    Inspects queue items in their existing FIFO order and returns the first
+    job that the current deployment can actually process.
+
+    Unsupported URL/torrent jobs (requiring external daemons that are offline)
+    are bypassed without deleting or mutating them in MongoDB.
+
+    Returns:
+        (queue_id, job_entry) if a processable job is found, else (None, None).
+    """
+    if not queue:
+        return None, None
+    for q_id, q_val in list(queue.items()):
+        try:
+            # Structure: [name, (sender_id, message), (v, f, m, n, (ani, uri))]
+            v_f = q_val[2]
+            au = v_f[4]
+            uri = au[1]
+        except (IndexError, KeyError, TypeError):
+            uri = None
+
+        # Processable jobs are direct Telegram media uploads where uri is None/empty
+        if not uri:
+            return q_id, q_val
+
+    return None, None
+
+
 async def thing():
     download = None
     try:
@@ -163,19 +192,15 @@ async def thing():
         if not queue:
             await asyncio.sleep(1.5)
             return
-        _keys = list(queue.keys())
-        if not _keys:
-            await asyncio.sleep(1.5)
+        job = get_next_processable_job(queue)
+        if not job or not job[0]:
+            await asyncio.sleep(5)
             return
-        queue_id = _keys[0]
+        queue_id, job_val = job
         chat_id, msg_id = queue_id
         download = None
         log_channel = conf.LOG_CHANNEL
-        _vals = list(queue.values())
-        if not _vals or queue_id not in queue:
-            await asyncio.sleep(1.5)
-            return
-        name, u_msg, v_f = _vals[0]
+        name, u_msg, v_f = job_val
         v, f, m, n, au = v_f
         ani = au[0]
         einfo.uri = au[1]
@@ -628,6 +653,36 @@ async def thing():
         mi = ejob.sminfo = await info(dl) if not ejob.sminfo else ejob.sminfo
         forward_task = None
         if up:
+            # Generate and upload 10-screenshot gallery from final video
+            if os.path.exists(out):
+                try:
+                    from bot.utils.screenshot_utils import generate_screenshots
+                    from bot.workers.uploaders.gallery import upload_screenshot_gallery
+
+                    LOGS.info(f"[thing] Generating 10 screenshots from final video: {out}")
+                    ss_items = await generate_screenshots(
+                        video_path=out,
+                        title=name,
+                        count=10,
+                    )
+                    if ss_items:
+                        gallery_reply_id = up.id if hasattr(up, "id") else None
+                        gallery_res = await upload_screenshot_gallery(
+                            chat_id=msg_t.chat_id,
+                            screenshot_items=ss_items,
+                            reply_to_message_id=gallery_reply_id,
+                            title=name,
+                        )
+                        if gallery_res and log_channel and op:
+                            try:
+                                for g_msg in gallery_res:
+                                    if hasattr(g_msg, "copy"):
+                                        await g_msg.copy(chat_id=log_channel)
+                            except Exception:
+                                pass
+                except Exception as e:
+                    LOGS.error(f"[thing] Screenshot gallery stage failed: {e}")
+
             forward_task = asyncio.create_task(
                 forward_(name, out, up, mi, f, ani, n, param_file)
             )

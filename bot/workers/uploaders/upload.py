@@ -27,7 +27,9 @@ class Uploader:
     def __str__(self):
         return "#wip"
 
-    async def start(self, from_user_id, filepath, reply, thum, caption, message):
+    async def start(
+        self, from_user_id, filepath, reply, thum, caption, message, attempt=1
+    ):
         try:
             if not thum or not (thum and file_exists(thum)):
                 if not file_exists(thumb):
@@ -62,17 +64,28 @@ class Uploader:
                 )
             decode(self.id, pop=True)
             return s
-        except pyro_errors.BadRequest:
-            await asyncio.sleep(10)
-            s = await self.start(from_user_id, filepath, reply, thum, caption, message)
-            return s
+        except pyro_errors.BadRequest as exc:
+            self.upload_error = f"Telegram BadRequest: {exc}"
+            LOGS.error(f"[uploader] Telegram upload rejected with BadRequest: {exc}")
+            decode(self.id, pop=True)
+            return None
 
         except pyro_errors.FloodWait as e:
             await tg_gate.record_flood_wait(e.value)
-            await asyncio.sleep(e.value)
-            await asyncio.sleep(5)
-            s = await self.start(from_user_id, filepath, reply, thum, caption, message)
-            return s
+            await asyncio.sleep(e.value + 1)
+            if attempt < getattr(self, "max_retries", 3):
+                return await self.start(
+                    from_user_id,
+                    filepath,
+                    reply,
+                    thum,
+                    caption,
+                    message,
+                    attempt=attempt + 1,
+                )
+            self.upload_error = f"FloodWait exceeded max retries: {e}"
+            decode(self.id, pop=True)
+            return None
 
         except Exception as exc:
             self.upload_error = str(exc) or type(exc).__name__
@@ -110,6 +123,11 @@ class Uploader:
                 )
             decode(self.id, pop=True)
             return s
+        except pyro_errors.BadRequest as exc:
+            self.upload_error = f"Telegram BadRequest: {exc}"
+            LOGS.error(f"[uploader] Telegram video upload rejected with BadRequest: {exc}")
+            decode(self.id, pop=True)
+            return None
         except Exception as exc:
             self.upload_error = str(exc) or type(exc).__name__
             decode(self.id, pop=True)

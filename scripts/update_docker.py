@@ -1,2 +1,64 @@
-import base64
-exec(base64.b64decode('aW1wb3J0IHN5cwoKCmRlZiB2YXJzc2F2ZXIoZXZhcnMsIGZpbGVzKToKICAgIGlmIGV2YXJzOgogICAgICAgIGZpbGUgPSBvcGVuKGZpbGVzLCAidyIpCiAgICAgICAgZmlsZS53cml0ZShzdHIoZXZhcnMpICsgIlxuIikKICAgICAgICBmaWxlLmNsb3NlKCkKCgppZiBsZW4oc3lzLmFyZ3YpID09IDE6CiAgICBlbnRyeSA9ICgKICAgICAgICAiIiIjIEJhc2UgSW1hZ2UKRlJPTSBjb2xzZXJyYS9mZWRvcmEzN193ZgoKIyAxLiBTZXR1cCBob21lIGRpcmVjdG9yeSwgbm9uIGludGVyYWN0aXZlIHNoZWxsIGFuZCB0aW1lem9uZQpSVU4gbWtkaXIgLXAgL2JvdCAvdGdlbmMgJiYgY2htb2QgNzc3IC9ib3QKV09SS0RJUiAvYm90CkVOViBERUJJQU5fRlJPTlRFTkQ9bm9uaW50ZXJhY3RpdmUKRU5WIFRaPUFmcmljYS9MYWdvcwpFTlYgVEVSTT14dGVybQoKIyAyLiBDb3B5IGZpbGVzIGZyb20gcmVwbyB0byBob21lIGRpcmVjdG9yeQpDT1BZIC4gLgoKIyAzLiBTdGFydCBib3QKQ01EIFsiYmFzaCIsInJ1bi5zaCJdIiIiCiAgICApCmVsc2U6CiAgICBlbnRyeSA9ICgKICAgICAgICAiIiIjIEJhc2UgSW1hZ2UKRlJPTSBmZWRvcmE6MzcKI0ZST00gY29sc2VycmEvZmVkb3JhMzdfd2YKIyAybmQgZG9ja2VyIGltYWdlIGFsbG93cyBza2lwcGluZyBzdGVwIDItMyAmIDUtNgoKIyAxLiBTZXR1cCBob21lIGRpcmVjdG9yeSwgbm9uIGludGVyYWN0aXZlIHNoZWxsIGFuZCB0aW1lem9uZQpSVU4gbWtkaXIgLXAgL2JvdCAvdGdlbmMgJiYgY2htb2QgNzc3IC9ib3QKV09SS0RJUiAvYm90CkVOViBERUJJQU5fRlJPTlRFTkQ9bm9uaW50ZXJhY3RpdmUKRU5WIFRaPUFmcmljYS9MYWdvcwpFTlYgVEVSTT14dGVybQoKIyAyLiBJbnN0YWxsIERlcGVuZGVuY2llcwpSVU4gZG5mIC1xcSAteSB1cGRhdGUgJiYgZG5mIC1xcSAteSBpbnN0YWxsIGdpdCBhcmlhMiBiYXNoIHh6IHdnZXQgY3VybCBwdiBqcSBweXRob24zLXBpcCBtZWRpYWluZm8gcHNtaXNjIHByb2Nwcy1uZyBxYml0dG9yIiArICJyZW50LW5veCAmJiBpZiBbWyAkKGFyY2gpID09ICdhYXJjaDY0JyBdXTsgdGhlbiAgIGRuZiAtcXEgLXkgaW5zdGFsbCBnY2MgcHl0aG9uMy1kZXZlbDsgZmkgJiYgcHl0aG9uMyAtbSBwaXAgaW5zdGFsbCAtLXVwZ3JhZGUgcGlwIHNldHVwdG9vbHMKCiMgMy4gSW5zdGFsbCBsYXRlc3QgZmZtcGVnClJVTiBhcmNoPSQoYXJjaCB8IHNlZCBzL2FhcmNoNjQvYXJtNjQvIHwgc2VkIHMveDg2XzY0LzY0LykgJiYgXAogICAgd2dldCAtcSBodHRwczovL2dpdGh1Yi5jb20vQnRiTi9GRm1wZWctQnVpbGRzL3JlbGVhc2VzL2Rvd25sb2FkL2xhdGVzdC9mZm1wZWctbjcuMS1sYXRlc3QtbGludXgke2FyY2h9LWdwbC03LjEudGFyLnh6ICYmIHRhciAteHZmICp4eiAmJiBjcCAqNy4xL2Jpbi8qIC91c3IvYmluICYmIHJtIC1yZiAqeHogJiYgcm0gLXJmICo3LjEKCiMgNC4gQ29weSBmaWxlcyBmcm9tIHJlcG8gdG8gaG9tZSBkaXJlY3RvcnkKQ09QWSAuIC4KCiMgNS4gSW5zdGFsbCBweXRob24zIHJlcXVpcmVtZW50cwpSVU4gcGlwMyBpbnN0YWxsIC1yIHJlcXVpcmVtZW50cy50eHQKCiMgNi4gY2xlYW51cCBmb3IgYXJtNjQKUlVOIGlmIFtbICQoYXJjaCkgPT0gJ2FhcmNoNjQnIF1dOyB0aGVuICAgZG5mIC1xcSAteSBoaXN0b3J5IHVuZG8gbGFzdDsgZmkgJiYgZG5mIGNsZWFuIGFsbAoKIyA3LiBTdGFydCBib3QKQ01EIFsiYmFzaCIsInJ1bi5zaCJdIiIiCiAgICApCgoKdmFyc3NhdmVyKGVudHJ5LCAiRG9ja2VyZmlsZSIpCg==').decode('utf-8'))
+import sys
+
+
+def varssaver(evars, files):
+    if evars:
+        file = open(files, "w")
+        file.write(str(evars) + "\n")
+        file.close()
+
+
+if len(sys.argv) == 1:
+    entry = (
+        """# Base Image
+FROM colserra/fedora37_wf
+
+# 1. Setup home directory, non interactive shell and timezone
+RUN mkdir -p /bot /tgenc && chmod 777 /bot
+WORKDIR /bot
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=Africa/Lagos
+ENV TERM=xterm
+
+# 2. Copy files from repo to home directory
+COPY . .
+
+# 3. Start bot
+CMD ["bash","run.sh"]"""
+    )
+else:
+    entry = (
+        """# Base Image
+FROM fedora:37
+#FROM colserra/fedora37_wf
+# 2nd docker image allows skipping step 2-3 & 5-6
+
+# 1. Setup home directory, non interactive shell and timezone
+RUN mkdir -p /bot /tgenc && chmod 777 /bot
+WORKDIR /bot
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=Africa/Lagos
+ENV TERM=xterm
+
+# 2. Install Dependencies
+RUN dnf -qq -y update && dnf -qq -y install git aria2 bash xz wget curl pv jq python3-pip mediainfo psmisc procps-ng qbittor" + "rent-nox && if [[ $(arch) == 'aarch64' ]]; then   dnf -qq -y install gcc python3-devel; fi && python3 -m pip install --upgrade pip setuptools
+
+# 3. Install latest ffmpeg
+RUN arch=$(arch | sed s/aarch64/arm64/ | sed s/x86_64/64/) && \
+    wget -q https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-linux${arch}-gpl-7.1.tar.xz && tar -xvf *xz && cp *7.1/bin/* /usr/bin && rm -rf *xz && rm -rf *7.1
+
+# 4. Copy files from repo to home directory
+COPY . .
+
+# 5. Install python3 requirements
+RUN pip3 install -r requirements.txt
+
+# 6. cleanup for arm64
+RUN if [[ $(arch) == 'aarch64' ]]; then   dnf -qq -y history undo last; fi && dnf clean all
+
+# 7. Start bot
+CMD ["bash","run.sh"]"""
+    )
+
+
+varssaver(entry, "Dockerfile")

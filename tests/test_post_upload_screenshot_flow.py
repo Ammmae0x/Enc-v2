@@ -1,0 +1,211 @@
+import asyncio
+import os
+import pytest
+from unittest.mock import AsyncMock, MagicMock, patch, mock_open
+
+from bot.config import _bot
+from bot.workers.auto.transcode import thing
+from bot.workers.uploaders.coordinator import UploadStageResult, UploadResult
+
+
+@pytest.mark.asyncio
+async def test_thing_post_upload_screenshot_pipeline_success(tmp_path):
+    """
+    Regression & Integration Test for the production failure:
+    Verifies that when video upload succeeds, the post-upload screenshot pipeline:
+    - Does NOT crash with NameError: name 'os' is not defined
+    - Passes the exact final output file path to generate_screenshots
+    - Invokes upload_screenshot_gallery with the generated screenshots
+    - Completes the job cleanly and removes it from the queue without re-processing
+    """
+    q_key = (12345, 101)
+    mock_msg = MagicMock()
+    mock_msg.chat.id = 12345
+    mock_msg.id = 101
+    mock_msg.reply = AsyncMock()
+
+    _bot.queue.clear()
+    _bot.queue[q_key] = [
+        "test_video.mkv",
+        (12345, mock_msg),
+        (None, None, ("tg", "None"), None, (False, None)),
+    ]
+    _bot.paused.clear()
+
+    mock_up_message = MagicMock()
+    mock_up_message.id = 9999
+    mock_up_message.reply = AsyncMock()
+    mock_up_message.copy = AsyncMock()
+
+    mock_upload_stage = UploadStageResult(
+        telegram=UploadResult(destination="telegram", success=True, message=mock_up_message),
+        turbo=None,
+    )
+
+    mock_gen_screenshots = AsyncMock(return_value=[
+        (10.0, "ss_01.jpg"),
+        (20.0, "ss_02.jpg"),
+    ])
+    mock_upload_gallery = AsyncMock(return_value=[MagicMock(), MagicMock()])
+
+    mock_encoder = MagicMock()
+    mock_encoder.process.returncode = 0
+    mock_encoder.start = AsyncMock()
+    mock_encoder.callback = AsyncMock()
+    mock_encoder.await_completion = AsyncMock(return_value=(b"", b""))
+
+    def fake_file_exists(p):
+        # Prevent reading non-existent mux.txt
+        if "mux" in str(p):
+            return False
+        return True
+
+    with patch("bot.workers.auto.transcode.get_var", return_value=False),          patch("bot.workers.auto.transcode.asyncio.sleep", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.pyro.get_messages", new_callable=AsyncMock, return_value=mock_msg),          patch("bot.workers.auto.transcode.downloader") as mock_dl_cls,          patch("bot.workers.auto.transcode.encoder", return_value=mock_encoder),          patch("bot.workers.auto.transcode.validate_input_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.validate_output_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.upload_to_all", new_callable=AsyncMock, return_value=mock_upload_stage) as mock_upload,          patch("bot.workers.auto.transcode.save2db", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.s_remove"),          patch("bot.workers.auto.transcode.info", new_callable=AsyncMock, return_value="http://mediainfo"),          patch("bot.workers.auto.transcode.forward_", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.size_of", return_value=1000000),          patch("bot.workers.auto.transcode.file_exists", side_effect=fake_file_exists),          patch("bot.workers.auto.transcode.ejob.pending", side_effect=["dummy_param.txt", None, None, None]),          patch("builtins.open", mock_open(read_data="ffmpeg -i {} -c copy {}")),          patch("bot.utils.screenshot_utils.generate_screenshots", mock_gen_screenshots),          patch("bot.workers.uploaders.gallery.upload_screenshot_gallery", mock_upload_gallery):
+
+        mock_dl_inst = MagicMock()
+        mock_dl_inst.is_cancelled = False
+        mock_dl_inst.download_error = None
+        mock_dl_inst.path = "raw_downloaded_video.mkv"
+        mock_dl_inst.clean_download = AsyncMock()
+        mock_dl_inst.start = AsyncMock(return_value="raw_downloaded_video.mkv")
+        mock_dl_cls.return_value = mock_dl_inst
+
+        # Execute thing()
+        await thing()
+
+    # 1. Verify video upload was called once
+    mock_upload.assert_called_once()
+
+    # 2. Verify screenshot generation was called
+    mock_gen_screenshots.assert_called_once()
+    passed_video_path = mock_gen_screenshots.call_args[1]["video_path"]
+    # 3. Verify screenshot generation received the final output path, NOT the raw input dl
+    assert "encode" in passed_video_path
+    assert passed_video_path != "raw_downloaded_video.mkv"
+
+    # 4. Verify gallery upload was invoked with the screenshots and replied to the video message
+    mock_upload_gallery.assert_called_once()
+    gallery_kwargs = mock_upload_gallery.call_args[1]
+    assert gallery_kwargs["reply_to_message_id"] == 9999
+    assert len(gallery_kwargs["screenshot_items"]) == 2
+
+    # 5. Verify the job was popped from queue and completed
+    assert q_key not in _bot.queue
+
+
+@pytest.mark.asyncio
+async def test_thing_post_upload_screenshot_failure_isolated():
+    """
+    Verifies that if screenshot gallery fails (e.g. exception during extraction/upload):
+    - The failure is caught and logged
+    - The successfully uploaded video is NOT failed or re-uploaded
+    - The job still completes and is removed from the queue
+    """
+    q_key = (12345, 102)
+    mock_msg = MagicMock()
+    mock_msg.chat.id = 12345
+    mock_msg.id = 102
+    mock_msg.reply = AsyncMock()
+
+    _bot.queue.clear()
+    _bot.queue[q_key] = [
+        "test_video_2.mkv",
+        (12345, mock_msg),
+        (None, None, ("tg", "None"), None, (False, None)),
+    ]
+    _bot.paused.clear()
+
+    mock_up_message = MagicMock()
+    mock_up_message.id = 8888
+    mock_up_message.reply = AsyncMock()
+    mock_up_message.copy = AsyncMock()
+
+    mock_upload_stage = UploadStageResult(
+        telegram=UploadResult(destination="telegram", success=True, message=mock_up_message),
+        turbo=None,
+    )
+
+    mock_encoder = MagicMock()
+    mock_encoder.process.returncode = 0
+    mock_encoder.start = AsyncMock()
+    mock_encoder.callback = AsyncMock()
+    mock_encoder.await_completion = AsyncMock(return_value=(b"", b""))
+
+    # Simulate screenshot generation raising an unexpected error
+    mock_failing_screenshots = AsyncMock(side_effect=RuntimeError("FFmpeg screenshot extraction failed"))
+
+    def fake_file_exists(p):
+        if "mux" in str(p):
+            return False
+        return True
+
+    with patch("bot.workers.auto.transcode.get_var", return_value=False),          patch("bot.workers.auto.transcode.asyncio.sleep", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.pyro.get_messages", new_callable=AsyncMock, return_value=mock_msg),          patch("bot.workers.auto.transcode.downloader") as mock_dl_cls,          patch("bot.workers.auto.transcode.encoder", return_value=mock_encoder),          patch("bot.workers.auto.transcode.validate_input_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.validate_output_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.upload_to_all", new_callable=AsyncMock, return_value=mock_upload_stage) as mock_upload,          patch("bot.workers.auto.transcode.save2db", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.s_remove"),          patch("bot.workers.auto.transcode.info", new_callable=AsyncMock, return_value="http://mediainfo"),          patch("bot.workers.auto.transcode.forward_", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.size_of", return_value=1000000),          patch("bot.workers.auto.transcode.file_exists", side_effect=fake_file_exists),          patch("bot.workers.auto.transcode.ejob.pending", side_effect=["dummy_param.txt", None, None, None]),          patch("builtins.open", mock_open(read_data="ffmpeg -i {} -c copy {}")),          patch("bot.utils.screenshot_utils.generate_screenshots", mock_failing_screenshots):
+
+        mock_dl_inst = MagicMock()
+        mock_dl_inst.is_cancelled = False
+        mock_dl_inst.download_error = None
+        mock_dl_inst.path = "raw_downloaded_video.mkv"
+        mock_dl_inst.clean_download = AsyncMock()
+        mock_dl_inst.start = AsyncMock(return_value="raw_downloaded_video.mkv")
+        mock_dl_cls.return_value = mock_dl_inst
+
+        # thing() should complete without raising
+        await thing()
+
+    # Video upload was called once and not retried
+    mock_upload.assert_called_once()
+    # Video job finished and removed from queue despite screenshot failure
+    assert q_key not in _bot.queue
+
+
+@pytest.mark.asyncio
+async def test_thing_screenshot_pipeline_not_invoked_if_video_upload_fails():
+    """
+    Verifies that if video upload fails, screenshot generation is never called.
+    """
+    q_key = (12345, 103)
+    mock_msg = MagicMock()
+    mock_msg.chat.id = 12345
+    mock_msg.id = 103
+    mock_msg.reply = AsyncMock()
+
+    _bot.queue.clear()
+    _bot.queue[q_key] = [
+        "test_video_3.mkv",
+        (12345, mock_msg),
+        (None, None, ("tg", "None"), None, (False, None)),
+    ]
+    _bot.paused.clear()
+
+    mock_upload_stage = UploadStageResult(
+        telegram=UploadResult(destination="telegram", success=False, error="Upload failed"),
+        turbo=None,
+    )
+
+    mock_encoder = MagicMock()
+    mock_encoder.process.returncode = 0
+    mock_encoder.start = AsyncMock()
+    mock_encoder.callback = AsyncMock()
+    mock_encoder.await_completion = AsyncMock(return_value=(b"", b""))
+
+    mock_gen_screenshots = AsyncMock()
+
+    def fake_file_exists(p):
+        if "mux" in str(p):
+            return False
+        return True
+
+    with patch("bot.workers.auto.transcode.get_var", return_value=False),          patch("bot.workers.auto.transcode.asyncio.sleep", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.pyro.get_messages", new_callable=AsyncMock, return_value=mock_msg),          patch("bot.workers.auto.transcode.downloader") as mock_dl_cls,          patch("bot.workers.auto.transcode.encoder", return_value=mock_encoder),          patch("bot.workers.auto.transcode.validate_input_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.validate_output_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.upload_to_all", new_callable=AsyncMock, return_value=mock_upload_stage),          patch("bot.workers.auto.transcode.save2db", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.s_remove"),          patch("bot.workers.auto.transcode.file_exists", side_effect=fake_file_exists),          patch("bot.workers.auto.transcode.ejob.pending", side_effect=["dummy_param.txt", None, None, None]),          patch("builtins.open", mock_open(read_data="ffmpeg -i {} -c copy {}")),          patch("bot.utils.screenshot_utils.generate_screenshots", mock_gen_screenshots):
+
+        mock_dl_inst = MagicMock()
+        mock_dl_inst.is_cancelled = False
+        mock_dl_inst.download_error = None
+        mock_dl_inst.path = "raw_downloaded_video.mkv"
+        mock_dl_inst.clean_download = AsyncMock()
+        mock_dl_inst.start = AsyncMock(return_value="raw_downloaded_video.mkv")
+        mock_dl_cls.return_value = mock_dl_inst
+
+        await thing()
+
+    # Screenshot generation must NOT have been called
+    mock_gen_screenshots.assert_not_called()

@@ -1,3 +1,4 @@
+import os
 from os.path import split as path_split
 from os.path import splitext as split_ext
 from shutil import copy2 as copy_file
@@ -654,8 +655,8 @@ async def thing():
         forward_task = None
         if up:
             # Generate and upload 10-screenshot gallery from final video
-            if os.path.exists(out):
-                try:
+            try:
+                if file_exists(out):
                     from bot.utils.screenshot_utils import generate_screenshots
                     from bot.workers.uploaders.gallery import upload_screenshot_gallery
 
@@ -680,8 +681,8 @@ async def thing():
                                         await g_msg.copy(chat_id=log_channel)
                             except Exception:
                                 pass
-                except Exception as e:
-                    LOGS.error(f"[thing] Screenshot gallery stage failed: {e}")
+            except Exception as e:
+                LOGS.error(f"[thing] Screenshot gallery stage failed: {e}")
 
             forward_task = asyncio.create_task(
                 forward_(name, out, up, mi, f, ani, n, param_file)

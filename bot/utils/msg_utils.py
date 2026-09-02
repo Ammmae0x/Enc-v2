@@ -13,6 +13,7 @@ from bot.others.exceptions import ArgumentParserError
 from .bot_utils import get_pause_status, gfn, is_url, sync_to_async
 from .log_utils import log, logger
 from .os_utils import s_remove
+from .tg_gate import tg_gate
 
 _user_cache = {}
 
@@ -192,53 +193,18 @@ async def send_rss(msg: str, chat_ids: list = None):
 
 
 async def avoid_flood(func, *args, **kwargs):
-    try:
-        pfunc = partial(func, *args, **kwargs)
-        return await pfunc()
-    except errors.FloodWaitError as e:
-        log(
-            e=f"Sleeping for {e.seconds}s due to floodwait!"
-            "\n"
-            f"Caused by: {gfn(avoid_flood)}"
-        )
-        await asyncio.sleep(e.seconds)
-        return await avoid_flood(func, *args, **kwargs)
-    except pyro_errors.FloodWait as e:
-        log(
-            e=f"Sleeping for {e.value}s due to floodwait!"
-            "\n"
-            f"Caused by: {gfn(avoid_flood)}"
-        )
-        await asyncio.sleep(e.value)
-        return await avoid_flood(func, *args, **kwargs)
+    return await tg_gate.execute(func, *args, **kwargs)
 
 
 async def edit_message(message, text: str):
     """
-    A function to edit message with a loop in the event of a FloodWait
+    A function to edit message safely with FloodWait handling
     """
     try:
-        edited = await message.edit(text)
-    except pyro_errors.FloodWait as e:
-        log(
-            e=f"Sleeping for {e.value}s due to floodwait!"
-            "\n"
-            f"Caused by: {gfn(edit_message)}"
-        )
-        await asyncio.sleep(e.value)
-        return await edit_message(message, text)
-    except errors.FloodWaitError as e:
-        log(
-            e=f"Sleeping for {e.seconds}s due to floodwait!"
-            "\n"
-            f"Caused by: {gfn(edit_message)}"
-        )
-        await asyncio.sleep(e.seconds)
-        return await edit_message(message, text)
+        return await tg_gate.execute(message.edit, text)
     except Exception:
         await logger(Exception)
-
-    return edited
+        return None
 
 
 class ThrowingArgumentParser(argparse.ArgumentParser):
@@ -267,34 +233,12 @@ def get_args(*args, to_parse: str, get_unknown=False):
 
 
 async def reply_message(message, text, quote=True):
-    """A function to reply messages with a loop in the event of FloodWait"""
+    """A function to reply messages safely with FloodWait handling"""
     if isinstance(message, pyrogram.types.Message):
-        try:
-            replied = await message.reply(text, quote=quote)
-        except pyro_errors.FloodWait as e:
-            log(
-                e=f"Sleeping for {e.value}s due to floodwait!"
-                "\n"
-                f"Caused by: {gfn(reply_message)}"
-            )
-            await asyncio.sleep(e.value)
-            return await reply_message(message, text, quote)
-
+        return await tg_gate.execute(message.reply, text, quote=quote)
     else:
-        try:
-            replied = (
-                await message.reply(text) if quote else await message.respond(text)
-            )
-        except errors.FloodWaitError as e:
-            log(
-                e=f"Sleeping for {e.seconds}s due to floodwait!"
-                "\n"
-                f"Caused by: {gfn(reply_message)}"
-            )
-            await asyncio.sleep(e.seconds)
-            return await reply_message(message, text, quote)
-
-    return replied
+        func = message.reply if quote else message.respond
+        return await tg_gate.execute(func, text)
 
 
 async def bc_msg(text, except_user=None, mlist=None):

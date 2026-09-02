@@ -30,6 +30,7 @@ from bot.utils.msg_utils import (
     report_failed_download,
 )
 from bot.utils.os_utils import file_exists, info, pos_in_stm, s_remove, size_of, validate_input_file, validate_output_file, get_file_duration
+from bot.utils.tg_gate import tg_gate
 from bot.workers.downloaders.dl_helpers import cache_dl
 from bot.workers.downloaders.download import Downloader as downloader
 from bot.workers.encoders.encode import Encoder as encoder, _classify_stderr
@@ -237,7 +238,7 @@ async def thing():
                 sender_id_num = 777000
 
         try:
-            sender = await asyncio.wait_for(pyro.get_users(sender_id_num), timeout=8)
+            sender = await tg_gate.get_cached_user(pyro, sender_id_num)
         except Exception:
             sender = None
 

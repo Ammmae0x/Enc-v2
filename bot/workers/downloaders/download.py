@@ -34,6 +34,7 @@ from .dl_helpers import (
     rm_torrent_file,
     rm_torrent_tag,
 )
+from bot.utils.tg_gate import tg_gate
 
 
 class Downloader:
@@ -64,6 +65,8 @@ class Downloader:
         self.log_id = None
         self._sender = None
         self.time = None
+        self._last_progress_edit = 0.0
+        self._progress_editing = False
         self.aria2 = get_aria2()
         self.path = None
         self.qb = None
@@ -129,10 +132,7 @@ class Downloader:
                     pass
                 if not self._sender:
                     try:
-                        self._sender = await asyncio.wait_for(
-                            pyro.get_users(self.sender),
-                            timeout=6,
-                        )
+                        self._sender = await tg_gate.get_cached_user(pyro, self.sender)
                     except Exception:
                         pass
                 sender_mention = (
@@ -213,11 +213,13 @@ class Downloader:
             return None
 
         except pyro_errors.FloodWait as err:
+            await tg_gate.record_flood_wait(err.value)
             await asyncio.sleep(err.value)
             if e:
                 try:
-                    await e.edit(
-                        f"`Failed: FloodWait error {enmoji2()}\nRetrying in 10 seconds…`"
+                    await tg_gate.execute(
+                        e.edit,
+                        f"`Failed: FloodWait error {enmoji2()}\nRetrying in 10 seconds…`",
                     )
                 except Exception:
                     pass
@@ -364,75 +366,84 @@ class Downloader:
         diff = now - start
         if self.is_cancelled:
             app.stop_transmission()
-        if round(diff % 10.00) == 0 or current == total:
-            percentage = current * 100 / total
-            status = "downloads" + "/status.json"
-            if os.path.exists(status):
-                try:
-                    with open(status, "r+") as f:
-                        statusMsg = json.load(f)
-                        if not statusMsg["running"]:
-                            app.stop_transmission()
-                except Exception:
-                    pass
-            elapsed_time = time_formatter(diff)
-            speed = current / diff if diff > 0 else 0
-            time_to_completion = (
-                time_formatter(int((total - current) / speed)) if speed > 0 else "0 s"
-            )
+            return
 
-            progress = "```\n{0}{1}```\n<b>Progress:</b> `{2}%`\n".format(
-                "".join([fin_str for i in range(math.floor(percentage / 10))]),
-                "".join(
-                    [self.unfin_str for i in range(10 - math.floor(percentage / 10))]
-                ),
-                round(percentage, 2),
-            )
-
-            tmp = (
-                progress
-                + "`{0} of {1}`\n**Speed:** `{2}/s`\n**ETA:** `{3}`\n**Elapsed:** `{4}`\n".format(
-                    hbs(current),
-                    hbs(total),
-                    hbs(speed),
-                    time_to_completion if time_to_completion else "0 s",
-                    elapsed_time if elapsed_time != "" else "0 s",
-                )
-            )
+        if (now - self._last_progress_edit >= 4.0 or current == total) and not self._progress_editing:
+            self._progress_editing = True
+            self._last_progress_edit = now
             try:
-                # Attach the button to the message with an inline keyboard
-                reply_markup = []
-                dl_info = await parse_dl(self.file_name)
-                (
-                    info_button,
-                    more_button,
-                    back_button,
-                    cancel_button,
-                ) = self.gen_buttons()
-                if not self.dl_info:
-                    reply_markup.append([cancel_button])
-                    dsp = "{}\n{}".format(ud_type, tmp)
-                elif not self.display_dl_info:
-                    reply_markup.extend(([info_button], [cancel_button]))
-                    dsp = "{}\n{}".format(ud_type, tmp)
-                else:
-                    reply_markup.extend(([more_button], [back_button], [cancel_button]))
-                    dsp = dl_info
-                reply_markup = InlineKeyboardMarkup(reply_markup)
-                if not message.photo:
-                    self.message = await message.edit_text(
-                        text=dsp,
-                        reply_markup=reply_markup,
+                percentage = current * 100 / total if total > 0 else 0
+                status = "downloads" + "/status.json"
+                if os.path.exists(status):
+                    try:
+                        with open(status, "r+") as f:
+                            statusMsg = json.load(f)
+                            if not statusMsg["running"]:
+                                app.stop_transmission()
+                    except Exception:
+                        pass
+                elapsed_time = time_formatter(diff)
+                speed = current / diff if diff > 0 else 0
+                time_to_completion = (
+                    time_formatter(int((total - current) / speed)) if speed > 0 else "0 s"
+                )
+
+                progress = "```\n{0}{1}```\n<b>Progress:</b> `{2}%`\n".format(
+                    "".join([fin_str for i in range(math.floor(percentage / 10))]),
+                    "".join(
+                        [self.unfin_str for i in range(10 - math.floor(percentage / 10))]
+                    ),
+                    round(percentage, 2),
+                )
+
+                tmp = (
+                    progress
+                    + "`{0} of {1}`\n**Speed:** `{2}/s`\n**ETA:** `{3}`\n**Elapsed:** `{4}`\n".format(
+                        hbs(current),
+                        hbs(total),
+                        hbs(speed),
+                        time_to_completion if time_to_completion else "0 s",
+                        elapsed_time if elapsed_time != "" else "0 s",
                     )
-                else:
-                    self.message = await message.edit_caption(
-                        caption=dsp,
-                        reply_markup=reply_markup,
-                    )
-            except pyro_errors.FloodWait as e:
-                await asyncio.sleep(e.value)
-            except BaseException:
-                await logger(Exception)
+                )
+                try:
+                    # Attach the button to the message with an inline keyboard
+                    reply_markup = []
+                    dl_info = await parse_dl(self.file_name)
+                    (
+                        info_button,
+                        more_button,
+                        back_button,
+                        cancel_button,
+                    ) = self.gen_buttons()
+                    if not self.dl_info:
+                        reply_markup.append([cancel_button])
+                        dsp = "{}\n{}".format(ud_type, tmp)
+                    elif not self.display_dl_info:
+                        reply_markup.extend(([info_button], [cancel_button]))
+                        dsp = "{}\n{}".format(ud_type, tmp)
+                    else:
+                        reply_markup.extend(([more_button], [back_button], [cancel_button]))
+                        dsp = dl_info
+                    reply_markup = InlineKeyboardMarkup(reply_markup)
+                    if not message.photo:
+                        self.message = await tg_gate.execute(
+                            message.edit_text,
+                            text=dsp,
+                            reply_markup=reply_markup,
+                        )
+                    else:
+                        self.message = await tg_gate.execute(
+                            message.edit_caption,
+                            caption=dsp,
+                            reply_markup=reply_markup,
+                        )
+                except pyro_errors.FloodWait as e:
+                    await tg_gate.record_flood_wait(e.value)
+                except BaseException:
+                    pass
+            finally:
+                self._progress_editing = False
 
     async def progress_for_aria2(self, download, start, message, silent=False):
         try:

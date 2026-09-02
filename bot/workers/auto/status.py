@@ -14,6 +14,7 @@ from bot.utils.bot_utils import (
     sync_to_async,
 )
 from bot.utils.log_utils import logger
+from bot.utils.tg_gate import tg_gate
 
 
 async def batch_status_preview(msg, v, f):
@@ -76,16 +77,17 @@ async def encodestat():
     except Exception:
         # pass
         await logger(Exception)
-    me = await tele.get_me()
+    me = await tg_gate.get_cached_me(tele)
+    first_name = me.first_name if me and hasattr(me, "first_name") else "Encoder"
     codec = await get_codec(encode_job.pending())
-    msg += f"\n\nYours truly,\n  {enmoji()} `{me.first_name}`"
+    msg += f"\n\nYours truly,\n  {enmoji()} `{first_name}`"
     msg += f"\n    == {codec} =="
     return msg
 
 
 async def stateditor(x, channel, id):
     try:
-        return await pyro.edit_message_text(channel, id, x)
+        return await tg_gate.execute(pyro.edit_message_text, channel, id, x)
 
     except Exception:
         pass

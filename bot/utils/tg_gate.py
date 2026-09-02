@@ -36,6 +36,17 @@ class TelegramGate:
         self._flood_lock = asyncio.Lock()
         self._user_cache: Dict[int, Tuple[float, Any]] = {}
         self._me_cache: Dict[str, Tuple[float, Any]] = {}
+        # Diagnostic metrics
+        self._stats = {
+            "total_requests": 0,
+            "flood_waits_recorded": 0,
+            "user_cache_hits": 0,
+            "me_cache_hits": 0,
+        }
+
+    def get_stats(self) -> Dict[str, Any]:
+        """Returns diagnostic metrics for Telegram API traffic."""
+        return dict(self._stats)
 
     def get_flood_wait_remaining(self) -> float:
         """Returns the number of seconds remaining in active FloodWait cooldown."""
@@ -46,6 +57,7 @@ class TelegramGate:
         """Record a FloodWait duration and coordinate cooldown across all workers."""
         if seconds <= 0:
             return
+        self._stats["flood_waits_recorded"] += 1
         async with self._flood_lock:
             target = time.time() + seconds
             if target > self._flood_wait_until:
@@ -76,6 +88,7 @@ class TelegramGate:
             await self.wait_if_flooded()
 
             try:
+                self._stats["total_requests"] += 1
                 async with self._semaphore:
                     pfunc = partial(func, *args, **kwargs)
                     return await pfunc()
@@ -122,6 +135,7 @@ class TelegramGate:
         if user_id in self._user_cache:
             ts, user_obj = self._user_cache[user_id]
             if now - ts < ttl:
+                self._stats["user_cache_hits"] += 1
                 return user_obj
 
         try:
@@ -138,6 +152,7 @@ class TelegramGate:
         if client_key in self._me_cache:
             ts, me_obj = self._me_cache[client_key]
             if now - ts < ttl:
+                self._stats["me_cache_hits"] += 1
                 return me_obj
 
         try:

@@ -167,6 +167,16 @@ async def _upload_telegram(
                 error="Upload was cancelled",
                 retryable=False,
             )
+        if not up:
+            _err = getattr(upload, "upload_error", None) or "Telegram upload failed or returned empty response"
+            LOGS.error(f"[coordinator] TELEGRAM UPLOAD FAILED | {_err}")
+            return UploadResult(
+                destination="telegram",
+                success=False,
+                state="FAILED",
+                error=_err,
+                retryable=True,
+            )
         return UploadResult(
             destination="telegram",
             success=True,

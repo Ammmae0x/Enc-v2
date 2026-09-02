@@ -21,6 +21,7 @@ class Uploader:
         self.time = None
         self._last_progress_edit = 0.0
         self._progress_editing = False
+        self.upload_error = None
         self.unfin_str = conf.UN_FINISHED_PROGRESS_STR
 
     def __str__(self):
@@ -73,39 +74,47 @@ class Uploader:
             s = await self.start(from_user_id, filepath, reply, thum, caption, message)
             return s
 
-        except Exception:
+        except Exception as exc:
+            self.upload_error = str(exc) or type(exc).__name__
             decode(self.id, pop=True)
             await logger(Exception)
+            return None
 
     async def upload_video(
         self, caption, filepath, fm, from_user_id, message, reply, thum
     ):
-        dur, width, height = await get_video_metadata(filepath)
-        final_thumb = await prepare_thumbnail(filepath, duration=dur)
-        async with tele.action(from_user_id, "file"):
-            await reply.edit("🔺Uploading🔺")
-            self.time = u_start = time.time()
-            s = await message.reply_video(
-                video=filepath,
-                quote=True,
-                thumb=final_thumb,
-                caption=caption,
-                duration=dur,
-                width=width,
-                height=height,
-                has_spoiler=conf.UVS,
-                supports_streaming=True,
-                progress=self.progress_for_pyrogram,
-                progress_args=(
-                    pyro,
-                    f"**{conf.CAP_DECO} Uploading…**",
-                    reply,
-                    u_start,
-                    fm,
-                ),
-            )
-        decode(self.id, pop=True)
-        return s
+        try:
+            dur, width, height = await get_video_metadata(filepath)
+            final_thumb = await prepare_thumbnail(filepath, duration=dur)
+            async with tele.action(from_user_id, "file"):
+                await reply.edit("🔺Uploading🔺")
+                self.time = u_start = time.time()
+                s = await message.reply_video(
+                    video=filepath,
+                    quote=True,
+                    thumb=final_thumb,
+                    caption=caption,
+                    duration=dur,
+                    width=width,
+                    height=height,
+                    has_spoiler=conf.UVS,
+                    supports_streaming=True,
+                    progress=self.progress_for_pyrogram,
+                    progress_args=(
+                        pyro,
+                        f"**{conf.CAP_DECO} Uploading…**",
+                        reply,
+                        u_start,
+                        fm,
+                    ),
+                )
+            decode(self.id, pop=True)
+            return s
+        except Exception as exc:
+            self.upload_error = str(exc) or type(exc).__name__
+            decode(self.id, pop=True)
+            await logger(Exception)
+            return None
 
     async def progress_for_pyrogram(
         self, current, total, app, ud_type, message, start, file_info

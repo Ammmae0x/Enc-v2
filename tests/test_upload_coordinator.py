@@ -166,3 +166,57 @@ async def test_coordinator_failure_isolation(temp_output_file, mock_tg_msg):
         assert stage.telegram.success is True
         assert stage.turbo.success is False
         assert "Reason: Turbo server down" in stage.summary
+
+
+@pytest.mark.asyncio
+async def test_upload_telegram_returns_failed_when_upload_returns_none(temp_output_file, mock_tg_msg):
+    from bot.workers.uploaders.coordinator import _upload_telegram
+
+    with patch("bot.workers.uploaders.coordinator.TelegramUploader") as mock_uploader_cls:
+        mock_instance = MagicMock()
+        mock_instance.is_cancelled = False
+        mock_instance.upload_error = "Connection lost: ConnectionResetError"
+        mock_instance.start = AsyncMock(return_value=None)
+        mock_uploader_cls.return_value = mock_instance
+
+        res = await _upload_telegram(
+            filepath=temp_output_file,
+            chat_id=123,
+            reply_msg=mock_tg_msg,
+            thumb="thumb.jpg",
+            caption="test_caption",
+            message=mock_tg_msg,
+            sender_id=777,
+            _id="job_failed_tg",
+        )
+
+        assert res.success is False
+        assert res.state == "FAILED"
+        assert "ConnectionResetError" in res.error
+        assert res.message is None
+
+
+@pytest.mark.asyncio
+async def test_upload_telegram_handles_exception_gracefully(temp_output_file, mock_tg_msg):
+    from bot.workers.uploaders.coordinator import _upload_telegram
+
+    with patch("bot.workers.uploaders.coordinator.TelegramUploader") as mock_uploader_cls:
+        mock_instance = MagicMock()
+        mock_instance.start = AsyncMock(side_effect=ConnectionResetError("Connection lost"))
+        mock_uploader_cls.return_value = mock_instance
+
+        res = await _upload_telegram(
+            filepath=temp_output_file,
+            chat_id=123,
+            reply_msg=mock_tg_msg,
+            thumb="thumb.jpg",
+            caption="test_caption",
+            message=mock_tg_msg,
+            sender_id=777,
+            _id="job_exc_tg",
+        )
+
+        assert res.success is False
+        assert res.state == "FAILED"
+        assert "Connection lost" in res.error
+        assert res.message is None

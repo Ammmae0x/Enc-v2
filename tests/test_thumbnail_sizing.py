@@ -168,18 +168,22 @@ async def test_resize_thumbnail_file_portrait_poster():
 
 
 @pytest.mark.asyncio
-async def test_prepare_thumbnail_with_custom_thumb():
+async def test_prepare_thumbnail_ignores_custom_thumb():
     with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f_custom:
         custom_thumb = f_custom.name
         img = Image.new("RGB", (800, 600), color=(0, 0, 255))
         img.save(custom_thumb, "JPEG")
 
     try:
-        with patch("bot.utils.os_utils.resize_thumbnail_file", new_callable=AsyncMock) as mock_resize:
-            mock_resize.return_value = "thumb2.jpg"
+        with patch("bot.utils.os_utils.get_video_thumbnail", new_callable=AsyncMock) as mock_extract, \
+             patch("bot.utils.os_utils.resize_thumbnail_file", new_callable=AsyncMock) as mock_resize:
+            mock_extract.return_value = "thumb2.jpg"
             res = await prepare_thumbnail("video.mp4", thum=custom_thumb, output="thumb2.jpg")
             assert res == "thumb2.jpg"
-            mock_resize.assert_called_once_with(custom_thumb, output_path="thumb2.jpg")
+            # resize_thumbnail_file should NOT be called, since thum is ignored
+            mock_resize.assert_not_called()
+            # get_video_thumbnail SHOULD be called, extracting from video
+            mock_extract.assert_called_once_with("video.mp4", output="thumb2.jpg")
     finally:
         if os.path.exists(custom_thumb):
             os.remove(custom_thumb)

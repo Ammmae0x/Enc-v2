@@ -335,17 +335,13 @@ async def resize_thumbnail_file(input_path, output_path="thumb2.jpg", max_size=3
 
 async def prepare_thumbnail(filepath, thum=None, output="thumb2.jpg", duration=0):
     """
-    Prepares a Telegram-compatible thumbnail (max 320x320, aspect-ratio preserved, JPEG format):
-    - If `thum` exists (custom thumbnail or AniList cover), it is resized/converted proportionally without distortion.
-    - If `thum` does not exist or is None, a frame is extracted from `filepath` using aspect-ratio scaling.
-    Returns the path to the prepared thumbnail or None.
+    Prepares a Telegram-compatible thumbnail (max 320x320, aspect-ratio preserved, JPEG format).
+    Extracts a representative frame directly from the video file.
+    
+    The `thum` parameter (AniList cover/poster) is retained for API compatibility
+    but is explicitly ignored, ensuring the actual video is the source of truth for the thumbnail.
     """
     try:
-        if thum and file_exists(thum):
-            resized = await resize_thumbnail_file(thum, output_path=output)
-            if resized:
-                return resized
-
         return await get_video_thumbnail(filepath, output=output)
     except Exception:
         await logger(Exception)

@@ -41,11 +41,11 @@ class Uploader:
             async with tele.action(from_user_id, "file"):
                 await reply.edit("🔺Uploading🔺")
                 self.time = u_start = time.time()
-                final_thumb = await prepare_thumbnail(filepath, thum=thum) if thum else None
+                final_thumb = await prepare_thumbnail(filepath)
                 s = await message.reply_document(
                     document=filepath,
                     quote=True,
-                    thumb=final_thumb or thum,
+                    thumb=final_thumb,
                     caption=caption,
                     progress=self.progress_for_pyrogram,
                     progress_args=(
@@ -81,7 +81,7 @@ class Uploader:
         self, caption, filepath, fm, from_user_id, message, reply, thum
     ):
         dur, width, height = await get_video_metadata(filepath)
-        final_thumb = await prepare_thumbnail(filepath, thum=thum, duration=dur)
+        final_thumb = await prepare_thumbnail(filepath, duration=dur)
         async with tele.action(from_user_id, "file"):
             await reply.edit("🔺Uploading🔺")
             self.time = u_start = time.time()

@@ -12,9 +12,10 @@ import psutil
 import pymediainfo
 
 try:
-    from PIL import Image
+    from PIL import Image, ImageStat
 except ImportError:
     Image = None
+    ImageStat = None
 
 from bot import ffmpeg_file, signal, version_file
 from .bot_utils import post_to_tgph, sync_to_async
@@ -271,24 +272,129 @@ async def get_video_metadata(file):
         return duration, width, height
 
 
+def get_candidate_thumbnail_timestamps(duration: float) -> list:
+    """
+    Generate an ordered list of candidate timestamps (in seconds) for thumbnail frame extraction.
+    Avoids intro logos/openings (0-10%) and ending credits/fades (90-100%).
+    Prioritizes active scene portions (e.g. 35%, 50%, 65%, 20%, 80%).
+    Handles short clips and zero/invalid duration safely.
+    """
+    if not duration or duration <= 0:
+        return [3.0, 1.0, 0.0]
+
+    if duration <= 2.0:
+        return [round(duration * 0.5, 2), 0.0]
+
+    if duration <= 10.0:
+        return [
+            round(duration * 0.5, 2),
+            round(duration * 0.25, 2),
+            round(duration * 0.75, 2),
+            0.0,
+        ]
+
+    if duration <= 60.0:
+        return [
+            round(duration * 0.35, 2),
+            round(duration * 0.50, 2),
+            round(duration * 0.65, 2),
+            round(duration * 0.20, 2),
+            round(duration * 0.80, 2),
+        ]
+
+    return [
+        round(duration * 0.35, 2),
+        round(duration * 0.50, 2),
+        round(duration * 0.65, 2),
+        round(duration * 0.20, 2),
+        round(duration * 0.80, 2),
+        round(duration * 0.15, 2),
+    ]
+
+
+def is_image_blank_or_black(img_path: str) -> bool:
+    """
+    Check whether an extracted thumbnail is blank, black, or a flat fade screen.
+    Returns True if the image should be rejected in favor of another candidate frame.
+    """
+    if not file_exists(img_path) or Image is None or ImageStat is None:
+        return False
+    try:
+        with Image.open(img_path) as img:
+            gray = img.convert("L")
+            stat = ImageStat.Stat(gray)
+            mean_val = stat.mean[0]
+            stddev_val = stat.stddev[0]
+            extrema = gray.getextrema()  # (min, max)
+
+            # 1. Nearly pitch-black / dark fade: mean brightness < 12 or max brightness <= 15
+            if mean_val < 12.0 or extrema[1] <= 15:
+                return True
+            # 2. Solid flat color / blank screen: very low contrast (stddev < 3 and small range)
+            if stddev_val < 3.0 and (extrema[1] - extrema[0] < 15):
+                return True
+
+            return False
+    except Exception:
+        return False
+
+
 async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
     """
     Extract a representative video frame using FFmpeg, scaled to fit within
     Telegram's 320x320 bounding box while strictly preserving the aspect ratio.
+
+    Improves frame selection by evaluating candidate timestamps across active
+    portions of the video and skipping black, blank, or fade-out frames.
+    Falls back gracefully if candidate selection fails.
     """
     try:
         dur, width, height = await get_video_metadata(file)
         if not dur:
             dur = await get_stream_duration(file)
         if not dur or dur == 0:
-            dur = 3
-        tduration = dur // 2
+            dur = 0
 
         # Scale filter: fits within 320x320 box preserving aspect ratio, even dimensions
-        scale_filter = "thumbnail,scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
-        out = await enshell(
-            f'ffmpeg -hide_banner -loglevel error -ss {tduration} -i """{file}""" -vf "{scale_filter}" -q:v 2 -frames:v 1 -threads {cpu_count() // 2} """{output}""" -y'
+        scale_filter = "thumbnail=30,scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
+        fallback_scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
+        threads = max(1, (cpu_count() or 2) // 2)
+
+        candidates = get_candidate_thumbnail_timestamps(dur)
+        extracted_any = False
+
+        for ts in candidates:
+            # Fast input seek (-ss before -i) + 30-frame representative thumbnail selection
+            cmd = (
+                f'ffmpeg -hide_banner -loglevel error -ss {ts} -i """{file}""" '
+                f'-vf "{scale_filter}" -q:v 2 -frames:v 1 -threads {threads} '
+                f'"""{output}""" -y'
+            )
+            await enshell(cmd)
+
+            if file_exists(output):
+                extracted_any = True
+                if not is_image_blank_or_black(output):
+                    # Found a visually clear and representative frame
+                    if with_dur:
+                        return (output, dur)
+                    return output
+
+        # If all candidates produced dark/blank frames but an image was extracted, use it
+        if extracted_any and file_exists(output):
+            if with_dur:
+                return (output, dur)
+            return output
+
+        # Fallback: simple midpoint seek without thumbnail filter
+        fallback_ts = dur // 2 if dur > 0 else 0
+        fallback_cmd = (
+            f'ffmpeg -hide_banner -loglevel error -ss {fallback_ts} -i """{file}""" '
+            f'-vf "{fallback_scale_filter}" -q:v 2 -frames:v 1 -threads {threads} '
+            f'"""{output}""" -y'
         )
+        await enshell(fallback_cmd)
+
         if not file_exists(output):
             return None
         if with_dur:

@@ -38,6 +38,7 @@ from bot.utils.msg_utils import (
     valid_range,
 )
 from bot.utils.queue_utils import get_queue_msg, q_dup_check, queue_status
+from bot.utils.tg_gate import tg_gate
 from bot.workers.downloaders.dl_helpers import get_leech_name, get_torrent
 
 str_esc = string_escape
@@ -770,14 +771,22 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                 return
         xxx = None
         if get_queue() or bot_is_paused():
-            xxx = await message.reply("`Adding To Queue`", quote=True)
+            xxx = await tg_gate.send_status_message(chat_id, message, "`Adding To Queue`", max_wait=2.0)
         name = get_filename(message)
         queue = get_queue()
         for item in queue.values():
             if name in item:
                 if xxx:
-                    return await xxx.edit("**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**")
-                return await message.reply("**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", quote=True)
+                    try:
+                        await tg_gate.execute(xxx.edit, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", max_retries=1, max_wait=2.0, raise_on_flood=False)
+                    except Exception:
+                        pass
+                    return
+                try:
+                    await tg_gate.execute(message.reply, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", quote=True, max_retries=1, max_wait=2.0, raise_on_flood=False)
+                except Exception:
+                    pass
+                return
         anilist = True
         cust_fil = cust_v = str()
         force_name = None
@@ -826,9 +835,15 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                 f"**Added To Queue ⏰, POS:** `{len(queue)-1}` \n`Please Wait , Encode will start soon`"
             )
             if xxx:
-                await xxx.edit(text)
-            else:
-                await message.reply(text, quote=True)
+                try:
+                    await tg_gate.execute(xxx.edit, text, max_retries=1, max_wait=2.0, raise_on_flood=False)
+                except Exception:
+                    pass
+            elif tg_gate.get_flood_wait_remaining() == 0:
+                try:
+                    await tg_gate.execute(message.reply, text, quote=True, max_retries=1, max_wait=2.0, raise_on_flood=False)
+                except Exception:
+                    pass
         await add_multi(message, args, sender_id, flag)
         return
     except BaseException:

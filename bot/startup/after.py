@@ -78,6 +78,12 @@ async def on_termination():
 
 async def something():
     while True:
+        from bot.utils.tg_gate import tg_gate
+        rem = tg_gate.get_flood_wait_remaining()
+        if rem > 0:
+            await asyncio.sleep(min(rem, 15.0))
+            continue
+
         from bot.workers.auto.transcode import get_next_processable_job
 
         q_id, _ = get_next_processable_job(_bot.queue)

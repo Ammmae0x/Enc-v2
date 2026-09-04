@@ -209,9 +209,13 @@ async def thing():
         sender_id, message = u_msg
         if not message:
             try:
-                message = await asyncio.wait_for(
-                    pyro.get_messages(chat_id, msg_id),
-                    timeout=8,
+                message = await tg_gate.execute(
+                    pyro.get_messages,
+                    chat_id,
+                    msg_id,
+                    max_retries=1,
+                    max_wait=5.0,
+                    raise_on_flood=False,
                 )
             except Exception:
                 message = None
@@ -236,24 +240,30 @@ async def thing():
                 await asyncio.sleep(2)
                 return
 
-        try:
-            if message:
-                msg_p = await message.reply("`Download Pending…`", quote=True)
-            else:
-                msg_p = await pyro.send_message(chat_id, "`Download Pending…`")
-        except Exception:
-            msg_p = await pyro.send_message(chat_id, "`Download Pending…`")
+        msg_p = await tg_gate.send_status_message(chat_id, message, "`Download Pending…`")
         message = msg_p if (einfo.uri or not message) else message
 
-        await asyncio.sleep(2)
-        try:
-            msg_t = await tele.edit_message(
-                chat_id, msg_p.id, "`Waiting for download handler…`"
-            )
-            ejob.id = _id = f"{msg_t.chat_id}:{msg_t.id}"
-        except Exception:
-            ejob.id = _id = f"{chat_id}:{msg_p.id}"
-            msg_t = msg_p
+        if msg_p:
+            await asyncio.sleep(2)
+            try:
+                msg_t = await tg_gate.execute(
+                    tele.edit_message,
+                    chat_id,
+                    msg_p.id,
+                    "`Waiting for download handler…`",
+                    max_retries=1,
+                    max_wait=5.0,
+                    raise_on_flood=False,
+                )
+                if not msg_t:
+                    msg_t = msg_p
+                ejob.id = _id = f"{msg_t.chat_id}:{msg_t.id}"
+            except Exception:
+                ejob.id = _id = f"{chat_id}:{msg_p.id}"
+                msg_t = msg_p
+        else:
+            msg_t = None
+            ejob.id = _id = f"{chat_id}:{msg_id}"
         sender_id_num = sender_id
         if not sender_id_num or str(sender_id_num).startswith("-100"):
             sender_id_num = 777000
@@ -283,17 +293,25 @@ async def thing():
         op = None
         if chat_id == log_channel:
             try:
-                await tele.send_message(
+                await tg_gate.execute(
+                    tele.send_message,
                     log_channel,
                     "**#WARNING: Logging disabled!**\nReason: `Encoding in log_channel`",
+                    max_retries=1,
+                    max_wait=5.0,
+                    raise_on_flood=False,
                 )
             except Exception:
                 pass
         elif log_channel:
             try:
-                op = await tele.send_message(
+                op = await tg_gate.execute(
+                    tele.send_message,
                     log_channel,
                     f"[{sender.first_name}](tg://user?id={sender_id_num}) `Currently Downloading A Video…`",
+                    max_retries=1,
+                    max_wait=5.0,
+                    raise_on_flood=False,
                 )
             except Exception:
                 op = None
@@ -310,10 +328,19 @@ async def thing():
                 raise (AlreadyDl)
 
             sdt = time.time()
-            try:
-                await tele.edit_message(chat_id, msg_p.id, "`Starting download…`")
-            except Exception:
-                pass
+            if msg_p:
+                try:
+                    await tg_gate.execute(
+                        tele.edit_message,
+                        chat_id,
+                        msg_p.id,
+                        "`Starting download…`",
+                        max_retries=1,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                    )
+                except Exception:
+                    pass
             download = downloader(
                 sender_id_num, op, _id, uri=einfo.uri, dl_info=True, qbit=einfo.qbit
             )
@@ -346,14 +373,27 @@ async def thing():
             dl = download.path
         except AlreadyDl:
             einfo.cached_dl = True
-            msg_r = await reply_message(msg_p, "`Waiting for caching to complete.`")
+            msg_r = None
+            if msg_p or message:
+                try:
+                    msg_r = await reply_message(msg_p or message, "`Waiting for caching to complete.`")
+                except Exception:
+                    pass
             sdt = time.time()
             download = ejob.prev_dl_client
             dl = download.path if download else dl
             rslt = await get_cached(dl, sender, sender_id_num, msg_t, op)
-            await msg_r.delete()
+            if msg_r:
+                try:
+                    await msg_r.delete()
+                except Exception:
+                    pass
             if rslt is False:
-                await msg_p.delete()
+                if msg_p:
+                    try:
+                        await msg_p.delete()
+                    except Exception:
+                        pass
                 await op.delete() if op else None
                 return
         except Exception:
@@ -392,12 +432,19 @@ async def thing():
             pass
         else:
             einfo.previous = c_n
-            for x in ("!", ":", ";", "-", " "):
-                c_n = c_n.replace(x, "_")
-            await op.reply("#" + c_n) if op else None
-            await msg_p.reply("#" + c_n) if log_channel == chat_id else None
+            if op:
+                try:
+                    await tg_gate.execute(op.reply, "#" + c_n, max_retries=1, max_wait=3.0, raise_on_flood=False)
+                except Exception:
+                    pass
+            if msg_p and log_channel == chat_id:
+                try:
+                    await tg_gate.execute(msg_p.reply, "#" + c_n, max_retries=1, max_wait=3.0, raise_on_flood=False)
+                except Exception:
+                    pass
         if einfo.uri and conf.DUMP_LEECH is True:
-            asyncio.create_task(dumpdl(dl, name, thumb2, msg_t.chat_id, message))
+            target_chat_id = msg_t.chat_id if (msg_t and hasattr(msg_t, "chat_id")) else chat_id
+            asyncio.create_task(dumpdl(dl, name, thumb2, target_chat_id, message))
         if ejob.jobs() > 1:
             await cache_dl(cached=True)
             ejob.prev_dl_client = download
@@ -418,7 +465,8 @@ async def thing():
             try:
                 if op:
                     await op.edit(f"`Input validation failed: {val_err}`")
-                await msg_p.edit(f"`Input validation failed: {val_err}`")
+                if msg_p:
+                    await msg_p.edit(f"`Input validation failed: {val_err}`")
             except Exception:
                 pass
             skip(queue_id)
@@ -436,17 +484,18 @@ async def thing():
         await encode.start(cmd)
         await encode.callback(dl, out, msg_t, sender_id, stime=_set)
         stdout, stderr = await encode.await_completion()
-        await report_encode_status(
-            encode.process,
-            _id,
-            stderr,
-            msg_t,
-            sender_id,
-            out,
-            log_msg=op,
-            stdout=stdout,
-            exe_prefix=ffmpeg.split(maxsplit=1)[0],
-        )
+        if msg_t or op:
+            await report_encode_status(
+                encode.process,
+                _id,
+                stderr,
+                msg_t,
+                sender_id,
+                out,
+                log_msg=op,
+                stdout=stdout,
+                exe_prefix=ffmpeg.split(maxsplit=1)[0],
+            )
         if encode.process.returncode != 0:
             # Classify the FFmpeg error for diagnostics
             stderr_text = encode.get_stderr_text() if hasattr(encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
@@ -476,7 +525,8 @@ async def thing():
             try:
                 if op:
                     await op.edit(f"`Output validation failed: {out_err}`")
-                await msg_p.edit(f"`Output validation failed: {out_err}`")
+                if msg_p:
+                    await msg_p.edit(f"`Output validation failed: {out_err}`")
             except Exception:
                 pass
             s_remove(out)
@@ -487,7 +537,10 @@ async def thing():
             return
 
         await asyncio.sleep(3)
-        await enpause(msg_p)
+        if msg_p:
+            await enpause(msg_p)
+        elif message:
+            await enpause(message)
 
         mux_args = None
         if file_exists(mux_file):
@@ -516,16 +569,17 @@ async def thing():
             encode = encoder(_id, event=msg_t)
             await encode.start(cmd)
             stderr = (await encode.await_completion())[1]
-            await report_encode_status(
-                encode.process,
-                _id,
-                stderr,
-                msg_t,
-                sender_id,
-                out,
-                _is="Muxing",
-                log_msg=op,
-            )
+            if msg_t or op:
+                await report_encode_status(
+                    encode.process,
+                    _id,
+                    stderr,
+                    msg_t,
+                    sender_id,
+                    out,
+                    _is="Muxing",
+                    log_msg=op,
+                )
             if encode.process.returncode != 0:
                 mux_stderr_text = encode.get_stderr_text() if hasattr(encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
                 mux_err_type, mux_err_detail = _classify_stderr(mux_stderr_text)
@@ -556,7 +610,8 @@ async def thing():
             try:
                 if op:
                     await op.edit(f"`Final output validation failed: {final_err}`")
-                await msg_p.edit(f"`Final output validation failed: {final_err}`")
+                if msg_p:
+                    await msg_p.edit(f"`Final output validation failed: {final_err}`")
             except Exception:
                 pass
             s_remove(out)
@@ -581,9 +636,10 @@ async def thing():
         await op.edit(f"`Uploading…` `{out}`") if op else None
 
         # --- Multi-destination upload via coordinator ---
+        target_chat_id = msg_t.chat_id if (msg_t and hasattr(msg_t, "chat_id")) else chat_id
         upload_stage = await upload_to_all(
             filepath=out,
-            chat_id=msg_t.chat_id,
+            chat_id=target_chat_id,
             reply_msg=msg_p,
             thumb=thumb2,
             caption=pcap,
@@ -600,7 +656,8 @@ async def thing():
         if tg_result and not tg_result.success and tg_result.error == "Upload was cancelled":
             # Preserve original cancellation behavior
             m = f"`Upload of {out} was cancelled!`"
-            await msg_p.edit(m)
+            if msg_p:
+                await msg_p.edit(m)
             if op:
                 await op.edit(m)
             skip(queue_id)
@@ -627,7 +684,8 @@ async def thing():
             _err_detail = "; ".join(_errors) if _errors else "unknown"
             LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
             try:
-                await msg_p.edit(f"`Upload failed: {_err_detail}`")
+                if msg_p:
+                    await msg_p.edit(f"`Upload failed: {_err_detail}`")
                 if op:
                     await op.edit(f"`Upload failed: {_err_detail}`")
             except Exception:
@@ -639,10 +697,21 @@ async def thing():
             s_remove(thumb2, out)
             return
 
-        await msg_p.delete()
-        await op.delete() if op else None
-        if up:
-            await up.copy(chat_id=log_channel) if op else None
+        if msg_p:
+            try:
+                await msg_p.delete()
+            except Exception:
+                pass
+        if op:
+            try:
+                await op.delete()
+            except Exception:
+                pass
+        if up and op:
+            try:
+                await up.copy(chat_id=log_channel)
+            except Exception:
+                pass
 
         org_s = size_of(dl)
         out_s = size_of(out)
@@ -668,8 +737,9 @@ async def thing():
                     )
                     if ss_items:
                         gallery_reply_id = up.id if hasattr(up, "id") else None
+                        target_chat = msg_t.chat_id if (msg_t and hasattr(msg_t, "chat_id")) else chat_id
                         gallery_res = await upload_screenshot_gallery(
-                            chat_id=msg_t.chat_id,
+                            chat_id=target_chat,
                             screenshot_items=ss_items,
                             reply_to_message_id=gallery_reply_id,
                             title=name,
@@ -701,24 +771,43 @@ async def thing():
         if mi:
             text += f"\n\nMediainfo: **[(Source)]({mi})**"
         if up:
-            mi_msg = await up.reply(
-                text,
-                disable_web_page_preview=True,
-                quote=True,
-            )
-            await mi_msg.copy(chat_id=log_channel) if op else None
+            try:
+                mi_msg = await tg_gate.execute(
+                    up.reply,
+                    text,
+                    disable_web_page_preview=True,
+                    quote=True,
+                    max_retries=2,
+                )
+                if mi_msg and op:
+                    try:
+                        await mi_msg.copy(chat_id=log_channel)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
 
-            st_msg = await up.reply(
-                f"**Encode Stats:**\n\nOriginal Size: "
-                f"`{hbs(org_s)}`\nEncoded Size: `{hbs(out_s)}`\n"
-                f"Encoded Percentage: `{per}`\n\n"
-                f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
-                f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{remote_info}",
-                disable_web_page_preview=True,
-                quote=True,
-            )
-            await st_msg.copy(chat_id=log_channel) if op else None
-            await forward_task
+            try:
+                st_msg = await tg_gate.execute(
+                    up.reply,
+                    f"**Encode Stats:**\n\nOriginal Size: "
+                    f"`{hbs(org_s)}`\nEncoded Size: `{hbs(out_s)}`\n"
+                    f"Encoded Percentage: `{per}`\n\n"
+                    f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
+                    f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{remote_info}",
+                    disable_web_page_preview=True,
+                    quote=True,
+                    max_retries=2,
+                )
+                if st_msg and op:
+                    try:
+                        await st_msg.copy(chat_id=log_channel)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            if forward_task:
+                await forward_task
         else:
             # Remote-only mode: log stats to LOG_CHANNEL via op if available
             if op:
@@ -746,8 +835,9 @@ async def thing():
         _tb_str = _tb.format_exc()
         await logger(Exception)
         # Classify error: only pause on truly critical/fatal errors.
-        # For transient errors (network, Telegram API, etc.) skip the job and continue.
+        # For transient errors (network, etc.) skip the job and continue.
         _exc_lower = str(_exc).lower()
+        _is_flood = any(x in _exc_lower for x in ['floodwait', 'flood_wait', 'flood'])
         _critical = any(x in _exc_lower for x in [
             'pickle', 'database', 'mongodb',
             'permission denied', 'memoryerror',
@@ -769,10 +859,14 @@ async def thing():
             # Update queue state — guard against variables not yet defined
             _q_id = queue_id if 'queue_id' in dir() else None
             _e_id = _id if '_id' in dir() else None
-            if _q_id is not None:
-                skip(_q_id)
-            if 'einfo' in dir() and einfo.select is not None:
-                mark_file_as_done(einfo.select, _q_id)
+            if _is_flood:
+                # Do NOT pop or drop the job on FloodWait! Keep it in the queue.
+                LOGS.warning(f"[thing] Preserving queue job {_q_id} due to Telegram rate limiting: {_exc}")
+            else:
+                if _q_id is not None:
+                    skip(_q_id)
+                if 'einfo' in dir() and einfo.select is not None:
+                    mark_file_as_done(einfo.select, _q_id)
             if _e_id and 'e_cancel' in dir():
                 e_cancel().pop(_e_id)
             await save2db()

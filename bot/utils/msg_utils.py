@@ -95,7 +95,8 @@ async def get_cached(dl: str, sender, user: int, e, op):
         dl_check = Path(dl)
         dl_check2 = Path(dl + ".temp")
         if dl_check.is_file():
-            await e.edit("`Using cached download…`")
+            if e:
+                await e.edit("`Using cached download…`")
             if op:
                 await op.edit("`Using cached download…`")
             await asyncio.sleep(3)
@@ -105,7 +106,8 @@ async def get_cached(dl: str, sender, user: int, e, op):
             while dl_check2.is_file():
                 try:
                     false_prog = "..." if len(false_prog) > 20 else false_prog
-                    await e.edit("`" + prog_msg + false_prog + "`")
+                    if e:
+                        await e.edit("`" + prog_msg + false_prog + "`")
                     if op:
                         await asyncio.sleep(3)
                         await op.edit(
@@ -116,8 +118,8 @@ async def get_cached(dl: str, sender, user: int, e, op):
                 except errors.rpcerrorlist.MessageNotModifiedError:
                     await asyncio.sleep(15)
                     continue
-                except errors.FloodWaitError as e:
-                    await asyncio.sleep(e.seconds)
+                except errors.FloodWaitError as e_err:
+                    await asyncio.sleep(e_err.seconds)
                     continue
         # CACHE_QUEUE.clear()
         _bot.cached = False
@@ -126,7 +128,8 @@ async def get_cached(dl: str, sender, user: int, e, op):
         return True
     except Exception:
         await logger(Exception)
-        await e.edit("`Using cached download failed\nRe-downloading…`")
+        if e:
+            await e.edit("`Using cached download failed\nRe-downloading…`")
         if op:
             await op.edit("`Using cached download failed\nRe-downloading…`")
         # CACHE_QUEUE.clear()
@@ -297,6 +300,8 @@ async def report_encode_status(
     exe_prefix="ffmpeg",
 ):
     _dir, file = os.path.split(file)
+    if not msg and not log_msg:
+        return
     if msg_2_delete:
         await msg_2_delete.delete()
     cancelled = None
@@ -325,7 +330,7 @@ async def report_encode_status(
                     reply += f"by {canceller.mention()}."
         else:
             reply += f"Failed. {enmoji2()}\nLogs available below."
-            if _bot.report_failed_enc and user:
+            if _bot.report_failed_enc and user and msg:
                 reportee = int(conf.OWNER.split()[0])
                 chat = msg.chat_id if not pyro_msg else msg.chat.id
                 if reportee == int(chat):
@@ -334,11 +339,12 @@ async def report_encode_status(
         reply += "!"
         if reportee:
             report = await tele.send_message(reportee, reply)
-        if not pyro_msg:
-            await msg.edit(reply, buttons=None)
-        else:
-            await msg.edit(reply)
-        await asyncio.sleep(3)
+        if msg:
+            if not pyro_msg:
+                await msg.edit(reply, buttons=None)
+            else:
+                await msg.edit(reply)
+            await asyncio.sleep(3)
 
         if log_msg:
             await log_msg.edit(reply, buttons=None)
@@ -347,7 +353,7 @@ async def report_encode_status(
             er += "\n" + out
         error = None
         msg_2_delete = msg_2_delete or msg
-        if len(er) > 4095 and not cancelled:
+        if len(er) > 4095 and not cancelled and msg_2_delete:
             out_file = f"{exe_prefix}_error.txt"
             await asyncio.to_thread(_write_file, out_file, er)
             error = await msg_2_delete.reply(
@@ -355,9 +361,9 @@ async def report_encode_status(
                 force_document=True,
             )
             s_remove(out_file)
-        elif not cancelled and er:
+        elif not cancelled and er and msg:
             error = await msg.reply(f"`{er}`")
-        elif not cancelled:
+        elif not cancelled and msg:
             error = await msg.reply("`Couldn't get ffmpeg error\ncheck logs.`")
             log(er)
         if error and log_msg:
@@ -369,13 +375,17 @@ async def report_encode_status(
         if file:
             reply += f"**of** `{file}`"
         reply += " **was successful!.**"
-        await msg.edit(reply)
-        await asyncio.sleep(3)
-        await log_msg.edit(reply, buttons=None) if log_msg else None
+        if msg:
+            await msg.edit(reply)
+            await asyncio.sleep(3)
+        if log_msg:
+            await log_msg.edit(reply, buttons=None)
     await asyncio.sleep(5)
 
 
 async def report_failed_download(download, msg, file, user=None):
+    if not msg:
+        return None
     pyro_msg = True if isinstance(msg, pyrogram.types.Message) else False
     reply = f"Download of `{file}` "
     if download.is_cancelled:

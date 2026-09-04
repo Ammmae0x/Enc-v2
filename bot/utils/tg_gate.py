@@ -36,6 +36,7 @@ class TelegramGate:
         self._flood_lock = asyncio.Lock()
         self._user_cache: Dict[int, Tuple[float, Any]] = {}
         self._me_cache: Dict[str, Tuple[float, Any]] = {}
+        self._last_flood_log_time = 0.0
         # Diagnostic metrics
         self._stats = {
             "total_requests": 0,
@@ -53,39 +54,75 @@ class TelegramGate:
         rem = self._flood_wait_until - time.time()
         return max(0.0, rem)
 
-    async def record_flood_wait(self, seconds: float):
+    def is_flooded(self) -> bool:
+        """Returns True if there is an active FloodWait cooldown."""
+        return self.get_flood_wait_remaining() > 0
+
+    async def record_flood_wait(self, seconds: float, method: str = "unknown"):
         """Record a FloodWait duration and coordinate cooldown across all workers."""
         if seconds <= 0:
             return
         self._stats["flood_waits_recorded"] += 1
+        now = time.time()
         async with self._flood_lock:
-            target = time.time() + seconds
+            target = now + seconds
             if target > self._flood_wait_until:
                 self._flood_wait_until = target
-                log(f"[TelegramGate] FloodWait cooldown registered: {seconds:.1f}s")
+                if now - self._last_flood_log_time >= 5.0 or (target - self._flood_wait_until) > 10.0:
+                    self._last_flood_log_time = now
+                    active_callers = self._max_concurrent - self._semaphore._value
+                    log(
+                        f"[telegram-gate] FloodWait detected: "
+                        f"method={method} wait={seconds:.0f}s active_callers={active_callers}"
+                    )
 
-    async def wait_if_flooded(self):
-        """Asynchronously wait if there is an active FloodWait cooldown."""
+    async def wait_if_flooded(self, max_wait: Optional[float] = None) -> bool:
+        """
+        Asynchronously wait if there is an active FloodWait cooldown.
+        If max_wait is provided and remaining cooldown exceeds max_wait, returns False
+        immediately without sleeping (allowing callers to skip optional operations).
+        Returns True if cooldown is 0 or was waited out.
+        """
         rem = self.get_flood_wait_remaining()
         if rem > 0:
-            log(f"[TelegramGate] Pausing request for active FloodWait cooldown ({rem:.1f}s remaining)...")
+            if max_wait is not None and rem > max_wait:
+                return False
+            now = time.time()
+            if now - self._last_flood_log_time >= 10.0:
+                self._last_flood_log_time = now
+                log(f"[telegram-gate] Pausing request for active FloodWait cooldown ({rem:.1f}s remaining)...")
             await asyncio.sleep(rem)
+        return True
 
     async def execute(
         self,
         func: Callable[..., Any],
         *args: Any,
         max_retries: int = 3,
+        max_wait: Optional[float] = None,
+        raise_on_flood: bool = True,
         **kwargs: Any,
     ) -> Any:
         """
         Execute a Telegram API callable through the concurrency semaphore and FloodWait gate.
         Automatically coordinates FloodWait responses and performs bounded retries.
         """
+        method_name = getattr(func, "__name__", str(func))
         attempt = 0
         while attempt < max_retries:
             attempt += 1
-            await self.wait_if_flooded()
+            can_proceed = await self.wait_if_flooded(max_wait=max_wait)
+            if not can_proceed:
+                rem = self.get_flood_wait_remaining()
+                if not raise_on_flood:
+                    return None
+                if pyro_errors:
+                    err = pyro_errors.FloodWait(value=int(rem))
+                    err.value = rem
+                    raise err
+                elif tele_errors:
+                    raise tele_errors.FloodWaitError(request=None, capture=int(rem))
+                return None
 
             try:
                 self._stats["total_requests"] += 1
@@ -97,8 +134,11 @@ class TelegramGate:
                 # 1. Pyrogram FloodWait
                 if pyro_errors and isinstance(e, pyro_errors.FloodWait):
                     wait_sec = float(e.value)
-                    log(f"[TelegramGate] Pyrogram FloodWait encountered: {wait_sec}s on attempt {attempt}/{max_retries}")
-                    await self.record_flood_wait(wait_sec)
+                    await self.record_flood_wait(wait_sec, method=method_name)
+                    if max_wait is not None and wait_sec > max_wait:
+                        if not raise_on_flood:
+                            return None
+                        raise
                     if attempt < max_retries:
                         await asyncio.sleep(wait_sec)
                         continue
@@ -107,8 +147,11 @@ class TelegramGate:
                 # 2. Telethon FloodWaitError
                 if tele_errors and isinstance(e, tele_errors.FloodWaitError):
                     wait_sec = float(e.seconds)
-                    log(f"[TelegramGate] Telethon FloodWaitError encountered: {wait_sec}s on attempt {attempt}/{max_retries}")
-                    await self.record_flood_wait(wait_sec)
+                    await self.record_flood_wait(wait_sec, method=method_name)
+                    if max_wait is not None and wait_sec > max_wait:
+                        if not raise_on_flood:
+                            return None
+                        raise
                     if attempt < max_retries:
                         await asyncio.sleep(wait_sec)
                         continue
@@ -128,6 +171,60 @@ class TelegramGate:
                 raise
 
         return None
+
+    async def send_status_message(
+        self,
+        chat_id: int,
+        message: Any = None,
+        text: str = "`Download Pending…`",
+        max_wait: float = 5.0,
+    ) -> Optional[Any]:
+        """
+        Safely sends an optional status message without triggering FloodWait storms.
+        If an active FloodWait cooldown exists or is encountered, records it and skips
+        the status notification rather than crashing or stalling the media job.
+        NEVER triggers an immediate fallback RPC upon FloodWait.
+        """
+        # 1. Check if global FloodWait is active
+        rem = self.get_flood_wait_remaining()
+        if rem > 0:
+            log(f"[telegram-gate] Skipping status message ('{text[:30]}') due to active FloodWait ({rem:.1f}s remaining)")
+            return None
+
+        # 2. Attempt reply if message object is available
+        if message and hasattr(message, "reply"):
+            try:
+                res = await self.execute(
+                    message.reply,
+                    text,
+                    quote=True,
+                    max_retries=1,
+                    max_wait=max_wait,
+                    raise_on_flood=False,
+                )
+                if res:
+                    return res
+            except Exception as e:
+                if (pyro_errors and isinstance(e, pyro_errors.FloodWait)) or (tele_errors and isinstance(e, tele_errors.FloodWaitError)):
+                    return None
+
+        # 3. If no message or reply failed due to non-FloodWait reason, check FloodWait again before fallback
+        if self.get_flood_wait_remaining() > 0:
+            return None
+
+        # 4. Fallback to pyro.send_message
+        try:
+            from bot import pyro
+            return await self.execute(
+                pyro.send_message,
+                chat_id,
+                text,
+                max_retries=1,
+                max_wait=max_wait,
+                raise_on_flood=False,
+            )
+        except Exception:
+            return None
 
     async def get_cached_user(self, client: Any, user_id: int, ttl: float = 300.0) -> Any:
         """Retrieve user entity with TTL caching to avoid duplicate get_users calls."""

@@ -361,6 +361,8 @@ class Downloader:
             return None
 
     async def progress_for_pyrogram(self, current, total, app, ud_type, message, start):
+        if not message:
+            return
         fin_str = enhearts()
         now = time.time()
         diff = now - start

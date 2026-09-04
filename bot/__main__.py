@@ -13,6 +13,7 @@
 # License can be found in
 # <https://github.com/Nubuki-all/Enc/blob/main/License> .
 
+import inspect
 import itertools
 
 from pyrogram import filters
@@ -90,14 +91,19 @@ LOGS.info("Starting...")
 
 
 try:
-    tele.start(bot_token=conf.BOT_TOKEN)
-    tele.loop.run_until_complete(pyro.start())
+    res = tele.start(bot_token=conf.BOT_TOKEN)
+    if inspect.isawaitable(res):
+        tele.loop.run_until_complete(res)
+    res = pyro.start()
+    if inspect.isawaitable(res):
+        tele.loop.run_until_complete(res)
 except Exception as er:
     LOGS.info(er)
 
 
 ####### CMD FILTER ########
-me = tele.loop.run_until_complete(tele.get_me())
+res = tele.get_me()
+me = tele.loop.run_until_complete(res) if inspect.isawaitable(res) else res
 
 LOGS.info(f"@{me.username} is ready!")
 

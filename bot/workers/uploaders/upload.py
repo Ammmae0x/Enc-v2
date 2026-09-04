@@ -137,6 +137,8 @@ class Uploader:
     async def progress_for_pyrogram(
         self, current, total, app, ud_type, message, start, file_info
     ):
+        if not message or tg_gate.is_flooded():
+            return
         fin_str = enhearts()
         now = time.time()
         diff = now - start
@@ -144,7 +146,7 @@ class Uploader:
             app.stop_transmission()
             return
 
-        if (now - self._last_progress_edit >= 4.0 or current == total) and not self._progress_editing:
+        if (now - self._last_progress_edit >= 8.0 or current == total) and not self._progress_editing:
             self._progress_editing = True
             self._last_progress_edit = now
             try:
@@ -193,12 +195,18 @@ class Uploader:
                             message.edit_text,
                             text="{}\n{}".format(ud_type, tmp),
                             reply_markup=reply_markup,
+                            max_wait=1.0,
+                            raise_on_flood=False,
+                            max_retries=1,
                         )
                     else:
                         await tg_gate.execute(
                             message.edit_caption,
                             caption="{}\n{}".format(ud_type, tmp),
                             reply_markup=reply_markup,
+                            max_wait=1.0,
+                            raise_on_flood=False,
+                            max_retries=1,
                         )
                 except pyro_errors.FloodWait as e:
                     await tg_gate.record_flood_wait(e.value)

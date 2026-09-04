@@ -43,6 +43,7 @@ async def group_logger(
     if not (conf.LOG_CHANNEL and conf.LOGS_IN_CHANNEL):
         return
     try:
+        import sys
         if critical:
             pre = "CRITICAL ERROR"
         elif debug:
@@ -53,7 +54,20 @@ async def group_logger(
             pre = "ERROR"
         else:
             pre = "INFO"
-        trace = e or traceback.format_exc()
+        if isinstance(Exception, str) and not e:
+            e = Exception
+            Exception = None
+        if e:
+            trace = e
+        elif sys.exc_info()[0] is not None:
+            trace = traceback.format_exc()
+        elif Exception:
+            trace = str(Exception)
+        else:
+            trace = ""
+
+        if not trace or trace.strip() == "NoneType: None":
+            return
         msg = await tele.send_message(
             conf.LOG_CHANNEL,
             f"**#{pre}\n\n⛱️ Summary of what happened:**\n`{trace}`\n\n**To restict error messages to logs set the** `conf.LOGS_IN_CHANNEL` **env var to** `False`. {enmoji()}",
@@ -72,7 +86,23 @@ def log(
     warning: bool = False,
     logger=None,
 ):
-    trace = e or traceback.format_exc()
+    import sys
+    if isinstance(Exception, str) and not e:
+        e = Exception
+        Exception = None
+
+    if e:
+        trace = e
+    elif sys.exc_info()[0] is not None:
+        trace = traceback.format_exc()
+    elif Exception:
+        trace = str(Exception)
+    else:
+        trace = ""
+
+    if not trace or trace.strip() == "NoneType: None":
+        return
+
     logger = logger or get_logger_from_caller()
 
     if critical:
@@ -81,7 +111,7 @@ def log(
         logger.debug(trace)
     elif warning:
         logger.warning(trace)
-    elif error or not e:
+    elif error:
         logger.error(trace)
     else:
         logger.info(trace)

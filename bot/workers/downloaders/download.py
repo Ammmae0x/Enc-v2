@@ -361,7 +361,7 @@ class Downloader:
             return None
 
     async def progress_for_pyrogram(self, current, total, app, ud_type, message, start):
-        if not message:
+        if not message or tg_gate.is_flooded():
             return
         fin_str = enhearts()
         now = time.time()
@@ -370,7 +370,7 @@ class Downloader:
             app.stop_transmission()
             return
 
-        if (now - self._last_progress_edit >= 4.0 or current == total) and not self._progress_editing:
+        if (now - self._last_progress_edit >= 8.0 or current == total) and not self._progress_editing:
             self._progress_editing = True
             self._last_progress_edit = now
             try:
@@ -433,12 +433,18 @@ class Downloader:
                             message.edit_text,
                             text=dsp,
                             reply_markup=reply_markup,
+                            max_wait=1.0,
+                            raise_on_flood=False,
+                            max_retries=1,
                         )
                     else:
                         self.message = await tg_gate.execute(
                             message.edit_caption,
                             caption=dsp,
                             reply_markup=reply_markup,
+                            max_wait=1.0,
+                            raise_on_flood=False,
+                            max_retries=1,
                         )
                 except pyro_errors.FloodWait as e:
                     await tg_gate.record_flood_wait(e.value)

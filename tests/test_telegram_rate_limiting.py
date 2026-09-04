@@ -4,6 +4,7 @@ status message handling, and queue protection under high load.
 """
 
 import asyncio
+import logging
 import time
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch, mock_open
@@ -11,8 +12,10 @@ from pyrogram import errors as pyro_errors
 from telethon import errors as tele_errors
 
 from bot.config import _bot
+from bot.utils.log_utils import log
 from bot.utils.tg_gate import TelegramGate, tg_gate
 from bot.workers.auto.transcode import thing
+from bot.workers.downloaders.download import Downloader
 from bot.workers.uploaders.coordinator import UploadStageResult, UploadResult
 
 
@@ -232,3 +235,152 @@ async def test_active_floodwait_pauses_something_and_preserves_all_queued_jobs()
     assert q_key_1 in _bot.queue
     assert q_key_2 in _bot.queue
     assert len(_bot.queue) == 2
+
+
+# ============================================================================
+# Test E: Global FloodWait coordination across queued callers
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_global_floodwait_queuing_callers_observe_cooldown_without_calling_telegram():
+    """
+    Simulates:
+    - Caller A enters semaphore and triggers a 1669s FloodWait.
+    - Caller B and Caller C were queued waiting for the semaphore.
+    - When Caller A records the FloodWait and exits, Caller B and C acquire the
+      semaphore, observe the new cooldown inside the lock, and skip immediately.
+    - Telegram RPC is called EXACTLY ONCE (by Caller A), never by B or C!
+    """
+    gate = TelegramGate(max_concurrent=1)
+    rpc_call_count = 0
+
+    async def mock_tg_rpc():
+        nonlocal rpc_call_count
+        rpc_call_count += 1
+        if rpc_call_count == 1:
+            err = pyro_errors.FloodWait(value=1669)
+            raise err
+        return "unexpected_success"
+
+    # Launch 3 callers concurrently
+    tasks = [
+        gate.execute(mock_tg_rpc, max_retries=1, max_wait=2.0, raise_on_flood=False)
+        for _ in range(3)
+    ]
+    results = await asyncio.gather(*tasks)
+
+    # 1. All return None safely
+    assert results == [None, None, None]
+    # 2. Telegram RPC was called ONLY by Caller 1; Caller 2 and 3 did NOT call Telegram!
+    assert rpc_call_count == 1
+    # 3. Global cooldown is recorded
+    assert gate.get_flood_wait_remaining() > 1600
+
+
+# ============================================================================
+# Test F: NoneType logging elimination
+# ============================================================================
+
+def test_floodwait_logging_produces_no_nonetype_none(caplog):
+    """
+    Verifies that calling log() with string messages or during FloodWait
+    never outputs 'NoneType: None' to logger outputs.
+    """
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        # Call log with string message directly
+        log("[telegram-gate] FloodWait detected: method=messages.SendMessage wait=1669s active_callers=0")
+        log("[telegram-gate] Skipping status message ('Download Pending…') due to active FloodWait (1669.0s remaining)")
+        log("[telegram-gate] Pausing request for active FloodWait cooldown (1669.0s remaining)...")
+
+    # Assert that no log line contains "NoneType: None"
+    for record in caplog.records:
+        assert "NoneType: None" not in record.message
+        assert "NoneType: None" not in record.getMessage()
+
+    # Assert meaningful content was logged
+    assert any("[telegram-gate] FloodWait detected" in r.message for r in caplog.records)
+
+
+# ============================================================================
+# Test G: EditMessage throttling and FloodWait drop
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_progress_edit_throttling_and_floodwait_drop():
+    """
+    Verifies:
+    1. Rapid progress callbacks (30 rapid calls) are throttled to 8-second intervals.
+    2. When tg_gate is flooded, progress edits are immediately dropped without calling Telegram.
+    """
+    dl = Downloader(sender=12345)
+    mock_message = MagicMock()
+    mock_message.photo = False
+    mock_message.edit_text = AsyncMock()
+
+    app = MagicMock()
+    start = time.time() - 2.0
+
+    # Reset gate
+    tg_gate._flood_wait_until = 0.0
+
+    # Simulate 30 rapid chunks
+    for i in range(1, 31):
+        await dl.progress_for_pyrogram(
+            current=i * 1024 * 1024,
+            total=500 * 1024 * 1024,
+            app=app,
+            ud_type="Downloading",
+            message=mock_message,
+            start=start,
+        )
+
+    # Exactly 1 edit dispatched
+    assert mock_message.edit_text.call_count == 1
+
+    # Now simulate active FloodWait
+    await tg_gate.record_flood_wait(300.0)
+
+    # Subsequent progress chunks during FloodWait must NOT call edit_text
+    dl._last_progress_edit = 0.0  # reset timer
+    await dl.progress_for_pyrogram(
+        current=100 * 1024 * 1024,
+        total=500 * 1024 * 1024,
+        app=app,
+        ud_type="Downloading",
+        message=mock_message,
+        start=start,
+    )
+
+    # edit_text was NOT called again because gate is flooded!
+    assert mock_message.edit_text.call_count == 1
+    tg_gate._flood_wait_until = 0.0
+
+
+# ============================================================================
+# Test H: Recovery — Operations resume normally after cooldown expires
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_telegram_operations_resume_normally_after_cooldown_expires():
+    """
+    Verifies that after the FloodWait cooldown expires:
+    - is_flooded() becomes False
+    - tg_gate.execute() resumes executing Telegram calls normally
+    """
+    gate = TelegramGate(max_concurrent=2)
+    # Set a tiny cooldown of 0.05s
+    await gate.record_flood_wait(0.05)
+    assert gate.is_flooded() is True
+
+    # Sleep past the cooldown
+    await asyncio.sleep(0.07)
+    assert gate.is_flooded() is False
+    assert gate.get_flood_wait_remaining() == 0.0
+
+    # Dispatch normal call
+    mock_call = AsyncMock(return_value="recovered")
+    res = await gate.execute(mock_call)
+    assert res == "recovered"
+    assert mock_call.call_count == 1
+

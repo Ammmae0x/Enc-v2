@@ -58,6 +58,15 @@ async def test_uploader_upload_video_floodwait_retry_success():
     assert result is sent_video
     assert uploader.upload_error is None
     assert message.reply_video.call_count == 2
+    # Verify original upload parameters are strictly preserved across retries
+    call1_kwargs = message.reply_video.call_args_list[0].kwargs
+    call2_kwargs = message.reply_video.call_args_list[1].kwargs
+    assert call1_kwargs["video"] == call2_kwargs["video"] == "video.mp4"
+    assert call1_kwargs["caption"] == call2_kwargs["caption"] == "test_caption"
+    assert call1_kwargs["duration"] == call2_kwargs["duration"] == 100
+    assert call1_kwargs["width"] == call2_kwargs["width"] == 1920
+    assert call1_kwargs["height"] == call2_kwargs["height"] == 1080
+    assert call1_kwargs["supports_streaming"] == call2_kwargs["supports_streaming"] is True
     mock_record_fw.assert_called_once_with(1)
     mock_sleep.assert_called_once_with(2)
 

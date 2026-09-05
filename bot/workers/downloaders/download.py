@@ -323,7 +323,19 @@ class Downloader:
                 raise Exception(self.download_error)
             if tor_info[0].state == "metaDL":
                 st = time.time()
-                await e.edit_text("`Getting torrent's metadata. Please wait…`")
+                if e:
+                    try:
+                        edit_fn = getattr(e, "edit_text", getattr(e, "edit", None))
+                        if edit_fn:
+                            await tg_gate.execute(
+                                edit_fn,
+                                "`Getting torrent's metadata. Please wait…`",
+                                max_retries=1,
+                                max_wait=2.0,
+                                raise_on_flood=False,
+                            )
+                    except Exception:
+                        pass
                 while True:
                     tor_info = await sync_to_async(self.qb.torrents.info, tag=self.id)
                     if tor_info[0].state != "metaDL":

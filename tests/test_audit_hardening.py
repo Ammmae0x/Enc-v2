@@ -680,3 +680,145 @@ async def test_tg_gate_execute_media_group_does_not_block_control_plane():
     media_result = await media_task
     assert media_result == ["msg1", "msg2"]
 
+
+@pytest.mark.asyncio
+async def test_uploader_start_document_floodwait_retry_success():
+    """Verify start() document upload branch retries iteratively on FloodWait and succeeds."""
+    uploader = Uploader(sender=123, _id="test_doc_fw:1")
+    uploader.max_retries = 3
+    uploader.force_up_as_files = True
+
+    message = MagicMock()
+    reply = MagicMock()
+    reply.edit = AsyncMock()
+
+    sent_doc = MagicMock()
+    fw_err = FloodWait(value=2)
+    message.reply_document = AsyncMock(side_effect=[fw_err, sent_doc])
+
+    with patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
+         patch("bot.workers.uploaders.upload.tele.action"), \
+         patch("bot.workers.uploaders.upload.file_exists", return_value=True), \
+         patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock) as mock_record_fw, \
+         patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep, \
+         patch("bot.workers.uploaders.upload.decode"):
+
+        result = await uploader.start(
+            from_user_id=123,
+            filepath="sample.txt",
+            reply=reply,
+            thum="thumb.jpg",
+            caption="doc_caption",
+            message=message,
+        )
+
+    assert result is sent_doc
+    assert uploader.upload_error is None
+    assert message.reply_document.call_count == 2
+    mock_record_fw.assert_called_once_with(2)
+    mock_sleep.assert_called_once_with(3)
+
+
+@pytest.mark.asyncio
+async def test_uploader_upload_video_multi_step_floodwait_recovery():
+    """Verify upload_video handles multiple FloodWaits before succeeding within max_retries."""
+    uploader = Uploader(sender=123, _id="test_multi_fw:1")
+    uploader.max_retries = 3
+
+    message = MagicMock()
+    reply = MagicMock()
+    reply.edit = AsyncMock()
+
+    sent_video = MagicMock()
+    message.reply_video = AsyncMock(side_effect=[FloodWait(value=1), FloodWait(value=2), sent_video])
+
+    with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
+         patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
+         patch("bot.workers.uploaders.upload.tele.action"), \
+         patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock) as mock_record_fw, \
+         patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep, \
+         patch("bot.workers.uploaders.upload.decode"):
+
+        result = await uploader.upload_video(
+            caption="test_caption",
+            filepath="video.mp4",
+            fm="Folder info",
+            from_user_id=123,
+            message=message,
+            reply=reply,
+            thum="thumb.jpg",
+        )
+
+    assert result is sent_video
+    assert uploader.upload_error is None
+    assert message.reply_video.call_count == 3
+    assert mock_record_fw.call_count == 2
+    assert mock_sleep.call_count == 2
+    mock_sleep.assert_any_call(2)
+    mock_sleep.assert_any_call(3)
+
+
+@pytest.mark.asyncio
+async def test_uploader_upload_video_max_retries_one_bounded():
+    """Verify upload_video with max_retries=1 terminates immediately on first FloodWait without retrying."""
+    uploader = Uploader(sender=123, _id="test_one_retry:1")
+    uploader.max_retries = 1
+
+    message = MagicMock()
+    reply = MagicMock()
+    reply.edit = AsyncMock()
+    message.reply_video = AsyncMock(side_effect=FloodWait(value=5))
+
+    with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
+         patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
+         patch("bot.workers.uploaders.upload.tele.action"), \
+         patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock) as mock_record_fw, \
+         patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep, \
+         patch("bot.workers.uploaders.upload.decode"):
+
+        result = await uploader.upload_video(
+            caption="test_caption",
+            filepath="video.mp4",
+            fm="Folder info",
+            from_user_id=123,
+            message=message,
+            reply=reply,
+            thum="thumb.jpg",
+        )
+
+    assert result is None
+    assert "FloodWait exceeded max retries" in uploader.upload_error
+    assert message.reply_video.call_count == 1
+    mock_record_fw.assert_called_once_with(5)
+    # Must not have slept for retry since no retries remain
+    mock_sleep.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_tg_gate_execute_message_not_modified_safe():
+    """Verify tg_gate.execute gracefully catches and swallows Pyrogram MessageNotModified."""
+    from pyrogram.errors import MessageNotModified
+    from bot.utils.tg_gate import tg_gate
+
+    mock_edit = AsyncMock(side_effect=MessageNotModified())
+    res = await tg_gate.execute(mock_edit, "same_text")
+    assert res is None
+
+
+@pytest.mark.asyncio
+async def test_coordinator_empty_connection_reset_error_name():
+    """Verify coordinator reports ConnectionResetError even if exc has empty str representation."""
+    from bot.workers.uploaders.coordinator import _upload_telegram
+
+    with patch("bot.workers.uploaders.coordinator.TelegramUploader") as mock_up_cls:
+        mock_up = MagicMock()
+        mock_up.start = AsyncMock(side_effect=ConnectionResetError())
+        mock_up.is_cancelled = False
+        mock_up_cls.return_value = mock_up
+
+        res = await _upload_telegram("video.mp4", 123, MagicMock(), "thumb.jpg", "cap", MagicMock(), 123, "id1")
+        assert res.success is False
+        assert res.state == "FAILED"
+        assert res.error == "ConnectionResetError"
+
+

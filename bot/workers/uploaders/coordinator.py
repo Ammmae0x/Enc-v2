@@ -184,7 +184,7 @@ async def _upload_telegram(
             message=up,
         )
     except Exception as exc:
-        _err_str = str(exc)
+        _err_str = str(exc) or type(exc).__name__
         LOGS.error(f"[coordinator] TELEGRAM UPLOAD FAILED | {_err_str}")
         return UploadResult(
             destination="telegram",
@@ -214,7 +214,7 @@ async def _upload_turbo(
             retryable=res.retryable,
         )
     except Exception as exc:
-        _err_str = str(exc)
+        _err_str = str(exc) or type(exc).__name__
         LOGS.error(f"[coordinator] TURBO DIRECT UPLOAD EXCEPTION | {_err_str}")
         return UploadResult(
             destination="turbo",

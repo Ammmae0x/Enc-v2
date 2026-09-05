@@ -24,6 +24,7 @@ from bot.utils.db_utils import save2db
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
     bc_msg,
+    edit_message,
     enpause,
     get_cached,
     reply_message,
@@ -352,11 +353,15 @@ async def thing():
                 f_msg = await report_failed_download(download, msg_p, name, sender_id_num)
                 if op:
                     try:
-                        await pyro.edit_message_text(
+                        await tg_gate.execute(
+                            pyro.edit_message_text,
                             log_channel,
                             op.id,
                             f"[{sender.first_name}'s](tg://user?id={sender_id_num}) "
                             + f_msg.text.markdown,
+                            max_retries=1,
+                            max_wait=5.0,
+                            raise_on_flood=False,
                         )
                     except Exception:
                         pass
@@ -464,9 +469,9 @@ async def thing():
             LOGS.error(f"[thing] Input validation failed: {val_err}")
             try:
                 if op:
-                    await op.edit(f"`Input validation failed: {val_err}`")
+                    await edit_message(op, f"`Input validation failed: {val_err}`")
                 if msg_p:
-                    await msg_p.edit(f"`Input validation failed: {val_err}`")
+                    await edit_message(msg_p, f"`Input validation failed: {val_err}`")
             except Exception:
                 pass
             skip(queue_id)
@@ -524,9 +529,9 @@ async def thing():
                 LOGS.error(f"[thing] FFmpeg stderr tail: {stderr_summary}")
             try:
                 if op:
-                    await op.edit(f"`Output validation failed: {out_err}`")
+                    await edit_message(op, f"`Output validation failed: {out_err}`")
                 if msg_p:
-                    await msg_p.edit(f"`Output validation failed: {out_err}`")
+                    await edit_message(msg_p, f"`Output validation failed: {out_err}`")
             except Exception:
                 pass
             s_remove(out)
@@ -609,9 +614,9 @@ async def thing():
             LOGS.error(f"[thing] FINAL OUTPUT VALIDATION FAILED: {final_err}")
             try:
                 if op:
-                    await op.edit(f"`Final output validation failed: {final_err}`")
+                    await edit_message(op, f"`Final output validation failed: {final_err}`")
                 if msg_p:
-                    await msg_p.edit(f"`Final output validation failed: {final_err}`")
+                    await edit_message(msg_p, f"`Final output validation failed: {final_err}`")
             except Exception:
                 pass
             s_remove(out)
@@ -633,7 +638,7 @@ async def thing():
             direct=n,
             p_file=param_file,
         )
-        await op.edit(f"`Uploading…` `{out}`") if op else None
+        await edit_message(op, f"`Uploading…` `{out}`") if op else None
 
         # --- Multi-destination upload via coordinator ---
         target_chat_id = msg_t.chat_id if (msg_t and hasattr(msg_t, "chat_id")) else chat_id
@@ -657,9 +662,9 @@ async def thing():
             # Preserve original cancellation behavior
             m = f"`Upload of {out} was cancelled!`"
             if msg_p:
-                await msg_p.edit(m)
+                await edit_message(msg_p, m)
             if op:
-                await op.edit(m)
+                await edit_message(op, m)
             skip(queue_id)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
@@ -685,9 +690,9 @@ async def thing():
             LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
             try:
                 if msg_p:
-                    await msg_p.edit(f"`Upload failed: {_err_detail}`")
+                    await edit_message(msg_p, f"`Upload failed: {_err_detail}`")
                 if op:
-                    await op.edit(f"`Upload failed: {_err_detail}`")
+                    await edit_message(op, f"`Upload failed: {_err_detail}`")
             except Exception:
                 pass
             skip(queue_id)
@@ -819,7 +824,14 @@ async def thing():
                         f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
                         f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{remote_info}"
                     )
-                    await op.reply(_stats_text, disable_web_page_preview=True)
+                    await tg_gate.execute(
+                        op.reply,
+                        _stats_text,
+                        disable_web_page_preview=True,
+                        max_retries=2,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                    )
                 except Exception:
                     pass
 

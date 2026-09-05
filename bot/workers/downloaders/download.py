@@ -158,15 +158,19 @@ class Downloader:
                     else f"User `{self.sender}`"
                 )
                 if message:
-                    await message.edit(
+                    await tg_gate.execute(
+                        message.edit,
                         f"`{msg} sent by` {sender_mention}\n" + dl_info,
                         reply_markup=reply_markup,
+                        max_retries=1,
+                        max_wait=5.0,
+                        raise_on_flood=False,
                     )
                     self.lm = message
             except Exception:
                 await logger(Exception)
 
-    async def start(self, dl, file, message="", e="", select=None):
+    async def start(self, dl, file, message="", e="", select=None, attempt=1):
         try:
             self.file_name = dl
             self.register()
@@ -188,7 +192,13 @@ class Downloader:
                     media_mssg = "`Downloading a video…`"
                 if e:
                     try:
-                        await e.edit(media_mssg)
+                        await tg_gate.execute(
+                            e.edit,
+                            media_mssg,
+                            max_retries=1,
+                            max_wait=3.0,
+                            raise_on_flood=False,
+                        )
                     except Exception:
                         pass
                 LOGS.info(f"[download] Starting Telegram media download | file={os.path.basename(dl)}")
@@ -233,20 +243,26 @@ class Downloader:
 
         except pyro_errors.FloodWait as err:
             await tg_gate.record_flood_wait(err.value)
-            await asyncio.sleep(err.value)
-            if e:
+            max_retries = getattr(self, "max_retries", 3) or 3
+            if attempt < max_retries:
+                await asyncio.sleep(err.value)
+                if e:
+                    try:
+                        await tg_gate.execute(
+                            e.edit,
+                            f"`Failed: FloodWait error {enmoji2()}\nRetrying in 10 seconds…`",
+                        )
+                    except Exception:
+                        pass
+                await asyncio.sleep(10)
                 try:
-                    await tg_gate.execute(
-                        e.edit,
-                        f"`Failed: FloodWait error {enmoji2()}\nRetrying in 10 seconds…`",
-                    )
+                    dl_task = await self.start(dl, file, message, e, select=select, attempt=attempt + 1)
+                    return dl_task
                 except Exception:
-                    pass
-            await asyncio.sleep(10)
-            try:
-                dl_task = await self.start(dl, file, message, e)
-                return dl_task
-            except Exception:
+                    self.un_register()
+                    return None
+            else:
+                self.download_error = f"FloodWait exceeded max retries: {err}"
                 self.un_register()
                 return None
 
@@ -795,10 +811,14 @@ class Downloader:
             reply_markup.extend(([more_button], [back_button]))
             reply_markup = InlineKeyboardMarkup(reply_markup)
             try:
-                await self.message.edit(
+                await tg_gate.execute(
+                    self.message.edit,
                     self.message.text.markdown + f"\n\n`Download has {msg}\n"
                     "To continue click back.`",
                     reply_markup=reply_markup,
+                    max_retries=1,
+                    max_wait=3.0,
+                    raise_on_flood=False,
                 )
             except Exception:
                 pass

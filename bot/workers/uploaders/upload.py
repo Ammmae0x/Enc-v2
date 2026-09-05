@@ -41,11 +41,11 @@ class Uploader:
             fm += f"\n**File:** `{os.path.split(filepath)[1]}`"
             if conf.UAV and not self.force_up_as_files:
                 s = await self.upload_video(
-                    caption, filepath, fm, from_user_id, message, reply, thum
+                    caption, filepath, fm, from_user_id, message, reply, thum, attempt=attempt
                 )
                 return s
 
-            max_retries = getattr(self, "max_retries", 3)
+            max_retries = getattr(self, "max_retries", 3) or 3
             curr_attempt = attempt
             while curr_attempt <= max_retries:
                 try:
@@ -103,7 +103,7 @@ class Uploader:
     async def upload_video(
         self, caption, filepath, fm, from_user_id, message, reply, thum, attempt=1
     ):
-        max_retries = getattr(self, "max_retries", 3)
+        max_retries = getattr(self, "max_retries", 3) or 3
         curr_attempt = attempt
         while curr_attempt <= max_retries:
             try:

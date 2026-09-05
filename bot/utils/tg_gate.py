@@ -184,10 +184,11 @@ class TelegramGate:
                     raise
 
                 # 3. Transient BadRequest / MessageNotModified
-                if pyro_errors and isinstance(e, pyro_errors.BadRequest):
-                    if "MESSAGE_NOT_MODIFIED" in str(e):
-                        return None
-                    raise
+                if pyro_errors and (
+                    (hasattr(pyro_errors, "MessageNotModified") and isinstance(e, pyro_errors.MessageNotModified))
+                    or (isinstance(e, pyro_errors.BadRequest) and "MESSAGE_NOT_MODIFIED" in str(e).upper())
+                ):
+                    return None
 
                 if tele_errors and isinstance(e, tele_errors.rpcerrorlist.MessageNotModifiedError):
                     return None

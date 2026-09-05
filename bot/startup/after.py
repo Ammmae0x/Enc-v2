@@ -12,6 +12,7 @@ from bot.utils.rss_utils import scheduler
 from bot.workers.auto.status import autostat
 from bot.workers.auto.transcode import thing
 
+from bot.utils.tg_gate import tg_gate
 from .before import entime, version_file
 
 
@@ -30,7 +31,15 @@ async def onrestart():
         else:
             return
         chat_id, msg_id = map(int, sys.argv[2].split(":"))
-        await pyro.edit_message_text(chat_id, msg_id, msg)
+        await tg_gate.execute(
+            pyro.edit_message_text,
+            chat_id,
+            msg_id,
+            msg,
+            max_retries=2,
+            max_wait=5.0,
+            raise_on_flood=False,
+        )
     except Exception:
         await logger(Exception)
 
@@ -39,20 +48,37 @@ async def onstart():
     try:
         for i in conf.OWNER.split():
             try:
-                await tele.send_message(int(i), f"**I'm {enquip()} {enmoji()}**")
+                await tg_gate.execute(
+                    tele.send_message,
+                    int(i),
+                    f"**I'm {enquip()} {enmoji()}**",
+                    max_retries=2,
+                    max_wait=5.0,
+                    raise_on_flood=False,
+                )
             except Exception:
                 pass
         if conf.LOG_CHANNEL:
-            me = await pyro.get_users("me")
-            await tele.send_message(
-                conf.LOG_CHANNEL, f"**{me.first_name} is {enquip()} {enmoji()}**"
+            me = await tg_gate.get_cached_user(pyro, "me")
+            first_name = me.first_name if me else "Bot"
+            await tg_gate.execute(
+                tele.send_message,
+                conf.LOG_CHANNEL,
+                f"**{first_name} is {enquip()} {enmoji()}**",
+                max_retries=2,
+                max_wait=5.0,
+                raise_on_flood=False,
             )
         dev = conf.DEV or conf.LOG_CHANNEL or int(conf.OWNER.split()[0])
         try:
-            await tele.send_message(
+            await tg_gate.execute(
+                tele.send_message,
                 dev,
                 f"**Aria2:** `{'Online' if _bot.sas else 'Offline/Not_ready'}`"
                 f"\n**Qbit:** `{'Online' if _bot.sqs else 'Offline/Not_ready'}`",
+                max_retries=2,
+                max_wait=5.0,
+                raise_on_flood=False,
             )
         except Exception:
             await logger(Exception)
@@ -64,11 +90,25 @@ async def on_termination():
     try:
         dead_msg = f"**I'm {enquip2()} {enmoji2()}**"
         if conf.LOG_CHANNEL:
-            await tele.send_message(conf.LOG_CHANNEL, dead_msg)
+            await tg_gate.execute(
+                tele.send_message,
+                conf.LOG_CHANNEL,
+                dead_msg,
+                max_retries=1,
+                max_wait=3.0,
+                raise_on_flood=False,
+            )
         else:
             for i in conf.OWNER.split():
                 try:
-                    await tele.send_message(int(i), dead_msg)
+                    await tg_gate.execute(
+                        tele.send_message,
+                        int(i),
+                        dead_msg,
+                        max_retries=1,
+                        max_wait=3.0,
+                        raise_on_flood=False,
+                    )
                 except Exception:
                     pass
     except Exception:

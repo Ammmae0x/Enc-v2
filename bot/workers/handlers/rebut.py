@@ -370,11 +370,11 @@ async def en_rename(event, args, client):
         up = await upload.start(event.chat_id, loc, e, thumb3, cap, message)
         if not upload.is_cancelled:
             if up:
-                await e.edit(f"`{__out}` __uploaded successfully.__")
+                await edit_message(e, f"`{__out}` __uploaded successfully.__")
             else:
-                await e.edit(f"`{__out}` __upload failed: {upload.upload_error or 'unknown error'}__")
+                await edit_message(e, f"`{__out}` __upload failed: {upload.upload_error or 'unknown error'}__")
         else:
-            await e.edit(f"__Upload of__ `{__out}` was cancelled.__")
+            await edit_message(e, f"__Upload of__ `{__out}` was cancelled.__")
         s_remove(thumb3, loc)
     except Exception:
         await logger(Exception)
@@ -658,11 +658,11 @@ async def en_mux(event, args, client):
         up = await upload.start(event.chat_id, loc, e, thumb3, cap, message)
         if not upload.is_cancelled:
             if up:
-                await e.edit(f"`{__out}` __uploaded successfully.__")
+                await edit_message(e, f"`{__out}` __uploaded successfully.__")
             else:
-                await e.edit(f"`{__out}` __upload failed: {upload.upload_error or 'unknown error'}__")
+                await edit_message(e, f"`{__out}` __upload failed: {upload.upload_error or 'unknown error'}__")
         else:
-            await e.edit(f"__Upload of__ `{__out}` __was cancelled.__")
+            await edit_message(e, f"__Upload of__ `{__out}` __was cancelled.__")
         if flags and up:
             if flag.c:
                 await try_delete(event)

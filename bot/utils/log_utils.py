@@ -68,9 +68,13 @@ async def group_logger(
 
         if not trace or trace.strip() == "NoneType: None":
             return
-        msg = await tele.send_message(
+        from bot.utils.tg_gate import tg_gate
+        msg = await tg_gate.execute(
+            tele.send_message,
             conf.LOG_CHANNEL,
             f"**#{pre}\n\n⛱️ Summary of what happened:**\n`{trace}`\n\n**To restict error messages to logs set the** `conf.LOGS_IN_CHANNEL` **env var to** `False`. {enmoji()}",
+            max_retries=1,
+            raise_on_flood=False,
         )
         return msg
     except Exception:

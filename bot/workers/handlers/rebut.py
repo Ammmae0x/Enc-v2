@@ -367,9 +367,12 @@ async def en_rename(event, args, client):
             direct=_forced,
         )
         upload = uploader(event.sender_id, d_id)
-        await upload.start(event.chat_id, loc, e, thumb3, cap, message)
+        up = await upload.start(event.chat_id, loc, e, thumb3, cap, message)
         if not upload.is_cancelled:
-            await e.edit(f"`{__out}` __uploaded successfully.__")
+            if up:
+                await e.edit(f"`{__out}` __uploaded successfully.__")
+            else:
+                await e.edit(f"`{__out}` __upload failed: {upload.upload_error or 'unknown error'}__")
         else:
             await e.edit(f"__Upload of__ `{__out}` was cancelled.__")
         s_remove(thumb3, loc)
@@ -654,10 +657,13 @@ async def en_mux(event, args, client):
         upload = uploader(user, u_id)
         up = await upload.start(event.chat_id, loc, e, thumb3, cap, message)
         if not upload.is_cancelled:
-            await e.edit(f"`{__out}` __uploaded successfully.__")
+            if up:
+                await e.edit(f"`{__out}` __uploaded successfully.__")
+            else:
+                await e.edit(f"`{__out}` __upload failed: {upload.upload_error or 'unknown error'}__")
         else:
             await e.edit(f"__Upload of__ `{__out}` __was cancelled.__")
-        if flags:
+        if flags and up:
             if flag.c:
                 await try_delete(event)
             if flag.du:
@@ -833,8 +839,13 @@ async def en_upload(event, args, client):
                             )
                             chain_msg = d_msg if d_msg else chain_msg
                             if not upload.is_cancelled:
-                                await ul.delete()
-                                _no = _no + 1
+                                if d_msg:
+                                    await ul.delete()
+                                    _no = _no + 1
+                                else:
+                                    arg.s or await ul.edit(
+                                        f"Uploading of `{name}` failed: {upload.upload_error or 'unknown error'}"
+                                    )
                             else:
                                 arg.s or await ul.edit(
                                     f"Uploading of `{name}` was cancelled."
@@ -877,14 +888,18 @@ async def en_upload(event, args, client):
                 cap = fname
                 file = out
             upload = uploader(_id=u_id)
-            await upload.start(event.chat_id, file, r, "thumb.jpg", f"`{cap}`", message)
+            up = await upload.start(event.chat_id, file, r, "thumb.jpg", f"`{cap}`", message)
             s_remove(file) if ext else None
             if not upload.is_cancelled:
-                (
-                    await edit_message(r, f"`{cap} uploaded successfully.`")
-                    if not arg.s
-                    else await r.delete()
-                )
+                if up:
+                    (
+                        await edit_message(r, f"`{cap} uploaded successfully.`")
+                        if not arg.s
+                        else await r.delete()
+                    )
+                else:
+                    _no = 0
+                    await edit_message(r, f"`Uploading of {cap} failed: {upload.upload_error or 'unknown error'}`")
             else:
                 _no = 0
                 await edit_message(r, f"`Uploading of {cap} has been cancelled.`")

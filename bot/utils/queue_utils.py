@@ -42,7 +42,13 @@ async def queue_status(event):
 
             if msg_ids_to_delete:
                 try:
-                    await pyro.delete_messages(event.chat_id, msg_ids_to_delete)
+                    await tg_gate.execute(
+                        pyro.delete_messages,
+                        event.chat_id,
+                        msg_ids_to_delete,
+                        max_retries=1,
+                        raise_on_flood=False,
+                    )
                 except Exception:
                     pass
                 for q_id in q_ids_to_remove:

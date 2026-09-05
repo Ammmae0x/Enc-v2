@@ -32,6 +32,7 @@ from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
     get_args,
     msg_sleep_delete,
+    reply_message,
     try_delete,
     user_is_allowed,
     user_is_owner,
@@ -81,14 +82,7 @@ async def listqueue(event, args, client, deletable=True):
     if not queue:
         await msg_sleep_delete(event, empty_queue_msg)
         return await try_delete(event) if deletable else None
-    if isinstance(event, Message):
-        event2 = await client.send_message(
-            event.chat.id,
-            lst_queue_msg,
-            reply_to=event.id,
-        )
-    else:
-        event2 = await event.reply(lst_queue_msg)
+    event2 = await reply_message(event, lst_queue_msg)
     await queue_status(event2)
     await asyncio.sleep(2)
 

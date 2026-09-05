@@ -21,14 +21,16 @@ async def dumpdl(dl, name, thum, user, message):
         fname = f"`{name}`"
         sticker = conf.FSTICKER or h_sticker
         if dump_:
-            message = await pyro.send_message(
-                dump_, "`🚨 Incoming! 🚨`\n\n" + await parse_dl(name)
+            message = await tg_gate.execute(
+                pyro.send_message,
+                dump_,
+                "`🚨 Incoming! 🚨`\n\n" + await parse_dl(name),
             )
             await asyncio.sleep(5)
-            reply = await message.reply(f"__Dumping:__\n {fname}__…__", quote=True)
+            reply = await tg_gate.execute(message.reply, f"__Dumping:__\n {fname}__…__", quote=True)
             user = dump_
         elif message:
-            reply = await message.reply(f"`Dumping` {fname}`…`", quote=True)
+            reply = await tg_gate.execute(message.reply, f"`Dumping` {fname}`…`", quote=True)
         await asyncio.sleep(2)
         if int(_dmp.stat().st_size) > 2126000000:
             dp = await reply.reply("**File too large to dump, Aborting…**", quote=True)
@@ -39,7 +41,10 @@ async def dumpdl(dl, name, thum, user, message):
             dp = await upload.start(user, dmp, reply, thum, fname, message)
 
             if not upload.is_cancelled:
-                f_reply = await reply.edit(f"{fname} __dumped successfully.__")
+                if dp is not None:
+                    f_reply = await reply.edit(f"{fname} __dumped successfully.__")
+                else:
+                    f_reply = await reply.edit(f"{fname} __dump failed: {upload.upload_error or 'unknown error'}__")
             else:
                 f_reply = await reply.edit(f"`Dumping of {fname} was cancelled.`")
         if conf.LOG_CHANNEL:

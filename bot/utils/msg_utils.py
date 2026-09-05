@@ -81,11 +81,11 @@ async def clean_old_message(e, pyro=False):
 
 async def try_delete(msg):
     try:
-        await msg.delete()
+        await tg_gate.execute(msg.delete, max_retries=1, raise_on_flood=False)
     except errors.rpcerrorlist.MessageDeleteForbiddenError:
-        await msg.reply(f"`{enquip3()}`")
+        await reply_message(msg, f"`{enquip3()}`")
     except pyro_errors.exceptions.forbidden_403.MessageDeleteForbidden:
-        await msg.reply(f"`{enquip3()}`", quote=True)
+        await reply_message(msg, f"`{enquip3()}`", quote=True)
     except Exception:
         await logger(Exception)
 
@@ -255,8 +255,9 @@ async def bc_msg(text, except_user=None, mlist=None):
 
     for u in owner_users:
         try:
-            e = await pyro.send_message(u, text)
-            mlist.append(e)
+            e = await tg_gate.execute(pyro.send_message, u, text, max_wait=3.0, raise_on_flood=False)
+            if e:
+                mlist.append(e)
         except Exception:
             log(Exception)
 
@@ -267,19 +268,24 @@ async def bc_msg(text, except_user=None, mlist=None):
 
     for u in temp_users:
         try:
-            e = await pyro.send_message(u, text)
-            mlist.append(e)
+            e = await tg_gate.execute(pyro.send_message, u, text, max_wait=3.0, raise_on_flood=False)
+            if e:
+                mlist.append(e)
         except Exception:
             pass
             # log(Exception)
 
     if conf.LOG_CHANNEL:
         try:
-            e = await pyro.send_message(
+            e = await tg_gate.execute(
+                pyro.send_message,
                 conf.LOG_CHANNEL,
                 text,
+                max_wait=3.0,
+                raise_on_flood=False,
             )
-            mlist.append(e)
+            if e:
+                mlist.append(e)
         except Exception:
             log(Exception)
     return mlist
@@ -319,15 +325,20 @@ async def report_encode_status(
             who_cancel = _bot.e_cancel.get(_id)
             who_cancel = _bot.e_cancel.get(log_id) if not who_cancel else who_cancel
             if who_cancel != user:
-                if who_cancel not in _user_cache:
-                    _user_cache[who_cancel] = await pyro.get_users(who_cancel)
-                canceller = _user_cache[who_cancel]
+                canceller = await tg_gate.get_cached_user(pyro, who_cancel)
+                if not canceller:
+                    canceller = _user_cache.get(who_cancel)
+                if canceller:
+                    _user_cache[who_cancel] = canceller
                 if not pyro_msg:
+                    first_n = getattr(canceller, "first_name", str(who_cancel)) if canceller else str(who_cancel)
+                    c_id = getattr(canceller, "id", who_cancel) if canceller else who_cancel
                     reply += (
-                        f" by [{canceller.first_name}.](tg://user?id={canceller.id})"
+                        f" by [{first_n}.](tg://user?id={c_id})"
                     )
                 else:
-                    reply += f"by {canceller.mention()}."
+                    mention_txt = canceller.mention() if canceller and hasattr(canceller, "mention") else f"User `{who_cancel}`"
+                    reply += f"by {mention_txt}."
         else:
             reply += f"Failed. {enmoji2()}\nLogs available below."
             if _bot.report_failed_enc and user and msg:
@@ -338,7 +349,7 @@ async def report_encode_status(
 
         reply += "!"
         if reportee:
-            report = await tele.send_message(reportee, reply)
+            report = await tg_gate.execute(tele.send_message, reportee, reply, max_retries=1, raise_on_flood=False)
         if msg:
             if not pyro_msg:
                 await msg.edit(reply, buttons=None)
@@ -405,8 +416,8 @@ async def report_failed_download(download, msg, file, user=None):
         reportee = int(conf.OWNER.split()[0])
         chat = msg.chat_id if not pyro_msg else msg.chat.id
         if not reportee == int(chat):
-            await tele.send_message(reportee, reply)
-    return await msg.edit(reply)
+            await tg_gate.execute(tele.send_message, reportee, reply, max_retries=1, raise_on_flood=False)
+    return await edit_message(msg, reply)
 
 
 async def msg_sleep_delete(message, text, edit=False, time=10, del_rep=False):

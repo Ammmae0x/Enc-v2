@@ -56,7 +56,7 @@ async def upload_screenshot_gallery(
             LOGS.info(
                 f"[gallery] Uploading screenshot album ({len(media_group)} items) to chat {chat_id}"
             )
-            album_messages = await tg_gate.execute(
+            album_messages = await tg_gate.execute_media_group(
                 pyro.send_media_group,
                 chat_id=chat_id,
                 media=media_group,

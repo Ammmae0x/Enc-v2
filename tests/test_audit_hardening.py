@@ -510,3 +510,164 @@ async def test_download_progress_null_message_safe():
         res2 = await downloader.progress_for_qbit()
         assert res2 is mock_tor
         mock_sleep2.assert_called_with(10)
+
+
+# ============================================================================
+# Final Review Hardening: Iterative Retries, HOL Prevention & Connection Reset
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_uploader_upload_video_iterative_not_recursive():
+    """Verify upload_video uses an iterative while loop and does not call self.upload_video recursively."""
+    uploader = Uploader(sender=123, _id="test_iter:1")
+    uploader.max_retries = 3
+
+    message = MagicMock()
+    reply = MagicMock()
+    reply.edit = AsyncMock()
+
+    sent_video = MagicMock()
+    fw_err = FloodWait(value=1)
+    message.reply_video = AsyncMock(side_effect=[fw_err, sent_video])
+
+    import inspect
+    stack_depths = []
+
+    original_reply_video = message.reply_video
+    async def track_depth(*args, **kwargs):
+        # Count frames of upload_video in current call stack
+        current_frame = inspect.currentframe()
+        depth = 0
+        while current_frame:
+            if current_frame.f_code.co_name == "upload_video":
+                depth += 1
+            current_frame = current_frame.f_back
+        stack_depths.append(depth)
+        return await original_reply_video(*args, **kwargs)
+
+    message.reply_video = AsyncMock(side_effect=track_depth)
+
+    with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
+         patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
+         patch("bot.workers.uploaders.upload.tele.action"), \
+         patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock), \
+         patch("asyncio.sleep", new_callable=AsyncMock), \
+         patch("bot.workers.uploaders.upload.decode"):
+
+        result = await uploader.upload_video(
+            caption="test_caption",
+            filepath="video.mp4",
+            fm="Folder info",
+            from_user_id=123,
+            message=message,
+            reply=reply,
+            thum="thumb.jpg",
+        )
+
+    assert result is sent_video
+    # Stack depth of upload_video must remain exactly 1 for all attempts (iterative, not recursive!)
+    assert len(stack_depths) == 2
+    assert all(d == 1 for d in stack_depths)
+
+
+@pytest.mark.asyncio
+async def test_uploader_upload_video_connection_reset_never_success():
+    """Verify that ConnectionResetError causes upload_video to fail safely and return None."""
+    uploader = Uploader(sender=123, _id="test_conn_reset:1")
+    uploader.max_retries = 3
+
+    message = MagicMock()
+    reply = MagicMock()
+    reply.edit = AsyncMock()
+    message.reply_video = AsyncMock(side_effect=ConnectionResetError("Connection reset by peer"))
+
+    with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
+         patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
+         patch("bot.workers.uploaders.upload.tele.action"), \
+         patch("bot.workers.uploaders.upload.decode"):
+
+        result = await uploader.upload_video(
+            caption="test_caption",
+            filepath="video.mp4",
+            fm="Folder info",
+            from_user_id=123,
+            message=message,
+            reply=reply,
+            thum="thumb.jpg",
+        )
+
+    assert result is None
+    assert uploader.upload_error is not None
+    assert "ConnectionResetError" in uploader.upload_error or "Connection reset by peer" in uploader.upload_error
+
+
+@pytest.mark.asyncio
+async def test_uploader_start_document_iterative_and_connection_reset():
+    """Verify start() document upload branch is iterative and handles ConnectionResetError safely."""
+    uploader = Uploader(sender=123, _id="test_doc_iter:1")
+    uploader.max_retries = 2
+    uploader.force_up_as_files = True
+
+    message = MagicMock()
+    reply = MagicMock()
+    reply.edit = AsyncMock()
+    message.reply_document = AsyncMock(side_effect=ConnectionResetError("Socket disconnected"))
+
+    with patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
+         patch("bot.workers.uploaders.upload.tele.action"), \
+         patch("bot.workers.uploaders.upload.file_exists", return_value=True), \
+         patch("bot.workers.uploaders.upload.decode"):
+
+        result = await uploader.start(
+            from_user_id=123,
+            filepath="sample.txt",
+            reply=reply,
+            thum="thumb.jpg",
+            caption="cap",
+            message=message,
+        )
+
+    assert result is None
+    assert "ConnectionResetError" in uploader.upload_error or "Socket disconnected" in uploader.upload_error
+
+
+@pytest.mark.asyncio
+async def test_tg_gate_execute_media_group_does_not_block_control_plane():
+    """
+    Verify that an album upload executing via execute_media_group occupies only the
+    media group semaphore, allowing ordinary control-plane calls to proceed immediately.
+    """
+    from bot.utils.tg_gate import TelegramGate
+    gate = TelegramGate(max_concurrent=1)
+
+    media_running = asyncio.Event()
+    release_media = asyncio.Event()
+    control_completed = False
+
+    async def slow_media_group_upload():
+        media_running.set()
+        await release_media.wait()
+        return ["msg1", "msg2"]
+
+    async def quick_control_plane_call():
+        nonlocal control_completed
+        await media_running.wait()
+        # This call must NOT wait for release_media, because it uses the control semaphore!
+        res = await gate.execute(AsyncMock(return_value="control_done"))
+        control_completed = True
+        return res
+
+    media_task = asyncio.create_task(gate.execute_media_group(slow_media_group_upload))
+    control_task = asyncio.create_task(quick_control_plane_call())
+
+    # Give control task time to execute while media group upload is stalled
+    await asyncio.sleep(0.05)
+    assert control_completed is True
+    control_result = await control_task
+    assert control_result == "control_done"
+
+    # Now release media group upload
+    release_media.set()
+    media_result = await media_task
+    assert media_result == ["msg1", "msg2"]
+

@@ -34,6 +34,7 @@ class TelegramGate:
     def __init__(self, max_concurrent: int = 2):
         self._max_concurrent = max_concurrent
         self._semaphore = asyncio.Semaphore(max_concurrent)
+        self._media_group_semaphore = asyncio.Semaphore(1)
         self._flood_wait_until = 0.0
         self._flood_lock = asyncio.Lock()
         self._user_cache: Dict[int, Tuple[float, Any]] = {}
@@ -105,6 +106,7 @@ class TelegramGate:
         max_retries: int = 3,
         max_wait: Optional[float] = None,
         raise_on_flood: bool = True,
+        semaphore: Optional[asyncio.Semaphore] = None,
         **kwargs: Any,
     ) -> Any:
         """
@@ -113,6 +115,7 @@ class TelegramGate:
         Guarantees that all queued callers observe FloodWait cooldowns before calling Telegram.
         """
         method_name = getattr(func, "__name__", str(func))
+        active_sem = semaphore or self._semaphore
         attempt = 0
         while attempt < max_retries:
             attempt += 1
@@ -134,7 +137,7 @@ class TelegramGate:
 
             try:
                 self._stats["total_requests"] += 1
-                async with self._semaphore:
+                async with active_sem:
                     # 2. In-semaphore check: another caller ahead of us may have hit FloodWait!
                     rem = self.get_flood_wait_remaining()
                     if rem > 0:
@@ -193,6 +196,31 @@ class TelegramGate:
                 raise
 
         return None
+
+    async def execute_media_group(
+        self,
+        func: Callable[..., Any],
+        *args: Any,
+        max_retries: int = 3,
+        max_wait: Optional[float] = None,
+        raise_on_flood: bool = True,
+        **kwargs: Any,
+    ) -> Any:
+        """
+        Execute media group (album) uploads through a dedicated media-group gate.
+        Protects against FloodWait and rate-limits concurrent album uploads without
+        occupying or blocking the small control-plane semaphore slots needed for
+        ordinary status messages and progress updates.
+        """
+        return await self.execute(
+            func,
+            *args,
+            max_retries=max_retries,
+            max_wait=max_wait,
+            raise_on_flood=raise_on_flood,
+            semaphore=self._media_group_semaphore,
+            **kwargs,
+        )
 
     async def send_status_message(
         self,

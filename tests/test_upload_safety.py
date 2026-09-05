@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from unittest.mock import patch, AsyncMock
+from unittest.mock import patch, AsyncMock, MagicMock
 
 from bot.config import conf
 from bot.workers.uploaders.turbo import upload_to_turbo_direct
@@ -213,3 +213,50 @@ async def test_turbo_fresh_file_handle_per_retry(start_server, temp_sample_file)
         # Both file handles are deterministically closed
         assert opened_handles[0].closed is True
         assert opened_handles[1].closed is True
+
+
+# ============================================================================
+# Telegram Upload Failure Reporting Safety Tests (ConnectionResetError)
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_dumpdl_failed_upload_never_reports_success():
+    """Verify dumpdl edits message with failure and never reports success when upload returns None."""
+    from bot.workers.uploaders.dump import dumpdl
+
+    mock_msg = AsyncMock()
+    mock_reply = AsyncMock()
+    mock_reply.chat.id = 123
+    mock_reply.id = 456
+    mock_reply.edit = AsyncMock()
+    mock_msg.reply = AsyncMock(return_value=mock_reply)
+
+    with patch("bot.workers.uploaders.dump.shutil.copy2"), \
+         patch("bot.workers.uploaders.dump.Path") as mock_path_cls, \
+         patch("bot.workers.uploaders.dump.uploader") as mock_uploader_cls, \
+         patch("bot.workers.uploaders.dump.s_remove"), \
+         patch("bot.workers.uploaders.dump.asyncio.sleep", new_callable=AsyncMock), \
+         patch("bot.workers.uploaders.dump.tg_gate.execute", new_callable=AsyncMock) as mock_exec:
+
+        mock_stat = MagicMock()
+        mock_stat.st_size = 1000
+        mock_path_inst = MagicMock()
+        mock_path_inst.stat.return_value = mock_stat
+        mock_path_cls.return_value = mock_path_inst
+
+        # Telegram upload fails with ConnectionResetError, returning None
+        mock_up_inst = MagicMock()
+        mock_up_inst.is_cancelled = False
+        mock_up_inst.upload_error = "ConnectionResetError: peer reset"
+        mock_up_inst.start = AsyncMock(return_value=None)
+        mock_uploader_cls.return_value = mock_up_inst
+        mock_exec.return_value = mock_reply
+
+        await dumpdl("test.mp4", "test.mp4", "thumb.jpg", 123, mock_msg)
+
+        # Must have edited reply with failure
+        mock_reply.edit.assert_called_once()
+        edit_text = mock_reply.edit.call_args[0][0]
+        assert "dump failed" in edit_text
+        assert "dumped successfully" not in edit_text
+

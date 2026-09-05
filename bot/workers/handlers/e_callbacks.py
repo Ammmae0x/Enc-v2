@@ -17,6 +17,7 @@ from bot.utils.bot_utils import get_queue, hbs, time_formatter, u_cancelled
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import clean_old_message, turn, user_is_owner
 from bot.utils.os_utils import file_exists, s_remove
+from bot.utils.tg_gate import tg_gate
 
 #######! ENCODE CALLBACK HANDLERS !#######
 
@@ -244,7 +245,7 @@ async def download_button_callback(client, callback_query):
                 "You're not allowed to do this!", show_alert=False
             )
         d.is_cancelled = True
-        d.canceller = await pyro.get_users(callback_query.from_user.id)
+        d.canceller = callback_query.from_user or await tg_gate.get_cached_user(pyro, callback_query.from_user.id)
         await callback_query.answer(
             "Cancelling download please wait…", show_alert=False
         )

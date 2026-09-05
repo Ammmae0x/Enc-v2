@@ -822,3 +822,70 @@ async def test_coordinator_empty_connection_reset_error_name():
         assert res.error == "ConnectionResetError"
 
 
+# ============================================================================
+# PLAN-03 / Uploader: No Recurring Chat Action Contexts During Media Uploads
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_uploader_upload_video_no_recurring_chat_action():
+    """Verify that upload_video() does NOT invoke tele.action() recurring chat action context."""
+    uploader = Uploader(sender=123, _id="test_no_tele_action:video")
+    message = MagicMock()
+    reply = MagicMock()
+    reply.edit = AsyncMock()
+    sent_video = MagicMock()
+    message.reply_video = AsyncMock(return_value=sent_video)
+
+    with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
+         patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
+         patch("bot.workers.uploaders.upload.tele.action") as mock_tele_action, \
+         patch("bot.workers.uploaders.upload.decode"):
+
+        result = await uploader.upload_video(
+            caption="test_caption",
+            filepath="video.mp4",
+            fm="Folder info",
+            from_user_id=123,
+            message=message,
+            reply=reply,
+            thum="thumb.jpg",
+        )
+
+    assert result is sent_video
+    assert uploader.upload_error is None
+    message.reply_video.assert_called_once()
+    mock_tele_action.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_uploader_start_document_no_recurring_chat_action():
+    """Verify that start() document upload does NOT invoke tele.action() recurring chat action context."""
+    uploader = Uploader(sender=123, _id="test_no_tele_action:document")
+    uploader.force_up_as_files = True
+    message = MagicMock()
+    reply = MagicMock()
+    reply.edit = AsyncMock()
+    sent_doc = MagicMock()
+    message.reply_document = AsyncMock(return_value=sent_doc)
+
+    with patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
+         patch("bot.workers.uploaders.upload.tele.action") as mock_tele_action, \
+         patch("bot.workers.uploaders.upload.file_exists", return_value=True), \
+         patch("bot.workers.uploaders.upload.decode"):
+
+        result = await uploader.start(
+            from_user_id=123,
+            filepath="sample.txt",
+            reply=reply,
+            thum="thumb.jpg",
+            caption="doc_caption",
+            message=message,
+        )
+
+    assert result is sent_doc
+    assert uploader.upload_error is None
+    message.reply_document.assert_called_once()
+    mock_tele_action.assert_not_called()
+
+
+

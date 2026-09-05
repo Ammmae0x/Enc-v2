@@ -49,27 +49,26 @@ class Uploader:
             curr_attempt = attempt
             while curr_attempt <= max_retries:
                 try:
-                    async with tele.action(from_user_id, "file"):
-                        try:
-                            await reply.edit("🔺Uploading🔺")
-                        except Exception:
-                            pass
-                        self.time = u_start = time.time()
-                        final_thumb = await prepare_thumbnail(filepath)
-                        s = await message.reply_document(
-                            document=filepath,
-                            quote=True,
-                            thumb=final_thumb,
-                            caption=caption,
-                            progress=self.progress_for_pyrogram,
-                            progress_args=(
-                                pyro,
-                                f"**{conf.CAP_DECO} Uploading…**",
-                                reply,
-                                u_start,
-                                fm,
-                            ),
-                        )
+                    try:
+                        await reply.edit("🔺Uploading🔺")
+                    except Exception:
+                        pass
+                    self.time = u_start = time.time()
+                    final_thumb = await prepare_thumbnail(filepath)
+                    s = await message.reply_document(
+                        document=filepath,
+                        quote=True,
+                        thumb=final_thumb,
+                        caption=caption,
+                        progress=self.progress_for_pyrogram,
+                        progress_args=(
+                            pyro,
+                            f"**{conf.CAP_DECO} Uploading…**",
+                            reply,
+                            u_start,
+                            fm,
+                        ),
+                    )
                     decode(self.id, pop=True)
                     return s
                 except pyro_errors.BadRequest as exc:
@@ -109,31 +108,30 @@ class Uploader:
             try:
                 dur, width, height = await get_video_metadata(filepath)
                 final_thumb = await prepare_thumbnail(filepath, duration=dur)
-                async with tele.action(from_user_id, "file"):
-                    try:
-                        await reply.edit("🔺Uploading🔺")
-                    except Exception:
-                        pass
-                    self.time = u_start = time.time()
-                    s = await message.reply_video(
-                        video=filepath,
-                        quote=True,
-                        thumb=final_thumb,
-                        caption=caption,
-                        duration=dur,
-                        width=width,
-                        height=height,
-                        has_spoiler=conf.UVS,
-                        supports_streaming=True,
-                        progress=self.progress_for_pyrogram,
-                        progress_args=(
-                            pyro,
-                            f"**{conf.CAP_DECO} Uploading…**",
-                            reply,
-                            u_start,
-                            fm,
-                        ),
-                    )
+                try:
+                    await reply.edit("🔺Uploading🔺")
+                except Exception:
+                    pass
+                self.time = u_start = time.time()
+                s = await message.reply_video(
+                    video=filepath,
+                    quote=True,
+                    thumb=final_thumb,
+                    caption=caption,
+                    duration=dur,
+                    width=width,
+                    height=height,
+                    has_spoiler=conf.UVS,
+                    supports_streaming=True,
+                    progress=self.progress_for_pyrogram,
+                    progress_args=(
+                        pyro,
+                        f"**{conf.CAP_DECO} Uploading…**",
+                        reply,
+                        u_start,
+                        fm,
+                    ),
+                )
                 decode(self.id, pop=True)
                 return s
             except pyro_errors.BadRequest as exc:

@@ -94,7 +94,7 @@ class Uploader:
             return None
 
     async def upload_video(
-        self, caption, filepath, fm, from_user_id, message, reply, thum
+        self, caption, filepath, fm, from_user_id, message, reply, thum, attempt=1
     ):
         try:
             dur, width, height = await get_video_metadata(filepath)
@@ -126,6 +126,23 @@ class Uploader:
         except pyro_errors.BadRequest as exc:
             self.upload_error = f"Telegram BadRequest: {exc}"
             LOGS.error(f"[uploader] Telegram video upload rejected with BadRequest: {exc}")
+            decode(self.id, pop=True)
+            return None
+        except pyro_errors.FloodWait as e:
+            await tg_gate.record_flood_wait(e.value)
+            await asyncio.sleep(e.value + 1)
+            if attempt < getattr(self, "max_retries", 3):
+                return await self.upload_video(
+                    caption,
+                    filepath,
+                    fm,
+                    from_user_id,
+                    message,
+                    reply,
+                    thum,
+                    attempt=attempt + 1,
+                )
+            self.upload_error = f"FloodWait exceeded max retries: {e}"
             decode(self.id, pop=True)
             return None
         except Exception as exc:

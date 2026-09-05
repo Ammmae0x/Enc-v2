@@ -347,16 +347,7 @@ class Encoder:
             stderr_task = asyncio.create_task(self._read_stderr_stream())
 
             # Wait for process to finish
-            if self.client and self.event:
-                action = "game" if conf.ALLOW_ACTION is True else "cancel"
-                try:
-                    async with self.client.action(self.event.chat_id, action):
-                        await self.process.wait()
-                except Exception:
-                    # Action context may fail; still need to wait for process
-                    await self.process.wait()
-            else:
-                await self.process.wait()
+            await self.process.wait()
 
             # Ensure stderr reader finishes
             try:

@@ -29,6 +29,7 @@ from bot import (
     time,
 )
 from bot.config import _bot, conf
+from bot.utils.tg_gate import tg_gate
 
 OK = {}
 suffix = conf.CMD_SUFFIX
@@ -485,11 +486,19 @@ def create_api_token(retries=10):
 
 
 async def post_to_tgph(title, out):
-    author = tgp_author or ((await tele.get_me()).first_name)
+    me = None
+    if not tgp_author or not (tgp_author_url and is_url(tgp_author_url)):
+        me = await tg_gate.get_cached_me(tele, client_key="tele")
+
+    author = tgp_author or (getattr(me, "first_name", "Encoder") if me else "Encoder")
     author_url = (
-        f"https://t.me/{((await tele.get_me()).username)}"
-        if not (tgp_author_url and is_url(tgp_author_url))
-        else tgp_author_url
+        tgp_author_url
+        if (tgp_author_url and is_url(tgp_author_url))
+        else (
+            f"https://t.me/{me.username}"
+            if (me and getattr(me, "username", None))
+            else "https://t.me"
+        )
     )
 
     retries = 10
@@ -571,7 +580,7 @@ def code(data, infile=None, outfile=None, user=None, stime=None, index=None):
 def decode(key: str | int, pop=False):
     key = int(key) if isinstance(key, str) and key.isdigit() else key
     if pop:
-        return OK.pop(key)
+        return OK.pop(key, None)
     return OK.get(key)
 
 

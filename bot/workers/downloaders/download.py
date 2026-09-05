@@ -73,6 +73,8 @@ class Downloader:
         self.qbit = qbit
         self.unfin_str = conf.UN_FINISHED_PROGRESS_STR
         self.display_dl_info = _bot.display_additional_dl_info
+        self._cached_dl_info = None
+        self._cached_dl_filename = None
         if conf.PAUSE_ON_DL_INFO:
             self.pause_on_dl_info = True
         else:
@@ -80,6 +82,21 @@ class Downloader:
         if self.dl_info:
             self.callback_data_i = "dl_info"
             self.callback_data_b = "back"
+
+    async def get_dl_info(self) -> str:
+        if not self.file_name:
+            return ""
+        if (
+            self._cached_dl_info is None
+            or getattr(self, "_cached_dl_filename", None) != self.file_name
+        ):
+            try:
+                self._cached_dl_info = await parse_dl(self.file_name)
+                self._cached_dl_filename = self.file_name
+            except Exception:
+                self._cached_dl_info = None
+                self._cached_dl_filename = self.file_name
+        return self._cached_dl_info or ""
 
     def __str__(self):
         return "#wip"
@@ -118,7 +135,7 @@ class Downloader:
                     callback_data="more 1",
                 )
                 reply_markup = InlineKeyboardMarkup([[more_button], [cancel_button]])
-                dl_info = await parse_dl(self.file_name)
+                dl_info = await self.get_dl_info()
                 msg = "Currently downloading a video"
                 if self.uri:
                     msg += " from a link"
@@ -153,6 +170,8 @@ class Downloader:
         try:
             self.file_name = dl
             self.register()
+            if self.file_name and not (self.qbit or self.uri):
+                await self.get_dl_info()
             if self.qbit:
                 return await self.start3(dl, file, message, e, select)
             elif self.uri:
@@ -323,6 +342,7 @@ class Downloader:
                 file_list[s] if s is not None else (name or tor_info[0].name)
             )
             self.path = self.dl_folder + self.file_name
+            await self.get_dl_info()
 
             length = len(file_list)
             x = str()
@@ -411,7 +431,7 @@ class Downloader:
                 try:
                     # Attach the button to the message with an inline keyboard
                     reply_markup = []
-                    dl_info = await parse_dl(self.file_name)
+                    dl_info = await self.get_dl_info()
                     (
                         info_button,
                         more_button,
@@ -527,7 +547,7 @@ class Downloader:
                 return
             try:
                 reply_markup = []
-                dl_info = await parse_dl(self.file_name)
+                dl_info = await self.get_dl_info()
                 (
                     info_button,
                     more_button,
@@ -546,16 +566,31 @@ class Downloader:
                 reply_markup = InlineKeyboardMarkup(reply_markup)
             except BaseException:
                 await logger(BaseException)
+            if not message:
+                await asyncio.sleep(10)
+                return download
             if not message.photo:
-                self.message = await message.edit_text(
+                res = await tg_gate.execute(
+                    message.edit_text,
                     text=dsp,
                     reply_markup=reply_markup,
+                    max_wait=1.0,
+                    raise_on_flood=False,
+                    max_retries=1,
                 )
+                if res:
+                    self.message = res
             else:
-                self.message = await message.edit_caption(
+                res = await tg_gate.execute(
+                    message.edit_caption,
                     caption=dsp,
                     reply_markup=reply_markup,
+                    max_wait=1.0,
+                    raise_on_flood=False,
+                    max_retries=1,
                 )
+                if res:
+                    self.message = res
 
             await asyncio.sleep(10)
 
@@ -563,9 +598,8 @@ class Downloader:
             pass
 
         except pyro_errors.FloodWait as e:
-            await asyncio.sleep(e.value)
-            await asyncio.sleep(2)
-            download = await self.progress_for_aria2(download, start, message, silent)
+            await tg_gate.record_flood_wait(e.value)
+            await asyncio.sleep(e.value + 1)
 
         except Exception as e:
             self.download_error = str(e)
@@ -599,10 +633,10 @@ class Downloader:
             current = download.completed
             speed = download.dlspeed
             remaining = total - current
-            start = self.time
-            time_to_completion = download.eta
             now = time.time()
+            start = self.time or now
             diff = now - start
+            time_to_completion = download.eta
             fin_str = enhearts()
             d_progress = (current / total) * 100 if total > 0 else 0
 
@@ -630,7 +664,7 @@ class Downloader:
             )
             try:
                 reply_markup = []
-                dl_info = await parse_dl(self.file_name)
+                dl_info = await self.get_dl_info()
                 (
                     info_button,
                     more_button,
@@ -649,16 +683,31 @@ class Downloader:
                 reply_markup = InlineKeyboardMarkup(reply_markup)
             except BaseException:
                 await logger(BaseException)
+            if not self.message:
+                await asyncio.sleep(10)
+                return download
             if not self.message.photo:
-                self.message = await self.message.edit_text(
+                res = await tg_gate.execute(
+                    self.message.edit_text,
                     text=dsp,
                     reply_markup=reply_markup,
+                    max_wait=1.0,
+                    raise_on_flood=False,
+                    max_retries=1,
                 )
+                if res:
+                    self.message = res
             else:
-                self.message = await self.message.edit_caption(
+                res = await tg_gate.execute(
+                    self.message.edit_caption,
                     caption=dsp,
                     reply_markup=reply_markup,
+                    max_wait=1.0,
+                    raise_on_flood=False,
+                    max_retries=1,
                 )
+                if res:
+                    self.message = res
 
             await asyncio.sleep(10)
 
@@ -666,9 +715,8 @@ class Downloader:
             pass
 
         except pyro_errors.FloodWait as e:
-            await asyncio.sleep(e.value)
-            await asyncio.sleep(2)
-            download = await self.progress_for_qbit()
+            await tg_gate.record_flood_wait(e.value)
+            await asyncio.sleep(e.value + 1)
 
         except Exception as e:
             self.download_error = str(e)

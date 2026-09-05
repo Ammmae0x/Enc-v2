@@ -1,9 +1,10 @@
 from telethon import events
 
-from bot import Button, conf, itertools, pyro, queue_lock, re, tele
+from bot import asyncio, Button, conf, itertools, pyro, queue_lock, re, tele
 from bot.config import _bot
 
 from .log_utils import logger
+from .tg_gate import tg_gate
 
 STATUS_START = 1
 PAGES = 1
@@ -80,14 +81,15 @@ async def get_queue_msg():
 
         users_map = {}
         if user_ids:
-            try:
-                fetched_users = await pyro.get_users(list(user_ids))
-                if not isinstance(fetched_users, list):
-                    fetched_users = [fetched_users]
-                for u in fetched_users:
-                    users_map[u.id] = u
-            except Exception:
-                pass
+            async def _fetch_user(uid):
+                try:
+                    u = await tg_gate.get_cached_user(pyro, uid)
+                    if u:
+                        users_map[uid] = u
+                except Exception:
+                    pass
+
+            await asyncio.gather(*[_fetch_user(uid) for uid in user_ids])
 
         for file, _no in zip(
             page_items,

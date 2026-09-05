@@ -1,4 +1,7 @@
+import json
 import uuid
+
+from pyrogram import errors as pyro_errors
 
 from bot import asyncio, math, os, pyro, qb_lock, qbClient, time
 from bot.config import _bot, conf
@@ -6,10 +9,18 @@ from bot.utils.bot_utils import (
     Qbit_c,
     get_aria2,
     get_queue,
+    hbs,
     replace_proxy,
     sync_to_async,
+    time_formatter,
 )
 from bot.utils.log_utils import log, logger
+from bot.utils.tg_gate import tg_gate
+
+_last_progress_edit: float = 0.0
+_progress_editing: bool = False
+_last_message_edits: dict = {}
+_editing_messages: set = set()
 
 
 def clean_aria_dl(download):
@@ -242,43 +253,78 @@ async def cache_dl(check=False, cached=False):
 
 
 async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
+    global _last_progress_edit, _progress_editing
+    if not message or tg_gate.is_flooded():
+        return
     now = time.time()
     diff = now - start
-    if round(diff % 10.00) == 0 or current == total:
-        # if round(current / total * 100, 0) % 5 == 0:
-        percentage = current * 100 / total
-        status = "downloads" + "/status.json"
-        if os.path.exists(status):
-            with open(status, "r+") as f:
-                statusMsg = json.load(f)
-                if not statusMsg["running"]:
-                    bot.stop_transmission()
-        speed = current / diff
-        time_to_completion = time_formatter(int((total - current) / speed))
-        progress = "{0}{1} \n<b>Progress:</b> {2}%\n".format(
-            "".join(
-                [conf.FINISHED_PROGRESS_STR for i in range(math.floor(percentage / 10))]
-            ),
-            "".join(
-                [
-                    conf.UN_FINISHED_PROGRESS_STR
-                    for i in range(10 - math.floor(percentage / 10))
-                ]
-            ),
-            round(percentage, 2),
-        )
+    msg_key = id(message)
+    last_edit = _last_message_edits.get(msg_key, 0.0)
+    is_editing = msg_key in _editing_messages or _progress_editing
 
-        tmp = progress + "{0} of {1}\nSpeed: {2}/s\nETA: {3}\n".format(
-            hbs(current),
-            hbs(total),
-            hbs(speed),
-            # elapsed_time if elapsed_time != '' else "0 s",
-            time_to_completion if time_to_completion else "0 s",
-        )
+    if (now - last_edit >= 8.0 or current == total) and not is_editing:
+        _editing_messages.add(msg_key)
+        _progress_editing = True
+        _last_message_edits[msg_key] = now
+        _last_progress_edit = now
         try:
-            if not message.photo:
-                await message.edit_text(text="{}\n {}".format(ud_type, tmp))
-            else:
-                await message.edit_caption(caption="{}\n {}".format(ud_type, tmp))
-        except BaseException:
-            pass
+            percentage = (current * 100 / total) if total > 0 else 0
+            status = "downloads" + "/status.json"
+            if os.path.exists(status):
+                try:
+                    with open(status, "r+") as f:
+                        statusMsg = json.load(f)
+                        if not statusMsg.get("running", True):
+                            bot.stop_transmission()
+                except Exception:
+                    pass
+            speed = current / diff if diff > 0 else 0
+            remaining_bytes = max(0, total - current)
+            time_to_completion = (
+                time_formatter(int(remaining_bytes / speed)) if speed > 0 else "0 s"
+            )
+            progress = "{0}{1} \n<b>Progress:</b> {2}%\n".format(
+                "".join(
+                    [conf.FINISHED_PROGRESS_STR for i in range(math.floor(percentage / 10))]
+                ),
+                "".join(
+                    [
+                        conf.UN_FINISHED_PROGRESS_STR
+                        for i in range(10 - math.floor(percentage / 10))
+                    ]
+                ),
+                round(percentage, 2),
+            )
+
+            tmp = progress + "{0} of {1}\nSpeed: {2}/s\nETA: {3}\n".format(
+                hbs(current),
+                hbs(total),
+                hbs(speed),
+                time_to_completion if time_to_completion else "0 s",
+            )
+            try:
+                if not message.photo:
+                    await tg_gate.execute(
+                        message.edit_text,
+                        text="{}\n {}".format(ud_type, tmp),
+                        max_wait=1.0,
+                        raise_on_flood=False,
+                        max_retries=1,
+                    )
+                else:
+                    await tg_gate.execute(
+                        message.edit_caption,
+                        caption="{}\n {}".format(ud_type, tmp),
+                        max_wait=1.0,
+                        raise_on_flood=False,
+                        max_retries=1,
+                    )
+            except pyro_errors.FloodWait as e:
+                await tg_gate.record_flood_wait(e.value)
+            except BaseException:
+                pass
+        finally:
+            _editing_messages.discard(msg_key)
+            _progress_editing = False
+            if current == total:
+                _last_message_edits.pop(msg_key, None)

@@ -773,66 +773,76 @@ async def pencode(message, args=None, sender_id=None, flag=None):
         if get_queue() or bot_is_paused():
             xxx = await tg_gate.send_status_message(chat_id, message, "`Adding To Queue`", max_wait=2.0)
         name = get_filename(message)
-        queue = get_queue()
-        for item in queue.values():
-            if name in item:
-                if xxx:
-                    try:
-                        await tg_gate.execute(xxx.edit, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", max_retries=1, max_wait=2.0, raise_on_flood=False)
-                    except Exception:
-                        pass
-                    return
+        is_duplicate = False
+        queue_pos = -1
+        async with queue_lock:
+            queue = get_queue()
+            for item in queue.values():
+                if name in item:
+                    is_duplicate = True
+                    break
+            if not is_duplicate:
+                anilist = True
+                cust_fil = cust_v = str()
+                force_name = None
+                uri = None
+                if args:
+                    if not flag:
+                        flag, args = get_args(
+                            ["-da", "store_false"],
+                            "-f",
+                            "-rm",
+                            "-n",
+                            "-tc",
+                            "-tf",
+                            "-v",
+                            to_parse=args,
+                            get_unknown=True,
+                        )
+                    if flag.rm or flag.tc or flag.tf:
+                        cust_fil = flag.rm or "disabled__"
+                        cust_fil += str().join(
+                            f"\n{x}" if x else "\nauto" for x in [flag.tf, flag.tc]
+                        )
+                    else:
+                        cust_fil = str_esc(flag.f)
+                    anilist = flag.da
+                    cust_v = flag.v
+                    force_name = flag.n
+                queue.update(
+                    {
+                        (chat_id, message.id): [
+                            name,
+                            (sender_id, None),
+                            (
+                                cust_v or get_v(),
+                                cust_fil or get_f(),
+                                ("tg", "None"),
+                                force_name,
+                                (anilist, uri),
+                            ),
+                        ]
+                    }
+                )
+                queue_pos = len(queue) - 1
+                await save2db()
+
+        if is_duplicate:
+            if xxx:
                 try:
-                    await tg_gate.execute(message.reply, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", quote=True, max_retries=1, max_wait=2.0, raise_on_flood=False)
+                    await tg_gate.execute(xxx.edit, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", max_retries=1, max_wait=2.0, raise_on_flood=False)
                 except Exception:
                     pass
                 return
-        anilist = True
-        cust_fil = cust_v = str()
-        force_name = None
-        uri = None
-        if args:
-            if not flag:
-                flag, args = get_args(
-                    ["-da", "store_false"],
-                    "-f",
-                    "-rm",
-                    "-n",
-                    "-tc",
-                    "-tf",
-                    "-v",
-                    to_parse=args,
-                    get_unknown=True,
-                )
-            if flag.rm or flag.tc or flag.tf:
-                cust_fil = flag.rm or "disabled__"
-                cust_fil += str().join(
-                    f"\n{x}" if x else "\nauto" for x in [flag.tf, flag.tc]
-                )
-            else:
-                cust_fil = str_esc(flag.f)
-            anilist = flag.da
-            cust_v = flag.v
-            force_name = flag.n
-        queue.update(
-            {
-                (chat_id, message.id): [
-                    name,
-                    (sender_id, None),
-                    (
-                        cust_v or get_v(),
-                        cust_fil or get_f(),
-                        ("tg", "None"),
-                        force_name,
-                        (anilist, uri),
-                    ),
-                ]
-            }
-        )
-        await save2db()
-        if len(queue) > 1 or bot_is_paused():
+            try:
+                await tg_gate.execute(message.reply, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", quote=True, max_retries=1, max_wait=2.0, raise_on_flood=False)
+            except Exception:
+                pass
+            return
+
+        if queue_pos > 0 or bot_is_paused():
             text = (
-                f"**Added To Queue ⏰, POS:** `{len(queue)-1}` \n`Please Wait , Encode will start soon`"
+                f"**Added To Queue ⏰, POS:** `{queue_pos}` \n`Please Wait , Encode will start soon`"
             )
             if xxx:
                 try:

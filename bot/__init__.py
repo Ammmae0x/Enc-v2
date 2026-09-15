@@ -12,7 +12,13 @@
 #
 # License can be found in <
 # https://github.com/Nubuki-all/Enc/blob/main/License> .
-
+import sys
+if sys.platform != "win32":
+    try:
+      import uvloop
+      uvloop.install()
+    except Exception:
+        pass
 import argparse
 import asyncio
 import glob

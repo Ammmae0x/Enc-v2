@@ -8,12 +8,11 @@ html_telegraph_poster
 humanize
 lxml[html_clean]
 telethon
-tgcrypto
+wzgram[fast]>=3.0.36
 psutil
 pycountry
 pymediainfo
 pymongo[srv]
-pyrogram==2.0.106
 #pyrogram==2.0.73
 python-decouple
 quote

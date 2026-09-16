@@ -87,8 +87,8 @@ class Config:
             )
             self.TELEGRAPH_AUTHOR = config("TELEGRAPH_AUTHOR", default=None)
             self.TEMP_USER = config("TEMP_USERS", default=str())
-            self.TG_DL_CLIENT = config("TG_DL_CLIENT", default="pyrogram")
-            self.TG_UL_CLIENT = config("TG_UL_CLIENT", default="pyrogram")
+            self.TG_DL_CLIENT = config("TG_DL_CLIENT", default="wzgram")
+            self.TG_UL_CLIENT = config("TG_UL_CLIENT", default="wzgram")
             self.THUMB = config("THUMBNAIL", default=None)
             self.UN_FINISHED_PROGRESS_STR = config(
                 "UN_FINISHED_PROGRESS_STR", default="░"
@@ -98,6 +98,9 @@ class Config:
             self.USE_CAPTION = config("USE_CAPTION", default=True, cast=bool)
             self.UVS = config("UPLOAD_VIDEO_AS_SPOILER", default=False, cast=bool)
             self.WORKERS = config("WORKERS", default=2, cast=int)
+            self.MAX_CONCURRENT_TRANSMISSIONS = config(
+                "MAX_CONCURRENT_TRANSMISSIONS", default=10, cast=int
+            )
 
             # --- Direct Multi-Destination Upload Configuration ---
             raw_upload_targets = config("UPLOAD_TARGETS", default=None)

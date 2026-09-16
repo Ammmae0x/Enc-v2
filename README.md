@@ -140,8 +140,9 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `QBIT_PORT2` | int | 9090 | qBittorrent secondary port |
 | `QBIT_DL_TIMEOUT` | int | 0 | qBittorrent download timeout (seconds, 0=unlimited) |
 | `QBIT_TIMEOUT` | int | 20 | qBittorrent connection timeout |
-| `TG_DL_CLIENT` | str | `pyrogram` | Telegram download client (pyrogram/telethon) |
-| `TG_UL_CLIENT` | str | `pyrogram` | Telegram upload client (pyrogram/telethon) |
+| `TG_DL_CLIENT` | str | `wzgram` | Telegram download client (`wzgram`/`pyrogram`/`telethon`) |
+| `TG_UL_CLIENT` | str | `wzgram` | Telegram upload client (`wzgram`/`pyrogram`/`telethon`) |
+| `MAX_CONCURRENT_TRANSMISSIONS` | int | `10` | Maximum concurrent chunk transmissions for wzgram MTProto transfers |
 
 ### Forward Channel
 
@@ -428,6 +429,26 @@ bash srun.sh # silent mode
 - **Railway ephemeral storage:** Files lost on restart (use external storage for permanent files)
 - **FFmpeg presets:** Some presets (e.g., `veryslow`) may exceed Railway timeout limits
 - **Torrent support:** Requires aria2/qBittorrent configured and running
+
+## Telegram Engine: wzgram
+
+Enc-v2 uses [wzgram](https://github.com/rjriajul/wzgram) as its high-performance Telegram MTProto client engine, providing:
+- **`warpcrypto` Native Acceleration:** Rust-based cryptographic engine accelerating MTProto AES-IGE and AES-CTR operations (>600 MB/s to >1.1 GB/s throughput, ~5,000x faster than pure Python).
+- **Multi-Session Media Connection Pooling:** Automatic MTProto media session pooling for high-throughput uploads and downloads.
+- **Parallel Chunk Streaming:** Multi-worker chunk transfers with dynamic TokenBucket rate limiting and backoff adaptation.
+- **`uvloop` Integration:** Non-Windows deployments automatically utilize `uvloop` for ultra-fast asyncio event loop execution.
+
+### Engine Benchmarking
+
+To measure native engine throughput on your machine:
+```bash
+python scripts/benchmark_engine.py --payload-mb 50
+```
+
+To run a live MTProto transfer benchmark against your bot account:
+```bash
+python scripts/benchmark_engine.py --live --api-id <ID> --api-hash <HASH> --bot-token <TOKEN> --chat-id <CHAT_ID>
+```
 
 ## Source
 

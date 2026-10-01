@@ -6,9 +6,9 @@ from bot.workers.encoders.encode import Encoder
 
 
 @pytest.mark.asyncio
-async def test_encoder_start_uses_pipe_stdout():
+async def test_encoder_start_uses_devnull_stdout():
     """
-    Verify that Encoder.start routes stdout to PIPE to allow progress tracking without deadlocks.
+    Verify that Encoder.start routes stdout to DEVNULL to eliminate pipe buffer deadlocks.
     """
     encoder = Encoder("test_job_id")
     mock_proc = MagicMock()
@@ -19,6 +19,6 @@ async def test_encoder_start_uses_pipe_stdout():
 
     mock_shell.assert_called_once()
     kwargs = mock_shell.call_args[1]
-    assert kwargs.get("stdout") == asyncio.subprocess.PIPE
+    assert kwargs.get("stdout") == asyncio.subprocess.DEVNULL
     assert kwargs.get("stderr") == asyncio.subprocess.PIPE
     assert kwargs.get("start_new_session") is True

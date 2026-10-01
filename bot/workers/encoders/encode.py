@@ -6,10 +6,11 @@ import time
 from bot import Button, LOGS
 from bot.config import conf
 from bot.fun.emojis import enmoji
-from bot.utils.bot_utils import code, decode
+from bot.utils.bot_utils import code, decode, stdr, hbs
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import get_codec
 from bot.utils.log_utils import logger
+from bot.utils.os_utils import get_file_duration
 
 def_enc_msg = "**Currently Encoding {}:**\n└`{}`\n\n{}**⏳This Might Take A While⏳**"
 
@@ -159,6 +160,10 @@ class Encoder:
         self._first_output_time = None  # When FFmpeg first produced output
         self._last_output_time = None
         self._watchdog_task = None
+        self._progress_state = {}
+        self._progress_buffer = ""
+        self._progress_updater_task = None
+        self._total_duration = 0.0
         if self.log_msg:
             self.log_enc_id = f"{log.chat_id}:{log.id}"
 
@@ -170,7 +175,7 @@ class Encoder:
         # own session/process group, so os.killpg() in _force_kill() can
         # terminate the entire tree without affecting other processes.
         process = await asyncio.create_subprocess_shell(
-            cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             start_new_session=True
         )
         self.process = process
@@ -282,6 +287,119 @@ class Encoder:
                         tail_size -= len(removed)
         except Exception:
             pass
+
+    async def _read_stdout_stream(self):
+        """Read stdout to parse FFmpeg machine-readable progress."""
+        proc = self.process
+        if not proc or not proc.stdout:
+            return
+        try:
+            while True:
+                chunk = await proc.stdout.read(4096)
+                if not chunk:
+                    break
+                text = chunk.decode('utf-8', errors='replace')
+                self._progress_buffer += text
+
+                # Split buffer by newlines to process complete lines
+                while '\n' in self._progress_buffer:
+                    line, self._progress_buffer = self._progress_buffer.split('\n', 1)
+                    line = line.strip()
+                    if '=' in line:
+                        key, val = line.split('=', 1)
+                        self._progress_state[key.strip()] = val.strip()
+                        # Update output time if any progress happens
+                        self._last_output_time = time.time()
+                        if self._first_output_time is None:
+                            self._first_output_time = self._last_output_time
+        except Exception as e:
+            LOGS.error(f"[Encoder] Stdout read error: {e}")
+
+    async def _progress_updater(self, out, a_msg, wah, c_button, event, sau, def_msg=def_enc_msg):
+        """Update Telegram message with real FFmpeg progress."""
+        try:
+            while self.process and self.process.returncode is None:
+                await asyncio.sleep(5)
+
+                # Default status if nothing received yet
+                status = "status=unknown"
+                progress_info = ""
+
+                if self._progress_state:
+                    state = self._progress_state
+                    out_time_us = int(state.get("out_time_us", 0) if str(state.get("out_time_us", "0")).lstrip('-').isdigit() else 0)
+                    speed = state.get("speed", "N/A")
+                    fps = state.get("fps", "N/A")
+                    frame = state.get("frame", "N/A")
+                    bitrate = state.get("bitrate", "N/A")
+
+                    processed_s = out_time_us / 1000000.0 if out_time_us > 0 else 0
+                    elapsed_s = time.time() - self._start_time if self._start_time else 0
+
+                    eta = "N/A"
+                    percentage = "N/A"
+                    time_info = f"{stdr(int(processed_s))} / Unknown"
+
+                    if self._total_duration > 0:
+                        pct = (processed_s / self._total_duration) * 100
+                        pct = max(0, min(100, pct))
+                        percentage = f"{pct:.1f}%"
+                        time_info = f"{stdr(int(processed_s))} / {stdr(int(self._total_duration))}"
+
+                        if processed_s > 0 and elapsed_s > 0:
+                            # Calculate ETA using simple rate
+                            rate = processed_s / elapsed_s
+                            remaining_s = self._total_duration - processed_s
+                            eta_s = int(remaining_s / rate) if rate > 0 else 0
+                            eta_s = max(0, eta_s)
+                            eta = stdr(eta_s)
+
+                    progress_info = (
+                        f"\nProgress: {percentage}"
+                        f"\nTime: {time_info}"
+                        f"\nElapsed: {stdr(int(elapsed_s))}"
+                        f"\nETA: {eta}"
+                        f"\nSpeed: {speed}"
+                        f"\nFPS: {fps}"
+                        f"\nFrame: {frame}"
+                        f"\nBitrate: {bitrate}"
+                    )
+
+                text_to_format = f"**Currently Encoding {enmoji()}:**\n└`{out}`\n\n{a_msg}{progress_info}"
+
+                if event:
+                    try:
+                        await event.edit(
+                            text_to_format,
+                            buttons=[
+                                [Button.inline("ℹ️", data=f"pres{wah}")],
+                                [
+                                    Button.inline("Progress", data=f"stats0"),
+                                    Button.inline("Server-info", data=f"stats1"),
+                                ],
+                                c_button,
+                            ],
+                        )
+                    except Exception:
+                        pass
+
+                if self.log_msg and self.sender:
+                    log_text = f"**User:**\n└[{self.sender.first_name}](tg://user?id={self.sender})\n\n{a_msg}**Currently Encoding:**\n└`{out}`\n\n**Source File:**\n└`{sau}`{progress_info}"
+                    try:
+                        await self.log_msg.edit(
+                            log_text,
+                            buttons=[
+                                [Button.inline("ℹ️", data=f"pres{wah}")],
+                                [Button.inline("CHECK PROGRESS", data=f"stats2")],
+                                [Button.inline("CANCEL PROCESS", data=f"skip{wah}")],
+                            ],
+                        )
+                    except Exception:
+                        pass
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            LOGS.error(f"[Encoder] Progress updater error: {e}")
 
     def get_stderr_text(self):
         """Return captured stderr as text."""

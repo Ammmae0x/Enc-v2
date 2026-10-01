@@ -318,8 +318,11 @@ class Encoder:
     async def _progress_updater(self, out, a_msg, wah, c_button, event, sau, def_msg=def_enc_msg):
         """Update Telegram message with real FFmpeg progress."""
         try:
+            is_first_update = True
             while self.process and self.process.returncode is None:
-                await asyncio.sleep(5)
+                if not is_first_update:
+                    await asyncio.sleep(5)
+                is_first_update = False
 
                 # Default status if nothing received yet
                 status = "status=unknown"
@@ -409,6 +412,7 @@ class Encoder:
     async def callback(self, dl, en, event, user, text=def_enc_msg, stime=None):
         try:
             self.req_clean = True
+            self._total_duration = await get_file_duration(dl)
             code(self.process, dl, en, user, stime, self.enc_id)
             out = (os.path.split(en))[1]
             wah = 0
@@ -418,33 +422,19 @@ class Encoder:
                 else str()
             )
             c_button = [Button.inline("Cancel", data=f"skip{wah}")]
-            (
+            if self.sjob and ejob.jobs() > 1:
                 c_button.append(Button.inline("❌ all jobs", data=f"jskip{wah}"))
-                if self.sjob and ejob.jobs() > 1
-                else None
+
+            sau = (os.path.split(dl))[1]
+
+            # Start background progress updater task
+            self._progress_updater_task = asyncio.create_task(
+                self._progress_updater(out, a_msg, wah, c_button, event, sau, text)
             )
-            e_msg = await event.edit(
-                text.format(enmoji(), out, a_msg),
-                buttons=[
-                    [Button.inline("ℹ️", data=f"pres{wah}")],
-                    [
-                        Button.inline("Progress", data=f"stats0"),
-                        Button.inline("Server-info", data=f"stats1"),
-                    ],
-                    c_button,
-                ],
-            )
+
+            # Initial message edit handled via progress_updater in loop to avoid conflict
             if self.log_msg and self.sender:
                 code(self.process, dl, en, user, stime, self.log_enc_id)
-                sau = (os.path.split(dl))[1]
-                e_log = await self.log_msg.edit(
-                    f"**User:**\n└[{self.sender.first_name}](tg://user?id={user})\n\n{a_msg}**Currently Encoding:**\n└`{out}`\n\n**Source File:**\n└`{sau}`",
-                    buttons=[
-                        [Button.inline("ℹ️", data=f"pres{wah}")],
-                        [Button.inline("CHECK PROGRESS", data=f"stats2")],
-                        [Button.inline("CANCEL PROCESS", data=f"skip{wah}")],
-                    ],
-                )
 
         except Exception:
             await logger(Exception)

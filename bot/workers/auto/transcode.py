@@ -484,6 +484,11 @@ async def thing():
         input_duration = await get_file_duration(dl)
 
         cmd = ffmpeg.format(dl, out)
+
+        # Inject -progress pipe:1 and -nostats right after ffmpeg binary
+        if cmd.startswith("ffmpeg "):
+            cmd = cmd.replace("ffmpeg ", "ffmpeg -nostats -progress pipe:1 ", 1)
+
         encode = encoder(_id, sender, msg_t, op, True)
         # await mssg_r.edit("`Waiting For Encoding To Complete`")
         await encode.start(cmd)

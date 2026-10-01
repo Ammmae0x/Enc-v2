@@ -575,7 +575,7 @@ async def en_mux(event, args, client):
         args = f'-i "{input_2}" ' + args if input_2 else args
         await asyncio.sleep(3)
         text = "**Currently Muxing:**\n└`{}`\n\n`using provided parameters…`"
-        cmd = f'''ffmpeg -i """{dl}""" {args} """{t_file}""" -y'''
+        cmd = f'''ffmpeg -nostats -progress pipe:1 -i """{dl}""" {args} """{t_file}""" -y'''
         e_id = f"{e.chat_id}:{e.id}"
         stime = time.time()
         encode = encoder(e_id, event=event)
@@ -628,7 +628,7 @@ async def en_mux(event, args, client):
             s_pos_in_stm = await pos_in_stm(t_file, default_sub, get="sub")
             if s_pos_in_stm or s_pos_in_stm == 0:
                 args2 += f" -disposition:s:{s_pos_in_stm} default"
-        cmd = f'ffmpeg -i "{t_file}" -map 0:v? -map 0:a? -map 0:s? -map 0:t? {args2} -codec copy "{loc}" -y'
+        cmd = f'ffmpeg -nostats -progress pipe:1 -i "{t_file}" -map 0:v? -map 0:a? -map 0:s? -map 0:t? {args2} -codec copy "{loc}" -y'
         encode = encoder(e_id, event=event)
         await encode.start(cmd)
         stderr = (await encode.await_completion())[1]

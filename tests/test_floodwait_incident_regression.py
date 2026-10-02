@@ -215,3 +215,127 @@ async def test_something_worker_loop_does_not_sleep_for_hours():
         for call_args in mock_sleep.call_args_list:
             slept = call_args.args[0]
             assert slept <= 30, f"something() slept for {slept}s; worker loop must never sleep for hours!"
+
+
+@pytest.mark.asyncio
+async def test_send_floodwait_25468s_scoped_and_does_not_block_edits_or_global():
+    """Incident A: 25,468s send FloodWait must be scoped to 'send' and not freeze edits or global gate."""
+    gate = TelegramGate(max_concurrent=2)
+
+    # Record 25468s send floodwait (the exact startup incident)
+    await gate.record_flood_wait(25468.0, method="send_message")
+
+    send_rem = gate.get_flood_wait_remaining(method="send")
+    edit_rem = gate.get_flood_wait_remaining(method="edit")
+    global_rem = gate.get_flood_wait_remaining()  # Unspecified method should check global
+
+    assert send_rem > 25000.0, f"Expected >25000s send flood wait, got {send_rem}"
+    assert edit_rem == 0.0, f"Edit operations must NOT be blocked by send FloodWait, got {edit_rem}"
+    assert global_rem == 0.0, f"Global gate must NOT be poisoned by send FloodWait, got {global_rem}"
+
+    # Edit operations should proceed immediately
+    edit_mock = AsyncMock(return_value="edited_ok")
+    t0 = time.time()
+    res = await gate.execute(edit_mock, priority=PRIORITY_NORMAL, method="edit_message")
+    t1 = time.time()
+
+    assert res == "edited_ok"
+    assert t1 - t0 < 1.0, "edit_message was blocked by send cooldown!"
+
+
+def test_validate_pyrogram_media_rejects_none_and_invalid_media():
+    """Incident B: validate_pyrogram_media must reject None and invalid objects with clear diagnostics."""
+    from bot.workers.downloaders.download import validate_pyrogram_media
+
+    # 1. Target is None
+    is_valid, media_type, reason = validate_pyrogram_media(None)
+    assert not is_valid
+    assert media_type == "NoneType"
+    assert "None" in reason
+
+    # 2. Text message with no media
+    class DummyTextMessage:
+        media = None
+        text = "Hello world"
+        id = 123
+
+    is_valid, media_type, reason = validate_pyrogram_media(DummyTextMessage())
+    assert not is_valid
+    assert media_type == "message_no_media"
+
+    # 3. Message with video
+    class DummyVideoMessage:
+        media = MagicMock()
+        media.value = "video"
+        media.name = "video"
+        video = MagicMock()
+        id = 456
+
+    is_valid, media_type, reason = validate_pyrogram_media(DummyVideoMessage())
+    assert is_valid
+    assert "video" in media_type
+
+    # 4. Raw Pyrogram file object with file_id
+    class DummyDocument:
+        file_id = "BAACAgIAAxkBAAIB..."
+
+    is_valid, media_type, reason = validate_pyrogram_media(DummyDocument())
+    assert is_valid
+    assert media_type == "DummyDocument"
+
+    # 5. Invalid string / empty string
+    is_valid, media_type, reason = validate_pyrogram_media("abc")
+    assert not is_valid
+
+    # 6. Valid file_id string
+    is_valid, media_type, reason = validate_pyrogram_media("BAACAgIAAxkBAAIBZ123456789")
+    assert is_valid
+
+
+@pytest.mark.asyncio
+async def test_downloader_handles_none_media_gracefully_no_attribute_error():
+    """Incident B: Downloader.start must safely handle None media without crashing with AttributeError."""
+    from bot.workers.downloaders.download import Downloader
+
+    dl = Downloader(sender=12345, _id="test:123")
+    mock_event = MagicMock()
+    mock_event.edit = AsyncMock()
+
+    # Call start with message=None and file=None
+    result = await dl.start(
+        dl="test_file.mkv",
+        file=None,
+        message=None,
+        e=mock_event,
+    )
+
+    assert result is None
+    assert dl.download_error is not None
+    assert "Invalid Telegram media" in dl.download_error
+    # Must have unregistered cleanly
+    assert not dl.is_cancelled
+
+
+def test_skip_force_evicts_job_with_pending_passes_and_batches():
+    """Queue Eviction: skip(queue_id, force=True) must unconditionally pop failed jobs."""
+    from bot.config import _bot
+    from bot.utils.bot_utils import encode_job as ejob
+    from bot.workers.auto.transcode import skip
+
+    dummy_qid = (12345, 999)
+    _bot.queue[dummy_qid] = ["test_job", (12345, None), (None, None, [None, "regular"], None, [None, None])]
+    _bot.batch_queue[dummy_qid] = ["batch_job"]
+
+    # Set up pending job passes
+    ejob.ins.f1 = "ffmpeg_profile_1"
+    ejob.ins.f2 = "ffmpeg_profile_2"
+
+    # Normal skip would return early because ejob.pending() is True
+    skip(dummy_qid, force=False)
+    assert dummy_qid in _bot.queue, "Regular skip should not have popped with pending passes"
+
+    # Force skip MUST pop unconditionally
+    skip(dummy_qid, force=True)
+    assert dummy_qid not in _bot.queue, "force=True must evict job from _bot.queue"
+    assert dummy_qid not in _bot.batch_queue, "force=True must evict job from _bot.batch_queue"
+    assert not ejob.pending(), "ejob.complete() must have cleared all pending passes"

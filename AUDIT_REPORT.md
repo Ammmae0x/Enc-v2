@@ -796,3 +796,115 @@ The primary engineering objective of this audit is to resolve the fundamental ar
 4. **Phase 4: Security Hardening**
    - Apply `shlex.quote` to filenames formatted into FFmpeg subprocess commands.
    - Migrate MongoDB persistence from pickle to JSON.
+
+---
+
+# Forensic Investigation: Startup 25,468s Send FloodWait (Incident A) & Pyrogram media=None (Incident B)
+
+## 1. Incident Timeline & Symptom Analysis
+
+In recent production deployments, two severe symptoms were observed:
+
+1. **Incident A (Massive Telegram Send FloodWait)**:
+   ```text
+   [telegram-gate] FloodWait detected: category=send method=send_message wait=25468s
+   [telegram-gate] Skipping status message ... due to active FloodWait
+   apscheduler.scheduler - INFO - Paused scheduler job processing
+   ```
+2. **Incident B (Repeated Pyrogram `media=None` Failure)**:
+   ```text
+   bot/workers/downloaders/download.py line 213
+   AttributeError: 'NoneType' object has no attribute 'file_id'
+   inside: await pyro.download_media(...)
+   ```
+
+## 2. Root Cause Analysis: Causal Chain Connecting Incident A & B
+
+Forensic inspection revealed that **Incident A and Incident B are inextricably linked through a continuous un-evicted job loop**:
+
+```text
+Job queued with (sender_id, None) in u_msg (pickle safety)
+                      │
+                      ▼
+transcode.py attempts pyro.get_messages(chat_id, msg_id)
+      (Message deleted, rate-limited, or unavailable)
+                      │
+                      ▼
+message remains None ──► msg_p = tg_gate.send_status_message(...)
+                      │
+                      ▼
+transcode.py line 245 overwrote: message = msg_p if (not message)
+      (If msg_p was None or text message, message had no media)
+                      │
+                      ▼
+download.start(name, None, message, msg_p) called
+                      │
+                      ▼
+download.py line 211 branched to else: await pyro.download_media(message=file)
+      (file was None -> None.file_id raised raw AttributeError)
+                      │
+                      ▼
+transcode.py caught AttributeError in outer except Exception:
+                      │
+                      ▼
+skip(queue_id) invoked without completing ejob passes:
+      ejob.pending() returned True -> skip() returned early WITHOUT popping queue!
+                      │
+                      ▼
+Queue retained broken job; transcode.py called logger(Exception)
+      -> logger() fired tele.send_message to LOG_CHANNEL
+                      │
+                      ▼
+something() worker loop picked up the EXACT SAME JOB 5 seconds later
+                      │
+                      ▼
+Infinite loop created hundreds of send_message RPCs to Telegram within minutes
+                      │
+                      ▼
+Telegram servers imposed a 25,468s (~7 hour) FloodWait on sendMessage
+                      │
+                      ▼
+tg_gate.record_flood_wait lacked category scoping for 'send':
+      fell through to else: setting self._flood_wait_until (GLOBAL gate blocked!)
+```
+
+## 3. APScheduler Investigation: `Paused scheduler job processing`
+
+The log message `apscheduler.scheduler - INFO - Paused scheduler job processing` was investigated.
+- **Root Cause**: In `bot/utils/rss_utils.py:24-26`, `rss_monitor()` checks:
+  ```python
+  if len(_bot.rss_dict) == 0:
+      scheduler.pause()
+      return
+  ```
+- **Finding**: APScheduler pauses purely because there are 0 active RSS feeds in `_bot.rss_dict` at startup. It is **completely independent** of Telegram FloodWait and is normal expected behavior when RSS feeds are not configured.
+
+## 4. Remediation Architecture & Implemented Fixes
+
+1. **Category Scoping in `TelegramGate` (`bot/utils/tg_gate.py`)**:
+   - `record_flood_wait` now explicitly partitions cooldowns into scoped buckets: `"send"`, `"edit"`, `"media_group"`, `"delete"`, and `"callback"`.
+   - A `send_message` FloodWait (e.g. 25,468s) records to `_method_flood_until["send"]` and does **NOT** poison `_flood_wait_until` (global).
+   - Edits, callbacks, downloads, and FFmpeg encodes proceed unhindered even during a send FloodWait.
+
+2. **Pre-Download Validation (`bot/workers/downloaders/download.py`)**:
+   - Introduced `validate_pyrogram_media(target) -> Tuple[bool, str, str]` before calling `pyro.download_media()`.
+   - Validates that target is a valid Pyrogram `Message` with media, a valid media object with `.file_id`, or a valid `file_id` string.
+   - Rejects `None` or text messages with structured error logging (job ID, chat ID, media type, and failure reason).
+   - Sets `self.download_error`, unregisters, cleans up, and returns `None` without raising raw `AttributeError`.
+   - Converted recursive FloodWait retries to bounded iterative retries adhering to anti-pattern rules.
+   - Disallowed sleeps exceeding 30.0s during downloads.
+
+3. **Separation of Source Message from Status Message (`bot/workers/auto/transcode.py`)**:
+   - Eliminated `message = msg_p if (einfo.uri or not message) else message`.
+   - Validates that source Telegram message exists and contains media before attempting download.
+   - Guarded `f_msg.text` in failure reporting to prevent secondary `AttributeError`.
+
+4. **Guaranteed Queue Eviction on Fatal Errors (`bot/workers/auto/transcode.py`)**:
+   - Updated `skip(queue_id, force=False)` with `force=True` support.
+   - When `force=True`, `ejob.complete()` and `einfo.batch = None` are called, guaranteeing unconditional eviction from `_bot.queue` and `_bot.batch_queue`.
+   - All fatal pipeline exits (download fail, invalid input, encode fail, mux fail, upload fail, outer exception) use `skip(queue_id, force=True)`, ending infinite queue crash loops forever.
+
+5. **API Flood Throttling (`bot/utils/log_utils.py` & `bot/startup/after.py`)**:
+   - `group_logger` checks `tg_gate.is_flooded(method="send")` and aborts immediately if send cooldown is active.
+   - Added a 3-second minimum throttle between Telegram error logs to prevent RPC storms.
+   - `onstart()` checks `tg_gate.is_flooded(method="send")` and skips greeting broadcasts when under send FloodWait.

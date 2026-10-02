@@ -41,18 +41,20 @@ MAX_CACHE_SIZE = 500
 
 def _categorize_method(func: Any, method_name: Optional[str] = None) -> str:
     """Categorize a Telegram API method into a functional rate-limiting scope."""
-    if not method_name:
+    if not method_name and func is not None:
         method_name = getattr(func, "__name__", str(func))
-    name = method_name.lower()
+    name = (method_name or "").lower()
+    if name in ("edit", "media_group", "send", "delete", "callback", "global"):
+        return name
     if any(k in name for k in ["edit_text", "edit_caption", "edit_reply_markup", "edit_message", "edit"]):
         return "edit"
     if "send_media_group" in name:
         return "media_group"
-    if any(k in name for k in ["send_message", "send_file", "send_document", "send_video", "send_audio", "send_photo", "reply", "respond", "forward", "copy"]):
+    if any(k in name for k in ["send_message", "send_file", "send_document", "send_video", "send_audio", "send_photo", "send", "reply", "respond", "forward", "copy"]):
         return "send"
     if any(k in name for k in ["delete", "delete_messages"]):
         return "delete"
-    if any(k in name for k in ["answer", "answer_callback_query"]):
+    if any(k in name for k in ["answer", "answer_callback_query", "callback"]):
         return "callback"
     return "global"
 
@@ -159,6 +161,8 @@ class TelegramGate:
         msg_rem = 0.0
         if chat_id is not None and msg_id is not None:
             msg_rem = max(0.0, self._message_flood_until.get((int(chat_id), int(msg_id)), 0.0) - now)
+        elif chat_id is not None:
+            msg_rem = max(0.0, self._message_flood_until.get((int(chat_id), 0), 0.0) - now)
 
         return max(global_rem, method_rem, msg_rem)
 
@@ -201,13 +205,17 @@ class TelegramGate:
             elif cat == "media_group":
                 if target > self._method_flood_until.get("media_group", 0.0):
                     self._method_flood_until["media_group"] = target
+            elif cat in ("send", "delete", "callback"):
+                if target > self._method_flood_until.get(cat, 0.0):
+                    self._method_flood_until[cat] = target
+                if chat_id is not None and cat == "send":
+                    chat_key = (int(chat_id), 0)
+                    if target > self._message_flood_until.get(chat_key, 0.0):
+                        self._message_flood_until[chat_key] = target
             else:
-                # Global or general method floodwait
+                # Global floodwait (only when cat is 'global' or unclassified)
                 if target > self._flood_wait_until:
                     self._flood_wait_until = target
-                if cat != "global":
-                    if target > self._method_flood_until.get(cat, 0.0):
-                        self._method_flood_until[cat] = target
 
             # Bound cache size
             if len(self._message_flood_until) > self._max_cache_size:

@@ -46,6 +46,9 @@ async def onrestart():
 
 async def onstart():
     try:
+        if tg_gate.is_flooded(method="send"):
+            LOGS.warning("[onstart] Skipping startup broadcast messages: Telegram 'send' cooldown active")
+            return
         for i in conf.OWNER.split():
             try:
                 await tg_gate.execute(

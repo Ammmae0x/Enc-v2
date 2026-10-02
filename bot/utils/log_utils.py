@@ -1,11 +1,13 @@
 import inspect
 import logging
+import time
 import traceback
 
 from bot import conf, tele
 from bot.fun.emojis import enmoji
 
 _log_ = logging.getLogger(__name__)
+_last_group_log_time = 0.0
 
 
 def get_logger_from_caller():
@@ -40,8 +42,16 @@ async def group_logger(
     error: bool = False,
     warning: bool = False,
 ):
+    global _last_group_log_time
     if not (conf.LOG_CHANNEL and conf.LOGS_IN_CHANNEL):
         return
+    from bot.utils.tg_gate import tg_gate
+    if tg_gate.is_flooded(method="send"):
+        return None
+    now = time.time()
+    if now - _last_group_log_time < 3.0:
+        return None
+    _last_group_log_time = now
     try:
         import sys
         if critical:

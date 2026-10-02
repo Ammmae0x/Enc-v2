@@ -334,3 +334,61 @@ This document outlines the targeted, high-confidence implementation plan derived
   Eliminates all unhandled FloodWait crashes and prevents queue processing freezes.
 - **Testing Strategy**:
   Verified via test suite and `test_something_worker_loop_does_not_sleep_for_hours` regression test.
+
+---
+
+### PLAN-14: TelegramGate Method Category Scoping for Send, Delete, and Callback (Incident A)
+
+- **Issue**:
+  When Telegram returned a 25,468s (~7-hour) FloodWait on `send_message`, `tg_gate.record_flood_wait` lacked an explicit branch for `cat == "send"`. It fell into `else: self._flood_wait_until = target`, poisoning the global FloodWait timestamp and causing `is_flooded()` to report global saturation.
+- **Root Cause**:
+  `tg_gate.py` only scoped `"edit"` and `"media_group"` separately from global.
+- **Implemented Solution**:
+  1. Updated `record_flood_wait` with explicit `elif cat in ("send", "delete", "callback"):` handling that stores cooldown in `_method_flood_until[cat]` and never touches `_flood_wait_until`.
+  2. Updated `_categorize_method` to recognize category names directly and normalize `send` keywords.
+  3. Added chat-scoped send flood tracking in `_message_flood_until[(int(chat_id), 0)]`.
+- **Files Affected**:
+  - `bot/utils/tg_gate.py`
+- **Verification**:
+  `test_send_floodwait_25468s_scoped_and_does_not_block_edits_or_global` in `tests/test_floodwait_incident_regression.py`.
+
+---
+
+### PLAN-15: Pyrogram Media Pre-Validation and Iterative Download Retries (Incident B)
+
+- **Issue**:
+  `Downloader.start()` crashed with `AttributeError: 'NoneType' object has no attribute 'file_id'` when called with `file=None` and `message=None` (or message without media). Furthermore, it performed recursive retries on FloodWait.
+- **Root Cause**:
+  Lack of pre-download validation of `pyro.download_media()` target objects and recursive retry anti-pattern.
+- **Implemented Solution**:
+  1. Created `validate_pyrogram_media(target) -> Tuple[bool, str, str]` to validate target objects before Pyrogram invocation.
+  2. Handled invalid targets by logging detailed diagnostic context (job ID, chat ID, media type, failure reason), setting `self.download_error`, cleaning up, unregistering, and returning `None`.
+  3. Converted recursive FloodWait retries into an iterative `while curr_attempt <= max_attempts:` loop.
+  4. Aborted immediately without sleeping for FloodWaits > 30.0s during downloads.
+- **Files Affected**:
+  - `bot/workers/downloaders/download.py`
+- **Verification**:
+  `test_validate_pyrogram_media_rejects_none_and_invalid_media` and `test_downloader_handles_none_media_gracefully_no_attribute_error` in `tests/test_floodwait_incident_regression.py`.
+
+---
+
+### PLAN-16: Transcode Queue Eviction (`force=True`) and Logger Storm Throttling
+
+- **Issue**:
+  When an exception occurred in `transcode.py:thing()`, `skip(queue_id)` was called. Because `ejob.pending()` remained `True` on multi-pass jobs, `skip()` returned early without popping the queue. The broken job remained in `_bot.queue`, creating an infinite crash loop every 5 seconds. Each cycle invoked `logger(Exception)` -> `tele.send_message(LOG_CHANNEL)`, hammering Telegram until a 25,468s FloodWait occurred.
+- **Root Cause**:
+  `skip()` lacked unconditional eviction capability on unrecoverable failures, and `transcode.py` line 245 overwrote the media message with `msg_p`.
+- **Implemented Solution**:
+  1. Added `force=False` to `skip(queue_id, force=False)` which executes `ejob.complete()` and `einfo.batch = None` before popping from both `queue` and `bqueue`.
+  2. Replaced all fatal error and cancellation exits in `transcode.py` with `skip(queue_id, force=True)`.
+  3. Verified source media message existence before attempting download in `transcode.py`, force-skipping broken jobs immediately.
+  4. Eliminated variable overwrite `message = msg_p`.
+  5. Safely guarded `f_msg.text` in `report_failed_download` processing.
+  6. Throttled `group_logger` with 3-second rate limiting and immediate bypass when `tg_gate.is_flooded(method="send")`.
+  7. Added `tg_gate.is_flooded(method="send")` check in `onstart()` before startup greetings.
+- **Files Affected**:
+  - `bot/workers/auto/transcode.py`
+  - `bot/utils/log_utils.py`
+  - `bot/startup/after.py`
+- **Verification**:
+  `test_skip_force_evicts_job_with_pending_passes_and_batches` in `tests/test_floodwait_incident_regression.py`.

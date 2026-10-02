@@ -27,6 +27,7 @@ from bot.utils.bot_utils import (
 )
 from bot.utils.log_utils import log, logger
 from bot.utils.os_utils import file_exists, parse_dl, s_remove
+from typing import Optional, Tuple, Any
 from .dl_helpers import (
     get_files_from_torrent,
     get_qbclient,
@@ -35,6 +36,41 @@ from .dl_helpers import (
     rm_torrent_tag,
 )
 from bot.utils.tg_gate import tg_gate
+
+
+def validate_pyrogram_media(target: Any) -> Tuple[bool, str, str]:
+    """
+    Validates whether the target object is a valid argument for pyro.download_media().
+    Returns: (is_valid: bool, media_type_str: str, error_reason: str)
+    """
+    if target is None:
+        return False, "NoneType", "Target media object is None"
+
+    if isinstance(target, str):
+        if len(target.strip()) > 5:
+            return True, "file_id_string", ""
+        return False, "empty_str", "Target string is too short to be a valid file_id"
+
+    # Pyrogram Message object check
+    if hasattr(target, "media"):
+        raw_media = getattr(target, "media", None)
+        if not raw_media:
+            return False, "message_no_media", "Telegram Message contains no media attachment (text or service message)"
+        media_name = getattr(raw_media, "value", str(raw_media))
+        media_attr = getattr(raw_media, "name", str(raw_media)).lower()
+        media_obj = getattr(target, media_attr, None) or getattr(target, "video", None) or getattr(target, "document", None) or getattr(target, "audio", None)
+        if media_obj is None and not any(getattr(target, x, None) for x in ("photo", "animation", "voice", "video_note")):
+            return False, f"Message({media_name})", f"Message.media is {media_name} but media payload object is missing"
+        return True, f"Message({media_name})", ""
+
+    # Raw Pyrogram media object (Document, Video, Audio, Photo, etc.)
+    if hasattr(target, "file_id"):
+        file_id = getattr(target, "file_id", None)
+        if file_id and isinstance(file_id, str):
+            return True, type(target).__name__, ""
+        return False, type(target).__name__, "Media object has empty or invalid file_id"
+
+    return False, type(target).__name__, f"Unsupported target object type for Pyrogram download: {type(target).__name__}"
 
 
 class Downloader:
@@ -171,106 +207,145 @@ class Downloader:
                 await logger(Exception)
 
     async def start(self, dl, file, message="", e="", select=None, attempt=1):
-        try:
-            self.file_name = dl
-            self.register()
-            if self.file_name and not (self.qbit or self.uri):
-                await self.get_dl_info()
-            if self.qbit:
-                return await self.start3(dl, file, message, e, select)
-            elif self.uri:
-                return await self.start2(dl, file, message, e)
-            await self.log_download()
-            if self.dl_folder:
-                self.path = dl = self.dl_folder + dl
-            if message:
-                self.time = ttt = time.time()
-                media_type = str(message.media)
-                if media_type == "MessageMediaType.DOCUMENT":
-                    media_mssg = "`Downloading a file…`"
+        self.file_name = dl
+        self.register()
+        if self.file_name and not (self.qbit or self.uri):
+            await self.get_dl_info()
+        if self.qbit:
+            return await self.start3(dl, file, message, e, select)
+        elif self.uri:
+            return await self.start2(dl, file, message, e)
+
+        # Telegram media download path with iterative retries and robust input validation
+        max_attempts = getattr(self, "max_retries", 3) or 3
+        curr_attempt = 1
+        orig_dl = dl
+
+        while curr_attempt <= max_attempts:
+            try:
+                await self.log_download()
+                if self.dl_folder and not dl.startswith(self.dl_folder):
+                    self.path = dl = self.dl_folder + orig_dl
+                elif not hasattr(self, "path") or not self.path:
+                    self.path = dl
+
+                # Determine the target object: message or file
+                target = message if message else file
+                is_valid, media_type, error_reason = validate_pyrogram_media(target)
+                if not is_valid:
+                    chat_info = f"chat={getattr(e, 'chat_id', 'unknown')}" if e else ""
+                    msg_info = f"msg={getattr(target, 'id', 'unknown')}" if hasattr(target, "id") else ""
+                    LOGS.error(
+                        f"[download] Invalid Telegram media target | "
+                        f"job={self.id} | {chat_info} | {msg_info} | "
+                        f"type={media_type} | reason={error_reason}"
+                    )
+                    self.download_error = f"Invalid Telegram media: {error_reason}"
+                    if e:
+                        try:
+                            await tg_gate.execute(
+                                e.edit,
+                                f"`Download failed: {error_reason}`",
+                                max_retries=1,
+                                max_wait=3.0,
+                                raise_on_flood=False,
+                            )
+                        except Exception:
+                            pass
+                    await self.clean_download()
+                    self.un_register()
+                    return None
+
+                if message and hasattr(message, "media") and message.media:
+                    self.time = ttt = time.time()
+                    media_type_str = str(message.media)
+                    if "DOCUMENT" in media_type_str:
+                        media_mssg = "`Downloading a file…`"
+                    else:
+                        media_mssg = "`Downloading a video…`"
+                    if e:
+                        try:
+                            await tg_gate.execute(
+                                e.edit,
+                                media_mssg,
+                                max_retries=1,
+                                max_wait=3.0,
+                                raise_on_flood=False,
+                            )
+                        except Exception:
+                            pass
+                    LOGS.info(f"[download] Starting Telegram media download | file={os.path.basename(dl)} | type={media_type}")
+                    download_task = await pyro.download_media(
+                        message=target,
+                        file_name=dl,
+                        progress=self.progress_for_pyrogram,
+                        progress_args=(pyro, media_mssg, e, ttt),
+                    )
                 else:
-                    media_mssg = "`Downloading a video…`"
+                    LOGS.info(f"[download] Starting Telegram media download from file object | file={os.path.basename(dl)} | type={media_type}")
+                    download_task = await pyro.download_media(
+                        message=target,
+                        file_name=dl,
+                    )
+                if self.is_cancelled:
+                    LOGS.info(f"[download] Download cancelled by user | file={os.path.basename(dl)}")
+                    await self.clean_download()
+                    self.un_register()
+                    return None
+                if not download_task or not file_exists(download_task) or os.path.getsize(download_task) == 0:
+                    if not self.is_cancelled:
+                        self.download_error = self.download_error or "Telegram download failed or timed out."
+                    LOGS.warning(f"[download] Download incomplete or empty | file={os.path.basename(dl)} | error={self.download_error}")
+                    await self.clean_download()
+                    self.un_register()
+                    return None
+                dl_size = os.path.getsize(download_task)
+                LOGS.info(f"[download] Telegram media download complete | file={os.path.basename(dl)} | size={hbs(dl_size)}")
+                await self.wait()
+                if self.is_cancelled:
+                    await self.clean_download()
+                self.un_register()
+                return download_task
+
+            except pyro_errors.BadRequest as err:
+                self.download_error = f"Telegram BadRequest: {err}"
+                LOGS.warning(f"[download] BadRequest from Telegram API: {err}")
+                self.un_register()
+                await logger(Exception)
+                return None
+
+            except pyro_errors.FloodWait as err:
+                wait_sec = float(err.value)
+                await tg_gate.record_flood_wait(wait_sec, method="download_media")
+                LOGS.warning(f"[download] FloodWait during download: wait={wait_sec}s attempt={curr_attempt}/{max_attempts}")
+                if wait_sec > 30.0 or curr_attempt >= max_attempts:
+                    self.download_error = f"Telegram FloodWait of {wait_sec:.0f}s exceeded threshold"
+                    self.un_register()
+                    return None
                 if e:
                     try:
                         await tg_gate.execute(
                             e.edit,
-                            media_mssg,
+                            f"`Failed: FloodWait error {enmoji2()}\nRetrying in {wait_sec + 1:.0f}s…`",
                             max_retries=1,
                             max_wait=3.0,
                             raise_on_flood=False,
                         )
                     except Exception:
                         pass
-                LOGS.info(f"[download] Starting Telegram media download | file={os.path.basename(dl)}")
-                download_task = await pyro.download_media(
-                    message=message,
-                    file_name=dl,
-                    progress=self.progress_for_pyrogram,
-                    progress_args=(pyro, media_mssg, e, ttt),
-                )
-            else:
-                LOGS.info(f"[download] Starting Telegram media download from file object | file={os.path.basename(dl)}")
-                download_task = await pyro.download_media(
-                    message=file,
-                    file_name=dl,
-                )
-            if self.is_cancelled:
-                LOGS.info(f"[download] Download cancelled by user | file={os.path.basename(dl)}")
-                await self.clean_download()
-                self.un_register()
-                return None
-            if not download_task or not file_exists(download_task) or os.path.getsize(download_task) == 0:
-                if not self.is_cancelled:
-                    self.download_error = self.download_error or "Telegram download failed or timed out."
-                LOGS.warning(f"[download] Download incomplete or empty | file={os.path.basename(dl)} | error={self.download_error}")
-                await self.clean_download()
-                self.un_register()
-                return None
-            dl_size = os.path.getsize(download_task)
-            LOGS.info(f"[download] Telegram media download complete | file={os.path.basename(dl)} | size={hbs(dl_size)}")
-            await self.wait()
-            if self.is_cancelled:
-                await self.clean_download()
-            self.un_register()
-            return download_task
+                await asyncio.sleep(wait_sec + 1)
+                curr_attempt += 1
+                continue
 
-        except pyro_errors.BadRequest as err:
-            self.download_error = f"Telegram BadRequest: {err}"
-            LOGS.warning(f"[download] BadRequest from Telegram API: {err}")
-            self.un_register()
-            await logger(Exception)
-            return None
-
-        except pyro_errors.FloodWait as err:
-            await tg_gate.record_flood_wait(err.value)
-            max_retries = getattr(self, "max_retries", 3) or 3
-            if attempt < max_retries:
-                await asyncio.sleep(err.value)
-                if e:
-                    try:
-                        await tg_gate.execute(
-                            e.edit,
-                            f"`Failed: FloodWait error {enmoji2()}\nRetrying in 10 seconds…`",
-                        )
-                    except Exception:
-                        pass
-                await asyncio.sleep(10)
-                try:
-                    dl_task = await self.start(dl, file, message, e, select=select, attempt=attempt + 1)
-                    return dl_task
-                except Exception:
-                    self.un_register()
-                    return None
-            else:
-                self.download_error = f"FloodWait exceeded max retries: {err}"
+            except Exception as err:
+                self.download_error = self.download_error or str(err) or "Download error"
+                LOGS.error(f"[download] Unexpected download error: {type(err).__name__}: {err}")
                 self.un_register()
+                await logger(Exception)
                 return None
 
-        except Exception as err:
-            self.download_error = self.download_error or str(err) or "Download error"
-            self.un_register()
-            await logger(Exception)
-            return None
+        self.un_register()
+        return None
 
     async def start2(self, dl, file, message, e):
         try:

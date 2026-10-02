@@ -127,21 +127,25 @@ async def forward_(name, out, ds, mi, f, ani, n, pf):
         await logger(Exception)
 
 
-def skip(queue_id):
+def skip(queue_id, force=False):
     ejob.busy = True
-    ejob.done()
-    if ejob.pending():
-        return
-    if einfo.batch:
-        return
+    if force:
+        ejob.complete()
+        einfo.batch = None
+    else:
+        ejob.done()
+        if ejob.pending():
+            return
+        if einfo.batch:
+            return
     bqueue = get_bqueue()
     queue = get_queue()
     try:
-        bqueue.pop(queue_id)
+        bqueue.pop(queue_id, None)
     except Exception:
         pass
     try:
-        queue.pop(queue_id)
+        queue.pop(queue_id, None)
     except Exception:
         pass
 
@@ -214,7 +218,7 @@ async def thing():
                     pyro.get_messages,
                     chat_id,
                     msg_id,
-                    max_retries=1,
+                    max_retries=2,
                     max_wait=5.0,
                     raise_on_flood=False,
                 )
@@ -226,23 +230,37 @@ async def thing():
             except Exception:
                 pass
 
+        # If this is a direct Telegram media job (not URI/torrent and not qbit batch),
+        # verify that the source message exists and contains media.
+        is_batch = (m[1].lower() == "batch.")
+        if not einfo.uri and not is_batch and not einfo.qbit:
+            if not message or getattr(message, "empty", False) or not getattr(message, "media", None):
+                LOGS.error(
+                    f"[thing] Source Telegram media message is missing, deleted, or empty | "
+                    f"queue_id={queue_id} | chat_id={chat_id} | msg_id={msg_id}"
+                )
+                skip(queue_id, force=True)
+                mark_file_as_done(einfo.select, queue_id)
+                await save2db()
+                await save2db("batches")
+                await asyncio.sleep(2)
+                return
+
         # Batches shenanigans
-        if m[1].lower() == "batch.":
+        if is_batch:
             einfo.batch = einfo.qbit = True
             file_name, index, name = get_downloadable_batch(queue_id)
             einfo.select = index
             n = None  # To prevent hell from breaking loose
             if name is None:
                 einfo.batch = None
-                ejob.complete()
-                skip(queue_id)
+                skip(queue_id, force=True)
                 await save2db()
                 await save2db("batches")
                 await asyncio.sleep(2)
                 return
 
         msg_p = await tg_gate.send_status_message(chat_id, message, "`Download Pending…`")
-        message = msg_p if (einfo.uri or not message) else message
 
         if msg_p:
             await asyncio.sleep(2)
@@ -351,14 +369,14 @@ async def thing():
             )
             if download.is_cancelled or download.download_error:
                 f_msg = await report_failed_download(download, msg_p, name, sender_id_num)
-                if op:
+                if op and f_msg:
+                    f_text = getattr(getattr(f_msg, "text", None), "markdown", None) or getattr(f_msg, "text", str(f_msg))
                     try:
                         await tg_gate.execute(
                             pyro.edit_message_text,
                             log_channel,
                             op.id,
-                            f"[{sender.first_name}'s](tg://user?id={sender_id_num}) "
-                            + f_msg.text.markdown,
+                            f"[{sender.first_name}'s](tg://user?id={sender_id_num}) {f_text}",
                             max_retries=1,
                             max_wait=5.0,
                             raise_on_flood=False,
@@ -366,12 +384,11 @@ async def thing():
                     except Exception:
                         pass
             if not downloaded or download.is_cancelled:
-                ejob.complete()
-                skip(queue_id)
+                skip(queue_id, force=True)
                 mark_file_as_done(einfo.select, queue_id)
                 await save2db()
                 await save2db("batches")
-                if conf.COMP_MODE:
+                if conf.COMP_MODE and download:
                     download.un_register(True)
                 await asyncio.sleep(2)
                 return
@@ -403,7 +420,7 @@ async def thing():
                 return
         except Exception:
             await logger(Exception)
-            skip(queue_id)
+            skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
             await save2db("batches")
@@ -474,7 +491,7 @@ async def thing():
                     await edit_message(msg_p, f"`Input validation failed: {val_err}`")
             except Exception:
                 pass
-            skip(queue_id)
+            skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
             await save2db("batches")
@@ -511,7 +528,7 @@ async def thing():
                 f"input={dl} | output={out} | cmd_prefix={ffmpeg.split(maxsplit=1)[0]}"
             )
             s_remove(out)
-            skip(queue_id)
+            skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             e_cancel().pop(_id) if e_cancel().get(_id) else None
             await save2db()
@@ -535,7 +552,7 @@ async def thing():
             except Exception:
                 pass
             s_remove(out)
-            skip(queue_id)
+            skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
             await save2db("batches")
@@ -594,7 +611,7 @@ async def thing():
                     f"input={o_out} | output={_out}"
                 )
                 s_remove(out, _out)
-                skip(queue_id)
+                skip(queue_id, force=True)
                 mark_file_as_done(einfo.select, queue_id)
                 e_cancel().pop(_id) if e_cancel().get(_id) else None
                 await save2db()
@@ -620,7 +637,7 @@ async def thing():
             except Exception:
                 pass
             s_remove(out)
-            skip(queue_id)
+            skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
             await save2db("batches")
@@ -665,7 +682,7 @@ async def thing():
                 await edit_message(msg_p, m)
             if op:
                 await edit_message(op, m)
-            skip(queue_id)
+            skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
             await save2db("batches")
@@ -695,7 +712,7 @@ async def thing():
                     await edit_message(op, f"`Upload failed: {_err_detail}`")
             except Exception:
                 pass
-            skip(queue_id)
+            skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
             await save2db("batches")
@@ -876,7 +893,7 @@ async def thing():
                 LOGS.warning(f"[thing] Preserving queue job {_q_id} due to Telegram rate limiting: {_exc}")
             else:
                 if _q_id is not None:
-                    skip(_q_id)
+                    skip(_q_id, force=True)
                 if 'einfo' in dir() and einfo.select is not None:
                     mark_file_as_done(einfo.select, _q_id)
             if _e_id and 'e_cancel' in dir():

@@ -484,7 +484,7 @@ async def thing():
         input_duration = await get_file_duration(dl)
 
         cmd = ffmpeg.format(dl, out)
-        encode = encoder(_id, sender, msg_t, op, True)
+        encode = encoder(_id, sender, msg_t, op, True, duration=input_duration)
         # await mssg_r.edit("`Waiting For Encoding To Complete`")
         await encode.start(cmd)
         await encode.callback(dl, out, msg_t, sender_id, stime=_set)
@@ -571,7 +571,7 @@ async def thing():
             ffmpeg = 'ffmpeg -i """{}""" ' f"{mux_args} -codec copy" ' """{}""" -y'
             _out = split_ext(out)[0] + " [Muxing]" + split_ext(out)[1]
             cmd = ffmpeg.format(o_out, _out)
-            encode = encoder(_id, event=msg_t)
+            encode = encoder(_id, event=msg_t, duration=input_duration, operation="Muxing")
             await encode.start(cmd)
             stderr = (await encode.await_completion())[1]
             if msg_t or op:

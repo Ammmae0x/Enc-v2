@@ -1,0 +1,679 @@
+import asyncio
+import os
+import time
+import pytest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from bot.workers.encoders.encode import (
+    Encoder,
+    FFmpegProgressParser,
+    FFmpegProgressState,
+    prepare_ffmpeg_command,
+    register_encoder,
+    unregister_encoder,
+    get_active_encoder,
+)
+from bot.utils.bot_utils import enc_canceller
+
+
+# ============================================================================
+# 1. PARSER TESTS
+# ============================================================================
+
+def test_parser_normal_fields():
+    state = FFmpegProgressState()
+    parser = FFmpegProgressParser()
+    data = (
+        b"frame=100\n"
+        b"fps=30.0\n"
+        b"total_size=1234567\n"
+        b"out_time_us=5000000\n"
+        b"speed=1.50x\n"
+        b"bitrate=1500.5kbits/s\n"
+        b"progress=continue\n"
+    )
+    parser.feed_chunk(data, state)
+    assert state.frame == 100
+    assert state.fps == 30.0
+    assert state.total_size == 1234567
+    assert state.out_time_us == 5000000
+    assert state.speed_str == "1.50x"
+    assert state.speed_factor == 1.50
+    assert state.bitrate == "1500.5kbits/s"
+    assert state.progress == "continue"
+    assert state.get_processed_seconds() == 5.0
+
+
+def test_parser_fragmented_stdout():
+    state = FFmpegProgressState()
+    parser = FFmpegProgressParser()
+    chunks = [
+        b"fram",
+        b"e=100\nfps",
+        b"=30.0\nspeed",
+        b"= 1.50x\nout_time_us=50",
+        b"00000\nprogress=con",
+        b"tinue\n",
+    ]
+    for chunk in chunks:
+        parser.feed_chunk(chunk, state)
+    assert state.frame == 100
+    assert state.fps == 30.0
+    assert state.speed_factor == 1.50
+    assert state.out_time_us == 5000000
+    assert state.progress == "continue"
+
+
+def test_parser_missing_and_na_fields():
+    state = FFmpegProgressState()
+    parser = FFmpegProgressParser()
+    data = (
+        b"speed=N/A\n"
+        b"fps=N/A\n"
+        b"frame=N/A\n"
+        b"bitrate=N/A\n"
+        b"out_time_us=-1000\n"
+    )
+    parser.feed_chunk(data, state)
+    assert state.speed_str == "N/A"
+    assert state.speed_factor is None
+    assert state.fps is None
+    assert state.frame is None
+    assert state.bitrate == "N/A"
+    assert state.out_time_us == -1000
+    assert state.get_processed_seconds() == 0.0
+
+
+def test_prepare_ffmpeg_command():
+    cmd1 = prepare_ffmpeg_command("ffmpeg -i in.mp4 out.mp4")
+    assert "-progress pipe:1" in cmd1
+    assert "-nostats" in cmd1
+
+    cmd2 = prepare_ffmpeg_command("ffmpeg -progress pipe:1 -nostats -i in.mp4 out.mp4")
+    assert cmd2.count("-progress pipe:1") == 1
+    assert cmd2.count("-nostats") == 1
+
+    cmd3 = prepare_ffmpeg_command("HandBrakeCLI -i in.mp4 out.mp4")
+    assert "-progress pipe:1" not in cmd3
+
+
+# ============================================================================
+# 2. PERCENTAGE TESTS (0%, 25%, 50%, 75%, 100%)
+# ============================================================================
+
+@pytest.mark.parametrize("processed_s, total_dur, expected_pct", [
+    (0.0, 100.0, "0.0%"),
+    (25.0, 100.0, "25.0%"),
+    (50.0, 100.0, "50.0%"),
+    (75.0, 100.0, "75.0%"),
+    (100.0, 100.0, "100.0%"),
+])
+def test_percentages(processed_s, total_dur, expected_pct):
+    encoder = Encoder("test_pct", duration=total_dur)
+    encoder._progress_state.out_time_us = int(processed_s * 1_000_000)
+    is_final = (processed_s == total_dur)
+    if is_final:
+        mock_proc = MagicMock()
+        mock_proc.returncode = 0
+        encoder.process = mock_proc
+    event_text, _ = encoder._format_progress_messages(is_final=is_final)
+    assert f"**Progress:** `{expected_pct}`" in event_text
+
+
+# ============================================================================
+# 3. ETA TESTS
+# ============================================================================
+
+def test_eta_scenarios():
+    # 1. No progress
+    enc = Encoder("test_eta", duration=100.0)
+    enc._start_time = time.time()
+    assert "**ETA:** `N/A`" in enc._format_progress_messages()[0]
+
+    # 2. Early progress (no speed yet, elapsed < 2s)
+    enc._start_time = time.time()
+    enc._progress_state.out_time_us = 1000000  # 1s
+    assert "**ETA:** `N/A`" in enc._format_progress_messages()[0]
+
+    # 3. Stable progress with speed factor (speed=2.0x, remaining 50s -> ETA 25s)
+    enc._progress_state.out_time_us = 50000000  # 50s
+    enc._progress_state.speed_factor = 2.0
+    enc._progress_state.speed_str = "2.00x"
+    event_text, _ = enc._format_progress_messages()
+    assert "**ETA:** `00:00:25`" in event_text
+    assert "**Speed:** `2.00x`" in event_text
+
+    # 4. Changing speed (speed drops to 1.0x -> ETA 50s)
+    enc._progress_state.speed_factor = 1.0
+    enc._progress_state.speed_str = "1.00x"
+    event_text, _ = enc._format_progress_messages()
+    assert "**ETA:** `00:00:50`" in event_text
+    assert "**Speed:** `1.00x`" in event_text
+
+    # 5. Unknown duration
+    enc_unk = Encoder("test_unk", duration=0.0)
+    enc_unk._start_time = time.time() - 10
+    enc_unk._progress_state.out_time_us = 50000000
+    enc_unk._progress_state.speed_factor = 1.5
+    event_text, _ = enc_unk._format_progress_messages()
+    assert "**Progress:** `N/A`" in event_text
+    assert "**ETA:** `N/A`" in event_text
+    assert "00:00:50 / Unknown" in event_text
+
+    # 6. Invalid duration (negative)
+    enc_inv = Encoder("test_inv", duration=-50.0)
+    enc_inv._start_time = time.time() - 10
+    enc_inv._progress_state.out_time_us = 50000000
+    event_text, _ = enc_inv._format_progress_messages()
+    assert "**Progress:** `N/A`" in event_text
+    assert "**ETA:** `N/A`" in event_text
+
+
+# ============================================================================
+# 4. LIFECYCLE TESTS (Start, Progress, Completion, Failure, Cancellation)
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_lifecycle_success():
+    encoder = Encoder("test_life_success", duration=10.0)
+    mock_proc = MagicMock()
+    mock_proc.pid = 9999
+    mock_proc.returncode = 0
+    mock_proc.wait = AsyncMock()
+
+    mock_stdout = AsyncMock()
+    mock_stdout.read.side_effect = [
+        b"out_time_us=5000000\nspeed=2.0x\nprogress=continue\n",
+        b"out_time_us=10000000\nspeed=2.0x\nprogress=end\n",
+        b"",
+    ]
+    mock_stderr = AsyncMock()
+    mock_stderr.read.side_effect = [b""]
+    mock_proc.stdout = mock_stdout
+    mock_proc.stderr = mock_stderr
+
+    with patch("asyncio.create_subprocess_shell", new_callable=AsyncMock, return_value=mock_proc):
+        await encoder.start("ffmpeg -i in.mp4 out.mp4")
+
+    mock_event = MagicMock()
+    mock_event.edit = AsyncMock()
+    with patch("bot.workers.encoders.encode.tg_gate.execute", new_callable=AsyncMock):
+        await encoder.callback("in.mp4", "out.mp4", mock_event, 12345)
+
+    stdout, stderr = await encoder.await_completion()
+    assert mock_proc.wait.called
+    assert encoder.process.returncode == 0
+    assert encoder._progress_state.progress == "end"
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_failure():
+    encoder = Encoder("test_life_fail", duration=10.0)
+    mock_proc = MagicMock()
+    mock_proc.pid = 9998
+    mock_proc.returncode = 1
+    mock_proc.wait = AsyncMock()
+    mock_proc.stdout = AsyncMock()
+    mock_proc.stdout.read.side_effect = [b"out_time_us=2000000\n", b""]
+    mock_proc.stderr = AsyncMock()
+    mock_proc.stderr.read.side_effect = [b"Conversion failed!\n", b""]
+
+    with patch("asyncio.create_subprocess_shell", new_callable=AsyncMock, return_value=mock_proc):
+        await encoder.start("ffmpeg -i in.mp4 out.mp4")
+
+    mock_event = MagicMock()
+    mock_event.edit = AsyncMock()
+    with patch("bot.workers.encoders.encode.tg_gate.execute", new_callable=AsyncMock):
+        await encoder.callback("in.mp4", "out.mp4", mock_event, 12345)
+
+    stdout, stderr = await encoder.await_completion()
+    assert encoder.process.returncode == 1
+    assert b"Conversion failed" in stderr
+
+    event_text, _ = encoder._format_progress_messages(is_final=True)
+    assert "100.0%" not in event_text
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_cancellation():
+    encoder = Encoder("test_life_cancel", duration=10.0)
+    mock_proc = MagicMock()
+    mock_proc.pid = 9997
+    mock_proc.returncode = -9
+    mock_proc.wait = AsyncMock()
+    mock_proc.stdout = AsyncMock()
+    mock_proc.stdout.read.side_effect = [b"out_time_us=3000000\n", b""]
+    mock_proc.stderr = AsyncMock()
+    mock_proc.stderr.read.side_effect = [b""]
+
+    with patch("asyncio.create_subprocess_shell", new_callable=AsyncMock, return_value=mock_proc):
+        await encoder.start("ffmpeg -i in.mp4 out.mp4")
+
+    enc_canceller()["test_life_cancel"] = 12345
+    assert encoder.is_cancelled is True
+
+    stdout, stderr = await encoder.await_completion()
+    assert encoder.process.returncode == -9
+
+
+# ============================================================================
+# 5. TELEGRAM THROTTLING TESTS
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_progress_updater_throttling():
+    encoder = Encoder("test_throttle", duration=20.0)
+    mock_proc = MagicMock()
+    mock_proc.pid = 9996
+    mock_proc.returncode = None
+    mock_proc.stdout = AsyncMock()
+    mock_proc.stdout.read.side_effect = [b""]
+    mock_proc.stderr = AsyncMock()
+    mock_proc.stderr.read.side_effect = [b""]
+    mock_proc.wait = AsyncMock()
+
+    encoder.process = mock_proc
+    encoder._start_time = time.time()
+    mock_event = MagicMock()
+    mock_event.edit = AsyncMock()
+    encoder.event = mock_event
+    encoder._event_buttons = []
+
+    edit_count = 0
+    async def mock_tg_execute(func, *args, **kwargs):
+        nonlocal edit_count
+        edit_count += 1
+        return MagicMock()
+
+    ticks = 0
+    async def mock_sleep(interval):
+        nonlocal ticks
+        ticks += 1
+        if ticks == 1:
+            encoder._progress_state.out_time_us = 5000000
+        elif ticks == 2:
+            pass  # unchanged
+        elif ticks == 3:
+            encoder._progress_state.out_time_us = 10000000
+        else:
+            mock_proc.returncode = 0
+
+    with patch("asyncio.sleep", side_effect=mock_sleep), \
+         patch("bot.workers.encoders.encode.tg_gate.execute", side_effect=mock_tg_execute):
+        await encoder._progress_updater()
+
+    # Tick 1 edited, Tick 2 skipped (no change), Tick 3 edited -> total 2 edits
+    assert edit_count == 2
+
+
+# ============================================================================
+# 6. ACTIVE ENCODER REGISTRY & STATS SUMMARY
+# ============================================================================
+
+def test_encoder_registry_and_summary():
+    enc = Encoder("job_123", duration=60.0)
+    register_encoder("job_123", enc)
+    assert get_active_encoder("job_123") is enc
+
+    enc._start_time = time.time() - 10
+    enc._progress_state.out_time_us = 30000000
+    enc._progress_state.speed_str = "1.50x"
+    enc._progress_state.speed_factor = 1.50
+    enc._progress_state.fps = 45.0
+    enc._progress_state.frame = 1200
+    enc._progress_state.bitrate = "2000kbits/s"
+
+    summary = enc.get_progress_summary()
+    assert "Progress: 50.0%" in summary
+    assert "Time: 00:00:30 / 00:01:00" in summary
+    assert "Speed: 1.50x" in summary
+    assert "FPS: 45.0" in summary
+    assert "Frame: 1200" in summary
+    assert "Bitrate: 2000kbits/s"
+    assert len(summary) < 200  # Must fit in Telegram alert
+
+    unregister_encoder("job_123")
+    assert get_active_encoder("job_123") is None
+
+
+# ============================================================================
+# 7. REAL RUNTIME FFmpeg VALIDATION (When FFmpeg binary is available)
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_real_ffmpeg_execution_with_progress():
+    import shutil
+    if not shutil.which("ffmpeg"):
+        pytest.skip("FFmpeg binary not available in environment")
+
+    encoder = Encoder("real_ffmpeg_test_job", duration=2.0)
+    mock_event = MagicMock()
+    edits = []
+
+    async def record_edit(text, **kwargs):
+        edits.append(text)
+
+    mock_event.edit = AsyncMock(side_effect=record_edit)
+
+    cmd = "ffmpeg -f lavfi -i testsrc=duration=2:size=320x240:rate=10 -c:v libx264 -preset ultrafast -f null - -y"
+    await encoder.start(cmd)
+    await encoder.callback("dummy_in.mp4", "dummy_out.mp4", mock_event, 12345)
+
+    stdout, stderr = await encoder.await_completion()
+
+    assert encoder.process.returncode == 0
+    assert encoder._progress_state.frame is not None
+    assert encoder._progress_state.frame > 0
+    assert encoder._progress_state.out_time_us is not None
+    assert encoder._progress_state.out_time_us > 0
+    assert encoder._progress_state.progress == "end"
+    assert len(edits) >= 2  # Initial edit + final 100% edit
+    # Final edit must reflect 100% completion
+    assert "100.0%" in edits[-1]
+    assert "Completed" in edits[-1]
+
+
+@pytest.mark.asyncio
+async def test_stats_callback_uses_real_ffmpeg_progress():
+    from bot.workers.handlers.e_callbacks import stats
+    from bot.utils.bot_utils import code
+
+    encoder = Encoder("chat1:msg1", duration=120.0)
+    register_encoder("chat1:msg1", encoder)
+    encoder._start_time = time.time() - 30
+    encoder._progress_state.out_time_us = 60000000  # 60s
+    encoder._progress_state.speed_factor = 2.0
+    encoder._progress_state.speed_str = "2.00x"
+    encoder._progress_state.fps = 60.0
+    encoder._progress_state.frame = 1800
+    encoder._progress_state.bitrate = "2500kbits/s"
+
+    mock_proc = MagicMock()
+    mock_proc._encoder = encoder
+    code(mock_proc, "downloads/test.mkv", "encode/test.mkv", 123, time.time() - 30, "chat1:msg1")
+
+    # Test stats0 (Progress button)
+    event_stats0 = MagicMock()
+    event_stats0.chat_id = "chat1"
+    event_stats0.message_id = "msg1"
+    event_stats0.pattern_match.group.return_value = b"0"
+    event_stats0.answer = AsyncMock()
+
+    await stats(event_stats0)
+    event_stats0.answer.assert_called_once()
+    ans = event_stats0.answer.call_args[0][0]
+    assert "Progress: 50.0%" in ans
+    assert "Time: 00:01:00 / 00:02:00" in ans
+    assert "Speed: 2.00x" in ans
+    assert "FPS: 60.0" in ans
+    assert "Frame: 1800" in ans
+
+    # Test stats2 (CHECK PROGRESS on log message)
+    event_stats2 = MagicMock()
+    event_stats2.chat_id = "chat1"
+    event_stats2.message_id = "msg1"
+    event_stats2.pattern_match.group.return_value = b"2"
+    event_stats2.answer = AsyncMock()
+
+    await stats(event_stats2)
+    event_stats2.answer.assert_called_once()
+    ans2 = event_stats2.answer.call_args[0][0]
+    assert "CPU:" in ans2
+    assert "Progress: 50.0%" in ans2
+
+    unregister_encoder("chat1:msg1")
+
+
+@pytest.mark.asyncio
+async def test_real_ffmpeg_long_running_multi_tick_updates():
+    """Verify end-to-end that a real long-running FFmpeg process produces
+
+    at least 3 distinct intermediate Telegram progress edits before completion,
+    using the production 4-second updater interval.
+    """
+    import shutil
+    import re
+    if not shutil.which("ffmpeg"):
+        pytest.skip("FFmpeg binary not available in environment")
+
+    enc_id = "real_long_job_456"
+    total_duration = 18.0
+
+    class MockUser:
+        id = 123456
+        first_name = "Alice"
+
+    mock_sender = MockUser()
+    mock_event = MagicMock()
+    mock_log = MagicMock()
+
+    event_edits = []
+    log_edits = []
+
+    async def record_event_edit(text, **kwargs):
+        is_running = encoder.process is not None and encoder.process.returncode is None
+        event_edits.append({
+            "time": time.time(),
+            "text": text,
+            "is_running": is_running,
+            "processed_s": encoder._progress_state.get_processed_seconds(),
+            "frame": encoder._progress_state.frame,
+            "fps": encoder._progress_state.fps,
+            "speed": encoder._progress_state.speed_str,
+        })
+
+    async def record_log_edit(text, **kwargs):
+        log_edits.append({
+            "time": time.time(),
+            "text": text,
+            "is_running": encoder.process is not None and encoder.process.returncode is None,
+        })
+
+    mock_event.edit = AsyncMock(side_effect=record_event_edit)
+    mock_log.edit = AsyncMock(side_effect=record_log_edit)
+
+    encoder = Encoder(
+        enc_id,
+        sender=mock_sender,
+        event=mock_event,
+        log=mock_log,
+        duration=total_duration,
+        operation="Encoding",
+    )
+
+    # 18 seconds test source at real-time rate (-re)
+    cmd = "ffmpeg -re -f lavfi -i testsrc=duration=18:size=320x240:rate=10 -c:v libx264 -preset ultrafast -f null - -y"
+
+    start_t = time.time()
+    await encoder.start(cmd)
+    await encoder.callback("long_test_in.mp4", "long_test_out.mp4", mock_event, mock_sender.id, stime=start_t)
+
+    # Wait for process to complete
+    stdout, stderr = await encoder.await_completion()
+    elapsed = time.time() - start_t
+
+    # Process must have exited successfully
+    assert encoder.process.returncode == 0
+    assert elapsed >= 16.0, f"Encode finished too quickly ({elapsed:.1f}s), not real-time"
+
+    # Verify active encoder was registered during execution and unregistered after completion
+    assert get_active_encoder(enc_id) is None
+
+    # Verify event edits
+    print(f"\n--- TOTAL TELEGRAM EDITS CAPTURED: {len(event_edits)} ---")
+    for i, edit in enumerate(event_edits):
+        # Extract percentage from text
+        match = re.search(r"Progress:\*\* `([^`]+)`", edit["text"])
+        pct = match.group(1) if match else "N/A"
+        print(f"Edit #{i}: running={edit['is_running']} | pct={pct} | processed_s={edit['processed_s']:.2f} | text_head={edit['text'][:60].strip()}...")
+
+    # 1. Total edits: must have initial + intermediate edits + final edit
+    assert len(event_edits) >= 5, f"Expected at least 5 total edits (initial + >=3 intermediate + final), got {len(event_edits)}"
+
+    # 2. Initial edit must show starting state (0.0%, Starting FFmpeg...)
+    initial_edit = event_edits[0]
+    assert "0.0%" in initial_edit["text"]
+    assert "Starting FFmpeg..." in initial_edit["text"]
+
+    # 3. Intermediate edits while process was actively running (excluding initial and final)
+    intermediate_edits = event_edits[1:-1]
+    assert len(intermediate_edits) >= 3, f"Expected at least 3 distinct intermediate edits while running, got {len(intermediate_edits)}"
+
+    # 4. Verify that intermediate edits show strictly increasing progress and distinct values
+    percentages = []
+    processed_times = []
+    for edit in intermediate_edits:
+        assert edit["is_running"] is True, f"Intermediate edit {edit} should have occurred while process was running"
+        match = re.search(r"Progress:\*\* `([0-9.]+)%`", edit["text"])
+        assert match, f"Could not parse percentage from edit text: {edit['text']}"
+        val = float(match.group(1))
+        percentages.append(val)
+        processed_times.append(edit["processed_s"])
+
+    print(f"Intermediate percentages observed: {percentages}")
+    print(f"Intermediate processed times (s): {processed_times}")
+
+    # Percentages must be strictly increasing
+    for i in range(len(percentages) - 1):
+        assert percentages[i] < percentages[i + 1], f"Progress not increasing: {percentages[i]} >= {percentages[i + 1]}"
+        assert processed_times[i] < processed_times[i + 1], f"Processed time not increasing: {processed_times[i]} >= {processed_times[i + 1]}"
+
+    # All intermediate percentages must be > 0 and < 100
+    for p in percentages:
+        assert 0.0 < p < 100.0
+
+    # 5. Final edit must show 100.0% and Completed
+    final_edit = event_edits[-1]
+    assert "100.0%" in final_edit["text"]
+    assert "Completed" in final_edit["text"]
+
+    # 6. Log channel also received edits
+    assert len(log_edits) >= 5
+    assert "100.0%" in log_edits[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_production_path_transcode_and_rebut_flow():
+    """Verify that the exact production calling pattern in transcode.py and rebut.py
+
+    correctly registers the same Encoder instance, updates progress state from
+    FFmpeg, and allows the Telegram updater and callback query handler to consume it.
+    """
+    from bot.workers.handlers.e_callbacks import stats
+    from bot.utils.bot_utils import code
+
+    # === Part 1: transcode.py production path ===
+    _id = "chat_transcode:msg_999"
+    sender_id = 112233
+    mock_sender = MagicMock()
+    mock_sender.id = sender_id
+    mock_sender.first_name = "Bob"
+    msg_t = MagicMock()
+    msg_t.edit = AsyncMock()
+    op = MagicMock()
+    op.edit = AsyncMock()
+    input_duration = 3600.0  # 1 hour video
+
+    # Exact call from transcode.py:
+    # encode = encoder(_id, sender, msg_t, op, True, duration=input_duration)
+    encode = Encoder(_id, mock_sender, msg_t, op, True, duration=input_duration)
+
+    mock_proc = MagicMock()
+    mock_proc.pid = 8888
+    mock_proc.returncode = None
+    mock_proc.wait = AsyncMock()
+
+    mock_stdout = AsyncMock()
+    # Simulate fragmented chunks arriving over time
+    mock_stdout.read.side_effect = [
+        b"out_time_us=900000000\nspeed=2.5x\nfps=60\nbitrate=4500kbits/s\nprogress=continue\n",
+        b"out_time_us=1800000000\nspeed=2.5x\nfps=60\nbitrate=4500kbits/s\nprogress=continue\n",
+        b"",
+    ]
+    mock_stderr = AsyncMock()
+    mock_stderr.read.side_effect = [b""]
+    mock_proc.stdout = mock_stdout
+    mock_proc.stderr = mock_stderr
+
+    with patch("asyncio.create_subprocess_shell", new_callable=AsyncMock, return_value=mock_proc):
+        cmd = "ffmpeg -i in.mkv -c:v libx265 out.mkv"
+        await encode.start(cmd)
+
+    _set = time.time()
+    with patch("bot.workers.encoders.encode.tg_gate.execute", new_callable=AsyncMock):
+        await encode.callback("downloads/in.mkv", "encode/out.mkv", msg_t, sender_id, stime=_set)
+
+    # Verify that the active encoder is registered and IS this exact instance
+    active = get_active_encoder(_id)
+    assert active is encode
+    assert active._progress_state is encode._progress_state
+
+    # Wait for stdout reader to consume chunks
+    await asyncio.sleep(0.05)
+    assert encode._progress_state.out_time_us == 1800000000
+    assert encode._progress_state.speed_str == "2.5x"
+
+    # Verify callback query handler (Progress button stats0) consumes this exact progress
+    code(mock_proc, "downloads/in.mkv", "encode/out.mkv", sender_id, _set, _id)
+    cq_event = MagicMock()
+    cq_event.chat_id = "chat_transcode"
+    cq_event.message_id = "msg_999"
+    cq_event.pattern_match.group.return_value = b"0"
+    cq_event.answer = AsyncMock()
+
+    await stats(cq_event)
+    cq_event.answer.assert_called_once()
+    ans = cq_event.answer.call_args[0][0]
+    assert "Progress: 50.0%" in ans
+    assert "Time: 00:30:00 / 01:00:00" in ans
+    assert "Speed: 2.5x" in ans
+    assert "FPS: 60.0" in ans
+
+    # Complete process
+    mock_proc.returncode = 0
+    with patch("bot.workers.encoders.encode.tg_gate.execute", new_callable=AsyncMock):
+        stdout, stderr = await encode.await_completion()
+
+    assert get_active_encoder(_id) is None
+    assert encode._updater_task.done()
+
+    # === Part 2: rebut.py production path ===
+    e_id = "chat_rebut:msg_888"
+    user = 445566
+    event = MagicMock()
+    e_status_msg = MagicMock()
+    e_status_msg.edit = AsyncMock()
+    text = "**Currently Muxing:**\n└`{}`\n\n`using provided parameters…`"
+
+    # Exact call from rebut.py:
+    # encode = encoder(e_id, event=event)
+    # await encode.start(cmd)
+    # await encode.callback(dl, t_file, e, user, text, stime)
+    encode_rebut = Encoder(e_id, event=event, duration=60.0)
+
+    mock_proc2 = MagicMock()
+    mock_proc2.pid = 8889
+    mock_proc2.returncode = 0
+    mock_proc2.wait = AsyncMock()
+    mock_proc2.stdout = AsyncMock()
+    mock_proc2.stdout.read.side_effect = [b"out_time_us=60000000\nprogress=end\n", b""]
+    mock_proc2.stderr = AsyncMock()
+    mock_proc2.stderr.read.side_effect = [b""]
+
+    with patch("asyncio.create_subprocess_shell", new_callable=AsyncMock, return_value=mock_proc2):
+        await encode_rebut.start('ffmpeg -i "in.mp4" -c copy "out.mkv" -y')
+
+    stime = time.time()
+    with patch("bot.workers.encoders.encode.tg_gate.execute", new_callable=AsyncMock):
+        await encode_rebut.callback("in.mp4", "out.mkv", e_status_msg, user, text, stime)
+
+    # In rebut.py, "Muxing" is in text so operation must be "Muxing"
+    assert encode_rebut.operation == "Muxing"
+    assert encode_rebut.event is e_status_msg
+
+    with patch("bot.workers.encoders.encode.tg_gate.execute", new_callable=AsyncMock):
+        await encode_rebut.await_completion()
+
+    assert encode_rebut._progress_state.progress == "end"
+    assert get_active_encoder(e_id) is None
+

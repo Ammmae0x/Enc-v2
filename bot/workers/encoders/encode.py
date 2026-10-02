@@ -1,15 +1,20 @@
 import asyncio
 import os
+import re
 import signal
 import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 from bot import Button, LOGS
 from bot.config import conf
 from bot.fun.emojis import enmoji
-from bot.utils.bot_utils import code, decode
+from bot.utils.bot_utils import code, decode, enc_canceller, stdr
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import get_codec
 from bot.utils.log_utils import logger
+from bot.utils.os_utils import get_file_duration
+from bot.utils.tg_gate import tg_gate
 
 def_enc_msg = "**Currently Encoding {}:**\n└`{}`\n\n{}**⏳This Might Take A While⏳**"
 
@@ -142,45 +147,288 @@ def _classify_stderr(stderr_text):
     return ("UNKNOWN", detail_line)
 
 
+# Registry for active Encoder instances by enc_id / log_enc_id
+_ACTIVE_ENCODERS: Dict[str, "Encoder"] = {}
+
+
+def register_encoder(key: str, encoder: "Encoder"):
+    if key:
+        _ACTIVE_ENCODERS[str(key)] = encoder
+
+
+def unregister_encoder(key: str):
+    if key:
+        _ACTIVE_ENCODERS.pop(str(key), None)
+
+
+def get_active_encoder(key: str) -> Optional["Encoder"]:
+    if not key:
+        return None
+    return _ACTIVE_ENCODERS.get(str(key))
+
+
+def prepare_ffmpeg_command(cmd: str) -> str:
+    """Ensure -progress pipe:1 and -nostats are present in FFmpeg commands."""
+    cmd_stripped = cmd.strip()
+    match = re.match(
+        r"^((?:[^\s\'\"]*[\/\\\\])?ffmpeg(?:\.exe)?)(?:\s+|$)",
+        cmd_stripped,
+        re.IGNORECASE,
+    )
+    if not match:
+        return cmd
+
+    ffmpeg_bin = match.group(1)
+    rest = cmd_stripped[match.end():]
+
+    opts_to_add = []
+    if "-progress" not in rest:
+        opts_to_add.append("-progress pipe:1")
+    if "-nostats" not in rest:
+        opts_to_add.append("-nostats")
+
+    if opts_to_add:
+        inserted = " ".join(opts_to_add)
+        return f"{ffmpeg_bin} {inserted} {rest}".strip()
+    return cmd
+
+
+class FFmpegProgressState:
+    """Encapsulates parsed machine-readable progress emitted by FFmpeg."""
+
+    def __init__(self):
+        self.frame: Optional[int] = None
+        self.fps: Optional[float] = None
+        self.total_size: Optional[int] = None
+        self.out_time_us: Optional[int] = None
+        self.out_time_ms: Optional[int] = None
+        self.out_time: Optional[str] = None
+        self.speed_str: Optional[str] = None
+        self.speed_factor: Optional[float] = None
+        self.bitrate: Optional[str] = None
+        self.progress: Optional[str] = None
+        self.raw_fields: Dict[str, str] = {}
+        self.last_update_time: float = 0.0
+
+    def update(self, key: str, val: str):
+        key = key.strip()
+        val = val.strip()
+        if not key:
+            return
+        self.raw_fields[key] = val
+        self.last_update_time = time.time()
+
+        if key == "frame":
+            if val.isdigit():
+                self.frame = int(val)
+        elif key == "fps":
+            try:
+                self.fps = float(val) if val != "N/A" else None
+            except ValueError:
+                self.fps = None
+        elif key == "total_size":
+            if val.isdigit():
+                self.total_size = int(val)
+        elif key == "out_time_us":
+            try:
+                self.out_time_us = int(val)
+            except ValueError:
+                pass
+        elif key == "out_time_ms":
+            try:
+                self.out_time_ms = int(val)
+            except ValueError:
+                pass
+        elif key == "out_time":
+            self.out_time = val
+        elif key == "speed":
+            self.speed_str = val if val != "N/A" else "N/A"
+            clean_spd = val.rstrip("xX").strip()
+            try:
+                factor = float(clean_spd)
+                self.speed_factor = factor if factor > 0 else None
+            except ValueError:
+                self.speed_factor = None
+        elif key == "bitrate":
+            self.bitrate = val if val != "N/A" else "N/A"
+        elif key == "progress":
+            self.progress = val
+
+    def get_processed_seconds(self) -> float:
+        """Return processed media time in seconds."""
+        if self.out_time_us is not None:
+            return max(0.0, self.out_time_us / 1_000_000.0)
+        if self.out_time and self.out_time != "N/A":
+            try:
+                parts = self.out_time.split(":")
+                if len(parts) == 3:
+                    h, m, s = float(parts[0]), float(parts[1]), float(parts[2])
+                    return max(0.0, h * 3600.0 + m * 60.0 + s)
+            except (ValueError, IndexError):
+                pass
+        return 0.0
+
+
+class FFmpegProgressParser:
+    """Streaming parser for FFmpeg -progress pipe:1 key=value stream."""
+
+    def __init__(self):
+        self._buffer = ""
+
+    def feed_chunk(self, chunk: bytes, state: FFmpegProgressState) -> List[Tuple[str, str]]:
+        if not chunk:
+            return []
+        text = chunk.decode("utf-8", errors="replace")
+        self._buffer += text
+        parsed = []
+        while "\n" in self._buffer:
+            line, self._buffer = self._buffer.split("\n", 1)
+            line = line.strip()
+            if not line or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip()
+            state.update(k, v)
+            parsed.append((k, v))
+        return parsed
+
+    def flush(self, state: FFmpegProgressState) -> List[Tuple[str, str]]:
+        line = self._buffer.strip()
+        self._buffer = ""
+        parsed = []
+        if line and "=" in line:
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip()
+            state.update(k, v)
+            parsed.append((k, v))
+        return parsed
+
+
 class Encoder:
-    def __init__(self, _id, sender=None, event=None, log=None, sjob=False):
+    def __init__(self, _id, sender=None, event=None, log=None, sjob=False, duration=None, operation="Encoding"):
         self.client = None if not event else event.client
-        self.enc_id = _id
+        self.enc_id = str(_id)
         self.event = event
         self.log_msg = log
         self.process = None
         self.req_clean = False
         self.sender = sender
         self.sjob = sjob
-        self.log_enc_id = None
+        self.log_enc_id = f"{log.chat_id}:{log.id}" if self.log_msg else None
+        self._total_duration = float(duration) if duration else 0.0
+        self.operation = operation
         self._stderr_chunks = []  # Retained stderr (head + tail)
         self._stderr_total = 0    # Total bytes received
         self._start_time = None
         self._first_output_time = None  # When FFmpeg first produced output
         self._last_output_time = None
         self._watchdog_task = None
-        if self.log_msg:
-            self.log_enc_id = f"{log.chat_id}:{log.id}"
+        self._stdout_task = None
+        self._stderr_task = None
+        self._updater_task = None
+        self._callback_called = False
+        self._progress_parser = FFmpegProgressParser()
+        self._progress_state = FFmpegProgressState()
+        self._emoji = enmoji()
+        self._out_name = ""
+        self._dl_name = ""
+        self._a_msg = ""
+        self._c_button = []
+        self._event_buttons = []
+        self._log_buttons = []
+        self.user_id = getattr(sender, "id", None)
 
     def __str__(self):
         return "#WIP"
 
+    @property
+    def is_cancelled(self) -> bool:
+        if self.enc_id and enc_canceller().get(self.enc_id):
+            return True
+        if self.log_enc_id and enc_canceller().get(self.log_enc_id):
+            return True
+        return False
+
     async def start(self, cmd):
-        # start_new_session=True isolates the shell + children into their
-        # own session/process group, so os.killpg() in _force_kill() can
-        # terminate the entire tree without affecting other processes.
+        # Prepare command to include -progress pipe:1 and -nostats if ffmpeg
+        actual_cmd = prepare_ffmpeg_command(cmd)
         process = await asyncio.create_subprocess_shell(
-            cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-            start_new_session=True
+            actual_cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
         )
         self.process = process
+        self.process._encoder = self
         self._start_time = time.time()
         self._last_output_time = self._start_time
-        # Start watchdog: enforces 48-hour maximum runtime protection only.
-        # We do NOT use stderr-based stall detection because legitimate
-        # HEVC encodes can produce no stderr output for extended periods.
+        register_encoder(self.enc_id, self)
+        if self.log_enc_id:
+            register_encoder(self.log_enc_id, self)
+
+        # Start stream reader tasks concurrently to avoid pipe deadlocks
+        self._stdout_task = asyncio.create_task(self._read_stdout_stream())
+        self._stderr_task = asyncio.create_task(self._read_stderr_stream())
         self._watchdog_task = asyncio.create_task(self._watchdog())
         return process
+
+    async def _read_stdout_stream(self):
+        proc = self.process
+        if not proc or not proc.stdout:
+            return
+        try:
+            while True:
+                chunk = await proc.stdout.read(4096)
+                if not chunk:
+                    break
+                self._last_output_time = time.time()
+                if self._first_output_time is None:
+                    self._first_output_time = self._last_output_time
+                self._progress_parser.feed_chunk(chunk, self._progress_state)
+            self._progress_parser.flush(self._progress_state)
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            LOGS.debug(f"[Encoder] Stdout read error: {e}")
+
+    async def _read_stderr_stream(self):
+        """Read stderr with bounded memory.
+
+        Retention: keep first ~8KB (startup diagnostics) + last ~48KB (errors).
+        Discard the middle to bound memory on long encodes.
+        """
+        proc = self.process
+        if not proc or not proc.stderr:
+            return
+        head_budget = 8192
+        tail_budget = 48640
+        try:
+            while True:
+                chunk = await proc.stderr.read(8192)
+                if not chunk:
+                    break
+                self._last_output_time = time.time()
+                if self._first_output_time is None:
+                    self._first_output_time = self._last_output_time
+                self._stderr_total += len(chunk)
+                self._stderr_chunks.append(chunk)
+                # Once past head budget, trim to tail budget
+                if self._stderr_total > head_budget:
+                    tail_size = sum(len(c) for c in self._stderr_chunks)
+                    while tail_size > tail_budget and len(self._stderr_chunks) > 1:
+                        removed = self._stderr_chunks.pop(0)
+                        tail_size -= len(removed)
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
+
+    def get_stderr_text(self):
+        """Return captured stderr as text."""
+        raw = b''.join(self._stderr_chunks)
+        return raw.decode('utf-8', errors='replace')
 
     async def _watchdog(self):
         """Background safety net: kills FFmpeg after _MAX_RUNTIME_S.
@@ -253,80 +501,385 @@ class Encoder:
         except Exception as e:
             LOGS.error(f"[Encoder] Error killing process: {e}")
 
-    async def _read_stderr_stream(self):
-        """Read stderr with bounded memory.
+    def _format_progress_messages(self, is_final: bool = False) -> Tuple[str, str]:
+        state = self._progress_state
+        duration = self._total_duration
+        rc = self.process.returncode if self.process else None
 
-        Retention: keep first ~8KB (startup diagnostics) + last ~48KB (errors).
-        Discard the middle to bound memory on long encodes.
-        """
-        proc = self.process
-        if not proc or not proc.stderr:
+        if is_final and rc == 0:
+            pct_val = 100.0
+            pct_str = "100.0%"
+            status_str = "Completed"
+            processed_s = duration if duration > 0 else state.get_processed_seconds()
+            eta_str = "00:00:00"
+        else:
+            processed_s = state.get_processed_seconds()
+            if duration and duration > 0:
+                pct_val = (processed_s / duration) * 100.0
+                pct_val = max(0.0, min(99.9, pct_val))
+                pct_str = f"{pct_val:.1f}%"
+            else:
+                pct_val = None
+                pct_str = "N/A"
+
+            if state.out_time_us is not None or state.frame is not None:
+                status_str = self.operation
+            else:
+                status_str = "Starting FFmpeg..."
+
+            elapsed_s = time.time() - self._start_time if self._start_time else 0.0
+            if duration and duration > 0:
+                remaining_s = max(0.0, duration - processed_s)
+                if remaining_s <= 0:
+                    eta_str = "00:00:00"
+                elif state.speed_factor and state.speed_factor > 0.01:
+                    eta_str = stdr(max(0, int(remaining_s / state.speed_factor)))
+                elif processed_s > 0 and elapsed_s > 2.0:
+                    rate = processed_s / elapsed_s
+                    eta_str = stdr(max(0, int(remaining_s / rate))) if rate > 0.01 else "N/A"
+                else:
+                    eta_str = "N/A"
+            else:
+                eta_str = "N/A"
+
+        elapsed_s = time.time() - self._start_time if self._start_time else 0.0
+        elapsed_str = stdr(max(0, int(elapsed_s)))
+
+        if duration and duration > 0:
+            time_str = f"{stdr(int(processed_s))} / {stdr(int(duration))}"
+            bar_len = 10
+            filled = min(bar_len, max(0, int(pct_val / 10)))
+            bar_str = f"[{'█' * filled}{'░' * (bar_len - filled)}]"
+        else:
+            time_str = f"{stdr(int(processed_s))} / Unknown"
+            bar_str = None
+
+        speed_str = state.speed_str or "N/A"
+        fps_str = f"{state.fps:.1f}" if state.fps is not None else "N/A"
+        frame_str = str(state.frame) if state.frame is not None else "N/A"
+        bitrate_str = state.bitrate or "N/A"
+
+        # Build progress info block
+        prog_lines = []
+        if bar_str:
+            prog_lines.append(f"**Progress:** `{pct_str}`")
+            prog_lines.append(f"```{bar_str}```")
+        else:
+            prog_lines.append(f"**Progress:** `{pct_str}`")
+
+        prog_lines.append(f"**Time:** `{time_str}`")
+        prog_lines.append(f"**Elapsed:** `{elapsed_str}`")
+        prog_lines.append(f"**ETA:** `{eta_str}`")
+        prog_lines.append(f"**Speed:** `{speed_str}`")
+        if fps_str != "N/A":
+            prog_lines.append(f"**FPS:** `{fps_str}`")
+        if frame_str != "N/A":
+            prog_lines.append(f"**Frame:** `{frame_str}`")
+        if bitrate_str != "N/A":
+            prog_lines.append(f"**Bitrate:** `{bitrate_str}`")
+        prog_lines.append(f"**Status:** `{status_str}`")
+
+        progress_info = "\n".join(prog_lines)
+
+        event_text = (
+            f"**Currently {self.operation} {self._emoji}:**\n"
+            f"└`{self._out_name}`\n\n"
+            f"{self._a_msg}"
+            f"{progress_info}"
+        )
+
+        user_tag = (
+            f"[{self.sender.first_name}](tg://user?id={self.user_id})"
+            if (self.sender and hasattr(self.sender, "first_name"))
+            else f"User `{self.user_id}`"
+        )
+        log_text = (
+            f"**User:**\n"
+            f"└{user_tag}\n\n"
+            f"{self._a_msg}"
+            f"**Currently {self.operation}:**\n"
+            f"└`{self._out_name}`\n\n"
+            f"**Source File:**\n"
+            f"└`{self._dl_name}`\n\n"
+            f"{progress_info}"
+        )
+        return event_text, log_text
+
+    def get_progress_summary(self, short: bool = False) -> str:
+        """Format a compact progress summary suitable for callback query alerts."""
+        state = self._progress_state
+        duration = self._total_duration
+        processed_s = state.get_processed_seconds()
+        elapsed_s = time.time() - self._start_time if self._start_time else 0.0
+        elapsed_str = stdr(max(0, int(elapsed_s)))
+
+        if duration and duration > 0:
+            pct = (processed_s / duration) * 100.0
+            pct_str = f"{max(0.0, min(100.0, pct)):.1f}%"
+            time_str = f"{stdr(int(processed_s))} / {stdr(int(duration))}"
+            remaining_s = max(0.0, duration - processed_s)
+            speed_factor = state.speed_factor
+            if speed_factor and speed_factor > 0.01:
+                eta_str = stdr(max(0, int(remaining_s / speed_factor)))
+            elif processed_s > 0 and elapsed_s > 2.0:
+                rate = processed_s / elapsed_s
+                eta_str = stdr(max(0, int(remaining_s / rate))) if rate > 0.01 else "N/A"
+            else:
+                eta_str = "N/A"
+        else:
+            pct_str = "N/A"
+            time_str = f"{stdr(int(processed_s))} / Unknown"
+            eta_str = "N/A"
+
+        speed = state.speed_str or "N/A"
+        fps = f"{state.fps:.1f}" if state.fps is not None else "N/A"
+        frame = str(state.frame) if state.frame is not None else "N/A"
+        bitrate = state.bitrate or "N/A"
+
+        summary = (
+            f"Progress: {pct_str}\n"
+            f"Time: {time_str}\n"
+            f"Elapsed: {elapsed_str} | ETA: {eta_str}\n"
+            f"Speed: {speed} | FPS: {fps}\n"
+            f"Frame: {frame} | Bitrate: {bitrate}"
+        )
+        return summary
+
+    async def _progress_updater(self):
+        """Periodically update Telegram message with real FFmpeg progress."""
+        if not self.event and not self.log_msg:
             return
-        head_budget = 8192
-        tail_budget = 48640
-        try:
-            while True:
-                chunk = await proc.stderr.read(8192)
-                if not chunk:
-                    break
-                self._last_output_time = time.time()
-                if self._first_output_time is None:
-                    self._first_output_time = self._last_output_time
-                self._stderr_total += len(chunk)
-                self._stderr_chunks.append(chunk)
-                # Once past head budget, trim to tail budget
-                if self._stderr_total > head_budget:
-                    tail_size = sum(len(c) for c in self._stderr_chunks)
-                    while tail_size > tail_budget and len(self._stderr_chunks) > 1:
-                        removed = self._stderr_chunks.pop(0)
-                        tail_size -= len(removed)
-        except Exception:
-            pass
 
-    def get_stderr_text(self):
-        """Return captured stderr as text."""
-        raw = b''.join(self._stderr_chunks)
-        return raw.decode('utf-8', errors='replace')
+        interval = 4.0
+        last_event_text = getattr(self, "_last_event_text", None)
+        last_log_text = getattr(self, "_last_log_text", None)
+        event_failed = False
+        log_failed = False
+
+        try:
+            while self.process and self.process.returncode is None:
+                await asyncio.sleep(interval)
+
+                if self.is_cancelled or (self.process and self.process.returncode is not None):
+                    break
+
+                if (event_failed or not self.event) and (log_failed or not self.log_msg):
+                    break
+
+                event_text, log_text = self._format_progress_messages()
+
+                state = self._progress_state
+                duration = self._total_duration
+                processed_s = state.get_processed_seconds()
+                if duration and duration > 0:
+                    pct_val = (processed_s / duration) * 100.0
+                    pct_str = f"{max(0.0, min(99.9, pct_val)):.1f}%"
+                    remaining_s = max(0.0, duration - processed_s)
+                    elapsed_s = time.time() - self._start_time if self._start_time else 0.0
+                    if remaining_s <= 0:
+                        eta_str = "00:00:00"
+                    elif state.speed_factor and state.speed_factor > 0.01:
+                        eta_str = stdr(max(0, int(remaining_s / state.speed_factor)))
+                    elif processed_s > 0 and elapsed_s > 2.0:
+                        rate = processed_s / elapsed_s
+                        eta_str = stdr(max(0, int(remaining_s / rate))) if rate > 0.01 else "N/A"
+                    else:
+                        eta_str = "N/A"
+                else:
+                    pct_str = "N/A"
+                    eta_str = "N/A"
+
+                out_time_val = (
+                    state.out_time
+                    if (state.out_time and state.out_time != "N/A")
+                    else (f"{processed_s:.2f}s" if processed_s > 0 else "N/A")
+                )
+                LOGS.info(
+                    f"[Encoder] PROGRESS UPDATER TICK\n"
+                    f"progress={state.progress or 'continue'}\n"
+                    f"out_time={out_time_val}\n"
+                    f"percentage={pct_str}\n"
+                    f"eta={eta_str}"
+                )
+
+                if self.event and not event_failed and event_text != last_event_text:
+                    try:
+                        LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
+                        await tg_gate.execute(
+                            self.event.edit,
+                            event_text,
+                            buttons=self._event_buttons,
+                            max_retries=1,
+                            max_wait=5.0,
+                            raise_on_flood=False,
+                        )
+                        LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
+                        last_event_text = event_text
+                        self._last_event_text = event_text
+                    except Exception as e:
+                        err_str = str(e).lower()
+                        if any(k in err_str for k in ["message_id_invalid", "message_not_found", "chat_not_found"]):
+                            event_failed = True
+                        LOGS.warning(f"[Encoder] TELEGRAM PROGRESS EDIT FAILED: {e}")
+
+                if self.log_msg and not log_failed and log_text and log_text != last_log_text:
+                    try:
+                        LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
+                        await tg_gate.execute(
+                            self.log_msg.edit,
+                            log_text,
+                            buttons=self._log_buttons,
+                            max_retries=1,
+                            max_wait=5.0,
+                            raise_on_flood=False,
+                        )
+                        LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
+                        last_log_text = log_text
+                        self._last_log_text = log_text
+                    except Exception as e:
+                        err_str = str(e).lower()
+                        if any(k in err_str for k in ["message_id_invalid", "message_not_found", "chat_not_found"]):
+                            log_failed = True
+                        LOGS.warning(f"[Encoder] TELEGRAM LOG PROGRESS EDIT FAILED: {e}")
+
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            LOGS.error(f"[Encoder] Progress updater error: {e}")
+
+    async def _send_final_progress(self):
+        """Send final 100% progress update upon successful completion."""
+        if not self._callback_called:
+            return
+        if not self.event and not self.log_msg:
+            return
+        try:
+            event_text, log_text = self._format_progress_messages(is_final=True)
+            if self.event and event_text:
+                LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
+                await tg_gate.execute(
+                    self.event.edit,
+                    event_text,
+                    buttons=self._event_buttons,
+                    max_retries=1,
+                    max_wait=3.0,
+                    raise_on_flood=False,
+                )
+                LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
+            if self.log_msg and log_text:
+                LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
+                await tg_gate.execute(
+                    self.log_msg.edit,
+                    log_text,
+                    buttons=self._log_buttons,
+                    max_retries=1,
+                    max_wait=3.0,
+                    raise_on_flood=False,
+                )
+                LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
+        except Exception as e:
+            LOGS.warning(f"[Encoder] TELEGRAM FINAL PROGRESS EDIT FAILED: {e}")
 
     async def callback(self, dl, en, event, user, text=def_enc_msg, stime=None):
         try:
             self.req_clean = True
+            self.event = event
+            self.user_id = user
+            self._callback_called = True
+            if stime:
+                self._start_time = stime
             code(self.process, dl, en, user, stime, self.enc_id)
             out = (os.path.split(en))[1]
+            self._out_name = out
+            self._dl_name = (os.path.split(dl))[1]
+
+            if "Muxing" in text:
+                self.operation = "Muxing"
+
             wah = 0
             a_msg = (
                 f"**{ejob.get_pending_pos()} Job**\n└`{(await get_codec(ejob.pending()))}`\n\n"
                 if self.sjob and ejob.get_pending_pos()
                 else str()
             )
+            self._a_msg = a_msg
             c_button = [Button.inline("Cancel", data=f"skip{wah}")]
             (
                 c_button.append(Button.inline("❌ all jobs", data=f"jskip{wah}"))
                 if self.sjob and ejob.jobs() > 1
                 else None
             )
-            e_msg = await event.edit(
-                text.format(enmoji(), out, a_msg),
-                buttons=[
-                    [Button.inline("ℹ️", data=f"pres{wah}")],
-                    [
-                        Button.inline("Progress", data=f"stats0"),
-                        Button.inline("Server-info", data=f"stats1"),
-                    ],
-                    c_button,
+            self._c_button = c_button
+            self._event_buttons = [
+                [Button.inline("ℹ️", data=f"pres{wah}")],
+                [
+                    Button.inline("Progress", data=f"stats0"),
+                    Button.inline("Server-info", data=f"stats1"),
                 ],
-            )
+                c_button,
+            ]
+            self._log_buttons = [
+                [Button.inline("ℹ️", data=f"pres{wah}")],
+                [Button.inline("CHECK PROGRESS", data=f"stats2")],
+                [Button.inline("CANCEL PROCESS", data=f"skip{wah}")],
+            ]
+
+            # If total duration not yet determined, probe from dl
+            if (self._total_duration is None or self._total_duration <= 0) and dl and Path(dl).is_file():
+                try:
+                    self._total_duration = await get_file_duration(dl)
+                except Exception:
+                    pass
+
+            event_text, log_text = self._format_progress_messages()
+
+            if event:
+                try:
+                    LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
+                    await tg_gate.execute(
+                        event.edit,
+                        event_text,
+                        buttons=self._event_buttons,
+                        max_retries=1,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                    )
+                    LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
+                    self._last_event_text = event_text
+                except Exception as e:
+                    LOGS.warning(f"[Encoder] TELEGRAM PROGRESS EDIT FAILED: {e}")
+                    try:
+                        await event.edit(event_text, buttons=self._event_buttons)
+                        self._last_event_text = event_text
+                    except Exception:
+                        pass
+
             if self.log_msg and self.sender:
                 code(self.process, dl, en, user, stime, self.log_enc_id)
-                sau = (os.path.split(dl))[1]
-                e_log = await self.log_msg.edit(
-                    f"**User:**\n└[{self.sender.first_name}](tg://user?id={user})\n\n{a_msg}**Currently Encoding:**\n└`{out}`\n\n**Source File:**\n└`{sau}`",
-                    buttons=[
-                        [Button.inline("ℹ️", data=f"pres{wah}")],
-                        [Button.inline("CHECK PROGRESS", data=f"stats2")],
-                        [Button.inline("CANCEL PROCESS", data=f"skip{wah}")],
-                    ],
-                )
+                register_encoder(self.log_enc_id, self)
+                try:
+                    LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
+                    await tg_gate.execute(
+                        self.log_msg.edit,
+                        log_text,
+                        buttons=self._log_buttons,
+                        max_retries=1,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                    )
+                    LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
+                    self._last_log_text = log_text
+                except Exception as e:
+                    LOGS.warning(f"[Encoder] TELEGRAM LOG PROGRESS EDIT FAILED: {e}")
+                    try:
+                        await self.log_msg.edit(log_text, buttons=self._log_buttons)
+                        self._last_log_text = log_text
+                    except Exception:
+                        pass
+
+            # Start periodic updater task
+            if self._updater_task is None or self._updater_task.done():
+                self._updater_task = asyncio.create_task(self._progress_updater())
 
         except Exception:
             await logger(Exception)
@@ -340,29 +893,30 @@ class Encoder:
         - self.process.returncode is set
         - stderr is captured and bounded in memory
         - the watchdog is cancelled
+        - stdout and updater tasks are cancelled/stopped
         - the process is cleaned up
         """
         try:
-            # Start concurrent stderr reader to prevent pipe buffer deadlock
-            stderr_task = asyncio.create_task(self._read_stderr_stream())
+            # Ensure readers are running if not already started
+            if self._stderr_task is None or self._stderr_task.done():
+                self._stderr_task = asyncio.create_task(self._read_stderr_stream())
+            if self._stdout_task is None or self._stdout_task.done():
+                self._stdout_task = asyncio.create_task(self._read_stdout_stream())
 
             # Wait for process to finish
             await self.process.wait()
 
-            # Ensure stderr reader finishes
-            try:
-                await asyncio.wait_for(stderr_task, timeout=10)
-            except (asyncio.TimeoutError, Exception):
-                stderr_task.cancel()
-                try:
-                    await stderr_task
-                except asyncio.CancelledError:
-                    pass
-
-            # Stdout is routed to DEVNULL; stdout_data is empty
-            stdout_data = b""
-
-            stderr_data = b''.join(self._stderr_chunks)
+            # Ensure readers finish
+            for task in (self._stderr_task, self._stdout_task):
+                if task and not task.done():
+                    try:
+                        await asyncio.wait_for(asyncio.shield(task), timeout=5)
+                    except (asyncio.TimeoutError, Exception):
+                        task.cancel()
+                        try:
+                            await task
+                        except asyncio.CancelledError:
+                            pass
 
             if self.process.returncode is None:
                 LOGS.error(
@@ -371,6 +925,13 @@ class Encoder:
                 )
                 await self._force_kill()
 
+            # If successful, do final 100% progress update before updater stops
+            if self.process.returncode == 0:
+                self._progress_state.progress = "end"
+                await self._send_final_progress()
+
+            stdout_data = b""
+            stderr_data = b''.join(self._stderr_chunks)
             return (stdout_data, stderr_data)
 
         except Exception as e:
@@ -378,13 +939,36 @@ class Encoder:
             await self._force_kill()
             return (b'', b'')
         finally:
-            # Always cancel watchdog and clean up registry
+            # Stop progress updater
+            if self._updater_task and not self._updater_task.done():
+                self._updater_task.cancel()
+                try:
+                    await self._updater_task
+                except asyncio.CancelledError:
+                    pass
+
+            # Always cancel watchdog
             if self._watchdog_task and not self._watchdog_task.done():
                 self._watchdog_task.cancel()
                 try:
                     await self._watchdog_task
                 except asyncio.CancelledError:
                     pass
+
+            # Always cancel any remaining reader tasks
+            for task in (self._stdout_task, self._stderr_task):
+                if task and not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+
+            # Unregister from active encoders
+            unregister_encoder(self.enc_id)
+            if self.log_enc_id:
+                unregister_encoder(self.log_enc_id)
+
             if self.req_clean:
                 decode(self.enc_id, pop=True)
                 if self.log_enc_id:

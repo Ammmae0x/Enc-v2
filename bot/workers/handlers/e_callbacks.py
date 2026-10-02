@@ -18,6 +18,7 @@ from bot.utils.log_utils import logger
 from bot.utils.msg_utils import clean_old_message, turn, user_is_owner
 from bot.utils.os_utils import file_exists, s_remove
 from bot.utils.tg_gate import tg_gate
+from bot.workers.encoders.encode import get_active_encoder
 
 #######! ENCODE CALLBACK HANDLERS !#######
 
@@ -155,8 +156,9 @@ async def stats(e):
         if not req_info:
             return await clean_old_message(e)
         process, dl, out, user_id, stime = req_info
-        ot = hbs(int(Path(out).stat().st_size))
-        ov = hbs(int(Path(dl).stat().st_size))
+        active_encoder = get_active_encoder(_id) or getattr(process, "_encoder", None)
+        ot = hbs(int(Path(out).stat().st_size)) if Path(out).is_file() else "0B"
+        ov = hbs(int(Path(dl).stat().st_size)) if Path(dl).is_file() else "0B"
         _dir, name = os.path.split(dl)
         input = (name[:45] + "…") if len(name) > 45 else name
         currentTime = time_formatter(time.time() - botStartTime)
@@ -167,11 +169,19 @@ async def stats(e):
         elapsed = time_formatter(time.time() - stime)
         cpuUsage = psutil.cpu_percent(interval=0.5)
         if data == "0":
-            ans = f"Downloaded:\n{ov}\n\nFileName:\n{input}\n\nEncoded:\n{ot}\n\nElapsed time:\n{elapsed}"
+            if active_encoder:
+                ans = active_encoder.get_progress_summary()
+            else:
+                ans = f"Downloaded:\n{ov}\n\nFileName:\n{input}\n\nEncoded:\n{ot}\n\nElapsed time:\n{elapsed}"
         elif data == "1":
             ans = f"CPU: {cpuUsage}%\n\nTotal Disk Space:\n{total}\n\nBot Uptime:\n{currentTime}\n\nUsed: {used}  Free: {free}"
         elif data == "2":
-            ans = f"CPU: {cpuUsage}%\n\nTotal Disk Space:\n{total}\n\nDownloaded:\n{ov}\n\nEncoded:\n{ot}\n\nElapsed:\n{elapsed}\n\nBot Uptime:\n{currentTime}\n\nUsed: {used}  Free: {free}"
+            if active_encoder:
+                ans = f"CPU: {cpuUsage}% | Free: {free}\n{active_encoder.get_progress_summary()}"
+                if len(ans) > 195:
+                    ans = ans[:195] + "..."
+            else:
+                ans = f"CPU: {cpuUsage}%\n\nTotal Disk Space:\n{total}\n\nDownloaded:\n{ov}\n\nEncoded:\n{ot}\n\nElapsed:\n{elapsed}\n\nBot Uptime:\n{currentTime}\n\nUsed: {used}  Free: {free}"
         await e.answer(ans, alert=True)
     except Exception:
         await logger(Exception)

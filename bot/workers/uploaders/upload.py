@@ -6,6 +6,7 @@ from bot.config import conf
 from bot.fun.emojis import enhearts, enmoji, enmoji2
 from bot.utils.bot_utils import code, decode, hbs, time_formatter
 from bot.utils.log_utils import logger
+from bot.utils.msg_utils import edit_message
 from bot.utils.os_utils import file_exists, get_video_metadata, get_video_thumbnail, prepare_thumbnail
 from bot.utils.tg_gate import tg_gate
 
@@ -50,7 +51,7 @@ class Uploader:
             while curr_attempt <= max_retries:
                 try:
                     try:
-                        await reply.edit("🔺Uploading🔺")
+                        await edit_message(reply, "🔺Uploading🔺")
                     except Exception:
                         pass
                     self.time = u_start = time.time()
@@ -80,7 +81,10 @@ class Uploader:
                 except pyro_errors.FloodWait as e:
                     await tg_gate.record_flood_wait(e.value)
                     if curr_attempt < max_retries:
-                        await asyncio.sleep(e.value + 1)
+                        sleep_time = min(float(e.value) + 1, 60.0)
+                        if e.value > 60.0:
+                            LOGS.warning(f"[uploader] Large FloodWait received ({e.value}s); capping sleep to {sleep_time}s")
+                        await asyncio.sleep(sleep_time)
                         curr_attempt += 1
                         continue
                     self.upload_error = f"FloodWait exceeded max retries: {e}"
@@ -109,7 +113,7 @@ class Uploader:
                 dur, width, height = await get_video_metadata(filepath)
                 final_thumb = await prepare_thumbnail(filepath, duration=dur)
                 try:
-                    await reply.edit("🔺Uploading🔺")
+                    await edit_message(reply, "🔺Uploading🔺")
                 except Exception:
                     pass
                 self.time = u_start = time.time()
@@ -142,7 +146,10 @@ class Uploader:
             except pyro_errors.FloodWait as e:
                 await tg_gate.record_flood_wait(e.value)
                 if curr_attempt < max_retries:
-                    await asyncio.sleep(e.value + 1)
+                    sleep_time = min(float(e.value) + 1, 60.0)
+                    if e.value > 60.0:
+                        LOGS.warning(f"[uploader] Large FloodWait received ({e.value}s); capping sleep to {sleep_time}s")
+                    await asyncio.sleep(sleep_time)
                     curr_attempt += 1
                     continue
                 self.upload_error = f"FloodWait exceeded max retries: {e}"

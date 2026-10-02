@@ -142,7 +142,8 @@ async def help(event, args, client):
 
 
 async def ihelp(event):
-    await event.edit(
+    await edit_message(
+        event,
         "**⛩️ An Encode bot**\n\n+"
         "This bot encodes videos With your custom ffmpeg or handbrake-cli settings."
         "\n+Easy to Use (Depends)\n"
@@ -174,7 +175,8 @@ async def beck(event):
         msg += "(nicely) to grant you access."
     if not msg:
         msg = msg2
-    await event.edit(
+    await edit_message(
+        event,
         msg,
         buttons=[
             [Button.inline("Help", data="ihelp")],
@@ -281,7 +283,8 @@ async def temp_auth(event, args, client):
 
 async def icommands(event):
     s = conf.CMD_SUFFIX or str()
-    await event.edit(
+    await edit_message(
+        event,
         f"""`
 start{s} - check if bot is awake and get usage.
 restart{s} -  restart bot

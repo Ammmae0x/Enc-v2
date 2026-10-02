@@ -37,6 +37,7 @@ from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
     avoid_flood,
     bc_msg,
+    edit_message,
     enquoter,
     event_handler,
     get_args,
@@ -69,7 +70,7 @@ async def nuke(event, args, client):
             return exit(1)
         rst = await event.reply("`Trying To Nuke ☣️`")
         await asyncio.sleep(1)
-        await rst.edit("`☢️ Nuked!`")
+        await edit_message(rst, "`☢️ Nuked!`")
         await clean_all_qb()
         x_or_66()
     except Exception:
@@ -85,7 +86,9 @@ async def restart(event, args, client):
         rst = await event.reply("`Trying To Restart`")
         await asyncio.sleep(1)
         rst_msg = "Restarting Please Wait…"
-        rst = await rst.edit(f"`{rst_msg}`")
+        edited_rst = await edit_message(rst, f"`{rst_msg}`")
+        if edited_rst:
+            rst = edited_rst
         message = str(rst.chat_id) + ":" + str(rst.id)
         await enquoter(rst_msg, rst)
         try:

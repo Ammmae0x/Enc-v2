@@ -443,6 +443,11 @@ class Encoder:
         self._c_button = []
         self._event_buttons = []
         self._log_buttons = []
+        self._last_event_text = None
+        self._last_log_text = None
+        self._last_event_edit_time = 0.0
+        self._last_log_edit_time = 0.0
+        self._progress_interval = None
         self.user_id = getattr(sender, "id", None)
 
     def __str__(self):
@@ -778,15 +783,34 @@ class Encoder:
         if not self.event and not self.log_msg:
             return
 
-        interval = 4.0
+        if self._progress_interval is not None:
+            base_interval = float(self._progress_interval)
+        elif self._total_duration and 0 < self._total_duration <= 30.0:
+            base_interval = 4.0
+        else:
+            base_interval = 8.0
+
         last_event_text = getattr(self, "_last_event_text", None)
         last_log_text = getattr(self, "_last_log_text", None)
         event_failed = False
         log_failed = False
+        tick_count = 0
 
         try:
             while self.process and self.process.returncode is None:
-                await asyncio.sleep(interval)
+                state = self._progress_state
+                duration = self._total_duration
+                processed_s = state.get_processed_seconds()
+                pct_val = (processed_s / duration) * 100.0 if (duration and duration > 0) else None
+
+                # Adaptive interval: for normal/long encodes near completion (>98%), slow down to avoid FloodWait before final report
+                if pct_val is not None and pct_val >= 98.0 and duration and duration > 30.0:
+                    current_interval = 15.0
+                else:
+                    current_interval = base_interval
+
+                await asyncio.sleep(current_interval)
+                tick_count += 1
 
                 if self.is_cancelled or (self.process and self.process.returncode is not None):
                     break
@@ -796,11 +820,7 @@ class Encoder:
 
                 event_text, log_text = self._format_progress_messages()
 
-                state = self._progress_state
-                duration = self._total_duration
-                processed_s = state.get_processed_seconds()
                 if duration and duration > 0:
-                    pct_val = (processed_s / duration) * 100.0
                     pct_str = f"{max(0.0, min(99.9, pct_val)):.1f}%"
                     remaining_s = max(0.0, duration - processed_s)
                     elapsed_s = time.time() - self._start_time if self._start_time else 0.0
@@ -822,32 +842,41 @@ class Encoder:
                     if (state.out_time and state.out_time != "N/A")
                     else (f"{processed_s:.2f}s" if processed_s > 0 else "N/A")
                 )
-                LOGS.info(
-                    f"[Encoder] PROGRESS UPDATER TICK\n"
-                    f"progress={state.progress or 'continue'}\n"
-                    f"source={getattr(state, 'source', 'none')}\n"
-                    f"out_time={out_time_val}\n"
-                    f"percentage={pct_str}\n"
-                    f"eta={eta_str}\n"
-                    f"speed={state.speed_str or 'N/A'}\n"
-                    f"fps={state.fps if state.fps is not None else 'N/A'}\n"
-                    f"frame={state.frame if state.frame is not None else 'N/A'}"
-                )
+                if tick_count <= 2 or (tick_count % 10 == 0):
+                    LOGS.info(
+                        f"[Encoder] PROGRESS UPDATER TICK #{tick_count}\n"
+                        f"progress={state.progress or 'continue'}\n"
+                        f"source={getattr(state, 'source', 'none')}\n"
+                        f"out_time={out_time_val}\n"
+                        f"percentage={pct_str}\n"
+                        f"eta={eta_str}\n"
+                        f"speed={state.speed_str or 'N/A'}\n"
+                        f"fps={state.fps if state.fps is not None else 'N/A'}\n"
+                        f"frame={state.frame if state.frame is not None else 'N/A'}"
+                    )
+                else:
+                    LOGS.debug(f"[Encoder] PROGRESS UPDATER TICK #{tick_count} percentage={pct_str}")
 
+                now = time.time()
                 if self.event and not event_failed and event_text != last_event_text:
                     try:
                         LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
-                        await tg_gate.execute(
+                        res = await tg_gate.execute(
                             self.event.edit,
                             event_text,
                             buttons=self._event_buttons,
                             max_retries=1,
-                            max_wait=5.0,
+                            max_wait=0.0,
                             raise_on_flood=False,
+                            priority=tg_gate.PRIORITY_LOW,
                         )
-                        LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
-                        last_event_text = event_text
-                        self._last_event_text = event_text
+                        if res is not None:
+                            LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
+                            last_event_text = event_text
+                            self._last_event_text = event_text
+                            self._last_event_edit_time = now
+                        else:
+                            LOGS.debug("[Encoder] TELEGRAM PROGRESS EDIT SKIPPED/THROTTLED")
                     except Exception as e:
                         err_str = str(e).lower()
                         if any(k in err_str for k in ["message_id_invalid", "message_not_found", "chat_not_found"]):
@@ -857,17 +886,22 @@ class Encoder:
                 if self.log_msg and not log_failed and log_text and log_text != last_log_text:
                     try:
                         LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
-                        await tg_gate.execute(
+                        res = await tg_gate.execute(
                             self.log_msg.edit,
                             log_text,
                             buttons=self._log_buttons,
                             max_retries=1,
-                            max_wait=5.0,
+                            max_wait=0.0,
                             raise_on_flood=False,
+                            priority=tg_gate.PRIORITY_LOW,
                         )
-                        LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
-                        last_log_text = log_text
-                        self._last_log_text = log_text
+                        if res is not None:
+                            LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
+                            last_log_text = log_text
+                            self._last_log_text = log_text
+                            self._last_log_edit_time = now
+                        else:
+                            LOGS.debug("[Encoder] TELEGRAM LOG PROGRESS EDIT SKIPPED/THROTTLED")
                     except Exception as e:
                         err_str = str(e).lower()
                         if any(k in err_str for k in ["message_id_invalid", "message_not_found", "chat_not_found"]):
@@ -889,26 +923,38 @@ class Encoder:
             event_text, log_text = self._format_progress_messages(is_final=True)
             if self.event and event_text:
                 LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
-                await tg_gate.execute(
+                res = await tg_gate.execute(
                     self.event.edit,
                     event_text,
                     buttons=self._event_buttons,
                     max_retries=1,
                     max_wait=3.0,
                     raise_on_flood=False,
+                    priority=tg_gate.PRIORITY_NORMAL,
                 )
-                LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
+                if res is not None:
+                    LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
+                    self._last_event_text = event_text
+                    self._last_event_edit_time = time.time()
+                else:
+                    LOGS.debug("[Encoder] TELEGRAM FINAL PROGRESS EDIT SKIPPED/THROTTLED")
             if self.log_msg and log_text:
                 LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
-                await tg_gate.execute(
+                res = await tg_gate.execute(
                     self.log_msg.edit,
                     log_text,
                     buttons=self._log_buttons,
                     max_retries=1,
                     max_wait=3.0,
                     raise_on_flood=False,
+                    priority=tg_gate.PRIORITY_NORMAL,
                 )
-                LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
+                if res is not None:
+                    LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
+                    self._last_log_text = log_text
+                    self._last_log_edit_time = time.time()
+                else:
+                    LOGS.debug("[Encoder] TELEGRAM FINAL LOG PROGRESS EDIT SKIPPED/THROTTLED")
         except Exception as e:
             LOGS.warning(f"[Encoder] TELEGRAM FINAL PROGRESS EDIT FAILED: {e}")
 
@@ -968,46 +1014,46 @@ class Encoder:
             if event:
                 try:
                     LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
-                    await tg_gate.execute(
+                    res = await tg_gate.execute(
                         event.edit,
                         event_text,
                         buttons=self._event_buttons,
                         max_retries=1,
                         max_wait=5.0,
                         raise_on_flood=False,
+                        priority=tg_gate.PRIORITY_NORMAL,
                     )
-                    LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
-                    self._last_event_text = event_text
+                    if res is not None:
+                        LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
+                        self._last_event_text = event_text
+                        self._last_event_edit_time = time.time()
+                    else:
+                        LOGS.debug("[Encoder] TELEGRAM INITIAL PROGRESS EDIT SKIPPED/THROTTLED")
                 except Exception as e:
                     LOGS.warning(f"[Encoder] TELEGRAM PROGRESS EDIT FAILED: {e}")
-                    try:
-                        await event.edit(event_text, buttons=self._event_buttons)
-                        self._last_event_text = event_text
-                    except Exception:
-                        pass
 
             if self.log_msg and self.sender:
                 code(self.process, dl, en, user, stime, self.log_enc_id)
                 register_encoder(self.log_enc_id, self)
                 try:
                     LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
-                    await tg_gate.execute(
+                    res = await tg_gate.execute(
                         self.log_msg.edit,
                         log_text,
                         buttons=self._log_buttons,
                         max_retries=1,
                         max_wait=5.0,
                         raise_on_flood=False,
+                        priority=tg_gate.PRIORITY_NORMAL,
                     )
-                    LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
-                    self._last_log_text = log_text
+                    if res is not None:
+                        LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
+                        self._last_log_text = log_text
+                        self._last_log_edit_time = time.time()
+                    else:
+                        LOGS.debug("[Encoder] TELEGRAM INITIAL LOG PROGRESS EDIT SKIPPED/THROTTLED")
                 except Exception as e:
                     LOGS.warning(f"[Encoder] TELEGRAM LOG PROGRESS EDIT FAILED: {e}")
-                    try:
-                        await self.log_msg.edit(log_text, buttons=self._log_buttons)
-                        self._last_log_text = log_text
-                    except Exception:
-                        pass
 
             # Start periodic updater task
             if self._updater_task is None or self._updater_task.done():
@@ -1060,7 +1106,10 @@ class Encoder:
             # If successful, do final 100% progress update before updater stops
             if self.process.returncode == 0:
                 self._progress_state.progress = "end"
-                await self._send_final_progress()
+                try:
+                    await self._send_final_progress()
+                except Exception as e:
+                    LOGS.warning(f"[Encoder] Failed to send final progress: {e}")
 
             stdout_data = b""
             stderr_data = b''.join(self._stderr_chunks)

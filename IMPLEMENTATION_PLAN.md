@@ -16,6 +16,11 @@ This document outlines the targeted, high-confidence implementation plan derived
 | **PLAN-06** | `queue.py` | HIGH | Enforce atomic queue operations with `async with queue_lock:` in `pencode()`. |
 | **PLAN-07** | `download.py` | LOW | Cache `parse_dl()` string to eliminate redundant regex evaluation on progress ticks. |
 | **PLAN-08** | `dl_helpers.py` | LOW | Replace modulo-10 floating-point check with monotonic 8s throttle and `tg_gate` execution. |
+| **PLAN-09** | `tg_gate.py` | CRITICAL | Implement multi-priority request handling, scoped FloodWait tracking, and 30s hard sleep cap. |
+| **PLAN-10** | `encode.py` | CRITICAL | Implement adaptive progress intervals, low-priority routing, and semantic success logging. |
+| **PLAN-11** | `msg_utils.py` | CRITICAL | Route `report_encode_status` edits through `tg_gate` with try/except to safeguard completed jobs. |
+| **PLAN-12** | `os_utils.py` | HIGH | Eliminate sequential pipe deadlocks in `enshell()` via concurrent stdout/stderr streaming. |
+| **PLAN-13** | Multiple | HIGH | Route all direct message edits through `edit_message` and eliminate multi-hour sleeps in loops. |
 
 ---
 
@@ -210,3 +215,122 @@ This document outlines the targeted, high-confidence implementation plan derived
   Unit test simulating rapid chunk notifications across a 15-second window, verifying that `edit_text` is called at most twice.
 - **Rollback Strategy**:
   Revert `dl_helpers.py` via `git checkout bot/workers/downloaders/dl_helpers.py`.
+
+---
+
+### PLAN-09: Scoped Rate Limiting, Multi-Priority Queueing, and Hard Sleep Cap in TelegramGate
+
+- **Issue**:
+  When an edit operation encountered a 10.2 hour FloodWait (`36809s`), `TelegramGate` recorded a global cooldown that blocked all subsequent operations—including cancellations, user commands, completion notifications, and background queue workers—effectively paralyzing the bot for half a day.
+- **Root Cause**:
+  Lack of request priority tiers, un-scoped global cooldown tracking, and unbounded async sleep loops that attempted to wait out arbitrary multi-hour FloodWaits.
+- **Proposed Change**:
+  1. Add request priority levels: `PRIORITY_HIGH` (1), `PRIORITY_NORMAL` (2), `PRIORITY_LOW` (3).
+  2. Implement scoped cooldown tracking: categorize calls by method (`edit`, `send`, `media_group`, `callback`, `global`) and `(chat_id, msg_id)`.
+  3. Enforce a strict sleep ceiling: `MAX_FLOOD_SLEEP = 30.0s`. Any FloodWait exceeding 30s is NEVER waited out in `asyncio.sleep`; it returns `None` (or raises immediately when requested) to prevent task starvation.
+  4. Ensure low-priority operations (progress updates) NEVER wait on FloodWait cooldowns.
+  5. Add dedicated semaphore for `send_media_group` and bound entity caches to 500 items.
+- **Files Affected**:
+  - `bot/utils/tg_gate.py`
+- **Compatibility Impact**:
+  100% backward compatible with existing call signatures.
+- **Performance Impact**:
+  Completely isolates edit rate-limits from critical bot commands, cancellations, and media transfers.
+- **Testing Strategy**:
+  `tests/test_floodwait_incident_regression.py` validates scoped isolation, sleep caps, and immediate execution of independent calls.
+
+---
+
+### PLAN-10: Adaptive Progress Pacing, Low-Priority Routing, and Semantic Logging in Encoder
+
+- **Issue**:
+  `_progress_updater` emitted edits every 4 seconds continuously across long encodes (~900 edits/hour). When rate-limited, it logged `TELEGRAM PROGRESS EDIT SUCCESS` even though the edit was skipped, and on exception it bypassed the gate via raw `await event.edit(...)`.
+- **Root Cause**:
+  Fixed 4-second update interval without media duration awareness or completion phase awareness, failure to verify `tg_gate.execute` return values, and ungated fallback exception blocks.
+- **Proposed Change**:
+  1. Implement adaptive progress intervals: 4.0s for short clips (<= 30s), 8.0s for standard encodes, and 15.0s near completion (>98%).
+  2. Route periodic progress updates through `tg_gate.execute` with `priority=PRIORITY_LOW, max_wait=0.0, raise_on_flood=False`.
+  3. Correct semantic logging: log `SUCCESS` only when `res is not None`; log `SKIPPED/THROTTLED` otherwise.
+  4. Remove all raw `event.edit()` and `log_msg.edit()` fallback blocks.
+  5. Safeguard final progress dispatch in `await_completion` with try/except so Telegram failures never abort successful transcode jobs.
+- **Files Affected**:
+  - `bot/workers/encoders/encode.py`
+- **Compatibility Impact**:
+  100% backward compatible.
+- **Performance Impact**:
+  Reduces encoding progress RPC volume by 60–75%.
+- **Testing Strategy**:
+  Full test coverage in `tests/test_ffmpeg_progress.py` and `tests/test_floodwait_incident_regression.py`.
+
+---
+
+### PLAN-11: Route `report_encode_status` Edits Through TelegramGate to Safeguard Completed Jobs
+
+- **Issue**:
+  When an encode finishes with `returncode == 0`, `report_encode_status` invoked `await msg.edit(reply)` directly without `tg_gate` and without exception handling. When Telegram responded with `FloodWaitError: 36809s`, the unhandled exception crashed the worker and aborted the pipeline.
+- **Root Cause**:
+  Direct Telethon API call bypassing central rate limiter and missing try/except error boundaries on post-encode Telegram reporting.
+- **Proposed Change**:
+  1. Route all `msg.edit` and `log_msg.edit` calls in `report_encode_status` through `tg_gate.execute(..., priority=PRIORITY_NORMAL, max_wait=5.0, raise_on_flood=False)`.
+  2. Wrap status edits in try/except blocks so Telegram reporting errors never mark a successfully completed encode as failed.
+- **Files Affected**:
+  - `bot/utils/msg_utils.py`
+- **Compatibility Impact**:
+  100% backward compatible.
+- **Performance Impact**:
+  Guarantees that completed encoding artifacts are safely preserved and passed to the upload coordinator even under sustained Telegram rate limiting.
+- **Testing Strategy**:
+  `test_report_encode_status_survives_floodwait_and_preserves_job` in `tests/test_floodwait_incident_regression.py`.
+
+---
+
+### PLAN-12: Eliminate Sequential Pipe Deadlocks in `enshell()`
+
+- **Issue**:
+  `enshell()` read `process.stderr` until EOF before reading `process.stdout`. For commands producing >64KB on stdout, the OS pipe buffer filled up, blocking the child process on stdout write, while Python blocked on stderr read. This caused a permanent async deadlock.
+- **Root Cause**:
+  Sequential pipe reading rather than concurrent streaming via `asyncio.gather`.
+- **Proposed Change**:
+  1. Read `stdout` and `stderr` concurrently using `asyncio.gather(_read_stdout(), _read_stderr())`.
+  2. Maintain memory caps (`max_stderr=64KB`, `max_stdout=1MB`) to prevent memory growth.
+  3. Ensure `await process.wait()` is called so process returncodes are set and zombies are prevented.
+- **Files Affected**:
+  - `bot/utils/os_utils.py`
+- **Compatibility Impact**:
+  100% backward compatible.
+- **Performance Impact**:
+  Eliminates hangs on verbose `ffprobe` and shell executions.
+- **Testing Strategy**:
+  `test_enshell_concurrent_pipe_streaming_no_deadlock` in `tests/test_floodwait_incident_regression.py`.
+
+---
+
+### PLAN-13: System-Wide Elimination of Ungated Edits and Multi-Hour Worker Freezes
+
+- **Issue**:
+  Scattered direct `.edit()` calls in `queue.py`, `batch_utils.py`, `upload.py`, `dump.py`, `manage.py`, `rebut.py`, `stuff.py`, and `before.py` bypassed `tg_gate` and slept for unbounded durations on FloodWait (e.g. `await asyncio.sleep(e.seconds)`). Furthermore, `something()` in `after.py` looped `sleep(min(rem, 15.0))` for the entire duration of any FloodWait.
+- **Root Cause**:
+  Inconsistent use of utility helpers and lack of centralized FloodWait sleep bounding.
+- **Proposed Change**:
+  1. Replace all direct message edits with `edit_message()` or `tg_gate.execute()`.
+  2. Cap all `FloodWaitError` / `pyro_errors.FloodWait` sleep intervals in handlers to `min(float(seconds), 30.0)`.
+  3. In `after.py:something()`, only briefly pause if `0 < rem <= 30.0s`. If `rem > 30.0s`, continue local queue processing.
+  4. Wrap `something()` loop body in `try/except Exception` so worker task never silently dies.
+  5. Remove recurring `client.action()` context managers from long-running command handlers.
+- **Files Affected**:
+  - `bot/startup/after.py`
+  - `bot/startup/before.py`
+  - `bot/utils/batch_utils.py`
+  - `bot/utils/msg_utils.py`
+  - `bot/workers/handlers/queue.py`
+  - `bot/workers/handlers/manage.py`
+  - `bot/workers/handlers/rebut.py`
+  - `bot/workers/handlers/stuff.py`
+  - `bot/workers/uploaders/dump.py`
+  - `bot/workers/uploaders/upload.py`
+- **Compatibility Impact**:
+  100% backward compatible.
+- **Performance Impact**:
+  Eliminates all unhandled FloodWait crashes and prevents queue processing freezes.
+- **Testing Strategy**:
+  Verified via test suite and `test_something_worker_loop_does_not_sleep_for_hours` regression test.

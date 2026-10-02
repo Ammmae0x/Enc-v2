@@ -60,11 +60,18 @@ async def wait_for_turn(turn_id: str, msg):
         text=f"Cancel", callback_data=f"cancel_turn {turn_id}"
     )
     reply_markup = InlineKeyboardMarkup([[cancel_button]])
-    await msg.edit_reply_markup(reply_markup=reply_markup)
+    await tg_gate.execute(
+        msg.edit_reply_markup,
+        reply_markup=reply_markup,
+        max_retries=1,
+        max_wait=5.0,
+        raise_on_flood=False,
+        priority=tg_gate.PRIORITY_NORMAL,
+    )
     while turn(turn_id):
         await asyncio.sleep(5)
         if _bot.r_queue[0] == turn_id:
-            await msg.delete()
+            await try_delete(msg)
             return 1
 
 
@@ -73,9 +80,18 @@ def waiting_for_turn():
 
 
 async def clean_old_message(e, pyro=False):
-    await e.answer("⛔ Old button.  Removing…")
+    try:
+        await tg_gate.execute(e.answer, "⛔ Old button.  Removing…", max_retries=1, max_wait=3.0, raise_on_flood=False, priority=tg_gate.PRIORITY_HIGH)
+    except Exception:
+        pass
     await asyncio.sleep(5)
-    await e.delete() if not pyro else await e.message.delete()
+    try:
+        if not pyro:
+            await tg_gate.execute(e.delete, max_retries=1, raise_on_flood=False)
+        else:
+            await tg_gate.execute(e.message.delete, max_retries=1, raise_on_flood=False)
+    except Exception:
+        pass
     return
 
 
@@ -96,9 +112,9 @@ async def get_cached(dl: str, sender, user: int, e, op):
         dl_check2 = Path(dl + ".temp")
         if dl_check.is_file():
             if e:
-                await e.edit("`Using cached download…`")
+                await edit_message(e, "`Using cached download…`")
             if op:
-                await op.edit("`Using cached download…`")
+                await edit_message(op, "`Using cached download…`")
             await asyncio.sleep(3)
         if dl_check2.is_file():
             prog_msg = f"{enmoji()} Waiting for download to complete"
@@ -107,11 +123,12 @@ async def get_cached(dl: str, sender, user: int, e, op):
                 try:
                     false_prog = "..." if len(false_prog) > 20 else false_prog
                     if e:
-                        await e.edit("`" + prog_msg + false_prog + "`")
+                        await edit_message(e, "`" + prog_msg + false_prog + "`")
                     if op:
                         await asyncio.sleep(3)
-                        await op.edit(
-                            f"{enmoji()} `Waiting for` [{sender.first_name}'s](tg://user?id={user}) `download to complete{false_prog}`"
+                        await edit_message(
+                            op,
+                            f"{enmoji()} `Waiting for` [{sender.first_name}'s](tg://user?id={user}) `download to complete{false_prog}`",
                         )
                     false_prog += "."
                     await asyncio.sleep(15)
@@ -119,7 +136,8 @@ async def get_cached(dl: str, sender, user: int, e, op):
                     await asyncio.sleep(15)
                     continue
                 except errors.FloodWaitError as e_err:
-                    await asyncio.sleep(e_err.seconds)
+                    await tg_gate.record_flood_wait(e_err.seconds, method="edit")
+                    await asyncio.sleep(min(float(e_err.seconds), 30.0))
                     continue
         # CACHE_QUEUE.clear()
         _bot.cached = False
@@ -129,9 +147,9 @@ async def get_cached(dl: str, sender, user: int, e, op):
     except Exception:
         await logger(Exception)
         if e:
-            await e.edit("`Using cached download failed\nRe-downloading…`")
+            await edit_message(e, "`Using cached download failed\nRe-downloading…`")
         if op:
-            await op.edit("`Using cached download failed\nRe-downloading…`")
+            await edit_message(op, "`Using cached download failed\nRe-downloading…`")
         # CACHE_QUEUE.clear()
         _bot.cached = False
         return False
@@ -156,10 +174,11 @@ async def enpause(message):
             if len(_bot.paused) == 1:
                 break
         try:
-            await message.edit(enmoji() + pause_msg)
+            await edit_message(message, enmoji() + pause_msg)
             await asyncio.sleep(10)
         except pyro_errors.FloodWait as e:
-            await asyncio.sleep(e.value)
+            await tg_gate.record_flood_wait(e.value, method="edit")
+            await asyncio.sleep(min(float(e.value), 30.0))
             continue
         except pyro_errors.BadRequest:
             await asyncio.sleep(10)
@@ -199,12 +218,25 @@ async def avoid_flood(func, *args, **kwargs):
     return await tg_gate.execute(func, *args, **kwargs)
 
 
-async def edit_message(message, text: str):
+async def edit_message(message, text: str, buttons=None, **kwargs):
     """
     A function to edit message safely with FloodWait handling
     """
+    if not message:
+        return None
     try:
-        return await tg_gate.execute(message.edit, text)
+        edit_kwargs = dict(kwargs)
+        if buttons is not None:
+            edit_kwargs["buttons"] = buttons
+        return await tg_gate.execute(
+            message.edit,
+            text,
+            max_retries=1,
+            max_wait=5.0,
+            raise_on_flood=False,
+            priority=tg_gate.PRIORITY_NORMAL,
+            **edit_kwargs,
+        )
     except Exception:
         await logger(Exception)
         return None
@@ -351,47 +383,142 @@ async def report_encode_status(
         if reportee:
             report = await tg_gate.execute(tele.send_message, reportee, reply, max_retries=1, raise_on_flood=False)
         if msg:
-            if not pyro_msg:
-                await msg.edit(reply, buttons=None)
-            else:
-                await msg.edit(reply)
-            await asyncio.sleep(3)
+            try:
+                if not pyro_msg:
+                    await tg_gate.execute(
+                        msg.edit,
+                        reply,
+                        buttons=None,
+                        max_retries=1,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                        priority=tg_gate.PRIORITY_NORMAL,
+                    )
+                else:
+                    await tg_gate.execute(
+                        msg.edit,
+                        reply,
+                        max_retries=1,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                        priority=tg_gate.PRIORITY_NORMAL,
+                    )
+                await asyncio.sleep(2)
+            except Exception as e:
+                LOGS.warning(f"[report_encode_status] Failed to edit msg: {e}")
 
         if log_msg:
-            await log_msg.edit(reply, buttons=None)
-        er = stderr.decode()
-        if stdout and (out := stdout.decode()):
+            try:
+                await tg_gate.execute(
+                    log_msg.edit,
+                    reply,
+                    buttons=None,
+                    max_retries=1,
+                    max_wait=5.0,
+                    raise_on_flood=False,
+                    priority=tg_gate.PRIORITY_NORMAL,
+                )
+            except Exception as e:
+                LOGS.warning(f"[report_encode_status] Failed to edit log_msg: {e}")
+        er = stderr.decode(errors="replace")
+        if stdout and (out := stdout.decode(errors="replace")):
             er += "\n" + out
         error = None
         msg_2_delete = msg_2_delete or msg
         if len(er) > 4095 and not cancelled and msg_2_delete:
             out_file = f"{exe_prefix}_error.txt"
             await asyncio.to_thread(_write_file, out_file, er)
-            error = await msg_2_delete.reply(
-                file=out_file,
-                force_document=True,
-            )
+            try:
+                error = await tg_gate.execute(
+                    msg_2_delete.reply,
+                    file=out_file,
+                    force_document=True,
+                    max_retries=1,
+                    max_wait=5.0,
+                    raise_on_flood=False,
+                    priority=tg_gate.PRIORITY_NORMAL,
+                )
+            except Exception:
+                error = None
             s_remove(out_file)
         elif not cancelled and er and msg:
-            error = await msg.reply(f"`{er}`")
+            try:
+                error = await tg_gate.execute(
+                    msg.reply,
+                    f"`{er}`",
+                    max_retries=1,
+                    max_wait=5.0,
+                    raise_on_flood=False,
+                    priority=tg_gate.PRIORITY_NORMAL,
+                )
+            except Exception:
+                error = None
         elif not cancelled and msg:
-            error = await msg.reply("`Couldn't get ffmpeg error\ncheck logs.`")
+            try:
+                error = await tg_gate.execute(
+                    msg.reply,
+                    "`Couldn't get ffmpeg error\ncheck logs.`",
+                    max_retries=1,
+                    max_wait=5.0,
+                    raise_on_flood=False,
+                    priority=tg_gate.PRIORITY_NORMAL,
+                )
+            except Exception:
+                error = None
             log(er)
         if error and log_msg:
-            await log_msg.reply(error)
+            try:
+                await tg_gate.execute(log_msg.reply, error, max_retries=1, max_wait=5.0, raise_on_flood=False)
+            except Exception:
+                pass
         if error and reportee:
-            await report.reply(error)
+            try:
+                await tg_gate.execute(report.reply, error, max_retries=1, max_wait=5.0, raise_on_flood=False)
+            except Exception:
+                pass
     else:
         reply = f"**{_is}** "
         if file:
             reply += f"**of** `{file}`"
         reply += " **was successful!.**"
         if msg:
-            await msg.edit(reply)
-            await asyncio.sleep(3)
+            try:
+                if not pyro_msg:
+                    await tg_gate.execute(
+                        msg.edit,
+                        reply,
+                        buttons=None,
+                        max_retries=1,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                        priority=tg_gate.PRIORITY_NORMAL,
+                    )
+                else:
+                    await tg_gate.execute(
+                        msg.edit,
+                        reply,
+                        max_retries=1,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                        priority=tg_gate.PRIORITY_NORMAL,
+                    )
+                await asyncio.sleep(2)
+            except Exception as e:
+                LOGS.warning(f"[report_encode_status] Failed to edit msg: {e}")
         if log_msg:
-            await log_msg.edit(reply, buttons=None)
-    await asyncio.sleep(5)
+            try:
+                await tg_gate.execute(
+                    log_msg.edit,
+                    reply,
+                    buttons=None,
+                    max_retries=1,
+                    max_wait=5.0,
+                    raise_on_flood=False,
+                    priority=tg_gate.PRIORITY_NORMAL,
+                )
+            except Exception as e:
+                LOGS.warning(f"[report_encode_status] Failed to edit log_msg: {e}")
+    await asyncio.sleep(2)
 
 
 async def report_failed_download(download, msg, file, user=None):
@@ -430,7 +557,9 @@ async def msg_sleep_delete(message, text, edit=False, time=10, del_rep=False):
     await asyncio.sleep(time)
     if del_rep:
         await try_delete(message)
-    return await msg.delete()
+    if msg:
+        await try_delete(msg)
+    return msg
 
 
 async def get_message_from_link(link, pyrogram=True):
@@ -452,7 +581,7 @@ async def get_message_from_link(link, pyrogram=True):
 async def enquoter(msg, rply):
     try:
         quotes = await sync_to_async(enquotes)
-        await rply.edit(f"**{msg}**\n\n~while you wait~\n\n{quotes}")
+        await edit_message(rply, f"**{msg}**\n\n~while you wait~\n\n{quotes}")
         await asyncio.sleep(1.5)
     except Exception:
         await logger(Exception)

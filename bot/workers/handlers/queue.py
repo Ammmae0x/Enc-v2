@@ -97,13 +97,22 @@ async def listqueue(event, args, client, deletable=True):
             if not msg:
                 await msg_sleep_delete(event2, no_queued_msg, edit=True)
                 break
-            await event2.edit(msg, buttons=button)
+            await tg_gate.execute(
+                event2.edit,
+                msg,
+                buttons=button,
+                max_retries=1,
+                max_wait=3.0,
+                raise_on_flood=False,
+                priority=tg_gate.PRIORITY_LOW,
+            )
             await asyncio.sleep(5)
         except errors.rpcerrorlist.MessageNotModifiedError:
             await asyncio.sleep(8)
             continue
         except errors.FloodWaitError as e:
-            await asyncio.sleep(e.seconds)
+            await tg_gate.record_flood_wait(e.seconds, method="edit")
+            await asyncio.sleep(min(float(e.seconds), 30.0))
             continue
         except Exception:
             break
@@ -119,9 +128,8 @@ async def listqueuep(event, args, client):
     for instance /queue -p 1-10 to print the parsed list of all queued items indexed 1-10.
     pass 0 as number to get currently encoding.
     """
-    async with event.client.action(event.chat_id, "typing"):
-        if not user_is_allowed(event.sender_id):
-            return await try_delete(event)
+    if not user_is_allowed(event.sender_id):
+        return await try_delete(event)
         queue = get_queue()
         empty_queue_msg = "`Nothing In Queue`"
         if not queue:

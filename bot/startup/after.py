@@ -118,21 +118,27 @@ async def on_termination():
 
 async def something():
     while True:
-        from bot.utils.tg_gate import tg_gate
-        rem = tg_gate.get_flood_wait_remaining()
-        if rem > 0:
-            await asyncio.sleep(min(rem, 15.0))
-            continue
+        try:
+            from bot.utils.tg_gate import tg_gate
+            rem = tg_gate.get_flood_wait_remaining()
+            if 0 < rem <= 30.0:
+                await asyncio.sleep(min(rem, 5.0))
+                continue
 
-        from bot.workers.auto.transcode import get_next_processable_job
+            from bot.workers.auto.transcode import get_next_processable_job
 
-        q_id, _ = get_next_processable_job(_bot.queue)
-        if not q_id:
-            # If queue has items but none are processable, sleep without busy-looping
-            sleep_time = 30 if _bot.queue else 2
-            await asyncio.sleep(sleep_time)
-            continue
-        await thing()
+            q_id, _ = get_next_processable_job(_bot.queue)
+            if not q_id:
+                # If queue has items but none are processable, sleep without busy-looping
+                sleep_time = 30 if _bot.queue else 2
+                await asyncio.sleep(sleep_time)
+                continue
+            await thing()
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            LOGS.error(f"[something] Worker error in queue loop: {e}", exc_info=True)
+            await asyncio.sleep(5)
 
 
 async def on_startup():

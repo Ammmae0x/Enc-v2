@@ -189,9 +189,11 @@ class EnTimer:
                 _bot.paused.clear()
             if self.msg and not (self.time or self.ind_pause):
                 try:
+                    from bot.utils.msg_utils import edit_message
                     for msg in self.msg:
-                        await msg.edit(
-                            "**Timer ended or cancelled " "and bot has been unpaused.**"
+                        await edit_message(
+                            msg,
+                            "**Timer ended or cancelled and bot has been unpaused.**",
                         )
                 except Exception:
                     pass

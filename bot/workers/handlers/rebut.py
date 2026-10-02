@@ -173,7 +173,7 @@ async def en_download(event, args, client):
                 download, e, download.file_name, event.sender_id
             )
         f_loc = _dir + loc if not link else _dir + download.file_name
-        await e.edit(f"__Saved to__ `{f_loc}` __successfully!__")
+        await edit_message(e, f"__Saved to__ `{f_loc}` __successfully!__")
     except Exception:
         await logger(Exception)
 
@@ -226,11 +226,11 @@ async def getminfo(event, args, client):
                 download, e, download.file_name, event.sender_id
             )
         f_loc = _dir + download.file_name
-        await e.edit(f"__Generating media info for__ `{f_loc}` __…__")
+        await edit_message(e, f"__Generating media info for__ `{f_loc}` __…__")
         m_info = await info(f_loc, full)
         if not m_info:
-            return await e.edit(f"__Generating media info for__ `{f_loc}` __failed!__")
-        await e.edit(f"Mediainfo for: **[{download.file_name}]({m_info})**")
+            return await edit_message(e, f"__Generating media info for__ `{f_loc}` __failed!__")
+        await edit_message(e, f"Mediainfo for: **[{download.file_name}]({m_info})**")
     except Exception:
         await logger(Exception)
     finally:
@@ -331,7 +331,7 @@ async def en_rename(event, args, client):
         if download.is_cancelled or download.download_error:
             return await report_failed_download(download, e, __out, user)
         loc = work_folder + __out
-        await e.edit(f"Downloading to `{loc}` completed.")
+        await edit_message(e, f"Downloading to `{loc}` completed.")
         __pout, __pout1 = await parse(
             __loc,
             __out,
@@ -345,7 +345,7 @@ async def en_rename(event, args, client):
         )
         if not __pout == __out:
             await asyncio.sleep(3)
-            await e.edit(f"Renaming:\n`{__out}`\n >>>\n`{__pout}`…")
+            await edit_message(e, f"Renaming:\n`{__out}`\n >>>\n`{__pout}`…")
             ploc = work_folder + __pout
             shutil.copy2(loc, ploc)
             s_remove(loc)
@@ -556,19 +556,19 @@ async def en_mux(event, args, client):
             await download.clean_download()
             return await report_failed_download(download, e, name, user)
         dl = download.path
-        await e.edit(f"Download to `{dl}` completed.")
+        await edit_message(e, f"Download to `{dl}` completed.")
         if input_2:
             await asyncio.sleep(3)
-            await e.edit(f"{enmoji()} `Downloading second input to {input_2}…`")
+            await edit_message(e, f"{enmoji()} `Downloading second input to {input_2}…`")
             await asyncio.sleep(5)
             download2 = downloader(_id=d_id, uri=link2, folder=work_folder)
             downloaded2 = await download2.start(name_2, 0, message_2, e)
             if download2.is_cancelled or download2.download_error:
                 await download2.clean_download()
                 return await report_failed_download(download2, e, name_2, user)
-            await e.edit(f"Download to `{input_2}` completed.")
+            await edit_message(e, f"Download to `{input_2}` completed.")
 
-        await e.delete()
+        await try_delete(e)
         e = await event.reply("`…`")
         t_file = work_folder + root + " [Temp]" + ext
         args = args.strip()
@@ -843,17 +843,21 @@ async def en_upload(event, args, client):
                                     await ul.delete()
                                     _no = _no + 1
                                 else:
-                                    arg.s or await ul.edit(
-                                        f"Uploading of `{name}` failed: {upload.upload_error or 'unknown error'}"
+                                    arg.s or await edit_message(
+                                        ul,
+                                        f"Uploading of `{name}` failed: {upload.upload_error or 'unknown error'}",
                                     )
                             else:
-                                arg.s or await ul.edit(
-                                    f"Uploading of `{name}` was cancelled."
+                                arg.s or await edit_message(
+                                    ul,
+                                    f"Uploading of `{name}` was cancelled.",
                                 )
                                 chain_msg = ul
                             t = t + 1
                         except pyro_errors.FloodWait as e:
-                            await asyncio.sleep(e.value)
+                            from bot.utils.tg_gate import tg_gate
+                            await tg_gate.record_flood_wait(e.value, method="send")
+                            await asyncio.sleep(min(float(e.value), 30.0))
                             continue
                         except pyro_errors.BadRequest:
                             await asyncio.sleep(10)

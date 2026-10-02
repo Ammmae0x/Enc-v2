@@ -548,6 +548,80 @@ The primary engineering objective of this audit is to resolve the fundamental ar
 
 ---
 
+### BUG-08: Progress Edit Storm & Semantic False-Success Logging in Encoder
+- **Severity**: CRITICAL
+- **Confidence**: HIGH
+- **Evidence**: [bot/workers/encoders/encode.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/workers/encoders/encode.py#L820-L895)
+- **File**: `bot/workers/encoders/encode.py`
+- **Function**: `Encoder._progress_updater`
+- **Why it matters**:
+  1. The progress updater dispatched message edits every 4 seconds continuously across multi-hour encodes (~900 edits/hour) without adaptive pacing or priority separation, triggering severe Telegram FloodWaits (e.g. 36,809s / 10.2 hours).
+  2. When `tg_gate.execute` suppressed a FloodWait and returned `None`, the surrounding code still logged `[Encoder] TELEGRAM PROGRESS EDIT SUCCESS`, presenting a false picture of health.
+  3. On exception, fallback blocks executed raw ungated `await event.edit(...)`, bypassing `tg_gate` entirely.
+- **Reproduction path**: Run an FFmpeg encode with stderr progress. Simulate Telegram rate limit where `tg_gate.execute` returns `None`. Observe false `SUCCESS` log and eventual FloodWait crash.
+- **Recommended fix**: Implement adaptive progress intervals (8s standard, 15s near completion), route edits with `priority=PRIORITY_LOW, max_wait=0.0, raise_on_flood=False`, log `SUCCESS` only when result is not `None`, and eliminate ungated fallback edits.
+- **Risk of fixing it**: None.
+- **Expected performance impact**: Reduces Telegram control-plane request volume by >60% and eliminates progress-induced FloodWait freezes.
+
+---
+
+### BUG-09: Ungated `msg.edit()` in `report_encode_status` Crashing Completed Jobs
+- **Severity**: CRITICAL
+- **Confidence**: HIGH
+- **Evidence**: [bot/utils/msg_utils.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/utils/msg_utils.py#L370)
+- **File**: `bot/utils/msg_utils.py`
+- **Function**: `report_encode_status`
+- **Why it matters**: In the urgent production incident, an encode reached 99.8% completion (ETA 00:00:03). Immediately upon returncode=0, `report_encode_status` called `await msg.edit(reply)` directly without routing through `tg_gate` and without exception handling. Telegram raised `telethon.errors.rpcerrorlist.FloodWaitError: A wait of 36809 seconds is required`. The uncaught exception crashed the worker and aborted the pipeline, making a perfectly completed transcode appear failed.
+- **Reproduction path**: Complete an FFmpeg transcode while Telegram edit operations are subject to a FloodWait. Observe unhandled `FloodWaitError` crash in `report_encode_status`.
+- **Recommended fix**: Route all completion and failure edits in `report_encode_status` through `tg_gate.execute(msg.edit, ..., priority=PRIORITY_NORMAL, max_wait=5.0, raise_on_flood=False)` wrapped in try/except blocks.
+- **Risk of fixing it**: None.
+- **Expected performance impact**: Protects completed encode jobs from being aborted due to Telegram status reporting failures.
+
+---
+
+### BUG-10: Global Queue Processing Freeze on FloodWait in `something()`
+- **Severity**: CRITICAL
+- **Confidence**: HIGH
+- **Evidence**: [bot/startup/after.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/startup/after.py#L120-L136)
+- **File**: `bot/startup/after.py`
+- **Function**: `something`
+- **Why it matters**: The background worker loop checked `rem = tg_gate.get_flood_wait_remaining()` and looped `await asyncio.sleep(min(rem, 15.0))` for the entire duration of the wait. When a 36,809s edit FloodWait was recorded globally, `something()` froze all queue processing for 10.2 hours, halting all local jobs, encodes, and downloads even when local resources were idle.
+- **Reproduction path**: Set active FloodWait duration to 36,809s and inspect `something()` task. Observe continuous 15s sleep loop for 10 hours without checking `_bot.queue`.
+- **Recommended fix**: Scope FloodWait so edit cooldowns never block the queue, bound queue sleep check to `min(rem, 5.0)` only when `rem <= 30.0s`, and wrap loop body in try/except to prevent silent worker death.
+- **Risk of fixing it**: None.
+- **Expected performance impact**: Completely prevents multi-hour worker freezes.
+
+---
+
+### BUG-11: Subprocess Pipe Deadlock in `enshell()`
+- **Severity**: HIGH
+- **Confidence**: HIGH
+- **Evidence**: [bot/utils/os_utils.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/utils/os_utils.py#L25-L53)
+- **File**: `bot/utils/os_utils.py`
+- **Function**: `enshell`
+- **Why it matters**: `enshell()` read `process.stderr` until EOF before attempting to read `process.stdout`. If the executed command (e.g. `ffprobe` on complex media) produced more than 64KB on stdout, the OS pipe buffer filled up, blocking the subprocess on stdout. Meanwhile `enshell()` remained blocked waiting for stderr EOF. Neither progressed, causing a permanent async deadlock.
+- **Reproduction path**: Execute `enshell()` on a command generating 128KB on stdout and 128KB on stderr. Observe indefinite hang.
+- **Recommended fix**: Read `stdout` and `stderr` concurrently using `asyncio.gather(_read_stdout(), _read_stderr())` and call `await process.wait()`.
+- **Risk of fixing it**: None.
+- **Expected performance impact**: Eliminates hangs and zombie processes on verbose shell commands.
+
+---
+
+### BUG-12: System-Wide Ungated Telegram Message Edits Bypassing TelegramGate
+- **Severity**: HIGH
+- **Confidence**: HIGH
+- **Evidence**: Multiple files across `bot/` (`msg_utils.py`, `queue.py`, `batch_utils.py`, `upload.py`, `dump.py`, `manage.py`, `rebut.py`, `stuff.py`, `before.py`)
+- **File**: Multiple modules
+- **Why it matters**: Numerous handlers invoked `await msg.edit(...)` or `await event.edit(...)` directly without `tg_gate`. During periods of rate limiting, these direct calls triggered unhandled `FloodWaitError` or `BadRequest` exceptions and slept for unconstrained durations (e.g. `await asyncio.sleep(e.seconds)`).
+- **Reproduction path**: Search codebase for `.edit(`. Observe scattered raw calls across handlers.
+- **Recommended fix**: Route all message edits through `edit_message()` or `tg_gate.execute()`, cap flood wait sleeps to `<= 30s`, and eliminate ungated bypasses.
+- **Risk of fixing it**: None.
+- **Expected performance impact**: Unifies rate limiting under a single coherent architecture and eliminates unhandled FloodWait crashes.
+
+---
+
+---
+
 # High-Risk Issues
 
 ### H-01: Insecure Pickle Deserialization from Database

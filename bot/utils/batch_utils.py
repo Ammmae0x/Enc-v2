@@ -17,6 +17,7 @@ from .bot_utils import (
 from .db_utils import save2db
 from .log_utils import log, logger
 from .msg_utils import edit_message
+from .tg_gate import tg_gate
 
 STATUS_START = 0
 PAGES = 1
@@ -175,13 +176,14 @@ async def batch_preview(
                     torrent.file_list, preview_queue, v, f
                 )
             try:
-                await event2.edit(msg, buttons=button)
+                await edit_message(event2, msg, buttons=button)
                 await asyncio.sleep(5)
             except errors.rpcerrorlist.MessageNotModifiedError:
                 await asyncio.sleep(8)
                 continue
             except errors.FloodWaitError as e:
-                await asyncio.sleep(e.seconds)
+                await tg_gate.record_flood_wait(e.seconds, method="edit")
+                await asyncio.sleep(min(float(e.seconds), 30.0))
                 continue
             except Exception:
                 break

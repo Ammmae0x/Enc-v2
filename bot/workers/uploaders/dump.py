@@ -5,6 +5,7 @@ from os.path import split as path_split
 from bot import LOGS, Path, pyro, pyro_errors
 from bot.config import conf
 from bot.utils.log_utils import logger
+from bot.utils.msg_utils import edit_message
 from bot.utils.os_utils import parse_dl, s_remove
 from bot.utils.tg_gate import tg_gate
 from bot.workers.uploaders.upload import Uploader as uploader
@@ -40,18 +41,31 @@ async def dumpdl(dl, name, thum, user, message):
             upload = uploader(_id=u_id)
             dp = await upload.start(user, dmp, reply, thum, fname, message)
 
+            f_reply = reply
             if not upload.is_cancelled:
                 if dp is not None:
-                    f_reply = await reply.edit(f"{fname} __dumped successfully.__")
+                    res = await edit_message(reply, f"{fname} __dumped successfully.__")
+                    if res:
+                        f_reply = res
                 else:
-                    f_reply = await reply.edit(f"{fname} __dump failed: {upload.upload_error or 'unknown error'}__")
+                    res = await edit_message(reply, f"{fname} __dump failed: {upload.upload_error or 'unknown error'}__")
+                    if res:
+                        f_reply = res
             else:
-                f_reply = await reply.edit(f"`Dumping of {fname} was cancelled.`")
-        if conf.LOG_CHANNEL:
+                res = await edit_message(reply, f"`Dumping of {fname} was cancelled.`")
+                if res:
+                    f_reply = res
+        if conf.LOG_CHANNEL and f_reply:
             chat = int(conf.LOG_CHANNEL)
-            await f_reply.copy(chat_id=chat)
+            try:
+                await f_reply.copy(chat_id=chat)
+            except Exception:
+                pass
             if dp is not None:
-                await dp.copy(chat_id=chat)
+                try:
+                    await dp.copy(chat_id=chat)
+                except Exception:
+                    pass
     except pyro_errors.FloodWait as e:
         await tg_gate.record_flood_wait(e.value)
         LOGS.warning(f"[dumpdl] FloodWait during dump: {e.value}s")

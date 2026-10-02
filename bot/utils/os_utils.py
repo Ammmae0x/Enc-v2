@@ -22,34 +22,50 @@ from .bot_utils import post_to_tgph, sync_to_async
 from .log_utils import log, logger
 
 
-async def enshell(cmd, max_stderr=65536):
-    """Run shell command with capped stderr to prevent memory growth."""
+async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
+    """Run shell command with concurrent pipe reading and bounded memory to prevent deadlock."""
     process = await asyncio.create_subprocess_shell(
         cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
-    # Read stdout and stderr with caps to prevent unbounded memory
-    stdout_data = b""
+    # Read stdout and stderr concurrently with caps to prevent unbounded memory and pipe deadlocks
+    stdout_chunks = []
+    stdout_total = 0
     stderr_chunks = []
     stderr_total = 0
-    try:
-        while True:
-            chunk = await process.stderr.read(8192)
-            if not chunk:
-                break
-            stderr_total += len(chunk)
-            if stderr_total <= max_stderr:
-                stderr_chunks.append(chunk)
-            else:
-                # Keep only the tail
-                stderr_chunks = [chunk]
-                stderr_total = len(chunk)
-    except Exception:
-        pass
-    try:
-        stdout_data = await process.stdout.read()
-    except Exception:
-        pass
-    return (process, stdout_data.decode(errors="replace"), b"".join(stderr_chunks).decode(errors="replace"))
+
+    async def _read_stdout():
+        nonlocal stdout_total
+        try:
+            while True:
+                chunk = await process.stdout.read(8192)
+                if not chunk:
+                    break
+                stdout_total += len(chunk)
+                if stdout_total <= max_stdout:
+                    stdout_chunks.append(chunk)
+        except Exception:
+            pass
+
+    async def _read_stderr():
+        nonlocal stderr_chunks, stderr_total
+        try:
+            while True:
+                chunk = await process.stderr.read(8192)
+                if not chunk:
+                    break
+                stderr_total += len(chunk)
+                if stderr_total <= max_stderr:
+                    stderr_chunks.append(chunk)
+                else:
+                    # Keep only the tail
+                    stderr_chunks = [chunk]
+                    stderr_total = len(chunk)
+        except Exception:
+            pass
+
+    await asyncio.gather(_read_stdout(), _read_stderr())
+    await process.wait()
+    return (process, b"".join(stdout_chunks).decode(errors="replace"), b"".join(stderr_chunks).decode(errors="replace"))
 
 
 async def is_running(proc):

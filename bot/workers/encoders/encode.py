@@ -167,29 +167,62 @@ def get_active_encoder(key: str) -> Optional["Encoder"]:
     return _ACTIVE_ENCODERS.get(str(key))
 
 
+def _sanitize_cmd(cmd: str) -> str:
+    """Safely redact sensitive tokens, passwords, and keys from commands for logging."""
+    if not cmd:
+        return ""
+    # Redact Telegram bot tokens (e.g. 123456789:ABCdefGhI...)
+    s = re.sub(r"\b\d{8,12}:[A-Za-z0-9_-]{35}\b", "[BOT_TOKEN_REDACTED]", cmd)
+    # Redact URLs with credentials (http://user:pass@host)
+    s = re.sub(r"(https?://[^:\s]+):([^@\s]+)@", r"\1:[PASSWORD_REDACTED]@", s)
+    # Redact generic api_key / token / password / secret assignments
+    s = re.sub(r"(?i)(api[_-]?key|token|secret|password)=([^\s]+)", r"\1=[REDACTED]", s)
+    return s
+
+
+_FFMPEG_CMD_PATTERN = re.compile(
+    r'(?P<pre>.*?)(?P<bin>(?:'
+    r'(?:"[^"]*[\/\\]ffmpeg(?:\.exe)?")|'
+    r"(?:'[^']*[\/\\]ffmpeg(?:\.exe)?')|"
+    r'(?:"ffmpeg(?:\.exe)?")|'
+    r"(?:'ffmpeg(?:\.exe)?')|"
+    r'(?:[^\s\'"]*[\/\\]ffmpeg(?:\.exe)?)|'
+    r'(?:ffmpeg(?:\.exe)?)))'
+    r'(?P<post>\s+.*|$)',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
 def prepare_ffmpeg_command(cmd: str) -> str:
-    """Ensure -progress pipe:1 and -nostats are present in FFmpeg commands."""
+    """Ensure -progress pipe:1 and -nostats are present in FFmpeg commands.
+
+    Handles quotes around executable, absolute/relative paths, wrappers
+    like nice/ionice/taskset/nohup/env, and environment variables.
+    """
     cmd_stripped = cmd.strip()
-    match = re.match(
-        r"^((?:[^\s\'\"]*[\/\\\\])?ffmpeg(?:\.exe)?)(?:\s+|$)",
-        cmd_stripped,
-        re.IGNORECASE,
-    )
-    if not match:
+    m = _FFMPEG_CMD_PATTERN.match(cmd_stripped)
+    if not m:
         return cmd
 
-    ffmpeg_bin = match.group(1)
-    rest = cmd_stripped[match.end():]
+    pre = m.group("pre")
+    ffmpeg_bin = m.group("bin")
+    post = m.group("post")
+
+    # If there's a prefix, ensure it's a valid command boundary (e.g. wrapper or pipe or whitespace)
+    # Don't match if it's an unrelated binary ending in ffmpeg (e.g. not_my_ffmpeg)
+    if pre and not (pre.endswith(" ") or pre.endswith("\t") or pre.endswith("|") or pre.endswith(";")):
+        return cmd
 
     opts_to_add = []
-    if "-progress" not in rest:
+    # Check if -progress is already passed as a separate argument
+    if not re.search(r'(?:^|\s)-progress(?:\s+|$)', post):
         opts_to_add.append("-progress pipe:1")
-    if "-nostats" not in rest:
+    if not re.search(r'(?:^|\s)-nostats(?:\s+|$)', post):
         opts_to_add.append("-nostats")
 
     if opts_to_add:
         inserted = " ".join(opts_to_add)
-        return f"{ffmpeg_bin} {inserted} {rest}".strip()
+        return f"{pre}{ffmpeg_bin} {inserted}{post}".strip()
     return cmd
 
 
@@ -209,14 +242,31 @@ class FFmpegProgressState:
         self.progress: Optional[str] = None
         self.raw_fields: Dict[str, str] = {}
         self.last_update_time: float = 0.0
+        self.source: str = "none"
+        self._last_stdout_time: float = 0.0
+        self._last_stderr_time: float = 0.0
 
-    def update(self, key: str, val: str):
+    def update(self, key: str, val: str, source: str = "stdout"):
         key = key.strip()
         val = val.strip()
         if not key:
             return
+
+        now = time.time()
+        # If stdout is actively streaming data within the last 3.0 seconds,
+        # don't let lower-precision stderr updates overwrite stdout data.
+        if source == "stderr" and (now - self._last_stdout_time < 3.0):
+            return
+
+        if source == "stdout":
+            self._last_stdout_time = now
+            self.source = "stdout"
+        elif source == "stderr":
+            self._last_stderr_time = now
+            self.source = "stderr"
+
         self.raw_fields[key] = val
-        self.last_update_time = time.time()
+        self.last_update_time = now
 
         if key == "frame":
             if val.isdigit():
@@ -289,7 +339,7 @@ class FFmpegProgressParser:
             k, v = line.split("=", 1)
             k = k.strip()
             v = v.strip()
-            state.update(k, v)
+            state.update(k, v, source="stdout")
             parsed.append((k, v))
         return parsed
 
@@ -301,9 +351,60 @@ class FFmpegProgressParser:
             k, v = line.split("=", 1)
             k = k.strip()
             v = v.strip()
-            state.update(k, v)
+            state.update(k, v, source="stdout")
             parsed.append((k, v))
         return parsed
+
+
+class StderrProgressParser:
+    """Streaming parser for standard FFmpeg stderr progress lines.
+
+    Acts as a real-time fallback when stdout is redirected, silenced,
+    or starved (e.g. wrapper scripts, subshells, custom commands).
+    """
+
+    def __init__(self):
+        self._buffer = ""
+
+    def feed_chunk(self, chunk: bytes, state: FFmpegProgressState) -> bool:
+        if not chunk:
+            return False
+        text = chunk.decode("utf-8", errors="replace")
+        self._buffer += text
+        lines = re.split(r"[\r\n]+", self._buffer)
+        self._buffer = lines[-1]
+
+        updated = False
+        for line in lines[:-1]:
+            if "frame=" in line and "time=" in line:
+                m_frame = re.search(r"frame=\s*(\d+)", line)
+                m_fps = re.search(r"fps=\s*([\d\.]+)", line)
+                m_time = re.search(r"time=\s*([\d\:\.]+)", line)
+                m_speed = re.search(r"speed=\s*([^\s]+)", line)
+                m_bitrate = re.search(r"bitrate=\s*([^\s]+)", line)
+
+                if m_frame:
+                    state.update("frame", m_frame.group(1), source="stderr")
+                if m_fps:
+                    state.update("fps", m_fps.group(1), source="stderr")
+                if m_time:
+                    t_str = m_time.group(1)
+                    state.update("out_time", t_str, source="stderr")
+                    parts = t_str.split(":")
+                    if len(parts) == 3:
+                        try:
+                            h, m, s = float(parts[0]), float(parts[1]), float(parts[2])
+                            us = int((h * 3600.0 + m * 60.0 + s) * 1_000_000)
+                            state.update("out_time_us", str(us), source="stderr")
+                        except ValueError:
+                            pass
+                if m_speed:
+                    state.update("speed", m_speed.group(1), source="stderr")
+                if m_bitrate:
+                    state.update("bitrate", m_bitrate.group(1), source="stderr")
+                state.update("progress", "continue", source="stderr")
+                updated = True
+        return updated
 
 
 class Encoder:
@@ -330,7 +431,11 @@ class Encoder:
         self._updater_task = None
         self._callback_called = False
         self._progress_parser = FFmpegProgressParser()
+        self._stderr_parser = StderrProgressParser()
         self._progress_state = FFmpegProgressState()
+        self._stdout_chunks_count = 0
+        self._stderr_chunks_count = 0
+        self._stderr_progress_count = 0
         self._emoji = enmoji()
         self._out_name = ""
         self._dl_name = ""
@@ -354,6 +459,10 @@ class Encoder:
     async def start(self, cmd):
         # Prepare command to include -progress pipe:1 and -nostats if ffmpeg
         actual_cmd = prepare_ffmpeg_command(cmd)
+        progress_injected = "-progress" in actual_cmd
+        LOGS.info(f"[Encoder] START: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
+        LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(actual_cmd)} progress_injected={progress_injected}")
+
         process = await asyncio.create_subprocess_shell(
             actual_cmd,
             stdout=asyncio.subprocess.PIPE,
@@ -368,6 +477,8 @@ class Encoder:
         if self.log_enc_id:
             register_encoder(self.log_enc_id, self)
 
+        LOGS.info(f"[Encoder] PROCESS LAUNCHED: pid={process.pid} enc_id={self.enc_id} stdout=PIPE stderr=PIPE")
+
         # Start stream reader tasks concurrently to avoid pipe deadlocks
         self._stdout_task = asyncio.create_task(self._read_stdout_stream())
         self._stderr_task = asyncio.create_task(self._read_stderr_stream())
@@ -377,31 +488,36 @@ class Encoder:
     async def _read_stdout_stream(self):
         proc = self.process
         if not proc or not proc.stdout:
+            LOGS.warning(f"[Encoder] STDOUT reader aborted: proc={proc} has no stdout stream")
             return
+        LOGS.info(f"[Encoder] STDOUT reader started: pid={proc.pid} enc_id={self.enc_id}")
         try:
             while True:
                 chunk = await proc.stdout.read(4096)
                 if not chunk:
                     break
+                self._stdout_chunks_count += 1
                 self._last_output_time = time.time()
                 if self._first_output_time is None:
                     self._first_output_time = self._last_output_time
+                if self._stdout_chunks_count <= 5 or (self._stdout_chunks_count % 30 == 0):
+                    snippet = chunk[:80].decode("utf-8", errors="replace").replace("\n", "\\n").replace("\r", "\\r")
+                    LOGS.info(f"[Encoder] [PROGRESS STDOUT CHUNK] pid={proc.pid} chunk={self._stdout_chunks_count} len={len(chunk)} snippet={snippet}")
                 self._progress_parser.feed_chunk(chunk, self._progress_state)
             self._progress_parser.flush(self._progress_state)
+            LOGS.info(f"[Encoder] STDOUT reader reached EOF: pid={proc.pid} total_chunks={self._stdout_chunks_count}")
         except asyncio.CancelledError:
-            pass
+            LOGS.debug(f"[Encoder] STDOUT reader cancelled: pid={proc.pid}")
         except Exception as e:
-            LOGS.debug(f"[Encoder] Stdout read error: {e}")
+            LOGS.error(f"[Encoder] STDOUT reader error: {e}", exc_info=True)
 
     async def _read_stderr_stream(self):
-        """Read stderr with bounded memory.
-
-        Retention: keep first ~8KB (startup diagnostics) + last ~48KB (errors).
-        Discard the middle to bound memory on long encodes.
-        """
+        """Read stderr with bounded memory and parse live progress fallback."""
         proc = self.process
         if not proc or not proc.stderr:
+            LOGS.warning(f"[Encoder] STDERR reader aborted: proc={proc} has no stderr stream")
             return
+        LOGS.info(f"[Encoder] STDERR reader started: pid={proc.pid} enc_id={self.enc_id}")
         head_budget = 8192
         tail_budget = 48640
         try:
@@ -409,21 +525,33 @@ class Encoder:
                 chunk = await proc.stderr.read(8192)
                 if not chunk:
                     break
+                self._stderr_chunks_count += 1
                 self._last_output_time = time.time()
                 if self._first_output_time is None:
                     self._first_output_time = self._last_output_time
                 self._stderr_total += len(chunk)
                 self._stderr_chunks.append(chunk)
+
+                # Parse live progress from stderr as fallback/supplement
+                updated = self._stderr_parser.feed_chunk(chunk, self._progress_state)
+                if updated:
+                    self._stderr_progress_count += 1
+                    if self._stderr_progress_count <= 5 or (self._stderr_progress_count % 30 == 0):
+                        snippet = chunk[:80].decode("utf-8", errors="replace").replace("\n", "\\n").replace("\r", "\\r")
+                        LOGS.info(f"[Encoder] [PROGRESS STDERR CHUNK] pid={proc.pid} prog_tick={self._stderr_progress_count} len={len(chunk)} snippet={snippet}")
+
                 # Once past head budget, trim to tail budget
                 if self._stderr_total > head_budget:
                     tail_size = sum(len(c) for c in self._stderr_chunks)
                     while tail_size > tail_budget and len(self._stderr_chunks) > 1:
                         removed = self._stderr_chunks.pop(0)
                         tail_size -= len(removed)
+
+            LOGS.info(f"[Encoder] STDERR reader reached EOF: pid={proc.pid} total_chunks={self._stderr_chunks_count} total_bytes={self._stderr_total} progress_ticks={self._stderr_progress_count}")
         except asyncio.CancelledError:
-            pass
-        except Exception:
-            pass
+            LOGS.debug(f"[Encoder] STDERR reader cancelled: pid={proc.pid}")
+        except Exception as e:
+            LOGS.error(f"[Encoder] STDERR reader error: {e}", exc_info=True)
 
     def get_stderr_text(self):
         """Return captured stderr as text."""
@@ -697,9 +825,13 @@ class Encoder:
                 LOGS.info(
                     f"[Encoder] PROGRESS UPDATER TICK\n"
                     f"progress={state.progress or 'continue'}\n"
+                    f"source={getattr(state, 'source', 'none')}\n"
                     f"out_time={out_time_val}\n"
                     f"percentage={pct_str}\n"
-                    f"eta={eta_str}"
+                    f"eta={eta_str}\n"
+                    f"speed={state.speed_str or 'N/A'}\n"
+                    f"fps={state.fps if state.fps is not None else 'N/A'}\n"
+                    f"frame={state.frame if state.frame is not None else 'N/A'}"
                 )
 
                 if self.event and not event_failed and event_text != last_event_text:

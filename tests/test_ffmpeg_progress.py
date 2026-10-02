@@ -8,6 +8,8 @@ from bot.workers.encoders.encode import (
     Encoder,
     FFmpegProgressParser,
     FFmpegProgressState,
+    StderrProgressParser,
+    _sanitize_cmd,
     prepare_ffmpeg_command,
     register_encoder,
     unregister_encoder,
@@ -95,6 +97,52 @@ def test_prepare_ffmpeg_command():
 
     cmd3 = prepare_ffmpeg_command("HandBrakeCLI -i in.mp4 out.mp4")
     assert "-progress pipe:1" not in cmd3
+
+    # Quotes around executable
+    cmd_quoted = prepare_ffmpeg_command('"ffmpeg" -i in.mp4 out.mp4')
+    assert '-progress pipe:1' in cmd_quoted
+    assert cmd_quoted.startswith('"ffmpeg" -progress pipe:1 -nostats')
+
+    # Path with quotes
+    cmd_path_quoted = prepare_ffmpeg_command('"/usr/bin/ffmpeg" -i in.mp4 out.mp4')
+    assert '-progress pipe:1' in cmd_path_quoted
+    assert cmd_path_quoted.startswith('"/usr/bin/ffmpeg" -progress pipe:1 -nostats')
+
+    # Single quotes
+    cmd_sq = prepare_ffmpeg_command("'/usr/local/bin/ffmpeg' -i in.mp4 out.mp4")
+    assert '-progress pipe:1' in cmd_sq
+
+    # Wrappers: nice, ionice, taskset
+    cmd_nice = prepare_ffmpeg_command("nice -n 19 ffmpeg -i in.mp4 out.mp4")
+    assert "nice -n 19 ffmpeg -progress pipe:1 -nostats -i in.mp4 out.mp4" == cmd_nice
+
+    cmd_nice_bare = prepare_ffmpeg_command("nice ffmpeg -i in.mp4 out.mp4")
+    assert "nice ffmpeg -progress pipe:1 -nostats -i in.mp4 out.mp4" == cmd_nice_bare
+
+    cmd_taskset = prepare_ffmpeg_command("taskset -c 0,1 ffmpeg -i in.mp4 out.mp4")
+    assert "taskset -c 0,1 ffmpeg -progress pipe:1 -nostats -i in.mp4 out.mp4" == cmd_taskset
+
+    cmd_ionice = prepare_ffmpeg_command("ionice -c 3 /usr/bin/ffmpeg -i in.mp4 out.mp4")
+    assert "ionice -c 3 /usr/bin/ffmpeg -progress pipe:1 -nostats -i in.mp4 out.mp4" == cmd_ionice
+
+    # Env vars
+    cmd_env = prepare_ffmpeg_command('VAR=1 "ffmpeg" -i in.mp4 out.mp4')
+    assert 'VAR=1 "ffmpeg" -progress pipe:1 -nostats -i in.mp4 out.mp4' == cmd_env
+
+    # Pipe
+    cmd_pipe = prepare_ffmpeg_command("cat file | ffmpeg -i - out.mp4")
+    assert "cat file | ffmpeg -progress pipe:1 -nostats -i - out.mp4" == cmd_pipe
+
+
+def test_sanitize_cmd():
+    cmd = "ffmpeg -i http://user:secretpass@site.com/video.mkv 123456789:ABCdefGhIjkLmNoPqRsTuVwXyZ123456789 -token=my_secret_token out.mkv"
+    sanitized = _sanitize_cmd(cmd)
+    assert "secretpass" not in sanitized
+    assert "123456789:ABCdefGhI" not in sanitized
+    assert "my_secret_token" not in sanitized
+    assert "[PASSWORD_REDACTED]" in sanitized
+    assert "[BOT_TOKEN_REDACTED]" in sanitized
+    assert "[REDACTED]" in sanitized
 
 
 # ============================================================================
@@ -677,3 +725,146 @@ async def test_production_path_transcode_and_rebut_flow():
     assert encode_rebut._progress_state.progress == "end"
     assert get_active_encoder(e_id) is None
 
+
+# ============================================================================
+# 10. STDERR PROGRESS PARSER & LIVE FALLBACK TESTS
+# ============================================================================
+
+def test_stderr_progress_parser_unit():
+    state = FFmpegProgressState()
+    parser = StderrProgressParser()
+
+    # Fragmented stderr chunks
+    chunk1 = b"frame=  123 fps= 24.5 q=28.0 size=   1024kB "
+    chunk2 = b"time=00:00:05.12 bitrate=1638.4kbits/s speed=1.05x\r"
+    chunk3 = b"frame=  250 fps= 25.0 q=27.0 size=   2048kB time=00:00:10.00 bitrate=1650.0kbits/s speed=1.06x\n"
+
+    assert parser.feed_chunk(chunk1, state) is False
+    assert parser.feed_chunk(chunk2, state) is True
+    assert state.frame == 123
+    assert state.fps == 24.5
+    assert state.out_time == "00:00:05.12"
+    assert state.out_time_us == 5120000
+    assert state.speed_str == "1.05x"
+    assert state.speed_factor == 1.05
+    assert state.bitrate == "1638.4kbits/s"
+    assert state.source == "stderr"
+    assert state.get_processed_seconds() == 5.12
+
+    assert parser.feed_chunk(chunk3, state) is True
+    assert state.frame == 250
+    assert state.fps == 25.0
+    assert state.out_time == "00:00:10.00"
+    assert state.out_time_us == 10000000
+    assert state.get_processed_seconds() == 10.0
+
+
+def test_dual_stream_stdout_priority():
+    state = FFmpegProgressState()
+    stdout_parser = FFmpegProgressParser()
+    stderr_parser = StderrProgressParser()
+
+    # Stdout update with microsecond precision
+    stdout_data = b"out_time_us=6000000\nspeed=2.0x\nframe=180\nprogress=continue\n"
+    stdout_parser.feed_chunk(stdout_data, state)
+    assert state.out_time_us == 6000000
+    assert state.source == "stdout"
+
+    # Immediate stderr update within 3s should NOT overwrite high-precision stdout
+    stderr_data = b"frame=  175 fps= 30.0 time=00:00:05.80 bitrate=1000kbits/s speed=1.9x\r"
+    stderr_parser.feed_chunk(stderr_data, state)
+    assert state.out_time_us == 6000000  # Kept stdout value
+    assert state.source == "stdout"
+
+    # Simulate stdout going quiet for > 3.0s
+    state._last_stdout_time = time.time() - 5.0
+    stderr_data2 = b"frame=  300 fps= 30.0 time=00:00:10.00 bitrate=1000kbits/s speed=2.0x\r"
+    stderr_parser.feed_chunk(stderr_data2, state)
+    assert state.out_time_us == 10000000  # Fallback to stderr took over
+    assert state.source == "stderr"
+    assert state.frame == 300
+
+
+@pytest.mark.asyncio
+async def test_encoder_stderr_progress_fallback_when_stdout_starved():
+    """Simulates production scenario where stdout is completely starved / empty,
+    verifying that stderr parsing keeps progress updating and status != 'Starting FFmpeg...'."""
+    encoder = Encoder("test_starved_stdout", duration=60.0)
+    mock_proc = MagicMock()
+    mock_proc.pid = 7777
+    mock_proc.returncode = None
+    mock_proc.wait = AsyncMock()
+
+    # Stdout is starved: blocks or produces nothing
+    mock_stdout = AsyncMock()
+    mock_stdout.read.side_effect = [b""]  # immediate EOF on stdout
+    # Stderr produces standard FFmpeg progress
+    mock_stderr = AsyncMock()
+    mock_stderr.read.side_effect = [
+        b"frame=  150 fps= 30.0 size= 512kB time=00:00:05.00 bitrate= 800kbits/s speed=1.0x\r",
+        b"frame=  300 fps= 30.0 size=1024kB time=00:00:10.00 bitrate= 800kbits/s speed=1.0x\r",
+        b"",
+    ]
+    mock_proc.stdout = mock_stdout
+    mock_proc.stderr = mock_stderr
+
+    with patch("asyncio.create_subprocess_shell", new_callable=AsyncMock, return_value=mock_proc):
+        await encoder.start("nice -n 19 ffmpeg -i in.mkv out.mkv")
+
+    # Wait for readers to consume streams
+    await asyncio.sleep(0.05)
+
+    assert encoder._progress_state.source == "stderr"
+    assert encoder._progress_state.frame == 300
+    assert encoder._progress_state.out_time_us == 10000000
+    assert encoder._progress_state.get_processed_seconds() == 10.0
+
+    # Format message and verify it is NOT stuck at "Starting FFmpeg..."
+    event_text, _ = encoder._format_progress_messages()
+    assert "Starting FFmpeg..." not in event_text
+    assert "**Status:** `Encoding`" in event_text
+    assert "**Progress:** `16.7%`" in event_text
+    assert "**Time:** `00:00:10 / 00:01:00`" in event_text
+
+    # Complete
+    mock_proc.returncode = 0
+    await encoder.await_completion()
+
+
+@pytest.mark.asyncio
+async def test_real_ffmpeg_with_stderr_progress_fallback():
+    """Validates real FFmpeg execution with stdout diverted, ensuring stderr parser
+    emits real updates in an actual encoding process."""
+    try:
+        proc = await asyncio.create_subprocess_shell(
+            "ffmpeg -version",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        await proc.communicate()
+        if proc.returncode != 0:
+            pytest.skip("ffmpeg not available")
+    except Exception:
+        pytest.skip("ffmpeg not available")
+
+    # Command that outputs progress to stderr without -progress pipe:1
+    cmd = "ffmpeg -re -f lavfi -i testsrc=duration=3:size=320x240:rate=10 -f null - -y"
+    encoder = Encoder("test_real_stderr_fallback", duration=3.0)
+
+    # Patch start to not add -progress, simulating an external wrapper where -progress is missed
+    with patch("bot.workers.encoders.encode.prepare_ffmpeg_command", side_effect=lambda c: c):
+        await encoder.start(cmd)
+
+    # Allow FFmpeg to run and emit stderr stats
+    await asyncio.sleep(1.8)
+
+    assert encoder._progress_state.source == "stderr"
+    assert encoder._progress_state.frame is not None
+    assert encoder._progress_state.frame > 0
+    assert encoder._progress_state.get_processed_seconds() > 0.5
+
+    event_text, _ = encoder._format_progress_messages()
+    assert "Starting FFmpeg..." not in event_text
+    assert "**Status:** `Encoding`" in event_text
+
+    await encoder.await_completion()

@@ -169,22 +169,25 @@ async def enpause(message):
     pause_msg = (
         " `Bot has been paused to continue, unpause bot using the /pause command`"
     )
+    edited = False
     while _bot.paused:
         if get_pause_status() == "rss":
             if len(_bot.paused) == 1:
                 break
-        try:
-            await edit_message(message, enmoji() + pause_msg)
-            await asyncio.sleep(10)
-        except pyro_errors.FloodWait as e:
-            await tg_gate.record_flood_wait(e.value, method="edit")
-            await asyncio.sleep(min(float(e.value), 30.0))
-            continue
-        except pyro_errors.BadRequest:
-            await asyncio.sleep(10)
-            continue
-        except Exception:
-            await logger(Exception)
+        if not edited:
+            try:
+                await edit_message(message, enmoji() + pause_msg, force=True)
+                edited = True
+            except pyro_errors.FloodWait as e:
+                await tg_gate.record_flood_wait(e.value, method="edit")
+                await asyncio.sleep(min(float(e.value), 30.0))
+                continue
+            except pyro_errors.BadRequest:
+                edited = True
+            except Exception:
+                await logger(Exception)
+                edited = True
+        await asyncio.sleep(15)
 
 
 def get_expanded_chats(chats):
@@ -229,7 +232,10 @@ async def edit_message(message, text: str, buttons=None, **kwargs):
             message,
             text,
             buttons=buttons,
-            min_interval=kwargs.pop("min_interval", 1.0),
+            min_interval=kwargs.pop(
+                "min_interval",
+                getattr(conf, "TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL", 30.0),
+            ),
             priority=kwargs.pop("priority", tg_gate.PRIORITY_NORMAL),
             **kwargs,
         )

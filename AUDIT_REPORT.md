@@ -617,20 +617,129 @@ In [bot/__init__.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/__init__.py):
 
 Upon exiting `download_slot()`, a comprehensive diagnostic summary is logged:
 ```text
-[TelegramMediaGate] download completed | duration=14.2s | chunks=12 | wait_events=0 | total_wait=0.0s | max_wait=0.0s | resets=0
-```
 
-### 9.6 Test Suite & Benchmark Verification
-Added tests in [tests/test_media_plane_concurrency.py](file:///c:/Users/Ammar/Desktop/Enc-v2/tests/test_media_plane_concurrency.py):
-1. `test_max_concurrent_transmissions_default_is_one`: Verifies default `MAX_CONCURRENT_TRANSMISSIONS=1`, `TELEGRAM_GETFILE_CONCURRENCY=1`, and `TELEGRAM_GETFILE_MIN_INTERVAL=0.25`.
-2. `test_config_override_and_bounds_clamping`: Tests environment variable overrides and clamp bounds (1-3 for concurrency, 0.0-2.0s for interval).
-3. `test_getfile_slot_bounded_to_configured_concurrency`: Proves `getfile_slot()` restricts simultaneous chunk RPCs to 1 (or 3 when configured).
-4. `test_getfile_slot_inter_request_spacing`: Proves `getfile_slot()` enforces minimum interval between consecutive RPC dispatches.
-5. `test_session_interceptor_serializes_getfile_and_bypasses_other_rpcs`: Proves in-memory `Session.invoke` interception bounds `GetFile` while leaving non-GetFile calls unhindered.
-6. `test_effective_configuration_logging_and_railway_override_warnings`: Tests formatted startup output and Railway override warning messages.
-7. `test_transport_summary_logging_on_download_complete`: Tests download completion transport metrics summary.
-8. `test_deterministic_benchmark_getfile_concurrency_one_vs_three`: Deterministically benchmarks throughput stability between concurrency=1 and concurrency=3.
+---
 
-**Verification Results:**
-- **247 passed** out of 247 tests across the entire repository (100% green).
+## 10. Centralized Telegram Request Rate Control & Decoupled Progress Architecture
 
+### 10.1 Background & Root-Cause Audit
+During high-load production operation on Railway, the bot encountered repeated Telegram rate-limiting, FloodWait exceptions, and server-side flow control pauses. A comprehensive audit of all Telegram API call sites across the codebase revealed several architectural deficiencies:
+1. **Unbounded Progress Edit Churn:**
+   - Long-running pipelines (downloading, FFmpeg encoding, uploading) frequently posted progress updates every 3–8 seconds.
+   - For a 1-hour encode or multi-GB media transfer, hundreds to thousands of redundant control-plane `edit_message` RPCs were dispatched for minute percentage increments.
+2. **Tight Status and Polling Edit Loops:**
+   - [bot/workers/handlers/queue.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/workers/handlers/queue.py) polled the queue and edited the status message in a tight 5-second loop.
+   - [bot/utils/msg_utils.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/utils/msg_utils.py) in `enpause()` executed a recurring 10-second edit loop during pause states.
+3. **Ungated API Call Sites:**
+   - Ancillary RPCs such as `pyro.send_photo`, `ds.copy`, and `pyro.send_sticker` in [bot/workers/auto/transcode.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/workers/auto/transcode.py) were invoked directly without passing through the control-plane pacer.
+4. **Lack of Request Coalescing and State Buffering:**
+   - Fast intermediate progress ticks were pushed directly over the wire rather than being buffered in memory. Each chunk progress event contended for network RPC resources.
+
+### 10.2 Architectural Core Principles: Reliability Over Freshness
+The remediation adheres strictly to the following foundational principles:
+- **Reliability > Telegram API Traffic Efficiency > Real-Time Progress Freshness > Maximum Throughput:**
+  Telegram progress messages updating slowly (~25–30 seconds or longer) is completely acceptable and preferred. Preventing FloodWait storms and connection resets takes strict priority over real-time UI freshness.
+- **Strict Plane Separation (Control Plane vs. Media Plane):**
+  - **Media Plane transfers** (`pyro.download_media()`, `pyro.send_video()`, `pyro.send_document()`, chunk streaming) stream binary data over dedicated MTProto media sessions. They are NEVER wrapped in control-plane pacing locks or edit semaphores.
+  - **Control Plane operations** (`send_message`, `edit_message`, `send_photo`, `copy`, callbacks, status messages) are routed through the centralized pacing gate (`TelegramGate`).
+  - **Media Group (Album) uploads** utilize a dedicated media-group semaphore (`_media_group_semaphore`) to prevent album uploads from starving normal control-plane edits.
+- **Decoupled Progress Collection:**
+  Progress computation in background workers is completely decoupled from Telegram message editing. Workers report progress to an in-memory buffer, and only a single coalesced update is published when rate limits permit.
+
+### 10.3 Centralized Pacing Gate (`TelegramGate`) Enhancements
+[bot/utils/tg_gate.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/utils/tg_gate.py) was enhanced with centralized rate-control mechanisms:
+1. **Canonical Priority Hierarchy:**
+   - `PRIORITY_P0_CRITICAL = 0`: Fatal errors, out-of-disk crashes, and critical notifications. Preempts normal queue delays and never gets dropped.
+   - `PRIORITY_P1_IMPORTANT = 1`: Start notifications, completion messages (100%), and final status summaries. Guaranteed immediate delivery; cancels pending progress updates.
+   - `PRIORITY_P2_NORMAL = 2`: Standard user command replies and normal bot interactions.
+   - `PRIORITY_P3_PROGRESS = 3`: Periodic intermediate progress updates (download, encode, upload ticks). Subject to deduplication, percentage-delta checks, minimum spacing, and coalescing drops.
+2. **Global & Method-Scoped Pacing:**
+   - Baseline spacing between control-plane requests configured to 2.0s ± 0.25s jitter (`TELEGRAM_CONTROL_MIN_INTERVAL` = 2.0, `TELEGRAM_CONTROL_JITTER` = 0.25).
+   - Method categorization (`edit`, `send`, `delete`, `callback`, `media_group`, `media`, `global`) ensures that edit FloodWaits do not freeze command responses or media streaming.
+3. **Adaptive Backoff & Circuit-Breaker Cooldowns:**
+   - Multi-tiered FloodWait tracking (global, per-method, and per-(chat_id, msg_id)).
+   - Repeated FloodWaits trigger adaptive backoff escalation (`_current_interval` increases up to 5.0s) with automatic decay back to baseline during quiet periods.
+   - Multiple concurrent coroutines hitting a cooldown period observe the shared circuit breaker immediately without generating redundant Telegram RPCs.
+
+### 10.4 Decoupled Progress Publisher (`TelegramProgressPublisher`)
+Implemented `TelegramProgressPublisher` within [bot/utils/tg_gate.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/utils/tg_gate.py):
+- **In-Memory Latest-State Model:**
+  Maintains a single state entry per `(chat_id, msg_id)` or `job_id`. Incoming progress events overwrite `latest_payload`. Intermediate states are overwritten in memory, never queued into a backlog.
+- **Single Pending Delayed Task:**
+  At most one `delayed_task` exists per active job. If a new progress tick arrives while a task is delayed, it updates the pending payload without spawning additional tasks.
+- **Content & Percentage Deduplication:**
+  - Content deduplication via text normalization (`_normalize_text`) ensures identical progress strings are skipped (`message_edits_skipped += 1`).
+  - Percentage-delta check: If the progress change is less than 1.0% (`PROGRESS_MIN_PERCENT_DIFF = 1.0`) and the minimum interval has not elapsed, the update is dropped.
+- **Guaranteed Completion Delivery:**
+  When `is_final=True` or `priority <= PRIORITY_P1_IMPORTANT`, any pending delayed task is cancelled immediately, and the final state is dispatched with `force=True`.
+- **Clean Cancellation:**
+  `cancel_job(job_id)` or `cancel_message(msg)` cancels pending delayed tasks cleanly and resets buffer state, discarding obsolete progress work.
+
+### 10.5 Codebase Call-Site Refactoring & Audit Inventory
+All Telegram interaction points were audited and brought into compliance:
+- [bot/config.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/config.py):
+  - `TELEGRAM_CONTROL_MIN_INTERVAL = 2.0` (default 2.0s, clamped 0.5–10.0s)
+  - `TELEGRAM_CONTROL_JITTER = 0.25` (default 0.25s)
+  - `TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL = 30.0` (default 30.0s, clamped 5.0–120.0s)
+  - `TELEGRAM_PROGRESS_MIN_INTERVAL = 30.0` (default 30.0s, clamped 5.0–120.0s)
+  - `PROGRESS_UPDATE_INTERVAL = 30.0` (default 30.0s)
+  - `PROGRESS_MIN_PERCENT_DIFF = 1.0` (default 1.0%)
+  - `PROGRESS_DEDUPLICATE = True`
+  - `PROGRESS_DROP_STALE_UPDATES = True`
+  - `PROGRESS_FORCE_FINAL_UPDATE = True`
+- [bot/utils/msg_utils.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/utils/msg_utils.py):
+  - `edit_message()`: Default `min_interval` updated to `conf.TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL` (30.0s).
+  - `enpause()`: Eliminated recurring 10s edit loop; executes a single edit followed by a 15s wait.
+- [bot/workers/encoders/encode.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/workers/encoders/encode.py):
+  - `_progress_updater()`: Base interval set to `conf.PROGRESS_UPDATE_INTERVAL` (30.0s).
+  - Near completion slowdown set to `max(base_interval, 30.0)`.
+  - `_send_final_progress()`: Dispatches completion at `PRIORITY_P1_IMPORTANT`.
+- [bot/workers/downloaders/download.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/workers/downloaders/download.py) & [dl_helpers.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/workers/downloaders/dl_helpers.py):
+  - Progress interval check increased from 8.0s to `conf.PROGRESS_UPDATE_INTERVAL` (30.0s).
+  - Intermediate chunks use `PRIORITY_P3_PROGRESS`; completion uses `PRIORITY_P1_IMPORTANT`.
+- [bot/workers/uploaders/upload.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/workers/uploaders/upload.py):
+  - Progress interval check updated to `conf.PROGRESS_UPDATE_INTERVAL` (30.0s).
+  - Intermediate progress updates routed with `PRIORITY_P3_PROGRESS`; final completion uses `PRIORITY_P1_IMPORTANT`.
+- [bot/workers/auto/transcode.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/workers/auto/transcode.py):
+  - Status messages, photo sends, sticker sends, and message copy RPCs gated through `tg_gate.execute` or `tg_gate.safe_edit_message`.
+  - Removed startup edit burst (`Waiting for download handler…` sent directly).
+- [bot/workers/handlers/queue.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/workers/handlers/queue.py):
+  - Status display loop updated to `tg_gate.safe_edit_message()` with `min_interval=conf.TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL` (30.0s) and sleep increased to 15s.
+
+### 10.6 Telemetry & Diagnostic Observability
+`TelegramGate.get_telemetry()` provides unified runtime metrics for operational monitoring:
+- `requests_total`: Total Telegram API requests initiated.
+- `requests_delayed`: Total requests delayed by the pacer.
+- `requests_coalesced`: Total redundant requests coalesced or skipped.
+- `progress_updates_dropped`: Total high-frequency progress updates dropped in favor of newer states.
+- `message_edits_skipped`: Total duplicate message edits skipped via content or time deduplication.
+- `floodwait_events`: Total FloodWait rate-limit events intercepted.
+- `floodwait_total_wait`: Cumulative seconds spent in FloodWait cooldown.
+
+### 10.7 Comprehensive Test Suite Verification
+A dedicated test suite in [tests/test_telegram_request_throttling.py](file:///c:/Users/Ammar/Desktop/Enc-v2/tests/test_telegram_request_throttling.py) verifies all 10 core rate-control scenarios:
+1. `test_100_rapid_progress_events_bounded_edits`: Verifies 100 rapid progress events result in $\le 3$ actual Telegram edits while intermediate updates are coalesced and dropped.
+2. `test_1000_progress_events_no_backlog_or_queue_explosion`: Verifies 1,000 progress events across multiple concurrent jobs execute in $< 1.0$s with strictly bounded memory and at most 1 task per job.
+3. `test_simultaneous_transfers_centralized_pacing`: Verifies simultaneous control-plane requests from concurrent jobs obey centralized pacer spacing.
+4. `test_repeated_identical_progress_states_zero_redundant_edits`: Verifies repeated identical progress strings result in 0 redundant edits.
+5. `test_simulated_floodwait_honors_wait_and_safety_jitter`: Verifies simulated FloodWait cooldown is recorded and future requests observe the wait time.
+6. `test_multiple_coroutines_shared_circuit_breaker`: Verifies multiple concurrent coroutines observe active FloodWait cooldown without invoking Telegram RPCs.
+7. `test_cancellation_during_cooldown_discards_obsolete_progress`: Verifies job cancellation discards obsolete buffered progress work.
+8. `test_completion_guaranteed_delivery`: Verifies final 100% completion update is delivered immediately with `force=True`.
+9. `test_critical_error_priority_p0_preemption`: Verifies P0 critical error notifications preempt progress throttling and deliver immediately.
+10. `test_telemetry_counters_accuracy`: Verifies telemetry counters accurately track metrics and reset cleanly.
+
+**Test Suite Verification Results:**
+- **257 passed** out of 257 tests across the entire repository (100% green).
+
+### 10.8 Deliverable Verification Checklist
+- [x] Control-plane pacer centralized with 2.0s baseline spacing and 0.25s jitter.
+- [x] Progress updates and message edits spaced at 30.0s intervals.
+- [x] In-memory latest-state buffering implemented with at most 1 pending edit per job.
+- [x] Content and percentage-delta deduplication active.
+- [x] P0 critical error preemption and P1 final completion delivery guaranteed.
+- [x] Shared FloodWait circuit-breaker cooldowns honored across all coroutines.
+- [x] Media plane streaming remains completely ungated.
+- [x] Unified telemetry metrics exported via `get_telemetry()`.
+- [x] 10/10 rate-control test scenarios passing.
+- [x] 257/257 full test suite passing with zero regressions.

@@ -90,10 +90,22 @@ async def forward_(name, out, ds, mi, f, ani, n, pf):
             name, out, ani, conf.FCODEC, mi, _filter=f, evt=fb, direct=n, p_file=pf
         )
         if pic_id:
-            await pyro.send_photo(photo=pic_id, caption=f_msg, chat_id=fc)
+            await tg_gate.execute(
+                pyro.send_photo,
+                chat_id=fc,
+                photo=pic_id,
+                caption=f_msg,
+                priority=tg_gate.PRIORITY_NORMAL,
+                max_retries=2,
+            )
     except Exception:
         await logger(Exception)
-    await ds.copy(chat_id=fc)
+    await tg_gate.execute(
+        ds.copy,
+        chat_id=fc,
+        priority=tg_gate.PRIORITY_NORMAL,
+        max_retries=2,
+    )
     if not fs:
         return
     if ejob.jobs() > 1:
@@ -119,9 +131,12 @@ async def forward_(name, out, ds, mi, f, ani, n, pf):
             if _pname == _pname2:
                 return
     try:
-        await pyro.send_sticker(
+        await tg_gate.execute(
+            pyro.send_sticker,
             fc,
             sticker=fs,
+            priority=tg_gate.PRIORITY_NORMAL,
+            max_retries=2,
         )
     except Exception:
         await logger(Exception)
@@ -260,28 +275,11 @@ async def thing():
                 await asyncio.sleep(2)
                 return
 
-        msg_p = await tg_gate.send_status_message(chat_id, message, "`Download Pending…`")
-
+        msg_p = await tg_gate.send_status_message(chat_id, message, "`Waiting for download handler…`")
+        msg_t = msg_p
         if msg_p:
-            await asyncio.sleep(2)
-            try:
-                msg_t = await tg_gate.execute(
-                    tele.edit_message,
-                    chat_id,
-                    msg_p.id,
-                    "`Waiting for download handler…`",
-                    max_retries=1,
-                    max_wait=5.0,
-                    raise_on_flood=False,
-                )
-                if not msg_t:
-                    msg_t = msg_p
-                ejob.id = _id = f"{msg_t.chat_id}:{msg_t.id}"
-            except Exception:
-                ejob.id = _id = f"{chat_id}:{msg_p.id}"
-                msg_t = msg_p
+            ejob.id = _id = f"{msg_p.chat_id}:{msg_p.id}"
         else:
-            msg_t = None
             ejob.id = _id = f"{chat_id}:{msg_id}"
         sender_id_num = sender_id
         if not sender_id_num or str(sender_id_num).startswith("-100"):
@@ -349,14 +347,10 @@ async def thing():
             sdt = time.time()
             if msg_p:
                 try:
-                    await tg_gate.execute(
-                        tele.edit_message,
-                        chat_id,
-                        msg_p.id,
+                    await tg_gate.safe_edit_message(
+                        msg_p,
                         "`Starting download…`",
-                        max_retries=1,
-                        max_wait=5.0,
-                        raise_on_flood=False,
+                        priority=tg_gate.PRIORITY_LOW,
                     )
                 except Exception:
                     pass

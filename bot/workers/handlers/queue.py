@@ -1,6 +1,6 @@
 from pyrogram.types import Message
 
-from bot import asyncio, dl_pause, errors, itertools, queue_lock
+from bot import asyncio, conf, dl_pause, errors, itertools, queue_lock
 from bot.config import _bot
 from bot.fun.quips import enquip4
 from bot.utils.ani_utils import qparse
@@ -97,18 +97,16 @@ async def listqueue(event, args, client, deletable=True):
             if not msg:
                 await msg_sleep_delete(event2, no_queued_msg, edit=True)
                 break
-            await tg_gate.execute(
-                event2.edit,
+            await tg_gate.safe_edit_message(
+                event2,
                 msg,
                 buttons=button,
-                max_retries=1,
-                max_wait=3.0,
-                raise_on_flood=False,
+                min_interval=conf.TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL,
                 priority=tg_gate.PRIORITY_LOW,
             )
-            await asyncio.sleep(5)
+            await asyncio.sleep(15)
         except errors.rpcerrorlist.MessageNotModifiedError:
-            await asyncio.sleep(8)
+            await asyncio.sleep(15)
             continue
         except errors.FloodWaitError as e:
             await tg_gate.record_flood_wait(e.seconds, method="edit")

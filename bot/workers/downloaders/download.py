@@ -495,7 +495,8 @@ class Downloader:
             app.stop_transmission()
             return
 
-        if (now - self._last_progress_edit >= 8.0 or current == total) and not self._progress_editing:
+        interval = float(getattr(conf, "PROGRESS_UPDATE_INTERVAL", 30.0))
+        if (now - self._last_progress_edit >= interval or current == total) and not self._progress_editing:
             self._progress_editing = True
             self._last_progress_edit = now
             try:
@@ -558,18 +559,20 @@ class Downloader:
                             message.edit_text,
                             text=dsp,
                             reply_markup=reply_markup,
-                            max_wait=1.0,
+                            max_wait=0.0 if current != total else 3.0,
                             raise_on_flood=False,
                             max_retries=1,
+                            priority=tg_gate.PRIORITY_P3_PROGRESS if current != total else tg_gate.PRIORITY_P1_IMPORTANT,
                         )
                     else:
                         self.message = await tg_gate.execute(
                             message.edit_caption,
                             caption=dsp,
                             reply_markup=reply_markup,
-                            max_wait=1.0,
+                            max_wait=0.0 if current != total else 3.0,
                             raise_on_flood=False,
                             max_retries=1,
+                            priority=tg_gate.PRIORITY_P3_PROGRESS if current != total else tg_gate.PRIORITY_P1_IMPORTANT,
                         )
                 except pyro_errors.FloodWait as e:
                     await tg_gate.record_flood_wait(e.value)

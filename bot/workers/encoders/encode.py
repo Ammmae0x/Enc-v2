@@ -788,7 +788,7 @@ class Encoder:
         elif self._total_duration and 0 < self._total_duration <= 30.0:
             base_interval = 4.0
         else:
-            base_interval = 8.0
+            base_interval = float(getattr(conf, "PROGRESS_UPDATE_INTERVAL", 30.0))
 
         last_event_text = getattr(self, "_last_event_text", None)
         last_log_text = getattr(self, "_last_log_text", None)
@@ -805,7 +805,7 @@ class Encoder:
 
                 # Adaptive interval: for normal/long encodes near completion (>98%), slow down to avoid FloodWait before final report
                 if pct_val is not None and pct_val >= 98.0 and duration and duration > 30.0:
-                    current_interval = 15.0
+                    current_interval = max(base_interval, 30.0)
                 else:
                     current_interval = base_interval
 
@@ -930,7 +930,7 @@ class Encoder:
                     max_retries=1,
                     max_wait=3.0,
                     raise_on_flood=False,
-                    priority=tg_gate.PRIORITY_NORMAL,
+                    priority=tg_gate.PRIORITY_P1_IMPORTANT,
                 )
                 if res is not None:
                     LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
@@ -947,7 +947,7 @@ class Encoder:
                     max_retries=1,
                     max_wait=3.0,
                     raise_on_flood=False,
-                    priority=tg_gate.PRIORITY_NORMAL,
+                    priority=tg_gate.PRIORITY_P1_IMPORTANT,
                 )
                 if res is not None:
                     LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")

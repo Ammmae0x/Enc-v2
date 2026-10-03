@@ -151,25 +151,85 @@ class Config:
                 min(
                     10.0,
                     config(
-                        "TELEGRAM_MIN_REQUEST_INTERVAL", default=1.0, cast=float
+                        "TELEGRAM_MIN_REQUEST_INTERVAL",
+                        default=config("TELEGRAM_CONTROL_MIN_INTERVAL", default=2.0, cast=float),
+                        cast=float,
                     ),
                 ),
             )
+            self.TELEGRAM_CONTROL_MIN_INTERVAL = self.TELEGRAM_MIN_REQUEST_INTERVAL
             self.TELEGRAM_REQUEST_JITTER = max(
                 0.0,
                 min(
                     2.0,
                     config(
-                        "TELEGRAM_REQUEST_JITTER", default=0.2, cast=float
+                        "TELEGRAM_REQUEST_JITTER",
+                        default=config("TELEGRAM_CONTROL_JITTER", default=0.25, cast=float),
+                        cast=float,
                     ),
                 ),
             )
+            self.TELEGRAM_CONTROL_JITTER = self.TELEGRAM_REQUEST_JITTER
             self.TELEGRAM_CONTROL_BURST_LIMIT = max(
                 1,
                 min(
                     10,
                     config(
                         "TELEGRAM_CONTROL_BURST_LIMIT", default=1, cast=int
+                    ),
+                ),
+            )
+            self.TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL = max(
+                0.0,
+                min(
+                    120.0,
+                    config(
+                        "TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL", default=30.0, cast=float
+                    ),
+                ),
+            )
+            self.TELEGRAM_PROGRESS_MIN_INTERVAL = max(
+                0.0,
+                min(
+                    120.0,
+                    config(
+                        "TELEGRAM_PROGRESS_MIN_INTERVAL", default=30.0, cast=float
+                    ),
+                ),
+            )
+            self.PROGRESS_UPDATE_INTERVAL = max(
+                0.0,
+                min(
+                    120.0,
+                    config(
+                        "PROGRESS_UPDATE_INTERVAL", default=30.0, cast=float
+                    ),
+                ),
+            )
+            self.PROGRESS_INITIAL_DELAY = max(
+                0.0,
+                min(
+                    30.0,
+                    config(
+                        "PROGRESS_INITIAL_DELAY", default=2.0, cast=float
+                    ),
+                ),
+            )
+            self.PROGRESS_DEDUPLICATE = config(
+                "PROGRESS_DEDUPLICATE", default=True, cast=bool
+            )
+            self.PROGRESS_DROP_STALE_UPDATES = config(
+                "PROGRESS_DROP_STALE_UPDATES", default=True, cast=bool
+            )
+            self.PROGRESS_FORCE_FINAL_UPDATE = config(
+                "PROGRESS_FORCE_FINAL_UPDATE", default=True, cast=bool
+            )
+            self.PROGRESS_MIN_PERCENT_DIFF = max(
+                0.0,
+                min(
+                    50.0,
+                    config(
+                        "PROGRESS_MIN_PERCENT_DIFF", default=1.0, cast=float
                     ),
                 ),
             )

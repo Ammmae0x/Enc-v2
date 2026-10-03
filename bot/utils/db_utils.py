@@ -3,6 +3,9 @@ from pymongo.errors import ServerSelectionTimeoutError
 from bot import asyncio, bot_id
 from bot.config import _bot, conf
 import pickle
+from .persistence_compat import patch_str_compat
+
+patch_str_compat()
 
 from bot.startup.before import ffmpegdb, filterdb, queuedb, rssdb, userdb
 

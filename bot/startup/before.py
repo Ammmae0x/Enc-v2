@@ -7,6 +7,14 @@ from bot.config import _bot, conf
 from bot.utils.bot_utils import create_api_token
 from bot.utils.local_db_utils import load_local_db
 from bot.utils.os_utils import file_exists
+from bot.utils.persistence_compat import (
+    normalize_batch_queue_dict,
+    normalize_queue_dict,
+    patch_str_compat,
+    safe_pickle_loads,
+)
+
+patch_str_compat()
 
 LOGS.info("=" * 30)
 LOGS.info(f"Python version: {sys.version.split()[0]}")
@@ -94,30 +102,60 @@ if conf.TEMP_USER:
 
 
 def load_db(_db, _key, var, var_type=None):
-    query = _db.find_one({"_id": bot_id}, {_key: 1})
-    raw = query.get(_key) if query else None
+    if _db is None:
+        return
+    try:
+        query = _db.find_one({"_id": bot_id}, {_key: 1})
+    except Exception as e:
+        LOGS.error(f"[load_db] MongoDB query error for key {_key}: {e}")
+        return
 
+    raw = query.get(_key) if query else None
     if not raw:
         return
-    import pickle
 
-    out = pickle.loads(raw)
-    if not out:
+    out = safe_pickle_loads(raw)
+    if out is None:
+        LOGS.warning(f"[load_db] No valid data restored for key {_key}")
         return
 
     if var_type == "list":
-        for item in out.split():
-            if item in conf.OWNER.split():
-                continue
-            if item not in var:
-                var.append(item)
+        if isinstance(out, str):
+            for item in out.split():
+                if item in conf.OWNER.split():
+                    continue
+                if item not in var:
+                    var.append(item)
+        elif isinstance(out, (list, tuple, set)):
+            for item in out:
+                item_str = str(item)
+                if item_str in conf.OWNER.split():
+                    continue
+                if item_str not in var:
+                    var.append(item_str)
     elif var_type == "dict":
-        var.update(out)
+        if _key == "queue":
+            out = normalize_queue_dict(out)
+        elif _key == "batches":
+            out = normalize_batch_queue_dict(out)
+        if isinstance(out, dict):
+            var.update(out)
+            LOGS.info(f"[load_db] Restored {_key} with {len(out)} items.")
     elif var_type == "cust_r":
-        _bot.custom_rename = out.strip()
+        if isinstance(out, str):
+            _bot.custom_rename = out.strip()
+        else:
+            _bot.custom_rename = str(out).strip()
     else:
-        with open(var, "w") as file:
-            file.write(out + "\n")
+        try:
+            if isinstance(out, str):
+                with open(var, "w", encoding="utf-8") as file:
+                    file.write(out + "\n")
+            elif out is not None:
+                with open(var, "w", encoding="utf-8") as file:
+                    file.write(str(out) + "\n")
+        except Exception as e:
+            LOGS.error(f"[load_db] Failed to write file {var} for key {_key}: {e}")
 
 
 if conf.DATABASE_URL:

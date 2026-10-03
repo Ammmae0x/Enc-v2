@@ -5,6 +5,11 @@ from bot import LOGS, _bot, local_cdb, local_qdb, local_qdb2, local_rdb, local_u
 
 from .bot_utils import list_to_str
 from .os_utils import file_exists
+from .persistence_compat import (
+    normalize_batch_queue_dict,
+    normalize_queue_dict,
+    safe_pickle_load,
+)
 
 
 def _atomic_pickle_dump(obj, filepath):
@@ -28,25 +33,27 @@ def load_local_db():
     if file_exists(local_qdb):
         try:
             with open(local_qdb, "rb") as file:
-                local_queue = pickle.load(file)
+                local_queue = safe_pickle_load(file)
             if isinstance(local_queue, dict):
-                _bot.queue.update(local_queue)
+                norm_queue = normalize_queue_dict(local_queue)
+                _bot.queue.update(norm_queue)
         except Exception as e:
             LOGS.error(f"[local_db] Corrupted or unreadable {local_qdb}: {e}")
 
     if file_exists(local_qdb2):
         try:
             with open(local_qdb2, "rb") as file:
-                local_queue = pickle.load(file)
+                local_queue = safe_pickle_load(file)
             if isinstance(local_queue, dict):
-                _bot.batch_queue.update(local_queue)
+                norm_batch = normalize_batch_queue_dict(local_queue)
+                _bot.batch_queue.update(norm_batch)
         except Exception as e:
             LOGS.error(f"[local_db] Corrupted or unreadable {local_qdb2}: {e}")
 
     if file_exists(local_rdb):
         try:
             with open(local_rdb, "rb") as file:
-                local_dict = pickle.load(file)
+                local_dict = safe_pickle_load(file)
             if isinstance(local_dict, dict):
                 _bot.rss_dict.update(local_dict)
         except Exception as e:
@@ -55,19 +62,29 @@ def load_local_db():
     if file_exists(local_udb):
         try:
             with open(local_udb, "rb") as file:
-                local_users = pickle.load(file)
+                local_users = safe_pickle_load(file)
             if isinstance(local_users, str):
                 for user in local_users.split():
                     if user not in _bot.temp_users:
                         _bot.temp_users.append(user)
+            elif isinstance(local_users, (list, tuple, set)):
+                for user in local_users:
+                    u_str = str(user)
+                    if u_str not in _bot.temp_users:
+                        _bot.temp_users.append(u_str)
         except Exception as e:
             LOGS.error(f"[local_db] Corrupted or unreadable {local_udb}: {e}")
 
     if file_exists(local_cdb):
         try:
             with open(local_cdb, "rb") as file:
-                local_format = pickle.load(file)
-            _bot.custom_rename = local_format
+                local_format = safe_pickle_load(file)
+            if local_format is not None:
+                _bot.custom_rename = (
+                    str(local_format).strip()
+                    if not isinstance(local_format, str)
+                    else local_format.strip()
+                )
         except Exception as e:
             LOGS.error(f"[local_db] Corrupted or unreadable {local_cdb}: {e}")
 

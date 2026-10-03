@@ -65,6 +65,9 @@ aria2p = importlib.import_module("aria" + "2p")
 qbClient = importlib.import_module("qbittor" + "rentapi").Client
 
 from .config import _bot, conf
+from bot.utils.persistence_compat import patch_str_compat
+
+patch_str_compat()
 
 batch_lock = asyncio.Lock()
 bot_id = conf.BOT_TOKEN.split(":", 1)[0]

@@ -12,6 +12,7 @@ from bot.fun.emojis import enmoji
 from bot.utils.bot_utils import code, decode, enc_canceller, stdr
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import get_codec
+from bot.utils.callback_protocol import register_job_token, safe_display_name
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import extract_chat_id, extract_client, extract_message_id
 from bot.utils.os_utils import get_file_duration
@@ -453,15 +454,37 @@ class Encoder:
         self._out_name = ""
         self._dl_name = ""
         self._a_msg = ""
+        self.compact_id = register_job_token(self.enc_id)
         self._c_button = []
         self._event_buttons = []
         self._log_buttons = []
+        self._init_buttons()
         self._last_event_text = None
         self._last_log_text = None
         self._last_event_edit_time = 0.0
         self._last_log_edit_time = 0.0
         self._progress_interval = None
         self.user_id = getattr(sender, "id", None)
+
+    def _init_buttons(self, token: Optional[str] = None):
+        w = token if token is not None else self.compact_id
+        c_button = [Button.inline("Cancel", data=f"skip{w}")]
+        if self.sjob and ejob.jobs() > 1:
+            c_button.append(Button.inline("❌ all jobs", data=f"jskip{w}"))
+        self._c_button = c_button
+        self._event_buttons = [
+            [Button.inline("ℹ️", data=f"pres{w}")],
+            [
+                Button.inline("Progress", data="stats0"),
+                Button.inline("Server-info", data="stats1"),
+            ],
+            c_button,
+        ]
+        self._log_buttons = [
+            [Button.inline("ℹ️", data=f"pres{w}")],
+            [Button.inline("CHECK PROGRESS", data="stats2")],
+            [Button.inline("CANCEL PROCESS", data=f"skip{w}")],
+        ]
 
     def __str__(self):
         return "#WIP"
@@ -709,7 +732,7 @@ class Encoder:
         prog_lines = []
         if bar_str:
             prog_lines.append(f"**Progress:** `{pct_str}`")
-            prog_lines.append(f"```{bar_str}```")
+            prog_lines.append(f"`{bar_str}`")
         else:
             prog_lines.append(f"**Progress:** `{pct_str}`")
 
@@ -727,9 +750,12 @@ class Encoder:
 
         progress_info = "\n".join(prog_lines)
 
+        safe_out = safe_display_name(self._out_name)
+        safe_dl = safe_display_name(self._dl_name)
+
         event_text = (
             f"**Currently {self.operation} {self._emoji}:**\n"
-            f"└`{self._out_name}`\n\n"
+            f"└`{safe_out}`\n\n"
             f"{self._a_msg}"
             f"{progress_info}"
         )
@@ -744,9 +770,9 @@ class Encoder:
             f"└{user_tag}\n\n"
             f"{self._a_msg}"
             f"**Currently {self.operation}:**\n"
-            f"└`{self._out_name}`\n\n"
+            f"└`{safe_out}`\n\n"
             f"**Source File:**\n"
-            f"└`{self._dl_name}`\n\n"
+            f"└`{safe_dl}`\n\n"
             f"{progress_info}"
         )
         return event_text, log_text
@@ -987,33 +1013,16 @@ class Encoder:
             if "Muxing" in text:
                 self.operation = "Muxing"
 
-            wah = 0
+            wah = self.compact_id
+            codec_val = (await get_codec(ejob.pending())) if ejob.pending() else ""
+            safe_codec = safe_display_name(codec_val)
             a_msg = (
-                f"**{ejob.get_pending_pos()} Job**\n└`{(await get_codec(ejob.pending()))}`\n\n"
+                f"**{ejob.get_pending_pos()} Job**\n└`{safe_codec}`\n\n"
                 if self.sjob and ejob.get_pending_pos()
                 else str()
             )
             self._a_msg = a_msg
-            c_button = [Button.inline("Cancel", data=f"skip{wah}")]
-            (
-                c_button.append(Button.inline("❌ all jobs", data=f"jskip{wah}"))
-                if self.sjob and ejob.jobs() > 1
-                else None
-            )
-            self._c_button = c_button
-            self._event_buttons = [
-                [Button.inline("ℹ️", data=f"pres{wah}")],
-                [
-                    Button.inline("Progress", data=f"stats0"),
-                    Button.inline("Server-info", data=f"stats1"),
-                ],
-                c_button,
-            ]
-            self._log_buttons = [
-                [Button.inline("ℹ️", data=f"pres{wah}")],
-                [Button.inline("CHECK PROGRESS", data=f"stats2")],
-                [Button.inline("CANCEL PROCESS", data=f"skip{wah}")],
-            ]
+            self._init_buttons(wah)
 
             # If total duration not yet determined, probe from dl
             if (self._total_duration is None or self._total_duration <= 0) and dl and Path(dl).is_file():

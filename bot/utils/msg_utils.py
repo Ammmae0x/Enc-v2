@@ -137,6 +137,7 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
     """
     Safely adapts button matrices (including Telethon custom.Button structures)
     into Pyrogram / wzgram InlineKeyboardMarkup objects.
+    Returns InlineKeyboardMarkup([]) if buttons is an empty list (to clear buttons).
     Returns None if buttons is None or cannot be converted.
     """
     if buttons is None:
@@ -154,6 +155,12 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
         except ImportError:
             return None
 
+    from bot.utils.callback_protocol import validate_callback_data
+
+    # If it's explicitly an empty list / tuple, return empty InlineKeyboardMarkup to remove buttons from message
+    if isinstance(buttons, (list, tuple)) and len(buttons) == 0:
+        return InlineKeyboardMarkup([])
+
     # If it's a flat list, wrap into a single row
     matrix = buttons
     if isinstance(matrix, (list, tuple)) and matrix and not isinstance(matrix[0], (list, tuple)):
@@ -167,16 +174,34 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
             row_buttons = []
             for btn in row:
                 if isinstance(btn, InlineKeyboardButton):
-                    row_buttons.append(btn)
+                    url_val = getattr(btn, "url", None)
+                    if url_val:
+                        row_buttons.append(btn)
+                    else:
+                        cb_data = getattr(btn, "callback_data", None)
+                        safe_cb = validate_callback_data(cb_data)
+                        if safe_cb != cb_data:
+                            row_buttons.append(InlineKeyboardButton(text=btn.text, callback_data=safe_cb))
+                        else:
+                            row_buttons.append(btn)
                 elif hasattr(btn, "text"):
                     text = str(btn.text)
-                    raw_data = getattr(btn, "data", b"")
-                    data = raw_data.decode("utf-8", errors="replace") if isinstance(raw_data, bytes) else str(raw_data)
-                    row_buttons.append(InlineKeyboardButton(text=text, callback_data=data))
+                    url_val = getattr(btn, "url", None)
+                    if url_val:
+                        row_buttons.append(InlineKeyboardButton(text=text, url=str(url_val)))
+                    else:
+                        raw_data = getattr(btn, "callback_data", None)
+                        if raw_data is None:
+                            raw_data = getattr(btn, "data", b"")
+                        safe_cb = validate_callback_data(raw_data)
+                        row_buttons.append(InlineKeyboardButton(text=text, callback_data=safe_cb))
             if row_buttons:
                 keyboard.append(row_buttons)
         if keyboard:
             return InlineKeyboardMarkup(keyboard)
+        elif isinstance(matrix, (list, tuple)):
+            # All inner rows were empty
+            return InlineKeyboardMarkup([])
     except Exception:
         pass
     return None

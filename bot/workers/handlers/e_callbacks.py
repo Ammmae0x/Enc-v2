@@ -14,6 +14,7 @@ from bot.utils.batch_utils import get_batch_list
 from bot.utils.bot_utils import decode, enc_canceller
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import get_queue, hbs, time_formatter, u_cancelled
+from bot.utils.callback_protocol import resolve_job_token
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import clean_old_message, turn, user_is_owner
 from bot.utils.os_utils import file_exists, s_remove
@@ -56,6 +57,16 @@ async def pres(e):
     try:
         _id = f"{e.chat_id}:{e.message_id}"
         req_info = decode(_id)
+        if not req_info and hasattr(e, "pattern_match") and e.pattern_match:
+            try:
+                token = e.pattern_match.group(1).decode().strip()
+                resolved = resolve_job_token(token)
+                if resolved:
+                    req_info = decode(resolved)
+                    if req_info:
+                        _id = resolved
+            except Exception:
+                pass
         if not req_info:
             return await clean_old_message(e)
         process, dl, out, user_id, stime = req_info
@@ -103,6 +114,16 @@ async def pres(e):
 async def skip(e, skip_jobs=False):
     _id = f"{e.chat_id}:{e.message_id}"
     req_info = decode(_id)
+    if not req_info and hasattr(e, "pattern_match") and e.pattern_match:
+        try:
+            token = e.pattern_match.group(1).decode().strip()
+            resolved = resolve_job_token(token)
+            if resolved:
+                req_info = decode(resolved)
+                if req_info:
+                    _id = resolved
+        except Exception:
+            pass
     if not req_info:
         return await clean_old_message(e)
     process, dl, en, user_id, stime = req_info
@@ -153,6 +174,12 @@ async def stats(e):
         _id = f"{e.chat_id}:{e.message_id}"
         data = e.pattern_match.group(1).decode().strip()
         req_info = decode(_id)
+        if not req_info:
+            resolved = resolve_job_token(data)
+            if resolved:
+                req_info = decode(resolved)
+                if req_info:
+                    _id = resolved
         if not req_info:
             return await clean_old_message(e)
         process, dl, out, user_id, stime = req_info

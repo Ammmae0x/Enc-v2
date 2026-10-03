@@ -421,8 +421,18 @@ async def thing():
                 if conf.COMP_MODE and download:
                     download.un_register(True)
                 await asyncio.sleep(2)
-                return
             dl = download.path
+            if msg_p:
+                try:
+                    await tg_gate.safe_edit_message(
+                        msg_p,
+                        "`Download complete. Preparing encode…`",
+                        buttons=[],
+                        priority=tg_gate.PRIORITY_NORMAL,
+                        force=True,
+                    )
+                except Exception:
+                    pass
         except AlreadyDl:
             einfo.cached_dl = True
             msg_r = None
@@ -534,7 +544,10 @@ async def thing():
         encode = encoder(_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
         # await mssg_r.edit("`Waiting For Encoding To Complete`")
         await encode.start(cmd)
-        await encode.callback(dl, out, msg_t, sender_id, stime=_set)
+        try:
+            await encode.callback(dl, out, msg_t, sender_id, stime=_set)
+        except Exception as e:
+            LOGS.warning(f"[thing] Encoder callback UI error (non-fatal): {e}")
         stdout, stderr = await encode.await_completion()
         if msg_t or op:
             await report_encode_status(
@@ -685,6 +698,17 @@ async def thing():
             direct=n,
             p_file=param_file,
         )
+        if msg_p:
+            try:
+                await tg_gate.safe_edit_message(
+                    msg_p,
+                    f"`Encoding complete. Uploading {name}…`",
+                    buttons=[],
+                    priority=tg_gate.PRIORITY_NORMAL,
+                    force=True,
+                )
+            except Exception:
+                pass
         await edit_message(op, f"`Uploading…` `{out}`") if op else None
 
         # --- Multi-destination upload via coordinator ---

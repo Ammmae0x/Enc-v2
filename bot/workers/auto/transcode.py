@@ -234,7 +234,7 @@ async def thing():
         # verify that the source message exists and contains media.
         is_batch = (m[1].lower() == "batch.")
         if not einfo.uri and not is_batch and not einfo.qbit:
-            if not message or getattr(message, "empty", False) or not getattr(message, "media", None):
+            if not message or getattr(message, "empty", False) is True or not getattr(message, "media", None):
                 LOGS.error(
                     f"[thing] Source Telegram media message is missing, deleted, or empty | "
                     f"queue_id={queue_id} | chat_id={chat_id} | msg_id={msg_id}"

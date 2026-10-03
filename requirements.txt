@@ -8,13 +8,12 @@ html_telegraph_poster
 humanize
 lxml[html_clean]
 telethon
-tgcrypto
+wzgram[fast]>=3.0.36
+uvloop>=0.21.0; sys_platform != "win32"
 psutil
 pycountry
 pymediainfo
 pymongo[srv]
-pyrogram==2.0.106
-#pyrogram==2.0.73
 python-decouple
 quote
 random_word

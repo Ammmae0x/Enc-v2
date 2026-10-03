@@ -59,6 +59,15 @@ def _categorize_method(func: Any, method_name: Optional[str] = None) -> str:
     return "global"
 
 
+def _safe_int(val: Any) -> Optional[int]:
+    if val is None:
+        return None
+    try:
+        return int(val)
+    except (ValueError, TypeError):
+        return None
+
+
 def _resolve_target(func: Any, args: tuple, kwargs: dict) -> Tuple[Optional[int], Optional[int]]:
     """Attempt to extract chat_id and message_id from callable target, args, or kwargs."""
     target_obj = getattr(func, "__self__", None)
@@ -71,9 +80,9 @@ def _resolve_target(func: Any, args: tuple, kwargs: dict) -> Tuple[Optional[int]
         chat_id = kwargs.get("chat_id")
     if msg_id is None:
         msg_id = kwargs.get("message_id") or kwargs.get("ids") or kwargs.get("id")
-    if chat_id is None and len(args) > 0 and isinstance(args[0], int):
+    if chat_id is None and len(args) > 0:
         chat_id = args[0]
-    return chat_id, msg_id
+    return _safe_int(chat_id), _safe_int(msg_id)
 
 
 def _raise_flood_error(seconds: float):
@@ -138,6 +147,15 @@ class TelegramGate:
             "stats": dict(self._stats),
         }
 
+    def reset(self):
+        """Reset internal floodwait cooldowns, message states, and entity caches."""
+        self._flood_wait_until = 0.0
+        self._method_flood_until.clear()
+        self._message_flood_until.clear()
+        self._user_cache.clear()
+        self._me_cache.clear()
+        self._message_states.clear()
+
     def get_flood_wait_remaining(
         self,
         method: Optional[str] = None,
@@ -159,10 +177,12 @@ class TelegramGate:
             method_rem = max(0.0, self._method_flood_until.get(cat, 0.0) - now)
 
         msg_rem = 0.0
-        if chat_id is not None and msg_id is not None:
-            msg_rem = max(0.0, self._message_flood_until.get((int(chat_id), int(msg_id)), 0.0) - now)
-        elif chat_id is not None:
-            msg_rem = max(0.0, self._message_flood_until.get((int(chat_id), 0), 0.0) - now)
+        c_id = _safe_int(chat_id)
+        m_id = _safe_int(msg_id)
+        if c_id is not None and m_id is not None:
+            msg_rem = max(0.0, self._message_flood_until.get((c_id, m_id), 0.0) - now)
+        elif c_id is not None:
+            msg_rem = max(0.0, self._message_flood_until.get((c_id, 0), 0.0) - now)
 
         return max(global_rem, method_rem, msg_rem)
 
@@ -194,22 +214,24 @@ class TelegramGate:
         now = time.time()
         target = now + seconds
         cat = _categorize_method(None, method)
+        c_id = _safe_int(chat_id)
+        m_id = _safe_int(msg_id)
 
         async with self._flood_lock:
             if cat == "edit":
                 if target > self._method_flood_until.get("edit", 0.0):
                     self._method_flood_until["edit"] = target
-                if chat_id is not None and msg_id is not None:
-                    if target > self._message_flood_until.get((int(chat_id), int(msg_id)), 0.0):
-                        self._message_flood_until[(int(chat_id), int(msg_id))] = target
+                if c_id is not None and m_id is not None:
+                    if target > self._message_flood_until.get((c_id, m_id), 0.0):
+                        self._message_flood_until[(c_id, m_id)] = target
             elif cat == "media_group":
                 if target > self._method_flood_until.get("media_group", 0.0):
                     self._method_flood_until["media_group"] = target
             elif cat in ("send", "delete", "callback"):
                 if target > self._method_flood_until.get(cat, 0.0):
                     self._method_flood_until[cat] = target
-                if chat_id is not None and cat == "send":
-                    chat_key = (int(chat_id), 0)
+                if c_id is not None and cat == "send":
+                    chat_key = (c_id, 0)
                     if target > self._message_flood_until.get(chat_key, 0.0):
                         self._message_flood_until[chat_key] = target
             else:
@@ -431,8 +453,9 @@ class TelegramGate:
 
         chat_id = getattr(message, "chat_id", None) or getattr(getattr(message, "chat", None), "id", None)
         msg_id = getattr(message, "id", None) or getattr(message, "message_id", None)
-        now = time.time()
-        key = (int(chat_id), int(msg_id)) if (chat_id is not None and msg_id is not None) else None
+        c_id = _safe_int(chat_id)
+        m_id = _safe_int(msg_id)
+        key = (c_id, m_id) if (c_id is not None and m_id is not None) else None
 
         if key:
             if key not in self._message_states:

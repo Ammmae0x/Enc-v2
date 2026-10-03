@@ -123,9 +123,9 @@ async def something():
     while True:
         try:
             from bot.utils.tg_gate import tg_gate
-            rem = tg_gate.get_flood_wait_remaining()
-            if 0 < rem <= 30.0:
-                await asyncio.sleep(min(rem, 5.0))
+            rem = max(tg_gate.get_flood_wait_remaining(), tg_gate.get_flood_wait_remaining(method="send"))
+            if rem > 0:
+                await asyncio.sleep(min(rem, 15.0))
                 continue
 
             from bot.workers.auto.transcode import get_next_processable_job

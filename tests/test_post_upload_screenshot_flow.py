@@ -22,6 +22,8 @@ async def test_thing_post_upload_screenshot_pipeline_success(tmp_path):
     mock_msg = MagicMock()
     mock_msg.chat.id = 12345
     mock_msg.id = 101
+    mock_msg.empty = False
+    mock_msg.media = "video"
     mock_msg.reply = AsyncMock()
 
     _bot.queue.clear()
@@ -105,6 +107,8 @@ async def test_thing_post_upload_screenshot_failure_isolated():
     mock_msg = MagicMock()
     mock_msg.chat.id = 12345
     mock_msg.id = 102
+    mock_msg.empty = False
+    mock_msg.media = "video"
     mock_msg.reply = AsyncMock()
 
     _bot.queue.clear()
@@ -167,6 +171,8 @@ async def test_thing_screenshot_pipeline_not_invoked_if_video_upload_fails():
     mock_msg = MagicMock()
     mock_msg.chat.id = 12345
     mock_msg.id = 103
+    mock_msg.empty = False
+    mock_msg.media = "video"
     mock_msg.reply = AsyncMock()
 
     _bot.queue.clear()

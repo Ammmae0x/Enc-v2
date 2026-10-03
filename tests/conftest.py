@@ -13,6 +13,15 @@ os.environ.setdefault("API_HASH", "0123456789abcdef0123456789abcdef")
 os.environ.setdefault("OWNER", "123456789")
 
 
+@pytest_asyncio.fixture(autouse=True)
+async def reset_tg_gate():
+    """Ensure TelegramGate singleton state does not leak across tests."""
+    from bot.utils.tg_gate import tg_gate
+    tg_gate.reset()
+    yield
+    tg_gate.reset()
+
+
 @pytest_asyncio.fixture
 async def aiohttp_server():
     """

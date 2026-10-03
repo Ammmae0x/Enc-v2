@@ -231,12 +231,20 @@ async def test_dumpdl_failed_upload_never_reports_success():
     mock_reply.edit = AsyncMock()
     mock_msg.reply = AsyncMock(return_value=mock_reply)
 
+    async def fake_exec(func, *args, **kwargs):
+        if callable(func):
+            res = func(*args, **kwargs)
+            if asyncio.iscoroutine(res):
+                return await res
+            return res
+        return mock_reply
+
     with patch("bot.workers.uploaders.dump.shutil.copy2"), \
          patch("bot.workers.uploaders.dump.Path") as mock_path_cls, \
          patch("bot.workers.uploaders.dump.uploader") as mock_uploader_cls, \
          patch("bot.workers.uploaders.dump.s_remove"), \
          patch("bot.workers.uploaders.dump.asyncio.sleep", new_callable=AsyncMock), \
-         patch("bot.workers.uploaders.dump.tg_gate.execute", new_callable=AsyncMock) as mock_exec:
+         patch("bot.workers.uploaders.dump.tg_gate.execute", side_effect=fake_exec) as mock_exec:
 
         mock_stat = MagicMock()
         mock_stat.st_size = 1000
@@ -250,7 +258,6 @@ async def test_dumpdl_failed_upload_never_reports_success():
         mock_up_inst.upload_error = "ConnectionResetError: peer reset"
         mock_up_inst.start = AsyncMock(return_value=None)
         mock_uploader_cls.return_value = mock_up_inst
-        mock_exec.return_value = mock_reply
 
         await dumpdl("test.mp4", "test.mp4", "thumb.jpg", 123, mock_msg)
 

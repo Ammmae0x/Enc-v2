@@ -12,7 +12,13 @@
 #
 # License can be found in <
 # https://github.com/Nubuki-all/Enc/blob/main/License> .
-
+import sys
+if sys.platform != "win32":
+    try:
+      import uvloop
+      uvloop.install()
+    except Exception:
+        pass
 import argparse
 import asyncio
 import glob
@@ -41,10 +47,16 @@ from pathlib import Path
 import aiohttp
 from html_telegraph_poster import TelegraphPoster
 from html_telegraph_poster import errors as telegraph_errors
-from pyrogram import Client
-from pyrogram import errors as pyro_errors
-from pyrogram import utils as pyro_utils
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+try:
+    from wzgram import Client
+    from wzgram import errors as pyro_errors
+    from wzgram import utils as pyro_utils
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+except ImportError:
+    from pyrogram import Client
+    from pyrogram import errors as pyro_errors
+    from pyrogram import utils as pyro_utils
+    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from telethon import Button, TelegramClient, errors, events, functions, types
 from telethon.sessions import StringSession
 from telethon.utils import pack_bot_file_id
@@ -133,6 +145,9 @@ no_verbose = [
     "pyrogram.session.session",
     "pyrogram.session.auth",
     "pyrogram.connection.connection",
+    "wzgram.session.session",
+    "wzgram.session.auth",
+    "wzgram.connection.connection",
 ]
 if not conf.DEV:
     for item in no_verbose:
@@ -166,13 +181,20 @@ try:
         catch_up=True,
         flood_sleep_threshold=conf.FS_THRESHOLD,
     )
+    pyro_kwargs = {
+        "sleep_threshold": conf.FS_THRESHOLD,
+        "workers": conf.WORKERS,
+    }
+    import inspect
+    if "max_concurrent_transmissions" in inspect.signature(Client.__init__).parameters:
+        pyro_kwargs["max_concurrent_transmissions"] = conf.MAX_CONCURRENT_TRANSMISSIONS
+
     pyro = Client(
         "pyro",
         api_id=conf.APP_ID,
         api_hash=conf.API_HASH,
         bot_token=conf.BOT_TOKEN,
-        sleep_threshold=conf.FS_THRESHOLD,
-        workers=conf.WORKERS,
+        **pyro_kwargs,
     )
 except Exception as e:
     LOGS.info("Environment vars are missing! Kindly recheck.")

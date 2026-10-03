@@ -2,7 +2,10 @@ import asyncio
 import os
 from typing import List, Optional, Tuple
 
-from pyrogram.types import InputMediaPhoto
+try:
+    from wzgram.types import InputMediaPhoto
+except ImportError:
+    from pyrogram.types import InputMediaPhoto
 
 from bot import LOGS, pyro, pyro_errors
 from bot.utils.screenshot_utils import cleanup_screenshots
@@ -18,7 +21,7 @@ async def upload_screenshot_gallery(
 ) -> Optional[List]:
     """
     Upload 10 video screenshots as a single Telegram media group (album)
-    using Pyrogram, coordinated FloodWait retries via tg_gate, and failure isolation.
+    using Pyrogram / wzgram, coordinated FloodWait retries via tg_gate, and failure isolation.
 
     Constraints satisfied:
     - Ordered strictly from earliest timestamp to latest timestamp.
@@ -36,8 +39,8 @@ async def upload_screenshot_gallery(
     sorted_items = sorted(screenshot_items, key=lambda x: x[0])
     album_folder = os.path.dirname(sorted_items[0][1]) if sorted_items else None
 
-    # Construct Pyrogram media group
-    clean_title = title or "Video Release"
+    # Construct media group
+    clean_title = (title or "Video Release").replace("`", "")
     media_group = []
     for idx, (ts, img_path) in enumerate(sorted_items):
         if not os.path.exists(img_path) or os.path.getsize(img_path) == 0:

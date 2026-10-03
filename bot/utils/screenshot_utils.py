@@ -4,7 +4,7 @@ import shutil
 from typing import List, Optional, Set, Tuple
 
 from bot import LOGS
-from bot.utils.os_utils import get_stream_duration, get_video_metadata
+from bot.utils.os_utils import get_stream_duration, get_video_metadata, is_image_blank_or_black
 
 try:
     from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -166,19 +166,59 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: Optional
 async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
     """
     Execute a single fast FFmpeg frame extraction at timestamp `ts`.
+    Uses subprocess_exec with explicit args to prevent shell injection,
+    enforces a 15-second timeout, and rejects blank/black frames.
     """
-    cmd = (
-        f"ffmpeg -hide_banner -loglevel error -ss {ts:.3f} -i \"{video_path}\" "
-        f"-vframes 1 -q:v 2 \"{out_jpg}\" -y"
-    )
+    args = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        f"{ts:.3f}",
+        "-i",
+        str(video_path),
+        "-vframes",
+        "1",
+        "-q:v",
+        "2",
+        str(out_jpg),
+        "-y",
+    ]
     try:
-        proc = await asyncio.create_subprocess_shell(
-            cmd,
+        proc = await asyncio.create_subprocess_exec(
+            *args,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
-        _, _ = await proc.communicate()
-        return proc.returncode == 0 and os.path.exists(out_jpg) and os.path.getsize(out_jpg) > 0
+        try:
+            _, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=15.0)
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+            LOGS.error(f"[screenshot_utils] FFmpeg process timed out at {ts:.3f}s")
+            return False
+
+        if proc.returncode != 0 or not os.path.exists(out_jpg) or os.path.getsize(out_jpg) == 0:
+            if proc.returncode != 0 and stderr_bytes:
+                LOGS.warning(
+                    f"[screenshot_utils] FFmpeg error at {ts:.3f}s: "
+                    f"{stderr_bytes.decode('utf-8', errors='replace').strip()}"
+                )
+            return False
+
+        if is_image_blank_or_black(out_jpg):
+            LOGS.info(f"[screenshot_utils] Frame at {ts:.3f}s is blank/black. Rejecting for replacement.")
+            try:
+                os.remove(out_jpg)
+            except OSError:
+                pass
+            return False
+
+        return True
     except Exception as exc:
         LOGS.error(f"[screenshot_utils] FFmpeg process error at {ts}s: {exc}")
         return False

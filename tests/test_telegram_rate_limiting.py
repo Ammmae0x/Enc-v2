@@ -127,6 +127,8 @@ async def test_thing_media_processing_succeeds_even_if_status_message_is_flooded
     mock_msg = MagicMock()
     mock_msg.chat.id = 12345
     mock_msg.id = 201
+    mock_msg.empty = False
+    mock_msg.media = "video"
 
     # Simulate message.reply raising FloodWait on status send
     flood_err = pyro_errors.FloodWait(value=9872)
@@ -209,7 +211,7 @@ async def test_active_floodwait_pauses_something_and_preserves_all_queued_jobs()
 
     # Set active FloodWait of 600 seconds
     await tg_gate.record_flood_wait(600.0, method="messages.SendMessage")
-    assert tg_gate.get_flood_wait_remaining() > 500
+    assert tg_gate.get_flood_wait_remaining(method="send") > 500
 
     mock_thing = AsyncMock()
     sleep_calls = []

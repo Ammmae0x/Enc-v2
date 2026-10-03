@@ -26,6 +26,7 @@ from bot.utils.bot_utils import (
     value_check,
 )
 from bot.utils.log_utils import log, logger
+from bot.utils.msg_utils import extract_chat_id, extract_message_id
 from bot.utils.os_utils import file_exists, parse_dl, s_remove
 from typing import Optional, Tuple, Any
 from .dl_helpers import (
@@ -177,10 +178,13 @@ class Downloader:
                     msg += " from a link"
                 message = None
                 try:
-                    message = await asyncio.wait_for(
-                        pyro.get_messages(self.lc.chat_id, self.lc.id),
-                        timeout=6,
-                    )
+                    lc_cid = extract_chat_id(self.lc)
+                    lc_mid = extract_message_id(self.lc)
+                    if lc_cid is not None and lc_mid is not None:
+                        message = await asyncio.wait_for(
+                            pyro.get_messages(lc_cid, lc_mid),
+                            timeout=6,
+                        )
                 except Exception:
                     pass
                 if not self._sender:
@@ -838,8 +842,11 @@ class Downloader:
         try:
             code(self, index=self.id)
             if self.lc:
-                self.log_id = f"{self.lc.chat_id}:{self.lc.id}"
-                code(self, index=self.log_id)
+                lc_cid = extract_chat_id(self.lc)
+                lc_mid = extract_message_id(self.lc)
+                if lc_cid and lc_mid:
+                    self.log_id = f"{lc_cid}:{lc_mid}"
+                    code(self, index=self.log_id)
         except Exception:
             log(Exception)
 

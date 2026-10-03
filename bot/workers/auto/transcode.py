@@ -26,6 +26,8 @@ from bot.utils.msg_utils import (
     bc_msg,
     edit_message,
     enpause,
+    extract_chat_id,
+    extract_message_id,
     get_cached,
     reply_message,
     report_encode_status,
@@ -157,10 +159,16 @@ def skip(queue_id, force=False):
     queue = get_queue()
     try:
         bqueue.pop(queue_id, None)
+        if isinstance(queue_id, tuple) and len(queue_id) == 2:
+            bqueue.pop(f"{queue_id[0]}:{queue_id[1]}", None)
+            bqueue.pop(str(queue_id), None)
     except Exception:
         pass
     try:
         queue.pop(queue_id, None)
+        if isinstance(queue_id, tuple) and len(queue_id) == 2:
+            queue.pop(f"{queue_id[0]}:{queue_id[1]}", None)
+            queue.pop(str(queue_id), None)
     except Exception:
         pass
 
@@ -277,10 +285,29 @@ async def thing():
 
         msg_p = await tg_gate.send_status_message(chat_id, message, "`Waiting for download handler…`")
         msg_t = msg_p
+
+        # Extract canonical chat and message identifiers across Pyrogram, wzgram, and Telethon
         if msg_p:
-            ejob.id = _id = f"{msg_p.chat_id}:{msg_p.id}"
+            target_c_id = extract_chat_id(msg_p, fallback=chat_id)
+            target_m_id = extract_message_id(msg_p, fallback=msg_id)
         else:
-            ejob.id = _id = f"{chat_id}:{msg_id}"
+            target_c_id = extract_chat_id(message, fallback=chat_id)
+            target_m_id = extract_message_id(message, fallback=msg_id)
+
+        # If chat ID or message ID genuinely cannot be resolved, fail the job once with clear diagnostic
+        if target_c_id is None or target_m_id is None:
+            LOGS.error(
+                f"[thing] FATAL: Could not resolve valid chat_id or message_id for job | "
+                f"queue_id={queue_id} | msg_p={msg_p} | target_c_id={target_c_id} | target_m_id={target_m_id}"
+            )
+            skip(queue_id, force=True)
+            mark_file_as_done(einfo.select, queue_id)
+            await save2db()
+            await save2db("batches")
+            await asyncio.sleep(2)
+            return
+
+        ejob.id = _id = f"{target_c_id}:{target_m_id}"
         sender_id_num = sender_id
         if not sender_id_num or str(sender_id_num).startswith("-100"):
             sender_id_num = 777000
@@ -459,7 +486,7 @@ async def thing():
                 except Exception:
                     pass
         if einfo.uri and conf.DUMP_LEECH is True:
-            target_chat_id = msg_t.chat_id if (msg_t and hasattr(msg_t, "chat_id")) else chat_id
+            target_chat_id = extract_chat_id(msg_t, fallback=chat_id)
             asyncio.create_task(dumpdl(dl, name, thumb2, target_chat_id, message))
         if ejob.jobs() > 1:
             await cache_dl(cached=True)
@@ -652,7 +679,7 @@ async def thing():
         await edit_message(op, f"`Uploading…` `{out}`") if op else None
 
         # --- Multi-destination upload via coordinator ---
-        target_chat_id = msg_t.chat_id if (msg_t and hasattr(msg_t, "chat_id")) else chat_id
+        target_chat_id = extract_chat_id(msg_t, fallback=chat_id)
         upload_stage = await upload_to_all(
             filepath=out,
             chat_id=target_chat_id,
@@ -753,7 +780,7 @@ async def thing():
                     )
                     if ss_items:
                         gallery_reply_id = up.id if hasattr(up, "id") else None
-                        target_chat = msg_t.chat_id if (msg_t and hasattr(msg_t, "chat_id")) else chat_id
+                        target_chat = extract_chat_id(msg_t, fallback=chat_id)
                         gallery_res = await upload_screenshot_gallery(
                             chat_id=target_chat,
                             screenshot_items=ss_items,
@@ -909,7 +936,7 @@ async def thing():
             l_msg = await bc_msg(error)
             entime.pause_indefinitely(l_msg)
         else:
-            LOGS.error(f"[thing] Non-critical error: {type(_exc).__name__}: {_exc}")
+            LOGS.error(f"[thing] Pipeline job failed ({type(_exc).__name__}): {_exc}")
             LOGS.error(f"[thing] Traceback: {_tb_str}")
 
     finally:

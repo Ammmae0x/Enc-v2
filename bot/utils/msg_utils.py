@@ -17,6 +17,92 @@ from .tg_gate import tg_gate
 
 _user_cache = {}
 
+def _to_valid_id(val):
+    """
+    Converts val to a non-zero integer if valid.
+    Safely rejects None, 0, boolean types, and MagicMock objects that synthesize __int__ -> 1.
+    """
+    if val is None:
+        return None
+    if hasattr(val, "_mock_name") or hasattr(val, "_spec_class"):
+        return None
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val if val != 0 else None
+    if isinstance(val, str):
+        val = val.strip()
+        try:
+            int_val = int(val)
+            return int_val if int_val != 0 else None
+        except (ValueError, TypeError):
+            return None
+    return None
+
+
+def extract_chat_id(message, fallback=None):
+    """
+    Extracts the canonical integer chat ID from a Telegram Message object
+    across Pyrogram, wzgram, Telethon, or dictionary/object structures.
+    Does NOT return fake or default IDs (0, None, Mock synthesized 1, etc.).
+
+    Resolution order:
+      1. message.chat.id (Pyrogram / wzgram Message.chat -> Chat.id)
+      2. message.chat_id (Telethon Message.chat_id / legacy wrappers)
+      3. message.chat (if concrete integer or digit string)
+      4. fallback (if valid non-zero integer or convertible string)
+    """
+    if message is not None:
+        if isinstance(message, dict):
+            chat_dict = message.get("chat")
+            if isinstance(chat_dict, dict):
+                c_id = _to_valid_id(chat_dict.get("id"))
+                if c_id is not None:
+                    return c_id
+            c_id = _to_valid_id(message.get("chat_id") or message.get("chat"))
+            if c_id is not None:
+                return c_id
+        else:
+            chat_obj = getattr(message, "chat", None)
+            if chat_obj is not None:
+                c_id = _to_valid_id(getattr(chat_obj, "id", None))
+                if c_id is not None:
+                    return c_id
+                c_id = _to_valid_id(chat_obj)
+                if c_id is not None:
+                    return c_id
+
+            direct_cid = _to_valid_id(getattr(message, "chat_id", None))
+            if direct_cid is not None:
+                return direct_cid
+
+    return _to_valid_id(fallback)
+
+
+def extract_message_id(message, fallback=None):
+    """
+    Extracts the canonical integer message ID from a Telegram Message object.
+    Resolution order:
+      1. message.id (Pyrogram / wzgram / Telethon Message.id)
+      2. message.message_id (CallbackQuery / dict-like / legacy)
+      3. fallback (if valid non-zero integer or convertible string)
+    """
+    if message is not None:
+        if isinstance(message, dict):
+            m_id = _to_valid_id(message.get("id") or message.get("message_id"))
+            if m_id is not None:
+                return m_id
+        else:
+            m_id = _to_valid_id(getattr(message, "id", None))
+            if m_id is not None:
+                return m_id
+            m_id = _to_valid_id(getattr(message, "message_id", None))
+            if m_id is not None:
+                return m_id
+
+    return _to_valid_id(fallback)
+
+
 def _write_file(path, content):
     with open(path, "w") as f:
         f.write(content)

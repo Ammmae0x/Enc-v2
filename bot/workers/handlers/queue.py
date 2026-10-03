@@ -30,6 +30,7 @@ from bot.utils.bot_utils import (
 from bot.utils.db_utils import save2db
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
+    extract_chat_id,
     get_args,
     msg_sleep_delete,
     reply_message,
@@ -757,7 +758,9 @@ async def pencode(message, args=None, sender_id=None, flag=None):
     try:
         if not (message.from_user or sender_id):
             return await msg_sleep_delete(message, f"`{enquip4()}`", time=20)
-        chat_id = message.chat.id
+        chat_id = extract_chat_id(message)
+        if not chat_id:
+            return
         sender_id = sender_id or message.from_user.id
         if sender_id != chat_id and not get_var("groupenc"):
             return await msg_sleep_delete(

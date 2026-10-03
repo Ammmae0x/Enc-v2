@@ -13,6 +13,7 @@ from bot.utils.bot_utils import code, decode, enc_canceller, stdr
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import get_codec
 from bot.utils.log_utils import logger
+from bot.utils.msg_utils import extract_chat_id, extract_message_id
 from bot.utils.os_utils import get_file_duration
 from bot.utils.tg_gate import tg_gate
 
@@ -417,7 +418,9 @@ class Encoder:
         self.req_clean = False
         self.sender = sender
         self.sjob = sjob
-        self.log_enc_id = f"{log.chat_id}:{log.id}" if self.log_msg else None
+        log_cid = extract_chat_id(log)
+        log_mid = extract_message_id(log)
+        self.log_enc_id = f"{log_cid}:{log_mid}" if (self.log_msg and log_cid and log_mid) else None
         self._total_duration = float(duration) if duration else 0.0
         self.operation = operation
         self._stderr_chunks = []  # Retained stderr (head + tail)

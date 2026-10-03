@@ -29,6 +29,8 @@ from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
     avoid_flood,
     edit_message,
+    extract_chat_id,
+    extract_message_id,
     get_args,
     get_message_from_link,
     reply_message,
@@ -787,7 +789,9 @@ async def en_upload(event, args, client):
                     [Button.inline("Cancel all", data="skip0")],
                 ],
             )
-            _id = f"{ctrl.chat_id}:{ctrl.id}"
+            ctrl_cid = extract_chat_id(ctrl, fallback=getattr(event, "chat_id", None))
+            ctrl_mid = extract_message_id(ctrl)
+            _id = f"{ctrl_cid}:{ctrl_mid}" if (ctrl_cid and ctrl_mid) else str(ctrl)
             code(data=0, user=event.sender_id, index=_id)
             f_jump = event
             _no = 0

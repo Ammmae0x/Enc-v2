@@ -40,6 +40,8 @@ from bot.utils.msg_utils import (
     edit_message,
     enquoter,
     event_handler,
+    extract_chat_id,
+    extract_message_id,
     get_args,
     msg_sleep_delete,
     try_delete,
@@ -89,7 +91,9 @@ async def restart(event, args, client):
         edited_rst = await edit_message(rst, f"`{rst_msg}`")
         if edited_rst:
             rst = edited_rst
-        message = str(rst.chat_id) + ":" + str(rst.id)
+        rst_cid = extract_chat_id(rst, fallback=getattr(event, "chat_id", None))
+        rst_mid = extract_message_id(rst)
+        message = f"{rst_cid}:{rst_mid}" if (rst_cid and rst_mid) else str(rst)
         await enquoter(rst_msg, rst)
         try:
             await clean_all_qb()

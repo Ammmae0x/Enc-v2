@@ -56,20 +56,21 @@ class Uploader:
                         pass
                     self.time = u_start = time.time()
                     final_thumb = await prepare_thumbnail(filepath)
-                    s = await message.reply_document(
-                        document=filepath,
-                        quote=True,
-                        thumb=final_thumb,
-                        caption=caption,
-                        progress=self.progress_for_pyrogram,
-                        progress_args=(
-                            pyro,
-                            f"**{conf.CAP_DECO} Uploading…**",
-                            reply,
-                            u_start,
-                            fm,
-                        ),
-                    )
+                    async with tg_gate.media_upload_slot():
+                        s = await message.reply_document(
+                            document=filepath,
+                            quote=True,
+                            thumb=final_thumb,
+                            caption=caption,
+                            progress=self.progress_for_pyrogram,
+                            progress_args=(
+                                pyro,
+                                f"**{conf.CAP_DECO} Uploading…**",
+                                reply,
+                                u_start,
+                                fm,
+                            ),
+                        )
                     decode(self.id, pop=True)
                     return s
                 except pyro_errors.BadRequest as exc:
@@ -117,25 +118,26 @@ class Uploader:
                 except Exception:
                     pass
                 self.time = u_start = time.time()
-                s = await message.reply_video(
-                    video=filepath,
-                    quote=True,
-                    thumb=final_thumb,
-                    caption=caption,
-                    duration=dur,
-                    width=width,
-                    height=height,
-                    has_spoiler=conf.UVS,
-                    supports_streaming=True,
-                    progress=self.progress_for_pyrogram,
-                    progress_args=(
-                        pyro,
-                        f"**{conf.CAP_DECO} Uploading…**",
-                        reply,
-                        u_start,
-                        fm,
-                    ),
-                )
+                async with tg_gate.media_upload_slot():
+                    s = await message.reply_video(
+                        video=filepath,
+                        quote=True,
+                        thumb=final_thumb,
+                        caption=caption,
+                        duration=dur,
+                        width=width,
+                        height=height,
+                        has_spoiler=conf.UVS,
+                        supports_streaming=True,
+                        progress=self.progress_for_pyrogram,
+                        progress_args=(
+                            pyro,
+                            f"**{conf.CAP_DECO} Uploading…**",
+                            reply,
+                            u_start,
+                            fm,
+                        ),
+                    )
                 decode(self.id, pop=True)
                 return s
             except pyro_errors.BadRequest as exc:

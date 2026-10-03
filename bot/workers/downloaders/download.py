@@ -275,18 +275,20 @@ class Downloader:
                         except Exception:
                             pass
                     LOGS.info(f"[download] Starting Telegram media download | file={os.path.basename(dl)} | type={media_type}")
-                    download_task = await pyro.download_media(
-                        message=target,
-                        file_name=dl,
-                        progress=self.progress_for_pyrogram,
-                        progress_args=(pyro, media_mssg, e, ttt),
-                    )
+                    async with tg_gate.media_download_slot():
+                        download_task = await pyro.download_media(
+                            message=target,
+                            file_name=dl,
+                            progress=self.progress_for_pyrogram,
+                            progress_args=(pyro, media_mssg, e, ttt),
+                        )
                 else:
                     LOGS.info(f"[download] Starting Telegram media download from file object | file={os.path.basename(dl)} | type={media_type}")
-                    download_task = await pyro.download_media(
-                        message=target,
-                        file_name=dl,
-                    )
+                    async with tg_gate.media_download_slot():
+                        download_task = await pyro.download_media(
+                            message=target,
+                            file_name=dl,
+                        )
                 if self.is_cancelled:
                     LOGS.info(f"[download] Download cancelled by user | file={os.path.basename(dl)}")
                     await self.clean_download()

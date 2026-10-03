@@ -199,6 +199,12 @@ try:
         bot_token=conf.BOT_TOKEN,
         **pyro_kwargs,
     )
+    if hasattr(pyro, "max_concurrent_transmissions"):
+        pyro.max_concurrent_transmissions = conf.MAX_CONCURRENT_TRANSMISSIONS
+    if hasattr(pyro, "save_file_semaphore") and pyro.save_file_semaphore is not None:
+        pyro.save_file_semaphore = asyncio.Semaphore(conf.MAX_CONCURRENT_TRANSMISSIONS)
+    if hasattr(pyro, "get_file_semaphore") and pyro.get_file_semaphore is not None:
+        pyro.get_file_semaphore = asyncio.Semaphore(conf.MAX_CONCURRENT_TRANSMISSIONS)
 except Exception as e:
     LOGS.info("Environment vars are missing! Kindly recheck.")
     LOGS.info("Bot is quiting...")

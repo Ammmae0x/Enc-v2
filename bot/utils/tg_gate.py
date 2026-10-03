@@ -11,7 +11,9 @@ import asyncio
 import logging
 import os
 import random
+import re
 import time
+from contextlib import asynccontextmanager
 from functools import partial
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 
@@ -49,7 +51,7 @@ def _categorize_method(func: Any, method_name: Optional[str] = None) -> str:
     if name in ("edit", "media_group", "send", "delete", "callback", "global", "media"):
         return name
     # Media plane operations must never be gated by control-plane locks
-    if any(k in name for k in ["download_media", "upload_file", "reply_video", "reply_document"]):
+    if any(k in name for k in ["download_media", "upload_file", "reply_video", "reply_document", "save_file", "get_file"]):
         return "media"
     if any(k in name for k in ["edit_text", "edit_caption", "edit_reply_markup", "edit_message", "edit"]):
         return "edit"
@@ -101,6 +103,149 @@ def _raise_flood_error(seconds: float):
     raise RuntimeError(f"Telegram FloodWait active ({seconds:.0f}s required)")
 
 
+class TelegramMediaGate:
+    """
+    Centralized concurrency controller for Telegram Media Plane operations (large file downloads and uploads).
+    Separates media concurrency from the control-plane pacer:
+      - Enforces bounded simultaneous download tasks (TELEGRAM_DOWNLOAD_CONCURRENCY, default 2)
+      - Enforces bounded simultaneous upload tasks (TELEGRAM_UPLOAD_CONCURRENCY, default 2)
+      - Never adds artificial sleeps or delay to streaming media chunks
+      - Logs slot acquisition and wait states for observability
+      - Monitors transport throttling signals (upload.GetFile flow-control waits)
+    """
+
+    def __init__(
+        self,
+        download_concurrency: Optional[int] = None,
+        upload_concurrency: Optional[int] = None,
+    ):
+        if download_concurrency is None:
+            env_dl = os.environ.get("TELEGRAM_DOWNLOAD_CONCURRENCY")
+            if env_dl is not None:
+                try:
+                    self._dl_concurrency = int(env_dl)
+                except (ValueError, TypeError):
+                    self._dl_concurrency = 2
+            else:
+                self._dl_concurrency = 2
+        else:
+            self._dl_concurrency = int(download_concurrency)
+
+        if upload_concurrency is None:
+            env_ul = os.environ.get("TELEGRAM_UPLOAD_CONCURRENCY")
+            if env_ul is not None:
+                try:
+                    self._ul_concurrency = int(env_ul)
+                except (ValueError, TypeError):
+                    self._ul_concurrency = 2
+            else:
+                self._ul_concurrency = 2
+        else:
+            self._ul_concurrency = int(upload_concurrency)
+
+        self._dl_concurrency = max(1, min(10, self._dl_concurrency))
+        self._ul_concurrency = max(1, min(10, self._ul_concurrency))
+
+        self._dl_semaphore = asyncio.Semaphore(self._dl_concurrency)
+        self._ul_semaphore = asyncio.Semaphore(self._ul_concurrency)
+        self._last_wait_log_time = 0.0
+        self._setup_transport_log_listener()
+
+    def configure(
+        self,
+        download_concurrency: Optional[int] = None,
+        upload_concurrency: Optional[int] = None,
+    ):
+        """Dynamically reconfigures media download and upload concurrency."""
+        if download_concurrency is not None:
+            self._dl_concurrency = max(1, min(10, int(download_concurrency)))
+            self._dl_semaphore = asyncio.Semaphore(self._dl_concurrency)
+        if upload_concurrency is not None:
+            self._ul_concurrency = max(1, min(10, int(upload_concurrency)))
+            self._ul_semaphore = asyncio.Semaphore(self._ul_concurrency)
+
+    @asynccontextmanager
+    async def download_slot(self):
+        """Acquires a dedicated media download slot."""
+        if self._dl_semaphore._value <= 0:
+            LOGS.info("[TelegramMediaGate] waiting for download slot")
+        async with self._dl_semaphore:
+            active = self._dl_concurrency - self._dl_semaphore._value
+            LOGS.info(f"[TelegramMediaGate] download slot acquired | active={active}/{self._dl_concurrency}")
+            try:
+                yield
+            finally:
+                pass
+
+    @asynccontextmanager
+    async def upload_slot(self):
+        """Acquires a dedicated media upload slot."""
+        if self._ul_semaphore._value <= 0:
+            LOGS.info("[TelegramMediaGate] waiting for upload slot")
+        async with self._ul_semaphore:
+            active = self._ul_concurrency - self._ul_semaphore._value
+            LOGS.info(f"[TelegramMediaGate] upload slot acquired | active={active}/{self._ul_concurrency}")
+            try:
+                yield
+            finally:
+                pass
+
+    async def execute_download(self, func: Callable, *args: Any, **kwargs: Any) -> Any:
+        async with self.download_slot():
+            pfunc = partial(func, *args, **kwargs)
+            return await pfunc()
+
+    async def execute_upload(self, func: Callable, *args: Any, **kwargs: Any) -> Any:
+        async with self.upload_slot():
+            pfunc = partial(func, *args, **kwargs)
+            return await pfunc()
+
+    def get_status(self) -> Dict[str, Any]:
+        return {
+            "download_concurrency": self._dl_concurrency,
+            "active_downloads": self._dl_concurrency - self._dl_semaphore._value,
+            "upload_concurrency": self._ul_concurrency,
+            "active_uploads": self._ul_concurrency - self._ul_semaphore._value,
+        }
+
+    def reset(self):
+        self._dl_semaphore = asyncio.Semaphore(self._dl_concurrency)
+        self._ul_semaphore = asyncio.Semaphore(self._ul_concurrency)
+
+    def _setup_transport_log_listener(self):
+        """Installs a non-intrusive logging observer for Pyrogram transport throttle warnings."""
+        gate_ref = self
+
+        class _TransportFilter(logging.Filter):
+            def filter(self, record: logging.LogRecord) -> bool:
+                try:
+                    msg = record.getMessage()
+                    if "Waiting for" in msg and "required by" in msg:
+                        now = time.monotonic()
+                        if now - gate_ref._last_wait_log_time >= 1.0:
+                            gate_ref._last_wait_log_time = now
+                            m = re.search(
+                                r'Waiting for\s+([\d\.]+)\s+seconds before continuing \(required by "([^"]+)"\)',
+                                msg,
+                            )
+                            if m:
+                                wait_sec = m.group(1)
+                                query_name = m.group(2)
+                                LOGS.warning(
+                                    f"[TelegramMediaGate] Telegram transport wait detected | method={query_name} | wait={wait_sec}s"
+                                )
+                            else:
+                                LOGS.warning(f"[TelegramMediaGate] Telegram transport wait detected: {msg}")
+                except Exception:
+                    pass
+                return True
+
+        for logger_name in ("pyrogram.session.session", "wzgram.session.session", "pyrogram"):
+            target_logger = logging.getLogger(logger_name)
+            if not any(isinstance(f, _TransportFilter) for f in target_logger.filters):
+                target_logger.addFilter(_TransportFilter())
+
+
 class TelegramGate:
     """
     Lightweight concurrency, centralized request pacer, and FloodWait coordinator
@@ -125,6 +270,7 @@ class TelegramGate:
         self._max_concurrent = max_concurrent
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._media_group_semaphore = asyncio.Semaphore(1)
+        self.media_gate = TelegramMediaGate()
 
         # 1. Pacing configuration with environment fallback and safety bounds
         if min_interval is None:
@@ -212,8 +358,10 @@ class TelegramGate:
         jitter: Optional[float] = None,
         burst_limit: Optional[int] = None,
         recovery_quiet_period: Optional[float] = None,
+        download_concurrency: Optional[int] = None,
+        upload_concurrency: Optional[int] = None,
     ):
-        """Dynamically reconfigures pacing parameters."""
+        """Dynamically reconfigures pacing and media concurrency parameters."""
         if min_interval is not None:
             self._baseline_interval = max(0.0, min(30.0, float(min_interval)))
             self._current_interval = self._baseline_interval
@@ -223,6 +371,29 @@ class TelegramGate:
             self._burst_limit = max(1, min(10, int(burst_limit)))
         if recovery_quiet_period is not None:
             self._recovery_quiet_period = max(1.0, float(recovery_quiet_period))
+        if download_concurrency is not None or upload_concurrency is not None:
+            self.media_gate.configure(
+                download_concurrency=download_concurrency,
+                upload_concurrency=upload_concurrency,
+            )
+
+    @asynccontextmanager
+    async def media_download_slot(self):
+        """Context manager to acquire a bounded Telegram media download slot."""
+        async with self.media_gate.download_slot():
+            yield
+
+    @asynccontextmanager
+    async def media_upload_slot(self):
+        """Context manager to acquire a bounded Telegram media upload slot."""
+        async with self.media_gate.upload_slot():
+            yield
+
+    async def execute_media_download(self, func: Callable, *args: Any, **kwargs: Any) -> Any:
+        return await self.media_gate.execute_download(func, *args, **kwargs)
+
+    async def execute_media_upload(self, func: Callable, *args: Any, **kwargs: Any) -> Any:
+        return await self.media_gate.execute_upload(func, *args, **kwargs)
 
     def get_stats(self) -> Dict[str, Any]:
         """Returns diagnostic metrics for Telegram API traffic."""
@@ -253,6 +424,7 @@ class TelegramGate:
         self._last_flood_time = 0.0
         self._next_allowed_time = 0.0
         self._last_request_time = 0.0
+        self.media_gate.reset()
 
     def get_flood_wait_remaining(
         self,
@@ -480,10 +652,16 @@ class TelegramGate:
         method_name = method_override or getattr(func, "__name__", str(func))
         cat = _categorize_method(func, method_name)
 
-        # Media plane transfers must NEVER be gated or paced
+        # Media plane transfers: route through bounded media semaphores (never gated by control pacer)
         if cat == "media":
-            pfunc = partial(func, *args, **kwargs)
-            return await pfunc()
+            method_lower = (method_name or getattr(func, "__name__", "")).lower()
+            if any(k in method_lower for k in ["download", "get_file"]):
+                return await self.media_gate.execute_download(func, *args, **kwargs)
+            elif any(k in method_lower for k in ["upload", "reply_video", "reply_document", "save_file"]):
+                return await self.media_gate.execute_upload(func, *args, **kwargs)
+            else:
+                pfunc = partial(func, *args, **kwargs)
+                return await pfunc()
 
         if chat_id is None or msg_id is None:
             c_id, m_id = _resolve_target(func, args, kwargs)
@@ -811,3 +989,4 @@ class TelegramGate:
 
 # Global Telegram gate singleton
 tg_gate = TelegramGate(max_concurrent=2)
+tg_media_gate = tg_gate.media_gate

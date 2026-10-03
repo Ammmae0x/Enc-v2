@@ -89,28 +89,26 @@ async def get_files_from_torrent(hash, tag=None, qb=None):
 
 async def download2(dl, file, message=None, e=None):
     try:
-        if not message:
-            return asyncio.create_task(
-                pyro.download_media(
-                    message=file,
+        async def _run_download():
+            async with tg_gate.media_download_slot():
+                if not message:
+                    return await pyro.download_media(
+                        message=file,
+                        file_name=dl,
+                    )
+                ttt = time.time()
+                media_type = str(message.media)
+                if media_type == "MessageMediaType.DOCUMENT":
+                    media_mssg = "`Downloading a file…`\n"
+                else:
+                    media_mssg = "`Downloading a video…`\n"
+                return await pyro.download_media(
+                    message=message,
                     file_name=dl,
+                    progress=progress_for_pyrogram,
+                    progress_args=(pyro, media_mssg, e, ttt),
                 )
-            )
-        ttt = time.time()
-        media_type = str(message.media)
-        if media_type == "MessageMediaType.DOCUMENT":
-            media_mssg = "`Downloading a file…`\n"
-        else:
-            media_mssg = "`Downloading a video…`\n"
-        download_task = asyncio.create_task(
-            pyro.download_media(
-                message=message,
-                file_name=dl,
-                progress=progress_for_pyrogram,
-                progress_args=(pyro, media_mssg, e, ttt),
-            )
-        )
-        return download_task
+        return asyncio.create_task(_run_download())
     except Exception:
         await logger(Exception)
 

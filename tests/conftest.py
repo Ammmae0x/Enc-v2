@@ -14,6 +14,9 @@ os.environ.setdefault("OWNER", "123456789")
 os.environ.setdefault("TELEGRAM_MIN_REQUEST_INTERVAL", "0.0")
 os.environ.setdefault("TELEGRAM_REQUEST_JITTER", "0.0")
 os.environ.setdefault("TELEGRAM_CONTROL_BURST_LIMIT", "1")
+os.environ.setdefault("MAX_CONCURRENT_TRANSMISSIONS", "3")
+os.environ.setdefault("TELEGRAM_DOWNLOAD_CONCURRENCY", "2")
+os.environ.setdefault("TELEGRAM_UPLOAD_CONCURRENCY", "2")
 
 
 @pytest_asyncio.fixture(autouse=True)

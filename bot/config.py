@@ -98,8 +98,33 @@ class Config:
             self.USE_CAPTION = config("USE_CAPTION", default=True, cast=bool)
             self.UVS = config("UPLOAD_VIDEO_AS_SPOILER", default=False, cast=bool)
             self.WORKERS = config("WORKERS", default=2, cast=int)
-            self.MAX_CONCURRENT_TRANSMISSIONS = config(
-                "MAX_CONCURRENT_TRANSMISSIONS", default=10, cast=int
+            # --- Telegram Media Plane Concurrency Configuration ---
+            self.MAX_CONCURRENT_TRANSMISSIONS = max(
+                1,
+                min(
+                    16,
+                    config(
+                        "MAX_CONCURRENT_TRANSMISSIONS", default=3, cast=int
+                    ),
+                ),
+            )
+            self.TELEGRAM_DOWNLOAD_CONCURRENCY = max(
+                1,
+                min(
+                    10,
+                    config(
+                        "TELEGRAM_DOWNLOAD_CONCURRENCY", default=2, cast=int
+                    ),
+                ),
+            )
+            self.TELEGRAM_UPLOAD_CONCURRENCY = max(
+                1,
+                min(
+                    10,
+                    config(
+                        "TELEGRAM_UPLOAD_CONCURRENCY", default=2, cast=int
+                    ),
+                ),
             )
 
             # --- Telegram Rate Limiting & Pacing Configuration ---

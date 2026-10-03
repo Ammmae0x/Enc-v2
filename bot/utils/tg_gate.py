@@ -1461,7 +1461,17 @@ class TelegramGate:
 
                 edit_kwargs = dict(kwargs)
                 if buttons is not None:
-                    edit_kwargs["buttons"] = buttons
+                    if (
+                        hasattr(message, "_client")
+                        or "pyrogram" in getattr(type(message), "__module__", "")
+                        or "wzgram" in getattr(type(message), "__module__", "")
+                    ):
+                        from bot.utils.msg_utils import convert_buttons_to_pyrogram
+                        pyro_markup = convert_buttons_to_pyrogram(buttons)
+                        if pyro_markup is not None:
+                            edit_kwargs["reply_markup"] = pyro_markup
+                    else:
+                        edit_kwargs["buttons"] = buttons
 
                 is_caption = (edit_func == getattr(message, "edit_caption", None))
                 if is_caption:
@@ -1492,7 +1502,17 @@ class TelegramGate:
         else:
             edit_kwargs = dict(kwargs)
             if buttons is not None:
-                edit_kwargs["buttons"] = buttons
+                if (
+                    hasattr(message, "_client")
+                    or "pyrogram" in getattr(type(message), "__module__", "")
+                    or "wzgram" in getattr(type(message), "__module__", "")
+                ):
+                    from bot.utils.msg_utils import convert_buttons_to_pyrogram
+                    pyro_markup = convert_buttons_to_pyrogram(buttons)
+                    if pyro_markup is not None:
+                        edit_kwargs["reply_markup"] = pyro_markup
+                else:
+                    edit_kwargs["buttons"] = buttons
             is_caption = (edit_func == getattr(message, "edit_caption", None))
             if is_caption:
                 edit_kwargs["caption"] = text

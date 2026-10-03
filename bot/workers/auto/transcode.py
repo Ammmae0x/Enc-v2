@@ -4,6 +4,7 @@ from os.path import splitext as split_ext
 from shutil import copy2 as copy_file
 import asyncio
 import time
+from typing import Any, Dict
 
 from bot import LOGS, mux_file, pyro, tele
 from bot.config import conf
@@ -144,6 +145,10 @@ async def forward_(name, out, ds, mi, f, ani, n, pf):
         await logger(Exception)
 
 
+_job_attempts: Dict[Any, int] = {}
+MAX_JOB_RETRIES: int = 2
+
+
 def skip(queue_id, force=False):
     ejob.busy = True
     if force:
@@ -155,6 +160,10 @@ def skip(queue_id, force=False):
             return
         if einfo.batch:
             return
+    _job_attempts.pop(queue_id, None)
+    if isinstance(queue_id, tuple) and len(queue_id) == 2:
+        _job_attempts.pop(f"{queue_id[0]}:{queue_id[1]}", None)
+        _job_attempts.pop(str(queue_id), None)
     bqueue = get_bqueue()
     queue = get_queue()
     try:
@@ -522,7 +531,7 @@ async def thing():
         input_duration = await get_file_duration(dl)
 
         cmd = ffmpeg.format(dl, out)
-        encode = encoder(_id, sender, msg_t, op, True, duration=input_duration)
+        encode = encoder(_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
         # await mssg_r.edit("`Waiting For Encoding To Complete`")
         await encode.start(cmd)
         await encode.callback(dl, out, msg_t, sender_id, stime=_set)
@@ -609,7 +618,7 @@ async def thing():
             ffmpeg = 'ffmpeg -i """{}""" ' f"{mux_args} -codec copy" ' """{}""" -y'
             _out = split_ext(out)[0] + " [Muxing]" + split_ext(out)[1]
             cmd = ffmpeg.format(o_out, _out)
-            encode = encoder(_id, event=msg_t, duration=input_duration, operation="Muxing")
+            encode = encoder(_id, event=msg_t, duration=input_duration, operation="Muxing", client=pyro)
             await encode.start(cmd)
             stderr = (await encode.await_completion())[1]
             if msg_t or op:
@@ -873,6 +882,7 @@ async def thing():
                 except Exception:
                     pass
 
+        _job_attempts.pop(queue_id, None)
         skip(queue_id)
         mark_file_as_done(einfo.select, queue_id)
         await save2db()
@@ -885,7 +895,6 @@ async def thing():
         _tb_str = _tb.format_exc()
         await logger(Exception)
         # Classify error: only pause on truly critical/fatal errors.
-        # For transient errors (network, etc.) skip the job and continue.
         _exc_lower = str(_exc).lower()
         _is_flood = any(x in _exc_lower for x in ['floodwait', 'flood_wait', 'flood'])
         _critical = any(x in _exc_lower for x in [
@@ -894,8 +903,6 @@ async def thing():
             'out of memory', 'cannot allocate',
         ])
         # Always attempt cleanup regardless of critical/non-critical.
-        # Use try/except around cleanup so a failure in cleanup does not
-        # hide the original exception.
         try:
             # Clean up any partially-encoded output file
             if 'out' in dir() and out:
@@ -905,29 +912,26 @@ async def thing():
                 s_remove(_out)
         except Exception:
             pass
-        try:
-            # Update queue state — guard against variables not yet defined
-            _q_id = queue_id if 'queue_id' in dir() else None
-            _e_id = _id if '_id' in dir() else None
-            if _is_flood:
-                # Do NOT pop or drop the job on FloodWait! Keep it in the queue.
-                LOGS.warning(f"[thing] Preserving queue job {_q_id} due to Telegram rate limiting: {_exc}")
-            else:
-                if _q_id is not None:
-                    skip(_q_id, force=True)
-                if 'einfo' in dir() and einfo.select is not None:
-                    mark_file_as_done(einfo.select, _q_id)
-            if _e_id and 'e_cancel' in dir():
-                e_cancel().pop(_e_id)
-            await save2db()
-            await save2db("batches")
-        except Exception:
-            pass
-        if _critical:
+
+        _q_id = queue_id if 'queue_id' in dir() else None
+        _e_id = _id if '_id' in dir() else None
+
+        if _is_flood:
+            # Tier 1: Telegram FloodWait / Rate-control — preserve job in queue
+            LOGS.warning(f"[thing] Preserving queue job {_q_id} due to Telegram rate limiting: {_exc}")
+        elif _critical:
+            # Tier 3 (Critical): System/DB failure — preserve job and pause bot, do NOT discard job
             LOGS.error(
                 f"[thing] CRITICAL error: {type(_exc).__name__}: {_exc}\n"
                 f"Traceback: {_tb_str}"
             )
+            try:
+                if _e_id and 'e_cancel' in dir():
+                    e_cancel().pop(_e_id)
+                await save2db()
+                await save2db("batches")
+            except Exception:
+                pass
             error = (
                 f"Critical error in encoding pipeline:\n"
                 f"`{type(_exc).__name__}: {_exc}`\n"
@@ -936,8 +940,53 @@ async def thing():
             l_msg = await bc_msg(error)
             entime.pause_indefinitely(l_msg)
         else:
-            LOGS.error(f"[thing] Pipeline job failed ({type(_exc).__name__}): {_exc}")
-            LOGS.error(f"[thing] Traceback: {_tb_str}")
+            # Tier 2: Transient / Unexpected runtime errors vs Permanent failures
+            attempts = _job_attempts.get(_q_id, 0) + 1
+            if _q_id is not None and attempts < MAX_JOB_RETRIES:
+                _job_attempts[_q_id] = attempts
+                LOGS.warning(
+                    f"[thing] Preserving queue job {_q_id} for retry "
+                    f"(attempt {attempts}/{MAX_JOB_RETRIES}) after error ({type(_exc).__name__}): {_exc}"
+                )
+                if 'msg_t' in dir() and msg_t:
+                    try:
+                        await edit_message(
+                            msg_t,
+                            f"`⚠️ Transcode attempt {attempts}/{MAX_JOB_RETRIES} failed ({type(_exc).__name__}). Retrying…`",
+                        )
+                    except Exception:
+                        pass
+                try:
+                    if _e_id and 'e_cancel' in dir():
+                        e_cancel().pop(_e_id)
+                    await save2db()
+                    await save2db("batches")
+                except Exception:
+                    pass
+            else:
+                # Retries exhausted or permanent error: explicitly mark failed and advance queue
+                _job_attempts.pop(_q_id, None)
+                LOGS.error(f"[thing] Pipeline job failed ({type(_exc).__name__}): {_exc}")
+                LOGS.error(f"[thing] Traceback: {_tb_str}")
+                try:
+                    if _q_id is not None:
+                        skip(_q_id, force=True)
+                    if 'einfo' in dir() and einfo.select is not None:
+                        mark_file_as_done(einfo.select, _q_id)
+                    if _e_id and 'e_cancel' in dir():
+                        e_cancel().pop(_e_id)
+                    await save2db()
+                    await save2db("batches")
+                except Exception:
+                    pass
+                if 'msg_t' in dir() and msg_t:
+                    try:
+                        await edit_message(
+                            msg_t,
+                            f"`❌ Encoding pipeline failed ({type(_exc).__name__}):` `{_exc}`",
+                        )
+                    except Exception:
+                        pass
 
     finally:
         einfo.reset()

@@ -1,5 +1,6 @@
 import asyncio
 from functools import partial
+from typing import Any
 
 import pyrogram
 
@@ -101,6 +102,84 @@ def extract_message_id(message, fallback=None):
                 return m_id
 
     return _to_valid_id(fallback)
+
+
+def extract_client(message: Any, fallback: Any = None) -> Any:
+    """
+    Safely resolves the underlying Telegram client instance across
+    Telethon events/messages, Pyrogram/wzgram messages, and custom objects.
+
+    Resolution order:
+      1. message.client  (Telethon event/custom.Message, custom wrappers)
+      2. message._client (Pyrogram / wzgram Message, where the bound Client
+                          is stored internally as _client)
+      3. fallback        (Explicitly passed client or caller fallback)
+
+    Returns None if no client can be resolved.
+    """
+    if message is None:
+        return fallback
+
+    # 1. Telethon / explicit property
+    client = getattr(message, "client", None)
+    if client is not None:
+        return client
+
+    # 2. Pyrogram / wzgram internal client reference
+    client = getattr(message, "_client", None)
+    if client is not None:
+        return client
+
+    return fallback
+
+
+def convert_buttons_to_pyrogram(buttons: Any) -> Any:
+    """
+    Safely adapts button matrices (including Telethon custom.Button structures)
+    into Pyrogram / wzgram InlineKeyboardMarkup objects.
+    Returns None if buttons is None or cannot be converted.
+    """
+    if buttons is None:
+        return None
+
+    # If already a Pyrogram / wzgram InlineKeyboardMarkup, return directly
+    if hasattr(buttons, "inline_keyboard"):
+        return buttons
+
+    try:
+        from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    except ImportError:
+        try:
+            from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+        except ImportError:
+            return None
+
+    # If it's a flat list, wrap into a single row
+    matrix = buttons
+    if isinstance(matrix, (list, tuple)) and matrix and not isinstance(matrix[0], (list, tuple)):
+        matrix = [matrix]
+
+    keyboard = []
+    try:
+        for row in matrix:
+            if not isinstance(row, (list, tuple)):
+                continue
+            row_buttons = []
+            for btn in row:
+                if isinstance(btn, InlineKeyboardButton):
+                    row_buttons.append(btn)
+                elif hasattr(btn, "text"):
+                    text = str(btn.text)
+                    raw_data = getattr(btn, "data", b"")
+                    data = raw_data.decode("utf-8", errors="replace") if isinstance(raw_data, bytes) else str(raw_data)
+                    row_buttons.append(InlineKeyboardButton(text=text, callback_data=data))
+            if row_buttons:
+                keyboard.append(row_buttons)
+        if keyboard:
+            return InlineKeyboardMarkup(keyboard)
+    except Exception:
+        pass
+    return None
 
 
 def _write_file(path, content):
@@ -434,7 +513,9 @@ async def report_encode_status(
     log_id = None
     reportee = None
     if log_msg:
-        log_id = f"{log_msg.chat_id}:{log_msg.id}"
+        log_cid = extract_chat_id(log_msg)
+        log_mid = extract_message_id(log_msg)
+        log_id = f"{log_cid}:{log_mid}" if (log_cid and log_mid) else None
     if process.returncode != 0:
         reply = f"{_is} "
         if file:
@@ -463,7 +544,7 @@ async def report_encode_status(
             reply += f"Failed. {enmoji2()}\nLogs available below."
             if _bot.report_failed_enc and user and msg:
                 reportee = int(conf.OWNER.split()[0])
-                chat = msg.chat_id if not pyro_msg else msg.chat.id
+                chat = extract_chat_id(msg)
                 if reportee == int(chat):
                     reportee = None
 
@@ -471,43 +552,11 @@ async def report_encode_status(
         if reportee:
             report = await tg_gate.execute(tele.send_message, reportee, reply, max_retries=1, raise_on_flood=False)
         if msg:
-            try:
-                if not pyro_msg:
-                    await tg_gate.execute(
-                        msg.edit,
-                        reply,
-                        buttons=None,
-                        max_retries=1,
-                        max_wait=5.0,
-                        raise_on_flood=False,
-                        priority=tg_gate.PRIORITY_NORMAL,
-                    )
-                else:
-                    await tg_gate.execute(
-                        msg.edit,
-                        reply,
-                        max_retries=1,
-                        max_wait=5.0,
-                        raise_on_flood=False,
-                        priority=tg_gate.PRIORITY_NORMAL,
-                    )
-                await asyncio.sleep(2)
-            except Exception as e:
-                LOGS.warning(f"[report_encode_status] Failed to edit msg: {e}")
+            await edit_message(msg, reply)
+            await asyncio.sleep(2)
 
         if log_msg:
-            try:
-                await tg_gate.execute(
-                    log_msg.edit,
-                    reply,
-                    buttons=None,
-                    max_retries=1,
-                    max_wait=5.0,
-                    raise_on_flood=False,
-                    priority=tg_gate.PRIORITY_NORMAL,
-                )
-            except Exception as e:
-                LOGS.warning(f"[report_encode_status] Failed to edit log_msg: {e}")
+            await edit_message(log_msg, reply)
         er = stderr.decode(errors="replace")
         if stdout and (out := stdout.decode(errors="replace")):
             er += "\n" + out
@@ -570,42 +619,10 @@ async def report_encode_status(
             reply += f"**of** `{file}`"
         reply += " **was successful!.**"
         if msg:
-            try:
-                if not pyro_msg:
-                    await tg_gate.execute(
-                        msg.edit,
-                        reply,
-                        buttons=None,
-                        max_retries=1,
-                        max_wait=5.0,
-                        raise_on_flood=False,
-                        priority=tg_gate.PRIORITY_NORMAL,
-                    )
-                else:
-                    await tg_gate.execute(
-                        msg.edit,
-                        reply,
-                        max_retries=1,
-                        max_wait=5.0,
-                        raise_on_flood=False,
-                        priority=tg_gate.PRIORITY_NORMAL,
-                    )
-                await asyncio.sleep(2)
-            except Exception as e:
-                LOGS.warning(f"[report_encode_status] Failed to edit msg: {e}")
+            await edit_message(msg, reply)
+            await asyncio.sleep(2)
         if log_msg:
-            try:
-                await tg_gate.execute(
-                    log_msg.edit,
-                    reply,
-                    buttons=None,
-                    max_retries=1,
-                    max_wait=5.0,
-                    raise_on_flood=False,
-                    priority=tg_gate.PRIORITY_NORMAL,
-                )
-            except Exception as e:
-                LOGS.warning(f"[report_encode_status] Failed to edit log_msg: {e}")
+            await edit_message(log_msg, reply)
     await asyncio.sleep(2)
 
 
@@ -629,7 +646,7 @@ async def report_failed_download(download, msg, file, user=None):
     reply += "!"
     if not download.is_cancelled and user and _bot.report_failed_dl:
         reportee = int(conf.OWNER.split()[0])
-        chat = msg.chat_id if not pyro_msg else msg.chat.id
+        chat = extract_chat_id(msg)
         if not reportee == int(chat):
             await tg_gate.execute(tele.send_message, reportee, reply, max_retries=1, raise_on_flood=False)
     return await edit_message(msg, reply)

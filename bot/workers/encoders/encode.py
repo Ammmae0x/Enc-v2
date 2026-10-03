@@ -13,7 +13,7 @@ from bot.utils.bot_utils import code, decode, enc_canceller, stdr
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import get_codec
 from bot.utils.log_utils import logger
-from bot.utils.msg_utils import extract_chat_id, extract_message_id
+from bot.utils.msg_utils import extract_chat_id, extract_client, extract_message_id
 from bot.utils.os_utils import get_file_duration
 from bot.utils.tg_gate import tg_gate
 
@@ -409,8 +409,18 @@ class StderrProgressParser:
 
 
 class Encoder:
-    def __init__(self, _id, sender=None, event=None, log=None, sjob=False, duration=None, operation="Encoding"):
-        self.client = None if not event else event.client
+    def __init__(
+        self,
+        _id,
+        sender=None,
+        event=None,
+        log=None,
+        sjob=False,
+        duration=None,
+        operation="Encoding",
+        client=None,
+    ):
+        self.client = client or extract_client(event, fallback=getattr(sender, "client", None))
         self.enc_id = str(_id)
         self.event = event
         self.log_msg = log
@@ -864,11 +874,11 @@ class Encoder:
                 if self.event and not event_failed and event_text != last_event_text:
                     try:
                         LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
-                        res = await tg_gate.execute(
-                            self.event.edit,
+                        res = await tg_gate.safe_edit_message(
+                            self.event,
                             event_text,
                             buttons=self._event_buttons,
-                            max_retries=1,
+                            min_interval=0.0,
                             max_wait=0.0,
                             raise_on_flood=False,
                             priority=tg_gate.PRIORITY_LOW,
@@ -889,11 +899,11 @@ class Encoder:
                 if self.log_msg and not log_failed and log_text and log_text != last_log_text:
                     try:
                         LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
-                        res = await tg_gate.execute(
-                            self.log_msg.edit,
+                        res = await tg_gate.safe_edit_message(
+                            self.log_msg,
                             log_text,
                             buttons=self._log_buttons,
-                            max_retries=1,
+                            min_interval=0.0,
                             max_wait=0.0,
                             raise_on_flood=False,
                             priority=tg_gate.PRIORITY_LOW,
@@ -926,14 +936,14 @@ class Encoder:
             event_text, log_text = self._format_progress_messages(is_final=True)
             if self.event and event_text:
                 LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
-                res = await tg_gate.execute(
-                    self.event.edit,
+                res = await tg_gate.safe_edit_message(
+                    self.event,
                     event_text,
                     buttons=self._event_buttons,
-                    max_retries=1,
                     max_wait=3.0,
                     raise_on_flood=False,
                     priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    force=True,
                 )
                 if res is not None:
                     LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
@@ -943,14 +953,14 @@ class Encoder:
                     LOGS.debug("[Encoder] TELEGRAM FINAL PROGRESS EDIT SKIPPED/THROTTLED")
             if self.log_msg and log_text:
                 LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
-                res = await tg_gate.execute(
-                    self.log_msg.edit,
+                res = await tg_gate.safe_edit_message(
+                    self.log_msg,
                     log_text,
                     buttons=self._log_buttons,
-                    max_retries=1,
                     max_wait=3.0,
                     raise_on_flood=False,
                     priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    force=True,
                 )
                 if res is not None:
                     LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
@@ -1017,14 +1027,14 @@ class Encoder:
             if event:
                 try:
                     LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
-                    res = await tg_gate.execute(
-                        event.edit,
+                    res = await tg_gate.safe_edit_message(
+                        event,
                         event_text,
                         buttons=self._event_buttons,
-                        max_retries=1,
                         max_wait=5.0,
                         raise_on_flood=False,
                         priority=tg_gate.PRIORITY_NORMAL,
+                        force=True,
                     )
                     if res is not None:
                         LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
@@ -1040,14 +1050,14 @@ class Encoder:
                 register_encoder(self.log_enc_id, self)
                 try:
                     LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
-                    res = await tg_gate.execute(
-                        self.log_msg.edit,
+                    res = await tg_gate.safe_edit_message(
+                        self.log_msg,
                         log_text,
                         buttons=self._log_buttons,
-                        max_retries=1,
                         max_wait=5.0,
                         raise_on_flood=False,
                         priority=tg_gate.PRIORITY_NORMAL,
+                        force=True,
                     )
                     if res is not None:
                         LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")

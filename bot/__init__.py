@@ -204,7 +204,36 @@ try:
     if hasattr(pyro, "save_file_semaphore") and pyro.save_file_semaphore is not None:
         pyro.save_file_semaphore = asyncio.Semaphore(conf.MAX_CONCURRENT_TRANSMISSIONS)
     if hasattr(pyro, "get_file_semaphore") and pyro.get_file_semaphore is not None:
-        pyro.get_file_semaphore = asyncio.Semaphore(conf.MAX_CONCURRENT_TRANSMISSIONS)
+        pyro.get_file_semaphore = asyncio.Semaphore(conf.TELEGRAM_GETFILE_CONCURRENCY)
+
+    from bot.utils.tg_gate import tg_media_gate
+    tg_media_gate.configure(
+        download_concurrency=conf.TELEGRAM_DOWNLOAD_CONCURRENCY,
+        upload_concurrency=conf.TELEGRAM_UPLOAD_CONCURRENCY,
+        getfile_concurrency=conf.TELEGRAM_GETFILE_CONCURRENCY,
+        getfile_min_interval=conf.TELEGRAM_GETFILE_MIN_INTERVAL,
+    )
+    tg_media_gate.install_session_interceptor()
+
+    LOGS.info(
+        f"[TelegramMedia] effective configuration:\n"
+        f"download_concurrency={conf.TELEGRAM_DOWNLOAD_CONCURRENCY}\n"
+        f"upload_concurrency={conf.TELEGRAM_UPLOAD_CONCURRENCY}\n"
+        f"getfile_concurrency={conf.TELEGRAM_GETFILE_CONCURRENCY}\n"
+        f"max_concurrent_transmissions={conf.MAX_CONCURRENT_TRANSMISSIONS}\n"
+        f"getfile_min_interval={conf.TELEGRAM_GETFILE_MIN_INTERVAL}"
+    )
+
+    if conf.MAX_CONCURRENT_TRANSMISSIONS > 3:
+        LOGS.warning(
+            f"[TelegramMedia] Warning: MAX_CONCURRENT_TRANSMISSIONS={conf.MAX_CONCURRENT_TRANSMISSIONS} "
+            f"exceeds safe baseline (1-3). Railway environment override may cause Telegram connection resets or throttling."
+        )
+    if conf.TELEGRAM_GETFILE_CONCURRENCY > 2:
+        LOGS.warning(
+            f"[TelegramMedia] Warning: TELEGRAM_GETFILE_CONCURRENCY={conf.TELEGRAM_GETFILE_CONCURRENCY} "
+            f"exceeds recommended safe limit (1-2). Multiple concurrent GetFile requests may trigger FloodWait."
+        )
 except Exception as e:
     LOGS.info("Environment vars are missing! Kindly recheck.")
     LOGS.info("Bot is quiting...")

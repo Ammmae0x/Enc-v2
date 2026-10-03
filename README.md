@@ -142,7 +142,11 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `QBIT_TIMEOUT` | int | 20 | qBittorrent connection timeout |
 | `TG_DL_CLIENT` | str | `wzgram` | Telegram download client (`wzgram`/`pyrogram`/`telethon`) |
 | `TG_UL_CLIENT` | str | `wzgram` | Telegram upload client (`wzgram`/`pyrogram`/`telethon`) |
-| `MAX_CONCURRENT_TRANSMISSIONS` | int | `10` | Maximum concurrent chunk transmissions for wzgram MTProto transfers |
+| `MAX_CONCURRENT_TRANSMISSIONS` | int | `1` | Maximum concurrent chunk transmissions for client MTProto transfers |
+| `TELEGRAM_GETFILE_CONCURRENCY` | int | `1` | Low-level upload.GetFile RPC transmission concurrency (allowed: 1-3) |
+| `TELEGRAM_GETFILE_MIN_INTERVAL` | float | `0.25` | Minimum spacing interval between successive GetFile RPCs in seconds |
+| `TELEGRAM_DOWNLOAD_CONCURRENCY` | int | `2` | Bounded file-level simultaneous download tasks (allowed: 1-10) |
+| `TELEGRAM_UPLOAD_CONCURRENCY` | int | `2` | Bounded file-level simultaneous upload tasks (allowed: 1-10) |
 
 ### Forward Channel
 

@@ -109,15 +109,19 @@ class TelegramMediaGate:
     Separates media concurrency from the control-plane pacer:
       - Enforces bounded simultaneous download tasks (TELEGRAM_DOWNLOAD_CONCURRENCY, default 2)
       - Enforces bounded simultaneous upload tasks (TELEGRAM_UPLOAD_CONCURRENCY, default 2)
-      - Never adds artificial sleeps or delay to streaming media chunks
-      - Logs slot acquisition and wait states for observability
-      - Monitors transport throttling signals (upload.GetFile flow-control waits)
+      - Enforces bounded low-level chunk transmission concurrency (TELEGRAM_GETFILE_CONCURRENCY, default 1, range 1-3)
+      - Enforces inter-request RPC spacing (TELEGRAM_GETFILE_MIN_INTERVAL, default 0.25s, range 0.0-2.0s)
+      - Never adds artificial sleeps or delay to streaming media chunks outside of inter-RPC spacing
+      - Intercepts low-level Session.invoke for upload.GetFile to prevent MTProto flood wait storms and connection resets
+      - Tracks aggregate transport metrics (waits, total wait time, resets) and logs a download transport summary
     """
 
     def __init__(
         self,
         download_concurrency: Optional[int] = None,
         upload_concurrency: Optional[int] = None,
+        getfile_concurrency: Optional[int] = None,
+        getfile_min_interval: Optional[float] = None,
     ):
         if download_concurrency is None:
             env_dl = os.environ.get("TELEGRAM_DOWNLOAD_CONCURRENCY")
@@ -143,39 +147,99 @@ class TelegramMediaGate:
         else:
             self._ul_concurrency = int(upload_concurrency)
 
+        if getfile_concurrency is None:
+            env_gf = os.environ.get("TELEGRAM_GETFILE_CONCURRENCY")
+            if env_gf is not None:
+                try:
+                    self._getfile_concurrency = int(env_gf)
+                except (ValueError, TypeError):
+                    self._getfile_concurrency = 1
+            else:
+                self._getfile_concurrency = 1
+        else:
+            self._getfile_concurrency = int(getfile_concurrency)
+
+        if getfile_min_interval is None:
+            env_gfi = os.environ.get("TELEGRAM_GETFILE_MIN_INTERVAL")
+            if env_gfi is not None:
+                try:
+                    self._getfile_min_interval = float(env_gfi)
+                except (ValueError, TypeError):
+                    self._getfile_min_interval = 0.25
+            else:
+                self._getfile_min_interval = 0.25
+        else:
+            self._getfile_min_interval = float(getfile_min_interval)
+
         self._dl_concurrency = max(1, min(10, self._dl_concurrency))
         self._ul_concurrency = max(1, min(10, self._ul_concurrency))
+        self._getfile_concurrency = max(1, min(3, self._getfile_concurrency))
+        self._getfile_min_interval = max(0.0, min(2.0, self._getfile_min_interval))
 
         self._dl_semaphore = asyncio.Semaphore(self._dl_concurrency)
         self._ul_semaphore = asyncio.Semaphore(self._ul_concurrency)
+        self._getfile_semaphore = asyncio.Semaphore(self._getfile_concurrency)
+        self._getfile_lock = asyncio.Lock()
+        self._last_getfile_time = 0.0
+
+        # Transport aggregate counters & monitoring
+        self._getfile_chunks_count = 0
+        self._getfile_wait_events = 0
+        self._getfile_total_wait_seconds = 0.0
+        self._getfile_max_wait_seconds = 0.0
+        self._connection_reset_events = 0
         self._last_wait_log_time = 0.0
+        self._interceptor_installed = False
+
         self._setup_transport_log_listener()
 
     def configure(
         self,
         download_concurrency: Optional[int] = None,
         upload_concurrency: Optional[int] = None,
+        getfile_concurrency: Optional[int] = None,
+        getfile_min_interval: Optional[float] = None,
     ):
-        """Dynamically reconfigures media download and upload concurrency."""
+        """Dynamically reconfigures media download, upload, and GetFile concurrency."""
         if download_concurrency is not None:
             self._dl_concurrency = max(1, min(10, int(download_concurrency)))
             self._dl_semaphore = asyncio.Semaphore(self._dl_concurrency)
         if upload_concurrency is not None:
             self._ul_concurrency = max(1, min(10, int(upload_concurrency)))
             self._ul_semaphore = asyncio.Semaphore(self._ul_concurrency)
+        if getfile_concurrency is not None:
+            self._getfile_concurrency = max(1, min(3, int(getfile_concurrency)))
+            self._getfile_semaphore = asyncio.Semaphore(self._getfile_concurrency)
+        if getfile_min_interval is not None:
+            self._getfile_min_interval = max(0.0, min(2.0, float(getfile_min_interval)))
 
     @asynccontextmanager
     async def download_slot(self):
-        """Acquires a dedicated media download slot."""
+        """Acquires a dedicated media download slot and logs transport summary on completion."""
         if self._dl_semaphore._value <= 0:
             LOGS.info("[TelegramMediaGate] waiting for download slot")
         async with self._dl_semaphore:
             active = self._dl_concurrency - self._dl_semaphore._value
             LOGS.info(f"[TelegramMediaGate] download slot acquired | active={active}/{self._dl_concurrency}")
+            start_time = time.monotonic()
+            initial_chunks = self._getfile_chunks_count
+            initial_waits = self._getfile_wait_events
+            initial_wait_sec = self._getfile_total_wait_seconds
+            initial_resets = self._connection_reset_events
             try:
                 yield
             finally:
-                pass
+                elapsed_dl = time.monotonic() - start_time
+                dl_chunks = self._getfile_chunks_count - initial_chunks
+                dl_waits = self._getfile_wait_events - initial_waits
+                dl_wait_sec = self._getfile_total_wait_seconds - initial_wait_sec
+                dl_resets = self._connection_reset_events - initial_resets
+                LOGS.info(
+                    f"[TelegramMediaGate] download completed | duration={elapsed_dl:.1f}s | "
+                    f"chunks={dl_chunks} | wait_events={dl_waits} | "
+                    f"total_wait={dl_wait_sec:.1f}s | max_wait={self._getfile_max_wait_seconds:.1f}s | "
+                    f"resets={dl_resets}"
+                )
 
     @asynccontextmanager
     async def upload_slot(self):
@@ -185,6 +249,27 @@ class TelegramMediaGate:
         async with self._ul_semaphore:
             active = self._ul_concurrency - self._ul_semaphore._value
             LOGS.info(f"[TelegramMediaGate] upload slot acquired | active={active}/{self._ul_concurrency}")
+            try:
+                yield
+            finally:
+                pass
+
+    @asynccontextmanager
+    async def getfile_slot(self):
+        """
+        Acquires low-level upload.GetFile transmission slot and enforces inter-request spacing.
+        Limits concurrent MTProto GetFile RPCs and spaces successive calls to avoid server throttling.
+        """
+        async with self._getfile_semaphore:
+            if self._getfile_min_interval > 0.0:
+                async with self._getfile_lock:
+                    now = time.monotonic()
+                    elapsed = now - self._last_getfile_time
+                    if elapsed < self._getfile_min_interval:
+                        to_sleep = self._getfile_min_interval - elapsed
+                        await asyncio.sleep(to_sleep)
+                    self._last_getfile_time = time.monotonic()
+            self._getfile_chunks_count += 1
             try:
                 yield
             finally:
@@ -200,17 +285,129 @@ class TelegramMediaGate:
             pfunc = partial(func, *args, **kwargs)
             return await pfunc()
 
+    def record_transport_wait(self, wait_seconds: float):
+        self._getfile_wait_events += 1
+        self._getfile_total_wait_seconds += float(wait_seconds)
+        if float(wait_seconds) > self._getfile_max_wait_seconds:
+            self._getfile_max_wait_seconds = float(wait_seconds)
+
+    def record_connection_reset(self):
+        self._connection_reset_events += 1
+
+    def get_transport_stats(self) -> Dict[str, Any]:
+        return {
+            "chunks": self._getfile_chunks_count,
+            "wait_events": self._getfile_wait_events,
+            "total_wait_seconds": round(self._getfile_total_wait_seconds, 2),
+            "max_wait_seconds": round(self._getfile_max_wait_seconds, 2),
+            "connection_resets": self._connection_reset_events,
+        }
+
+    def reset_transport_stats(self):
+        self._getfile_chunks_count = 0
+        self._getfile_wait_events = 0
+        self._getfile_total_wait_seconds = 0.0
+        self._getfile_max_wait_seconds = 0.0
+        self._connection_reset_events = 0
+
     def get_status(self) -> Dict[str, Any]:
         return {
             "download_concurrency": self._dl_concurrency,
             "active_downloads": self._dl_concurrency - self._dl_semaphore._value,
             "upload_concurrency": self._ul_concurrency,
             "active_uploads": self._ul_concurrency - self._ul_semaphore._value,
+            "getfile_concurrency": self._getfile_concurrency,
+            "active_getfile": self._getfile_concurrency - self._getfile_semaphore._value,
+            "getfile_min_interval": self._getfile_min_interval,
+            "transport_stats": self.get_transport_stats(),
         }
 
     def reset(self):
         self._dl_semaphore = asyncio.Semaphore(self._dl_concurrency)
         self._ul_semaphore = asyncio.Semaphore(self._ul_concurrency)
+        self._getfile_semaphore = asyncio.Semaphore(self._getfile_concurrency)
+        self._getfile_lock = asyncio.Lock()
+        self._last_getfile_time = 0.0
+        self.reset_transport_stats()
+
+    def install_session_interceptor(self):
+        """
+        Installs an in-memory runtime interceptor on Session.invoke.
+        Ensures that low-level upload.GetFile RPCs are serialized and throttled
+        via self.getfile_slot(), preventing MTProto connection resets and FloodWait storms.
+        Non-GetFile queries pass through with zero overhead.
+        Does NOT modify installed package files on disk.
+        """
+        if self._interceptor_installed:
+            return
+
+        sessions_to_patch = []
+        try:
+            import pyrogram.session.session as pyro_sess
+            sessions_to_patch.append(pyro_sess.Session)
+        except (ImportError, AttributeError):
+            pass
+
+        try:
+            import wzgram.session.session as wz_sess
+            if wz_sess.Session not in sessions_to_patch:
+                sessions_to_patch.append(wz_sess.Session)
+        except (ImportError, AttributeError):
+            pass
+
+        gate_ref = self
+
+        for session_cls in sessions_to_patch:
+            orig_invoke = session_cls.invoke
+            if hasattr(session_cls, "_unpatched_invoke"):
+                continue
+            session_cls._unpatched_invoke = orig_invoke
+
+            async def _intercepted_invoke(self_sess, query, *args, **kwargs):
+                is_get_file = False
+                try:
+                    qid = getattr(query, "ID", None)
+                    if qid in (0xBE5335BE, 3193124286, -1090333250):
+                        is_get_file = True
+                    elif "GetFile" in type(query).__name__:
+                        is_get_file = True
+                except Exception:
+                    pass
+
+                target_invoke = getattr(type(self_sess), "_unpatched_invoke", orig_invoke)
+                if is_get_file:
+                    async with gate_ref.getfile_slot():
+                        return await target_invoke(self_sess, query, *args, **kwargs)
+                else:
+                    return await target_invoke(self_sess, query, *args, **kwargs)
+
+            session_cls.invoke = _intercepted_invoke
+
+        self._interceptor_installed = True
+        LOGS.info("[TelegramMediaGate] Session.invoke interceptor installed for upload.GetFile")
+
+    def uninstall_session_interceptor(self):
+        """Restores the original Session.invoke method."""
+        sessions_to_unpatch = []
+        try:
+            import pyrogram.session.session as pyro_sess
+            sessions_to_unpatch.append(pyro_sess.Session)
+        except (ImportError, AttributeError):
+            pass
+
+        try:
+            import wzgram.session.session as wz_sess
+            if wz_sess.Session not in sessions_to_unpatch:
+                sessions_to_unpatch.append(wz_sess.Session)
+        except (ImportError, AttributeError):
+            pass
+
+        for session_cls in sessions_to_unpatch:
+            if hasattr(session_cls, "_unpatched_invoke"):
+                session_cls.invoke = session_cls._unpatched_invoke
+                delattr(session_cls, "_unpatched_invoke")
+
+        self._interceptor_installed = False
 
     def _setup_transport_log_listener(self):
         """Installs a non-intrusive logging observer for Pyrogram transport throttle warnings."""
@@ -222,20 +419,26 @@ class TelegramMediaGate:
                     msg = record.getMessage()
                     if "Waiting for" in msg and "required by" in msg:
                         now = time.monotonic()
-                        if now - gate_ref._last_wait_log_time >= 1.0:
-                            gate_ref._last_wait_log_time = now
-                            m = re.search(
-                                r'Waiting for\s+([\d\.]+)\s+seconds before continuing \(required by "([^"]+)"\)',
-                                msg,
-                            )
-                            if m:
-                                wait_sec = m.group(1)
-                                query_name = m.group(2)
+                        m = re.search(
+                            r'Waiting for\s+([\d\.]+)\s+seconds before continuing \(required by "([^"]+)"\)',
+                            msg,
+                        )
+                        if m:
+                            wait_raw = m.group(1)
+                            wait_sec = float(wait_raw)
+                            query_name = m.group(2)
+                            gate_ref.record_transport_wait(wait_sec)
+                            if now - gate_ref._last_wait_log_time >= 1.0:
+                                gate_ref._last_wait_log_time = now
                                 LOGS.warning(
-                                    f"[TelegramMediaGate] Telegram transport wait detected | method={query_name} | wait={wait_sec}s"
+                                    f"[TelegramMediaGate] Telegram transport wait detected | method={query_name} | wait={wait_raw}s"
                                 )
-                            else:
+                        else:
+                            if now - gate_ref._last_wait_log_time >= 1.0:
+                                gate_ref._last_wait_log_time = now
                                 LOGS.warning(f"[TelegramMediaGate] Telegram transport wait detected: {msg}")
+                    elif "Connection closed by the server" in msg or "Connection reset by peer" in msg:
+                        gate_ref.record_connection_reset()
                 except Exception:
                     pass
                 return True
@@ -360,6 +563,8 @@ class TelegramGate:
         recovery_quiet_period: Optional[float] = None,
         download_concurrency: Optional[int] = None,
         upload_concurrency: Optional[int] = None,
+        getfile_concurrency: Optional[int] = None,
+        getfile_min_interval: Optional[float] = None,
     ):
         """Dynamically reconfigures pacing and media concurrency parameters."""
         if min_interval is not None:
@@ -371,10 +576,12 @@ class TelegramGate:
             self._burst_limit = max(1, min(10, int(burst_limit)))
         if recovery_quiet_period is not None:
             self._recovery_quiet_period = max(1.0, float(recovery_quiet_period))
-        if download_concurrency is not None or upload_concurrency is not None:
+        if any(x is not None for x in (download_concurrency, upload_concurrency, getfile_concurrency, getfile_min_interval)):
             self.media_gate.configure(
                 download_concurrency=download_concurrency,
                 upload_concurrency=upload_concurrency,
+                getfile_concurrency=getfile_concurrency,
+                getfile_min_interval=getfile_min_interval,
             )
 
     @asynccontextmanager
@@ -387,6 +594,12 @@ class TelegramGate:
     async def media_upload_slot(self):
         """Context manager to acquire a bounded Telegram media upload slot."""
         async with self.media_gate.upload_slot():
+            yield
+
+    @asynccontextmanager
+    async def media_getfile_slot(self):
+        """Context manager to acquire a bounded Telegram media GetFile slot."""
+        async with self.media_gate.getfile_slot():
             yield
 
     async def execute_media_download(self, func: Callable, *args: Any, **kwargs: Any) -> Any:

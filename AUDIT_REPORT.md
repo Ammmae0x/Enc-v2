@@ -540,3 +540,97 @@ Added 12 unit, regression, and benchmark tests in [tests/test_media_plane_concur
 
 **Full Test Suite Execution:**
 - **241 passed** out of 241 tests across all test suites (100% green).
+
+---
+
+## 9. Low-Level `upload.GetFile` RPC Throttling & Session Interceptor
+
+### 9.1 Forensic Root-Cause Analysis
+Production logs on Railway revealed that despite file-level download concurrency being bounded to 1-2 active downloads (`[TelegramMediaGate] download slot acquired | active=1/2`), Telegram repeatedly issued `Waiting for 1-4 seconds before continuing (required by "upload.GetFile")` and `Connection closed by the server`.
+
+Investigation into `wzgram` client internals (`pyrogram/client.py:1372`) revealed the true source:
+1. When downloading a file via `pyro.download_media()`, `Client.get_file()` determines `total_workers = min(dl_pool_size * dl_workers_per_session, total_chunks)`. For bot accounts, `dl_pool_size = 4` and `dl_workers_per_session = 3`, resulting in **12 concurrent worker tasks** across a 4-session connection pool to the media DC.
+2. `pyro.get_file_semaphore` only bounded the outer file-level `get_file()` generator call, while `MAX_CONCURRENT_TRANSMISSIONS` was set to 3 (or 10 from legacy Railway overrides).
+3. As a result, a **single download** spawned up to 12 parallel workers continuously invoking `raw.functions.upload.GetFile` over 4 TCP sessions without application-level RPC pacing or concurrency limits.
+4. Telegram's MTProto edge servers flagged this bursty RPC traffic as excessive, enforcing sequential `FLOOD_WAIT_1` / `FLOOD_WAIT_2` pauses and ultimately terminating TCP sessions with `Connection closed by the server`.
+
+### 9.2 Layered Architecture: File-Level vs. RPC-Level
+The solution implements a strict two-layer concurrency control model:
+
+```text
+┌────────────────────────────────────────────────────────────────────────┐
+│                        LAYER 1: FILE-LEVEL CONCURRENCY                 │
+│                 TELEGRAM_DOWNLOAD_CONCURRENCY = 2 (slots)              │
+│       Governs how many whole file download workflows run concurrently  │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │
+                                    ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│                        LAYER 2: RPC-LEVEL CONCURRENCY                  │
+│                 TELEGRAM_GETFILE_CONCURRENCY = 1 (slot)                │
+│                 TELEGRAM_GETFILE_MIN_INTERVAL = 0.25s                  │
+│       Intercepts Session.invoke for raw.functions.upload.GetFile       │
+│       Serializes chunk RPC dispatches and spaces them evenly           │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+### 9.3 In-Memory Runtime `Session.invoke` Interceptor
+To avoid patching external package files on disk (`site-packages`), the throttle is applied via an in-memory runtime interceptor installed by `TelegramMediaGate.install_session_interceptor()` during startup:
+- Intercepts `pyrogram.session.session.Session.invoke` and `wzgram.session.session.Session.invoke`.
+- Checks incoming RPC queries for `raw.functions.upload.GetFile` (by ID `0xBE5335BE` or class name).
+- If matched, the RPC is executed inside `TelegramMediaGate.getfile_slot()`:
+  - Enforces `TELEGRAM_GETFILE_CONCURRENCY` (semaphore bound to 1).
+  - Enforces `TELEGRAM_GETFILE_MIN_INTERVAL` (0.25s inter-request pause using monotonic clock coordination).
+- All non-GetFile queries (e.g. `send_message`, `edit_message`, `get_config`) bypass the interceptor immediately with zero delay.
+- Can be uninstalled cleanly via `uninstall_session_interceptor()` without memory leaks.
+
+### 9.4 Effective Runtime Configuration & Safety Bounds
+In [bot/config.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/config.py):
+- `MAX_CONCURRENT_TRANSMISSIONS`: Updated default to `1` (clamped 1–16).
+- `TELEGRAM_GETFILE_CONCURRENCY`: Added with default `1` (strictly clamped 1–3).
+- `TELEGRAM_GETFILE_MIN_INTERVAL`: Added with default `0.25`s (clamped 0.0–2.0s).
+
+In [bot/__init__.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/__init__.py):
+- Binds `pyro.get_file_semaphore = asyncio.Semaphore(conf.TELEGRAM_GETFILE_CONCURRENCY)`.
+- Binds `pyro.save_file_semaphore = asyncio.Semaphore(conf.MAX_CONCURRENT_TRANSMISSIONS)`.
+- Installs the runtime session interceptor: `tg_media_gate.install_session_interceptor()`.
+- Logs the effective configuration block once at startup:
+  ```text
+  [TelegramMedia] effective configuration:
+  download_concurrency=2
+  upload_concurrency=2
+  getfile_concurrency=1
+  max_concurrent_transmissions=1
+  getfile_min_interval=0.25
+  ```
+- Detects dangerous environment variable overrides (e.g. legacy Railway configs carrying over `MAX_CONCURRENT_TRANSMISSIONS=10`) and emits warnings:
+  - `[TelegramMedia] Warning: MAX_CONCURRENT_TRANSMISSIONS=10 exceeds safe baseline (1-3). Railway environment override may cause Telegram connection resets or throttling.`
+  - `[TelegramMedia] Warning: TELEGRAM_GETFILE_CONCURRENCY=3 exceeds recommended safe limit (1-2). Multiple concurrent GetFile requests may trigger FloodWait.`
+
+### 9.5 Enhanced Transport Observability
+`TelegramMediaGate` now maintains aggregate transport counters:
+- `getfile_chunks_count`: Total chunks downloaded.
+- `getfile_wait_events`: Total transport flow-control waits intercepted from Pyrogram/wzgram logs.
+- `getfile_total_wait_seconds`: Cumulative seconds spent waiting on transport flow control.
+- `getfile_max_wait_seconds`: Peak wait duration requested by Telegram MTProto edge.
+- `connection_reset_events`: Total server connection resets detected.
+
+Upon exiting `download_slot()`, a comprehensive diagnostic summary is logged:
+```text
+[TelegramMediaGate] download completed | duration=14.2s | chunks=12 | wait_events=0 | total_wait=0.0s | max_wait=0.0s | resets=0
+```
+
+### 9.6 Test Suite & Benchmark Verification
+Added tests in [tests/test_media_plane_concurrency.py](file:///c:/Users/Ammar/Desktop/Enc-v2/tests/test_media_plane_concurrency.py):
+1. `test_max_concurrent_transmissions_default_is_one`: Verifies default `MAX_CONCURRENT_TRANSMISSIONS=1`, `TELEGRAM_GETFILE_CONCURRENCY=1`, and `TELEGRAM_GETFILE_MIN_INTERVAL=0.25`.
+2. `test_config_override_and_bounds_clamping`: Tests environment variable overrides and clamp bounds (1-3 for concurrency, 0.0-2.0s for interval).
+3. `test_getfile_slot_bounded_to_configured_concurrency`: Proves `getfile_slot()` restricts simultaneous chunk RPCs to 1 (or 3 when configured).
+4. `test_getfile_slot_inter_request_spacing`: Proves `getfile_slot()` enforces minimum interval between consecutive RPC dispatches.
+5. `test_session_interceptor_serializes_getfile_and_bypasses_other_rpcs`: Proves in-memory `Session.invoke` interception bounds `GetFile` while leaving non-GetFile calls unhindered.
+6. `test_effective_configuration_logging_and_railway_override_warnings`: Tests formatted startup output and Railway override warning messages.
+7. `test_transport_summary_logging_on_download_complete`: Tests download completion transport metrics summary.
+8. `test_deterministic_benchmark_getfile_concurrency_one_vs_three`: Deterministically benchmarks throughput stability between concurrency=1 and concurrency=3.
+
+**Verification Results:**
+- **247 passed** out of 247 tests across the entire repository (100% green).
+

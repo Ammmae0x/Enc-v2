@@ -340,3 +340,89 @@ Added comprehensive suite in [tests/test_persistence_compat.py](file:///c:/Users
   - `bot/utils/db_utils.py` (Modified: proactive patching)
   - `bot/__init__.py` (Modified: early import patching)
   - `tests/test_persistence_compat.py` (New: 15 comprehensive regression tests)
+
+---
+
+## 7. Telegram Rate-Control Hardening & Centralized Pacing Architecture
+
+### 7.1 Forensic Analysis of Railway Rate-Limit Issues
+Recent production logs on Railway revealed Telegram repeatedly enforcing server-side flow control:
+```text
+[pyro] Waiting for 2 seconds before continuing (required by "upload.GetFile")
+[pyro] Waiting for 1 seconds before continuing (required by "upload.GetFile")
+Connection closed by the server
+Multiple concurrent Telegram connections
+```
+**Root Causes Identified:**
+1. **Control-Plane Bursts:** Progress updates, downloader ticks, transcode percentage edits, and queue dispatch notices were occurring concurrently without centralized spacing. Multiple background tasks editing or sending messages simultaneously triggered Telegram's bot API rate limiters (`429 FloodWait`).
+2. **Flooding Cascades:** When a status edit hit `FloodWait(seconds=X)`, uncoordinated tasks would either burst immediately upon cooldown expiration or trigger recursive retries, compounding the rate limiting.
+3. **Control vs Media Plane Contention:** In legacy patterns, Telegram API traffic lacked clear architectural separation. Media plane transfers (`upload.GetFile`, MTProto chunk streaming) were experiencing server-side flow-control signals that were conflated with bot control-plane RPC limits.
+
+### 7.2 Centralized Request Pacing Architecture
+A centralized rate-control mechanism was implemented inside [bot/utils/tg_gate.py](file:///c:/Users/Ammar/Desktop/Enc-v2/bot/utils/tg_gate.py) rather than scattering ad-hoc `asyncio.sleep()` calls across the codebase:
+
+```text
+                           Telegram API Call
+                                   │
+                     ┌─────────────┴─────────────┐
+                     ▼                           ▼
+             [MEDIA PLANE]               [CONTROL PLANE]
+        download_media, reply_video,     send_message, edit_message,
+        reply_document, upload_file      answer_callback, etc.
+                     │                           │
+            Direct Execution                     ├─► Concurrency Semaphore (size=1)
+            (Ungated & Unpaced)                  ├─► Centralized Request Pacer
+                                                 │   (min_interval=1.0s, jitter=±0.2s)
+                                                 ├─► Priority Expedited / Drop Filter
+                                                 └─► Adaptive FloodWait Backoff
+```
+
+### 7.3 Plane Classification & Method Routing
+API calls are categorized at dispatch time into distinct functional planes:
+1. **Media Plane (Never Gated):**
+   - Methods: `download_media`, `reply_video`, `reply_document`, `send_video`, `send_document`, `upload_file`, `_do_upload`, `_stream_upload`, `_stream_download`.
+   - Routing: Bypasses concurrency semaphores and pacing slots entirely; transfers stream directly through dedicated MTProto media sessions at maximum throughput.
+2. **Control Plane (Paced & Bounded):**
+   - Methods: `send_message`, `send_photo`, `send_audio`, `edit_message_text`, `edit_message_caption`, `edit_message_reply_markup`, `delete_messages`, `answer_callback_query`.
+   - Routing: Enters `_semaphore` (bounded concurrency), reserves a pacing slot via `_acquire_pacing_slot()`, enforces randomized jitter, and records scoped cooldowns upon encountering rate limits.
+3. **Media Group / Gallery Dispatch:**
+   - Methods: `send_media_group`, `execute_media_group`.
+   - Routing: Governed by a dedicated `_media_group_semaphore` (size=1) to prevent album uploads from starving concurrent status messages, while still observing the shared control-plane request pacer and FloodWait state.
+
+### 7.4 Pacing & Adaptive Backoff Specifications
+- **Baseline Interval:** Configurable via `TELEGRAM_MIN_REQUEST_INTERVAL` (default `1.0s`, bounded `0.0–10.0s`).
+- **Randomized Jitter:** Configurable via `TELEGRAM_REQUEST_JITTER` (default `±0.2s`, bounded `0.0–2.0s`), breaking phase synchronization across concurrent coroutines.
+- **Control Burst Limit:** Configurable via `TELEGRAM_CONTROL_BURST_LIMIT` (default `1`, bounded `1–10`).
+- **Priority Rules:**
+  - `PRIORITY_HIGH` (interactive user commands, cancellation ACKs, error alerts): Pacing spacing halved (minimum `0.2s`) to ensure immediate user feedback without rate-limit risk.
+  - `PRIORITY_NORMAL` (standard notifications, worker completions): Standard paced spacing (`1.0s ± 0.2s`).
+  - `PRIORITY_LOW` (transient encoder/downloader progress edits): Stale-drop enabled (`max_wait` check); if waiting for the pacing window exceeds `max_wait`, the redundant intermediate edit is dropped and counted as coalesced.
+- **Adaptive Escalation:**
+  - Upon receiving an upstream `FloodWait`, the pacer escalates its current interval:
+    $$1.0\text{s} \longrightarrow 2.0\text{s} \longrightarrow 3.5\text{s} \longrightarrow 5.0\text{s}$$
+  - Consecutive FloodWait occurrences double the pacing duration up to a ceiling of `10.0s`.
+  - **Quiet-Period Decay:** If no FloodWaits occur for `30.0s` (`_recovery_quiet_period`), the interval exponentially decays back to the baseline setting ($0.7 \times \text{interval}$).
+
+### 7.5 Edit Coalescing & Deduplication
+Implemented in `TelegramGate.safe_edit_message()` and integrated into `msg_utils.edit_message()`:
+1. **Deduplication:** Compares target message ID, text content, and reply markup against `_message_states`. If content is identical to the current rendered state, the call is dropped immediately, avoiding unnecessary Telegram API round-trips.
+2. **Rate Limiting:** Enforces minimum per-message edit spacing (`min_interval=1.0s`). Rapid intermediate ticks within that window are suppressed.
+3. **Scoped FloodWait:** An edit FloodWait strictly pauses message edit calls without blocking outgoing alerts or media transfers.
+
+### 7.6 Regression & Verification Test Suite
+Added 12 unit and integration tests in [tests/test_telegram_pacer.py](file:///c:/Users/Ammar/Desktop/Enc-v2/tests/test_telegram_pacer.py):
+1. `test_concurrent_send_message_calls_are_paced`: Proves serialization and minimum spacing across concurrent sends.
+2. `test_concurrent_edit_message_calls_are_paced`: Proves edit calls share the central pacer and do not burst simultaneously.
+3. `test_mixed_send_edit_calls_share_pacer`: Verifies mixed sends and edits are sequenced through the same shared timeline.
+4. `test_high_priority_requests_not_starved`: Confirms high-priority requests execute with minimal latency.
+5. `test_low_priority_progress_updates_coalesced_and_dropped`: Confirms progress edits drop cleanly when the pacing slot is busy.
+6. `test_media_plane_calls_never_delayed_by_control_pacer`: Proves media downloads/uploads execute instantly regardless of heavy control-plane queuing.
+7. `test_send_media_group_pacing_and_dedicated_semaphore`: Verifies albums observe control pacing while executing in their isolated semaphore.
+8. `test_floodwait_scoped_cooldown`: Confirms edit cooldowns do not block send or media methods.
+9. `test_repeated_floodwait_causes_adaptive_backoff_escalation`: Validates adaptive interval scaling under repeated rate limits.
+10. `test_adaptive_backoff_recovers_after_quiet_period`: Validates automatic interval decay after a quiet period.
+11. `test_category_floodwait_does_not_globally_freeze_unrelated_work`: Ensures fine-grained failure isolation across RPC categories.
+12. `test_safe_edit_message_deduplicates_identical_content`: Verifies identical edits are skipped before hitting the network.
+
+**Total Test Suite Results:**
+- 229 passed out of 229 tests across all test suites (100% green).

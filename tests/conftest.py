@@ -11,6 +11,9 @@ os.environ.setdefault("BOT_TOKEN", "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11")
 os.environ.setdefault("APP_ID", "123456")
 os.environ.setdefault("API_HASH", "0123456789abcdef0123456789abcdef")
 os.environ.setdefault("OWNER", "123456789")
+os.environ.setdefault("TELEGRAM_MIN_REQUEST_INTERVAL", "0.0")
+os.environ.setdefault("TELEGRAM_REQUEST_JITTER", "0.0")
+os.environ.setdefault("TELEGRAM_CONTROL_BURST_LIMIT", "1")
 
 
 @pytest_asyncio.fixture(autouse=True)

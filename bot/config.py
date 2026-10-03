@@ -102,6 +102,35 @@ class Config:
                 "MAX_CONCURRENT_TRANSMISSIONS", default=10, cast=int
             )
 
+            # --- Telegram Rate Limiting & Pacing Configuration ---
+            self.TELEGRAM_MIN_REQUEST_INTERVAL = max(
+                0.0,
+                min(
+                    10.0,
+                    config(
+                        "TELEGRAM_MIN_REQUEST_INTERVAL", default=1.0, cast=float
+                    ),
+                ),
+            )
+            self.TELEGRAM_REQUEST_JITTER = max(
+                0.0,
+                min(
+                    2.0,
+                    config(
+                        "TELEGRAM_REQUEST_JITTER", default=0.2, cast=float
+                    ),
+                ),
+            )
+            self.TELEGRAM_CONTROL_BURST_LIMIT = max(
+                1,
+                min(
+                    10,
+                    config(
+                        "TELEGRAM_CONTROL_BURST_LIMIT", default=1, cast=int
+                    ),
+                ),
+            )
+
             # --- Direct Multi-Destination Upload Configuration ---
             raw_upload_targets = config("UPLOAD_TARGETS", default=None)
             legacy_upload_mode = config("UPLOAD_MODE", default="telegram", cast=str).strip().lower()

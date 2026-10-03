@@ -1,17 +1,19 @@
 """
 Telegram API Request Gate & FloodWait Coordinator.
 
-Provides rate-aware execution, bounded concurrency, global and scoped FloodWait tracking,
-per-message edit spacing/coalescing, and entity caching for Pyrogram and Telethon operations
-without impacting local processing, FFmpeg, or non-Telegram network operations.
+Provides rate-aware execution, bounded concurrency, centralized control-plane request pacing,
+adaptive FloodWait backoff, global and scoped FloodWait tracking, per-message edit spacing/coalescing,
+and entity caching for Pyrogram/wzgram and Telethon operations without impacting local processing,
+FFmpeg, or MTProto media transfers.
 """
 
 import asyncio
+import logging
+import os
+import random
 import time
 from functools import partial
 from typing import Any, Callable, Dict, Optional, Tuple, Union
-
-import logging
 
 try:
     from pyrogram import errors as pyro_errors
@@ -26,7 +28,7 @@ except ImportError:
 LOGS = logging.getLogger(__name__)
 
 # Request priority levels
-PRIORITY_HIGH = 1    # Cancellations, interactive user callbacks, critical stops
+PRIORITY_HIGH = 1    # Cancellations, interactive user callbacks, critical stops, final completion
 PRIORITY_NORMAL = 2  # Standard commands, completion/failure status notifications, uploads
 PRIORITY_LOW = 3     # Periodic progress edits, background informational updates
 
@@ -44,8 +46,11 @@ def _categorize_method(func: Any, method_name: Optional[str] = None) -> str:
     if not method_name and func is not None:
         method_name = getattr(func, "__name__", str(func))
     name = (method_name or "").lower()
-    if name in ("edit", "media_group", "send", "delete", "callback", "global"):
+    if name in ("edit", "media_group", "send", "delete", "callback", "global", "media"):
         return name
+    # Media plane operations must never be gated by control-plane locks
+    if any(k in name for k in ["download_media", "upload_file", "reply_video", "reply_document"]):
+        return "media"
     if any(k in name for k in ["edit_text", "edit_caption", "edit_reply_markup", "edit_message", "edit"]):
         return "edit"
     if "send_media_group" in name:
@@ -98,32 +103,99 @@ def _raise_flood_error(seconds: float):
 
 class TelegramGate:
     """
-    Lightweight concurrency and FloodWait coordinator for Telegram API operations.
+    Lightweight concurrency, centralized request pacer, and FloodWait coordinator
+    for Telegram API operations.
     Maintains separate cooldown tracking for edit vs general RPCs to ensure a long
     FloodWait on message edits never blocks essential bot operations or local workers.
+    Enforces smooth inter-request spacing and adaptive FloodWait backoff.
     """
 
     PRIORITY_HIGH = PRIORITY_HIGH
     PRIORITY_NORMAL = PRIORITY_NORMAL
     PRIORITY_LOW = PRIORITY_LOW
 
-    def __init__(self, max_concurrent: int = 2):
+    def __init__(
+        self,
+        max_concurrent: int = 2,
+        min_interval: Optional[float] = None,
+        jitter: Optional[float] = None,
+        burst_limit: Optional[int] = None,
+        recovery_quiet_period: float = 30.0,
+    ):
         self._max_concurrent = max_concurrent
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._media_group_semaphore = asyncio.Semaphore(1)
+
+        # 1. Pacing configuration with environment fallback and safety bounds
+        if min_interval is None:
+            env_val = os.environ.get("TELEGRAM_MIN_REQUEST_INTERVAL")
+            if env_val is not None:
+                try:
+                    self._baseline_interval = float(env_val)
+                except (ValueError, TypeError):
+                    self._baseline_interval = 1.0
+            else:
+                self._baseline_interval = 1.0
+        else:
+            self._baseline_interval = float(min_interval)
+
+        if jitter is None:
+            env_val = os.environ.get("TELEGRAM_REQUEST_JITTER")
+            if env_val is not None:
+                try:
+                    self._jitter = float(env_val)
+                except (ValueError, TypeError):
+                    self._jitter = 0.2
+            else:
+                self._jitter = 0.2
+        else:
+            self._jitter = float(jitter)
+
+        if burst_limit is None:
+            env_val = os.environ.get("TELEGRAM_CONTROL_BURST_LIMIT")
+            if env_val is not None:
+                try:
+                    self._burst_limit = int(env_val)
+                except (ValueError, TypeError):
+                    self._burst_limit = 1
+            else:
+                self._burst_limit = 1
+        else:
+            self._burst_limit = int(burst_limit)
+
+        self._baseline_interval = max(0.0, min(30.0, self._baseline_interval))
+        self._jitter = max(0.0, min(5.0, self._jitter))
+        self._burst_limit = max(1, min(10, self._burst_limit))
+
+        self._current_interval = self._baseline_interval
+        self._recovery_quiet_period = recovery_quiet_period
+
+        # 2. Pacer state
+        self._pacer_lock = asyncio.Lock()
+        self._next_allowed_time = 0.0
+        self._last_request_time = 0.0
+        self._last_flood_time = 0.0
+        self._flood_count = 0
+
+        # 3. FloodWait tracking state
         self._flood_wait_until = 0.0
         self._method_flood_until: Dict[str, float] = {}
         self._message_flood_until: Dict[Tuple[int, int], float] = {}
         self._flood_lock = asyncio.Lock()
+
+        # 4. Entity and message caches
         self._user_cache: Dict[int, Tuple[float, Any]] = {}
         self._me_cache: Dict[str, Tuple[float, Any]] = {}
         self._message_states: Dict[Tuple[int, int], Dict[str, Any]] = {}
+
+        # 5. Logging throttles
         self._last_flood_log_time = 0.0
         self._last_skip_log_time = 0.0
         self._last_pause_log_time = 0.0
         self._max_flood_sleep = MAX_FLOOD_SLEEP
         self._max_cache_size = MAX_CACHE_SIZE
-        # Diagnostic metrics
+
+        # 6. Diagnostic metrics
         self._stats = {
             "total_requests": 0,
             "flood_waits_recorded": 0,
@@ -131,7 +203,26 @@ class TelegramGate:
             "coalesced_edits": 0,
             "user_cache_hits": 0,
             "me_cache_hits": 0,
+            "paced_requests": 0,
         }
+
+    def configure(
+        self,
+        min_interval: Optional[float] = None,
+        jitter: Optional[float] = None,
+        burst_limit: Optional[int] = None,
+        recovery_quiet_period: Optional[float] = None,
+    ):
+        """Dynamically reconfigures pacing parameters."""
+        if min_interval is not None:
+            self._baseline_interval = max(0.0, min(30.0, float(min_interval)))
+            self._current_interval = self._baseline_interval
+        if jitter is not None:
+            self._jitter = max(0.0, min(5.0, float(jitter)))
+        if burst_limit is not None:
+            self._burst_limit = max(1, min(10, int(burst_limit)))
+        if recovery_quiet_period is not None:
+            self._recovery_quiet_period = max(1.0, float(recovery_quiet_period))
 
     def get_stats(self) -> Dict[str, Any]:
         """Returns diagnostic metrics for Telegram API traffic."""
@@ -144,17 +235,24 @@ class TelegramGate:
             "global_flood_wait_remaining": max(0.0, self._flood_wait_until - now),
             "edit_flood_wait_remaining": max(0.0, self._method_flood_until.get("edit", 0.0) - now),
             "active_callers": self._max_concurrent - self._semaphore._value,
+            "current_interval": self._current_interval,
+            "baseline_interval": self._baseline_interval,
             "stats": dict(self._stats),
         }
 
     def reset(self):
-        """Reset internal floodwait cooldowns, message states, and entity caches."""
+        """Reset internal floodwait cooldowns, message states, pacer, and entity caches."""
         self._flood_wait_until = 0.0
         self._method_flood_until.clear()
         self._message_flood_until.clear()
         self._user_cache.clear()
         self._me_cache.clear()
         self._message_states.clear()
+        self._current_interval = self._baseline_interval
+        self._flood_count = 0
+        self._last_flood_time = 0.0
+        self._next_allowed_time = 0.0
+        self._last_request_time = 0.0
 
     def get_flood_wait_remaining(
         self,
@@ -203,16 +301,37 @@ class TelegramGate:
         msg_id: Optional[int] = None,
     ):
         """
-        Record a FloodWait duration and coordinate cooldown.
-        Scoping rule: An edit FloodWait (e.g. 36809s) applies strictly to edit operations
-        and specific messages, preventing it from halting unrelated commands, cancel actions,
-        or the background encoding queue.
+        Record a FloodWait duration and coordinate scoped cooldown + adaptive backoff.
+        Scoping rule: An edit FloodWait applies strictly to edit operations and specific
+        messages, preventing it from halting unrelated commands or background workers.
         """
         if seconds <= 0:
             return
         self._stats["flood_waits_recorded"] += 1
-        now = time.time()
-        target = now + seconds
+        mono_now = time.monotonic()
+        self._last_flood_time = mono_now
+        self._flood_count += 1
+
+        # Adaptive backoff escalation:
+        # baseline -> 2.0x after 1st FloodWait -> 3.5x after 2nd -> up to 5x max (capped at 5.0s)
+        if self._baseline_interval > 0:
+            if self._flood_count == 1:
+                new_interval = max(self._current_interval, min(self._baseline_interval * 2.0, 5.0))
+            elif self._flood_count == 2:
+                new_interval = max(self._current_interval, min(self._baseline_interval * 3.5, 5.0))
+            else:
+                new_interval = max(self._current_interval, min(self._baseline_interval * 5.0, 5.0))
+
+            if new_interval > self._current_interval:
+                old_interval = self._current_interval
+                self._current_interval = new_interval
+                LOGS.warning(
+                    f"[TelegramPacer] adaptive backoff increased to {self._current_interval:.1f}s "
+                    f"(flood_count={self._flood_count}, previous={old_interval:.1f}s)"
+                )
+
+        wall_now = time.time()
+        target = wall_now + seconds
         cat = _categorize_method(None, method)
         c_id = _safe_int(chat_id)
         m_id = _safe_int(msg_id)
@@ -235,21 +354,74 @@ class TelegramGate:
                     if target > self._message_flood_until.get(chat_key, 0.0):
                         self._message_flood_until[chat_key] = target
             else:
-                # Global floodwait (only when cat is 'global' or unclassified)
                 if target > self._flood_wait_until:
                     self._flood_wait_until = target
 
             # Bound cache size
             if len(self._message_flood_until) > self._max_cache_size:
-                self._message_flood_until = {k: v for k, v in self._message_flood_until.items() if v > now}
+                self._message_flood_until = {k: v for k, v in self._message_flood_until.items() if v > wall_now}
 
-            if now - self._last_flood_log_time >= 5.0:
-                self._last_flood_log_time = now
-                active_callers = self._max_concurrent - self._semaphore._value
-                LOGS.warning(
-                    f"[telegram-gate] FloodWait detected: "
-                    f"category={cat} method={method} wait={seconds:.0f}s active_callers={active_callers}"
-                )
+            if wall_now - self._last_flood_log_time >= 5.0:
+                self._last_flood_log_time = wall_now
+                LOGS.warning(f"[TelegramPacer] FloodWait scoped to {cat}: {seconds:.0f}s (method={method})")
+
+    async def _acquire_pacing_slot(
+        self,
+        priority: int = PRIORITY_NORMAL,
+        max_wait: Optional[float] = None,
+    ) -> bool:
+        """
+        Acquires a pacing slot for control-plane requests.
+        Enforces minimum spacing, randomized jitter, priority handling, and backoff decay.
+        Returns True if allowed to proceed, False if dropped due to staleness (PRIORITY_LOW).
+        """
+        if self._current_interval <= 0:
+            return True
+
+        now = time.monotonic()
+        async with self._pacer_lock:
+            # Check for adaptive backoff recovery after quiet period
+            if self._flood_count > 0 and (now - self._last_flood_time > self._recovery_quiet_period):
+                old_interval = self._current_interval
+                self._current_interval = max(self._baseline_interval, self._current_interval * 0.7)
+                if self._current_interval <= self._baseline_interval * 1.05:
+                    self._current_interval = self._baseline_interval
+                    self._flood_count = 0
+                    LOGS.info(f"[TelegramPacer] recovered to baseline pacing ({self._baseline_interval:.2f}s)")
+                else:
+                    LOGS.info(
+                        f"[TelegramPacer] adaptive backoff decaying: {old_interval:.2f}s -> {self._current_interval:.2f}s"
+                    )
+
+            effective_interval = self._current_interval
+            if priority <= PRIORITY_HIGH:
+                # High priority requests use reduced spacing to avoid unnecessary user lag
+                effective_interval = min(effective_interval, max(0.2, self._baseline_interval * 0.5))
+
+            # Apply small randomized jitter
+            jitter_val = random.uniform(-self._jitter, self._jitter) if self._jitter > 0 else 0.0
+            spacing = max(0.05, effective_interval + jitter_val)
+
+            target_time = max(now, self._next_allowed_time)
+            wait_needed = target_time - now
+
+            # Stale low-priority drop check
+            if priority >= PRIORITY_LOW:
+                effective_max_wait = max_wait if max_wait is not None else 0.0
+                if wait_needed > effective_max_wait:
+                    self._stats["coalesced_edits"] += 1
+                    return False
+
+            # Reserve slot for next request race-safely
+            self._next_allowed_time = target_time + spacing
+
+        if wait_needed > 0:
+            if wait_needed >= 0.05:
+                LOGS.info(f"[TelegramPacer] control request delayed {wait_needed:.2f}s (priority={priority})")
+            await asyncio.sleep(wait_needed)
+
+        self._stats["paced_requests"] += 1
+        return True
 
     async def wait_if_flooded(
         self,
@@ -299,14 +471,19 @@ class TelegramGate:
         **kwargs: Any,
     ) -> Any:
         """
-        Execute a Telegram API callable through the concurrency semaphore and FloodWait gate.
+        Execute a Telegram API callable through the concurrency semaphore, centralized pacer,
+        and FloodWait gate.
         Automatically coordinates FloodWait responses and performs bounded retries.
-        Guarantees that all queued callers observe FloodWait cooldowns before calling Telegram.
-        NEVER allows a multi-hour sleep to freeze the task.
+        MEDIA PLANE calls (download_media, upload_file, etc.) bypass control-plane gating completely.
         """
         method_override = kwargs.pop("method", None)
         method_name = method_override or getattr(func, "__name__", str(func))
         cat = _categorize_method(func, method_name)
+
+        # Media plane transfers must NEVER be gated or paced
+        if cat == "media":
+            pfunc = partial(func, *args, **kwargs)
+            return await pfunc()
 
         if chat_id is None or msg_id is None:
             c_id, m_id = _resolve_target(func, args, kwargs)
@@ -341,7 +518,7 @@ class TelegramGate:
             try:
                 self._stats["total_requests"] += 1
                 async with active_sem:
-                    # 2. In-semaphore check: another caller ahead of us may have hit FloodWait!
+                    # 2. In-semaphore check: another caller ahead of us may have hit FloodWait
                     rem = self.get_flood_wait_remaining(method=cat, chat_id=chat_id, msg_id=msg_id)
                     if rem > 0:
                         if priority >= PRIORITY_LOW or (max_wait is not None and rem > max_wait) or rem > self._max_flood_sleep:
@@ -361,11 +538,24 @@ class TelegramGate:
                             _raise_flood_error(rem)
                             return None
 
+                    # 3. Control-Plane Request Pacing
+                    allowed = await self._acquire_pacing_slot(priority=priority, max_wait=max_wait)
+                    if not allowed:
+                        self._stats["throttled_requests"] += 1
+                        if not raise_on_flood:
+                            return None
+                        return None
+
                     pfunc = partial(func, *args, **kwargs)
-                    return await pfunc()
+                    try:
+                        res = await pfunc()
+                        self._last_request_time = time.monotonic()
+                        return res
+                    finally:
+                        self._last_request_time = time.monotonic()
 
             except Exception as e:
-                # 1. Pyrogram FloodWait
+                # 1. Pyrogram / wzgram FloodWait
                 if pyro_errors and isinstance(e, pyro_errors.FloodWait):
                     wait_sec = float(e.value)
                     await self.record_flood_wait(wait_sec, method=method_name, chat_id=chat_id, msg_id=msg_id)
@@ -434,6 +624,7 @@ class TelegramGate:
             raise_on_flood=raise_on_flood,
             semaphore=self._media_group_semaphore,
             priority=priority,
+            method="media_group",
             **call_kwargs,
         )
 
@@ -442,7 +633,7 @@ class TelegramGate:
         message: Any,
         text: str,
         buttons: Any = None,
-        min_interval: float = 8.0,
+        min_interval: float = 1.0,
         force: bool = False,
         priority: int = PRIORITY_NORMAL,
         max_wait: float = 3.0,
@@ -462,6 +653,7 @@ class TelegramGate:
         m_id = _safe_int(msg_id)
         key = (c_id, m_id) if (c_id is not None and m_id is not None) else None
 
+        now = time.time()
         if key:
             if key not in self._message_states:
                 self._message_states[key] = {

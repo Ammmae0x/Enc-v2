@@ -220,22 +220,18 @@ async def avoid_flood(func, *args, **kwargs):
 
 async def edit_message(message, text: str, buttons=None, **kwargs):
     """
-    A function to edit message safely with FloodWait handling
+    A function to edit message safely with FloodWait handling, coalescing, and pacing
     """
     if not message:
         return None
     try:
-        edit_kwargs = dict(kwargs)
-        if buttons is not None:
-            edit_kwargs["buttons"] = buttons
-        return await tg_gate.execute(
-            message.edit,
+        return await tg_gate.safe_edit_message(
+            message,
             text,
-            max_retries=1,
-            max_wait=5.0,
-            raise_on_flood=False,
-            priority=tg_gate.PRIORITY_NORMAL,
-            **edit_kwargs,
+            buttons=buttons,
+            min_interval=kwargs.pop("min_interval", 1.0),
+            priority=kwargs.pop("priority", tg_gate.PRIORITY_NORMAL),
+            **kwargs,
         )
     except Exception:
         await logger(Exception)

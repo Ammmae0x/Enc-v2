@@ -61,7 +61,7 @@ async def upload_screenshot_gallery(
             )
             album_messages = await tg_gate.execute_media_group(
                 pyro.send_media_group,
-                chat_id=chat_id,
+                chat_id,
                 media=media_group,
                 reply_to_message_id=reply_to_message_id,
                 max_retries=max_retries,

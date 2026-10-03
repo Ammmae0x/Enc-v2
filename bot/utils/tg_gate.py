@@ -410,6 +410,7 @@ class TelegramGate:
         self,
         func: Callable[..., Any],
         *args: Any,
+        chat_id: Optional[int] = None,
         max_retries: int = 3,
         max_wait: Optional[float] = None,
         raise_on_flood: bool = True,
@@ -421,15 +422,19 @@ class TelegramGate:
         Protects against FloodWait and rate-limits concurrent album uploads without
         occupying or blocking the small control-plane semaphore slots.
         """
+        call_kwargs = dict(kwargs)
+        if chat_id is not None and not args:
+            call_kwargs["chat_id"] = chat_id
         return await self.execute(
             func,
             *args,
+            chat_id=chat_id,
             max_retries=max_retries,
             max_wait=max_wait,
             raise_on_flood=raise_on_flood,
             semaphore=self._media_group_semaphore,
             priority=priority,
-            **kwargs,
+            **call_kwargs,
         )
 
     async def safe_edit_message(

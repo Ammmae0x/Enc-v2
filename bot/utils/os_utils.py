@@ -23,10 +23,15 @@ from .log_utils import log, logger
 
 
 async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
-    """Run shell command with concurrent pipe reading and bounded memory to prevent deadlock."""
-    process = await asyncio.create_subprocess_shell(
-        cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-    )
+    """Run shell or exec command with concurrent pipe reading and bounded memory to prevent deadlock."""
+    if isinstance(cmd, (list, tuple)):
+        process = await asyncio.create_subprocess_exec(
+            *[str(a) for a in cmd], stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+    else:
+        process = await asyncio.create_subprocess_shell(
+            cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
     # Read stdout and stderr concurrently with caps to prevent unbounded memory and pipe deadlocks
     stdout_chunks = []
     stdout_total = 0
@@ -211,9 +216,15 @@ async def get_stream_duration(file):
         return 0
     result = 0
     try:
-        out = await enshell(
-            f'ffprobe -hide_banner -show_streams -show_format -print_format json """{file}"""'
-        )
+        out = await enshell([
+            "ffprobe",
+            "-hide_banner",
+            "-show_streams",
+            "-show_format",
+            "-print_format",
+            "json",
+            str(file),
+        ])
         details = json.loads(out[1])
         fmt = details.get("format", {})
         if fmt.get("duration"):
@@ -241,9 +252,15 @@ async def get_video_metadata(file):
     width = 0
     height = 0
     try:
-        out = await enshell(
-            f'ffprobe -hide_banner -show_streams -show_format -print_format json """{file}"""'
-        )
+        out = await enshell([
+            "ffprobe",
+            "-hide_banner",
+            "-show_streams",
+            "-show_format",
+            "-print_format",
+            "json",
+            str(file),
+        ])
         details = json.loads(out[1])
         streams = details.get("streams", [])
         video_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
@@ -569,9 +586,15 @@ async def validate_input_file(file):
         if file_size < 1024:
             return False, f"Input file too small ({file_size} bytes), likely corrupt: {file}"
         try:
-            result = await enshell(
-                f'ffprobe -hide_banner -show_format -show_streams -print_format json """{file}"""'
-            )
+            result = await enshell([
+                "ffprobe",
+                "-hide_banner",
+                "-show_format",
+                "-show_streams",
+                "-print_format",
+                "json",
+                str(file),
+            ])
             details = json.loads(result[1])
             streams = details.get("streams", [])
             if not streams:
@@ -607,9 +630,15 @@ async def validate_output_file(file, input_file=None, input_duration=0):
         if fsize < 1024:
             return False, f"Output file suspiciously small ({fsize} bytes): {file}"
         try:
-            result = await enshell(
-                f'ffprobe -hide_banner -show_format -show_streams -print_format json """{file}"""'
-            )
+            result = await enshell([
+                "ffprobe",
+                "-hide_banner",
+                "-show_format",
+                "-show_streams",
+                "-print_format",
+                "json",
+                str(file),
+            ])
             details = json.loads(result[1])
             streams = details.get("streams", [])
             if not streams:
@@ -645,9 +674,14 @@ async def get_file_duration(file):
     try:
         if not Path(file).is_file():
             return 0
-        result = await enshell(
-            f'ffprobe -hide_banner -show_format -print_format json """{file}"""'
-        )
+        result = await enshell([
+            "ffprobe",
+            "-hide_banner",
+            "-show_format",
+            "-print_format",
+            "json",
+            str(file),
+        ])
         details = json.loads(result[1])
         dur = float(details.get("format", {}).get("duration", 0))
         return dur

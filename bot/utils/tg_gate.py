@@ -114,6 +114,9 @@ def _resolve_target(func: Any, args: tuple, kwargs: dict) -> Tuple[Optional[int]
     if target_obj is not None:
         chat_id = getattr(target_obj, "chat_id", None) or getattr(getattr(target_obj, "chat", None), "id", None)
         msg_id = getattr(target_obj, "id", None) or getattr(target_obj, "message_id", None)
+        if (chat_id is None or msg_id is None) and hasattr(target_obj, "message") and target_obj.message:
+            chat_id = getattr(getattr(target_obj.message, "chat", None), "id", None) or chat_id
+            msg_id = getattr(target_obj.message, "id", None) or msg_id
     if chat_id is None:
         chat_id = kwargs.get("chat_id")
     if msg_id is None:
@@ -1395,12 +1398,17 @@ class TelegramGate:
         # Resolve edit method
         edit_func = kwargs.pop("edit_func", None)
         if edit_func is None:
-            edit_func = getattr(message, "edit", None) or getattr(message, "edit_text", None)
+            edit_func = getattr(message, "edit", None) or getattr(message, "edit_text", None) or getattr(message, "edit_message_text", None)
+            if not edit_func and hasattr(message, "message") and message.message:
+                edit_func = getattr(message.message, "edit", None) or getattr(message.message, "edit_text", None) or getattr(message.message, "edit_message_text", None)
         if not edit_func:
             return None
 
         chat_id = getattr(message, "chat_id", None) or getattr(getattr(message, "chat", None), "id", None)
         msg_id = getattr(message, "id", None) or getattr(message, "message_id", None)
+        if (chat_id is None or msg_id is None) and hasattr(message, "message") and message.message:
+            chat_id = getattr(getattr(message.message, "chat", None), "id", None) or chat_id
+            msg_id = getattr(message.message, "id", None) or msg_id
         c_id = _safe_int(chat_id)
         m_id = _safe_int(msg_id)
         key = (c_id, m_id) if (c_id is not None and m_id is not None) else None

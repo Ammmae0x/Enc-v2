@@ -146,6 +146,8 @@ async def something():
 
 async def on_startup():
     try:
+        from bot.workers.handlers.e_callbacks import log_callback_registry
+        log_callback_registry()
         scheduler.start()
         asyncio.create_task(autostat())
         loop = asyncio.get_running_loop()

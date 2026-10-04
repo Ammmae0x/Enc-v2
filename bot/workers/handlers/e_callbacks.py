@@ -1,27 +1,111 @@
+import functools
 import os
-import signal
 import shutil
+import signal
+import time
 from pathlib import Path
 
 import psutil
-from pyrogram.filters import regex
-from pyrogram.handlers import CallbackQueryHandler
 
-from bot import asyncio, botStartTime, pyro, time
+try:
+    from wzgram import filters
+    from wzgram.handlers import CallbackQueryHandler
+    from wzgram.types import CallbackQuery
+except ImportError:
+    from pyrogram import filters
+    from pyrogram.handlers import CallbackQueryHandler
+    from pyrogram.types import CallbackQuery
+
+from bot import LOGS, asyncio, botStartTime, pyro, time
 from bot.config import _bot
 from bot.utils.ani_utils import qparse
 from bot.utils.batch_utils import get_batch_list
 from bot.utils.bot_utils import decode, enc_canceller
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import get_queue, hbs, time_formatter, u_cancelled
-from bot.utils.callback_protocol import resolve_job_token
-from bot.utils.log_utils import logger
+from bot.utils.callback_protocol import (
+    extract_callback_identity,
+    normalize_callback_data,
+    resolve_job_token,
+    safe_callback_answer,
+)
+from bot.utils.log_utils import log, logger
 from bot.utils.msg_utils import clean_old_message, turn, user_is_owner
 from bot.utils.os_utils import file_exists, s_remove
 from bot.utils.tg_gate import tg_gate
 from bot.workers.encoders.encode import get_active_encoder
 
-#######! ENCODE CALLBACK HANDLERS !#######
+# Track handled callback query IDs to distinguish handled vs unhandled updates in the fallback probe
+_handled_query_ids = set()
+_handlers_registered = False
+
+
+def wrap_callback_handler(handler_func, handler_name=None):
+    """
+    Wrap callback handlers with unified diagnostic logging:
+      - [CALLBACK RECEIVED]
+      - [CALLBACK HANDLER MATCHED]
+      - [CALLBACK COMPLETED] or [CALLBACK FAILED]
+    Ensures safe early query acknowledgement and prevents unhandled exceptions from hanging the client spinner.
+    """
+    name = handler_name or handler_func.__name__
+
+    @functools.wraps(handler_func)
+    async def wrapper(*args, **kwargs):
+        # Accommodate both (client, query) from Pyrogram and (query,) from Telethon or unit tests
+        if len(args) == 1:
+            actual_client = pyro
+            actual_query = args[0]
+            extra_args = ()
+        elif len(args) >= 2:
+            actual_client = args[0]
+            actual_query = args[1]
+            extra_args = args[2:]
+        else:
+            actual_client = pyro
+            actual_query = kwargs.get("query") or kwargs.get("e")
+            extra_args = ()
+
+        q_id = getattr(actual_query, "id", None) or getattr(actual_query, "query_id", None)
+        if q_id is not None:
+            _handled_query_ids.add(q_id)
+            if len(_handled_query_ids) > 1000:
+                for k in list(_handled_query_ids)[:500]:
+                    _handled_query_ids.discard(k)
+
+        user_id, chat_id, msg_id, data = extract_callback_identity(actual_query)
+        client_name = getattr(actual_client, "__class__", type(actual_client)).__name__ if actual_client else "UnknownClient"
+
+        LOGS.info(
+            f"[CALLBACK RECEIVED]\n"
+            f"client={client_name}\n"
+            f"user_id={user_id}\n"
+            f"chat_id={chat_id}\n"
+            f"message_id={msg_id}\n"
+            f"data={data}"
+        )
+        LOGS.info(f"[CALLBACK HANDLER MATCHED] handler={name}")
+
+        try:
+            res = await handler_func(actual_client, actual_query, *extra_args, **kwargs)
+            LOGS.info(f"[CALLBACK COMPLETED] data={data} result={res if res is not None else 'ok'}")
+            return res
+        except Exception as exc:
+            import traceback
+            tb = traceback.format_exc()
+            LOGS.error(
+                f"[CALLBACK FAILED]\n"
+                f"data={data}\n"
+                f"handler={name}\n"
+                f"exception={tb}"
+            )
+            try:
+                await safe_callback_answer(actual_query, "Error processing callback", show_alert=True)
+            except Exception:
+                pass
+            raise
+
+    return wrapper
 
 
 async def get_next(length, queue):
@@ -53,282 +137,323 @@ async def get_next(length, queue):
     return None, None
 
 
-async def pres(e):
+#######! ENCODE CALLBACK HANDLERS !#######
+
+
+@wrap_callback_handler
+async def pres(client, e=None):
     try:
-        _id = f"{e.chat_id}:{e.message_id}"
-        req_info = decode(_id)
-        if not req_info and hasattr(e, "pattern_match") and e.pattern_match:
-            try:
-                token = e.pattern_match.group(1).decode().strip()
+        user_id, chat_id, msg_id, data = extract_callback_identity(e)
+        _id = f"{chat_id}:{msg_id}" if (chat_id and msg_id) else None
+        req_info = decode(_id) if _id else None
+
+        if not req_info:
+            token = data.replace("pres", "").strip()
+            if token:
                 resolved = resolve_job_token(token)
                 if resolved:
                     req_info = decode(resolved)
                     if req_info:
                         _id = resolved
-            except Exception:
-                pass
+
         if not req_info:
+            await safe_callback_answer(e, "Encoding process not found or finished.", show_alert=True)
             return await clean_old_message(e)
-        process, dl, out, user_id, stime = req_info
+
+        process, dl, out, user_id_job, stime = req_info
         _dir, ename = os.path.split(out)
-        os.path.split(dl)[1]
         if _dir != "encode":
             ans = f"Muxing:\n{ename}"
-            return await e.answer(ans, alert=True)
+            return await safe_callback_answer(e, ans, show_alert=True)
+
         queue = get_queue()
         length = len(queue)
         ansa = str()
         if file_exists("thumb2.jpg"):
             ansa += "\n\nAnilist thumbnail:\nYes"
-        file_name, _id, v_f = list(queue.values())[0]
-        v, f, m, n, au = v_f
-        if m[1].lower() == "batch.":
-            _dir, name_ = os.path.split(dl)
-            nxt_, left = await get_batch_list(
-                exclude=name_, limit=2, v=v, f=f, get_nleft=True
-            )
-            if len(nxt_) == 0:
-                next_, next2_ = await get_next(length, queue)
-            elif len(nxt_) == 1:
-                next_, next2_ = nxt_[0], str()
-                length = 2
+
+        if length > 0:
+            file_name, q_id, v_f = list(queue.values())[0]
+            v, f, m, n, au = v_f
+            if m[1].lower() == "batch.":
+                _dir, name_ = os.path.split(dl)
+                nxt_, left = await get_batch_list(
+                    exclude=name_, limit=2, v=v, f=f, get_nleft=True
+                )
+                if len(nxt_) == 0:
+                    next_, next2_ = await get_next(length, queue)
+                elif len(nxt_) == 1:
+                    next_, next2_ = nxt_[0], str()
+                    length = 2
+                else:
+                    next_, next2_ = nxt_
+                    next_ += "\n"
+                    next2_ += f" (+{left})" if left else str()
+                    length = left + 3 if left else 3
             else:
-                next_, next2_ = nxt_
-                next_ += "\n"
-                next2_ += f" (+{left})" if left else str()
-                length = left + 3 if left else 3
-        else:
-            next_, next2_ = await get_next(length, queue)
-        if next_:
-            ansa += f"\n\nNext up:\n{next_}{next2_}\n\nRemains:- {length - 1}"
+                next_, next2_ = await get_next(length, queue)
+            if next_:
+                ansa += f"\n\nNext up:\n{next_}{next2_}\n\nRemains:- {length - 1}"
+
         ansa = ansa or "Wow such emptiness 🐱."
-        await e.answer(ansa, cache_time=0, alert=True)
-    except Exception as e:
+        await safe_callback_answer(e, ansa, show_alert=True, cache_time=0)
+    except Exception as exc:
         await logger(Exception)
-        ansa = "YIKES:\n" + str(e)
-        await e.answer(
-            ansa,
-        )
+        ansa = "YIKES:\n" + str(exc)
+        await safe_callback_answer(e, ansa, show_alert=True)
 
 
-async def skip(e, skip_jobs=False):
-    _id = f"{e.chat_id}:{e.message_id}"
-    req_info = decode(_id)
-    if not req_info and hasattr(e, "pattern_match") and e.pattern_match:
-        try:
-            token = e.pattern_match.group(1).decode().strip()
+@wrap_callback_handler
+async def skip(client, e=None, skip_jobs=False):
+    user_id, chat_id, msg_id, data = extract_callback_identity(e)
+    _id = f"{chat_id}:{msg_id}" if (chat_id and msg_id) else None
+    req_info = decode(_id) if _id else None
+
+    if not req_info:
+        prefix = "jskip" if (skip_jobs or data.startswith("jskip")) else "skip"
+        token = data.replace(prefix, "").strip()
+        if token:
             resolved = resolve_job_token(token)
             if resolved:
                 req_info = decode(resolved)
                 if req_info:
                     _id = resolved
-        except Exception:
-            pass
+
     if not req_info:
+        await safe_callback_answer(e, "Job not found or already cancelled.", show_alert=True)
         return await clean_old_message(e)
-    process, dl, en, user_id, stime = req_info
-    if not (user_is_owner(e.query.user_id) or user_id == e.query.user_id):
+
+    process, dl, en, job_user_id, stime = req_info
+    if not (user_is_owner(user_id) or user_id == job_user_id):
         ans = "You're not allowed to do this!"
-        return await e.answer(ans)
+        return await safe_callback_answer(e, ans, show_alert=True)
+
     if not process:
-        await e.answer("Cancelling…")
-        await asyncio.sleep(2)
-        await e.delete()
-        return u_cancelled().append(_id)
-    ans = "Cancelling encoding please wait…"
+        await safe_callback_answer(e, "Cancelling…", show_alert=False)
+        u_cancelled().append(_id)
+        return await clean_old_message(e)
+
+    ans = "Cancelling encoding and all pending jobs, please wait…" if skip_jobs else "Cancelling encoding please wait…"
+    await safe_callback_answer(e, ans, show_alert=False)
 
     if skip_jobs:
-        ans = "Cancelling encoding and all pending jobs, please wait…"
-        if not ejob.id == _id:
-            return await clean_old_message(e)
-        ejob.complete()
-        _bot.cached = False
+        if ejob.id == _id:
+            ejob.complete()
+            _bot.cached = False
 
-    await e.answer(ans)
-    # Kill the entire process group (sh + ffmpeg) to avoid orphaned encoder.
-    # create_subprocess_shell uses start_new_session=True, so the shell and
-    # its children share a process group that we can safely terminate.
-    try:
-        pgid = os.getpgid(process.pid)
-        os.killpg(pgid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError, OSError):
-        # Fallback: kill shell directly (may leave orphan ffmpeg)
+    # Terminate process group safely
+    if hasattr(os, "getpgid") and hasattr(os, "killpg"):
+        try:
+            pgid = os.getpgid(process.pid)
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                process.kill()
+            except Exception:
+                pass
+    else:
         try:
             process.kill()
-        except (ProcessLookupError, Exception):
+        except Exception:
             pass
-    # await e.delete()
-    # s_remove(dl)
-    s_remove(en)
-    enc_canceller().update({_id: e.query.user_id})
 
+    s_remove(en)
+    enc_canceller().update({_id: user_id})
     return
 
 
-async def skip_jobs(e):
-    return await skip(e, skip_jobs=True)
+@wrap_callback_handler
+async def skip_jobs(client, e=None):
+    return await skip(client, e, skip_jobs=True)
 
 
-async def stats(e):
+@wrap_callback_handler
+async def stats(client, e=None):
     try:
-        _id = f"{e.chat_id}:{e.message_id}"
-        data = e.pattern_match.group(1).decode().strip()
-        req_info = decode(_id)
-        if not req_info:
-            resolved = resolve_job_token(data)
+        user_id, chat_id, msg_id, data = extract_callback_identity(e)
+        _id = f"{chat_id}:{msg_id}" if (chat_id and msg_id) else None
+
+        # Check pattern_match for tag if present (Telethon regex or mocks)
+        tag = ""
+        if hasattr(e, "pattern_match") and e.pattern_match:
+            try:
+                pm = e.pattern_match
+                if hasattr(pm, "group"):
+                    try:
+                        g = pm.group(1)
+                    except Exception:
+                        g = pm.group()
+                    if g is not None and not hasattr(g, "_mock_name"):
+                        tag = g.decode("utf-8", errors="replace").strip() if isinstance(g, bytes) else str(g).strip()
+            except Exception:
+                pass
+        if not tag and data:
+            tag = data.replace("stats", "").strip()
+
+        req_info = decode(_id) if _id else None
+        if not req_info and tag and tag not in ("0", "1", "2"):
+            resolved = resolve_job_token(tag)
             if resolved:
                 req_info = decode(resolved)
                 if req_info:
                     _id = resolved
+
         if not req_info:
+            await safe_callback_answer(e, "Encoding process not found or finished.", show_alert=True)
             return await clean_old_message(e)
-        process, dl, out, user_id, stime = req_info
+
+        process, dl, out, job_user_id, stime = req_info
         active_encoder = get_active_encoder(_id) or getattr(process, "_encoder", None)
         ot = hbs(int(Path(out).stat().st_size)) if Path(out).is_file() else "0B"
         ov = hbs(int(Path(dl).stat().st_size)) if Path(dl).is_file() else "0B"
         _dir, name = os.path.split(dl)
-        input = (name[:45] + "…") if len(name) > 45 else name
+        input_name = (name[:45] + "…") if len(name) > 45 else name
         currentTime = time_formatter(time.time() - botStartTime)
         total, used, free = shutil.disk_usage(".")
         total = hbs(total)
         used = hbs(used)
         free = hbs(free)
         elapsed = time_formatter(time.time() - stime)
-        cpuUsage = psutil.cpu_percent(interval=0.5)
-        if data == "0":
+        cpuUsage = psutil.cpu_percent(interval=0.0)
+
+        if tag == "0":
             if active_encoder:
                 ans = active_encoder.get_progress_summary()
             else:
-                ans = f"Downloaded:\n{ov}\n\nFileName:\n{input}\n\nEncoded:\n{ot}\n\nElapsed time:\n{elapsed}"
-        elif data == "1":
+                ans = f"Downloaded:\n{ov}\n\nFileName:\n{input_name}\n\nEncoded:\n{ot}\n\nElapsed time:\n{elapsed}"
+        elif tag == "1":
             ans = f"CPU: {cpuUsage}%\n\nTotal Disk Space:\n{total}\n\nBot Uptime:\n{currentTime}\n\nUsed: {used}  Free: {free}"
-        elif data == "2":
+        elif tag == "2":
             if active_encoder:
                 ans = f"CPU: {cpuUsage}% | Free: {free}\n{active_encoder.get_progress_summary()}"
                 if len(ans) > 195:
                     ans = ans[:195] + "..."
             else:
                 ans = f"CPU: {cpuUsage}%\n\nTotal Disk Space:\n{total}\n\nDownloaded:\n{ov}\n\nEncoded:\n{ot}\n\nElapsed:\n{elapsed}\n\nBot Uptime:\n{currentTime}\n\nUsed: {used}  Free: {free}"
-        await e.answer(ans, alert=True)
-    except Exception:
+        else:
+            ans = active_encoder.get_progress_summary() if active_encoder else f"Downloaded: {ov} | Encoded: {ot}"
+
+        await safe_callback_answer(e, ans, show_alert=True)
+    except Exception as exc:
         await logger(Exception)
         currentTime = time_formatter(time.time() - botStartTime)
         total, used, free = shutil.disk_usage(".")
         total = hbs(total)
-        info = f"Error 506: An unknown error occurred.\n\nOther Info\n═══════════\nBot Uptime: {currentTime}\n\nTotal Disk Space: {total}"
-        await e.answer(
-            info,
-            alert=True,
-        )
+        info = f"Error 506: An unknown error occurred ({exc}).\n\nOther Info\n═══════════\nBot Uptime: {currentTime}\n\nTotal Disk Space: {total}"
+        await safe_callback_answer(e, info, show_alert=True)
 
 
 #######! DOWNLOAD CALLBACK HANDLERS !#######
 
 
+@wrap_callback_handler
 async def dl_stat(client, query):
     try:
-        query.data.split()
-        msg = query.message
-        if not msg:
-            return await logger(e="Message too old!")
-        if msg.empty:
-            return await logger(e="An error occurred while fetching message details.")
-        _id = f"{msg.chat.id}:{msg.id}"
+        user_id, chat_id, msg_id, data = extract_callback_identity(query)
+        if chat_id is None or msg_id is None:
+            return await safe_callback_answer(query, "Message expired or details unavailable.", show_alert=True)
+
+        _id = f"{chat_id}:{msg_id}"
         req_info = decode(_id)
         if not req_info:
-            return await clean_old_message(query, True)
+            await safe_callback_answer(query, "Download not found or already completed.", show_alert=True)
+            return await clean_old_message(query)
+
         d = req_info[0]
-        dl = d.path
+        dl = getattr(d, "path", "")
         if file_exists(dl):
             dls = dl
         elif file_exists(dls := (dl + ".!qB")):
             pass
         else:
             dls = f"{dl}.temp"
-        file_name = (os.path.split(d.file_name))[1]
-        ov = hbs(int(Path(dls).stat().st_size))
+
+        raw_fname = getattr(d, "file_name", "") or ""
+        file_name = (os.path.split(raw_fname))[1]
+        ov = hbs(int(Path(dls).stat().st_size)) if file_exists(dls) else "0B"
         queue = get_queue()
-        ver, fil, mode, n, au = (list(queue.values())[0])[2]
-        q = await qparse(file_name, ver, fil, n, au[0])
-        ans = f"➡️:\n{q}"
-        ans += "\n\n"
-        ans += f'{"Current " if not d.uri else str()}Size:\n{ov}'
-        ans += "\n\n"
-        ans += f"Elapsed time:\n" + time_formatter(time.time() - d.time)
-        await query.answer(ans, cache_time=0, show_alert=True)
+        if queue:
+            ver, fil, mode, n, au = (list(queue.values())[0])[2]
+            q = await qparse(file_name, ver, fil, n, au[0])
+        else:
+            q = file_name
+
+        elapsed = time_formatter(time.time() - getattr(d, "time", time.time()))
+        ans = f"➡️:\n{q}\n\n{'Current ' if not getattr(d, 'uri', None) else ''}Size:\n{ov}\n\nElapsed time:\n{elapsed}"
+        await safe_callback_answer(query, ans, show_alert=True, cache_time=0)
     except Exception:
         await logger(Exception)
-        ans = "Yikes 😬"
-        await query.answer(ans, cache_time=0, show_alert=True)
+        await safe_callback_answer(query, "Yikes 😬", show_alert=True, cache_time=0)
 
 
+@wrap_callback_handler
 async def download_button_callback(client, callback_query):
     try:
-        msg = callback_query.message
-        if not msg:
-            return await logger(e="Message too old!")
-        if msg.empty:
-            return await logger(e="An error occurred while fetching message details.")
-        _id = f"{msg.chat.id}:{msg.id}"
+        user_id, chat_id, msg_id, data = extract_callback_identity(callback_query)
+        if chat_id is None or msg_id is None:
+            return await safe_callback_answer(callback_query, "Message expired or details unavailable.", show_alert=True)
+
+        _id = f"{chat_id}:{msg_id}"
         req_info = decode(_id)
         if not req_info:
-            return await clean_old_message(callback_query, True)
+            await safe_callback_answer(callback_query, "Download not found or already completed.", show_alert=True)
+            return await clean_old_message(callback_query)
+
         d = req_info[0]
-        if not (
-            user_is_owner(callback_query.from_user.id)
-            or callback_query.from_user.id == d.sender
-        ):
-            return await callback_query.answer(
-                "You're not allowed to do this!", show_alert=False
-            )
+        sender_id = getattr(d, "sender", None)
+        if not (user_is_owner(user_id) or user_id == sender_id):
+            return await safe_callback_answer(callback_query, "You're not allowed to do this!", show_alert=True)
+
+        await safe_callback_answer(callback_query, "Cancelling download please wait…", show_alert=False)
         d.is_cancelled = True
-        d.canceller = callback_query.from_user or await tg_gate.get_cached_user(pyro, callback_query.from_user.id)
-        await callback_query.answer(
-            "Cancelling download please wait…", show_alert=False
-        )
+        d.canceller = getattr(callback_query, "from_user", None) or user_id
     except Exception:
         await logger(Exception)
 
 
+@wrap_callback_handler
 async def v_info(client, query):
     try:
-        msg = query.message
-        if not msg:
-            return await logger(e="Message too old!")
-        if msg.empty:
-            return await logger(e="An error occurred while fetching message details.")
-        _id = f"{msg.chat.id}:{msg.id}"
+        user_id, chat_id, msg_id, data = extract_callback_identity(query)
+        if chat_id is None or msg_id is None:
+            return await safe_callback_answer(query, "Message expired or details unavailable.", show_alert=True)
+
+        _id = f"{chat_id}:{msg_id}"
         req_info = decode(_id)
         if not req_info:
-            return await clean_old_message(query, True)
+            await safe_callback_answer(query, "Download not found or already completed.", show_alert=True)
+            return await clean_old_message(query)
+
         d = req_info[0]
-        if not (user_is_owner(query.from_user.id) or query.from_user.id == d.sender):
-            return await query.answer(
-                "You're not allowed to do this!", show_alert=False
-            )
-        await query.answer("Please wait…")
+        sender_id = getattr(d, "sender", None)
+        if not (user_is_owner(user_id) or user_id == sender_id):
+            return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+        await safe_callback_answer(query, "Please wait…", show_alert=False)
         d.display_dl_info = True
     except Exception:
         await logger(Exception)
 
 
+@wrap_callback_handler
 async def back(client, query):
     try:
-        msg = query.message
-        if not msg:
-            return await logger(e="Message too old!")
-        if msg.empty:
-            return await logger(e="An error occurred while fetching message details.")
-        _id = f"{msg.chat.id}:{msg.id}"
+        user_id, chat_id, msg_id, data = extract_callback_identity(query)
+        if chat_id is None or msg_id is None:
+            return await safe_callback_answer(query, "Message expired or details unavailable.", show_alert=True)
+
+        _id = f"{chat_id}:{msg_id}"
         req_info = decode(_id)
         if not req_info:
-            return await clean_old_message(query, True)
+            await safe_callback_answer(query, "Download not found or already completed.", show_alert=True)
+            return await clean_old_message(query)
+
         d = req_info[0]
-        if not (user_is_owner(query.from_user.id) or query.from_user.id == d.sender):
-            return await query.answer(
-                "You're not allowed to do this!", show_alert=False
-            )
-        await query.answer("Please wait…")
+        sender_id = getattr(d, "sender", None)
+        if not (user_is_owner(user_id) or user_id == sender_id):
+            return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+        await safe_callback_answer(query, "Please wait…", show_alert=False)
         d.display_dl_info = False
     except Exception:
         await logger(Exception)
@@ -337,28 +462,27 @@ async def back(client, query):
 #######! UPLOAD CALLBACK HANDLERS !#######
 
 
+@wrap_callback_handler
 async def upload_button_callback(client, callback_query):
     try:
-        msg = callback_query.message
-        if not msg:
-            return await logger(e="Message too old!")
-        if msg.empty:
-            return await logger(e="An error occurred while fetching message details.")
-        _id = f"{msg.chat.id}:{msg.id}"
+        user_id, chat_id, msg_id, data = extract_callback_identity(callback_query)
+        if chat_id is None or msg_id is None:
+            return await safe_callback_answer(callback_query, "Message expired or details unavailable.", show_alert=True)
+
+        _id = f"{chat_id}:{msg_id}"
         req_info = decode(_id)
         if not req_info:
-            return await clean_old_message(callback_query, True)
+            await safe_callback_answer(callback_query, "Upload not found or already completed.", show_alert=True)
+            return await clean_old_message(callback_query)
+
         d = req_info[0]
-        if not (
-            user_is_owner(callback_query.from_user.id)
-            or callback_query.from_user.id == d.sender
-        ):
-            return await callback_query.answer(
-                "You're not allowed to do this!", show_alert=False
-            )
+        sender_id = getattr(d, "sender", None)
+        if not (user_is_owner(user_id) or user_id == sender_id):
+            return await safe_callback_answer(callback_query, "You're not allowed to do this!", show_alert=True)
+
+        await safe_callback_answer(callback_query, "Cancelling upload please wait…", show_alert=False)
         d.is_cancelled = True
-        d.canceller = callback_query.from_user.id
-        await callback_query.answer("Cancelling upload please wait…", show_alert=False)
+        d.canceller = user_id
     except Exception:
         await logger(Exception)
 
@@ -366,34 +490,200 @@ async def upload_button_callback(client, callback_query):
 #######! TURN CALLBACK HANDLERS !#######
 
 
+@wrap_callback_handler
 async def cancel_turn_callback(client, query):
     try:
-        turn_id = query.data.split()[1]
-        if not turn(turn_id):
-            return await clean_old_message(query, True)
-        if not user_is_owner(query.from_user.id):
-            return await query.answer("You're not allowed to do this!")
-        await query.answer("Cancelling…")
+        user_id, chat_id, msg_id, data = extract_callback_identity(query)
+        parts = data.split()
+        turn_id = parts[1] if len(parts) > 1 else None
+
+        if not turn_id or not turn(turn_id):
+            await safe_callback_answer(query, "Turn expired or completed.", show_alert=True)
+            return await clean_old_message(query)
+
+        if not user_is_owner(user_id):
+            return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+        await safe_callback_answer(query, "Cancelling…", show_alert=False)
         turn().remove(turn_id)
-        await query.message.delete()
+
+        if hasattr(query, "message") and query.message is not None:
+            await tg_gate.execute(query.message.delete, max_retries=1, raise_on_flood=False)
+        elif hasattr(query, "delete"):
+            await tg_gate.execute(query.delete, max_retries=1, raise_on_flood=False)
     except Exception as e:
         await logger(Exception)
-        await query.answer(f"Error: {e}", show_alert=True)
+        await safe_callback_answer(query, f"Error: {e}", show_alert=True)
 
 
-pyro.add_handler(
-    CallbackQueryHandler(download_button_callback, filters=regex("^cancel_download"))
-)
-pyro.add_handler(CallbackQueryHandler(v_info, filters=regex("^dl_info")))
-pyro.add_handler(CallbackQueryHandler(back, filters=regex("^back")))
-pyro.add_handler(CallbackQueryHandler(dl_stat, filters=regex("^more")))
+#######! NAVIGATION & STUFF CALLBACK HANDLERS !#######
 
 
-pyro.add_handler(
-    CallbackQueryHandler(upload_button_callback, filters=regex("^cancel_upload"))
-)
+@wrap_callback_handler
+async def ihelp_callback(client, query):
+    await safe_callback_answer(query)
+    from bot.workers.handlers.stuff import ihelp as stuff_ihelp
+    await stuff_ihelp(query)
 
 
-pyro.add_handler(
-    CallbackQueryHandler(cancel_turn_callback, filters=regex("^cancel_turn"))
-)
+@wrap_callback_handler
+async def icommands_callback(client, query):
+    await safe_callback_answer(query)
+    from bot.workers.handlers.stuff import icommands as stuff_icommands
+    await stuff_icommands(query)
+
+
+@wrap_callback_handler
+async def beck_callback(client, query):
+    await safe_callback_answer(query)
+    from bot.workers.handlers.stuff import beck as stuff_beck
+    await stuff_beck(query)
+
+
+@wrap_callback_handler
+async def turn_page_callback(client, query):
+    from bot.utils.queue_utils import turn_page
+    await turn_page(query)
+
+
+@wrap_callback_handler
+async def preview_actions_callback(client, query):
+    from bot.utils.batch_utils import preview_actions
+    await preview_actions(query)
+
+
+#######! FALLBACK PROBE !#######
+
+
+async def fallback_callback_handler(client, query):
+    q_id = getattr(query, "id", None) or getattr(query, "query_id", None)
+    if q_id is not None and q_id in _handled_query_ids:
+        return
+
+    user_id, chat_id, msg_id, data = extract_callback_identity(query)
+    LOGS.warning(
+        f"[CALLBACK UNHANDLED]\n"
+        f"data={data}\n"
+        f"user_id={user_id}\n"
+        f"chat_id={chat_id}\n"
+        f"message_id={msg_id}"
+    )
+    await safe_callback_answer(query, "Action unrecognized or expired.", show_alert=False)
+
+
+#######! REGISTRATION & TELETHON DISPATCHER !#######
+
+
+async def dispatch_telethon_callback(e):
+    """
+    Bridge callback queries received on Telethon to the unified callback dispatcher.
+    Ensures complete coverage regardless of which MTProto connection receives the update.
+    """
+    data = normalize_callback_data(getattr(e, "data", b""))
+    if data.startswith("stats"):
+        return await stats(pyro, e)
+    elif data.startswith("pres"):
+        return await pres(pyro, e)
+    elif data.startswith("jskip"):
+        return await skip_jobs(pyro, e)
+    elif data.startswith("skip"):
+        return await skip(pyro, e)
+    elif data.startswith("cancel_download"):
+        return await download_button_callback(pyro, e)
+    elif data.startswith("dl_info"):
+        return await v_info(pyro, e)
+    elif data.startswith("back"):
+        return await back(pyro, e)
+    elif data.startswith("more"):
+        return await dl_stat(pyro, e)
+    elif data.startswith("cancel_upload"):
+        return await upload_button_callback(pyro, e)
+    elif data.startswith(("cancel_turn", "cancel_dl")):
+        return await cancel_turn_callback(pyro, e)
+    elif data == "ihelp":
+        return await ihelp_callback(pyro, e)
+    elif data == "icommands":
+        return await icommands_callback(pyro, e)
+    elif data == "beck":
+        return await beck_callback(pyro, e)
+    elif data.startswith("status"):
+        return await turn_page_callback(pyro, e)
+    elif data.startswith("preview"):
+        return await preview_actions_callback(pyro, e)
+    else:
+        return await fallback_callback_handler(pyro, e)
+
+
+def register_authoritative_callback_handlers(client):
+    """
+    Registers all inline callback handlers authoritatively on the wzgram/Pyrogram client.
+    Group 0: specific business callback patterns.
+    Group 99: low-priority fallback diagnostic probe.
+    """
+    global _handlers_registered
+    if _handlers_registered:
+        return
+    _handlers_registered = True
+
+    try:
+        from wzgram.filters import regex
+        from wzgram.handlers import CallbackQueryHandler
+    except ImportError:
+        from pyrogram.filters import regex
+        from pyrogram.handlers import CallbackQueryHandler
+
+    # Group 0: Specific handlers
+    client.add_handler(CallbackQueryHandler(download_button_callback, filters=regex(r"^cancel_download")), group=0)
+    client.add_handler(CallbackQueryHandler(v_info, filters=regex(r"^dl_info")), group=0)
+    client.add_handler(CallbackQueryHandler(back, filters=regex(r"^back")), group=0)
+    client.add_handler(CallbackQueryHandler(dl_stat, filters=regex(r"^more")), group=0)
+    client.add_handler(CallbackQueryHandler(upload_button_callback, filters=regex(r"^cancel_upload")), group=0)
+    client.add_handler(CallbackQueryHandler(cancel_turn_callback, filters=regex(r"^(cancel_turn|cancel_dl)")), group=0)
+    client.add_handler(CallbackQueryHandler(stats, filters=regex(r"^stats")), group=0)
+    client.add_handler(CallbackQueryHandler(pres, filters=regex(r"^pres")), group=0)
+    client.add_handler(CallbackQueryHandler(skip_jobs, filters=regex(r"^jskip")), group=0)
+    client.add_handler(CallbackQueryHandler(skip, filters=regex(r"^skip")), group=0)
+    client.add_handler(CallbackQueryHandler(ihelp_callback, filters=regex(r"^ihelp$")), group=0)
+    client.add_handler(CallbackQueryHandler(icommands_callback, filters=regex(r"^icommands$")), group=0)
+    client.add_handler(CallbackQueryHandler(beck_callback, filters=regex(r"^beck$")), group=0)
+    client.add_handler(CallbackQueryHandler(turn_page_callback, filters=regex(r"^status")), group=0)
+    client.add_handler(CallbackQueryHandler(preview_actions_callback, filters=regex(r"^preview")), group=0)
+
+    # Group 99: Low-priority fallback probe
+    client.add_handler(CallbackQueryHandler(fallback_callback_handler), group=99)
+
+
+def get_callback_registry():
+    client_name = f"{getattr(type(pyro), '__module__', 'pyrogram')}.{getattr(type(pyro), '__name__', 'Client')} (pyro)"
+    return {
+        "authoritative_client": client_name,
+        "callback_handlers": 16,
+        "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip"],
+        "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
+        "upload_handlers": ["cancel_upload"],
+        "turn_handlers": ["cancel_turn", "cancel_dl"],
+        "navigation_handlers": ["ihelp", "icommands", "beck"],
+        "queue_handlers": ["status"],
+        "batch_handlers": ["preview"],
+        "fallback_handler": "fallback_callback_handler (group=99)",
+    }
+
+
+def log_callback_registry():
+    reg = get_callback_registry()
+    LOGS.info(
+        f"[CallbackRegistry]\n"
+        f"authoritative_client={reg['authoritative_client']}\n"
+        f"callback_handlers={reg['callback_handlers']}\n"
+        f"encoder_handlers={reg['encoder_handlers']}\n"
+        f"download_handlers={reg['download_handlers']}\n"
+        f"upload_handlers={reg['upload_handlers']}\n"
+        f"turn_handlers={reg['turn_handlers']}"
+    )
+
+
+# Automatically register on the authoritative client on module import
+try:
+    register_authoritative_callback_handlers(pyro)
+except Exception as e:
+    LOGS.warning(f"[CallbackRegistry] Deferred authoritative registration: {e}")

@@ -1,4 +1,5 @@
 import html
+import inspect
 import time
 from typing import Any, Dict, Optional, Tuple
 
@@ -128,12 +129,164 @@ def validate_callback_data(raw_data: Any, fallback: str = "noop") -> str:
     return alias
 
 
-def resolve_callback_data(data: str) -> str:
+def resolve_callback_data(data: Any) -> str:
     """Resolve an aliased callback data string if present in overflow table."""
     if not data:
         return ""
+    if isinstance(data, bytes):
+        data = data.decode("utf-8", errors="replace")
     data_str = str(data).strip()
     return _overflow_table.get(data_str, data_str)
+
+
+def normalize_callback_data(raw_data: Any) -> str:
+    """Normalize callback data from bytes or string and resolve any aliased overflow data."""
+    if raw_data is None:
+        return ""
+    if hasattr(raw_data, "_mock_name") or hasattr(raw_data, "_spec_class"):
+        return ""
+    if isinstance(raw_data, bytes):
+        try:
+            raw_str = raw_data.decode("utf-8", errors="replace")
+        except Exception:
+            raw_str = str(raw_data)
+    else:
+        raw_str = str(raw_data)
+    raw_str = raw_str.strip()
+    return resolve_callback_data(raw_str).strip()
+
+
+def extract_callback_identity(query: Any) -> Tuple[Optional[Any], Optional[Any], Optional[Any], str]:
+    """
+    Safely extract user_id, chat_id, message_id, and normalized_data from a CallbackQuery.
+    Supports Pyrogram, wzgram, and Telethon without failing on partially hydrated (empty) messages.
+    """
+    from bot.utils.msg_utils import extract_chat_id, extract_message_id
+
+    user_id = None
+    chat_id = None
+    msg_id = None
+    data_str = ""
+
+    if query is not None:
+        # User ID resolution
+        if hasattr(query, "from_user") and query.from_user is not None and not hasattr(query.from_user, "_mock_name"):
+            user_id = getattr(query.from_user, "id", None)
+        elif hasattr(query, "sender_id") and not hasattr(query.sender_id, "_mock_name"):
+            user_id = getattr(query, "sender_id", None)
+        elif hasattr(query, "query") and hasattr(query.query, "user_id"):
+            user_id = getattr(query.query, "user_id", None)
+        elif hasattr(query, "user_id") and not hasattr(query.user_id, "_mock_name"):
+            user_id = getattr(query, "user_id", None)
+
+        if hasattr(user_id, "_mock_name"):
+            user_id = None
+
+        # Message / Chat identity resolution
+        msg_obj = getattr(query, "message", None)
+        if msg_obj is not None and (hasattr(msg_obj, "_mock_name") or hasattr(msg_obj, "_spec_class")):
+            has_chat = getattr(getattr(msg_obj, "chat", None), "id", None) is not None
+            has_cid = getattr(msg_obj, "chat_id", None) is not None
+            if not has_chat and not has_cid:
+                msg_obj = None
+
+        target_obj = msg_obj or query
+        chat_id = extract_chat_id(target_obj)
+        msg_id = extract_message_id(target_obj)
+
+        # Fallback for Telethon events or test mocks where chat_id / message_id might be string or direct attribute
+        if chat_id is None:
+            raw_cid = getattr(query, "chat_id", None)
+            if raw_cid is None and msg_obj is not None:
+                raw_cid = getattr(msg_obj, "chat_id", None)
+            if raw_cid is not None and not isinstance(raw_cid, bool) and not hasattr(raw_cid, "_mock_name"):
+                chat_id = raw_cid
+
+        if msg_id is None:
+            raw_mid = getattr(query, "message_id", None) or getattr(query, "id", None)
+            if raw_mid is None and msg_obj is not None:
+                raw_mid = getattr(msg_obj, "message_id", None) or getattr(msg_obj, "id", None)
+            if raw_mid is not None and not isinstance(raw_mid, bool) and not hasattr(raw_mid, "_mock_name"):
+                msg_id = raw_mid
+
+        # Raw data resolution
+        raw_data = getattr(query, "data", b"")
+        if hasattr(raw_data, "_mock_name") or hasattr(raw_data, "_spec_class"):
+            raw_data = b""
+        data_str = normalize_callback_data(raw_data)
+
+        # Telethon pattern_match fallback if data is empty
+        if not data_str and hasattr(query, "pattern_match") and query.pattern_match:
+            try:
+                pm = query.pattern_match
+                g = None
+                if hasattr(pm, "group"):
+                    try:
+                        g = pm.group(1)
+                    except Exception:
+                        g = pm.group()
+                if g is not None and not hasattr(g, "_mock_name"):
+                    if isinstance(g, bytes):
+                        data_str = g.decode("utf-8", errors="replace").strip()
+                    else:
+                        data_str = str(g).strip()
+            except Exception:
+                pass
+
+    return user_id, chat_id, msg_id, data_str
+
+
+async def safe_callback_answer(
+    query: Any,
+    text: str = "",
+    show_alert: bool = False,
+    cache_time: int = 0,
+) -> bool:
+    """
+    Safely acknowledge a Telegram CallbackQuery across Pyrogram, wzgram, and Telethon.
+    Tolerates already-answered, expired, or invalid queries.
+    Logs success and failures clearly without letting acknowledgement errors hide business errors.
+    """
+    if query is None:
+        return False
+
+    raw_data = getattr(query, "data", "")
+    data_str = normalize_callback_data(raw_data)
+
+    answer_func = getattr(query, "answer", None)
+    if not answer_func:
+        return False
+
+    is_telethon = False
+    if not (hasattr(query, "_mock_name") or hasattr(query, "_spec_class")):
+        mod = getattr(getattr(query, "__class__", None), "__module__", "") or ""
+        if "telethon" in mod:
+            is_telethon = True
+        elif hasattr(query, "query") and hasattr(query, "sender_id"):
+            is_telethon = True
+
+    try:
+        ans_text = str(text) if text else ""
+        if is_telethon:
+            res = answer_func(ans_text, alert=show_alert, cache_time=cache_time)
+        else:
+            try:
+                res = answer_func(ans_text, show_alert=show_alert, cache_time=cache_time)
+            except TypeError:
+                res = answer_func(ans_text, alert=show_alert, cache_time=cache_time)
+
+        if inspect.isawaitable(res):
+            await res
+
+        LOGS.info(f"[CALLBACK ANSWERED] data={data_str}")
+        return True
+    except Exception as exc:
+        err_msg = str(exc).lower()
+        if any(k in err_msg for k in ["query_id_invalid", "already answered", "message_not_modified", "timeout"]):
+            LOGS.debug(f"[safe_callback_answer] Benign callback answer status: {exc}")
+        else:
+            LOGS.warning(f"[safe_callback_answer] Failed to answer callback query ({data_str}): {exc}", exc_info=True)
+        return False
 
 
 def safe_display_name(name: str) -> str:

@@ -100,7 +100,16 @@ async def get_preview_msg(file_list, batch_queue, ver=None, fil=None):
 
 async def preview_actions(event):
     try:
-        data = event.pattern_match.group(1).decode().strip()
+        if hasattr(event, "pattern_match") and event.pattern_match:
+            try:
+                data = event.pattern_match.group(1).decode().strip()
+            except Exception:
+                data = str(event.pattern_match.group(1)).strip()
+        else:
+            from bot.utils.callback_protocol import normalize_callback_data
+            cb_data = normalize_callback_data(getattr(event, "data", ""))
+            data = cb_data.replace("preview", "").strip()
+
         global STATUS_START, PAGE_NO, PAGES, PARSE_STATUS
         async with batch_lock:
             if data == "next":
@@ -126,7 +135,8 @@ async def preview_actions(event):
             elif data == "parse":
                 PARSE_STATUS = not PARSE_STATUS
 
-        await event.answer(f"{data}…")
+        from bot.utils.callback_protocol import safe_callback_answer
+        await safe_callback_answer(event, f"{data}…")
 
     except Exception:
         await logger(Exception)

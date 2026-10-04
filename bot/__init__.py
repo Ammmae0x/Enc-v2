@@ -48,15 +48,17 @@ import aiohttp
 from html_telegraph_poster import TelegraphPoster
 from html_telegraph_poster import errors as telegraph_errors
 try:
-    from wzgram import Client
+    from wzgram import Client, filters
     from wzgram import errors as pyro_errors
     from wzgram import utils as pyro_utils
-    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.handlers import CallbackQueryHandler
+    from wzgram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 except ImportError:
-    from pyrogram import Client
+    from pyrogram import Client, filters
     from pyrogram import errors as pyro_errors
     from pyrogram import utils as pyro_utils
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from pyrogram.handlers import CallbackQueryHandler
+    from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 from telethon import Button, TelegramClient, errors, events, functions, types
 from telethon.sessions import StringSession
 from telethon.utils import pack_bot_file_id

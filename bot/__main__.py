@@ -21,7 +21,16 @@ from pyrogram import filters
 from . import LOGS, conf, events, pyro, re, tele
 from .startup.after import on_startup
 from .utils.msg_utils import event_handler
-from .workers.handlers.e_callbacks import dl_stat, pres, skip, skip_jobs, stats
+from .workers.handlers.e_callbacks import (
+    dispatch_telethon_callback,
+    dl_stat,
+    log_callback_registry,
+    pres,
+    register_authoritative_callback_handlers,
+    skip,
+    skip_jobs,
+    stats,
+)
 from .workers.handlers.manage import (
     allowgroupenc,
     auto_rename,
@@ -250,53 +259,14 @@ async def _(e):
     await event_handler(e, rss_handler, require_args=True)
 
 
-######## Callbacks #########
+######## Authoritative Callbacks #########
+
+register_authoritative_callback_handlers(pyro)
 
 
-@tele.on(events.callbackquery.CallbackQuery(data=re.compile(b"stats(.*)")))
+@tele.on(events.callbackquery.CallbackQuery())
 async def _(e):
-    await stats(e)
-
-
-@tele.on(events.callbackquery.CallbackQuery(data=re.compile(b"pres(.*)")))
-async def _(e):
-    await pres(e)
-
-
-@tele.on(events.callbackquery.CallbackQuery(data=re.compile(b"skip(.*)")))
-async def _(e):
-    await skip(e)
-
-
-@tele.on(events.callbackquery.CallbackQuery(data=re.compile(b"jskip(.*)")))
-async def _(e):
-    await skip_jobs(e)
-
-
-@tele.on(events.callbackquery.CallbackQuery(data=re.compile(b"dl_stat(.*)")))
-async def _(e):
-    await dl_stat(e)
-
-
-@tele.on(events.callbackquery.CallbackQuery(data=re.compile(b"cancel_dl(.*)")))
-async def _(e):
-    from .workers.handlers.e_callbacks import cancel_turn_callback as cancel_dl
-    await cancel_dl(e)
-
-
-@tele.on(events.callbackquery.CallbackQuery(data=re.compile("ihelp")))
-async def _(e):
-    await ihelp(e)
-
-
-@tele.on(events.callbackquery.CallbackQuery(data=re.compile("icommands")))
-async def _(e):
-    await icommands(e)
-
-
-@tele.on(events.callbackquery.CallbackQuery(data=re.compile("beck")))
-async def _(e):
-    await beck(e)
+    await dispatch_telethon_callback(e)
 
 
 ########## Direct ###########
@@ -430,6 +400,7 @@ async def _(pyro, message):
 ########### Start ############
 
 LOGS.info(f"{me.first_name} has started.")
+log_callback_registry()
 with tele:
     tele.loop.run_until_complete(on_startup())
     tele.loop.run_forever()

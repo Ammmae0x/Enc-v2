@@ -269,20 +269,23 @@ def waiting_for_turn():
     return turn() and len(turn()) > 1
 
 
-async def clean_old_message(e, pyro=False):
-    try:
-        await tg_gate.execute(e.answer, "⛔ Old button.  Removing…", max_retries=1, max_wait=3.0, raise_on_flood=False, priority=tg_gate.PRIORITY_HIGH)
-    except Exception:
-        pass
-    await asyncio.sleep(5)
-    try:
-        if not pyro:
-            await tg_gate.execute(e.delete, max_retries=1, raise_on_flood=False)
-        else:
-            await tg_gate.execute(e.message.delete, max_retries=1, raise_on_flood=False)
-    except Exception:
-        pass
+async def clean_old_message(e, pyro=None):
+    from bot.utils.callback_protocol import safe_callback_answer
+    await safe_callback_answer(e, "⛔ Old button. Removing…", show_alert=False)
+
+    async def _async_delete():
+        await asyncio.sleep(2)
+        try:
+            if hasattr(e, "message") and e.message is not None:
+                await tg_gate.execute(e.message.delete, max_retries=1, raise_on_flood=False)
+            elif hasattr(e, "delete"):
+                await tg_gate.execute(e.delete, max_retries=1, raise_on_flood=False)
+        except Exception:
+            pass
+
+    asyncio.create_task(_async_delete())
     return
+
 
 
 async def try_delete(msg):

@@ -148,7 +148,16 @@ async def get_queue_msg():
 
 async def turn_page(event):
     try:
-        data = event.pattern_match.group(1).decode().strip()
+        if hasattr(event, "pattern_match") and event.pattern_match:
+            try:
+                data = event.pattern_match.group(1).decode().strip()
+            except Exception:
+                data = str(event.pattern_match.group(1)).strip()
+        else:
+            from bot.utils.callback_protocol import normalize_callback_data
+            cb_data = normalize_callback_data(getattr(event, "data", ""))
+            data = cb_data.replace("status", "").strip()
+
         global STATUS_START, PAGE_NO, PAGES
         async with queue_lock:
             if data == "next":
@@ -166,7 +175,8 @@ async def turn_page(event):
                     STATUS_START -= STATUS_LIMIT
                     PAGE_NO -= 1
 
-        await event.answer(f"{data}…")
+        from bot.utils.callback_protocol import safe_callback_answer
+        await safe_callback_answer(event, f"{data}…")
 
     except Exception:
         await logger(Exception)

@@ -528,7 +528,6 @@ async def test_res06_multipass_retry_cancel_exhaust_and_isolation(tmp_path, monk
         (tmp_path / ffmpeg_file2).write_text(f"ffmpeg -i {{}} -c:v {p2_codec} {{}} -y\n", encoding="utf-8")
 
     def _run_patches(dl_factory, enc_factory, upload_side_effect, q_key):
-        src_msg = MagicMock(empty=False, media="video")
         return [
             patch("bot.workers.auto.transcode.get_next_processable_job", side_effect=lambda q: (q_key, q[q_key]) if q_key in q else (None, None)),
             patch("bot.workers.auto.transcode.get_var", return_value=False),
@@ -734,3 +733,319 @@ async def test_res06_multipass_retry_cancel_exhaust_and_isolation(tmp_path, monk
         transcode._job_attempts.clear()
         _bot.queue.clear()
         dl_helpers.cancel_prefetch(force=True)
+
+
+# ---------------------------------------------------------------------------
+# STAGE D — RES-08..RES-11: Operational Reliability & Hygiene
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_res08_rss_locking_timeout_pause_release_and_rss_sub_flag():
+    """RSS uses ClientTimeout, deep snapshots, releases rss pause on failure, survives del_rss, and parses -r."""
+    from bot.utils import rss_utils
+
+    # 1. get_html configures explicit aiohttp ClientTimeout
+    captured_timeouts = []
+
+    class _FakeResp:
+        async def text(self):
+            return "<rss/>"
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+
+    class _FakeSession:
+        def __init__(self, *a, **kw):
+            captured_timeouts.append(kw.get("timeout"))
+
+        def get(self, url):
+            return _FakeResp()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+
+    with patch("bot.utils.bot_utils.ClientSession", _FakeSession):
+        assert await bot_utils.get_html("https://example.com/feed", timeout=15.0) == "<rss/>"
+    assert len(captured_timeouts) == 1 and captured_timeouts[0].total == 15.0
+
+    # 2. rss_monitor releases "rss" pause in finally even when interrupted & handles concurrent del_rss
+    _bot.rss_dict.clear()
+    _bot.rss_dict["Show"] = {
+        "link": "https://example.com/rss",
+        "last_feed": "https://example.com/old",
+        "last_title": "Old",
+        "chat": [None],
+        "command": "/l",
+        "direct": False,
+        "inf": [],
+        "exf": [],
+        "paused": False,
+        "allow_rss_spam": True,
+    }
+    _bot.rss_ran_once = True
+
+    async def delete_mid_fetch(link):
+        async with manage.rss_dict_lock:
+            _bot.rss_dict.pop("Show", None)
+        return "<rss/>"
+
+    fake_feed = SimpleNamespace(entries=[{"title": "Show - 05", "link": "https://example.com/5"}])
+    with patch.object(manage.conf, "RSS_CHAT", "-100123"), \
+         patch("bot.utils.rss_utils.get_html", side_effect=delete_mid_fetch), \
+         patch("bot.utils.rss_utils.feedparse", return_value=fake_feed), \
+         patch("bot.utils.rss_utils.send_rss", AsyncMock(return_value=None)), \
+         patch("bot.utils.rss_utils.save2db2", AsyncMock()) as mock_save, \
+         patch("bot.utils.rss_utils.asyncio.sleep", AsyncMock()):
+        await rss_utils.rss_monitor()
+    assert "rss" not in _bot.paused
+    assert mock_save.await_count == 0
+
+    # Also release pause if RuntimeError escapes inner handling (e.g. BaseException / send error)
+    _bot.rss_dict["Show2"] = {
+        "link": "https://example.com/rss2",
+        "last_feed": "old",
+        "last_title": "old",
+        "chat": [None],
+        "command": "/l",
+        "direct": False,
+        "inf": [],
+        "exf": [],
+        "paused": False,
+    }
+    with patch.object(manage.conf, "RSS_CHAT", "-100123"), \
+         patch("bot.utils.rss_utils.get_html", AsyncMock(side_effect=asyncio.CancelledError())), \
+         patch("bot.utils.rss_utils.scheduler"):
+        with pytest.raises(asyncio.CancelledError):
+            await rss_utils.rss_monitor()
+    assert "rss" not in _bot.paused
+
+    # 3. manage.rss_sub recognizes -r (instead of broken -s)
+    _bot.rss_dict.clear()
+    ev_sub = MagicMock(sender_id=123456789, chat=SimpleNamespace(id=-1001), reply=AsyncMock())
+    sub_feed = SimpleNamespace(
+        feed=SimpleNamespace(title="MyFeed"),
+        entries=[{"title": "Ep 1", "link": "https://example.com/ep1", "links": [{"href": "a"}, {"href": "https://example.com/ep1"}]}],
+    )
+    with patch("bot.workers.handlers.manage.get_html", AsyncMock(return_value="<rss/>")), \
+         patch("bot.workers.handlers.manage.feedparse", return_value=sub_feed), \
+         patch("bot.workers.handlers.manage.save2db2", AsyncMock()), \
+         patch("bot.workers.handlers.manage.avoid_flood", AsyncMock()), \
+         patch("bot.workers.handlers.manage.logger", AsyncMock()), \
+         patch("bot.workers.handlers.manage.scheduler") as m_sched:
+        m_sched.state = 0
+        m_sched.running = True
+        await manage.rss_sub(ev_sub, "-t MyFeed -c /l -r https://example.com/rss", None)
+    assert "MyFeed" in _bot.rss_dict
+    assert _bot.rss_dict["MyFeed"]["paused"] is False
+    _bot.rss_dict.clear()
+
+
+@pytest.mark.asyncio
+async def test_res09_tg_gate_copy_task_tracking_and_prefetch_race(tmp_path):
+    """copy() calls route via tg_gate; background tasks are tracked; stale download2 never clobbers _bot.cached."""
+    from bot.startup.before import EnTimer
+    from bot.utils import rss_utils
+    from bot.workers.downloaders import dl_helpers
+    from bot.workers.uploaders import dump
+
+    # 1. fc_forward routes copy through tg_gate
+    msg_fwd = MagicMock()
+    msg_fwd.from_user = SimpleNamespace(id=123456789)
+    msg_fwd.reply = AsyncMock()
+    msg_fwd.reply_to_message = MagicMock()
+    msg_fwd.reply_to_message.copy = AsyncMock()
+    with patch.object(manage.conf, "FCHANNEL", -100777), \
+         patch("bot.workers.handlers.manage.tg_gate.execute", AsyncMock()) as mock_gate:
+        await manage.fc_forward(msg_fwd, None, None)
+    assert mock_gate.await_count == 1
+    assert mock_gate.await_args.args[0] == msg_fwd.reply_to_message.copy
+
+    # 2. dumpdl routes reply/copy via tg_gate
+    src_f = tmp_path / "sample.mkv"
+    src_f.write_bytes(b"data")
+    (tmp_path / "dump").mkdir(exist_ok=True)
+    orig_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        fake_up = MagicMock()
+        fake_up.start = AsyncMock(return_value=MagicMock(copy=AsyncMock()))
+        fake_up.is_cancelled = False
+        fake_reply = MagicMock(chat=SimpleNamespace(id=-1001), id=99, copy=AsyncMock())
+        with patch.object(dump.conf, "DUMP_CHANNEL", 0), \
+             patch.object(dump.conf, "LOG_CHANNEL", -100888), \
+             patch("bot.workers.uploaders.dump.parse_dl", AsyncMock(return_value="info")), \
+             patch("bot.workers.uploaders.dump.uploader", return_value=fake_up), \
+             patch("bot.workers.uploaders.dump.edit_message", AsyncMock(return_value=fake_reply)), \
+             patch("bot.workers.uploaders.dump.asyncio.sleep", AsyncMock()), \
+             patch("bot.workers.uploaders.dump.tg_gate.execute", AsyncMock(return_value=fake_reply)) as m_dump_gate:
+            await dump.dumpdl(str(src_f), "sample.mkv", None, 123, MagicMock(reply=AsyncMock()))
+        copied_fns = [c.args[0] for c in m_dump_gate.await_args_list]
+        assert fake_reply.copy in copied_fns
+    finally:
+        os.chdir(orig_cwd)
+
+    # 3. EnTimer & fake_event_handler track created tasks in _BACKGROUND_TASKS
+    timer_obj = EnTimer()
+    await timer_obj.start()
+    try:
+        assert timer_obj._task in bot_utils._BACKGROUND_TASKS
+    finally:
+        timer_obj._task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await timer_obj._task
+
+    fake_ev = SimpleNamespace(text="/l https://example.com/v")
+    with patch("bot.utils.rss_utils.enleech", AsyncMock()), \
+         patch("bot.utils.rss_utils.asyncio.sleep", AsyncMock()), \
+         patch("bot.utils.rss_utils.track_background_task", wraps=bot_utils.track_background_task) as m_track:
+        await rss_utils.fake_event_handler(fake_ev)
+    assert m_track.call_count == 1
+    await asyncio.sleep(0)
+
+    # 4. Stale download2 cancellation must NOT overwrite newer prefetch _bot.cached
+    dl_helpers.cancel_prefetch(force=True)
+    gate1 = asyncio.Event()
+    call_n = 0
+
+    async def slow_or_fast_dl(**kwargs):
+        nonlocal call_n
+        call_n += 1
+        fname = kwargs["file_name"]
+        if call_n == 1:
+            try:
+                await gate1.wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.03)
+                raise
+        else:
+            with open(fname, "wb") as f:
+                f.write(b"ok")
+            return fname
+
+    p1 = str(tmp_path / "pf1.mkv")
+    p2 = str(tmp_path / "pf2.mkv")
+    try:
+        with patch("bot.workers.downloaders.dl_helpers.pyro.download_media", side_effect=slow_or_fast_dl), \
+             patch("bot.workers.downloaders.dl_helpers.tg_gate.media_download_slot", return_value=contextlib_null_async_cm()):
+            t1 = await dl_helpers.download2(p1, "F1", target_qid=(1, 1))
+            await asyncio.sleep(0.01)
+            dl_helpers.cancel_prefetch(target_qid=(1, 1))
+            t2 = await dl_helpers.download2(p2, "F2", target_qid=(1, 2))
+            await t2
+            assert _bot.cached is True
+            try:
+                await t1
+            except asyncio.CancelledError:
+                pass
+            # Late t1 cleanup MUST NOT clobber _bot.cached from t2!
+            assert _bot.cached is True
+    finally:
+        dl_helpers.cancel_prefetch(force=True)
+
+
+def contextlib_null_async_cm():
+    class _NullAsyncCM:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+    return _NullAsyncCM()
+
+
+@pytest.mark.asyncio
+async def test_res10_safe_join_metadata_na_clean_batch_edit_queue_and_pillow(tmp_path):
+    """safe_join_under rejects base dir itself; get_video_metadata handles N/A; clean_batch atomic; -da disables anilist."""
+    from pathlib import Path
+    from bot.utils import batch_utils, os_utils
+
+    # 1. safe_join_under rejects base dir itself
+    for same_cand in ("downloads", "downloads/", ".", "./", ""):
+        with pytest.raises(ValueError):
+            os_utils.safe_join_under("downloads", same_cand)
+    assert os_utils.safe_join_under("downloads", "downloads/file.mkv") == "downloads/file.mkv"
+
+    # 2. get_video_metadata falls back from format.duration="N/A" to stream duration & handles N/A width/height
+    vid = tmp_path / "na.mkv"
+    vid.write_bytes(b"\x00" * 100)
+    probe_json = '{"format": {"duration": "N/A"}, "streams": [{"codec_type": "video", "duration": "95.4", "width": "N/A", "height": "720"}]}'
+    with patch("bot.utils.os_utils.enshell", AsyncMock(return_value=(None, probe_json, ""))):
+        dur, w, h = await os_utils.get_video_metadata(str(vid))
+    assert dur == 95
+    assert w == 0 and h == 720
+
+    # 3. clean_batch handles missing key atomically under lock without KeyError
+    _bot.batch_queue.clear()
+    await batch_utils.clean_batch(key=(999, 999))  # Must not raise KeyError
+
+    # 4. edit_queue -da disables anilist (anilist=False), whereas -a -da keeps -a priority (True)
+    _bot.queue.clear()
+    qk = (-1001, 50)
+    _bot.queue[qk] = ["item.mkv", (123456789, None), (None, None, ("tg", "None"), None, (True, None))]
+    ev_ed = MagicMock(sender_id=123456789, reply=AsyncMock())
+    with patch("bot.workers.handlers.queue.save2db", AsyncMock()):
+        await queue_handler.edit_queue(ev_ed, "-e 0 -da", None)
+        assert _bot.queue[qk][2][4][0] is False
+        await queue_handler.edit_queue(ev_ed, "-e 0 -a -da", None)
+        assert _bot.queue[qk][2][4][0] is True
+    _bot.queue.clear()
+
+    # 5. Pillow declared in requirements.txt and PIL importable
+    req_text = Path("requirements.txt").read_text(encoding="utf-8")
+    assert "pillow" in req_text.lower()
+    assert Image is not None
+
+
+@pytest.mark.asyncio
+async def test_res11_async_status_prune_edits_and_en_upload_ctrl_cleanup(tmp_path):
+    """/status avoids shell=True & blocks cpu via thread; progress dict prunes; en_upload cleans ctrl panel on cancel."""
+    from bot.workers.downloaders import dl_helpers
+
+    # 1. /status uses asyncio.create_subprocess_exec & sync_to_async(psutil.cpu_percent)
+    ev_st = MagicMock(sender_id=123456789, reply=AsyncMock())
+    fake_proc = MagicMock(returncode=0)
+    fake_proc.communicate = AsyncMock(return_value=(b"2026-11-16 || 1 hour ago", b""))
+    with patch("bot.workers.handlers.stuff.os.path.exists", return_value=True), \
+         patch("bot.workers.handlers.stuff.asyncio.create_subprocess_exec", AsyncMock(return_value=fake_proc)) as m_exec, \
+         patch("bot.workers.handlers.stuff.psutil.cpu_percent", return_value=12.5) as m_cpu, \
+         patch("bot.workers.handlers.stuff.sync_to_async", wraps=bot_utils.sync_to_async) as m_s2a:
+        await stuff.status(ev_st, None, None)
+    assert m_exec.await_count == 1
+    assert any(call.args and call.args[0] is m_cpu for call in m_s2a.call_args_list)
+    assert "2026-11-16 || 1 hour ago" in ev_st.reply.await_args.args[0]
+
+    # 2. _last_message_edits is bounded/pruned on progress updates
+    dl_helpers._last_message_edits.clear()
+    for i in range(dl_helpers._MAX_LAST_EDIT_ENTRIES + 25):
+        dl_helpers._last_message_edits[i] = 1.0
+    fake_msg = MagicMock(photo=False, edit_text=AsyncMock())
+    with patch("bot.workers.downloaders.dl_helpers.tg_gate.execute", AsyncMock()):
+        await dl_helpers.progress_for_pyrogram(50, 100, MagicMock(), "dl", fake_msg, start=0.0)
+    assert len(dl_helpers._last_message_edits) <= dl_helpers._MAX_LAST_EDIT_ENTRIES
+    dl_helpers._last_message_edits.clear()
+
+    # 3. en_upload deletes folder ctrl panel and clears callback registry when cancelled mid-folder
+    up_dir = tmp_path / "folder_up"
+    up_dir.mkdir()
+    (up_dir / "a.mkv").write_bytes(b"video")
+    ctrl_msg = MagicMock(chat=SimpleNamespace(id=-1002), id=77, delete=AsyncMock())
+    ev_up = MagicMock(sender_id=123456789, chat_id=-1002, id=10, reply_to=None, reply=AsyncMock(return_value=ctrl_msg))
+    orig_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        bot_utils.u_cancelled().append("-1002:77")
+        with patch("bot.workers.handlers.rebut.edit_message", AsyncMock()), \
+             patch("bot.workers.handlers.rebut.reply_message", AsyncMock()), \
+             patch("bot.workers.handlers.rebut.tg_gate.execute", AsyncMock()) as m_ctrl_gate:
+            await rebut.en_upload(ev_up, "folder_up", MagicMock(get_messages=AsyncMock(return_value=ev_up)))
+        assert bot_utils.decode("-1002:77") is None
+        assert "-1002:77" not in bot_utils.u_cancelled()
+        assert any(c.args[0] == ctrl_msg.delete for c in m_ctrl_gate.await_args_list)
+    finally:
+        os.chdir(orig_cwd)

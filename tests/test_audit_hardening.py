@@ -40,7 +40,6 @@ async def test_uploader_upload_video_floodwait_retry_success():
 
     with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
          patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
-         patch("bot.workers.uploaders.upload.tele.action"), \
          patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock) as mock_record_fw, \
          patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep, \
          patch("bot.workers.uploaders.upload.decode"):
@@ -85,7 +84,6 @@ async def test_uploader_upload_video_floodwait_max_retries_exceeded():
 
     with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
          patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
-         patch("bot.workers.uploaders.upload.tele.action"), \
          patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock) as mock_record_fw, \
          patch("asyncio.sleep", new_callable=AsyncMock), \
          patch("bot.workers.uploaders.upload.decode"):
@@ -558,7 +556,6 @@ async def test_uploader_upload_video_iterative_not_recursive():
 
     with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
          patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
-         patch("bot.workers.uploaders.upload.tele.action"), \
          patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock), \
          patch("asyncio.sleep", new_callable=AsyncMock), \
          patch("bot.workers.uploaders.upload.decode"):
@@ -592,7 +589,6 @@ async def test_uploader_upload_video_connection_reset_never_success():
 
     with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
          patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
-         patch("bot.workers.uploaders.upload.tele.action"), \
          patch("bot.workers.uploaders.upload.decode"):
 
         result = await uploader.upload_video(
@@ -623,7 +619,6 @@ async def test_uploader_start_document_iterative_and_connection_reset():
     message.reply_document = AsyncMock(side_effect=ConnectionResetError("Socket disconnected"))
 
     with patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
-         patch("bot.workers.uploaders.upload.tele.action"), \
          patch("bot.workers.uploaders.upload.file_exists", return_value=True), \
          patch("bot.workers.uploaders.upload.decode"):
 
@@ -697,7 +692,6 @@ async def test_uploader_start_document_floodwait_retry_success():
     message.reply_document = AsyncMock(side_effect=[fw_err, sent_doc])
 
     with patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
-         patch("bot.workers.uploaders.upload.tele.action"), \
          patch("bot.workers.uploaders.upload.file_exists", return_value=True), \
          patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock) as mock_record_fw, \
          patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep, \
@@ -734,7 +728,6 @@ async def test_uploader_upload_video_multi_step_floodwait_recovery():
 
     with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
          patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
-         patch("bot.workers.uploaders.upload.tele.action"), \
          patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock) as mock_record_fw, \
          patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep, \
          patch("bot.workers.uploaders.upload.decode"):
@@ -771,7 +764,6 @@ async def test_uploader_upload_video_max_retries_one_bounded():
 
     with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
          patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
-         patch("bot.workers.uploaders.upload.tele.action"), \
          patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock) as mock_record_fw, \
          patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep, \
          patch("bot.workers.uploaders.upload.decode"):

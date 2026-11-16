@@ -16,6 +16,7 @@ from bot.fun.emojis import enmoji
 from bot.utils.ani_utils import airing_anim, anime_arch, custcap, dynamicthumb, parse
 from bot.utils.bot_utils import (
     code,
+    decode,
     get_f,
     get_filename,
     is_magnet,
@@ -66,6 +67,7 @@ from bot.workers.downloaders.dl_helpers import (
 from bot.workers.downloaders.download import Downloader as downloader
 from bot.workers.encoders.encode import Encoder as encoder
 from bot.workers.uploaders.upload import Uploader as uploader
+from bot.utils.tg_gate import tg_gate
 
 thumb3 = "thumb3.jpg"
 aria2_err_msg = "`An error with aria2 occurred`"
@@ -736,7 +738,12 @@ async def en_mux(event, args, client):
                 await try_delete(event)
             if flag.du:
                 try:
-                    await up.copy(chat_id=flag.du)
+                    await tg_gate.execute(
+                        up.copy,
+                        chat_id=flag.du,
+                        priority=tg_gate.PRIORITY_NORMAL,
+                        max_retries=2,
+                    )
                 except Exception as e:
                     await event.reply(f"'du': `{str(e)}`")
                     await logger(e)
@@ -867,120 +874,132 @@ async def en_upload(event, args, client):
             ctrl_mid = extract_message_id(ctrl)
             _id = f"{ctrl_cid}:{ctrl_mid}" if (ctrl_cid and ctrl_mid) else str(ctrl)
             code(data=0, user=event.sender_id, index=_id)
-            if ctrl:
-                await edit_message(
-                    ctrl,
-                    "Folder upload control panel.",
-                    buttons=[[Button.inline("Cancel all", data=make_callback_data("skip", _id))]],
-                    min_interval=0.0,
-                    force=True,
-                )
-            f_jump = event
-            _no = 0
-            for path, subdirs, files in os.walk(file):
-                subdirs.sort()
-                if not files:
-                    if not os.listdir(path):
-                        await event.reply(f"`📁 {path} is empty.`")
-                    continue
-                i = len(files)
-                t = 1
-                if arg.s and topic_id:
-                    await reply_message(
-                        message, f"**{path.split('/')[-1]}**", quote=True
+            try:
+                if ctrl:
+                    await edit_message(
+                        ctrl,
+                        "Folder upload control panel.",
+                        buttons=[[Button.inline("Cancel all", data=make_callback_data("skip", _id))]],
+                        min_interval=0.0,
+                        force=True,
                     )
-                for name in sorted(files):
-                    if _id in u_cancelled():
-                        u_cancelled().remove(_id)
-                        return arg.s or await reply_message(
-                            event, u_can_msg, quote=True
-                        )
-                    file = os.path.join(path, name)
-                    if size_of(file) > 2126000000:
-                        chain_msg = await reply_message(
-                            chain_msg,
-                            f"Uploading of `{name}` failed because file was larger than 2GB",
-                            quote=True,
-                        )
+                f_jump = event
+                _no = 0
+                for path, subdirs, files in os.walk(file):
+                    subdirs.sort()
+                    if not files:
+                        if not os.listdir(path):
+                            await event.reply(f"`📁 {path} is empty.`")
                         continue
-                    retry_attempts = 0
-                    max_folder_up_retries = 3
-                    while True and _id not in u_cancelled():
-                        try:
-                            cap = f"`{name}`"
-                            ul = await chain_msg.reply(
-                                f"**Uploading:-**\n`{name}`\n"
-                                f"**from 📁:**\n `{path}`\n`({t}/{i})`…",
+                    i = len(files)
+                    t = 1
+                    if arg.s and topic_id:
+                        await reply_message(
+                            message, f"**{path.split('/')[-1]}**", quote=True
+                        )
+                    for name in sorted(files):
+                        if _id in u_cancelled():
+                            u_cancelled().remove(_id)
+                            return arg.s or await reply_message(
+                                event, u_can_msg, quote=True
+                            )
+                        file = os.path.join(path, name)
+                        if size_of(file) > 2126000000:
+                            chain_msg = await reply_message(
+                                chain_msg,
+                                f"Uploading of `{name}` failed because file was larger than 2GB",
                                 quote=True,
                             )
-                            u_id = f"{ul.chat.id}:{ul.id}"
-                            await asyncio.sleep(10)
-                            upload = uploader(_id=u_id)
-                            upload.force_up_as_files = True
-                            d_msg = await upload.start(
-                                event.chat_id,
-                                file,
-                                ul,
-                                thumb,
-                                cap,
-                                chain_msg,
-                            )
-                            chain_msg = d_msg if d_msg else chain_msg
-                            if not upload.is_cancelled:
-                                if d_msg:
-                                    await ul.delete()
-                                    _no = _no + 1
+                            continue
+                        retry_attempts = 0
+                        max_folder_up_retries = 3
+                        while True and _id not in u_cancelled():
+                            try:
+                                cap = f"`{name}`"
+                                ul = await chain_msg.reply(
+                                    f"**Uploading:-**\n`{name}`\n"
+                                    f"**from 📁:**\n `{path}`\n`({t}/{i})`…",
+                                    quote=True,
+                                )
+                                u_id = f"{ul.chat.id}:{ul.id}"
+                                await asyncio.sleep(10)
+                                upload = uploader(_id=u_id)
+                                upload.force_up_as_files = True
+                                d_msg = await upload.start(
+                                    event.chat_id,
+                                    file,
+                                    ul,
+                                    thumb,
+                                    cap,
+                                    chain_msg,
+                                )
+                                chain_msg = d_msg if d_msg else chain_msg
+                                if not upload.is_cancelled:
+                                    if d_msg:
+                                        await ul.delete()
+                                        _no = _no + 1
+                                    else:
+                                        arg.s or await edit_message(
+                                            ul,
+                                            f"Uploading of `{name}` failed: {upload.upload_error or 'unknown error'}",
+                                        )
                                 else:
                                     arg.s or await edit_message(
                                         ul,
-                                        f"Uploading of `{name}` failed: {upload.upload_error or 'unknown error'}",
+                                        f"Uploading of `{name}` was cancelled.",
                                     )
-                            else:
-                                arg.s or await edit_message(
-                                    ul,
-                                    f"Uploading of `{name}` was cancelled.",
-                                )
-                                chain_msg = ul
-                            t = t + 1
-                        except pyro_errors.FloodWait as e:
-                            from bot.utils.tg_gate import tg_gate
-                            await tg_gate.record_flood_wait(e.value, method="send")
-                            retry_attempts += 1
-                            if retry_attempts >= max_folder_up_retries:
-                                arg.s or await reply_message(
-                                    event,
-                                    f"Uploading of `{name}` stopped after {retry_attempts} FloodWait retries.",
-                                    quote=True,
-                                )
+                                    chain_msg = ul
                                 t = t + 1
-                                break
-                            await asyncio.sleep(min(float(e.value), 30.0))
-                            continue
-                        except pyro_errors.BadRequest as br_err:
-                            retry_attempts += 1
-                            if retry_attempts >= max_folder_up_retries:
-                                arg.s or await reply_message(
-                                    event,
-                                    f"Uploading of `{name}` failed cleanly ({br_err}).",
-                                    quote=True,
-                                )
-                                t = t + 1
-                                break
-                            await asyncio.sleep(10)
-                            continue
-                        break
-                    else:
+                            except pyro_errors.FloodWait as e:
+                                from bot.utils.tg_gate import tg_gate as _folder_tg_gate
+                                await _folder_tg_gate.record_flood_wait(e.value, method="send")
+                                retry_attempts += 1
+                                if retry_attempts >= max_folder_up_retries:
+                                    arg.s or await reply_message(
+                                        event,
+                                        f"Uploading of `{name}` stopped after {retry_attempts} FloodWait retries.",
+                                        quote=True,
+                                    )
+                                    t = t + 1
+                                    break
+                                await asyncio.sleep(min(float(e.value), 30.0))
+                                continue
+                            except pyro_errors.BadRequest as br_err:
+                                retry_attempts += 1
+                                if retry_attempts >= max_folder_up_retries:
+                                    arg.s or await reply_message(
+                                        event,
+                                        f"Uploading of `{name}` failed cleanly ({br_err}).",
+                                        quote=True,
+                                    )
+                                    t = t + 1
+                                    break
+                                await asyncio.sleep(10)
+                                continue
+                            break
+                        else:
+                            u_cancelled().remove(_id)
+                            if not arg.s:
+                                return await event.reply(u_can_msg)
+                            return None
+                    await asyncio.sleep(10)
+                    f_jump = arg.s or await reply_message(
+                        f_jump,
+                        f"`All files in`:\n'`{path}`'\n`have been uploaded successfully. {enmoji()}`",
+                    )
+                    await asyncio.sleep(1)
+            finally:
+                decode(_id, pop=True)
+                try:
+                    while _id in u_cancelled():
                         u_cancelled().remove(_id)
-                        if not arg.s:
-                            return await event.reply(u_can_msg)
-                        return None
-                await asyncio.sleep(10)
-                f_jump = arg.s or await reply_message(
-                    f_jump,
-                    f"`All files in`:\n'`{path}`'\n`have been uploaded successfully. {enmoji()}`",
-                )
-                await asyncio.sleep(1)
-            await ctrl.delete()
+                except ValueError:
+                    pass
+                if ctrl:
+                    try:
+                        await tg_gate.execute(ctrl.delete, max_retries=1, raise_on_flood=False)
+                    except Exception:
+                        pass
 
         else:
             _no = 1

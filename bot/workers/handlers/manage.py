@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import itertools
 
 from feedparser import parse as feedparse
@@ -60,6 +61,7 @@ from bot.utils.os_utils import (
     x_or_66,
 )
 from bot.utils.rss_utils import schedule_rss, scheduler
+from bot.utils.tg_gate import tg_gate
 from bot.workers.downloaders.dl_helpers import get_qbclient
 
 
@@ -939,7 +941,12 @@ async def fc_forward(msg, args, client):
         if not msg.reply_to_message:
             return await msg.reply("`Reply with a message to forward to conf.FCHANNEL`")
         f_msg = msg.reply_to_message
-        await f_msg.copy(chat_id=conf.FCHANNEL)
+        await tg_gate.execute(
+            f_msg.copy,
+            chat_id=conf.FCHANNEL,
+            priority=tg_gate.PRIORITY_NORMAL,
+            max_retries=2,
+        )
         rep = await msg.reply("`Forwarded succesfully.`")
         if args:
             await try_delete(msg)
@@ -998,7 +1005,9 @@ async def rss_list(event, args, client):
     """
     if not user_is_owner(event.sender_id):
         return
-    if not _bot.rss_dict:
+    async with rss_dict_lock:
+        rss_items = copy.deepcopy(list(_bot.rss_dict.items()))
+    if not rss_items:
         return await event.reply("<b> No subscriptions!</b>", parse_mode="html")
     list_feed = str()
     pre_event = event
@@ -1008,19 +1017,18 @@ async def rss_list(event, args, client):
             return None
         return ", ".join(["(" + ", ".join(map(str, sublist)) + ")" for sublist in ftr])
 
-    async with rss_dict_lock:
-        for i, (title, data) in zip(itertools.count(1), list(_bot.rss_dict.items())):
-            list_feed += f"\n\n{i}.<b>Title:</b> <code>{title}</code>\n<b>Feed Url: </b><code>{data['link']}</code>\n"
-            list_feed += f"<b>Chat:</b> <code>{data['chat'] or 'Default'}</code>\n"
-            list_feed += f"<b>Command:</b> <code>{data['command']}</code>\n"
-            list_feed += f"<b>Direct:</b> <code>{data.get('direct', True)}</code>\n"
-            list_feed += (
-                f"<b>Include filter:</b> <code>{parse_filter(data['inf'])}</code>\n"
-            )
-            list_feed += (
-                f"<b>Exclude filter:</b> <code>{parse_filter(data['exf'])}</code>\n"
-            )
-            list_feed += f"<b>Paused:</b> <code>{data['paused']}</code>"
+    for i, (title, data) in zip(itertools.count(1), rss_items):
+        list_feed += f"\n\n{i}.<b>Title:</b> <code>{title}</code>\n<b>Feed Url: </b><code>{data['link']}</code>\n"
+        list_feed += f"<b>Chat:</b> <code>{data['chat'] or 'Default'}</code>\n"
+        list_feed += f"<b>Command:</b> <code>{data['command']}</code>\n"
+        list_feed += f"<b>Direct:</b> <code>{data.get('direct', True)}</code>\n"
+        list_feed += (
+            f"<b>Include filter:</b> <code>{parse_filter(data['inf'])}</code>\n"
+        )
+        list_feed += (
+            f"<b>Exclude filter:</b> <code>{parse_filter(data['exf'])}</code>\n"
+        )
+        list_feed += f"<b>Paused:</b> <code>{data['paused']}</code>"
 
     lmsg = await split_text(list_feed.strip("\n"), "\n\n", True)
     for i, msg in zip(itertools.count(1), lmsg):
@@ -1134,7 +1142,7 @@ async def rss_editor(event, args, client):
     async with rss_dict_lock:
         if not _bot.rss_dict.get(args):
             return await event.reply(f"Could not find rss with title - {args}.")
-        data = dict(_bot.rss_dict[args])
+        data = copy.deepcopy(_bot.rss_dict[args])
     if not (
         arg.c
         or arg.l
@@ -1207,7 +1215,7 @@ async def rss_editor(event, args, client):
         if args not in _bot.rss_dict:
             return await event.reply(f"Could not find rss with title - {args}.")
         _bot.rss_dict[args].update(data)
-        rss_snapshot = dict(_bot.rss_dict)
+        rss_snapshot = copy.deepcopy(_bot.rss_dict)
     await save2db2(rss_snapshot, "rss")
     await event.reply(
         f"Edited rss configurations for rss feed with title - `{args}` successfully!"
@@ -1231,7 +1239,7 @@ async def del_rss(event, args, client):
         if not _bot.rss_dict.get(args):
             return await event.reply(f"'{args}' not found in list of subscribed rss feeds!")
         _bot.rss_dict.pop(args, None)
-        rss_snapshot = dict(_bot.rss_dict)
+        rss_snapshot = copy.deepcopy(_bot.rss_dict)
     msg = f"Succesfully removed '{args}' from subscribed feeds!"
     await save2db2(rss_snapshot, "rss")
     await event.reply(msg)
@@ -1278,7 +1286,7 @@ async def rss_sub(event, args, client):
         ["--direct", "store_true"],
         ["--nodirect", "store_true"],
         ["-p", "store_true"],
-        ["-s", "store_true"],
+        ["-r", "store_true"],
         to_parse=args,
         get_unknown=True,
     )
@@ -1298,7 +1306,9 @@ async def rss_sub(event, args, client):
                 )
     if arg.direct and arg.nodirect:
         await avoid_flood(event.reply, "**Warning:** Ignoring '--direct'")
-    if _bot.rss_dict.get(title):
+    async with rss_dict_lock:
+        already_subscribed = bool(_bot.rss_dict.get(title))
+    if already_subscribed:
         return await avoid_flood(
             event.reply,
             f"This title **{title}** has already been subscribed!. **Please choose another title!**",
@@ -1356,8 +1366,14 @@ async def rss_sub(event, args, client):
         msg += f"\n<b>Command:- </b><code>{arg.c}</code>"
         msg += f"\n<b>Direct:- </b><code>{arg.direct}</code>"
         msg += f"\n<b>Filters:-</b>\ninf: <code>{arg.inf}</code>\nexf: <code>{arg.exf}</code>"
-        msg += f"\n<b>Paused:- </b><code>{arg.p}</code>"
+        is_paused = bool(arg.p and not arg.r)
+        msg += f"\n<b>Paused:- </b><code>{is_paused}</code>"
         async with rss_dict_lock:
+            if _bot.rss_dict.get(title):
+                return await avoid_flood(
+                    event.reply,
+                    f"This title **{title}** has already been subscribed!. **Please choose another title!**",
+                )
             _bot.rss_dict[title] = {
                 "link": feed_link,
                 "last_feed": last_link,
@@ -1367,8 +1383,9 @@ async def rss_sub(event, args, client):
                 "direct": arg.direct,
                 "inf": inf_lists,
                 "exf": exf_lists,
-                "paused": arg.p,
+                "paused": is_paused,
             }
+            rss_snapshot = copy.deepcopy(_bot.rss_dict)
         await logger(
             e="Rss Feed Added:"
             f"\nby:- {event.sender_id}"
@@ -1379,7 +1396,7 @@ async def rss_sub(event, args, client):
             f"\ndirect:- {arg.direct}"
             f"\ninclude filter:- {arg.inf}"
             f"\nexclude filter:- {arg.exf}"
-            f"\npaused:- {arg.p}"
+            f"\npaused:- {is_paused}"
         )
     except (IndexError, AttributeError) as e:
         emsg = f"The link: {feed_link} doesn't seem to be a RSS feed or it's region-blocked!"
@@ -1387,10 +1404,10 @@ async def rss_sub(event, args, client):
     except Exception as e:
         await logger(e)
         return await avoid_flood(event.reply, str(e))
-    await save2db2(_bot.rss_dict, "rss")
+    await save2db2(rss_snapshot, "rss")
     if msg:
         await avoid_flood(event.reply, msg, parse_mode="html")
-    if arg.p:
+    if is_paused:
         return
     if scheduler.state == 2:
         scheduler.resume()

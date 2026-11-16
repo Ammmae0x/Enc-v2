@@ -1211,7 +1211,10 @@ async def edit_queue(event, args, client):
                 return await event.reply("`This item wasn't added to queue by you.`")
             v, f, m, n, au = v_f_m
             anilist, uri = au
-            anilist = (flag.a or flag.da) or anilist
+            if flag.a:
+                anilist = True
+            elif flag.da:
+                anilist = False
             if flag.f and flag.f.casefold() in ("none", "disable", "off"):
                 cust_fil = f = None
             if flag.v and flag.v.casefold() in ("none", "disable", "off"):

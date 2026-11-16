@@ -14,6 +14,7 @@ from bot.utils.bot_utils import (
     replace_proxy,
     sync_to_async,
     time_formatter,
+    track_background_task,
 )
 from bot.utils.log_utils import log, logger
 from bot.utils.os_utils import s_remove, safe_join_under
@@ -22,9 +23,11 @@ from bot.utils.tg_gate import tg_gate
 _cache_task: asyncio.Task | None = None
 _cache_dl_path: str | None = None
 _cache_target_qid = None
+_cache_run_token: str | None = None
 _last_progress_edit: float = 0.0
 _progress_editing: bool = False
 _last_message_edits: dict = {}
+_MAX_LAST_EDIT_ENTRIES: int = 500
 _editing_messages: set = set()
 
 
@@ -100,12 +103,13 @@ def cancel_prefetch(target_qid=None, *, force: bool = False) -> bool:
     When `target_qid` is provided (and `force` is False), cancellation/cleanup only
     applies if the active prefetch belongs to that queue item.
     """
-    global _cache_task, _cache_dl_path, _cache_target_qid
+    global _cache_task, _cache_dl_path, _cache_target_qid, _cache_run_token
     matches = force or target_qid is None or _cache_target_qid == target_qid
     if not matches:
         return False
 
     acted = False
+    _cache_run_token = None
     if _cache_task is not None and not _cache_task.done():
         _cache_task.cancel()
         acted = True
@@ -121,9 +125,10 @@ def cancel_prefetch(target_qid=None, *, force: bool = False) -> bool:
 
 
 async def download2(dl, file, message=None, e=None, target_qid=None):
-    global _cache_task, _cache_dl_path, _cache_target_qid
+    global _cache_task, _cache_dl_path, _cache_target_qid, _cache_run_token
+    run_token = uuid.uuid4().hex
     try:
-        async def _run_download():
+        async def _run_download(my_token: str):
             try:
                 async with tg_gate.media_download_slot():
                     if not message:
@@ -146,29 +151,39 @@ async def download2(dl, file, message=None, e=None, target_qid=None):
                         )
                 target_path = res or dl
                 if target_path and os.path.isfile(target_path) and os.path.getsize(target_path) > 0:
-                    _bot.cached = True
+                    if _cache_run_token == my_token:
+                        _bot.cached = True
                     return target_path
-                _bot.cached = False
+                if _cache_run_token == my_token:
+                    _bot.cached = False
                 s_remove(dl, f"{dl}.temp")
                 return None
             except asyncio.CancelledError:
-                _bot.cached = False
+                if _cache_run_token == my_token:
+                    _bot.cached = False
                 s_remove(dl, f"{dl}.temp")
                 raise
             except Exception as exc:
-                _bot.cached = False
+                if _cache_run_token == my_token:
+                    _bot.cached = False
                 s_remove(dl, f"{dl}.temp")
                 await logger(exc)
                 return None
 
         _cache_target_qid = target_qid
         _cache_dl_path = dl
-        _cache_task = asyncio.create_task(_run_download())
+        _cache_run_token = run_token
+        _cache_task = track_background_task(
+            _run_download(run_token),
+            name=f"prefetch:{target_qid}",
+        )
         return _cache_task
     except Exception as exc:
-        _bot.cached = False
-        _cache_target_qid = None
-        _cache_dl_path = None
+        if _cache_run_token == run_token:
+            _bot.cached = False
+            _cache_target_qid = None
+            _cache_dl_path = None
+            _cache_run_token = None
         s_remove(dl, f"{dl}.temp")
         await logger(exc)
         return None
@@ -284,7 +299,7 @@ async def get_torrent(url):
 
 
 async def cache_dl(check=False, cached=False, active_queue_id=None):
-    global _cache_task, _cache_dl_path, _cache_target_qid
+    global _cache_target_qid
     if check:
         has_cache = bool(
             _bot.cached or (_cache_task is not None and not _cache_task.done())
@@ -362,6 +377,13 @@ async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
     is_editing = msg_key in _editing_messages or _progress_editing
 
     interval = float(getattr(conf, "PROGRESS_UPDATE_INTERVAL", 30.0))
+    if len(_last_message_edits) > _MAX_LAST_EDIT_ENTRIES:
+        stale_cutoff = now - max(interval * 10.0, 600.0)
+        for k in [k for k, ts in _last_message_edits.items() if ts < stale_cutoff]:
+            _last_message_edits.pop(k, None)
+        while len(_last_message_edits) >= _MAX_LAST_EDIT_ENTRIES:
+            oldest_k = min(_last_message_edits, key=_last_message_edits.get)
+            _last_message_edits.pop(oldest_k, None)
     if (now - last_edit >= interval or current == total) and not is_editing:
         _editing_messages.add(msg_key)
         _progress_editing = True

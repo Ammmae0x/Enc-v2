@@ -311,11 +311,13 @@ def safe_join_under(base_dir, candidate) -> str:
     rel = resolved.relative_to(base_resolved)
     base_str = str(base_dir or "").replace("\\", "/")
     if base_str in ("", "."):
+        if rel.as_posix() in ("", "."):
+            raise ValueError(f"Candidate resolves to base directory itself: {candidate}")
         return rel.as_posix()
     prefix = base_str.rstrip("/")
     rel_str = rel.as_posix()
     if rel_str in ("", "."):
-        return prefix + "/"
+        raise ValueError(f"Candidate resolves to base directory itself: {candidate}")
     return f"{prefix}/{rel_str}"
 
 
@@ -373,20 +375,19 @@ async def get_video_metadata(file):
         video_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
 
         fmt = details.get("format", {})
-        if fmt.get("duration"):
-            try:
-                duration = round(float(fmt["duration"]))
-            except (ValueError, TypeError):
-                duration = 0
-        elif video_stream and video_stream.get("duration"):
-            try:
-                duration = round(float(video_stream["duration"]))
-            except (ValueError, TypeError):
-                duration = 0
+        dur = _parse_positive_float(fmt.get("duration"))
+        if dur <= 0 and video_stream:
+            dur = _parse_positive_float(video_stream.get("duration"))
+        if dur <= 0:
+            for st in streams:
+                dur = _parse_positive_float(st.get("duration"))
+                if dur > 0:
+                    break
+        duration = round(dur) if dur > 0 else 0
 
         if video_stream:
-            width = int(video_stream.get("width", 0))
-            height = int(video_stream.get("height", 0))
+            width = int(_parse_positive_float(video_stream.get("width")))
+            height = int(_parse_positive_float(video_stream.get("height")))
 
             rotate = 0
             tags = video_stream.get("tags", {})

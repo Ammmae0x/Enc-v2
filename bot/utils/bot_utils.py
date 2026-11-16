@@ -9,7 +9,7 @@ from re import match as re_match
 
 import anitopy
 import requests
-from aiohttp import ClientSession
+from aiohttp import ClientSession, ClientTimeout
 
 from bot import (
     LOGS,
@@ -609,8 +609,9 @@ def get_readable_file_size(size_in_bytes: int) -> str:
         return "File too large"
 
 
-async def get_html(link):
-    async with ClientSession(trust_env=True) as session:
+async def get_html(link, timeout: float = 30.0):
+    req_timeout = ClientTimeout(total=timeout, connect=min(10.0, timeout))
+    async with ClientSession(trust_env=True, timeout=req_timeout) as session:
         async with session.get(replace_proxy(link)) as res:
             return await res.text()
 

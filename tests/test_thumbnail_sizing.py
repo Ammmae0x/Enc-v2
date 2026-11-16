@@ -353,13 +353,7 @@ async def test_uploader_upload_video_passes_dimensions_and_video_thumbnail():
     mock_msg = MagicMock()
     mock_msg.reply_video = AsyncMock()
 
-    class _MockAction:
-        async def __aenter__(self):
-            return self
-        async def __aexit__(self, *args):
-            pass
-
-    with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock) as mock_meta,          patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock) as mock_prep,          patch("bot.workers.uploaders.upload.decode") as mock_decode,          patch("bot.workers.uploaders.upload.tele.action", return_value=_MockAction()):
+    with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock) as mock_meta,          patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock) as mock_prep,          patch("bot.workers.uploaders.upload.decode") as mock_decode:
 
         mock_meta.return_value = (150, 1920, 1080)
         mock_prep.return_value = "thumb2.jpg"

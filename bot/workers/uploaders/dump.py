@@ -43,7 +43,13 @@ async def dumpdl(dl, name, thum, user, message):
             return
         await asyncio.sleep(2)
         if int(_dmp.stat().st_size) > 2126000000:
-            dp = await reply.reply("**File too large to dump, Aborting…**", quote=True)
+            dp = await tg_gate.execute(
+                reply.reply,
+                "**File too large to dump, Aborting…**",
+                quote=True,
+                priority=tg_gate.PRIORITY_NORMAL,
+                max_retries=2,
+            )
             f_reply = reply
         else:
             u_id = f"{reply.chat.id}:{reply.id}"
@@ -67,12 +73,22 @@ async def dumpdl(dl, name, thum, user, message):
         if conf.LOG_CHANNEL and f_reply:
             chat = int(conf.LOG_CHANNEL)
             try:
-                await f_reply.copy(chat_id=chat)
+                await tg_gate.execute(
+                    f_reply.copy,
+                    chat_id=chat,
+                    priority=tg_gate.PRIORITY_NORMAL,
+                    max_retries=2,
+                )
             except Exception:
                 pass
             if dp is not None:
                 try:
-                    await dp.copy(chat_id=chat)
+                    await tg_gate.execute(
+                        dp.copy,
+                        chat_id=chat,
+                        priority=tg_gate.PRIORITY_NORMAL,
+                        max_retries=2,
+                    )
                 except Exception:
                     pass
     except pyro_errors.FloodWait as e:

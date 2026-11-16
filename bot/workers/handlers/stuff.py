@@ -4,10 +4,10 @@ import time
 
 import psutil
 
-from bot import Button, botStartTime, dt, pyro, subprocess, tele, version_file
+from bot import Button, asyncio, botStartTime, dt, pyro, tele, version_file
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
-from bot.utils.bot_utils import add_temp_user, get_readable_file_size, rm_temp_user
+from bot.utils.bot_utils import add_temp_user, get_readable_file_size, rm_temp_user, sync_to_async
 from bot.utils.bot_utils import time_formatter as tf
 from bot.utils.callback_protocol import extract_callback_identity, register_nav_panel_owner
 from bot.utils.db_utils import save2db2
@@ -49,12 +49,27 @@ async def status(event, args, client):
     branch = _bot.repo_branch or "❓"
     last_commit = "UNAVAILABLE!"
     if os.path.exists(".git"):
+        proc = None
         try:
-            last_commit = subprocess.check_output(
-                ["git log -1 --date=short --pretty=format:'%cd || %cr'"], shell=True
-            ).decode()
+            proc = await asyncio.create_subprocess_exec(
+                "git",
+                "log",
+                "-1",
+                "--date=short",
+                "--pretty=format:%cd || %cr",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+            if proc.returncode == 0:
+                last_commit = stdout.decode(errors="replace").strip() or last_commit
         except Exception:
-            pass
+            if proc is not None and proc.returncode is None:
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
 
     if file_exists(version_file):
         with open(version_file, "r") as file:
@@ -71,7 +86,7 @@ async def status(event, args, client):
     free = get_readable_file_size(free)
     sent = get_readable_file_size(psutil.net_io_counters().bytes_sent)
     recv = get_readable_file_size(psutil.net_io_counters().bytes_recv)
-    cpuUsage = psutil.cpu_percent(interval=0.5)
+    cpuUsage = await sync_to_async(psutil.cpu_percent, interval=0.5)
     p_cores = psutil.cpu_count(logical=False)
     t_cores = psutil.cpu_count(logical=True)
     memory = psutil.virtual_memory()

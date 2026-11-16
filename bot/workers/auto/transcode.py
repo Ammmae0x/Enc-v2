@@ -1314,7 +1314,12 @@ async def thing():
                 pass
         if up and op:
             try:
-                await up.copy(chat_id=log_channel)
+                await tg_gate.execute(
+                    up.copy,
+                    chat_id=log_channel,
+                    priority=tg_gate.PRIORITY_NORMAL,
+                    max_retries=2,
+                )
             except Exception:
                 pass
 
@@ -1354,7 +1359,12 @@ async def thing():
                             try:
                                 for g_msg in gallery_res:
                                     if hasattr(g_msg, "copy"):
-                                        await g_msg.copy(chat_id=log_channel)
+                                        await tg_gate.execute(
+                                            g_msg.copy,
+                                            chat_id=log_channel,
+                                            priority=tg_gate.PRIORITY_NORMAL,
+                                            max_retries=2,
+                                        )
                             except Exception:
                                 pass
             except Exception as e:
@@ -1367,8 +1377,9 @@ async def thing():
                     except Exception:
                         pass
 
-            forward_task = asyncio.create_task(
-                forward_(name, out, up, mi, f, ani, n, param_file, queue_id=queue_id)
+            forward_task = track_background_task(
+                forward_(name, out, up, mi, f, ani, n, param_file, queue_id=queue_id),
+                name=f"forward:{queue_id}",
             )
 
         # Build upload stats (Turbo info if available)
@@ -1394,7 +1405,12 @@ async def thing():
                 )
                 if mi_msg and op:
                     try:
-                        await mi_msg.copy(chat_id=log_channel)
+                        await tg_gate.execute(
+                            mi_msg.copy,
+                            chat_id=log_channel,
+                            priority=tg_gate.PRIORITY_NORMAL,
+                            max_retries=2,
+                        )
                     except Exception:
                         pass
             except Exception:
@@ -1414,7 +1430,12 @@ async def thing():
                 )
                 if st_msg and op:
                     try:
-                        await st_msg.copy(chat_id=log_channel)
+                        await tg_gate.execute(
+                            st_msg.copy,
+                            chat_id=log_channel,
+                            priority=tg_gate.PRIORITY_NORMAL,
+                            max_retries=2,
+                        )
                     except Exception:
                         pass
             except Exception:
@@ -1587,6 +1608,18 @@ async def thing():
                         pass
 
     finally:
+        if forward_task is not None:
+            if not forward_task.done():
+                try:
+                    await asyncio.wait_for(asyncio.shield(forward_task), timeout=15)
+                except asyncio.TimeoutError:
+                    forward_task.cancel()
+                except Exception:
+                    pass
+            try:
+                await forward_task
+            except (asyncio.CancelledError, Exception):
+                pass
         if dump_task is not None:
             if not dump_task.done():
                 try:

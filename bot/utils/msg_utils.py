@@ -13,7 +13,7 @@ from bot.fun.quips import enquip3
 from bot.fun.quotes import enquotes
 from bot.others.exceptions import ArgumentParserError
 
-from .bot_utils import get_pause_status, gfn, is_url, sync_to_async
+from .bot_utils import get_pause_status, gfn, is_url, sync_to_async, track_background_task
 from .log_utils import log, logger
 from .os_utils import s_remove
 from .tg_gate import tg_gate
@@ -298,7 +298,7 @@ async def clean_old_message(e, pyro=None):
         except Exception:
             pass
 
-    asyncio.create_task(_async_delete())
+    track_background_task(_async_delete(), name="clean_old_message")
     return
 
 

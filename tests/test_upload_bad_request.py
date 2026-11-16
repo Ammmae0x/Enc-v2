@@ -20,7 +20,7 @@ async def test_uploader_bad_request_terminates_without_recursion():
     # Configure message.reply_document to raise BadRequest
     message.reply_document = AsyncMock(side_effect=BadRequest("MEDIA_CAPTION_TOO_LONG"))
 
-    with patch("bot.workers.uploaders.upload.conf.UAV", False),          patch("bot.workers.uploaders.upload.file_exists", return_value=True),          patch("bot.workers.uploaders.upload.code"),          patch("bot.workers.uploaders.upload.decode"),          patch("bot.workers.uploaders.upload.tele.action"):
+    with patch("bot.workers.uploaders.upload.conf.UAV", False),          patch("bot.workers.uploaders.upload.file_exists", return_value=True),          patch("bot.workers.uploaders.upload.code"),          patch("bot.workers.uploaders.upload.decode"):
 
         result = await uploader.start(
             from_user_id=123,
@@ -52,7 +52,7 @@ async def test_uploader_floodwait_bounds_retries():
     fw_err = FloodWait(value=0)
     message.reply_document = AsyncMock(side_effect=fw_err)
 
-    with patch("bot.workers.uploaders.upload.conf.UAV", False),          patch("bot.workers.uploaders.upload.file_exists", return_value=True),          patch("bot.workers.uploaders.upload.code"),          patch("bot.workers.uploaders.upload.decode"),          patch("bot.workers.uploaders.upload.tele.action"),          patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock),          patch("asyncio.sleep", new_callable=AsyncMock):
+    with patch("bot.workers.uploaders.upload.conf.UAV", False),          patch("bot.workers.uploaders.upload.file_exists", return_value=True),          patch("bot.workers.uploaders.upload.code"),          patch("bot.workers.uploaders.upload.decode"),          patch("bot.workers.uploaders.upload.tg_gate.record_flood_wait", new_callable=AsyncMock),          patch("asyncio.sleep", new_callable=AsyncMock):
 
         result = await uploader.start(
             from_user_id=123,

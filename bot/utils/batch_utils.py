@@ -2,7 +2,7 @@ import copy
 
 from telethon import events
 
-from bot import Button, asyncio, batch_lock, conf, errors, itertools, os, pyro_errors, re, tele
+from bot import Button, asyncio, batch_lock, conf, errors, itertools, os, pyro_errors, queue_lock, re, tele
 from bot.config import _bot
 
 from .ani_utils import qparse
@@ -30,22 +30,29 @@ PARSE_STATUS = False
 
 async def clean_batch(args=None, key=None):
     batch_queue = get_bqueue()
-    if not (args or key):
+    if args is None and key is None:
         return
-    if key:
-        if batch_queue.get(key):
-            async with batch_lock:
-                batch_queue.pop(key)
+    if key is not None:
+        async with batch_lock:
+            batch_queue.pop(key, None)
         return
-    args = int(args)
-    queue = get_queue()
-    if args > (len(queue) - 1):
+    arg_str = str(args).strip()
+    if not arg_str.isdigit():
         return
-    _none, none_, vfm = list(queue.values())[args]
-    if (vfm[2])[1].lower() != "batch.":
-        return
-    key = list(queue.keys())[args]
-    await clean_batch(key=key)
+    idx = int(arg_str)
+    target_key = None
+    async with queue_lock:
+        queue = get_queue()
+        vals = list(queue.values())
+        if idx < 0 or idx >= len(vals):
+            return
+        _none, none_, vfm = vals[idx]
+        if (vfm[2])[1].lower() != "batch.":
+            return
+        target_key = list(queue.keys())[idx]
+    if target_key is not None:
+        async with batch_lock:
+            batch_queue.pop(target_key, None)
 
 
 async def get_preview_msg(file_list, batch_queue, ver=None, fil=None):

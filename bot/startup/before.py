@@ -202,7 +202,9 @@ class EnTimer:
         self.msg = []
 
     async def start(self):
-        asyncio.create_task(self.timer())
+        from bot.utils.bot_utils import track_background_task
+
+        self._task = track_background_task(self.timer(), name="entimer")
 
     async def timer(self):
         last_logged_pause = 0

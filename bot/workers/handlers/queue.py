@@ -58,6 +58,7 @@ async def listqueue(event, args, client, deletable=True):
 
     Argument:
      -e (to edit configurations for queued items)
+     -f <idx> (to promote queued item at index <idx> to run next)
      -p (for parsed queue)
        Not live (Doesn't reflect changes to actual queue)
        for additional help send without additional arguments
@@ -70,12 +71,16 @@ async def listqueue(event, args, client, deletable=True):
     if args:
         or_args = args
         flag, args = get_args(
-            ["-e", "store_true"], ["-p", "store_true"], to_parse=args, get_unknown=True
+            ["-e", "store_true"], ["-f", "store_true"], ["-p", "store_true"], to_parse=args, get_unknown=True
         )
         if flag.e:
             if not args:
                 return await event.reply(f"`{edit_queue.__doc__}`")
             return await edit_queue(event, or_args, client)
+        if flag.f:
+            if not args:
+                return await event.reply(f"`{promote_queue.__doc__}`")
+            return await promote_queue(event, args, client)
         if flag.p:
             if not args:
                 return await event.reply(f"`{listqueuep.__doc__}`")
@@ -121,7 +126,8 @@ async def listqueue(event, args, client, deletable=True):
             await tg_gate.record_flood_wait(wait_s, method="edit")
             await asyncio.sleep(min(wait_s, 30.0))
             continue
-        except Exception:
+        except Exception as exc:
+            await logger(exc)
             break
     if deletable:
         await try_delete(event)
@@ -1235,4 +1241,67 @@ async def edit_queue(event, args, client):
     except Exception as e:
         await event.reply(f"An error occurred\n  - {str(e)}")
         await logger(e)
+
+
+async def promote_queue(event, args, client=None):
+    """
+    Promote a pending queue item to run next (position 1, right after the active job).
+    Arguments:
+        <idx> - 1-based pending queue number displayed by /queue (index 0 is active)
+    """
+    user = event.sender_id
+    if not user_is_allowed(user):
+        return await try_delete(event)
+    raw_args = str(args or "").strip()
+    if not raw_args:
+        return await event.reply(f"`{promote_queue.__doc__}`")
+
+    flag, rest = get_args("-f", to_parse=raw_args, get_unknown=True)
+    idx_str = (flag.f or rest or "").strip()
+    if not idx_str.isdigit():
+        return await event.reply("`Queue id must be a valid integer (1 or higher).`")
+
+    target_idx = int(idx_str)
+    pos1_changed = False
+    promoted_name = None
+    insert_at = 1
+
+    async with queue_lock:
+        queue = get_queue()
+        if not queue:
+            return await event.reply("`No items in queue.`")
+        keys = list(queue.keys())
+        active_id = getattr(einfo, "queue_id", None)
+        if target_idx == 0 or (0 <= target_idx < len(keys) and keys[target_idx] == active_id):
+            return await event.reply("`Cannot promote index 0 or the currently executing job.`")
+        if target_idx < 1 or target_idx >= len(keys):
+            upper = len(keys) - 1
+            hint = f"(1..{upper})" if upper >= 1 else "(no pending items)"
+            return await event.reply(f"`Kindly pass a valid pending queue number {hint}.`")
+
+        target_key = keys[target_idx]
+        if active_id is not None and active_id in keys:
+            dest_pos = keys.index(active_id) + 1
+        else:
+            dest_pos = 1
+
+        if target_idx == dest_pos:
+            return await event.reply(f"`'{queue[target_key][0]}' is already next in queue.`")
+
+        old_next_key = keys[dest_pos] if dest_pos < len(keys) else None
+        items = list(queue.items())
+        moved_item = items.pop(target_idx)
+        insert_at = dest_pos - 1 if target_idx < dest_pos else dest_pos
+        items.insert(insert_at, moved_item)
+        queue.clear()
+        queue.update(items)
+        promoted_name = moved_item[1][0]
+        pos1_changed = old_next_key != target_key
+
+    if pos1_changed:
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+        cancel_prefetch(force=False)
+
+    await save2db()
+    await event.reply(f"`Promoted '{promoted_name}' to position {insert_at} (next up).`")
 

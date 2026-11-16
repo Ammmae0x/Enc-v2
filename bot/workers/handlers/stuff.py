@@ -350,6 +350,7 @@ l{s} - add link to queue
 ql{s} - add torrent link to queue
 s{s} - select files from torrent to encode
 queue{s} - list queue
+top{s} - promote queued item to run next
 batch{s} - preview batches
 list{s} - list all files in a torrent
 forward{s} - manually forward a message to fchannel

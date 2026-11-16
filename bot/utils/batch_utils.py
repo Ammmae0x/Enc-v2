@@ -211,7 +211,8 @@ async def batch_preview(
                 await tg_gate.record_flood_wait(wait_s, method="edit")
                 await asyncio.sleep(min(wait_s, 30.0))
                 continue
-            except Exception:
+            except Exception as exc:
+                await logger(exc)
                 break
 
         pre_queue = copy.deepcopy(preview_queue)

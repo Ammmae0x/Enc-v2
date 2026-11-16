@@ -144,6 +144,128 @@ def _is_telethon_callable(func: Any) -> bool:
     return False
 
 
+def _has_real_attr(obj: Any, name: str) -> bool:
+    """Return True if obj defines attribute statically or in instance dict (ignores dynamic MagicMock attrs)."""
+    if obj is None:
+        return False
+    if hasattr(type(obj), name):
+        return True
+    try:
+        inst_dict = object.__getattribute__(obj, "__dict__")
+    except AttributeError:
+        return hasattr(obj, name)
+    if name in inst_dict:
+        return True
+    if "_mock_methods" in inst_dict:
+        return name in (inst_dict["_mock_methods"] or ())
+    return hasattr(obj, name)
+
+
+def _has_pyrogram_client_or_chat(message: Any) -> bool:
+    """Return True if message's chat or custom attributes indicate Pyrogram/wzgram (e.g. strict mocks)."""
+    try:
+        inst_dict = object.__getattribute__(message, "__dict__")
+    except AttributeError:
+        inst_dict = {}
+    candidates = []
+    if "_chat" in inst_dict:
+        candidates.append(inst_dict["_chat"])
+    elif _has_real_attr(message, "chat"):
+        try:
+            candidates.append(getattr(message, "chat", None))
+        except Exception:
+            pass
+    for obj in candidates:
+        if obj is not None:
+            m_mod = getattr(type(obj), "__module__", "")
+            if isinstance(m_mod, str) and ("pyrogram" in m_mod.lower() or "wzgram" in m_mod.lower()):
+                return True
+    return False
+
+
+def _is_telethon_message(message: Any) -> bool:
+    """Return True if message uses Telethon's edit(buttons=...) API rather than Pyrogram/wzgram."""
+    if message is None:
+        return False
+    mod = getattr(type(message), "__module__", "")
+    mod_lower = mod.lower() if isinstance(mod, str) else ""
+    if "telethon" in mod_lower:
+        return True
+    if "pyrogram" in mod_lower or "wzgram" in mod_lower:
+        return False
+    if _has_real_attr(message, "client"):
+        try:
+            c_obj = getattr(message, "client", None)
+        except AttributeError:
+            c_obj = None
+        if c_obj is not None:
+            c_mod = getattr(type(c_obj), "__module__", "")
+            if isinstance(c_mod, str) and "telethon" in c_mod.lower():
+                return True
+    if _has_pyrogram_client_or_chat(message):
+        return False
+    if _has_real_attr(message, "edit") and not _has_real_attr(message, "edit_text"):
+        return True
+    return False
+
+
+def _is_pyrogram_message(message: Any) -> bool:
+    """Return True only when message belongs to Pyrogram / wzgram and expects reply_markup=."""
+    if message is None or _is_telethon_message(message):
+        return False
+    mod = getattr(type(message), "__module__", "")
+    mod_lower = mod.lower() if isinstance(mod, str) else ""
+    if "pyrogram" in mod_lower or "wzgram" in mod_lower:
+        return True
+    if _has_pyrogram_client_or_chat(message):
+        return True
+    return _has_real_attr(message, "edit_text")
+
+
+def _has_pyrogram_buttons(buttons: Any) -> bool:
+    """Return True when buttons is a Pyrogram InlineKeyboardMarkup or row list of InlineKeyboardButton."""
+    if hasattr(buttons, "inline_keyboard"):
+        return True
+    if isinstance(buttons, (list, tuple)):
+        rows = buttons if (buttons and isinstance(buttons[0], (list, tuple))) else [buttons]
+        for row in rows:
+            if isinstance(row, (list, tuple)):
+                for btn in row:
+                    if hasattr(btn, "callback_data"):
+                        return True
+    return False
+
+
+def _prepare_edit_call_kwargs(
+    message: Any,
+    text: str,
+    buttons: Any,
+    edit_func: Any,
+    extra_kwargs: Dict[str, Any],
+) -> Tuple[tuple, Dict[str, Any]]:
+    """Build positional args and keyword args matching Telethon (buttons=) or Pyrogram (reply_markup=)."""
+    edit_kwargs = dict(extra_kwargs)
+    if buttons is not None:
+        target = getattr(edit_func, "__self__", None) or message
+        if _is_pyrogram_message(target) or (target is not message and _is_pyrogram_message(message)):
+            from bot.utils.msg_utils import convert_buttons_to_pyrogram
+            pyro_markup = convert_buttons_to_pyrogram(buttons)
+            if pyro_markup is not None:
+                edit_kwargs["reply_markup"] = pyro_markup
+        elif _has_pyrogram_buttons(buttons):
+            from bot.utils.msg_utils import convert_buttons_to_telethon
+            tele_buttons = convert_buttons_to_telethon(buttons)
+            edit_kwargs["buttons"] = tele_buttons if tele_buttons is not None else []
+        else:
+            edit_kwargs["buttons"] = buttons
+
+    is_caption = (edit_func == getattr(message, "edit_caption", None))
+    if is_caption:
+        edit_kwargs["caption"] = text
+        return (), edit_kwargs
+    return (text,), edit_kwargs
+
+
 def _raise_flood_error(seconds: float, func: Any = None):
     """Raise appropriate FloodWait exception matching the target client library."""
     if _is_telethon_callable(func) and tele_errors:
@@ -1651,26 +1773,9 @@ class TelegramGate:
                             return None
                         sleep_needed = wait_time
                     else:
-                        edit_kwargs = dict(kwargs)
-                        if buttons is not None:
-                            if (
-                                hasattr(message, "_client")
-                                or "pyrogram" in getattr(type(message), "__module__", "")
-                                or "wzgram" in getattr(type(message), "__module__", "")
-                            ):
-                                from bot.utils.msg_utils import convert_buttons_to_pyrogram
-                                pyro_markup = convert_buttons_to_pyrogram(buttons)
-                                if pyro_markup is not None:
-                                    edit_kwargs["reply_markup"] = pyro_markup
-                            else:
-                                edit_kwargs["buttons"] = buttons
-
-                        is_caption = (edit_func == getattr(message, "edit_caption", None))
-                        if is_caption:
-                            edit_kwargs["caption"] = text
-                            call_args = ()
-                        else:
-                            call_args = (text,)
+                        call_args, edit_kwargs = _prepare_edit_call_kwargs(
+                            message, text, buttons, edit_func, kwargs
+                        )
 
                         res = await self.execute(
                             edit_func,
@@ -1695,25 +1800,9 @@ class TelegramGate:
                     await asyncio.sleep(sleep_needed)
             return None
         else:
-            edit_kwargs = dict(kwargs)
-            if buttons is not None:
-                if (
-                    hasattr(message, "_client")
-                    or "pyrogram" in getattr(type(message), "__module__", "")
-                    or "wzgram" in getattr(type(message), "__module__", "")
-                ):
-                    from bot.utils.msg_utils import convert_buttons_to_pyrogram
-                    pyro_markup = convert_buttons_to_pyrogram(buttons)
-                    if pyro_markup is not None:
-                        edit_kwargs["reply_markup"] = pyro_markup
-                else:
-                    edit_kwargs["buttons"] = buttons
-            is_caption = (edit_func == getattr(message, "edit_caption", None))
-            if is_caption:
-                edit_kwargs["caption"] = text
-                call_args = ()
-            else:
-                call_args = (text,)
+            call_args, edit_kwargs = _prepare_edit_call_kwargs(
+                message, text, buttons, edit_func, kwargs
+            )
             return await self.execute(
                 edit_func,
                 *call_args,

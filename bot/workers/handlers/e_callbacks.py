@@ -280,6 +280,13 @@ async def skip(client, e=None, skip_jobs=False):
             ejob.complete()
             _bot.cached = False
 
+    active_enc = get_active_encoder(_id) or getattr(process, "_encoder", None)
+    if active_enc and getattr(active_enc, "_is_paused", False):
+        try:
+            active_enc.resume()
+        except Exception:
+            pass
+
     # Terminate process group safely
     if hasattr(os, "getpgid") and hasattr(os, "killpg"):
         try:
@@ -304,6 +311,51 @@ async def skip(client, e=None, skip_jobs=False):
 @wrap_callback_handler
 async def skip_jobs(client, e=None):
     return await skip(client, e, skip_jobs=True)
+
+
+async def _toggle_encode_pause(client, query, pause_action: bool):
+    user_id, chat_id, msg_id, data = extract_callback_identity(query)
+    if not user_is_owner(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    _id = f"{chat_id}:{msg_id}" if (chat_id and msg_id) else None
+    req_info = decode(_id) if _id else None
+    if not req_info:
+        prefix = "epause" if pause_action else "eresume"
+        token = data[len(prefix):].strip() if data.startswith(prefix) else ""
+        if token:
+            resolved = resolve_job_token(token)
+            if resolved:
+                _id = resolved
+                req_info = decode(resolved)
+
+    enc = get_active_encoder(_id) if _id else None
+    if enc is None and req_info and req_info[0] is not None:
+        enc = getattr(req_info[0], "_encoder", None)
+
+    if enc is None or getattr(enc, "process", None) is None or enc.process.returncode is not None:
+        return await safe_callback_answer(query, "Encoding process not found or finished.", show_alert=True)
+
+    if pause_action:
+        toggled = enc.pause()
+        msg_txt = "⏸ FFmpeg paused." if toggled else "Could not pause FFmpeg."
+    else:
+        toggled = enc.resume()
+        msg_txt = "▶️ FFmpeg resumed." if toggled else "FFmpeg is not paused."
+
+    await safe_callback_answer(query, msg_txt, show_alert=not toggled)
+    if toggled:
+        await enc.refresh_progress_card()
+
+
+@wrap_callback_handler
+async def epause_callback(client, query):
+    return await _toggle_encode_pause(client, query, pause_action=True)
+
+
+@wrap_callback_handler
+async def eresume_callback(client, query):
+    return await _toggle_encode_pause(client, query, pause_action=False)
 
 
 @wrap_callback_handler
@@ -666,6 +718,10 @@ async def dispatch_telethon_callback(e):
         return await skip_jobs(pyro, e)
     elif data.startswith("skip"):
         return await skip(pyro, e)
+    elif data.startswith("epause"):
+        return await epause_callback(pyro, e)
+    elif data.startswith("eresume"):
+        return await eresume_callback(pyro, e)
     elif data.startswith("cancel_download"):
         return await download_button_callback(pyro, e)
     elif data.startswith("dl_info"):
@@ -721,6 +777,8 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(pres, filters=regex(r"^pres")), group=0)
     client.add_handler(CallbackQueryHandler(skip_jobs, filters=regex(r"^jskip")), group=0)
     client.add_handler(CallbackQueryHandler(skip, filters=regex(r"^skip")), group=0)
+    client.add_handler(CallbackQueryHandler(epause_callback, filters=regex(r"^epause")), group=0)
+    client.add_handler(CallbackQueryHandler(eresume_callback, filters=regex(r"^eresume")), group=0)
     client.add_handler(CallbackQueryHandler(ihelp_callback, filters=regex(r"^ihelp$")), group=0)
     client.add_handler(CallbackQueryHandler(icommands_callback, filters=regex(r"^icommands$")), group=0)
     client.add_handler(CallbackQueryHandler(beck_callback, filters=regex(r"^beck$")), group=0)
@@ -735,8 +793,8 @@ def get_callback_registry():
     client_name = f"{getattr(type(pyro), '__module__', 'pyrogram')}.{getattr(type(pyro), '__name__', 'Client')} (pyro)"
     return {
         "authoritative_client": client_name,
-        "callback_handlers": 16,
-        "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip"],
+        "callback_handlers": 18,
+        "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume"],
         "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
         "upload_handlers": ["cancel_upload"],
         "turn_handlers": ["cancel_turn", "cancel_dl"],

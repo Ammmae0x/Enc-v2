@@ -7,10 +7,12 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import psutil
+
 from bot import Button, LOGS
 from bot.config import conf
 from bot.fun.emojis import enmoji
-from bot.utils.bot_utils import code, decode, enc_canceller, stdr
+from bot.utils.bot_utils import code, decode, enc_canceller, hbs, stdr
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import get_codec
 from bot.utils.callback_protocol import register_job_token, safe_display_name
@@ -499,19 +501,31 @@ class Encoder:
         self._c_button = []
         self._event_buttons = []
         self._log_buttons = []
-        self._init_buttons()
         self._last_event_text = None
         self._last_log_text = None
         self._last_event_edit_time = 0.0
         self._last_log_edit_time = 0.0
         self._progress_interval = None
         self.user_id = getattr(sender, "id", None)
+        self._is_paused: bool = False
+        self._paused_total_s: float = 0.0
+        self._pause_started_at: Optional[float] = None
+        self._monotonic_start: Optional[float] = None
+        self._input_file: Optional[str] = None
+        self._output_file: Optional[str] = None
+        self._input_bytes: int = 0
+        self._init_buttons()
 
     def _init_buttons(self, token: Optional[str] = None):
         w = token if token is not None else self.compact_id
         c_button = [Button.inline("Cancel", data=f"skip{w}")]
         if self.sjob and ejob.jobs() > 1:
             c_button.append(Button.inline("❌ all jobs", data=f"jskip{w}"))
+        pause_btn = (
+            Button.inline("▶️ Resume", data=f"eresume{w}")
+            if self._is_paused
+            else Button.inline("⏸ Pause", data=f"epause{w}")
+        )
         self._c_button = c_button
         self._event_buttons = [
             [Button.inline("ℹ️", data=f"pres{w}")],
@@ -519,11 +533,13 @@ class Encoder:
                 Button.inline("Progress", data="stats0"),
                 Button.inline("Server-info", data="stats1"),
             ],
+            [pause_btn],
             c_button,
         ]
         self._log_buttons = [
             [Button.inline("ℹ️", data=f"pres{w}")],
             [Button.inline("CHECK PROGRESS", data="stats2")],
+            [pause_btn],
             [Button.inline("CANCEL PROCESS", data=f"skip{w}")],
         ]
 
@@ -569,6 +585,10 @@ class Encoder:
         self.process = process
         self.process._encoder = self
         self._start_time = time.time()
+        self._monotonic_start = time.monotonic()
+        self._paused_total_s = 0.0
+        self._pause_started_at = None
+        self._is_paused = False
         self._last_output_time = self._start_time
         register_encoder(self.enc_id, self)
         if self.log_enc_id:
@@ -677,18 +697,137 @@ class Encoder:
         """Return captured stderr as text."""
         return self._build_stderr_bytes().decode('utf-8', errors='replace')
 
-    async def _watchdog(self):
-        """Background safety net: kills FFmpeg after _MAX_RUNTIME_S.
+    def _get_paused_seconds(self) -> float:
+        total = self._paused_total_s
+        if self._is_paused and self._pause_started_at is not None:
+            total += max(0.0, time.monotonic() - self._pause_started_at)
+        return total
 
-        This is a maximum runtime protection mechanism, NOT a stall detector.
-        Legitimate long encodes are expected and should not be interrupted.
+    def _get_active_elapsed_seconds(self) -> float:
+        if self._monotonic_start is not None:
+            wall = max(0.0, time.monotonic() - self._monotonic_start)
+        elif self._start_time:
+            wall = max(0.0, time.time() - self._start_time)
+        else:
+            return 0.0
+        return max(0.0, wall - self._get_paused_seconds())
+
+    def _signal_process_tree(self, suspend: bool) -> bool:
+        """Suspend or resume FFmpeg process tree via psutil, with POSIX process-group fallback."""
+        proc = self.process
+        if not proc:
+            return False
+        pid = getattr(proc, "pid", None)
+        if not pid:
+            return False
+        touched = False
+        try:
+            root = psutil.Process(pid)
+            children = []
+            try:
+                children = root.children(recursive=True)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                children = []
+            targets = [root, *children] if suspend else [*reversed(children), root]
+            for p in targets:
+                try:
+                    if suspend:
+                        p.suspend()
+                    else:
+                        p.resume()
+                    touched = True
+                except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                    continue
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            pass
+
+        if not touched and os.name != "nt" and hasattr(os, "getpgid") and hasattr(os, "killpg"):
+            sig_attr = "SIGSTOP" if suspend else "SIGCONT"
+            sig_val = getattr(signal, sig_attr, None)
+            if sig_val is not None:
+                try:
+                    os.killpg(os.getpgid(pid), sig_val)
+                    touched = True
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+        return touched
+
+    def pause(self) -> bool:
+        """Pause the active FFmpeg subprocess tree without terminating it."""
+        if not self.process or self.process.returncode is not None:
+            return False
+        if self._is_paused:
+            return True
+        if not self._signal_process_tree(suspend=True):
+            return False
+        self._is_paused = True
+        self._pause_started_at = time.monotonic()
+        self._init_buttons(self.compact_id)
+        LOGS.info(f"[Encoder] PAUSED process pid={getattr(self.process, 'pid', None)} enc_id={self.enc_id}")
+        return True
+
+    def resume(self) -> bool:
+        """Resume a previously paused FFmpeg subprocess tree and accumulate paused time."""
+        if not self._is_paused and self._pause_started_at is None:
+            return False
+        if self._pause_started_at is not None:
+            self._paused_total_s += max(0.0, time.monotonic() - self._pause_started_at)
+        self._pause_started_at = None
+        self._is_paused = False
+        resumed = self._signal_process_tree(suspend=False)
+        self._init_buttons(self.compact_id)
+        LOGS.info(f"[Encoder] RESUMED process pid={getattr(self.process, 'pid', None)} enc_id={self.enc_id} resumed={resumed}")
+        return True
+
+    async def refresh_progress_card(self) -> None:
+        """Immediately refresh inline card text and Pause/Resume buttons."""
+        event_text, log_text = self._format_progress_messages()
+        if self.event and event_text:
+            try:
+                res = await tg_gate.safe_edit_message(
+                    self.event,
+                    event_text,
+                    buttons=self._event_buttons,
+                    max_wait=2.0,
+                    raise_on_flood=False,
+                    priority=tg_gate.PRIORITY_HIGH,
+                    force=True,
+                )
+                if res is not None:
+                    self._last_event_text = event_text
+                    self._last_event_edit_time = time.time()
+            except Exception:
+                pass
+        if self.log_msg and log_text:
+            try:
+                res = await tg_gate.safe_edit_message(
+                    self.log_msg,
+                    log_text,
+                    buttons=self._log_buttons,
+                    max_wait=2.0,
+                    raise_on_flood=False,
+                    priority=tg_gate.PRIORITY_HIGH,
+                    force=True,
+                )
+                if res is not None:
+                    self._last_log_text = log_text
+                    self._last_log_edit_time = time.time()
+            except Exception:
+                pass
+
+    async def _watchdog(self):
+        """Background safety net: kills FFmpeg after _MAX_RUNTIME_S active encoding time.
+
+        Excludes user-paused intervals from maximum runtime calculation.
         """
         try:
             while self.process and self.process.returncode is None:
                 await asyncio.sleep(300)  # Check every 5 minutes
-                if not self._start_time:
+                if not self._start_time and self._monotonic_start is None:
                     continue
-                elapsed = time.time() - self._start_time
+                if self._is_paused:
+                    continue
+                elapsed = self._get_active_elapsed_seconds()
                 if elapsed > _MAX_RUNTIME_S:
                     LOGS.error(
                         f"[Encoder] FFMPEG_MAX_RUNTIME exceeded ({elapsed:.0f}s > {_MAX_RUNTIME_S}s). "
@@ -704,16 +843,13 @@ class Encoder:
     async def _force_kill(self):
         """Forcefully terminate the FFmpeg process and ALL its children.
 
-        On Linux, create_subprocess_shell() creates: sh -> ffmpeg.
-        process.terminate() only kills the shell; ffmpeg survives.
-        We use os.killpg() to kill the entire process group.
-        start_new_session=True ensures the shell starts in its own session,
-        so we can safely kill the whole group without affecting other
-        processes.
+        Resumes suspended processes first so SIGTERM/SIGKILL never leaves stopped orphans.
         """
         if not self.process:
             return
         try:
+            if self._is_paused:
+                self.resume()
             if self.process.returncode is not None:
                 return  # Already exited
             # Try to kill the entire process group first (POSIX only)
@@ -748,10 +884,40 @@ class Encoder:
         except Exception as e:
             LOGS.error(f"[Encoder] Error killing process: {e}")
 
+    def _compute_size_projection(
+        self, pct_val: Optional[float], is_final: bool = False
+    ) -> Optional[Tuple[int, int, Optional[float]]]:
+        """Return (current_bytes, projected_bytes, saved_pct) once progress >= 2%."""
+        if pct_val is None or pct_val < 2.0:
+            return None
+        state = self._progress_state
+        current_bytes = 0
+        if state.total_size and state.total_size > 0:
+            current_bytes = int(state.total_size)
+        elif self._output_file:
+            try:
+                current_bytes = int(os.path.getsize(self._output_file))
+            except OSError:
+                current_bytes = 0
+        if current_bytes <= 0:
+            return None
+
+        rc = self.process.returncode if self.process else None
+        if is_final and rc == 0:
+            projected_bytes = current_bytes
+        else:
+            projected_bytes = int(current_bytes / (pct_val / 100.0))
+
+        saved_pct = None
+        if self._input_bytes and self._input_bytes > 0:
+            saved_pct = ((self._input_bytes - projected_bytes) / self._input_bytes) * 100.0
+        return current_bytes, projected_bytes, saved_pct
+
     def _format_progress_messages(self, is_final: bool = False) -> Tuple[str, str]:
         state = self._progress_state
         duration = self._total_duration
         rc = self.process.returncode if self.process else None
+        elapsed_s = self._get_active_elapsed_seconds()
 
         if is_final and rc == 0:
             pct_val = 100.0
@@ -769,12 +935,13 @@ class Encoder:
                 pct_val = None
                 pct_str = "N/A"
 
-            if state.out_time_us is not None or state.frame is not None:
+            if self._is_paused:
+                status_str = "Paused ⏸"
+            elif state.out_time_us is not None or state.frame is not None:
                 status_str = self.operation
             else:
                 status_str = "Starting FFmpeg..."
 
-            elapsed_s = time.time() - self._start_time if self._start_time else 0.0
             if duration and duration > 0:
                 remaining_s = max(0.0, duration - processed_s)
                 if remaining_s <= 0:
@@ -789,7 +956,6 @@ class Encoder:
             else:
                 eta_str = "N/A"
 
-        elapsed_s = time.time() - self._start_time if self._start_time else 0.0
         elapsed_str = stdr(max(0, int(elapsed_s)))
 
         if duration and duration > 0:
@@ -824,6 +990,14 @@ class Encoder:
             prog_lines.append(f"**Frame:** `{frame_str}`")
         if bitrate_str != "N/A":
             prog_lines.append(f"**Bitrate:** `{bitrate_str}`")
+        size_proj = self._compute_size_projection(pct_val, is_final=is_final)
+        if size_proj is not None:
+            cur_b, proj_b, saved_pct = size_proj
+            proj_prefix = "" if (is_final and rc == 0) else "~"
+            size_text = f"{hbs(cur_b)} -> {proj_prefix}{hbs(proj_b)}" if not (is_final and rc == 0) else hbs(cur_b)
+            if saved_pct is not None:
+                size_text += f" ({saved_pct:.1f}% saved)"
+            prog_lines.append(f"**Size:** `{size_text}`")
         prog_lines.append(f"**Status:** `{status_str}`")
 
         progress_info = "\n".join(prog_lines)
@@ -860,7 +1034,7 @@ class Encoder:
         state = self._progress_state
         duration = self._total_duration
         processed_s = state.get_processed_seconds()
-        elapsed_s = time.time() - self._start_time if self._start_time else 0.0
+        elapsed_s = self._get_active_elapsed_seconds()
         elapsed_str = stdr(max(0, int(elapsed_s)))
 
         if duration and duration > 0:
@@ -940,7 +1114,7 @@ class Encoder:
                 if duration and duration > 0:
                     pct_str = f"{max(0.0, min(99.9, pct_val)):.1f}%"
                     remaining_s = max(0.0, duration - processed_s)
-                    elapsed_s = time.time() - self._start_time if self._start_time else 0.0
+                    elapsed_s = self._get_active_elapsed_seconds()
                     if remaining_s <= 0:
                         eta_str = "00:00:00"
                     elif state.speed_factor and state.speed_factor > 0.01:
@@ -1081,6 +1255,14 @@ class Encoder:
             self.event = event
             self.user_id = user
             self._callback_called = True
+            self._input_file = dl
+            self._output_file = en
+            self._input_bytes = 0
+            if dl:
+                try:
+                    self._input_bytes = int(os.path.getsize(dl))
+                except OSError:
+                    self._input_bytes = 0
             if stime:
                 self._start_time = stime
             code(self.process, dl, en, user, stime, self.enc_id)
@@ -1227,6 +1409,8 @@ class Encoder:
             await self._force_kill()
             return (b'', b'')
         finally:
+            if self._is_paused:
+                self.resume()
             # Stop progress updater
             if self._updater_task and not self._updater_task.done():
                 self._updater_task.cancel()

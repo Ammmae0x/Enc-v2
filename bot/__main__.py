@@ -67,6 +67,7 @@ from .workers.handlers.queue import (
     enselect,
     listqueue,
     pencode,
+    promote_queue,
 )
 from .workers.handlers.rebut import (
     en_airing,
@@ -370,6 +371,11 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["queue"], ["/", "!"])))
 async def _(e):
     await event_handler(e, listqueue)
+
+
+@tele.on(events.NewMessage(pattern=command(["top"], ["/", "!"])))
+async def _(e):
+    await event_handler(e, promote_queue)
 
 
 @tele.on(events.NewMessage(pattern=command(["batch", "gb"])))

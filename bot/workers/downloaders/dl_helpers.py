@@ -284,11 +284,19 @@ async def get_torrent(url):
 
 
 async def cache_dl(check=False, cached=False, active_queue_id=None):
+    global _cache_task, _cache_dl_path, _cache_target_qid
     if check:
-        return bool(
+        has_cache = bool(
             _bot.cached or (_cache_task is not None and not _cache_task.done())
         )
+        if not has_cache:
+            return False
+        if active_queue_id is not None and _cache_target_qid is not None and _cache_target_qid != active_queue_id:
+            return False
+        return True
     if cached:
+        if active_queue_id is not None:
+            _cache_target_qid = active_queue_id
         _bot.cached = True
         return
     if _cache_task is not None and not _cache_task.done():

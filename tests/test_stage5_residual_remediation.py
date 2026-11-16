@@ -461,3 +461,276 @@ def test_res07_quote_state_parser_and_shell_fallback_escaping():
     dq_cmd = transcode._build_ffmpeg_exec(dq_pipe, "in.mkv", "out.mkv", metadata='$(id)`pwn`')
     assert isinstance(dq_cmd, str)
     assert r"\$(id)" in dq_cmd
+
+
+# ---------------------------------------------------------------------------
+# STAGE C — RES-05 & RES-06: FFmpeg Wrapper Detection & Multi-Pass Lifecycle
+# ---------------------------------------------------------------------------
+
+
+def test_res05_wrapper_ffmpeg_detection_and_overwrite_flag():
+    """Wrapped FFmpeg commands (>3 prefix tokens and wrapper -n flags) receive -y properly; non-ffmpeg untouched."""
+    cases_expect_y = [
+        "env FOO=1 BAR=2 BAZ=3 /usr/bin/ffmpeg -i {} {}",
+        "nice -n 10 ionice -c 2 -n 7 ffmpeg -i {} {}",
+        "chrt -b 0 taskset -c 0-3 nice -n 10 ffmpeg -i {} {}",
+        "nohup env -i -u LD_PRELOAD VAR=x ffmpeg -i {} {}",
+    ]
+    for tmpl in cases_expect_y:
+        argv = transcode._build_ffmpeg_exec(tmpl, "in.mkv", "out.mkv")
+        assert isinstance(argv, list), f"Expected list argv for {tmpl}"
+        assert argv[-1] == "-y", f"Expected trailing -y for wrapped command: {argv}"
+
+    # Existing -n AFTER ffmpeg must suppress -y; existing -y must not duplicate
+    argv_keep_n = transcode._build_ffmpeg_exec(
+        "nice -n 10 env FOO=1 /usr/local/bin/ffmpeg -i {} {} -n", "in.mkv", "out.mkv"
+    )
+    assert argv_keep_n.count("-y") == 0
+    assert argv_keep_n[-1] == "-n"
+
+    argv_dedup_y = transcode._build_ffmpeg_exec(
+        "ionice -c 2 -n 7 ffmpeg -i {} {} -y", "in.mkv", "out.mkv"
+    )
+    assert argv_dedup_y.count("-y") == 1
+
+    # Wrapped pipeline command injects -y inside ffmpeg segment despite wrapper -n flags
+    wrapped_pipe = "nice -n 10 ionice -c 2 -n 7 ffmpeg -i {} -f yuv4mpegpipe - | x265 -o {} -"
+    cmd_pipe = transcode._build_ffmpeg_exec(wrapped_pipe, "in.mkv", "out.mkv")
+    assert isinstance(cmd_pipe, str)
+    toks = shlex.split(cmd_pipe, posix=True)
+    pipe_pos = toks.index("|")
+    assert "-y" in toks[toks.index("ffmpeg") + 1 : pipe_pos]
+
+    # Non-ffmpeg commands must NOT get spurious -y
+    assert transcode._find_ffmpeg_binary_index(["echo", "-n", "ffmpeg", "-i", "in.mkv"]) is None
+    assert transcode._ensure_nonblocking_ffmpeg_args(["echo", "ffmpeg", "-i", "in.mkv"]) == [
+        "echo",
+        "ffmpeg",
+        "-i",
+        "in.mkv",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_res06_multipass_retry_cancel_exhaust_and_isolation(tmp_path, monkeypatch):
+    """Multi-pass Pass-1 transient retry, early cancel, retry exhaustion, and 1-pass prefetch isolation."""
+    import contextlib
+    from bot import ffmpeg_file, ffmpeg_file2
+    from bot.workers.downloaders import dl_helpers
+    from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "downloads").mkdir()
+    (tmp_path / "encode").mkdir()
+
+    def _write_passes(p1_codec="libx265", p2_codec="libsvtav1"):
+        (tmp_path / ffmpeg_file).write_text(f"ffmpeg -i {{}} -c:v {p1_codec} {{}} -y\n", encoding="utf-8")
+        (tmp_path / ffmpeg_file2).write_text(f"ffmpeg -i {{}} -c:v {p2_codec} {{}} -y\n", encoding="utf-8")
+
+    def _run_patches(dl_factory, enc_factory, upload_side_effect, q_key):
+        src_msg = MagicMock(empty=False, media="video")
+        return [
+            patch("bot.workers.auto.transcode.get_next_processable_job", side_effect=lambda q: (q_key, q[q_key]) if q_key in q else (None, None)),
+            patch("bot.workers.auto.transcode.get_var", return_value=False),
+            patch("bot.workers.auto.transcode.asyncio.sleep", AsyncMock()),
+            patch("bot.workers.auto.transcode.tg_gate.send_status_message", AsyncMock(return_value=MagicMock(chat=SimpleNamespace(id=-1001), id=55))),
+            patch("bot.workers.auto.transcode.tg_gate.get_cached_user", AsyncMock(return_value=SimpleNamespace(id=123456789, first_name="Owner", mention=lambda **k: "@o"))),
+            patch("bot.workers.auto.transcode.tg_gate.safe_edit_message", AsyncMock()),
+            patch("bot.workers.auto.transcode.tg_gate.execute", AsyncMock()),
+            patch("bot.workers.auto.transcode.downloader", side_effect=dl_factory),
+            patch("bot.workers.auto.transcode.parse", AsyncMock(return_value=("ep_out.mkv", "ep_meta"))),
+            patch("bot.workers.auto.transcode.dynamicthumb", AsyncMock(return_value=("Show", "1", None, "GRP"))),
+            patch("bot.workers.auto.transcode.pos_in_stm", AsyncMock(return_value=(None, None))),
+            patch("bot.workers.auto.transcode.validate_input_file", AsyncMock(return_value=(True, None))),
+            patch("bot.workers.auto.transcode.get_file_duration", AsyncMock(return_value=10.0)),
+            patch("bot.workers.auto.transcode.validate_output_file", AsyncMock(return_value=(True, None))),
+            patch("bot.workers.auto.transcode.custcap", AsyncMock(return_value="cap")),
+            patch("bot.workers.auto.transcode.encoder", side_effect=enc_factory),
+            patch("bot.workers.auto.transcode.upload_to_all", AsyncMock(side_effect=upload_side_effect)),
+            patch("bot.workers.auto.transcode.get_cached", AsyncMock(return_value=True)),
+            patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
+            patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+            patch("bot.workers.auto.transcode.s_remove"),
+            patch("bot.workers.auto.transcode.info", AsyncMock(return_value="http://mi")),
+            patch("bot.workers.auto.transcode.forward_", AsyncMock()),
+            patch("bot.workers.auto.transcode.size_of", return_value=1000),
+            patch("bot.utils.screenshot_utils.generate_screenshots", AsyncMock(return_value=[])),
+            patch("bot.workers.uploaders.gallery.upload_screenshot_gallery", AsyncMock(return_value=[])),
+        ]
+
+    try:
+        # 1. Pass-1 transient retry preserves download + snapshots -> Pass-1 succeeds -> Pass-2 reuses cached dl
+        _write_passes("libx265", "libsvtav1")
+        transcode.ejob.reset(force=True)
+        transcode._job_attempts.clear()
+        _bot.queue.clear()
+        dl_helpers.cancel_prefetch(force=True)
+
+        q1 = (-1001, 201)
+        _bot.queue[q1] = ["ep1.mkv", (123456789, MagicMock(empty=False, media="video")), (None, None, ("tg", "None"), None, (False, None))]
+        dl_file = tmp_path / "downloads" / "ep1.mkv"
+        clean_calls = []
+        dl_starts = []
+        encoded_cmds = []
+
+        def _make_dl(*a, **kw):
+            obj = MagicMock(is_cancelled=False, download_error=None, path=str(dl_file))
+            async def _start(*sa, **skw):
+                dl_starts.append(1)
+                dl_file.write_bytes(b"video-data")
+                return str(dl_file)
+            async def _clean():
+                clean_calls.append(1)
+            obj.start = _start
+            obj.clean_download = _clean
+            return obj
+
+        def _make_enc(*a, **kw):
+            enc = MagicMock(process=SimpleNamespace(returncode=0))
+            async def _start(c):
+                encoded_cmds.append(c)
+            enc.start = _start
+            enc.callback = AsyncMock()
+            enc.await_completion = AsyncMock(return_value=(b"", b""))
+            return enc
+
+        fail_retryable = UploadStageResult(
+            telegram=UploadResult(destination="telegram", success=False, error="Transient", retryable=True),
+            turbo=None,
+        )
+        ok_upload = UploadStageResult(
+            telegram=UploadResult(destination="telegram", success=True, message=None),
+            turbo=None,
+        )
+
+        # Attempt 1 on Pass 1: transient upload failure -> retries without cleaning cached dl
+        with contextlib.ExitStack() as stack:
+            for p in _run_patches(_make_dl, _make_enc, [fail_retryable], q1):
+                stack.enter_context(p)
+            await transcode.thing()
+
+        assert len(dl_starts) == 1
+        assert clean_calls == []
+        assert dl_file.exists()
+        assert transcode.ejob.busy is True
+        assert transcode.ejob.pending() == ffmpeg_file
+        assert _bot.cached is True
+
+        # Mutate disk ffmpeg2.txt mid-job; retry & Pass 2 must keep original snapshot
+        (tmp_path / ffmpeg_file2).write_text("ffmpeg -i {} -c:v libx264 {} -y\n", encoding="utf-8")
+
+        # Attempt 2 on Pass 1 -> succeeds & advances to Pass 2 WITHOUT re-downloading
+        with contextlib.ExitStack() as stack:
+            for p in _run_patches(_make_dl, _make_enc, [ok_upload], q1):
+                stack.enter_context(p)
+            await transcode.thing()
+
+        assert len(dl_starts) == 1
+        assert clean_calls == []
+        assert transcode.ejob.pending() == ffmpeg_file2
+        assert _bot.cached is True
+
+        # Pass 2 Attempt 1 hits transient upload failure -> preserves download & re-arms cache -> Attempt 2 completes cleanly
+        with contextlib.ExitStack() as stack:
+            for p in _run_patches(_make_dl, _make_enc, [fail_retryable], q1):
+                stack.enter_context(p)
+            await transcode.thing()
+
+        assert len(dl_starts) == 1
+        assert clean_calls == []
+        assert transcode.ejob.pending() == ffmpeg_file2
+        assert _bot.cached is True
+        assert transcode._job_attempts.get(q1) == 1
+
+        # Pass 2 Attempt 2 completes -> cleans download & resets ejob
+        with contextlib.ExitStack() as stack:
+            for p in _run_patches(_make_dl, _make_enc, [ok_upload], q1):
+                stack.enter_context(p)
+            await transcode.thing()
+
+        assert len(clean_calls) == 1
+        assert transcode.ejob.busy is False
+        assert q1 not in _bot.queue
+        assert any("libsvtav1" in " ".join(c) for c in encoded_cmds)
+
+        # 2. Pass-1 transient failure BEFORE cache_dl(cached=True) cleans partial download, and exhaustion resets ejob
+        _write_passes("libx265", "libaom")
+        transcode.ejob.reset(force=True)
+        transcode._job_attempts.clear()
+        dl_helpers.cancel_prefetch(force=True)
+        q2 = (-1001, 202)
+        _bot.queue[q2] = ["ep2.mkv", (123456789, MagicMock(empty=False, media="video")), (None, None, ("tg", "None"), None, (False, None))]
+        clean_calls2 = []
+
+        def _dl2(*a, **kw):
+            obj = MagicMock(is_cancelled=False, download_error=None, path=str(tmp_path / "downloads" / "ep2.mkv"))
+            obj.start = AsyncMock(return_value=str(tmp_path / "downloads" / "ep2.mkv"))
+            async def _clean():
+                clean_calls2.append(1)
+            obj.clean_download = _clean
+            return obj
+
+        patches2 = _run_patches(_dl2, _make_enc, [ok_upload], q2)
+        patches2.append(patch("bot.workers.auto.transcode.dynamicthumb", AsyncMock(side_effect=RuntimeError("anilist blip"))))
+        with contextlib.ExitStack() as stack:
+            for p in patches2:
+                stack.enter_context(p)
+            await transcode.thing()
+        assert len(clean_calls2) == 1  # Attempt 1 download cleaned immediately!
+        assert transcode._job_attempts.get(q2) == 1
+        assert transcode.ejob.prev_dl_client is None
+
+        patches2_ex = _run_patches(_dl2, _make_enc, [ok_upload], q2)
+        patches2_ex.append(patch("bot.workers.auto.transcode.dynamicthumb", AsyncMock(side_effect=RuntimeError("anilist blip"))))
+        with contextlib.ExitStack() as stack:
+            for p in patches2_ex:
+                stack.enter_context(p)
+            await transcode.thing()
+        assert len(clean_calls2) == 2
+        assert transcode.ejob.busy is False  # Exhausted retries MUST release ejob!
+        assert q2 not in _bot.queue
+
+        # 3. CancelledError during Pass 1 of multi-pass resets ejob + cleans download + clears cache
+        _write_passes("libx265", "libvpx")
+        transcode.ejob.reset(force=True)
+        transcode._job_attempts.clear()
+        dl_helpers.cancel_prefetch(force=True)
+        q3 = (-1001, 203)
+        _bot.queue[q3] = ["ep3.mkv", (123456789, MagicMock(empty=False, media="video")), (None, None, ("tg", "None"), None, (False, None))]
+        clean_calls3 = []
+
+        def _make_dl3(*a, **kw):
+            obj = MagicMock(is_cancelled=False, download_error=None, path=str(dl_file))
+            obj.start = AsyncMock(return_value=str(dl_file))
+            async def _clean():
+                clean_calls3.append(1)
+            obj.clean_download = _clean
+            return obj
+
+        def _cancel_enc(*a, **kw):
+            enc = MagicMock(process=SimpleNamespace(returncode=0))
+            enc.start = AsyncMock(side_effect=asyncio.CancelledError())
+            return enc
+
+        with contextlib.ExitStack() as stack:
+            for p in _run_patches(_make_dl3, _cancel_enc, [ok_upload], q3):
+                stack.enter_context(p)
+            with pytest.raises(asyncio.CancelledError):
+                await transcode.thing()
+
+        assert len(clean_calls3) == 1
+        assert transcode.ejob.busy is False
+        assert transcode.ejob.prev_dl_client is None
+        assert _bot.cached is False
+
+        # 4. Prefetch for next queue item q_next must not be treated as cache hit for retrying current job q_curr
+        dl_helpers.cancel_prefetch(force=True)
+        dl_helpers._cache_target_qid = (-1001, 999)
+        _bot.cached = True
+        assert await dl_helpers.cache_dl(check=True, active_queue_id=(-1001, 111)) is False
+        assert await dl_helpers.cache_dl(check=True, active_queue_id=(-1001, 999)) is True
+    finally:
+        transcode.ejob.reset(force=True)
+        transcode._job_attempts.clear()
+        _bot.queue.clear()
+        dl_helpers.cancel_prefetch(force=True)

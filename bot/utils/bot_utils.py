@@ -360,6 +360,7 @@ class Encode_job:
         self.ins = self.Jobs()
         self.busy = False
         self.id = None
+        self.owner_qid = None
         self.sminfo = None
         self.prev_dl_client = None
         self.snapshots = {}

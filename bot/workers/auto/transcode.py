@@ -9,7 +9,7 @@ import time
 from typing import Any, Dict
 
 from bot import LOGS, mux_file, pyro, tele
-from bot.config import conf
+from bot.config import _bot, conf
 from bot.others.exceptions import AlreadyDl
 from bot.startup.before import entime
 from bot.utils.ani_utils import custcap, dynamicthumb, f_post, parse, qparse_t
@@ -48,7 +48,7 @@ from bot.utils.os_utils import (
     validate_output_file,
 )
 from bot.utils.tg_gate import tg_gate
-from bot.workers.downloaders.dl_helpers import cache_dl
+from bot.workers.downloaders.dl_helpers import cache_dl, cancel_prefetch
 from bot.workers.downloaders.download import Downloader as downloader
 from bot.workers.encoders.encode import Encoder as encoder, _classify_stderr
 from bot.workers.uploaders.dump import dumpdl
@@ -185,15 +185,125 @@ def _has_unquoted_shell_syntax(tmpl: str) -> bool:
 import re as _re
 
 
+_FFMPEG_WRAPPERS = frozenset({"env", "nice", "ionice", "chrt", "taskset", "nohup"})
+
+
+def _find_ffmpeg_binary_index(argv: list[str]) -> int | None:
+    """Return index of ffmpeg/ffmpeg.exe executable after skipping supported process wrappers."""
+    n = len(argv)
+    i = 0
+    while i < n:
+        tok = str(argv[i])
+        base = tok.replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if base in ("ffmpeg", "ffmpeg.exe"):
+            return i
+        if base not in _FFMPEG_WRAPPERS:
+            return None
+
+        i += 1
+        if base == "nohup":
+            if i < n and argv[i] == "--":
+                i += 1
+            continue
+
+        if base == "env":
+            while i < n:
+                t = str(argv[i])
+                if t == "--":
+                    i += 1
+                    break
+                if t in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-a", "--argv0"):
+                    i += 2
+                    continue
+                if t.startswith("-"):
+                    i += 1
+                    continue
+                if "=" in t:
+                    i += 1
+                    continue
+                break
+            continue
+
+        if base == "nice":
+            while i < n:
+                t = str(argv[i])
+                if t == "--":
+                    i += 1
+                    break
+                if t in ("-n", "--adjustment"):
+                    i += 2
+                    continue
+                if t.startswith("-"):
+                    i += 1
+                    continue
+                break
+            continue
+
+        if base == "ionice":
+            while i < n:
+                t = str(argv[i])
+                if t == "--":
+                    i += 1
+                    break
+                if t in ("-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"):
+                    i += 2
+                    continue
+                if t.startswith("-"):
+                    i += 1
+                    continue
+                break
+            continue
+
+        if base == "chrt":
+            while i < n:
+                t = str(argv[i])
+                if t == "--":
+                    i += 1
+                    break
+                if t in ("-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline", "-p", "--pid"):
+                    i += 2
+                    continue
+                if t.startswith("-"):
+                    i += 1
+                    continue
+                break
+            if i < n and _re.fullmatch(r"-?\d+", str(argv[i])):
+                i += 1
+            continue
+
+        if base == "taskset":
+            saw_mask_flag = False
+            while i < n:
+                t = str(argv[i])
+                if t == "--":
+                    i += 1
+                    break
+                if t.startswith("--cpu-list="):
+                    saw_mask_flag = True
+                    i += 1
+                    continue
+                if t.startswith("-"):
+                    i += 1
+                    continue
+                break
+            if not saw_mask_flag and i < n:
+                nxt_base = str(argv[i]).replace("\\", "/").rsplit("/", 1)[-1].lower()
+                if nxt_base not in ("ffmpeg", "ffmpeg.exe") and nxt_base not in _FFMPEG_WRAPPERS:
+                    i += 1
+            continue
+
+    return None
+
+
 def _ensure_nonblocking_ffmpeg_args(argv: list[str]) -> list[str]:
-    """Ensure FFmpeg invocations carry -y (unless -n explicitly requested) to avoid interactive overwrite prompts."""
+    """Ensure FFmpeg invocations carry -y (unless -n explicitly requested) after the ffmpeg executable."""
     if not argv:
         return argv
-    has_ffmpeg = any(
-        tok.replace("\\", "/").rsplit("/", 1)[-1].lower() in ("ffmpeg", "ffmpeg.exe")
-        for tok in argv[:4]
-    )
-    if has_ffmpeg and "-y" not in argv and "-n" not in argv:
+    ffmpeg_idx = _find_ffmpeg_binary_index(argv)
+    if ffmpeg_idx is None:
+        return argv
+    ff_args = argv[ffmpeg_idx + 1 :]
+    if "-y" not in ff_args and "-n" not in ff_args:
         return [*argv, "-y"]
     return argv
 
@@ -284,32 +394,24 @@ def _substitute_shell_template(
 
 def _ensure_nonblocking_ffmpeg_shell(cmd: str) -> str:
     """Inject -y inside the ffmpeg command segment when falling back to shell pipelines."""
-    seg_match = _re.match(
-        r"""^(\s*(?:(?:env|nice|ionice|chrt|taskset|nohup)\b(?:\s+(?:-\S+|\w+=\S+))*\s+)*)(['"]?(?:[^\s'"]*[/\\])?ffmpeg(?:\.exe)?['"]?)(?=\s|$)(.*)$""",
-        cmd,
-        flags=_re.IGNORECASE | _re.DOTALL,
-    )
-    if not seg_match:
-        return cmd
-    prefix, ff_tok, tail = seg_match.groups()
-    # Find end of the ffmpeg segment (first unquoted |, ;, &, or newline)
+    # Find end of the first command segment (first unquoted |, ;, &, or newline)
     in_s = False
     in_d = False
-    seg_end = len(tail)
+    seg_end = len(cmd)
     idx = 0
-    while idx < len(tail):
-        c = tail[idx]
+    while idx < len(cmd):
+        c = cmd[idx]
         if in_s:
             if c == "'":
                 in_s = False
         elif in_d:
-            if c == "\\" and idx + 1 < len(tail) and tail[idx + 1] in ("$", "`", '"', "\\", "\n"):
+            if c == "\\" and idx + 1 < len(cmd) and cmd[idx + 1] in ("$", "`", '"', "\\", "\n"):
                 idx += 2
                 continue
             if c == '"':
                 in_d = False
         else:
-            if c == "\\" and idx + 1 < len(tail):
+            if c == "\\" and idx + 1 < len(cmd):
                 idx += 2
                 continue
             if c == "'":
@@ -321,11 +423,25 @@ def _ensure_nonblocking_ffmpeg_shell(cmd: str) -> str:
                 break
         idx += 1
 
-    ff_seg = tail[:seg_end]
-    rest = tail[seg_end:]
-    if _re.search(r"(?:^|\s)-[yn](?:\s|$)", ff_seg):
+    ff_seg = cmd[:seg_end]
+    rest = cmd[seg_end:]
+    try:
+        seg_tokens = shlex.split(ff_seg, posix=True)
+    except ValueError:
         return cmd
-    return f"{prefix}{ff_tok} -y{ff_seg}{rest}"
+    ffmpeg_idx = _find_ffmpeg_binary_index(seg_tokens)
+    if ffmpeg_idx is None:
+        return cmd
+    ff_args = seg_tokens[ffmpeg_idx + 1 :]
+    if "-y" in ff_args or "-n" in ff_args:
+        return cmd
+    ff_raw = seg_tokens[ffmpeg_idx]
+    m_bin = _re.search(r'(?<!\S)' + _re.escape(ff_raw) + r'(?=\s|$)', ff_seg)
+    if m_bin:
+        return f"{ff_seg[:m_bin.end()]} -y{ff_seg[m_bin.end():]}{rest}"
+    stripped_seg = ff_seg.rstrip()
+    trailing_ws = ff_seg[len(stripped_seg):]
+    return f"{stripped_seg} -y{trailing_ws}{rest}"
 
 
 def _build_ffmpeg_exec(
@@ -519,15 +635,49 @@ def get_next_processable_job(queue):
     return None, None
 
 
+async def _prepare_retry_state(
+    queue_id,
+    download,
+    download_ready: bool,
+    dl: str | None,
+    self_cached: bool,
+    using_cached_self: bool,
+) -> tuple[bool, bool]:
+    """Determine whether ejob state & downloaded input should survive a transient retry."""
+    reusable_dl = (
+        download is not None
+        and download_ready
+        and dl
+        and file_exists(dl)
+        and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
+        and not getattr(download, "download_error", None)
+        and not getattr(download, "is_cancelled", False)
+    )
+    if reusable_dl:
+        ejob.prev_dl_client = download
+        await cache_dl(cached=True, active_queue_id=queue_id)
+        return True, True
+    if getattr(ejob, "prev_dl_client", None) is download:
+        ejob.prev_dl_client = None
+    return True, False
+
+
 async def thing():
     download = None
+    download_ready = False
+    self_cached = False
+    using_cached_self = False
+    keep_ejob_state = False
+    keep_cached_download = False
     queue_id = None
     _id = None
     msg_t = None
     out = None
     o_out = None
     _out = None
+    dl = None
     dump_task = None
+    forward_task = None
     try:
         while get_var("paused"):
             await asyncio.sleep(10)
@@ -558,8 +708,11 @@ async def thing():
         v, f, m, n, au = v_f
         ani = au[0]
         einfo.uri = au[1]
+        if ejob.busy and getattr(ejob, "owner_qid", None) not in (None, queue_id):
+            ejob.reset(force=True)
         if not ejob.busy:
             ejob.capture_snapshots()
+            ejob.owner_qid = queue_id
             ejob.busy = True
         param_file = ejob.pending()
         sender_id, message = u_msg
@@ -696,7 +849,7 @@ async def thing():
                     if m[1].split()[0].lower() == "select.":
                         einfo.select = int(m[1].split()[1])
 
-            if await cache_dl(check=True):
+            if await cache_dl(check=True, active_queue_id=queue_id):
                 raise (AlreadyDl)
 
             sdt = time.time()
@@ -737,13 +890,10 @@ async def thing():
                 mark_file_as_done(einfo.select, queue_id)
                 await save2db()
                 await save2db("batches")
-                if download:
-                    if conf.COMP_MODE:
-                        download.un_register(True)
-                    await download.clean_download()
                 await asyncio.sleep(2)
                 return
             dl = download.path
+            download_ready = True
             if msg_p:
                 try:
                     await tg_gate.safe_edit_message(
@@ -766,6 +916,7 @@ async def thing():
             sdt = time.time()
             download = ejob.prev_dl_client
             dl = download.path if download else dl
+            using_cached_self = bool(download is not None and dl and getattr(download, "path", None) == dl)
             rslt = await get_cached(dl, sender, sender_id_num, msg_t, op)
             if msg_r:
                 try:
@@ -779,7 +930,22 @@ async def thing():
                     except Exception:
                         pass
                 await op.delete() if op else None
+                attempts = _job_attempts.get(queue_id, 0) + 1
+                if queue_id is not None and attempts < MAX_JOB_RETRIES:
+                    _job_attempts[queue_id] = attempts
+                    keep_ejob_state = True
+                    keep_cached_download = False
+                    if getattr(ejob, "prev_dl_client", None) is download:
+                        ejob.prev_dl_client = None
+                    cancel_prefetch(target_qid=queue_id)
+                else:
+                    _job_attempts.pop(queue_id, None)
+                    skip(queue_id, force=True)
+                    mark_file_as_done(einfo.select, queue_id)
+                    await save2db()
+                    await save2db("batches")
                 return
+            download_ready = True
         except Exception as _exc:
             await logger(_exc)
             skip(queue_id, force=True)
@@ -833,8 +999,9 @@ async def thing():
                 name=f"dumpdl:{queue_id}",
             )
         if ejob.jobs() > 1:
-            await cache_dl(cached=True)
+            await cache_dl(cached=True, active_queue_id=queue_id)
             ejob.prev_dl_client = download
+            self_cached = True
         elif len(queue) > 1 and conf.CACHE_DL and not einfo.batch:
             await cache_dl(active_queue_id=queue_id)
         nani = ejob.get_template(param_file)
@@ -1113,6 +1280,9 @@ async def thing():
                         )
                 except Exception:
                     pass
+                keep_ejob_state, keep_cached_download = await _prepare_retry_state(
+                    queue_id, download, download_ready, dl, self_cached, using_cached_self
+                )
                 await save2db()
                 await save2db("batches")
                 return
@@ -1275,6 +1445,21 @@ async def thing():
 
         _job_attempts.pop(queue_id, None)
         skip(queue_id)
+        remaining_pass = bool(ejob.pending())
+        if remaining_pass:
+            keep_ejob_state = True
+            keep_cached_download = bool(
+                download
+                and download_ready
+                and dl
+                and file_exists(dl)
+                and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
+            )
+            if keep_cached_download:
+                await cache_dl(cached=True, active_queue_id=queue_id)
+        else:
+            keep_ejob_state = False
+            keep_cached_download = False
         mark_file_as_done(einfo.select, queue_id)
         await save2db()
         await save2db("batches")
@@ -1283,8 +1468,12 @@ async def thing():
 
     except asyncio.CancelledError:
         LOGS.info(f"[thing] Transcode task cancelled for queue_id={queue_id}")
+        keep_ejob_state = False
+        keep_cached_download = False
         if dump_task and not dump_task.done():
             dump_task.cancel()
+        if forward_task and not forward_task.done():
+            forward_task.cancel()
         try:
             for tmp_p in (out, o_out, _out):
                 if tmp_p:
@@ -1362,6 +1551,9 @@ async def thing():
                         )
                     except Exception:
                         pass
+                keep_ejob_state, keep_cached_download = await _prepare_retry_state(
+                    _q_id, download, download_ready, dl, self_cached, using_cached_self
+                )
                 try:
                     if _e_id:
                         e_cancel().pop(_e_id, None)
@@ -1409,10 +1601,14 @@ async def thing():
             except (asyncio.CancelledError, Exception):
                 pass
         einfo.reset()
-        if not ejob.pending():
+        if not keep_cached_download and download:
+            if conf.COMP_MODE:
+                download.un_register(True)
+            await download.clean_download()
+            if queue_id is not None and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download):
+                cancel_prefetch(target_qid=queue_id)
+                if self_cached or using_cached_self:
+                    _bot.cached = False
+        if not keep_ejob_state:
             ejob.reset(force=True)
-            if download:
-                if conf.COMP_MODE:
-                    download.un_register(True)
-                await download.clean_download()
         await asyncio.sleep(5)

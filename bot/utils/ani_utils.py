@@ -254,6 +254,8 @@ async def get_cus_tag(fn, rg, caption=False):
 
 
 async def get_file_tag(_infile, caption=False, audio_only=False):
+    out = None
+    audio_count = 0
     _ainfo, _sinfo = await get_stream_info(_infile)
     if not caption:
         if _ainfo:
@@ -310,13 +312,37 @@ async def get_file_tag(_infile, caption=False, audio_only=False):
     return out
 
 
+def _safe_format_template(template: str, namespace: dict) -> str:
+    try:
+        return str(template).format(**namespace)
+    except (KeyError, ValueError, IndexError):
+        return str(template)
+
+
+def _sanitize_parsed_name(value: str, fallback: str = "file.mkv") -> str:
+    raw = str(value if value is not None else "").replace("\x00", "")
+    raw = raw.lstrip("/\\")
+    if len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha():
+        raw = raw[2:].lstrip("/\\")
+    raw = raw.replace("\\", "/")
+    parts = [seg for seg in raw.split("/") if seg not in ("", ".", "..")]
+    if not parts:
+        return fallback
+    cleaned = " ".join(parts).strip()
+    while ".." in cleaned:
+        cleaned = cleaned.replace("..", "")
+    cleaned = cleaned.strip(". ") if cleaned in (".", "..") else cleaned.strip()
+    return cleaned or fallback
+
+
 def custom_rename(title, season, episode, audio, rcodec):
-    res = _bot.custom_rename
-    codec = (rcodec.split()[1]).strip() if rcodec else str()
-    quality = (rcodec.split()[0]).strip() if rcodec else str()
+    res = str(_bot.custom_rename or "{title}")
+    parts = str(rcodec).split() if rcodec else []
+    quality = parts[0].strip() if len(parts) >= 1 else ""
+    codec = parts[1].strip() if len(parts) >= 2 else ""
     season = "1" if not season else season
-    res = res.format(**locals())
-    res = res.strip()
+    res = _safe_format_template(res, locals())
+    res = _sanitize_parsed_name(res.strip(), fallback="renamed")
     res += ".mkv"
     return res, res
 
@@ -401,7 +427,8 @@ async def parse(
 ):
     try:
         if direct:
-            return direct, direct
+            safe_direct = _sanitize_parsed_name(direct)
+            return safe_direct, safe_direct
         _parsed = anitopy.parse(name)
         name, fil2, fil3 = await filter_name(name, _filter)
 
@@ -485,7 +512,8 @@ async def parse(
         title = f_title if re_title != f_title else title
 
         if _bot.custom_rename:
-            return custom_rename(f_title, sn, epi, a_con, codec)
+            fn1, fn2 = custom_rename(f_title, sn, epi, a_con, codec)
+            return _sanitize_parsed_name(fn1), _sanitize_parsed_name(fn2)
 
         file_name = str()
         file_name += release_name
@@ -522,10 +550,11 @@ async def parse(
         file_name += ".mkv"
     except Exception as _exc:
         await logger(_exc)
-        file_name = _file.replace(f"{_ext}", f" {conf.C_LINK}{_ext}")
+        base_file = _sanitize_parsed_name(_file or name or f"file{_ext}")
+        file_name = base_file.replace(f"{_ext}", f" {conf.C_LINK}{_ext}")
         file_name2 = file_name
-    if "/" in file_name:
-        file_name = file_name.replace("/", " ")
+    file_name = _sanitize_parsed_name(file_name)
+    file_name2 = _sanitize_parsed_name(file_name2)
     return file_name, file_name2
 
 
@@ -707,10 +736,10 @@ async def custcap(
         if sn:
             caption += f"**{ccd} Season:** `{sn}`\n"
         if cap_info and mi:
-            cap_info = cap_info.format(**locals())
+            cap_info = _safe_format_template(cap_info, locals())
             caption += f"**{ccd} Type:** [{cap_info.strip()}]({mi})"
         elif cap_info:
-            cap_info = cap_info.format(**locals())
+            cap_info = _safe_format_template(cap_info, locals())
             caption += f"**{ccd} Type:** `{cap_info.strip()}`"
         if not r_is_end and ri:
             caption += f" `{ri}`"
@@ -796,6 +825,15 @@ async def simplecap(
             fil3 if (fil3 and fil3.casefold() != "auto") or fil3 is None else cap_info
         )
         cap_info = cust_type if cust_type else cap_info
+        a_con = await get_file_tag(out)
+        a_con = await get_cus_tag(name, rg) if not a_con else a_con
+        if not a_con:
+            if (a_con := await get_file_tag(out, audio_only=True)) == "?":
+                a_con = None
+        a_con = (
+            fil2 if (fil2 and fil2.casefold() != "auto") or fil2 is None else a_con
+        )
+        encr = encoder.replace("@", "", 1) if encoder else ""
         te = None
         try:
             if file_exists(parse_file) or not anilist:
@@ -848,7 +886,7 @@ async def simplecap(
         if a_con and not a_con.casefold() in ("dual", "multi", "tbd", "tri"):
             caption += f" [{a_con}]"
         if cap_info:
-            cap_info = cap_info.format(**locals())
+            cap_info = _safe_format_template(cap_info, locals())
             caption += f" {cap_info.strip()}"
         if encoder:
             caption += f"-{encr}"
@@ -967,7 +1005,10 @@ async def f_post(
         else:
             s_lang = "N/A"
 
-        cflag = flag.flag(con) if not con == "?" else con
+        try:
+            cflag = flag.flag(con) if con and con != "?" else (con or "?")
+        except Exception:
+            cflag = "?"
         if gen:
             for x in gen:
                 genre += "#" + (x.replace(" ", "_")).replace("-", "_") + " "
@@ -1050,59 +1091,77 @@ async def anime_arch(query, arg):
     # pylint: disable=possibly-unused-variable
     idm = data.get("id")
     idmal = data.get("idMal")
-    romaji = data["title"]["romaji"]
-    english = data["title"]["english"]
-    native = data["title"]["native"]
+    title_obj = data.get("title") or {}
+    romaji = title_obj.get("romaji") or title_obj.get("english") or title_obj.get("native") or "N/A"
+    english = title_obj.get("english") or romaji
+    native = title_obj.get("native") or romaji
     formats = data.get("format")
     status = data.get("status")
-    synopsis = data.get("description")
+    synopsis = data.get("description") or "N/A"
     season = data.get("season")
     episodes = data.get("episodes")
     duration = data.get("duration")
     country = data.get("countryOfOrigin")
-    c_flag = flag.flag(country)
+    try:
+        c_flag = flag.flag(country) if country else "?"
+    except Exception:
+        c_flag = "?"
     source = data.get("source")
-    coverImg = data.get("coverImage")["extraLarge"]
+    cover_obj = data.get("coverImage") or {}
+    coverImg = cover_obj.get("extraLarge")
     bannerImg = data.get("bannerImage")
-    genres = data.get("genres")
-    genre = genres[0] if genres else genres
+    genres = data.get("genres") or []
+    genre = genres[0] if genres else None
     if genre and len(genres) > 1:
         genre = ", ".join(genres)
     score = data.get("averageScore")
     air_on = None
-    if data["nextAiringEpisode"]:
-        nextAir = data["nextAiringEpisode"]["airingAt"]
+    next_air_obj = data.get("nextAiringEpisode")
+    if isinstance(next_air_obj, dict) and next_air_obj.get("airingAt") is not None:
+        nextAir = next_air_obj["airingAt"]
         air_on = make_it_rw(nextAir)
-    s_date = data.get("startDate")
+    s_date = data.get("startDate") or {}
     adult = data.get("isAdult")
     trailer_link = "N/A"
 
-    if data["trailer"] and data["trailer"]["site"] == "youtube":
-        trailer_link = f"[Trailer](https://youtu.be/{data['trailer']['id']})"
+    trailer_obj = data.get("trailer")
+    if isinstance(trailer_obj, dict) and trailer_obj.get("site") == "youtube" and trailer_obj.get("id"):
+        trailer_link = f"[Trailer](https://youtu.be/{trailer_obj['id']})"
     char_list = []
-    for character in data["characters"]["nodes"]:
+    for character in (data.get("characters") or {}).get("nodes") or []:
+        if not isinstance(character, dict):
+            continue
+        c_img = (character.get("image") or {}).get("large") or ""
+        c_name = character.get("name") or {}
+        c_full = c_name.get("full") or "Unknown"
+        c_native = c_name.get("native") or ""
+        c_url = character.get("siteUrl") or "#"
+        c_id = character.get("id") or "N/A"
+        c_desc = character.get("description") or "N/A"
         char_list.append(
             f"<br>"
-            f"""<a href="{character['siteUrl']}">"""
-            f"""<img src="{character['image']['large']}"/></a>"""
+            f"""<a href="{c_url}">"""
+            f"""<img src="{c_img}"/></a>"""
             f"<br>"
-            f"<h3>{character['name']['full']}</h3>"
-            f"<em>{c_flag} {character['name']['native']}</em><br>"
-            f"<b>Character ID</b>: {character['id']}<br>"
-            f"<h4>About Character and Role:</h4>{character.get('description', 'N/A')}"
+            f"<h3>{c_full}</h3>"
+            f"<em>{c_flag} {c_native}</em><br>"
+            f"<b>Character ID</b>: {c_id}<br>"
+            f"<h4>About Character and Role:</h4>{c_desc}"
             f"<br><br>"
         )
     html_char = "".join(char_list)
 
+    studio_nodes = (data.get("studios") or {}).get("nodes") or []
     studios = "".join(
-        "<a href='{}'>• {}</a> ".format(studio["siteUrl"], studio["name"])
-        for studio in data["studios"]["nodes"]
+        "<a href='{}'>• {}</a> ".format(studio.get("siteUrl") or "#", studio.get("name") or "Unknown")
+        for studio in studio_nodes
+        if isinstance(studio, dict)
     )
     url = data.get("siteUrl")
 
-    title_img = coverImg or bannerImg
+    title_img = coverImg or bannerImg or ""
     pc_list = [
-        f"<img src='{title_img}' title={romaji}/>",
+        f"<img src='{title_img}' title={romaji}/>" if title_img else "",
         f"<h1>[{c_flag}] {native}</h1>",
         "<h3>Synopsis:</h3>",
         synopsis,
@@ -1112,20 +1171,21 @@ async def anime_arch(query, arg):
         pc_list.append("<h2>Main Characters:</h2>")
         pc_list.append(html_char)
         pc_list.append("<br><br>")
+    start_str = f"{s_date.get('day') or '?'}/{s_date.get('month') or '?'}/{s_date.get('year') or '?'}" if isinstance(s_date, dict) else "N/A"
     pc_list.extend([
         "<h3>More Info:</h3>",
-        f"<b>Started On:</b> {s_date['day']}/{s_date['month']}/{s_date['year']}",
+        f"<b>Started On:</b> {start_str}",
         f"<br><b>Studios:</b> {studios}<br>",
-        f"<a href='https://myanimelist.net/anime/{idmal}'>View on MAL</a>",
-        f"<a href='{url}'> View on anilist.co</a>",
-        f"<img src='{bannerImg}'/>"
+        f"<a href='https://myanimelist.net/anime/{idmal}'>View on MAL</a>" if idmal else "",
+        f"<a href='{url}'> View on anilist.co</a>" if url else "",
+        f"<img src='{bannerImg}'/>" if bannerImg else ""
     ])
     html_pc = "".join(pc_list)
 
     title_h = english or romaji
     synopsis_link = (await post_to_tgph(title_h, html_pc))["url"]
     finals_ = ANIME_TEMPLATE.format(**locals())
-    return title_img, finals_
+    return title_img or None, finals_
 
 
 async def airing_anim(query):
@@ -1149,25 +1209,30 @@ async def airing_anim(query):
 
     # Airing Details
     mid = data.get("id")
-    romaji = data["title"]["romaji"]
-    english = data["title"]["english"]
-    native = data["title"]["native"]
+    title_obj = data.get("title") or {}
+    romaji = title_obj.get("romaji") or title_obj.get("english") or title_obj.get("native") or "N/A"
+    english = title_obj.get("english") or romaji
+    native = title_obj.get("native") or romaji
     status = data.get("status")
     episodes = data.get("episodes")
     country = data.get("countryOfOrigin")
-    c_flag = flag.flag(country)
+    try:
+        c_flag = flag.flag(country) if country else "?"
+    except Exception:
+        c_flag = "?"
     source = data.get("source")
-    coverImg = data.get("coverImage")["extraLarge"]
-    genres = data.get("genres")
-    genres = data.get("genres")
-    genre = genres[0] if genres else genres
+    coverImg = (data.get("coverImage") or {}).get("extraLarge")
+    genres = data.get("genres") or []
+    genre = genres[0] if genres else None
     if genre and len(genres) > 1:
         genre = ", ".join(genres)
     score = data.get("averageScore")
     air_on = None
-    if data["nextAiringEpisode"]:
-        nextAir = data["nextAiringEpisode"]["airingAt"]
-        episode = data["nextAiringEpisode"]["episode"]
+    episode = None
+    next_air_obj = data.get("nextAiringEpisode")
+    if isinstance(next_air_obj, dict) and next_air_obj.get("airingAt") is not None:
+        nextAir = next_air_obj["airingAt"]
+        episode = next_air_obj.get("episode")
         air_on = make_it_rw(nextAir, True)
 
     title_ = english or romaji

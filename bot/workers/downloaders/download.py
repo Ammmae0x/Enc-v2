@@ -27,7 +27,7 @@ from bot.utils.bot_utils import (
 )
 from bot.utils.log_utils import log, logger
 from bot.utils.msg_utils import edit_progress_message, extract_chat_id, extract_message_id
-from bot.utils.os_utils import file_exists, parse_dl, s_remove
+from bot.utils.os_utils import file_exists, parse_dl, s_remove, safe_join_under, safe_resolve_under
 from typing import Optional, Tuple, Any
 from .dl_helpers import (
     get_files_from_torrent,
@@ -228,8 +228,16 @@ class Downloader:
         while curr_attempt <= max_attempts:
             try:
                 await self.log_download()
-                if self.dl_folder and not dl.startswith(self.dl_folder):
-                    self.path = dl = self.dl_folder + orig_dl
+                base_folder = self.dl_folder or "."
+                if orig_dl is not None:
+                    try:
+                        self.path = dl = safe_join_under(base_folder, orig_dl)
+                    except ValueError as path_err:
+                        self.download_error = f"Unsafe download path rejected: {path_err}"
+                        LOGS.warning(f"[download] {self.download_error}")
+                        await self.clean_download()
+                        self.un_register()
+                        return None
                 elif not hasattr(self, "path") or not self.path:
                     self.path = dl
 
@@ -365,8 +373,9 @@ class Downloader:
             if not self.aria2:
                 self.download_error = "E404: Aria2 is currently not available."
                 raise Exception(self.download_error)
+            dl_base = str(safe_resolve_under(".", self.dl_folder or "downloads/"))
             downloads = await sync_to_async(
-                self.aria2.add, self.uri, {"dir": f"{os.getcwd()}/{self.dl_folder}"}
+                self.aria2.add, self.uri, {"dir": dl_base}
             )
             self.uri_gid = downloads[0].gid
             download = await sync_to_async(self.aria2.get_download, self.uri_gid)
@@ -398,10 +407,11 @@ class Downloader:
             await asyncio.sleep(3)
             self.qb = await sync_to_async(get_qbclient)
             self.message = e
+            dl_base = str(safe_resolve_under(".", self.dl_folder or "downloads/"))
             result = await sync_to_async(
                 self.qb.torrents_add,
                 self.uri,
-                save_path=f"{os.getcwd()}/{self.dl_folder}",
+                save_path=dl_base,
                 seeding_time_limit=0,
                 is_paused=False,
                 tags=self.id,
@@ -461,7 +471,7 @@ class Downloader:
             self.file_name = (
                 file_list[s] if s is not None else (name or tor_info[0].name)
             )
-            self.path = self.dl_folder + self.file_name
+            self.path = safe_join_under(self.dl_folder or "downloads/", self.file_name)
             await self.get_dl_info()
 
             length = len(file_list)
@@ -610,7 +620,7 @@ class Downloader:
             ud_type = "`Download Pending…`"
             if not download.name.endswith(".torrent"):
                 self.file_name = download.name
-                self.path = self.dl_folder + self.file_name
+                self.path = safe_join_under(self.dl_folder or "downloads/", self.file_name)
                 ud_type = f"**Downloading:**\n`{download.name}`"
                 ud_type += "\n**via:** "
                 if download.is_torrent:

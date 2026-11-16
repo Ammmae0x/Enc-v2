@@ -36,7 +36,17 @@ from bot.utils.msg_utils import (
     report_encode_status,
     report_failed_download,
 )
-from bot.utils.os_utils import file_exists, info, pos_in_stm, s_remove, size_of, validate_input_file, validate_output_file, get_file_duration
+from bot.utils.os_utils import (
+    file_exists,
+    get_file_duration,
+    info,
+    pos_in_stm,
+    s_remove,
+    safe_join_under,
+    size_of,
+    validate_input_file,
+    validate_output_file,
+)
 from bot.utils.tg_gate import tg_gate
 from bot.workers.downloaders.dl_helpers import cache_dl
 from bot.workers.downloaders.download import Downloader as downloader
@@ -47,24 +57,39 @@ from bot.workers.uploaders.coordinator import upload_to_all, UploadStageResult
 thumb2 = "thumb2.jpg"
 
 
-async def another(text, title, epi, sea, metadata, dl):
+def _shell_safe_meta(value: str) -> str:
+    """Neutralize shell metacharacters when a string command fallback is unavoidable."""
+    s = str(value if value is not None else "")
+    for ch in ("\\", '"', "$", "`", ";", "|", "&", "<", ">", "\r", "\n"):
+        s = s.replace(ch, " " if ch in ("\r", "\n") else "\\" + ch)
+    return s
+
+
+def _compute_another_subs(title, epi, sea, metadata):
+    ep_info = None
+    if title:
+        ep_info = str(title)
+        if epi:
+            ep_info = f"Episode {epi} of {title}"
+        if sea:
+            ep_info += f" Season {sea}"
+    return ep_info, metadata
+
+
+async def another(text, title, epi, sea, metadata, dl, *, keep_placeholders: bool = False):
     a_auto_disp = "-disposition:a auto"
     s_auto_disp = "-disposition:s auto"
     _stm_result = await pos_in_stm(dl)
     a_pos_in_stm = _stm_result[0] if _stm_result else None
     s_pos_in_stm = _stm_result[1] if _stm_result else None
 
-    if title:
-        if "This Episode" in text:
-            ep_info = title
-            if epi:
-                ep_info = f"Episode {epi} of {title}"
-            if sea:
-                ep_info += f" Season {sea}"
-            text = text.replace(f"This Episode", ep_info)
+    ep_info, meta_val = _compute_another_subs(title, epi, sea, metadata)
 
-    if "Fileinfo" in text:
-        text = text.replace(f"Fileinfo", metadata)
+    if not keep_placeholders:
+        if ep_info and "This Episode" in text:
+            text = text.replace("This Episode", _shell_safe_meta(ep_info))
+        if "Fileinfo" in text:
+            text = text.replace("Fileinfo", _shell_safe_meta(meta_val or ""))
     if a_auto_disp in text:
         if a_pos_in_stm or a_pos_in_stm == 0:
             text = text.replace(
@@ -81,7 +106,94 @@ async def another(text, title, epi, sea, metadata, dl):
             )
         else:
             text = text.replace(s_auto_disp, "-disposition:s 0")
+    if keep_placeholders:
+        return text, ep_info, meta_val
     return text
+
+
+_SRC_TOK = "__ENC_SRC_TOKEN__"
+_DST_TOK = "__ENC_DST_TOKEN__"
+_EP_TOK = "__ENC_EP_TOKEN__"
+_META_TOK = "__ENC_META_TOKEN__"
+_SHELL_OPS = {";", "|", "||", "&", "&&", ">", ">>", "<", "<<", "(", ")"}
+
+
+def _has_unquoted_shell_syntax(tmpl: str) -> bool:
+    """Return True if template contains unquoted shell pipelines/redirections or command substitution."""
+    in_single = False
+    i = 0
+    n = len(tmpl)
+    while i < n:
+        ch = tmpl[i]
+        if ch == "\\" and not in_single and i + 1 < n:
+            i += 2
+            continue
+        if ch == "'":
+            in_single = not in_single
+        elif not in_single:
+            if ch == "`" or (ch == "$" and i + 1 < n and tmpl[i + 1] == "(") or ch == "\n":
+                return True
+        i += 1
+    try:
+        lex = shlex.shlex(tmpl, posix=True, punctuation_chars="();<>|&")
+        lex.whitespace_split = False
+        for tok in lex:
+            if tok in _SHELL_OPS:
+                return True
+    except ValueError:
+        return True
+    return False
+
+
+def _build_ffmpeg_exec(
+    template: str,
+    src: str,
+    dst: str,
+    ep_info: str | None = None,
+    metadata: str | None = None,
+):
+    """Build a direct execve argv list for FFmpeg templates when free of shell operators,
+    falling back to a safely quoted shell command only for genuine multi-command pipelines.
+    """
+    tmpl = str(template or "")
+    for _tok in (_SRC_TOK, _DST_TOK):
+        if '"""{}"""' in tmpl:
+            tmpl = tmpl.replace('"""{}"""', _tok, 1)
+        elif "{}" in tmpl:
+            tmpl = tmpl.replace("{}", _tok, 1)
+
+    if ep_info is not None and "This Episode" in tmpl:
+        tmpl = tmpl.replace("This Episode", _EP_TOK)
+    if metadata is not None and "Fileinfo" in tmpl:
+        tmpl = tmpl.replace("Fileinfo", _META_TOK)
+
+    if not _has_unquoted_shell_syntax(tmpl):
+        try:
+            argv = shlex.split(tmpl, posix=True)
+            subs = {
+                _SRC_TOK: str(src),
+                _DST_TOK: str(dst),
+                _EP_TOK: str(ep_info) if ep_info is not None else "",
+                _META_TOK: str(metadata) if metadata is not None else "",
+            }
+            resolved = []
+            for item in argv:
+                val = item
+                for tok, rep in subs.items():
+                    if tok in val:
+                        val = val.replace(tok, rep)
+                resolved.append(val)
+            if resolved:
+                return resolved
+        except ValueError:
+            pass
+
+    fallback_tmpl = template
+    if ep_info is not None and "This Episode" in fallback_tmpl:
+        fallback_tmpl = fallback_tmpl.replace("This Episode", _shell_safe_meta(ep_info))
+    if metadata is not None and "Fileinfo" in fallback_tmpl:
+        fallback_tmpl = fallback_tmpl.replace("Fileinfo", _shell_safe_meta(metadata))
+    return _build_ffmpeg_cmd(fallback_tmpl, src, dst)
 
 
 def _build_ffmpeg_cmd(template: str, src: str, dst: str) -> str:
@@ -423,7 +535,7 @@ async def thing():
                 op = None
 
         try:
-            dl = "downloads/" + name
+            dl = safe_join_under("downloads", name)
             if einfo.uri:
                 if m[0] == "qbit":
                     einfo.qbit = True
@@ -540,7 +652,7 @@ async def thing():
             direct=n,
             p_file=param_file,
         )
-        out = f"{_dir}/{file_name}"
+        out = safe_join_under(_dir, file_name)
         title, epi, sn, rlsgrp = await dynamicthumb(
             name, anilist=(not n or ani), _filter=f
         )
@@ -569,7 +681,9 @@ async def thing():
         elif len(queue) > 1 and conf.CACHE_DL and not einfo.batch:
             await cache_dl(active_queue_id=queue_id)
         nani = ejob.get_template(param_file)
-        ffmpeg = await another(nani, title, epi, sn, metadata_name, dl)
+        ffmpeg_tmpl, _ep_meta, _file_meta = await another(
+            nani, title, epi, sn, metadata_name, dl, keep_placeholders=True
+        )
 
         _set = time.time()
         einfo.current = file_name
@@ -595,7 +709,8 @@ async def thing():
         # Capture input duration for output validation later
         input_duration = await get_file_duration(dl)
 
-        cmd = _build_ffmpeg_cmd(ffmpeg, dl, out)
+        cmd = _build_ffmpeg_exec(ffmpeg_tmpl, dl, out, ep_info=_ep_meta, metadata=_file_meta)
+        exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
         encode = encoder(_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
         # await mssg_r.edit("`Waiting For Encoding To Complete`")
         await encode.start(cmd)
@@ -614,7 +729,7 @@ async def thing():
                 out,
                 log_msg=op,
                 stdout=stdout,
-                exe_prefix=ffmpeg.split(maxsplit=1)[0],
+                exe_prefix=exe_prefix,
             )
         if encode.process.returncode != 0:
             # Classify the FFmpeg error for diagnostics
@@ -623,7 +738,7 @@ async def thing():
             LOGS.error(
                 f"[thing] ENCODE FAILED | rc={encode.process.returncode} | "
                 f"type={err_type} | detail={err_detail} | "
-                f"input={dl} | output={out} | cmd_prefix={ffmpeg.split(maxsplit=1)[0]}"
+                f"input={dl} | output={out} | cmd_prefix={exe_prefix}"
             )
             s_remove(out)
             skip(queue_id, force=True)
@@ -680,12 +795,14 @@ async def thing():
                 direct=n,
                 p_file=param_file,
             )
-            out = f"{_dir}/{file_name}"
+            out = safe_join_under(_dir, file_name)
             smt = time.time()
-            mux_args = await another(mux_args, title, epi, sn, metadata_name, o_out)
-            ffmpeg = 'ffmpeg -i {} ' f"{mux_args} -codec copy" ' {} -y'
+            mux_tmpl, _mux_ep, _mux_meta = await another(
+                mux_args, title, epi, sn, metadata_name, o_out, keep_placeholders=True
+            )
+            ffmpeg_mux = 'ffmpeg -i {} ' f"{mux_tmpl} -codec copy" ' {} -y'
             _out = split_ext(out)[0] + " [Muxing]" + split_ext(out)[1]
-            cmd = _build_ffmpeg_cmd(ffmpeg, o_out, _out)
+            cmd = _build_ffmpeg_exec(ffmpeg_mux, o_out, _out, ep_info=_mux_ep, metadata=_mux_meta)
             encode = encoder(_id, event=msg_t, duration=input_duration, operation="Muxing", client=pyro)
             await encode.start(cmd)
             stderr = (await encode.await_completion())[1]

@@ -1,4 +1,5 @@
 import os
+import shlex
 import shutil
 
 from bot import (
@@ -52,6 +53,9 @@ from bot.utils.os_utils import (
     pos_in_stm,
     read_n_to_last_line,
     s_remove,
+    safe_join_under,
+    safe_resolve_under,
+    sanitize_filename,
     size_of,
 )
 from bot.workers.downloaders.dl_helpers import (
@@ -160,12 +164,20 @@ async def en_download(event, args, client):
             elif arg.dir:
                 _dir = arg.dir
             if arg.cap and not message.text:
-                loc = message.caption
+                loc = str(message.caption or "").replace("/", " ").replace("\\", " ")
         link = message.text if message.text else link
         if not loc:
             loc = rep_event.file.name if not link else link
         _dir = "downloads/" if not _dir else _dir
         _dir += str() if _dir.endswith("/") else "/"
+        try:
+            safe_resolve_under(".", _dir.rstrip("/") or ".")
+            if not link:
+                f_loc_checked = safe_join_under(_dir, loc)
+            else:
+                f_loc_checked = None
+        except ValueError as path_err:
+            return await edit_message(e, f"`Invalid path rejected: {path_err}`")
         await try_delete(event)
         d_id = f"{e.chat.id}:{e.id}"
         download = downloader(_id=d_id, uri=link, folder=_dir)
@@ -174,7 +186,7 @@ async def en_download(event, args, client):
             return await report_failed_download(
                 download, e, download.file_name, event.sender_id
             )
-        f_loc = _dir + loc if not link else _dir + download.file_name
+        f_loc = f_loc_checked if not link else safe_join_under(_dir, download.file_name)
         await edit_message(e, f"__Saved to__ `{f_loc}` __successfully!__")
     except Exception as _exc:
         await logger(_exc)
@@ -326,7 +338,7 @@ async def en_rename(event, args, client):
                 "`Waiting till previous process gets completed.`", quote=True
             )
             await wait_for_turn(turn_id, w_msg)
-        loc = __out
+        loc = sanitize_filename(__out)
         e = await message.reply(f"{enmoji()} `Downloading to {loc}…`", quote=True)
         await asyncio.sleep(5)
         d_id = f"{e.chat.id}:{e.id}"
@@ -334,7 +346,7 @@ async def en_rename(event, args, client):
         downloaded = await download.start(loc, 0, message, e)
         if download.is_cancelled or download.download_error:
             return await report_failed_download(download, e, __out, user)
-        loc = work_folder + __out
+        loc = safe_join_under(work_folder, loc)
         await edit_message(e, f"Downloading to `{loc}` completed.")
         __pout, __pout1 = await parse(
             __loc,
@@ -533,7 +545,7 @@ async def en_mux(event, args, client):
                         error = "`Input 2 is either a folder or not in the list of supported files.`"
                         return await event.reply(error)
                     name_2 = file2.name
-                input_2 = work_folder + name_2
+                input_2 = safe_join_under(work_folder, name_2)
             cap_tag = flag.tc
             codec = flag.q
             default_audio = flag.default_a
@@ -578,12 +590,19 @@ async def en_mux(event, args, client):
 
         await try_delete(e)
         e = await event.reply("`…`")
-        t_file = work_folder + root + " [Temp]" + ext
+        t_file = safe_join_under(work_folder, root + " [Temp]" + ext)
         args = args.strip()
-        args = f'-i "{input_2}" ' + args if input_2 else args
+        try:
+            parsed_args = shlex.split(args)
+        except ValueError as arg_err:
+            return await edit_message(e, f"`Invalid ffmpeg parameters: {arg_err}`")
         await asyncio.sleep(3)
         text = "**Currently Muxing:**\n└`{}`\n\n`using provided parameters…`"
-        cmd = f'''ffmpeg -i """{dl}""" {args} """{t_file}""" -y'''
+        cmd = ["ffmpeg", "-i", dl]
+        if input_2:
+            cmd.extend(["-i", input_2])
+        cmd.extend(parsed_args)
+        cmd.extend([t_file, "-y"])
         e_id = f"{e.chat_id}:{e.id}"
         stime = time.time()
         encode = encoder(e_id, event=event)
@@ -608,35 +627,64 @@ async def en_mux(event, args, client):
             ccodec=codec,
             direct=forced_file,
         )
-        loc = work_folder + __out
+        loc = safe_join_under(work_folder, __out)
         b, d, c, rlsgrp = await dynamicthumb(
             __loc, thumb3, anilist=ani_parse, _filter=_f
         )
-        args2 = ""
-        for arg in args.split("-"):
-            if "metadata" in arg:
-                args2 += "-" + arg + " "
-        if "This Episode" in args2 and b:
-            bo = b
-            if d:
-                bo = f"Episode {d} of {b}"
-            if c:
-                bo += f" Season {c}"
-            args2 = args2.replace(f"This Episode", bo)
-        if "Fileinfo" in args2:
-            args2 = args2.replace("Fileinfo", __out1)
-        args2 = args2.strip()
+
+        def _subst_meta(val: str) -> str:
+            res_val = val
+            if "This Episode" in res_val and b:
+                bo = b
+                if d:
+                    bo = f"Episode {d} of {b}"
+                if c:
+                    bo += f" Season {c}"
+                res_val = res_val.replace("This Episode", bo)
+            if "Fileinfo" in res_val:
+                res_val = res_val.replace("Fileinfo", __out1)
+            return res_val
+
+        meta_disp_args = []
+        idx = 0
+        while idx < len(parsed_args):
+            tok = parsed_args[idx]
+            if tok == "-metadata" or tok.startswith("-metadata:"):
+                if idx + 1 < len(parsed_args):
+                    meta_disp_args.extend([tok, _subst_meta(parsed_args[idx + 1])])
+                    idx += 2
+                    continue
+            elif tok.startswith("-metadata="):
+                meta_disp_args.append(_subst_meta(tok))
+            idx += 1
         if default_audio:
-            args2 += f" -disposition:a 0"
+            meta_disp_args.extend(["-disposition:a", "0"])
             a_pos_in_stm = await pos_in_stm(t_file, default_audio, get="audio")
             if a_pos_in_stm or a_pos_in_stm == 0:
-                args2 += f" -disposition:a:{a_pos_in_stm} default"
+                meta_disp_args.extend([f"-disposition:a:{a_pos_in_stm}", "default"])
         if default_sub:
-            args2 += f" -disposition:s 0"
+            meta_disp_args.extend(["-disposition:s", "0"])
             s_pos_in_stm = await pos_in_stm(t_file, default_sub, get="sub")
             if s_pos_in_stm or s_pos_in_stm == 0:
-                args2 += f" -disposition:s:{s_pos_in_stm} default"
-        cmd = f'ffmpeg -i "{t_file}" -map 0:v? -map 0:a? -map 0:s? -map 0:t? {args2} -codec copy "{loc}" -y'
+                meta_disp_args.extend([f"-disposition:s:{s_pos_in_stm}", "default"])
+        cmd = [
+            "ffmpeg",
+            "-i",
+            t_file,
+            "-map",
+            "0:v?",
+            "-map",
+            "0:a?",
+            "-map",
+            "0:s?",
+            "-map",
+            "0:t?",
+            *meta_disp_args,
+            "-codec",
+            "copy",
+            loc,
+            "-y",
+        ]
         encode = encoder(e_id, event=event)
         await encode.start(cmd)
         stderr = (await encode.await_completion())[1]
@@ -789,6 +837,10 @@ async def en_upload(event, args, client):
             ext = ".mkv"
         elif arg.ext:
             ext = arg.ext if arg.ext.startswith(".") else ("." + arg.ext)
+        try:
+            safe_resolve_under(".", file)
+        except ValueError as path_err:
+            return await event.reply(f"`Invalid path rejected: {path_err}`")
         if not file_exists(file) and not dir_exists(file):
             return await event.reply("__File or folder not found__")
         if dir_exists(file):
@@ -900,10 +952,10 @@ async def en_upload(event, args, client):
             _none, cap = os.path.split(file)
             u_id = f"{r.chat.id}:{r.id}"
             if ext:
-                fname = check_ext(cap, ext=ext, overide=True)
+                fname = check_ext(cap, ext=ext, override=True)
                 await asyncio.sleep(3)
                 await edit_message(r, f"Renaming:\n`{cap}`\n >>>\n`{fname}`…")
-                out = folder + fname
+                out = safe_join_under(folder, fname)
                 if file_exists(out):
                     return await edit_message(
                         r, f"`{out}` already exists;\nWill not overwrite!"

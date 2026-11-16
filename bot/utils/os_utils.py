@@ -1,6 +1,9 @@
 import asyncio
 import json
+import math
+import ntpath
 import os
+import posixpath
 import shlex
 import shutil
 import subprocess
@@ -241,6 +244,81 @@ def read_n_to_last_line(filename, n=1):
     return last_line
 
 
+def _parse_positive_float(val) -> float:
+    """Safely parse duration/numeric metadata values like 'N/A', None, or NaN as 0.0."""
+    if val is None:
+        return 0.0
+    try:
+        parsed = float(val)
+    except (ValueError, TypeError, OverflowError):
+        return 0.0
+    if not math.isfinite(parsed) or parsed <= 0:
+        return 0.0
+    return parsed
+
+
+def sanitize_filename(name: str, default: str = "file") -> str:
+    """Sanitize a filename so it contains no path separators, NUL bytes, drive letters, or traversal segments."""
+    raw = str(name if name is not None else "").replace("\x00", "")
+    norm = raw.replace("\\", "/")
+    _, norm = ntpath.splitdrive(norm)
+    leaf = posixpath.basename(norm).strip()
+    while ".." in leaf:
+        leaf = leaf.replace("..", "")
+    leaf = leaf.strip(". ") if leaf in (".", "..") else leaf.strip()
+    if not leaf or leaf in (".", ".."):
+        return default
+    return leaf
+
+
+def safe_resolve_under(base_dir, candidate, *, allow_prefix_overlap: bool = False) -> Path:
+    """Resolve `candidate` under `base_dir`, rejecting traversal ('..'), drive/absolute escapes, and symlink escapes."""
+    if candidate is None:
+        raise ValueError("Path cannot be None")
+    raw = str(candidate)
+    if not raw.strip() or "\x00" in raw:
+        raise ValueError("Invalid empty or NUL path")
+    norm = raw.replace("\\", "/")
+    parts = [seg for seg in norm.split("/") if seg not in ("", ".")]
+    if any(seg == ".." for seg in parts):
+        raise ValueError(f"Path traversal ('..') rejected: {candidate}")
+
+    base_resolved = Path(base_dir or ".").resolve()
+    drive, _ = ntpath.splitdrive(raw)
+    if drive or norm.startswith("/") or Path(raw).is_absolute():
+        cand_resolved = Path(raw).resolve()
+        if not cand_resolved.is_relative_to(base_resolved):
+            raise ValueError(f"Path outside base directory {base_dir}: {candidate}")
+        return cand_resolved
+
+    base_norm = str(base_dir or "").replace("\\", "/").strip("/")
+    rel_norm = "/".join(parts)
+    if allow_prefix_overlap and base_norm and (rel_norm == base_norm or rel_norm.startswith(base_norm + "/")):
+        cand_path = Path(*parts)
+    else:
+        cand_path = base_resolved.joinpath(*parts) if parts else base_resolved
+
+    cand_resolved = cand_path.resolve()
+    if not cand_resolved.is_relative_to(base_resolved):
+        raise ValueError(f"Resolved path escapes {base_dir}: {candidate}")
+    return cand_resolved
+
+
+def safe_join_under(base_dir, candidate) -> str:
+    """Validate `candidate` stays contained within `base_dir` and return a normalized relative path string."""
+    resolved = safe_resolve_under(base_dir, candidate, allow_prefix_overlap=True)
+    base_resolved = Path(base_dir or ".").resolve()
+    rel = resolved.relative_to(base_resolved)
+    base_str = str(base_dir or "").replace("\\", "/")
+    if base_str in ("", "."):
+        return rel.as_posix()
+    prefix = base_str.rstrip("/")
+    rel_str = rel.as_posix()
+    if rel_str in ("", "."):
+        return prefix + "/"
+    return f"{prefix}/{rel_str}"
+
+
 async def get_stream_duration(file):
     if not Path(file).is_file():
         return 0
@@ -257,13 +335,13 @@ async def get_stream_duration(file):
         ])
         details = json.loads(out[1])
         fmt = details.get("format", {})
-        if fmt.get("duration"):
-            result = round(float(fmt["duration"]))
-        else:
-            for s in details.get("streams", []):
-                if s.get("duration"):
-                    result = round(float(s["duration"]))
-                    break
+        dur = _parse_positive_float(fmt.get("duration"))
+        if dur > 0:
+            return round(dur)
+        for s in details.get("streams", []):
+            sdur = _parse_positive_float(s.get("duration"))
+            if sdur > 0:
+                return round(sdur)
     except Exception as _exc:
         await logger(_exc)
     return result
@@ -433,12 +511,26 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
 
         for ts in candidates:
             # Fast input seek (-ss before -i) + 30-frame representative thumbnail selection
-            cmd = (
-                f"ffmpeg -hide_banner -loglevel error -ss {ts} -i {_shell_quote_arg(file)} "
-                f'-vf "{scale_filter}" -q:v 2 -frames:v 1 -threads {threads} '
-                f"{_shell_quote_arg(output)} -y"
-            )
-            await enshell(cmd)
+            await enshell([
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                str(ts),
+                "-i",
+                str(file),
+                "-vf",
+                scale_filter,
+                "-q:v",
+                "2",
+                "-frames:v",
+                "1",
+                "-threads",
+                str(threads),
+                str(output),
+                "-y",
+            ])
 
             if file_exists(output):
                 extracted_any = True
@@ -456,12 +548,26 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
 
         # Fallback: simple midpoint seek without thumbnail filter
         fallback_ts = dur // 2 if dur > 0 else 0
-        fallback_cmd = (
-            f"ffmpeg -hide_banner -loglevel error -ss {fallback_ts} -i {_shell_quote_arg(file)} "
-            f'-vf "{fallback_scale_filter}" -q:v 2 -frames:v 1 -threads {threads} '
-            f"{_shell_quote_arg(output)} -y"
-        )
-        await enshell(fallback_cmd)
+        await enshell([
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            str(fallback_ts),
+            "-i",
+            str(file),
+            "-vf",
+            fallback_scale_filter,
+            "-q:v",
+            "2",
+            "-frames:v",
+            "1",
+            "-threads",
+            str(threads),
+            str(output),
+            "-y",
+        ])
 
         if not file_exists(output):
             return None
@@ -655,11 +761,12 @@ async def validate_input_file(file):
             if not has_video and not has_audio:
                 return False, f"No video or audio streams found in file: {file}"
             fmt = details.get("format", {})
-            duration = float(fmt.get("duration", 0))
+            duration = _parse_positive_float(fmt.get("duration"))
             if duration == 0:
                 for s in streams:
-                    if s.get("duration"):
-                        duration = float(s["duration"])
+                    sdur = _parse_positive_float(s.get("duration"))
+                    if sdur > 0:
+                        duration = sdur
                         break
             if duration == 0:
                 return False, f"File appears to have zero duration (corrupt?): {file}"
@@ -699,11 +806,12 @@ async def validate_output_file(file, input_file=None, input_duration=0):
             if not has_video and not has_audio:
                 return False, f"Output has no video/audio streams: {file}"
             fmt = details.get("format", {})
-            out_dur = float(fmt.get("duration", 0))
+            out_dur = _parse_positive_float(fmt.get("duration"))
             if out_dur == 0:
                 for s in streams:
-                    if s.get("duration"):
-                        out_dur = float(s["duration"])
+                    sdur = _parse_positive_float(s.get("duration"))
+                    if sdur > 0:
+                        out_dur = sdur
                         break
             if input_duration > 0 and out_dur > 0:
                 diff_pct = abs(out_dur - input_duration) / input_duration * 100
@@ -734,7 +842,14 @@ async def get_file_duration(file):
             str(file),
         ])
         details = json.loads(result[1])
-        dur = float(details.get("format", {}).get("duration", 0))
+        fmt = details.get("format", {})
+        dur = _parse_positive_float(fmt.get("duration"))
+        if dur == 0:
+            for s in details.get("streams", []):
+                sdur = _parse_positive_float(s.get("duration"))
+                if sdur > 0:
+                    dur = sdur
+                    break
         return dur
     except Exception:
         return 0

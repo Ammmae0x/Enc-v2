@@ -837,17 +837,23 @@ async def auto_rename(
     """
     out_name = ""
     caption = True if general else caption
+    orig_cf = str(original_name or "").casefold()
     if refunc:
         for ren in refunc.split("\n"):
             ren = ren.strip()
-            de_name = ren.split("|")[0].strip()
-            re_name = ren.split("|")[1].strip()
-            if original_name.casefold() == de_name.casefold():
+            if not ren or "|" not in ren:
+                continue
+            parts = [p.strip() for p in ren.split("|")]
+            if len(parts) < 2:
+                continue
+            de_name = parts[0]
+            re_name = parts[1]
+            if orig_cf == de_name.casefold():
                 out_name = re_name
             else:
                 continue
-            if caption and len(ren.split("|")) > 2:
-                cap_name = ren.split("|")[2].strip()
+            if caption and len(parts) > 2:
+                cap_name = parts[2]
                 if str(cap_name) == "0":
                     out_name = parsed_name
                 elif str(cap_name) == "1":
@@ -855,8 +861,8 @@ async def auto_rename(
                 else:
                     out_name = cap_name
             if general:
-                if len(ren.split("|")) > 3:
-                    key = ren.split("|")[2].strip()
+                if len(parts) > 2:
+                    key = parts[2]
                     if str(key) == "00":
                         return False, original_name
                     elif str(key) == "0":

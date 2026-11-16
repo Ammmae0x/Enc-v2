@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import shlex
 import signal
 import time
 from pathlib import Path
@@ -170,17 +171,44 @@ def get_active_encoder(key: str) -> Optional["Encoder"]:
     return _ACTIVE_ENCODERS.get(str(key))
 
 
-def _sanitize_cmd(cmd: str) -> str:
+def _sanitize_cmd(cmd) -> str:
     """Safely redact sensitive tokens, passwords, and keys from commands for logging."""
     if not cmd:
         return ""
+    if isinstance(cmd, (list, tuple)):
+        cmd_str = " ".join(shlex.quote(str(a)) for a in cmd)
+    else:
+        cmd_str = str(cmd)
     # Redact Telegram bot tokens (e.g. 123456789:ABCdefGhI...)
-    s = re.sub(r"\b\d{8,12}:[A-Za-z0-9_-]{35}\b", "[BOT_TOKEN_REDACTED]", cmd)
+    s = re.sub(r"\b\d{8,12}:[A-Za-z0-9_-]{35}\b", "[BOT_TOKEN_REDACTED]", cmd_str)
     # Redact URLs with credentials (http://user:pass@host)
     s = re.sub(r"(https?://[^:\s]+):([^@\s]+)@", r"\1:[PASSWORD_REDACTED]@", s)
     # Redact generic api_key / token / password / secret assignments
     s = re.sub(r"(?i)(api[_-]?key|token|secret|password)=([^\s]+)", r"\1=[REDACTED]", s)
     return s
+
+
+def prepare_ffmpeg_args(argv) -> list[str]:
+    """Ensure -progress pipe:1 and -nostats are present in an FFmpeg argv sequence without shell execution."""
+    args = [str(a) for a in argv]
+    ffmpeg_idx = None
+    for idx, tok in enumerate(args):
+        base = tok.replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if base in ("ffmpeg", "ffmpeg.exe") and (idx == 0 or not args[idx - 1].startswith("-")):
+            ffmpeg_idx = idx
+            break
+    if ffmpeg_idx is None:
+        return args
+
+    rest = args[ffmpeg_idx + 1:]
+    insert_tokens = []
+    if "-progress" not in rest:
+        insert_tokens.extend(["-progress", "pipe:1"])
+    if "-nostats" not in rest:
+        insert_tokens.append("-nostats")
+    if insert_tokens:
+        return [*args[: ffmpeg_idx + 1], *insert_tokens, *rest]
+    return args
 
 
 _FFMPEG_CMD_PATTERN = re.compile(
@@ -501,18 +529,31 @@ class Encoder:
         return False
 
     async def start(self, cmd):
-        # Prepare command to include -progress pipe:1 and -nostats if ffmpeg
-        actual_cmd = prepare_ffmpeg_command(cmd)
-        progress_injected = "-progress" in actual_cmd
-        LOGS.info(f"[Encoder] START: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
-        LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(actual_cmd)} progress_injected={progress_injected}")
+        # Execute argument lists directly via execve (immune to shell injection);
+        # preserve string command path for legacy callers / shell pipelines.
+        if isinstance(cmd, (list, tuple)):
+            actual_args = prepare_ffmpeg_args(cmd)
+            progress_injected = "-progress" in actual_args
+            LOGS.info(f"[Encoder] START: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
+            LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(actual_args)} progress_injected={progress_injected}")
+            process = await asyncio.create_subprocess_exec(
+                *[str(a) for a in actual_args],
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
+        else:
+            actual_cmd = prepare_ffmpeg_command(cmd)
+            progress_injected = "-progress" in actual_cmd
+            LOGS.info(f"[Encoder] START: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
+            LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(actual_cmd)} progress_injected={progress_injected}")
 
-        process = await asyncio.create_subprocess_shell(
-            actual_cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
+            process = await asyncio.create_subprocess_shell(
+                actual_cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
         self.process = process
         self.process._encoder = self
         self._start_time = time.time()

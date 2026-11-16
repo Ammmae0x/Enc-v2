@@ -217,9 +217,10 @@ async def test_get_video_thumbnail_fallback_when_no_candidate_produced():
         call_cmds = []
 
         async def fake_enshell(cmd):
-            call_cmds.append(cmd)
+            cmd_text = " ".join(str(x) for x in cmd) if isinstance(cmd, (list, tuple)) else str(cmd)
+            call_cmds.append(cmd_text)
             # In the fallback step, write the output file
-            if "thumbnail=30" not in cmd:
+            if "thumbnail=30" not in cmd_text:
                 Image.new("RGB", (320, 180), (100, 100, 100)).save(out_path, "JPEG")
             return (MagicMock(), "", "")
 
@@ -246,7 +247,8 @@ async def test_get_video_thumbnail_ffmpeg_scale_filter_and_thumbnail_batch():
         assert out == ("thumb2.jpg", 60)
 
         # Verify ffmpeg command includes thumbnail=30 batch filter and aspect-ratio scale filter
-        cmd_called = mock_enshell.call_args[0][0]
+        raw_cmd = mock_enshell.call_args[0][0]
+        cmd_called = " ".join(str(x) for x in raw_cmd) if isinstance(raw_cmd, (list, tuple)) else str(raw_cmd)
         assert "ffmpeg" in cmd_called
         assert "thumbnail=30" in cmd_called
         assert "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'" in cmd_called

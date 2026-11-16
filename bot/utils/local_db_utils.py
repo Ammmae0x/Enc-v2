@@ -1,5 +1,7 @@
 import os
 import pickle
+import threading
+import uuid
 
 from bot import LOGS, _bot, local_cdb, local_qdb, local_qdb2, local_rdb, local_udb
 
@@ -11,22 +13,26 @@ from .persistence_compat import (
     safe_pickle_load,
 )
 
+_local_db_lock = threading.Lock()
+
 
 def _atomic_pickle_dump(obj, filepath):
-    tmp_path = f"{filepath}.tmp"
-    try:
-        with open(tmp_path, "wb") as file:
-            pickle.dump(obj, file)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(tmp_path, filepath)
-    except Exception as e:
-        LOGS.error(f"[local_db] Failed to save {filepath} atomically: {e}")
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+    payload = pickle.dumps(obj)
+    tmp_path = f"{filepath}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    with _local_db_lock:
+        try:
+            with open(tmp_path, "wb") as file:
+                file.write(payload)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(tmp_path, filepath)
+        except Exception as e:
+            LOGS.error(f"[local_db] Failed to save {filepath} atomically: {e}")
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
 
 def load_local_db():
@@ -89,15 +95,22 @@ def load_local_db():
             LOGS.error(f"[local_db] Corrupted or unreadable {local_cdb}: {e}")
 
 
-def save2db_lcl():
-    _atomic_pickle_dump(_bot.queue, local_qdb)
-    _atomic_pickle_dump(_bot.batch_queue, local_qdb2)
-
-
-def save2db_lcl2(db):
+def save2db_lcl(db=None, data=None):
     if db is None:
-        _atomic_pickle_dump(list_to_str(_bot.temp_users), local_udb)
+        _atomic_pickle_dump(dict(_bot.queue), local_qdb)
+        _atomic_pickle_dump(dict(_bot.batch_queue), local_qdb2)
+    elif db == "batches":
+        _atomic_pickle_dump(data if data is not None else dict(_bot.batch_queue), local_qdb2)
+    else:
+        _atomic_pickle_dump(data if data is not None else dict(_bot.queue), local_qdb)
+
+
+def save2db_lcl2(db, data=None):
+    if db is None:
+        users = data if data is not None else list(_bot.temp_users)
+        _atomic_pickle_dump(list_to_str(users), local_udb)
     elif db == "rss":
-        _atomic_pickle_dump(_bot.rss_dict, local_rdb)
+        _atomic_pickle_dump(data if data is not None else dict(_bot.rss_dict), local_rdb)
     elif db == "cus_rename":
-        _atomic_pickle_dump(_bot.custom_rename, local_cdb)
+        val = data if data is not None else _bot.custom_rename
+        _atomic_pickle_dump(val, local_cdb)

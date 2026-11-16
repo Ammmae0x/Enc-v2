@@ -1,8 +1,11 @@
 import asyncio
 import json
 import os
+import shlex
 import shutil
+import subprocess
 import sys
+from collections import deque
 from os import cpu_count
 from pathlib import Path
 from subprocess import run as bashrun
@@ -23,7 +26,7 @@ from .log_utils import log, logger
 
 
 async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
-    """Run shell or exec command with concurrent pipe reading and bounded memory to prevent deadlock."""
+    """Run shell or exec command with concurrent pipe reading, bounded memory, and cancellation cleanup."""
     if isinstance(cmd, (list, tuple)):
         process = await asyncio.create_subprocess_exec(
             *[str(a) for a in cmd], stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
@@ -32,11 +35,9 @@ async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
         process = await asyncio.create_subprocess_shell(
             cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
-    # Read stdout and stderr concurrently with caps to prevent unbounded memory and pipe deadlocks
     stdout_chunks = []
     stdout_total = 0
-    stderr_chunks = []
-    stderr_total = 0
+    stderr_buf = bytearray()
 
     async def _read_stdout():
         nonlocal stdout_total
@@ -48,29 +49,51 @@ async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
                 stdout_total += len(chunk)
                 if stdout_total <= max_stdout:
                     stdout_chunks.append(chunk)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             pass
 
     async def _read_stderr():
-        nonlocal stderr_chunks, stderr_total
         try:
             while True:
                 chunk = await process.stderr.read(8192)
                 if not chunk:
                     break
-                stderr_total += len(chunk)
-                if stderr_total <= max_stderr:
-                    stderr_chunks.append(chunk)
-                else:
-                    # Keep only the tail
-                    stderr_chunks = [chunk]
-                    stderr_total = len(chunk)
+                stderr_buf.extend(chunk)
+                if max_stderr > 0 and len(stderr_buf) > max_stderr:
+                    excess = len(stderr_buf) - max_stderr
+                    del stderr_buf[:excess]
+        except asyncio.CancelledError:
+            raise
         except Exception:
             pass
 
-    await asyncio.gather(_read_stdout(), _read_stderr())
-    await process.wait()
-    return (process, b"".join(stdout_chunks).decode(errors="replace"), b"".join(stderr_chunks).decode(errors="replace"))
+    stdout_task = asyncio.create_task(_read_stdout())
+    stderr_task = asyncio.create_task(_read_stderr())
+    try:
+        await asyncio.gather(stdout_task, stderr_task)
+        await process.wait()
+    except asyncio.CancelledError:
+        for t in (stdout_task, stderr_task):
+            if not t.done():
+                t.cancel()
+        if process.returncode is None:
+            try:
+                process.kill()
+            except Exception:
+                pass
+        for t in (stdout_task, stderr_task):
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):
+                pass
+        try:
+            await process.wait()
+        except Exception:
+            pass
+        raise
+    return (process, b"".join(stdout_chunks).decode(errors="replace"), bytes(stderr_buf).decode(errors="replace"))
 
 
 async def is_running(proc):
@@ -90,8 +113,8 @@ async def info(file, full=False):
             )
         page = await post_to_tgph("MediaInfo", out)
         return page["url"]
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 def p_dl(link, pic):
@@ -140,32 +163,39 @@ async def parse_dl(path):
 
 
 def kill_process(process):
-    try:
-        for proc in psutil.process_iter():
-            processName = proc.name()
-            processID = proc.pid
-            print(processName, " - ", processID)
-            if processName == process:
-                os.kill(processID, signal.SIGKILL)
-    except Exception:
-        pass
+    target_name = os.path.basename(str(process or "").strip("\"'"))
+    if not target_name:
+        return
+    for proc in psutil.process_iter(["pid", "name"]):
+        try:
+            processName = proc.info.get("name") or proc.name()
+            if processName == target_name or os.path.splitext(processName)[0] == os.path.splitext(target_name)[0]:
+                try:
+                    os.kill(proc.pid, signal.SIGKILL)
+                except (AttributeError, OSError):
+                    proc.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, ProcessLookupError, OSError):
+            continue
 
 
 async def qclean():
     try:
+        try:
+            if file_exists(ffmpeg_file):
+                with open(ffmpeg_file, "r") as file:
+                    content = file.read().strip()
+                if content:
+                    ffmpeg_bin = content.split()[0]
+                    await sync_to_async(kill_process, ffmpeg_bin)
+        except Exception as e:
+            log(e=f"qclean: Failed to kill ffmpeg processes: {e}")
         dirs = ["downloads", "downloads2", "encode", "mux", "minfo"]
         for dirname in dirs:
             try:
-                shutil.rmtree(dirname)
+                shutil.rmtree(dirname, ignore_errors=True)
                 os.makedirs(dirname, exist_ok=True)
             except Exception as e:
                 log(e=f"qclean: Failed to clean {dirname}: {e}")
-        try:
-            with open(ffmpeg_file, "r") as file:
-                ffmpeg = file.read().rstrip().split()[0]
-            await sync_to_async(kill_process, ffmpeg)
-        except Exception as e:
-            log(e=f"qclean: Failed to kill ffmpeg processes: {e}")
     except Exception as e:
         log(e=f"qclean: Unexpected error: {e}")
 
@@ -191,8 +221,8 @@ async def updater(msg=None):
             )
         else:
             os.execl(sys.executable, sys.executable, "-m", "bot")
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 def read_n_to_last_line(filename, n=1):
@@ -234,10 +264,9 @@ async def get_stream_duration(file):
                 if s.get("duration"):
                     result = round(float(s["duration"]))
                     break
-    except Exception:
-        await logger(Exception)
-    finally:
-        return result
+    except Exception as _exc:
+        await logger(_exc)
+    return result
 
 
 async def get_video_metadata(file):
@@ -300,8 +329,8 @@ async def get_video_metadata(file):
                 width, height = height, width
 
         return duration, width, height
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
         return duration, width, height
 
 
@@ -372,6 +401,12 @@ def is_image_blank_or_black(img_path: str) -> bool:
         return False
 
 
+def _shell_quote_arg(value: str) -> str:
+    """Shell-quote a path/argument safely without triple-quote fragility."""
+    s = str(value)
+    return shlex.quote(s) if os.name != "nt" else subprocess.list2cmdline([s])
+
+
 async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
     """
     Extract a representative video frame using FFmpeg, scaled to fit within
@@ -399,9 +434,9 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
         for ts in candidates:
             # Fast input seek (-ss before -i) + 30-frame representative thumbnail selection
             cmd = (
-                f'ffmpeg -hide_banner -loglevel error -ss {ts} -i """{file}""" '
+                f"ffmpeg -hide_banner -loglevel error -ss {ts} -i {_shell_quote_arg(file)} "
                 f'-vf "{scale_filter}" -q:v 2 -frames:v 1 -threads {threads} '
-                f'"""{output}""" -y'
+                f"{_shell_quote_arg(output)} -y"
             )
             await enshell(cmd)
 
@@ -422,9 +457,9 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
         # Fallback: simple midpoint seek without thumbnail filter
         fallback_ts = dur // 2 if dur > 0 else 0
         fallback_cmd = (
-            f'ffmpeg -hide_banner -loglevel error -ss {fallback_ts} -i """{file}""" '
+            f"ffmpeg -hide_banner -loglevel error -ss {fallback_ts} -i {_shell_quote_arg(file)} "
             f'-vf "{fallback_scale_filter}" -q:v 2 -frames:v 1 -threads {threads} '
-            f'"""{output}""" -y'
+            f"{_shell_quote_arg(output)} -y"
         )
         await enshell(fallback_cmd)
 
@@ -433,8 +468,8 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
         if with_dur:
             return (output, dur)
         return output
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
         return None
 
 
@@ -461,9 +496,20 @@ async def resize_thumbnail_file(input_path, output_path="thumb2.jpg", max_size=3
 
     try:
         scale_filter = f"scale='if(gt(iw,ih),min({max_size},iw),-2)':'if(gt(iw,ih),-2,min({max_size},ih))'"
-        await enshell(
-            f'ffmpeg -hide_banner -loglevel error -i """{input_path}""" -vf "{scale_filter}" -q:v 2 """{output_path}""" -y'
-        )
+        await enshell([
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(input_path),
+            "-vf",
+            scale_filter,
+            "-q:v",
+            "2",
+            str(output_path),
+            "-y",
+        ])
         if file_exists(output_path):
             return output_path
     except Exception:
@@ -482,28 +528,33 @@ async def prepare_thumbnail(filepath, thum=None, output="thumb2.jpg", duration=0
     """
     try:
         return await get_video_thumbnail(filepath, output=output)
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
         return None
 
 
 async def get_stream_info(file):
+    a_lang = ""
+    s_lang = ""
     try:
         if not Path(file).is_file():
             return None, None
         if Path(file + ".aria2").is_file():
             return None, None
-        out = await enshell(
-            f'ffprobe -hide_banner -show_streams -print_format json """{file}"""'
-        )
+        out = await enshell([
+            "ffprobe",
+            "-hide_banner",
+            "-show_streams",
+            "-print_format",
+            "json",
+            str(file),
+        ])
         details = json.loads(out[1])
-        a_lang = ""
-        s_lang = ""
         for stream in details["streams"]:
             stream["index"]
             try:
                 stream["codec_name"]
-            except BaseException:
+            except (KeyError, TypeError):
                 continue
             stream_type = stream["codec_type"]
             if stream_type not in ("audio", "subtitle"):
@@ -511,45 +562,45 @@ async def get_stream_info(file):
             if stream_type == "audio":
                 try:
                     a_lang += stream["tags"]["language"] + "|"
-                except BaseException:
+                except (KeyError, TypeError):
                     a_lang += "?|"
             elif stream_type == "subtitle":
                 try:
                     s_lang += stream["tags"]["language"] + "|"
-                except BaseException:
+                except (KeyError, TypeError):
                     s_lang += "?|"
     except KeyError as k_e:
         if not str(k_e) == "'streams'":
-            await logger(Exception)
+            await logger(k_e)
         else:
-            return None, None
             log("[NOTICE] No stream was found.")
-    except Exception:
-        await logger(Exception)
+            return None, None
+    except Exception as exc:
+        await logger(exc)
     return (a_lang.strip("|"), s_lang.strip("|"))
 
 
 async def pos_in_stm(file, lang1="eng", lang2="eng-us", get="both"):
+    a_pos = ""
+    s_pos = ""
     try:
         if not (Path(file)).is_file():
-            return None, None
-        a_pos = ""
-        s_pos = ""
+            return None if get.casefold() in ("a", "audio", "s", "sub") else (None, None)
         _ainfo, _sinfo = await get_stream_info(file)
-        i = 0
-        for audio in _ainfo.split("|"):
-            if audio == lang1 or audio == lang2:
-                a_pos = i
-                break
-            i = i + 1
-        i = 0
-        for subs in _sinfo.split("|"):
-            if subs == lang1 or subs == lang2:
-                s_pos = i
-                break
-            i = i + 1
-    except Exception:
-        await logger(Exception)
+        if _ainfo is None and _sinfo is None:
+            return None if get.casefold() in ("a", "audio", "s", "sub") else (None, None)
+        if _ainfo:
+            for i, audio in enumerate(_ainfo.split("|")):
+                if audio == lang1 or audio == lang2:
+                    a_pos = i
+                    break
+        if _sinfo:
+            for i, subs in enumerate(_sinfo.split("|")):
+                if subs == lang1 or subs == lang2:
+                    s_pos = i
+                    break
+    except Exception as exc:
+        await logger(exc)
     if get.casefold() == "a" or get.casefold() == "audio":
         return a_pos
     if get.casefold() == "s" or get.casefold() == "sub":

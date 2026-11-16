@@ -345,7 +345,7 @@ async def _internal_transfer_to_telegram(
             if inspect.isawaitable(r):
                 try:
                     await r
-                except BaseException:
+                except Exception:
                     pass
         if not is_large:
             hash_md5.update(data)
@@ -388,7 +388,7 @@ async def download_file(
             if inspect.isawaitable(r):
                 try:
                     await r
-                except BaseException:
+                except Exception:
                     pass
 
     return out

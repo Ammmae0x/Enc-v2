@@ -399,8 +399,11 @@ async def _(pyro, message):
 
 ########### Start ############
 
-LOGS.info(f"{me.first_name} has started.")
+LOGS.info(f"{getattr(me, 'first_name', 'Bot')} has started.")
 log_callback_registry()
 with tele:
-    tele.loop.run_until_complete(on_startup())
-    tele.loop.run_forever()
+    try:
+        tele.loop.run_until_complete(on_startup())
+        tele.loop.run_forever()
+    except (KeyboardInterrupt, SystemExit):
+        LOGS.info("Bot shutdown requested.")

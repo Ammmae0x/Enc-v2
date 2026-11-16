@@ -40,8 +40,8 @@ async def onrestart():
             max_wait=5.0,
             raise_on_flood=False,
         )
-    except Exception:
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
 
 
 async def onstart():
@@ -83,10 +83,10 @@ async def onstart():
                 max_wait=5.0,
                 raise_on_flood=False,
             )
-        except Exception:
-            await logger(Exception)
-    except BaseException:
-        pass
+        except Exception as exc:
+            await logger(exc)
+    except Exception as exc:
+        await logger(exc)
 
 
 async def on_termination():
@@ -170,6 +170,6 @@ async def on_startup():
         ejob.reset(force=True)
         await asyncio.sleep(30)
         asyncio.create_task(something())
-    except Exception:
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
     _bot.started = True

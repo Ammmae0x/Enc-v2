@@ -15,23 +15,30 @@ h_sticker = "CAACAgEAAxkBAAI0aWKx36P2GY9Fq6xvN0SBU1V2xZYIAAKXAgACJ_hhR9HcWzoditT
 
 async def dumpdl(dl, name, thum, user, message):
     dmp = "dump/" + (path_split(dl))[1]
+    dump_header_msg = None
+    dump_ = conf.DUMP_CHANNEL or None
+    sticker = conf.FSTICKER or h_sticker
     try:
         shutil.copy2(dl, dmp)
         _dmp = Path(dmp)
-        dump_ = conf.DUMP_CHANNEL or None
         fname = f"`{name}`"
-        sticker = conf.FSTICKER or h_sticker
+        reply = None
         if dump_:
-            message = await tg_gate.execute(
+            dump_header_msg = await tg_gate.execute(
                 pyro.send_message,
                 dump_,
                 "`🚨 Incoming! 🚨`\n\n" + await parse_dl(name),
             )
+            message = dump_header_msg
+            if not message:
+                return
             await asyncio.sleep(5)
             reply = await tg_gate.execute(message.reply, f"__Dumping:__\n {fname}__…__", quote=True)
             user = dump_
         elif message:
             reply = await tg_gate.execute(message.reply, f"`Dumping` {fname}`…`", quote=True)
+        if not reply:
+            return
         await asyncio.sleep(2)
         if int(_dmp.stat().st_size) > 2126000000:
             dp = await reply.reply("**File too large to dump, Aborting…**", quote=True)
@@ -71,10 +78,20 @@ async def dumpdl(dl, name, thum, user, message):
         LOGS.warning(f"[dumpdl] FloodWait during dump: {e.value}s")
     except pyro_errors.BadRequest as e:
         LOGS.error(f"[dumpdl] Dump upload failed with BadRequest: {e}")
-    except Exception:
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
     finally:
         s_remove(dmp)
         await asyncio.sleep(5)
-        if dump_:
-            await message.reply_sticker(sticker, quote=False)
+        if dump_ and dump_header_msg:
+            try:
+                await tg_gate.execute(
+                    dump_header_msg.reply_sticker,
+                    sticker,
+                    quote=False,
+                    max_retries=1,
+                    max_wait=5.0,
+                    raise_on_flood=False,
+                )
+            except Exception:
+                pass

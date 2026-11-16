@@ -1,7 +1,9 @@
 import os
 from os.path import split as path_split
 from os.path import splitext as split_ext
+import shlex
 from shutil import copy2 as copy_file
+import subprocess
 import asyncio
 import time
 from typing import Any, Dict
@@ -82,6 +84,38 @@ async def another(text, title, epi, sea, metadata, dl):
     return text
 
 
+def _build_ffmpeg_cmd(template: str, src: str, dst: str) -> str:
+    """Safely inject input/output paths into ffmpeg templates without str.format() failures."""
+    def _quote(val: str) -> str:
+        s = str(val)
+        return shlex.quote(s) if os.name != "nt" else subprocess.list2cmdline([s])
+
+    if '"""{}"""' in template:
+        cmd = template.replace('"""{}"""', _quote(src), 1).replace('"""{}"""', _quote(dst), 1)
+        if "{}" in cmd:
+            cmd = cmd.replace("{}", _quote(src), 1).replace("{}", _quote(dst), 1)
+        return cmd
+    out_cmd = template
+    for val in (src, dst):
+        idx = out_cmd.find("{}")
+        if idx == -1:
+            break
+        prev_ch = out_cmd[idx - 1] if idx > 0 else ""
+        next_ch = out_cmd[idx + 2] if idx + 2 < len(out_cmd) else ""
+        if prev_ch == '"' and next_ch == '"':
+            safe_val = (
+                str(val).replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
+                if os.name != "nt"
+                else str(val).replace('"', '\\"')
+            )
+        elif prev_ch == "'" and next_ch == "'":
+            safe_val = str(val).replace("'", "'\\''") if os.name != "nt" else str(val)
+        else:
+            safe_val = _quote(val)
+        out_cmd = out_cmd[:idx] + safe_val + out_cmd[idx + 2:]
+    return out_cmd
+
+
 async def forward_(name, out, ds, mi, f, ani, n, pf):
     fb = conf.FBANNER
     fc = conf.FCHANNEL
@@ -101,20 +135,26 @@ async def forward_(name, out, ds, mi, f, ani, n, pf):
                 priority=tg_gate.PRIORITY_NORMAL,
                 max_retries=2,
             )
-    except Exception:
-        await logger(Exception)
-    await tg_gate.execute(
-        ds.copy,
-        chat_id=fc,
-        priority=tg_gate.PRIORITY_NORMAL,
-        max_retries=2,
-    )
+    except Exception as exc:
+        await logger(exc)
+    if ds and hasattr(ds, "copy"):
+        try:
+            await tg_gate.execute(
+                ds.copy,
+                chat_id=fc,
+                priority=tg_gate.PRIORITY_NORMAL,
+                max_retries=2,
+            )
+        except Exception as exc:
+            await logger(exc)
     if not fs:
         return
     if ejob.jobs() > 1:
         return
     if not fb:
         queue = get_queue()
+        if not queue:
+            return
         bqueue = get_bqueue()
         queue_id = list(queue.keys())[0]
         if bqueue.get(queue_id):
@@ -141,8 +181,8 @@ async def forward_(name, out, ds, mi, f, ani, n, pf):
             priority=tg_gate.PRIORITY_NORMAL,
             max_retries=2,
         )
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 _job_attempts: Dict[Any, int] = {}
@@ -213,6 +253,13 @@ def get_next_processable_job(queue):
 
 async def thing():
     download = None
+    queue_id = None
+    _id = None
+    msg_t = None
+    out = None
+    o_out = None
+    _out = None
+    dump_task = None
     try:
         while get_var("paused"):
             await asyncio.sleep(10)
@@ -418,9 +465,12 @@ async def thing():
                 mark_file_as_done(einfo.select, queue_id)
                 await save2db()
                 await save2db("batches")
-                if conf.COMP_MODE and download:
-                    download.un_register(True)
+                if download:
+                    if conf.COMP_MODE:
+                        download.un_register(True)
+                    await download.clean_download()
                 await asyncio.sleep(2)
+                return
             dl = download.path
             if msg_p:
                 try:
@@ -458,8 +508,8 @@ async def thing():
                         pass
                 await op.delete() if op else None
                 return
-        except Exception:
-            await logger(Exception)
+        except Exception as _exc:
+            await logger(_exc)
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
@@ -506,7 +556,7 @@ async def thing():
                     pass
         if einfo.uri and conf.DUMP_LEECH is True:
             target_chat_id = extract_chat_id(msg_t, fallback=chat_id)
-            asyncio.create_task(dumpdl(dl, name, thumb2, target_chat_id, message))
+            dump_task = asyncio.create_task(dumpdl(dl, name, thumb2, target_chat_id, message))
         if ejob.jobs() > 1:
             await cache_dl(cached=True)
             ejob.prev_dl_client = download
@@ -540,7 +590,7 @@ async def thing():
         # Capture input duration for output validation later
         input_duration = await get_file_duration(dl)
 
-        cmd = ffmpeg.format(dl, out)
+        cmd = _build_ffmpeg_cmd(ffmpeg, dl, out)
         encode = encoder(_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
         # await mssg_r.edit("`Waiting For Encoding To Complete`")
         await encode.start(cmd)
@@ -628,9 +678,9 @@ async def thing():
             out = f"{_dir}/{file_name}"
             smt = time.time()
             mux_args = await another(mux_args, title, epi, sn, metadata_name, o_out)
-            ffmpeg = 'ffmpeg -i """{}""" ' f"{mux_args} -codec copy" ' """{}""" -y'
+            ffmpeg = 'ffmpeg -i {} ' f"{mux_args} -codec copy" ' {} -y'
             _out = split_ext(out)[0] + " [Muxing]" + split_ext(out)[1]
-            cmd = ffmpeg.format(o_out, _out)
+            cmd = _build_ffmpeg_cmd(ffmpeg, o_out, _out)
             encode = encoder(_id, event=msg_t, duration=input_duration, operation="Muxing", client=pyro)
             await encode.start(cmd)
             stderr = (await encode.await_completion())[1]
@@ -653,7 +703,7 @@ async def thing():
                     f"type={mux_err_type} | detail={mux_err_detail} | "
                     f"input={o_out} | output={_out}"
                 )
-                s_remove(out, _out)
+                s_remove(o_out, out, _out)
                 skip(queue_id, force=True)
                 mark_file_as_done(einfo.select, queue_id)
                 e_cancel().pop(_id) if e_cancel().get(_id) else None
@@ -917,7 +967,7 @@ async def thing():
     except Exception as _exc:
         import traceback as _tb
         _tb_str = _tb.format_exc()
-        await logger(Exception)
+        await logger(_exc)
         # Classify error: only pause on truly critical/fatal errors.
         _exc_lower = str(_exc).lower()
         _is_flood = any(x in _exc_lower for x in ['floodwait', 'flood_wait', 'flood'])
@@ -928,17 +978,18 @@ async def thing():
         ])
         # Always attempt cleanup regardless of critical/non-critical.
         try:
-            # Clean up any partially-encoded output file
-            if 'out' in dir() and out:
+            # Clean up any partially-encoded or mux output files
+            if out:
                 s_remove(out)
-            # Clean up mux intermediate file if present
-            if '_out' in dir() and _out:
+            if o_out:
+                s_remove(o_out)
+            if _out:
                 s_remove(_out)
         except Exception:
             pass
 
-        _q_id = queue_id if 'queue_id' in dir() else None
-        _e_id = _id if '_id' in dir() else None
+        _q_id = queue_id
+        _e_id = _id
 
         if _is_flood:
             # Tier 1: Telegram FloodWait / Rate-control — preserve job in queue
@@ -950,8 +1001,8 @@ async def thing():
                 f"Traceback: {_tb_str}"
             )
             try:
-                if _e_id and 'e_cancel' in dir():
-                    e_cancel().pop(_e_id)
+                if _e_id:
+                    e_cancel().pop(_e_id, None)
                 await save2db()
                 await save2db("batches")
             except Exception:
@@ -972,7 +1023,7 @@ async def thing():
                     f"[thing] Preserving queue job {_q_id} for retry "
                     f"(attempt {attempts}/{MAX_JOB_RETRIES}) after error ({type(_exc).__name__}): {_exc}"
                 )
-                if 'msg_t' in dir() and msg_t:
+                if msg_t:
                     try:
                         await edit_message(
                             msg_t,
@@ -981,8 +1032,8 @@ async def thing():
                     except Exception:
                         pass
                 try:
-                    if _e_id and 'e_cancel' in dir():
-                        e_cancel().pop(_e_id)
+                    if _e_id:
+                        e_cancel().pop(_e_id, None)
                     await save2db()
                     await save2db("batches")
                 except Exception:
@@ -995,15 +1046,15 @@ async def thing():
                 try:
                     if _q_id is not None:
                         skip(_q_id, force=True)
-                    if 'einfo' in dir() and einfo.select is not None:
+                    if einfo.select is not None:
                         mark_file_as_done(einfo.select, _q_id)
-                    if _e_id and 'e_cancel' in dir():
-                        e_cancel().pop(_e_id)
+                    if _e_id:
+                        e_cancel().pop(_e_id, None)
                     await save2db()
                     await save2db("batches")
                 except Exception:
                     pass
-                if 'msg_t' in dir() and msg_t:
+                if msg_t:
                     try:
                         await edit_message(
                             msg_t,
@@ -1013,10 +1064,16 @@ async def thing():
                         pass
 
     finally:
+        if dump_task and not dump_task.done():
+            try:
+                await asyncio.wait_for(dump_task, timeout=30)
+            except Exception:
+                pass
         einfo.reset()
         if not ejob.pending():
             ejob.reset(force=True)
             if download:
-                if not (download.is_cancelled or download.download_error):
-                    await download.clean_download()
+                if conf.COMP_MODE:
+                    download.un_register(True)
+                await download.clean_download()
         await asyncio.sleep(5)

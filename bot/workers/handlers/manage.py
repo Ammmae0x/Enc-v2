@@ -75,9 +75,9 @@ async def nuke(event, args, client):
         await edit_message(rst, "`☢️ Nuked!`")
         await clean_all_qb()
         x_or_66()
-    except Exception:
+    except Exception as _exc:
         await event.reply("Error Occurred")
-        await logger(Exception)
+        await logger(_exc)
 
 
 async def restart(event, args, client):
@@ -100,16 +100,16 @@ async def restart(event, args, client):
         except Exception:
             pass
         await re_x("restart", message)
-    except Exception:
+    except Exception as _exc:
         await event.reply("Error Occurred")
-        await logger(Exception)
+        await logger(_exc)
 
 
 async def update2(client, message):
     """Fetches latest update for bot"""
     try:
         if not user_is_owner(message.from_user.id):
-            return try_delete(message)
+            return await try_delete(message)
         upt_mess = "Updating…"
         reply = await message.reply(f"`{upt_mess}`", quote=True)
         await enquoter(upt_mess, reply)
@@ -118,8 +118,8 @@ async def update2(client, message):
         except Exception:
             pass
         await updater(reply)
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def clean_all_aria2():
@@ -192,7 +192,7 @@ async def clean(event, args, client):
             pass
         return
     except Exception as e:
-        await logger(Exception)
+        await logger(e)
         await event.reply(f"```\n{str(e)}\n```")
 
 
@@ -311,8 +311,8 @@ async def set_mux_args(event, args, client):
             f"<pre>\n<code class='language-Changed mux_args to:'>{args}</code>\n</pre>",
             parse_mode="html",
         )
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def get_mux_args(event, args, client):
@@ -379,8 +379,8 @@ async def change(event, args, client):
             f"<pre>\n<code class='language-Changed ffmpeg{s} CLI parameters to:'>{args}</code>\n</pre>",
             parse_mode="html",
         )
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def check(event, args, client):
@@ -445,8 +445,8 @@ async def reffmpeg(event, args, client):
             f"<pre>\n<code class='Reseted ffmpeg CLI parameters to:'>{conf.FFMPEG}</code>\n</pre>",
             parse_mode="html",
         )
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def reffmpeg2(event, args, client):
@@ -500,8 +500,8 @@ async def reffmpeg2(event, args, client):
             res,
             parse_mode="html",
         )
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def version2(event, args, client):
@@ -670,9 +670,9 @@ async def auto_rename(event, args, client):
             f"**Check for: **`{rslt[0]}`\n"
             f"**Replace with: ** `{rslt[1]}`"
         )
-    except Exception:
+    except Exception as _exc:
         await event.reply("Error Occurred")
-        await logger(Exception)
+        await logger(_exc)
 
 
 async def v_auto_rename(event, args, client):
@@ -680,11 +680,11 @@ async def v_auto_rename(event, args, client):
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
     if not file_exists(rename_file):
-        return event.reply("`Nothing but a void.`")
+        return await event.reply("`Nothing but a void.`")
     with open(rename_file, "r") as file:
         r_file = file.read().rstrip()
     if not r_file:
-        return event.reply("`Nothing but a void.`")
+        return await event.reply("`Nothing but a void.`")
     reply = list_to_str(
         r_file.split("\n"),
         "\n\n",
@@ -744,8 +744,8 @@ async def del_auto_rename(event, args, client):
             f"**Will no longer check for: **`{rslt[0]}`\n"
             f"**and replace with: ** `{rslt[1]}`"
         )
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def filter(event, args, client):
@@ -795,9 +795,9 @@ async def filter(event, args, client):
         await event.reply("**Changed filters Successfully!**.")
         await asyncio.sleep(2)
         await vfilter(event, args, client)
-    except Exception:
+    except Exception as _exc:
         await event.reply("Error Occurred")
-        await logger(Exception)
+        await logger(_exc)
 
 
 async def vfilter(event, args, client):
@@ -816,9 +816,9 @@ async def vfilter(event, args, client):
             f"**Tag Files as:-** `{fil2}`\n"
             f"**Tag caption as:-** `{fil3}`"
         )
-    except Exception:
+    except Exception as _exc:
         await event.reply("An Error Occurred.")
-        await logger(Exception)
+        await logger(_exc)
 
 
 async def rmfilter(event, args, client):
@@ -832,8 +832,8 @@ async def rmfilter(event, args, client):
         s_remove(filter_file)
         await save2db2(None, "filter")
         await event.reply("`Filters Deleted!`")
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def save_thumb(event, args, client):
@@ -895,8 +895,8 @@ async def pause(event, args, client):
             entime.pause_indefinitely(l_msg)
         else:
             entime.new_timer(args, l_msg)
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def fc_forward(msg, args, client):
@@ -918,8 +918,8 @@ async def fc_forward(msg, args, client):
         if args:
             await try_delete(msg)
             await try_delete(rep)
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def rss_handler(event, args, client):
@@ -1059,7 +1059,7 @@ async def rss_get(event, args, client):
             imsg.edit, "Parse depth exceeded. Try again with a lower value."
         )
     except Exception as e:
-        await logger(Exception)
+        await logger(e)
         await avoid_flood(event.reply, f"error! - `{str(e)}`")
 
 
@@ -1319,7 +1319,7 @@ async def rss_sub(event, args, client):
         msg += f"\n<b>Chat:- </b><code>{arg.chat or 'Default'}</code>"
         msg += f"\n<b>Command:- </b><code>{arg.c}</code>"
         msg += f"\n<b>Direct:- </b><code>{arg.direct}</code>"
-        msg += f"\n<b>Filters:-</b>\ninf: <code>{arg.inf}</code>\nexf: <code>{arg.exf}<code/>"
+        msg += f"\n<b>Filters:-</b>\ninf: <code>{arg.inf}</code>\nexf: <code>{arg.exf}</code>"
         msg += f"\n<b>Paused:- </b><code>{arg.p}</code>"
         async with rss_dict_lock:
             _bot.rss_dict[title] = {
@@ -1349,7 +1349,7 @@ async def rss_sub(event, args, client):
         emsg = f"The link: {feed_link} doesn't seem to be a RSS feed or it's region-blocked!"
         await avoid_flood(event.reply, emsg + "\nError: " + str(e))
     except Exception as e:
-        await logger(Exception)
+        await logger(e)
         return await avoid_flood(event.reply, str(e))
     await save2db2(_bot.rss_dict, "rss")
     if msg:

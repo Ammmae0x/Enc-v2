@@ -1,6 +1,6 @@
 from pyrogram.types import Message
 
-from bot import asyncio, conf, dl_pause, errors, itertools, queue_lock
+from bot import asyncio, conf, dl_pause, errors, itertools, pyro_errors, queue_lock
 from bot.config import _bot
 from bot.fun.quips import enquip4
 from bot.utils.ani_utils import qparse
@@ -109,9 +109,13 @@ async def listqueue(event, args, client, deletable=True):
         except errors.rpcerrorlist.MessageNotModifiedError:
             await asyncio.sleep(15)
             continue
-        except errors.FloodWaitError as e:
-            await tg_gate.record_flood_wait(e.seconds, method="edit")
-            await asyncio.sleep(min(float(e.seconds), 30.0))
+        except (errors.FloodWaitError, pyro_errors.FloodWait) as e:
+            wait_s = getattr(e, "seconds", None)
+            if wait_s is None:
+                wait_s = getattr(e, "value", 30)
+            wait_s = float(wait_s if wait_s is not None else 30)
+            await tg_gate.record_flood_wait(wait_s, method="edit")
+            await asyncio.sleep(min(wait_s, 30.0))
             continue
         except Exception:
             break
@@ -129,49 +133,54 @@ async def listqueuep(event, args, client):
     """
     if not user_is_allowed(event.sender_id):
         return await try_delete(event)
-        queue = get_queue()
-        empty_queue_msg = "`Nothing In Queue`"
-        if not queue:
-            await msg_sleep_delete(event, empty_queue_msg, time=3)
-            return await try_delete(event)
-        flag, args = get_args(["-p", "store_true"], to_parse=args, get_unknown=True)
-        try:
-            if args.isdigit() and ((args := int(args)) <= (len(queue) - 1)):
-                file = list(queue.values())[args]
-                v, f, m, n, au = file[2]
-                p_file_name = (
-                    await qparse(file[0], v, f, n, au[0])
-                    if not m[1].lower() == "batch."
-                    else "[Batch]: " + file[0]
-                )
-                return await event.reply(str(args) + ". `" + p_file_name + "`")
+    async with queue_lock:
+        queue_vals = list(get_queue().values())
+    empty_queue_msg = "`Nothing In Queue`"
+    if not queue_vals:
+        await msg_sleep_delete(event, empty_queue_msg, time=3)
+        return await try_delete(event)
+    if not args:
+        return await event.reply(f"`{listqueuep.__doc__}`")
+    flag, args = get_args(["-p", "store_true"], to_parse=args, get_unknown=True)
+    rply = ""
+    try:
+        if args.isdigit():
+            idx = int(args)
+            if idx >= len(queue_vals):
+                return await event.reply("`Kindly pass a valid queue number.`")
+            file = queue_vals[idx]
+            v, f, m, n, au = file[2]
+            p_file_name = (
+                await qparse(file[0], v, f, n, au[0])
+                if not m[1].lower() == "batch."
+                else "[Batch]: " + file[0]
+            )
+            return await event.reply(str(idx) + ". `" + p_file_name + "`")
 
-            if not valid_range(args):
-                return await event.reply(
-                    "Send a range of number or number of item in queue to be parsed.\n**Range:** `1-10` Maximum 10."
-                )
-            x, y = map(int, args.split("-"))
-            if (y - x) > 10 or y == x or x > (len(queue) - 1) or y > (len(queue) - 1):
-                return await event.reply(
-                    "First and last number must be within the limits of the number of items on queue and must be less than or equal to 10."
-                )
-            rply = str()
-            y = y + 1
-            for file, i in zip(list(queue.values())[x:y], itertools.count(start=1)):
-                v, f, m, n, au = file[2]
-                file_name = (
-                    await qparse(file[0], v, f, n, au[0])
-                    if not m[1].lower() == "batch."
-                    else "[Batch]: " + file[0]
-                )
-                rply += f"{i}. `{file_name}`\n\n"
-            if rply:
-                rply += "\n**Queue based on auto-generated filename if you you want the actual queue use the command** /queue"
+        if not valid_range(args):
+            return await event.reply(
+                "Send a range of number or number of item in queue to be parsed.\n**Range:** `1-10` Maximum 10."
+            )
+        x, y = map(int, args.split("-"))
+        if x < 0 or y < x or (y - x) > 10 or y == x or x >= len(queue_vals) or y >= len(queue_vals):
+            return await event.reply(
+                "First and last number must be within the limits of the number of items on queue and must be less than or equal to 10."
+            )
+        for file, i in zip(queue_vals[x : y + 1], itertools.count(start=1)):
+            v, f, m, n, au = file[2]
+            file_name = (
+                await qparse(file[0], v, f, n, au[0])
+                if not m[1].lower() == "batch."
+                else "[Batch]: " + file[0]
+            )
+            rply += f"{i}. `{file_name}`\n\n"
+        if rply:
+            rply += "\n**Queue based on auto-generated filename if you you want the actual queue use the command** /queue"
 
-        except Exception:
-            rply = "__An error occurred.__"
-            await logger(Exception)
-        return await event.reply(rply)
+    except Exception as exc:
+        rply = "__An error occurred.__"
+        await logger(exc)
+    return await event.reply(rply or "`Nothing to display.`")
 
 
 async def enleech(event, args: str, client, direct=False):
@@ -255,71 +264,73 @@ async def enleech(event, args: str, client, direct=False):
                         f"**Yeah No.**\n`Error: expected a number but received '{args}'.`"
                     )
                 args = int(args)
-                async with queue_lock:
-                    for _none, _id in zip(
-                        range(args), itertools.count(start=rep_event.id)
-                    ):
-                        event2 = await client.get_messages(event.chat_id, _id)
-                        if event2.empty:
-                            await event.reply(
-                                f"Resend uri links and try replying the first with /l or /leech again"
-                            )
-                            return await rm_pause(dl_pause, 5)
-                        uri = event2.text
-                        if not uri:
-                            return await event.reply(no_uri_msg)
-                        if not (is_url(uri) or is_magnet(uri)):
-                            await event2.reply(invalid_msg)
-                            return await rm_pause(dl_pause, 5)
-                        file = await get_leech_name(uri)
-                        if file.error:
-                            await event2.reply(f"`{file.error}`", quote=True)
-                            await asyncio.sleep(10)
-                            continue
-                        if not is_video_file(file.name):
-                            await event2.reply(no_dl_spt_msg, quote=True)
-                            await asyncio.sleep(5)
-                            continue
-                        already_in_queue = False
+                msg = None
+                for _none, _id in zip(
+                    range(args), itertools.count(start=rep_event.id)
+                ):
+                    event2 = await client.get_messages(event.chat_id, _id)
+                    if not event2 or getattr(event2, "empty", False):
+                        await event.reply(
+                            f"Resend uri links and try replying the first with /l or /leech again"
+                        )
+                        return await rm_pause(dl_pause, 5)
+                    uri = event2.text
+                    if not uri:
+                        return await event.reply(no_uri_msg)
+                    if not (is_url(uri) or is_magnet(uri)):
+                        await event2.reply(invalid_msg)
+                        return await rm_pause(dl_pause, 5)
+                    file = await get_leech_name(uri)
+                    if file.error:
+                        await event2.reply(f"`{file.error}`", quote=True)
+                        await asyncio.sleep(10)
+                        continue
+                    if not is_video_file(file.name):
+                        await event2.reply(no_dl_spt_msg, quote=True)
+                        await asyncio.sleep(5)
+                        continue
+                    already_in_queue = False
+                    async with queue_lock:
                         for item in queue.values():
                             if file.name in item:
-                                await event2.reply(
-                                    "**THIS LINK HAS ALREADY BEEN ADDED TO QUEUE**",
-                                    quote=True,
-                                )
-                                await asyncio.sleep(5)
                                 already_in_queue = True
                                 break
-                        if already_in_queue:
-                            continue
-                        if not bot_is_paused():
-                            pause(status=dl_pause)
-
-                        queue.update(
-                            {
-                                (chat_id, event2.id): [
-                                    file.name,
-                                    (user_id, None),
-                                    (
-                                        cust_v or get_v(),
-                                        cust_fil or get_f(),
-                                        ("aria2", mode),
-                                        force_name,
-                                        (anilist, uri),
-                                    ),
-                                ]
-                            }
-                        )
-                        await save2db()
-
-                        msg = await event2.reply(
-                            f"**Link added to queue ⏰, POS:** `{len(queue)-1}`\n`Please Wait , Encode will start soon`",
+                        if not already_in_queue:
+                            if not bot_is_paused():
+                                pause(status=dl_pause)
+                            queue.update(
+                                {
+                                    (chat_id, event2.id): [
+                                        file.name,
+                                        (user_id, None),
+                                        (
+                                            cust_v or get_v(),
+                                            cust_fil or get_f(),
+                                            ("aria2", mode),
+                                            force_name,
+                                            (anilist, uri),
+                                        ),
+                                    ]
+                                }
+                            )
+                            q_len = len(queue)
+                    if already_in_queue:
+                        await event2.reply(
+                            "**THIS LINK HAS ALREADY BEEN ADDED TO QUEUE**",
                             quote=True,
                         )
                         await asyncio.sleep(5)
-                    if len(queue) > 1:
-                        asyncio.create_task(listqueue(msg, None, event.client, False))
-                    return await rm_pause(dl_pause)
+                        continue
+                    await save2db()
+
+                    msg = await event2.reply(
+                        f"**Link added to queue ⏰, POS:** `{q_len - 1}`\n`Please Wait , Encode will start soon`",
+                        quote=True,
+                    )
+                    await asyncio.sleep(5)
+                if len(queue) > 1 and msg:
+                    asyncio.create_task(listqueue(msg, None, event.client, False))
+                return await rm_pause(dl_pause)
             else:
                 uri = rep_event.text
                 event = rep_event
@@ -335,12 +346,12 @@ async def enleech(event, args: str, client, direct=False):
             return await event.reply(f"`{file.error}`")
         if not is_video_file(file.name):
             return await event.reply(no_dl_spt_msg)
-        for item in queue.values():
-            if file.name in item:
-                return await event.reply(
-                    "**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**"
-                )
         async with queue_lock:
+            for item in queue.values():
+                if file.name in item:
+                    return await event.reply(
+                        "**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**"
+                    )
             queue.update(
                 {
                     (chat_id, event.id): [
@@ -356,7 +367,7 @@ async def enleech(event, args: str, client, direct=False):
                     ]
                 }
             )
-            await save2db()
+        await save2db()
         if len(queue) > 1 or bot_is_paused():
             msg = await event.reply(
                 f"**Torrent added To Queue ⏰, POS:** `{len(queue)-1}`\n`Please Wait , Encode will start soon`"
@@ -364,7 +375,7 @@ async def enleech(event, args: str, client, direct=False):
             if len(queue) > 1:
                 return asyncio.create_task(listqueue(msg, None, event.client, False))
     except Exception as e:
-        await logger(Exception)
+        await logger(e)
         await rm_pause(dl_pause)
         return await event.reply(f"An error Occurred:\n - {e}")
 
@@ -467,85 +478,86 @@ async def enleech2(event, args: str, client, direct=False):
                         "Warning: '-s' flag ignored!\nAdd -y to bypass this warning."
                     )
                 args = int(args)
-                async with queue_lock:
-                    for _none, _id in zip(
-                        range(args), itertools.count(start=rep_event.id)
-                    ):
-                        event2 = await client.get_messages(event.chat_id, _id)
-                        if event2.empty:
-                            await event.reply(
-                                f"Resend uri links and try replying the first with /l or /leech again"
+                msg = None
+                for _none, _id in zip(
+                    range(args), itertools.count(start=rep_event.id)
+                ):
+                    event2 = await client.get_messages(event.chat_id, _id)
+                    if not event2 or getattr(event2, "empty", False):
+                        await event.reply(
+                            f"Resend uri links and try replying the first with /l or /leech again"
+                        )
+                        return await rm_pause(dl_pause, 5)
+                    uri = event2.text
+                    if not uri:
+                        return await event.reply(no_uri_msg)
+                    if not (is_url(uri) or is_magnet(uri)):
+                        await event2.reply(invalid_msg)
+                        return await rm_pause(dl_pause, 5)
+                    file = await get_torrent(uri)
+                    if file.error:
+                        await event2.reply(file.error, quote=True)
+                        await asyncio.sleep(10)
+                        continue
+                    if (flag.b and flag.y) and file.count > 1:
+                        file.name = flag.d or file.name
+                        mode = "Batch."
+                        force_name = None
+                    elif (flag.s and flag.y) and file.count > 1:
+                        if (ind := int(flag.s)) > (file.count - 1):
+                            await event2.reply(
+                                f"'-s': `{flag.s} is more than last file_id :- {file.count - 1}\n"
+                                f"Total files in folder :- {file.count}`"
                             )
-                            return await rm_pause(dl_pause, 5)
-                        uri = event2.text
-                        if not uri:
-                            return await event.reply(no_uri_msg)
-                        if not (is_url(uri) or is_magnet(uri)):
-                            await event2.reply(invalid_msg)
-                            return await rm_pause(dl_pause, 5)
-                        file = await get_torrent(uri)
-                        if file.error:
-                            await event2.reply(file.error, quote=True)
-                            await asyncio.sleep(10)
-                            continue
-                        if (flag.b and flag.y) and file.count > 1:
-                            file.name = flag.d or file.name
-                            mode = "Batch."
-                            force_name = None
-                        elif (flag.s and flag.y) and file.count > 1:
-                            if (ind := int(flag.s)) > (file.count - 1):
-                                await event2.reply(
-                                    f"'-s': `{flag.s} is more than last file_id :- {file.count - 1}\n"
-                                    f"Total files in folder :- {file.count}`"
-                                )
-                                await asyncio.sleep(5)
-                                continue
-                            if not is_video_file(file.file_list[ind]):
-                                await event2.reply("'-s': " + no_fl_spt_msg)
-                                await asyncio.sleep(5)
-                                continue
-                            mode = f"Select. {flag.s}"
-                            file.name = flag.d or (file.file_list[ind].split("/"))[-1]
-                        if file.count > 1:
-                            await event2.reply(no_bt_spt_msg, quote=True)
-                            await asyncio.sleep(3)
-                            continue
-                        if not is_video_file(file.name):
-                            await event2.reply(no_fl_spt_msg, quote=True)
                             await asyncio.sleep(5)
                             continue
-                        already_in_queue = False
+                        if not is_video_file(file.file_list[ind]):
+                            await event2.reply("'-s': " + no_fl_spt_msg)
+                            await asyncio.sleep(5)
+                            continue
+                        mode = f"Select. {flag.s}"
+                        file.name = flag.d or (file.file_list[ind].split("/"))[-1]
+                    if file.count > 1 and not (flag.b and flag.y):
+                        await event2.reply(no_bt_spt_msg, quote=True)
+                        await asyncio.sleep(3)
+                        continue
+                    if not is_video_file(file.name):
+                        await event2.reply(no_fl_spt_msg, quote=True)
+                        await asyncio.sleep(5)
+                        continue
+                    already_in_queue = False
+                    async with queue_lock:
                         for item in queue.values():
                             if file.name in item:
-                                await event2.reply(
-                                    "**THIS LINK HAS ALREADY BEEN ADDED TO QUEUE**",
-                                    quote=True,
-                                )
-                                await asyncio.sleep(5)
                                 already_in_queue = True
                                 break
-                        if already_in_queue:
-                            continue
-                        if file.count > 1 and (flag.b and flag.y):
-                            result = await batch_preview(
-                                event2,
-                                file,
-                                chat_id,
-                                event2.id,
-                                cust_v or get_v(),
-                                cust_fil or get_f(),
-                                user=user_id,
-                                select_all=flag.y,
+                    if already_in_queue:
+                        await event2.reply(
+                            "**THIS LINK HAS ALREADY BEEN ADDED TO QUEUE**",
+                            quote=True,
+                        )
+                        await asyncio.sleep(5)
+                        continue
+                    if file.count > 1 and (flag.b and flag.y):
+                        result = await batch_preview(
+                            event2,
+                            file,
+                            chat_id,
+                            event2.id,
+                            cust_v or get_v(),
+                            cust_fil or get_f(),
+                            user=user_id,
+                            select_all=flag.y,
+                        )
+                        if not result:
+                            await event2.reply(
+                                "'-b': `Not added to queue due to unknown error!`"
                             )
-                            if not result:
-                                await event2.reply(
-                                    "'-b': `Not added to queue due to unknown error!`"
-                                )
-                                await asyncio.sleep(5)
-                                continue
+                            await asyncio.sleep(5)
+                            continue
+                    async with queue_lock:
                         if not bot_is_paused():
                             pause(status=dl_pause)
-
                         queue.update(
                             {
                                 (chat_id, event2.id): [
@@ -561,16 +573,17 @@ async def enleech2(event, args: str, client, direct=False):
                                 ]
                             }
                         )
-                        await save2db()
+                        q_len = len(queue)
+                    await save2db()
 
-                        msg = await event2.reply(
-                            f"**Link added to queue ⏰, POS:** `{len(queue)-1}`\n`Please Wait , Encode will start soon`",
-                            quote=True,
-                        )
-                        await asyncio.sleep(5)
-                    if len(queue) > 1:
-                        asyncio.create_task(listqueue(msg, None, event.client, False))
-                    return await rm_pause(dl_pause)
+                    msg = await event2.reply(
+                        f"**Link added to queue ⏰, POS:** `{q_len - 1}`\n`Please Wait , Encode will start soon`",
+                        quote=True,
+                    )
+                    await asyncio.sleep(5)
+                if len(queue) > 1 and msg:
+                    asyncio.create_task(listqueue(msg, None, event.client, False))
+                return await rm_pause(dl_pause)
             else:
                 uri = rep_event.text
                 event = rep_event
@@ -602,11 +615,12 @@ async def enleech2(event, args: str, client, direct=False):
             return await event.reply(no_bt_spt_msg)
         elif not is_video_file(file.name):
             return await event.reply(no_fl_spt_msg)
-        for item in queue.values():
-            if file.name in item:
-                return await event.reply(
-                    "**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**"
-                )
+        async with queue_lock:
+            for item in queue.values():
+                if file.name in item:
+                    return await event.reply(
+                        "**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**"
+                    )
         if file.count > 1 and (flag and flag.b):
             result = await batch_preview(
                 event,
@@ -636,7 +650,7 @@ async def enleech2(event, args: str, client, direct=False):
                     ]
                 }
             )
-            await save2db()
+        await save2db()
         if len(queue) > 1 or bot_is_paused():
             msg = await event.reply(
                 f"**Torrent added To Queue ⏰, POS:** `{len(queue)-1}`\n`Please Wait , Encode will start soon`"
@@ -644,7 +658,7 @@ async def enleech2(event, args: str, client, direct=False):
             if len(queue) > 1:
                 return asyncio.create_task(listqueue(msg, None, event.client, False))
     except Exception as e:
-        await logger(Exception)
+        await logger(e)
         await rm_pause(dl_pause)
         return await event.reply(f"An error Occurred.\n - {e}")
 
@@ -744,14 +758,14 @@ async def enselect(event, args, client):
 
         replies = []
         for msg_ in await split_text(msg):
-            reply = await event.reply(msg)
+            reply = await event.reply(msg_)
             replies.append(reply)
         await asyncio.sleep(10)
         for reply in replies:
             await try_delete(reply)
         await try_delete(event)
-    except Exception:
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
 
 
 async def pencode(message, args=None, sender_id=None, flag=None):
@@ -859,8 +873,8 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                     pass
         await add_multi(message, args, sender_id, flag)
         return
-    except BaseException:
-        await logger(BaseException)
+    except Exception as exc:
+        await logger(exc)
 
 
 async def add_multi(message, args, sender_id, flag):
@@ -889,7 +903,7 @@ async def addqueue(event, args, client):
     if not user_is_allowed(user_id):
         return
     if not event.is_reply:
-        return event.reply("Command needs to be a replied message.")
+        return await event.reply("Command needs to be a replied message.")
     try:
         event_2 = await event.get_reply_message()
         if event_2.file:
@@ -911,8 +925,8 @@ async def addqueue(event, args, client):
             asyncio.create_task(enleech(event_2, args, client, True))
         elif check_cmds(command, "/ql", "/qbleech"):
             asyncio.create_task(enleech2(event_2, args, client, True))
-    except Exception:
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
     finally:
         await try_delete(event)
 
@@ -928,26 +942,31 @@ async def clearqueue(event, args, client):
     user = event.sender_id
     if not user_is_allowed(user):
         return await try_delete(event)
+    if not args:
+        return await event.reply(f"`{clearqueue.__doc__}`")
 
     btch_clr_msg = "**Cleared the following files from queue:**\n"
     queue = get_queue()
+    msg = None
 
-    if not queue or len(queue) == 1:
+    async with queue_lock:
+        q_len = len(queue)
+    if q_len <= 1:
         return await event.reply("`No Queued items.`")
     if args.isdigit():
         i = int(args)
-        queue = get_queue()
-        if i > (len(queue) - 1):
-            return await event.reply("Enter a valid queue number")
-        adder = (list(queue.values())[i])[1]
-        if not user_is_owner(user) and user != adder[0]:
-            return await event.reply(
-                "You didn't add this to queue so you can't remove it!"
-            )
-        q_values = list(queue.values())[i]
-        await clean_batch(i)
         async with queue_lock:
-            queue.pop(list(queue.keys())[i])
+            if i < 0 or i >= len(queue):
+                return await event.reply("Enter a valid queue number")
+            key = list(queue.keys())[i]
+            q_values = list(queue.values())[i]
+            adder = q_values[1]
+            if not user_is_owner(user) and user != adder[0]:
+                return await event.reply(
+                    "You didn't add this to queue so you can't remove it!"
+                )
+            queue.pop(key, None)
+        await clean_batch(i)
         await event.reply(f"`{q_values[0]}` has been removed from queue")
         await save2db()
         return await save2db("batches")
@@ -955,17 +974,23 @@ async def clearqueue(event, args, client):
         return await event.reply("Send a valid range of numbers")
     elif "-" in args:
         x, y = map(int, args.split("-"))
-        if x > (len(queue) - 1) or y > (len(queue) - 1):
-            return await event.reply("Given range is more than total items on queue ")
-        y = y + 1
         reply = str()
-        for key, i in zip(list(queue.keys())[x:y], itertools.count(start=1)):
-            adder = (queue.get(key)[1])[0]
-            if not user_is_owner(user) and user != adder:
-                continue
-            reply += "{0}. `{1}`\n".format(i, queue.get(key)[0])
-            async with queue_lock:
-                queue.pop(key)
+        cleared_keys = []
+        async with queue_lock:
+            keys_list = list(queue.keys())
+            if x < 0 or y < x or x >= len(keys_list) or y >= len(keys_list):
+                return await event.reply("Given range is more than total items on queue ")
+            for key, i in zip(keys_list[x : y + 1], itertools.count(start=1)):
+                val = queue.get(key)
+                if not val:
+                    continue
+                adder = val[1][0]
+                if not user_is_owner(user) and user != adder:
+                    continue
+                reply += "{0}. `{1}`\n".format(i, val[0])
+                queue.pop(key, None)
+                cleared_keys.append(key)
+        for key in cleared_keys:
             await clean_batch(key=key)
         if not reply:
             return await event.reply("`Nothing was cleared.`")
@@ -973,13 +998,19 @@ async def clearqueue(event, args, client):
     elif args.casefold() == "all":
         reply = str()
         s = 0 if get_pause_status() == 0 else 1
-        for key, i in zip(list(queue.keys())[s:], itertools.count(start=1)):
-            adder = (queue.get(key)[1])[0]
-            if not user_is_owner(user) and user != adder:
-                continue
-            reply += "{0}. `{1}`\n".format(i, queue.get(key)[0])
-            async with queue_lock:
-                queue.pop(key)
+        cleared_keys = []
+        async with queue_lock:
+            for key, i in zip(list(queue.keys())[s:], itertools.count(start=1)):
+                val = queue.get(key)
+                if not val:
+                    continue
+                adder = val[1][0]
+                if not user_is_owner(user) and user != adder:
+                    continue
+                reply += "{0}. `{1}`\n".format(i, val[0])
+                queue.pop(key, None)
+                cleared_keys.append(key)
+        for key in cleared_keys:
             await clean_batch(key=key)
         if not reply:
             return await event.reply("`Nothing was cleared.`")
@@ -993,7 +1024,8 @@ async def clearqueue(event, args, client):
     await save2db("batches")
     await asyncio.sleep(7)
     await try_delete(event)
-    await msg.delete()
+    if msg:
+        await try_delete(msg)
     return
 
 
@@ -1018,23 +1050,27 @@ async def edit_batch(event, args, client):
                 f"There are `{len(batch_queue)}` queued batches."
                 "\nTo view, pass the queue number of the batch on the original queue."
             )
-        if not (args.isdigit() and int(args) <= (len(queue) - 1)):
-            return await event.reply(f"`{edit_batch.__doc__}`")
-        args = int(args)
-        key = list(queue.keys())[args]
-        name, s_msg, vfm = queue.get(key)
+        async with queue_lock:
+            if not (args.isdigit() and int(args) < len(queue)):
+                return await event.reply(f"`{edit_batch.__doc__}`")
+            idx = int(args)
+            key = list(queue.keys())[idx]
+            item = queue.get(key)
+        if not item:
+            return await event.reply(f"'{args}' - item no longer in queue")
+        name, s_msg, vfm = item
         if not (user_is_owner(user) or user == s_msg[0]):
             return await event.reply("`This batch wasn't added to queue by you.`")
         v, f, m, n, au = vfm
         if not (value := batch_queue.get(key)):
-            return await event.reply(f"'{args}' - not a batch queue item")
+            return await event.reply(f"'{idx}' - not a batch queue item")
         result = await batch_preview(event, value[0], key[0], key[1], v, f, reuse=True)
         if result:
             return await event.reply(f"Edited batch:- `{name}` successfully!")
         else:
             return await try_delete(event)
-    except Exception:
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
 
 
 async def edit_queue(event, args, client):
@@ -1087,13 +1123,11 @@ async def edit_queue(event, args, client):
             get_unknown=True,
         )
         args = flag.q or args
-        if not args.isdigit():
+        if not args or not args.isdigit():
             return await event.reply(
                 "Queue id must be a digit\n\n" f"**HELP:**\n`{edit_queue.__doc__}`"
             )
-        args = int(args)
-        if args > (len(queue) - 1):
-            return await event.reply("`Kindly pass a valid queue number.`")
+        idx = int(args)
 
         if flag.rm or flag.tc or flag.tf:
             cust_fil = flag.rm or "disabled__"
@@ -1103,31 +1137,34 @@ async def edit_queue(event, args, client):
         else:
             cust_fil = str_esc(flag.f)
         cust_v = flag.v
-        file_name, s_msg, v_f_m = list(queue.values())[args]
-        if not (user_is_owner(user) or user == s_msg[0]):
-            return await event.reply("`This item wasn't added to queue by you.`")
-        key = list(queue.keys())[args]
-        v, f, m, n, au = v_f_m
-        anilist, uri = au
-        anilist = (flag.a or flag.da) or anilist
-        if flag.f and flag.f.casefold() in ("none", "disable", "off"):
-            cust_fil = f = None
-        if flag.v and flag.v.casefold() in ("none", "disable", "off"):
-            cust_v = v = None
-        uri = flag.u or uri
-        queue.update(
-            {
-                key: [
-                    flag.d or file_name,
-                    s_msg,
-                    (cust_v or v, cust_fil or f, m, flag.n or n, (anilist, uri)),
-                ]
-            }
-        )
+        async with queue_lock:
+            if idx >= len(queue):
+                return await event.reply("`Kindly pass a valid queue number.`")
+            key = list(queue.keys())[idx]
+            file_name, s_msg, v_f_m = list(queue.values())[idx]
+            if not (user_is_owner(user) or user == s_msg[0]):
+                return await event.reply("`This item wasn't added to queue by you.`")
+            v, f, m, n, au = v_f_m
+            anilist, uri = au
+            anilist = (flag.a or flag.da) or anilist
+            if flag.f and flag.f.casefold() in ("none", "disable", "off"):
+                cust_fil = f = None
+            if flag.v and flag.v.casefold() in ("none", "disable", "off"):
+                cust_v = v = None
+            uri = flag.u or uri
+            queue.update(
+                {
+                    key: [
+                        flag.d or file_name,
+                        s_msg,
+                        (cust_v or v, cust_fil or f, m, flag.n or n, (anilist, uri)),
+                    ]
+                }
+            )
         await save2db()
         await save2db("batches")
         await event.reply("`Edited queued item successfully.`")
     except Exception as e:
         await event.reply(f"An error occurred\n  - {str(e)}")
-        await logger(Exception)
+        await logger(e)
 

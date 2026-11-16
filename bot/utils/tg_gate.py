@@ -126,14 +126,34 @@ def _resolve_target(func: Any, args: tuple, kwargs: dict) -> Tuple[Optional[int]
     return _safe_int(chat_id), _safe_int(msg_id)
 
 
-def _raise_flood_error(seconds: float):
-    """Raise appropriate FloodWait exception based on available client library."""
+def _is_telethon_callable(func: Any) -> bool:
+    """Return True if func or its bound receiver originates from Telethon."""
+    if func is None:
+        return False
+    mod = getattr(func, "__module__", "")
+    if isinstance(mod, str) and "telethon" in mod.lower():
+        return True
+    self_obj = getattr(func, "__self__", None)
+    if self_obj is not None:
+        self_mod = getattr(type(self_obj), "__module__", "")
+        if isinstance(self_mod, str) and "telethon" in self_mod.lower():
+            return True
+        obj_mod = getattr(self_obj, "__module__", "")
+        if isinstance(obj_mod, str) and "telethon" in obj_mod.lower():
+            return True
+    return False
+
+
+def _raise_flood_error(seconds: float, func: Any = None):
+    """Raise appropriate FloodWait exception matching the target client library."""
+    if _is_telethon_callable(func) and tele_errors:
+        raise tele_errors.FloodWaitError(request=None, capture=max(1, int(seconds)))
     if pyro_errors:
         err = pyro_errors.FloodWait(value=int(seconds))
         err.value = seconds
         raise err
     elif tele_errors:
-        raise tele_errors.FloodWaitError(request=None, capture=int(seconds))
+        raise tele_errors.FloodWaitError(request=None, capture=max(1, int(seconds)))
     raise RuntimeError(f"Telegram FloodWait active ({seconds:.0f}s required)")
 
 
@@ -213,6 +233,9 @@ class TelegramMediaGate:
         self._dl_semaphore = asyncio.Semaphore(self._dl_concurrency)
         self._ul_semaphore = asyncio.Semaphore(self._ul_concurrency)
         self._getfile_semaphore = asyncio.Semaphore(self._getfile_concurrency)
+        self._dl_release_debt = 0
+        self._ul_release_debt = 0
+        self._getfile_release_debt = 0
         self._getfile_lock = asyncio.Lock()
         self._last_getfile_time = 0.0
 
@@ -227,6 +250,33 @@ class TelegramMediaGate:
 
         self._setup_transport_log_listener()
 
+    def _adjust_semaphore(self, sem: asyncio.Semaphore, diff: int, debt_attr: str):
+        """Safely resize a live semaphore without replacing it underneath waiters."""
+        if diff == 0:
+            return
+        debt = getattr(self, debt_attr, 0)
+        if diff > 0:
+            cancel = min(debt, diff)
+            debt -= cancel
+            diff -= cancel
+            setattr(self, debt_attr, debt)
+            for _ in range(diff):
+                sem.release()
+        else:
+            setattr(self, debt_attr, debt + (-diff))
+
+    @asynccontextmanager
+    async def _acquire_with_debt(self, sem: asyncio.Semaphore, debt_attr: str):
+        await sem.acquire()
+        try:
+            yield
+        finally:
+            debt = getattr(self, debt_attr, 0)
+            if debt > 0:
+                setattr(self, debt_attr, debt - 1)
+            else:
+                sem.release()
+
     def configure(
         self,
         download_concurrency: Optional[int] = None,
@@ -236,14 +286,20 @@ class TelegramMediaGate:
     ):
         """Dynamically reconfigures media download, upload, and GetFile concurrency."""
         if download_concurrency is not None:
-            self._dl_concurrency = max(1, min(10, int(download_concurrency)))
-            self._dl_semaphore = asyncio.Semaphore(self._dl_concurrency)
+            new_dl = max(1, min(10, int(download_concurrency)))
+            diff = new_dl - self._dl_concurrency
+            self._dl_concurrency = new_dl
+            self._adjust_semaphore(self._dl_semaphore, diff, "_dl_release_debt")
         if upload_concurrency is not None:
-            self._ul_concurrency = max(1, min(10, int(upload_concurrency)))
-            self._ul_semaphore = asyncio.Semaphore(self._ul_concurrency)
+            new_ul = max(1, min(10, int(upload_concurrency)))
+            diff = new_ul - self._ul_concurrency
+            self._ul_concurrency = new_ul
+            self._adjust_semaphore(self._ul_semaphore, diff, "_ul_release_debt")
         if getfile_concurrency is not None:
-            self._getfile_concurrency = max(1, min(3, int(getfile_concurrency)))
-            self._getfile_semaphore = asyncio.Semaphore(self._getfile_concurrency)
+            new_gf = max(1, min(3, int(getfile_concurrency)))
+            diff = new_gf - self._getfile_concurrency
+            self._getfile_concurrency = new_gf
+            self._adjust_semaphore(self._getfile_semaphore, diff, "_getfile_release_debt")
         if getfile_min_interval is not None:
             self._getfile_min_interval = max(0.0, min(2.0, float(getfile_min_interval)))
 
@@ -252,7 +308,7 @@ class TelegramMediaGate:
         """Acquires a dedicated media download slot and logs transport summary on completion."""
         if self._dl_semaphore._value <= 0:
             LOGS.info("[TelegramMediaGate] waiting for download slot")
-        async with self._dl_semaphore:
+        async with self._acquire_with_debt(self._dl_semaphore, "_dl_release_debt"):
             active = self._dl_concurrency - self._dl_semaphore._value
             LOGS.info(f"[TelegramMediaGate] download slot acquired | active={active}/{self._dl_concurrency}")
             start_time = time.monotonic()
@@ -280,7 +336,7 @@ class TelegramMediaGate:
         """Acquires a dedicated media upload slot."""
         if self._ul_semaphore._value <= 0:
             LOGS.info("[TelegramMediaGate] waiting for upload slot")
-        async with self._ul_semaphore:
+        async with self._acquire_with_debt(self._ul_semaphore, "_ul_release_debt"):
             active = self._ul_concurrency - self._ul_semaphore._value
             LOGS.info(f"[TelegramMediaGate] upload slot acquired | active={active}/{self._ul_concurrency}")
             try:
@@ -292,17 +348,22 @@ class TelegramMediaGate:
     async def getfile_slot(self):
         """
         Acquires low-level upload.GetFile transmission slot and enforces inter-request spacing.
-        Limits concurrent MTProto GetFile RPCs and spaces successive calls to avoid server throttling.
+        Reserves next slot under _getfile_lock and sleeps outside the lock.
         """
-        async with self._getfile_semaphore:
+        async with self._acquire_with_debt(self._getfile_semaphore, "_getfile_release_debt"):
+            to_sleep = 0.0
             if self._getfile_min_interval > 0.0:
                 async with self._getfile_lock:
                     now = time.monotonic()
-                    elapsed = now - self._last_getfile_time
-                    if elapsed < self._getfile_min_interval:
-                        to_sleep = self._getfile_min_interval - elapsed
-                        await asyncio.sleep(to_sleep)
-                    self._last_getfile_time = time.monotonic()
+                    target = (
+                        max(now, self._last_getfile_time + self._getfile_min_interval)
+                        if self._last_getfile_time > 0.0
+                        else now
+                    )
+                    to_sleep = max(0.0, target - now)
+                    self._last_getfile_time = target
+            if to_sleep > 0.0:
+                await asyncio.sleep(to_sleep)
             self._getfile_chunks_count += 1
             try:
                 yield
@@ -360,6 +421,9 @@ class TelegramMediaGate:
         self._dl_semaphore = asyncio.Semaphore(self._dl_concurrency)
         self._ul_semaphore = asyncio.Semaphore(self._ul_concurrency)
         self._getfile_semaphore = asyncio.Semaphore(self._getfile_concurrency)
+        self._dl_release_debt = 0
+        self._ul_release_debt = 0
+        self._getfile_release_debt = 0
         self._getfile_lock = asyncio.Lock()
         self._last_getfile_time = 0.0
         self.reset_transport_stats()
@@ -502,6 +566,7 @@ class TelegramProgressPublisher:
         self._interval = interval
         self._min_percent_diff = min_percent_diff
         self._states: Dict[Any, Dict[str, Any]] = {}
+        self._cancelled_keys: Dict[Any, float] = {}
         self._lock = asyncio.Lock()
 
     @property
@@ -535,6 +600,23 @@ class TelegramProgressPublisher:
             return id(message)
         return "default"
 
+    def _evict_stale_states_locked(self):
+        max_size = getattr(self.gate, "_max_cache_size", MAX_CACHE_SIZE)
+        if len(self._states) <= max_size:
+            return
+        for k in list(self._states.keys()):
+            if len(self._states) <= max_size:
+                break
+            entry = self._states.get(k)
+            if entry is not None:
+                task = entry.get("delayed_task")
+                if task is None or task.done():
+                    self._states.pop(k, None)
+        if len(self._cancelled_keys) > max_size:
+            excess = len(self._cancelled_keys) - max_size
+            for k in list(self._cancelled_keys.keys())[:excess]:
+                self._cancelled_keys.pop(k, None)
+
     async def report_progress(
         self,
         message: Any,
@@ -548,10 +630,15 @@ class TelegramProgressPublisher:
         **kwargs: Any,
     ) -> Optional[Any]:
         key = self._get_key(message, job_id)
-        now = time.time()
+        now = time.monotonic()
 
         async with self._lock:
+            if not is_final and not force and key in self._cancelled_keys:
+                return None
+            if is_final or force:
+                self._cancelled_keys.pop(key, None)
             if key not in self._states:
+                self._evict_stale_states_locked()
                 self._states[key] = {
                     "last_publish_time": 0.0,
                     "last_text": None,
@@ -559,23 +646,79 @@ class TelegramProgressPublisher:
                     "latest_payload": None,
                     "delayed_task": None,
                     "cancelled": False,
+                    "in_flight": False,
+                    "seq": 0,
+                    "lock": asyncio.Lock(),
                 }
             st = self._states[key]
 
-        if st["cancelled"] and not is_final and not force:
-            return None
-
-        # Parse percentage if not explicitly provided
         if percentage is None:
             percentage = _extract_percentage(text)
 
-        # 1. Final or forced update: guaranteed delivery!
-        if is_final or force or priority <= PRIORITY_P1_IMPORTANT:
-            if st["delayed_task"] and not st["delayed_task"].done():
-                st["delayed_task"].cancel()
-                st["delayed_task"] = None
-            st["latest_payload"] = None
+        key_lock = st["lock"]
+        action = None
+        my_seq = 0
+        async with key_lock:
+            if st["cancelled"] and not is_final and not force:
+                return None
 
+            if is_final or force or priority <= PRIORITY_P1_IMPORTANT:
+                st["seq"] += 1
+                my_seq = st["seq"]
+                if st["delayed_task"] and not st["delayed_task"].done():
+                    st["delayed_task"].cancel()
+                st["delayed_task"] = None
+                st["latest_payload"] = None
+                action = "final"
+            elif st["last_text"] and _normalize_text(st["last_text"]) == _normalize_text(text):
+                self.gate._stats["message_edits_skipped"] += 1
+                self.gate._stats["requests_coalesced"] += 1
+                self.gate._stats["coalesced_edits"] += 1
+                self.gate._stats["progress_updates_dropped"] += 1
+                return None
+            elif (
+                percentage is not None
+                and st["last_percent"] is not None
+                and abs(percentage - st["last_percent"]) < self.min_percent_diff
+                and (now - st["last_publish_time"] < self.interval)
+            ):
+                self.gate._stats["message_edits_skipped"] += 1
+                self.gate._stats["requests_coalesced"] += 1
+                self.gate._stats["coalesced_edits"] += 1
+                self.gate._stats["progress_updates_dropped"] += 1
+                return None
+            else:
+                time_since_last = now - st["last_publish_time"]
+                if (
+                    not st.get("in_flight")
+                    and (st["last_publish_time"] == 0.0 or time_since_last >= self.interval)
+                    and not st["delayed_task"]
+                ):
+                    st["seq"] += 1
+                    my_seq = st["seq"]
+                    st["in_flight"] = True
+                    action = "immediate"
+                else:
+                    if st["latest_payload"] is not None:
+                        self.gate._stats["progress_updates_dropped"] += 1
+                        self.gate._stats["requests_coalesced"] += 1
+                    st["latest_payload"] = {
+                        "message": message,
+                        "text": text,
+                        "buttons": buttons,
+                        "percentage": percentage,
+                        "priority": priority,
+                        "kwargs": kwargs,
+                        "seq": st["seq"] + 1,
+                    }
+                    if st["delayed_task"] is None or st["delayed_task"].done():
+                        delay = max(0.1, self.interval - time_since_last)
+                        st["delayed_task"] = asyncio.create_task(
+                            self._dispatch_delayed(key, delay, expected_seq=st["seq"])
+                        )
+                    return None
+
+        if action == "final":
             res = await self.gate.safe_edit_message(
                 message,
                 text,
@@ -585,34 +728,19 @@ class TelegramProgressPublisher:
                 priority=min(priority, PRIORITY_P1_IMPORTANT) if is_final else priority,
                 **kwargs,
             )
-            st["last_publish_time"] = time.time()
-            st["last_text"] = text
-            st["last_percent"] = percentage
+            async with key_lock:
+                if st["seq"] == my_seq:
+                    st["last_publish_time"] = time.monotonic()
+                    st["last_text"] = text
+                    st["last_percent"] = percentage
+            if is_final:
+                async with self._lock:
+                    if self._states.get(key) is st and not st.get("delayed_task"):
+                        self._states.pop(key, None)
             return res
 
-        # 2. Content deduplication
-        if st["last_text"] and _normalize_text(st["last_text"]) == _normalize_text(text):
-            self.gate._stats["message_edits_skipped"] += 1
-            self.gate._stats["requests_coalesced"] += 1
-            self.gate._stats["coalesced_edits"] += 1
-            self.gate._stats["progress_updates_dropped"] += 1
-            return None
-
-        if (
-            percentage is not None
-            and st["last_percent"] is not None
-            and abs(percentage - st["last_percent"]) < self.min_percent_diff
-            and (now - st["last_publish_time"] < self.interval)
-        ):
-            self.gate._stats["message_edits_skipped"] += 1
-            self.gate._stats["requests_coalesced"] += 1
-            self.gate._stats["coalesced_edits"] += 1
-            self.gate._stats["progress_updates_dropped"] += 1
-            return None
-
-        # 3. Time interval check: publish immediately or buffer latest payload
-        time_since_last = now - st["last_publish_time"]
-        if time_since_last >= self.interval and not st["delayed_task"]:
+        # Immediate non-final publish
+        try:
             res = await self.gate.safe_edit_message(
                 message,
                 text,
@@ -622,45 +750,33 @@ class TelegramProgressPublisher:
                 priority=priority,
                 **kwargs,
             )
-            if res is not None:
-                st["last_publish_time"] = time.time()
-                st["last_text"] = text
-                st["last_percent"] = percentage
-            return res
+        finally:
+            async with key_lock:
+                st["in_flight"] = False
+                if res is not None and not st["cancelled"] and st["seq"] == my_seq:
+                    st["last_publish_time"] = time.monotonic()
+                    st["last_text"] = text
+                    st["last_percent"] = percentage
+        return res
 
-        # Within throttle window: buffer the latest state and drop intermediate ticks
-        if st["latest_payload"] is not None:
-            self.gate._stats["progress_updates_dropped"] += 1
-            self.gate._stats["requests_coalesced"] += 1
-
-        st["latest_payload"] = {
-            "message": message,
-            "text": text,
-            "buttons": buttons,
-            "percentage": percentage,
-            "priority": priority,
-            "kwargs": kwargs,
-        }
-
-        if st["delayed_task"] is None or st["delayed_task"].done():
-            delay = max(0.1, self.interval - time_since_last)
-            st["delayed_task"] = asyncio.create_task(
-                self._dispatch_delayed(key, delay)
-            )
-
-        return None
-
-    async def _dispatch_delayed(self, key: Any, delay: float):
+    async def _dispatch_delayed(self, key: Any, delay: float, expected_seq: Optional[int] = None):
         try:
             await asyncio.sleep(delay)
             st = self._states.get(key)
-            if not st or st["cancelled"]:
+            if not st:
                 return
-            payload = st.get("latest_payload")
-            st["latest_payload"] = None
-            st["delayed_task"] = None
-            if not payload:
-                return
+            async with st["lock"]:
+                if st["cancelled"]:
+                    return
+                if expected_seq is not None and st["seq"] != expected_seq:
+                    return
+                payload = st.get("latest_payload")
+                st["latest_payload"] = None
+                st["delayed_task"] = None
+                if not payload:
+                    return
+                st["seq"] += 1
+                my_seq = st["seq"]
 
             res = await self.gate.safe_edit_message(
                 payload["message"],
@@ -672,22 +788,31 @@ class TelegramProgressPublisher:
                 **payload["kwargs"],
             )
             if res is not None:
-                st["last_publish_time"] = time.time()
-                st["last_text"] = payload["text"]
-                st["last_percent"] = payload["percentage"]
+                async with st["lock"]:
+                    if not st["cancelled"] and st["seq"] == my_seq:
+                        st["last_publish_time"] = time.monotonic()
+                        st["last_text"] = payload["text"]
+                        st["last_percent"] = payload["percentage"]
         except asyncio.CancelledError:
             pass
         except Exception as e:
             LOGS.debug(f"[TelegramProgressPublisher] delayed publish error: {e}")
 
     def cancel_job(self, key: Any):
-        st = self._states.get(str(key)) or self._states.get(key)
+        str_key = str(key)
+        st = self._states.pop(str_key, None)
+        if st is None:
+            st = self._states.pop(key, None)
         if st:
             st["cancelled"] = True
+            st["seq"] += 1
             if st["delayed_task"] and not st["delayed_task"].done():
                 st["delayed_task"].cancel()
                 st["delayed_task"] = None
             st["latest_payload"] = None
+        now = time.monotonic()
+        self._cancelled_keys[str_key] = now
+        self._cancelled_keys[key] = now
 
     def cancel_message(self, message: Any):
         key = self._get_key(message)
@@ -698,6 +823,7 @@ class TelegramProgressPublisher:
             if st.get("delayed_task") and not st["delayed_task"].done():
                 st["delayed_task"].cancel()
         self._states.clear()
+        self._cancelled_keys.clear()
 
 
 class TelegramGate:
@@ -933,7 +1059,7 @@ class TelegramGate:
 
     def get_health_status(self) -> Dict[str, Any]:
         """Returns runtime health metrics for monitoring and liveness checks."""
-        now = time.time()
+        now = time.monotonic()
         return {
             "global_flood_wait_remaining": max(0.0, self._flood_wait_until - now),
             "edit_flood_wait_remaining": max(0.0, self._method_flood_until.get("edit", 0.0) - now),
@@ -959,6 +1085,9 @@ class TelegramGate:
         self._last_flood_time = 0.0
         self._next_allowed_time = 0.0
         self._last_request_time = 0.0
+        self._last_flood_log_time = 0.0
+        self._last_skip_log_time = 0.0
+        self._last_pause_log_time = 0.0
         self.progress_publisher.reset()
         self.media_gate.reset()
 
@@ -972,7 +1101,7 @@ class TelegramGate:
         Returns the number of seconds remaining in active FloodWait cooldown.
         If a method category (e.g. 'edit') is provided, inspects scoped cooldowns.
         """
-        now = time.time()
+        now = time.monotonic()
         global_rem = max(0.0, self._flood_wait_until - now)
         if method is None and chat_id is None and msg_id is None:
             return global_rem
@@ -1040,10 +1169,10 @@ class TelegramGate:
                     f"(flood_count={self._flood_count}, previous={old_interval:.1f}s)"
                 )
 
-        wall_now = time.time()
+        mono_now = time.monotonic()
         # Cooldown duration with safety jitter margin:
         safety_jitter = (seconds * 0.1) if seconds < 1.0 else max(0.5, min(seconds * 0.1, 2.0))
-        target = wall_now + seconds + safety_jitter
+        target = mono_now + seconds + safety_jitter
         cat = _categorize_method(None, method)
         c_id = _safe_int(chat_id)
         m_id = _safe_int(msg_id)
@@ -1071,10 +1200,10 @@ class TelegramGate:
 
             # Bound cache size
             if len(self._message_flood_until) > self._max_cache_size:
-                self._message_flood_until = {k: v for k, v in self._message_flood_until.items() if v > wall_now}
+                self._message_flood_until = {k: v for k, v in self._message_flood_until.items() if v > mono_now}
 
-            if wall_now - self._last_flood_log_time >= 5.0:
-                self._last_flood_log_time = wall_now
+            if mono_now - self._last_flood_log_time >= 5.0:
+                self._last_flood_log_time = mono_now
                 LOGS.warning(f"[TelegramPacer] FloodWait scoped to {cat}: {seconds:.0f}s (method={method})")
 
     async def _acquire_pacing_slot(
@@ -1084,7 +1213,7 @@ class TelegramGate:
     ) -> bool:
         """
         Acquires a pacing slot for control-plane requests.
-        Enforces minimum spacing, randomized jitter, priority handling, and backoff decay.
+        Enforces minimum spacing, randomized jitter, priority preemption, and backoff decay.
         Returns True if allowed to proceed, False if dropped due to staleness (PRIORITY_LOW).
         """
         if self._current_interval <= 0:
@@ -1107,30 +1236,41 @@ class TelegramGate:
 
             effective_interval = self._current_interval
             if priority <= PRIORITY_CRITICAL:
-                # Critical P0: minimal pacing to ensure emergency actions execute rapidly
+                # Critical P0: minimal spacing and preempt normal backlog in _next_allowed_time
                 effective_interval = min(effective_interval, max(0.05, self._baseline_interval * 0.1))
-            elif priority <= PRIORITY_IMPORTANT:
-                # Important P1: reduced spacing to prevent user lag on key operations
-                effective_interval = min(effective_interval, max(0.2, self._baseline_interval * 0.5))
+                jitter_val = random.uniform(-self._jitter, self._jitter) if self._jitter > 0 else 0.0
+                spacing = max(0.05, effective_interval + jitter_val)
+                target_time = (
+                    max(now, self._last_request_time + effective_interval)
+                    if self._last_request_time > 0.0
+                    else now
+                )
+                wait_needed = target_time - now
+                if target_time + spacing > self._next_allowed_time:
+                    self._next_allowed_time = target_time + spacing
+            else:
+                if priority <= PRIORITY_IMPORTANT:
+                    # Important P1: reduced spacing to prevent user lag on key operations
+                    effective_interval = min(effective_interval, max(0.2, self._baseline_interval * 0.5))
 
-            # Apply small randomized jitter
-            jitter_val = random.uniform(-self._jitter, self._jitter) if self._jitter > 0 else 0.0
-            spacing = max(0.05, effective_interval + jitter_val)
+                # Apply small randomized jitter
+                jitter_val = random.uniform(-self._jitter, self._jitter) if self._jitter > 0 else 0.0
+                spacing = max(0.05, effective_interval + jitter_val)
 
-            target_time = max(now, self._next_allowed_time)
-            wait_needed = target_time - now
+                target_time = max(now, self._next_allowed_time)
+                wait_needed = target_time - now
 
-            # Stale low-priority drop check (P3 progress ticks)
-            if priority >= PRIORITY_P3_PROGRESS:
-                effective_max_wait = max_wait if max_wait is not None else 0.0
-                if wait_needed > effective_max_wait:
-                    self._stats["coalesced_edits"] += 1
-                    self._stats["requests_coalesced"] += 1
-                    self._stats["progress_updates_dropped"] += 1
-                    return False
+                # Stale low-priority drop check (P3 progress ticks)
+                if priority >= PRIORITY_P3_PROGRESS:
+                    effective_max_wait = max_wait if max_wait is not None else 0.0
+                    if wait_needed > effective_max_wait:
+                        self._stats["coalesced_edits"] += 1
+                        self._stats["requests_coalesced"] += 1
+                        self._stats["progress_updates_dropped"] += 1
+                        return False
 
-            # Reserve slot for next request race-safely
-            self._next_allowed_time = target_time + spacing
+                # Reserve slot for next request race-safely
+                self._next_allowed_time = target_time + spacing
 
         if wait_needed > 0:
             self._stats["delayed_requests"] += 1
@@ -1171,7 +1311,7 @@ class TelegramGate:
         if rem > effective_max:
             return False
 
-        now = time.time()
+        now = time.monotonic()
         if now - self._last_pause_log_time >= 15.0:
             self._last_pause_log_time = now
             LOGS.info(f"[telegram-gate] Pausing request for active FloodWait cooldown ({rem:.1f}s remaining)...")
@@ -1228,7 +1368,7 @@ class TelegramGate:
         while attempt < max_retries:
             attempt += 1
 
-            # 1. Pre-semaphore check: avoid queueing if FloodWait is active or excessive
+            # 1. Pre-semaphore check: avoid queueing or hoarding semaphore slots during FloodWait
             rem = self.get_flood_wait_remaining(method=cat, chat_id=chat_id, msg_id=msg_id)
             if rem > 0:
                 if priority >= PRIORITY_P3_PROGRESS or (max_wait is not None and rem > max_wait) or rem > self._max_flood_sleep:
@@ -1238,7 +1378,7 @@ class TelegramGate:
                         self._stats["progress_updates_dropped"] += 1
                     if not raise_on_flood:
                         return None
-                    _raise_flood_error(rem)
+                    _raise_flood_error(rem, func=func)
                     return None
 
                 waited = await self.wait_if_flooded(
@@ -1251,14 +1391,21 @@ class TelegramGate:
                         self._stats["progress_updates_dropped"] += 1
                     if not raise_on_flood:
                         return None
-                    _raise_flood_error(rem)
+                    _raise_flood_error(rem, func=func)
                     return None
+
+            # 2. Control-Plane Request Pacing BEFORE acquiring concurrency semaphore
+            allowed = await self._acquire_pacing_slot(priority=priority, max_wait=max_wait)
+            if not allowed:
+                self._stats["throttled_requests"] += 1
+                return None
 
             try:
                 self._stats["total_requests"] += 1
                 self._stats["requests_total"] += 1
+                wait_outside_sem = None
                 async with active_sem:
-                    # 2. In-semaphore check: another caller ahead of us may have hit FloodWait
+                    # 3. Fast in-semaphore FloodWait check (never sleep while holding active_sem)
                     rem = self.get_flood_wait_remaining(method=cat, chat_id=chat_id, msg_id=msg_id)
                     if rem > 0:
                         if priority >= PRIORITY_P3_PROGRESS or (max_wait is not None and rem > max_wait) or rem > self._max_flood_sleep:
@@ -1268,39 +1415,34 @@ class TelegramGate:
                                 self._stats["progress_updates_dropped"] += 1
                             if not raise_on_flood:
                                 return None
-                            _raise_flood_error(rem)
+                            _raise_flood_error(rem, func=func)
                             return None
+                        wait_outside_sem = rem
+                    else:
+                        pfunc = partial(func, *args, **kwargs)
+                        try:
+                            res = pfunc()
+                            if asyncio.iscoroutine(res):
+                                res = await res
+                            self._last_request_time = time.monotonic()
+                            return res
+                        finally:
+                            self._last_request_time = time.monotonic()
 
-                        waited = await self.wait_if_flooded(
-                            max_wait=max_wait, method=cat, chat_id=chat_id, msg_id=msg_id, priority=priority
-                        )
-                        if not waited:
-                            self._stats["throttled_requests"] += 1
-                            self._stats["requests_coalesced"] += 1
-                            if priority >= PRIORITY_P3_PROGRESS:
-                                self._stats["progress_updates_dropped"] += 1
-                            if not raise_on_flood:
-                                return None
-                            _raise_flood_error(rem)
-                            return None
-
-                    # 3. Control-Plane Request Pacing
-                    allowed = await self._acquire_pacing_slot(priority=priority, max_wait=max_wait)
-                    if not allowed:
+                if wait_outside_sem is not None:
+                    waited = await self.wait_if_flooded(
+                        max_wait=max_wait, method=cat, chat_id=chat_id, msg_id=msg_id, priority=priority
+                    )
+                    if not waited:
                         self._stats["throttled_requests"] += 1
+                        self._stats["requests_coalesced"] += 1
+                        if priority >= PRIORITY_P3_PROGRESS:
+                            self._stats["progress_updates_dropped"] += 1
                         if not raise_on_flood:
                             return None
+                        _raise_flood_error(wait_outside_sem, func=func)
                         return None
-
-                    pfunc = partial(func, *args, **kwargs)
-                    try:
-                        res = pfunc()
-                        if asyncio.iscoroutine(res):
-                            res = await res
-                        self._last_request_time = time.monotonic()
-                        return res
-                    finally:
-                        self._last_request_time = time.monotonic()
+                    continue
 
             except Exception as e:
                 # 1. Pyrogram / wzgram FloodWait
@@ -1413,11 +1555,17 @@ class TelegramGate:
         m_id = _safe_int(msg_id)
         key = (c_id, m_id) if (c_id is not None and m_id is not None) else None
 
-        now = time.time()
         effective_min_interval = min_interval if min_interval is not None else self._edit_min_interval
 
         if key:
             if key not in self._message_states:
+                if len(self._message_states) >= self._max_cache_size:
+                    for old_k in list(self._message_states.keys()):
+                        if len(self._message_states) < self._max_cache_size:
+                            break
+                        old_st = self._message_states.get(old_k)
+                        if old_st is None or not old_st["lock"].locked():
+                            self._message_states.pop(old_k, None)
                 self._message_states[key] = {
                     "last_edit_time": 0.0,
                     "last_text": None,
@@ -1427,86 +1575,91 @@ class TelegramGate:
                 }
             state = self._message_states[key]
 
-            async with state["lock"]:
-                # Content deduplication check
-                norm_text = _normalize_text(text)
-                norm_last = _normalize_text(state["last_text"])
-                if not force and norm_last and norm_text == norm_last and state["last_buttons"] == buttons:
-                    self._stats["coalesced_edits"] += 1
-                    self._stats["requests_coalesced"] += 1
-                    self._stats["message_edits_skipped"] += 1
-                    return message
+            for _ in range(2):
+                sleep_needed = 0.0
+                async with state["lock"]:
+                    now = time.monotonic()
+                    # Content deduplication check
+                    norm_text = _normalize_text(text)
+                    norm_last = _normalize_text(state["last_text"])
+                    if not force and norm_last and norm_text == norm_last and state["last_buttons"] == buttons:
+                        self._stats["coalesced_edits"] += 1
+                        self._stats["requests_coalesced"] += 1
+                        self._stats["message_edits_skipped"] += 1
+                        return message
 
-                # Percentage-difference deduplication check
-                pct = _extract_percentage(text)
-                if (
-                    not force
-                    and pct is not None
-                    and state["last_percent"] is not None
-                    and abs(pct - state["last_percent"]) < self._min_percent_diff
-                    and (now - state["last_edit_time"] < effective_min_interval)
-                ):
-                    self._stats["coalesced_edits"] += 1
-                    self._stats["requests_coalesced"] += 1
-                    self._stats["message_edits_skipped"] += 1
-                    self._stats["progress_updates_dropped"] += 1
-                    return message
-
-                # Minimum spacing check
-                time_elapsed = now - state["last_edit_time"]
-                if not force and (time_elapsed < effective_min_interval):
-                    self._stats["coalesced_edits"] += 1
-                    self._stats["requests_coalesced"] += 1
-                    self._stats["message_edits_skipped"] += 1
-                    if priority >= PRIORITY_P3_PROGRESS:
-                        self._stats["progress_updates_dropped"] += 1
-                        return None
-                    # For higher priority non-forced edits within min_interval:
-                    wait_time = effective_min_interval - time_elapsed
-                    if wait_time > max_wait:
-                        return None
-                    await asyncio.sleep(wait_time)
-
-                edit_kwargs = dict(kwargs)
-                if buttons is not None:
+                    # Percentage-difference deduplication check
+                    pct = _extract_percentage(text)
                     if (
-                        hasattr(message, "_client")
-                        or "pyrogram" in getattr(type(message), "__module__", "")
-                        or "wzgram" in getattr(type(message), "__module__", "")
+                        not force
+                        and pct is not None
+                        and state["last_percent"] is not None
+                        and abs(pct - state["last_percent"]) < self._min_percent_diff
+                        and (now - state["last_edit_time"] < effective_min_interval)
                     ):
-                        from bot.utils.msg_utils import convert_buttons_to_pyrogram
-                        pyro_markup = convert_buttons_to_pyrogram(buttons)
-                        if pyro_markup is not None:
-                            edit_kwargs["reply_markup"] = pyro_markup
+                        self._stats["coalesced_edits"] += 1
+                        self._stats["requests_coalesced"] += 1
+                        self._stats["message_edits_skipped"] += 1
+                        self._stats["progress_updates_dropped"] += 1
+                        return message
+
+                    # Minimum spacing check
+                    time_elapsed = now - state["last_edit_time"]
+                    if not force and state["last_edit_time"] > 0.0 and (time_elapsed < effective_min_interval):
+                        self._stats["coalesced_edits"] += 1
+                        self._stats["requests_coalesced"] += 1
+                        self._stats["message_edits_skipped"] += 1
+                        if priority >= PRIORITY_P3_PROGRESS:
+                            self._stats["progress_updates_dropped"] += 1
+                            return None
+                        wait_time = effective_min_interval - time_elapsed
+                        if wait_time > max_wait:
+                            return None
+                        sleep_needed = wait_time
                     else:
-                        edit_kwargs["buttons"] = buttons
+                        edit_kwargs = dict(kwargs)
+                        if buttons is not None:
+                            if (
+                                hasattr(message, "_client")
+                                or "pyrogram" in getattr(type(message), "__module__", "")
+                                or "wzgram" in getattr(type(message), "__module__", "")
+                            ):
+                                from bot.utils.msg_utils import convert_buttons_to_pyrogram
+                                pyro_markup = convert_buttons_to_pyrogram(buttons)
+                                if pyro_markup is not None:
+                                    edit_kwargs["reply_markup"] = pyro_markup
+                            else:
+                                edit_kwargs["buttons"] = buttons
 
-                is_caption = (edit_func == getattr(message, "edit_caption", None))
-                if is_caption:
-                    edit_kwargs["caption"] = text
-                    call_args = ()
-                else:
-                    call_args = (text,)
+                        is_caption = (edit_func == getattr(message, "edit_caption", None))
+                        if is_caption:
+                            edit_kwargs["caption"] = text
+                            call_args = ()
+                        else:
+                            call_args = (text,)
 
-                res = await self.execute(
-                    edit_func,
-                    *call_args,
-                    max_retries=1,
-                    max_wait=max_wait,
-                    raise_on_flood=raise_on_flood,
-                    priority=priority,
-                    chat_id=chat_id,
-                    msg_id=msg_id,
-                    method="edit",
-                    **edit_kwargs,
-                )
-                if res is not None:
-                    state["last_edit_time"] = time.time()
-                    state["last_text"] = text
-                    state["last_buttons"] = buttons
-                    state["last_percent"] = pct
-                    return res
-                return None
+                        res = await self.execute(
+                            edit_func,
+                            *call_args,
+                            max_retries=1,
+                            max_wait=max_wait,
+                            raise_on_flood=raise_on_flood,
+                            priority=priority,
+                            chat_id=chat_id,
+                            msg_id=msg_id,
+                            method="edit",
+                            **edit_kwargs,
+                        )
+                        if res is not None:
+                            state["last_edit_time"] = time.monotonic()
+                            state["last_text"] = text
+                            state["last_buttons"] = buttons
+                            state["last_percent"] = pct
+                            return res
+                        return None
+                if sleep_needed > 0.0:
+                    await asyncio.sleep(sleep_needed)
+            return None
         else:
             edit_kwargs = dict(kwargs)
             if buttons is not None:
@@ -1586,7 +1739,7 @@ class TelegramGate:
         # 1. Check if send FloodWait is active
         rem = self.get_flood_wait_remaining(method="send", chat_id=chat_id)
         if rem > 0:
-            now = time.time()
+            now = time.monotonic()
             if now - self._last_skip_log_time >= 10.0:
                 self._last_skip_log_time = now
                 LOGS.info(f"[telegram-gate] Skipping status message ('{text[:30]}') due to active FloodWait ({rem:.1f}s remaining)")
@@ -1629,7 +1782,7 @@ class TelegramGate:
 
     async def get_cached_user(self, client: Any, user_id: int, ttl: float = 300.0) -> Any:
         """Retrieve user entity with TTL caching to avoid duplicate get_users calls."""
-        now = time.time()
+        now = time.monotonic()
         if user_id in self._user_cache:
             ts, user_obj = self._user_cache[user_id]
             if now - ts < ttl:
@@ -1649,7 +1802,7 @@ class TelegramGate:
 
     async def get_cached_me(self, client: Any, client_key: str = "tele", ttl: float = 600.0) -> Any:
         """Retrieve bot self entity with TTL caching to avoid polling get_me repeatedly."""
-        now = time.time()
+        now = time.monotonic()
         if client_key in self._me_cache:
             ts, me_obj = self._me_cache[client_key]
             if now - ts < ttl:

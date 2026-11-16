@@ -1,5 +1,7 @@
+import builtins
 import inspect
 import logging
+import sys
 import time
 import traceback
 
@@ -34,6 +36,38 @@ def get_logger_from_caller():
     return logging.getLogger(current_module)
 
 
+def _format_log_trace(exc_arg, e_msg):
+    """Resolve message/traceback string and whether this entry represents an exception."""
+    if isinstance(exc_arg, str) and not e_msg:
+        e_msg = exc_arg
+        exc_arg = None
+
+    if e_msg:
+        return str(e_msg), False
+
+    if exc_arg is builtins.Exception or exc_arg is builtins.BaseException:
+        if sys.exc_info()[0] is not None:
+            return traceback.format_exc(), True
+        return "", True
+
+    if isinstance(exc_arg, builtins.BaseException):
+        if exc_arg.__traceback__ is not None:
+            return "".join(
+                traceback.format_exception(type(exc_arg), exc_arg, exc_arg.__traceback__)
+            ), True
+        if sys.exc_info()[0] is not None:
+            return traceback.format_exc(), True
+        return f"{type(exc_arg).__name__}: {exc_arg}", True
+
+    if sys.exc_info()[0] is not None:
+        return traceback.format_exc(), True
+
+    if exc_arg:
+        return str(exc_arg), False
+
+    return "", False
+
+
 async def group_logger(
     Exception: Exception = None,
     e: str = None,
@@ -53,32 +87,20 @@ async def group_logger(
         return None
     _last_group_log_time = now
     try:
-        import sys
+        trace, is_exc = _format_log_trace(Exception, e)
         if critical:
             pre = "CRITICAL ERROR"
         elif debug:
             pre = "DEBUG"
         elif warning:
             pre = "WARNING"
-        elif error or not e:
+        elif error or is_exc or not e:
             pre = "ERROR"
         else:
             pre = "INFO"
-        if isinstance(Exception, str) and not e:
-            e = Exception
-            Exception = None
-        if e:
-            trace = e
-        elif sys.exc_info()[0] is not None:
-            trace = traceback.format_exc()
-        elif Exception:
-            trace = str(Exception)
-        else:
-            trace = ""
 
         if not trace or trace.strip() == "NoneType: None":
             return
-        from bot.utils.tg_gate import tg_gate
         msg = await tg_gate.execute(
             tele.send_message,
             conf.LOG_CHANNEL,
@@ -87,7 +109,7 @@ async def group_logger(
             raise_on_flood=False,
         )
         return msg
-    except Exception:
+    except builtins.Exception:
         _log_.error(traceback.format_exc())
 
 
@@ -100,19 +122,7 @@ def log(
     warning: bool = False,
     logger=None,
 ):
-    import sys
-    if isinstance(Exception, str) and not e:
-        e = Exception
-        Exception = None
-
-    if e:
-        trace = e
-    elif sys.exc_info()[0] is not None:
-        trace = traceback.format_exc()
-    elif Exception:
-        trace = str(Exception)
-    else:
-        trace = ""
+    trace, is_exc = _format_log_trace(Exception, e)
 
     if not trace or trace.strip() == "NoneType: None":
         return
@@ -125,7 +135,7 @@ def log(
         logger.debug(trace)
     elif warning:
         logger.warning(trace)
-    elif error:
+    elif error or is_exc:
         logger.error(trace)
     else:
         logger.info(trace)

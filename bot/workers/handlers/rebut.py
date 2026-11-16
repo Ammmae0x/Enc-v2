@@ -176,8 +176,8 @@ async def en_download(event, args, client):
             )
         f_loc = _dir + loc if not link else _dir + download.file_name
         await edit_message(e, f"__Saved to__ `{f_loc}` __successfully!__")
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def getminfo(event, args, client):
@@ -195,6 +195,7 @@ async def getminfo(event, args, client):
     try:
         _dir = f"minfo/{event.chat_id}:{event.id}/"
         download = None
+        downloaded = None
         full = None
         loc = None
         link = None
@@ -233,8 +234,8 @@ async def getminfo(event, args, client):
         if not m_info:
             return await edit_message(e, f"__Generating media info for__ `{f_loc}` __failed!__")
         await edit_message(e, f"Mediainfo for: **[{download.file_name}]({m_info})**")
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
     finally:
         if download and downloaded:
             await download.clean_download()
@@ -265,6 +266,7 @@ async def en_rename(event, args, client):
         return await event.reply("`Reply to a file to rename it`")
     try:
         download = None
+        downloaded = None
         link = None
         _parse = True
         work_folder = "temp/"
@@ -312,7 +314,7 @@ async def en_rename(event, args, client):
         else:
             file = await get_leech_name(link)
             if file.error:
-                return await rep_event.reply(f"`{error}`")
+                return await rep_event.reply(f"`{file.error}`")
             if not is_video_file(file.name):
                 error = not_vid_msg
                 return await rep_event.reply(error)
@@ -378,11 +380,14 @@ async def en_rename(event, args, client):
         else:
             await edit_message(e, f"__Upload of__ `{__out}` was cancelled.__")
         s_remove(thumb3, loc)
-    except Exception:
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
     finally:
         if turn(turn_id):
-            turn().pop(0)
+            try:
+                turn().remove(turn_id)
+            except ValueError:
+                pass
         if link and download and downloaded:
             rm_leech_file(download.uri_gid)
 
@@ -427,6 +432,7 @@ async def en_mux(event, args, client):
         default_audio = None
         default_sub = None
         download = download2 = None
+        downloaded = downloaded2 = None
         flags = None
         forced_file = None
         input_2 = None
@@ -522,7 +528,7 @@ async def en_mux(event, args, client):
                     message_2 = None
                     file2 = await get_leech_name(link2)
                     if file2.error:
-                        return await event.reply(f"{file.error}")
+                        return await event.reply(f"{file2.error}")
                     if not is_supported_file(file2.name):
                         error = "`Input 2 is either a folder or not in the list of supported files.`"
                         return await event.reply(error)
@@ -673,13 +679,16 @@ async def en_mux(event, args, client):
                     await up.copy(chat_id=flag.du)
                 except Exception as e:
                     await event.reply(f"'du': `{str(e)}`")
-                    await logger(Exception)
+                    await logger(e)
         s_remove(t_file, loc)
-    except Exception:
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
     finally:
         if turn(turn_id):
-            turn().pop(0)
+            try:
+                turn().remove(turn_id)
+            except ValueError:
+                pass
         if download and downloaded:
             await download.clean_download()
         if download2 and downloaded2:
@@ -783,16 +792,21 @@ async def en_upload(event, args, client):
         if not file_exists(file) and not dir_exists(file):
             return await event.reply("__File or folder not found__")
         if dir_exists(file):
-            ctrl = await event.reply(
-                "Folder upload control panel.",
-                buttons=[
-                    [Button.inline("Cancel all", data="skip0")],
-                ],
-            )
+            from bot.utils.callback_protocol import make_callback_data
+
+            ctrl = await event.reply("Folder upload control panel.")
             ctrl_cid = extract_chat_id(ctrl, fallback=getattr(event, "chat_id", None))
             ctrl_mid = extract_message_id(ctrl)
             _id = f"{ctrl_cid}:{ctrl_mid}" if (ctrl_cid and ctrl_mid) else str(ctrl)
             code(data=0, user=event.sender_id, index=_id)
+            if ctrl:
+                await edit_message(
+                    ctrl,
+                    "Folder upload control panel.",
+                    buttons=[[Button.inline("Cancel all", data=make_callback_data("skip", _id))]],
+                    min_interval=0.0,
+                    force=True,
+                )
             f_jump = event
             _no = 0
             for path, subdirs, files in os.walk(file):
@@ -869,7 +883,9 @@ async def en_upload(event, args, client):
                         break
                     else:
                         u_cancelled().remove(_id)
-                        return arg.s or await event.reply(u_can_msg)
+                        if not arg.s:
+                            return await event.reply(u_can_msg)
+                        return None
                 await asyncio.sleep(10)
                 f_jump = arg.s or await reply_message(
                     f_jump,
@@ -918,7 +934,7 @@ async def en_upload(event, args, client):
                 f"`{_no} file(s) have been uploaded from` `{args}` `successfully. {enmoji()}`",
             )
     except Exception as e:
-        await logger(Exception)
+        await logger(e)
         await reply_message(event, str(e), quote=True)
     finally:
         if download:
@@ -951,7 +967,7 @@ async def en_list(event, args, client):
         for smsg in await split_text(msg):
             pre_event = await reply_message(pre_event, smsg, quote=True)
     except Exception as e:
-        await logger(Exception)
+        await logger(e)
         await event.reply("An error occurred:\n" f"- `{str(e)}`")
 
 
@@ -969,7 +985,7 @@ async def en_airing(event, args, client):
             return
         await avoid_flood(event.reply, out, file=img)
     except Exception as e:
-        await logger(Exception)
+        await logger(e)
         await avoid_flood(event.reply, f"Error - `{e}`")
     finally:
         await try_delete(event)
@@ -995,7 +1011,7 @@ async def en_anime(event, args, client):
         img, out = await anime_arch(args, arg)
         await avoid_flood(event.reply, out, file=img)
     except Exception as e:
-        await logger(Exception)
+        await logger(e)
         await avoid_flood(event.reply, f"Error - `{e}`")
     finally:
         await try_delete(event)

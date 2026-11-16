@@ -1,4 +1,5 @@
-from bot import asyncio, itertools, pyro, tele
+import copy
+from bot import asyncio, batch_lock, itertools, pyro, queue_lock, tele
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
 from bot.fun.quips import enquip4
@@ -49,7 +50,9 @@ async def queue_status_preview(start, msg, queue):
 
 
 async def encodestat():
-    if not _bot.queue:
+    async with queue_lock:
+        queue_snap = dict(_bot.queue)
+    if not queue_snap:
         msg = "**Currently Resting…😑**"
         return msg
     single = True
@@ -61,22 +64,21 @@ async def encodestat():
         if file_name := encode_info.current:
             i = 1
             msg += f"```{s}\n{file_name}```\n\n"
-        key = list(_bot.queue.keys())[0]
-        out = _bot.queue.get(key)
+        key = list(queue_snap.keys())[0]
+        out = queue_snap.get(key)
         v, f, m, n, au = out[2]
         if m[1].lower() == "batch.":
             msg = await batch_status_preview(msg, v, f)
             single = False
         else:
-            msg = await queue_status_preview(i, msg, _bot.queue)
-        if len(_bot.queue) == 1 and single and encode_info.current:
+            msg = await queue_status_preview(i, msg, queue_snap)
+        if len(queue_snap) == 1 and single and encode_info.current:
             loc = await sync_to_async(enquotes)
             msg += f"Nothing Here; While you wait:\n\n{loc}"
-        elif not single and (r := (len(_bot.queue) - 1)):
+        elif not single and (r := (len(queue_snap) - 1)):
             msg += f"\n__(+{r} more item(s) on queue.)__ \n"
-    except Exception:
-        # pass
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
     me = await tg_gate.get_cached_me(tele)
     first_name = me.first_name if me and hasattr(me, "first_name") else "Encoder"
     codec = await get_codec(encode_job.pending())
@@ -107,27 +109,43 @@ async def autostat():
 
         check = Check()
 
-        def conditions():
+        async def conditions():
+            async with queue_lock:
+                q_snap = copy.deepcopy(_bot.queue)
+            async with batch_lock:
+                b_snap = copy.deepcopy(_bot.batch_queue)
             return (
-                _bot.queue == check.queue
-                and _bot.batch_queue == check.batch
+                q_snap == check.queue
+                and b_snap == check.batch
                 and check.file == encode_info._current
                 and check.state == (get_pause_status() == 0)
                 and check.job == encode_job.pending()
             )
 
-        def wait():
-            if conditions():
+        async def wait():
+            async with queue_lock:
+                q_snap = copy.deepcopy(_bot.queue)
+            async with batch_lock:
+                b_snap = copy.deepcopy(_bot.batch_queue)
+            if (
+                q_snap == check.queue
+                and b_snap == check.batch
+                and check.file == encode_info._current
+                and check.state == (get_pause_status() == 0)
+                and check.job == encode_job.pending()
+            ):
                 return True
-            check.batch.clear(), check.batch.update(_bot.batch_queue)
-            check.queue.clear(), check.queue.update(_bot.queue)
+            check.batch = b_snap
+            check.queue = q_snap
             check.file = encode_info._current
             check.job = encode_job.pending()
             check.state = get_pause_status() == 0
             return False
 
         while conf.FCHANNEL_STAT:
-            if not _bot.queue:
+            async with queue_lock:
+                has_queue = bool(_bot.queue)
+            if not has_queue:
                 if check.done:
                     await asyncio.sleep(60)
                     continue
@@ -137,7 +155,7 @@ async def autostat():
                 if check.done:
                     check.done = False
             if _bot.started:
-                if wait():
+                if await wait():
                     await asyncio.sleep(60)
                     continue
                 else:

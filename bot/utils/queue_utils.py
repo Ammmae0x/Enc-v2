@@ -10,58 +10,56 @@ STATUS_START = 1
 PAGES = 1
 PAGE_NO = 1
 STATUS_LIMIT = 10
+_queue_status_lock = asyncio.Lock()
 
 
 async def q_dup_check(event):
     try:
-        if _bot.queue_status:
-            check = True
-            for q_id in _bot.queue_status:
-                _q_id = str(event.chat_id) + " " + str(event.id)
-                if q_id == _q_id:
-                    check = False
-        else:
-            check = True
-    except Exception:
+        async with _queue_status_lock:
+            if _bot.queue_status:
+                check = True
+                for q_id in list(_bot.queue_status):
+                    _q_id = str(event.chat_id) + " " + str(event.id)
+                    if q_id == _q_id:
+                        check = False
+            else:
+                check = True
+    except Exception as exc:
         check = True
-        await logger(Exception)
+        await logger(exc)
     return check
 
 
 async def queue_status(event):
     try:
-        if _bot.queue_status:
-            msg_ids_to_delete = []
-            q_ids_to_remove = []
-
-            for q_id in _bot.queue_status:
+        msg_ids_to_delete = []
+        q_ids_to_remove = []
+        async with _queue_status_lock:
+            for q_id in list(_bot.queue_status):
                 _chat_id, _msg_id = q_id.split()
                 if event.chat_id == int(_chat_id):
                     msg_ids_to_delete.append(int(_msg_id))
                     q_ids_to_remove.append(q_id)
-
-            if msg_ids_to_delete:
+            for q_id in q_ids_to_remove:
                 try:
-                    await tg_gate.execute(
-                        pyro.delete_messages,
-                        event.chat_id,
-                        msg_ids_to_delete,
-                        max_retries=1,
-                        raise_on_flood=False,
-                    )
-                except Exception:
+                    _bot.queue_status.remove(q_id)
+                except ValueError:
                     pass
-                for q_id in q_ids_to_remove:
-                    try:
-                        _bot.queue_status.remove(q_id)
-                    except ValueError:
-                        pass
-
-            return _bot.queue_status.append(str(event.chat_id) + " " + str(event.id))
-        else:
             _bot.queue_status.append(str(event.chat_id) + " " + str(event.id))
-    except Exception:
-        await logger(Exception)
+
+        if msg_ids_to_delete:
+            try:
+                await tg_gate.execute(
+                    pyro.delete_messages,
+                    event.chat_id,
+                    msg_ids_to_delete,
+                    max_retries=1,
+                    raise_on_flood=False,
+                )
+            except Exception:
+                pass
+    except Exception as exc:
+        await logger(exc)
 
 
 async def get_queue_msg():
@@ -69,15 +67,18 @@ async def get_queue_msg():
     button = None
     cmd_s = conf.CMD_SUFFIX.strip()
     try:
-        i = len(_bot.queue)
-        globals()["PAGES"] = (i + STATUS_LIMIT - 2) // STATUS_LIMIT
-        if PAGE_NO > PAGES and PAGES != 0:
-            globals()["STATUS_START"] = (STATUS_LIMIT * PAGES) - 9
-            globals()["PAGE_NO"] = PAGES
+        async with queue_lock:
+            queue_items = list(_bot.queue.items())
+            i = len(queue_items)
+            globals()["PAGES"] = max(1, (i + STATUS_LIMIT - 2) // STATUS_LIMIT)
+            if PAGE_NO > PAGES and PAGES != 0:
+                globals()["STATUS_START"] = max(1, (STATUS_LIMIT * PAGES) - 9)
+                globals()["PAGE_NO"] = PAGES
+            start_idx = STATUS_START
+            page_pairs = queue_items[start_idx : STATUS_LIMIT + start_idx]
 
-        page_items = list(_bot.queue.values())[STATUS_START : STATUS_LIMIT + STATUS_START]
         user_ids = set()
-        for file in page_items:
+        for _, file in page_pairs:
             _, u_msg, _ = file
             user_id, _ = u_msg
             user_id = (
@@ -97,14 +98,12 @@ async def get_queue_msg():
 
             await asyncio.gather(*[_fetch_user(uid) for uid in user_ids])
 
-        for file, _no in zip(
-            page_items,
-            itertools.count(STATUS_START),
+        for (chat_id, msg_id), file, _no in zip(
+            [k for k, _ in page_pairs],
+            [v for _, v in page_pairs],
+            itertools.count(start_idx),
         ):
             file_name, u_msg, ver_fil = file
-            chat_id, msg_id = list(_bot.queue.keys())[
-                list(_bot.queue.values()).index(file)
-            ]
             user_id, message = u_msg
             user_id = (
                 777000 if not user_id or str(user_id).startswith("-100") else user_id
@@ -140,8 +139,8 @@ async def get_queue_msg():
             msg += f"**Pending Tasks:** {i - 1}\n"
         msg += f"\n**📌 Tip: To remove an item from queue use** /clear{cmd_s} <queue number>"
 
-    except Exception:
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
         msg = "__An error occurred.__"
     return msg, button
 
@@ -178,10 +177,5 @@ async def turn_page(event):
         from bot.utils.callback_protocol import safe_callback_answer
         await safe_callback_answer(event, f"{data}…")
 
-    except Exception:
-        await logger(Exception)
-
-
-tele.add_event_handler(
-    turn_page, events.callbackquery.CallbackQuery(data=re.compile(b"status(.*)"))
-)
+    except Exception as _exc:
+        await logger(_exc)

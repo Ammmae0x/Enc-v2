@@ -371,8 +371,8 @@ async def filter_name(name, _filter):
             fil2 = None
         if fil3.casefold() == "disable":
             fil3 = None
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
     return name, fil2, fil3
 
@@ -381,8 +381,8 @@ def conconvert(iso2_codes):
     iso3_codes = iso2_codes
     try:
         iso3_codes = coco.convert(names=iso2_codes, to="ISO3").capitalize()
-    except Exception:
-        log(Exception)
+    except Exception as _exc:
+        log(_exc)
     return iso3_codes
 
 
@@ -457,7 +457,7 @@ async def parse(
             con = f"{json.get('countryOfOrigin', '')}"
             con = await sync_to_async(conconvert, con)
             te = f"{json.get('episodes')}" if json.get('episodes') is not None else None
-            te = "0" + str(te) if te and epi.startswith("0") else te
+            te = "0" + str(te) if te and epi and str(epi).startswith("0") else te
             title = string.capwords(title)
         except Exception:
             # log(Exception)
@@ -520,8 +520,8 @@ async def parse(
         if sor:
             file_name2 += f" [{sor}]"
         file_name += ".mkv"
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
         file_name = _file.replace(f"{_ext}", f" {conf.C_LINK}{_ext}")
         file_name2 = file_name
     if "/" in file_name:
@@ -730,8 +730,8 @@ async def custcap(
             caption += f"**{ccd} Encoder:** `{encr}`\n"
         caption += f"**{ccd} CRC32:** `[{crc32s}]`\n"
         caption += f"**🔗 {conf.C_LINK}**"
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
         om = fname.split(".")[0]
         ot = om.split("@")[0]
         caption = f"**{ot}**\n**🔗 {conf.C_LINK}**"
@@ -858,8 +858,8 @@ async def simplecap(
             caption = f"**[{caption}]({mi})**"
         else:
             caption = f"`{caption}`"
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
         caption = f"`{fname}`"
     return caption
 
@@ -869,9 +869,11 @@ async def qparse(name, ver=None, fil=None, rdir=None, ani=True):
 
 
 async def qparse_t(name, ver=None, fil=None):
-    re = anitopy.parse(await qparse(name, ver, fil))
-    return re.get("anime_title") + str().join(
-        f" {x}" if x else str() for x in [re.get("anime_year"), re.get("anime_season")]
+    parsed_name = await qparse(name, ver, fil)
+    res = anitopy.parse(parsed_name)
+    title = res.get("anime_title") or parsed_name or str(name or "")
+    return title + str().join(
+        f" {x}" if x else str() for x in [res.get("anime_year"), res.get("anime_season")]
     )
 
 
@@ -988,10 +990,10 @@ async def f_post(
         msg += f"**‣ Quality** : `{codec}`\n"
         msg += f"**‣ Audio(s)** : `{a_lang}`\n"
         msg += f"**‣ Subtitle(s)** : `{s_lang}`\n"
-    except Exception:
+    except Exception as _exc:
         pic_url = None
         msg = None
-        await logger(Exception)
+        await logger(_exc)
     return pic_url, msg
 
 

@@ -8,6 +8,9 @@ from bot import LOGS
 MAX_CALLBACK_BYTES = 64
 SAFE_CALLBACK_BYTES = 48
 
+# Per-process boot epoch prefix prevents stale button collisions across restarts
+_BOOT_EPOCH: str = format(int(time.time()) % 0x10000, "x")
+
 # In-memory registries for mapping compact tokens to full job IDs / descriptors
 _token_to_job: Dict[str, str] = {}
 _job_to_token: Dict[str, str] = {}
@@ -19,7 +22,7 @@ _overflow_counter: int = 0
 
 
 def register_job_token(job_id: str) -> str:
-    """Register a job identifier and return a compact alphanumeric token (<= 8 chars).
+    """Register a job identifier and return a compact epoch-scoped alphanumeric token.
     
     If the job_id has already been registered, returns the existing token.
     """
@@ -31,8 +34,8 @@ def register_job_token(job_id: str) -> str:
     if job_str in _job_to_token:
         return _job_to_token[job_str]
 
-    # Create a compact sequential token
-    token = f"{_token_counter}"
+    # Create a compact sequential token scoped to current process boot epoch
+    token = f"{_BOOT_EPOCH}_{_token_counter}"
     _token_counter = (_token_counter + 1) % 100000
 
     _job_to_token[job_str] = token
@@ -110,8 +113,8 @@ def validate_callback_data(raw_data: Any, fallback: str = "noop") -> str:
     if byte_len <= MAX_CALLBACK_BYTES:
         return data
 
-    # Overflow handling: register in alias table
-    alias = f"cbo_{_overflow_counter}"
+    # Overflow handling: register in alias table scoped to current boot epoch
+    alias = f"cbo_{_BOOT_EPOCH}_{_overflow_counter}"
     _overflow_counter = (_overflow_counter + 1) % 100000
     _overflow_table[alias] = data
 

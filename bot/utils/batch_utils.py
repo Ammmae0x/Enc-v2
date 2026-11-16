@@ -2,7 +2,7 @@ import copy
 
 from telethon import events
 
-from bot import Button, asyncio, batch_lock, conf, errors, itertools, os, re, tele
+from bot import Button, asyncio, batch_lock, conf, errors, itertools, os, pyro_errors, re, tele
 from bot.config import _bot
 
 from .ani_utils import qparse
@@ -92,8 +92,8 @@ async def get_preview_msg(file_list, batch_queue, ver=None, fil=None):
         button.append([btn_cancel])
         msg += f"\n**📌 Tip: To change the state of an item use** /select{cmd_s} <item number(s)>"
 
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
         msg = "__An error occurred.__"
     return msg, button
 
@@ -138,8 +138,8 @@ async def preview_actions(event):
         from bot.utils.callback_protocol import safe_callback_answer
         await safe_callback_answer(event, f"{data}…")
 
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def batch_preview(
@@ -163,7 +163,7 @@ async def batch_preview(
         else:
             batch_db = get_bqueue().get((chat_id, e_id))
             if not batch_db:
-                return
+                return None
             preview_queue.update(batch_db[1])
         await asyncio.sleep(3)
         while True:
@@ -176,10 +176,10 @@ async def batch_preview(
                 get_preview().clear()
                 get_preview(list=True).clear()
                 _bot.batch_ing.clear()
-                return
+                return None
             if not _bot.batch_ing:
                 if not preview_queue:
-                    return
+                    return None
                 break
             async with batch_lock:
                 msg, button = await get_preview_msg(
@@ -191,9 +191,13 @@ async def batch_preview(
             except errors.rpcerrorlist.MessageNotModifiedError:
                 await asyncio.sleep(8)
                 continue
-            except errors.FloodWaitError as e:
-                await tg_gate.record_flood_wait(e.seconds, method="edit")
-                await asyncio.sleep(min(float(e.seconds), 30.0))
+            except (errors.FloodWaitError, pyro_errors.FloodWait) as e:
+                wait_s = getattr(e, "seconds", None)
+                if wait_s is None:
+                    wait_s = getattr(e, "value", 30)
+                wait_s = float(wait_s if wait_s is not None else 30)
+                await tg_gate.record_flood_wait(wait_s, method="edit")
+                await asyncio.sleep(min(wait_s, 30.0))
                 continue
             except Exception:
                 break
@@ -203,22 +207,29 @@ async def batch_preview(
         batch_queue.update({(chat_id, e_id): [torrent, pre_queue]})
         result = 1
         await save2db("batches")
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
     finally:
         preview_list.clear()
         preview_queue.clear()
-        await event2.delete()
-        return result
+        try:
+            await event2.delete()
+        except Exception:
+            pass
+    return result
 
 
 async def get_batch_list(
     exclude=None, limit=6, v=None, f=None, get_nleft=False, parse=True
 ):
     try:
-        bqueue = get_bqueue()
-        q_batch = list(bqueue.values())[0][1]
-        q_list = list(bqueue.values())[0][0].file_list
+        async with batch_lock:
+            bqueue = get_bqueue()
+            if not bqueue:
+                return ([], None) if get_nleft else []
+            first_entry = list(bqueue.values())[0]
+            q_batch = dict(first_entry[1])
+            q_list = list(first_entry[0].file_list)
         allwd_list = []
         rtn_list = []
         for k in list(q_batch.keys()):
@@ -233,8 +244,9 @@ async def get_batch_list(
             nleft = (length - limit) if length > limit else None
             return rtn_list, nleft
         return rtn_list
-    except Exception:
-        log(Exception)
+    except Exception as exc:
+        log(exc)
+        return ([], None) if get_nleft else []
 
 
 def get_downloadable_batch(q_id):
@@ -263,8 +275,3 @@ def mark_file_as_done(file_id, q_id):
         return
     q_batch = value[1]
     q_batch.update({file_id: 2})
-
-
-tele.add_event_handler(
-    preview_actions, events.callbackquery.CallbackQuery(data=re.compile(b"preview(.*)"))
-)

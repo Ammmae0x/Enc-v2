@@ -158,10 +158,17 @@ async def ihelp(event):
 
 
 async def beck(event):
-    sender = event.query.user_id
+    sender = getattr(getattr(event, "query", None), "user_id", None) or getattr(event, "sender_id", None)
+    sender_obj = getattr(event, "sender", None)
+    if sender_obj is None and hasattr(event, "get_sender"):
+        try:
+            sender_obj = await event.get_sender()
+        except Exception:
+            sender_obj = None
+    sender_name = getattr(sender_obj, "first_name", None) or str(sender or "User")
     currentTime = tf(time.time() - botStartTime)
     msg = ""
-    msg1 = f"Hi `{event.sender.first_name}`\n"
+    msg1 = f"Hi `{sender_name}`\n"
     msg2 = (
         f"{msg1}I've been alive for `{currentTime}` and i'm ready to encode videos 😗"
     )
@@ -169,9 +176,15 @@ async def beck(event):
     if temp_is_allowed(sender):
         msg = msg3
     elif not user_is_allowed(sender):
-        priv = await event.client.get_entity(int(conf.OWNER.split()[0]))
+        owner_id = int(conf.OWNER.split()[0])
+        client = getattr(event, "client", None) or tele
+        try:
+            priv = await client.get_entity(owner_id)
+            owner_name = getattr(priv, "first_name", "Owner")
+        except Exception:
+            owner_name = "Owner"
         msg = f"{msg1}You're not allowed access to this bot"
-        msg += f"\nAsk [{priv.first_name}](tg://user?id={conf.OWNER.split()[0]}) "
+        msg += f"\nAsk [{owner_name}](tg://user?id={owner_id}) "
         msg += "(nicely) to grant you access."
     if not msg:
         msg = msg2
@@ -200,7 +213,7 @@ async def temp_unauth(event, args, client):
     sender = event.sender_id
     error = "Failed!,\nCan't remove from temporarily allowed users"
     if not user_is_owner(sender):
-        return event.reply("Not Happening.")
+        return await event.reply("Not Happening.")
     if event.is_reply:
         rep_event = await event.get_reply_message()
         new_id = rep_event.sender_id
@@ -245,7 +258,7 @@ async def temp_auth(event, args, client):
     sender = event.sender_id
     error = "Failed!,\nCan't add to temporarily allowed users"
     if not user_is_owner(sender):
-        return event.reply("Nope, not happening.")
+        return await event.reply("Nope, not happening.")
     if event.is_reply:
         rep_event = await event.get_reply_message()
         new_id = rep_event.sender_id

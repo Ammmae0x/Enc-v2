@@ -132,8 +132,8 @@ async def get_next(length, queue):
             else:
                 next2_ = str()
             return next_, next2_
-    except Exception:
-        log(Exception)
+    except Exception as _exc:
+        log(_exc)
     return None, None
 
 
@@ -198,7 +198,7 @@ async def pres(client, e=None):
         ansa = ansa or "Wow such emptiness 🐱."
         await safe_callback_answer(e, ansa, show_alert=True, cache_time=0)
     except Exception as exc:
-        await logger(Exception)
+        await logger(exc)
         ansa = "YIKES:\n" + str(exc)
         await safe_callback_answer(e, ansa, show_alert=True)
 
@@ -335,7 +335,7 @@ async def stats(client, e=None):
 
         await safe_callback_answer(e, ans, show_alert=True)
     except Exception as exc:
-        await logger(Exception)
+        await logger(exc)
         currentTime = time_formatter(time.time() - botStartTime)
         total, used, free = shutil.disk_usage(".")
         total = hbs(total)
@@ -381,8 +381,8 @@ async def dl_stat(client, query):
         elapsed = time_formatter(time.time() - getattr(d, "time", time.time()))
         ans = f"➡️:\n{q}\n\n{'Current ' if not getattr(d, 'uri', None) else ''}Size:\n{ov}\n\nElapsed time:\n{elapsed}"
         await safe_callback_answer(query, ans, show_alert=True, cache_time=0)
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
         await safe_callback_answer(query, "Yikes 😬", show_alert=True, cache_time=0)
 
 
@@ -407,8 +407,8 @@ async def download_button_callback(client, callback_query):
         await safe_callback_answer(callback_query, "Cancelling download please wait…", show_alert=False)
         d.is_cancelled = True
         d.canceller = getattr(callback_query, "from_user", None) or user_id
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 @wrap_callback_handler
@@ -431,8 +431,8 @@ async def v_info(client, query):
 
         await safe_callback_answer(query, "Please wait…", show_alert=False)
         d.display_dl_info = True
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 @wrap_callback_handler
@@ -455,8 +455,8 @@ async def back(client, query):
 
         await safe_callback_answer(query, "Please wait…", show_alert=False)
         d.display_dl_info = False
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 #######! UPLOAD CALLBACK HANDLERS !#######
@@ -483,8 +483,8 @@ async def upload_button_callback(client, callback_query):
         await safe_callback_answer(callback_query, "Cancelling upload please wait…", show_alert=False)
         d.is_cancelled = True
         d.canceller = user_id
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 #######! TURN CALLBACK HANDLERS !#######
@@ -505,14 +505,17 @@ async def cancel_turn_callback(client, query):
             return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
 
         await safe_callback_answer(query, "Cancelling…", show_alert=False)
-        turn().remove(turn_id)
+        try:
+            turn().remove(turn_id)
+        except ValueError:
+            pass
 
         if hasattr(query, "message") and query.message is not None:
             await tg_gate.execute(query.message.delete, max_retries=1, raise_on_flood=False)
         elif hasattr(query, "delete"):
             await tg_gate.execute(query.delete, max_retries=1, raise_on_flood=False)
     except Exception as e:
-        await logger(Exception)
+        await logger(e)
         await safe_callback_answer(query, f"Error: {e}", show_alert=True)
 
 

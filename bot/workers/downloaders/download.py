@@ -12,7 +12,7 @@ import time
 from pyrogram import errors as pyro_errors
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot import LOGS, pyro, tele
+from bot import LOGS, errors, pyro, tele
 from bot.config import _bot, conf
 from bot.fun.emojis import enhearts, enmoji, enmoji2
 from bot.utils.bot_utils import (
@@ -26,7 +26,7 @@ from bot.utils.bot_utils import (
     value_check,
 )
 from bot.utils.log_utils import log, logger
-from bot.utils.msg_utils import extract_chat_id, extract_message_id
+from bot.utils.msg_utils import edit_progress_message, extract_chat_id, extract_message_id
 from bot.utils.os_utils import file_exists, parse_dl, s_remove
 from typing import Optional, Tuple, Any
 from .dl_helpers import (
@@ -207,8 +207,8 @@ class Downloader:
                         raise_on_flood=False,
                     )
                     self.lm = message
-            except Exception:
-                await logger(Exception)
+            except Exception as _exc:
+                await logger(_exc)
 
     async def start(self, dl, file, message="", e="", select=None, attempt=1):
         self.file_name = dl
@@ -316,8 +316,9 @@ class Downloader:
             except pyro_errors.BadRequest as err:
                 self.download_error = f"Telegram BadRequest: {err}"
                 LOGS.warning(f"[download] BadRequest from Telegram API: {err}")
+                await self.clean_download()
                 self.un_register()
-                await logger(Exception)
+                await logger(err)
                 return None
 
             except pyro_errors.FloodWait as err:
@@ -326,6 +327,7 @@ class Downloader:
                 LOGS.warning(f"[download] FloodWait during download: wait={wait_sec}s attempt={curr_attempt}/{max_attempts}")
                 if wait_sec > 30.0 or curr_attempt >= max_attempts:
                     self.download_error = f"Telegram FloodWait of {wait_sec:.0f}s exceeded threshold"
+                    await self.clean_download()
                     self.un_register()
                     return None
                 if e:
@@ -346,10 +348,12 @@ class Downloader:
             except Exception as err:
                 self.download_error = self.download_error or str(err) or "Download error"
                 LOGS.error(f"[download] Unexpected download error: {type(err).__name__}: {err}")
+                await self.clean_download()
                 self.un_register()
-                await logger(Exception)
+                await logger(err)
                 return None
 
+        await self.clean_download()
         self.un_register()
         return None
 
@@ -371,7 +375,7 @@ class Downloader:
                     download = await self.progress_for_aria2(download, ttt, e)
                 else:
                     download = await self.progress_for_aria2(
-                        downloads[0].gid, ttt, e, silent=True
+                        download, ttt, e, silent=True
                     )
                 if not download:
                     break
@@ -381,9 +385,11 @@ class Downloader:
             self.un_register()
             return download
 
-        except Exception:
+        except Exception as err:
+            self.download_error = self.download_error or str(err) or "Download error"
+            await self.clean_download()
             self.un_register()
-            await logger(Exception)
+            await logger(err)
             return None
 
     async def start3(self, dl, file, message, e, s):
@@ -413,6 +419,7 @@ class Downloader:
                         elif time.time() - ttt >= 120:
                             self.download_error = "Failed to add torrent…"
                             raise Exception(self.download_error)
+                        await asyncio.sleep(1)
             else:
                 self.download_error = (
                     "This Torrent already added or unsupported/invalid link/file"
@@ -435,11 +442,15 @@ class Downloader:
                         pass
                 while True:
                     tor_info = await sync_to_async(self.qb.torrents.info, tag=self.id)
+                    if not tor_info:
+                        self.download_error = "Torrent disappeared while getting metadata…"
+                        raise Exception(self.download_error)
                     if tor_info[0].state != "metaDL":
                         break
                     elif time.time() - st >= 360:
                         self.download_error = "Failed to get metadata…"
                         raise Exception(self.download_error)
+                    await asyncio.sleep(1)
             if tor_info[0].state == "error":
                 self.download_error = "An unknown error occurred."
                 raise Exception(self.download_error)
@@ -484,9 +495,11 @@ class Downloader:
             self.un_register()
             return download
 
-        except Exception:
+        except Exception as err:
+            self.download_error = self.download_error or str(err) or "Download error"
+            await self.clean_download()
             self.un_register()
-            await logger(Exception)
+            await logger(err)
             return None
 
     async def progress_for_pyrogram(self, current, total, app, ud_type, message, start):
@@ -558,29 +571,21 @@ class Downloader:
                         reply_markup.extend(([more_button], [back_button], [cancel_button]))
                         dsp = dl_info
                     reply_markup = InlineKeyboardMarkup(reply_markup)
-                    if not message.photo:
-                        self.message = await tg_gate.execute(
-                            message.edit_text,
-                            text=dsp,
-                            reply_markup=reply_markup,
-                            max_wait=0.0 if current != total else 3.0,
-                            raise_on_flood=False,
-                            max_retries=1,
-                            priority=tg_gate.PRIORITY_P3_PROGRESS if current != total else tg_gate.PRIORITY_P1_IMPORTANT,
-                        )
-                    else:
-                        self.message = await tg_gate.execute(
-                            message.edit_caption,
-                            caption=dsp,
-                            reply_markup=reply_markup,
-                            max_wait=0.0 if current != total else 3.0,
-                            raise_on_flood=False,
-                            max_retries=1,
-                            priority=tg_gate.PRIORITY_P3_PROGRESS if current != total else tg_gate.PRIORITY_P1_IMPORTANT,
-                        )
-                except pyro_errors.FloodWait as e:
-                    await tg_gate.record_flood_wait(e.value)
-                except BaseException:
+                    res = await edit_progress_message(
+                        message,
+                        dsp,
+                        reply_markup=reply_markup,
+                        max_wait=0.0 if current != total else 3.0,
+                        priority=tg_gate.PRIORITY_P3_PROGRESS if current != total else tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
+                    if res:
+                        self.message = res
+                except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
+                    wait_s = getattr(e, "value", None)
+                    if wait_s is None:
+                        wait_s = getattr(e, "seconds", 0)
+                    await tg_gate.record_flood_wait(float(wait_s))
+                except Exception:
                     pass
             finally:
                 self._progress_editing = False
@@ -592,8 +597,8 @@ class Downloader:
                 gid = download.followed_by_ids[0]
                 try:
                     download = await sync_to_async(self.aria2.get_download, gid)
-                except Exception:
-                    log(Exception)
+                except Exception as _exc:
+                    log(_exc)
             if download.status == "error" or self.is_cancelled:
                 if download.status == "error":
                     self.download_error = (
@@ -656,7 +661,7 @@ class Downloader:
             )
             if silent:
                 await asyncio.sleep(10)
-                return
+                return download
             try:
                 reply_markup = []
                 dl_info = await self.get_dl_info()
@@ -676,33 +681,19 @@ class Downloader:
                     reply_markup.extend(([more_button], [back_button], [cancel_button]))
                     dsp = dl_info
                 reply_markup = InlineKeyboardMarkup(reply_markup)
-            except BaseException:
-                await logger(BaseException)
+            except Exception as exc:
+                await logger(exc)
             if not message:
                 await asyncio.sleep(10)
                 return download
-            if not message.photo:
-                res = await tg_gate.execute(
-                    message.edit_text,
-                    text=dsp,
-                    reply_markup=reply_markup,
-                    max_wait=1.0,
-                    raise_on_flood=False,
-                    max_retries=1,
-                )
-                if res:
-                    self.message = res
-            else:
-                res = await tg_gate.execute(
-                    message.edit_caption,
-                    caption=dsp,
-                    reply_markup=reply_markup,
-                    max_wait=1.0,
-                    raise_on_flood=False,
-                    max_retries=1,
-                )
-                if res:
-                    self.message = res
+            res = await edit_progress_message(
+                message,
+                dsp,
+                reply_markup=reply_markup,
+                max_wait=1.0,
+            )
+            if res:
+                self.message = res
 
             await asyncio.sleep(10)
 
@@ -715,13 +706,13 @@ class Downloader:
 
         except Exception as e:
             self.download_error = str(e)
-            await logger(Exception)
+            await logger(e)
             download = await self.clean_download()
 
-        finally:
-            return download
+        return download
 
     async def progress_for_qbit(self):
+        download = None
         try:
             download = await sync_to_async(self.qb.torrents_info, tag=self.id)
             download = download[0]
@@ -793,33 +784,19 @@ class Downloader:
                     reply_markup.extend(([more_button], [back_button], [cancel_button]))
                     dsp = dl_info
                 reply_markup = InlineKeyboardMarkup(reply_markup)
-            except BaseException:
-                await logger(BaseException)
+            except Exception as exc:
+                await logger(exc)
             if not self.message:
                 await asyncio.sleep(10)
                 return download
-            if not self.message.photo:
-                res = await tg_gate.execute(
-                    self.message.edit_text,
-                    text=dsp,
-                    reply_markup=reply_markup,
-                    max_wait=1.0,
-                    raise_on_flood=False,
-                    max_retries=1,
-                )
-                if res:
-                    self.message = res
-            else:
-                res = await tg_gate.execute(
-                    self.message.edit_caption,
-                    caption=dsp,
-                    reply_markup=reply_markup,
-                    max_wait=1.0,
-                    raise_on_flood=False,
-                    max_retries=1,
-                )
-                if res:
-                    self.message = res
+            res = await edit_progress_message(
+                self.message,
+                dsp,
+                reply_markup=reply_markup,
+                max_wait=1.0,
+            )
+            if res:
+                self.message = res
 
             await asyncio.sleep(10)
 
@@ -832,11 +809,10 @@ class Downloader:
 
         except Exception as e:
             self.download_error = str(e)
-            await logger(Exception)
+            await logger(e)
             download = await self.clean_download()
 
-        finally:
-            return download
+        return download
 
     def register(self):
         try:
@@ -847,8 +823,8 @@ class Downloader:
                 if lc_cid and lc_mid:
                     self.log_id = f"{lc_cid}:{lc_mid}"
                     code(self, index=self.log_id)
-        except Exception:
-            log(Exception)
+        except Exception as _exc:
+            log(_exc)
 
     def un_register(self, force=False):
         if (self.dl_info and conf.COMP_MODE) and not force:
@@ -857,8 +833,8 @@ class Downloader:
             decode(self.id, pop=True)
             if self.log_id:
                 decode(self.log_id, pop=True)
-        except Exception:
-            log(Exception)
+        except Exception as _exc:
+            log(_exc)
 
     async def clean_download(self):
         try:
@@ -868,16 +844,17 @@ class Downloader:
             elif self.uri:
                 await sync_to_async(rm_leech_file, self.uri_gid)
             else:
-                await sync_to_async(s_remove, self.path)
-        except Exception:
-            log(Exception)
+                if self.path:
+                    await sync_to_async(s_remove, self.path, f"{self.path}.temp")
+        except Exception as _exc:
+            log(_exc)
 
     async def download_timeout(self):
         try:
             self.download_error = "E28: Download took longer than the specified time limit and has therefore been cancelled!"
             await self.clean_download()
-        except Exception:
-            log(Exception)
+        except Exception as _exc:
+            log(_exc)
 
     async def wait(self):
         if (

@@ -1,6 +1,7 @@
+import copy
 from pymongo.errors import ServerSelectionTimeoutError
 
-from bot import asyncio, bot_id
+from bot import asyncio, batch_lock, bot_id, queue_lock, rss_dict_lock
 from bot.config import _bot, conf
 import pickle
 from .persistence_compat import patch_str_compat
@@ -23,10 +24,15 @@ database = conf.DATABASE_URL
 
 
 async def save2db(db="queue", retries=3):
+    if db == "batches":
+        async with batch_lock:
+            snap = copy.deepcopy(_bot.batch_queue)
+    else:
+        async with queue_lock:
+            snap = copy.deepcopy(_bot.queue)
     if not database:
-        return await sync_to_async(save2db_lcl)
-    d = {"queue": _bot.queue, "batches": _bot.batch_queue}
-    data = pickle.dumps(d.get(db))
+        return await sync_to_async(save2db_lcl, db, snap)
+    data = pickle.dumps(snap)
     _update = {db: data}
     while retries:
         try:
@@ -42,17 +48,31 @@ async def save2db(db="queue", retries=3):
 
 
 async def save2db2(data: dict | str = False, db: str = None):
-    if not database:
-        if data is False or db == "rss":
-            await sync_to_async(save2db_lcl2, db)
-        return
     if data is False:
-        tusers = list_to_str(_bot.temp_users)
-        data = pickle.dumps(tusers)
-        _update = {"t_users": data}
+        snap = list(_bot.temp_users)
+        if not database:
+            await sync_to_async(save2db_lcl2, db, snap)
+            return
+        tusers = list_to_str(snap)
+        serialized = pickle.dumps(tusers)
+        _update = {"t_users": serialized}
         await sync_to_async(userdb.update_one, _filter, {"$set": _update}, upsert=True)
         return
-    p_data = pickle.dumps(data)
+
+    if db == "rss":
+        async with rss_dict_lock:
+            snap = copy.deepcopy(data if isinstance(data, dict) else _bot.rss_dict)
+    elif isinstance(data, dict):
+        snap = copy.deepcopy(data)
+    else:
+        snap = data
+
+    if not database:
+        if db in ("rss", "cus_rename"):
+            await sync_to_async(save2db_lcl2, db, snap)
+        return
+
+    p_data = pickle.dumps(snap)
     _update = {db: p_data}
     if db in ("ffmpeg", "mux_args", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
         await sync_to_async(

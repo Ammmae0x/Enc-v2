@@ -118,20 +118,21 @@ def _classify_stderr(stderr_text):
     # NOTE: 'format' alone is NOT used — it appears in stream info.
     if any(kw in text_lower for kw in ['buffersink', 'filter error',
                                         'setsar', 'setpts',
-                                        'Invalid filter', 'filtergraph']):
+                                        'invalid filter', 'filtergraph']):
         return ("FILTER_ERROR", detail_line)
 
     # --- ENCODER errors: encoding failures ---
-    if any(kw in text_lower for kw in ['encoder error', 'Encoder not found',
-                                        'libx265', 'libx264', 'libsvtav1',
-                                        'Error opening output codec']):
+    if any(kw in text_lower for kw in ['encoder error', 'encoder not found',
+                                        'error opening output codec',
+                                        'error initializing output stream',
+                                        'unknown encoder']):
         return ("ENCODER_ERROR", detail_line)
 
     # --- MUX errors: container/output format problems ---
     # NOTE: 'stream mapping' is NOT used — it's normal FFmpeg info output.
     if any(kw in text_lower for kw in ['muxer error', 'mux error',
-                                        'Invalid muxer',
-                                        'Could not find tag',
+                                        'invalid muxer',
+                                        'could not find tag',
                                         'output format']):
         return ("MUX_ERROR", detail_line)
 
@@ -434,7 +435,9 @@ class Encoder:
         self.log_enc_id = f"{log_cid}:{log_mid}" if (self.log_msg and log_cid and log_mid) else None
         self._total_duration = float(duration) if duration else 0.0
         self.operation = operation
-        self._stderr_chunks = []  # Retained stderr (head + tail)
+        self._stderr_head = []    # Preserved opening banner/header bytes
+        self._stderr_head_bytes = 0
+        self._stderr_chunks = []  # Rolling stderr tail
         self._stderr_total = 0    # Total bytes received
         self._start_time = None
         self._first_output_time = None  # When FFmpeg first produced output
@@ -571,7 +574,19 @@ class Encoder:
                 if self._first_output_time is None:
                     self._first_output_time = self._last_output_time
                 self._stderr_total += len(chunk)
-                self._stderr_chunks.append(chunk)
+
+                # Preserve initial header/banner bytes, then maintain rolling tail
+                if self._stderr_head_bytes < head_budget:
+                    take = head_budget - self._stderr_head_bytes
+                    head_part = chunk[:take]
+                    if head_part:
+                        self._stderr_head.append(head_part)
+                        self._stderr_head_bytes += len(head_part)
+                    tail_part = chunk[take:]
+                    if tail_part:
+                        self._stderr_chunks.append(tail_part)
+                else:
+                    self._stderr_chunks.append(chunk)
 
                 # Parse live progress from stderr as fallback/supplement
                 updated = self._stderr_parser.feed_chunk(chunk, self._progress_state)
@@ -581,12 +596,11 @@ class Encoder:
                         snippet = chunk[:80].decode("utf-8", errors="replace").replace("\n", "\\n").replace("\r", "\\r")
                         LOGS.info(f"[Encoder] [PROGRESS STDERR CHUNK] pid={proc.pid} prog_tick={self._stderr_progress_count} len={len(chunk)} snippet={snippet}")
 
-                # Once past head budget, trim to tail budget
-                if self._stderr_total > head_budget:
-                    tail_size = sum(len(c) for c in self._stderr_chunks)
-                    while tail_size > tail_budget and len(self._stderr_chunks) > 1:
-                        removed = self._stderr_chunks.pop(0)
-                        tail_size -= len(removed)
+                # Keep rolling tail bounded to tail_budget
+                tail_size = sum(len(c) for c in self._stderr_chunks)
+                while tail_size > tail_budget and len(self._stderr_chunks) > 1:
+                    removed = self._stderr_chunks.pop(0)
+                    tail_size -= len(removed)
 
             LOGS.info(f"[Encoder] STDERR reader reached EOF: pid={proc.pid} total_chunks={self._stderr_chunks_count} total_bytes={self._stderr_total} progress_ticks={self._stderr_progress_count}")
         except asyncio.CancelledError:
@@ -594,10 +608,21 @@ class Encoder:
         except Exception as e:
             LOGS.error(f"[Encoder] STDERR reader error: {e}", exc_info=True)
 
+    def _build_stderr_bytes(self) -> bytes:
+        head_raw = b"".join(self._stderr_head)
+        tail_raw = b"".join(self._stderr_chunks)
+        if not head_raw:
+            return tail_raw
+        if not tail_raw:
+            return head_raw
+        retained = len(head_raw) + len(tail_raw)
+        if self._stderr_total > retained:
+            return head_raw + b"\n... [stderr truncated] ...\n" + tail_raw
+        return head_raw + tail_raw
+
     def get_stderr_text(self):
         """Return captured stderr as text."""
-        raw = b''.join(self._stderr_chunks)
-        return raw.decode('utf-8', errors='replace')
+        return self._build_stderr_bytes().decode('utf-8', errors='replace')
 
     async def _watchdog(self):
         """Background safety net: kills FFmpeg after _MAX_RUNTIME_S.
@@ -1081,8 +1106,8 @@ class Encoder:
             if self._updater_task is None or self._updater_task.done():
                 self._updater_task = asyncio.create_task(self._progress_updater())
 
-        except Exception:
-            await logger(Exception)
+        except Exception as _exc:
+            await logger(_exc)
 
     async def await_completion(self):
         """Wait for FFmpeg to complete, with guaranteed cleanup.
@@ -1134,9 +1159,16 @@ class Encoder:
                     LOGS.warning(f"[Encoder] Failed to send final progress: {e}")
 
             stdout_data = b""
-            stderr_data = b''.join(self._stderr_chunks)
+            stderr_data = self._build_stderr_bytes()
             return (stdout_data, stderr_data)
 
+        except asyncio.CancelledError:
+            LOGS.warning(f"[Encoder] await_completion cancelled; killing FFmpeg process enc_id={self.enc_id}")
+            try:
+                await self._force_kill()
+            except Exception:
+                pass
+            raise
         except Exception as e:
             LOGS.error(f"[Encoder] await_completion error: {e}")
             await self._force_kill()

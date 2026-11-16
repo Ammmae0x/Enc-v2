@@ -18,9 +18,8 @@ def varsgetter(files):
 
 def varssaver(evars, files):
     if evars:
-        file = open(files, "w")
-        file.write(str(evars) + "\n")
-        file.close()
+        with open(files, "w") as file:
+            file.write(str(evars) + "\n")
 
 
 def update():
@@ -57,22 +56,29 @@ def update():
     ]
 
     if ALWAYS_DEPLOY_LATEST is True or update_check.is_file():
-        if UPSTREAM_BRANCH == "main":
-            bashrun(["rm", "-rf", ".git"])
-        if os.path.exists('.git') and check_output(
-            ["git", "config", "--get", "remote.origin.url"]).decode().strip() == UPSTREAM_REPO:
+        update_rc = 1
+        same_repo = False
+        if os.path.exists(".git"):
+            try:
+                cur_remote = check_output(["git", "config", "--get", "remote.origin.url"]).decode().strip()
+                same_repo = (cur_remote == UPSTREAM_REPO)
+            except Exception:
+                same_repo = False
+        if same_repo:
             for c in cmds:
-                update = bashrun(c)
-                if update.returncode != 0:
+                res = bashrun(c)
+                update_rc = res.returncode
+                if update_rc != 0:
                     break
         else:
             for c in cmds2:
-                update = bashrun(c)
-                if update.returncode != 0:
+                res = bashrun(c)
+                update_rc = res.returncode
+                if update_rc != 0:
                     break
         if AUPR:
             bashrun(["pip3", "install", "-r", "requirements.txt"])
-        if update.returncode == 0:
+        if update_rc == 0:
             print('Successfully updated with latest commit from UPSTREAM_REPO')
         else:
             print('Something went wrong while updating,maybe invalid upstream repo?')

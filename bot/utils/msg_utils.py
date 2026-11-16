@@ -1,6 +1,6 @@
 import asyncio
 from functools import partial
-from typing import Any
+from typing import Any, Optional
 
 import pyrogram
 
@@ -260,7 +260,7 @@ async def wait_for_turn(turn_id: str, msg):
     )
     while turn(turn_id):
         await asyncio.sleep(5)
-        if _bot.r_queue[0] == turn_id:
+        if _bot.r_queue and _bot.r_queue[0] == turn_id:
             await try_delete(msg)
             return 1
 
@@ -295,14 +295,16 @@ async def try_delete(msg):
         await reply_message(msg, f"`{enquip3()}`")
     except pyro_errors.exceptions.forbidden_403.MessageDeleteForbidden:
         await reply_message(msg, f"`{enquip3()}`", quote=True)
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def get_cached(dl: str, sender, user: int, e, op):
+    from bot.workers.downloaders import dl_helpers
+
+    dl_check = Path(dl)
+    dl_check2 = Path(dl + ".temp")
     try:
-        dl_check = Path(dl)
-        dl_check2 = Path(dl + ".temp")
         if dl_check.is_file():
             if e:
                 await edit_message(e, "`Using cached download…`")
@@ -312,7 +314,32 @@ async def get_cached(dl: str, sender, user: int, e, op):
         if dl_check2.is_file():
             prog_msg = f"{enmoji()} Waiting for download to complete"
             false_prog = "..."
+            last_size = -1
+            stale_checks = 0
+            wait_start = time.monotonic()
+            max_wait_seconds = 3600.0
             while dl_check2.is_file():
+                cache_task = getattr(dl_helpers, "_cache_task", None)
+                if cache_task is None or cache_task.done():
+                    s_remove(str(dl_check2))
+                    _bot.cached = False
+                    return False
+
+                try:
+                    curr_size = dl_check2.stat().st_size
+                except OSError:
+                    curr_size = -1
+                if curr_size == last_size:
+                    stale_checks += 1
+                else:
+                    stale_checks = 0
+                    last_size = curr_size
+
+                if stale_checks >= 8 or (time.monotonic() - wait_start) > max_wait_seconds:
+                    s_remove(str(dl_check2))
+                    _bot.cached = False
+                    return False
+
                 try:
                     false_prog = "..." if len(false_prog) > 20 else false_prog
                     if e:
@@ -324,21 +351,28 @@ async def get_cached(dl: str, sender, user: int, e, op):
                             f"{enmoji()} `Waiting for` [{sender.first_name}'s](tg://user?id={user}) `download to complete{false_prog}`",
                         )
                     false_prog += "."
-                    await asyncio.sleep(15)
+                    try:
+                        await asyncio.wait_for(asyncio.shield(cache_task), timeout=15)
+                    except (asyncio.TimeoutError, Exception):
+                        pass
                 except errors.rpcerrorlist.MessageNotModifiedError:
                     await asyncio.sleep(15)
                     continue
-                except errors.FloodWaitError as e_err:
-                    await tg_gate.record_flood_wait(e_err.seconds, method="edit")
-                    await asyncio.sleep(min(float(e_err.seconds), 30.0))
+                except (errors.FloodWaitError, pyro_errors.FloodWait) as e_err:
+                    wait_s = getattr(e_err, "seconds", None)
+                    if wait_s is None:
+                        wait_s = getattr(e_err, "value", 30)
+                    wait_s = float(wait_s if wait_s is not None else 30)
+                    await tg_gate.record_flood_wait(wait_s, method="edit")
+                    await asyncio.sleep(min(wait_s, 30.0))
                     continue
         # CACHE_QUEUE.clear()
         _bot.cached = False
         if not dl_check.is_file():
             raise Exception("Getting cached file failed\nfile might have been deleted.")
         return True
-    except Exception:
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
         if e:
             await edit_message(e, "`Using cached download failed\nRe-downloading…`")
         if op:
@@ -377,8 +411,8 @@ async def enpause(message):
                 continue
             except pyro_errors.BadRequest:
                 edited = True
-            except Exception:
-                await logger(Exception)
+            except Exception as _exc:
+                await logger(_exc)
                 edited = True
         await asyncio.sleep(15)
 
@@ -406,8 +440,8 @@ async def send_rss(msg: str, chat_ids: list = None):
             )
             event = await avoid_flood(tele.send_message, chat, msg, reply_to=top_id)
         return event
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def avoid_flood(func, *args, **kwargs):
@@ -432,9 +466,94 @@ async def edit_message(message, text: str, buttons=None, **kwargs):
             priority=kwargs.pop("priority", tg_gate.PRIORITY_NORMAL),
             **kwargs,
         )
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
         return None
+
+
+def convert_buttons_to_telethon(buttons: Any) -> Any:
+    """Convert Pyrogram InlineKeyboardMarkup or button matrix into Telethon Button rows."""
+    if buttons is None:
+        return None
+    matrix = getattr(buttons, "inline_keyboard", buttons)
+    if not isinstance(matrix, (list, tuple)):
+        return buttons
+    if len(matrix) == 0:
+        return None
+    if matrix and not isinstance(matrix[0], (list, tuple)):
+        matrix = [matrix]
+
+    tele_rows = []
+    for row in matrix:
+        if not isinstance(row, (list, tuple)):
+            continue
+        t_row = []
+        for btn in row:
+            url_val = getattr(btn, "url", None)
+            text_val = str(getattr(btn, "text", ""))
+            if url_val:
+                t_row.append(Button.url(text_val, str(url_val)))
+            elif hasattr(btn, "callback_data"):
+                cb_data = getattr(btn, "callback_data", b"")
+                t_row.append(Button.inline(text_val, data=cb_data))
+            else:
+                t_row.append(btn)
+        if t_row:
+            tele_rows.append(t_row)
+    return tele_rows or None
+
+
+async def edit_progress_message(
+    message: Any,
+    text: str,
+    reply_markup: Any = None,
+    max_wait: float = 1.0,
+    priority: Optional[int] = None,
+) -> Any:
+    """Safely edit a download/upload progress message across Telethon and Pyrogram."""
+    if not message:
+        return None
+    if priority is None:
+        priority = tg_gate.PRIORITY_NORMAL
+
+    mod = getattr(type(message), "__module__", "")
+    is_telethon = (isinstance(mod, str) and "telethon" in mod.lower()) or (
+        not hasattr(message, "edit_text")
+        and not hasattr(message, "edit_caption")
+        and hasattr(message, "edit")
+    )
+    if is_telethon:
+        tele_buttons = convert_buttons_to_telethon(reply_markup)
+        return await tg_gate.execute(
+            message.edit,
+            text,
+            buttons=tele_buttons,
+            max_wait=max_wait,
+            raise_on_flood=False,
+            max_retries=1,
+            priority=priority,
+        )
+
+    if getattr(message, "photo", False):
+        return await tg_gate.execute(
+            message.edit_caption,
+            caption=text,
+            reply_markup=reply_markup,
+            max_wait=max_wait,
+            raise_on_flood=False,
+            max_retries=1,
+            priority=priority,
+        )
+
+    return await tg_gate.execute(
+        message.edit_text,
+        text=text,
+        reply_markup=reply_markup,
+        max_wait=max_wait,
+        raise_on_flood=False,
+        max_retries=1,
+        priority=priority,
+    )
 
 
 class ThrowingArgumentParser(argparse.ArgumentParser):
@@ -485,8 +604,8 @@ async def bc_msg(text, except_user=None, mlist=None):
             e = await tg_gate.execute(pyro.send_message, u, text, max_wait=3.0, raise_on_flood=False)
             if e:
                 mlist.append(e)
-        except Exception:
-            log(Exception)
+        except Exception as _exc:
+            log(_exc)
 
     temp_users = {int(u) for u in _bot.temp_users}
     if except_user is not None:
@@ -513,8 +632,8 @@ async def bc_msg(text, except_user=None, mlist=None):
             )
             if e:
                 mlist.append(e)
-        except Exception:
-            log(Exception)
+        except Exception as _exc:
+            log(_exc)
     return mlist
 
 
@@ -716,8 +835,8 @@ async def enquoter(msg, rply):
         quotes = await sync_to_async(enquotes)
         await edit_message(rply, f"**{msg}**\n\n~while you wait~\n\n{quotes}")
         await asyncio.sleep(1.5)
-    except Exception:
-        await logger(Exception)
+    except Exception as _exc:
+        await logger(_exc)
 
 
 async def event_handler(

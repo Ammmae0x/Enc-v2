@@ -1,13 +1,15 @@
 import aiofiles
 import aiofiles.os
 import json
+import os
+import uuid
 from bot import *
 from bot.config import conf
 from bot.fun.emojis import enhearts, enmoji, enmoji2
 from bot.utils.bot_utils import code, decode, hbs, time_formatter
 from bot.utils.log_utils import logger
-from bot.utils.msg_utils import edit_message
-from bot.utils.os_utils import file_exists, get_video_metadata, get_video_thumbnail, prepare_thumbnail
+from bot.utils.msg_utils import edit_message, edit_progress_message
+from bot.utils.os_utils import file_exists, get_video_metadata, get_video_thumbnail, prepare_thumbnail, s_remove
 from bot.utils.tg_gate import tg_gate
 
 
@@ -48,20 +50,103 @@ class Uploader:
 
             max_retries = getattr(self, "max_retries", 3) or 3
             curr_attempt = attempt
+            temp_thumb = f"thumb_{uuid.uuid4().hex[:8]}.jpg"
+            try:
+                while curr_attempt <= max_retries:
+                    try:
+                        try:
+                            await edit_message(reply, "🔺Uploading🔺")
+                        except Exception:
+                            pass
+                        self.time = u_start = time.time()
+                        final_thumb = await prepare_thumbnail(filepath, output=temp_thumb)
+                        if not final_thumb and thum and file_exists(thum):
+                            final_thumb = thum
+                        async with tg_gate.media_upload_slot():
+                            s = await message.reply_document(
+                                document=filepath,
+                                quote=True,
+                                thumb=final_thumb,
+                                caption=caption,
+                                progress=self.progress_for_pyrogram,
+                                progress_args=(
+                                    pyro,
+                                    f"**{conf.CAP_DECO} Uploading…**",
+                                    reply,
+                                    u_start,
+                                    fm,
+                                ),
+                            )
+                        decode(self.id, pop=True)
+                        return s
+                    except pyro_errors.BadRequest as exc:
+                        self.upload_error = f"Telegram BadRequest: {exc}"
+                        LOGS.error(f"[uploader] Telegram upload rejected with BadRequest: {exc}")
+                        decode(self.id, pop=True)
+                        return None
+
+                    except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
+                        wait_val = getattr(e, "value", None)
+                        if wait_val is None:
+                            wait_val = getattr(e, "seconds", 0)
+                        wait_val = float(wait_val)
+                        await tg_gate.record_flood_wait(getattr(e, "value", wait_val))
+                        if wait_val > 60.0:
+                            self.upload_error = f"FloodWait exceeded threshold ({wait_val:.0f}s): {e}"
+                            decode(self.id, pop=True)
+                            return None
+                        if curr_attempt < max_retries:
+                            sleep_time = wait_val + 1
+                            await asyncio.sleep(sleep_time)
+                            curr_attempt += 1
+                            continue
+                        self.upload_error = f"FloodWait exceeded max retries: {e}"
+                        decode(self.id, pop=True)
+                        return None
+
+                    except Exception as exc:
+                        self.upload_error = str(exc) or type(exc).__name__
+                        decode(self.id, pop=True)
+                        await logger(exc)
+                        return None
+                return None
+            finally:
+                s_remove(temp_thumb)
+        except Exception as exc:
+            self.upload_error = str(exc) or type(exc).__name__
+            decode(self.id, pop=True)
+            await logger(exc)
+            return None
+
+    async def upload_video(
+        self, caption, filepath, fm, from_user_id, message, reply, thum, attempt=1
+    ):
+        max_retries = getattr(self, "max_retries", 3) or 3
+        curr_attempt = attempt
+        temp_thumb = f"thumb_{uuid.uuid4().hex[:8]}.jpg"
+        try:
             while curr_attempt <= max_retries:
                 try:
+                    dur, width, height = await get_video_metadata(filepath)
+                    final_thumb = await prepare_thumbnail(filepath, duration=dur, output=temp_thumb)
+                    if not final_thumb and thum and file_exists(thum):
+                        final_thumb = thum
                     try:
                         await edit_message(reply, "🔺Uploading🔺")
                     except Exception:
                         pass
                     self.time = u_start = time.time()
-                    final_thumb = await prepare_thumbnail(filepath)
                     async with tg_gate.media_upload_slot():
-                        s = await message.reply_document(
-                            document=filepath,
+                        s = await message.reply_video(
+                            video=filepath,
                             quote=True,
                             thumb=final_thumb,
                             caption=caption,
+                            duration=dur,
+                            width=width,
+                            height=height,
+                            has_spoiler=conf.UVS,
+                            supports_streaming=True,
                             progress=self.progress_for_pyrogram,
                             progress_args=(
                                 pyro,
@@ -75,94 +160,35 @@ class Uploader:
                     return s
                 except pyro_errors.BadRequest as exc:
                     self.upload_error = f"Telegram BadRequest: {exc}"
-                    LOGS.error(f"[uploader] Telegram upload rejected with BadRequest: {exc}")
+                    LOGS.error(f"[uploader] Telegram video upload rejected with BadRequest: {exc}")
                     decode(self.id, pop=True)
                     return None
-
-                except pyro_errors.FloodWait as e:
-                    await tg_gate.record_flood_wait(e.value)
+                except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
+                    wait_val = getattr(e, "value", None)
+                    if wait_val is None:
+                        wait_val = getattr(e, "seconds", 0)
+                    wait_val = float(wait_val)
+                    await tg_gate.record_flood_wait(getattr(e, "value", wait_val))
+                    if wait_val > 60.0:
+                        self.upload_error = f"FloodWait exceeded threshold ({wait_val:.0f}s): {e}"
+                        decode(self.id, pop=True)
+                        return None
                     if curr_attempt < max_retries:
-                        sleep_time = min(float(e.value) + 1, 60.0)
-                        if e.value > 60.0:
-                            LOGS.warning(f"[uploader] Large FloodWait received ({e.value}s); capping sleep to {sleep_time}s")
+                        sleep_time = wait_val + 1
                         await asyncio.sleep(sleep_time)
                         curr_attempt += 1
                         continue
                     self.upload_error = f"FloodWait exceeded max retries: {e}"
                     decode(self.id, pop=True)
                     return None
-
                 except Exception as exc:
                     self.upload_error = str(exc) or type(exc).__name__
                     decode(self.id, pop=True)
-                    await logger(Exception)
+                    await logger(exc)
                     return None
             return None
-        except Exception as exc:
-            self.upload_error = str(exc) or type(exc).__name__
-            decode(self.id, pop=True)
-            await logger(Exception)
-            return None
-
-    async def upload_video(
-        self, caption, filepath, fm, from_user_id, message, reply, thum, attempt=1
-    ):
-        max_retries = getattr(self, "max_retries", 3) or 3
-        curr_attempt = attempt
-        while curr_attempt <= max_retries:
-            try:
-                dur, width, height = await get_video_metadata(filepath)
-                final_thumb = await prepare_thumbnail(filepath, duration=dur)
-                try:
-                    await edit_message(reply, "🔺Uploading🔺")
-                except Exception:
-                    pass
-                self.time = u_start = time.time()
-                async with tg_gate.media_upload_slot():
-                    s = await message.reply_video(
-                        video=filepath,
-                        quote=True,
-                        thumb=final_thumb,
-                        caption=caption,
-                        duration=dur,
-                        width=width,
-                        height=height,
-                        has_spoiler=conf.UVS,
-                        supports_streaming=True,
-                        progress=self.progress_for_pyrogram,
-                        progress_args=(
-                            pyro,
-                            f"**{conf.CAP_DECO} Uploading…**",
-                            reply,
-                            u_start,
-                            fm,
-                        ),
-                    )
-                decode(self.id, pop=True)
-                return s
-            except pyro_errors.BadRequest as exc:
-                self.upload_error = f"Telegram BadRequest: {exc}"
-                LOGS.error(f"[uploader] Telegram video upload rejected with BadRequest: {exc}")
-                decode(self.id, pop=True)
-                return None
-            except pyro_errors.FloodWait as e:
-                await tg_gate.record_flood_wait(e.value)
-                if curr_attempt < max_retries:
-                    sleep_time = min(float(e.value) + 1, 60.0)
-                    if e.value > 60.0:
-                        LOGS.warning(f"[uploader] Large FloodWait received ({e.value}s); capping sleep to {sleep_time}s")
-                    await asyncio.sleep(sleep_time)
-                    curr_attempt += 1
-                    continue
-                self.upload_error = f"FloodWait exceeded max retries: {e}"
-                decode(self.id, pop=True)
-                return None
-            except Exception as exc:
-                self.upload_error = str(exc) or type(exc).__name__
-                decode(self.id, pop=True)
-                await logger(Exception)
-                return None
-        return None
+        finally:
+            s_remove(temp_thumb)
 
     async def progress_for_pyrogram(
         self, current, total, app, ud_type, message, start, file_info
@@ -184,7 +210,7 @@ class Uploader:
                 percentage = current * 100 / total if total > 0 else 0
                 status = "downloads/status.json"
                 if await aiofiles.os.path.exists(status):
-                    async with aiofiles.open(status, "r+") as f:
+                    async with aiofiles.open(status, "r") as f:
                         content = await f.read()
                         statusMsg = json.loads(content)
                         if not statusMsg["running"]:
@@ -221,29 +247,19 @@ class Uploader:
                     )
                     # Attach the button to the message with an inline keyboard
                     reply_markup = InlineKeyboardMarkup([[cancel_button]])
-                    if not message.photo:
-                        await tg_gate.execute(
-                            message.edit_text,
-                            text="{}\n{}".format(ud_type, tmp),
-                            reply_markup=reply_markup,
-                            max_wait=0.0 if current != total else 3.0,
-                            raise_on_flood=False,
-                            max_retries=1,
-                            priority=tg_gate.PRIORITY_P3_PROGRESS if current != total else tg_gate.PRIORITY_P1_IMPORTANT,
-                        )
-                    else:
-                        await tg_gate.execute(
-                            message.edit_caption,
-                            caption="{}\n{}".format(ud_type, tmp),
-                            reply_markup=reply_markup,
-                            max_wait=0.0 if current != total else 3.0,
-                            raise_on_flood=False,
-                            max_retries=1,
-                            priority=tg_gate.PRIORITY_P3_PROGRESS if current != total else tg_gate.PRIORITY_P1_IMPORTANT,
-                        )
-                except pyro_errors.FloodWait as e:
-                    await tg_gate.record_flood_wait(e.value)
-                except BaseException:
+                    await edit_progress_message(
+                        message,
+                        "{}\n{}".format(ud_type, tmp),
+                        reply_markup=reply_markup,
+                        max_wait=0.0 if current != total else 3.0,
+                        priority=tg_gate.PRIORITY_P3_PROGRESS if current != total else tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
+                except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
+                    wait_s = getattr(e, "value", None)
+                    if wait_s is None:
+                        wait_s = getattr(e, "seconds", 0)
+                    await tg_gate.record_flood_wait(float(wait_s))
+                except Exception:
                     pass
             finally:
                 self._progress_editing = False

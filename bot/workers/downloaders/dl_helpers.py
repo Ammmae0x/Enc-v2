@@ -3,7 +3,7 @@ import uuid
 
 from pyrogram import errors as pyro_errors
 
-from bot import asyncio, math, os, pyro, qb_lock, qbClient, time
+from bot import asyncio, math, os, pyro, qb_lock, qbClient, queue_lock, time
 from bot.config import _bot, conf
 from bot.utils.bot_utils import (
     Qbit_c,
@@ -15,8 +15,11 @@ from bot.utils.bot_utils import (
     time_formatter,
 )
 from bot.utils.log_utils import log, logger
+from bot.utils.os_utils import s_remove
 from bot.utils.tg_gate import tg_gate
 
+_cache_task: asyncio.Task | None = None
+_cache_dl_path: str | None = None
 _last_progress_edit: float = 0.0
 _progress_editing: bool = False
 _last_message_edits: dict = {}
@@ -35,15 +38,15 @@ def rm_leech_file(*gids):
     for gid in gids:
         try:
             if not gid:
-                break
+                continue
             aria2 = get_aria2()
             download = aria2.get_download(gid)
             download.remove(force=True, files=True)
             if download.followed_by_ids:
                 download = aria2.get_download(download.followed_by_ids[0])
                 download.remove(force=True, files=True)
-        except Exception:
-            log(Exception)
+        except Exception as _exc:
+            log(_exc)
 
 
 def get_qbclient(temp=False):
@@ -64,8 +67,8 @@ async def rm_torrent_file(*hashes, qb=None):
             await sync_to_async(
                 qb.torrents_delete, delete_files=True, torrent_hashes=hash
             )
-        except Exception:
-            log(Exception)
+        except Exception as _exc:
+            log(_exc)
 
 
 async def rm_torrent_tag(*tags, qb=None):
@@ -74,43 +77,70 @@ async def rm_torrent_tag(*tags, qb=None):
     for tag in tags:
         try:
             await sync_to_async(qb.torrents_delete_tags, tags=tag)
-        except Exception:
-            log(Exception)
+        except Exception as _exc:
+            log(_exc)
 
 
 async def get_files_from_torrent(hash, tag=None, qb=None):
     # qb.login()
     qb = await sync_to_async(get_qbclient) if not qb else qb
-    torrent = await sync_to_async(qb.torrents_info, torrent_hash=hash, tag=tag)
+    torrent = await sync_to_async(qb.torrents_info, torrent_hashes=hash, tag=tag)
+    if not torrent:
+        return []
     files = torrent[0].files
     file_list = [file["name"] for file in files]
     return file_list
 
 
 async def download2(dl, file, message=None, e=None):
+    global _cache_task, _cache_dl_path
     try:
         async def _run_download():
-            async with tg_gate.media_download_slot():
-                if not message:
-                    return await pyro.download_media(
-                        message=file,
-                        file_name=dl,
-                    )
-                ttt = time.time()
-                media_type = str(message.media)
-                if media_type == "MessageMediaType.DOCUMENT":
-                    media_mssg = "`Downloading a file…`\n"
-                else:
-                    media_mssg = "`Downloading a video…`\n"
-                return await pyro.download_media(
-                    message=message,
-                    file_name=dl,
-                    progress=progress_for_pyrogram,
-                    progress_args=(pyro, media_mssg, e, ttt),
-                )
-        return asyncio.create_task(_run_download())
-    except Exception:
-        await logger(Exception)
+            try:
+                async with tg_gate.media_download_slot():
+                    if not message:
+                        res = await pyro.download_media(
+                            message=file,
+                            file_name=dl,
+                        )
+                    else:
+                        ttt = time.time()
+                        media_type = str(message.media)
+                        if media_type == "MessageMediaType.DOCUMENT":
+                            media_mssg = "`Downloading a file…`\n"
+                        else:
+                            media_mssg = "`Downloading a video…`\n"
+                        res = await pyro.download_media(
+                            message=message,
+                            file_name=dl,
+                            progress=progress_for_pyrogram,
+                            progress_args=(pyro, media_mssg, e, ttt),
+                        )
+                target_path = res or dl
+                if target_path and os.path.isfile(target_path) and os.path.getsize(target_path) > 0:
+                    _bot.cached = True
+                    return target_path
+                _bot.cached = False
+                s_remove(f"{dl}.temp")
+                return None
+            except asyncio.CancelledError:
+                _bot.cached = False
+                s_remove(f"{dl}.temp")
+                raise
+            except Exception as exc:
+                _bot.cached = False
+                s_remove(f"{dl}.temp")
+                await logger(exc)
+                return None
+
+        _cache_dl_path = dl
+        _cache_task = asyncio.create_task(_run_download())
+        return _cache_task
+    except Exception as exc:
+        _bot.cached = False
+        s_remove(f"{dl}.temp")
+        await logger(exc)
+        return None
 
 
 async def get_leech_name(url):
@@ -154,9 +184,8 @@ async def get_leech_name(url):
         await sync_to_async(clean_aria_dl, download)
     except Exception as e:
         dinfo.error = e
-        await logger(Exception)
-    finally:
-        return dinfo
+        await logger(e)
+    return dinfo
 
 
 async def base_get_torrent(url):
@@ -183,22 +212,27 @@ async def base_get_torrent(url):
                         break
                     elif time.time() - st >= conf.QBIT_TIMEOUT:
                         qinfo.error = "Failed to add torrent…"
-                        return
+                        return qinfo
+                    await asyncio.sleep(1)
         else:
             qinfo.error = "This Torrent already added or unsupported/invalid link/file"
-            return
+            return qinfo
         if tor_info[0].state == "metaDL":
             st = time.time()
             while True:
                 tor_info = await sync_to_async(qb.torrents.info, tag=tag)
+                if not tor_info:
+                    qinfo.error = "Torrent disappeared while getting metadata…"
+                    return qinfo
                 if tor_info[0].state != "metaDL":
                     break
                 elif time.time() - st >= 360:
                     qinfo.error = "Failed to get metadata…"
-                    return
+                    return qinfo
+                await asyncio.sleep(1)
         if tor_info[0].state == "error":
             qinfo.error = "An unknown error occurred."
-            return
+            return qinfo
         qinfo.hash = tor_info[0].hash
         await sync_to_async(qb.torrents_pause, torrent_hashes=qinfo.hash)
         qinfo.file_list = await get_files_from_torrent(qinfo.hash, tag, qb)
@@ -207,12 +241,10 @@ async def base_get_torrent(url):
         qinfo.name = name or tor_info[0].name
         await rm_torrent_file(qinfo.hash, qb=qb)
         await rm_torrent_tag(tag, qb=qb)
-        return
     except Exception as e:
         qinfo.error = e
-        await logger(Exception)
-    finally:
-        return qinfo
+        await logger(e)
+    return qinfo
 
 
 async def get_torrent(url):
@@ -222,31 +254,46 @@ async def get_torrent(url):
 
 async def cache_dl(check=False, cached=False):
     if check:
-        return _bot.cached
+        return bool(
+            _bot.cached or (_cache_task is not None and not _cache_task.done())
+        )
     if cached:
         _bot.cached = True
         return
+    if _cache_task is not None and not _cache_task.done():
+        return
     try:
-        queue = get_queue()
-        chat_id, msg_id = list(queue.keys())[1]
-        filename, u_msg, v = list(queue.values())[1]
+        async with queue_lock:
+            queue = get_queue()
+            if len(queue) < 2:
+                return
+            chat_id, msg_id = list(queue.keys())[1]
+            filename, u_msg, v = list(queue.values())[1]
         dl = "downloads/" + filename
         user, msg = u_msg
         if not msg:
-            msg = await pyro.get_messages(chat_id, msg_id)
+            msg = await tg_gate.execute(
+                pyro.get_messages,
+                chat_id,
+                msg_id,
+                max_retries=2,
+                max_wait=5.0,
+                raise_on_flood=False,
+            )
         else:
             msg._client = pyro
-        if msg.text:
+        if not msg or getattr(msg, "empty", False) or getattr(msg, "text", None):
             return
-        media_type = str(msg.media)
-        if media_type == "MessageMediaType.VIDEO":
+        if getattr(msg, "video", None):
             file = msg.video.file_id
-        else:
+        elif getattr(msg, "document", None):
             file = msg.document.file_id
+        else:
+            return
+        _bot.cached = False
         await download2(dl, file)
-        _bot.cached = True
-    except Exception:
-        await logger(Exception)
+    except Exception as exc:
+        await logger(exc)
         _bot.cached = False
 
 
@@ -322,7 +369,7 @@ async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
                     )
             except pyro_errors.FloodWait as e:
                 await tg_gate.record_flood_wait(e.value)
-            except BaseException:
+            except Exception:
                 pass
         finally:
             _editing_messages.discard(msg_key)

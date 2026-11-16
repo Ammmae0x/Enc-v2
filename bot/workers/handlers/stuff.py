@@ -9,9 +9,12 @@ from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
 from bot.utils.bot_utils import add_temp_user, get_readable_file_size, rm_temp_user
 from bot.utils.bot_utils import time_formatter as tf
+from bot.utils.callback_protocol import extract_callback_identity, register_nav_panel_owner
 from bot.utils.db_utils import save2db2
 from bot.utils.msg_utils import (
     edit_message,
+    extract_chat_id,
+    extract_message_id,
     pm_is_allowed,
     reply_message,
     temp_is_allowed,
@@ -122,7 +125,7 @@ async def start(event, args, client):
 
     if not msg:
         msg = msg2
-    await event.reply(
+    sent = await event.reply(
         msg,
         buttons=[
             [Button.inline("Help", data="ihelp")],
@@ -136,6 +139,8 @@ async def start(event, args, client):
             [Button.url("Fork Maintainer", url="t.me/Col_serra")],
         ],
     )
+    if sent is not None:
+        register_nav_panel_owner(extract_chat_id(sent), extract_message_id(sent), user)
 
 
 async def help(event, args, client):
@@ -143,6 +148,11 @@ async def help(event, args, client):
 
 
 async def ihelp(event):
+    sender, _, _, _ = extract_callback_identity(event)
+    buttons = []
+    if user_is_allowed(sender):
+        buttons.append([Button.inline("Commands", data="icommands")])
+    buttons.append([Button.inline("🔙 Back", data="beck")])
     await edit_message(
         event,
         "**⛩️ An Encode bot**\n\n+"
@@ -150,11 +160,12 @@ async def ihelp(event):
         "\n+Easy to Use (Depends)\n"
         "-Due to your custom Settings & hosting server bot may or may not take a long time to encode"
         ".\n\nJust Forward a Video…/videos"
-        "\n\nFor available commands click the Commands button below.",
-        buttons=[
-            [Button.inline("Commands", data="icommands")],
-            [Button.inline("🔙 Back", data="beck")],
-        ],
+        + (
+            "\n\nFor available commands click the Commands button below."
+            if user_is_allowed(sender)
+            else ""
+        ),
+        buttons=buttons,
     )
 
 
@@ -301,6 +312,9 @@ async def temp_auth(event, args, client):
 
 
 async def icommands(event):
+    sender, _, _, _ = extract_callback_identity(event)
+    if not user_is_allowed(sender):
+        return
     s = conf.CMD_SUFFIX or str()
     await edit_message(
         event,

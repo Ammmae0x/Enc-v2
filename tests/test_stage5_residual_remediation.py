@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import shlex
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,8 +12,9 @@ from PIL import Image
 
 from bot import dl_pause
 from bot.config import _bot
-from bot.utils import bot_utils, msg_utils, screenshot_utils
-from bot.workers.handlers import manage
+from bot.utils import bot_utils, callback_protocol, msg_utils, screenshot_utils
+from bot.workers.auto import transcode
+from bot.workers.handlers import e_callbacks, manage, queue as queue_handler, rebut, stuff
 from bot.workers.uploaders.gallery import upload_screenshot_gallery
 
 
@@ -298,3 +300,164 @@ async def test_res03_release_pause_lease_propagates_cancel_and_preserves_refcoun
     assert await bot_utils.release_pause_lease(tok_b, delay=0) is True
     assert dl_pause not in _bot.paused
     assert _bot.paused == [0]
+
+
+# ---------------------------------------------------------------------------
+# STAGE B — RES-04 & RES-07: Security Closure
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_res04_expired_callbacks_require_auth_before_clean_old_message():
+    """Expired/missing callback lookups must check authorization before calling clean_old_message."""
+    def make_query(data, uid=999777666, chat_id=-100999, msg_id=88):
+        q = MagicMock()
+        q.from_user = SimpleNamespace(id=uid)
+        q.message = SimpleNamespace(chat=SimpleNamespace(id=chat_id), id=msg_id)
+        q.data = data
+        q.id = f"cb_{uid}_{msg_id}"
+        q.answer = AsyncMock()
+        return q
+
+    with patch("bot.workers.handlers.e_callbacks.decode", return_value=None), \
+         patch("bot.workers.handlers.e_callbacks.turn", return_value=[]), \
+         patch("bot.workers.handlers.e_callbacks.clean_old_message", AsyncMock()) as mock_clean:
+        for handler, data in [
+            (e_callbacks.skip, "skip"),
+            (e_callbacks.download_button_callback, "cancel_download"),
+            (e_callbacks.v_info, "dl_info"),
+            (e_callbacks.back, "back"),
+            (e_callbacks.upload_button_callback, "cancel_upload"),
+            (e_callbacks.cancel_turn_callback, "cancel_turn 100:5"),
+        ]:
+            q = make_query(data, uid=999777666)
+            await handler(None, q)
+            assert q.answer.await_count == 1
+            ans_text = q.answer.await_args.kwargs.get("text", q.answer.await_args.args[0]).lower()
+            assert "not allowed" in ans_text
+            assert mock_clean.await_count == 0
+
+        # Non-owner None submitter must never match user_id=None
+        q_none = make_query("skip", uid=None)
+        with patch("bot.workers.handlers.e_callbacks.decode", return_value=(None, "dl", "out", None, 1.0)):
+            await e_callbacks.skip(None, q_none)
+            assert "not allowed" in q_none.answer.await_args.args[0].lower()
+
+        # Temporary allowed user may clean expired encode/download/upload messages,
+        # but NOT expired turn messages (owner-only)
+        _bot.temp_users.append("777666555")
+        q_temp = make_query("skip", uid=777666555)
+        await e_callbacks.skip(None, q_temp)
+        assert mock_clean.await_count == 1
+
+        q_turn_temp = make_query("cancel_turn 100:5", uid=777666555)
+        await e_callbacks.cancel_turn_callback(None, q_turn_temp)
+        assert "not allowed" in q_turn_temp.answer.await_args.args[0].lower()
+        assert mock_clean.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_res04_navigation_callbacks_en_list_and_listqueue_auth():
+    """icommands hides admin surface from strangers; group panels respect owner; en_list & listqueue enforce auth first."""
+    callback_protocol._nav_panel_owners.clear()
+    owner_user = 424242
+    stranger_user = 999111222
+
+    # 1. Tracked /start panel in a group owned by owner_user
+    callback_protocol.register_nav_panel_owner(-100555, 10, owner_user)
+
+    def nav_query(data, uid, chat_id=-100555, msg_id=10):
+        q = MagicMock()
+        q.from_user = SimpleNamespace(id=uid)
+        q.message = SimpleNamespace(chat=SimpleNamespace(id=chat_id), id=msg_id)
+        q.data = data
+        q.id = f"nav_{data}_{uid}"
+        q.answer = AsyncMock()
+        return q
+
+    with patch("bot.workers.handlers.stuff.edit_message", AsyncMock()) as mock_edit:
+        # Stranger cannot hijack owner_user's group panel via ihelp or beck
+        for cb_fn, data in [(e_callbacks.ihelp_callback, "ihelp"), (e_callbacks.beck_callback, "beck")]:
+            q_stranger = nav_query(data, stranger_user)
+            await cb_fn(None, q_stranger)
+            assert "not allowed" in q_stranger.answer.await_args.args[0].lower()
+            assert mock_edit.await_count == 0
+
+            # Even on untracked group panel (chat_id < 0), unauthorized user is blocked
+            q_untracked = nav_query(data, stranger_user, chat_id=-100555, msg_id=999)
+            await cb_fn(None, q_untracked)
+            assert "not allowed" in q_untracked.answer.await_args.args[0].lower()
+            assert mock_edit.await_count == 0
+
+        # Panel initiator CAN use ihelp on their own tracked group panel, without Commands button
+        q_self = nav_query("ihelp", owner_user)
+        await e_callbacks.ihelp_callback(None, q_self)
+        assert mock_edit.await_count == 1
+        sent_btns = mock_edit.await_args.kwargs.get("buttons", [])
+        assert all("icommands" not in str(b) for row in sent_btns for b in row)
+
+        # Unauthorized user blocked from icommands_callback AND direct stuff.icommands
+        q_icmd = nav_query("icommands", stranger_user)
+        await e_callbacks.icommands_callback(None, q_icmd)
+        assert "not allowed" in q_icmd.answer.await_args.args[0].lower()
+        assert mock_edit.await_count == 1
+        await stuff.icommands(q_icmd)
+        assert mock_edit.await_count == 1
+
+    # 2. en_list rejects unauthorized users before torrent inspection
+    ev_list = MagicMock(sender_id=stranger_user, reply=AsyncMock(), delete=AsyncMock())
+    with patch("bot.workers.handlers.rebut.get_torrent", AsyncMock()) as mock_tor, \
+         patch("bot.workers.handlers.rebut.try_delete", AsyncMock()) as mock_del:
+        await rebut.en_list(ev_list, "magnet:?xt=urn:btih:1234", None)
+        assert mock_tor.await_count == 0
+        assert ev_list.reply.await_count == 0
+        assert mock_del.await_count == 1
+
+    # 3. listqueue enforces auth BEFORE checking args ("Unknown args" or -e/-p docstrings)
+    for bad_args in ["bogus_flag", "-e", "-p"]:
+        ev_q = MagicMock(sender_id=stranger_user, is_channel=False, is_group=False, reply=AsyncMock())
+        with patch("bot.workers.handlers.queue.try_delete", AsyncMock()) as mock_qdel:
+            await queue_handler.listqueue(ev_q, bad_args, None, deletable=True)
+            assert ev_q.reply.await_count == 0
+            assert mock_qdel.await_count == 1
+
+
+def test_res07_quote_state_parser_and_shell_fallback_escaping():
+    """Quote-state parser detects mixed double/single quote attacks and shell fallback escapes single quotes & nested paths."""
+    # Apostrophe inside double quotes must NOT open single-quote suppression
+    assert transcode._has_unquoted_shell_syntax('ffmpeg -i {} -metadata title="It\'s ok" `id` {}') is True
+    assert transcode._has_unquoted_shell_syntax('ffmpeg -i {} -metadata title="It\'s $(id)" {}') is True
+    assert transcode._has_unquoted_shell_syntax('ffmpeg -i {} -metadata title="$(id)" {}') is True
+    assert transcode._has_unquoted_shell_syntax('ffmpeg -i {} -metadata title=\'safe $(literal) `ok`\' {}') is False
+    assert transcode._has_unquoted_shell_syntax('ffmpeg -vf "scale=\'min(1280,iw):-2\'" -i {} {}') is False
+
+    # Pipeline fallback with single-quoted path prefix & metadata plus collision bait
+    pipe_tmpl = (
+        "ffmpeg -i 'downloads/{}' -metadata title='This Episode' "
+        "-metadata artist='Fileinfo' -f yuv4mpegpipe - | x265 -o {} -"
+    )
+    evil_src = "in'; touch pwned; echo 'x.mkv"
+    evil_dst = "encode/out$(id).mkv"
+    evil_ep = "Ep 1'; touch pwn2; echo 'Fileinfo"
+    evil_meta = "Meta'; rm -rf /; echo '$(id)"
+
+    built = transcode._build_ffmpeg_exec(
+        pipe_tmpl, evil_src, evil_dst, ep_info=evil_ep, metadata=evil_meta
+    )
+    assert isinstance(built, str)
+    # Single-quote breakout prevented and parsed tokens preserve exact untrusted values
+    tokens = shlex.split(built, posix=True)
+    assert "downloads/" + evil_src in tokens
+    assert ("title=" + evil_ep) in tokens
+    assert ("artist=" + evil_meta) in tokens
+    # No second-pass Fileinfo substitution occurred inside ep_info!
+    assert evil_meta not in evil_ep
+    # -y injected in ffmpeg segment, NOT appended after x265 -o out -
+    assert tokens[-2:] != ["-", "-y"]
+    assert "-y" in tokens[:tokens.index("|")]
+
+    # Double-quoted pipeline keeps \$ backslash escaping for CWE-78 neutralization
+    dq_pipe = 'ffmpeg -i {} -metadata title="Fileinfo" -f yuv4mpegpipe - | x265 -o {} -'
+    dq_cmd = transcode._build_ffmpeg_exec(dq_pipe, "in.mkv", "out.mkv", metadata='$(id)`pwn`')
+    assert isinstance(dq_cmd, str)
+    assert r"\$(id)" in dq_cmd

@@ -60,8 +60,9 @@ thumb2 = "thumb2.jpg"
 def _shell_safe_meta(value: str) -> str:
     """Neutralize shell metacharacters when a string command fallback is unavoidable."""
     s = str(value if value is not None else "")
-    for ch in ("\\", '"', "$", "`", ";", "|", "&", "<", ">", "\r", "\n"):
-        s = s.replace(ch, " " if ch in ("\r", "\n") else "\\" + ch)
+    s = s.replace("\x00", "").replace("\r", " ").replace("\n", " ")
+    for ch in ("\\", "'", '"', "$", "`", ";", "|", "&", "<", ">", "(", ")", "{", "}", "*", "?", "[", "]", "~", "!"):
+        s = s.replace(ch, "\\" + ch)
     return s
 
 
@@ -119,21 +120,57 @@ _SHELL_OPS = {";", "|", "||", "&", "&&", ">", ">>", "<", "<<", "(", ")"}
 
 
 def _has_unquoted_shell_syntax(tmpl: str) -> bool:
-    """Return True if template contains unquoted shell pipelines/redirections or command substitution."""
+    """Return True if template contains shell operators, redirections, subshells, or unescaped command substitution."""
     in_single = False
+    in_double = False
     i = 0
     n = len(tmpl)
     while i < n:
         ch = tmpl[i]
-        if ch == "\\" and not in_single and i + 1 < n:
-            i += 2
+        if in_single:
+            if ch == "'":
+                in_single = False
+            i += 1
             continue
-        if ch == "'":
-            in_single = not in_single
-        elif not in_single:
-            if ch == "`" or (ch == "$" and i + 1 < n and tmpl[i + 1] == "(") or ch == "\n":
+        if in_double:
+            if ch == "\\":
+                if i + 1 < n and tmpl[i + 1] in ("$", "`", '"', "\\", "\n"):
+                    i += 2
+                    continue
+                i += 1
+                continue
+            if ch == '"':
+                in_double = False
+                i += 1
+                continue
+            if ch == "`" or (ch == "$" and i + 1 < n and tmpl[i + 1] in ("(", "{")):
                 return True
+            i += 1
+            continue
+
+        # Unquoted state
+        if ch == "\\":
+            if i + 1 < n:
+                i += 2
+                continue
+            return True
+        if ch == "'":
+            in_single = True
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            i += 1
+            continue
+        if ch in ("`", ";", "|", "&", "<", ">", "(", ")", "\n", "\r"):
+            return True
+        if ch == "$" and i + 1 < n and tmpl[i + 1] in ("(", "{"):
+            return True
         i += 1
+
+    if in_single or in_double:
+        return True
+
     try:
         lex = shlex.shlex(tmpl, posix=True, punctuation_chars="();<>|&")
         lex.whitespace_split = False
@@ -159,6 +196,136 @@ def _ensure_nonblocking_ffmpeg_args(argv: list[str]) -> list[str]:
     if has_ffmpeg and "-y" not in argv and "-n" not in argv:
         return [*argv, "-y"]
     return argv
+
+
+def _quote_unquoted_shell_arg(value: str) -> str:
+    s = str(value).replace("\x00", "").replace("\r", " ").replace("\n", " ")
+    return shlex.quote(s) if os.name != "nt" else subprocess.list2cmdline([s])
+
+
+def _format_shell_placeholder_value(value: str, quote_ctx: str) -> str:
+    clean = str(value if value is not None else "").replace("\x00", "").replace("\r", " ").replace("\n", " ")
+    if quote_ctx == "single":
+        return clean.replace("'", "'\\''")
+    if quote_ctx == "double":
+        escaped = clean
+        for ch in ("\\", '"', "$", "`"):
+            escaped = escaped.replace(ch, "\\" + ch)
+        return escaped
+    return _quote_unquoted_shell_arg(clean)
+
+
+def _substitute_shell_template(
+    template: str,
+    src: str,
+    dst: str,
+    ep_info: str | None = None,
+    metadata: str | None = None,
+) -> str:
+    """Single-pass POSIX-quote-aware placeholder substitution for fallback shell commands."""
+    src_dst = (str(src), str(dst))
+    path_idx = 0
+    out_parts: list[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(template)
+
+    while i < n:
+        ctx = "single" if in_single else ("double" if in_double else "none")
+        if not in_single and not in_double and template.startswith('"""{}"""', i) and path_idx < 2:
+            out_parts.append(_format_shell_placeholder_value(src_dst[path_idx], "none"))
+            path_idx += 1
+            i += 8
+            continue
+        if template.startswith("{}", i) and path_idx < 2:
+            out_parts.append(_format_shell_placeholder_value(src_dst[path_idx], ctx))
+            path_idx += 1
+            i += 2
+            continue
+        if ep_info is not None and template.startswith("This Episode", i):
+            out_parts.append(_format_shell_placeholder_value(ep_info, ctx))
+            i += len("This Episode")
+            continue
+        if metadata is not None and template.startswith("Fileinfo", i):
+            out_parts.append(_format_shell_placeholder_value(metadata, ctx))
+            i += len("Fileinfo")
+            continue
+
+        ch = template[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            out_parts.append(ch)
+            i += 1
+        elif in_double:
+            if ch == "\\" and i + 1 < n and template[i + 1] in ("$", "`", '"', "\\", "\n"):
+                out_parts.append(template[i : i + 2])
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            out_parts.append(ch)
+            i += 1
+        else:
+            if ch == "\\" and i + 1 < n:
+                out_parts.append(template[i : i + 2])
+                i += 2
+                continue
+            if ch == "'":
+                in_single = True
+            elif ch == '"':
+                in_double = True
+            out_parts.append(ch)
+            i += 1
+
+    return "".join(out_parts)
+
+
+def _ensure_nonblocking_ffmpeg_shell(cmd: str) -> str:
+    """Inject -y inside the ffmpeg command segment when falling back to shell pipelines."""
+    seg_match = _re.match(
+        r"""^(\s*(?:(?:env|nice|ionice|chrt|taskset|nohup)\b(?:\s+(?:-\S+|\w+=\S+))*\s+)*)(['"]?(?:[^\s'"]*[/\\])?ffmpeg(?:\.exe)?['"]?)(?=\s|$)(.*)$""",
+        cmd,
+        flags=_re.IGNORECASE | _re.DOTALL,
+    )
+    if not seg_match:
+        return cmd
+    prefix, ff_tok, tail = seg_match.groups()
+    # Find end of the ffmpeg segment (first unquoted |, ;, &, or newline)
+    in_s = False
+    in_d = False
+    seg_end = len(tail)
+    idx = 0
+    while idx < len(tail):
+        c = tail[idx]
+        if in_s:
+            if c == "'":
+                in_s = False
+        elif in_d:
+            if c == "\\" and idx + 1 < len(tail) and tail[idx + 1] in ("$", "`", '"', "\\", "\n"):
+                idx += 2
+                continue
+            if c == '"':
+                in_d = False
+        else:
+            if c == "\\" and idx + 1 < len(tail):
+                idx += 2
+                continue
+            if c == "'":
+                in_s = True
+            elif c == '"':
+                in_d = True
+            elif c in ("|", ";", "&", "\n", "\r"):
+                seg_end = idx
+                break
+        idx += 1
+
+    ff_seg = tail[:seg_end]
+    rest = tail[seg_end:]
+    if _re.search(r"(?:^|\s)-[yn](?:\s|$)", ff_seg):
+        return cmd
+    return f"{prefix}{ff_tok} -y{ff_seg}{rest}"
 
 
 def _build_ffmpeg_exec(
@@ -204,47 +371,15 @@ def _build_ffmpeg_exec(
         except ValueError:
             pass
 
-    fallback_tmpl = template
-    if ep_info is not None and "This Episode" in fallback_tmpl:
-        fallback_tmpl = fallback_tmpl.replace("This Episode", _shell_safe_meta(ep_info))
-    if metadata is not None and "Fileinfo" in fallback_tmpl:
-        fallback_tmpl = fallback_tmpl.replace("Fileinfo", _shell_safe_meta(metadata))
-    built = _build_ffmpeg_cmd(fallback_tmpl, src, dst)
-    if "ffmpeg" in built.lower() and not _re.search(r"(?:^|\s)-[yn](?:\s|$)", built):
-        built = f"{built} -y"
-    return built
+    built = _substitute_shell_template(
+        template, src, dst, ep_info=ep_info, metadata=metadata
+    )
+    return _ensure_nonblocking_ffmpeg_shell(built)
 
 
 def _build_ffmpeg_cmd(template: str, src: str, dst: str) -> str:
     """Safely inject input/output paths into ffmpeg templates without str.format() failures."""
-    def _quote(val: str) -> str:
-        s = str(val)
-        return shlex.quote(s) if os.name != "nt" else subprocess.list2cmdline([s])
-
-    if '"""{}"""' in template:
-        cmd = template.replace('"""{}"""', _quote(src), 1).replace('"""{}"""', _quote(dst), 1)
-        if "{}" in cmd:
-            cmd = cmd.replace("{}", _quote(src), 1).replace("{}", _quote(dst), 1)
-        return cmd
-    out_cmd = template
-    for val in (src, dst):
-        idx = out_cmd.find("{}")
-        if idx == -1:
-            break
-        prev_ch = out_cmd[idx - 1] if idx > 0 else ""
-        next_ch = out_cmd[idx + 2] if idx + 2 < len(out_cmd) else ""
-        if prev_ch == '"' and next_ch == '"':
-            safe_val = (
-                str(val).replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
-                if os.name != "nt"
-                else str(val).replace('"', '\\"')
-            )
-        elif prev_ch == "'" and next_ch == "'":
-            safe_val = str(val).replace("'", "'\\''") if os.name != "nt" else str(val)
-        else:
-            safe_val = _quote(val)
-        out_cmd = out_cmd[:idx] + safe_val + out_cmd[idx + 2:]
-    return out_cmd
+    return _substitute_shell_template(template, src, dst)
 
 
 async def forward_(name, out, ds, mi, f, ani, n, pf, queue_id=None):

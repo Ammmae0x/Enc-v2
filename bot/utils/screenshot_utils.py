@@ -383,6 +383,7 @@ async def generate_screenshots(
     margin = 0.05 if dur < 1.0 else 0.15
     replacement_offsets = [0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 0.25, -0.25, 2.0, -2.0]
     file_counter = 0
+    completed = False
 
     try:
         for ts in target_timestamps:
@@ -440,10 +441,11 @@ async def generate_screenshots(
 
         # Strictly guarantee chronological ordering
         results.sort(key=lambda x: x[0])
+        completed = True
         return results
-    except BaseException:
-        cleanup_screenshots(results, owned_dir=folder if canon_owned_dir else None)
-        raise
+    finally:
+        if not completed:
+            cleanup_screenshots(results, owned_dir=folder if canon_owned_dir else None)
 
 
 def cleanup_screenshots(

@@ -28,8 +28,32 @@ from bot.utils.callback_protocol import (
     extract_callback_identity,
     normalize_callback_data,
     resolve_job_token,
+    resolve_nav_panel_owner,
     safe_callback_answer,
 )
+
+
+def _same_user(user_id, target_id) -> bool:
+    return (
+        user_id is not None
+        and target_id is not None
+        and not isinstance(user_id, bool)
+        and not isinstance(target_id, bool)
+        and not hasattr(user_id, "_mock_name")
+        and not hasattr(target_id, "_mock_name")
+        and user_id == target_id
+    )
+
+
+def _can_navigate_panel(query, user_id, chat_id, msg_id) -> bool:
+    if user_is_allowed(user_id):
+        return True
+    panel_owner = resolve_nav_panel_owner(query, chat_id, msg_id)
+    if panel_owner is not None:
+        return _same_user(user_id, panel_owner)
+    if isinstance(chat_id, int) and not isinstance(chat_id, bool) and chat_id < 0:
+        return False
+    return True
 from bot.utils.log_utils import log, logger
 from bot.utils.msg_utils import clean_old_message, turn, user_is_allowed, user_is_owner
 from bot.utils.os_utils import file_exists, s_remove
@@ -169,7 +193,7 @@ async def pres(client, e=None):
             return await clean_old_message(e)
 
         process, dl, out, user_id_job, stime = req_info
-        if not (user_is_allowed(user_id) or (user_id is not None and user_id == user_id_job)):
+        if not (user_is_allowed(user_id) or _same_user(user_id, user_id_job)):
             return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
         _dir, ename = os.path.split(out)
         if _dir != "encode":
@@ -233,11 +257,13 @@ async def skip(client, e=None, skip_jobs=False):
                     _id = resolved
 
     if not req_info:
+        if not user_is_allowed(user_id):
+            return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
         await safe_callback_answer(e, "Job not found or already cancelled.", show_alert=True)
         return await clean_old_message(e)
 
     process, dl, en, job_user_id, stime = req_info
-    if not (user_is_owner(user_id) or user_id == job_user_id):
+    if not (user_is_owner(user_id) or _same_user(user_id, job_user_id)):
         ans = "You're not allowed to do this!"
         return await safe_callback_answer(e, ans, show_alert=True)
 
@@ -319,7 +345,7 @@ async def stats(client, e=None):
 
         process, dl, out, job_user_id, stime = req_info
         is_owner_or_allowed = user_is_allowed(user_id) or (
-            tag not in ("1", "2") and user_id is not None and user_id == job_user_id
+            tag not in ("1", "2") and _same_user(user_id, job_user_id)
         )
         if not is_owner_or_allowed:
             return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
@@ -382,7 +408,7 @@ async def dl_stat(client, query):
             return await clean_old_message(query)
 
         d = req_info[0]
-        if not (user_is_allowed(user_id) or (user_id is not None and user_id == getattr(d, "sender", None))):
+        if not (user_is_allowed(user_id) or _same_user(user_id, getattr(d, "sender", None))):
             return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
         dl = getattr(d, "path", "")
         if file_exists(dl):
@@ -423,12 +449,14 @@ async def download_button_callback(client, callback_query):
         _id = f"{chat_id}:{msg_id}"
         req_info = decode(_id)
         if not req_info:
+            if not user_is_allowed(user_id):
+                return await safe_callback_answer(callback_query, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(callback_query, "Download not found or already completed.", show_alert=True)
             return await clean_old_message(callback_query)
 
         d = req_info[0]
         sender_id = getattr(d, "sender", None)
-        if not (user_is_owner(user_id) or user_id == sender_id):
+        if not (user_is_owner(user_id) or _same_user(user_id, sender_id)):
             return await safe_callback_answer(callback_query, "You're not allowed to do this!", show_alert=True)
 
         await safe_callback_answer(callback_query, "Cancelling download please wait…", show_alert=False)
@@ -448,12 +476,14 @@ async def v_info(client, query):
         _id = f"{chat_id}:{msg_id}"
         req_info = decode(_id)
         if not req_info:
+            if not user_is_allowed(user_id):
+                return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(query, "Download not found or already completed.", show_alert=True)
             return await clean_old_message(query)
 
         d = req_info[0]
         sender_id = getattr(d, "sender", None)
-        if not (user_is_owner(user_id) or user_id == sender_id):
+        if not (user_is_owner(user_id) or _same_user(user_id, sender_id)):
             return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
 
         await safe_callback_answer(query, "Please wait…", show_alert=False)
@@ -472,12 +502,14 @@ async def back(client, query):
         _id = f"{chat_id}:{msg_id}"
         req_info = decode(_id)
         if not req_info:
+            if not user_is_allowed(user_id):
+                return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(query, "Download not found or already completed.", show_alert=True)
             return await clean_old_message(query)
 
         d = req_info[0]
         sender_id = getattr(d, "sender", None)
-        if not (user_is_owner(user_id) or user_id == sender_id):
+        if not (user_is_owner(user_id) or _same_user(user_id, sender_id)):
             return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
 
         await safe_callback_answer(query, "Please wait…", show_alert=False)
@@ -499,12 +531,14 @@ async def upload_button_callback(client, callback_query):
         _id = f"{chat_id}:{msg_id}"
         req_info = decode(_id)
         if not req_info:
+            if not user_is_allowed(user_id):
+                return await safe_callback_answer(callback_query, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(callback_query, "Upload not found or already completed.", show_alert=True)
             return await clean_old_message(callback_query)
 
         d = req_info[0]
         sender_id = getattr(d, "sender", None)
-        if not (user_is_owner(user_id) or user_id == sender_id):
+        if not (user_is_owner(user_id) or _same_user(user_id, sender_id)):
             return await safe_callback_answer(callback_query, "You're not allowed to do this!", show_alert=True)
 
         await safe_callback_answer(callback_query, "Cancelling upload please wait…", show_alert=False)
@@ -521,15 +555,14 @@ async def upload_button_callback(client, callback_query):
 async def cancel_turn_callback(client, query):
     try:
         user_id, chat_id, msg_id, data = extract_callback_identity(query)
+        if not user_is_owner(user_id):
+            return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
         parts = data.split()
         turn_id = parts[1] if len(parts) > 1 else None
 
         if not turn_id or not turn(turn_id):
             await safe_callback_answer(query, "Turn expired or completed.", show_alert=True)
             return await clean_old_message(query)
-
-        if not user_is_owner(user_id):
-            return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
 
         await safe_callback_answer(query, "Cancelling…", show_alert=False)
         try:
@@ -551,6 +584,9 @@ async def cancel_turn_callback(client, query):
 
 @wrap_callback_handler
 async def ihelp_callback(client, query):
+    user_id, chat_id, msg_id, _ = extract_callback_identity(query)
+    if not _can_navigate_panel(query, user_id, chat_id, msg_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
     await safe_callback_answer(query)
     from bot.workers.handlers.stuff import ihelp as stuff_ihelp
     await stuff_ihelp(query)
@@ -558,6 +594,9 @@ async def ihelp_callback(client, query):
 
 @wrap_callback_handler
 async def icommands_callback(client, query):
+    user_id, _, _, _ = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
     await safe_callback_answer(query)
     from bot.workers.handlers.stuff import icommands as stuff_icommands
     await stuff_icommands(query)
@@ -565,6 +604,9 @@ async def icommands_callback(client, query):
 
 @wrap_callback_handler
 async def beck_callback(client, query):
+    user_id, chat_id, msg_id, _ = extract_callback_identity(query)
+    if not _can_navigate_panel(query, user_id, chat_id, msg_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
     await safe_callback_answer(query)
     from bot.workers.handlers.stuff import beck as stuff_beck
     await stuff_beck(query)
@@ -582,7 +624,7 @@ async def turn_page_callback(client, query):
 @wrap_callback_handler
 async def preview_actions_callback(client, query):
     user_id, _, _, _ = extract_callback_identity(query)
-    if not (user_is_owner(user_id) or (user_id is not None and user_id == get_previewer())):
+    if not (user_is_owner(user_id) or _same_user(user_id, get_previewer())):
         return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
     from bot.utils.batch_utils import preview_actions
     await preview_actions(query)

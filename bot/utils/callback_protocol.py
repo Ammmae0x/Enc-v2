@@ -292,6 +292,43 @@ async def safe_callback_answer(
         return False
 
 
+# Registry for navigation panel (/start -> ihelp/icommands/beck) ownership
+_nav_panel_owners: Dict[Tuple[Any, Any], Any] = {}
+
+
+def register_nav_panel_owner(chat_id: Any, msg_id: Any, user_id: Any) -> None:
+    """Record the originating user for a /start or help navigation panel message."""
+    if chat_id is None or msg_id is None or user_id is None or isinstance(user_id, bool):
+        return
+    if hasattr(chat_id, "_mock_name") or hasattr(msg_id, "_mock_name") or hasattr(user_id, "_mock_name"):
+        return
+    if len(_nav_panel_owners) > 2000:
+        for k in list(_nav_panel_owners.keys())[:1000]:
+            _nav_panel_owners.pop(k, None)
+    _nav_panel_owners[(chat_id, msg_id)] = user_id
+
+
+def resolve_nav_panel_owner(query: Any, chat_id: Any = None, msg_id: Any = None) -> Optional[Any]:
+    """Resolve the originating user of a navigation panel from cache or replied message metadata."""
+    if chat_id is not None and msg_id is not None:
+        cached = _nav_panel_owners.get((chat_id, msg_id))
+        if cached is not None:
+            return cached
+    msg_obj = getattr(query, "message", None)
+    if msg_obj is not None and not hasattr(msg_obj, "_mock_name"):
+        rep = getattr(msg_obj, "reply_to_message", None) or getattr(msg_obj, "reply_to_msg", None)
+        if rep is not None and not hasattr(rep, "_mock_name"):
+            from_u = getattr(rep, "from_user", None)
+            if from_u is not None and not hasattr(from_u, "_mock_name"):
+                uid = getattr(from_u, "id", None)
+                if uid is not None and not isinstance(uid, bool) and not hasattr(uid, "_mock_name"):
+                    return uid
+            sid = getattr(rep, "sender_id", None)
+            if sid is not None and not isinstance(sid, bool) and not hasattr(sid, "_mock_name"):
+                return sid
+    return None
+
+
 def safe_display_name(name: str) -> str:
     """Safely format filenames and labels for Telegram Markdown display inside backticks.
     

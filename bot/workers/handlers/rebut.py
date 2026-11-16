@@ -1039,6 +1039,8 @@ async def en_list(event, args, client):
 
     *Will fail if the same torrent link is being in use by qbittorrent in bot.
     """
+    if not user_is_allowed(event.sender_id):
+        return await try_delete(event)
     try:
         if not (is_url(args) or is_magnet(args)):
             return await event.reply(

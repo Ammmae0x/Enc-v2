@@ -62,6 +62,11 @@ async def listqueue(event, args, client, deletable=True):
        Not live (Doesn't reflect changes to actual queue)
        for additional help send without additional arguments
     """
+    if deletable:
+        if not user_is_allowed(event.sender_id):
+            return await try_delete(event)
+        if event.is_channel and not event.is_group:
+            return
     if args:
         or_args = args
         flag, args = get_args(
@@ -76,11 +81,6 @@ async def listqueue(event, args, client, deletable=True):
                 return await event.reply(f"`{listqueuep.__doc__}`")
             return await listqueuep(event, or_args, client)
         return await event.reply(f"Unknown args: {args}")
-    if deletable:
-        if not user_is_allowed(event.sender_id):
-            return await try_delete(event)
-        if event.is_channel and not event.is_group:
-            return
     queue = get_queue()
     empty_queue_msg = "`I'm as free as a bird 🦅`"
     lst_queue_msg = "`Listing queue pls wait…`"

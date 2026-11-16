@@ -16,7 +16,7 @@ from bot.others.exceptions import ArgumentParserError
 from .bot_utils import get_pause_status, gfn, is_url, sync_to_async, track_background_task
 from .log_utils import log, logger
 from .os_utils import s_remove
-from .tg_gate import tg_gate
+from .tg_gate import _extract_inner_message, _is_callback_query, tg_gate
 
 _user_cache = {}
 
@@ -79,29 +79,42 @@ def extract_chat_id(message, fallback=None):
             if direct_cid is not None:
                 return direct_cid
 
+            inner = _extract_inner_message(message)
+            if inner is not None:
+                return extract_chat_id(inner, fallback=fallback)
+
     return _to_valid_id(fallback)
 
 
 def extract_message_id(message, fallback=None):
     """
-    Extracts the canonical integer message ID from a Telegram Message object.
+    Extracts the canonical integer message ID from a Telegram Message or CallbackQuery object.
     Resolution order:
-      1. message.id (Pyrogram / wzgram / Telethon Message.id)
-      2. message.message_id (CallbackQuery / dict-like / legacy)
-      3. fallback (if valid non-zero integer or convertible string)
+      1. message.message (nested Message on CallbackQuery, excluding Telethon str .message)
+      2. message.message_id (Telethon CallbackQuery.Event / dict-like / legacy)
+      3. message.id (Pyrogram / wzgram / Telethon Message.id; skipped for CallbackQuery where .id is query_id)
+      4. fallback (if valid non-zero integer or convertible string)
     """
     if message is not None:
         if isinstance(message, dict):
-            m_id = _to_valid_id(message.get("id") or message.get("message_id"))
+            m_id = _to_valid_id(message.get("message_id") or message.get("id"))
             if m_id is not None:
                 return m_id
         else:
-            m_id = _to_valid_id(getattr(message, "id", None))
-            if m_id is not None:
-                return m_id
+            inner = _extract_inner_message(message)
+            if inner is not None:
+                m_id = _to_valid_id(getattr(inner, "message_id", None)) or _to_valid_id(
+                    getattr(inner, "id", None)
+                )
+                if m_id is not None:
+                    return m_id
             m_id = _to_valid_id(getattr(message, "message_id", None))
             if m_id is not None:
                 return m_id
+            if not _is_callback_query(message):
+                m_id = _to_valid_id(getattr(message, "id", None))
+                if m_id is not None:
+                    return m_id
 
     return _to_valid_id(fallback)
 
@@ -470,15 +483,23 @@ async def edit_message(message, text: str, buttons=None, **kwargs):
     if not message:
         return None
     try:
+        is_cb = _is_callback_query(message)
+        min_interval = kwargs.pop(
+            "min_interval",
+            0.0 if is_cb else getattr(conf, "TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL", 30.0),
+        )
+        force = kwargs.pop("force", is_cb)
+        priority = kwargs.pop(
+            "priority",
+            tg_gate.PRIORITY_HIGH if is_cb else tg_gate.PRIORITY_NORMAL,
+        )
         return await tg_gate.safe_edit_message(
             message,
             text,
             buttons=buttons,
-            min_interval=kwargs.pop(
-                "min_interval",
-                getattr(conf, "TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL", 30.0),
-            ),
-            priority=kwargs.pop("priority", tg_gate.PRIORITY_NORMAL),
+            min_interval=min_interval,
+            force=force,
+            priority=priority,
             **kwargs,
         )
     except Exception as _exc:

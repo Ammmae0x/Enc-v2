@@ -3,6 +3,7 @@ import os
 import shutil
 import signal
 import time
+from collections import OrderedDict
 from pathlib import Path
 
 import psutil
@@ -57,12 +58,72 @@ def _can_navigate_panel(query, user_id, chat_id, msg_id) -> bool:
 from bot.utils.log_utils import log, logger
 from bot.utils.msg_utils import clean_old_message, turn, user_is_allowed, user_is_owner
 from bot.utils.os_utils import file_exists, s_remove
-from bot.utils.tg_gate import tg_gate
+from bot.utils.tg_gate import _has_real_attr, tg_gate
 from bot.workers.encoders.encode import get_active_encoder
 
-# Track handled callback query IDs to distinguish handled vs unhandled updates in the fallback probe
-_handled_query_ids = set()
+# Track handled callback query IDs in insertion order to distinguish handled vs unhandled updates
+_handled_query_ids: "OrderedDict[object, None]" = OrderedDict()
+_recent_client_callbacks: "OrderedDict[tuple, tuple]" = OrderedDict()
 _handlers_registered = False
+
+
+def _extract_query_id(query):
+    if query is None:
+        return None
+    for attr in ("id", "query_id"):
+        val = getattr(query, attr, None)
+        if val is not None and not isinstance(val, bool) and not (
+            hasattr(val, "_mock_name") or hasattr(val, "_spec_class")
+        ):
+            return val
+    q_inner = getattr(query, "query", None)
+    if q_inner is not None and not (hasattr(q_inner, "_mock_name") or hasattr(q_inner, "_spec_class")):
+        val = getattr(q_inner, "query_id", None)
+        if val is not None and not isinstance(val, bool) and not (
+            hasattr(val, "_mock_name") or hasattr(val, "_spec_class")
+        ):
+            return val
+    return None
+
+
+def _is_telethon_query(query) -> bool:
+    if query is None:
+        return False
+    mod = getattr(type(query), "__module__", "") or ""
+    if "telethon" in mod.lower():
+        return True
+    return _has_real_attr(query, "query") and _has_real_attr(query, "sender_id")
+
+
+def _mark_query_handled(query) -> None:
+    if query is None:
+        return
+    try:
+        setattr(query, "_callback_handled", True)
+    except Exception:
+        pass
+    q_id = _extract_query_id(query)
+    if q_id is not None:
+        for key in (q_id, str(q_id)):
+            _handled_query_ids[key] = None
+            _handled_query_ids.move_to_end(key)
+        while len(_handled_query_ids) > 1000:
+            _handled_query_ids.popitem(last=False)
+
+
+def _is_query_handled(query) -> bool:
+    if query is None:
+        return False
+    try:
+        inst_dict = object.__getattribute__(query, "__dict__")
+        if inst_dict.get("_callback_handled") is True:
+            return True
+    except AttributeError:
+        pass
+    q_id = _extract_query_id(query)
+    if q_id is not None and (q_id in _handled_query_ids or str(q_id) in _handled_query_ids):
+        return True
+    return False
 
 
 def wrap_callback_handler(handler_func, handler_name=None):
@@ -91,14 +152,33 @@ def wrap_callback_handler(handler_func, handler_name=None):
             actual_query = kwargs.get("query") or kwargs.get("e")
             extra_args = ()
 
-        q_id = getattr(actual_query, "id", None) or getattr(actual_query, "query_id", None)
-        if q_id is not None:
-            _handled_query_ids.add(q_id)
-            if len(_handled_query_ids) > 1000:
-                for k in list(_handled_query_ids)[:500]:
-                    _handled_query_ids.discard(k)
-
         user_id, chat_id, msg_id, data = extract_callback_identity(actual_query)
+
+        # Deduplicate dual-client MTProto delivery when both Telethon and Pyrogram receive the same 64-bit query_id
+        q_id = _extract_query_id(actual_query)
+        is_tele_q = _is_telethon_query(actual_query)
+        if q_id is not None:
+            try:
+                q_num = int(q_id)
+            except (ValueError, TypeError):
+                q_num = None
+            if q_num is not None and abs(q_num) > (1 << 32):
+                dedup_key = (str(q_num), data, chat_id, msg_id)
+                now_mono = time.monotonic()
+                prev = _recent_client_callbacks.get(dedup_key)
+                if prev is not None and (now_mono - prev[0]) < 5.0 and prev[1] != is_tele_q:
+                    _mark_query_handled(actual_query)
+                    LOGS.debug(
+                        f"[CALLBACK DEDUP] Skipping duplicate dual-client update data={data} q_id={q_num}"
+                    )
+                    return None
+                _recent_client_callbacks[dedup_key] = (now_mono, is_tele_q)
+                _recent_client_callbacks.move_to_end(dedup_key)
+                while len(_recent_client_callbacks) > 1000:
+                    _recent_client_callbacks.popitem(last=False)
+
+        _mark_query_handled(actual_query)
+
         client_name = getattr(actual_client, "__class__", type(actual_client)).__name__ if actual_client else "UnknownClient"
 
         LOGS.info(
@@ -685,9 +765,13 @@ async def preview_actions_callback(client, query):
 #######! FALLBACK PROBE !#######
 
 
+@wrap_callback_handler
+async def noop_callback(client, query):
+    await safe_callback_answer(query)
+
+
 async def fallback_callback_handler(client, query):
-    q_id = getattr(query, "id", None) or getattr(query, "query_id", None)
-    if q_id is not None and q_id in _handled_query_ids:
+    if _is_query_handled(query):
         return
 
     user_id, chat_id, msg_id, data = extract_callback_identity(query)
@@ -704,48 +788,65 @@ async def fallback_callback_handler(client, query):
 #######! REGISTRATION & TELETHON DISPATCHER !#######
 
 
+def _resolve_callback_handler(data: str):
+    if data.startswith("stats"):
+        return stats
+    if data.startswith("pres"):
+        return pres
+    if data.startswith("jskip"):
+        return skip_jobs
+    if data.startswith("skip"):
+        return skip
+    if data.startswith("epause"):
+        return epause_callback
+    if data.startswith("eresume"):
+        return eresume_callback
+    if data.startswith("cancel_download"):
+        return download_button_callback
+    if data.startswith("dl_info"):
+        return v_info
+    if data.startswith("back"):
+        return back
+    if data.startswith("more"):
+        return dl_stat
+    if data.startswith("cancel_upload"):
+        return upload_button_callback
+    if data.startswith(("cancel_turn", "cancel_dl")):
+        return cancel_turn_callback
+    if data == "ihelp":
+        return ihelp_callback
+    if data == "icommands":
+        return icommands_callback
+    if data == "beck":
+        return beck_callback
+    if data.startswith("status"):
+        return turn_page_callback
+    if data.startswith("preview"):
+        return preview_actions_callback
+    if data == "noop":
+        return noop_callback
+    return None
+
+
+async def overflow_callback_router(client, query):
+    """Resolve cbo_* aliased callbacks in Pyrogram Group 0 before falling through to Group 99."""
+    data = normalize_callback_data(getattr(query, "data", b""))
+    handler = _resolve_callback_handler(data)
+    if handler is not None and handler is not overflow_callback_router:
+        return await handler(client, query)
+    return None
+
+
 async def dispatch_telethon_callback(e):
     """
     Bridge callback queries received on Telethon to the unified callback dispatcher.
     Ensures complete coverage regardless of which MTProto connection receives the update.
     """
     data = normalize_callback_data(getattr(e, "data", b""))
-    if data.startswith("stats"):
-        return await stats(pyro, e)
-    elif data.startswith("pres"):
-        return await pres(pyro, e)
-    elif data.startswith("jskip"):
-        return await skip_jobs(pyro, e)
-    elif data.startswith("skip"):
-        return await skip(pyro, e)
-    elif data.startswith("epause"):
-        return await epause_callback(pyro, e)
-    elif data.startswith("eresume"):
-        return await eresume_callback(pyro, e)
-    elif data.startswith("cancel_download"):
-        return await download_button_callback(pyro, e)
-    elif data.startswith("dl_info"):
-        return await v_info(pyro, e)
-    elif data.startswith("back"):
-        return await back(pyro, e)
-    elif data.startswith("more"):
-        return await dl_stat(pyro, e)
-    elif data.startswith("cancel_upload"):
-        return await upload_button_callback(pyro, e)
-    elif data.startswith(("cancel_turn", "cancel_dl")):
-        return await cancel_turn_callback(pyro, e)
-    elif data == "ihelp":
-        return await ihelp_callback(pyro, e)
-    elif data == "icommands":
-        return await icommands_callback(pyro, e)
-    elif data == "beck":
-        return await beck_callback(pyro, e)
-    elif data.startswith("status"):
-        return await turn_page_callback(pyro, e)
-    elif data.startswith("preview"):
-        return await preview_actions_callback(pyro, e)
-    else:
-        return await fallback_callback_handler(pyro, e)
+    handler = _resolve_callback_handler(data)
+    if handler is not None:
+        return await handler(pyro, e)
+    return await fallback_callback_handler(pyro, e)
 
 
 def register_authoritative_callback_handlers(client):
@@ -784,6 +885,8 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(beck_callback, filters=regex(r"^beck$")), group=0)
     client.add_handler(CallbackQueryHandler(turn_page_callback, filters=regex(r"^status")), group=0)
     client.add_handler(CallbackQueryHandler(preview_actions_callback, filters=regex(r"^preview")), group=0)
+    client.add_handler(CallbackQueryHandler(noop_callback, filters=regex(r"^noop$")), group=0)
+    client.add_handler(CallbackQueryHandler(overflow_callback_router, filters=regex(r"^cbo_")), group=0)
 
     # Group 99: Low-priority fallback probe
     client.add_handler(CallbackQueryHandler(fallback_callback_handler), group=99)
@@ -793,7 +896,7 @@ def get_callback_registry():
     client_name = f"{getattr(type(pyro), '__module__', 'pyrogram')}.{getattr(type(pyro), '__name__', 'Client')} (pyro)"
     return {
         "authoritative_client": client_name,
-        "callback_handlers": 18,
+        "callback_handlers": 20,
         "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume"],
         "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
         "upload_handlers": ["cancel_upload"],
@@ -801,6 +904,7 @@ def get_callback_registry():
         "navigation_handlers": ["ihelp", "icommands", "beck"],
         "queue_handlers": ["status"],
         "batch_handlers": ["preview"],
+        "utility_handlers": ["cbo_", "noop"],
         "fallback_handler": "fallback_callback_handler (group=99)",
     }
 

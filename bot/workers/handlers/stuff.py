@@ -22,7 +22,7 @@ from bot.utils.msg_utils import (
     user_is_owner,
 )
 from bot.utils.os_utils import file_exists
-from bot.utils.tg_gate import tg_gate
+from bot.utils.tg_gate import _has_real_attr, tg_gate
 
 
 async def up(event, args, client):
@@ -35,10 +35,15 @@ async def up(event, args, client):
     ims = (st - ist).microseconds / 1000
     msg1 = "**Pong! ——** `{}`__ms__"
     st = dt.now()
-    await edit_message(msg, msg1.format(ims))
+    await edit_message(msg, msg1.format(ims), force=True, min_interval=0.0)
     ed = dt.now()
     ms = (ed - st).microseconds / 1000
-    await edit_message(msg, f"1. {msg1.format(ims)}\n2. {msg1.format(ms)}")
+    await edit_message(
+        msg,
+        f"1. {msg1.format(ims)}\n2. {msg1.format(ms)}",
+        force=True,
+        min_interval=0.0,
+    )
 
 
 async def status(event, args, client):
@@ -181,18 +186,29 @@ async def ihelp(event):
             else ""
         ),
         buttons=buttons,
+        force=True,
+        min_interval=0.0,
     )
 
 
 async def beck(event):
-    sender = getattr(getattr(event, "query", None), "user_id", None) or getattr(event, "sender_id", None)
-    sender_obj = getattr(event, "sender", None)
+    sender, _, _, _ = extract_callback_identity(event)
+    if sender is None:
+        sender = getattr(getattr(event, "query", None), "user_id", None) or getattr(
+            event, "sender_id", None
+        )
+    from_user = getattr(event, "from_user", None) if _has_real_attr(event, "from_user") else None
+    sender_attr = getattr(event, "sender", None) if _has_real_attr(event, "sender") else None
+    sender_obj = from_user or sender_attr
     if sender_obj is None and hasattr(event, "get_sender"):
         try:
             sender_obj = await event.get_sender()
         except Exception:
             sender_obj = None
-    sender_name = getattr(sender_obj, "first_name", None) or str(sender or "User")
+    raw_name = getattr(sender_obj, "first_name", None) if sender_obj is not None else None
+    if not isinstance(raw_name, str) or not raw_name:
+        raw_name = None
+    sender_name = raw_name or str(sender or "User")
     currentTime = tf(time.time() - botStartTime)
     msg = ""
     msg1 = f"Hi `{sender_name}`\n"
@@ -234,6 +250,8 @@ async def beck(event):
             ],
             [Button.url("Fork Maintainer", url="t.me/Col_serra")],
         ],
+        force=True,
+        min_interval=0.0,
     )
 
 
@@ -387,5 +405,7 @@ help{s} - same as start`
 
 All above commands accept '-h' / '--help' arguments to get more detailed help about each command.
         """,
-        buttons=[Button.inline("🔙 Back", data="ihelp")],
+        buttons=[[Button.inline("🔙 Back", data="ihelp")]],
+        force=True,
+        min_interval=0.0,
     )

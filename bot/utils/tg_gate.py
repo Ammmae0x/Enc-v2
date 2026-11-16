@@ -98,32 +98,147 @@ def _categorize_method(func: Any, method_name: Optional[str] = None) -> str:
 
 
 def _safe_int(val: Any) -> Optional[int]:
-    if val is None:
+    if val is None or isinstance(val, bool):
+        return None
+    if hasattr(val, "_mock_name") or hasattr(val, "_spec_class"):
         return None
     try:
-        return int(val)
+        res = int(val)
+        return res if res != 0 else None
     except (ValueError, TypeError):
         return None
+
+
+def _has_real_attr(obj: Any, name: str) -> bool:
+    """Return True if obj defines attribute statically or in instance dict (ignores dynamic MagicMock attrs)."""
+    if obj is None:
+        return False
+    if hasattr(type(obj), name):
+        return True
+    try:
+        inst_dict = object.__getattribute__(obj, "__dict__")
+    except AttributeError:
+        return hasattr(obj, name)
+    if name in inst_dict:
+        return True
+    if "_mock_methods" in inst_dict:
+        return name in (inst_dict["_mock_methods"] or ())
+    return hasattr(obj, name)
+
+
+def _is_callback_query(obj: Any) -> bool:
+    """Return True when obj represents a Pyrogram, wzgram, or Telethon CallbackQuery."""
+    if obj is None:
+        return False
+    mod = getattr(type(obj), "__module__", "")
+    mod_lower = mod.lower() if isinstance(mod, str) else ""
+    cls_name = getattr(type(obj), "__name__", "")
+    if "telethon.events.callbackquery" in mod_lower:
+        return True
+    if "telethon.events.newmessage" in mod_lower:
+        return False
+    if ("pyrogram" in mod_lower or "wzgram" in mod_lower) and cls_name == "CallbackQuery":
+        return True
+    if ("pyrogram" in mod_lower or "wzgram" in mod_lower) and cls_name == "Message":
+        return False
+    try:
+        inst_dict = object.__getattribute__(obj, "__dict__")
+    except AttributeError:
+        inst_dict = {}
+    spec_cls = inst_dict.get("_spec_class")
+    if spec_cls is not None:
+        spec_mod = getattr(spec_cls, "__module__", "") or ""
+        spec_name = getattr(spec_cls, "__name__", "")
+        if spec_name == "CallbackQuery" and any(k in spec_mod.lower() for k in ("pyrogram", "wzgram", "telethon")):
+            return True
+        if spec_name == "Message":
+            return False
+
+    if _has_real_attr(obj, "edit_message_text") or _has_real_attr(obj, "chat_instance"):
+        return True
+    if _has_real_attr(obj, "data") and any(
+        _has_real_attr(obj, k) for k in ("answer", "from_user", "query", "message", "message_id")
+    ):
+        return True
+    if _has_real_attr(obj, "query") and _has_real_attr(obj, "answer"):
+        return True
+    if _has_real_attr(obj, "answer") and _has_real_attr(obj, "message"):
+        try:
+            inner = getattr(obj, "message", None)
+        except AttributeError:
+            inner = None
+        if inner is not None and not isinstance(inner, (str, bytes)) and not (
+            (hasattr(inner, "_mock_name") or hasattr(inner, "_spec_class"))
+            and not _has_real_attr(inner, "id")
+            and not _has_real_attr(inner, "chat")
+        ):
+            return True
+    return False
+
+
+def _extract_inner_message(obj: Any) -> Any:
+    """Return nested CallbackQuery.message when present and non-scalar (never Telethon str .message)."""
+    if obj is None or not _has_real_attr(obj, "message"):
+        return None
+    try:
+        inner = getattr(obj, "message", None)
+    except AttributeError:
+        return None
+    if inner is None or isinstance(inner, (str, bytes)) or inner is obj:
+        return None
+    if (hasattr(inner, "_mock_name") or hasattr(inner, "_spec_class")) and not any(
+        _has_real_attr(inner, k) for k in ("chat", "chat_id", "id", "message_id", "edit", "edit_text")
+    ):
+        return None
+    return inner
+
+
+def _extract_target_key_ids(obj: Any) -> Tuple[Optional[int], Optional[int]]:
+    """Extract canonical (chat_id, message_id) from a Message or CallbackQuery without confusing query_id for msg_id."""
+    if obj is None:
+        return None, None
+
+    inner = _extract_inner_message(obj)
+    is_cb = _is_callback_query(obj)
+    chat_id = None
+    msg_id = None
+
+    if inner is not None:
+        chat_obj = getattr(inner, "chat", None)
+        chat_id = (
+            _safe_int(getattr(chat_obj, "id", None))
+            or _safe_int(chat_obj)
+            or _safe_int(getattr(inner, "chat_id", None))
+        )
+        msg_id = _safe_int(getattr(inner, "message_id", None)) or _safe_int(getattr(inner, "id", None))
+
+    if chat_id is None:
+        chat_obj = getattr(obj, "chat", None)
+        chat_id = (
+            _safe_int(getattr(chat_obj, "id", None))
+            or _safe_int(chat_obj)
+            or _safe_int(getattr(obj, "chat_id", None))
+        )
+
+    if msg_id is None:
+        msg_id = _safe_int(getattr(obj, "message_id", None))
+        if msg_id is None and not is_cb:
+            msg_id = _safe_int(getattr(obj, "id", None))
+
+    return chat_id, msg_id
 
 
 def _resolve_target(func: Any, args: tuple, kwargs: dict) -> Tuple[Optional[int], Optional[int]]:
     """Attempt to extract chat_id and message_id from callable target, args, or kwargs."""
     target_obj = getattr(func, "__self__", None)
-    chat_id = None
-    msg_id = None
-    if target_obj is not None:
-        chat_id = getattr(target_obj, "chat_id", None) or getattr(getattr(target_obj, "chat", None), "id", None)
-        msg_id = getattr(target_obj, "id", None) or getattr(target_obj, "message_id", None)
-        if (chat_id is None or msg_id is None) and hasattr(target_obj, "message") and target_obj.message:
-            chat_id = getattr(getattr(target_obj.message, "chat", None), "id", None) or chat_id
-            msg_id = getattr(target_obj.message, "id", None) or msg_id
+    chat_id, msg_id = _extract_target_key_ids(target_obj)
     if chat_id is None:
-        chat_id = kwargs.get("chat_id")
+        chat_id = _safe_int(kwargs.get("chat_id"))
     if msg_id is None:
-        msg_id = kwargs.get("message_id") or kwargs.get("ids") or kwargs.get("id")
+        msg_id = _safe_int(kwargs.get("message_id") or kwargs.get("ids") or kwargs.get("id"))
     if chat_id is None and len(args) > 0:
-        chat_id = args[0]
-    return _safe_int(chat_id), _safe_int(msg_id)
+        chat_id = _safe_int(args[0])
+    return chat_id, msg_id
 
 
 def _is_telethon_callable(func: Any) -> bool:
@@ -142,23 +257,6 @@ def _is_telethon_callable(func: Any) -> bool:
         if isinstance(obj_mod, str) and "telethon" in obj_mod.lower():
             return True
     return False
-
-
-def _has_real_attr(obj: Any, name: str) -> bool:
-    """Return True if obj defines attribute statically or in instance dict (ignores dynamic MagicMock attrs)."""
-    if obj is None:
-        return False
-    if hasattr(type(obj), name):
-        return True
-    try:
-        inst_dict = object.__getattribute__(obj, "__dict__")
-    except AttributeError:
-        return hasattr(obj, name)
-    if name in inst_dict:
-        return True
-    if "_mock_methods" in inst_dict:
-        return name in (inst_dict["_mock_methods"] or ())
-    return hasattr(obj, name)
 
 
 def _has_pyrogram_client_or_chat(message: Any) -> bool:
@@ -204,7 +302,11 @@ def _is_telethon_message(message: Any) -> bool:
                 return True
     if _has_pyrogram_client_or_chat(message):
         return False
-    if _has_real_attr(message, "edit") and not _has_real_attr(message, "edit_text"):
+    if (
+        _has_real_attr(message, "edit")
+        and not _has_real_attr(message, "edit_text")
+        and not _has_real_attr(message, "edit_message_text")
+    ):
         return True
     return False
 
@@ -219,7 +321,14 @@ def _is_pyrogram_message(message: Any) -> bool:
         return True
     if _has_pyrogram_client_or_chat(message):
         return True
-    return _has_real_attr(message, "edit_text")
+    if _has_real_attr(message, "edit_text") or _has_real_attr(message, "edit_message_text"):
+        return True
+    if _has_real_attr(message, "from_user") and _has_real_attr(message, "data") and not _has_real_attr(message, "query"):
+        return True
+    inner = _extract_inner_message(message)
+    if inner is not None and _is_pyrogram_message(inner):
+        return True
+    return False
 
 
 def _has_pyrogram_buttons(buttons: Any) -> bool:
@@ -715,10 +824,9 @@ class TelegramProgressPublisher:
         if job_id:
             return str(job_id)
         if message:
-            c_id = getattr(message, "chat_id", None) or getattr(getattr(message, "chat", None), "id", None)
-            m_id = getattr(message, "id", None) or getattr(message, "message_id", None)
+            c_id, m_id = _extract_target_key_ids(message)
             if c_id is not None and m_id is not None:
-                return (_safe_int(c_id), _safe_int(m_id))
+                return (c_id, m_id)
             return id(message)
         return "default"
 
@@ -946,6 +1054,54 @@ class TelegramProgressPublisher:
                 st["delayed_task"].cancel()
         self._states.clear()
         self._cancelled_keys.clear()
+
+
+def _resolve_edit_callable(message: Any) -> Any:
+    """Resolve the edit method on a Message or CallbackQuery across Telethon and Pyrogram/wzgram."""
+    inner_msg = _extract_inner_message(message)
+    if inner_msg is not None and (
+        _is_callback_query(message)
+        or not (
+            getattr(message, "edit", None)
+            or getattr(message, "edit_text", None)
+            or getattr(message, "edit_message_text", None)
+        )
+    ):
+        try:
+            inst_dict = object.__getattribute__(message, "__dict__")
+        except AttributeError:
+            inst_dict = {}
+        for attr in ("edit", "edit_text", "edit_message_text"):
+            if inst_dict.get(attr) is not None:
+                return inst_dict[attr]
+
+        try:
+            inner_dict = object.__getattribute__(inner_msg, "__dict__")
+        except AttributeError:
+            inner_dict = {}
+        inner_has_explicit_edit = any(inner_dict.get(attr) is not None for attr in ("edit", "edit_text"))
+        try:
+            inner_has_client = getattr(inner_msg, "_client", None) is not None or getattr(inner_msg, "client", None) is not None
+        except AttributeError:
+            inner_has_client = getattr(inner_msg, "_client", None) is not None
+        try:
+            outer_has_client = getattr(message, "_client", None) is not None or getattr(message, "client", None) is not None
+        except AttributeError:
+            outer_has_client = getattr(message, "_client", None) is not None
+        if inner_has_explicit_edit or inner_has_client or not outer_has_client:
+            inner_edit = (
+                getattr(inner_msg, "edit", None)
+                or getattr(inner_msg, "edit_text", None)
+                or getattr(inner_msg, "edit_message_text", None)
+            )
+            if inner_edit is not None:
+                return inner_edit
+
+    return (
+        getattr(message, "edit", None)
+        or getattr(message, "edit_text", None)
+        or getattr(message, "edit_message_text", None)
+    )
 
 
 class TelegramGate:
@@ -1696,22 +1852,15 @@ class TelegramGate:
         # Resolve edit method
         edit_func = kwargs.pop("edit_func", None)
         if edit_func is None:
-            edit_func = getattr(message, "edit", None) or getattr(message, "edit_text", None) or getattr(message, "edit_message_text", None)
-            if not edit_func and hasattr(message, "message") and message.message:
-                edit_func = getattr(message.message, "edit", None) or getattr(message.message, "edit_text", None) or getattr(message.message, "edit_message_text", None)
+            edit_func = _resolve_edit_callable(message)
         if not edit_func:
             return None
 
-        chat_id = getattr(message, "chat_id", None) or getattr(getattr(message, "chat", None), "id", None)
-        msg_id = getattr(message, "id", None) or getattr(message, "message_id", None)
-        if (chat_id is None or msg_id is None) and hasattr(message, "message") and message.message:
-            chat_id = getattr(getattr(message.message, "chat", None), "id", None) or chat_id
-            msg_id = getattr(message.message, "id", None) or msg_id
-        c_id = _safe_int(chat_id)
-        m_id = _safe_int(msg_id)
+        c_id, m_id = _extract_target_key_ids(message)
         key = (c_id, m_id) if (c_id is not None and m_id is not None) else None
 
-        effective_min_interval = min_interval if min_interval is not None else self._edit_min_interval
+        is_cb = _is_callback_query(message)
+        effective_min_interval = min_interval if min_interval is not None else (0.0 if is_cb else self._edit_min_interval)
 
         if key:
             if key not in self._message_states:
@@ -1784,8 +1933,8 @@ class TelegramGate:
                             max_wait=max_wait,
                             raise_on_flood=raise_on_flood,
                             priority=priority,
-                            chat_id=chat_id,
-                            msg_id=msg_id,
+                            chat_id=c_id,
+                            msg_id=m_id,
                             method="edit",
                             **edit_kwargs,
                         )

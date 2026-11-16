@@ -187,7 +187,9 @@ def extract_callback_identity(query: Any) -> Tuple[Optional[Any], Optional[Any],
 
         # Message / Chat identity resolution
         msg_obj = getattr(query, "message", None)
-        if msg_obj is not None and (hasattr(msg_obj, "_mock_name") or hasattr(msg_obj, "_spec_class")):
+        if isinstance(msg_obj, (str, bytes)):
+            msg_obj = None
+        elif msg_obj is not None and (hasattr(msg_obj, "_mock_name") or hasattr(msg_obj, "_spec_class")):
             has_chat = getattr(getattr(msg_obj, "chat", None), "id", None) is not None
             has_cid = getattr(msg_obj, "chat_id", None) is not None
             if not has_chat and not has_cid:
@@ -206,7 +208,7 @@ def extract_callback_identity(query: Any) -> Tuple[Optional[Any], Optional[Any],
                 chat_id = raw_cid
 
         if msg_id is None:
-            raw_mid = getattr(query, "message_id", None) or getattr(query, "id", None)
+            raw_mid = getattr(query, "message_id", None)
             if raw_mid is None and msg_obj is not None:
                 raw_mid = getattr(msg_obj, "message_id", None) or getattr(msg_obj, "id", None)
             if raw_mid is not None and not isinstance(raw_mid, bool) and not hasattr(raw_mid, "_mock_name"):

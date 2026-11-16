@@ -198,7 +198,7 @@ async def batch_preview(
                     torrent.file_list, preview_queue, v, f
                 )
             try:
-                await edit_message(event2, msg, buttons=button)
+                await edit_message(event2, msg, buttons=button, min_interval=0.0)
                 await asyncio.sleep(5)
             except errors.rpcerrorlist.MessageNotModifiedError:
                 await asyncio.sleep(8)

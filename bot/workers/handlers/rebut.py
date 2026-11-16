@@ -280,6 +280,8 @@ async def en_rename(event, args, client):
         download = None
         downloaded = None
         link = None
+        loc_cleanup = None
+        thumb_cleanup = None
         _parse = True
         work_folder = "temp/"
         _em = _forced = _q = _tc = _tf = _v = None
@@ -337,7 +339,9 @@ async def en_rename(event, args, client):
             w_msg = await message.reply(
                 "`Waiting till previous process gets completed.`", quote=True
             )
-            await wait_for_turn(turn_id, w_msg)
+            go_ahead = await wait_for_turn(turn_id, w_msg)
+            if not go_ahead:
+                return
         loc = sanitize_filename(__out)
         e = await message.reply(f"{enmoji()} `Downloading to {loc}…`", quote=True)
         await asyncio.sleep(5)
@@ -347,6 +351,7 @@ async def en_rename(event, args, client):
         if download.is_cancelled or download.download_error:
             return await report_failed_download(download, e, __out, user)
         loc = safe_join_under(work_folder, loc)
+        loc_cleanup = loc
         await edit_message(e, f"Downloading to `{loc}` completed.")
         __pout, __pout1 = await parse(
             __loc,
@@ -366,10 +371,12 @@ async def en_rename(event, args, client):
             shutil.copy2(loc, ploc)
             s_remove(loc)
             loc = ploc
+            loc_cleanup = loc
             __out = __pout
         await asyncio.sleep(5)
-        thumb3 = "thumb3.jpg"
-        await dynamicthumb(__loc, thumb3, anilist=_parse, _filter=_f)
+        thumb_file = "thumb3.jpg"
+        thumb_cleanup = thumb_file
+        await dynamicthumb(__loc, thumb_file, anilist=_parse, _filter=_f)
         cap = await custcap(
             __loc,
             __out,
@@ -383,7 +390,7 @@ async def en_rename(event, args, client):
             direct=_forced,
         )
         upload = uploader(event.sender_id, d_id)
-        up = await upload.start(event.chat_id, loc, e, thumb3, cap, message)
+        up = await upload.start(event.chat_id, loc, e, thumb_file, cap, message)
         if not upload.is_cancelled:
             if up:
                 await edit_message(e, f"`{__out}` __uploaded successfully.__")
@@ -391,7 +398,6 @@ async def en_rename(event, args, client):
                 await edit_message(e, f"`{__out}` __upload failed: {upload.upload_error or 'unknown error'}__")
         else:
             await edit_message(e, f"__Upload of__ `{__out}` was cancelled.__")
-        s_remove(thumb3, loc)
     except Exception as exc:
         await logger(exc)
     finally:
@@ -400,6 +406,10 @@ async def en_rename(event, args, client):
                 turn().remove(turn_id)
             except ValueError:
                 pass
+        if loc_cleanup:
+            s_remove(loc_cleanup)
+        if thumb_cleanup:
+            s_remove(thumb_cleanup)
         if link and download and downloaded:
             rm_leech_file(download.uri_gid)
 
@@ -448,6 +458,8 @@ async def en_mux(event, args, client):
         flags = None
         forced_file = None
         input_2 = None
+        t_file = None
+        loc = None
         link = qb = select = None
         ver = None
         work_folder = "mux/"
@@ -743,6 +755,10 @@ async def en_mux(event, args, client):
             await download2.clean_download()
         if input_2:
             s_remove(input_2)
+        if t_file:
+            s_remove(t_file)
+        if loc:
+            s_remove(loc)
         s_remove(thumb3)
 
 
@@ -772,7 +788,7 @@ async def en_upload(event, args, client):
     try:
         download = None
         ext = None
-        folder = "downloads2/" f"{event.chat_id}:{event.id}/"
+        folder = "downloads2/" f"{event.chat_id}_{event.id}/"
         qb = select = None
         uri = None
         topic_id = None
@@ -887,6 +903,8 @@ async def en_upload(event, args, client):
                             quote=True,
                         )
                         continue
+                    retry_attempts = 0
+                    max_folder_up_retries = 3
                     while True and _id not in u_cancelled():
                         try:
                             cap = f"`{name}`"
@@ -927,9 +945,27 @@ async def en_upload(event, args, client):
                         except pyro_errors.FloodWait as e:
                             from bot.utils.tg_gate import tg_gate
                             await tg_gate.record_flood_wait(e.value, method="send")
+                            retry_attempts += 1
+                            if retry_attempts >= max_folder_up_retries:
+                                arg.s or await reply_message(
+                                    event,
+                                    f"Uploading of `{name}` stopped after {retry_attempts} FloodWait retries.",
+                                    quote=True,
+                                )
+                                t = t + 1
+                                break
                             await asyncio.sleep(min(float(e.value), 30.0))
                             continue
-                        except pyro_errors.BadRequest:
+                        except pyro_errors.BadRequest as br_err:
+                            retry_attempts += 1
+                            if retry_attempts >= max_folder_up_retries:
+                                arg.s or await reply_message(
+                                    event,
+                                    f"Uploading of `{name}` failed cleanly ({br_err}).",
+                                    quote=True,
+                                )
+                                t = t + 1
+                                break
                             await asyncio.sleep(10)
                             continue
                         break
@@ -960,6 +996,7 @@ async def en_upload(event, args, client):
                     return await edit_message(
                         r, f"`{out}` already exists;\nWill not overwrite!"
                     )
+                os.makedirs(os.path.dirname(out) or folder, exist_ok=True)
                 shutil.copy2(file, out)
                 cap = fname
                 file = out

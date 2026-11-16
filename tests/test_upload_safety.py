@@ -5,6 +5,7 @@ Explicit safety tests for file handle lifecycle, deterministic closure, fresh ha
 import asyncio
 import os
 import tempfile
+import aiohttp
 import pytest
 import pytest_asyncio
 from aiohttp import web

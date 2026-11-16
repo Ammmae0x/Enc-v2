@@ -168,6 +168,8 @@ async def clean(event, args, client):
             kill_process("ffmpeg")
             return await event.reply("Killed all ffmpeg processes.")
         if args and args.casefold() == "queue":
+            from bot.workers.downloaders.dl_helpers import cancel_prefetch
+            cancel_prefetch(force=True)
             get_bqueue().clear()
             get_queue().clear()
             await save2db()
@@ -180,6 +182,8 @@ async def clean(event, args, client):
         if args and args.casefold() in ("qbit", "qbittorrent", "qb"):
             await clean_all_qb()
             return await event.reply("Cleaned up all qbit fies.")
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+        cancel_prefetch(force=True)
         await event.reply(
             "**Cleared all queued , encoding processes and cached downloads!**"
         )
@@ -1044,7 +1048,8 @@ async def rss_get(event, args, client):
 
     title = args
     count = int(arg.a)
-    data = _bot.rss_dict.get(title)
+    async with rss_dict_lock:
+        data = dict(_bot.rss_dict.get(title) or {})
     if not (data and count > 0):
         return await event.reply(f"`{rss_get.__doc__}`")
     try:
@@ -1121,8 +1126,10 @@ async def rss_editor(event, args, client):
     )
     if not args:
         return await event.reply(f"Please pass the title of the rss item to edit")
-    if not (data := _bot.rss_dict.get(args)):
-        return await event.reply(f"Could not find rss with title - {args}.")
+    async with rss_dict_lock:
+        if not _bot.rss_dict.get(args):
+            return await event.reply(f"Could not find rss with title - {args}.")
+        data = dict(_bot.rss_dict[args])
     if not (
         arg.c
         or arg.l
@@ -1191,7 +1198,12 @@ async def rss_editor(event, args, client):
         elif not scheduler.running:
             schedule_rss()
             scheduler.start()
-    await save2db2(_bot.rss_dict, "rss")
+    async with rss_dict_lock:
+        if args not in _bot.rss_dict:
+            return await event.reply(f"Could not find rss with title - {args}.")
+        _bot.rss_dict[args].update(data)
+        rss_snapshot = dict(_bot.rss_dict)
+    await save2db2(rss_snapshot, "rss")
     await event.reply(
         f"Edited rss configurations for rss feed with title - `{args}` successfully!"
     )
@@ -1210,11 +1222,13 @@ async def del_rss(event, args, client):
     """
     if not user_is_owner(event.sender_id):
         return
-    if not _bot.rss_dict.get(args):
-        return await event.reply(f"'{args}' not found in list of subscribed rss feeds!")
-    _bot.rss_dict.pop(args)
+    async with rss_dict_lock:
+        if not _bot.rss_dict.get(args):
+            return await event.reply(f"'{args}' not found in list of subscribed rss feeds!")
+        _bot.rss_dict.pop(args, None)
+        rss_snapshot = dict(_bot.rss_dict)
     msg = f"Succesfully removed '{args}' from subscribed feeds!"
-    await save2db2(_bot.rss_dict, "rss")
+    await save2db2(rss_snapshot, "rss")
     await event.reply(msg)
     await logger(e=msg)
 

@@ -107,7 +107,8 @@ try:
     if inspect.isawaitable(res):
         tele.loop.run_until_complete(res)
 except Exception as er:
-    LOGS.info(er)
+    LOGS.critical(f"Fatal error starting Telegram clients: {er}", exc_info=True)
+    raise
 
 
 ####### CMD FILTER ########

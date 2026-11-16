@@ -1016,6 +1016,8 @@ async def clearqueue(event, args, client):
                     "You didn't add this to queue so you can't remove it!"
                 )
             queue.pop(key, None)
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+        cancel_prefetch(target_qid=key)
         await clean_batch(key=key)
         await event.reply(f"`{q_values[0]}` has been removed from queue")
         await save2db()
@@ -1044,7 +1046,9 @@ async def clearqueue(event, args, client):
                 reply += "{0}. `{1}`\n".format(i, val[0])
                 queue.pop(key, None)
                 cleared_keys.append(key)
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
         for key in cleared_keys:
+            cancel_prefetch(target_qid=key)
             await clean_batch(key=key)
         if not reply:
             if skipped_active:
@@ -1069,7 +1073,9 @@ async def clearqueue(event, args, client):
                 reply += "{0}. `{1}`\n".format(i, val[0])
                 queue.pop(key, None)
                 cleared_keys.append(key)
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
         for key in cleared_keys:
+            cancel_prefetch(target_qid=key)
             await clean_batch(key=key)
         if not reply:
             return await event.reply("`Nothing was cleared.`")

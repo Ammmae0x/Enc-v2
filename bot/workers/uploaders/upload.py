@@ -86,6 +86,10 @@ class Uploader:
                         return None
 
                     except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
+                        if self.is_cancelled:
+                            self.upload_error = "Upload was cancelled"
+                            decode(self.id, pop=True)
+                            return None
                         wait_val = getattr(e, "value", None)
                         if wait_val is None:
                             wait_val = getattr(e, "seconds", 0)
@@ -98,6 +102,10 @@ class Uploader:
                         if curr_attempt < max_retries:
                             sleep_time = wait_val + 1
                             await asyncio.sleep(sleep_time)
+                            if self.is_cancelled:
+                                self.upload_error = "Upload was cancelled"
+                                decode(self.id, pop=True)
+                                return None
                             curr_attempt += 1
                             continue
                         self.upload_error = f"FloodWait exceeded max retries: {e}"
@@ -164,6 +172,10 @@ class Uploader:
                     decode(self.id, pop=True)
                     return None
                 except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
+                    if self.is_cancelled:
+                        self.upload_error = "Upload was cancelled"
+                        decode(self.id, pop=True)
+                        return None
                     wait_val = getattr(e, "value", None)
                     if wait_val is None:
                         wait_val = getattr(e, "seconds", 0)
@@ -176,6 +188,10 @@ class Uploader:
                     if curr_attempt < max_retries:
                         sleep_time = wait_val + 1
                         await asyncio.sleep(sleep_time)
+                        if self.is_cancelled:
+                            self.upload_error = "Upload was cancelled"
+                            decode(self.id, pop=True)
+                            return None
                         curr_attempt += 1
                         continue
                     self.upload_error = f"FloodWait exceeded max retries: {e}"
@@ -210,11 +226,14 @@ class Uploader:
                 percentage = current * 100 / total if total > 0 else 0
                 status = "downloads/status.json"
                 if await aiofiles.os.path.exists(status):
-                    async with aiofiles.open(status, "r") as f:
-                        content = await f.read()
-                        statusMsg = json.loads(content)
-                        if not statusMsg["running"]:
-                            app.stop_transmission()
+                    try:
+                        async with aiofiles.open(status, "r") as f:
+                            content = await f.read()
+                            statusMsg = json.loads(content)
+                            if not statusMsg.get("running", True):
+                                app.stop_transmission()
+                    except Exception:
+                        pass
                 elapsed_time = time_formatter(diff)
                 speed = current / diff if diff > 0 else 0
                 time_to_completion = (

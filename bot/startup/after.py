@@ -6,14 +6,18 @@ from bot import LOGS, pyro, tele
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji, enmoji2
 from bot.fun.quips import enquip, enquip2
-from bot.utils.bot_utils import encode_job as ejob
+from bot.utils.bot_utils import cancel_background_tasks, encode_job as ejob, track_background_task
 from bot.utils.log_utils import logger
 from bot.utils.rss_utils import scheduler
 from bot.workers.auto.status import autostat
 from bot.workers.auto.transcode import thing
+from bot.workers.downloaders.dl_helpers import cancel_prefetch
+from bot.workers.encoders.encode import kill_all_active_encoders
 
 from bot.utils.tg_gate import tg_gate
 from .before import entime, version_file
+
+_terminating = False
 
 
 async def onrestart():
@@ -89,34 +93,77 @@ async def onstart():
         await logger(exc)
 
 
-async def on_termination():
+async def on_termination(exit_process: bool = True):
+    global _terminating
+    if _terminating:
+        return
+    _terminating = True
     try:
         dead_msg = f"**I'm {enquip2()} {enmoji2()}**"
         if conf.LOG_CHANNEL:
-            await tg_gate.execute(
-                tele.send_message,
-                conf.LOG_CHANNEL,
-                dead_msg,
-                max_retries=1,
-                max_wait=3.0,
-                raise_on_flood=False,
+            await asyncio.wait_for(
+                tg_gate.execute(
+                    tele.send_message,
+                    conf.LOG_CHANNEL,
+                    dead_msg,
+                    max_retries=1,
+                    max_wait=3.0,
+                    raise_on_flood=False,
+                ),
+                timeout=5.0,
             )
         else:
             for i in conf.OWNER.split():
                 try:
-                    await tg_gate.execute(
-                        tele.send_message,
-                        int(i),
-                        dead_msg,
-                        max_retries=1,
-                        max_wait=3.0,
-                        raise_on_flood=False,
+                    await asyncio.wait_for(
+                        tg_gate.execute(
+                            tele.send_message,
+                            int(i),
+                            dead_msg,
+                            max_retries=1,
+                            max_wait=3.0,
+                            raise_on_flood=False,
+                        ),
+                        timeout=3.0,
                     )
                 except Exception:
                     pass
     except Exception:
         pass
-    sys.exit(0)
+
+    try:
+        await kill_all_active_encoders()
+    except Exception as exc:
+        LOGS.warning(f"[shutdown] Error stopping active encoders: {exc}")
+
+    try:
+        cancel_prefetch(force=True)
+    except Exception as exc:
+        LOGS.warning(f"[shutdown] Error cancelling prefetch: {exc}")
+
+    try:
+        if getattr(scheduler, "running", False):
+            scheduler.shutdown(wait=False)
+    except Exception as exc:
+        LOGS.warning(f"[shutdown] Error stopping scheduler: {exc}")
+
+    try:
+        await cancel_background_tasks(timeout=3.0)
+    except Exception as exc:
+        LOGS.warning(f"[shutdown] Error draining background tasks: {exc}")
+
+    for client_name, client_obj in (("pyro", pyro), ("tele", tele)):
+        try:
+            stop_fn = getattr(client_obj, "stop", None) or getattr(client_obj, "disconnect", None)
+            if callable(stop_fn):
+                res = stop_fn()
+                if asyncio.iscoroutine(res):
+                    await asyncio.wait_for(res, timeout=3.0)
+        except Exception:
+            pass
+
+    if exit_process:
+        sys.exit(0)
 
 
 async def something():
@@ -149,7 +196,7 @@ async def on_startup():
         from bot.workers.handlers.e_callbacks import log_callback_registry
         log_callback_registry()
         scheduler.start()
-        asyncio.create_task(autostat())
+        track_background_task(autostat(), name="autostat")
         loop = asyncio.get_running_loop()
         for signame in {"SIGINT", "SIGTERM", "SIGABRT"}:
             try:
@@ -157,7 +204,7 @@ async def on_startup():
                 if sig is not None:
                     loop.add_signal_handler(
                         sig,
-                        lambda: asyncio.create_task(on_termination()),
+                        lambda: track_background_task(on_termination(), name="on_termination"),
                     )
             except (NotImplementedError, AttributeError, RuntimeError):
                 pass
@@ -169,7 +216,7 @@ async def on_startup():
         await entime.start()
         ejob.reset(force=True)
         await asyncio.sleep(30)
-        asyncio.create_task(something())
+        track_background_task(something(), name="queue_worker")
     except Exception as exc:
         await logger(exc)
     _bot.started = True

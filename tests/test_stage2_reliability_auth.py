@@ -292,14 +292,14 @@ async def test_rem06_p1_a12_prefetch_and_status_respect_active_queue_id():
 
     prefetched = []
 
-    async def fake_download2(dl, file, message=None, e=None):
-        prefetched.append((dl, file))
+    async def fake_download2(dl, file, message=None, e=None, **kwargs):
+        prefetched.append((dl, file, kwargs.get("target_qid")))
         return None
 
     with patch("bot.workers.downloaders.dl_helpers.download2", side_effect=fake_download2):
         await dl_helpers.cache_dl(active_queue_id=k1)
 
-    assert prefetched == [("downloads/next_tg.mkv", "FILE_NEXT")]
+    assert prefetched == [("downloads/next_tg.mkv", "FILE_NEXT", k2)]
 
     with patch("bot.workers.auto.status.tg_gate.get_cached_me", AsyncMock(return_value=SimpleNamespace(first_name="Bot"))), \
          patch("bot.workers.auto.status.qparse", AsyncMock(side_effect=lambda fn, *a: fn)), \

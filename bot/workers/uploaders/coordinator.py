@@ -202,7 +202,16 @@ async def _upload_turbo(
 ) -> UploadResult:
     """Perform direct multipart Web Upload to TurboViPlay."""
     try:
-        res: TurboUploadResult = await upload_to_turbo_direct(filepath=filepath, title=title)
+        from bot.utils.bot_utils import enc_canceller, u_cancelled
+
+        def _cancel_check() -> bool:
+            return bool((_id and enc_canceller().get(_id)) or (_id and _id in u_cancelled()))
+
+        res: TurboUploadResult = await upload_to_turbo_direct(
+            filepath=filepath,
+            title=title,
+            cancel_check=_cancel_check,
+        )
         return UploadResult(
             destination="turbo",
             success=res.success,

@@ -21,7 +21,7 @@ from bot.utils.batch_utils import (
 from bot.utils.bot_utils import enc_canceller as e_cancel
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.bot_utils import encode_job as ejob
-from bot.utils.bot_utils import get_bqueue, get_queue, get_var, hbs
+from bot.utils.bot_utils import get_bqueue, get_queue, get_var, hbs, track_background_task
 from bot.utils.bot_utils import time_formatter as tf
 from bot.utils.db_utils import save2db
 from bot.utils.log_utils import logger
@@ -145,6 +145,22 @@ def _has_unquoted_shell_syntax(tmpl: str) -> bool:
     return False
 
 
+import re as _re
+
+
+def _ensure_nonblocking_ffmpeg_args(argv: list[str]) -> list[str]:
+    """Ensure FFmpeg invocations carry -y (unless -n explicitly requested) to avoid interactive overwrite prompts."""
+    if not argv:
+        return argv
+    has_ffmpeg = any(
+        tok.replace("\\", "/").rsplit("/", 1)[-1].lower() in ("ffmpeg", "ffmpeg.exe")
+        for tok in argv[:4]
+    )
+    if has_ffmpeg and "-y" not in argv and "-n" not in argv:
+        return [*argv, "-y"]
+    return argv
+
+
 def _build_ffmpeg_exec(
     template: str,
     src: str,
@@ -184,7 +200,7 @@ def _build_ffmpeg_exec(
                         val = val.replace(tok, rep)
                 resolved.append(val)
             if resolved:
-                return resolved
+                return _ensure_nonblocking_ffmpeg_args(resolved)
         except ValueError:
             pass
 
@@ -193,7 +209,10 @@ def _build_ffmpeg_exec(
         fallback_tmpl = fallback_tmpl.replace("This Episode", _shell_safe_meta(ep_info))
     if metadata is not None and "Fileinfo" in fallback_tmpl:
         fallback_tmpl = fallback_tmpl.replace("Fileinfo", _shell_safe_meta(metadata))
-    return _build_ffmpeg_cmd(fallback_tmpl, src, dst)
+    built = _build_ffmpeg_cmd(fallback_tmpl, src, dst)
+    if "ffmpeg" in built.lower() and not _re.search(r"(?:^|\s)-[yn](?:\s|$)", built):
+        built = f"{built} -y"
+    return built
 
 
 def _build_ffmpeg_cmd(template: str, src: str, dst: str) -> str:
@@ -674,7 +693,10 @@ async def thing():
                     pass
         if einfo.uri and conf.DUMP_LEECH is True:
             target_chat_id = extract_chat_id(msg_t, fallback=chat_id)
-            dump_task = asyncio.create_task(dumpdl(dl, name, thumb2, target_chat_id, message))
+            dump_task = track_background_task(
+                dumpdl(dl, name, thumb2, target_chat_id, message),
+                name=f"dumpdl:{queue_id}",
+            )
         if ejob.jobs() > 1:
             await cache_dl(cached=True)
             ejob.prev_dl_client = download
@@ -921,7 +943,7 @@ async def thing():
         # Log upload stage summary
         LOGS.info(f"[thing] {upload_stage.summary}")
 
-        # If no destination succeeded, fail the job
+        # If no destination succeeded, check if retryable or fail cleanly
         if not upload_stage.overall_success:
             _errors = []
             if tg_result and not tg_result.success:
@@ -930,6 +952,35 @@ async def thing():
             if tr_result and not tr_result.success:
                 _errors.append(f"Turbo: {tr_result.error}")
             _err_detail = "; ".join(_errors) if _errors else "unknown"
+            _active_results = [r for r in (tg_result, tr_result) if r is not None and not r.success]
+            _can_retry_upload = (
+                bool(_active_results)
+                and any(getattr(r, "retryable", False) for r in _active_results)
+                and queue_id is not None
+                and (_job_attempts.get(queue_id, 0) + 1) < MAX_JOB_RETRIES
+            )
+            s_remove(thumb2, out)
+            if _can_retry_upload:
+                _job_attempts[queue_id] = _job_attempts.get(queue_id, 0) + 1
+                LOGS.warning(
+                    f"[thing] Retryable upload failure (attempt {_job_attempts[queue_id]}/{MAX_JOB_RETRIES}): {_err_detail}"
+                )
+                try:
+                    if msg_p:
+                        await edit_message(
+                            msg_p,
+                            f"`⚠️ Upload failed temporarily (attempt {_job_attempts[queue_id]}/{MAX_JOB_RETRIES}). Retrying…`",
+                        )
+                    if op:
+                        await edit_message(
+                            op,
+                            f"`⚠️ Upload failed temporarily (attempt {_job_attempts[queue_id]}/{MAX_JOB_RETRIES}). Retrying…`",
+                        )
+                except Exception:
+                    pass
+                await save2db()
+                await save2db("batches")
+                return
             LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
             try:
                 if msg_p:
@@ -940,9 +991,10 @@ async def thing():
                 pass
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
+            if _id:
+                e_cancel().pop(_id, None)
             await save2db()
             await save2db("batches")
-            s_remove(thumb2, out)
             return
 
         if msg_p:
@@ -1086,6 +1138,20 @@ async def thing():
         s_remove(thumb2)
         s_remove(out)
 
+    except asyncio.CancelledError:
+        LOGS.info(f"[thing] Transcode task cancelled for queue_id={queue_id}")
+        if dump_task and not dump_task.done():
+            dump_task.cancel()
+        try:
+            for tmp_p in (out, o_out, _out):
+                if tmp_p:
+                    s_remove(tmp_p)
+            if _id:
+                e_cancel().pop(_id, None)
+        except Exception:
+            pass
+        raise
+
     except Exception as _exc:
         import traceback as _tb
         _tb_str = _tb.format_exc()
@@ -1186,10 +1252,18 @@ async def thing():
                         pass
 
     finally:
-        if dump_task and not dump_task.done():
+        if dump_task is not None:
+            if not dump_task.done():
+                try:
+                    await asyncio.wait_for(asyncio.shield(dump_task), timeout=30)
+                except asyncio.TimeoutError:
+                    LOGS.warning(f"[thing] dump_task timed out after 30s; cancelling before cleanup (queue_id={queue_id})")
+                    dump_task.cancel()
+                except Exception:
+                    pass
             try:
-                await asyncio.wait_for(dump_task, timeout=30)
-            except Exception:
+                await dump_task
+            except (asyncio.CancelledError, Exception):
                 pass
         einfo.reset()
         if not ejob.pending():

@@ -110,9 +110,12 @@ _PAUSE_LEASES: dict[str, object] = {}
 _BACKGROUND_TASKS: set[asyncio.Task] = set()
 
 
-def track_background_task(coro, *, name: str | None = None) -> asyncio.Task:
-    """Create an asyncio.Task, retain a strong reference until completion, and log unhandled errors."""
-    task = asyncio.create_task(coro, name=name) if name else asyncio.create_task(coro)
+def track_background_task(coro_or_task, *, name: str | None = None) -> asyncio.Task:
+    """Create (or adopt) an asyncio.Task, retain a strong reference until completion, and log unhandled errors."""
+    if isinstance(coro_or_task, asyncio.Task):
+        task = coro_or_task
+    else:
+        task = asyncio.create_task(coro_or_task, name=name) if name else asyncio.create_task(coro_or_task)
     _BACKGROUND_TASKS.add(task)
 
     def _on_done(t: asyncio.Task) -> None:
@@ -131,6 +134,20 @@ def track_background_task(coro, *, name: str | None = None) -> asyncio.Task:
 
     task.add_done_callback(_on_done)
     return task
+
+
+async def cancel_background_tasks(timeout: float = 5.0) -> int:
+    """Cancel all tracked background tasks and wait up to `timeout` seconds for cleanup."""
+    tasks = [t for t in list(_BACKGROUND_TASKS) if not t.done()]
+    for t in tasks:
+        t.cancel()
+    if not tasks:
+        return 0
+    try:
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=timeout)
+    except asyncio.TimeoutError:
+        pass
+    return len(tasks)
 
 
 def _prune_stale_pause_leases() -> None:

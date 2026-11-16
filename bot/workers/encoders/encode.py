@@ -171,6 +171,16 @@ def get_active_encoder(key: str) -> Optional["Encoder"]:
     return _ACTIVE_ENCODERS.get(str(key))
 
 
+async def kill_all_active_encoders():
+    """Forcefully terminate all currently registered active FFmpeg encoders and child groups."""
+    active = list(set(_ACTIVE_ENCODERS.values()))
+    if not active:
+        return 0
+    await asyncio.gather(*(enc._force_kill() for enc in active), return_exceptions=True)
+    _ACTIVE_ENCODERS.clear()
+    return len(active)
+
+
 def _sanitize_cmd(cmd) -> str:
     """Safely redact sensitive tokens, passwords, and keys from commands for logging."""
     if not cmd:
@@ -538,6 +548,7 @@ class Encoder:
             LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(actual_args)} progress_injected={progress_injected}")
             process = await asyncio.create_subprocess_exec(
                 *[str(a) for a in actual_args],
+                stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 start_new_session=True,
@@ -550,6 +561,7 @@ class Encoder:
 
             process = await asyncio.create_subprocess_shell(
                 actual_cmd,
+                stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 start_new_session=True,

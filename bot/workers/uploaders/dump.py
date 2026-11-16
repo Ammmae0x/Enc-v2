@@ -1,4 +1,5 @@
 import asyncio
+import os
 import shutil
 from os.path import split as path_split
 
@@ -6,7 +7,7 @@ from bot import LOGS, Path, pyro, pyro_errors
 from bot.config import conf
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import edit_message
-from bot.utils.os_utils import parse_dl, s_remove
+from bot.utils.os_utils import parse_dl, s_remove, safe_join_under
 from bot.utils.tg_gate import tg_gate
 from bot.workers.uploaders.upload import Uploader as uploader
 
@@ -14,7 +15,8 @@ h_sticker = "CAACAgEAAxkBAAI0aWKx36P2GY9Fq6xvN0SBU1V2xZYIAAKXAgACJ_hhR9HcWzoditT
 
 
 async def dumpdl(dl, name, thum, user, message):
-    dmp = "dump/" + (path_split(dl))[1]
+    os.makedirs("dump", exist_ok=True)
+    dmp = safe_join_under("dump", (path_split(dl))[1])
     dump_header_msg = None
     dump_ = conf.DUMP_CHANNEL or None
     sticker = conf.FSTICKER or h_sticker

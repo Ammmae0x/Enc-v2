@@ -17,24 +17,32 @@ async def rss_monitor():
     """
     An asynchronous function to get rss links
     """
-    if not conf.RSS_CHAT:
+    if not conf.RSS_CHAT or str(conf.RSS_CHAT).strip() == "0":
         log(e="RSS_CHAT not added! Shutting down rss scheduler...")
         scheduler.shutdown(wait=False)
         return
-    if len(_bot.rss_dict) == 0:
+    async with rss_dict_lock:
+        feed_items = list(_bot.rss_dict.items())
+    if len(feed_items) == 0:
         scheduler.pause()
         return
     pause(status="rss")
     all_paused = True
-    for title, data in list(_bot.rss_dict.items()):
+    for title, data in feed_items:
         try:
-            if data["paused"]:
+            if data.get("paused"):
                 continue
             html = await get_html(data["link"])
+            if not html:
+                all_paused = False
+                continue
             rss_d = feedparse(html)
+            if not rss_d or not getattr(rss_d, "entries", None):
+                all_paused = False
+                continue
             try:
                 last_link = rss_d.entries[0]["links"][1]["href"]
-            except IndexError:
+            except (IndexError, KeyError, TypeError):
                 last_link = rss_d.entries[0]["link"]
             finally:
                 all_paused = False
@@ -50,7 +58,7 @@ async def rss_monitor():
                     item_title = rss_d.entries[feed_count]["title"]
                     try:
                         url = rss_d.entries[feed_count]["links"][1]["href"]
-                    except IndexError:
+                    except (IndexError, KeyError, TypeError):
                         url = rss_d.entries[feed_count]["link"]
                     if data["last_feed"] == url or data["last_title"] == item_title:
                         break
@@ -63,17 +71,17 @@ async def rss_monitor():
                         feed_list = []
                     break
                 parse = True
-                for flist in data["inf"]:
+                for flist in data.get("inf") or []:
                     if all(x not in item_title.lower() for x in flist):
                         parse = False
-                        feed_count += 1
                         break
-                for flist in data["exf"]:
-                    if any(x in item_title.lower() for x in flist):
-                        parse = False
-                        feed_count += 1
-                        break
+                if parse:
+                    for flist in data.get("exf") or []:
+                        if any(x in item_title.lower() for x in flist):
+                            parse = False
+                            break
                 if not parse:
+                    feed_count += 1
                     continue
                 cmd = data["command"].split(maxsplit=1)
                 cmd.insert(1, url)

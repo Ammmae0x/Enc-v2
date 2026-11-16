@@ -22,6 +22,7 @@ from bot.config import conf
 TURBO_API_BASE = "https://api.turboviplay.com"
 _MAX_RETRIES = 3
 _CONNECT_TIMEOUT_S = 30
+_SOCK_READ_TIMEOUT_S = 120
 _READ_TIMEOUT_S = 3600  # Large files may take substantial time to stream
 
 
@@ -145,7 +146,12 @@ async def get_turbo_upload_server(
     endpoint = f"{base.rstrip('/')}/uploadserver"
     params = {"keyApi": api_key}
 
-    timeout = aiohttp.ClientTimeout(total=20, connect=_CONNECT_TIMEOUT_S)
+    timeout = aiohttp.ClientTimeout(
+        total=20,
+        connect=_CONNECT_TIMEOUT_S,
+        sock_connect=_CONNECT_TIMEOUT_S,
+        sock_read=20,
+    )
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(endpoint, params=params) as resp:
@@ -171,6 +177,7 @@ async def upload_to_turbo_direct(
     title: Optional[str] = None,
     folder_id: Optional[str] = None,
     api_base: Optional[str] = None,
+    cancel_check=None,
 ) -> TurboUploadResult:
     """
     Stream a local media file directly to TurboViPlay via multipart Web Upload.
@@ -184,6 +191,20 @@ async def upload_to_turbo_direct(
     Returns:
         TurboUploadResult with SUCCESS or FAILED state.
     """
+    def _is_cancelled() -> bool:
+        try:
+            return bool(cancel_check and cancel_check())
+        except Exception:
+            return False
+
+    if _is_cancelled():
+        return TurboUploadResult(
+            success=False,
+            state="CANCELLED",
+            error="Upload was cancelled",
+            retryable=False,
+        )
+
     if not conf.TURBO_API_KEY:
         return TurboUploadResult(
             success=False,
@@ -218,11 +239,26 @@ async def upload_to_turbo_direct(
 
     last_exc = None
     for attempt in range(1, _MAX_RETRIES + 1):
+        if _is_cancelled():
+            return TurboUploadResult(
+                success=False,
+                state="CANCELLED",
+                error="Upload was cancelled",
+                retryable=False,
+            )
+
         # Step 1: Discover dynamic upload server
         upload_server_url = await get_turbo_upload_server(
             api_key=conf.TURBO_API_KEY,
             api_base=api_base,
         )
+        if _is_cancelled():
+            return TurboUploadResult(
+                success=False,
+                state="CANCELLED",
+                error="Upload was cancelled",
+                retryable=False,
+            )
         if not upload_server_url:
             LOGS.warning(f"[turbo] No upload server returned (attempt {attempt}/{_MAX_RETRIES})")
             if attempt < _MAX_RETRIES:
@@ -240,6 +276,8 @@ async def upload_to_turbo_direct(
             timeout = aiohttp.ClientTimeout(
                 total=_READ_TIMEOUT_S,
                 connect=_CONNECT_TIMEOUT_S,
+                sock_connect=_CONNECT_TIMEOUT_S,
+                sock_read=_SOCK_READ_TIMEOUT_S,
             )
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 with open(filepath, "rb") as file_obj:
@@ -255,40 +293,50 @@ async def upload_to_turbo_direct(
                     )
 
                     async with session.post(upload_server_url, data=form) as resp:
+                        is_retryable_status = resp.status in (408, 429) or resp.status >= 500
+                        retry_delay = min(2 ** attempt * 2, 10)
+                        if resp.status == 429:
+                            ra = resp.headers.get("Retry-After")
+                            if ra and str(ra).strip().isdigit():
+                                retry_delay = max(1, min(int(ra.strip()), 30))
                         try:
                             body = await resp.json(content_type=None)
                         except Exception:
                             body_text = await resp.text()
-                            if resp.status >= 500:
+                            if is_retryable_status:
                                 last_exc = RuntimeError(f"HTTP {resp.status}: {body_text[:200]}")
                                 LOGS.warning(
-                                    f"[turbo] Server error during upload (HTTP {resp.status}), "
+                                    f"[turbo] Retryable server response (HTTP {resp.status}), "
                                     f"attempt {attempt}/{_MAX_RETRIES}"
                                 )
-                                if attempt < _MAX_RETRIES:
-                                    await asyncio.sleep(min(2 ** attempt * 2, 10))
+                                if attempt < _MAX_RETRIES and not _is_cancelled():
+                                    await asyncio.sleep(retry_delay)
                                     continue
                             return TurboUploadResult(
                                 success=False,
                                 state="FAILED",
                                 http_status=resp.status,
                                 error=f"Non-JSON response (HTTP {resp.status}): {body_text[:200]}",
-                                retryable=resp.status >= 500,
+                                retryable=is_retryable_status,
                             )
 
                         if resp.status >= 400:
                             msg = body.get("msg", "") if isinstance(body, dict) else str(body)
-                            if resp.status >= 500:
+                            if is_retryable_status:
                                 last_exc = RuntimeError(f"HTTP {resp.status}: {msg}")
-                                if attempt < _MAX_RETRIES:
-                                    await asyncio.sleep(min(2 ** attempt * 2, 10))
+                                LOGS.warning(
+                                    f"[turbo] Retryable HTTP error ({resp.status}), "
+                                    f"attempt {attempt}/{_MAX_RETRIES}: {msg}"
+                                )
+                                if attempt < _MAX_RETRIES and not _is_cancelled():
+                                    await asyncio.sleep(retry_delay)
                                     continue
                             return TurboUploadResult(
                                 success=False,
                                 state="FAILED",
                                 http_status=resp.status,
                                 error=f"HTTP {resp.status}: {msg}",
-                                retryable=False,
+                                retryable=is_retryable_status,
                                 raw_response=body if isinstance(body, dict) else None,
                             )
 
@@ -336,6 +384,13 @@ async def upload_to_turbo_direct(
             last_exc = exc
             LOGS.warning(f"[turbo] Network error during direct upload (attempt {attempt}/{_MAX_RETRIES}): {exc}")
 
+        if _is_cancelled():
+            return TurboUploadResult(
+                success=False,
+                state="CANCELLED",
+                error="Upload was cancelled",
+                retryable=False,
+            )
         if attempt < _MAX_RETRIES:
             await asyncio.sleep(min(2 ** attempt * 2, 10))
 

@@ -16,11 +16,12 @@ from bot.utils.bot_utils import (
     time_formatter,
 )
 from bot.utils.log_utils import log, logger
-from bot.utils.os_utils import s_remove
+from bot.utils.os_utils import s_remove, safe_join_under
 from bot.utils.tg_gate import tg_gate
 
 _cache_task: asyncio.Task | None = None
 _cache_dl_path: str | None = None
+_cache_target_qid = None
 _last_progress_edit: float = 0.0
 _progress_editing: bool = False
 _last_message_edits: dict = {}
@@ -93,8 +94,34 @@ async def get_files_from_torrent(hash, tag=None, qb=None):
     return file_list
 
 
-async def download2(dl, file, message=None, e=None):
-    global _cache_task, _cache_dl_path
+def cancel_prefetch(target_qid=None, *, force: bool = False) -> bool:
+    """Cancel an in-flight background prefetch task and remove orphaned cached artifacts.
+
+    When `target_qid` is provided (and `force` is False), cancellation/cleanup only
+    applies if the active prefetch belongs to that queue item.
+    """
+    global _cache_task, _cache_dl_path, _cache_target_qid
+    matches = force or target_qid is None or _cache_target_qid == target_qid
+    if not matches:
+        return False
+
+    acted = False
+    if _cache_task is not None and not _cache_task.done():
+        _cache_task.cancel()
+        acted = True
+    dl_path = _cache_dl_path
+    if dl_path and (force or target_qid is not None):
+        s_remove(dl_path, f"{dl_path}.temp")
+        acted = True
+    _cache_task = None
+    _cache_target_qid = None
+    _cache_dl_path = None
+    _bot.cached = False
+    return acted
+
+
+async def download2(dl, file, message=None, e=None, target_qid=None):
+    global _cache_task, _cache_dl_path, _cache_target_qid
     try:
         async def _run_download():
             try:
@@ -122,24 +149,27 @@ async def download2(dl, file, message=None, e=None):
                     _bot.cached = True
                     return target_path
                 _bot.cached = False
-                s_remove(f"{dl}.temp")
+                s_remove(dl, f"{dl}.temp")
                 return None
             except asyncio.CancelledError:
                 _bot.cached = False
-                s_remove(f"{dl}.temp")
+                s_remove(dl, f"{dl}.temp")
                 raise
             except Exception as exc:
                 _bot.cached = False
-                s_remove(f"{dl}.temp")
+                s_remove(dl, f"{dl}.temp")
                 await logger(exc)
                 return None
 
+        _cache_target_qid = target_qid
         _cache_dl_path = dl
         _cache_task = asyncio.create_task(_run_download())
         return _cache_task
     except Exception as exc:
         _bot.cached = False
-        s_remove(f"{dl}.temp")
+        _cache_target_qid = None
+        _cache_dl_path = None
+        s_remove(dl, f"{dl}.temp")
         await logger(exc)
         return None
 
@@ -285,7 +315,7 @@ async def cache_dl(check=False, cached=False, active_queue_id=None):
                 return
             chat_id, msg_id = target_pair[0]
             filename, u_msg, v = target_pair[1]
-        dl = "downloads/" + filename
+        dl = safe_join_under("downloads", filename)
         user, msg = u_msg
         if not msg:
             msg = await tg_gate.execute(
@@ -307,7 +337,7 @@ async def cache_dl(check=False, cached=False, active_queue_id=None):
         else:
             return
         _bot.cached = False
-        await download2(dl, file)
+        await download2(dl, file, target_qid=target_pair[0])
     except Exception as exc:
         await logger(exc)
         _bot.cached = False

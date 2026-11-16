@@ -6,6 +6,7 @@ from bot.fun.quips import enquip4
 from bot.utils.ani_utils import qparse
 from bot.utils.batch_utils import batch_preview, clean_batch
 from bot.utils.bot_utils import (
+    acquire_pause_lease,
     bot_is_paused,
     check_cmds,
     get_bqueue,
@@ -21,10 +22,13 @@ from bot.utils.bot_utils import (
     is_url,
     is_video_file,
     pause,
+    release_pause_lease,
+    release_pause_lease_now,
     rm_pause,
     sdict,
     split_text,
     string_escape,
+    track_background_task,
     video_mimetype,
 )
 from bot.utils.db_utils import save2db
@@ -93,8 +97,7 @@ async def listqueue(event, args, client, deletable=True):
             if _is_duplicate:
                 await event2.delete()
                 break
-            async with queue_lock:
-                msg, button = await get_queue_msg()
+            msg, button = await get_queue_msg()
             if not msg:
                 await msg_sleep_delete(event2, no_queued_msg, edit=True)
                 break
@@ -252,6 +255,7 @@ async def enleech(event, args: str, client, direct=False):
         topic_id = (
             top if (top := event.reply_to.reply_to_top_id) else event.reply_to_msg_id
         )
+    pause_token = None
     try:
         if event.is_reply and not direct and topic_id != event.reply_to_msg_id:
             rep_event = await event.get_reply_message()
@@ -273,13 +277,14 @@ async def enleech(event, args: str, client, direct=False):
                         await event.reply(
                             f"Resend uri links and try replying the first with /l or /leech again"
                         )
-                        return await rm_pause(dl_pause, 5)
+                        return await release_pause_lease(pause_token, delay=5)
                     uri = event2.text
                     if not uri:
-                        return await event.reply(no_uri_msg)
+                        await event.reply(no_uri_msg)
+                        return await release_pause_lease(pause_token, delay=5)
                     if not (is_url(uri) or is_magnet(uri)):
                         await event2.reply(invalid_msg)
-                        return await rm_pause(dl_pause, 5)
+                        return await release_pause_lease(pause_token, delay=5)
                     file = await get_leech_name(uri)
                     if file.error:
                         await event2.reply(f"`{file.error}`", quote=True)
@@ -296,8 +301,8 @@ async def enleech(event, args: str, client, direct=False):
                                 already_in_queue = True
                                 break
                         if not already_in_queue:
-                            if not bot_is_paused():
-                                pause(status=dl_pause)
+                            if pause_token is None:
+                                pause_token = acquire_pause_lease(dl_pause)
                             queue.update(
                                 {
                                     (chat_id, event2.id): [
@@ -329,8 +334,11 @@ async def enleech(event, args: str, client, direct=False):
                     )
                     await asyncio.sleep(5)
                 if len(queue) > 1 and msg:
-                    asyncio.create_task(listqueue(msg, None, event.client, False))
-                return await rm_pause(dl_pause)
+                    track_background_task(
+                        listqueue(msg, None, event.client, False),
+                        name="listqueue",
+                    )
+                return await release_pause_lease(pause_token)
             else:
                 uri = rep_event.text
                 event = rep_event
@@ -346,26 +354,31 @@ async def enleech(event, args: str, client, direct=False):
             return await event.reply(f"`{file.error}`")
         if not is_video_file(file.name):
             return await event.reply(no_dl_spt_msg)
+        already_in_queue = False
         async with queue_lock:
             for item in queue.values():
                 if file.name in item:
-                    return await event.reply(
-                        "**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**"
-                    )
-            queue.update(
-                {
-                    (chat_id, event.id): [
-                        file.name,
-                        (user_id, None),
-                        (
-                            cust_v or get_v(),
-                            cust_fil or get_f(),
-                            ("aria2", mode),
-                            force_name,
-                            (anilist, uri),
-                        ),
-                    ]
-                }
+                    already_in_queue = True
+                    break
+            if not already_in_queue:
+                queue.update(
+                    {
+                        (chat_id, event.id): [
+                            file.name,
+                            (user_id, None),
+                            (
+                                cust_v or get_v(),
+                                cust_fil or get_f(),
+                                ("aria2", mode),
+                                force_name,
+                                (anilist, uri),
+                            ),
+                        ]
+                    }
+                )
+        if already_in_queue:
+            return await event.reply(
+                "**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**"
             )
         await save2db()
         if len(queue) > 1 or bot_is_paused():
@@ -373,11 +386,16 @@ async def enleech(event, args: str, client, direct=False):
                 f"**Torrent added To Queue ⏰, POS:** `{len(queue)-1}`\n`Please Wait , Encode will start soon`"
             )
             if len(queue) > 1:
-                return asyncio.create_task(listqueue(msg, None, event.client, False))
+                track_background_task(
+                    listqueue(msg, None, event.client, False),
+                    name="listqueue",
+                )
     except Exception as e:
         await logger(e)
-        await rm_pause(dl_pause)
+        release_pause_lease_now(pause_token)
         return await event.reply(f"An error Occurred:\n - {e}")
+    finally:
+        release_pause_lease_now(pause_token)
 
 
 async def enleech2(event, args: str, client, direct=False):
@@ -459,6 +477,7 @@ async def enleech2(event, args: str, client, direct=False):
         topic_id = (
             top if (top := event.reply_to.reply_to_top_id) else event.reply_to_msg_id
         )
+    pause_token = None
     try:
         if event.is_reply and not direct and topic_id != event.reply_to_msg_id:
             rep_event = await event.get_reply_message()
@@ -487,13 +506,14 @@ async def enleech2(event, args: str, client, direct=False):
                         await event.reply(
                             f"Resend uri links and try replying the first with /l or /leech again"
                         )
-                        return await rm_pause(dl_pause, 5)
+                        return await release_pause_lease(pause_token, delay=5)
                     uri = event2.text
                     if not uri:
-                        return await event.reply(no_uri_msg)
+                        await event.reply(no_uri_msg)
+                        return await release_pause_lease(pause_token, delay=5)
                     if not (is_url(uri) or is_magnet(uri)):
                         await event2.reply(invalid_msg)
-                        return await rm_pause(dl_pause, 5)
+                        return await release_pause_lease(pause_token, delay=5)
                     file = await get_torrent(uri)
                     if file.error:
                         await event2.reply(file.error, quote=True)
@@ -556,8 +576,8 @@ async def enleech2(event, args: str, client, direct=False):
                             await asyncio.sleep(5)
                             continue
                     async with queue_lock:
-                        if not bot_is_paused():
-                            pause(status=dl_pause)
+                        if pause_token is None:
+                            pause_token = acquire_pause_lease(dl_pause)
                         queue.update(
                             {
                                 (chat_id, event2.id): [
@@ -582,8 +602,11 @@ async def enleech2(event, args: str, client, direct=False):
                     )
                     await asyncio.sleep(5)
                 if len(queue) > 1 and msg:
-                    asyncio.create_task(listqueue(msg, None, event.client, False))
-                return await rm_pause(dl_pause)
+                    track_background_task(
+                        listqueue(msg, None, event.client, False),
+                        name="listqueue",
+                    )
+                return await release_pause_lease(pause_token)
             else:
                 uri = rep_event.text
                 event = rep_event
@@ -615,12 +638,16 @@ async def enleech2(event, args: str, client, direct=False):
             return await event.reply(no_bt_spt_msg)
         elif not is_video_file(file.name):
             return await event.reply(no_fl_spt_msg)
+        already_in_queue = False
         async with queue_lock:
             for item in queue.values():
                 if file.name in item:
-                    return await event.reply(
-                        "**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**"
-                    )
+                    already_in_queue = True
+                    break
+        if already_in_queue:
+            return await event.reply(
+                "**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**"
+            )
         if file.count > 1 and (flag and flag.b):
             result = await batch_preview(
                 event,
@@ -656,11 +683,16 @@ async def enleech2(event, args: str, client, direct=False):
                 f"**Torrent added To Queue ⏰, POS:** `{len(queue)-1}`\n`Please Wait , Encode will start soon`"
             )
             if len(queue) > 1:
-                return asyncio.create_task(listqueue(msg, None, event.client, False))
+                track_background_task(
+                    listqueue(msg, None, event.client, False),
+                    name="listqueue",
+                )
     except Exception as e:
         await logger(e)
-        await rm_pause(dl_pause)
+        release_pause_lease_now(pause_token)
         return await event.reply(f"An error Occurred.\n - {e}")
+    finally:
+        release_pause_lease_now(pause_token)
 
 
 async def enselect(event, args, client):
@@ -842,7 +874,9 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                     }
                 )
                 queue_pos = len(queue) - 1
-                await save2db()
+
+        if not is_duplicate:
+            await save2db()
 
         if is_duplicate:
             if xxx:
@@ -888,7 +922,10 @@ async def add_multi(message, args, sender_id, flag):
         if media.empty or not (media.document or media.video):
             return
         await asyncio.sleep(3)
-        asyncio.create_task(pencode(media, args, sender_id, flag))
+        track_background_task(
+            pencode(media, args, sender_id, flag),
+            name="pencode_multi",
+        )
         return
 
 
@@ -922,9 +959,9 @@ async def addqueue(event, args, client):
         if not (command and check_cmds(command, "/l", "/ql", "/qbleech", "/leech")):
             return await event.reply(addqueue.__doc__)
         if check_cmds(command, "/l", "/leech"):
-            asyncio.create_task(enleech(event_2, args, client, True))
+            track_background_task(enleech(event_2, args, client, True), name="addqueue_enleech")
         elif check_cmds(command, "/ql", "/qbleech"):
-            asyncio.create_task(enleech2(event_2, args, client, True))
+            track_background_task(enleech2(event_2, args, client, True), name="addqueue_enleech2")
     except Exception as exc:
         await logger(exc)
     finally:

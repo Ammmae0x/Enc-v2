@@ -82,7 +82,7 @@ def _categorize_method(func: Any, method_name: Optional[str] = None) -> str:
     if name in ("edit", "media_group", "send", "delete", "callback", "global", "media"):
         return name
     # Media plane operations must never be gated by control-plane locks
-    if any(k in name for k in ["download_media", "upload_file", "reply_video", "reply_document", "save_file", "get_file"]):
+    if any(k in name for k in ["download_media", "upload_media", "upload_file", "reply_video", "reply_document", "save_file", "get_file"]):
         return "media"
     if any(k in name for k in ["edit_text", "edit_caption", "edit_reply_markup", "edit_message", "edit"]):
         return "edit"
@@ -1144,36 +1144,36 @@ class TelegramGate:
         """
         if seconds <= 0:
             return
+        cat = _categorize_method(None, method)
         self._stats["flood_waits_recorded"] += 1
         self._stats["floodwait_events"] += 1
         self._stats["floodwait_total_wait"] += float(seconds)
         mono_now = time.monotonic()
-        self._last_flood_time = mono_now
-        self._flood_count += 1
 
-        # Adaptive backoff escalation:
+        # Adaptive control-plane backoff escalation (skip for media-plane waits):
         # baseline -> 2.0x after 1st FloodWait -> 3.5x after 2nd -> up to 5x max (capped at 5.0s)
-        if self._baseline_interval > 0:
-            if self._flood_count == 1:
-                new_interval = max(self._current_interval, min(self._baseline_interval * 2.0, 5.0))
-            elif self._flood_count == 2:
-                new_interval = max(self._current_interval, min(self._baseline_interval * 3.5, 5.0))
-            else:
-                new_interval = max(self._current_interval, min(self._baseline_interval * 5.0, 5.0))
+        if cat != "media":
+            self._last_flood_time = mono_now
+            self._flood_count += 1
+            if self._baseline_interval > 0:
+                if self._flood_count == 1:
+                    new_interval = max(self._current_interval, min(self._baseline_interval * 2.0, 5.0))
+                elif self._flood_count == 2:
+                    new_interval = max(self._current_interval, min(self._baseline_interval * 3.5, 5.0))
+                else:
+                    new_interval = max(self._current_interval, min(self._baseline_interval * 5.0, 5.0))
 
-            if new_interval > self._current_interval:
-                old_interval = self._current_interval
-                self._current_interval = new_interval
-                LOGS.warning(
-                    f"[TelegramPacer] adaptive backoff increased to {self._current_interval:.1f}s "
-                    f"(flood_count={self._flood_count}, previous={old_interval:.1f}s)"
-                )
+                if new_interval > self._current_interval:
+                    old_interval = self._current_interval
+                    self._current_interval = new_interval
+                    LOGS.warning(
+                        f"[TelegramPacer] adaptive backoff increased to {self._current_interval:.1f}s "
+                        f"(flood_count={self._flood_count}, previous={old_interval:.1f}s)"
+                    )
 
-        mono_now = time.monotonic()
         # Cooldown duration with safety jitter margin:
         safety_jitter = (seconds * 0.1) if seconds < 1.0 else max(0.5, min(seconds * 0.1, 2.0))
         target = mono_now + seconds + safety_jitter
-        cat = _categorize_method(None, method)
         c_id = _safe_int(chat_id)
         m_id = _safe_int(msg_id)
 
@@ -1187,6 +1187,9 @@ class TelegramGate:
             elif cat == "media_group":
                 if target > self._method_flood_until.get("media_group", 0.0):
                     self._method_flood_until["media_group"] = target
+            elif cat == "media":
+                if target > self._method_flood_until.get("media", 0.0):
+                    self._method_flood_until["media"] = target
             elif cat in ("send", "delete", "callback"):
                 if target > self._method_flood_until.get(cat, 0.0):
                     self._method_flood_until[cat] = target
@@ -1298,25 +1301,41 @@ class TelegramGate:
         3. If remaining cooldown exceeds max_wait, returns False immediately without sleeping.
         Returns True if cooldown is 0 or was waited out safely.
         """
-        rem = self.get_flood_wait_remaining(method=method, chat_id=chat_id, msg_id=msg_id)
-        if rem <= 0:
-            return True
-
-        if priority >= PRIORITY_P3_PROGRESS:
-            self._stats["progress_updates_dropped"] += 1
-            self._stats["requests_coalesced"] += 1
-            return False
-
         effective_max = min(max_wait if max_wait is not None else float("inf"), self._max_flood_sleep)
-        if rem > effective_max:
-            return False
+        start_mono = time.monotonic()
+        logged_pause = False
 
-        now = time.monotonic()
-        if now - self._last_pause_log_time >= 15.0:
-            self._last_pause_log_time = now
-            LOGS.info(f"[telegram-gate] Pausing request for active FloodWait cooldown ({rem:.1f}s remaining)...")
-        await asyncio.sleep(rem)
-        return True
+        while True:
+            rem = self.get_flood_wait_remaining(method=method, chat_id=chat_id, msg_id=msg_id)
+            if rem <= 0:
+                return True
+
+            if priority >= PRIORITY_P3_PROGRESS:
+                self._stats["progress_updates_dropped"] += 1
+                self._stats["requests_coalesced"] += 1
+                return False
+
+            if rem > effective_max:
+                return False
+
+            elapsed = time.monotonic() - start_mono
+            # Allow negligible monotonic clock-tick residue after sleeping, but bail if a new
+            # concurrent extension pushes total wait meaningfully beyond effective_max.
+            if elapsed > 0 and (elapsed + rem) > (effective_max + 0.05):
+                return False
+
+            now = time.monotonic()
+            if not logged_pause and (now - self._last_pause_log_time >= 15.0):
+                self._last_pause_log_time = now
+                LOGS.info(f"[telegram-gate] Pausing request for active FloodWait cooldown ({rem:.1f}s remaining)...")
+            logged_pause = True
+            before_sleep = time.monotonic()
+            await asyncio.sleep(rem)
+            slept = time.monotonic() - before_sleep
+            # If asyncio.sleep is mocked with a no-op in tests (clock did not advance),
+            # avoid busy-spinning in real wall-clock time.
+            if rem > 0.02 and slept < min(0.005, rem * 0.25):
+                return True
 
     async def execute(
         self,
@@ -1364,10 +1383,12 @@ class TelegramGate:
             msg_id = msg_id if msg_id is not None else m_id
 
         active_sem = semaphore or self._semaphore
-        attempt = 0
-        while attempt < max_retries:
-            attempt += 1
+        max_attempts = max(1, int(max_retries))
+        rpc_attempt = 0
+        cooldown_waits = 0
+        max_cooldown_waits = 8
 
+        while rpc_attempt < max_attempts:
             # 1. Pre-semaphore check: avoid queueing or hoarding semaphore slots during FloodWait
             rem = self.get_flood_wait_remaining(method=cat, chat_id=chat_id, msg_id=msg_id)
             if rem > 0:
@@ -1391,7 +1412,8 @@ class TelegramGate:
                         self._stats["progress_updates_dropped"] += 1
                     if not raise_on_flood:
                         return None
-                    _raise_flood_error(rem, func=func)
+                    rem_after = max(rem, self.get_flood_wait_remaining(method=cat, chat_id=chat_id, msg_id=msg_id))
+                    _raise_flood_error(rem_after, func=func)
                     return None
 
             # 2. Control-Plane Request Pacing BEFORE acquiring concurrency semaphore
@@ -1400,51 +1422,63 @@ class TelegramGate:
                 self._stats["throttled_requests"] += 1
                 return None
 
-            try:
-                self._stats["total_requests"] += 1
-                self._stats["requests_total"] += 1
-                wait_outside_sem = None
-                async with active_sem:
-                    # 3. Fast in-semaphore FloodWait check (never sleep while holding active_sem)
-                    rem = self.get_flood_wait_remaining(method=cat, chat_id=chat_id, msg_id=msg_id)
-                    if rem > 0:
-                        if priority >= PRIORITY_P3_PROGRESS or (max_wait is not None and rem > max_wait) or rem > self._max_flood_sleep:
-                            self._stats["throttled_requests"] += 1
-                            self._stats["requests_coalesced"] += 1
-                            if priority >= PRIORITY_P3_PROGRESS:
-                                self._stats["progress_updates_dropped"] += 1
-                            if not raise_on_flood:
-                                return None
-                            _raise_flood_error(rem, func=func)
-                            return None
-                        wait_outside_sem = rem
-                    else:
-                        pfunc = partial(func, *args, **kwargs)
-                        try:
-                            res = pfunc()
-                            if asyncio.iscoroutine(res):
-                                res = await res
-                            self._last_request_time = time.monotonic()
-                            return res
-                        finally:
-                            self._last_request_time = time.monotonic()
-
-                if wait_outside_sem is not None:
-                    waited = await self.wait_if_flooded(
-                        max_wait=max_wait, method=cat, chat_id=chat_id, msg_id=msg_id, priority=priority
-                    )
-                    if not waited:
+            wait_outside_sem = None
+            rpc_exc = None
+            async with active_sem:
+                # 3. Fast in-semaphore FloodWait check (never sleep while holding active_sem)
+                rem = self.get_flood_wait_remaining(method=cat, chat_id=chat_id, msg_id=msg_id)
+                if rem > 0:
+                    if priority >= PRIORITY_P3_PROGRESS or (max_wait is not None and rem > max_wait) or rem > self._max_flood_sleep:
                         self._stats["throttled_requests"] += 1
                         self._stats["requests_coalesced"] += 1
                         if priority >= PRIORITY_P3_PROGRESS:
                             self._stats["progress_updates_dropped"] += 1
                         if not raise_on_flood:
                             return None
-                        _raise_flood_error(wait_outside_sem, func=func)
+                        _raise_flood_error(rem, func=func)
                         return None
-                    continue
+                    wait_outside_sem = rem
+                else:
+                    rpc_attempt += 1
+                    self._stats["total_requests"] += 1
+                    self._stats["requests_total"] += 1
+                    pfunc = partial(func, *args, **kwargs)
+                    try:
+                        res = pfunc()
+                        if asyncio.iscoroutine(res):
+                            res = await res
+                        return res
+                    except Exception as e:
+                        rpc_exc = e
+                    finally:
+                        self._last_request_time = time.monotonic()
 
-            except Exception as e:
+            if wait_outside_sem is not None:
+                cooldown_waits += 1
+                if cooldown_waits > max_cooldown_waits:
+                    self._stats["throttled_requests"] += 1
+                    self._stats["requests_coalesced"] += 1
+                    if not raise_on_flood:
+                        return None
+                    _raise_flood_error(wait_outside_sem, func=func)
+                    return None
+                waited = await self.wait_if_flooded(
+                    max_wait=max_wait, method=cat, chat_id=chat_id, msg_id=msg_id, priority=priority
+                )
+                if not waited:
+                    self._stats["throttled_requests"] += 1
+                    self._stats["requests_coalesced"] += 1
+                    if priority >= PRIORITY_P3_PROGRESS:
+                        self._stats["progress_updates_dropped"] += 1
+                    if not raise_on_flood:
+                        return None
+                    rem_after = max(wait_outside_sem, self.get_flood_wait_remaining(method=cat, chat_id=chat_id, msg_id=msg_id))
+                    _raise_flood_error(rem_after, func=func)
+                    return None
+                continue
+
+            if rpc_exc is not None:
+                e = rpc_exc
                 # 1. Pyrogram / wzgram FloodWait
                 if pyro_errors and isinstance(e, pyro_errors.FloodWait):
                     wait_sec = float(e.value)
@@ -1452,11 +1486,11 @@ class TelegramGate:
                     if not raise_on_flood:
                         return None
                     if (max_wait is not None and wait_sec > max_wait) or wait_sec > self._max_flood_sleep:
-                        raise
-                    if attempt < max_retries:
+                        raise e
+                    if rpc_attempt < max_attempts:
                         await asyncio.sleep(min(wait_sec, self._max_flood_sleep))
                         continue
-                    raise
+                    raise e
 
                 # 2. Telethon FloodWaitError
                 if tele_errors and isinstance(e, tele_errors.FloodWaitError):
@@ -1465,11 +1499,11 @@ class TelegramGate:
                     if not raise_on_flood:
                         return None
                     if (max_wait is not None and wait_sec > max_wait) or wait_sec > self._max_flood_sleep:
-                        raise
-                    if attempt < max_retries:
+                        raise e
+                    if rpc_attempt < max_attempts:
                         await asyncio.sleep(min(wait_sec, self._max_flood_sleep))
                         continue
-                    raise
+                    raise e
 
                 # 3. Transient BadRequest / MessageNotModified
                 if pyro_errors and (
@@ -1482,7 +1516,7 @@ class TelegramGate:
                     return None
 
                 # For all other exceptions, re-raise
-                raise
+                raise e
 
         return None
 

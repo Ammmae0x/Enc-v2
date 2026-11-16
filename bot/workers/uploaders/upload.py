@@ -90,7 +90,7 @@ class Uploader:
                         if wait_val is None:
                             wait_val = getattr(e, "seconds", 0)
                         wait_val = float(wait_val)
-                        await tg_gate.record_flood_wait(getattr(e, "value", wait_val))
+                        await tg_gate.record_flood_wait(wait_val, method="reply_document")
                         if wait_val > 60.0:
                             self.upload_error = f"FloodWait exceeded threshold ({wait_val:.0f}s): {e}"
                             decode(self.id, pop=True)
@@ -168,7 +168,7 @@ class Uploader:
                     if wait_val is None:
                         wait_val = getattr(e, "seconds", 0)
                     wait_val = float(wait_val)
-                    await tg_gate.record_flood_wait(getattr(e, "value", wait_val))
+                    await tg_gate.record_flood_wait(wait_val, method="reply_video")
                     if wait_val > 60.0:
                         self.upload_error = f"FloodWait exceeded threshold ({wait_val:.0f}s): {e}"
                         decode(self.id, pop=True)
@@ -258,7 +258,7 @@ class Uploader:
                     wait_s = getattr(e, "value", None)
                     if wait_s is None:
                         wait_s = getattr(e, "seconds", 0)
-                    await tg_gate.record_flood_wait(float(wait_s))
+                    await tg_gate.record_flood_wait(float(wait_s), method="edit")
                 except Exception:
                     pass
             finally:

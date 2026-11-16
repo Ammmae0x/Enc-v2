@@ -5,6 +5,7 @@ from feedparser import parse as feedparse
 
 from bot import (
     caption_file,
+    dl_pause,
     ffmpeg_file,
     ffmpeg_file2,
     ffmpeg_file3,
@@ -26,6 +27,7 @@ from bot.utils.bot_utils import (
     get_pause_status,
     get_queue,
     get_var,
+    has_active_pause_lease,
     list_to_str,
     split_text,
     string_escape,
@@ -870,15 +872,28 @@ async def pause(event, args, client):
         return await try_delete(event)
     try:
         if not args:
-            if get_pause_status() == 0:
-                reply = "**Parse Status:** `Bot is currently paused.`"
+            if 0 in _bot.paused:
+                reply = "**Pause Status:** `Bot is currently paused.`"
+            elif dl_pause in _bot.paused:
+                if has_active_pause_lease(dl_pause):
+                    reply = "**Pause Status:** `Temporarily paused during multi-link ingestion (dl_pause).`"
+                else:
+                    reply = "**Pause Status:** `Stale internal download pause (dl_pause) is blocking queue. Use /pause off to clear.`"
+            elif get_pause_status() is not None:
+                reply = f"**Pause Status:** `Internal pause state active: {get_pause_status()}`"
             else:
                 reply = "**Pause Status:** `Bot is not paused.`"
             return await event.reply(reply)
         elif args.casefold() in ("disable", "off"):
-            if get_pause_status() == 0:
+            if 0 in _bot.paused:
                 entime.stop_timer()
                 reply = "**Pausing Cancelled**"
+            elif dl_pause in _bot.paused:
+                if has_active_pause_lease(dl_pause):
+                    reply = "**Cannot unpause:** `Multi-link ingestion (dl_pause) is actively running.`"
+                else:
+                    _bot.paused[:] = [x for x in _bot.paused if x != dl_pause]
+                    reply = "**Cleared stale internal download pause (`dl_pause`).**"
             else:
                 reply = "**Bot was not paused**"
             return await event.reply(reply)

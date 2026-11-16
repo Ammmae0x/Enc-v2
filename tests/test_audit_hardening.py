@@ -67,7 +67,7 @@ async def test_uploader_upload_video_floodwait_retry_success():
     assert call1_kwargs["width"] == call2_kwargs["width"] == 1920
     assert call1_kwargs["height"] == call2_kwargs["height"] == 1080
     assert call1_kwargs["supports_streaming"] == call2_kwargs["supports_streaming"] is True
-    mock_record_fw.assert_called_once_with(1)
+    mock_record_fw.assert_called_once_with(1, method="reply_video")
     mock_sleep.assert_called_once_with(2)
 
 
@@ -715,7 +715,7 @@ async def test_uploader_start_document_floodwait_retry_success():
     assert result is sent_doc
     assert uploader.upload_error is None
     assert message.reply_document.call_count == 2
-    mock_record_fw.assert_called_once_with(2)
+    mock_record_fw.assert_called_once_with(2, method="reply_document")
     mock_sleep.assert_called_once_with(3)
 
 
@@ -789,7 +789,7 @@ async def test_uploader_upload_video_max_retries_one_bounded():
     assert result is None
     assert "FloodWait exceeded max retries" in uploader.upload_error
     assert message.reply_video.call_count == 1
-    mock_record_fw.assert_called_once_with(5)
+    mock_record_fw.assert_called_once_with(5, method="reply_video")
     # Must not have slept for retry since no retries remain
     mock_sleep.assert_not_called()
 

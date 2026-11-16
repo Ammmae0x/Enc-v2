@@ -208,7 +208,8 @@ class EnTimer:
         last_logged_pause = 0
         while True:
             while self.ind_pause or self.time > 0:
-                _bot.paused.append(0) if not _bot.paused else None
+                if 0 not in _bot.paused:
+                    _bot.paused.insert(0, 0)
                 await asyncio.sleep(1)
                 now = time.time()
                 if now - last_logged_pause >= 300:
@@ -223,8 +224,8 @@ class EnTimer:
                     self.ind_pause = False
                     self.time = self.time - 1
             await asyncio.sleep(1)
-            if _bot.paused and _bot.paused[0] == 0:
-                _bot.paused.clear()
+            if 0 in _bot.paused:
+                _bot.paused[:] = [x for x in _bot.paused if x != 0]
             if self.msg and not (self.time or self.ind_pause):
                 try:
                     from bot.utils.msg_utils import edit_message

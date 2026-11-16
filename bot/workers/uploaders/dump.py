@@ -74,7 +74,7 @@ async def dumpdl(dl, name, thum, user, message):
                 except Exception:
                     pass
     except pyro_errors.FloodWait as e:
-        await tg_gate.record_flood_wait(e.value)
+        await tg_gate.record_flood_wait(e.value, method="reply_document")
         LOGS.warning(f"[dumpdl] FloodWait during dump: {e.value}s")
     except pyro_errors.BadRequest as e:
         LOGS.error(f"[dumpdl] Dump upload failed with BadRequest: {e}")

@@ -1,5 +1,6 @@
 import functools
 import os
+import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -105,17 +106,99 @@ def if_queued():
         return True
 
 
+_PAUSE_LEASES: dict[str, object] = {}
+_BACKGROUND_TASKS: set[asyncio.Task] = set()
+
+
+def track_background_task(coro, *, name: str | None = None) -> asyncio.Task:
+    """Create an asyncio.Task, retain a strong reference until completion, and log unhandled errors."""
+    task = asyncio.create_task(coro, name=name) if name else asyncio.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+
+    def _on_done(t: asyncio.Task) -> None:
+        _BACKGROUND_TASKS.discard(t)
+        if t.cancelled():
+            return
+        try:
+            exc = t.exception()
+        except asyncio.CancelledError:
+            return
+        if exc is not None:
+            LOGS.error(
+                f"[background-task] Unhandled exception in task {t.get_name()}: {exc}",
+                exc_info=exc,
+            )
+
+    task.add_done_callback(_on_done)
+    return task
+
+
+def _prune_stale_pause_leases() -> None:
+    """Drop tracked pause leases whose status was removed externally (e.g. direct _bot.paused.clear())."""
+    active = set(_bot.paused)
+    for tok in [t for t, st in _PAUSE_LEASES.items() if st not in active]:
+        _PAUSE_LEASES.pop(tok, None)
+
+
+def has_active_pause_lease(status) -> bool:
+    """Return True if at least one live lease owns `status` in `_bot.paused`."""
+    _prune_stale_pause_leases()
+    return any(st == status for st in _PAUSE_LEASES.values())
+
+
+def acquire_pause_lease(status=1) -> str:
+    """Acquire an exclusive ownership token for `status` in `_bot.paused`."""
+    _prune_stale_pause_leases()
+    token = f"{status}:{uuid.uuid4().hex}"
+    _PAUSE_LEASES[token] = status
+    if status not in _bot.paused:
+        _bot.paused.append(status)
+    return token
+
+
+def release_pause_lease_now(token: str | None) -> bool:
+    """Idempotently release a pause lease without awaiting (safe in finally / cancellation paths)."""
+    if not token:
+        return False
+    status = _PAUSE_LEASES.pop(token, None)
+    if status is None:
+        return False
+    _prune_stale_pause_leases()
+    if not any(st == status for st in _PAUSE_LEASES.values()):
+        _bot.paused[:] = [x for x in _bot.paused if x != status]
+    return True
+
+
+async def release_pause_lease(token: str | None, delay: float = 0) -> bool:
+    """Release an owned pause lease after an optional delay; always releases in finally."""
+    if not token or token not in _PAUSE_LEASES:
+        return False
+    try:
+        if delay and delay > 0:
+            await asyncio.sleep(delay)
+    finally:
+        return release_pause_lease_now(token)
+
+
 def pause(unpause=False, status=1):
-    return _bot.paused.clear() if unpause else _bot.paused.append(status)
+    if unpause:
+        _PAUSE_LEASES.clear()
+        return _bot.paused.clear()
+    if status == 0 and status not in _bot.paused:
+        return _bot.paused.insert(0, status)
+    return _bot.paused.append(status)
 
 
 async def rm_pause(match=None, time=0):
     if bot_is_paused():
-        if match and match == get_pause_status():
-            await asyncio.sleep(time)
-            pause(unpause=True)
+        if match and match in _bot.paused:
+            if time and time > 0:
+                await asyncio.sleep(time)
+            if not has_active_pause_lease(match):
+                _bot.paused[:] = [x for x in _bot.paused if x != match]
         elif not match:
-            await asyncio.sleep(time)
+            if time and time > 0:
+                await asyncio.sleep(time)
             pause(unpause=True)
 
 

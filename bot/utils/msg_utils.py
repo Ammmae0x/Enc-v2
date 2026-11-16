@@ -214,18 +214,31 @@ def _write_file(path, content):
         f.write(content)
 
 
+def _is_valid_user_token(user: str | int) -> bool:
+    return user is not None and not isinstance(user, bool) and bool(str(user).strip())
+
+
 def user_is_allowed(user: str | int):
+    if not _is_valid_user_token(user):
+        return False
     user = str(user)
     return user in conf.OWNER.split() or user in _bot.temp_users
 
 
 def user_is_owner(user: str | int):
+    if not _is_valid_user_token(user):
+        return False
     user = str(user)
     return user in conf.OWNER.split()
 
 
 def user_is_dev(user):
-    user = int(user)
+    if not _is_valid_user_token(user):
+        return False
+    try:
+        user = int(user)
+    except (ValueError, TypeError):
+        return False
     return user == conf.DEV
 
 

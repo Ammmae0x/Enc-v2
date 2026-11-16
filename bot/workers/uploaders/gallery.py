@@ -18,6 +18,7 @@ async def upload_screenshot_gallery(
     reply_to_message_id: Optional[int] = None,
     title: Optional[str] = None,
     max_retries: int = 3,
+    screenshot_dir: Optional[str] = None,
 ) -> Optional[List]:
     """
     Upload 10 video screenshots as a single Telegram media group (album)
@@ -28,22 +29,23 @@ async def upload_screenshot_gallery(
     - Exactly one unified caption on the first item: \"📸 Screenshots — {title}\".
     - Uses existing tg_gate rate-limiting and FloodWait coordination.
     - Retries only the media group upload on FloodWait (never restarts video encode/upload).
-    - Cleans up temporary screenshot files reliably in finally block.
+    - Cleans up explicitly owned screenshot resources reliably in finally block without guessing directories.
     - Failure of album upload does not fail the parent video job.
     """
     if not screenshot_items:
         LOGS.warning("[gallery] No screenshot items provided for album upload")
+        if screenshot_dir:
+            cleanup_screenshots([], owned_dir=screenshot_dir)
         return None
 
     # Guarantee deterministic chronological ordering
     sorted_items = sorted(screenshot_items, key=lambda x: x[0])
-    album_folder = os.path.dirname(sorted_items[0][1]) if sorted_items else None
 
     # Construct media group
     clean_title = (title or "Video Release").replace("`", "")
     media_group = []
     for idx, (ts, img_path) in enumerate(sorted_items):
-        if not os.path.exists(img_path) or os.path.getsize(img_path) == 0:
+        if not img_path or not os.path.exists(img_path) or os.path.getsize(img_path) == 0:
             continue
         # Caption only on the first photo to present a single clean album caption
         caption = f"📸 Screenshots — `{clean_title}`" if idx == 0 else None
@@ -51,7 +53,7 @@ async def upload_screenshot_gallery(
 
     if not media_group:
         LOGS.warning("[gallery] Media group is empty after validation")
-        cleanup_screenshots(sorted_items, folder=album_folder)
+        cleanup_screenshots(sorted_items, owned_dir=screenshot_dir)
         return None
 
     try:
@@ -69,6 +71,10 @@ async def upload_screenshot_gallery(
             LOGS.info(f"[gallery] Screenshot album successfully sent to {chat_id}")
             return album_messages
 
+        except asyncio.CancelledError:
+            LOGS.info("[gallery] Screenshot album upload cancelled")
+            raise
+
         except pyro_errors.BadRequest as e:
             LOGS.error(f"[gallery] Telegram BadRequest rejecting album: {e}")
             return None
@@ -78,4 +84,4 @@ async def upload_screenshot_gallery(
             return None
 
     finally:
-        cleanup_screenshots(sorted_items, folder=album_folder)
+        cleanup_screenshots(sorted_items, owned_dir=screenshot_dir)

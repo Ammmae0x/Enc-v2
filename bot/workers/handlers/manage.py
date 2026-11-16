@@ -256,6 +256,11 @@ async def custom_rename(event, args, client):
         -r to reset back to what was set in env
 
     """
+    sender_id = getattr(event, "sender_id", None)
+    if sender_id is None and getattr(event, "from_user", None) is not None:
+        sender_id = getattr(event.from_user, "id", None)
+    if not user_is_owner(sender_id):
+        return await try_delete(event)
     arg, args = get_args(
         ["-c", "store_true"],
         ["-d", "store_true"],

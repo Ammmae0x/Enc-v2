@@ -187,14 +187,16 @@ def release_pause_lease_now(token: str | None) -> bool:
 
 
 async def release_pause_lease(token: str | None, delay: float = 0) -> bool:
-    """Release an owned pause lease after an optional delay; always releases in finally."""
+    """Release an owned pause lease after an optional delay; always releases without swallowing CancelledError."""
     if not token or token not in _PAUSE_LEASES:
         return False
+    released = False
     try:
         if delay and delay > 0:
             await asyncio.sleep(delay)
     finally:
-        return release_pause_lease_now(token)
+        released = release_pause_lease_now(token)
+    return released
 
 
 def pause(unpause=False, status=1):

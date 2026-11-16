@@ -1,10 +1,13 @@
 import asyncio
 import os
 import shutil
-from typing import List, Optional, Set, Tuple
+import tempfile
+import uuid
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
 
 from bot import LOGS
-from bot.utils.os_utils import get_stream_duration, get_video_metadata, is_image_blank_or_black
+from bot.utils.os_utils import get_stream_duration, get_video_metadata, is_image_blank_or_black, sanitize_filename
 
 try:
     from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -224,6 +227,104 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         return False
 
 
+_OWNED_ALBUMS: Dict[str, Set[str]] = {}
+_OWNED_FILE_TO_DIR: Dict[str, str] = {}
+_MAX_OWNED_ALBUMS = 500
+
+
+def _canon_path(path: str | Path) -> str:
+    return os.path.normcase(os.path.realpath(os.fspath(path)))
+
+
+def _is_protected_directory(path: str | Path) -> bool:
+    """Return True if `path` is a symlink or a protected/shared root directory that must never be rmtree'd."""
+    if path is None or not str(path).strip():
+        return True
+    raw_str = os.fspath(path)
+    if os.path.islink(raw_str):
+        return True
+
+    canon = _canon_path(raw_str)
+    canon_p = Path(canon)
+    if canon_p == canon_p.parent:
+        return True
+
+    protected: Set[str] = set()
+    temp_dir = tempfile.gettempdir()
+    if temp_dir:
+        protected.add(_canon_path(temp_dir))
+    for fixed_tmp in ("/tmp", "/var/tmp"):
+        protected.add(_canon_path(fixed_tmp))
+
+    cwd = os.getcwd()
+    cwd_canon = _canon_path(cwd)
+    protected.add(cwd_canon)
+    for anc in Path(cwd_canon).parents:
+        protected.add(os.path.normcase(str(anc)))
+
+    if temp_dir:
+        for anc in Path(_canon_path(temp_dir)).parents:
+            protected.add(os.path.normcase(str(anc)))
+
+    for sub in (
+        "downloads",
+        "downloads2",
+        "encode",
+        "mux",
+        "minfo",
+        "dump",
+        "temp",
+        "filters",
+        "fonts",
+        "qbit",
+        "bot",
+        "tests",
+        ".git",
+    ):
+        protected.add(_canon_path(os.path.join(cwd, sub)))
+
+    if canon in protected:
+        return True
+
+    # Reject if target contains cwd or temp_dir as a descendant
+    try:
+        if Path(cwd_canon).is_relative_to(canon_p):
+            return True
+    except (ValueError, OSError):
+        pass
+    if temp_dir:
+        try:
+            if Path(_canon_path(temp_dir)).is_relative_to(canon_p):
+                return True
+        except (ValueError, OSError):
+            pass
+
+    return False
+
+
+def _register_owned_album(folder: str) -> Optional[str]:
+    """Register a dedicated screenshot directory created by this process for safe scoped cleanup."""
+    if _is_protected_directory(folder):
+        return None
+    canon_dir = _canon_path(folder)
+    if len(_OWNED_ALBUMS) >= _MAX_OWNED_ALBUMS:
+        oldest = next(iter(_OWNED_ALBUMS))
+        old_files = _OWNED_ALBUMS.pop(oldest, set())
+        for f in old_files:
+            _OWNED_FILE_TO_DIR.pop(f, None)
+    _OWNED_ALBUMS.setdefault(canon_dir, set())
+    return canon_dir
+
+
+def _register_owned_file(canon_dir: Optional[str], file_path: str) -> None:
+    if not canon_dir or not file_path:
+        return
+    canon_file = _canon_path(file_path)
+    if canon_dir in _OWNED_ALBUMS:
+        _OWNED_ALBUMS[canon_dir].add(canon_file)
+        _OWNED_FILE_TO_DIR[canon_file] = canon_dir
+
+
 async def generate_screenshots(
     video_path: str,
     title: Optional[str] = None,
@@ -258,10 +359,24 @@ async def generate_screenshots(
     if not target_timestamps:
         return []
 
-    folder = work_dir or os.path.join(
-        "downloads", f"ss_{os.path.splitext(os.path.basename(video_path))[0]}_{int(dur)}"
-    )
+    if work_dir:
+        folder = work_dir
+    else:
+        safe_stem = os.path.splitext(sanitize_filename(os.path.basename(video_path), default="video"))[0][:40]
+        folder = os.path.join("downloads", f"ss_{safe_stem}_{int(dur)}_{uuid.uuid4().hex[:8]}")
+
+    existed_before = os.path.exists(folder)
+    has_prior_contents = False
+    if existed_before and os.path.isdir(folder) and not os.path.islink(folder):
+        try:
+            has_prior_contents = bool(os.listdir(folder))
+        except OSError:
+            has_prior_contents = True
+
     os.makedirs(folder, exist_ok=True)
+    canon_owned_dir: Optional[str] = None
+    if (not existed_before or not has_prior_contents) and not _is_protected_directory(folder):
+        canon_owned_dir = _register_owned_album(folder)
 
     results: List[Tuple[float, str]] = []
     tried_timestamps: Set[float] = set(target_timestamps)
@@ -269,79 +384,141 @@ async def generate_screenshots(
     replacement_offsets = [0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 0.25, -0.25, 2.0, -2.0]
     file_counter = 0
 
-    for ts in target_timestamps:
-        file_counter += 1
-        out_jpg = os.path.join(folder, f"screenshot_{file_counter:03d}.jpg")
-        success = await _extract_frame(video_path, ts, out_jpg)
-
-        if success:
-            ts_str = format_timestamp(ts, dur)
-            overlay_timestamp_badge(out_jpg, ts_str, title=title)
-            results.append((ts, out_jpg))
-            continue
-
-        # Extraction failed at `ts`. Attempt bounded replacements.
-        LOGS.warning(f"[screenshot_utils] Primary extraction failed at {ts:.3f}s. Attempting replacements...")
-        replacement_found = False
-
-        for delta in replacement_offsets:
-            alt_ts = round(ts + delta, 3)
-            if not (margin <= alt_ts <= dur - margin):
-                continue
-            if alt_ts in tried_timestamps:
-                continue
-            # Ensure safe distance from already captured timestamps
-            if any(abs(alt_ts - existing_ts) < 0.15 for existing_ts, _ in results):
-                continue
-
-            tried_timestamps.add(alt_ts)
+    try:
+        for ts in target_timestamps:
             file_counter += 1
-            alt_jpg = os.path.join(folder, f"screenshot_{file_counter:03d}.jpg")
+            out_jpg = os.path.join(folder, f"screenshot_{file_counter:03d}.jpg")
+            success = await _extract_frame(video_path, ts, out_jpg)
 
-            alt_success = await _extract_frame(video_path, alt_ts, alt_jpg)
-            if alt_success:
-                LOGS.info(f"[screenshot_utils] Replacement succeeded at {alt_ts:.3f}s (offset {delta:+.2f}s)")
-                alt_ts_str = format_timestamp(alt_ts, dur)
-                overlay_timestamp_badge(alt_jpg, alt_ts_str, title=title)
-                results.append((alt_ts, alt_jpg))
-                replacement_found = True
-                break
+            if success:
+                _register_owned_file(canon_owned_dir, out_jpg)
+                ts_str = format_timestamp(ts, dur)
+                overlay_timestamp_badge(out_jpg, ts_str, title=title)
+                results.append((ts, out_jpg))
+                continue
 
-        if not replacement_found:
-            LOGS.warning(f"[screenshot_utils] All replacement attempts exhausted for position {ts:.3f}s")
+            # Extraction failed at `ts`. Attempt bounded replacements.
+            LOGS.warning(f"[screenshot_utils] Primary extraction failed at {ts:.3f}s. Attempting replacements...")
+            replacement_found = False
 
-    # If could not reach target count after bounded attempts, log actual count
-    if len(results) < len(target_timestamps):
-        LOGS.warning(
-            f"[screenshot_utils] Could only extract {len(results)} of {len(target_timestamps)} "
-            f"requested screenshots for {video_path}"
-        )
+            for delta in replacement_offsets:
+                alt_ts = round(ts + delta, 3)
+                if not (margin <= alt_ts <= dur - margin):
+                    continue
+                if alt_ts in tried_timestamps:
+                    continue
+                # Ensure safe distance from already captured timestamps
+                if any(abs(alt_ts - existing_ts) < 0.15 for existing_ts, _ in results):
+                    continue
 
-    # Strictly guarantee chronological ordering
-    results.sort(key=lambda x: x[0])
-    return results
+                tried_timestamps.add(alt_ts)
+                file_counter += 1
+                alt_jpg = os.path.join(folder, f"screenshot_{file_counter:03d}.jpg")
+
+                alt_success = await _extract_frame(video_path, alt_ts, alt_jpg)
+                if alt_success:
+                    _register_owned_file(canon_owned_dir, alt_jpg)
+                    LOGS.info(f"[screenshot_utils] Replacement succeeded at {alt_ts:.3f}s (offset {delta:+.2f}s)")
+                    alt_ts_str = format_timestamp(alt_ts, dur)
+                    overlay_timestamp_badge(alt_jpg, alt_ts_str, title=title)
+                    results.append((alt_ts, alt_jpg))
+                    replacement_found = True
+                    break
+
+            if not replacement_found:
+                LOGS.warning(f"[screenshot_utils] All replacement attempts exhausted for position {ts:.3f}s")
+
+        # If could not reach target count after bounded attempts, log actual count
+        if len(results) < len(target_timestamps):
+            LOGS.warning(
+                f"[screenshot_utils] Could only extract {len(results)} of {len(target_timestamps)} "
+                f"requested screenshots for {video_path}"
+            )
+
+        if not results and canon_owned_dir:
+            cleanup_screenshots([], owned_dir=folder)
+
+        # Strictly guarantee chronological ordering
+        results.sort(key=lambda x: x[0])
+        return results
+    except BaseException:
+        cleanup_screenshots(results, owned_dir=folder if canon_owned_dir else None)
+        raise
 
 
-def cleanup_screenshots(items: List[Tuple[float, str]] | List[str], folder: Optional[str] = None) -> None:
+def cleanup_screenshots(
+    items: List[Tuple[float, str]] | List[str],
+    folder: Optional[str] = None,
+    *,
+    owned_dir: Optional[str] = None,
+) -> None:
     """
-    Reliably delete all temporary screenshot files and directory.
+    Reliably delete temporary screenshot files and, strictly when explicitly owned and verified
+    non-protected, remove the dedicated screenshot directory without harming unrelated files.
     """
-    paths = []
-    for item in items:
-        if isinstance(item, tuple):
+    paths: List[str] = []
+    for item in items or []:
+        if isinstance(item, tuple) and len(item) >= 2:
             paths.append(item[1])
         elif isinstance(item, str):
             paths.append(item)
 
+    owned_dir_candidates: Set[str] = set()
     for p in paths:
-        if p and os.path.exists(p):
-            try:
-                os.remove(p)
-            except OSError:
-                pass
-
-    if folder and os.path.exists(folder):
+        if not p:
+            continue
+        canon_p = _canon_path(p)
+        mapped_dir = _OWNED_FILE_TO_DIR.pop(canon_p, None)
+        if mapped_dir:
+            owned_dir_candidates.add(mapped_dir)
         try:
-            shutil.rmtree(folder, ignore_errors=True)
+            if os.path.islink(p) or os.path.isfile(p):
+                os.remove(p)
         except OSError:
             pass
+
+    for explicit_dir in (owned_dir, folder):
+        if explicit_dir and not _is_protected_directory(explicit_dir):
+            canon_explicit = _canon_path(explicit_dir)
+            if canon_explicit in _OWNED_ALBUMS:
+                owned_dir_candidates.add(canon_explicit)
+
+    for canon_dir in owned_dir_candidates:
+        if canon_dir not in _OWNED_ALBUMS:
+            continue
+        owned_files = _OWNED_ALBUMS.get(canon_dir, set())
+        if _is_protected_directory(canon_dir):
+            _OWNED_ALBUMS.pop(canon_dir, None)
+            continue
+        if not os.path.exists(canon_dir) or not os.path.isdir(canon_dir) or os.path.islink(canon_dir):
+            _OWNED_ALBUMS.pop(canon_dir, None)
+            continue
+        try:
+            entries = os.listdir(canon_dir)
+        except OSError:
+            continue
+
+        # Delete any remaining owned files registered in this album directory first
+        has_foreign = False
+        for entry in entries:
+            full_entry = os.path.join(canon_dir, entry)
+            canon_entry = _canon_path(full_entry)
+            if canon_entry in owned_files and (os.path.isfile(full_entry) or os.path.islink(full_entry)):
+                try:
+                    os.remove(full_entry)
+                except OSError:
+                    has_foreign = True
+                _OWNED_FILE_TO_DIR.pop(canon_entry, None)
+            else:
+                has_foreign = True
+
+        for f in owned_files:
+            _OWNED_FILE_TO_DIR.pop(f, None)
+        _OWNED_ALBUMS.pop(canon_dir, None)
+
+        if not has_foreign:
+            try:
+                if not os.listdir(canon_dir):
+                    os.rmdir(canon_dir)
+            except OSError:
+                pass

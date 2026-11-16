@@ -183,34 +183,36 @@ async def test_media_plane_calls_do_not_acquire_control_plane_pacer():
 
 
 @pytest.mark.asyncio
-async def test_screenshot_gallery_routes_through_dedicated_semaphore():
+async def test_screenshot_gallery_routes_through_dedicated_semaphore(tmp_path):
     """
     Verify that upload_screenshot_gallery routes through its dedicated media-group semaphore
-    and remains fully functional alongside media download/upload slots.
+    and remains fully functional without deleting sibling files or the parent temp directory.
     """
     from bot.workers.uploaders.gallery import upload_screenshot_gallery
+
+    sibling_dir = tmp_path / "unrelated_downloads"
+    sibling_dir.mkdir()
+    sentinel_file = tmp_path / "host_sentinel.txt"
+    sentinel_file.write_text("keep me", encoding="utf-8")
+    p1 = str(tmp_path / "flat_1.jpg")
+    p2 = str(tmp_path / "flat_2.jpg")
+    with open(p1, "wb") as f1, open(p2, "wb") as f2:
+        f1.write(b"data1")
+        f2.write(b"data2")
 
     # Mock client and media group
     with patch("bot.workers.uploaders.gallery.pyro.send_media_group", new_callable=AsyncMock) as mock_send_mg:
         mock_send_mg.return_value = ["mock_msg_1", "mock_msg_2"]
+        items = [(10.0, p1), (20.0, p2)]
+        res = await upload_screenshot_gallery(chat_id=12345, screenshot_items=items, title="Test Gallery")
+        assert res == ["mock_msg_1", "mock_msg_2"]
+        assert mock_send_mg.call_count == 1
 
-        # Create dummy existing files for the test
-        import tempfile
-        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f1, tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f2:
-            f1.write(b"data1")
-            f2.write(b"data2")
-            p1, p2 = f1.name, f2.name
-
-        try:
-            items = [(10.0, p1), (20.0, p2)]
-            res = await upload_screenshot_gallery(chat_id=12345, screenshot_items=items, title="Test Gallery")
-            assert res == ["mock_msg_1", "mock_msg_2"]
-            assert mock_send_mg.call_count == 1
-        finally:
-            if os.path.exists(p1):
-                os.remove(p1)
-            if os.path.exists(p2):
-                os.remove(p2)
+    assert not os.path.exists(p1)
+    assert not os.path.exists(p2)
+    assert sibling_dir.exists()
+    assert sentinel_file.exists()
+    assert tmp_path.exists()
 
 
 def test_wzgram_client_receives_correct_transmission_settings():

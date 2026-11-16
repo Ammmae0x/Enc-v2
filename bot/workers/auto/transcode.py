@@ -1024,9 +1024,10 @@ async def thing():
         forward_task = None
         if up:
             # Generate and upload 10-screenshot gallery from final video
+            ss_items = []
             try:
                 if file_exists(out):
-                    from bot.utils.screenshot_utils import generate_screenshots
+                    from bot.utils.screenshot_utils import cleanup_screenshots, generate_screenshots
                     from bot.workers.uploaders.gallery import upload_screenshot_gallery
 
                     LOGS.info(f"[thing] Generating 10 screenshots from final video: {out}")
@@ -1053,6 +1054,13 @@ async def thing():
                                 pass
             except Exception as e:
                 LOGS.error(f"[thing] Screenshot gallery stage failed: {e}")
+            finally:
+                if ss_items:
+                    try:
+                        from bot.utils.screenshot_utils import cleanup_screenshots
+                        cleanup_screenshots(ss_items)
+                    except Exception:
+                        pass
 
             forward_task = asyncio.create_task(
                 forward_(name, out, up, mi, f, ani, n, param_file, queue_id=queue_id)

@@ -10,13 +10,15 @@ from .bot_utils import (
     encode_job,
     get_bqueue,
     get_preview,
+    get_previewer,
     get_queue,
     is_video_file,
     sdict,
 )
+from .callback_protocol import extract_callback_identity, safe_callback_answer
 from .db_utils import save2db
 from .log_utils import log, logger
-from .msg_utils import edit_message
+from .msg_utils import edit_message, user_is_owner
 from .tg_gate import tg_gate
 
 STATUS_START = 0
@@ -100,17 +102,21 @@ async def get_preview_msg(file_list, batch_queue, ver=None, fil=None):
 
 async def preview_actions(event):
     try:
+        user_id, _, _, cb_data = extract_callback_identity(event)
+        if not (user_is_owner(user_id) or (user_id is not None and user_id == get_previewer())):
+            return await safe_callback_answer(
+                event, "You're not allowed to do this!", show_alert=True
+            )
+
         if hasattr(event, "pattern_match") and event.pattern_match:
             try:
                 data = event.pattern_match.group(1).decode().strip()
             except Exception:
                 data = str(event.pattern_match.group(1)).strip()
         else:
-            from bot.utils.callback_protocol import normalize_callback_data
-            cb_data = normalize_callback_data(getattr(event, "data", ""))
             data = cb_data.replace("preview", "").strip()
 
-        global STATUS_START, PAGE_NO, PAGES, PARSE_STATUS
+        global STATUS_START, PAGE_NO, PARSE_STATUS
         async with batch_lock:
             if data == "next":
                 if PAGE_NO == PAGES:
@@ -135,7 +141,6 @@ async def preview_actions(event):
             elif data == "parse":
                 PARSE_STATUS = not PARSE_STATUS
 
-        from bot.utils.callback_protocol import safe_callback_answer
         await safe_callback_answer(event, f"{data}…")
 
     except Exception as _exc:

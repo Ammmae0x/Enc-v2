@@ -1,4 +1,6 @@
 import asyncio
+import os
+import uuid
 from functools import partial
 from typing import Any, Optional
 
@@ -655,10 +657,14 @@ async def report_encode_status(
     if not msg and not log_msg:
         return
     if msg_2_delete:
-        await msg_2_delete.delete()
+        try:
+            await msg_2_delete.delete()
+        except Exception:
+            pass
     cancelled = None
     log_id = None
     reportee = None
+    report = None
     if log_msg:
         log_cid = extract_chat_id(log_msg)
         log_mid = extract_message_id(log_msg)
@@ -708,58 +714,104 @@ async def report_encode_status(
         if stdout and (out := stdout.decode(errors="replace")):
             er += "\n" + out
         error = None
-        msg_2_delete = msg_2_delete or msg
-        if len(er) > 4095 and not cancelled and msg_2_delete:
-            out_file = f"{exe_prefix}_error.txt"
-            await asyncio.to_thread(_write_file, out_file, er)
-            try:
-                error = await tg_gate.execute(
-                    msg_2_delete.reply,
-                    file=out_file,
-                    force_document=True,
-                    max_retries=1,
-                    max_wait=5.0,
-                    raise_on_flood=False,
-                    priority=tg_gate.PRIORITY_NORMAL,
-                )
-            except Exception:
-                error = None
-            s_remove(out_file)
-        elif not cancelled and er and msg:
-            try:
-                error = await tg_gate.execute(
-                    msg.reply,
-                    f"`{er}`",
-                    max_retries=1,
-                    max_wait=5.0,
-                    raise_on_flood=False,
-                    priority=tg_gate.PRIORITY_NORMAL,
-                )
-            except Exception:
-                error = None
-        elif not cancelled and msg:
-            try:
-                error = await tg_gate.execute(
-                    msg.reply,
-                    "`Couldn't get ffmpeg error\ncheck logs.`",
-                    max_retries=1,
-                    max_wait=5.0,
-                    raise_on_flood=False,
-                    priority=tg_gate.PRIORITY_NORMAL,
-                )
-            except Exception:
-                error = None
-            log(er)
-        if error and log_msg:
-            try:
-                await tg_gate.execute(log_msg.reply, error, max_retries=1, max_wait=5.0, raise_on_flood=False)
-            except Exception:
-                pass
-        if error and reportee:
-            try:
-                await tg_gate.execute(report.reply, error, max_retries=1, max_wait=5.0, raise_on_flood=False)
-            except Exception:
-                pass
+        reply_target = msg_2_delete or msg
+        out_file = None
+
+        async def _send_error_document(target, file_path: str):
+            if not target or not os.path.isfile(file_path):
+                return None
+            is_pyro_target = isinstance(target, pyrogram.types.Message) or (
+                hasattr(target, "reply_document") and not hasattr(target, "respond")
+            )
+            if is_pyro_target:
+                async with tg_gate.media_upload_slot():
+                    return await target.reply_document(document=file_path, quote=True)
+            return await tg_gate.execute(
+                target.reply,
+                file=file_path,
+                force_document=True,
+                max_retries=1,
+                max_wait=5.0,
+                raise_on_flood=False,
+                priority=tg_gate.PRIORITY_NORMAL,
+            )
+
+        try:
+            if len(er) > 4095 and not cancelled and reply_target:
+                safe_prefix = os.path.basename(str(exe_prefix or "ffmpeg"))
+                out_file = f"{safe_prefix}_{uuid.uuid4().hex[:6]}_error.txt"
+                await asyncio.to_thread(_write_file, out_file, er)
+                try:
+                    error = await _send_error_document(reply_target, out_file)
+                except Exception:
+                    error = None
+            elif not cancelled and er and msg:
+                try:
+                    error = await tg_gate.execute(
+                        msg.reply,
+                        f"`{er}`",
+                        max_retries=1,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                        priority=tg_gate.PRIORITY_NORMAL,
+                    )
+                except Exception:
+                    error = None
+            elif not cancelled and msg:
+                try:
+                    error = await tg_gate.execute(
+                        msg.reply,
+                        "`Couldn't get ffmpeg error\ncheck logs.`",
+                        max_retries=1,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                        priority=tg_gate.PRIORITY_NORMAL,
+                    )
+                except Exception:
+                    error = None
+                log(er)
+
+            if not cancelled:
+                err_text = None
+                if error is not None:
+                    raw_text = getattr(error, "text", None)
+                    err_text = getattr(raw_text, "markdown", None) or (
+                        raw_text if isinstance(raw_text, str) else None
+                    )
+                    if err_text is None and isinstance(error, str):
+                        err_text = error
+
+                if log_msg:
+                    try:
+                        if out_file and os.path.isfile(out_file):
+                            await _send_error_document(log_msg, out_file)
+                        elif err_text:
+                            await tg_gate.execute(
+                                log_msg.reply,
+                                err_text,
+                                max_retries=1,
+                                max_wait=5.0,
+                                raise_on_flood=False,
+                            )
+                    except Exception:
+                        pass
+                if reportee and report:
+                    try:
+                        if out_file and os.path.isfile(out_file):
+                            await _send_error_document(report, out_file)
+                        elif err_text:
+                            await tg_gate.execute(
+                                report.reply,
+                                err_text,
+                                max_retries=1,
+                                max_wait=5.0,
+                                raise_on_flood=False,
+                            )
+                    except Exception:
+                        pass
+        finally:
+            if out_file:
+                s_remove(out_file)
     else:
         reply = f"**{_is}** "
         if file:
@@ -780,14 +832,22 @@ async def report_failed_download(download, msg, file, user=None):
     reply = f"Download of `{file}` "
     if download.is_cancelled:
         reply += "was cancelled."
-        if download.canceller and (
-            not user or (user and download.canceller.id != user)
-        ):
-            reply += " by "
-            if not pyro_msg:
-                reply += f"[{download.canceller.first_name}](tg://user?id={user})"
-            else:
-                reply += download.canceller.mention()
+        if download.canceller is not None:
+            c_obj = download.canceller if hasattr(download.canceller, "id") else None
+            c_id = getattr(c_obj, "id", None) if c_obj is not None else download.canceller
+            if not user or (user and c_id != user):
+                if c_obj is None and isinstance(c_id, int):
+                    c_obj = await tg_gate.get_cached_user(pyro, c_id)
+                c_name = getattr(c_obj, "first_name", None) or str(c_id)
+                reply += " by "
+                if not pyro_msg:
+                    reply += f"[{c_name}](tg://user?id={c_id})"
+                else:
+                    reply += (
+                        c_obj.mention()
+                        if c_obj and hasattr(c_obj, "mention")
+                        else f"[{c_name}](tg://user?id={c_id})"
+                    )
     else:
         reply += f"failed.\n- `{download.download_error}`"
     reply += "!"

@@ -4,7 +4,7 @@ import time
 
 import psutil
 
-from bot import Button, botStartTime, dt, subprocess, version_file
+from bot import Button, botStartTime, dt, pyro, subprocess, tele, version_file
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
 from bot.utils.bot_utils import add_temp_user, get_readable_file_size, rm_temp_user
@@ -19,6 +19,7 @@ from bot.utils.msg_utils import (
     user_is_owner,
 )
 from bot.utils.os_utils import file_exists
+from bot.utils.tg_gate import tg_gate
 
 
 async def up(event, args, client):
@@ -177,10 +178,15 @@ async def beck(event):
         msg = msg3
     elif not user_is_allowed(sender):
         owner_id = int(conf.OWNER.split()[0])
-        client = getattr(event, "client", None) or tele
+        client = getattr(event, "client", None) or getattr(event, "_client", None) or tele
+        owner_name = "Owner"
         try:
-            priv = await client.get_entity(owner_id)
-            owner_name = getattr(priv, "first_name", "Owner")
+            priv = await tg_gate.get_cached_user(pyro, owner_id)
+            if priv and getattr(priv, "first_name", None):
+                owner_name = priv.first_name
+            elif hasattr(client, "get_entity"):
+                priv = await client.get_entity(owner_id)
+                owner_name = getattr(priv, "first_name", "Owner")
         except Exception:
             owner_name = "Owner"
         msg = f"{msg1}You're not allowed access to this bot"

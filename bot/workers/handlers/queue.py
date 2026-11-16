@@ -9,6 +9,7 @@ from bot.utils.bot_utils import (
     acquire_pause_lease,
     bot_is_paused,
     check_cmds,
+    encode_info as einfo,
     get_bqueue,
     get_f,
     get_filename,
@@ -986,9 +987,17 @@ async def clearqueue(event, args, client):
     queue = get_queue()
     msg = None
 
+    def _is_active_protected(q_map, target_key):
+        active_id = getattr(einfo, "queue_id", None)
+        if active_id is not None and active_id in q_map:
+            return target_key == active_id
+        if 0 not in _bot.paused and q_map:
+            return target_key == list(q_map.keys())[0]
+        return False
+
     async with queue_lock:
         q_len = len(queue)
-    if q_len <= 1:
+    if q_len == 0:
         return await event.reply("`No Queued items.`")
     if args.isdigit():
         i = int(args)
@@ -998,12 +1007,16 @@ async def clearqueue(event, args, client):
             key = list(queue.keys())[i]
             q_values = list(queue.values())[i]
             adder = q_values[1]
+            if _is_active_protected(queue, key):
+                return await event.reply(
+                    "`Cannot clear the currently executing job.`"
+                )
             if not user_is_owner(user) and user != adder[0]:
                 return await event.reply(
                     "You didn't add this to queue so you can't remove it!"
                 )
             queue.pop(key, None)
-        await clean_batch(i)
+        await clean_batch(key=key)
         await event.reply(f"`{q_values[0]}` has been removed from queue")
         await save2db()
         return await save2db("batches")
@@ -1013,6 +1026,7 @@ async def clearqueue(event, args, client):
         x, y = map(int, args.split("-"))
         reply = str()
         cleared_keys = []
+        skipped_active = False
         async with queue_lock:
             keys_list = list(queue.keys())
             if x < 0 or y < x or x >= len(keys_list) or y >= len(keys_list):
@@ -1020,6 +1034,9 @@ async def clearqueue(event, args, client):
             for key, i in zip(keys_list[x : y + 1], itertools.count(start=1)):
                 val = queue.get(key)
                 if not val:
+                    continue
+                if _is_active_protected(queue, key):
+                    skipped_active = True
                     continue
                 adder = val[1][0]
                 if not user_is_owner(user) and user != adder:
@@ -1030,16 +1047,21 @@ async def clearqueue(event, args, client):
         for key in cleared_keys:
             await clean_batch(key=key)
         if not reply:
+            if skipped_active:
+                return await event.reply("`Cannot clear the currently executing job.`")
             return await event.reply("`Nothing was cleared.`")
+        if skipped_active:
+            reply += "\n_(Skipped active running job.)_"
         msg = await event.reply(btch_clr_msg + reply)
     elif args.casefold() == "all":
         reply = str()
-        s = 0 if get_pause_status() == 0 else 1
         cleared_keys = []
         async with queue_lock:
-            for key, i in zip(list(queue.keys())[s:], itertools.count(start=1)):
+            for key, i in zip(list(queue.keys()), itertools.count(start=1)):
                 val = queue.get(key)
                 if not val:
+                    continue
+                if _is_active_protected(queue, key):
                     continue
                 adder = val[1][0]
                 if not user_is_owner(user) and user != adder:

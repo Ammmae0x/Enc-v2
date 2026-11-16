@@ -3,7 +3,9 @@ from telethon import events
 from bot import asyncio, Button, conf, itertools, pyro, queue_lock, re, tele
 from bot.config import _bot
 
+from .callback_protocol import extract_callback_identity, safe_callback_answer
 from .log_utils import logger
+from .msg_utils import user_is_allowed
 from .tg_gate import tg_gate
 
 STATUS_START = 1
@@ -147,17 +149,21 @@ async def get_queue_msg():
 
 async def turn_page(event):
     try:
+        user_id, _, _, data = extract_callback_identity(event)
+        if not user_is_allowed(user_id):
+            return await safe_callback_answer(
+                event, "You're not allowed to do this!", show_alert=True
+            )
+
         if hasattr(event, "pattern_match") and event.pattern_match:
             try:
                 data = event.pattern_match.group(1).decode().strip()
             except Exception:
                 data = str(event.pattern_match.group(1)).strip()
         else:
-            from bot.utils.callback_protocol import normalize_callback_data
-            cb_data = normalize_callback_data(getattr(event, "data", ""))
-            data = cb_data.replace("status", "").strip()
+            data = data.replace("status", "").strip()
 
-        global STATUS_START, PAGE_NO, PAGES
+        global STATUS_START, PAGE_NO
         async with queue_lock:
             if data == "next":
                 if PAGE_NO == PAGES:
@@ -174,7 +180,6 @@ async def turn_page(event):
                     STATUS_START -= STATUS_LIMIT
                     PAGE_NO -= 1
 
-        from bot.utils.callback_protocol import safe_callback_answer
         await safe_callback_answer(event, f"{data}…")
 
     except Exception as _exc:

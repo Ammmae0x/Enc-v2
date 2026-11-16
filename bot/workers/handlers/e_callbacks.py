@@ -21,8 +21,9 @@ from bot.config import _bot
 from bot.utils.ani_utils import qparse
 from bot.utils.batch_utils import get_batch_list
 from bot.utils.bot_utils import decode, enc_canceller
+from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.bot_utils import encode_job as ejob
-from bot.utils.bot_utils import get_queue, hbs, time_formatter, u_cancelled
+from bot.utils.bot_utils import get_previewer, get_queue, hbs, time_formatter, u_cancelled
 from bot.utils.callback_protocol import (
     extract_callback_identity,
     normalize_callback_data,
@@ -30,7 +31,7 @@ from bot.utils.callback_protocol import (
     safe_callback_answer,
 )
 from bot.utils.log_utils import log, logger
-from bot.utils.msg_utils import clean_old_message, turn, user_is_owner
+from bot.utils.msg_utils import clean_old_message, turn, user_is_allowed, user_is_owner
 from bot.utils.os_utils import file_exists, s_remove
 from bot.utils.tg_gate import tg_gate
 from bot.workers.encoders.encode import get_active_encoder
@@ -108,10 +109,15 @@ def wrap_callback_handler(handler_func, handler_name=None):
     return wrapper
 
 
-async def get_next(length, queue):
+async def get_next(length, queue, active_key=None):
     try:
-        if length > 1:
-            file_name, _id, v_f = list(queue.values())[1]
+        items = list(queue.items())
+        if active_key is not None and active_key in queue:
+            remaining = [v for k, v in items if k != active_key]
+        else:
+            remaining = [v for _, v in items[1:]]
+        if len(remaining) >= 1:
+            file_name, _id, v_f = remaining[0]
             v, f, m, n, au = v_f
             next_ = (
                 await qparse(file_name, v, f, n, au[0])
@@ -119,8 +125,8 @@ async def get_next(length, queue):
                 else "[Batch]: " + file_name
             )
             next_ = (next_[:45] + "…") if len(next_) > 45 else next_
-            if length > 2:
-                file_name, _id, v_f = list(queue.values())[2]
+            if len(remaining) >= 2:
+                file_name, _id, v_f = remaining[1]
                 v, f, m, n, au = v_f
                 next2_ = "\n" + (
                     await qparse(file_name, v, f, n, au[0])
@@ -128,7 +134,7 @@ async def get_next(length, queue):
                     else "[Batch]: " + file_name
                 )
                 next2_ = (next2_[:45] + "…") if len(next2_) > 45 else next2_
-                next2_ = next2_ + f" (+{length - 3})" if length > 3 else next2_
+                next2_ = next2_ + f" (+{len(remaining) - 2})" if len(remaining) > 2 else next2_
             else:
                 next2_ = str()
             return next_, next2_
@@ -157,10 +163,14 @@ async def pres(client, e=None):
                         _id = resolved
 
         if not req_info:
+            if not user_is_allowed(user_id):
+                return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(e, "Encoding process not found or finished.", show_alert=True)
             return await clean_old_message(e)
 
         process, dl, out, user_id_job, stime = req_info
+        if not (user_is_allowed(user_id) or (user_id is not None and user_id == user_id_job)):
+            return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
         _dir, ename = os.path.split(out)
         if _dir != "encode":
             ans = f"Muxing:\n{ename}"
@@ -173,7 +183,10 @@ async def pres(client, e=None):
             ansa += "\n\nAnilist thumbnail:\nYes"
 
         if length > 0:
-            file_name, q_id, v_f = list(queue.values())[0]
+            active_key = getattr(einfo, "queue_id", None)
+            if active_key not in queue:
+                active_key = list(queue.keys())[0]
+            file_name, q_id, v_f = queue[active_key]
             v, f, m, n, au = v_f
             if m[1].lower() == "batch.":
                 _dir, name_ = os.path.split(dl)
@@ -181,7 +194,7 @@ async def pres(client, e=None):
                     exclude=name_, limit=2, v=v, f=f, get_nleft=True
                 )
                 if len(nxt_) == 0:
-                    next_, next2_ = await get_next(length, queue)
+                    next_, next2_ = await get_next(length, queue, active_key=active_key)
                 elif len(nxt_) == 1:
                     next_, next2_ = nxt_[0], str()
                     length = 2
@@ -191,7 +204,7 @@ async def pres(client, e=None):
                     next2_ += f" (+{left})" if left else str()
                     length = left + 3 if left else 3
             else:
-                next_, next2_ = await get_next(length, queue)
+                next_, next2_ = await get_next(length, queue, active_key=active_key)
             if next_:
                 ansa += f"\n\nNext up:\n{next_}{next2_}\n\nRemains:- {length - 1}"
 
@@ -299,10 +312,17 @@ async def stats(client, e=None):
                     _id = resolved
 
         if not req_info:
+            if not user_is_allowed(user_id):
+                return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(e, "Encoding process not found or finished.", show_alert=True)
             return await clean_old_message(e)
 
         process, dl, out, job_user_id, stime = req_info
+        is_owner_or_allowed = user_is_allowed(user_id) or (
+            tag not in ("1", "2") and user_id is not None and user_id == job_user_id
+        )
+        if not is_owner_or_allowed:
+            return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
         active_encoder = get_active_encoder(_id) or getattr(process, "_encoder", None)
         ot = hbs(int(Path(out).stat().st_size)) if Path(out).is_file() else "0B"
         ov = hbs(int(Path(dl).stat().st_size)) if Path(dl).is_file() else "0B"
@@ -356,10 +376,14 @@ async def dl_stat(client, query):
         _id = f"{chat_id}:{msg_id}"
         req_info = decode(_id)
         if not req_info:
+            if not user_is_allowed(user_id):
+                return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(query, "Download not found or already completed.", show_alert=True)
             return await clean_old_message(query)
 
         d = req_info[0]
+        if not (user_is_allowed(user_id) or (user_id is not None and user_id == getattr(d, "sender", None))):
+            return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
         dl = getattr(d, "path", "")
         if file_exists(dl):
             dls = dl
@@ -373,7 +397,10 @@ async def dl_stat(client, query):
         ov = hbs(int(Path(dls).stat().st_size)) if file_exists(dls) else "0B"
         queue = get_queue()
         if queue:
-            ver, fil, mode, n, au = (list(queue.values())[0])[2]
+            active_key = getattr(einfo, "queue_id", None)
+            if active_key not in queue:
+                active_key = list(queue.keys())[0]
+            ver, fil, mode, n, au = queue[active_key][2]
             q = await qparse(file_name, ver, fil, n, au[0])
         else:
             q = file_name
@@ -545,12 +572,18 @@ async def beck_callback(client, query):
 
 @wrap_callback_handler
 async def turn_page_callback(client, query):
+    user_id, _, _, _ = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
     from bot.utils.queue_utils import turn_page
     await turn_page(query)
 
 
 @wrap_callback_handler
 async def preview_actions_callback(client, query):
+    user_id, _, _, _ = extract_callback_identity(query)
+    if not (user_is_owner(user_id) or (user_id is not None and user_id == get_previewer())):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
     from bot.utils.batch_utils import preview_actions
     await preview_actions(query)
 

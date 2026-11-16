@@ -233,6 +233,7 @@ class Encode_info:
         self.qbit = False
         self.select = None
         self.uri = None
+        self.queue_id = None
         self._current = None
 
 
@@ -314,6 +315,26 @@ class Encode_job:
         elif self.ins.f4:
             return ffmpeg_file4
 
+    def capture_snapshots(self):
+        """Capture immutable in-memory snapshots of all pending FFmpeg config files."""
+        snapshots = {}
+        for path in self.get_pending():
+            try:
+                if Path(path).is_file():
+                    with open(path, "r") as f:
+                        snapshots[path] = f.read().rstrip()
+            except Exception as exc:
+                LOGS.warning(f"[Encode_job] Could not snapshot {path}: {exc}")
+        self.snapshots = snapshots
+        return snapshots
+
+    def get_template(self, param_file: str) -> str:
+        """Return immutable pass snapshot if captured, else read from disk."""
+        if hasattr(self, "snapshots") and param_file in self.snapshots:
+            return self.snapshots[param_file]
+        with open(param_file, "r") as file:
+            return file.read().rstrip()
+
     def reset(self, force=False):
         if not force and self.busy:
             return
@@ -322,6 +343,27 @@ class Encode_job:
         self.id = None
         self.sminfo = None
         self.prev_dl_client = None
+        self.snapshots = {}
+
+
+def atomic_write_text(filepath: str, content: str) -> None:
+    """Atomically write text file using a temp file in the same directory and os.replace()."""
+    parent = os.path.dirname(os.path.abspath(filepath)) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = os.path.join(parent, f".{os.path.basename(filepath)}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, filepath)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
 
 
 encode_job = Encode_job()
@@ -766,9 +808,7 @@ async def get_codec(file="ffmpeg.txt"):
     """Get file codec from ffmpeg encoding parameters"""
     if not file:
         return ""
-    with open(file, "r") as file:
-        ff_code = file.read().rstrip()
-        file.close()
+    ff_code = encode_job.get_template(file)
     s_check = dict()
     __out = ""
     s_check.update(

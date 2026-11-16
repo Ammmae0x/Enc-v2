@@ -21,6 +21,7 @@ from bot.config import _bot, conf
 from bot.startup.before import entime
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import (
+    atomic_write_text,
     get_aria2,
     get_bqueue,
     get_html,
@@ -306,8 +307,7 @@ async def set_mux_args(event, args, client):
                         f"**Muxing argument was not set; Therefore cannot {args}!**"
                     )
             args = conf.MUX_ARGS
-        with open(mux_file, "w") as file:
-            file.write(str(args) + "\n")
+        atomic_write_text(mux_file, str(args) + "\n")
         await save2db2(args, "mux_args")
         await event.reply(
             f"<pre>\n<code class='language-Changed mux_args to:'>{args}</code>\n</pre>",
@@ -372,13 +372,17 @@ async def change(event, args, client):
             db = "ffmpeg"
             s = str()
 
-        with open(file, "w") as ffile:
-            ffile.write(str(args) + "\n")
+        atomic_write_text(file, str(args) + "\n")
 
         await save2db2(args, db)
         ejob.reset() if s else None
+        busy_note = (
+            "\n_(Active multi-pass job keeps its snapshotted config until completion.)_"
+            if s and ejob.busy
+            else ""
+        )
         await event.reply(
-            f"<pre>\n<code class='language-Changed ffmpeg{s} CLI parameters to:'>{args}</code>\n</pre>",
+            f"<pre>\n<code class='language-Changed ffmpeg{s} CLI parameters to:'>{args}</code>\n</pre>{busy_note}",
             parse_mode="html",
         )
     except Exception as _exc:
@@ -439,8 +443,7 @@ async def reffmpeg(event, args, client):
     try:
         if args and (args := args[:2]) in ("-2", "-3", "-4"):
             return await reffmpeg2(event, args, client)
-        with open(ffmpeg_file, "w") as file:
-            file.write(str(conf.FFMPEG) + "\n")
+        atomic_write_text(ffmpeg_file, str(conf.FFMPEG) + "\n")
 
         await save2db2(conf.FFMPEG, "ffmpeg")
         await event.reply(
@@ -466,8 +469,7 @@ async def reffmpeg2(event, args, client):
                     await save2db2(None, f"ffmpeg{s}")
                     res = f"FFMPEG{s} params deleted.\nTry again to reset to the param in .env"
                 else:
-                    with open(ffmpeg_file2, "w") as file:
-                        file.write(str(conf.FFMPEG2) + "\n")
+                    atomic_write_text(ffmpeg_file2, str(conf.FFMPEG2) + "\n")
                     await save2db2(conf.FFMPEG2, f"ffmpeg{s}")
                     res = f"<pre>\n<code class='Reseted ffmpeg{s} CLI parameters to:'>{conf.FFMPEG2}</code>\n</pre>"
         elif "-3" in args:
@@ -479,8 +481,7 @@ async def reffmpeg2(event, args, client):
                     await save2db2(None, f"ffmpeg{s}")
                     res = f"FFMPEG{s} params deleted.\nTry again to reset to the param in .env"
                 else:
-                    with open(ffmpeg_file3, "w") as file:
-                        file.write(str(conf.FFMPEG3) + "\n")
+                    atomic_write_text(ffmpeg_file3, str(conf.FFMPEG3) + "\n")
                     await save2db2(conf.FFMPEG3, f"ffmpeg{s}")
                     res = f"<pre>\n<code class='Reseted ffmpeg{s} CLI parameters to:'>{conf.FFMPEG3}</code>\n</pre>"
         elif "-4" in args:
@@ -492,12 +493,13 @@ async def reffmpeg2(event, args, client):
                     await save2db2(None, f"ffmpeg{s}")
                     res = f"FFMPEG{s} params deleted.\nTry again to reset to the param in .env"
                 else:
-                    with open(ffmpeg_file4, "w") as file:
-                        file.write(str(conf.FFMPEG4) + "\n")
+                    atomic_write_text(ffmpeg_file4, str(conf.FFMPEG4) + "\n")
                     await save2db2(conf.FFMPEG4, f"ffmpeg{s}")
                     res = f"<pre>\n<code class='Reseted ffmpeg{s} CLI parameters to:'>{conf.FFMPEG4}</code>\n</pre>"
 
         ejob.reset()
+        if ejob.busy:
+            res += "\n_(Active multi-pass job keeps its snapshotted config until completion.)_"
         await event.reply(
             res,
             parse_mode="html",

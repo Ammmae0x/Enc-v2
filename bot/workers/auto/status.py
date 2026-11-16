@@ -31,11 +31,15 @@ async def batch_status_preview(msg, v, f):
     return msg
 
 
-async def queue_status_preview(start, msg, queue):
+async def queue_status_preview(start, msg, queue, skip_key=None):
     msg += "    **CURRRENT ITEMS ON QUEUE:**\n" f"{lvbar}\n"
-    for key, i in zip(list(queue.keys())[start:], itertools.count(start=1)):
+    if skip_key is not None and skip_key in queue:
+        keys = [k for k in queue.keys() if k != skip_key] if start else list(queue.keys())
+    else:
+        keys = list(queue.keys())[start:]
+    for key, i in zip(keys, itertools.count(start=1)):
         if i > 6:
-            r = len(queue) - i if start else (len(queue) + 1) - i
+            r = len(keys) - (i - 1)
             msg += f"__+{r} more…__\n"
             break
         out = queue.get(key)
@@ -64,14 +68,14 @@ async def encodestat():
         if file_name := encode_info.current:
             i = 1
             msg += f"```{s}\n{file_name}```\n\n"
-        key = list(queue_snap.keys())[0]
+        key = encode_info.queue_id if encode_info.queue_id in queue_snap else list(queue_snap.keys())[0]
         out = queue_snap.get(key)
         v, f, m, n, au = out[2]
         if m[1].lower() == "batch.":
             msg = await batch_status_preview(msg, v, f)
             single = False
         else:
-            msg = await queue_status_preview(i, msg, queue_snap)
+            msg = await queue_status_preview(i, msg, queue_snap, skip_key=key)
         if len(queue_snap) == 1 and single and encode_info.current:
             loc = await sync_to_async(enquotes)
             msg += f"Nothing Here; While you wait:\n\n{loc}"

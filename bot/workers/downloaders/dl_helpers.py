@@ -7,6 +7,7 @@ from bot import asyncio, math, os, pyro, qb_lock, qbClient, queue_lock, time
 from bot.config import _bot, conf
 from bot.utils.bot_utils import (
     Qbit_c,
+    encode_info as einfo,
     get_aria2,
     get_queue,
     hbs,
@@ -252,7 +253,7 @@ async def get_torrent(url):
         return await base_get_torrent(url)
 
 
-async def cache_dl(check=False, cached=False):
+async def cache_dl(check=False, cached=False, active_queue_id=None):
     if check:
         return bool(
             _bot.cached or (_cache_task is not None and not _cache_task.done())
@@ -263,12 +264,27 @@ async def cache_dl(check=False, cached=False):
     if _cache_task is not None and not _cache_task.done():
         return
     try:
+        active_id = active_queue_id or getattr(einfo, "queue_id", None)
+        target_pair = None
         async with queue_lock:
             queue = get_queue()
-            if len(queue) < 2:
+            items = list(queue.items())
+            if active_id is not None and active_id in queue:
+                candidates = [(k, val) for k, val in items if k != active_id]
+            else:
+                candidates = items[1:]
+            for k, val in candidates:
+                try:
+                    c_uri = val[2][4][1]
+                except (IndexError, KeyError, TypeError):
+                    c_uri = None
+                if not c_uri:
+                    target_pair = (k, val)
+                    break
+            if not target_pair:
                 return
-            chat_id, msg_id = list(queue.keys())[1]
-            filename, u_msg, v = list(queue.values())[1]
+            chat_id, msg_id = target_pair[0]
+            filename, u_msg, v = target_pair[1]
         dl = "downloads/" + filename
         user, msg = u_msg
         if not msg:

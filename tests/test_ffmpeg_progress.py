@@ -442,6 +442,7 @@ async def test_stats_callback_uses_real_ffmpeg_progress():
 
     # Test stats0 (Progress button)
     event_stats0 = MagicMock()
+    event_stats0.sender_id = 123
     event_stats0.chat_id = "chat1"
     event_stats0.message_id = "msg1"
     event_stats0.pattern_match.group.return_value = b"0"
@@ -458,6 +459,7 @@ async def test_stats_callback_uses_real_ffmpeg_progress():
 
     # Test stats2 (CHECK PROGRESS on log message)
     event_stats2 = MagicMock()
+    event_stats2.sender_id = 123456789
     event_stats2.chat_id = "chat1"
     event_stats2.message_id = "msg1"
     event_stats2.pattern_match.group.return_value = b"2"
@@ -664,6 +666,7 @@ async def test_production_path_transcode_and_rebut_flow():
     # Verify callback query handler (Progress button stats0) consumes this exact progress
     code(mock_proc, "downloads/in.mkv", "encode/out.mkv", sender_id, _set, _id)
     cq_event = MagicMock()
+    cq_event.sender_id = sender_id
     cq_event.chat_id = "chat_transcode"
     cq_event.message_id = "msg_999"
     cq_event.pattern_match.group.return_value = b"0"

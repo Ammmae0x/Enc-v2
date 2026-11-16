@@ -116,7 +116,7 @@ def _build_ffmpeg_cmd(template: str, src: str, dst: str) -> str:
     return out_cmd
 
 
-async def forward_(name, out, ds, mi, f, ani, n, pf):
+async def forward_(name, out, ds, mi, f, ani, n, pf, queue_id=None):
     fb = conf.FBANNER
     fc = conf.FCHANNEL
     fs = conf.FSTICKER
@@ -156,9 +156,9 @@ async def forward_(name, out, ds, mi, f, ani, n, pf):
         if not queue:
             return
         bqueue = get_bqueue()
-        queue_id = list(queue.keys())[0]
-        if bqueue.get(queue_id):
-            name, _none, v_f = list(queue.values())[0]
+        active_qid = queue_id if (queue_id is not None and queue_id in queue) else list(queue.keys())[0]
+        if bqueue.get(active_qid):
+            name, _none, v_f = queue[active_qid]
             blist = await get_batch_list(einfo._current, 1, v_f[0], v_f[1], parse=False)
             if blist:
                 _pname = await qparse_t(einfo._current, v_f[0], v_f[1])
@@ -166,13 +166,15 @@ async def forward_(name, out, ds, mi, f, ani, n, pf):
                 if _pname == _pname2:
                     return
 
-        elif len(queue) > 1:
-            name, _none, v_f = list(queue.values())[0]
-            name2, _none, v_f2 = list(queue.values())[1]
-            _pname = await qparse_t(name, v_f[0], v_f[1])
-            _pname2 = await qparse_t(name2, v_f2[0], v_f2[1])
-            if _pname == _pname2:
-                return
+        else:
+            remaining = [val for k, val in queue.items() if k != active_qid]
+            if remaining:
+                name, _none, v_f = queue[active_qid]
+                name2, _none, v_f2 = remaining[0]
+                _pname = await qparse_t(name, v_f[0], v_f[1])
+                _pname2 = await qparse_t(name2, v_f2[0], v_f2[1])
+                if _pname == _pname2:
+                    return
     try:
         await tg_gate.execute(
             pyro.send_sticker,
@@ -282,6 +284,7 @@ async def thing():
             await asyncio.sleep(5)
             return
         queue_id, job_val = job
+        einfo.queue_id = queue_id
         chat_id, msg_id = queue_id
         download = None
         log_channel = conf.LOG_CHANNEL
@@ -289,6 +292,9 @@ async def thing():
         v, f, m, n, au = v_f
         ani = au[0]
         einfo.uri = au[1]
+        if not ejob.busy:
+            ejob.capture_snapshots()
+            ejob.busy = True
         param_file = ejob.pending()
         sender_id, message = u_msg
         if not message:
@@ -561,9 +567,8 @@ async def thing():
             await cache_dl(cached=True)
             ejob.prev_dl_client = download
         elif len(queue) > 1 and conf.CACHE_DL and not einfo.batch:
-            await cache_dl()
-        with open(param_file, "r") as file:
-            nani = file.read().rstrip()
+            await cache_dl(active_queue_id=queue_id)
+        nani = ejob.get_template(param_file)
         ffmpeg = await another(nani, title, epi, sn, metadata_name, dl)
 
         _set = time.time()
@@ -881,7 +886,7 @@ async def thing():
                 LOGS.error(f"[thing] Screenshot gallery stage failed: {e}")
 
             forward_task = asyncio.create_task(
-                forward_(name, out, up, mi, f, ani, n, param_file)
+                forward_(name, out, up, mi, f, ani, n, param_file, queue_id=queue_id)
             )
 
         # Build upload stats (Turbo info if available)

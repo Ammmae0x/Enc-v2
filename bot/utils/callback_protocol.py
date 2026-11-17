@@ -102,8 +102,8 @@ def validate_callback_data(raw_data: Any, fallback: str = "noop") -> str:
         LOGS.warning(f"[CallbackProtocol] None callback data received; falling back to {fallback!r}")
         return fallback
 
-    if isinstance(raw_data, bytes):
-        data = raw_data.decode("utf-8", errors="replace").strip()
+    if isinstance(raw_data, (bytes, bytearray, memoryview)):
+        data = bytes(raw_data).decode("utf-8", errors="replace").strip()
     else:
         data = str(raw_data).strip()
 

@@ -464,7 +464,7 @@ def get_all_active_encoders() -> list["Encoder"]:
 
 
 def _buttons_signature(buttons: Any) -> Optional[Tuple[Tuple[Tuple[str, str], ...], ...]]:
-    """Build an immutable comparison signature for an inline button matrix."""
+    """Build an immutable comparison signature for an inline button matrix (supports Layer <=228 & 229+)."""
     if not buttons:
         return None
     rows = getattr(buttons, "inline_keyboard", buttons)
@@ -476,14 +476,25 @@ def _buttons_signature(buttons: Any) -> Optional[Tuple[Tuple[Tuple[str, str], ..
             continue
         sig_btns = []
         for btn in row:
-            text = str(getattr(btn, "text", ""))
-            raw = getattr(btn, "callback_data", None)
-            if raw is None:
-                raw = getattr(btn, "data", None)
-            if raw is None:
-                raw = getattr(btn, "url", "")
-            if isinstance(raw, bytes):
-                raw_s = raw.decode("utf-8", errors="replace")
+            inner = getattr(btn, "button", None) or btn
+            text_val = getattr(btn, "text", None)
+            if text_val is None:
+                text_val = getattr(inner, "text", None)
+            text = "" if text_val is None else str(text_val)
+            btn_type = getattr(inner, "type", None) or getattr(btn, "type", None)
+            raw = None
+            for src in (btn, inner, btn_type):
+                if src is None:
+                    continue
+                for attr in ("callback_data", "data", "url"):
+                    val = getattr(src, attr, None)
+                    if val is not None and val != b"" and val != "":
+                        raw = val
+                        break
+                if raw is not None:
+                    break
+            if isinstance(raw, (bytes, bytearray, memoryview)):
+                raw_s = bytes(raw).decode("utf-8", errors="replace")
             else:
                 raw_s = str(raw or "")
             sig_btns.append((text, raw_s))

@@ -1,6 +1,8 @@
 """Regression tests for encode card buttons, 200-char callback truncation, HandlerTask non-blocking dispatch, and multi-button menu conversion."""
 
 import asyncio
+import logging
+import re
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -487,3 +489,308 @@ async def test_handler_task_non_blocking_pencode_and_partial_dedup():
     await _dispatch_pyro(pyro_q_unhydrated)
     assert tele_c.edit_message.await_count == 1
     assert pyro_q_unhydrated.answer.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_all_menus_and_layer229_buttons_serialize_without_noop(caplog):
+    """End-to-end check: all bot menus & Layer 229 KeyboardInlineButton convert & serialize without 'noop'."""
+    from bot.utils import batch_utils, queue_utils, track_utils
+    from bot.utils.callback_protocol import make_callback_data
+    from bot.workers.downloaders.download import Downloader
+    from bot.workers.handlers import stuff
+
+    try:
+        from wzgram import raw as raw_tl
+    except ImportError:
+        from pyrogram import raw as raw_tl
+
+    valid_cb_re = re.compile(
+        r"^(?:"
+        r"icmd_(?:queue|media|config|admin|all)|"
+        r"ihelp|icommands|beck|"
+        r"pres.*|stats[012].*|epause.*|eresume.*|skip.*|jskip.*|"
+        r"trk_[tmsqx]_.*|"
+        r"crfa_\d+|crfd|"
+        r"status (?:prev|next|🙆)|"
+        r"preview (?:prev|next|parse|done|cancel)|"
+        r"cancel_download|dl_info|more [01]|back|"
+        r"cbo_[0-9a-f_]+"
+        r")$"
+    )
+
+    class _DummyWriteClient:
+        pass
+
+    async def _assert_matrix_serializes(name: str, matrix, *, expect_callbacks: bool = True):
+        markup = convert_buttons_to_pyrogram(matrix)
+        assert isinstance(markup, InlineKeyboardMarkup), f"{name}: expected InlineKeyboardMarkup"
+        cb_values = []
+        for row in markup.inline_keyboard:
+            for btn in row:
+                if btn.callback_data is not None:
+                    cb = btn.callback_data
+                    cb_str = cb.decode("utf-8", errors="replace") if isinstance(cb, (bytes, bytearray, memoryview)) else str(cb)
+                    assert cb_str != "noop", f"{name}: unexpected 'noop' on button {btn.text!r}"
+                    assert 1 <= len(cb_str.encode("utf-8")) <= 64, f"{name}: invalid callback length {cb_str!r}"
+                    assert valid_cb_re.match(cb_str), f"{name}: callback {cb_str!r} did not match known routes"
+                    cb_values.append(cb_str)
+        if expect_callbacks:
+            assert cb_values, f"{name}: expected at least one callback button"
+
+        written = await markup.write(_DummyWriteClient())
+        assert isinstance(written, raw_tl.types.ReplyInlineMarkup), f"{name}: write() returned {type(written)}"
+        written_cbs = []
+        for tl_row in written.rows:
+            for tl_btn in tl_row.buttons:
+                btn_type = getattr(tl_btn, "type", None)
+                if isinstance(btn_type, raw_tl.types.InlineButtonTypeCallback):
+                    assert btn_type.data and btn_type.data != b"noop", f"{name}: bad serialized data {btn_type.data!r}"
+                    written_cbs.append(btn_type.data.decode("utf-8", errors="replace"))
+        if expect_callbacks:
+            assert len(written_cbs) == len(cb_values), f"{name}: callback count mismatch after write()"
+        return markup, cb_values
+
+    with caplog.at_level(logging.WARNING):
+        # 1. All 5 icommands tabs
+        for tab in ("queue", "media", "config", "admin", "all"):
+            _text, btns = stuff.build_icommands_view(tab=tab, suffix="")
+            _, cbs = await _assert_matrix_serializes(f"icommands:{tab}", btns)
+            assert cbs == [
+                "icmd_queue",
+                "icmd_media",
+                "icmd_config",
+                "icmd_admin",
+                "icmd_all",
+                "ihelp",
+            ]
+
+        # 2. start / ihelp / beck matrices
+        start_btns = [
+            [Button.inline("Help", data="ihelp")],
+            [
+                Button.url("Source-Code (Original)", url="github.com/1Danish-00/compressorqueue"),
+                Button.url("Developer (Original)", url="t.me/danish_00"),
+            ],
+            [Button.url("Fork Maintainer", url="t.me/Col_serra")],
+        ]
+        _, start_cbs = await _assert_matrix_serializes("start", start_btns)
+        assert start_cbs == ["ihelp"]
+
+        ihelp_btns = [
+            [Button.inline("Commands", data="icommands")],
+            [Button.inline("Back", data="beck")],
+        ]
+        _, ihelp_cbs = await _assert_matrix_serializes("ihelp", ihelp_btns)
+        assert ihelp_cbs == ["icommands", "beck"]
+
+        # 3. Encoder buttons: single job + paused multi-job
+        enc = Encoder(_id="-100123:456", sjob=True, duration=60.0)
+        await _assert_matrix_serializes("encoder_event_normal", enc._event_buttons)
+        await _assert_matrix_serializes("encoder_log_normal", enc._log_buttons)
+
+        with patch.object(ejob, "jobs", return_value=2):
+            enc._is_paused = True
+            enc._init_buttons()
+        _, paused_cbs = await _assert_matrix_serializes("encoder_event_paused_multi", enc._event_buttons)
+        assert any(cb.startswith("eresume") for cb in paused_cbs)
+        assert any(cb.startswith("jskip") for cb in paused_cbs)
+        assert _buttons_signature(enc._event_buttons) is not None
+
+        # 4. /tracks keyboard
+        tracks_sess = {
+            "src": "https://example.com/v.mp4",
+            "has_telegram_media": True,
+            "streams": [
+                {"index": 0, "rel_index": 0, "type": "video", "lang": "und", "codec": "hevc", "selected": True},
+                {"index": 1, "rel_index": 0, "type": "audio", "lang": "jpn", "codec": "aac", "selected": True},
+                {"index": 2, "rel_index": 0, "type": "subtitle", "lang": "eng", "codec": "ass", "selected": False},
+            ],
+        }
+        await _assert_matrix_serializes("tracks", track_utils.build_tracks_keyboard("abc123", tracks_sess))
+
+        # 5. /crftest buttons
+        crftest_btns = [
+            [Button.inline(f"Apply CRF {c}", data=f"crfa_{c}") for c in (24, 27, 30)],
+            [Button.inline("❌ Close", data="crfd")],
+        ]
+        _, crf_cbs = await _assert_matrix_serializes("crftest", crftest_btns)
+        assert crf_cbs == ["crfa_24", "crfa_27", "crfa_30", "crfd"]
+
+        # 6. /queue pagination (>12 items)
+        orig_queue = dict(_bot.queue)
+        _bot.queue.clear()
+        try:
+            for idx in range(15):
+                _bot.queue[(-100111, idx + 1)] = [
+                    f"Episode_{idx:02d}.mkv",
+                    (123456, None),
+                    ("v1", "", ("1", "Single."), None, (False, "")),
+                ]
+            with patch.object(tg_gate, "get_cached_user", AsyncMock(return_value=SimpleNamespace(first_name="Owner"))):
+                _qmsg, qbtns = await queue_utils.get_queue_msg()
+            _, q_cbs = await _assert_matrix_serializes("queue_paginated", qbtns)
+            assert q_cbs == ["status prev", "status 🙆", "status next"]
+        finally:
+            _bot.queue.clear()
+            _bot.queue.update(orig_queue)
+
+        # 7. batch_utils.get_preview_msg pagination (>12 items)
+        orig_parse = batch_utils.PARSE_STATUS
+        batch_utils.PARSE_STATUS = False
+        try:
+            files = [f"/tmp/Ep_{idx:02d}.mkv" for idx in range(15)]
+            bqueue = {idx: 1 for idx in range(15)}
+            _pmsg, pbtns = await batch_utils.get_preview_msg(files, bqueue)
+            _, p_cbs = await _assert_matrix_serializes("batch_preview", pbtns)
+            assert p_cbs == [
+                "preview prev",
+                "status 🙆",
+                "preview next",
+                "preview parse",
+                "preview done",
+                "preview cancel",
+            ]
+        finally:
+            batch_utils.PARSE_STATUS = orig_parse
+
+        # 8. Downloader.gen_buttons()
+        dl = Downloader(sender=123456, _id="-100123:456", dl_info=True)
+        info_btn, more_btn, back_btn, cancel_btn = dl.gen_buttons()
+        _, dl_cbs = await _assert_matrix_serializes("downloader", [[info_btn, more_btn, back_btn], [cancel_btn]])
+        assert dl_cbs == ["dl_info", "more 0", "back", "cancel_download"]
+
+        # 9. Compact job_id callback token
+        compact_cb = make_callback_data("skip", "-100123:45")
+        assert compact_cb.startswith("skip") and len(compact_cb.encode("utf-8")) <= 64
+        _, cmp_cbs = await _assert_matrix_serializes("compact_cb", [[Button.inline("Compact", data=compact_cb)]])
+        assert cmp_cbs == [compact_cb]
+
+        # 10. Simulated Telethon Layer 229 KeyboardInlineButton objects & real wzgram raw objects
+        layer229_icommands = [
+            [
+                SimpleNamespace(text="🎬 Queue & Encode", type=SimpleNamespace(data=b"icmd_queue")),
+                SimpleNamespace(text="✂️ Media Tools", type=SimpleNamespace(data=bytearray(b"icmd_media"))),
+            ],
+            [
+                SimpleNamespace(text="⚙️ Presets & Filters", type=SimpleNamespace(data=memoryview(b"icmd_config"))),
+                raw_tl.types.KeyboardInlineButton(
+                    text="📡 RSS & Admin",
+                    type=raw_tl.types.InlineButtonTypeCallback(data=b"icmd_admin"),
+                ),
+            ],
+            [
+                SimpleNamespace(button=SimpleNamespace(text="📋 All", type=SimpleNamespace(data=b"icmd_all"))),
+                SimpleNamespace(
+                    text="🔙 Back",
+                    type=None,
+                    to_dict=lambda: {"type": {"data": b"ihelp"}},
+                ),
+            ],
+        ]
+        _, l229_icmd_cbs = await _assert_matrix_serializes("layer229_icommands", layer229_icommands)
+        assert l229_icmd_cbs == [
+            "icmd_queue",
+            "icmd_media",
+            "icmd_config",
+            "icmd_admin",
+            "icmd_all",
+            "ihelp",
+        ]
+
+        # Layer 229 mix of url, switch_inline, copy_text
+        layer229_mixed = [
+            [
+                raw_tl.types.KeyboardInlineButton(
+                    text="Callback",
+                    type=raw_tl.types.InlineButtonTypeCallback(data=b"ihelp"),
+                ),
+                raw_tl.types.KeyboardInlineButton(
+                    text="URL",
+                    type=raw_tl.types.InlineButtonTypeUrl(url="https://t.me/Col_serra"),
+                ),
+            ],
+            [
+                raw_tl.types.KeyboardInlineButton(
+                    text="Switch",
+                    type=raw_tl.types.InlineButtonTypeSwitchInline(query="q", same_peer=True),
+                ),
+                raw_tl.types.KeyboardInlineButton(
+                    text="Copy",
+                    type=raw_tl.types.InlineButtonTypeCopy(copy_text="copy_me"),
+                ),
+            ],
+        ]
+        mixed_markup = await _assert_matrix_serializes("layer229_mixed", layer229_mixed)
+        mixed_btns = [b for row in mixed_markup[0].inline_keyboard for b in row]
+        assert mixed_btns[0].callback_data == "ihelp"
+        assert mixed_btns[1].url == "https://t.me/Col_serra"
+        assert mixed_btns[2].switch_inline_query_current_chat == "q"
+        assert mixed_btns[3].copy_text.text == "copy_me"
+
+        # Layer 229 Encoder buttons match Layer <=228 _buttons_signature
+        tok = enc.compact_id
+        layer229_enc = [
+            [SimpleNamespace(text="ℹ️", type=SimpleNamespace(data=f"pres{tok}".encode()))],
+            [
+                SimpleNamespace(text="Progress", type=SimpleNamespace(data=b"stats0")),
+                SimpleNamespace(text="Server-info", type=SimpleNamespace(data=b"stats1")),
+            ],
+            [SimpleNamespace(text="▶️ Resume", type=SimpleNamespace(data=f"eresume{tok}".encode()))],
+            [
+                SimpleNamespace(text="Cancel", type=SimpleNamespace(data=f"skip{tok}".encode())),
+                SimpleNamespace(text="❌ all jobs", type=SimpleNamespace(data=f"jskip{tok}".encode())),
+            ],
+        ]
+        await _assert_matrix_serializes("layer229_encoder", layer229_enc)
+        assert _buttons_signature(layer229_enc) == _buttons_signature(enc._event_buttons)
+
+        # Rapid tab switching via tg_gate.safe_edit_message with Layer 229 buttons
+        nav_msg = _make_pyro_msg(chat_id=-100123456, msg_id=777)
+        captured_markups = []
+
+        async def _capture_edit(*args, **kwargs):
+            captured_markups.append(kwargs.get("reply_markup"))
+            return nav_msg
+
+        nav_msg.edit = AsyncMock(side_effect=_capture_edit)
+        nav_msg.edit_text = nav_msg.edit
+
+        seq = [
+            ("Queue", layer229_icommands),
+            ("Media", layer229_icommands),
+            ("Config", layer229_icommands),
+            ("Admin", layer229_icommands),
+            ("All", layer229_icommands),
+            ("Help", [[SimpleNamespace(text="Commands", type=SimpleNamespace(data=b"icommands")), SimpleNamespace(text="Back", type=SimpleNamespace(data=b"beck"))]]),
+            ("Commands", layer229_icommands),
+        ]
+        for label, matrix in seq:
+            await tg_gate.safe_edit_message(nav_msg, label, buttons=matrix, min_interval=0.0, force=True)
+
+        assert len(captured_markups) == len(seq)
+        for mk in captured_markups:
+            assert isinstance(mk, InlineKeyboardMarkup)
+            cbs = [b.callback_data for row in mk.inline_keyboard for b in row]
+            assert all(cb and cb != "noop" for cb in cbs)
+
+        # No spurious missing payload or empty callback warnings on valid buttons
+        bad_warns = [
+            r.getMessage()
+            for r in caplog.records
+            if "[ButtonConvert]" in r.getMessage() or "[CallbackProtocol]" in r.getMessage()
+        ]
+        assert not bad_warns, f"Unexpected button warnings: {bad_warns}"
+
+    # 11. Long >64B extra callback alias conversion & explicitly empty callback data diagnostics
+    long_cb = make_callback_data("skip", extra="x" * 90)
+    assert long_cb.startswith("cbo_") and len(long_cb.encode("utf-8")) <= 64
+    _, cbo_cbs = await _assert_matrix_serializes("overflow_cb", [[Button.inline("Long", data=long_cb)]])
+    assert cbo_cbs == [long_cb]
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        empty_mk = convert_buttons_to_pyrogram([[SimpleNamespace(text="Broken", type=SimpleNamespace(data=b""))]])
+    assert empty_mk.inline_keyboard[0][0].callback_data == "noop"
+    warn_text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "[ButtonConvert] Missing callback payload" in warn_text
+    assert "[CallbackProtocol] Empty callback data" in warn_text

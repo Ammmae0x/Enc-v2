@@ -148,19 +148,145 @@ def extract_client(message: Any, fallback: Any = None) -> Any:
     return fallback
 
 
+def _unwrap_button_layers(btn: Any):
+    """Return candidate button and nested type/inner objects across Telethon (Layer <=228 & 229+) and Pyrogram."""
+    inner = getattr(btn, "button", None)
+    base = inner if inner is not None else btn
+    layers = [btn]
+    if inner is not None and inner is not btn:
+        layers.append(inner)
+    for obj in (btn, base):
+        b_type = getattr(obj, "type", None)
+        if b_type is not None and b_type not in layers:
+            layers.append(b_type)
+    return base, layers
+
+
+def _extract_button_to_dict(obj: Any) -> dict:
+    """Safely extract to_dict() mapping from Telethon TLObject buttons if available."""
+    to_dict = getattr(obj, "to_dict", None)
+    if callable(to_dict):
+        try:
+            d = to_dict()
+            if isinstance(d, dict):
+                return d
+        except Exception:
+            pass
+    return {}
+
+
+def _extract_button_payload(btn: Any) -> tuple[Optional[str], Optional[str], Any, dict]:
+    """
+    Extract (text, action_kind, action_value, extra) from any supported button object.
+    Handles:
+      - Pyrogram/wzgram InlineKeyboardButton
+      - Telethon KeyboardButtonCallback / KeyboardButtonUrl (Layer <=228)
+      - Telethon Layer 229+ KeyboardInlineButton with .type (InlineButtonTypeCallback, InlineButtonTypeUrl, etc.)
+      - Telethon custom Button / MessageButton (.button wrappers)
+      - Dict or 2-tuple button descriptors
+    """
+    if isinstance(btn, dict):
+        text = str(btn.get("text", ""))
+        if btn.get("url"):
+            return text, "url", str(btn["url"]), {}
+        raw = btn.get("callback_data")
+        if raw is None:
+            raw = btn.get("data")
+        return text, "callback", raw, {}
+
+    if isinstance(btn, (list, tuple)) and len(btn) >= 2:
+        return str(btn[0]), "callback", btn[1], {}
+
+    base, layers = _unwrap_button_layers(btn)
+    text_val = getattr(btn, "text", None)
+    if text_val is None:
+        text_val = getattr(base, "text", None)
+    if text_val is None:
+        btn_dict = _extract_button_to_dict(base) or _extract_button_to_dict(btn)
+        if btn_dict:
+            text_val = btn_dict.get("text")
+    text = "" if text_val is None else str(text_val)
+
+    # Check non-callback URL / WebView actions across all layers
+    for layer in layers:
+        url_val = getattr(layer, "url", None)
+        if url_val:
+            return text, "url", str(url_val), {}
+        web_app = getattr(layer, "web_app", None)
+        if web_app is not None:
+            return text, "passthru", web_app, {}
+        login_url = getattr(layer, "login_url", None)
+        if login_url is not None:
+            return text, "passthru", login_url, {}
+
+    # Check Pyrogram / Layer-229 switch_inline / copy_text / user_profile / buy / game actions
+    for layer in layers:
+        sw = getattr(layer, "switch_inline_query", None)
+        if sw is not None:
+            return text, "switch_inline", str(sw), {"same_peer": False}
+        sw_cur = getattr(layer, "switch_inline_query_current_chat", None)
+        if sw_cur is not None:
+            return text, "switch_inline", str(sw_cur), {"same_peer": True}
+        sw_chosen = getattr(layer, "switch_inline_query_chosen_chat", None)
+        if sw_chosen is not None:
+            return text, "passthru", sw_chosen, {}
+        # Telethon KeyboardButtonSwitchInline or Layer 229 InlineButtonTypeSwitchInline
+        if hasattr(layer, "query") and (
+            "switchinline" in type(layer).__name__.lower() or hasattr(layer, "same_peer")
+        ):
+            q_val = getattr(layer, "query", "") or ""
+            return text, "switch_inline", str(q_val), {"same_peer": bool(getattr(layer, "same_peer", False))}
+        copy_val = getattr(layer, "copy_text", None)
+        if copy_val is not None:
+            return text, "copy", copy_val, {}
+        uid_val = getattr(layer, "user_id", None)
+        if uid_val is not None and not isinstance(uid_val, bool):
+            return text, "user_id", uid_val, {}
+        if getattr(layer, "pay", False) or getattr(layer, "callback_game", None) is not None:
+            return text, "passthru", True, {}
+
+    # Extract callback data across attributes: .callback_data, .data, inner .type.data
+    raw_data = None
+    for layer in layers:
+        cand = getattr(layer, "callback_data", None)
+        if cand is not None and cand != b"" and cand != "":
+            raw_data = cand
+            break
+    if raw_data is None:
+        for layer in layers:
+            cand = getattr(layer, "data", None)
+            if cand is not None and cand != b"" and cand != "":
+                raw_data = cand
+                break
+
+    # TLObject to_dict() fallback (resilient against wrapped/unusual TL button layers)
+    if raw_data is None:
+        for obj in (btn, base):
+            d = _extract_button_to_dict(obj)
+            if not d:
+                continue
+            t_dict = d.get("type") if isinstance(d.get("type"), dict) else {}
+            if d.get("url") or t_dict.get("url"):
+                return text, "url", str(d.get("url") or t_dict.get("url")), {}
+            dict_data = d.get("data")
+            if dict_data is None or dict_data == b"":
+                dict_data = t_dict.get("data")
+            if dict_data is not None and dict_data != b"":
+                raw_data = dict_data
+                break
+
+    return text, "callback", raw_data, {}
+
+
 def convert_buttons_to_pyrogram(buttons: Any) -> Any:
     """
-    Safely adapts button matrices (including Telethon custom.Button structures)
+    Safely adapts button matrices (including Telethon custom.Button structures and Layer 229+ KeyboardInlineButton)
     into Pyrogram / wzgram InlineKeyboardMarkup objects.
     Returns InlineKeyboardMarkup([]) if buttons is an empty list (to clear buttons).
     Returns None if buttons is None or cannot be converted.
     """
     if buttons is None:
         return None
-
-    # If already a Pyrogram / wzgram InlineKeyboardMarkup, return directly
-    if hasattr(buttons, "inline_keyboard"):
-        return buttons
 
     try:
         from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -173,10 +299,7 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
     from bot.utils.callback_protocol import validate_callback_data
 
     # Unwrap InlineKeyboardMarkup directly if passed
-    if hasattr(buttons, "inline_keyboard"):
-        matrix = buttons.inline_keyboard
-    else:
-        matrix = buttons
+    matrix = getattr(buttons, "inline_keyboard", buttons)
 
     # If it's explicitly an empty list / tuple, return empty InlineKeyboardMarkup to remove buttons from message
     if isinstance(matrix, (list, tuple)) and len(matrix) == 0:
@@ -186,24 +309,6 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
     if isinstance(matrix, (list, tuple)) and matrix and not isinstance(matrix[0], (list, tuple)):
         matrix = [matrix]
 
-    def _has_non_callback_action(btn_obj: Any) -> bool:
-        for attr in (
-            "url",
-            "web_app",
-            "login_url",
-            "user_id",
-            "switch_inline_query",
-            "switch_inline_query_current_chat",
-            "switch_inline_query_chosen_chat",
-            "copy_text",
-            "callback_game",
-            "pay",
-        ):
-            val = getattr(btn_obj, attr, None)
-            if val is not None and val is not False:
-                return True
-        return False
-
     keyboard = []
     try:
         for row in matrix:
@@ -211,34 +316,55 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
                 continue
             row_buttons = []
             for btn in row:
+                inner_btn = getattr(btn, "button", None)
+                if not (
+                    isinstance(btn, (dict, list, tuple))
+                    or hasattr(btn, "text")
+                    or (inner_btn is not None and hasattr(inner_btn, "text"))
+                    or callable(getattr(btn, "to_dict", None))
+                ):
+                    continue
+                text, kind, val, extra = _extract_button_payload(btn)
                 if isinstance(btn, InlineKeyboardButton):
-                    if _has_non_callback_action(btn):
+                    if kind != "callback":
                         row_buttons.append(btn)
                     else:
-                        cb_data = getattr(btn, "callback_data", None)
+                        cb_data = val
                         safe_cb = validate_callback_data(cb_data)
                         if safe_cb != cb_data:
                             row_buttons.append(InlineKeyboardButton(text=btn.text, callback_data=safe_cb))
                         else:
                             row_buttons.append(btn)
-                elif hasattr(btn, "text"):
-                    text = str(btn.text)
-                    inner_btn = getattr(btn, "button", None)
-                    url_val = getattr(btn, "url", None) or getattr(inner_btn, "url", None)
-                    if url_val:
-                        row_buttons.append(InlineKeyboardButton(text=text, url=str(url_val)))
+                elif kind == "url" and val:
+                    row_buttons.append(InlineKeyboardButton(text=text, url=str(val)))
+                elif kind == "switch_inline":
+                    if extra.get("same_peer"):
+                        row_buttons.append(InlineKeyboardButton(text=text, switch_inline_query_current_chat=str(val or "")))
                     else:
-                        raw_data = getattr(btn, "callback_data", None)
-                        if raw_data is None:
-                            raw_data = getattr(btn, "data", None)
-                        if raw_data is None and inner_btn is not None:
-                            raw_data = getattr(inner_btn, "callback_data", None)
-                            if raw_data is None:
-                                raw_data = getattr(inner_btn, "data", None)
-                        if raw_data is None:
-                            raw_data = b""
-                        safe_cb = validate_callback_data(raw_data)
-                        row_buttons.append(InlineKeyboardButton(text=text, callback_data=safe_cb))
+                        row_buttons.append(InlineKeyboardButton(text=text, switch_inline_query=str(val or "")))
+                elif kind == "copy" and val is not None:
+                    try:
+                        from wzgram.types import CopyTextButton
+                    except ImportError:
+                        try:
+                            from pyrogram.types import CopyTextButton
+                        except ImportError:
+                            CopyTextButton = None
+                    copy_obj = val if (CopyTextButton is None or isinstance(val, CopyTextButton)) else CopyTextButton(text=str(val))
+                    row_buttons.append(InlineKeyboardButton(text=text, copy_text=copy_obj))
+                elif kind == "user_id" and val is not None:
+                    row_buttons.append(InlineKeyboardButton(text=text, user_id=val))
+                else:
+                    raw_data = val
+                    if raw_data is None or raw_data == b"" or raw_data == "":
+                        btn_type_obj = getattr(btn, "type", None)
+                        LOGS.warning(
+                            f"[ButtonConvert] Missing callback payload for button type={type(btn).__name__} "
+                            f"inner_type={type(btn_type_obj).__name__ if btn_type_obj is not None else None} "
+                            f"text={text!r} attrs={sorted(k for k in getattr(btn, '__dict__', {}).keys())}"
+                        )
+                    safe_cb = validate_callback_data(raw_data if raw_data is not None else b"")
+                    row_buttons.append(InlineKeyboardButton(text=text, callback_data=safe_cb))
             if row_buttons:
                 keyboard.append(row_buttons)
         if keyboard:
@@ -246,8 +372,8 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
         elif isinstance(matrix, (list, tuple)):
             # All inner rows were empty
             return InlineKeyboardMarkup([])
-    except Exception:
-        pass
+    except Exception as exc:
+        LOGS.warning(f"[ButtonConvert] Failed to convert buttons to Pyrogram: {exc}", exc_info=True)
     return None
 
 

@@ -10,7 +10,7 @@ import time
 import uuid
 from typing import Any, Dict
 
-from bot import LOGS, mux_file, pyro, tele
+from bot import LOGS, ffmpeg_file, mux_file, pyro, tele
 from bot.config import _bot, conf
 from bot.others.exceptions import AlreadyDl
 from bot.startup.before import entime
@@ -28,6 +28,7 @@ from bot.utils.bot_utils import time_formatter as tf
 from bot.utils.db_utils import save2db
 from bot.utils.history_utils import record_encode_history
 from bot.utils.log_utils import logger
+from bot.utils.preset_utils import resolve_job_preset_command
 from bot.utils.sample_utils import probe_media_details
 from bot.utils.track_utils import (
     apply_map_override,
@@ -39,8 +40,10 @@ from bot.workers.encoders.encode import (
     Encoder as encoder,
     _classify_stderr,
     build_low_memory_command,
+    detect_already_encoded_duplicate,
     detect_hw_encoder_failure,
     detect_oom_failure,
+    evaluate_output_bloat,
     maybe_prepare_smart_remux,
     rewrite_hw_to_sw_command,
 )
@@ -1127,7 +1130,7 @@ async def thing():
                         f"Use <code>/disk</code> to clean workspace space, then run <code>/pause off</code>."
                     )
                     try:
-                        l_msg = await bc_msg(alert_html)
+                        l_msg = await bc_msg(alert_html, parse_mode="html")
                     except Exception:
                         l_msg = []
                     try:
@@ -1395,6 +1398,13 @@ async def thing():
         elif len(queue) > 1 and conf.CACHE_DL and not einfo.batch:
             await cache_dl(active_queue_id=queue_id)
         nani = ejob.get_template(param_file)
+        _job_preset_name = None
+        if param_file == ffmpeg_file:
+            _pre_name, _pre_cmd = resolve_job_preset_command(queue_id)
+            if _pre_cmd:
+                nani = _pre_cmd
+                _job_preset_name = _pre_name
+                LOGS.info(f"[thing] Using per-job preset '{_pre_name}' for queue_id={queue_id}")
         ffmpeg_tmpl, _ep_meta, _file_meta = await another(
             nani, title, epi, sn, metadata_name, dl, keep_placeholders=True
         )
@@ -1444,6 +1454,16 @@ async def thing():
 
         # Capture input duration for output validation later
         input_duration = await get_file_duration(dl)
+        _dup_info = detect_already_encoded_duplicate(
+            name,
+            size_of(dl) if file_exists(dl) else 0,
+            getattr(_bot, "encode_history", None),
+        )
+        if _dup_info:
+            LOGS.warning(
+                f"[thing] Duplicate history match ({_dup_info['match_kind']}): "
+                f"{name} -> previous={_dup_info['prev_name']}"
+            )
         if quiet_mode:
             await _update_quiet_dashboard(chat_id, active_name=name, stage="Encoding", force=False)
 
@@ -1628,6 +1648,15 @@ async def thing():
                     f"input={o_out} | output={_out}"
                 )
                 s_remove(o_out, out, _out)
+                if not encode.is_cancelled:
+                    _record_failed_job(
+                        queue_id,
+                        name,
+                        mux_err_detail or f"FFmpeg mux exited with code {encode.process.returncode}",
+                        job_val=job_val,
+                        err_type=mux_err_type or "MUX_ERROR",
+                    )
+                    _record_quiet_job_outcome(ok=False)
                 skip(queue_id, force=True)
                 mark_file_as_done(einfo.select, queue_id)
                 e_cancel().pop(_id) if e_cancel().get(_id) else None
@@ -1678,7 +1707,7 @@ async def thing():
             _record_failed_job(
                 queue_id,
                 name,
-                out_err or "Output validation failed",
+                final_err or "Output validation failed",
                 job_val=job_val,
                 err_type="OUTPUT_INVALID",
             )
@@ -1688,6 +1717,53 @@ async def thing():
             await save2db()
             await save2db("batches")
             return
+
+        if getattr(_bot, "bloat_guard", getattr(conf, "BLOAT_GUARD", False)):
+            _in_b = size_of(dl) if file_exists(dl) else 0
+            _out_b = size_of(out) if file_exists(out) else 0
+            _max_ratio = float(
+                getattr(_bot, "max_output_ratio", getattr(conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98
+            )
+            _bloated, _out_ratio = evaluate_output_bloat(_in_b, _out_b, _max_ratio)
+            if _bloated:
+                _bloat_reason = (
+                    f"Output ({hbs(_out_b)}) >= {_max_ratio:.2f}x input ({hbs(_in_b)}, actual {_out_ratio:.2f}x)"
+                )
+                LOGS.warning(f"[thing] BLOAT_GUARD triggered for {name}: {_bloat_reason}")
+                _bloat_html = (
+                    f"<b>🛡️ Size-Bloat Guard Triggered</b>\n"
+                    f"<code>{html_escape(name)}</code>\n"
+                    f"• <code>{html_escape(_bloat_reason)}</code>\n"
+                    f"<i>Upload skipped. Adjust CRF/preset or disable via <code>/parse bloat_guard off</code>.</i>"
+                )
+                for _t_msg in (op, msg_p):
+                    if _t_msg:
+                        try:
+                            await edit_message(
+                                _t_msg,
+                                _bloat_html,
+                                buttons=[],
+                                force=True,
+                                min_interval=0.0,
+                                priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                                parse_mode="html",
+                            )
+                        except Exception:
+                            pass
+                s_remove(out)
+                _record_failed_job(
+                    queue_id,
+                    name,
+                    _bloat_reason,
+                    job_val=job_val,
+                    err_type="BLOAT_GUARD",
+                )
+                _record_quiet_job_outcome(ok=False)
+                skip(queue_id, force=True)
+                mark_file_as_done(einfo.select, queue_id)
+                await save2db()
+                await save2db("batches")
+                return
 
         sut = time.time()
         fname = path_split(out)[1]
@@ -1889,6 +1965,10 @@ async def thing():
         mux_msg = f"Muxed in {mtime}\n" if mux_args else ""
         oom_fallback_used = bool(getattr(encode, "_oom_fallback_used", False))
         detail_notes: list[str] = []
+        if _job_preset_name:
+            detail_notes.append(f"🎛 Preset: {_job_preset_name}")
+        if _dup_info:
+            detail_notes.append(f"♻️ History match: {_dup_info['match_kind']}")
         if smart_remuxed:
             detail_notes.append(f"⚡ Mode: Smart Remuxed ({smart_remux_note})")
         if hw_fallback_used:
@@ -2131,11 +2211,12 @@ async def thing():
                     pass
             elif op:
                 try:
-                    await tg_gate.execute(
-                        op.reply,
+                    await reply_message(
+                        op,
                         stats_html,
-                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
-                        disable_web_page_preview=True,
+                        quote=True,
+                        parse_mode="html",
+                        disable_preview=True,
                         max_retries=2,
                         max_wait=5.0,
                         raise_on_flood=False,
@@ -2148,11 +2229,12 @@ async def thing():
             # Remote-only mode: log stats to LOG_CHANNEL via op if available
             if op:
                 try:
-                    await tg_gate.execute(
-                        op.reply,
+                    await reply_message(
+                        op,
                         stats_html,
-                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
-                        disable_web_page_preview=True,
+                        quote=True,
+                        parse_mode="html",
+                        disable_preview=True,
                         max_retries=2,
                         max_wait=5.0,
                         raise_on_flood=False,

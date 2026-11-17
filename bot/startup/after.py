@@ -9,6 +9,7 @@ from bot.fun.quips import enquip, enquip2
 from bot.utils.bot_utils import cancel_background_tasks, encode_job as ejob, track_background_task
 from bot.utils.log_utils import logger
 from bot.utils.rss_utils import scheduler
+from bot.workers.auto.schedule import init_encode_window_on_startup, window_scheduler
 from bot.workers.auto.status import autostat
 from bot.workers.auto.transcode import thing
 from bot.workers.downloaders.dl_helpers import cancel_prefetch
@@ -149,6 +150,12 @@ async def on_termination(exit_process: bool = True):
             LOGS.warning(f"[shutdown] Error stopping scheduler: {exc}")
 
         try:
+            if getattr(window_scheduler, "running", False):
+                window_scheduler.shutdown(wait=False)
+        except Exception as exc:
+            LOGS.warning(f"[shutdown] Error stopping window_scheduler: {exc}")
+
+        try:
             await cancel_background_tasks(timeout=3.0)
         except asyncio.CancelledError:
             pass
@@ -201,6 +208,7 @@ async def on_startup():
         from bot.workers.handlers.e_callbacks import log_callback_registry
         log_callback_registry()
         scheduler.start()
+        init_encode_window_on_startup()
         track_background_task(autostat(), name="autostat")
         loop = asyncio.get_running_loop()
         for signame in {"SIGINT", "SIGTERM", "SIGABRT"}:

@@ -577,12 +577,19 @@ async def clean_old_message(e, pyro=None):
 
 
 async def try_delete(msg):
+    target = msg
+    if target is not None and not hasattr(target, "delete") and hasattr(target, "message"):
+        inner = getattr(target, "message", None)
+        if inner is not None and hasattr(inner, "delete"):
+            target = inner
+    if target is None or not hasattr(target, "delete"):
+        return
     try:
-        await tg_gate.execute(msg.delete, max_retries=1, raise_on_flood=False)
+        await tg_gate.execute(target.delete, max_retries=1, raise_on_flood=False)
     except errors.rpcerrorlist.MessageDeleteForbiddenError:
-        await reply_message(msg, f"`{enquip3()}`")
+        await reply_message(target, f"`{enquip3()}`")
     except pyro_errors.exceptions.forbidden_403.MessageDeleteForbidden:
-        await reply_message(msg, f"`{enquip3()}`", quote=True)
+        await reply_message(target, f"`{enquip3()}`", quote=True)
     except Exception as _exc:
         await logger(_exc)
 
@@ -975,10 +982,16 @@ async def reply_message(message, text, quote=True, **kwargs):
         return await tg_gate.execute(func, text, **call_kwargs)
 
 
-async def bc_msg(text, except_user=None, mlist=None):
+async def bc_msg(text, except_user=None, mlist=None, parse_mode=None):
     """Broadcast a message to every registered user in bot and optionally return a list of the messages"""
     if mlist is None:
         mlist = []
+
+    send_kwargs = {"max_wait": 3.0, "raise_on_flood": False}
+    if parse_mode is not None:
+        from bot.utils.tg_gate import normalize_parse_mode
+
+        send_kwargs["parse_mode"] = normalize_parse_mode(parse_mode, is_pyrogram=True)
 
     owner_users = {int(u) for u in conf.OWNER.split()}
     if except_user is not None:
@@ -986,7 +999,7 @@ async def bc_msg(text, except_user=None, mlist=None):
 
     for u in owner_users:
         try:
-            e = await tg_gate.execute(pyro.send_message, u, text, max_wait=3.0, raise_on_flood=False)
+            e = await tg_gate.execute(pyro.send_message, u, text, **send_kwargs)
             if e:
                 mlist.append(e)
         except Exception as _exc:
@@ -999,7 +1012,7 @@ async def bc_msg(text, except_user=None, mlist=None):
 
     for u in temp_users:
         try:
-            e = await tg_gate.execute(pyro.send_message, u, text, max_wait=3.0, raise_on_flood=False)
+            e = await tg_gate.execute(pyro.send_message, u, text, **send_kwargs)
             if e:
                 mlist.append(e)
         except Exception:
@@ -1012,8 +1025,7 @@ async def bc_msg(text, except_user=None, mlist=None):
                 pyro.send_message,
                 conf.LOG_CHANNEL,
                 text,
-                max_wait=3.0,
-                raise_on_flood=False,
+                **send_kwargs,
             )
             if e:
                 mlist.append(e)

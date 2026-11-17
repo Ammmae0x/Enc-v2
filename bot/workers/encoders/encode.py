@@ -509,6 +509,58 @@ def detect_oom_failure(returncode: Optional[int], stderr_text: str) -> bool:
     return any(marker in low for marker in _OOM_STDERR_MARKERS)
 
 
+def _norm_history_filename(name: str) -> str:
+    return re.sub(r"\s+", " ", os.path.basename(str(name or "").strip())).casefold()
+
+
+def detect_already_encoded_duplicate(
+    name: str,
+    input_bytes: int,
+    history_dict: Optional[dict],
+) -> Optional[dict[str, Any]]:
+    """Detect whether an identical file or previously encoded output appears in `encode_history`."""
+    if not isinstance(history_dict, dict) or not input_bytes or input_bytes <= 0:
+        return None
+    records = history_dict.get("records") or []
+    if not isinstance(records, list) or not records:
+        return None
+    target_norm = _norm_history_filename(name)
+    for rec in reversed(records[-100:]):
+        if not isinstance(rec, dict):
+            continue
+        rec_name = str(rec.get("name") or "")
+        rec_in = int(rec.get("input_bytes") or 0)
+        rec_out = int(rec.get("output_bytes") or 0)
+        if rec_out > 0 and rec_out == input_bytes:
+            return {
+                "match_kind": "already_encoded_output",
+                "prev_name": rec_name,
+                "prev_output_bytes": rec_out,
+                "prev_saved_pct": float(rec.get("saved_pct") or 0.0),
+            }
+        if target_norm and _norm_history_filename(rec_name) == target_norm and rec_in == input_bytes:
+            return {
+                "match_kind": "identical_source",
+                "prev_name": rec_name,
+                "prev_output_bytes": rec_out,
+                "prev_saved_pct": float(rec.get("saved_pct") or 0.0),
+            }
+    return None
+
+
+def evaluate_output_bloat(
+    input_bytes: int,
+    output_bytes: int,
+    max_ratio: float = 0.98,
+) -> tuple[bool, float]:
+    """Return `(is_bloated, ratio)` when encoded output reaches or exceeds `max_ratio` of input."""
+    if not input_bytes or input_bytes <= 0 or not output_bytes or output_bytes <= 0:
+        return False, 0.0
+    ratio = float(output_bytes) / float(input_bytes)
+    threshold = max(0.01, float(max_ratio or 0.98))
+    return bool(ratio >= threshold), ratio
+
+
 def _find_ffmpeg_output_pos(tokens: list[str]) -> int:
     """Return insertion index right before FFmpeg's output path token."""
     standalone = frozenset({
@@ -1659,7 +1711,6 @@ class Encoder:
                 if (
                     min_free_cfg > 0
                     and not self._is_paused
-                    and not low_disk_paused
                     and (now_mono - last_disk_check) >= 60.0
                 ):
                     last_disk_check = now_mono
@@ -1668,7 +1719,9 @@ class Encoder:
 
                         critical_gb = min(1.0, max(0.25, min_free_cfg * 0.5))
                         d_stat = get_disk_guard_status(min_free_gb=critical_gb)
-                        if not d_stat["ok"] and self.pause():
+                        if d_stat["ok"]:
+                            low_disk_paused = False
+                        elif not low_disk_paused and self.pause():
                             low_disk_paused = True
                             LOGS.critical(
                                 f"[Encoder] Low disk space ({d_stat['free_gb']:.2f} GB < {critical_gb:.2f} GB) — "

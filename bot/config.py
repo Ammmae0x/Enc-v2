@@ -302,6 +302,14 @@ class Config:
                 self.DISK_MIN_FREE_GB = 2.0
             self.QUIET_MODE = config("QUIET_MODE", default=False, cast=bool)
             self.QUIET_DASHBOARD = config("QUIET_DASHBOARD", default=True, cast=bool)
+            self.BLOAT_GUARD = config("BLOAT_GUARD", default=False, cast=bool)
+            try:
+                self.MAX_OUTPUT_RATIO = max(
+                    0.5, min(2.0, float(config("MAX_OUTPUT_RATIO", default=0.98)))
+                )
+            except (ValueError, TypeError):
+                self.MAX_OUTPUT_RATIO = 0.98
+            self.ENCODE_WINDOW = str(config("ENCODE_WINDOW", default="") or "").strip()
 
             # Validation & Diagnostics
             if "turbo" in self.UPLOAD_TARGETS and not self.TURBO_API_KEY:
@@ -319,6 +327,7 @@ class Runtime_Config:
         self.aria2 = None
         self.auto_sample = False
         self.auto_sample_min_duration = None
+        self.bloat_guard = False
         self.batch_ing = []
         self.batch_queue = {}
         self.cached = False
@@ -327,6 +336,7 @@ class Runtime_Config:
         self.display_additional_dl_info = False
         self.docker_deployed = False
         self.e_cancel = {}
+        self.encode_window = None
         self.encode_history = {
             "total_jobs": 0,
             "total_input_bytes": 0,
@@ -338,6 +348,7 @@ class Runtime_Config:
         self.group_enc = False
         self.groupenc = []
         self.hw_sw_fallback = True
+        self.max_output_ratio = 0.98
         self.job_map_overrides = {}
         self.max_message_length = 4096
         self.only_owner_pm = False
@@ -382,3 +393,5 @@ _bot.hw_sw_fallback = getattr(conf, "HW_SW_FALLBACK", True)
 _bot.smart_remux = getattr(conf, "SMART_REMUX_IF_MATCH", False)
 _bot.quiet_mode = getattr(conf, "QUIET_MODE", False)
 _bot.quiet_dashboard = getattr(conf, "QUIET_DASHBOARD", True)
+_bot.bloat_guard = getattr(conf, "BLOAT_GUARD", False)
+_bot.max_output_ratio = getattr(conf, "MAX_OUTPUT_RATIO", 0.98)

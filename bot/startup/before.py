@@ -235,7 +235,10 @@ class EnTimer:
                     for msg in self.msg:
                         await edit_message(
                             msg,
-                            "**Timer ended or cancelled and bot has been unpaused.**",
+                            "<b>Timer ended or cancelled and bot has been unpaused.</b>",
+                            force=True,
+                            min_interval=0.0,
+                            parse_mode="html",
                         )
                 except Exception:
                     pass

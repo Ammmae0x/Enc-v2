@@ -11,4 +11,6 @@ tele.session
 .pytest_cache/
 .freebuff/
 ffmpeg.txt
+.presets.json
+.window.txt
 temp/

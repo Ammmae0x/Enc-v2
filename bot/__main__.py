@@ -47,6 +47,7 @@ from .workers.handlers.manage import (
     get_mux_args,
     nuke,
     pause,
+    preset_cmd,
     reffmpeg,
     restart,
     rmfilter,
@@ -92,6 +93,7 @@ from .workers.handlers.media_tools import (
     split_cmd,
     tracks_cmd,
     trim_cmd,
+    window_cmd,
 )
 from .workers.handlers.stuff import beck
 from .workers.handlers.stuff import help as help_
@@ -381,6 +383,16 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["failed"])))
 async def _(e):
     await event_handler(e, failed_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["preset"])))
+async def _(e):
+    await event_handler(e, preset_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["window"])))
+async def _(e):
+    await event_handler(e, window_cmd, pyro)
 
 
 

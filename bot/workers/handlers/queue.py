@@ -1,3 +1,4 @@
+from typing import Optional
 import weakref
 
 from pyrogram.types import Message
@@ -52,6 +53,41 @@ from bot.utils.queue_utils import get_queue_msg, q_dup_check, queue_status
 from bot.utils.tg_gate import tg_gate
 from bot.utils.ui_utils import expandable_quote, html_escape
 from bot.workers.downloaders.dl_helpers import get_leech_name, get_torrent
+
+
+def _resolve_preset_flag_name(flag) -> tuple[Optional[str], Optional[str]]:
+    raw = getattr(flag, "pre", None) if flag is not None else None
+    if not raw:
+        return None, None
+    from bot.utils.preset_utils import get_preset
+
+    entry = get_preset(raw)
+    if not entry:
+        return None, f"Unknown preset `{raw}`. Use `/preset` to view saved presets."
+    return entry["name"], None
+
+
+def _attach_queue_meta(
+    qid,
+    *,
+    size_bytes: int = 0,
+    media_seconds: float = 0.0,
+    preset: Optional[str] = None,
+) -> None:
+    if qid is None:
+        return
+    try:
+        meta = dict(_bot.queue_meta.get(qid) or {})
+        if media_seconds:
+            meta["media_seconds"] = float(media_seconds)
+        if size_bytes:
+            meta["size_bytes"] = int(size_bytes)
+        if preset:
+            meta["preset"] = str(preset)
+        if meta:
+            _bot.queue_meta[qid] = meta
+    except Exception:
+        pass
 
 str_esc = string_escape
 _pencode_queues = weakref.WeakKeyDictionary()
@@ -251,6 +287,7 @@ async def enleech(event, args: str, client, direct=False):
         -tc caption_tag (tag caption type as…)
         -tf file_tag (tag file_as)
         -v number (tag according to version number)
+        -pre preset_name (use saved named preset from /preset)
     Both flags override /filter & /v
 
     :: filter format-
@@ -269,6 +306,7 @@ async def enleech(event, args: str, client, direct=False):
     anilist = True
     cust_fil = cust_v = str()
     force_name = None
+    preset_name = None
     mode = "None"
     o_args = None
     queue = get_queue()
@@ -288,6 +326,7 @@ async def enleech(event, args: str, client, direct=False):
             "-tc",
             "-tf",
             "-v",
+            "-pre",
             ["-da", "store_false"],
             to_parse=args,
             get_unknown=True,
@@ -302,6 +341,9 @@ async def enleech(event, args: str, client, direct=False):
         anilist = flag.da
         cust_v = flag.v
         force_name = flag.n
+        preset_name, pre_err = _resolve_preset_flag_name(flag)
+        if pre_err:
+            return await event.reply(pre_err)
     if getattr(event.reply_to, "forum_topic", None):
         topic_id = (
             top if (top := event.reply_to.reply_to_top_id) else event.reply_to_msg_id
@@ -369,6 +411,11 @@ async def enleech(event, args: str, client, direct=False):
                                     ]
                                 }
                             )
+                            _attach_queue_meta(
+                                (chat_id, event2.id),
+                                size_bytes=int(getattr(file, "size", 0) or 0),
+                                preset=preset_name,
+                            )
                             q_len = len(queue)
                     if already_in_queue:
                         await event2.reply(
@@ -427,12 +474,11 @@ async def enleech(event, args: str, client, direct=False):
                         ]
                     }
                 )
-                try:
-                    sz_val = getattr(file, "size", 0) or 0
-                    if sz_val:
-                        _bot.queue_meta[(chat_id, event.id)] = {"size_bytes": int(sz_val)}
-                except Exception:
-                    pass
+                _attach_queue_meta(
+                    (chat_id, event.id),
+                    size_bytes=int(getattr(file, "size", 0) or 0),
+                    preset=preset_name,
+                )
         if already_in_queue:
             return await event.reply(
                 "**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**"
@@ -474,6 +520,7 @@ async def enleech2(event, args: str, client, direct=False):
         -tc caption_tag (tag caption type as…)
         -tf file_tag (tag file_as)
         -v number (tag according to version number)
+        -pre preset_name (use saved named preset from /preset)
     Both flags override /filter & /v
 
     :: filter format-
@@ -492,6 +539,7 @@ async def enleech2(event, args: str, client, direct=False):
     anilist = True
     cust_fil = cust_v = flag = str()
     force_name = None
+    preset_name = None
     queue = get_queue()
     invalid_msg = "`Invalid torrent/direct link`"
     mode = "None"
@@ -512,6 +560,7 @@ async def enleech2(event, args: str, client, direct=False):
             "-tc",
             "-tf",
             "-v",
+            "-pre",
             ["-b", "store_true"],
             ["-da", "store_false"],
             ["-y", "store_true"],
@@ -528,6 +577,9 @@ async def enleech2(event, args: str, client, direct=False):
         anilist = flag.da
         cust_v = flag.v
         force_name = flag.n
+        preset_name, pre_err = _resolve_preset_flag_name(flag)
+        if pre_err:
+            return await event.reply(pre_err)
         if flag.s and not flag.s.isdigit():
             return await event.reply("`Value for '-s' arg has to be digit.`")
     if getattr(event.reply_to, "forum_topic", None):
@@ -650,6 +702,7 @@ async def enleech2(event, args: str, client, direct=False):
                                 ]
                             }
                         )
+                        _attach_queue_meta((chat_id, event2.id), preset=preset_name)
                         q_len = len(queue)
                     await save2db()
 
@@ -734,6 +787,7 @@ async def enleech2(event, args: str, client, direct=False):
                     ]
                 }
             )
+            _attach_queue_meta((chat_id, event.id), preset=preset_name)
         await save2db()
         if len(queue) > 1 or bot_is_paused():
             msg = await event.reply(
@@ -894,6 +948,7 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                 anilist = True
                 cust_fil = cust_v = str()
                 force_name = None
+                preset_name = None
                 uri = None
                 if args:
                     if not flag:
@@ -905,6 +960,7 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                             "-tc",
                             "-tf",
                             "-v",
+                            "-pre",
                             to_parse=args,
                             get_unknown=True,
                         )
@@ -918,6 +974,13 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                     anilist = flag.da
                     cust_v = flag.v
                     force_name = flag.n
+                    preset_name, pre_err = _resolve_preset_flag_name(flag)
+                    if pre_err:
+                        if xxx:
+                            await edit_message(xxx, pre_err, force=True, min_interval=0.0)
+                        else:
+                            await reply_message(message, pre_err, quote=True)
+                        return False
                 queue.update(
                     {
                         (chat_id, message.id): [
@@ -933,17 +996,15 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                         ]
                     }
                 )
-                try:
-                    m_obj = getattr(message, "video", None) or getattr(message, "document", None)
-                    dur_val = getattr(m_obj, "duration", 0) if m_obj is not None else 0
-                    sz_val = getattr(m_obj, "file_size", 0) if m_obj is not None else 0
-                    if dur_val or sz_val:
-                        _bot.queue_meta[(chat_id, message.id)] = {
-                            "media_seconds": float(dur_val or 0),
-                            "size_bytes": int(sz_val or 0),
-                        }
-                except Exception:
-                    pass
+                m_obj = getattr(message, "video", None) or getattr(message, "document", None)
+                dur_val = getattr(m_obj, "duration", 0) if m_obj is not None else 0
+                sz_val = getattr(m_obj, "file_size", 0) if m_obj is not None else 0
+                _attach_queue_meta(
+                    (chat_id, message.id),
+                    size_bytes=int(sz_val or 0),
+                    media_seconds=float(dur_val or 0),
+                    preset=preset_name,
+                )
                 queue_pos = len(queue) - 1
 
         if not is_duplicate:

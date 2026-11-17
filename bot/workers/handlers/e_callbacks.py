@@ -856,6 +856,12 @@ async def failed_jobs_callback(client, query):
     await failed_callback(client, query)
 
 
+@wrap_callback_handler
+async def preset_tools_callback(client, query):
+    from bot.workers.handlers.manage import preset_callback
+    await preset_callback(client, query)
+
+
 #######! FALLBACK PROBE !#######
 
 
@@ -1002,6 +1008,8 @@ def _resolve_callback_handler(data: str):
         return disk_tools_callback
     if data.startswith("fail_"):
         return failed_jobs_callback
+    if data.startswith("pre_"):
+        return preset_tools_callback
     if data.startswith("cfmy_"):
         return confirm_yes_callback
     if data.startswith("cfmn_"):
@@ -1073,6 +1081,7 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(tracks_picker_callback, filters=regex(r"^trk_")), group=0)
     client.add_handler(CallbackQueryHandler(disk_tools_callback, filters=regex(r"^dsk_")), group=0)
     client.add_handler(CallbackQueryHandler(failed_jobs_callback, filters=regex(r"^fail_")), group=0)
+    client.add_handler(CallbackQueryHandler(preset_tools_callback, filters=regex(r"^pre_")), group=0)
     client.add_handler(CallbackQueryHandler(confirm_yes_callback, filters=regex(r"^cfmy_")), group=0)
     client.add_handler(CallbackQueryHandler(confirm_no_callback, filters=regex(r"^cfmn_")), group=0)
     client.add_handler(CallbackQueryHandler(noop_callback, filters=regex(r"^noop$")), group=0)
@@ -1086,7 +1095,7 @@ def get_callback_registry():
     client_name = f"{getattr(type(pyro), '__module__', 'pyrogram')}.{getattr(type(pyro), '__name__', 'Client')} (pyro)"
     return {
         "authoritative_client": client_name,
-        "callback_handlers": 27,
+        "callback_handlers": 28,
         "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume"],
         "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
         "upload_handlers": ["cancel_upload"],
@@ -1095,7 +1104,7 @@ def get_callback_registry():
         "queue_handlers": ["status"],
         "batch_handlers": ["preview"],
         "media_tool_handlers": ["crfa_", "crfd", "trk_"],
-        "power_handlers": ["dsk_", "fail_"],
+        "power_handlers": ["dsk_", "fail_", "pre_"],
         "confirm_handlers": ["cfmy_", "cfmn_"],
         "utility_handlers": ["cbo_", "noop"],
         "fallback_handler": "fallback_callback_handler (group=99)",

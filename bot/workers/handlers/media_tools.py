@@ -79,6 +79,11 @@ from bot.utils.track_utils import (
 from bot.utils.time_utils import get_display_tz
 from bot.utils.ui_utils import expandable_quote, html_escape, render_progress_bar, ui_button
 from bot.utils.tg_gate import tg_gate
+from bot.workers.auto.schedule import (
+    configure_encode_window,
+    disable_encode_window,
+    get_encode_window_status,
+)
 from bot.workers.downloaders.download import Downloader as downloader
 from bot.workers.uploaders.upload import Uploader as uploader
 
@@ -1126,7 +1131,7 @@ async def disk_callback(client, query):
 
     if data == "dsk_x":
         await safe_callback_answer(query, "Closed.")
-        await try_delete(query)
+        await try_delete(getattr(query, "message", None) or query)
         return
 
     note = None
@@ -1323,20 +1328,44 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
         lines.append("\n<i>No failed jobs recorded in this session.</i>")
     else:
         shown = list(reversed(jobs[-10:]))
-        if total > len(shown):
-            lines.append(f"<i>Showing newest {len(shown)} of {total} entries:</i>")
-        lines.append("")
+        budget = 3500 - (len(note) + 8 if note else 0)
+        used_plain = len(f"🚨 Failed Jobs ({total} recorded)") + 64
+        entry_blocks: list[list[str]] = []
         for idx, item in enumerate(shown, 1):
-            nm = html_escape(str(item.get("name") or "unknown"))
-            err_type = html_escape(str(item.get("err_type") or "ERROR"))
-            ts_str = html_escape(_format_failed_ts(item.get("timestamp")))
+            raw_name = str(item.get("name") or "unknown").strip() or "unknown"
+            if len(raw_name) > 72:
+                raw_name = raw_name[:71] + "…"
+            raw_type = str(item.get("err_type") or "ERROR").strip() or "ERROR"
+            raw_ts = _format_failed_ts(item.get("timestamp"))
             retry_tag = "🔁 Retryable" if isinstance(item.get("job_entry"), (list, tuple)) else "⚠️ No snapshot"
-            reason = str(item.get("reason") or "Unknown error").strip()[:240]
-            lines.append(
-                f"<b>{idx}.</b> <code>{nm}</code>\n"
-                f"   • <code>{err_type}</code> | {retry_tag} | <code>{ts_str}</code>"
+            raw_reason = str(item.get("reason") or "Unknown error").strip() or "Unknown error"
+            if len(raw_reason) > 160:
+                raw_reason = raw_reason[:159] + "…"
+
+            entry_plain = (
+                len(f"{idx}. {raw_name}")
+                + len(f"   • {raw_type} | {retry_tag} | {raw_ts}")
+                + len(raw_reason)
+                + 4
             )
-            lines.append(expandable_quote(reason))
+            if entry_blocks and (used_plain + entry_plain) > budget:
+                break
+            used_plain += entry_plain
+            entry_blocks.append(
+                [
+                    (
+                        f"<b>{idx}.</b> <code>{html_escape(raw_name)}</code>\n"
+                        f"   • <code>{html_escape(raw_type)}</code> | {retry_tag} | <code>{html_escape(raw_ts)}</code>"
+                    ),
+                    expandable_quote(raw_reason),
+                ]
+            )
+
+        if total > len(entry_blocks):
+            lines.append(f"<i>Showing newest {len(entry_blocks)} of {total} entries:</i>")
+        lines.append("")
+        for blk in entry_blocks:
+            lines.extend(blk)
 
     if note:
         lines.extend(["", f"<i>{note}</i>"])
@@ -1408,7 +1437,7 @@ async def failed_callback(client, query):
 
     if data == "fail_x":
         await safe_callback_answer(query, "Closed.")
-        await try_delete(query)
+        await try_delete(getattr(query, "message", None) or query)
         return
 
     note = None
@@ -1441,3 +1470,85 @@ async def failed_callback(client, query):
 
     text, buttons = _build_failed_view(note=note)
     await edit_message(query, text, buttons=buttons, force=True, min_interval=0.0, parse_mode="html")
+
+
+def _format_window_status_html(prefix: str | None = None) -> str:
+    st = get_encode_window_status()
+    win = st.get("window")
+    lines = []
+    if prefix:
+        lines.extend([prefix, ""])
+    lines.append("<b>🕒 Cairo Encode Window Scheduler</b>")
+    lines.append(
+        f"• <b>Current Time (<code>{html_escape(st['timezone'])}</code>):</b> "
+        f"<code>{html_escape(st['now_12h'])}</code> (<code>{html_escape(st['now_24h'])}</code>)"
+    )
+    if win:
+        state_badge = "🟢 Open (Encoding Allowed)" if win.get("active") else "🌙 Closed (Pipeline Paused)"
+        lines.append(
+            f"• <b>Window:</b> <code>{html_escape(win['start'])}–{html_escape(win['end'])}</code> "
+            f"(<code>{html_escape(win['start_12h'])} – {html_escape(win['end_12h'])}</code>)"
+        )
+        lines.append(f"• <b>State:</b> {state_badge}")
+    else:
+        lines.append("• <b>Window:</b> ⚪ Disabled (24/7 encoding active)")
+    lines.extend(
+        [
+            "",
+            "<i>Usage: <code>/window HH:MM-HH:MM</code> (24h Cairo) | <code>/window off</code> | <code>/window status</code></i>",
+        ]
+    )
+    return "\n".join(lines)
+
+
+async def window_cmd(event, args, client):
+    """
+    Configure recurring Cairo-time automatic encode window (`/window HH:MM-HH:MM | off | status`).
+    Example: `/window 01:00-09:00` or `/window 23:00-07:00` (overnight).
+    """
+    sender_id = _get_sender_id(event)
+    if not user_is_allowed(sender_id):
+        return await try_delete(event)
+
+    raw = (args or "").strip()
+    low = raw.casefold()
+    if not raw or low == "status":
+        return await reply_message(
+            event, _format_window_status_html(), quote=True, parse_mode="html", disable_preview=True
+        )
+
+    if not user_is_owner(sender_id):
+        return await reply_message(
+            event, "<b>🔒 Only the owner can modify the encode window.</b>", quote=True, parse_mode="html"
+        )
+
+    if low in ("off", "disable", "clear", "reset"):
+        disable_encode_window()
+        return await reply_message(
+            event,
+            _format_window_status_html("<b>🛑 Encode window disabled.</b> 24/7 encoding restored."),
+            quote=True,
+            parse_mode="html",
+            disable_preview=True,
+        )
+
+    try:
+        win = configure_encode_window(raw)
+    except ValueError as exc:
+        return await reply_message(
+            event,
+            f"<b>🚨 Invalid window specification:</b> <code>{html_escape(str(exc))}</code>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    badge = "open now" if win.get("active") else f"paused until {win['start_12h']}"
+    return await reply_message(
+        event,
+        _format_window_status_html(
+            f"<b>✅ Scheduled daily encode window</b> (<code>{html_escape(badge)}</code>)."
+        ),
+        quote=True,
+        parse_mode="html",
+        disable_preview=True,
+    )

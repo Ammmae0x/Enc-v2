@@ -36,7 +36,12 @@ from bot.utils.bot_utils import (
     sync_to_async,
     time_formatter,
 )
-from bot.utils.callback_protocol import build_confirm_keyboard, create_confirmation_token
+from bot.utils.callback_protocol import (
+    build_confirm_keyboard,
+    create_confirmation_token,
+    extract_callback_identity,
+    safe_callback_answer,
+)
 from bot.utils.db_utils import save2db, save2db2
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
@@ -51,7 +56,15 @@ from bot.utils.msg_utils import (
     msg_sleep_delete,
     reply_message,
     try_delete,
+    user_is_allowed,
     user_is_owner,
+)
+from bot.utils.preset_utils import (
+    activate_preset,
+    build_presets_view,
+    delete_preset,
+    get_preset,
+    save_preset,
 )
 from bot.utils.os_utils import (
     file_exists,
@@ -693,6 +706,8 @@ async def discap(event, args, client):
             • on/enable, off/disable, or omit to check state.
         - hw_fallback (Auto-retries in software encoder if HW encoder fails at frame 0)
             • on/enable, off/disable, or omit to check state.
+        - bloat_guard (Rejects & skips upload when encoded size >= MAX_OUTPUT_RATIO * input size)
+            • on/enable, off/disable, or omit to check state.
     """
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
@@ -716,11 +731,26 @@ async def discap(event, args, client):
         elif low_arg in ("hw_fallback", "fallback"):
             cur = getattr(_bot, "hw_sw_fallback", conf.HW_SW_FALLBACK)
             reply = f"HW-to-SW encoder auto-fallback is `{'ON' if cur else 'OFF'}`."
+        elif low_arg in ("bloat_guard", "bloat"):
+            cur = getattr(_bot, "bloat_guard", getattr(conf, "BLOAT_GUARD", False))
+            ratio = float(getattr(_bot, "max_output_ratio", getattr(conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98)
+            reply = f"Size-Bloat Guard is `{'ON' if cur else 'OFF'}` (ratio threshold `{ratio:.2f}x`)."
         else:
             reply = f"**Unknown argument:** `{args}`"
         return await event.reply(reply)
 
     arg1, arg2 = args.split(maxsplit=1)
+    if arg1.casefold() in ("bloat_guard", "bloat"):
+        if arg2.casefold() in ("on", "enable", "true"):
+            _bot.bloat_guard = True
+            ratio = float(getattr(_bot, "max_output_ratio", getattr(conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98)
+            reply = f"**Successfully enabled Size-Bloat Guard** (ratio threshold `{ratio:.2f}x`)."
+        elif arg2.casefold() in ("off", "disable", "false"):
+            _bot.bloat_guard = False
+            reply = "**Successfully disabled Size-Bloat Guard.**"
+        else:
+            reply = f"Invalid argument for `{arg1}`: `{arg2}`"
+        return await msg_sleep_delete(event, reply, time=20, del_rep=True)
     if arg1.casefold() in ("smart_remux", "remux"):
         if arg2.casefold() in ("on", "enable", "true"):
             _bot.smart_remux = True
@@ -1182,17 +1212,20 @@ async def rss_list(event, args, client):
         return ", ".join(["(" + ", ".join(map(str, sublist)) + ")" for sublist in ftr])
 
     for i, (title, data) in zip(itertools.count(1), rss_items):
-        list_feed += f"\n\n{i}.<b>Title:</b> <code>{title}</code>\n<b>Feed Url: </b><code>{data['link']}</code>\n"
-        list_feed += f"<b>Chat:</b> <code>{data['chat'] or 'Default'}</code>\n"
-        list_feed += f"<b>Command:</b> <code>{data['command']}</code>\n"
-        list_feed += f"<b>Direct:</b> <code>{data.get('direct', True)}</code>\n"
         list_feed += (
-            f"<b>Include filter:</b> <code>{parse_filter(data['inf'])}</code>\n"
+            f"\n\n{i}.<b>Title:</b> <code>{html_escape(title)}</code>\n"
+            f"<b>Feed Url: </b><code>{html_escape(data['link'])}</code>\n"
+        )
+        list_feed += f"<b>Chat:</b> <code>{html_escape(data['chat'] or 'Default')}</code>\n"
+        list_feed += f"<b>Command:</b> <code>{html_escape(data['command'])}</code>\n"
+        list_feed += f"<b>Direct:</b> <code>{html_escape(data.get('direct', True))}</code>\n"
+        list_feed += (
+            f"<b>Include filter:</b> <code>{html_escape(parse_filter(data['inf']))}</code>\n"
         )
         list_feed += (
-            f"<b>Exclude filter:</b> <code>{parse_filter(data['exf'])}</code>\n"
+            f"<b>Exclude filter:</b> <code>{html_escape(parse_filter(data['exf']))}</code>\n"
         )
-        list_feed += f"<b>Paused:</b> <code>{data['paused']}</code>"
+        list_feed += f"<b>Paused:</b> <code>{html_escape(data['paused'])}</code>"
 
     lmsg = await split_text(list_feed.strip("\n"), "\n\n", True)
     for i, msg in zip(itertools.count(1), lmsg):
@@ -1230,8 +1263,9 @@ async def rss_get(event, args, client):
     if not (data and count > 0):
         return await event.reply(f"`{rss_get.__doc__}`")
     try:
+        title_esc = html_escape(title)
         imsg = await event.reply(
-            f"Getting the last <b>{count}</b> item(s) from {title}...",
+            f"Getting the last <b>{count}</b> item(s) from {title_esc}...",
             parse_mode="html",
         )
         pre_event = imsg
@@ -1243,14 +1277,14 @@ async def rss_get(event, args, client):
                 link = rss_d.entries[item_num]["links"][1]["href"]
             except IndexError:
                 link = rss_d.entries[item_num]["link"]
-            item_info += f"<b>Name: </b><code>{rss_d.entries[item_num]['title'].replace('>', '').replace('<', '')}</code>\n"
-            item_info += f"<b>Link: </b><code>{link}</code>\n\n"
+            item_info += f"<b>Name: </b><code>{html_escape(rss_d.entries[item_num]['title'])}</code>\n"
+            item_info += f"<b>Link: </b><code>{html_escape(link)}</code>\n\n"
         for msg in await split_text(item_info, "\n\n"):
             pre_event = await avoid_flood(pre_event.reply, msg, parse_mode="html")
             await asyncio.sleep(2)
         await avoid_flood(
             imsg.edit,
-            f"Here are the last <b>{count}</b> item(s) from {title}:",
+            f"Here are the last <b>{count}</b> item(s) from {title_esc}:",
             parse_mode="html",
         )
     except IndexError:
@@ -1525,18 +1559,21 @@ async def rss_sub(event, args, client):
         rss_d = feedparse(html)
         last_title = rss_d.entries[0]["title"]
         msg += "<b>Subscribed!</b>"
-        msg += f"\n<b>Title: </b><code>{title}</code>\n<b>Feed Url: </b>{feed_link}"
-        msg += f"\n<b>latest record for </b>{rss_d.feed.title}:"
-        msg += f"\nName: <code>{last_title.replace('>', '').replace('<', '')}</code>"
+        msg += (
+            f"\n<b>Title: </b><code>{html_escape(title)}</code>\n"
+            f"<b>Feed Url: </b>{html_escape(feed_link)}"
+        )
+        msg += f"\n<b>latest record for </b>{html_escape(rss_d.feed.title)}:"
+        msg += f"\nName: <code>{html_escape(last_title)}</code>"
         try:
             last_link = rss_d.entries[0]["links"][1]["href"]
         except IndexError:
             last_link = rss_d.entries[0]["link"]
-        msg += f"\nLink:- <code>{last_link}</code>"
-        msg += f"\n<b>Chat:- </b><code>{arg.chat or 'Default'}</code>"
-        msg += f"\n<b>Command:- </b><code>{arg.c}</code>"
-        msg += f"\n<b>Direct:- </b><code>{arg.direct}</code>"
-        msg += f"\n<b>Filters:-</b>\ninf: <code>{arg.inf}</code>\nexf: <code>{arg.exf}</code>"
+        msg += f"\nLink:- <code>{html_escape(last_link)}</code>"
+        msg += f"\n<b>Chat:- </b><code>{html_escape(arg.chat or 'Default')}</code>"
+        msg += f"\n<b>Command:- </b><code>{html_escape(arg.c)}</code>"
+        msg += f"\n<b>Direct:- </b><code>{html_escape(arg.direct)}</code>"
+        msg += f"\n<b>Filters:-</b>\ninf: <code>{html_escape(arg.inf)}</code>\nexf: <code>{html_escape(arg.exf)}</code>"
         is_paused = bool(arg.p and not arg.r)
         msg += f"\n<b>Paused:- </b><code>{is_paused}</code>"
         async with rss_dict_lock:
@@ -1585,3 +1622,185 @@ async def rss_sub(event, args, client):
     elif not scheduler.running:
         schedule_rss()
         scheduler.start()
+
+
+async def preset_cmd(event, args, client):
+    """
+    Manage named encoding presets and switch active `ffmpeg.txt`.
+    Usage:
+      /preset                         Show interactive preset switcher panel
+      /preset save <name> <cmd>       Save custom preset (reply or inline args)
+      /preset load <name>             Activate preset immediately as default FFmpeg
+      /preset del <name>              Remove a saved/built-in preset
+    """
+    sender_id = getattr(event, "sender_id", None)
+    if not user_is_allowed(sender_id):
+        return await try_delete(event)
+
+    raw = (args or "").strip()
+    if not raw or raw.casefold() == "list":
+        text, buttons = build_presets_view()
+        return await reply_message(
+            event, text, buttons=buttons, quote=True, parse_mode="html", disable_preview=True
+        )
+
+    parts = raw.split(maxsplit=2)
+    action = parts[0].casefold()
+
+    if action == "save":
+        if not user_is_owner(sender_id):
+            return await reply_message(
+                event, "<b>🔒 Only the owner can save presets.</b>", quote=True, parse_mode="html"
+            )
+        if len(parts) < 2:
+            return await reply_message(
+                event,
+                "<b>Usage:</b> <code>/preset save &lt;name&gt; &lt;ffmpeg_args&gt;</code>",
+                quote=True,
+                parse_mode="html",
+            )
+        name = parts[1]
+        cmd_txt = parts[2].strip() if len(parts) >= 3 else ""
+        if not cmd_txt and getattr(event, "is_reply", False):
+            rep = await event.get_reply_message()
+            cmd_txt = (getattr(rep, "text", None) or getattr(rep, "raw_text", None) or "").strip()
+        try:
+            saved = save_preset(name, cmd_txt)
+        except ValueError as exc:
+            return await reply_message(
+                event, f"<b>🚨 Invalid preset:</b> <code>{html_escape(str(exc))}</code>", quote=True, parse_mode="html"
+            )
+        text, buttons = build_presets_view(
+            selected=saved["name"],
+            note=f"💾 Saved preset <code>{html_escape(saved['name'])}</code>.",
+        )
+        return await reply_message(
+            event, text, buttons=buttons, quote=True, parse_mode="html", disable_preview=True
+        )
+
+    if action in ("load", "use", "apply"):
+        if not user_is_owner(sender_id):
+            return await reply_message(
+                event, "<b>🔒 Only the owner can activate presets.</b>", quote=True, parse_mode="html"
+            )
+        if len(parts) < 2:
+            return await reply_message(
+                event, "<b>Usage:</b> <code>/preset load &lt;name&gt;</code>", quote=True, parse_mode="html"
+            )
+        try:
+            entry = await activate_preset(parts[1])
+        except KeyError:
+            return await reply_message(
+                event,
+                f"<b>❓ Unknown preset:</b> <code>{html_escape(parts[1])}</code>",
+                quote=True,
+                parse_mode="html",
+            )
+        text, buttons = build_presets_view(
+            selected=entry["name"],
+            note=f"✅ Activated preset <code>{html_escape(entry['name'])}</code>.",
+        )
+        return await reply_message(
+            event, text, buttons=buttons, quote=True, parse_mode="html", disable_preview=True
+        )
+
+    if action in ("del", "delete", "rm"):
+        if not user_is_owner(sender_id):
+            return await reply_message(
+                event, "<b>🔒 Only the owner can delete presets.</b>", quote=True, parse_mode="html"
+            )
+        if len(parts) < 2:
+            return await reply_message(
+                event, "<b>Usage:</b> <code>/preset del &lt;name&gt;</code>", quote=True, parse_mode="html"
+            )
+        try:
+            deleted = delete_preset(parts[1])
+        except ValueError as exc:
+            return await reply_message(
+                event, f"<b>🚨 Invalid name:</b> <code>{html_escape(str(exc))}</code>", quote=True, parse_mode="html"
+            )
+        note = (
+            f"🗑 Deleted preset <code>{html_escape(parts[1].lower())}</code>."
+            if deleted
+            else f"❓ Preset <code>{html_escape(parts[1])}</code> was not found."
+        )
+        text, buttons = build_presets_view(note=note)
+        return await reply_message(
+            event, text, buttons=buttons, quote=True, parse_mode="html", disable_preview=True
+        )
+
+    # Shorthand: `/preset <name>` inspects that preset if found
+    entry = get_preset(action)
+    if entry:
+        text, buttons = build_presets_view(selected=entry["name"])
+        return await reply_message(
+            event, text, buttons=buttons, quote=True, parse_mode="html", disable_preview=True
+        )
+
+    return await reply_message(
+        event,
+        "<b>❓ Unknown <code>/preset</code> subcommand.</b>\n"
+        "Use <code>/preset</code>, <code>/preset save &lt;name&gt; &lt;cmd&gt;</code>, "
+        "<code>/preset load &lt;name&gt;</code>, or <code>/preset del &lt;name&gt;</code>.",
+        quote=True,
+        parse_mode="html",
+    )
+
+
+async def preset_callback(client, query):
+    """Handle `pre_*` inline callbacks for `/preset` switcher, inspect, and delete."""
+    user_id, _, _, data = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    if data == "pre_x":
+        await safe_callback_answer(query, "Closed.")
+        await try_delete(getattr(query, "message", None) or query)
+        return
+
+    note = None
+    selected = None
+    if data == "pre_ref":
+        await safe_callback_answer(query, "Presets refreshed.")
+    elif data.startswith("pre_ins_"):
+        target = data[len("pre_ins_"):].strip()
+        if not get_preset(target):
+            return await safe_callback_answer(query, "Preset not found.", show_alert=True)
+        selected = target
+        await safe_callback_answer(query, f"Inspecting {target}")
+    elif data.startswith("pre_use_"):
+        if not user_is_owner(user_id):
+            return await safe_callback_answer(query, "Only the owner can activate presets!", show_alert=True)
+        target = data[len("pre_use_"):].strip()
+        try:
+            entry = await activate_preset(target)
+        except KeyError:
+            return await safe_callback_answer(query, "Preset not found.", show_alert=True)
+        selected = entry["name"]
+        note = f"✅ Activated <code>{html_escape(entry['name'])}</code>."
+        await safe_callback_answer(query, f"Activated {entry['name']}!")
+    elif data.startswith("pre_del_"):
+        if not user_is_owner(user_id):
+            return await safe_callback_answer(query, "Only the owner can delete presets!", show_alert=True)
+        target = data[len("pre_del_"):].strip()
+        try:
+            deleted = delete_preset(target)
+        except ValueError:
+            deleted = False
+        if not deleted:
+            return await safe_callback_answer(query, "Preset not found.", show_alert=True)
+        note = f"🗑 Deleted <code>{html_escape(target)}</code>."
+        await safe_callback_answer(query, f"Deleted {target}.")
+    else:
+        return await safe_callback_answer(query, "Unknown preset action.", show_alert=True)
+
+    text, buttons = build_presets_view(selected=selected, note=note)
+    await edit_message(
+        query,
+        text,
+        buttons=buttons,
+        force=True,
+        min_interval=0.0,
+        parse_mode="html",
+        disable_preview=True,
+    )

@@ -415,6 +415,7 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
         ),
         "config": (
             "<b>⚙️ Presets, Filters &amp; Naming Commands</b>\n\n"
+            f"• <code>/preset{s}</code> — Interactive named encoding preset switcher (use <code>-pre &lt;name&gt;</code> on jobs)\n"
             f"• <code>/get{s}</code> — Show &amp; copy active <code>ffmpeg</code> CLI params (<code>-2</code>..<code>-4</code>)\n"
             f"• <code>/set{s}</code> — Set active encoding command (<code>-2</code>..<code>-4</code>)\n"
             f"• <code>/reset{s}</code> — Reset <code>ffmpeg</code> command back to env default\n"
@@ -423,7 +424,7 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
             f"• <code>/setrename{s}</code> — Set/check/delete custom rename template\n"
             f"• <code>/name{s}</code> / <code>/vname{s}</code> / <code>/delname{s}</code> — Manage anime name replacement rules\n"
             f"• <code>/filter{s}</code> / <code>/vfilter{s}</code> / <code>/delfilter{s}</code> — Manage filename &amp; tag filters\n"
-            f"• <code>/parse{s}</code> — Toggle <code>anilist</code>, <code>caption</code>, <code>smart_remux</code>, <code>hw_fallback</code>\n"
+            f"• <code>/parse{s}</code> — Toggle <code>anilist</code>, <code>caption</code>, <code>smart_remux</code>, <code>hw_fallback</code>, <code>bloat_guard</code>\n"
             f"• <code>/showthumb{s}</code> — Display saved thumbnails (send photo to save)"
         ),
         "admin": (
@@ -436,6 +437,7 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
             f"• <code>/status{s}</code> — Server CPU, RAM, disk, uptime &amp; queue total ETA\n"
             f"• <code>/disk{s}</code> — Workspace disk usage &amp; safe temp/idle cleanup\n"
             f"• <code>/quiet{s}</code> — Toggle Quiet Mode &amp; 60s pinned live dashboard\n"
+            f"• <code>/window{s}</code> — Schedule daily Cairo-time encode window (<code>HH:MM-HH:MM</code> / <code>off</code>)\n"
             f"• <code>/v{s}</code> — Toggle <code>v2</code>/<code>v3</code>/<code>v4</code> release tag on filenames\n"
             f"• <code>/groupenc{s}</code> — Toggle auto-encoding &amp; thumbnails inside groups\n"
             f"• <code>/permit{s}</code> / <code>/unpermit{s}</code> — Grant/revoke temporary user access\n"
@@ -449,8 +451,8 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
             "<b>📋 All Commands (Categorized)</b>\n\n"
             f"<b>🎬 Queue &amp; Encode:</b>\n<code>add{s}</code> (<code>releech</code>), <code>leech{s}</code> (<code>l</code>), <code>qbleech{s}</code> (<code>ql</code>), <code>select{s}</code> (<code>s</code>), <code>list{s}</code>, <code>queue{s}</code>, <code>top{s}</code>, <code>batch{s}</code> (<code>gb</code>), <code>pause{s}</code> (<code>lock</code>), <code>failed{s}</code>, <code>clear{s}</code>, <code>clean{s}</code> (<code>cancelall</code>)\n\n"
             f"<b>✂️ Media Tools:</b>\n<code>sample{s}</code> (<code>highlights</code>, <code>hl</code>), <code>crftest{s}</code>, <code>trim{s}</code>, <code>split{s}</code>, <code>tracks{s}</code>, <code>history{s}</code> (<code>estats</code>), <code>download{s}</code> (<code>dl</code>), <code>upload{s}</code> (<code>ul</code>), <code>rename{s}</code> (<code>rn</code>), <code>mux{s}</code>, <code>mediainfo{s}</code> (<code>m</code>), <code>forward{s}</code> (<code>fforward</code>)\n\n"
-            f"<b>⚙️ Presets &amp; Filters:</b>\n<code>get{s}</code>, <code>set{s}</code>, <code>reset{s}</code>, <code>mget{s}</code>, <code>mset{s}</code> (<code>reset</code>), <code>setrename{s}</code>, <code>name{s}</code>, <code>vname{s}</code>, <code>delname{s}</code>, <code>filter{s}</code>, <code>vfilter{s}</code>, <code>delfilter{s}</code>, <code>parse{s}</code>, <code>showthumb{s}</code>\n\n"
-            f"<b>📡 RSS &amp; Admin:</b>\n<code>rss{s}</code>, <code>anime{s}</code>, <code>airing{s}</code>, <code>start{s}</code>, <code>help{s}</code>, <code>ping{s}</code>, <code>status{s}</code>, <code>disk{s}</code>, <code>quiet{s}</code>, <code>v{s}</code>, <code>groupenc{s}</code>, <code>permit{s}</code>, <code>unpermit{s}</code>, <code>logs{s}</code>, <code>restart{s}</code>, <code>update{s}</code>, <code>nuke{s}</code>"
+            f"<b>⚙️ Presets &amp; Filters:</b>\n<code>preset{s}</code>, <code>get{s}</code>, <code>set{s}</code>, <code>reset{s}</code>, <code>mget{s}</code>, <code>mset{s}</code> (<code>reset</code>), <code>setrename{s}</code>, <code>name{s}</code>, <code>vname{s}</code>, <code>delname{s}</code>, <code>filter{s}</code>, <code>vfilter{s}</code>, <code>delfilter{s}</code>, <code>parse{s}</code>, <code>showthumb{s}</code>\n\n"
+            f"<b>📡 RSS &amp; Admin:</b>\n<code>rss{s}</code>, <code>anime{s}</code>, <code>airing{s}</code>, <code>start{s}</code>, <code>help{s}</code>, <code>ping{s}</code>, <code>status{s}</code>, <code>disk{s}</code>, <code>quiet{s}</code>, <code>window{s}</code>, <code>v{s}</code>, <code>groupenc{s}</code>, <code>permit{s}</code>, <code>unpermit{s}</code>, <code>logs{s}</code>, <code>restart{s}</code>, <code>update{s}</code>, <code>nuke{s}</code>"
         )
     else:
         body = sections[norm_tab]

@@ -198,6 +198,9 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `DISK_MIN_FREE_GB` | float | `2.0` | Minimum free disk space (GB) before pausing pre-download & active FFmpeg (`0` disables) |
 | `QUIET_MODE` | bool | False | Suppress per-file progress/upload cards and post a single batch digest |
 | `QUIET_DASHBOARD` | bool | True | Pin and refresh a single live Quiet Mode summary message (`<= 1` edit / 60s) |
+| `BLOAT_GUARD` | bool | False | Abort upload & mark failed when encoded size >= `MAX_OUTPUT_RATIO` of source |
+| `MAX_OUTPUT_RATIO` | float | `0.98` | Maximum allowed output/input ratio when `BLOAT_GUARD=True` |
+| `ENCODE_WINDOW` | str | `""` | Daily active encode window in Cairo time (`HH:MM-HH:MM`, e.g. `01:00-09:00`) |
 
 ### Telegram API
 
@@ -336,6 +339,7 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 
 | Command | Aliases | Description |
 |---------|---------|-------------|
+| `/preset` | — | Manage named FFmpeg presets (`save`, `load`, `del`), inline switcher, and `-pre <name>` job flag |
 | `/get` | — | Display active FFmpeg encoding preset (`-2`, `-3`, `-4` for multi-pass) with `copy_text` button |
 | `/set` | — | Set custom FFmpeg encoding command (`-2`..`-4` for multi-pass) |
 | `/reset` | — | Reset active FFmpeg command back to env default |
@@ -348,7 +352,7 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | `/filter` | — | Configure global filename remove string (`-rm`), file tag (`-tf`), caption tag (`-tc`) |
 | `/vfilter` | — | View active global filter settings |
 | `/delfilter` | — | Delete global filter configuration |
-| `/parse` | — | Toggle `anilist`, `caption`, `smart_remux`, or `hw_fallback` (`on`/`off`/status) |
+| `/parse` | — | Toggle `anilist`, `caption`, `smart_remux`, `hw_fallback`, or `bloat_guard` (`on`/`off`/status) |
 | `/showthumb` | — | View saved custom/dynamic/temp thumbnails (send photo in PM or groupenc chat to save) |
 
 ### RSS, Anime & System Admin
@@ -363,6 +367,7 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | `/status` | — | View CPU, RAM, disk, swap, network, uptime, git commit & Queue Total ETA |
 | `/disk` | — | Interactive workspace disk usage breakdown & safe temp / idle cleanup |
 | `/quiet` | — | Toggle Quiet Mode & 60s pinned live dashboard (`on`/`off`/`status`/`dashboard on\|off`) |
+| `/window` | — | Schedule daily Cairo-time active encode window (`HH:MM-HH:MM`, `off`, `status`) |
 | `/v` | — | Manage filename versioning tags (`v2`, `v3`, etc.) |
 | `/groupenc` | — | Toggle encoding & thumbnail saving inside groups |
 | `/permit` | — | Grant temporary bot access to user or chat |

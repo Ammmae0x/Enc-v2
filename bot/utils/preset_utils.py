@@ -1,0 +1,369 @@
+"""Named encoding preset store, FFmpeg flag summarizer, and interactive switcher UI."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import threading
+import time
+from typing import Any, Optional
+
+from bot import ffmpeg_file
+from bot.config import _bot, conf
+from bot.utils.bot_utils import atomic_write_text
+from bot.utils.ui_utils import html_escape, ui_button
+
+PRESETS_FILE = ".presets.json"
+_PRESET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_presets_lock = threading.Lock()
+
+BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
+    "anime10": {
+        "command": 'ffmpeg -i "{}" -c:v libx265 -preset slow -crf 22 -pix_fmt yuv420p10le -map 0:v -c:a libopus -b:a 128k -map 0:a? -c:s copy -map 0:s? "{}" -y',
+        "description": "10-bit HEVC balanced anime preset (Opus 128k)",
+    },
+    "fast720": {
+        "command": 'ffmpeg -i "{}" -vf scale=-2:720 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -map 0:v -c:a aac -b:a 128k -map 0:a? -c:s copy -map 0:s? "{}" -y',
+        "description": "Fast 720p H.264 encode (AAC 128k)",
+    },
+    "mobile_h264": {
+        "command": 'ffmpeg -i "{}" -vf "scale=\'min(1280,iw)\':-2" -c:v libx264 -preset medium -crf 24 -pix_fmt yuv420p -movflags +faststart -map 0:v -c:a aac -b:a 96k -map 0:a? -c:s copy -map 0:s? "{}" -y',
+        "description": "Broad-compatibility mobile MP4/H.264 preset",
+    },
+    "svtav1": {
+        "command": 'ffmpeg -i "{}" -c:v libsvtav1 -preset 6 -crf 28 -pix_fmt yuv420p10le -map 0:v -c:a libopus -b:a 128k -map 0:a? -c:s copy -map 0:s? "{}" -y',
+        "description": "High-efficiency 10-bit SVT-AV1 preset",
+    },
+}
+
+
+def normalize_preset_name(name: Any) -> str:
+    cleaned = str(name or "").strip().lower()
+    if not _PRESET_NAME_RE.match(cleaned):
+        raise ValueError(
+            "Preset name must be 1-32 chars of [a-z0-9_-] starting with alphanumeric."
+        )
+    return cleaned
+
+
+def summarize_preset_command(cmd: str) -> str:
+    """Return concise human summary such as `libx265 | crf=22 | slow`."""
+    raw = str(cmd or "").strip()
+    if not raw:
+        return "(empty)"
+    try:
+        tokens = shlex.split(raw, posix=True)
+    except ValueError:
+        tokens = raw.split()
+
+    vcodec = None
+    preset = None
+    quality = None
+    scale_tag = None
+
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i].lower()
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+        if tok in ("-c:v", "-codec:v", "-vcodec") and nxt:
+            vcodec = nxt
+            i += 2
+            continue
+        if tok in ("-preset", "-quality") and nxt:
+            preset = nxt
+            i += 2
+            continue
+        if tok in ("-crf", "-cq", "-qp", "-global_quality") and nxt:
+            quality = f"{tok.lstrip('-')}={nxt}"
+            i += 2
+            continue
+        if tok == "-b:v" and nxt and not quality:
+            quality = f"bv={nxt}"
+            i += 2
+            continue
+        if tok == "-vf" and nxt and "720" in nxt:
+            scale_tag = "720p"
+            i += 2
+            continue
+        i += 1
+
+    parts = [p for p in (vcodec, quality, preset, scale_tag) if p]
+    if parts:
+        return " | ".join(parts)
+    exe = os.path.basename(tokens[0]) if tokens else "ffmpeg"
+    return f"{exe} ({len(tokens)} args)"
+
+
+def _read_raw_store(path: Optional[str] = None) -> tuple[dict[str, dict[str, Any]], set[str]]:
+    store_path = PRESETS_FILE if path is None else path
+    custom: dict[str, dict[str, Any]] = {}
+    deleted_builtins: set[str] = set()
+    if not store_path or not os.path.isfile(store_path):
+        return custom, deleted_builtins
+    try:
+        with open(store_path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except Exception:
+        return custom, deleted_builtins
+
+    if not isinstance(raw, dict):
+        return custom, deleted_builtins
+
+    if "presets" in raw and isinstance(raw["presets"], dict):
+        items = raw["presets"]
+        raw_del = raw.get("deleted_builtins") or []
+        if isinstance(raw_del, list):
+            deleted_builtins = {str(x).strip().lower() for x in raw_del if x}
+    else:
+        items = raw
+
+    for k, v in items.items():
+        try:
+            key = normalize_preset_name(k)
+        except ValueError:
+            continue
+        if isinstance(v, str) and v.strip():
+            custom[key] = {"command": v.strip(), "updated_at": 0.0, "custom": True}
+        elif isinstance(v, dict) and str(v.get("command") or "").strip():
+            custom[key] = {
+                "command": str(v["command"]).strip(),
+                "description": str(v.get("description") or "").strip(),
+                "updated_at": float(v.get("updated_at") or 0.0),
+                "custom": True,
+            }
+    return custom, deleted_builtins
+
+
+def _write_raw_store(
+    custom: dict[str, dict[str, Any]],
+    deleted_builtins: set[str],
+    path: Optional[str] = None,
+) -> None:
+    store_path = PRESETS_FILE if path is None else path
+    payload = {
+        "presets": custom,
+        "deleted_builtins": sorted(deleted_builtins),
+    }
+    atomic_write_text(store_path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+
+
+def load_presets(path: Optional[str] = None) -> dict[str, dict[str, Any]]:
+    """Return merged dict `{name: {name, command, description, builtin, custom, summary}}`."""
+    store_path = PRESETS_FILE if path is None else path
+    with _presets_lock:
+        custom, deleted_builtins = _read_raw_store(store_path)
+
+    merged: dict[str, dict[str, Any]] = {}
+    for bname, binfo in BUILTIN_PRESETS.items():
+        if bname in deleted_builtins or bname in custom:
+            continue
+        cmd = binfo["command"]
+        merged[bname] = {
+            "name": bname,
+            "command": cmd,
+            "description": binfo.get("description", ""),
+            "builtin": True,
+            "custom": False,
+            "summary": summarize_preset_command(cmd),
+        }
+
+    for cname, cinfo in custom.items():
+        cmd = cinfo["command"]
+        merged[cname] = {
+            "name": cname,
+            "command": cmd,
+            "description": cinfo.get("description", ""),
+            "builtin": cname in BUILTIN_PRESETS,
+            "custom": True,
+            "updated_at": cinfo.get("updated_at", 0.0),
+            "summary": summarize_preset_command(cmd),
+        }
+
+    return dict(sorted(merged.items(), key=lambda kv: kv[0]))
+
+
+def get_preset(name: Any, path: Optional[str] = None) -> Optional[dict[str, Any]]:
+    try:
+        key = normalize_preset_name(name)
+    except ValueError:
+        return None
+    return load_presets(path=path).get(key)
+
+
+def save_preset(
+    name: Any,
+    command: str,
+    *,
+    description: str = "",
+    path: Optional[str] = None,
+) -> dict[str, Any]:
+    store_path = PRESETS_FILE if path is None else path
+    key = normalize_preset_name(name)
+    cmd = str(command or "").strip()
+    if not cmd:
+        raise ValueError("Preset command cannot be empty.")
+
+    with _presets_lock:
+        custom, deleted_builtins = _read_raw_store(store_path)
+        deleted_builtins.discard(key)
+        custom[key] = {
+            "command": cmd,
+            "description": str(description or "").strip(),
+            "updated_at": time.time(),
+            "custom": True,
+        }
+        _write_raw_store(custom, deleted_builtins, path=store_path)
+
+    return get_preset(key, path=store_path) or {
+        "name": key,
+        "command": cmd,
+        "description": description,
+        "builtin": key in BUILTIN_PRESETS,
+        "custom": True,
+        "summary": summarize_preset_command(cmd),
+    }
+
+
+def delete_preset(name: Any, path: Optional[str] = None) -> bool:
+    store_path = PRESETS_FILE if path is None else path
+    key = normalize_preset_name(name)
+    with _presets_lock:
+        custom, deleted_builtins = _read_raw_store(store_path)
+        existed = key in custom or (key in BUILTIN_PRESETS and key not in deleted_builtins)
+        if not existed:
+            return False
+        custom.pop(key, None)
+        if key in BUILTIN_PRESETS:
+            deleted_builtins.add(key)
+        _write_raw_store(custom, deleted_builtins, path=store_path)
+    return True
+
+
+def get_active_ffmpeg_command() -> str:
+    if os.path.isfile(ffmpeg_file):
+        try:
+            with open(ffmpeg_file, "r", encoding="utf-8") as fh:
+                content = fh.read().strip()
+            if content:
+                return content
+        except Exception:
+            pass
+    return str(getattr(conf, "FFMPEG", "") or "").strip()
+
+
+async def activate_preset(name: Any, path: Optional[str] = None) -> dict[str, Any]:
+    """Activate preset `name` into `ffmpeg.txt` + persistent DB."""
+    from bot.utils.bot_utils import encode_job as ejob
+    from bot.utils.db_utils import save2db2
+
+    entry = get_preset(name, path=path)
+    if entry is None:
+        raise KeyError(f"Preset {name!r} not found.")
+    atomic_write_text(ffmpeg_file, entry["command"] + "\n")
+    await save2db2(entry["command"], "ffmpeg")
+    if not ejob.busy:
+        ejob.reset()
+    return entry
+
+
+def resolve_job_preset_command(queue_id: Any, path: Optional[str] = None) -> tuple[Optional[str], Optional[str]]:
+    """Return `(preset_name, command)` when `queue_id` specifies a per-job `-pre` override."""
+    if queue_id is None:
+        return None, None
+    meta_map = getattr(_bot, "queue_meta", None)
+    if not isinstance(meta_map, dict):
+        return None, None
+    meta = meta_map.get(queue_id)
+    if not isinstance(meta, dict):
+        return None, None
+    pre_name = meta.get("preset")
+    if not pre_name:
+        return None, None
+    entry = get_preset(pre_name, path=path)
+    if entry and entry.get("command"):
+        return entry["name"], str(entry["command"])
+    return str(pre_name), None
+
+
+def build_presets_view(
+    *,
+    selected: Optional[str] = None,
+    note: Optional[str] = None,
+    active_command: Optional[str] = None,
+    path: Optional[str] = None,
+) -> tuple[str, list[list[Any]]]:
+    """Build Telegram HTML panel + inline keyboard for `/preset`."""
+    presets = load_presets(path=path)
+    active_cmd = (active_command if active_command is not None else get_active_ffmpeg_command()).strip()
+    active_summary = summarize_preset_command(active_cmd)
+
+    lines = [
+        f"<b>🎛 Named Encoding Presets</b> (<code>{len(presets)}</code> saved)",
+        f"<b>Active FFmpeg:</b> <code>{html_escape(active_summary)}</code>",
+        "",
+    ]
+
+    if not presets:
+        lines.append("<i>No presets saved. Use <code>/preset save &lt;name&gt; &lt;ffmpeg args&gt;</code>.</i>")
+    else:
+        for nm, entry in list(presets.items())[:12]:
+            is_act = bool(active_cmd and entry["command"].strip() == active_cmd)
+            badge = "✅ " if is_act else "• "
+            tag = "custom" if entry.get("custom") else "built-in"
+            lines.append(
+                f"{badge}<b>{html_escape(nm)}</b> [<i>{tag}</i>] — <code>{html_escape(entry['summary'])}</code>"
+            )
+        if len(presets) > 12:
+            lines.append(f"<i>…and {len(presets) - 12} more presets.</i>")
+
+    sel_entry = None
+    if selected:
+        sel_entry = presets.get(str(selected).strip().lower())
+    if sel_entry:
+        lines.extend(
+            [
+                "",
+                f"<b>👁 Inspecting:</b> <code>{html_escape(sel_entry['name'])}</code>",
+                f"<pre><code>{html_escape(sel_entry['command'])}</code></pre>",
+            ]
+        )
+
+    if note:
+        lines.extend(["", f"<i>{note}</i>"])
+
+    lines.extend(
+        [
+            "",
+            "<i>Tip: <code>/preset save &lt;name&gt; &lt;cmd&gt;</code> | Per-job: <code>/l -pre &lt;name&gt; &lt;url&gt;</code></i>",
+        ]
+    )
+
+    buttons: list[list[Any]] = []
+    for nm, entry in list(presets.items())[:8]:
+        is_act = bool(active_cmd and entry["command"].strip() == active_cmd)
+        buttons.append(
+            [
+                ui_button(
+                    f"✅ {nm}" if is_act else f"▶ {nm}",
+                    data=f"pre_use_{nm}",
+                    style="success" if is_act else "primary",
+                ),
+                ui_button("👁", data=f"pre_ins_{nm}", style="default"),
+                ui_button("🗑", data=f"pre_del_{nm}", style="danger"),
+            ]
+        )
+
+    if sel_entry:
+        buttons.append(
+            [ui_button(f"📋 Copy {sel_entry['name']}", copy_text=sel_entry["command"], style="primary")]
+        )
+
+    buttons.append(
+        [
+            ui_button("🔄 Refresh", data="pre_ref", style="default"),
+            ui_button("✖ Close", data="pre_x", style="default"),
+        ]
+    )
+    return "\n".join(lines), buttons

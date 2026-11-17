@@ -26,7 +26,7 @@ from bot.utils.bot_utils import (
     value_check,
 )
 from bot.utils.log_utils import log, logger
-from bot.utils.msg_utils import convert_buttons_to_pyrogram, edit_progress_message, extract_chat_id, extract_message_id
+from bot.utils.msg_utils import convert_buttons_to_pyrogram, edit_message, edit_progress_message, extract_chat_id, extract_message_id
 from bot.utils.os_utils import file_exists, parse_dl, s_remove, safe_join_under, safe_resolve_under
 from typing import Optional, Tuple, Any
 from .dl_helpers import (
@@ -296,13 +296,12 @@ class Downloader:
                         media_mssg = "Downloading a video…"
                     if e:
                         try:
-                            await tg_gate.execute(
-                                e.edit,
+                            await edit_message(
+                                e,
                                 f"<b>⬇️ {html_escape(media_mssg)}</b>",
-                                parse_mode=normalize_parse_mode("html", is_pyrogram=False),
-                                max_retries=1,
-                                max_wait=3.0,
-                                raise_on_flood=False,
+                                force=True,
+                                min_interval=0.0,
+                                parse_mode="html",
                             )
                         except Exception:
                             pass

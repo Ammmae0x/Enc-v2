@@ -452,6 +452,45 @@ def get_active_encoder(key: str) -> Optional["Encoder"]:
     return _ACTIVE_ENCODERS.get(str(key))
 
 
+def get_all_active_encoders() -> list["Encoder"]:
+    """Return unique currently active Encoder instances."""
+    seen = set()
+    res = []
+    for enc in list(_ACTIVE_ENCODERS.values()):
+        if id(enc) not in seen:
+            seen.add(id(enc))
+            res.append(enc)
+    return res
+
+
+def _buttons_signature(buttons: Any) -> Optional[Tuple[Tuple[Tuple[str, str], ...], ...]]:
+    """Build an immutable comparison signature for an inline button matrix."""
+    if not buttons:
+        return None
+    rows = getattr(buttons, "inline_keyboard", buttons)
+    if not isinstance(rows, (list, tuple)):
+        return None
+    sig_rows = []
+    for row in rows:
+        if not isinstance(row, (list, tuple)):
+            continue
+        sig_btns = []
+        for btn in row:
+            text = str(getattr(btn, "text", ""))
+            raw = getattr(btn, "callback_data", None)
+            if raw is None:
+                raw = getattr(btn, "data", None)
+            if raw is None:
+                raw = getattr(btn, "url", "")
+            if isinstance(raw, bytes):
+                raw_s = raw.decode("utf-8", errors="replace")
+            else:
+                raw_s = str(raw or "")
+            sig_btns.append((text, raw_s))
+        sig_rows.append(tuple(sig_btns))
+    return tuple(sig_rows)
+
+
 async def kill_all_active_encoders():
     """Forcefully terminate all currently registered active FFmpeg encoders and child groups."""
     active = list(set(_ACTIVE_ENCODERS.values()))
@@ -782,6 +821,8 @@ class Encoder:
         self._log_buttons = []
         self._last_event_text = None
         self._last_log_text = None
+        self._last_event_buttons_sig = None
+        self._last_log_buttons_sig = None
         self._last_event_edit_time = 0.0
         self._last_log_edit_time = 0.0
         self._progress_interval = None
@@ -789,6 +830,7 @@ class Encoder:
         self._is_paused: bool = False
         self._paused_total_s: float = 0.0
         self._pause_started_at: Optional[float] = None
+        self._last_signal_process_missing: bool = False
         self._monotonic_start: Optional[float] = None
         self._input_file: Optional[str] = None
         self._output_file: Optional[str] = None
@@ -993,13 +1035,17 @@ class Encoder:
 
     def _signal_process_tree(self, suspend: bool) -> bool:
         """Suspend or resume FFmpeg process tree via psutil, with POSIX process-group fallback."""
+        self._last_signal_process_missing = False
         proc = self.process
         if not proc:
+            self._last_signal_process_missing = True
             return False
         pid = getattr(proc, "pid", None)
         if not pid:
+            self._last_signal_process_missing = True
             return False
         touched = False
+        missing_root = False
         try:
             root = psutil.Process(pid)
             children = []
@@ -1008,6 +1054,7 @@ class Encoder:
             except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
                 children = []
             targets = [root, *children] if suspend else [*reversed(children), root]
+            all_missing = True
             for p in targets:
                 try:
                     if suspend:
@@ -1015,10 +1062,18 @@ class Encoder:
                     else:
                         p.resume()
                     touched = True
-                except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                    all_missing = False
+                except psutil.NoSuchProcess:
                     continue
-        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-            pass
+                except (psutil.AccessDenied, OSError):
+                    all_missing = False
+                    continue
+            if not touched and all_missing:
+                missing_root = True
+        except psutil.NoSuchProcess:
+            missing_root = True
+        except (psutil.AccessDenied, OSError):
+            missing_root = False
 
         if not touched and os.name != "nt" and hasattr(os, "getpgid") and hasattr(os, "killpg"):
             sig_attr = "SIGSTOP" if suspend else "SIGCONT"
@@ -1027,8 +1082,12 @@ class Encoder:
                 try:
                     os.killpg(os.getpgid(pid), sig_val)
                     touched = True
-                except (ProcessLookupError, PermissionError, OSError):
+                    missing_root = False
+                except ProcessLookupError:
                     pass
+                except (PermissionError, OSError):
+                    pass
+        self._last_signal_process_missing = bool(not touched and missing_root)
         return touched
 
     def pause(self) -> bool:
@@ -1049,11 +1108,18 @@ class Encoder:
         """Resume a previously paused FFmpeg subprocess tree and accumulate paused time."""
         if not self._is_paused and self._pause_started_at is None:
             return False
+        self._last_signal_process_missing = False
+        resumed = self._signal_process_tree(suspend=False)
+        proc_exited = self.process is None or getattr(self.process, "returncode", None) is not None
+        if not resumed and not (proc_exited or self._last_signal_process_missing):
+            LOGS.warning(
+                f"[Encoder] FAILED to resume live process pid={getattr(self.process, 'pid', None)} enc_id={self.enc_id}"
+            )
+            return False
         if self._pause_started_at is not None:
             self._paused_total_s += max(0.0, time.monotonic() - self._pause_started_at)
         self._pause_started_at = None
         self._is_paused = False
-        resumed = self._signal_process_tree(suspend=False)
         self._init_buttons(self.compact_id)
         LOGS.info(f"[Encoder] RESUMED process pid={getattr(self.process, 'pid', None)} enc_id={self.enc_id} resumed={resumed}")
         return True
@@ -1067,32 +1133,34 @@ class Encoder:
                     self.event,
                     event_text,
                     buttons=self._event_buttons,
-                    max_wait=2.0,
+                    max_wait=8.0,
                     raise_on_flood=False,
                     priority=tg_gate.PRIORITY_HIGH,
                     force=True,
                 )
                 if res is not None:
                     self._last_event_text = event_text
+                    self._last_event_buttons_sig = _buttons_signature(self._event_buttons)
                     self._last_event_edit_time = time.time()
-            except Exception:
-                pass
+            except Exception as exc:
+                LOGS.warning(f"[Encoder] refresh_progress_card event edit failed: {exc}")
         if self.log_msg and log_text:
             try:
                 res = await tg_gate.safe_edit_message(
                     self.log_msg,
                     log_text,
                     buttons=self._log_buttons,
-                    max_wait=2.0,
+                    max_wait=8.0,
                     raise_on_flood=False,
                     priority=tg_gate.PRIORITY_HIGH,
                     force=True,
                 )
                 if res is not None:
                     self._last_log_text = log_text
+                    self._last_log_buttons_sig = _buttons_signature(self._log_buttons)
                     self._last_log_edit_time = time.time()
-            except Exception:
-                pass
+            except Exception as exc:
+                LOGS.warning(f"[Encoder] refresh_progress_card log edit failed: {exc}")
 
     async def _watchdog(self):
         """Background safety net: kills FFmpeg after _MAX_RUNTIME_S active encoding time.
@@ -1360,8 +1428,6 @@ class Encoder:
         else:
             base_interval = float(getattr(conf, "PROGRESS_UPDATE_INTERVAL", 30.0))
 
-        last_event_text = getattr(self, "_last_event_text", None)
-        last_log_text = getattr(self, "_last_log_text", None)
         event_failed = False
         log_failed = False
         tick_count = 0
@@ -1428,7 +1494,12 @@ class Encoder:
                     LOGS.debug(f"[Encoder] PROGRESS UPDATER TICK #{tick_count} percentage={pct_str}")
 
                 now = time.time()
-                if self.event and not event_failed and event_text != last_event_text:
+                event_btn_sig = _buttons_signature(self._event_buttons)
+                event_changed = (
+                    event_text != self._last_event_text
+                    or event_btn_sig != self._last_event_buttons_sig
+                )
+                if self.event and not event_failed and event_changed:
                     try:
                         LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
                         res = await tg_gate.safe_edit_message(
@@ -1442,8 +1513,8 @@ class Encoder:
                         )
                         if res is not None:
                             LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
-                            last_event_text = event_text
                             self._last_event_text = event_text
+                            self._last_event_buttons_sig = event_btn_sig
                             self._last_event_edit_time = now
                         else:
                             LOGS.debug("[Encoder] TELEGRAM PROGRESS EDIT SKIPPED/THROTTLED")
@@ -1453,7 +1524,12 @@ class Encoder:
                             event_failed = True
                         LOGS.warning(f"[Encoder] TELEGRAM PROGRESS EDIT FAILED: {e}")
 
-                if self.log_msg and not log_failed and log_text and log_text != last_log_text:
+                log_btn_sig = _buttons_signature(self._log_buttons)
+                log_changed = bool(log_text) and (
+                    log_text != self._last_log_text
+                    or log_btn_sig != self._last_log_buttons_sig
+                )
+                if self.log_msg and not log_failed and log_changed:
                     try:
                         LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
                         res = await tg_gate.safe_edit_message(
@@ -1467,8 +1543,8 @@ class Encoder:
                         )
                         if res is not None:
                             LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
-                            last_log_text = log_text
                             self._last_log_text = log_text
+                            self._last_log_buttons_sig = log_btn_sig
                             self._last_log_edit_time = now
                         else:
                             LOGS.debug("[Encoder] TELEGRAM LOG PROGRESS EDIT SKIPPED/THROTTLED")
@@ -1505,6 +1581,7 @@ class Encoder:
                 if res is not None:
                     LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
                     self._last_event_text = event_text
+                    self._last_event_buttons_sig = _buttons_signature(self._event_buttons)
                     self._last_event_edit_time = time.time()
                 else:
                     LOGS.debug("[Encoder] TELEGRAM FINAL PROGRESS EDIT SKIPPED/THROTTLED")
@@ -1522,6 +1599,7 @@ class Encoder:
                 if res is not None:
                     LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
                     self._last_log_text = log_text
+                    self._last_log_buttons_sig = _buttons_signature(self._log_buttons)
                     self._last_log_edit_time = time.time()
                 else:
                     LOGS.debug("[Encoder] TELEGRAM FINAL LOG PROGRESS EDIT SKIPPED/THROTTLED")
@@ -1587,6 +1665,7 @@ class Encoder:
                     if res is not None:
                         LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
                         self._last_event_text = event_text
+                        self._last_event_buttons_sig = _buttons_signature(self._event_buttons)
                         self._last_event_edit_time = time.time()
                     else:
                         LOGS.debug("[Encoder] TELEGRAM INITIAL PROGRESS EDIT SKIPPED/THROTTLED")
@@ -1610,6 +1689,7 @@ class Encoder:
                     if res is not None:
                         LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
                         self._last_log_text = log_text
+                        self._last_log_buttons_sig = _buttons_signature(self._log_buttons)
                         self._last_log_edit_time = time.time()
                     else:
                         LOGS.debug("[Encoder] TELEGRAM INITIAL LOG PROGRESS EDIT SKIPPED/THROTTLED")

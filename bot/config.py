@@ -105,7 +105,7 @@ class Config:
             self.USE_ANILIST = config("USE_ANILIST", default=True, cast=bool)
             self.USE_CAPTION = config("USE_CAPTION", default=True, cast=bool)
             self.UVS = config("UPLOAD_VIDEO_AS_SPOILER", default=False, cast=bool)
-            self.WORKERS = config("WORKERS", default=2, cast=int)
+            self.WORKERS = max(2, config("WORKERS", default=8, cast=int))
             # --- Telegram Media Plane Concurrency Configuration ---
             self.MAX_CONCURRENT_TRANSMISSIONS = max(
                 1,

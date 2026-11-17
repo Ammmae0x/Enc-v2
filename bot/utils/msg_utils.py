@@ -163,23 +163,46 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
         return buttons
 
     try:
-        from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+        from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
     except ImportError:
         try:
-            from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         except ImportError:
             return None
 
     from bot.utils.callback_protocol import validate_callback_data
 
+    # Unwrap InlineKeyboardMarkup directly if passed
+    if hasattr(buttons, "inline_keyboard"):
+        matrix = buttons.inline_keyboard
+    else:
+        matrix = buttons
+
     # If it's explicitly an empty list / tuple, return empty InlineKeyboardMarkup to remove buttons from message
-    if isinstance(buttons, (list, tuple)) and len(buttons) == 0:
+    if isinstance(matrix, (list, tuple)) and len(matrix) == 0:
         return InlineKeyboardMarkup([])
 
     # If it's a flat list, wrap into a single row
-    matrix = buttons
     if isinstance(matrix, (list, tuple)) and matrix and not isinstance(matrix[0], (list, tuple)):
         matrix = [matrix]
+
+    def _has_non_callback_action(btn_obj: Any) -> bool:
+        for attr in (
+            "url",
+            "web_app",
+            "login_url",
+            "user_id",
+            "switch_inline_query",
+            "switch_inline_query_current_chat",
+            "switch_inline_query_chosen_chat",
+            "copy_text",
+            "callback_game",
+            "pay",
+        ):
+            val = getattr(btn_obj, attr, None)
+            if val is not None and val is not False:
+                return True
+        return False
 
     keyboard = []
     try:
@@ -189,8 +212,7 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
             row_buttons = []
             for btn in row:
                 if isinstance(btn, InlineKeyboardButton):
-                    url_val = getattr(btn, "url", None)
-                    if url_val:
+                    if _has_non_callback_action(btn):
                         row_buttons.append(btn)
                     else:
                         cb_data = getattr(btn, "callback_data", None)
@@ -201,13 +223,20 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
                             row_buttons.append(btn)
                 elif hasattr(btn, "text"):
                     text = str(btn.text)
-                    url_val = getattr(btn, "url", None)
+                    inner_btn = getattr(btn, "button", None)
+                    url_val = getattr(btn, "url", None) or getattr(inner_btn, "url", None)
                     if url_val:
                         row_buttons.append(InlineKeyboardButton(text=text, url=str(url_val)))
                     else:
                         raw_data = getattr(btn, "callback_data", None)
                         if raw_data is None:
-                            raw_data = getattr(btn, "data", b"")
+                            raw_data = getattr(btn, "data", None)
+                        if raw_data is None and inner_btn is not None:
+                            raw_data = getattr(inner_btn, "callback_data", None)
+                            if raw_data is None:
+                                raw_data = getattr(inner_btn, "data", None)
+                        if raw_data is None:
+                            raw_data = b""
                         safe_cb = validate_callback_data(raw_data)
                         row_buttons.append(InlineKeyboardButton(text=text, callback_data=safe_cb))
             if row_buttons:

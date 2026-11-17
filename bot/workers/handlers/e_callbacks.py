@@ -1,5 +1,6 @@
 import functools
 import os
+import re
 import shutil
 import signal
 import time
@@ -56,10 +57,17 @@ def _can_navigate_panel(query, user_id, chat_id, msg_id) -> bool:
         return False
     return True
 from bot.utils.log_utils import log, logger
-from bot.utils.msg_utils import clean_old_message, turn, user_is_allowed, user_is_owner
+from bot.utils.msg_utils import (
+    clean_old_message,
+    extract_chat_id,
+    extract_message_id,
+    turn,
+    user_is_allowed,
+    user_is_owner,
+)
 from bot.utils.os_utils import file_exists, s_remove
 from bot.utils.tg_gate import _has_real_attr, tg_gate
-from bot.workers.encoders.encode import get_active_encoder
+from bot.workers.encoders.encode import get_active_encoder, get_all_active_encoders
 
 # Track handled callback query IDs in insertion order to distinguish handled vs unhandled updates
 _handled_query_ids: "OrderedDict[object, None]" = OrderedDict()
@@ -163,7 +171,7 @@ def wrap_callback_handler(handler_func, handler_name=None):
             except (ValueError, TypeError):
                 q_num = None
             if q_num is not None and abs(q_num) > (1 << 32):
-                dedup_key = (str(q_num), data, chat_id, msg_id)
+                dedup_key = (str(q_num), data)
                 now_mono = time.monotonic()
                 prev = _recent_client_callbacks.get(dedup_key)
                 if prev is not None and (now_mono - prev[0]) < 5.0 and prev[1] != is_tele_q:
@@ -213,6 +221,16 @@ def wrap_callback_handler(handler_func, handler_name=None):
     return wrapper
 
 
+async def _fast_qparse(file_name, v, f, n, use_ani: bool):
+    """Run qparse with a tight timeout so callback queries never block or expire on slow AniList calls."""
+    if not use_ani:
+        return await qparse(file_name, v, f, n, False)
+    try:
+        return await asyncio.wait_for(qparse(file_name, v, f, n, True), timeout=1.5)
+    except (asyncio.TimeoutError, Exception):
+        return await qparse(file_name, v, f, n, False)
+
+
 async def get_next(length, queue, active_key=None):
     try:
         items = list(queue.items())
@@ -224,7 +242,7 @@ async def get_next(length, queue, active_key=None):
             file_name, _id, v_f = remaining[0]
             v, f, m, n, au = v_f
             next_ = (
-                await qparse(file_name, v, f, n, au[0])
+                await _fast_qparse(file_name, v, f, n, au[0])
                 if m[1].lower() != "batch."
                 else "[Batch]: " + file_name
             )
@@ -233,7 +251,7 @@ async def get_next(length, queue, active_key=None):
                 file_name, _id, v_f = remaining[1]
                 v, f, m, n, au = v_f
                 next2_ = "\n" + (
-                    await qparse(file_name, v, f, n, au[0])
+                    await _fast_qparse(file_name, v, f, n, au[0])
                     if m[1].lower() != "batch."
                     else "[Batch]: " + file_name
                 )
@@ -247,6 +265,48 @@ async def get_next(length, queue, active_key=None):
     return None, None
 
 
+def _resolve_encoder_job(chat_id, msg_id, token: str = ""):
+    """Resolve (_id, decode_info, active_encoder) via chat:msg id, compact job token, or live card match."""
+    _id = f"{chat_id}:{msg_id}" if (chat_id and msg_id) else None
+    req_info = decode(_id) if _id else None
+    enc = get_active_encoder(_id) if _id else None
+
+    if (not req_info or enc is None) and token:
+        resolved = resolve_job_token(token)
+        if resolved:
+            _id = resolved
+            if not req_info:
+                req_info = decode(resolved)
+            if enc is None:
+                enc = get_active_encoder(resolved)
+
+    if enc is None and req_info and req_info[0] is not None:
+        enc = getattr(req_info[0], "_encoder", None)
+
+    if (not req_info or enc is None) and chat_id is not None and msg_id is not None:
+        for cand in get_all_active_encoders():
+            for msg_obj in (getattr(cand, "event", None), getattr(cand, "log_msg", None)):
+                if (
+                    msg_obj is not None
+                    and extract_chat_id(msg_obj) == chat_id
+                    and extract_message_id(msg_obj) == msg_id
+                ):
+                    enc = cand
+                    is_log = msg_obj is getattr(cand, "log_msg", None)
+                    cand_id = getattr(cand, "log_enc_id", None) if is_log else getattr(cand, "enc_id", None)
+                    if cand_id:
+                        _id = cand_id
+                        if not req_info:
+                            req_info = decode(cand_id)
+                    if not req_info and getattr(cand, "enc_id", None):
+                        req_info = decode(cand.enc_id)
+                    break
+            if enc is not None:
+                break
+
+    return _id, req_info, enc
+
+
 #######! ENCODE CALLBACK HANDLERS !#######
 
 
@@ -254,17 +314,8 @@ async def get_next(length, queue, active_key=None):
 async def pres(client, e=None):
     try:
         user_id, chat_id, msg_id, data = extract_callback_identity(e)
-        _id = f"{chat_id}:{msg_id}" if (chat_id and msg_id) else None
-        req_info = decode(_id) if _id else None
-
-        if not req_info:
-            token = data.replace("pres", "").strip()
-            if token:
-                resolved = resolve_job_token(token)
-                if resolved:
-                    req_info = decode(resolved)
-                    if req_info:
-                        _id = resolved
+        token = data.replace("pres", "").strip() if data.startswith("pres") else data.strip()
+        _id, req_info, _ = _resolve_encoder_job(chat_id, msg_id, token=token)
 
         if not req_info:
             if not user_is_allowed(user_id):
@@ -294,9 +345,13 @@ async def pres(client, e=None):
             v, f, m, n, au = v_f
             if m[1].lower() == "batch.":
                 _dir, name_ = os.path.split(dl)
-                nxt_, left = await get_batch_list(
-                    exclude=name_, limit=2, v=v, f=f, get_nleft=True
-                )
+                try:
+                    nxt_, left = await asyncio.wait_for(
+                        get_batch_list(exclude=name_, limit=2, v=v, f=f, get_nleft=True),
+                        timeout=1.5,
+                    )
+                except (asyncio.TimeoutError, Exception):
+                    nxt_, left = [], 0
                 if len(nxt_) == 0:
                     next_, next2_ = await get_next(length, queue, active_key=active_key)
                 elif len(nxt_) == 1:
@@ -320,21 +375,11 @@ async def pres(client, e=None):
         await safe_callback_answer(e, ansa, show_alert=True)
 
 
-@wrap_callback_handler
-async def skip(client, e=None, skip_jobs=False):
+async def _skip_impl(client, e=None, skip_jobs=False):
     user_id, chat_id, msg_id, data = extract_callback_identity(e)
-    _id = f"{chat_id}:{msg_id}" if (chat_id and msg_id) else None
-    req_info = decode(_id) if _id else None
-
-    if not req_info:
-        prefix = "jskip" if (skip_jobs or data.startswith("jskip")) else "skip"
-        token = data.replace(prefix, "").strip()
-        if token:
-            resolved = resolve_job_token(token)
-            if resolved:
-                req_info = decode(resolved)
-                if req_info:
-                    _id = resolved
+    prefix = "jskip" if (skip_jobs or data.startswith("jskip")) else "skip"
+    token = data.replace(prefix, "").strip()
+    _id, req_info, resolved_enc = _resolve_encoder_job(chat_id, msg_id, token=token)
 
     if not req_info:
         if not user_is_allowed(user_id):
@@ -360,7 +405,7 @@ async def skip(client, e=None, skip_jobs=False):
             ejob.complete()
             _bot.cached = False
 
-    active_enc = get_active_encoder(_id) or getattr(process, "_encoder", None)
+    active_enc = resolved_enc or get_active_encoder(_id) or getattr(process, "_encoder", None)
     if active_enc and getattr(active_enc, "_is_paused", False):
         try:
             active_enc.resume()
@@ -389,8 +434,13 @@ async def skip(client, e=None, skip_jobs=False):
 
 
 @wrap_callback_handler
+async def skip(client, e=None, skip_jobs=False):
+    return await _skip_impl(client, e, skip_jobs=skip_jobs)
+
+
+@wrap_callback_handler
 async def skip_jobs(client, e=None):
-    return await skip(client, e, skip_jobs=True)
+    return await _skip_impl(client, e, skip_jobs=True)
 
 
 async def _toggle_encode_pause(client, query, pause_action: bool):
@@ -398,20 +448,9 @@ async def _toggle_encode_pause(client, query, pause_action: bool):
     if not user_is_owner(user_id):
         return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
 
-    _id = f"{chat_id}:{msg_id}" if (chat_id and msg_id) else None
-    req_info = decode(_id) if _id else None
-    if not req_info:
-        prefix = "epause" if pause_action else "eresume"
-        token = data[len(prefix):].strip() if data.startswith(prefix) else ""
-        if token:
-            resolved = resolve_job_token(token)
-            if resolved:
-                _id = resolved
-                req_info = decode(resolved)
-
-    enc = get_active_encoder(_id) if _id else None
-    if enc is None and req_info and req_info[0] is not None:
-        enc = getattr(req_info[0], "_encoder", None)
+    prefix = "epause" if pause_action else "eresume"
+    token = data[len(prefix):].strip() if data.startswith(prefix) else ""
+    _, _, enc = _resolve_encoder_job(chat_id, msg_id, token=token)
 
     if enc is None or getattr(enc, "process", None) is None or enc.process.returncode is not None:
         return await safe_callback_answer(query, "Encoding process not found or finished.", show_alert=True)
@@ -419,12 +458,19 @@ async def _toggle_encode_pause(client, query, pause_action: bool):
     if pause_action:
         toggled = enc.pause()
         msg_txt = "⏸ FFmpeg paused." if toggled else "Could not pause FFmpeg."
+        should_refresh = toggled
     else:
         toggled = enc.resume()
-        msg_txt = "▶️ FFmpeg resumed." if toggled else "FFmpeg is not paused."
+        if toggled:
+            msg_txt = "▶️ FFmpeg resumed."
+        elif getattr(enc, "_is_paused", False):
+            msg_txt = "Could not resume FFmpeg."
+        else:
+            msg_txt = "FFmpeg is not paused."
+        should_refresh = toggled or (not getattr(enc, "_is_paused", False))
 
     await safe_callback_answer(query, msg_txt, show_alert=not toggled)
-    if toggled:
+    if should_refresh:
         await enc.refresh_progress_card()
 
 
@@ -442,7 +488,6 @@ async def eresume_callback(client, query):
 async def stats(client, e=None):
     try:
         user_id, chat_id, msg_id, data = extract_callback_identity(e)
-        _id = f"{chat_id}:{msg_id}" if (chat_id and msg_id) else None
 
         # Check pattern_match for tag if present (Telethon regex or mocks)
         tag = ""
@@ -461,29 +506,38 @@ async def stats(client, e=None):
         if not tag and data:
             tag = data.replace("stats", "").strip()
 
-        req_info = decode(_id) if _id else None
-        if not req_info and tag and tag not in ("0", "1", "2"):
-            resolved = resolve_job_token(tag)
-            if resolved:
-                req_info = decode(resolved)
-                if req_info:
-                    _id = resolved
+        m_tag = re.match(r"^(\d+)(?:_(.+))?$", tag)
+        if m_tag:
+            stat_kind, stat_token = m_tag.group(1), (m_tag.group(2) or "").strip()
+        else:
+            stat_kind = tag
+            stat_token = tag if (tag and tag not in ("0", "1", "2")) else ""
 
-        if not req_info:
+        _id, req_info, resolved_enc = _resolve_encoder_job(chat_id, msg_id, token=stat_token)
+
+        if not req_info and not (resolved_enc and getattr(resolved_enc, "_output_file", None)):
             if not user_is_allowed(user_id):
                 return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(e, "Encoding process not found or finished.", show_alert=True)
             return await clean_old_message(e)
 
-        process, dl, out, job_user_id, stime = req_info
+        if req_info:
+            process, dl, out, job_user_id, stime = req_info
+        else:
+            process = getattr(resolved_enc, "process", None)
+            dl = getattr(resolved_enc, "_input_file", None) or ""
+            out = getattr(resolved_enc, "_output_file", None) or ""
+            job_user_id = getattr(resolved_enc, "user_id", None)
+            stime = getattr(resolved_enc, "_start_time", None) or time.time()
+
         is_owner_or_allowed = user_is_allowed(user_id) or (
-            tag not in ("1", "2") and _same_user(user_id, job_user_id)
+            stat_kind not in ("1", "2") and _same_user(user_id, job_user_id)
         )
         if not is_owner_or_allowed:
             return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
-        active_encoder = get_active_encoder(_id) or getattr(process, "_encoder", None)
-        ot = hbs(int(Path(out).stat().st_size)) if Path(out).is_file() else "0B"
-        ov = hbs(int(Path(dl).stat().st_size)) if Path(dl).is_file() else "0B"
+        active_encoder = resolved_enc or get_active_encoder(_id) or getattr(process, "_encoder", None)
+        ot = hbs(int(Path(out).stat().st_size)) if out and Path(out).is_file() else "0B"
+        ov = hbs(int(Path(dl).stat().st_size)) if dl and Path(dl).is_file() else "0B"
         _dir, name = os.path.split(dl)
         input_name = (name[:45] + "…") if len(name) > 45 else name
         currentTime = time_formatter(time.time() - botStartTime)
@@ -494,18 +548,16 @@ async def stats(client, e=None):
         elapsed = time_formatter(time.time() - stime)
         cpuUsage = psutil.cpu_percent(interval=0.0)
 
-        if tag == "0":
+        if stat_kind == "0":
             if active_encoder:
                 ans = active_encoder.get_progress_summary()
             else:
                 ans = f"Downloaded:\n{ov}\n\nFileName:\n{input_name}\n\nEncoded:\n{ot}\n\nElapsed time:\n{elapsed}"
-        elif tag == "1":
+        elif stat_kind == "1":
             ans = f"CPU: {cpuUsage}%\n\nTotal Disk Space:\n{total}\n\nBot Uptime:\n{currentTime}\n\nUsed: {used}  Free: {free}"
-        elif tag == "2":
+        elif stat_kind == "2":
             if active_encoder:
                 ans = f"CPU: {cpuUsage}% | Free: {free}\n{active_encoder.get_progress_summary()}"
-                if len(ans) > 195:
-                    ans = ans[:195] + "..."
             else:
                 ans = f"CPU: {cpuUsage}%\n\nTotal Disk Space:\n{total}\n\nDownloaded:\n{ov}\n\nEncoded:\n{ot}\n\nElapsed:\n{elapsed}\n\nBot Uptime:\n{currentTime}\n\nUsed: {used}  Free: {free}"
         else:
@@ -724,14 +776,24 @@ async def ihelp_callback(client, query):
     await stuff_ihelp(query)
 
 
+_ICMD_TAB_TOASTS = {
+    "queue": "📋 Queue & Encode",
+    "media": "📋 Media Tools",
+    "config": "📋 Presets & Filters",
+    "admin": "📋 RSS & Admin",
+    "all": "📋 All Commands",
+}
+
+
 @wrap_callback_handler
 async def icommands_callback(client, query):
     user_id, _, _, data = extract_callback_identity(query)
     if not user_is_allowed(user_id):
         return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
-    await safe_callback_answer(query)
-    from bot.workers.handlers.stuff import icommands as stuff_icommands
     tab = data.replace("icmd_", "", 1).strip() if data.startswith("icmd_") else "queue"
+    toast = _ICMD_TAB_TOASTS.get(tab, "") if data.startswith("icmd_") else ""
+    await safe_callback_answer(query, toast)
+    from bot.workers.handlers.stuff import icommands as stuff_icommands
     await stuff_icommands(query, tab=tab)
 
 
@@ -786,6 +848,10 @@ async def tracks_picker_callback(client, query):
 
 @wrap_callback_handler
 async def noop_callback(client, query):
+    user_id, chat_id, msg_id, _ = extract_callback_identity(query)
+    LOGS.warning(
+        f"[CALLBACK NOOP] user_id={user_id} chat_id={chat_id} message_id={msg_id}"
+    )
     await safe_callback_answer(query)
 
 

@@ -20,6 +20,7 @@ from pyrogram import filters
 
 from . import LOGS, conf, events, pyro, re, tele
 from .startup.after import on_startup
+from .utils.bot_utils import track_background_task
 from .utils.msg_utils import event_handler
 from .workers.handlers.e_callbacks import (
     dispatch_telethon_callback,
@@ -65,6 +66,7 @@ from .workers.handlers.queue import (
     enleech,
     enleech2,
     enselect,
+    enqueue_pencode_message,
     listqueue,
     pencode,
     promote_queue,
@@ -181,7 +183,7 @@ async def _(e):
 
 @pyro.on_message(filters.incoming & filters.command([f"update{cmd_suffix}"]))
 async def _(pyro, message):
-    await update2(pyro, message)
+    track_background_task(update2(pyro, message), name=f"pyro_update_{getattr(message, 'id', 'msg')}")
 
 
 @tele.on(events.NewMessage(pattern=command(["clean", "cancelall"])))
@@ -371,7 +373,10 @@ async def _(e):
     & filters.command([f"fforward{cmd_suffix}", f"forward{cmd_suffix}"])
 )
 async def _(pyro, message):
-    await event_handler(message, fc_forward)
+    track_background_task(
+        event_handler(message, fc_forward),
+        name=f"pyro_forward_{getattr(message, 'id', 'msg')}",
+    )
 
 
 
@@ -439,7 +444,7 @@ async def _(e):
 
 @pyro.on_message(filters.incoming & (filters.video | filters.document))
 async def _(pyro, message):
-    await pencode(message)
+    enqueue_pencode_message(message)
 
 
 ########### Start ############

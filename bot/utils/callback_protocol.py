@@ -99,6 +99,7 @@ def validate_callback_data(raw_data: Any, fallback: str = "noop") -> str:
     """
     global _overflow_counter
     if raw_data is None:
+        LOGS.warning(f"[CallbackProtocol] None callback data received; falling back to {fallback!r}")
         return fallback
 
     if isinstance(raw_data, bytes):
@@ -107,6 +108,7 @@ def validate_callback_data(raw_data: Any, fallback: str = "noop") -> str:
         data = str(raw_data).strip()
 
     if not data:
+        LOGS.warning(f"[CallbackProtocol] Empty callback data received (raw={raw_data!r}); falling back to {fallback!r}")
         return fallback
 
     byte_len = len(data.encode("utf-8"))
@@ -241,6 +243,25 @@ def extract_callback_identity(query: Any) -> Tuple[Optional[Any], Optional[Any],
     return user_id, chat_id, msg_id, data_str
 
 
+def _utf16_len(s: str) -> int:
+    return len(s.encode("utf-16-le")) // 2
+
+
+def _truncate_callback_text(text: str, max_units: int = 200) -> str:
+    """Truncate callback answer text to Telegram's strict 200-char limit (including UTF-16 emojis)."""
+    if not text:
+        return ""
+    s = str(text)
+    if len(s) <= max_units and _utf16_len(s) <= max_units:
+        return s
+    suffix = "..."
+    budget = max(0, max_units - len(suffix))
+    out = s[:budget]
+    while out and (len(out) + len(suffix) > max_units or _utf16_len(out) + len(suffix) > max_units):
+        out = out[:-1]
+    return out + suffix
+
+
 async def safe_callback_answer(
     query: Any,
     text: str = "",
@@ -250,6 +271,7 @@ async def safe_callback_answer(
     """
     Safely acknowledge a Telegram CallbackQuery across Pyrogram, wzgram, and Telethon.
     Tolerates already-answered, expired, or invalid queries.
+    Enforces Telegram's 200-character limit so long alerts are never silently dropped.
     Logs success and failures clearly without letting acknowledgement errors hide business errors.
     """
     if query is None:
@@ -271,7 +293,7 @@ async def safe_callback_answer(
             is_telethon = True
 
     try:
-        ans_text = str(text) if text else ""
+        ans_text = _truncate_callback_text(str(text) if text else "", max_units=200)
         if is_telethon:
             res = answer_func(ans_text, alert=show_alert, cache_time=cache_time)
         else:

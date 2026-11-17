@@ -1,3 +1,5 @@
+import weakref
+
 from pyrogram.types import Message
 
 from bot import asyncio, conf, dl_pause, errors, itertools, pyro_errors, queue_lock
@@ -49,6 +51,41 @@ from bot.utils.tg_gate import tg_gate
 from bot.workers.downloaders.dl_helpers import get_leech_name, get_torrent
 
 str_esc = string_escape
+_pencode_queues = weakref.WeakKeyDictionary()
+_pencode_workers = weakref.WeakKeyDictionary()
+
+
+async def _pencode_worker(loop, q: asyncio.Queue):
+    try:
+        while True:
+            msg = await q.get()
+            try:
+                await pencode(msg)
+            except Exception as exc:
+                await logger(exc)
+            finally:
+                q.task_done()
+    except asyncio.CancelledError:
+        pass
+    finally:
+        if _pencode_workers.get(loop) is asyncio.current_task():
+            _pencode_workers.pop(loop, None)
+
+
+def enqueue_pencode_message(message) -> None:
+    """Enqueue an incoming Pyro media message for ordered background queuing without blocking HandlerTasks."""
+    loop = asyncio.get_running_loop()
+    q = _pencode_queues.get(loop)
+    if q is None:
+        q = asyncio.Queue()
+        _pencode_queues[loop] = q
+    q.put_nowait(message)
+    worker = _pencode_workers.get(loop)
+    if worker is None or worker.done():
+        _pencode_workers[loop] = track_background_task(
+            _pencode_worker(loop, q),
+            name="pencode_fifo_worker",
+        )
 
 
 async def listqueue(event, args, client, deletable=True):
@@ -928,9 +965,13 @@ async def add_multi(message, args, sender_id, flag):
         media = await message._client.get_messages(message.chat.id, message.id + 1)
         if media.empty or not (media.document or media.video):
             return
-        await asyncio.sleep(3)
+
+        async def _delayed_pencode_multi():
+            await asyncio.sleep(3)
+            await pencode(media, args, sender_id, flag)
+
         track_background_task(
-            pencode(media, args, sender_id, flag),
+            _delayed_pencode_multi(),
             name="pencode_multi",
         )
         return

@@ -78,7 +78,6 @@ class Uploader:
                             if message is not None and hasattr(message, "reply_document"):
                                 s = await message.reply_document(
                                     document=filepath,
-                                    quote=True,
                                     thumb=final_thumb,
                                     caption=caption,
                                     progress=self.progress_for_pyrogram,
@@ -178,7 +177,6 @@ class Uploader:
                         if message is not None and hasattr(message, "reply_video"):
                             s = await message.reply_video(
                                 video=filepath,
-                                quote=True,
                                 thumb=final_thumb,
                                 caption=caption,
                                 duration=dur,

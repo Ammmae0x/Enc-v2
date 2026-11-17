@@ -179,11 +179,10 @@ def test_f_download_to_encoding_keyboard_transition():
     dl_markup = InlineKeyboardMarkup([[dl_cancel]])
     assert dl_markup.inline_keyboard[0][0].callback_data == "cancel_download"
 
-    # 2. Clearing download keyboard via convert_buttons_to_pyrogram([])
+    # 2. Clearing download keyboard via convert_buttons_to_pyrogram([]) returns None
+    #    (so Pyrogram / wzgram omits reply_markup instead of sending invalid ReplyInlineMarkup(rows=[]))
     empty_markup = convert_buttons_to_pyrogram([])
-    assert empty_markup is not None
-    assert isinstance(empty_markup, InlineKeyboardMarkup)
-    assert len(empty_markup.inline_keyboard) == 0
+    assert empty_markup is None
 
     # 3. Encoding keyboard initialization
     enc = Encoder(_id="chat123:msg456", duration=60.0)
@@ -210,10 +209,10 @@ def test_g_encoding_to_uploading_transition():
 # Test H: Final completion removes stale cancel buttons
 # ======================================================================
 def test_h_final_completion_clears_buttons():
-    # Final clearing of buttons passes buttons=[] to safe_edit_message
-    cleared = convert_buttons_to_pyrogram([])
-    assert isinstance(cleared, InlineKeyboardMarkup)
-    assert len(cleared.inline_keyboard) == 0
+    # Final clearing of buttons passes buttons=[] -> None (omits reply_markup cleanly on wzgram EditMessage)
+    assert convert_buttons_to_pyrogram([]) is None
+    assert convert_buttons_to_pyrogram([[]]) is None
+    assert convert_buttons_to_pyrogram(InlineKeyboardMarkup([])) is None
 
 
 # ======================================================================

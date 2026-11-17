@@ -7,7 +7,7 @@ from bot import LOGS, Path, pyro, pyro_errors
 from bot.config import conf
 from bot.utils.bot_utils import sync_to_async
 from bot.utils.log_utils import logger
-from bot.utils.msg_utils import edit_message
+from bot.utils.msg_utils import edit_message, pyro_unquoted_send
 from bot.utils.os_utils import parse_dl, s_remove, safe_join_under
 from bot.utils.tg_gate import tg_gate
 from bot.workers.uploaders.upload import Uploader as uploader
@@ -36,10 +36,10 @@ async def dumpdl(dl, name, thum, user, message):
             if not message:
                 return
             await asyncio.sleep(5)
-            reply = await tg_gate.execute(message.reply, f"__Dumping:__\n {fname}__…__", quote=True)
+            reply = await tg_gate.execute(message.reply, f"__Dumping:__\n {fname}__…__")
             user = dump_
         elif message:
-            reply = await tg_gate.execute(message.reply, f"`Dumping` {fname}`…`", quote=True)
+            reply = await tg_gate.execute(message.reply, f"`Dumping` {fname}`…`")
         if not reply:
             return
         await asyncio.sleep(2)
@@ -47,7 +47,6 @@ async def dumpdl(dl, name, thum, user, message):
             dp = await tg_gate.execute(
                 reply.reply,
                 "**File too large to dump, Aborting…**",
-                quote=True,
                 priority=tg_gate.PRIORITY_NORMAL,
                 max_retries=2,
             )
@@ -104,10 +103,11 @@ async def dumpdl(dl, name, thum, user, message):
         await asyncio.sleep(5)
         if dump_ and dump_header_msg:
             try:
-                await tg_gate.execute(
-                    dump_header_msg.reply_sticker,
+                await pyro_unquoted_send(
+                    dump_header_msg,
+                    "send_sticker",
+                    "reply_sticker",
                     sticker,
-                    quote=False,
                     max_retries=1,
                     max_wait=5.0,
                     raise_on_flood=False,

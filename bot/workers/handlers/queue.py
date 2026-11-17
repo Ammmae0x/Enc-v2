@@ -380,11 +380,11 @@ async def enleech(event, args: str, client, direct=False):
                         return await release_pause_lease(pause_token, delay=5)
                     file = await get_leech_name(uri)
                     if file.error:
-                        await event2.reply(f"`{file.error}`", quote=True)
+                        await event2.reply(f"`{file.error}`")
                         await asyncio.sleep(10)
                         continue
                     if not is_video_file(file.name):
-                        await event2.reply(no_dl_spt_msg, quote=True)
+                        await event2.reply(no_dl_spt_msg)
                         await asyncio.sleep(5)
                         continue
                     already_in_queue = False
@@ -420,7 +420,6 @@ async def enleech(event, args: str, client, direct=False):
                     if already_in_queue:
                         await event2.reply(
                             "**THIS LINK HAS ALREADY BEEN ADDED TO QUEUE**",
-                            quote=True,
                         )
                         await asyncio.sleep(5)
                         continue
@@ -428,7 +427,6 @@ async def enleech(event, args: str, client, direct=False):
 
                     msg = await event2.reply(
                         f"**Link added to queue ⏰, POS:** `{q_len - 1}`\n`Please Wait , Encode will start soon`",
-                        quote=True,
                     )
                     await asyncio.sleep(5)
                 if len(queue) > 1 and msg:
@@ -625,7 +623,7 @@ async def enleech2(event, args: str, client, direct=False):
                         return await release_pause_lease(pause_token, delay=5)
                     file = await get_torrent(uri)
                     if file.error:
-                        await event2.reply(file.error, quote=True)
+                        await event2.reply(file.error)
                         await asyncio.sleep(10)
                         continue
                     if (flag.b and flag.y) and file.count > 1:
@@ -647,11 +645,11 @@ async def enleech2(event, args: str, client, direct=False):
                         mode = f"Select. {flag.s}"
                         file.name = flag.d or (file.file_list[ind].split("/"))[-1]
                     if file.count > 1 and not (flag.b and flag.y):
-                        await event2.reply(no_bt_spt_msg, quote=True)
+                        await event2.reply(no_bt_spt_msg)
                         await asyncio.sleep(3)
                         continue
                     if not is_video_file(file.name):
-                        await event2.reply(no_fl_spt_msg, quote=True)
+                        await event2.reply(no_fl_spt_msg)
                         await asyncio.sleep(5)
                         continue
                     already_in_queue = False
@@ -663,7 +661,6 @@ async def enleech2(event, args: str, client, direct=False):
                     if already_in_queue:
                         await event2.reply(
                             "**THIS LINK HAS ALREADY BEEN ADDED TO QUEUE**",
-                            quote=True,
                         )
                         await asyncio.sleep(5)
                         continue
@@ -708,7 +705,6 @@ async def enleech2(event, args: str, client, direct=False):
 
                     msg = await event2.reply(
                         f"**Link added to queue ⏰, POS:** `{q_len - 1}`\n`Please Wait , Encode will start soon`",
-                        quote=True,
                     )
                     await asyncio.sleep(5)
                 if len(queue) > 1 and msg:
@@ -1018,7 +1014,7 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                     pass
                 return False
             try:
-                await tg_gate.execute(message.reply, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", quote=True, max_retries=1, max_wait=2.0, raise_on_flood=False)
+                await tg_gate.execute(message.reply, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", max_retries=1, max_wait=2.0, raise_on_flood=False)
             except Exception:
                 pass
             return False
@@ -1034,7 +1030,7 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                     pass
             elif tg_gate.get_flood_wait_remaining() == 0:
                 try:
-                    await tg_gate.execute(message.reply, text, quote=True, max_retries=1, max_wait=2.0, raise_on_flood=False)
+                    await tg_gate.execute(message.reply, text, max_retries=1, max_wait=2.0, raise_on_flood=False)
                 except Exception:
                     pass
         await add_multi(message, args, sender_id, flag)

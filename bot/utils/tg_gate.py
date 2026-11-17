@@ -435,12 +435,19 @@ def _prepare_edit_call_kwargs(
             pyro_markup = convert_buttons_to_pyrogram(buttons)
             if pyro_markup is not None:
                 edit_kwargs["reply_markup"] = pyro_markup
+            else:
+                edit_kwargs.pop("reply_markup", None)
         elif _has_pyrogram_buttons(buttons):
             from bot.utils.msg_utils import convert_buttons_to_telethon
             tele_buttons = convert_buttons_to_telethon(buttons)
             edit_kwargs["buttons"] = tele_buttons if tele_buttons is not None else []
         else:
             edit_kwargs["buttons"] = buttons
+    elif is_pyro and "reply_markup" in edit_kwargs and edit_kwargs["reply_markup"] is not None:
+        rm = edit_kwargs["reply_markup"]
+        ik = getattr(rm, "inline_keyboard", None)
+        if isinstance(ik, (list, tuple)) and len(ik) == 0:
+            edit_kwargs.pop("reply_markup", None)
 
     if is_caption:
         edit_kwargs["caption"] = text
@@ -2098,7 +2105,6 @@ class TelegramGate:
                 return await self.execute(
                     message.reply,
                     text,
-                    quote=True,
                     max_retries=1,
                     max_wait=max_wait,
                     raise_on_flood=False,

@@ -287,7 +287,7 @@ async def en_download(event, args, client):
             return await event.reply("`Could not fetch replied message.`")
         if message.text and not (is_url(message.text) or is_magnet(message.text)):
             return await message.reply("`Not a valid link`")
-        e = await message.reply(f"{enmoji()} `Downloading…`", quote=True)
+        e = await message.reply(f"{enmoji()} `Downloading…`")
         if args is not None:
             arg, args = get_args(
                 ["--home", "store_true"],
@@ -366,7 +366,7 @@ async def getminfo(event, args, client):
             return await event.reply("`Could not fetch replied message.`")
         if message.text and not (is_url(message.text) or is_magnet(message.text)):
             return await message.reply("`Not a valid link`")
-        e = await message.reply(f"{enmoji()} `Downloading…`", quote=True)
+        e = await message.reply(f"{enmoji()} `Downloading…`")
         if args:
             arg, args = get_args(
                 ["-c", "store_true"],
@@ -493,13 +493,13 @@ async def en_rename(event, args, client):
         turn().append(turn_id)
         if waiting_for_turn():
             w_msg = await message.reply(
-                "`Waiting till previous process gets completed.`", quote=True
+                "`Waiting till previous process gets completed.`"
             )
             go_ahead = await wait_for_turn(turn_id, w_msg)
             if not go_ahead:
                 return
         loc = sanitize_filename(__out)
-        e = await message.reply(f"{enmoji()} `Downloading to {loc}…`", quote=True)
+        e = await message.reply(f"{enmoji()} `Downloading to {loc}…`")
         await asyncio.sleep(5)
         d_id = f"{e.chat.id}:{e.id}"
         download = downloader(_id=d_id, uri=link, folder=work_folder)
@@ -730,12 +730,12 @@ async def en_mux(event, args, client):
         turn().append(turn_id)
         if waiting_for_turn():
             w_msg = await message.reply(
-                "`Waiting for previous process to complete.`", quote=True
+                "`Waiting for previous process to complete.`"
             )
             go_ahead = await wait_for_turn(turn_id, w_msg)
             if not go_ahead:
                 return
-        e = await message.reply(f"{enmoji()} **Downloading:-** `{name}`…", quote=True)
+        e = await message.reply(f"{enmoji()} **Downloading:-** `{name}`…")
         await asyncio.sleep(5)
         d_id = f"{e.chat.id}:{e.id}"
         download = downloader(_id=d_id, uri=link, folder=work_folder, qbit=qb)
@@ -997,7 +997,6 @@ async def en_upload(event, args, client):
             uri = True
             dl = await message.reply(
                 "`Preparing to download file from link…`",
-                quote=True,
             )
             d_id = f"{dl.chat.id}:{dl.id}"
             download = downloader(_id=d_id, uri=args, folder=folder, qbit=qb)
@@ -1073,7 +1072,6 @@ async def en_upload(event, args, client):
                                 ul = await chain_msg.reply(
                                     f"**Uploading:-**\n`{name}`\n"
                                     f"**from 📁:**\n `{path}`\n`({t}/{i})`…",
-                                    quote=True,
                                 )
                                 u_id = f"{ul.chat.id}:{ul.id}"
                                 await asyncio.sleep(10)

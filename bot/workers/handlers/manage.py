@@ -180,7 +180,7 @@ async def update2(client, message):
         if not user_is_owner(sender_id):
             return await try_delete(message)
         upt_mess = "Updating…"
-        reply = await message.reply(f"`{upt_mess}`", quote=True)
+        reply = await message.reply(f"`{upt_mess}`")
         await enquoter(upt_mess, reply)
         try:
             await clean_all_qb()

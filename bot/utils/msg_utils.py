@@ -385,8 +385,8 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
     """
     Safely adapts button matrices (including Telethon custom.Button structures and Layer 229+ KeyboardInlineButton)
     into Pyrogram / wzgram InlineKeyboardMarkup objects.
-    Returns InlineKeyboardMarkup([]) if buttons is an empty list (to clear buttons).
-    Returns None if buttons is None or cannot be converted.
+    Returns None if buttons is None, empty ([], [[]], InlineKeyboardMarkup([])), or cannot be converted,
+    so Telegram clears inline markup without emitting an invalid empty ReplyInlineMarkup(rows=[]).
     """
     if buttons is None:
         return None
@@ -404,9 +404,10 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
     # Unwrap InlineKeyboardMarkup directly if passed
     matrix = getattr(buttons, "inline_keyboard", buttons)
 
-    # If it's explicitly an empty list / tuple, return empty InlineKeyboardMarkup to remove buttons from message
+    # Return None on empty button matrices so edit_text/send_message omits reply_markup instead of
+    # sending ReplyInlineMarkup(rows=[]) which Telegram rejects with 400 REPLY_MARKUP_INVALID.
     if isinstance(matrix, (list, tuple)) and len(matrix) == 0:
-        return InlineKeyboardMarkup([])
+        return None
 
     # If it's a flat list, wrap into a single row
     if isinstance(matrix, (list, tuple)) and matrix and not isinstance(matrix[0], (list, tuple)):
@@ -475,8 +476,8 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
         if keyboard:
             return InlineKeyboardMarkup(keyboard)
         elif isinstance(matrix, (list, tuple)):
-            # All inner rows were empty
-            return InlineKeyboardMarkup([])
+            # All inner rows were empty; omit reply_markup instead of empty ReplyInlineMarkup(rows=[])
+            return None
     except Exception as exc:
         LOGS.warning(f"[ButtonConvert] Failed to convert buttons to Pyrogram: {exc}", exc_info=True)
     return None
@@ -951,6 +952,37 @@ def get_args(*args, to_parse: str, get_unknown=False):
     return flag
 
 
+def _extract_pyro_context_kwargs(message: Any, target_kwargs: dict[str, Any]) -> None:
+    """Copy concrete thread/topic/business identifiers from a Pyrogram/wzgram message."""
+    for attr in ("message_thread_id", "direct_messages_topic_id"):
+        val = getattr(message, attr, None)
+        if isinstance(val, int) and not isinstance(val, bool) and not hasattr(val, "_mock_name"):
+            target_kwargs.setdefault(attr, val)
+    biz_id = getattr(message, "business_connection_id", None)
+    if isinstance(biz_id, str) and biz_id and not hasattr(biz_id, "_mock_name"):
+        target_kwargs.setdefault("business_connection_id", biz_id)
+
+
+async def pyro_unquoted_send(
+    message: Any,
+    client_method: str,
+    fallback_method: str,
+    payload: Any,
+    **kwargs: Any,
+) -> Any:
+    """Send an unquoted Pyrogram/wzgram message/media without passing deprecated quote=False."""
+    call_kwargs = dict(kwargs)
+    call_kwargs.pop("quote", None)
+    client = extract_client(message)
+    chat_id = extract_chat_id(message)
+    client_fn = getattr(client, client_method, None) if client is not None else None
+    if callable(client_fn) and chat_id is not None:
+        _extract_pyro_context_kwargs(message, call_kwargs)
+        return await tg_gate.execute(client_fn, chat_id, payload, **call_kwargs)
+    fallback_fn = getattr(message, fallback_method)
+    return await tg_gate.execute(fallback_fn, payload, **call_kwargs)
+
+
 async def reply_message(message, text, quote=True, **kwargs):
     """A function to reply messages safely with FloodWait handling"""
     from bot.utils.tg_gate import _is_pyrogram_message, normalize_parse_mode
@@ -970,7 +1002,21 @@ async def reply_message(message, text, quote=True, **kwargs):
                 call_kwargs["reply_markup"] = pyro_markup
         if disable_preview is not None:
             call_kwargs.setdefault("disable_web_page_preview", bool(disable_preview))
-        return await tg_gate.execute(message.reply, text, quote=quote, **call_kwargs)
+        call_kwargs.pop("quote", None)
+        if quote:
+            msg_id = extract_message_id(message)
+            if (
+                msg_id is not None
+                and "reply_parameters" not in call_kwargs
+                and "reply_to_message_id" not in call_kwargs
+            ):
+                reply_params_cls = getattr(getattr(pyrogram, "types", None), "ReplyParameters", None)
+                if reply_params_cls is not None:
+                    call_kwargs["reply_parameters"] = reply_params_cls(message_id=msg_id)
+                else:
+                    call_kwargs["reply_to_message_id"] = msg_id
+            return await tg_gate.execute(message.reply, text, **call_kwargs)
+        return await pyro_unquoted_send(message, "send_message", "reply", text, **call_kwargs)
     else:
         if buttons is not None:
             tele_buttons = convert_buttons_to_telethon(buttons)
@@ -1137,7 +1183,7 @@ async def report_encode_status(
             )
             if is_pyro_target:
                 async with tg_gate.media_upload_slot():
-                    return await target.reply_document(document=file_path, quote=True)
+                    return await target.reply_document(document=file_path)
             return await tg_gate.execute(
                 target.reply,
                 file=file_path,

@@ -2172,7 +2172,6 @@ async def thing():
                         mi_html,
                         parse_mode=normalize_parse_mode("html", is_pyrogram=True),
                         disable_web_page_preview=True,
-                        quote=True,
                         max_retries=2,
                     )
                     if mi_msg and op:
@@ -2194,7 +2193,6 @@ async def thing():
                         stats_html,
                         parse_mode=normalize_parse_mode("html", is_pyrogram=True),
                         disable_web_page_preview=True,
-                        quote=True,
                         max_retries=2,
                     )
                     if st_msg and op:

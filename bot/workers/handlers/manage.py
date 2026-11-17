@@ -354,10 +354,10 @@ async def change(event, args, client):
         - Binary name must me be included in argument and must installed locally or in docker
         - Both ffmpeg and handbrake-cli are tested and supported. (Test if others work)
         - ffmpeg two-pass requires specifying input twice which is currently not supported.
-            • As a workaround you can create a custom bash script
+            • As a workaround you can create a custom shell script (.sh)
               check handbrakecli.sh for an example on how to create a custom script then do /set myscript.sh
               for bot to always use your script while encoding.
-    Or… path/to/bash_script as arguments.
+    Or… path/to/shell_script.sh as arguments.
     To set for FFMPEG2(or 3 or 4), add -2 or -3 and so on, before the shell command for encoding.
     """
     if not user_is_owner(event.sender_id):
@@ -555,7 +555,7 @@ async def version2(event, args, client):
 
 async def discap(event, args, client):
     """
-    Disable/enable a parsing mechanism:
+    Disable/enable a parsing mechanism or pipeline toggle:
     Required arguments:
         - anilist
             • on/enable (turns on anilist parsing)
@@ -566,27 +566,60 @@ async def discap(event, args, client):
             • on/enable (to turn on)
             • off/disable (turn off)
             • ___ (to check state.)
+        - smart_remux (Remuxes stream directly if input matches target codec with no video filters)
+            • on/enable, off/disable, or omit to check state.
+        - hw_fallback (Auto-retries in software encoder if HW encoder fails at frame 0)
+            • on/enable, off/disable, or omit to check state.
     """
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
 
     no = len(args.split(maxsplit=1))
     if no == 1:
-        if args.casefold() == "caption":
+        low_arg = args.casefold()
+        if low_arg == "caption":
             if file_exists(caption_file):
                 reply = "Parse by caption is disabled."
             else:
                 reply = "Parse by caption is enabled."
-        elif args.casefold() == "anilist":
+        elif low_arg == "anilist":
             if file_exists(parse_file):
                 reply = "__Anilist disabled.__"
             else:
                 reply = "__Anilist enabled.__"
+        elif low_arg in ("smart_remux", "remux"):
+            cur = getattr(_bot, "smart_remux", conf.SMART_REMUX_IF_MATCH)
+            reply = f"Smart Remux if codec matches is `{'ON' if cur else 'OFF'}`."
+        elif low_arg in ("hw_fallback", "fallback"):
+            cur = getattr(_bot, "hw_sw_fallback", conf.HW_SW_FALLBACK)
+            reply = f"HW-to-SW encoder auto-fallback is `{'ON' if cur else 'OFF'}`."
         else:
             reply = f"**Unknown argument:** `{args}`"
         return await event.reply(reply)
 
     arg1, arg2 = args.split(maxsplit=1)
+    if arg1.casefold() in ("smart_remux", "remux"):
+        if arg2.casefold() in ("on", "enable", "true"):
+            _bot.smart_remux = True
+            reply = "**Successfully enabled Smart Remux (opt-in when codec matches).**"
+        elif arg2.casefold() in ("off", "disable", "false"):
+            _bot.smart_remux = False
+            reply = "**Successfully disabled Smart Remux.**"
+        else:
+            reply = f"Invalid argument for `{arg1}`: `{arg2}`"
+        return await msg_sleep_delete(event, reply, time=20, del_rep=True)
+
+    if arg1.casefold() in ("hw_fallback", "fallback"):
+        if arg2.casefold() in ("on", "enable", "true"):
+            _bot.hw_sw_fallback = True
+            reply = "**Successfully enabled HW-to-SW encoder auto-fallback.**"
+        elif arg2.casefold() in ("off", "disable", "false"):
+            _bot.hw_sw_fallback = False
+            reply = "**Successfully disabled HW-to-SW encoder auto-fallback.**"
+        else:
+            reply = f"Invalid argument for `{arg1}`: `{arg2}`"
+        return await msg_sleep_delete(event, reply, time=20, del_rep=True)
+
     if arg1.casefold() == "caption":
         if arg2.casefold() in ("on", "enable"):
             if file_exists(caption_file):

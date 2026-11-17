@@ -83,6 +83,7 @@ mux_file = "mux.txt"
 filter_file = "filter.txt"
 home_dir = os.getcwd()
 local_cdb = ".crf.pkl"
+local_hdb = ".encode_history.pkl"
 local_qdb = ".local_queue.pkl"
 local_qdb2 = ".local_bqueue.pkl"
 local_rdb = ".local_rssdb.pkl"

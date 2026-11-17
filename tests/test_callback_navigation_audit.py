@@ -148,14 +148,19 @@ async def test_rapid_help_commands_back_back_pyrogram_real_types():
         assert isinstance(help_markup, InlineKeyboardMarkup)
         assert [b.callback_data for row in help_markup.inline_keyboard for b in row] == ["icommands", "beck"]
 
-        # Step 2: Commands screen (2D button row [[Back -> ihelp]])
+        # Step 2: Commands screen (tabbed category keyboard + Back -> ihelp)
         cmd_call = msg.edit.await_args_list[1]
         assert "All above commands" in cmd_call.args[0]
         cmd_markup = cmd_call.kwargs["reply_markup"]
         assert isinstance(cmd_markup, InlineKeyboardMarkup)
-        assert len(cmd_markup.inline_keyboard) == 1
-        assert len(cmd_markup.inline_keyboard[0]) == 1
-        assert cmd_markup.inline_keyboard[0][0].callback_data == "ihelp"
+        assert [b.callback_data for row in cmd_markup.inline_keyboard for b in row] == [
+            "icmd_queue",
+            "icmd_media",
+            "icmd_config",
+            "icmd_admin",
+            "icmd_all",
+            "ihelp",
+        ]
 
         # Step 3: Back to Help
         assert "An Encode bot" in msg.edit.await_args_list[2].args[0]
@@ -214,11 +219,18 @@ async def test_rapid_help_commands_back_back_telethon_real_event():
             assert edit_args[1] == 42
             assert edit_args[1] != ev.id
 
-        # Verify icommands passed 2D button rows [[Button.inline(..., data="ihelp")]]
+        # Verify icommands passed 2D tabbed button rows with ihelp Back button
         cmd_kwargs = clients[1][1].edit_message.await_args.kwargs
         assert isinstance(cmd_kwargs["buttons"], list)
         assert isinstance(cmd_kwargs["buttons"][0], list)
-        assert cmd_kwargs["buttons"][0][0].data == b"ihelp"
+        assert [b.data for row in cmd_kwargs["buttons"] for b in row] == [
+            b"icmd_queue",
+            b"icmd_media",
+            b"icmd_config",
+            b"icmd_admin",
+            b"icmd_all",
+            b"ihelp",
+        ]
 
         # Verify beck rendered Start text for owner
         beck_text = clients[3][1].edit_message.await_args.args[2]
@@ -473,3 +485,51 @@ async def test_safe_edit_message_and_identity_key_extraction_callback_query_vs_m
             assert m_clean.await_count == 0
     finally:
         decode(job_id, pop=True)
+
+
+@pytest.mark.asyncio
+async def test_icommands_tabs_length_cleanliness_and_main_command_wiring():
+    """
+    Verify tabbed icommands() pages stay safely under 4096 chars, switch cleanly on rapid
+    clicks, contain zero ghost commands/duplicates, and /ping uses command(['ping']).
+    """
+    from bot.workers.handlers.stuff import build_icommands_view
+
+    for tab in ("queue", "media", "config", "admin", "all"):
+        text, buttons = build_icommands_view(tab=tab, suffix="_suffix")
+        assert len(text) < 3500
+        low = text.lower()
+        for ghost in ("bash_suffix", "eval_suffix", "peval_suffix", "/mreset"):
+            assert ghost not in low
+        assert buttons[-1][-1].data == b"ihelp"
+
+    all_text, _ = build_icommands_view(tab="all", suffix="")
+    assert all_text.count("groupenc") == 1
+    for cmd_name in ("sample", "crftest", "trim", "split", "tracks", "history", "top", "pause", "nuke", "clean", "mset", "mget", "ping"):
+        assert cmd_name in all_text
+
+    # Rapid tab switches on Pyrogram bypass 30s throttle
+    orig_interval = conf.TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL
+    conf.TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL = 30.0
+    tg_gate.configure(min_interval=0.0, jitter=0.0, edit_min_interval=30.0)
+    try:
+        owner_id = int(conf.OWNER.split()[0])
+        msg = _make_pyro_message(chat_id=-1000000123456, msg_id=99)
+        for idx, cb in enumerate(("icmd_media", "icmd_config", "icmd_admin", "icmd_all")):
+            q = _make_pyro_query(cb, f"930000000{idx}", msg, user_id=owner_id)
+            await _dispatch_pyro_groups(q)
+        assert msg.edit.await_count == 4
+        assert "Media Utility" in msg.edit.await_args_list[0].args[0]
+        assert "Presets, Filters" in msg.edit.await_args_list[1].args[0]
+        assert "RSS, Anime & Admin" in msg.edit.await_args_list[2].args[0]
+        assert "All Commands" in msg.edit.await_args_list[3].args[0]
+    finally:
+        conf.TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL = orig_interval
+
+    # AST verification of bot/__main__.py command wiring
+    main_src = pathlib.Path("bot/__main__.py").read_text(encoding="utf-8")
+    assert 'pattern="/ping"' not in main_src
+    assert 'command(["ping"])' in main_src
+    for new_cmd in ('"sample"', '"crftest"', '"trim"', '"split"', '"tracks"', '"history"'):
+        assert new_cmd in main_src
+

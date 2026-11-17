@@ -153,6 +153,285 @@ def _classify_stderr(stderr_text):
     return ("UNKNOWN", detail_line)
 
 
+_HW_TO_SW_CODEC = {
+    "hevc_nvenc": "libx265",
+    "hevc_vaapi": "libx265",
+    "hevc_qsv": "libx265",
+    "hevc_amf": "libx265",
+    "hevc_videotoolbox": "libx265",
+    "h264_nvenc": "libx264",
+    "h264_vaapi": "libx264",
+    "h264_qsv": "libx264",
+    "h264_amf": "libx264",
+    "h264_videotoolbox": "libx264",
+    "av1_nvenc": "libsvtav1",
+    "av1_vaapi": "libsvtav1",
+    "av1_qsv": "libsvtav1",
+    "av1_amf": "libsvtav1",
+}
+
+_HW_PRESET_TO_SW = {
+    "p1": "veryfast",
+    "p2": "veryfast",
+    "p3": "fast",
+    "hp": "fast",
+    "p4": "medium",
+    "hq": "medium",
+    "ll": "medium",
+    "llhq": "medium",
+    "llhp": "fast",
+    "p5": "slow",
+    "p6": "slow",
+    "p7": "slow",
+    "bd": "medium",
+    "lossless": "medium",
+    "losslesshp": "fast",
+}
+
+_HW_TUNE_VALUES = frozenset({"hq", "ll", "ull", "lossless"})
+
+_HW_STRIP_PAIR_FLAGS = frozenset({
+    "-hwaccel",
+    "-hwaccel_output_format",
+    "-hwaccel_device",
+    "-vaapi_device",
+    "-init_hw_device",
+    "-filter_hw_device",
+    "-gpu",
+    "-rc",
+    "-spatial_aq",
+    "-spatial-aq",
+    "-temporal_aq",
+    "-temporal-aq",
+    "-b_ref_mode",
+    "-rc-lookahead",
+    "-qp_i",
+    "-qp_p",
+    "-qp_b",
+    "-low_power",
+})
+
+_VIDEO_ENC_STRIP_PAIR_FLAGS = frozenset({
+    "-crf",
+    "-cq",
+    "-qp",
+    "-global_quality",
+    "-preset",
+    "-preset:v",
+    "-tune",
+    "-pix_fmt",
+    "-profile:v",
+    "-level",
+    "-b:v",
+    "-maxrate",
+    "-bufsize",
+    "-x265-params",
+    "-x264-params",
+    "-svtav1-params",
+}) | _HW_STRIP_PAIR_FLAGS
+
+
+def _clean_hw_vf_string(vf_str: str) -> str:
+    """Remove HW upload/format stages and simplify scale_vaapi/scale_cuda filters."""
+    parts = [p.strip() for p in str(vf_str).split(",") if p.strip()]
+    kept = []
+    for part in parts:
+        low = part.lower()
+        if low.startswith("hwupload") or low in ("format=vaapi", "format=nv12", "format=qsv", "format=cuda"):
+            continue
+        m_scale = re.match(r"^scale_(?:vaapi|cuda|qsv)=(.+)$", part, flags=re.IGNORECASE)
+        if m_scale:
+            opts = [o.strip() for o in m_scale.group(1).split(":") if o.strip()]
+            w_val = h_val = None
+            for o in opts:
+                if o.startswith("w="):
+                    w_val = o.split("=", 1)[1]
+                elif o.startswith("h="):
+                    h_val = o.split("=", 1)[1]
+            if w_val or h_val:
+                kept.append(f"scale={w_val or '-2'}:{h_val or '-2'}")
+            continue
+        kept.append(part)
+    return ",".join(kept)
+
+
+def _cmd_tokens(cmd: Any) -> list[str]:
+    if isinstance(cmd, (list, tuple)):
+        return [str(x) for x in cmd]
+    try:
+        return shlex.split(str(cmd or ""), posix=True)
+    except ValueError:
+        return str(cmd or "").split()
+
+
+def _detect_target_hw_codec(tokens: list[str]) -> Optional[str]:
+    for idx, tok in enumerate(tokens):
+        if tok in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
+            val = tokens[idx + 1].lower()
+            if val in _HW_TO_SW_CODEC:
+                return val
+    return None
+
+
+def detect_hw_encoder_failure(
+    stderr_text: str,
+    progress_state: Optional["FFmpegProgressState"],
+    cmd: Any,
+) -> bool:
+    """Return True if FFmpeg failed at startup (0 frames) due to a HW encoder init error."""
+    frames = getattr(progress_state, "frame", None) if progress_state else None
+    processed_s = progress_state.get_processed_seconds() if progress_state else 0.0
+    if frames not in (None, 0) or processed_s > 0.1:
+        return False
+
+    tokens = _cmd_tokens(cmd)
+    has_hw = _detect_target_hw_codec(tokens) is not None or any(
+        t in ("-hwaccel", "-vaapi_device", "-init_hw_device") for t in tokens
+    )
+    if not has_hw:
+        return False
+
+    low = (stderr_text or "").lower()
+    hw_keywords = (
+        "nvenc",
+        "libcuda",
+        "cuda",
+        "vaapi",
+        "qsv",
+        "amf",
+        "mfx",
+        "videotoolbox",
+        "hwaccel",
+        "cannot load",
+        "no capable devices",
+        "no nvenc capable",
+        "device creation failed",
+        "cannot open display",
+        "failed initialising",
+        "failed to initialise",
+        "driver does not support",
+        "unknown encoder",
+        "error while opening encoder",
+        "error initializing output stream",
+    )
+    return any(kw in low for kw in hw_keywords)
+
+
+def rewrite_hw_to_sw_command(cmd: Any) -> tuple[Any, Optional[tuple[str, str]]]:
+    """Rewrite a hardware-accelerated FFmpeg command to its software equivalent.
+
+    Returns `(rewritten_cmd, (hw_codec, sw_codec))` or `(cmd, None)` if no HW codec found.
+    """
+    is_list = isinstance(cmd, (list, tuple))
+    tokens = _cmd_tokens(cmd)
+    hw_codec = _detect_target_hw_codec(tokens)
+    if not hw_codec:
+        return cmd, None
+    sw_codec = _HW_TO_SW_CODEC[hw_codec]
+
+    rewritten: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+
+        if low in ("-c:v", "-codec:v", "-vcodec") and nxt is not None:
+            rewritten.extend([tok, sw_codec if nxt.lower() == hw_codec else nxt])
+            i += 2
+            continue
+        if low in _HW_STRIP_PAIR_FLAGS:
+            i += 2 if nxt is not None else 1
+            continue
+        if low == "-tune" and nxt is not None and nxt.lower() in _HW_TUNE_VALUES:
+            i += 2
+            continue
+        if low in ("-cq", "-qp", "-global_quality") and nxt is not None:
+            rewritten.extend(["-crf", nxt])
+            i += 2
+            continue
+        if low in ("-preset", "-preset:v") and nxt is not None:
+            mapped_preset = _HW_PRESET_TO_SW.get(nxt.lower(), nxt)
+            rewritten.extend([tok, mapped_preset])
+            i += 2
+            continue
+        if low in ("-vf", "-filter:v") and nxt is not None:
+            cleaned_vf = _clean_hw_vf_string(nxt)
+            if cleaned_vf:
+                rewritten.extend([tok, cleaned_vf])
+            i += 2
+            continue
+
+        rewritten.append(tok)
+        i += 1
+
+    if is_list:
+        return rewritten, (hw_codec, sw_codec)
+    return " ".join(shlex.quote(t) for t in rewritten), (hw_codec, sw_codec)
+
+
+def _codec_family(codec_name: str) -> Optional[str]:
+    c = (codec_name or "").strip().lower()
+    if not c:
+        return None
+    if c in ("hevc", "h265", "libx265") or c.startswith("hevc_"):
+        return "hevc"
+    if c in ("h264", "avc", "avc1", "libx264") or c.startswith("h264_"):
+        return "h264"
+    if c in ("av1", "libsvtav1", "libaom-av1") or c.startswith("av1_"):
+        return "av1"
+    return None
+
+
+def maybe_prepare_smart_remux(
+    cmd: Any,
+    src_meta: Optional[dict[str, Any]],
+) -> tuple[Any, bool, str]:
+    """If source video codec matches target encoder and no video filters apply, swap to `-c:v copy`."""
+    if not src_meta:
+        return cmd, False, ""
+
+    is_list = isinstance(cmd, (list, tuple))
+    tokens = _cmd_tokens(cmd)
+    if any(t.lower() in ("-vf", "-filter:v", "-filter_complex", "-s", "-r", "-aspect") for t in tokens):
+        return cmd, False, ""
+
+    target_codec = None
+    for idx, tok in enumerate(tokens):
+        if tok.lower() in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
+            target_codec = tokens[idx + 1]
+            break
+
+    if not target_codec or target_codec.lower() == "copy":
+        return cmd, False, ""
+
+    target_fam = _codec_family(target_codec)
+    src_fam = _codec_family(str(src_meta.get("vcodec") or ""))
+    if not target_fam or not src_fam or target_fam != src_fam:
+        return cmd, False, ""
+
+    rewritten: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+        if low in ("-c:v", "-codec:v", "-vcodec") and nxt is not None:
+            rewritten.extend([tok, "copy"])
+            i += 2
+            continue
+        if low in _VIDEO_ENC_STRIP_PAIR_FLAGS:
+            i += 2 if nxt is not None else 1
+            continue
+        rewritten.append(tok)
+        i += 1
+
+    note = f"{src_meta.get('vcodec')} -> copy"
+    if is_list:
+        return rewritten, True, note
+    return " ".join(shlex.quote(t) for t in rewritten), True, note
+
+
 # Registry for active Encoder instances by enc_id / log_enc_id
 _ACTIVE_ENCODERS: Dict[str, "Encoder"] = {}
 

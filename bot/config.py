@@ -25,6 +25,10 @@ class Config:
                 "ALWAYS_DEPLOY_LATEST", default=False, cast=bool
             )
             self.ALLOW_ACTION = config("ALLOW_ACTION", default=True, cast=bool)
+            self.AUTO_SAMPLE = config("AUTO_SAMPLE", default=False, cast=bool)
+            self.AUTO_SAMPLE_ARGS = config(
+                "AUTO_SAMPLE_ARGS", default="-t 60 -n 6", cast=str
+            )
             self.APP_ID = config("APP_ID", cast=int)
             self.API_HASH = config("API_HASH")
             self.ARIA2_PORT = config("ARIA2_PORT", default=6800, cast=int)
@@ -59,6 +63,7 @@ class Config:
             self.FL_CAP = config("FILENAME_AS_CAPTION", default=False, cast=bool)
             self.FS_THRESHOLD = config("FLOOD_SLEEP_THRESHOLD", default=600, cast=int)
             self.FSTICKER = config("FSTICKER", default=None)
+            self.HW_SW_FALLBACK = config("HW_SW_FALLBACK", default=True, cast=bool)
             self.LOCK_ON_STARTUP = config("LOCK_ON_STARTUP", default=False, cast=bool)
             self.LOG_CHANNEL = config("LOG_CHANNEL", default=0, cast=int)
             self.LOGS_IN_CHANNEL = config("LOGS_IN_CHANNEL", default=False, cast=bool)
@@ -82,6 +87,9 @@ class Config:
             self.RSS_CHAT = config("RSS_CHAT", default=0, cast=str)
             self.RSS_DELAY = config("RSS_DELAY", default=60, cast=int)
             self.RSS_DIRECT = config("RSS_DIRECT", default=True, cast=bool)
+            self.SMART_REMUX_IF_MATCH = config(
+                "SMART_REMUX_IF_MATCH", default=False, cast=bool
+            )
             self.TELEGRAPH_API = config(
                 "TELEGRAPH_API", default="https://api.telegra.ph"
             )
@@ -290,6 +298,7 @@ class Config:
 class Runtime_Config:
     def __init__(self):
         self.aria2 = None
+        self.auto_sample = False
         self.batch_ing = []
         self.batch_queue = {}
         self.cached = False
@@ -298,12 +307,22 @@ class Runtime_Config:
         self.display_additional_dl_info = False
         self.docker_deployed = False
         self.e_cancel = {}
+        self.encode_history = {
+            "total_jobs": 0,
+            "total_input_bytes": 0,
+            "total_output_bytes": 0,
+            "total_elapsed_s": 0.0,
+            "records": [],
+        }
         self.group_enc = False
         self.groupenc = []
+        self.hw_sw_fallback = True
+        self.job_map_overrides = {}
         self.max_message_length = 4096
         self.only_owner_pm = False
         self.pause_status = 0
         self.paused = []
+        self.pending_next_map = None
         self.preview_batch = {}
         self.preview_list = []
         self.queue = {}
@@ -315,6 +334,7 @@ class Runtime_Config:
         self.rss_dict = {}
         self.rss_ran_once = False
         self.sas = False
+        self.smart_remux = False
         self.sqs = False
         self.started = False
         self.temp_only_in_group = False
@@ -325,3 +345,6 @@ class Runtime_Config:
 
 conf = Config()
 _bot = Runtime_Config()
+_bot.auto_sample = getattr(conf, "AUTO_SAMPLE", False)
+_bot.hw_sw_fallback = getattr(conf, "HW_SW_FALLBACK", True)
+_bot.smart_remux = getattr(conf, "SMART_REMUX_IF_MATCH", False)

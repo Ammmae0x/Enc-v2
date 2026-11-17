@@ -68,7 +68,7 @@ async def save2db2(data: dict | str = False, db: str = None):
         snap = data
 
     if not database:
-        if db in ("rss", "cus_rename"):
+        if db in ("rss", "cus_rename", "history"):
             await sync_to_async(save2db_lcl2, db, snap)
         return
 
@@ -79,7 +79,7 @@ async def save2db2(data: dict | str = False, db: str = None):
             ffmpegdb.update_one, _filter, {"$set": _update}, upsert=True
         )
         return
-    if db in ("autoname", "cus_rename", "filter"):
+    if db in ("autoname", "cus_rename", "filter", "history"):
         await sync_to_async(
             filterdb.update_one, _filter, {"$set": _update}, upsert=True
         )

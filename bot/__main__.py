@@ -81,6 +81,14 @@ from .workers.handlers.rebut import (
     getminfo,
     getthumb,
 )
+from .workers.handlers.media_tools import (
+    crftest_cmd,
+    history_cmd,
+    sample_cmd,
+    split_cmd,
+    tracks_cmd,
+    trim_cmd,
+)
 from .workers.handlers.stuff import beck
 from .workers.handlers.stuff import help as help_
 from .workers.handlers.stuff import (
@@ -138,7 +146,7 @@ async def _(e):
     await event_handler(e, start)
 
 
-@tele.on(events.NewMessage(pattern="/ping"))
+@tele.on(events.NewMessage(pattern=command(["ping"])))
 async def _(e):
     await event_handler(e, up)
 
@@ -324,6 +332,36 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["mux"], ["/", "!"])))
 async def _(e):
     await event_handler(e, en_mux, pyro, require_args=True)
+
+
+@tele.on(events.NewMessage(pattern=command(["sample", "highlights", "hl"])))
+async def _(e):
+    await event_handler(e, sample_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["crftest"])))
+async def _(e):
+    await event_handler(e, crftest_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["trim"])))
+async def _(e):
+    await event_handler(e, trim_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["split"])))
+async def _(e):
+    await event_handler(e, split_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["tracks"])))
+async def _(e):
+    await event_handler(e, tracks_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["history", "estats"])))
+async def _(e):
+    await event_handler(e, history_cmd, pyro)
 
 
 

@@ -31,7 +31,15 @@ class Uploader:
         return "#wip"
 
     async def start(
-        self, from_user_id, filepath, reply, thum, caption, message, attempt=1
+        self,
+        from_user_id,
+        filepath,
+        reply,
+        thum,
+        caption,
+        message,
+        attempt=1,
+        force_video: bool = False,
     ):
         try:
             if not thum or not (thum and file_exists(thum)):
@@ -42,7 +50,7 @@ class Uploader:
             code(self, index=self.id)
             fm = f"**From folder:** `{os.path.split(filepath)[0]}`"
             fm += f"\n**File:** `{os.path.split(filepath)[1]}`"
-            if conf.UAV and not self.force_up_as_files:
+            if (conf.UAV or force_video) and not self.force_up_as_files:
                 s = await self.upload_video(
                     caption, filepath, fm, from_user_id, message, reply, thum, attempt=attempt
                 )

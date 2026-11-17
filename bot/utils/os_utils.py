@@ -192,7 +192,7 @@ async def qclean():
                     await sync_to_async(kill_process, ffmpeg_bin)
         except Exception as e:
             log(e=f"qclean: Failed to kill ffmpeg processes: {e}")
-        dirs = ["downloads", "downloads2", "encode", "mux", "minfo"]
+        dirs = ["downloads", "downloads2", "encode", "mux", "minfo", "temp"]
         for dirname in dirs:
             try:
                 shutil.rmtree(dirname, ignore_errors=True)

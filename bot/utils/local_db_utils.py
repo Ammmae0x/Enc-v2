@@ -3,7 +3,7 @@ import pickle
 import threading
 import uuid
 
-from bot import LOGS, _bot, local_cdb, local_qdb, local_qdb2, local_rdb, local_udb
+from bot import LOGS, _bot, local_cdb, local_hdb, local_qdb, local_qdb2, local_rdb, local_udb
 
 from .bot_utils import list_to_str
 from .os_utils import file_exists
@@ -94,6 +94,15 @@ def load_local_db():
         except Exception as e:
             LOGS.error(f"[local_db] Corrupted or unreadable {local_cdb}: {e}")
 
+    if file_exists(local_hdb):
+        try:
+            with open(local_hdb, "rb") as file:
+                local_hist = safe_pickle_load(file)
+            if isinstance(local_hist, dict):
+                _bot.encode_history.update(local_hist)
+        except Exception as e:
+            LOGS.error(f"[local_db] Corrupted or unreadable {local_hdb}: {e}")
+
 
 def save2db_lcl(db=None, data=None):
     if db is None:
@@ -114,3 +123,5 @@ def save2db_lcl2(db, data=None):
     elif db == "cus_rename":
         val = data if data is not None else _bot.custom_rename
         _atomic_pickle_dump(val, local_cdb)
+    elif db == "history":
+        _atomic_pickle_dump(data if data is not None else dict(_bot.encode_history), local_hdb)

@@ -1,6 +1,7 @@
 import os
 import shutil
 import time
+from typing import Any
 
 import psutil
 
@@ -344,68 +345,118 @@ async def temp_auth(event, args, client):
     )
 
 
-async def icommands(event):
+def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, list[list[Any]]]:
+    """Render categorized interactive command reference page and 2D tab buttons."""
+    s = suffix or ""
+    norm_tab = (tab or "queue").strip().lower()
+    if norm_tab not in ("queue", "media", "config", "admin", "all"):
+        norm_tab = "queue"
+
+    footer = (
+        "\n\nAll above commands accept `-h` / `--help` for detailed usage.\n"
+        "_Note: Use `/mset reset` to reset mux args. Prefixes `/` and `!` work on list/download/queue/top._"
+    )
+
+    sections = {
+        "queue": (
+            "**🎬 Queue & Encode Commands**\n\n"
+            f"`add{s}` (`releech{s}`) — Re-add replied video/command to queue\n"
+            f"`leech{s}` (`l{s}`) — Queue direct HTTP or torrent URL\n"
+            f"`qbleech{s}` (`ql{s}`) — Queue magnet/torrent via qBittorrent\n"
+            f"`select{s}` (`s{s}`) — Pick files from active batch preview\n"
+            f"`list{s}` (`/` / `!`) — List files inside a torrent/magnet\n"
+            f"`queue{s}` (`/` / `!`) — View or edit (`-e`), promote (`-f`), parse (`-p`) queue\n"
+            f"`top{s}` (`/` / `!`) — Promote queued job index to run next\n"
+            f"`batch{s}` (`gb{s}`) — View or live-preview queued batches\n"
+            f"`pause{s}` (`lock{s}`) — Pause/unpause bot encoding & timer\n"
+            f"`clear{s}` — Remove specific job index/range or `all` from queue\n"
+            f"`clean{s}` (`cancelall{s}`) — Stop active encodes & wipe temp files"
+        ),
+        "media": (
+            "**✂️ Media Utility & File Commands**\n\n"
+            f"`sample{s}` (`highlights{s}`, `hl{s}`) — Multi-clip highlight montage (`-t`, `-n`, `-c`, `-trim`, `-fast`, `-auto`)\n"
+            f"`crftest{s}` — Multi-point CRF sample benchmark & size projector\n"
+            f"`trim{s}` — Cut time range or `-ch` chapter (`-enc` optional)\n"
+            f"`split{s}` — Split video by `-m` minutes or `-ch` chapters\n"
+            f"`tracks{s}` — Interactive stream picker, remux & per-job `-map`\n"
+            f"`history{s}` (`estats{s}`) — View completed encode ledger & GB saved\n"
+            f"`download{s}` (`dl{s}`, `/` / `!`) — Download file or link to workspace\n"
+            f"`upload{s}` (`ul{s}`) — Upload local file/folder or URL\n"
+            f"`rename{s}` (`rn{s}`) — Download, parse/rename & upload\n"
+            f"`mux{s}` — Remux/encode replied video with custom flags\n"
+            f"`mediainfo{s}` (`m{s}`) — Generate Telegraph MediaInfo report\n"
+            f"`forward{s}` (`fforward{s}`) — Forward replied message to `FCHANNEL`"
+        ),
+        "config": (
+            "**⚙️ Presets, Filters & Naming Commands**\n\n"
+            f"`get{s}` — Show active `ffmpeg` CLI params (`-2`..`-4`)\n"
+            f"`set{s}` — Set active encoding command (`-2`..`-4`)\n"
+            f"`reset{s}` — Reset `ffmpeg` command back to env default\n"
+            f"`mget{s}` — Show current default post-encode mux args\n"
+            f"`mset{s}` — Set or reset (`reset`) default mux args\n"
+            f"`setrename{s}` — Set/check/delete custom rename template\n"
+            f"`name{s}` / `vname{s}` / `delname{s}` — Manage anime name replacement rules\n"
+            f"`filter{s}` / `vfilter{s}` / `delfilter{s}` — Manage filename & tag filters\n"
+            f"`parse{s}` — Toggle `anilist`, `caption`, `smart_remux`, `hw_fallback`\n"
+            f"`showthumb{s}` — Display saved thumbnails (send photo to save)"
+        ),
+        "admin": (
+            "**📡 RSS, Anime & Admin Commands**\n\n"
+            f"`rss{s}` — Subscribe (`-s`), list (`-l`), edit (`-e`), fetch (`-g`), delete (`-d`)\n"
+            f"`anime{s}` — Fetch anime metadata from AniList (`-m` for MAL ID)\n"
+            f"`airing{s}` — Get anime episode airing schedule\n"
+            f"`start{s}` / `help{s}` — Start screen & interactive help menu\n"
+            f"`ping{s}` — Check bot latency & responsiveness\n"
+            f"`status{s}` — Server CPU, RAM, disk, uptime & git commit date\n"
+            f"`v{s}` — Toggle `v2`/`v3`/`v4` release tag on filenames\n"
+            f"`groupenc{s}` — Toggle auto-encoding & thumbnails inside groups\n"
+            f"`permit{s}` / `unpermit{s}` — Grant/revoke temporary user access\n"
+            f"`logs{s}` — Fetch `Logs.txt` file or tail lines (`-t N`)\n"
+            f"`restart{s}` / `update{s}` / `nuke{s}` — Restart, git-update, or force-stop bot"
+        ),
+    }
+
+    if norm_tab == "all":
+        body = (
+            "**📋 All Commands (Categorized)**\n\n"
+            f"**🎬 Queue & Encode:**\n`add{s}` (`releech`), `leech{s}` (`l`), `qbleech{s}` (`ql`), `select{s}` (`s`), `list{s}`, `queue{s}`, `top{s}`, `batch{s}` (`gb`), `pause{s}` (`lock`), `clear{s}`, `clean{s}` (`cancelall`)\n\n"
+            f"**✂️ Media Tools:**\n`sample{s}` (`highlights`, `hl`), `crftest{s}`, `trim{s}`, `split{s}`, `tracks{s}`, `history{s}` (`estats`), `download{s}` (`dl`), `upload{s}` (`ul`), `rename{s}` (`rn`), `mux{s}`, `mediainfo{s}` (`m`), `forward{s}` (`fforward`)\n\n"
+            f"**⚙️ Presets & Filters:**\n`get{s}`, `set{s}`, `reset{s}`, `mget{s}`, `mset{s}` (`reset`), `setrename{s}`, `name{s}`, `vname{s}`, `delname{s}`, `filter{s}`, `vfilter{s}`, `delfilter{s}`, `parse{s}`, `showthumb{s}`\n\n"
+            f"**📡 RSS & Admin:**\n`rss{s}`, `anime{s}`, `airing{s}`, `start{s}`, `help{s}`, `ping{s}`, `status{s}`, `v{s}`, `groupenc{s}`, `permit{s}`, `unpermit{s}`, `logs{s}`, `restart{s}`, `update{s}`, `nuke{s}`"
+        )
+    else:
+        body = sections[norm_tab]
+
+    def _lbl(key: str, text: str) -> str:
+        return f"• {text}" if norm_tab == key else text
+
+    buttons = [
+        [
+            Button.inline(_lbl("queue", "🎬 Queue & Encode"), data="icmd_queue"),
+            Button.inline(_lbl("media", "✂️ Media Tools"), data="icmd_media"),
+        ],
+        [
+            Button.inline(_lbl("config", "⚙️ Presets & Filters"), data="icmd_config"),
+            Button.inline(_lbl("admin", "📡 RSS & Admin"), data="icmd_admin"),
+        ],
+        [
+            Button.inline(_lbl("all", "📋 All"), data="icmd_all"),
+            Button.inline("🔙 Back", data="ihelp"),
+        ],
+    ]
+    return body + footer, buttons
+
+
+async def icommands(event, tab: str = "queue"):
     sender, _, _, _ = extract_callback_identity(event)
     if not user_is_allowed(sender):
         return
     s = conf.CMD_SUFFIX or str()
+    text, buttons = build_icommands_view(tab=tab, suffix=s)
     await edit_message(
         event,
-        f"""`
-start{s} - check if bot is awake and get usage.
-restart{s} -  restart bot
-update{s} - update bot
-nuke{s} - ☢️ nuke bot
-bash{s} - /bash + command
-eval{s} - evaluate code
-pause{s} - prevent bot from encoding
-peval{s} - same as eval but with pyrogram
-ping - ping!
-permit{s} - add a temporary user
-unpermit{s} - removes a temporary user
-add{s} - add video to queue
-l{s} - add link to queue
-ql{s} - add torrent link to queue
-s{s} - select files from torrent to encode
-queue{s} - list queue
-top{s} - promote queued item to run next
-batch{s} - preview batches
-list{s} - list all files in a torrent
-forward{s} - manually forward a message to fchannel
-v{s} - turn v2,3,4… on (with message) or off
-download{s} - download a file or link to bot
-upload{s} - upload from a local directory or link
-rename{s} - rename a video file/link
-m{s} - get the media info of a replied file/link
-mux{s} - remux a file
-get{s} - get current ffmpeg code
-set{s} - set custom ffmpeg code
-reset{s} - reset default ffmpeg code
-mset{s} - set, reset, disable mux_args
-mget{s} - view current mux_args
-filter{s} - filter & stuff
-vfilter{s} - view filter
-groupenc{s} - allow encoding in group toggle
-delfilter{s} - delete filter
-airing{s} - get anime airing info
-anime{s} - get anime info
-name{s} - quick filter with anime_title
-vname{s} - get list of name filter
-delname{s} - delete name filter
-setrename{s} - set custom_rename format
-rss{s} - edit, delete & subscribe rss feeds
-status{s} - 🆕 get bot's status
-showthumb{s} - 🖼️ show current thumbnail
-parse{s} - toggle parsing with captions or anilist
-groupenc{s} - turn off/on encoding in groups
-cancelall{s} - ❌ clear cached downloads & queued files
-clear{s} - clear queued files
-logs{s} - get bot logs
-help{s} - same as start`
-
-All above commands accept '-h' / '--help' arguments to get more detailed help about each command.
-        """,
-        buttons=[[Button.inline("🔙 Back", data="ihelp")]],
+        text,
+        buttons=buttons,
         force=True,
         min_interval=0.0,
     )

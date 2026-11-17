@@ -726,12 +726,13 @@ async def ihelp_callback(client, query):
 
 @wrap_callback_handler
 async def icommands_callback(client, query):
-    user_id, _, _, _ = extract_callback_identity(query)
+    user_id, _, _, data = extract_callback_identity(query)
     if not user_is_allowed(user_id):
         return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
     await safe_callback_answer(query)
     from bot.workers.handlers.stuff import icommands as stuff_icommands
-    await stuff_icommands(query)
+    tab = data.replace("icmd_", "", 1).strip() if data.startswith("icmd_") else "queue"
+    await stuff_icommands(query, tab=tab)
 
 
 @wrap_callback_handler
@@ -760,6 +761,24 @@ async def preview_actions_callback(client, query):
         return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
     from bot.utils.batch_utils import preview_actions
     await preview_actions(query)
+
+
+@wrap_callback_handler
+async def crftest_apply_callback(client, query):
+    from bot.workers.handlers.media_tools import apply_crftest_callback
+    await apply_crftest_callback(client, query)
+
+
+@wrap_callback_handler
+async def crftest_dismiss_callback(client, query):
+    from bot.workers.handlers.media_tools import dismiss_crftest_callback
+    await dismiss_crftest_callback(client, query)
+
+
+@wrap_callback_handler
+async def tracks_picker_callback(client, query):
+    from bot.workers.handlers.media_tools import tracks_callback
+    await tracks_callback(client, query)
 
 
 #######! FALLBACK PROBE !#######
@@ -815,7 +834,7 @@ def _resolve_callback_handler(data: str):
         return cancel_turn_callback
     if data == "ihelp":
         return ihelp_callback
-    if data == "icommands":
+    if data == "icommands" or data.startswith("icmd_"):
         return icommands_callback
     if data == "beck":
         return beck_callback
@@ -823,6 +842,12 @@ def _resolve_callback_handler(data: str):
         return turn_page_callback
     if data.startswith("preview"):
         return preview_actions_callback
+    if data.startswith("crfa_"):
+        return crftest_apply_callback
+    if data == "crfd":
+        return crftest_dismiss_callback
+    if data.startswith("trk_"):
+        return tracks_picker_callback
     if data == "noop":
         return noop_callback
     return None
@@ -881,10 +906,13 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(epause_callback, filters=regex(r"^epause")), group=0)
     client.add_handler(CallbackQueryHandler(eresume_callback, filters=regex(r"^eresume")), group=0)
     client.add_handler(CallbackQueryHandler(ihelp_callback, filters=regex(r"^ihelp$")), group=0)
-    client.add_handler(CallbackQueryHandler(icommands_callback, filters=regex(r"^icommands$")), group=0)
+    client.add_handler(CallbackQueryHandler(icommands_callback, filters=regex(r"^(?:icommands$|icmd_)")), group=0)
     client.add_handler(CallbackQueryHandler(beck_callback, filters=regex(r"^beck$")), group=0)
     client.add_handler(CallbackQueryHandler(turn_page_callback, filters=regex(r"^status")), group=0)
     client.add_handler(CallbackQueryHandler(preview_actions_callback, filters=regex(r"^preview")), group=0)
+    client.add_handler(CallbackQueryHandler(crftest_apply_callback, filters=regex(r"^crfa_")), group=0)
+    client.add_handler(CallbackQueryHandler(crftest_dismiss_callback, filters=regex(r"^crfd$")), group=0)
+    client.add_handler(CallbackQueryHandler(tracks_picker_callback, filters=regex(r"^trk_")), group=0)
     client.add_handler(CallbackQueryHandler(noop_callback, filters=regex(r"^noop$")), group=0)
     client.add_handler(CallbackQueryHandler(overflow_callback_router, filters=regex(r"^cbo_")), group=0)
 
@@ -896,14 +924,15 @@ def get_callback_registry():
     client_name = f"{getattr(type(pyro), '__module__', 'pyrogram')}.{getattr(type(pyro), '__name__', 'Client')} (pyro)"
     return {
         "authoritative_client": client_name,
-        "callback_handlers": 20,
+        "callback_handlers": 23,
         "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume"],
         "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
         "upload_handlers": ["cancel_upload"],
         "turn_handlers": ["cancel_turn", "cancel_dl"],
-        "navigation_handlers": ["ihelp", "icommands", "beck"],
+        "navigation_handlers": ["ihelp", "icommands", "icmd_", "beck"],
         "queue_handlers": ["status"],
         "batch_handlers": ["preview"],
+        "media_tool_handlers": ["crfa_", "crfd", "trk_"],
         "utility_handlers": ["cbo_", "noop"],
         "fallback_handler": "fallback_callback_handler (group=99)",
     }

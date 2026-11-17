@@ -6,13 +6,14 @@ A Telegram bot for automated video encoding with multi-destination upload suppor
 
 ## Features
 
-- FFmpeg-based video encoding with customizable presets
-- Multi-destination uploads: Telegram, TurboViPlay, or both
-- Queue management for batch processing
+- FFmpeg-based video encoding with customizable presets (with automatic HW-to-SW startup fallback)
+- Flexible media utilities: highlight sample montage (`/sample`), multi-point CRF benchmark (`/crftest`), range/chapter `/trim` & `/split`, interactive `/tracks` stream picker, and persistent `/history` compression ledger
+- Multi-destination uploads: Telegram, TurboViPlay, or both (`UPLOAD_TARGETS`)
+- Queue management for batch processing (`/queue`, `/top`, `/pause`, `/batch`)
 - AniList integration for anime metadata
 - RSS feed monitoring and auto-processing
 - MediaInfo extraction and caption generation
-- Persistent queue storage (MongoDB or local fallback)
+- Persistent queue, filter, and encode ledger storage (MongoDB or local pickle fallback)
 - Download support: direct links, Telegram files, torrents (aria2/qBittorrent)
 - Custom file renaming with pattern support
 - Forward channel with live status updates
@@ -102,7 +103,16 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `DATABASE_URL` | str | None | MongoDB connection URL (if not set, uses local file-based persistence) |
 | `DBNAME` | str | `ENC` | MongoDB database name |
 
-**Note:** MongoDB is optional. Without `DATABASE_URL`, the bot uses local JSON files for queue/config persistence.
+**Note:** MongoDB is optional. Without `DATABASE_URL`, the bot uses local pickle files (`.local_queue.pkl`, `.local_bqueue.pkl`, `.local_rssdb.pkl`, `.t_users.pkl`, `.crf.pkl`, `.encode_history.pkl`) for runtime persistence.
+
+### Encoding, Media Tools & Fallback
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `AUTO_SAMPLE` | bool | `False` | Auto-generate & upload a `/sample` montage reel after completed encodes |
+| `AUTO_SAMPLE_ARGS` | str | `-t 60 -n 6` | Default flags passed to post-encode auto-sample generation |
+| `HW_SW_FALLBACK` | bool | `True` | Auto-retry with software encoder (`libx265`/`libx264`/`libsvtav1`) if HW encoder fails at startup (`0` frames) |
+| `SMART_REMUX_IF_MATCH` | bool | `False` | Opt-in: swap `-c:v` to `copy` if input matches target codec and no video filters apply |
 
 ### User Management
 
@@ -118,7 +128,7 @@ All configuration is handled via environment variables. For local/VPS deployment
 |----------|------|---------|-------------|
 | `CUSTOM_RENAME` | str | None | Custom file renaming pattern |
 | `FILENAME_AS_CAPTION` | bool | False | Use filename as caption |
-| `CAP_DECO` | str | `◉` | Emoji/symbol decorator before captions |
+| `CAP_DECO` | str | `✧` | Emoji/symbol decorator before captions |
 | `C_LINK` | str | `@ANi_MiNE` | Channel/group link in captions |
 | `RELEASER` | str | `A-M\|ANi-MiNE` | Release group name(s) |
 | `USE_CAPTION` | bool | True | Enable caption generation |
@@ -204,8 +214,11 @@ All configuration is handled via environment variables. For local/VPS deployment
 |----------|------|---------|-------------|
 | `COMPATIBILITY_MODE` | bool | True | Enable compatibility mode for downloads |
 | `PAUSE_ON_DL_INFO` | bool | True | Pause to display download info |
-| `FINISHED_PROGRESS_STR` | str | `🧡` | Progress bar completed character |
-| `UN_FINISHED_PROGRESS_STR` | str | `🤍` | Progress bar incomplete character |
+| `FINISHED_PROGRESS_STR` | str | `█` | Progress bar completed character |
+| `UN_FINISHED_PROGRESS_STR` | str | `░` | Progress bar incomplete character |
+| `TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL` | float | `30.0` | Minimum interval (seconds) between background progress edits |
+| `PROGRESS_UPDATE_INTERVAL` | float | `30.0` | Periodic FFmpeg/upload progress edit cadence (seconds) |
+| `PROGRESS_MIN_PERCENT_DIFF` | float | `1.0` | Minimum percentage delta to emit progress updates |
 | `OVR` | str | None | Legacy override parameter (unused) |
 | `DYNO` | str | None | Legacy Heroku dyno identifier (unused) |
 
@@ -238,15 +251,17 @@ OWNER=your_user_id
 
 *Option 2: TurboViPlay only*
 ```
-UPLOAD_MODE=turbo
+UPLOAD_TARGETS=turbo
 TURBO_API_KEY=your_turbo_api_key
 ```
 
 *Option 3: Both Telegram and TurboViPlay*
 ```
-UPLOAD_MODE=both
+UPLOAD_TARGETS=telegram,turbo
 TURBO_API_KEY=your_turbo_api_key
 ```
+
+*(Legacy `UPLOAD_MODE=turbo|both` is also still accepted when `UPLOAD_TARGETS` is unset.)*
 
 **Optional but Recommended:**
 ```
@@ -271,51 +286,80 @@ DATABASE_URL=mongodb+srv://user:pass@cluster.mongodb.net
 
 ## Commands
 
-```
-start       - Check if bot is awake and get usage
-restart     - Restart bot
-update      - Update bot from upstream
-bash        - Execute shell command
-eval        - Evaluate Python code
-peval       - Evaluate Pyrogram code
-ping        - Ping bot
-add         - Add video to queue
-leech       - Add link to queue
-qbleech     - Add magnet link to queue
-select      - Select files in batch
-permit      - Add temporary user
-unpermit    - Remove temporary user
-queue       - List current queue
-batch       - Preview batches
-list        - List files in magnet
-forward     - Manually forward to fchannel
-download    - Download file/link
-upload      - Upload from directory/link
-rename      - Rename file/link
-mediainfo   - Get MediaInfo of file/link
-mux         - Remux file
-get         - Get current FFmpeg code
-set         - Set custom FFmpeg code
-reset       - Reset to default FFmpeg code
-filter      - Manage filters
-vfilter     - View filter
-delfilter   - Delete filter
-rss         - Manage RSS feeds
-anime       - Get anime info (AniList)
-airing      - Get airing info
-setrename   - Set custom rename format
-name        - Quick filter with anime title
-vname       - List name filters
-delname     - Delete name filter
-status      - Get bot status
-showthumb   - Show current thumbnail
-parse       - Toggle parsing mode
-groupenc    - Toggle group encoding
-cancelall   - Clear downloads & queue
-clear       - Clear queued files
-logs        - Get bot logs
-help        - Show help
-```
+All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_SUFFIX` is configured, append the suffix to every command name. Commands marked **`@pyro`** are registered on the Pyrogram/wzgram client handler.
+
+### Queue & Encode
+
+| Command | Aliases & Prefixes | Description |
+|---------|--------------------|-------------|
+| `/add` | `/releech` | Re-add replied media or replied leech command to queue |
+| `/leech` | `/l` | Queue direct HTTP link or torrent link via Aria2 |
+| `/qbleech` | `/ql` | Queue magnet/torrent via qBittorrent |
+| `/select` | `/s` | Select files in an active batch preview |
+| `/list` | `!list` | List all files and indices inside a magnet/torrent |
+| `/queue` | `!queue` | List queue or edit (`-e`), promote (`-f`), parse (`-p`) |
+| `/top` | `!top` | Promote pending queue index `N` to run next (pos 1) |
+| `/batch` | `/gb` | View or trigger live preview for queued batches |
+| `/pause` | `/lock` | Pause/unpause bot encoding globally (`0` = indefinite, `off` = resume) |
+| `/clear` | — | Remove specific queue index, range (`1-3`), or `all` |
+| `/clean` | `/cancelall` | Cancel active encodes and clean temp/aria2/qbit files |
+
+*(Auto video/document ingestion in PM or enabled groups is also handled automatically `@pyro`.)*
+
+### Media Utilities & File Operations
+
+| Command | Aliases & Prefixes | Description |
+|---------|--------------------|-------------|
+| `/sample` | `/highlights`, `/hl` | Generate highlight montage (`-t 60 -n 6 -trim 5 -q 26 -res 720`, `-fast`, `-mute`, `-stamp`/`-nostamp`, `-auto on\|off`) |
+| `/crftest` | — | Benchmark CRF values (`24,27,30`) on multi-point slices with projected size & `[Apply CRF X]` buttons |
+| `/trim` | — | Cut time range (`/trim 01:24 03:50 [-enc]`) or chapter (`/trim -ch N`, `-chapters`) |
+| `/split` | — | Split video by minutes (`-m 10`) or chapters (`-ch`) and upload sequentially |
+| `/tracks` | — | Interactive stream inspector (`ffprobe`), track toggle buttons, instant remux & per-job `-map` override |
+| `/history` | `/estats` | View completed encode ledger, cumulative GB saved & recent 10 encodes (`/history clear` to reset) |
+| `/download` | `/dl`, `!download`, `!dl` | Download replied file or link to workspace |
+| `/upload` | `/ul`, `!upload`, `!ul` | Upload local file/folder or remote link to Telegram |
+| `/rename` | `/rn`, `!rename`, `!rn` | Download, parse/rename filename & caption, and re-upload |
+| `/mux` | `!mux` | Remux or transcode replied video with custom FFmpeg args |
+| `/mediainfo` | `/m` | Generate full Telegraph MediaInfo report for replied file/link |
+| `/forward` | `/fforward` (`@pyro`) | Forward replied message to `FCHANNEL` |
+
+### Presets, Naming & Filters
+
+| Command | Aliases | Description |
+|---------|---------|-------------|
+| `/get` | — | Display active FFmpeg encoding preset (`-2`, `-3`, `-4` for multi-pass) |
+| `/set` | — | Set custom FFmpeg encoding command (`-2`..`-4` for multi-pass) |
+| `/reset` | — | Reset active FFmpeg command back to env default |
+| `/mget` | — | View currently configured post-encode `mux_args` |
+| `/mset` | — | Set custom post-encode muxing args, or `/mset reset` to reset/unset (no `/mreset` command exists) |
+| `/setrename` | — | Configure, check (`-c`), delete (`-d`), or reset (`-r`) custom rename format |
+| `/name` | — | Add anime name filter rule (`match\|replace\|cap\|banner`) |
+| `/vname` | — | View configured anime name rules |
+| `/delname` | — | Delete an anime name rule by rule string or index |
+| `/filter` | — | Configure global filename remove string (`-rm`), file tag (`-tf`), caption tag (`-tc`) |
+| `/vfilter` | — | View active global filter settings |
+| `/delfilter` | — | Delete global filter configuration |
+| `/parse` | — | Toggle `anilist`, `caption`, `smart_remux`, or `hw_fallback` (`on`/`off`/status) |
+| `/showthumb` | — | View saved custom/dynamic/temp thumbnails (send photo in PM or groupenc chat to save) |
+
+### RSS, Anime & System Admin
+
+| Command | Aliases | Description |
+|---------|---------|-------------|
+| `/rss` | — | Subscribe (`-s`), list (`-l`), edit (`-e`), fetch (`-g`), or delete (`-d`) RSS feeds |
+| `/anime` | — | Search anime details via AniList (`-m` for MAL ID) |
+| `/airing` | — | Fetch next episode airing schedule via AniList |
+| `/start` | `/help` | Start bot overview and interactive help/commands panel |
+| `/ping` | — | Measure bot response latency |
+| `/status` | — | View CPU, RAM, disk, swap, network, uptime & git commit |
+| `/v` | — | Manage filename versioning tags (`v2`, `v3`, etc.) |
+| `/groupenc` | — | Toggle encoding & thumbnail saving inside groups |
+| `/permit` | — | Grant temporary bot access to user or chat |
+| `/unpermit` | — | Revoke temporary access |
+| `/logs` | — | Upload `Logs.txt` or inspect tail lines (`-t N`) |
+| `/restart` | — | Clean workers and restart bot process safely |
+| `/update` | (`@pyro`) | Pull latest git updates and restart bot |
+| `/nuke` | — | Force-terminate bot, torrents, and temp directories |
 
 ## TurboViPlay Configuration Details
 

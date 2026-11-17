@@ -1,0 +1,1181 @@
+"""FFmpeg/FFprobe utility engines for /sample, /crftest, /trim, and /split."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from bot import LOGS
+from bot.utils.bot_utils import hbs
+from bot.utils.os_utils import _parse_positive_float, sanitize_filename
+
+DEFAULT_SAMPLE_FONT = "fonts/Imprima_Love.ttf"
+
+# Dedicated concurrency guard so /sample & /crftest never stall behind queued encodes
+# and never overload CPU concurrently.
+_MEDIA_TOOL_SEMAPHORE: Optional[asyncio.Semaphore] = None
+
+
+def get_media_tool_semaphore() -> asyncio.Semaphore:
+    global _MEDIA_TOOL_SEMAPHORE
+    if _MEDIA_TOOL_SEMAPHORE is None:
+        _MEDIA_TOOL_SEMAPHORE = asyncio.Semaphore(1)
+    return _MEDIA_TOOL_SEMAPHORE
+
+
+def is_http_url(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    low = value.strip().lower()
+    return low.startswith("http://") or low.startswith("https://")
+
+
+def format_hms(seconds: float) -> str:
+    """Format non-negative seconds as HH:MM:SS."""
+    total = max(0, int(round(seconds)))
+    hours = total // 3600
+    minutes = (total % 3600) // 60
+    secs = total % 60
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+
+
+def escape_ffmpeg_filter_value(value: str) -> str:
+    """Escape characters that FFmpeg filtergraph option parsing treats specially."""
+    s = str(value).replace("\\", "/")
+    s = s.replace(":", r"\:")
+    s = s.replace("'", r"\'")
+    return s
+
+
+def parse_time_to_seconds(expr: str) -> float:
+    """Parse seconds (e.g. '90', '90.5') or clock time ('MM:SS', 'HH:MM:SS.ms')."""
+    if expr is None:
+        raise ValueError("Empty timestamp")
+    raw = str(expr).strip()
+    if not raw or raw.startswith("-"):
+        raise ValueError(f"Invalid timestamp: {expr!r}")
+
+    if ":" not in raw:
+        val = float(raw)
+        if not (val >= 0.0):
+            raise ValueError(f"Invalid negative timestamp: {expr!r}")
+        return val
+
+    parts = raw.split(":")
+    if len(parts) not in (2, 3):
+        raise ValueError(f"Invalid timestamp format: {expr!r}")
+    nums = [float(p) for p in parts]
+    if any(n < 0 for n in nums):
+        raise ValueError(f"Negative time component in: {expr!r}")
+    if len(nums) == 2:
+        mins, secs = nums
+        return mins * 60.0 + secs
+    hrs, mins, secs = nums
+    return hrs * 3600.0 + mins * 60.0 + secs
+
+
+def _active_encode_count() -> int:
+    try:
+        from bot.workers.encoders.encode import _ACTIVE_ENCODERS
+        return len(_ACTIVE_ENCODERS)
+    except Exception:
+        return 0
+
+
+def _subprocess_kwargs() -> dict[str, Any]:
+    return {"start_new_session": True} if os.name != "nt" else {}
+
+
+def _kill_proc_tree(proc: asyncio.subprocess.Process) -> None:
+    if not proc or proc.returncode is not None:
+        return
+    try:
+        if os.name != "nt" and hasattr(os, "getpgid") and hasattr(os, "killpg"):
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            return
+    except Exception:
+        pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
+async def run_subprocess_exec(
+    argv: list[str],
+    *,
+    timeout: float = 300.0,
+    max_stdout: int = 2_097_152,
+    max_stderr: int = 65_536,
+) -> tuple[int, str, str]:
+    """Execute argv cleanly without a shell, returning (returncode, stdout, stderr)."""
+    proc = await asyncio.create_subprocess_exec(
+        *[str(a) for a in argv],
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        **_subprocess_kwargs(),
+    )
+    stdout_chunks: list[bytes] = []
+    stdout_len = 0
+    stderr_buf = bytearray()
+
+    async def _read_stdout():
+        nonlocal stdout_len
+        while True:
+            chunk = await proc.stdout.read(8192)
+            if not chunk:
+                break
+            if stdout_len < max_stdout:
+                take = min(len(chunk), max_stdout - stdout_len)
+                stdout_chunks.append(chunk[:take])
+                stdout_len += take
+
+    async def _read_stderr():
+        while True:
+            chunk = await proc.stderr.read(8192)
+            if not chunk:
+                break
+            stderr_buf.extend(chunk)
+            if max_stderr > 0 and len(stderr_buf) > max_stderr:
+                del stderr_buf[: len(stderr_buf) - max_stderr]
+
+    t_out = asyncio.create_task(_read_stdout())
+    t_err = asyncio.create_task(_read_stderr())
+    try:
+        await asyncio.wait_for(asyncio.gather(t_out, t_err, proc.wait()), timeout=timeout)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        _kill_proc_tree(proc)
+        for task in (t_out, t_err):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(t_out, t_err, proc.wait(), return_exceptions=True)
+        raise
+
+    return (
+        int(proc.returncode if proc.returncode is not None else -1),
+        b"".join(stdout_chunks).decode("utf-8", errors="replace"),
+        bytes(stderr_buf).decode("utf-8", errors="replace"),
+    )
+
+
+async def run_ffprobe_json(src: str, timeout: float = 30.0) -> dict[str, Any]:
+    """Run ffprobe returning parsed JSON format, streams, and chapters metadata."""
+    argv = ["ffprobe", "-hide_banner", "-loglevel", "error"]
+    if is_http_url(src):
+        argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+    argv.extend([
+        "-show_format",
+        "-show_streams",
+        "-show_chapters",
+        "-print_format",
+        "json",
+        str(src),
+    ])
+    rc, stdout_txt, stderr_txt = await run_subprocess_exec(argv, timeout=timeout)
+    if rc != 0:
+        raise RuntimeError(stderr_txt.strip() or f"ffprobe failed with exit code {rc}")
+    return json.loads(stdout_txt or "{}")
+
+
+async def probe_media_details(src: str, timeout: float = 30.0) -> dict[str, Any]:
+    """Extract normalized video/audio/subtitle/chapter metadata from a file or URL."""
+    details = await run_ffprobe_json(src, timeout=timeout)
+    fmt = details.get("format", {}) or {}
+    streams = details.get("streams", []) or []
+    chapters_raw = details.get("chapters", []) or []
+
+    video_streams = [s for s in streams if s.get("codec_type") == "video"]
+    audio_streams = [s for s in streams if s.get("codec_type") == "audio"]
+    subtitle_streams = [s for s in streams if s.get("codec_type") == "subtitle"]
+
+    v0 = video_streams[0] if video_streams else None
+    duration = _parse_positive_float(fmt.get("duration"))
+    if duration <= 0 and v0:
+        duration = _parse_positive_float(v0.get("duration"))
+    if duration <= 0:
+        for s in streams:
+            sd = _parse_positive_float(s.get("duration"))
+            if sd > 0:
+                duration = sd
+                break
+
+    width = int(_parse_positive_float(v0.get("width"))) if v0 else 0
+    height = int(_parse_positive_float(v0.get("height"))) if v0 else 0
+
+    size_bytes = int(_parse_positive_float(fmt.get("size")))
+    if size_bytes <= 0 and not is_http_url(src) and os.path.isfile(src):
+        try:
+            size_bytes = os.path.getsize(src)
+        except OSError:
+            size_bytes = 0
+
+    bitrate_bps = _parse_positive_float(fmt.get("bit_rate"))
+    if bitrate_bps <= 0 and size_bytes > 0 and duration > 0:
+        bitrate_bps = (size_bytes * 8.0) / duration
+
+    chapters = []
+    for idx, ch in enumerate(chapters_raw, start=1):
+        start_s = _parse_positive_float(ch.get("start_time"))
+        end_s = _parse_positive_float(ch.get("end_time"))
+        if end_s <= start_s and duration > start_s:
+            end_s = duration
+        tags = ch.get("tags", {}) or {}
+        title = str(tags.get("title") or f"Chapter {idx}").strip()
+        chapters.append({"index": idx, "start": start_s, "end": end_s, "title": title})
+
+    return {
+        "duration": duration,
+        "width": width,
+        "height": height,
+        "size_bytes": size_bytes,
+        "bitrate_bps": bitrate_bps,
+        "vcodec": (v0.get("codec_name") or "").lower() if v0 else None,
+        "has_audio": bool(audio_streams),
+        "streams": streams,
+        "video_streams": video_streams,
+        "audio_streams": audio_streams,
+        "subtitle_streams": subtitle_streams,
+        "chapters": chapters,
+    }
+
+
+def _strip_audio_for_estimate(src_streams: list[dict[str, Any]]) -> float:
+    """Estimate total audio bitrate (bps) from source audio streams for full-size projection."""
+    total_audio_bps = 0.0
+    for st in src_streams:
+        br = _parse_positive_float(st.get("bit_rate"))
+        total_audio_bps += br if br > 0 else 128_000.0
+    return total_audio_bps
+
+
+# ---------------------------------------------------------------------------
+# Feature A: /sample Montage Generator
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class SampleOptions:
+    total_duration: float = 60.0
+    segments: Optional[int] = None
+    clip_duration: Optional[float] = None
+    trim_start_pct: float = 5.0
+    trim_end_pct: float = 5.0
+    crf: int = 26
+    resolution: int = 720
+    fast: bool = False
+    mute: bool = False
+    stamp: bool = True
+    fade: bool = True
+    auto_action: Optional[str] = None
+    font_path: str = DEFAULT_SAMPLE_FONT
+
+
+def _parse_trim_spec(raw: str) -> tuple[float, float]:
+    parts = [p.strip() for p in str(raw).split(",") if p.strip()]
+    if not parts or len(parts) > 2:
+        raise ValueError(f"Invalid -trim value: {raw!r}")
+    vals = [float(p) for p in parts]
+    if len(vals) == 1:
+        vals.append(vals[0])
+    s_pct, e_pct = vals
+    if s_pct < 0 or e_pct < 0 or (s_pct + e_pct) >= 95.0:
+        raise ValueError(f"Trim percentages out of range (0 <= start+end < 95): {raw!r}")
+    return s_pct, e_pct
+
+
+def _tokenize_cli(args_str: str) -> list[str]:
+    if not args_str:
+        return []
+    try:
+        return shlex.split(args_str)
+    except ValueError:
+        return str(args_str).split()
+
+
+def parse_sample_args(args_str: Optional[str]) -> tuple[SampleOptions, list[str]]:
+    """Parse /sample CLI flags cleanly and return (SampleOptions, positional_tokens)."""
+    opts = SampleOptions()
+    tokens = _tokenize_cli(args_str or "")
+    pos: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+
+        def _next_val(flag: str) -> str:
+            nonlocal i
+            if i + 1 >= len(tokens):
+                raise ValueError(f"Missing value after {flag}")
+            i += 1
+            return tokens[i]
+
+        if low in ("-t", "--total"):
+            val = float(_next_val(tok))
+            if val <= 0:
+                raise ValueError("-t must be > 0 seconds")
+            opts.total_duration = min(300.0, max(5.0, val))
+        elif low in ("-n", "--segments"):
+            val = int(_next_val(tok))
+            if val < 1 or val > 24:
+                raise ValueError("-n must be between 1 and 24")
+            opts.segments = val
+        elif low in ("-c", "--clip"):
+            val = float(_next_val(tok))
+            if val < 1.0 or val > 60.0:
+                raise ValueError("-c must be between 1 and 60 seconds")
+            opts.clip_duration = val
+        elif low in ("-trim", "--trim", "-skip"):
+            opts.trim_start_pct, opts.trim_end_pct = _parse_trim_spec(_next_val(tok))
+        elif low in ("-q", "--crf"):
+            val = int(_next_val(tok))
+            if val < 0 or val > 51:
+                raise ValueError("-q CRF must be between 0 and 51")
+            opts.crf = val
+        elif low in ("-res", "--res"):
+            raw_r = _next_val(tok).lower().rstrip("p")
+            if raw_r in ("0", "orig", "native", "source"):
+                opts.resolution = 0
+            else:
+                r_val = int(raw_r)
+                if r_val < 144 or r_val > 2160:
+                    raise ValueError(f"Unsupported -res height: {raw_r}")
+                opts.resolution = r_val
+        elif low in ("-fast", "--fast"):
+            opts.fast = True
+        elif low in ("-mute", "--mute"):
+            opts.mute = True
+        elif low in ("-stamp", "--stamp"):
+            opts.stamp = True
+        elif low in ("-nostamp", "--nostamp", "-no-stamp"):
+            opts.stamp = False
+        elif low in ("-nofade", "--nofade"):
+            opts.fade = False
+        elif low in ("-auto", "--auto"):
+            mode = "status"
+            if i + 1 < len(tokens) and tokens[i + 1].lower() in ("on", "off", "enable", "disable", "status", "true", "false"):
+                i += 1
+                raw_m = tokens[i].lower()
+                if raw_m in ("on", "enable", "true"):
+                    mode = "on"
+                elif raw_m in ("off", "disable", "false"):
+                    mode = "off"
+                else:
+                    mode = "status"
+            opts.auto_action = mode
+        else:
+            if tok.startswith("-") and not is_http_url(tok):
+                raise ValueError(f"Unknown option: {tok}")
+            pos.append(tok)
+        i += 1
+
+    return opts, pos
+
+
+def compute_sample_segments(duration: float, opts: SampleOptions) -> list[tuple[float, float]]:
+    """Compute non-overlapping (start_s, clip_dur_s) segments across trimmed video duration."""
+    if duration <= 0:
+        return []
+
+    usable_start = duration * (opts.trim_start_pct / 100.0)
+    usable_end = duration * (1.0 - opts.trim_end_pct / 100.0)
+    usable_span = usable_end - usable_start
+    if usable_span < min(duration, 2.0):
+        usable_start = 0.0
+        usable_end = duration
+        usable_span = duration
+
+    target_total = min(opts.total_duration, usable_span)
+
+    if opts.segments is not None and opts.clip_duration is not None:
+        n = opts.segments
+        c = opts.clip_duration
+    elif opts.segments is not None:
+        n = opts.segments
+        c = target_total / n
+    elif opts.clip_duration is not None:
+        c = opts.clip_duration
+        n = max(1, int(round(target_total / c)))
+    else:
+        n = 6
+        c = target_total / n
+
+    c = max(1.5, c)
+    if n * c > usable_span:
+        if usable_span / n >= 2.0:
+            c = usable_span / n
+        else:
+            n = max(1, int(usable_span // 2.0))
+            c = min(c, usable_span / n)
+
+    if n == 1:
+        start = max(usable_start, min(usable_end - c, usable_start + (usable_span - c) / 2.0))
+        return [(round(max(0.0, start), 3), round(min(c, duration - max(0.0, start)), 3))]
+
+    span_for_starts = max(0.0, usable_span - c)
+    segments: list[tuple[float, float]] = []
+    prev_end = 0.0
+    for idx in range(n):
+        frac = (idx + 0.5) / n
+        t = usable_start + frac * span_for_starts
+        t = max(prev_end, min(usable_end - c, t))
+        clip_len = min(c, max(0.5, duration - t))
+        t_round = round(t, 3)
+        clip_round = round(clip_len, 3)
+        if clip_round >= 0.5:
+            segments.append((t_round, clip_round))
+            prev_end = t_round + clip_round
+    if not segments and duration > 0:
+        return [(0.0, round(min(duration, c), 3))]
+    return segments
+
+
+def build_drawtext_filter(
+    timestamp_s: float,
+    target_height: int = 720,
+    font_path: str = DEFAULT_SAMPLE_FONT,
+) -> Optional[str]:
+    """Build an FFmpeg drawtext filter string showing the source HH:MM:SS timestamp badge."""
+    if not font_path or not os.path.isfile(font_path):
+        return None
+    escaped_font = escape_ffmpeg_filter_value(font_path)
+    ts_text = format_hms(timestamp_s).replace(":", r"\:")
+    base_h = target_height if target_height and target_height > 0 else 720
+    font_size = max(18, min(42, int(base_h * 0.042)))
+    return (
+        f"drawtext=fontfile='{escaped_font}':text='{ts_text}':"
+        f"fontcolor=white:fontsize={font_size}:box=1:boxcolor=black@0.6:"
+        f"boxborderw=8:x=w-tw-16:y=h-th-16"
+    )
+
+
+def is_drawtext_error(stderr_text: str) -> bool:
+    """Return True when FFmpeg failed due to drawtext filter or font errors."""
+    if not stderr_text:
+        return False
+    low = stderr_text.lower()
+    return any(
+        kw in low
+        for kw in (
+            "no such filter: 'drawtext'",
+            "filter 'drawtext'",
+            "drawtext",
+            "fontconfig",
+            "cannot find a valid font",
+            "cannot open resource",
+            "freetype",
+        )
+    )
+
+
+def build_sample_segment_args(
+    src: str,
+    start_s: float,
+    clip_dur: float,
+    seg_out: str,
+    opts: SampleOptions,
+    *,
+    has_audio: bool,
+    src_height: int = 720,
+    allow_drawtext: bool = True,
+    threads: Optional[int] = None,
+) -> list[str]:
+    """Build FFmpeg exec argv for extracting/encoding a single sample segment."""
+    argv: list[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    if is_http_url(src):
+        argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+    argv.extend(["-ss", f"{start_s:.3f}", "-i", str(src), "-t", f"{clip_dur:.3f}"])
+    if threads and threads > 0:
+        argv.extend(["-threads", str(threads)])
+
+    argv.extend(["-map", "0:v:0"])
+    if has_audio and not opts.mute:
+        argv.extend(["-map", "0:a:0?"])
+
+    if opts.fast:
+        argv.extend(["-c", "copy", "-avoid_negative_ts", "make_zero"])
+        if opts.mute or not has_audio:
+            argv.append("-an")
+        argv.append(str(seg_out))
+        return argv
+
+    vf_parts: list[str] = []
+    if opts.resolution and opts.resolution > 0:
+        vf_parts.append(f"scale=-2:'min(ih,{opts.resolution})'")
+    if opts.stamp and allow_drawtext:
+        eff_h = min(src_height, opts.resolution) if (src_height and opts.resolution) else (opts.resolution or src_height or 720)
+        dt_filter = build_drawtext_filter(start_s, target_height=eff_h, font_path=opts.font_path)
+        if dt_filter:
+            vf_parts.append(dt_filter)
+
+    if vf_parts:
+        argv.extend(["-vf", ",".join(vf_parts)])
+
+    argv.extend([
+        "-pix_fmt", "yuv420p",
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-crf", str(opts.crf),
+        "-vsync", "cfr",
+    ])
+
+    if has_audio and not opts.mute:
+        argv.extend(["-c:a", "aac", "-b:a", "96k", "-ac", "2", "-ar", "48000"])
+        if opts.fade and clip_dur >= 0.8:
+            fade_d = min(0.25, clip_dur / 4.0)
+            fade_out_st = max(0.0, clip_dur - fade_d)
+            argv.extend(["-af", f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}"])
+    else:
+        argv.append("-an")
+
+    argv.extend(["-movflags", "+faststart", str(seg_out)])
+    return argv
+
+
+def build_concat_args(list_file: str, out_path: str) -> list[str]:
+    return [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "concat", "-safe", "0", "-i", str(list_file),
+        "-c", "copy", "-movflags", "+faststart", str(out_path),
+    ]
+
+
+async def generate_sample_montage(
+    src: str,
+    work_dir: str,
+    opts: SampleOptions,
+    *,
+    output_name: Optional[str] = None,
+    on_status: Optional[Callable[[str], Any]] = None,
+) -> tuple[str, list[tuple[float, float]], bool]:
+    """Generate a highlight montage MP4 from `src` inside isolated `work_dir`.
+
+    Returns `(out_path, segments, drawtext_fallback_used)`.
+    """
+    os.makedirs(work_dir, exist_ok=True)
+    async with get_media_tool_semaphore():
+        meta = await probe_media_details(src)
+        duration = meta["duration"]
+        if duration <= 0:
+            raise ValueError("Could not determine video duration for sample generation.")
+
+        segments = compute_sample_segments(duration, opts)
+        if not segments:
+            raise ValueError("No valid timestamps could be calculated for this video.")
+
+        has_audio = bool(meta["has_audio"])
+        src_height = int(meta["height"] or 720)
+        threads = 2 if _active_encode_count() > 0 else None
+
+        allow_drawtext = bool(opts.stamp and opts.font_path and os.path.isfile(opts.font_path) and not opts.fast)
+        drawtext_fallback_used = bool(opts.stamp and not opts.fast and not allow_drawtext)
+
+        seg_paths: list[str] = []
+        total_segs = len(segments)
+        for idx, (st_s, dur_s) in enumerate(segments):
+            if on_status:
+                await on_status(f"✂️ Extracting highlight clip `{idx + 1}/{total_segs}` (`@{format_hms(st_s)}`)…")
+            seg_path = os.path.join(work_dir, f"seg_{idx:03d}.mp4")
+            argv = build_sample_segment_args(
+                src,
+                st_s,
+                dur_s,
+                seg_path,
+                opts,
+                has_audio=has_audio,
+                src_height=src_height,
+                allow_drawtext=allow_drawtext,
+                threads=threads,
+            )
+            rc, _, err_txt = await run_subprocess_exec(argv, timeout=180.0)
+            if (rc != 0 or not os.path.isfile(seg_path) or os.path.getsize(seg_path) == 0) and allow_drawtext and is_drawtext_error(err_txt):
+                LOGS.warning("[sample_utils] drawtext failed at runtime; retrying segment without overlay: %s", err_txt.strip())
+                allow_drawtext = False
+                drawtext_fallback_used = True
+                argv_retry = build_sample_segment_args(
+                    src,
+                    st_s,
+                    dur_s,
+                    seg_path,
+                    opts,
+                    has_audio=has_audio,
+                    src_height=src_height,
+                    allow_drawtext=False,
+                    threads=threads,
+                )
+                rc, _, err_txt = await run_subprocess_exec(argv_retry, timeout=180.0)
+
+            if rc != 0 or not os.path.isfile(seg_path) or os.path.getsize(seg_path) == 0:
+                raise RuntimeError(f"Sample segment {idx + 1} failed: {err_txt.strip() or f'exit {rc}'}")
+            seg_paths.append(seg_path)
+
+        base_name = sanitize_filename(output_name or Path(str(src).split("?")[0]).stem or "sample")
+        stem = Path(base_name).stem or "sample"
+        out_path = os.path.join(work_dir, f"{stem}_sample.mp4")
+
+        if len(seg_paths) == 1:
+            shutil.copy2(seg_paths[0], out_path)
+            return out_path, segments, drawtext_fallback_used
+
+        list_file = os.path.join(work_dir, "concat.txt")
+        lines = []
+        for sp in seg_paths:
+            abs_p = os.path.abspath(sp).replace("'", r"'\''")
+            lines.append(f"file '{abs_p}'")
+        Path(list_file).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        if on_status:
+            await on_status("🎞 Stitching highlight clips into streaming MP4…")
+        concat_argv = build_concat_args(list_file, out_path)
+        rc, _, err_txt = await run_subprocess_exec(concat_argv, timeout=180.0)
+        if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
+            raise RuntimeError(f"Sample concat failed: {err_txt.strip() or f'exit {rc}'}")
+
+        return out_path, segments, drawtext_fallback_used
+
+
+# ---------------------------------------------------------------------------
+# Feature B#2: /crftest Multi-Point CRF Sample Tester
+# ---------------------------------------------------------------------------
+
+
+def parse_crftest_args(args_str: Optional[str]) -> tuple[list[int], int, float, Optional[str], list[str]]:
+    """Parse /crftest args returning `(crf_list, sample_points, clip_seconds, preset_override, positional)`."""
+    tokens = _tokenize_cli(args_str or "")
+    crfs: list[int] = []
+    points = 3
+    clip_s = 5.0
+    preset: Optional[str] = None
+    positional: list[str] = []
+
+    def _add_crfs(raw_spec: str):
+        for part in raw_spec.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            val = int(part)
+            if val < 0 or val > 51:
+                raise ValueError(f"CRF must be 0..51, got {val}")
+            if val not in crfs:
+                crfs.append(val)
+
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+        if low in ("-c", "--crf", "--crfs"):
+            if i + 1 >= len(tokens):
+                raise ValueError(f"Missing value after {tok}")
+            i += 1
+            _add_crfs(tokens[i])
+        elif low in ("-n", "--points"):
+            if i + 1 >= len(tokens):
+                raise ValueError(f"Missing value after {tok}")
+            i += 1
+            points = max(1, min(6, int(tokens[i])))
+        elif low in ("-d", "--clip"):
+            if i + 1 >= len(tokens):
+                raise ValueError(f"Missing value after {tok}")
+            i += 1
+            clip_s = max(2.0, min(20.0, float(tokens[i])))
+        elif low in ("-t", "--total"):
+            if i + 1 >= len(tokens):
+                raise ValueError(f"Missing value after {tok}")
+            i += 1
+            total_s = max(4.0, min(45.0, float(tokens[i])))
+            clip_s = max(2.0, total_s / max(1, points))
+        elif low in ("-pre", "--preset"):
+            if i + 1 >= len(tokens):
+                raise ValueError(f"Missing value after {tok}")
+            i += 1
+            preset = tokens[i].strip()
+        elif re.fullmatch(r"\d+(?:,\d+)*", tok):
+            _add_crfs(tok)
+        elif tok.startswith("-") and not is_http_url(tok):
+            raise ValueError(f"Unknown option: {tok}")
+        else:
+            positional.append(tok)
+        i += 1
+
+    if not crfs:
+        crfs = [24, 27, 30]
+    crfs = crfs[:6]
+    return crfs, points, clip_s, preset, positional
+
+
+def extract_base_encoder_settings(template: str) -> dict[str, Any]:
+    """Extract codec, preset, pix_fmt, and rate-control flag style from an FFmpeg template."""
+    vcodec = "libx265"
+    preset = "ultrafast"
+    pix_fmt = None
+    rc_flag = "-crf"
+    extra_v_args: list[str] = []
+
+    try:
+        tokens = shlex.split(str(template or ""), posix=True)
+    except ValueError:
+        tokens = str(template or "").split()
+
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+        if tok in ("-c:v", "-codec:v", "-vcodec") and nxt:
+            vcodec = nxt
+            i += 2
+            continue
+        if tok in ("-preset", "-preset:v") and nxt:
+            preset = nxt
+            i += 2
+            continue
+        if tok in ("-pix_fmt",) and nxt:
+            pix_fmt = nxt
+            i += 2
+            continue
+        if tok in ("-crf", "-cq", "-qp") and nxt:
+            rc_flag = tok
+            i += 2
+            continue
+        if tok in ("-tune", "-profile:v", "-x265-params", "-x264-params") and nxt:
+            extra_v_args.extend([tok, nxt])
+            i += 2
+            continue
+        i += 1
+
+    if any(tag in vcodec.lower() for tag in ("_nvenc", "_qsv", "_amf")) and rc_flag == "-crf":
+        rc_flag = "-cq" if "_nvenc" in vcodec.lower() else "-global_quality"
+
+    return {
+        "vcodec": vcodec,
+        "preset": preset,
+        "pix_fmt": pix_fmt,
+        "rc_flag": rc_flag,
+        "extra_v_args": extra_v_args,
+    }
+
+
+def build_crf_updated_template(template: str, new_crf: int) -> str:
+    """Safely update -crf / -cq / -qp inside an active FFmpeg command template."""
+    src = str(template or "").strip()
+    if not src:
+        return src
+    pattern = re.compile(r"(-(?:crf|cq|qp)(?::v)?\s+)(\d+(?:\.\d+)?)", re.IGNORECASE)
+    if pattern.search(src):
+        return pattern.sub(rf"\g<1>{int(new_crf)}", src, count=1)
+
+    try:
+        tokens = shlex.split(src, posix=True)
+        out_tokens = []
+        inserted = False
+        i = 0
+        while i < len(tokens):
+            tok = tokens[i]
+            out_tokens.append(tok)
+            if tok in ("-c:v", "-codec:v", "-vcodec") and i + 1 < len(tokens) and not inserted:
+                out_tokens.append(tokens[i + 1])
+                flag_name = "-cq" if "_nvenc" in tokens[i + 1].lower() else "-crf"
+                out_tokens.extend([flag_name, str(int(new_crf))])
+                inserted = True
+                i += 2
+                continue
+            i += 1
+        if not inserted:
+            out_tokens.insert(max(1, len(out_tokens) - 1), "-crf")
+            out_tokens.insert(max(2, len(out_tokens) - 1), str(int(new_crf)))
+        return " ".join(shlex.quote(t) if t != "{}" else '"{}"' for t in out_tokens)
+    except ValueError:
+        return f"{src} -crf {int(new_crf)}"
+
+
+async def run_crftest(
+    src: str,
+    work_dir: str,
+    crfs: list[int],
+    base_template: str,
+    *,
+    points: int = 3,
+    clip_s: float = 5.0,
+    preset_override: Optional[str] = None,
+    on_status: Optional[Callable[[str], Any]] = None,
+) -> dict[str, Any]:
+    """Run multi-point sample CRF test and project full-file sizes."""
+    os.makedirs(work_dir, exist_ok=True)
+    async with get_media_tool_semaphore():
+        meta = await probe_media_details(src)
+        duration = meta["duration"]
+        if duration <= 0:
+            raise ValueError("Could not determine video duration for CRF test.")
+
+        settings = extract_base_encoder_settings(base_template)
+        if preset_override:
+            settings["preset"] = preset_override
+
+        sample_opts = SampleOptions(
+            total_duration=min(duration, points * clip_s),
+            segments=points if duration >= 6.0 else 1,
+            clip_duration=clip_s if duration >= 6.0 else min(duration, clip_s),
+            trim_start_pct=15.0 if duration >= 30.0 else 5.0,
+            trim_end_pct=15.0 if duration >= 30.0 else 5.0,
+            fast=True,
+            mute=True,
+            stamp=False,
+            resolution=0,
+        )
+        segments = compute_sample_segments(duration, sample_opts)
+        if not segments:
+            raise ValueError("Unable to compute test sample segments.")
+
+        slice_parts: list[str] = []
+        actual_sample_dur = 0.0
+        for idx, (st_s, dur_s) in enumerate(segments):
+            part_path = os.path.join(work_dir, f"slice_{idx:02d}.mp4")
+            argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+            if is_http_url(src):
+                argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+            argv.extend([
+                "-ss", f"{st_s:.3f}", "-i", str(src), "-t", f"{dur_s:.3f}",
+                "-map", "0:v:0", "-c:v", "copy", "-an", "-avoid_negative_ts", "make_zero",
+                part_path,
+            ])
+            rc, _, err_txt = await run_subprocess_exec(argv, timeout=120.0)
+            if rc != 0 or not os.path.isfile(part_path) or os.path.getsize(part_path) == 0:
+                raise RuntimeError(f"Sample slice extraction failed: {err_txt.strip() or f'exit {rc}'}")
+            slice_parts.append(part_path)
+            part_dur = 0.0
+            try:
+                p_meta = await probe_media_details(part_path, timeout=15.0)
+                part_dur = p_meta["duration"]
+            except Exception:
+                part_dur = 0.0
+            actual_sample_dur += part_dur if part_dur > 0 else dur_s
+
+        master_slice = os.path.join(work_dir, "crftest_input.mp4")
+        if len(slice_parts) == 1:
+            master_slice = slice_parts[0]
+        else:
+            list_path = os.path.join(work_dir, "slices.txt")
+            Path(list_path).write_text(
+                "\n".join(
+                    "file '" + os.path.abspath(p).replace("'", r"'\''") + "'"
+                    for p in slice_parts
+                ) + "\n",
+                encoding="utf-8",
+            )
+            rc, _, err_txt = await run_subprocess_exec(build_concat_args(list_path, master_slice), timeout=120.0)
+            if rc != 0 or not os.path.isfile(master_slice) or os.path.getsize(master_slice) == 0:
+                raise RuntimeError(f"Sample slice concat failed: {err_txt.strip() or f'exit {rc}'}")
+
+        if actual_sample_dur <= 0:
+            actual_sample_dur = sum(d for _, d in segments)
+
+        audio_bps = _strip_audio_for_estimate(meta["audio_streams"])
+        proj_audio_bytes = int((audio_bps / 8.0) * duration) if audio_bps > 0 else 0
+        source_size = int(meta["size_bytes"] or 0)
+        threads = 2 if _active_encode_count() > 0 else None
+
+        results: list[dict[str, Any]] = []
+        for idx, crf_val in enumerate(crfs):
+            if on_status:
+                await on_status(f"🧪 Testing `{settings['vcodec']}` preset `{settings['preset']}` `{settings['rc_flag']} {crf_val}` (`{idx + 1}/{len(crfs)}`)…")
+            test_out = os.path.join(work_dir, f"crf_{crf_val}.mp4")
+            argv = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", master_slice,
+                "-map", "0:v:0",
+                "-c:v", str(settings["vcodec"]),
+                "-preset", str(settings["preset"]),
+                str(settings["rc_flag"]), str(crf_val),
+            ]
+            if settings["pix_fmt"]:
+                argv.extend(["-pix_fmt", str(settings["pix_fmt"])])
+            if settings["extra_v_args"]:
+                argv.extend(settings["extra_v_args"])
+            if threads:
+                argv.extend(["-threads", str(threads)])
+            argv.extend(["-an", test_out])
+
+            t0 = time.monotonic()
+            rc, _, err_txt = await run_subprocess_exec(argv, timeout=300.0)
+            elapsed_s = max(0.1, time.monotonic() - t0)
+            if rc != 0 or not os.path.isfile(test_out) or os.path.getsize(test_out) == 0:
+                raise RuntimeError(f"CRF {crf_val} test encode failed: {err_txt.strip() or f'exit {rc}'}")
+
+            sample_bytes = os.path.getsize(test_out)
+            video_bps = (sample_bytes * 8.0) / actual_sample_dur
+            proj_video_bytes = int((sample_bytes / actual_sample_dur) * duration)
+            proj_total_bytes = proj_video_bytes + proj_audio_bytes
+            pct_vs_source = ((proj_total_bytes - source_size) / source_size) * 100.0 if source_size > 0 else None
+            results.append({
+                "crf": crf_val,
+                "sample_bytes": sample_bytes,
+                "projected_bytes": proj_total_bytes,
+                "est_bitrate_kbps": (video_bps + audio_bps) / 1000.0,
+                "pct_vs_source": pct_vs_source,
+                "elapsed_s": elapsed_s,
+            })
+
+        return {
+            "source_duration": duration,
+            "source_size": source_size,
+            "sample_duration": actual_sample_dur,
+            "segments": segments,
+            "vcodec": settings["vcodec"],
+            "preset": settings["preset"],
+            "rc_flag": settings["rc_flag"],
+            "results": results,
+        }
+
+
+def format_crftest_report(report: dict[str, Any], filename: str) -> str:
+    lines = [
+        f"**🧪 CRF Sample Test —** `{sanitize_filename(filename)}`",
+        f"**Codec:** `{report['vcodec']}` | **Preset:** `{report['preset']}` | **Sample:** `{len(report['segments'])} clips (~{report['sample_duration']:.0f}s)`",
+        "",
+        "```text",
+        f"{'CRF':<5} {'Sample':<9} {'Proj Full':<11} {'Bitrate':<11} {'vs Source'}",
+        f"{'-'*5} {'-'*9} {'-'*11} {'-'*11} {'-'*10}",
+    ]
+    for row in report["results"]:
+        vs_src = f"{row['pct_vs_source']:+.1f}%" if row["pct_vs_source"] is not None else "N/A"
+        lines.append(
+            f"{str(row['crf']):<5} "
+            f"{hbs(row['sample_bytes']):<9} "
+            f"{hbs(row['projected_bytes']):<11} "
+            f"{row['est_bitrate_kbps']:.0f} kbps{'':<3} "
+            f"{vs_src}"
+        )
+    lines.extend([
+        "```",
+        f"**Duration:** `{format_hms(report['source_duration'])}` | **Source:** `{hbs(report['source_size']) if report['source_size'] else 'Unknown'}`",
+        "_(Projected full sizes typically vary ±15–20% by scene complexity.)_",
+    ])
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Feature B#4: /trim and /split Helpers
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class TrimOptions:
+    start_s: Optional[float] = None
+    end_s: Optional[float] = None
+    chapter: Optional[int] = None
+    list_chapters: bool = False
+    reencode: bool = False
+    crf: int = 23
+
+
+def parse_trim_args(args_str: Optional[str]) -> tuple[TrimOptions, list[str]]:
+    opts = TrimOptions()
+    tokens = _tokenize_cli(args_str or "")
+    pos: list[str] = []
+    time_vals: list[float] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+        if low in ("-ch", "--chapter"):
+            if i + 1 >= len(tokens):
+                raise ValueError(f"Missing chapter number after {tok}")
+            i += 1
+            opts.chapter = int(tokens[i])
+            if opts.chapter < 1:
+                raise ValueError("Chapter index must be >= 1")
+        elif low in ("-chapters", "--chapters", "-l"):
+            opts.list_chapters = True
+        elif low in ("-enc", "--enc", "-reencode"):
+            opts.reencode = True
+        elif low in ("-q", "--crf"):
+            if i + 1 >= len(tokens):
+                raise ValueError(f"Missing value after {tok}")
+            i += 1
+            opts.crf = max(0, min(51, int(tokens[i])))
+        elif tok.startswith("-") and not is_http_url(tok):
+            raise ValueError(f"Unknown option: {tok}")
+        else:
+            if is_http_url(tok):
+                pos.append(tok)
+            else:
+                try:
+                    time_vals.append(parse_time_to_seconds(tok))
+                except ValueError:
+                    pos.append(tok)
+        i += 1
+
+    if len(time_vals) >= 2:
+        opts.start_s, opts.end_s = time_vals[0], time_vals[1]
+    elif len(time_vals) == 1:
+        opts.start_s = time_vals[0]
+
+    return opts, pos
+
+
+@dataclass
+class SplitOptions:
+    minutes: Optional[float] = None
+    by_chapters: bool = False
+    reencode: bool = False
+    crf: int = 23
+
+
+def parse_split_args(args_str: Optional[str]) -> tuple[SplitOptions, list[str]]:
+    opts = SplitOptions()
+    tokens = _tokenize_cli(args_str or "")
+    pos: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+        if low in ("-m", "--minutes"):
+            if i + 1 >= len(tokens):
+                raise ValueError(f"Missing minutes after {tok}")
+            i += 1
+            val = float(tokens[i])
+            if val <= 0:
+                raise ValueError("-m minutes must be > 0")
+            opts.minutes = val
+        elif low in ("-ch", "--chapters"):
+            opts.by_chapters = True
+        elif low in ("-enc", "--enc"):
+            opts.reencode = True
+        elif low in ("-q", "--crf"):
+            if i + 1 >= len(tokens):
+                raise ValueError(f"Missing value after {tok}")
+            i += 1
+            opts.crf = max(0, min(51, int(tokens[i])))
+        elif tok.startswith("-") and not is_http_url(tok):
+            raise ValueError(f"Unknown option: {tok}")
+        else:
+            pos.append(tok)
+        i += 1
+    if not opts.by_chapters and opts.minutes is None:
+        opts.minutes = 10.0
+    return opts, pos
+
+
+def build_trim_ffmpeg_args(
+    src: str,
+    out_path: str,
+    start_s: float,
+    end_s: float,
+    *,
+    reencode: bool = False,
+    crf: int = 23,
+    has_audio: bool = True,
+) -> list[str]:
+    """Build safe FFmpeg argv for cutting `[start_s, end_s]` cleanly."""
+    clip_dur = max(0.1, end_s - start_s)
+    argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    http_flags = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"] if is_http_url(src) else []
+
+    if not reencode:
+        argv.extend(http_flags)
+        argv.extend([
+            "-ss", f"{start_s:.3f}",
+            "-i", str(src),
+            "-t", f"{clip_dur:.3f}",
+            "-map", "0:v:0",
+            "-map", "0:a:0?",
+            "-map", "0:s:0?",
+            "-c", "copy",
+            "-avoid_negative_ts", "make_zero",
+        ])
+    else:
+        pre_seek = max(0.0, start_s - 5.0)
+        post_seek = max(0.0, start_s - pre_seek)
+        argv.extend(http_flags)
+        argv.extend(["-ss", f"{pre_seek:.3f}", "-i", str(src)])
+        if post_seek > 0.01:
+            argv.extend(["-ss", f"{post_seek:.3f}"])
+        argv.extend([
+            "-t", f"{clip_dur:.3f}",
+            "-map", "0:v:0",
+        ])
+        if has_audio:
+            argv.extend(["-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k"])
+        else:
+            argv.append("-an")
+        argv.extend([
+            "-pix_fmt", "yuv420p",
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", str(crf),
+        ])
+
+    if str(out_path).lower().endswith(".mp4"):
+        argv.extend(["-movflags", "+faststart"])
+    argv.append(str(out_path))
+    return argv
+
+
+def compute_split_ranges(
+    duration: float,
+    *,
+    chunk_seconds: Optional[float] = None,
+    chapters: Optional[list[dict[str, Any]]] = None,
+) -> list[tuple[float, float, str]]:
+    """Compute `(start_s, end_s, label)` split ranges by chapters or fixed chunk length."""
+    if chapters is not None:
+        ranges: list[tuple[float, float, str]] = []
+        for idx, ch in enumerate(chapters, start=1):
+            st = float(ch.get("start", 0.0))
+            en = float(ch.get("end", 0.0))
+            if en > st + 0.2:
+                title = sanitize_filename(str(ch.get("title") or f"Chapter_{idx}"))
+                ranges.append((st, min(en, duration) if duration > 0 else en, f"Ch{idx:02d}_{title}"))
+        return ranges
+
+    if duration <= 0 or not chunk_seconds or chunk_seconds <= 0:
+        return []
+
+    ranges = []
+    cur = 0.0
+    part = 1
+    while cur < duration - 0.5:
+        nxt = min(duration, cur + chunk_seconds)
+        if duration - nxt < 3.0:
+            nxt = duration
+        ranges.append((round(cur, 3), round(nxt, 3), f"Part{part:02d}"))
+        cur = nxt
+        part += 1
+    return ranges
+
+
+async def run_trim_clip(
+    src: str,
+    work_dir: str,
+    start_s: float,
+    end_s: float,
+    *,
+    out_filename: str,
+    reencode: bool = False,
+    crf: int = 23,
+    has_audio: bool = True,
+) -> str:
+    os.makedirs(work_dir, exist_ok=True)
+    out_path = os.path.join(work_dir, sanitize_filename(out_filename))
+    argv = build_trim_ffmpeg_args(
+        src,
+        out_path,
+        start_s,
+        end_s,
+        reencode=reencode,
+        crf=crf,
+        has_audio=has_audio,
+    )
+    async with get_media_tool_semaphore():
+        rc, _, err_txt = await run_subprocess_exec(argv, timeout=600.0)
+    if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
+        raise RuntimeError(f"Trim failed: {err_txt.strip() or f'exit {rc}'}")
+    return out_path

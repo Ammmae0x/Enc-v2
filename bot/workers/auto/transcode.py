@@ -6,6 +6,7 @@ from shutil import copy2 as copy_file
 import subprocess
 import asyncio
 import time
+import uuid
 from typing import Any, Dict
 
 from bot import LOGS, mux_file, pyro, tele
@@ -24,7 +25,17 @@ from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import get_bqueue, get_queue, get_var, hbs, track_background_task
 from bot.utils.bot_utils import time_formatter as tf
 from bot.utils.db_utils import save2db
+from bot.utils.history_utils import record_encode_history
 from bot.utils.log_utils import logger
+from bot.utils.sample_utils import probe_media_details
+from bot.utils.track_utils import apply_map_override, pop_effective_job_map
+from bot.workers.encoders.encode import (
+    Encoder as encoder,
+    _classify_stderr,
+    detect_hw_encoder_failure,
+    maybe_prepare_smart_remux,
+    rewrite_hw_to_sw_command,
+)
 from bot.utils.msg_utils import (
     bc_msg,
     edit_message,
@@ -662,6 +673,81 @@ async def _prepare_retry_state(
     return True, False
 
 
+async def execute_encode_with_fallback(
+    *,
+    cmd,
+    dl: str,
+    out: str,
+    enc_id: str,
+    sender,
+    sender_id,
+    msg_t,
+    op,
+    input_duration: float,
+    stime: float,
+):
+    """Run encode stage and auto-fallback once from HW encoder to SW encoder on startup failure."""
+    encode = encoder(enc_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
+    await encode.start(cmd)
+    try:
+        await encode.callback(dl, out, msg_t, sender_id, stime=stime)
+    except Exception as e:
+        LOGS.warning(f"[thing] Encoder callback UI error (non-fatal): {e}")
+    stdout, stderr = await encode.await_completion()
+
+    hw_fallback_used = False
+    final_cmd = cmd
+    if (
+        encode.process
+        and encode.process.returncode != 0
+        and not encode.is_cancelled
+        and getattr(_bot, "hw_sw_fallback", getattr(conf, "HW_SW_FALLBACK", True))
+    ):
+        stderr_text = (
+            encode.get_stderr_text()
+            if hasattr(encode, "get_stderr_text")
+            else stderr.decode("utf-8", errors="replace")
+        )
+        if detect_hw_encoder_failure(stderr_text, getattr(encode, "_progress_state", None), cmd):
+            sw_cmd, codec_pair = rewrite_hw_to_sw_command(cmd)
+            if codec_pair is not None:
+                hw_c, sw_c = codec_pair
+                LOGS.warning(
+                    f"[thing] HW encoder ({hw_c}) failed at startup (0 frames); "
+                    f"auto-falling back to software ({sw_c})."
+                )
+                s_remove(out)
+                notice = (
+                    f"⚠️ **HW encoder** `{hw_c}` **failed at startup (0 frames).**\n"
+                    f"🔄 **Retrying with software encoder** `{sw_c}`…"
+                )
+                for target_msg in (msg_t, op):
+                    if target_msg:
+                        try:
+                            await tg_gate.safe_edit_message(
+                                target_msg,
+                                notice,
+                                force=True,
+                                max_wait=2.0,
+                                raise_on_flood=False,
+                                priority=tg_gate.PRIORITY_HIGH,
+                            )
+                        except Exception:
+                            pass
+
+                hw_fallback_used = True
+                final_cmd = sw_cmd
+                encode = encoder(enc_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
+                await encode.start(sw_cmd)
+                try:
+                    await encode.callback(dl, out, msg_t, sender_id, stime=stime)
+                except Exception as e:
+                    LOGS.warning(f"[thing] Fallback encoder callback UI error (non-fatal): {e}")
+                stdout, stderr = await encode.await_completion()
+
+    return encode, stdout, stderr, final_cmd, hw_fallback_used
+
+
 async def thing():
     download = None
     download_ready = False
@@ -1034,15 +1120,35 @@ async def thing():
         input_duration = await get_file_duration(dl)
 
         cmd = _build_ffmpeg_exec(ffmpeg_tmpl, dl, out, ep_info=_ep_meta, metadata=_file_meta)
+        map_override = pop_effective_job_map(queue_id)
+        if map_override:
+            cmd = apply_map_override(cmd, map_override)
+
+        smart_remuxed = False
+        smart_remux_note = ""
+        if getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False)):
+            try:
+                _src_meta = await probe_media_details(dl)
+                cmd, smart_remuxed, smart_remux_note = maybe_prepare_smart_remux(cmd, _src_meta)
+                if smart_remuxed:
+                    LOGS.info(f"[thing] SMART REMUX active for {dl}: {smart_remux_note}")
+            except Exception as _sr_exc:
+                LOGS.warning(f"[thing] Smart remux preflight skipped: {_sr_exc}")
+
         exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
-        encode = encoder(_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
-        # await mssg_r.edit("`Waiting For Encoding To Complete`")
-        await encode.start(cmd)
-        try:
-            await encode.callback(dl, out, msg_t, sender_id, stime=_set)
-        except Exception as e:
-            LOGS.warning(f"[thing] Encoder callback UI error (non-fatal): {e}")
-        stdout, stderr = await encode.await_completion()
+        encode, stdout, stderr, cmd, hw_fallback_used = await execute_encode_with_fallback(
+            cmd=cmd,
+            dl=dl,
+            out=out,
+            enc_id=_id,
+            sender=sender,
+            sender_id=sender_id,
+            msg_t=msg_t,
+            op=op,
+            input_duration=input_duration,
+            stime=_set,
+        )
+        exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else exe_prefix
         if msg_t or op:
             await report_encode_status(
                 encode.process,
@@ -1328,6 +1434,23 @@ async def thing():
         pe = 100 - ((out_s / org_s) * 100)
         per = str(f"{pe:.2f}") + "%"
         mux_msg = f"Muxed in `{mtime}`\n" if mux_args else str()
+        mode_note = ""
+        if smart_remuxed:
+            mode_note += f"\n⚡ **Mode:** `Smart Remuxed ({smart_remux_note})`"
+        if hw_fallback_used:
+            mode_note += "\n🔄 **Fallback:** `Software Encoder Retry`"
+
+        try:
+            await record_encode_history(
+                name=path_split(out)[1] if out else name,
+                input_bytes=org_s,
+                output_bytes=out_s,
+                elapsed_s=max(0.0, eet - _set),
+                remuxed=smart_remuxed,
+                fallback=hw_fallback_used,
+            )
+        except Exception as _hist_exc:
+            LOGS.warning(f"[thing] Failed to record encode history: {_hist_exc}")
 
         text = str()
         mi = ejob.sminfo = await info(dl) if not ejob.sminfo else ejob.sminfo
@@ -1377,6 +1500,44 @@ async def thing():
                     except Exception:
                         pass
 
+            if getattr(_bot, "auto_sample", conf.AUTO_SAMPLE) and file_exists(out):
+                _sample_dir = safe_join_under("temp", f"autosample_{uuid.uuid4().hex[:8]}")
+                try:
+                    from bot.utils.sample_utils import (
+                        format_hms,
+                        generate_sample_montage,
+                        parse_sample_args,
+                    )
+                    from bot.workers.uploaders.upload import Uploader as _SampleUploader
+
+                    _s_opts, _ = parse_sample_args(getattr(conf, "AUTO_SAMPLE_ARGS", "-t 60 -n 6"))
+                    _sample_path, _s_segs, _ = await generate_sample_montage(
+                        out, _sample_dir, _s_opts, output_name=fname
+                    )
+                    _stamps = ", ".join(format_hms(s) for s, _ in _s_segs)
+                    _s_cap = f"🎬 **Auto-Sample** — `{fname}`\n⏱ `{_stamps}`"
+                    _s_up = _SampleUploader(sender_id_num, f"as:{target_c_id}:{up.id}")
+                    _s_msg = await _s_up.start(
+                        extract_chat_id(msg_t, fallback=chat_id),
+                        _sample_path,
+                        None,
+                        None,
+                        _s_cap,
+                        up,
+                        force_video=True,
+                    )
+                    if _s_msg and log_channel and op and hasattr(_s_msg, "copy"):
+                        await tg_gate.execute(
+                            _s_msg.copy,
+                            chat_id=log_channel,
+                            priority=tg_gate.PRIORITY_NORMAL,
+                            max_retries=2,
+                        )
+                except Exception as _as_exc:
+                    LOGS.error(f"[thing] Auto-sample stage failed: {_as_exc}")
+                finally:
+                    s_remove(_sample_dir, folders=True)
+
             forward_task = track_background_task(
                 forward_(name, out, up, mi, f, ani, n, param_file, queue_id=queue_id),
                 name=f"forward:{queue_id}",
@@ -1423,7 +1584,7 @@ async def thing():
                     f"`{hbs(org_s)}`\nEncoded Size: `{hbs(out_s)}`\n"
                     f"Encoded Percentage: `{per}`\n\n"
                     f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
-                    f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{remote_info}",
+                    f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{mode_note}{remote_info}",
                     disable_web_page_preview=True,
                     quote=True,
                     max_retries=2,
@@ -1451,7 +1612,7 @@ async def thing():
                         f"Encoded Size: `{hbs(out_s)}`\n"
                         f"Encoded Percentage: `{per}`\n\n"
                         f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
-                        f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{remote_info}"
+                        f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{mode_note}{remote_info}"
                     )
                     await tg_gate.execute(
                         op.reply,

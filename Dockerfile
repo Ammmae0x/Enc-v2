@@ -5,7 +5,7 @@ FROM fedora:40
 RUN mkdir -p /bot && chmod 777 /bot
 WORKDIR /bot
 ENV DEBIAN_FRONTEND=noninteractive
-ENV TZ=Africa/Lagos
+ENV TZ=Africa/Cairo
 ENV TERM=xterm
 
 # 2. Install runtime dependencies

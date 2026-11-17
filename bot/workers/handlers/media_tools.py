@@ -1,19 +1,30 @@
-"""Telegram command & callback handlers for /sample, /crftest, /trim, and /split."""
+"""Telegram command & callback handlers for /sample, /crftest, /trim, /split, /tracks, /history, /disk, /quiet, and /failed."""
 
 from __future__ import annotations
 
+import copy
 import os
 import shutil
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from bot import Button, ffmpeg_file, pyro, tele
+from bot import Button, ffmpeg_file, pyro, queue_lock, tele
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
-from bot.utils.bot_utils import atomic_write_text, encode_job as ejob, get_filename, get_queue, is_url, video_mimetype
+from bot.utils.bot_utils import (
+    atomic_write_text,
+    encode_job as ejob,
+    get_filename,
+    get_queue,
+    hbs,
+    is_url,
+    sync_to_async,
+    video_mimetype,
+)
 from bot.utils.callback_protocol import extract_callback_identity, safe_callback_answer
-from bot.utils.db_utils import save2db2
+from bot.utils.db_utils import save2db, save2db2
 from bot.utils.history_utils import clear_encode_history, format_history_report
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
@@ -25,7 +36,15 @@ from bot.utils.msg_utils import (
     user_is_allowed,
     user_is_owner,
 )
-from bot.utils.os_utils import file_exists, safe_join_under, safe_resolve_under, sanitize_filename
+from bot.utils.os_utils import (
+    clean_inactive_workspace_dirs,
+    cleanup_safe_temp_files,
+    file_exists,
+    get_disk_guard_status,
+    safe_join_under,
+    safe_resolve_under,
+    sanitize_filename,
+)
 from bot.utils.sample_utils import (
     _tokenize_cli,
     build_crf_updated_template,
@@ -57,6 +76,8 @@ from bot.utils.track_utils import (
     pop_track_session,
     set_pending_next_map,
 )
+from bot.utils.time_utils import get_display_tz
+from bot.utils.ui_utils import expandable_quote, html_escape, render_progress_bar, ui_button
 from bot.utils.tg_gate import tg_gate
 from bot.workers.downloaders.download import Downloader as downloader
 from bot.workers.uploaders.upload import Uploader as uploader
@@ -410,13 +431,13 @@ async def crftest_cmd(event, args, client):
         row = []
         for entry in report["results"]:
             crf_val = entry["crf"]
-            row.append(Button.inline(f"Apply CRF {crf_val}", data=f"crfa_{crf_val}"))
+            row.append(ui_button(f"Apply CRF {crf_val}", data=f"crfa_{crf_val}", style="primary"))
             if len(row) == 3:
                 buttons.append(row)
                 row = []
         if row:
             buttons.append(row)
-        buttons.append([Button.inline("❌ Close", data="crfd")])
+        buttons.append([ui_button("❌ Close", data="crfd", style="danger")])
 
         await edit_message(
             status_msg,
@@ -424,10 +445,18 @@ async def crftest_cmd(event, args, client):
             buttons=buttons,
             force=True,
             min_interval=0.0,
+            parse_mode="html",
+            disable_preview=True,
         )
     except Exception as exc:
         await logger(exc)
-        await edit_message(status_msg, f"`CRF test failed: {exc}`", force=True, min_interval=0.0)
+        await edit_message(
+            status_msg,
+            f"<b>🚨 CRF test failed:</b> <code>{html_escape(str(exc))}</code>",
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
     finally:
         if download_obj:
             try:
@@ -762,10 +791,18 @@ async def tracks_cmd(event, args, client):
             buttons=build_tracks_keyboard(token, sess),
             force=True,
             min_interval=0.0,
+            parse_mode="html",
+            disable_preview=True,
         )
     except Exception as exc:
         await logger(exc)
-        await edit_message(status_msg, f"`Track inspection failed: {exc}`", force=True, min_interval=0.0)
+        await edit_message(
+            status_msg,
+            f"<b>🚨 Track inspection failed:</b> <code>{html_escape(str(exc))}</code>",
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
     finally:
         if not handoff_to_session:
             if download_obj:
@@ -824,6 +861,8 @@ async def tracks_callback(client, query):
             buttons=build_tracks_keyboard(token, sess),
             force=True,
             min_interval=0.0,
+            parse_mode="html",
+            disable_preview=True,
         )
         return
 
@@ -838,10 +877,11 @@ async def tracks_callback(client, query):
         await safe_callback_answer(query, "✅ Saved track map for next encode!", show_alert=True)
         await edit_message(
             query,
-            f"📌 **Saved Track Map for Next Encode:**\n`{' '.join(map_args)}`\n\n_(Next queued job will apply these `-map` streams automatically.)_",
+            f"<b>📌 Saved Track Map for Next Encode:</b>\n<code>{html_escape(' '.join(map_args))}</code>\n\n<i>(Next queued job will apply these <code>-map</code> streams automatically.)</i>",
             buttons=[],
             force=True,
             min_interval=0.0,
+            parse_mode="html",
         )
         return
 
@@ -875,10 +915,11 @@ async def tracks_callback(client, query):
                 await safe_callback_answer(query, "✅ Queued encode with selected tracks!", show_alert=True)
                 await edit_message(
                     query,
-                    f"➕ **Queued Encode with Custom Map:**\n`{' '.join(map_args)}`",
+                    f"<b>➕ Queued Encode with Custom Map:</b>\n<code>{html_escape(' '.join(map_args))}</code>",
                     buttons=[],
                     force=True,
                     min_interval=0.0,
+                    parse_mode="html",
                 )
                 return
             except Exception as exc:
@@ -892,10 +933,11 @@ async def tracks_callback(client, query):
         await safe_callback_answer(query, "Map saved for your next /l job!", show_alert=True)
         await edit_message(
             query,
-            f"📌 **Saved Track Map for Next `/l` Job:**\n`{' '.join(map_args)}`",
+            f"<b>📌 Saved Track Map for Next <code>/l</code> Job:</b>\n<code>{html_escape(' '.join(map_args))}</code>",
             buttons=[],
             force=True,
             min_interval=0.0,
+            parse_mode="html",
         )
         return
 
@@ -913,10 +955,11 @@ async def tracks_callback(client, query):
 
             await edit_message(
                 query,
-                f"✂️ **Remuxing selected tracks (`{' '.join(map_args)}`)…**",
+                f"<b>✂️ Remuxing selected tracks</b> (<code>{html_escape(' '.join(map_args))}</code>)…",
                 buttons=[],
                 force=True,
                 min_interval=0.0,
+                parse_mode="html",
             )
             argv = build_remux_selected_argv(sess["src"], out_path, map_args)
             async with get_media_tool_semaphore():
@@ -924,9 +967,10 @@ async def tracks_callback(client, query):
             if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
                 await edit_message(
                     query,
-                    f"`Remux failed: {err_txt.strip() or f'exit {rc}'}`",
+                    f"<b>🚨 Remux failed:</b> <code>{html_escape(err_txt.strip() or f'exit {rc}')}</code>",
                     force=True,
                     min_interval=0.0,
+                    parse_mode="html",
                 )
                 return
 
@@ -962,13 +1006,20 @@ async def tracks_callback(client, query):
             elif not sent:
                 await edit_message(
                     query,
-                    f"`Upload failed: {up.upload_error or 'unknown error'}`",
+                    f"<b>🚨 Upload failed:</b> <code>{html_escape(up.upload_error or 'unknown error')}</code>",
                     force=True,
                     min_interval=0.0,
+                    parse_mode="html",
                 )
         except Exception as exc:
             await logger(exc)
-            await edit_message(query, f"`Remux failed: {exc}`", force=True, min_interval=0.0)
+            await edit_message(
+                query,
+                f"<b>🚨 Remux failed:</b> <code>{html_escape(str(exc))}</code>",
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+            )
         finally:
             await cleanup_track_session_async(sess, cleanup_dir=False)
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -991,9 +1042,402 @@ async def history_cmd(event, args, client):
     cleaned = (args or "").strip().casefold()
     if cleaned in ("clear", "reset"):
         if not user_is_owner(sender_id):
-            return await reply_message(event, "`Owner only!`")
+            return await reply_message(event, "<b>🔒 Owner only!</b>", quote=True, parse_mode="html")
         await clear_encode_history()
-        return await reply_message(event, "`🗑️ Encode history ledger cleared.`")
+        return await reply_message(event, "<b>🗑️ Encode history ledger cleared.</b>", quote=True, parse_mode="html")
 
     report = format_history_report(limit=10)
-    return await reply_message(event, report)
+    return await reply_message(event, report, quote=True, parse_mode="html", disable_preview=True)
+
+
+def _has_active_encode() -> bool:
+    """Return True when an encode job is actively executing."""
+    from bot.workers.encoders.encode import get_all_active_encoders
+
+    return bool(getattr(ejob, "busy", False) or get_all_active_encoders())
+
+
+def _build_disk_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
+    """Render HTML disk-usage & guard panel with safe workspace cleanup buttons."""
+    d = get_disk_guard_status()
+    total_b = d["total_bytes"]
+    used_b = d["used_bytes"]
+    free_b = d["free_bytes"]
+    used_pct = float(d["used_pct"])
+    free_gb = float(d["free_gb"])
+    min_free_gb = float(d["min_free_gb"])
+    folders = d.get("folders") or {}
+
+    if min_free_gb <= 0:
+        guard_badge = "⚪ Disabled (<code>0 GB</code>)"
+    elif d["ok"]:
+        guard_badge = f"✅ OK (min <code>{min_free_gb:.2f} GB</code>)"
+    else:
+        guard_badge = f"🚨 LOW SPACE (<code>{free_gb:.2f} GB</code> &lt; <code>{min_free_gb:.2f} GB</code>)"
+
+    bar = render_progress_bar(used_pct)
+    active_flag = "🔴 Active Encode" if _has_active_encode() else "🟢 Idle"
+    lines = [
+        "<b>💾 Workspace Disk Monitor</b>",
+        f"<blockquote><code>{bar}</code> <b>{used_pct:.1f}% used</b></blockquote>",
+        f"• <b>Used:</b> <code>{hbs(used_b)}</code> / <code>{hbs(total_b)}</code>",
+        f"• <b>Free:</b> <code>{hbs(free_b)}</code> (<code>{free_gb:.2f} GB</code>)",
+        f"• <b>Guard:</b> {guard_badge}",
+        f"• <b>Pipeline:</b> {active_flag}",
+        "",
+        "<b>📁 Workspace Folders:</b>",
+        f"• <code>downloads/</code>: <code>{hbs(folders.get('downloads', 0))}</code>",
+        f"• <code>encode/</code>: <code>{hbs(folders.get('encode', 0))}</code>",
+        f"• <code>temp/</code>: <code>{hbs(folders.get('temp', 0))}</code>",
+        f"• <code>thumbs/</code>: <code>{hbs(folders.get('thumbs', 0))}</code>",
+    ]
+    if note:
+        lines.extend(["", f"<i>{note}</i>"])
+
+    buttons = [
+        [
+            ui_button("🧹 Clean Safe Temp", data="dsk_tmp", style="primary"),
+            ui_button("🗑️ Clean Idle DL/Enc", data="dsk_dl", style="danger"),
+        ],
+        [
+            ui_button("🔄 Refresh", data="dsk_ref", style="default"),
+            ui_button("✖ Close", data="dsk_x", style="default"),
+        ],
+    ]
+    return "\n".join(lines), buttons
+
+
+async def disk_cmd(event, args, client):
+    """Display workspace disk space breakdown and interactive cleanup buttons (`/disk`)."""
+    sender_id = _get_sender_id(event)
+    if not user_is_allowed(sender_id):
+        return await try_delete(event)
+    text, buttons = await sync_to_async(_build_disk_view)
+    return await reply_message(
+        event, text, buttons=buttons, quote=True, parse_mode="html", disable_preview=True
+    )
+
+
+async def disk_callback(client, query):
+    """Handle `dsk_*` interactive disk cleanup and refresh actions."""
+    user_id, _, _, data = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    if data == "dsk_x":
+        await safe_callback_answer(query, "Closed.")
+        await try_delete(query)
+        return
+
+    note = None
+    if data == "dsk_tmp":
+        if not user_is_owner(user_id):
+            return await safe_callback_answer(query, "Only the owner can clean temp files!", show_alert=True)
+        max_age = 60.0 if _has_active_encode() else 0.0
+        removed, reclaimed = await sync_to_async(cleanup_safe_temp_files, max_age)
+        note = f"🧹 Cleaned <code>{removed}</code> temp item(s), reclaimed <code>{hbs(reclaimed)}</code>."
+        await safe_callback_answer(query, f"Cleaned {removed} temp item(s) ({hbs(reclaimed)}).")
+    elif data == "dsk_dl":
+        if not user_is_owner(user_id):
+            return await safe_callback_answer(
+                query, "Only the owner can clean downloads/encode workspace!", show_alert=True
+            )
+        if _has_active_encode():
+            return await safe_callback_answer(
+                query,
+                "Cannot clean downloads/encode while an encode is running! Use Clean Safe Temp instead.",
+                show_alert=True,
+            )
+        removed, reclaimed = await sync_to_async(clean_inactive_workspace_dirs)
+        note = f"🗑️ Cleaned <code>{removed}</code> idle workspace item(s), reclaimed <code>{hbs(reclaimed)}</code>."
+        await safe_callback_answer(query, f"Reclaimed {hbs(reclaimed)} ({removed} items).")
+    elif data == "dsk_ref":
+        await safe_callback_answer(query, "Disk monitor refreshed.")
+    else:
+        return await safe_callback_answer(query, "Unknown disk action.", show_alert=True)
+
+    text, buttons = await sync_to_async(_build_disk_view, note)
+    await edit_message(query, text, buttons=buttons, force=True, min_interval=0.0, parse_mode="html")
+
+
+def _render_quiet_status(prefix: str | None = None) -> str:
+    """Format current Quiet Mode configuration and session counters in HTML."""
+    q_on = bool(getattr(_bot, "quiet_mode", getattr(conf, "QUIET_MODE", False)))
+    d_on = bool(getattr(_bot, "quiet_dashboard", getattr(conf, "QUIET_DASHBOARD", True)))
+    st = getattr(_bot, "quiet_stats", None) or {}
+    ok_cnt = int(st.get("ok") or 0)
+    fail_cnt = int(st.get("failed") or 0)
+    saved_b = int(st.get("saved_bytes") or 0)
+    dash_msg = "Active" if st.get("dashboard_msg") is not None else "None"
+
+    lines = []
+    if prefix:
+        lines.extend([prefix, ""])
+    lines.extend(
+        [
+            "<b>🔕 Quiet Mode Configuration</b>",
+            f"• <b>Quiet Mode:</b> <code>{'ON' if q_on else 'OFF'}</code>",
+            f"• <b>Pinned Dashboard:</b> <code>{'ON' if d_on else 'OFF'}</code> (<code>{dash_msg}</code>)",
+            f"• <b>Session Outcomes:</b> <code>{ok_cnt}</code> OK | <code>{fail_cnt}</code> Failed | Saved <code>{hbs(saved_b)}</code>",
+            "",
+            "<i>Usage: <code>/quiet on</code> | <code>/quiet off</code> | <code>/quiet dashboard on|off</code></i>",
+        ]
+    )
+    return "\n".join(lines)
+
+
+async def quiet_cmd(event, args, client):
+    """Toggle or inspect Quiet Mode & 60s Pinned Dashboard (`/quiet [on|off|status|dashboard on|off]`)."""
+    sender_id = _get_sender_id(event)
+    if not user_is_owner(sender_id):
+        return await reply_message(
+            event, "<b>🔒 Only the owner can configure Quiet Mode.</b>", quote=True, parse_mode="html"
+        )
+
+    raw = (args or "").strip()
+    tokens = [tok.casefold() for tok in raw.split() if tok.strip()]
+
+    if not tokens or tokens == ["status"]:
+        return await reply_message(
+            event, _render_quiet_status(), quote=True, parse_mode="html", disable_preview=True
+        )
+
+    if tokens[0] in ("on", "1", "true", "enable"):
+        _bot.quiet_mode = True
+        if not isinstance(getattr(_bot, "quiet_stats", None), dict):
+            _bot.quiet_stats = {
+                "ok": 0,
+                "failed": 0,
+                "saved_bytes": 0,
+                "started_at": None,
+                "dashboard_msg": None,
+                "last_dash_edit": 0.0,
+            }
+        return await reply_message(
+            event,
+            _render_quiet_status(
+                "<b>🔕 Quiet Mode enabled.</b> Per-file progress cards are suppressed; a single pinned dashboard &amp; batch digest will summarize finished jobs."
+            ),
+            quote=True,
+            parse_mode="html",
+            disable_preview=True,
+        )
+
+    if tokens[0] in ("off", "0", "false", "disable"):
+        _bot.quiet_mode = False
+        return await reply_message(
+            event,
+            _render_quiet_status("<b>🔔 Quiet Mode disabled.</b> Full per-file progress cards restored."),
+            quote=True,
+            parse_mode="html",
+            disable_preview=True,
+        )
+
+    if tokens[0] in ("dashboard", "dash") and len(tokens) >= 2:
+        sub = tokens[1]
+        if sub in ("on", "1", "true", "enable"):
+            _bot.quiet_dashboard = True
+            return await reply_message(
+                event,
+                _render_quiet_status("<b>📌 Quiet Pinned Dashboard enabled.</b>"),
+                quote=True,
+                parse_mode="html",
+                disable_preview=True,
+            )
+        if sub in ("off", "0", "false", "disable"):
+            _bot.quiet_dashboard = False
+            return await reply_message(
+                event,
+                _render_quiet_status(
+                    "<b>📌 Quiet Pinned Dashboard disabled.</b> Batch digest will still post when queue completes."
+                ),
+                quote=True,
+                parse_mode="html",
+                disable_preview=True,
+            )
+
+    return await reply_message(
+        event,
+        "<b>❓ Invalid <code>/quiet</code> arguments.</b>\n"
+        "Use <code>/quiet</code>, <code>/quiet on</code>, <code>/quiet off</code>, or <code>/quiet dashboard on|off</code>.",
+        quote=True,
+        parse_mode="html",
+        disable_preview=True,
+    )
+
+
+def _format_failed_ts(ts: Any) -> str:
+    try:
+        return datetime.fromtimestamp(float(ts), tz=get_display_tz()).strftime("%Y-%m-%d %I:%M %p")
+    except Exception:
+        return "-"
+
+
+async def _requeue_failed_jobs() -> tuple[int, int, int]:
+    """Re-insert retryable failed job snapshots back into `_bot.queue` and save DB."""
+    requeued = 0
+    already = 0
+    unretryable = 0
+
+    async with queue_lock:
+        queue = get_queue()
+        failed_list = getattr(_bot, "failed_jobs", None)
+        if not isinstance(failed_list, list) or not failed_list:
+            return 0, 0, 0
+
+        remaining = []
+        for item in failed_list:
+            qid = item.get("queue_id")
+            entry = item.get("job_entry")
+            if qid is not None and isinstance(entry, (list, tuple)) and len(entry) >= 3:
+                if qid in queue:
+                    already += 1
+                    remaining.append(item)
+                else:
+                    queue[qid] = [entry[0], entry[1], copy.deepcopy(entry[2])]
+                    requeued += 1
+            else:
+                unretryable += 1
+                remaining.append(item)
+        failed_list[:] = remaining
+
+    if requeued > 0:
+        await save2db()
+
+    return requeued, already, unretryable
+
+
+def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
+    """Format recorded failed jobs in HTML with Retry All / Clear actions."""
+    jobs = list(getattr(_bot, "failed_jobs", []) or [])
+    total = len(jobs)
+    has_retryable = any(
+        item.get("queue_id") is not None
+        and isinstance(item.get("job_entry"), (list, tuple))
+        and len(item.get("job_entry")) >= 3
+        for item in jobs
+    )
+
+    lines = [f"<b>🚨 Failed Jobs</b> (<code>{total}</code> recorded)"]
+    if not jobs:
+        lines.append("\n<i>No failed jobs recorded in this session.</i>")
+    else:
+        shown = list(reversed(jobs[-10:]))
+        if total > len(shown):
+            lines.append(f"<i>Showing newest {len(shown)} of {total} entries:</i>")
+        lines.append("")
+        for idx, item in enumerate(shown, 1):
+            nm = html_escape(str(item.get("name") or "unknown"))
+            err_type = html_escape(str(item.get("err_type") or "ERROR"))
+            ts_str = html_escape(_format_failed_ts(item.get("timestamp")))
+            retry_tag = "🔁 Retryable" if isinstance(item.get("job_entry"), (list, tuple)) else "⚠️ No snapshot"
+            reason = str(item.get("reason") or "Unknown error").strip()[:240]
+            lines.append(
+                f"<b>{idx}.</b> <code>{nm}</code>\n"
+                f"   • <code>{err_type}</code> | {retry_tag} | <code>{ts_str}</code>"
+            )
+            lines.append(expandable_quote(reason))
+
+    if note:
+        lines.extend(["", f"<i>{note}</i>"])
+
+    action_row = []
+    if has_retryable:
+        action_row.append(ui_button("🔁 Retry All", data="fail_all", style="success"))
+    if jobs:
+        action_row.append(ui_button("🧹 Clear All", data="fail_clr", style="danger"))
+
+    buttons: list[list[Any]] = []
+    if action_row:
+        buttons.append(action_row)
+    buttons.append(
+        [
+            ui_button("🔄 Refresh", data="fail_list", style="default"),
+            ui_button("✖ Close", data="fail_x", style="default"),
+        ]
+    )
+    return "\n".join(lines), buttons
+
+
+async def failed_cmd(event, args, client):
+    """Inspect, retry, or clear failed encode jobs (`/failed [retry|clear]`)."""
+    sender_id = _get_sender_id(event)
+    if not user_is_allowed(sender_id):
+        return await try_delete(event)
+
+    sub = (args or "").strip().casefold()
+    if sub in ("clear", "reset"):
+        if not user_is_owner(sender_id):
+            return await reply_message(
+                event, "<b>🔒 Only the owner can clear failed jobs.</b>", quote=True, parse_mode="html"
+            )
+        fl = getattr(_bot, "failed_jobs", None)
+        cleared = len(fl) if isinstance(fl, list) else 0
+        if isinstance(fl, list):
+            fl.clear()
+        return await reply_message(
+            event,
+            f"<b>🧹 Cleared <code>{cleared}</code> recorded failed job(s).</b>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    note = None
+    if sub in ("retry", "retryall"):
+        if not user_is_owner(sender_id):
+            return await reply_message(
+                event, "<b>🔒 Only the owner can retry failed jobs.</b>", quote=True, parse_mode="html"
+            )
+        requeued, already, unretryable = await _requeue_failed_jobs()
+        note = (
+            f"🔁 Re-queued <code>{requeued}</code> job(s)"
+            f" (already queued: <code>{already}</code>, no snapshot: <code>{unretryable}</code>)."
+        )
+
+    text, buttons = _build_failed_view(note=note)
+    return await reply_message(
+        event, text, buttons=buttons, quote=True, parse_mode="html", disable_preview=True
+    )
+
+
+async def failed_callback(client, query):
+    """Handle `fail_*` callbacks for failed-job listing, retry, and clearing."""
+    user_id, _, _, data = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    if data == "fail_x":
+        await safe_callback_answer(query, "Closed.")
+        await try_delete(query)
+        return
+
+    note = None
+    if data == "fail_all":
+        if not user_is_owner(user_id):
+            return await safe_callback_answer(
+                query, "Only the owner can retry failed jobs!", show_alert=True
+            )
+        requeued, already, unretryable = await _requeue_failed_jobs()
+        note = (
+            f"🔁 Re-queued <code>{requeued}</code> job(s)"
+            f" (already queued: <code>{already}</code>, no snapshot: <code>{unretryable}</code>)."
+        )
+        await safe_callback_answer(query, f"Re-queued {requeued} job(s).")
+    elif data == "fail_clr":
+        if not user_is_owner(user_id):
+            return await safe_callback_answer(
+                query, "Only the owner can clear failed jobs!", show_alert=True
+            )
+        fl = getattr(_bot, "failed_jobs", None)
+        cleared = len(fl) if isinstance(fl, list) else 0
+        if isinstance(fl, list):
+            fl.clear()
+        note = f"🧹 Cleared <code>{cleared}</code> failed job record(s)."
+        await safe_callback_answer(query, f"Cleared {cleared} record(s).")
+    elif data == "fail_list":
+        await safe_callback_answer(query, "Failed jobs refreshed.")
+    else:
+        return await safe_callback_answer(query, "Unknown failed-jobs action.", show_alert=True)
+
+    text, buttons = _build_failed_view(note=note)
+    await edit_message(query, text, buttons=buttons, force=True, min_interval=0.0, parse_mode="html")

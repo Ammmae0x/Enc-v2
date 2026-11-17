@@ -268,6 +268,275 @@ def read_last_n_lines(filename: str, n: int = 20) -> str:
     return "\n".join(lines) + ("\n" if lines else "")
 
 
+_LOG_TS_RE_PREFIX = None
+
+
+def _is_log_record_line(line: str) -> bool:
+    """Return True if line begins with a standard bot logger timestamp (`dd-Mon-yy HH:MM:SS - `)."""
+    global _LOG_TS_RE_PREFIX
+    if _LOG_TS_RE_PREFIX is None:
+        import re as _re
+
+        _LOG_TS_RE_PREFIX = _re.compile(r"^\d{2}-[A-Za-z]{3}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+-\s+")
+    return bool(_LOG_TS_RE_PREFIX.match(line))
+
+
+def read_filtered_log_lines(
+    filename: str,
+    *,
+    mode: str = "errors",
+    query: str | None = None,
+    limit: int = 40,
+) -> tuple[str, int]:
+    """Stream-filter a log file in bounded memory, returning (text, total_matches)."""
+    limit = max(1, min(300, int(limit)))
+    if not os.path.isfile(filename):
+        return "", 0
+    matched: deque[str] = deque(maxlen=limit)
+    total_matches = 0
+
+    if mode == "grep":
+        needle = (query or "").strip().lower()
+        if not needle:
+            return "", 0
+        with open(filename, "r", encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                line = raw.rstrip("\r\n")
+                if needle in line.lower():
+                    matched.append(line)
+                    total_matches += 1
+        return "\n".join(matched), total_matches
+
+    in_tb = False
+    tb_lines = 0
+    with open(filename, "r", encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            line = raw.rstrip("\r\n")
+            is_record = _is_log_record_line(line)
+            if in_tb:
+                if is_record:
+                    in_tb = False
+                    tb_lines = 0
+                else:
+                    if tb_lines < 25:
+                        matched.append(line)
+                        tb_lines += 1
+                    continue
+
+            is_issue = (
+                " - ERROR - " in line
+                or " - WARNING - " in line
+                or " - CRITICAL - " in line
+            )
+            if "Traceback (most recent call last):" in line:
+                matched.append(line)
+                total_matches += 1
+                in_tb = True
+                tb_lines = 0
+            elif is_issue:
+                matched.append(line)
+                total_matches += 1
+
+    return "\n".join(matched), total_matches
+
+
+def summarize_log_file(filename: str, max_recent: int = 5) -> dict:
+    """Summarize log file size, line count, severity counts, and latest issues."""
+    if not os.path.isfile(filename):
+        return {
+            "exists": False,
+            "size_bytes": 0,
+            "total_lines": 0,
+            "info_count": 0,
+            "warning_count": 0,
+            "error_count": 0,
+            "critical_count": 0,
+            "recent_issues": [],
+        }
+
+    size_bytes = os.path.getsize(filename)
+    total_lines = 0
+    info_count = 0
+    warning_count = 0
+    error_count = 0
+    critical_count = 0
+    recent_issues: deque[str] = deque(maxlen=max(1, int(max_recent)))
+
+    with open(filename, "r", encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            total_lines += 1
+            if " - INFO - " in raw:
+                info_count += 1
+            elif " - WARNING - " in raw:
+                warning_count += 1
+                recent_issues.append(raw.rstrip("\r\n"))
+            elif " - ERROR - " in raw:
+                error_count += 1
+                recent_issues.append(raw.rstrip("\r\n"))
+            elif " - CRITICAL - " in raw:
+                critical_count += 1
+                recent_issues.append(raw.rstrip("\r\n"))
+
+    return {
+        "exists": True,
+        "size_bytes": size_bytes,
+        "total_lines": total_lines,
+        "info_count": info_count,
+        "warning_count": warning_count,
+        "error_count": error_count,
+        "critical_count": critical_count,
+        "recent_issues": list(recent_issues),
+    }
+
+
+def _dir_size_bytes(path: str) -> int:
+    """Safely sum regular file sizes under `path` recursively (ignoring symlinks/errors)."""
+    if not path or not os.path.isdir(path):
+        return 0
+    total = 0
+    stack = [path]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                        elif entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
+def get_disk_guard_status(path: str = ".", min_free_gb: float | None = None) -> dict:
+    """Return disk space metrics, folder breakdown, and DISK_MIN_FREE_GB guard status."""
+    from bot.config import conf
+
+    target = path if os.path.exists(path) else "."
+    total_b, used_b, free_b = shutil.disk_usage(target)
+    free_gb = free_b / (1024 ** 3)
+    threshold_gb = (
+        float(min_free_gb)
+        if min_free_gb is not None
+        else float(getattr(conf, "DISK_MIN_FREE_GB", 2.0))
+    )
+    used_pct = (used_b / total_b * 100.0) if total_b > 0 else 0.0
+    folders = {
+        name: _dir_size_bytes(name)
+        for name in ("downloads", "encode", "temp", "thumbs")
+    }
+    return {
+        "path": target,
+        "total_bytes": total_b,
+        "used_bytes": used_b,
+        "free_bytes": free_b,
+        "used_pct": used_pct,
+        "free_gb": free_gb,
+        "min_free_gb": threshold_gb,
+        "ok": (threshold_gb <= 0.0) or (free_gb >= threshold_gb),
+        "folders": folders,
+    }
+
+
+def _remove_fs_entry(entry, stat_obj=None) -> tuple[bool, int]:
+    """Safely remove a file or directory DirEntry (non-symlink) and return (removed, reclaimed_bytes)."""
+    try:
+        if entry.is_symlink():
+            return False, 0
+        if entry.is_dir(follow_symlinks=False):
+            sz = _dir_size_bytes(entry.path)
+            shutil.rmtree(entry.path, ignore_errors=True)
+            if not os.path.exists(entry.path):
+                return True, sz
+            return False, 0
+        if entry.is_file(follow_symlinks=False):
+            st = stat_obj or entry.stat(follow_symlinks=False)
+            sz = st.st_size
+            os.remove(entry.path)
+            return True, sz
+    except OSError:
+        return False, 0
+    return False, 0
+
+
+def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
+    """Safely clean stale files inside `temp/` and stray cwd error/thumb files."""
+    import time as _time
+
+    now = _time.time()
+    removed = 0
+    reclaimed = 0
+
+    if os.path.isdir("temp"):
+        try:
+            with os.scandir("temp") as it:
+                for entry in it:
+                    if entry.name == "pytest-tmp":
+                        continue
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                        if max_age_s > 0 and (now - st.st_mtime) < max_age_s:
+                            continue
+                        ok, sz = _remove_fs_entry(entry, stat_obj=st)
+                        if ok:
+                            removed += 1
+                            reclaimed += sz
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+
+    try:
+        with os.scandir(".") as it:
+            for entry in it:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                nm = entry.name
+                is_temp_thumb = nm.startswith("thumb_") and nm.endswith(".jpg") and nm not in ("thumb.jpg", "thumb2.jpg", "thumb3.jpg")
+                is_err_txt = nm.endswith("_error.txt")
+                if not (is_temp_thumb or is_err_txt):
+                    continue
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                    if max_age_s > 0 and (now - st.st_mtime) < min(max_age_s, 300.0):
+                        continue
+                    ok, sz = _remove_fs_entry(entry, stat_obj=st)
+                    if ok:
+                        removed += 1
+                        reclaimed += sz
+                except OSError:
+                    continue
+    except OSError:
+        pass
+
+    return removed, reclaimed
+
+
+def clean_inactive_workspace_dirs(dirs: tuple[str, ...] = ("downloads", "encode")) -> tuple[int, int]:
+    """Clean workspace folders (`downloads/`, `encode/`) when no active job is running."""
+    removed = 0
+    reclaimed = 0
+    for folder in dirs:
+        if not os.path.isdir(folder):
+            continue
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    ok, sz = _remove_fs_entry(entry)
+                    if ok:
+                        removed += 1
+                        reclaimed += sz
+        except OSError:
+            continue
+    return removed, reclaimed
+
+
 def _parse_positive_float(val) -> float:
     """Safely parse duration/numeric metadata values like 'N/A', None, or NaN as 0.0."""
     if val is None:

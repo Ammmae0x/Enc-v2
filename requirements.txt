@@ -17,6 +17,7 @@ pymongo[srv]>=4.6,<5.0
 python-decouple>=3.8
 quote
 random_word
+tzdata>=2024.1
 tzlocal>=5.2
 #Snyk pins 
 certifi>=2023.7.22 # not directly required, pinned by Snyk to avoid a vulnerability

@@ -40,15 +40,15 @@ async def test_a_normal_progress_message_parsing():
 
     # Verify no triple-backtick unclosed code block pattern for bar
     assert "```[" not in event_text
-    assert "`[" in event_text
+    assert "<pre><code>[" in event_text
 
-    # Parse with Pyrogram markdown parser
-    parsed_event = await parser.parse(event_text, ParseMode.MARKDOWN)
+    # Parse with Pyrogram HTML parser
+    parsed_event = await parser.parse(event_text, ParseMode.HTML)
     assert parsed_event is not None
     assert "sample_video_encoded.mp4" in parsed_event["message"]
     assert len(parsed_event["entities"]) > 0
 
-    parsed_log = await parser.parse(log_text, ParseMode.MARKDOWN)
+    parsed_log = await parser.parse(log_text, ParseMode.HTML)
     assert parsed_log is not None
     assert "sample_video_source.mp4" in parsed_log["message"]
 
@@ -74,7 +74,7 @@ async def test_b_html_special_character_filenames_parse_cleanly():
 
         event_text, log_text = enc._format_progress_messages()
 
-        parsed = await parser.parse(event_text, ParseMode.MARKDOWN)
+        parsed = await parser.parse(event_text, ParseMode.HTML)
         assert parsed is not None
         # Verify message text exists without syntax error
         assert len(parsed["message"]) > 0

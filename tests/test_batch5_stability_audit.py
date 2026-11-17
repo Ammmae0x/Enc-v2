@@ -389,7 +389,7 @@ async def test_db_write_serialization_and_history_none_sanitization(tmp_path, mo
         name="ep2.mkv", input_bytes=2000, output_bytes=1000, elapsed_s=5.0
     )
     rep = history_utils.format_history_report()
-    assert "Completed Jobs:" in rep and "`1`" in rep
+    assert "<b>Completed Jobs:</b> <code>1</code>" in rep
 
 
 # ---------------------------------------------------------------------------
@@ -466,7 +466,7 @@ async def test_uploader_none_message_and_cross_client_handlers(tmp_path):
         ev_flt = MagicMock(sender_id=int(conf.OWNER.split()[0]), reply=AsyncMock())
         with patch.object(manage, "filter_file", str(flt_p)):
             await manage.vfilter(ev_flt, None, None)
-        assert "Remove:-" in ev_flt.reply.call_args.args[0]
+        assert "<b>• Remove:</b> <code>only_one_line</code>" in ev_flt.reply.call_args.args[0]
     finally:
         os.chdir(orig_cwd)
 
@@ -477,7 +477,7 @@ async def test_uploader_none_message_and_cross_client_handlers(tmp_path):
          patch("bot.workers.handlers.stuff.temp_is_allowed", return_value=False), \
          patch("bot.workers.handlers.stuff.user_is_allowed", return_value=False):
         await stuff.start(ev_start, "", None)
-    assert "Hi `there`" in ev_start.reply.call_args.args[0]
+    assert "Hi there" in ev_start.reply.call_args.args[0]
 
     # 4. listqueue returns early when reply_message returns None
     ev_lq = MagicMock(sender_id=int(conf.OWNER.split()[0]), reply=AsyncMock())

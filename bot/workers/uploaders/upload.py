@@ -8,9 +8,11 @@ from bot.config import conf
 from bot.fun.emojis import enhearts, enmoji, enmoji2
 from bot.utils.bot_utils import code, decode, hbs, time_formatter
 from bot.utils.log_utils import logger
-from bot.utils.msg_utils import edit_message, edit_progress_message
+from bot.utils.msg_utils import convert_buttons_to_pyrogram, edit_message, edit_progress_message
 from bot.utils.os_utils import file_exists, get_video_metadata, get_video_thumbnail, prepare_thumbnail, s_remove
 from bot.utils.tg_gate import tg_gate
+from bot.utils.time_utils import format_eta_value
+from bot.utils.ui_utils import render_transfer_card, ui_button
 
 
 class Uploader:
@@ -48,8 +50,10 @@ class Uploader:
                 else:
                     thum = thumb
             code(self, index=self.id)
-            fm = f"**From folder:** `{os.path.split(filepath)[0]}`"
-            fm += f"\n**File:** `{os.path.split(filepath)[1]}`"
+            fm = [
+                f"From folder: {os.path.split(filepath)[0]}",
+                f"File: {os.path.split(filepath)[1]}",
+            ]
             if (conf.UAV or force_video) and not self.force_up_as_files:
                 s = await self.upload_video(
                     caption, filepath, fm, from_user_id, message, reply, thum, attempt=attempt
@@ -285,42 +289,43 @@ class Uploader:
                         pass
                 elapsed_time = time_formatter(diff)
                 speed = current / diff if diff > 0 else 0
-                time_to_completion = (
-                    time_formatter(int((total - current) / speed)) if speed > 0 else "0 s"
+                eta_sec = (
+                    int((total - current) / speed)
+                    if (speed > 0 and total > current)
+                    else (0 if total > 0 and current >= total else None)
                 )
-
-                progress = "```\n{0}{1}```\n{2}\n<b>Progress:</b> `{3}%`\n".format(
-                    "".join([fin_str for i in range(math.floor(percentage / 10))]),
-                    "".join(
-                        [self.unfin_str for i in range(10 - math.floor(percentage / 10))]
-                    ),
-                    file_info,
-                    round(percentage, 2),
+                base_eta, eta_clock = format_eta_value(eta_sec)
+                extra_lines = (
+                    list(file_info)
+                    if isinstance(file_info, (list, tuple))
+                    else ([str(file_info)] if file_info else None)
                 )
-
-                tmp = (
-                    progress
-                    + "`{0} of {1}`\n**Speed:** `{2}/s`\n**ETA:** `{3}`\n**Elapsed:** `{4}`\n".format(
-                        hbs(current),
-                        hbs(total),
-                        hbs(speed),
-                        time_to_completion if time_to_completion else "0 s",
-                        elapsed_time if elapsed_time != "" else "0 s",
-                    )
+                fname = None
+                if isinstance(file_info, (list, tuple)) and len(file_info) >= 2:
+                    fname = str(file_info[1]).removeprefix("File: ").strip()
+                card_text = render_transfer_card(
+                    title=f"⬆️ {str(ud_type or 'Uploading…').strip('*`')}",
+                    filename=fname,
+                    pct=percentage if total > 0 else None,
+                    current_str=hbs(current),
+                    total_str=hbs(total),
+                    speed_str=hbs(speed),
+                    eta_base=base_eta,
+                    eta_clock=eta_clock,
+                    elapsed_str=elapsed_time if elapsed_time != "" else "0 s",
+                    extra_lines=extra_lines,
                 )
                 try:
-                    # Create a "Cancel" button
-                    cancel_button = InlineKeyboardButton(
-                        text=f"{enmoji()} Cancel", callback_data=self.callback_data
-                    )
-                    # Attach the button to the message with an inline keyboard
-                    reply_markup = InlineKeyboardMarkup([[cancel_button]])
+                    cancel_btn = ui_button("❌ Cancel", data=self.callback_data, style="danger")
+                    reply_markup = convert_buttons_to_pyrogram([[cancel_btn]])
                     await edit_progress_message(
                         message,
-                        "{}\n{}".format(ud_type, tmp),
+                        card_text,
                         reply_markup=reply_markup,
                         max_wait=0.0 if current != total else 3.0,
                         priority=tg_gate.PRIORITY_P3_PROGRESS if current != total else tg_gate.PRIORITY_P1_IMPORTANT,
+                        parse_mode="html",
+                        disable_preview=True,
                     )
                 except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
                     wait_s = getattr(e, "value", None)

@@ -19,6 +19,7 @@ from bot.utils.bot_utils import (
     decode,
     get_f,
     get_filename,
+    hbs,
     is_magnet,
     is_supported_file,
     is_url,
@@ -53,6 +54,7 @@ from bot.utils.os_utils import (
     file_exists,
     info,
     pos_in_stm,
+    read_filtered_log_lines,
     read_last_n_lines,
     read_n_to_last_line,
     s_remove,
@@ -60,7 +62,9 @@ from bot.utils.os_utils import (
     safe_resolve_under,
     sanitize_filename,
     size_of,
+    summarize_log_file,
 )
+from bot.utils.ui_utils import expandable_quote, html_escape
 from bot.workers.downloaders.dl_helpers import (
     get_leech_name,
     get_torrent,
@@ -77,29 +81,161 @@ no_fl_spt_msg = "`File is not a video.`"
 not_vid_msg = "`Batches and Non-videos not supported`"
 
 
+def _parse_logs_command(args: str) -> tuple[str, int, str]:
+    """Parse `/logs` arguments into `(mode, count, query)`.
+
+    Supported modes:
+      - `tail`: `-t [N]` or bare integer `N` (default N=30)
+      - `errors`: `-e [N]` / `--errors [N]` (default N=40)
+      - `grep`: `-g <query>` / `--grep <query>` (returns last 30 matches)
+      - `summary`: `-s` / `--summary`
+      - `help`: unrecognized flag
+    """
+    try:
+        tokens = shlex.split(args)
+    except ValueError:
+        tokens = args.split()
+    if not tokens:
+        return "file", 0, ""
+
+    first = tokens[0]
+    low = first.lower()
+    if low in ("-s", "--summary"):
+        return "summary", 0, ""
+    if low in ("-e", "--errors", "--err"):
+        count = 40
+        if len(tokens) > 1 and tokens[1].isdigit():
+            count = max(1, min(300, int(tokens[1])))
+        return "errors", count, ""
+    if low in ("-g", "--grep"):
+        query = " ".join(tokens[1:]).strip()
+        return ("grep", 30, query) if query else ("help", 0, "")
+    if low in ("-t", "--tail"):
+        count = 30
+        if len(tokens) > 1 and tokens[1].isdigit():
+            count = max(1, min(300, int(tokens[1])))
+        return "tail", count, ""
+    if low.startswith("-t") and low[2:].isdigit():
+        return "tail", max(1, min(300, int(low[2:]))), ""
+    if first.isdigit():
+        return "tail", max(1, min(300, int(first))), ""
+    return "help", 0, ""
+
+
+async def _send_log_chunks(event, title_html: str, body: str) -> None:
+    """Send log slices safely split inside `<pre><code>` blocks."""
+    raw = (body or "").strip()
+    if not raw:
+        await reply_message(
+            event,
+            f"{title_html}\n<i>No matching log lines found.</i>",
+            quote=True,
+            parse_mode="html",
+        )
+        return
+
+    chunks: list[str] = []
+    cur: list[str] = []
+    cur_len = 0
+    for line in raw.splitlines():
+        escaped = html_escape(line)
+        step = len(escaped) + 1
+        if cur and cur_len + step > 3400:
+            chunks.append("\n".join(cur))
+            cur = [escaped]
+            cur_len = step
+        else:
+            cur.append(escaped)
+            cur_len += step
+    if cur:
+        chunks.append("\n".join(cur))
+
+    pre_event = event
+    total = len(chunks)
+    for idx, chunk in enumerate(chunks, 1):
+        hdr = f"{title_html}" if total == 1 else f"{title_html} <i>({idx}/{total})</i>"
+        msg_html = f"{hdr}\n<pre><code>{chunk}</code></pre>"
+        pre_event = await reply_message(
+            pre_event,
+            msg_html,
+            quote=True,
+            parse_mode="html",
+        )
+        if idx < total:
+            await asyncio.sleep(1.5)
+
+
 async def getlogs(event, args, client):
     """
-    Upload bots logs in txt format.
-    Or as a message if '-t' *Number is used
-
-    *Number is the line number to begin from in log file except '0'
+    Inspect or upload bot logs:
+      `/logs` -> Upload full log file
+      `/logs -t [N]` -> Last N lines (default 30)
+      `/logs -e [N]` -> Last N warnings / errors / tracebacks (default 40)
+      `/logs -g <query>` -> Search log lines matching <query>
+      `/logs -s` -> Summary statistics & latest issues
     """
     user = event.sender_id
     if not (user_is_dev(user) or user_is_owner(user)):
         return await event.delete()
-    if not args:
+
+    cleaned_args = (args or "").strip()
+    if not cleaned_args:
         return await event.reply(file=log_file_name, force_document=True)
-    arg = get_args("-t", to_parse=args)
-    if arg.t and arg.t.isdigit() and (ind := int(arg.t)):
-        msg = await sync_to_async(read_last_n_lines, log_file_name, max(1, ind - 1))
-        msg = "Nothing Here.\nTry with a higher number" if not msg else msg
-        pre_event = event
-        for smsg in await split_text(msg):
-            smsg = f"```\n{smsg}\n```"
-            pre_event = await reply_message(pre_event, smsg, quote=True)
-            await asyncio.sleep(2)
-    else:
-        return await getlogs(event, None, client)
+
+    mode, count, query = _parse_logs_command(cleaned_args)
+
+    if mode == "summary":
+        st = await sync_to_async(summarize_log_file, log_file_name, 5)
+        if not st.get("exists"):
+            return await reply_message(event, "<b>📄 Log Summary:</b> Log file not found.", quote=True, parse_mode="html")
+        lines = [
+            "<b>📊 Bot Log Summary</b>",
+            f"<b>• File:</b> <code>{html_escape(log_file_name)}</code> ({html_escape(hbs(st['size_bytes']))})",
+            f"<b>• Lines:</b> <code>{st['total_lines']}</code> | <b>INFO:</b> <code>{st['info_count']}</code>",
+            f"<b>• WARN:</b> <code>{st['warning_count']}</code> | <b>ERROR:</b> <code>{st['error_count']}</code> | <b>CRITICAL:</b> <code>{st['critical_count']}</code>",
+        ]
+        recent = st.get("recent_issues") or []
+        if recent:
+            lines.append("")
+            lines.append(f"<b>⚠️ Recent Issues ({len(recent)}):</b>")
+            lines.append(expandable_quote("\n".join(recent)))
+        return await reply_message(event, "\n".join(lines), quote=True, parse_mode="html")
+
+    if mode == "errors":
+        text, total_matches = await sync_to_async(
+            read_filtered_log_lines,
+            log_file_name,
+            mode="errors",
+            limit=count,
+        )
+        hdr = f"<b>🚨 Recent Log Errors/Warnings</b> (showing last ≤{count}, total matched: <code>{total_matches}</code>)"
+        return await _send_log_chunks(event, hdr, text)
+
+    if mode == "grep":
+        text, total_matches = await sync_to_async(
+            read_filtered_log_lines,
+            log_file_name,
+            mode="grep",
+            query=query,
+            limit=count,
+        )
+        hdr = f"<b>🔎 Log Search:</b> <code>{html_escape(query)}</code> (matches: <code>{total_matches}</code>)"
+        return await _send_log_chunks(event, hdr, text)
+
+    if mode == "tail":
+        text = await sync_to_async(read_last_n_lines, log_file_name, count)
+        hdr = f"<b>📄 Tail Logs</b> (last <code>{count}</code> lines)"
+        return await _send_log_chunks(event, hdr, text)
+
+    usage = (
+        "<b>📄 /logs Usage</b>\n"
+        "• <code>/logs</code> — Upload full log file\n"
+        "• <code>/logs -t [N]</code> — Last N lines (default 30)\n"
+        "• <code>/logs -e [N]</code> — Warnings, errors &amp; tracebacks (default 40)\n"
+        "• <code>/logs -g &lt;query&gt;</code> — Filter matching lines\n"
+        "• <code>/logs -s</code> — Log summary &amp; recent issues"
+    )
+    return await reply_message(event, usage, quote=True, parse_mode="html")
 
 
 async def getthumb(event, args, client):

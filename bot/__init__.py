@@ -134,8 +134,15 @@ if os.path.exists(log_file_name):
     with open(log_file_name, "r+") as f_d:
         f_d.truncate(0)
 
+_raw_log_level = str(getattr(conf, "LOG_LEVEL", "INFO") or "INFO").strip().upper()
+_resolved_log_level = getattr(logging, _raw_log_level, logging.INFO)
+if not isinstance(_resolved_log_level, int):
+    _resolved_log_level = logging.INFO
+if getattr(conf, "LOG_VERBOSE", False):
+    _resolved_log_level = logging.DEBUG
+
 logging.basicConfig(
-    level=logging.INFO,
+    level=_resolved_log_level,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     datefmt="%d-%b-%y %H:%M:%S",
     handlers=[
@@ -148,18 +155,30 @@ logging.getLogger("FastTelethon").setLevel(logging.INFO)
 no_verbose = [
     "telethon.client.updates",
     "telethon.client.users",
+    "telethon.network",
     "pyrogram.session.session",
     "pyrogram.session.auth",
     "pyrogram.connection.connection",
+    "pyrogram.connection.transport",
     "wzgram.session.session",
     "wzgram.session.auth",
     "wzgram.connection.connection",
+    "wzgram.connection.transport",
+    "pymongo",
+    "urllib3",
+    "apscheduler",
 ]
-if not conf.DEV:
+if not (conf.DEV or getattr(conf, "LOG_VERBOSE", False)):
     for item in no_verbose:
         logging.getLogger(item).setLevel(logging.WARNING)
-logging.getLogger("urllib3").setLevel(logging.INFO)
+else:
+    logging.getLogger("urllib3").setLevel(logging.INFO)
 LOGS = logging.getLogger(__name__)
+LOGS.setLevel(_resolved_log_level)
+
+from bot.utils.time_utils import validate_display_timezone
+
+conf.DISPLAY_TIMEZONE = validate_display_timezone(getattr(conf, "DISPLAY_TIMEZONE", "Africa/Cairo"))
 
 
 # pause_types

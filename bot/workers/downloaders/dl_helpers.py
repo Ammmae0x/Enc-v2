@@ -18,7 +18,9 @@ from bot.utils.bot_utils import (
 )
 from bot.utils.log_utils import log, logger
 from bot.utils.os_utils import s_remove, safe_join_under
-from bot.utils.tg_gate import tg_gate
+from bot.utils.tg_gate import normalize_parse_mode, tg_gate
+from bot.utils.time_utils import format_eta_value
+from bot.utils.ui_utils import render_transfer_card
 
 _cache_task: asyncio.Task | None = None
 _cache_dl_path: str | None = None
@@ -153,9 +155,9 @@ async def download2(dl, file, message=None, e=None, target_qid=None):
                         ttt = time.time()
                         media_type = str(message.media)
                         if media_type == "MessageMediaType.DOCUMENT":
-                            media_mssg = "`Downloading a file…`\n"
+                            media_mssg = "Downloading a file…"
                         else:
-                            media_mssg = "`Downloading a video…`\n"
+                            media_mssg = "Downloading a video…"
                         res = await pyro.download_media(
                             message=message,
                             file_name=dl,
@@ -414,33 +416,29 @@ async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
                     pass
             speed = current / diff if diff > 0 else 0
             remaining_bytes = max(0, total - current)
-            time_to_completion = (
-                time_formatter(int(remaining_bytes / speed)) if speed > 0 else "0 s"
+            eta_sec = (
+                int(remaining_bytes / speed)
+                if (speed > 0 and total > current)
+                else (0 if total > 0 and current >= total else None)
             )
-            progress = "{0}{1} \n<b>Progress:</b> {2}%\n".format(
-                "".join(
-                    [conf.FINISHED_PROGRESS_STR for i in range(math.floor(percentage / 10))]
-                ),
-                "".join(
-                    [
-                        conf.UN_FINISHED_PROGRESS_STR
-                        for i in range(10 - math.floor(percentage / 10))
-                    ]
-                ),
-                round(percentage, 2),
-            )
-
-            tmp = progress + "{0} of {1}\nSpeed: {2}/s\nETA: {3}\n".format(
-                hbs(current),
-                hbs(total),
-                hbs(speed),
-                time_to_completion if time_to_completion else "0 s",
+            base_eta, eta_clock = format_eta_value(eta_sec)
+            card_text = render_transfer_card(
+                title=f"⬇️ {str(ud_type or 'Downloading…').strip().strip('`*')}",
+                pct=percentage if total > 0 else None,
+                current_str=hbs(current),
+                total_str=hbs(total),
+                speed_str=hbs(speed),
+                eta_base=base_eta,
+                eta_clock=eta_clock,
+                elapsed_str=time_formatter(diff),
             )
             try:
                 if not message.photo:
                     await tg_gate.execute(
                         message.edit_text,
-                        text="{}\n {}".format(ud_type, tmp),
+                        text=card_text,
+                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                        disable_web_page_preview=True,
                         max_wait=0.0 if current != total else 3.0,
                         raise_on_flood=False,
                         max_retries=1,
@@ -449,7 +447,8 @@ async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
                 else:
                     await tg_gate.execute(
                         message.edit_caption,
-                        caption="{}\n {}".format(ud_type, tmp),
+                        caption=card_text,
+                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
                         max_wait=0.0 if current != total else 3.0,
                         raise_on_flood=False,
                         max_retries=1,

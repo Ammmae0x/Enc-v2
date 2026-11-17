@@ -6,18 +6,18 @@ A Telegram bot for automated video encoding with multi-destination upload suppor
 
 ## Features
 
-- FFmpeg-based video encoding with customizable presets (with automatic HW-to-SW startup fallback)
-- Flexible media utilities: highlight sample montage (`/sample`), multi-point CRF benchmark (`/crftest`), range/chapter `/trim` & `/split`, interactive `/tracks` stream picker, and persistent `/history` compression ledger
+- FFmpeg-based video encoding with customizable presets (automatic HW-to-SW startup fallback + automatic Out-of-Memory low-memory retry)
+- Live Telegram HTML progress cards with **12-hour completion clock** (`Ends ~03:05 PM` / `Tomorrow 01:15 AM` in `DISPLAY_TIMEZONE`), `<blockquote expandable>` technical panels, styled action buttons, and native `copy_text` buttons (`/get`, `/mget`, error traces)
+- Safe 60s requester-locked 2-step inline confirmations on destructive commands (`/clean`, `/clear all`, `/nuke`, with `-y` / `--force` override)
+- Flexible media utilities: highlight sample montage (`/sample` + adaptive post-encode `AUTO_SAMPLE`), multi-point CRF benchmark (`/crftest`), range/chapter `/trim` & `/split`, interactive `/tracks` stream picker, and persistent `/history` compression ledger
 - Multi-destination uploads: Telegram, TurboViPlay, or both (`UPLOAD_TARGETS`)
-- Queue management for batch processing (`/queue`, `/top`, `/pause`, `/batch`)
-- AniList integration for anime metadata
-- RSS feed monitoring and auto-processing
-- MediaInfo extraction and caption generation
+- Smart queue & power controls: combined Queue ETA & finish clock (`/queue`, `/status`), `/top`, `/pause`, `/batch`, **Quiet Mode** (`/quiet` 60s pinned live dashboard + batch digest), `/failed` retry/inspect queue, and `DISK_MIN_FREE_GB` workspace guard + `/disk` cleanup panel
+- Tiered structured logging with live error summary and filtered `/logs` (`-t`, `-e`, `-g`, `-s`)
+- AniList integration, RSS feed auto-processing, MediaInfo captioning, and custom pattern renaming
 - Persistent queue, filter, and encode ledger storage (MongoDB or local pickle fallback)
 - Download support: direct links, Telegram files, torrents (aria2/qBittorrent)
-- Custom file renaming with pattern support
 - Forward channel with live status updates
-- Stability features: process group isolation, bounded memory, 48-hour watchdog
+- Stability features: process group isolation, bounded memory, 48-hour watchdog, and active-encode low-disk auto-pause
 
 ## Architecture
 
@@ -184,13 +184,20 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `USE_ANILIST` | bool | True | Enable AniList metadata fetching |
 | `THUMBNAIL` | str | None | URL for default thumbnail |
 
-### Error Reporting
+### Error Reporting, Logging & Display Controls
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
 | `REPORT_FAILED` | bool | True | Enable failure reporting (enables both DL and ENC) |
 | `REPORT_FAILED_DL` | bool | False | Report failed downloads |
 | `REPORT_FAILED_ENC` | bool | False | Report failed encodes |
+| `LOG_LEVEL` | str | `INFO` | Bot logging level (`INFO`, `DEBUG`, `WARNING`, `ERROR`) |
+| `LOG_VERBOSE` | bool | False | Enable verbose third-party MTProto/HTTP library logs |
+| `DISPLAY_TIMEZONE` | str | `Africa/Cairo` | IANA timezone for local 12-hour completion clocks (`Ends ~03:05 PM`) |
+| `SHOW_FINISH_CLOCK` | bool | True | Append predicted finish clock to progress & queue ETAs |
+| `DISK_MIN_FREE_GB` | float | `2.0` | Minimum free disk space (GB) before pausing pre-download & active FFmpeg (`0` disables) |
+| `QUIET_MODE` | bool | False | Suppress per-file progress/upload cards and post a single batch digest |
+| `QUIET_DASHBOARD` | bool | True | Pin and refresh a single live Quiet Mode summary message (`<= 1` edit / 60s) |
 
 ### Telegram API
 
@@ -298,12 +305,13 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | `/qbleech` | `/ql` | Queue magnet/torrent via qBittorrent |
 | `/select` | `/s` | Select files in an active batch preview |
 | `/list` | `!list` | List all files and indices inside a magnet/torrent |
-| `/queue` | `!queue` | List queue or edit (`-e`), promote (`-f`), parse (`-p`) |
+| `/queue` | `!queue` | List queue (with Queue ETA & Finish Clock) or edit (`-e`), promote (`-f`), parse (`-p`) |
 | `/top` | `!top` | Promote pending queue index `N` to run next (pos 1) |
 | `/batch` | `/gb` | View or trigger live preview for queued batches |
 | `/pause` | `/lock` | Pause/unpause bot encoding globally (`0` = indefinite, `off` = resume) |
-| `/clear` | — | Remove specific queue index, range (`1-3`), or `all` |
-| `/clean` | `/cancelall` | Cancel active encodes and clean temp/aria2/qbit files |
+| `/failed` | — | Inspect failed encode jobs (`retry` / `clear` subcommands & inline **Retry All** button) |
+| `/clear` | — | Remove specific queue index, range (`1-3`), or `all` (60s confirm unless `-y` / `--force`) |
+| `/clean` | `/cancelall` | Cancel active encodes and clean temp/aria2/qbit files (60s confirm unless `-y` / `--force`) |
 
 *(Auto video/document ingestion in PM or enabled groups is also handled automatically `@pyro`.)*
 
@@ -328,10 +336,10 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 
 | Command | Aliases | Description |
 |---------|---------|-------------|
-| `/get` | — | Display active FFmpeg encoding preset (`-2`, `-3`, `-4` for multi-pass) |
+| `/get` | — | Display active FFmpeg encoding preset (`-2`, `-3`, `-4` for multi-pass) with `copy_text` button |
 | `/set` | — | Set custom FFmpeg encoding command (`-2`..`-4` for multi-pass) |
 | `/reset` | — | Reset active FFmpeg command back to env default |
-| `/mget` | — | View currently configured post-encode `mux_args` |
+| `/mget` | — | View currently configured post-encode `mux_args` with `copy_text` button |
 | `/mset` | — | Set custom post-encode muxing args, or `/mset reset` to reset/unset (no `/mreset` command exists) |
 | `/setrename` | — | Configure, check (`-c`), delete (`-d`), or reset (`-r`) custom rename format |
 | `/name` | — | Add anime name filter rule (`match\|replace\|cap\|banner`) |
@@ -352,15 +360,17 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | `/airing` | — | Fetch next episode airing schedule via AniList |
 | `/start` | `/help` | Start bot overview and interactive help/commands panel |
 | `/ping` | — | Measure bot response latency |
-| `/status` | — | View CPU, RAM, disk, swap, network, uptime & git commit |
+| `/status` | — | View CPU, RAM, disk, swap, network, uptime, git commit & Queue Total ETA |
+| `/disk` | — | Interactive workspace disk usage breakdown & safe temp / idle cleanup |
+| `/quiet` | — | Toggle Quiet Mode & 60s pinned live dashboard (`on`/`off`/`status`/`dashboard on\|off`) |
 | `/v` | — | Manage filename versioning tags (`v2`, `v3`, etc.) |
 | `/groupenc` | — | Toggle encoding & thumbnail saving inside groups |
 | `/permit` | — | Grant temporary bot access to user or chat |
 | `/unpermit` | — | Revoke temporary access |
-| `/logs` | — | Upload `Logs.txt` or inspect tail lines (`-t N`) |
+| `/logs` | — | Upload `Logs.txt` or filter live (`-t [N]`, `-e [N]`, `-g <pattern>`, `-s` summary) |
 | `/restart` | — | Clean workers and restart bot process safely |
 | `/update` | (`@pyro`) | Pull latest git updates and restart bot |
-| `/nuke` | — | Force-terminate bot, torrents, and temp directories |
+| `/nuke` | — | Force-terminate bot, torrents, and temp directories (60s confirm unless `-y` / `--force`) |
 
 ## TurboViPlay Configuration Details
 

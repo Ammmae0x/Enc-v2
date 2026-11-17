@@ -1,3 +1,4 @@
+import copy
 import os
 from os.path import split as path_split
 from os.path import splitext as split_ext
@@ -37,7 +38,9 @@ from bot.utils.track_utils import (
 from bot.workers.encoders.encode import (
     Encoder as encoder,
     _classify_stderr,
+    build_low_memory_command,
     detect_hw_encoder_failure,
+    detect_oom_failure,
     maybe_prepare_smart_remux,
     rewrite_hw_to_sw_command,
 )
@@ -54,6 +57,7 @@ from bot.utils.msg_utils import (
 )
 from bot.utils.os_utils import (
     file_exists,
+    get_disk_guard_status,
     get_file_duration,
     info,
     pos_in_stm,
@@ -63,10 +67,10 @@ from bot.utils.os_utils import (
     validate_input_file,
     validate_output_file,
 )
-from bot.utils.tg_gate import tg_gate
+from bot.utils.tg_gate import normalize_parse_mode, tg_gate
+from bot.utils.ui_utils import expandable_quote, html_escape, ui_button
 from bot.workers.downloaders.dl_helpers import cache_dl, cancel_prefetch, clear_self_cache
 from bot.workers.downloaders.download import Downloader as downloader
-from bot.workers.encoders.encode import Encoder as encoder, _classify_stderr
 from bot.workers.uploaders.dump import dumpdl
 from bot.workers.uploaders.coordinator import upload_to_all, UploadStageResult
 
@@ -620,6 +624,203 @@ def skip(queue_id, force=False):
             queue.pop(str(queue_id), None)
     except Exception:
         pass
+    try:
+        meta_map = getattr(_bot, "queue_meta", None)
+        if isinstance(meta_map, dict):
+            meta_map.pop(queue_id, None)
+    except Exception:
+        pass
+
+
+_MAX_FAILED_JOBS = 50
+
+
+def _record_failed_job(
+    queue_id: Any,
+    name: str,
+    reason: str,
+    *,
+    job_val: Any = None,
+    err_type: str = "ERROR",
+) -> None:
+    """Record a failed job entry in `_bot.failed_jobs` for `/failed` inspection and retry."""
+    failed_list = getattr(_bot, "failed_jobs", None)
+    if not isinstance(failed_list, list):
+        failed_list = []
+        _bot.failed_jobs = failed_list
+
+    # Replace existing entry for same queue_id cleanly
+    failed_list[:] = [item for item in failed_list if item.get("queue_id") != queue_id]
+
+    snapshot = None
+    if isinstance(job_val, (list, tuple)) and len(job_val) >= 3:
+        try:
+            u_id = job_val[1][0] if isinstance(job_val[1], (list, tuple)) and job_val[1] else None
+            snapshot = [job_val[0], (u_id, None), copy.deepcopy(job_val[2])]
+        except Exception:
+            snapshot = None
+
+    failed_list.append(
+        {
+            "queue_id": queue_id,
+            "name": str(name or "unknown"),
+            "reason": str(reason or "Unknown failure")[:240],
+            "err_type": str(err_type or "ERROR"),
+            "timestamp": time.time(),
+            "job_entry": snapshot,
+        }
+    )
+    if len(failed_list) > _MAX_FAILED_JOBS:
+        del failed_list[: len(failed_list) - _MAX_FAILED_JOBS]
+
+
+def _is_quiet_mode() -> bool:
+    return bool(getattr(_bot, "quiet_mode", getattr(conf, "QUIET_MODE", False)))
+
+
+def _ensure_quiet_stats() -> dict[str, Any]:
+    st = getattr(_bot, "quiet_stats", None)
+    if not isinstance(st, dict):
+        st = {
+            "ok": 0,
+            "failed": 0,
+            "saved_bytes": 0,
+            "started_at": None,
+            "dashboard_msg": None,
+            "last_dash_edit": 0.0,
+        }
+        _bot.quiet_stats = st
+    return st
+
+
+def _record_quiet_job_outcome(*, ok: bool, saved_bytes: int = 0) -> None:
+    if not _is_quiet_mode():
+        return
+    st = _ensure_quiet_stats()
+    if st.get("started_at") is None:
+        st["started_at"] = time.time()
+    if ok:
+        st["ok"] = int(st.get("ok") or 0) + 1
+        st["saved_bytes"] = int(st.get("saved_bytes") or 0) + max(0, int(saved_bytes or 0))
+    else:
+        st["failed"] = int(st.get("failed") or 0) + 1
+
+
+async def _update_quiet_dashboard(
+    chat_id: Any,
+    *,
+    active_name: str,
+    stage: str,
+    force: bool = False,
+) -> None:
+    """Create or update the single pinned Quiet Mode batch dashboard (<= 1 edit per 60s)."""
+    if not _is_quiet_mode() or not getattr(_bot, "quiet_dashboard", True) or not chat_id:
+        return
+    st = _ensure_quiet_stats()
+    if st.get("started_at") is None:
+        st["started_at"] = time.time()
+    now_mono = time.monotonic()
+    dash_msg = st.get("dashboard_msg")
+    if dash_msg is not None and not force and (now_mono - float(st.get("last_dash_edit") or 0.0)) < 60.0:
+        return
+
+    from bot.utils.queue_utils import estimate_queue_totals
+
+    q_map = get_queue()
+    q_tot = estimate_queue_totals(q_map)
+    q_pref = "~" if q_tot["approx"] else ""
+    text = (
+        f"<b>🤫 Quiet Mode Live Dashboard</b>\n\n"
+        f"<b>• Active Job:</b> <code>{html_escape(active_name)}</code> (<i>{html_escape(stage)}</i>)\n"
+        f"<b>• Remaining Queue:</b> <code>{len(q_map)}</code> | "
+        f"<b>ETA:</b> <code>{q_pref}{html_escape(q_tot['eta_str'])}</code> (~<code>{html_escape(q_tot['finish_clock'])}</code>)\n"
+        f"<b>• Session Progress:</b> <code>✅ {st.get('ok', 0)}</code> | "
+        f"<code>❌ {st.get('failed', 0)}</code> | "
+        f"<b>Saved:</b> <code>{html_escape(hbs(st.get('saved_bytes', 0)))}</code>"
+    )
+    try:
+        if dash_msg is None:
+            sent = await tg_gate.execute(
+                tele.send_message,
+                chat_id,
+                text,
+                parse_mode="html",
+                max_retries=1,
+                max_wait=3.0,
+                raise_on_flood=False,
+            )
+            if sent is not None:
+                st["dashboard_msg"] = sent
+                st["last_dash_edit"] = now_mono
+                try:
+                    if hasattr(sent, "pin"):
+                        await tg_gate.execute(sent.pin, notify=False, max_retries=1, raise_on_flood=False)
+                except Exception:
+                    pass
+        else:
+            res = await edit_message(
+                dash_msg,
+                text,
+                force=True,
+                min_interval=0.0,
+                max_wait=2.0,
+                parse_mode="html",
+            )
+            if res is not None:
+                st["last_dash_edit"] = now_mono
+    except Exception:
+        pass
+
+
+async def _maybe_send_quiet_digest(chat_id: Any) -> None:
+    """Send a single Quiet Mode session summary digest once the queue drains empty."""
+    if not _is_quiet_mode() or not chat_id:
+        return
+    if get_queue():
+        return
+    st = _ensure_quiet_stats()
+    ok_cnt = int(st.get("ok") or 0)
+    fail_cnt = int(st.get("failed") or 0)
+    if ok_cnt == 0 and fail_cnt == 0:
+        return
+
+    elapsed_str = tf(max(0.0, time.time() - float(st.get("started_at") or time.time())))
+    saved_str = hbs(int(st.get("saved_bytes") or 0))
+    digest_html = (
+        f"<b>📊 Quiet Mode Batch Digest</b>\n\n"
+        f"• <b>Completed:</b> <code>{ok_cnt}</code> | <b>Failed:</b> <code>{fail_cnt}</code>\n"
+        f"• <b>Net Space Saved:</b> <code>{html_escape(saved_str)}</code>\n"
+        f"• <b>Batch Runtime:</b> <code>{html_escape(elapsed_str)}</code>"
+    )
+    btns = [[ui_button("📜 View Failed Jobs", data="fail_list", style="primary")]] if fail_cnt > 0 else None
+    dash_msg = st.get("dashboard_msg")
+    try:
+        if dash_msg is not None and hasattr(dash_msg, "unpin"):
+            try:
+                await tg_gate.execute(dash_msg.unpin, max_retries=1, raise_on_flood=False)
+            except Exception:
+                pass
+        from bot.utils.msg_utils import convert_buttons_to_telethon
+
+        tele_btns = convert_buttons_to_telethon(btns) if btns else None
+        await tg_gate.execute(
+            tele.send_message,
+            chat_id,
+            digest_html,
+            buttons=tele_btns,
+            parse_mode="html",
+            max_retries=1,
+            max_wait=3.0,
+            raise_on_flood=False,
+        )
+    except Exception:
+        pass
+    st["ok"] = 0
+    st["failed"] = 0
+    st["saved_bytes"] = 0
+    st["started_at"] = None
+    st["dashboard_msg"] = None
+    st["last_dash_edit"] = 0.0
 
 
 def get_next_processable_job(queue):
@@ -750,6 +951,57 @@ async def execute_encode_with_fallback(
                     LOGS.warning(f"[thing] Fallback encoder callback UI error (non-fatal): {e}")
                 stdout, stderr = await encode.await_completion()
 
+    oom_fallback_used = False
+    if (
+        encode.process
+        and encode.process.returncode != 0
+        and not encode.is_cancelled
+    ):
+        stderr_text = (
+            encode.get_stderr_text()
+            if hasattr(encode, "get_stderr_text")
+            else stderr.decode("utf-8", errors="replace")
+        )
+        if detect_oom_failure(encode.process.returncode, stderr_text):
+            oom_cmd, oom_changed, oom_note = build_low_memory_command(final_cmd)
+            if oom_changed:
+                LOGS.warning(
+                    f"[thing] FFmpeg OOM/SIGKILL detected (rc={encode.process.returncode}); "
+                    f"retrying once with low-memory profile ({oom_note})."
+                )
+                s_remove(out)
+                oom_notice = (
+                    f"<b>⚠️ Out-of-Memory (exit <code>{encode.process.returncode}</code>) detected.</b>\n"
+                    f"🔄 <b>Retrying with reduced memory settings</b> (<code>{html_escape(oom_note)}</code>)…"
+                )
+                for target_msg in (msg_t, op):
+                    if target_msg:
+                        try:
+                            await tg_gate.safe_edit_message(
+                                target_msg,
+                                oom_notice,
+                                force=True,
+                                max_wait=2.0,
+                                raise_on_flood=False,
+                                priority=tg_gate.PRIORITY_HIGH,
+                                parse_mode="html",
+                            )
+                        except Exception:
+                            pass
+                oom_fallback_used = True
+                final_cmd = oom_cmd
+                encode = encoder(enc_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
+                await encode.start(oom_cmd)
+                try:
+                    await encode.callback(dl, out, msg_t, sender_id, stime=stime)
+                except Exception as e:
+                    LOGS.warning(f"[thing] OOM-retry encoder callback UI error (non-fatal): {e}")
+                stdout, stderr = await encode.await_completion()
+
+    try:
+        setattr(encode, "_oom_fallback_used", oom_fallback_used)
+    except Exception:
+        pass
     return encode, stdout, stderr, final_cmd, hw_fallback_used
 
 
@@ -856,8 +1108,44 @@ async def thing():
                 await asyncio.sleep(2)
                 return
 
-        msg_p = await tg_gate.send_status_message(chat_id, message, "`Waiting for download handler…`")
-        msg_t = msg_p
+        # Pre-download disk-space guard (keeps job safely queued & pauses bot cleanly)
+        min_free_gb = float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
+        if min_free_gb > 0:
+            try:
+                d_guard = get_disk_guard_status(min_free_gb=min_free_gb)
+                if not d_guard["ok"]:
+                    LOGS.critical(
+                        f"[thing] Disk-Space Guard triggered: free={d_guard['free_gb']:.2f} GB < "
+                        f"min={min_free_gb:.2f} GB. Pausing bot and preserving job {queue_id}."
+                    )
+                    keep_ejob_state = False
+                    alert_html = (
+                        f"🚨 <b>Low Disk Space Guard Triggered!</b>\n"
+                        f"Free space: <code>{d_guard['free_gb']:.2f} GB</code> "
+                        f"(minimum required: <code>{min_free_gb:.2f} GB</code>)\n\n"
+                        f"Job <code>{html_escape(name)}</code> was preserved in the queue and bot encoding is paused.\n"
+                        f"Use <code>/disk</code> to clean workspace space, then run <code>/pause off</code>."
+                    )
+                    try:
+                        l_msg = await bc_msg(alert_html)
+                    except Exception:
+                        l_msg = []
+                    try:
+                        entime.pause_indefinitely(l_msg)
+                    except Exception:
+                        pass
+                    return
+            except Exception as _dg_exc:
+                LOGS.warning(f"[thing] Disk guard check failed (continuing): {_dg_exc}")
+
+        quiet_mode = _is_quiet_mode()
+        if quiet_mode:
+            msg_p = None
+            msg_t = None
+            await _update_quiet_dashboard(chat_id, active_name=name, stage="Downloading", force=False)
+        else:
+            msg_p = await tg_gate.send_status_message(chat_id, message, "`Waiting for download handler…`")
+            msg_t = msg_p
 
         # Extract canonical chat and message identifiers across Pyrogram, wzgram, and Telethon
         if msg_p:
@@ -978,6 +1266,15 @@ async def thing():
                     except Exception:
                         pass
             if not downloaded or download.is_cancelled:
+                if not download.is_cancelled:
+                    _record_failed_job(
+                        queue_id,
+                        name,
+                        getattr(download, "download_error", None) or "Download failed or empty file",
+                        job_val=job_val,
+                        err_type="DOWNLOAD",
+                    )
+                    _record_quiet_job_outcome(ok=False)
                 skip(queue_id, force=True)
                 mark_file_as_done(einfo.select, queue_id)
                 await save2db()
@@ -1080,7 +1377,7 @@ async def thing():
                     await tg_gate.execute(op.reply, "#" + c_n, max_retries=1, max_wait=3.0, raise_on_flood=False)
                 except Exception:
                     pass
-            if msg_p and log_channel == chat_id:
+            if msg_p and log_channel == chat_id and not quiet_mode:
                 try:
                     await tg_gate.execute(msg_p.reply, "#" + c_n, max_retries=1, max_wait=3.0, raise_on_flood=False)
                 except Exception:
@@ -1131,6 +1428,14 @@ async def thing():
                     )
             except Exception:
                 pass
+            _record_failed_job(
+                queue_id,
+                name,
+                val_err or "Input validation failed",
+                job_val=job_val,
+                err_type="INPUT_INVALID",
+            )
+            _record_quiet_job_outcome(ok=False)
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
@@ -1139,6 +1444,8 @@ async def thing():
 
         # Capture input duration for output validation later
         input_duration = await get_file_duration(dl)
+        if quiet_mode:
+            await _update_quiet_dashboard(chat_id, active_name=name, stage="Encoding", force=False)
 
         cmd = _build_ffmpeg_exec(ffmpeg_tmpl, dl, out, ep_info=_ep_meta, metadata=_file_meta)
         map_override = peek_effective_job_map(queue_id)
@@ -1192,6 +1499,15 @@ async def thing():
                 f"input={dl} | output={out} | cmd_prefix={exe_prefix}"
             )
             s_remove(out)
+            if not encode.is_cancelled:
+                _record_failed_job(
+                    queue_id,
+                    name,
+                    err_detail or f"FFmpeg exited with code {encode.process.returncode}",
+                    job_val=job_val,
+                    err_type=err_type or "ENCODE",
+                )
+                _record_quiet_job_outcome(ok=False)
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             e_cancel().pop(_id) if e_cancel().get(_id) else None
@@ -1230,6 +1546,14 @@ async def thing():
             except Exception:
                 pass
             s_remove(out)
+            _record_failed_job(
+                queue_id,
+                name,
+                out_err or "Output validation failed",
+                job_val=job_val,
+                err_type="OUTPUT_INVALID",
+            )
+            _record_quiet_job_outcome(ok=False)
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
@@ -1351,6 +1675,14 @@ async def thing():
             except Exception:
                 pass
             s_remove(out)
+            _record_failed_job(
+                queue_id,
+                name,
+                out_err or "Output validation failed",
+                job_val=job_val,
+                err_type="OUTPUT_INVALID",
+            )
+            _record_quiet_job_outcome(ok=False)
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
@@ -1380,6 +1712,8 @@ async def thing():
                 )
             except Exception:
                 pass
+        elif quiet_mode:
+            await _update_quiet_dashboard(chat_id, active_name=name, stage="Uploading", force=False)
         await edit_message(op, f"`Uploading…` `{out}`", force=True, min_interval=0.0) if op else None
 
         # --- Multi-destination upload via coordinator ---
@@ -1490,6 +1824,14 @@ async def thing():
                 await save2db("batches")
                 return
             LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
+            _record_failed_job(
+                queue_id,
+                name,
+                _err_detail or "Upload failed",
+                job_val=job_val,
+                err_type="UPLOAD",
+            )
+            _record_quiet_job_outcome(ok=False)
             try:
                 if msg_p:
                     await edit_message(
@@ -1544,12 +1886,15 @@ async def thing():
         out_s = size_of(out)
         pe = 100 - ((out_s / org_s) * 100)
         per = str(f"{pe:.2f}") + "%"
-        mux_msg = f"Muxed in `{mtime}`\n" if mux_args else str()
-        mode_note = ""
+        mux_msg = f"Muxed in {mtime}\n" if mux_args else ""
+        oom_fallback_used = bool(getattr(encode, "_oom_fallback_used", False))
+        detail_notes: list[str] = []
         if smart_remuxed:
-            mode_note += f"\n⚡ **Mode:** `Smart Remuxed ({smart_remux_note})`"
+            detail_notes.append(f"⚡ Mode: Smart Remuxed ({smart_remux_note})")
         if hw_fallback_used:
-            mode_note += "\n🔄 **Fallback:** `Software Encoder Retry`"
+            detail_notes.append("🔄 Fallback: Software Encoder Retry")
+        if oom_fallback_used:
+            detail_notes.append("🧠 Fallback: Low-Memory OOM Retry")
 
         try:
             await record_encode_history(
@@ -1558,10 +1903,15 @@ async def thing():
                 output_bytes=out_s,
                 elapsed_s=max(0.0, eet - _set),
                 remuxed=smart_remuxed,
-                fallback=hw_fallback_used,
+                fallback=bool(hw_fallback_used or oom_fallback_used),
+                media_seconds=float(input_duration or 0.0),
+                dl_seconds=max(0.0, edt - sdt),
+                up_seconds=max(0.0, eut - sut),
             )
         except Exception as _hist_exc:
             LOGS.warning(f"[thing] Failed to record encode history: {_hist_exc}")
+
+        _record_quiet_job_outcome(ok=True, saved_bytes=max(0, org_s - out_s))
 
         text = str()
         mi = ejob.sminfo = await info(dl) if not ejob.sminfo else ejob.sminfo
@@ -1691,7 +2041,7 @@ async def thing():
                     if _sample_dir:
                         s_remove(_sample_dir, folders=True)
 
-            if file_exists(out):
+            if file_exists(out) and not quiet_mode:
                 if getattr(_bot, "auto_sample", conf.AUTO_SAMPLE):
                     await asyncio.gather(_run_gallery(), _run_auto_sample())
                 else:
@@ -1703,83 +2053,105 @@ async def thing():
             )
 
         # Build upload stats (Turbo info if available)
-        remote_info = ""
         if upload_stage.turbo and upload_stage.turbo.success:
             _ti = upload_stage.turbo
-            turbo_stats = [f"Status: `{_ti.state}`"]
+            detail_notes.append(f"TurboViPlay Status: {_ti.state}")
             if _ti.video_id:
-                turbo_stats.append(f"video_id: `{_ti.video_id}`")
-            remote_info += f"\n\n**TurboViPlay:**\n" + "\n".join(turbo_stats)
+                detail_notes.append(f"TurboViPlay video_id: {_ti.video_id}")
         elif upload_stage.turbo and not upload_stage.turbo.success:
             _ti = upload_stage.turbo
             _err_txt = _ti.error or "Upload failed"
-            remote_info += f"\n\n**TurboViPlay:** ❌ `{_ti.state}` (`{_err_txt}`)"
+            detail_notes.append(f"TurboViPlay: ❌ {_ti.state} ({_err_txt})")
 
-        text += f"**Source:** `[{rlsgrp}]`"
+        dl_verb = "Cached" if einfo.cached_dl else "Downloaded"
+        phase_lines = [
+            f"• {dl_verb} in {dtime}",
+            f"• Encoded in {etime}",
+        ]
+        if mux_msg:
+            phase_lines.append(f"• {mux_msg.strip()}")
+        phase_lines.append(f"• Uploaded in {utime}")
+        phase_lines.extend(detail_notes)
+        stats_html = (
+            f"<b>✅ Encode Complete</b>\n"
+            f"<code>{html_escape(path_split(out)[1] if out else name)}</code>\n\n"
+            f"<b>📦 Original:</b> <code>{html_escape(hbs(org_s))}</code> → "
+            f"<b>Encoded:</b> <code>{html_escape(hbs(out_s))}</code> (<code>{html_escape(per)}</code> saved)\n"
+            f"{expandable_quote(phase_lines)}"
+        )
+
+        mi_html = f"<b>🏷 Source:</b> <code>[{html_escape(rlsgrp)}]</code>"
         if mi:
-            text += f"\n\nMediainfo: **[(Source)]({mi})**"
-        if up:
-            try:
-                mi_msg = await tg_gate.execute(
-                    up.reply,
-                    text,
-                    disable_web_page_preview=True,
-                    quote=True,
-                    max_retries=2,
-                )
-                if mi_msg and op:
-                    try:
-                        await tg_gate.execute(
-                            mi_msg.copy,
-                            chat_id=log_channel,
-                            priority=tg_gate.PRIORITY_NORMAL,
-                            max_retries=2,
-                        )
-                    except Exception:
-                        pass
-            except Exception:
-                pass
+            mi_html += f'\n\n<b>📊 MediaInfo:</b> <a href="{html_escape(mi)}">View Report</a>'
 
-            try:
-                st_msg = await tg_gate.execute(
-                    up.reply,
-                    f"**Encode Stats:**\n\nOriginal Size: "
-                    f"`{hbs(org_s)}`\nEncoded Size: `{hbs(out_s)}`\n"
-                    f"Encoded Percentage: `{per}`\n\n"
-                    f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
-                    f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{mode_note}{remote_info}",
-                    disable_web_page_preview=True,
-                    quote=True,
-                    max_retries=2,
-                )
-                if st_msg and op:
-                    try:
-                        await tg_gate.execute(
-                            st_msg.copy,
-                            chat_id=log_channel,
-                            priority=tg_gate.PRIORITY_NORMAL,
-                            max_retries=2,
-                        )
-                    except Exception:
-                        pass
-            except Exception:
-                pass
+        if up:
+            if not quiet_mode:
+                try:
+                    mi_msg = await tg_gate.execute(
+                        up.reply,
+                        mi_html,
+                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                        disable_web_page_preview=True,
+                        quote=True,
+                        max_retries=2,
+                    )
+                    if mi_msg and op:
+                        try:
+                            await tg_gate.execute(
+                                mi_msg.copy,
+                                chat_id=log_channel,
+                                priority=tg_gate.PRIORITY_NORMAL,
+                                max_retries=2,
+                            )
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+
+                try:
+                    st_msg = await tg_gate.execute(
+                        up.reply,
+                        stats_html,
+                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                        disable_web_page_preview=True,
+                        quote=True,
+                        max_retries=2,
+                    )
+                    if st_msg and op:
+                        try:
+                            await tg_gate.execute(
+                                st_msg.copy,
+                                chat_id=log_channel,
+                                priority=tg_gate.PRIORITY_NORMAL,
+                                max_retries=2,
+                            )
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            elif op:
+                try:
+                    await tg_gate.execute(
+                        op.reply,
+                        stats_html,
+                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                        disable_web_page_preview=True,
+                        max_retries=2,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                    )
+                except Exception:
+                    pass
             if forward_task:
                 await forward_task
         else:
             # Remote-only mode: log stats to LOG_CHANNEL via op if available
             if op:
                 try:
-                    _stats_text = (
-                        f"**Encode Stats:**\n\nOriginal Size: `{hbs(org_s)}`\n"
-                        f"Encoded Size: `{hbs(out_s)}`\n"
-                        f"Encoded Percentage: `{per}`\n\n"
-                        f"{'Cached' if einfo.cached_dl else 'Downloaded'} in `{dtime}`\n"
-                        f"Encoded in `{etime}`\n{mux_msg}Uploaded in `{utime}`{mode_note}{remote_info}"
-                    )
                     await tg_gate.execute(
                         op.reply,
-                        _stats_text,
+                        stats_html,
+                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
                         disable_web_page_preview=True,
                         max_retries=2,
                         max_wait=5.0,
@@ -1921,6 +2293,16 @@ async def thing():
                 LOGS.error(f"[thing] Traceback: {_tb_str}")
                 try:
                     if _q_id is not None:
+                        _q_entry = get_queue().get(_q_id)
+                        _j_name = _q_entry[0] if isinstance(_q_entry, (list, tuple)) and _q_entry else str(_q_id)
+                        _record_failed_job(
+                            _q_id,
+                            _j_name,
+                            f"{type(_exc).__name__}: {_exc}",
+                            job_val=_q_entry,
+                            err_type=type(_exc).__name__,
+                        )
+                        _record_quiet_job_outcome(ok=False)
                         skip(_q_id, force=True)
                     if einfo.select is not None:
                         mark_file_as_done(einfo.select, _q_id)
@@ -1984,4 +2366,8 @@ async def thing():
             clear_job_map_override(queue_id)
         if not keep_ejob_state:
             ejob.reset(force=True)
+        if _is_quiet_mode() and queue_id is not None:
+            _digest_chat = queue_id[0] if isinstance(queue_id, tuple) and queue_id else None
+            if _digest_chat is not None:
+                await _maybe_send_quiet_digest(_digest_chat)
         await asyncio.sleep(5)

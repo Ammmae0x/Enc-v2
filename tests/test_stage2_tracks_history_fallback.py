@@ -181,7 +181,7 @@ async def test_encode_history_persistence_and_commands(tmp_path, monkeypatch):
     assert len(_bot.encode_history["records"]) == 2
 
     rep = history_utils.format_history_report(limit=10)
-    assert "Completed Jobs:** `2`" in rep
+    assert "<b>Completed Jobs:</b> <code>2</code>" in rep
     assert "60.0%" in rep
     assert "⚡Remux" in rep
     assert "🔄SW" in rep

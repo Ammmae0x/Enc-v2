@@ -34,9 +34,11 @@ from bot.utils.bot_utils import (
     track_background_task,
     video_mimetype,
 )
+from bot.utils.callback_protocol import build_confirm_keyboard, create_confirmation_token
 from bot.utils.db_utils import save2db
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
+    edit_message,
     extract_chat_id,
     get_args,
     msg_sleep_delete,
@@ -48,6 +50,7 @@ from bot.utils.msg_utils import (
 )
 from bot.utils.queue_utils import get_queue_msg, q_dup_check, queue_status
 from bot.utils.tg_gate import tg_gate
+from bot.utils.ui_utils import expandable_quote, html_escape
 from bot.workers.downloaders.dl_helpers import get_leech_name, get_torrent
 
 str_esc = string_escape
@@ -152,6 +155,8 @@ async def listqueue(event, args, client, deletable=True):
                 buttons=button,
                 min_interval=conf.TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL,
                 priority=tg_gate.PRIORITY_LOW,
+                parse_mode="html",
+                disable_preview=True,
             )
             await asyncio.sleep(15)
         except errors.rpcerrorlist.MessageNotModifiedError:
@@ -422,6 +427,12 @@ async def enleech(event, args: str, client, direct=False):
                         ]
                     }
                 )
+                try:
+                    sz_val = getattr(file, "size", 0) or 0
+                    if sz_val:
+                        _bot.queue_meta[(chat_id, event.id)] = {"size_bytes": int(sz_val)}
+                except Exception:
+                    pass
         if already_in_queue:
             return await event.reply(
                 "**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**"
@@ -922,6 +933,17 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                         ]
                     }
                 )
+                try:
+                    m_obj = getattr(message, "video", None) or getattr(message, "document", None)
+                    dur_val = getattr(m_obj, "duration", 0) if m_obj is not None else 0
+                    sz_val = getattr(m_obj, "file_size", 0) if m_obj is not None else 0
+                    if dur_val or sz_val:
+                        _bot.queue_meta[(chat_id, message.id)] = {
+                            "media_seconds": float(dur_val or 0),
+                            "size_bytes": int(sz_val or 0),
+                        }
+                except Exception:
+                    pass
                 queue_pos = len(queue) - 1
 
         if not is_duplicate:
@@ -1048,6 +1070,45 @@ async def clearqueue(event, args, client):
             return target_key == list(q_map.keys())[0]
         return False
 
+    async def _execute_clear_all(actor_id: int) -> tuple[str, int]:
+        cleared_lines: list[str] = []
+        cleared_keys = []
+        async with queue_lock:
+            for key, idx_n in zip(list(queue.keys()), itertools.count(start=1)):
+                val = queue.get(key)
+                if not val:
+                    continue
+                if _is_active_protected(queue, key):
+                    continue
+                adder = val[1][0]
+                if not user_is_owner(actor_id) and actor_id != adder:
+                    continue
+                cleared_lines.append(f"{idx_n}. {val[0]}")
+                queue.pop(key, None)
+                cleared_keys.append(key)
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+        for key in cleared_keys:
+            _bot.queue_meta.pop(key, None)
+            cancel_prefetch(target_qid=key)
+            await clean_batch(key=key)
+        await save2db()
+        await save2db("batches")
+        if not cleared_lines:
+            return "<b>ℹ️ Nothing was cleared</b> (only active or unowned jobs remained).", 0
+        summary = f"<b>🧹 Cleared <code>{len(cleared_lines)}</code> job(s) from queue:</b>\n"
+        if len(cleared_lines) > 5:
+            summary += expandable_quote("\n".join(cleared_lines))
+        else:
+            summary += "\n".join(f"• <code>{html_escape(line)}</code>" for line in cleared_lines)
+        return summary, len(cleared_lines)
+
+    raw_tokens = str(args or "").split()
+    force_confirm = any(t.lower() in ("-y", "--yes", "--force") for t in raw_tokens)
+    clean_args = " ".join(t for t in raw_tokens if t.lower() not in ("-y", "--yes", "--force")).strip()
+    if not clean_args:
+        return await event.reply(f"`{clearqueue.__doc__}`")
+    args = clean_args
+
     async with queue_lock:
         q_len = len(queue)
     if q_len == 0:
@@ -1069,6 +1130,7 @@ async def clearqueue(event, args, client):
                     "You didn't add this to queue so you can't remove it!"
                 )
             queue.pop(key, None)
+            _bot.queue_meta.pop(key, None)
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
         cancel_prefetch(target_qid=key)
         await clean_batch(key=key)
@@ -1101,6 +1163,7 @@ async def clearqueue(event, args, client):
                 cleared_keys.append(key)
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
         for key in cleared_keys:
+            _bot.queue_meta.pop(key, None)
             cancel_prefetch(target_qid=key)
             await clean_batch(key=key)
         if not reply:
@@ -1111,28 +1174,38 @@ async def clearqueue(event, args, client):
             reply += "\n_(Skipped active running job.)_"
         msg = await event.reply(btch_clr_msg + reply)
     elif args.casefold() == "all":
-        reply = str()
-        cleared_keys = []
-        async with queue_lock:
-            for key, i in zip(list(queue.keys()), itertools.count(start=1)):
-                val = queue.get(key)
-                if not val:
-                    continue
-                if _is_active_protected(queue, key):
-                    continue
-                adder = val[1][0]
-                if not user_is_owner(user) and user != adder:
-                    continue
-                reply += "{0}. `{1}`\n".format(i, val[0])
-                queue.pop(key, None)
-                cleared_keys.append(key)
-        from bot.workers.downloaders.dl_helpers import cancel_prefetch
-        for key in cleared_keys:
-            cancel_prefetch(target_qid=key)
-            await clean_batch(key=key)
-        if not reply:
-            return await event.reply("`Nothing was cleared.`")
-        msg = await event.reply(btch_clr_msg + reply)
+        if not force_confirm:
+            async with queue_lock:
+                eligible = sum(
+                    1
+                    for k, v in queue.items()
+                    if v and not _is_active_protected(queue, k) and (user_is_owner(user) or user == v[1][0])
+                )
+            if eligible == 0:
+                return await reply_message(
+                    event,
+                    "<b>ℹ️ No clearable pending jobs</b> (active or unowned jobs are protected).",
+                    quote=True,
+                    parse_mode="html",
+                )
+
+            async def _on_clear_all(query, _entry):
+                res_html, _ = await _execute_clear_all(user)
+                await edit_message(query, res_html, buttons=[], force=True, min_interval=0.0, parse_mode="html")
+
+            token = create_confirmation_token("clear_all", user, extract_chat_id(event), on_confirm=_on_clear_all)
+            return await reply_message(
+                event,
+                f"<b>⚠️ Confirm Clear All Queue</b>\nThis will remove <code>{eligible}</code> pending job(s) from the queue.\n\n<i>Tip: Pass <code>/clear all -y</code> to skip confirmation. Expires in 60s.</i>",
+                quote=True,
+                buttons=build_confirm_keyboard(token, f"🗑 Clear {eligible} Job(s)"),
+                parse_mode="html",
+            )
+
+        res_html, cleared_cnt = await _execute_clear_all(user)
+        if not cleared_cnt:
+            return await reply_message(event, res_html, quote=True, parse_mode="html")
+        msg = await reply_message(event, res_html, quote=True, parse_mode="html")
     elif not args.isdigit():
         return await event.reply(
             "`Pass a number/range/all for an item/items on queue to be removed.`"

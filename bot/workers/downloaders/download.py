@@ -26,7 +26,7 @@ from bot.utils.bot_utils import (
     value_check,
 )
 from bot.utils.log_utils import log, logger
-from bot.utils.msg_utils import edit_progress_message, extract_chat_id, extract_message_id
+from bot.utils.msg_utils import convert_buttons_to_pyrogram, edit_progress_message, extract_chat_id, extract_message_id
 from bot.utils.os_utils import file_exists, parse_dl, s_remove, safe_join_under, safe_resolve_under
 from typing import Optional, Tuple, Any
 from .dl_helpers import (
@@ -36,7 +36,38 @@ from .dl_helpers import (
     rm_torrent_file,
     rm_torrent_tag,
 )
-from bot.utils.tg_gate import tg_gate
+from bot.utils.tg_gate import normalize_parse_mode, tg_gate
+from bot.utils.time_utils import format_eta_value
+from bot.utils.ui_utils import html_escape, render_transfer_card, ui_button
+
+
+def _styled_ikb(text: str, data: str, style: Optional[str] = None) -> InlineKeyboardButton:
+    btn = ui_button(text, data=data, style=style)
+    markup = convert_buttons_to_pyrogram([[btn]])
+    if markup and markup.inline_keyboard:
+        return markup.inline_keyboard[0][0]
+    return InlineKeyboardButton(text=text, callback_data=data)
+
+
+def _dl_info_to_html(raw: Optional[str]) -> str:
+    if not raw:
+        return ""
+    import re as _re
+
+    out_lines: list[str] = []
+    for line in str(raw).splitlines():
+        m = _re.match(r"^\*\*([^*]+):\*\*\s*`([^`]*)`$", line.strip())
+        if m:
+            out_lines.append(
+                f"<b>{html_escape(m.group(1))}:</b> <code>{html_escape(m.group(2))}</code>"
+            )
+            continue
+        cleaned = line.strip()
+        if cleaned.startswith("**") and cleaned.endswith("**") and len(cleaned) > 4:
+            out_lines.append(f"<b>{html_escape(cleaned[2:-2])}</b>")
+        else:
+            out_lines.append(html_escape(line))
+    return "\n".join(out_lines)
 
 
 def validate_pyrogram_media(target: Any) -> Tuple[bool, str, str]:
@@ -139,24 +170,15 @@ class Downloader:
         return "#wip"
 
     def gen_buttons(self):
-        # Create a "Cancel" button
-        cancel_button = InlineKeyboardButton(
-            text=f"{enmoji()} Cancel Download", callback_data=self.callback_data
-        )
+        # Create a styled "Cancel" button
+        cancel_button = _styled_ikb("❌ Cancel Download", self.callback_data, "danger")
         if self.dl_info:
             # Create an "info" button
-            info_button = InlineKeyboardButton(
-                text="ℹ️", callback_data=self.callback_data_i
-            )
+            info_button = _styled_ikb("ℹ️ Info", self.callback_data_i, "primary")
             # Create a "more" button
-            more_button = InlineKeyboardButton(
-                text="More…",
-                callback_data="more 0",
-            )
+            more_button = _styled_ikb("More…", "more 0")
             # create "back" button
-            back_button = InlineKeyboardButton(
-                text="↩️", callback_data=self.callback_data_b
-            )
+            back_button = _styled_ikb("↩️ Back", self.callback_data_b)
         else:
             info_button, more_button, back_button = None, None, None
         return info_button, more_button, back_button, cancel_button
@@ -164,15 +186,10 @@ class Downloader:
     async def log_download(self):
         if self.lc:
             try:
-                cancel_button = InlineKeyboardButton(
-                    text=f"{enmoji()} CANCEL DOWNLOAD", callback_data=self.callback_data
-                )
-                more_button = InlineKeyboardButton(
-                    text="ℹ️",
-                    callback_data="more 1",
-                )
+                cancel_button = _styled_ikb("❌ CANCEL DOWNLOAD", self.callback_data, "danger")
+                more_button = _styled_ikb("ℹ️ Info", "more 1", "primary")
                 reply_markup = InlineKeyboardMarkup([[more_button], [cancel_button]])
-                dl_info = await self.get_dl_info()
+                dl_info = _dl_info_to_html(await self.get_dl_info())
                 msg = "Currently downloading a video"
                 if self.uri:
                     msg += " from a link"
@@ -193,15 +210,17 @@ class Downloader:
                     except Exception:
                         pass
                 sender_mention = (
-                    self._sender.mention(style="md")
+                    self._sender.mention(style="html")
                     if self._sender and hasattr(self._sender, "mention")
-                    else f"User `{self.sender}`"
+                    else f"User <code>{html_escape(self.sender)}</code>"
                 )
                 if message:
                     await tg_gate.execute(
                         message.edit,
-                        f"`{msg} sent by` {sender_mention}\n" + dl_info,
+                        f"<b>⬇️ {html_escape(msg)}</b> sent by {sender_mention}\n" + dl_info,
                         reply_markup=reply_markup,
+                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                        disable_web_page_preview=True,
                         max_retries=1,
                         max_wait=5.0,
                         raise_on_flood=False,
@@ -272,14 +291,15 @@ class Downloader:
                     self.time = ttt = time.time()
                     media_type_str = str(message.media)
                     if "DOCUMENT" in media_type_str:
-                        media_mssg = "`Downloading a file…`"
+                        media_mssg = "Downloading a file…"
                     else:
-                        media_mssg = "`Downloading a video…`"
+                        media_mssg = "Downloading a video…"
                     if e:
                         try:
                             await tg_gate.execute(
                                 e.edit,
-                                media_mssg,
+                                f"<b>⬇️ {html_escape(media_mssg)}</b>",
+                                parse_mode=normalize_parse_mode("html", is_pyrogram=False),
                                 max_retries=1,
                                 max_wait=3.0,
                                 raise_on_flood=False,
@@ -539,32 +559,28 @@ class Downloader:
                         pass
                 elapsed_time = time_formatter(diff)
                 speed = current / diff if diff > 0 else 0
-                time_to_completion = (
-                    time_formatter(int((total - current) / speed)) if speed > 0 else "0 s"
+                eta_sec = (
+                    int((total - current) / speed)
+                    if (speed > 0 and total > current)
+                    else (0 if total > 0 and current >= total else None)
                 )
-
-                progress = "```\n{0}{1}```\n<b>Progress:</b> `{2}%`\n".format(
-                    "".join([fin_str for i in range(math.floor(percentage / 10))]),
-                    "".join(
-                        [self.unfin_str for i in range(10 - math.floor(percentage / 10))]
-                    ),
-                    round(percentage, 2),
-                )
-
-                tmp = (
-                    progress
-                    + "`{0} of {1}`\n**Speed:** `{2}/s`\n**ETA:** `{3}`\n**Elapsed:** `{4}`\n".format(
-                        hbs(current),
-                        hbs(total),
-                        hbs(speed),
-                        time_to_completion if time_to_completion else "0 s",
-                        elapsed_time if elapsed_time != "" else "0 s",
-                    )
+                base_eta, eta_clock = format_eta_value(eta_sec)
+                clean_title = str(ud_type or "Downloading…").strip("`*")
+                card_text = render_transfer_card(
+                    title=f"⬇️ {clean_title}",
+                    filename=os.path.basename(self.file_name) if self.file_name else None,
+                    pct=percentage if total > 0 else None,
+                    current_str=hbs(current),
+                    total_str=hbs(total),
+                    speed_str=hbs(speed),
+                    eta_base=base_eta,
+                    eta_clock=eta_clock,
+                    elapsed_str=elapsed_time if elapsed_time != "" else "0 s",
                 )
                 try:
                     # Attach the button to the message with an inline keyboard
                     reply_markup = []
-                    dl_info = await self.get_dl_info()
+                    dl_info = _dl_info_to_html(await self.get_dl_info())
                     (
                         info_button,
                         more_button,
@@ -573,10 +589,10 @@ class Downloader:
                     ) = self.gen_buttons()
                     if not self.dl_info:
                         reply_markup.append([cancel_button])
-                        dsp = "{}\n{}".format(ud_type, tmp)
+                        dsp = card_text
                     elif not self.display_dl_info:
                         reply_markup.extend(([info_button], [cancel_button]))
-                        dsp = "{}\n{}".format(ud_type, tmp)
+                        dsp = card_text
                     else:
                         reply_markup.extend(([more_button], [back_button], [cancel_button]))
                         dsp = dl_info
@@ -587,6 +603,8 @@ class Downloader:
                         reply_markup=reply_markup,
                         max_wait=0.0 if current != total else 3.0,
                         priority=tg_gate.PRIORITY_P3_PROGRESS if current != total else tg_gate.PRIORITY_P1_IMPORTANT,
+                        parse_mode="html",
+                        disable_preview=True,
                     )
                     if res:
                         self.message = res
@@ -640,41 +658,48 @@ class Downloader:
                 download = None
                 return await self.download_timeout()
 
-            if download.completed_length and download.download_speed:
-                time_to_completion = time_formatter(
-                    int(
-                        (download.total_length - download.completed_length)
-                        / download.download_speed
-                    )
+            raw_eta = getattr(download, "eta", None)
+            eta_sec = None
+            if hasattr(raw_eta, "total_seconds"):
+                try:
+                    raw_s = float(raw_eta.total_seconds())
+                    if raw_s >= 0 and (total <= 0 or raw_s < 8640000):
+                        eta_sec = int(raw_s)
+                except (TypeError, ValueError):
+                    eta_sec = None
+            elif isinstance(raw_eta, (int, float)) and 0 <= raw_eta < 8640000:
+                eta_sec = int(raw_eta)
+            elif download.completed_length and download.download_speed and total > current:
+                eta_sec = int(
+                    (download.total_length - download.completed_length)
+                    / download.download_speed
                 )
+            base_eta, eta_clock = format_eta_value(eta_sec)
 
-            progress = "```\n{0}{1}```\n<b>Progress:</b> `{2}%`\n".format(
-                "".join([fin_str for i in range(math.floor(download.progress / 10))]),
-                "".join(
-                    [
-                        self.unfin_str
-                        for i in range(10 - math.floor(download.progress / 10))
-                    ]
-                ),
-                round(download.progress, 2),
-            )
-            tmp = (
-                progress
-                + "`{0} of {1}`\n**Speed:** `{2}/s`\n**Remains:** `{3}`\n**ETA:** `{4}`\n**Elapsed:** `{5}`\n".format(
-                    value_check(hbs(current)),
-                    value_check(hbs(total)),
-                    value_check(hbs(speed)),
-                    value_check(hbs(remaining_size)),
-                    time_to_completion if time_to_completion else "0 s",
-                    time_formatter(diff),
-                )
+            src_desc = None
+            disp_name = None
+            if not download.name.endswith(".torrent"):
+                disp_name = download.name
+                src_desc = "via Torrent" if download.is_torrent else "via Direct Link"
+            card_text = render_transfer_card(
+                title="⬇️ Downloading" if disp_name else "⬇️ Download Pending…",
+                filename=disp_name,
+                source_line=src_desc,
+                pct=download.progress if total > 0 else None,
+                current_str=str(value_check(hbs(current))),
+                total_str=str(value_check(hbs(total))),
+                speed_str=str(value_check(hbs(speed))),
+                remaining_str=str(value_check(hbs(remaining_size))),
+                eta_base=base_eta,
+                eta_clock=eta_clock,
+                elapsed_str=time_formatter(diff),
             )
             if silent:
                 await asyncio.sleep(10)
                 return download
             try:
                 reply_markup = []
-                dl_info = await self.get_dl_info()
+                dl_info = _dl_info_to_html(await self.get_dl_info())
                 (
                     info_button,
                     more_button,
@@ -683,10 +708,10 @@ class Downloader:
                 ) = self.gen_buttons()
                 if not self.dl_info:
                     reply_markup.append([cancel_button])
-                    dsp = "{}\n{}".format(ud_type, tmp)
+                    dsp = card_text
                 elif not self.display_dl_info:
                     reply_markup.extend(([info_button], [cancel_button]))
-                    dsp = "{}\n{}".format(ud_type, tmp)
+                    dsp = card_text
                 else:
                     reply_markup.extend(([more_button], [back_button], [cancel_button]))
                     dsp = dl_info
@@ -701,6 +726,8 @@ class Downloader:
                 dsp,
                 reply_markup=reply_markup,
                 max_wait=1.0,
+                parse_mode="html",
+                disable_preview=True,
             )
             if res:
                 self.message = res
@@ -749,35 +776,43 @@ class Downloader:
             now = time.time()
             start = self.time or now
             diff = now - start
-            time_to_completion = download.eta
-            fin_str = enhearts()
+            raw_eta = getattr(download, "eta", None)
+            eta_sec = (
+                int(raw_eta)
+                if isinstance(raw_eta, (int, float)) and 0 <= raw_eta < 8640000
+                else None
+            )
+            base_eta, eta_clock = format_eta_value(eta_sec)
             d_progress = (current / total) * 100 if total > 0 else 0
 
             if conf.QDL_TIMEOUT and (diff >= conf.QDL_TIMEOUT):
                 download = None
                 return await self.download_timeout()
 
-            progress = "```\n{0}{1}```\n<b>Progress:</b> `{2}%`\n".format(
-                "".join([fin_str for i in range(math.floor(d_progress / 10))]),
-                "".join(
-                    [self.unfin_str for i in range(10 - math.floor(d_progress / 10))]
-                ),
-                round(d_progress, 2),
-            )
-            tmp = (
-                progress
-                + "`{0} of {1}`\n**Speed:** `{2}/s`\n**Remains:** `{3}`\n**ETA:** `{4}`\n**Elapsed:** `{5}`\n".format(
-                    value_check(hbs(current)),
-                    value_check(hbs(total)),
-                    value_check(hbs(speed)),
-                    value_check(hbs(remaining)),
-                    time_formatter(time_to_completion) if time_to_completion else "0 s",
-                    time_formatter(diff),
-                )
+            if download.state == "downloading" and self.file_name:
+                q_title = "⬇️ Downloading"
+                q_name = os.path.split(self.file_name)[1]
+                q_src = "via Torrent"
+            else:
+                q_title = f"⬇️ {ud_type.strip('`')}"
+                q_name = None
+                q_src = None
+            card_text = render_transfer_card(
+                title=q_title,
+                filename=q_name,
+                source_line=q_src,
+                pct=d_progress if total > 0 else None,
+                current_str=str(value_check(hbs(current))),
+                total_str=str(value_check(hbs(total))),
+                speed_str=str(value_check(hbs(speed))),
+                remaining_str=str(value_check(hbs(remaining))),
+                eta_base=base_eta,
+                eta_clock=eta_clock,
+                elapsed_str=time_formatter(diff),
             )
             try:
                 reply_markup = []
-                dl_info = await self.get_dl_info()
+                dl_info = _dl_info_to_html(await self.get_dl_info())
                 (
                     info_button,
                     more_button,
@@ -786,10 +821,10 @@ class Downloader:
                 ) = self.gen_buttons()
                 if not self.dl_info:
                     reply_markup.append([cancel_button])
-                    dsp = "{}\n{}".format(ud_type, tmp)
+                    dsp = card_text
                 elif not self.display_dl_info:
                     reply_markup.extend(([info_button], [cancel_button]))
-                    dsp = "{}\n{}".format(ud_type, tmp)
+                    dsp = card_text
                 else:
                     reply_markup.extend(([more_button], [back_button], [cancel_button]))
                     dsp = dl_info
@@ -804,6 +839,8 @@ class Downloader:
                 dsp,
                 reply_markup=reply_markup,
                 max_wait=1.0,
+                parse_mode="html",
+                disable_preview=True,
             )
             if res:
                 self.message = res

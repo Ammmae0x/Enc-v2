@@ -1275,28 +1275,33 @@ async def run_crftest(
 
 
 def format_crftest_report(report: dict[str, Any], filename: str) -> str:
-    lines = [
-        f"**🧪 CRF Sample Test —** `{sanitize_filename(filename)}`",
-        f"**Codec:** `{report['vcodec']}` | **Preset:** `{report['preset']}` | **Sample:** `{len(report['segments'])} clips (~{report['sample_duration']:.0f}s)`",
-        "",
-        "```text",
+    from bot.utils.ui_utils import html_escape
+
+    rows = [
         f"{'CRF':<5} {'Sample':<9} {'Proj Full':<11} {'Bitrate':<11} {'vs Source'}",
         f"{'-'*5} {'-'*9} {'-'*11} {'-'*11} {'-'*10}",
     ]
     for row in report["results"]:
         vs_src = f"{row['pct_vs_source']:+.1f}%" if row["pct_vs_source"] is not None else "N/A"
-        lines.append(
+        rows.append(
             f"{str(row['crf']):<5} "
             f"{hbs(row['sample_bytes']):<9} "
             f"{hbs(row['projected_bytes']):<11} "
             f"{row['est_bitrate_kbps']:.0f} kbps{'':<3} "
             f"{vs_src}"
         )
-    lines.extend([
-        "```",
-        f"**Duration:** `{format_hms(report['source_duration'])}` | **Source:** `{hbs(report['source_size']) if report['source_size'] else 'Unknown'}`",
-        "_(Projected full sizes typically vary ±15–20% by scene complexity.)_",
-    ])
+    table_txt = "\n".join(rows)
+    lines = [
+        f"<b>🧪 CRF Sample Test —</b> <code>{html_escape(sanitize_filename(filename))}</code>",
+        f"<b>Codec:</b> <code>{html_escape(report['vcodec'])}</code> | "
+        f"<b>Preset:</b> <code>{html_escape(report['preset'])}</code> | "
+        f"<b>Sample:</b> <code>{len(report['segments'])} clips (~{report['sample_duration']:.0f}s)</code>",
+        "",
+        f"<pre><code>{html_escape(table_txt)}</code></pre>",
+        f"<b>Duration:</b> <code>{html_escape(format_hms(report['source_duration']))}</code> | "
+        f"<b>Source:</b> <code>{html_escape(hbs(report['source_size']) if report['source_size'] else 'Unknown')}</code>",
+        "<i>(Projected full sizes typically vary ±15–20% by scene complexity.)</i>",
+    ]
     return "\n".join(lines)
 
 

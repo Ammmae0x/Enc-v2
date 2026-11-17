@@ -29,6 +29,7 @@ from bot.utils.bot_utils import get_previewer, get_queue, hbs, time_formatter, u
 from bot.utils.callback_protocol import (
     extract_callback_identity,
     normalize_callback_data,
+    pop_confirmation_token,
     resolve_job_token,
     resolve_nav_panel_owner,
     safe_callback_answer,
@@ -59,6 +60,7 @@ def _can_navigate_panel(query, user_id, chat_id, msg_id) -> bool:
 from bot.utils.log_utils import log, logger
 from bot.utils.msg_utils import (
     clean_old_message,
+    edit_message,
     extract_chat_id,
     extract_message_id,
     turn,
@@ -67,6 +69,7 @@ from bot.utils.msg_utils import (
 )
 from bot.utils.os_utils import file_exists, s_remove
 from bot.utils.tg_gate import _has_real_attr, tg_gate
+from bot.utils.ui_utils import html_escape
 from bot.workers.encoders.encode import get_active_encoder, get_all_active_encoders
 
 # Track handled callback query IDs in insertion order to distinguish handled vs unhandled updates
@@ -189,19 +192,15 @@ def wrap_callback_handler(handler_func, handler_name=None):
 
         client_name = getattr(actual_client, "__class__", type(actual_client)).__name__ if actual_client else "UnknownClient"
 
-        LOGS.info(
-            f"[CALLBACK RECEIVED]\n"
-            f"client={client_name}\n"
-            f"user_id={user_id}\n"
-            f"chat_id={chat_id}\n"
-            f"message_id={msg_id}\n"
-            f"data={data}"
+        LOGS.debug(
+            f"[CALLBACK RECEIVED] client={client_name} user_id={user_id} "
+            f"chat_id={chat_id} message_id={msg_id} data={data}"
         )
-        LOGS.info(f"[CALLBACK HANDLER MATCHED] handler={name}")
+        LOGS.debug(f"[CALLBACK HANDLER MATCHED] handler={name}")
 
         try:
             res = await handler_func(actual_client, actual_query, *extra_args, **kwargs)
-            LOGS.info(f"[CALLBACK COMPLETED] data={data} result={res if res is not None else 'ok'}")
+            LOGS.debug(f"[CALLBACK COMPLETED] data={data} result={res if res is not None else 'ok'}")
             return res
         except Exception as exc:
             import traceback
@@ -845,7 +844,90 @@ async def tracks_picker_callback(client, query):
     await tracks_callback(client, query)
 
 
+@wrap_callback_handler
+async def disk_tools_callback(client, query):
+    from bot.workers.handlers.media_tools import disk_callback
+    await disk_callback(client, query)
+
+
+@wrap_callback_handler
+async def failed_jobs_callback(client, query):
+    from bot.workers.handlers.media_tools import failed_callback
+    await failed_callback(client, query)
+
+
 #######! FALLBACK PROBE !#######
+
+
+@wrap_callback_handler
+async def confirm_yes_callback(client, query):
+    """Execute a 2-step confirmed destructive action (requester-locked, 60s TTL)."""
+    user_id, _, _, data = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    token = data[len("cfmy_"):].strip()
+    entry, status = pop_confirmation_token(token, user_id)
+    if status == "forbidden":
+        return await safe_callback_answer(
+            query, "Only the user who ran this command can confirm it!", show_alert=True
+        )
+    if status in ("expired", "missing") or entry is None:
+        await safe_callback_answer(
+            query, "Confirmation expired or already used. Re-run the command.", show_alert=True
+        )
+        await edit_message(
+            query,
+            "<b>⏱ Confirmation expired.</b> Re-run the command if still needed.",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+        return
+
+    on_confirm = entry.get("on_confirm")
+    await safe_callback_answer(query, "Confirmed! Executing…", show_alert=False)
+    try:
+        if callable(on_confirm):
+            await on_confirm(query, entry)
+    except Exception as exc:
+        await logger(exc)
+        await edit_message(
+            query,
+            f"<b>🚨 Action Failed:</b> <code>{html_escape(str(exc))}</code>",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+
+
+@wrap_callback_handler
+async def confirm_no_callback(client, query):
+    """Cancel a pending 2-step confirmation."""
+    user_id, _, _, data = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    token = data[len("cfmn_"):].strip()
+    _, status = pop_confirmation_token(token, user_id)
+    if status == "forbidden":
+        return await safe_callback_answer(
+            query, "Only the user who ran this command can cancel this prompt!", show_alert=True
+        )
+    if status in ("expired", "missing"):
+        await safe_callback_answer(query, "Prompt already expired.")
+    else:
+        await safe_callback_answer(query, "Cancelled.")
+    await edit_message(
+        query,
+        "<b>❎ Cancelled.</b>",
+        buttons=[],
+        force=True,
+        min_interval=0.0,
+        parse_mode="html",
+    )
 
 
 @wrap_callback_handler
@@ -916,6 +998,14 @@ def _resolve_callback_handler(data: str):
         return crftest_dismiss_callback
     if data.startswith("trk_"):
         return tracks_picker_callback
+    if data.startswith("dsk_"):
+        return disk_tools_callback
+    if data.startswith("fail_"):
+        return failed_jobs_callback
+    if data.startswith("cfmy_"):
+        return confirm_yes_callback
+    if data.startswith("cfmn_"):
+        return confirm_no_callback
     if data == "noop":
         return noop_callback
     return None
@@ -981,6 +1071,10 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(crftest_apply_callback, filters=regex(r"^crfa_")), group=0)
     client.add_handler(CallbackQueryHandler(crftest_dismiss_callback, filters=regex(r"^crfd$")), group=0)
     client.add_handler(CallbackQueryHandler(tracks_picker_callback, filters=regex(r"^trk_")), group=0)
+    client.add_handler(CallbackQueryHandler(disk_tools_callback, filters=regex(r"^dsk_")), group=0)
+    client.add_handler(CallbackQueryHandler(failed_jobs_callback, filters=regex(r"^fail_")), group=0)
+    client.add_handler(CallbackQueryHandler(confirm_yes_callback, filters=regex(r"^cfmy_")), group=0)
+    client.add_handler(CallbackQueryHandler(confirm_no_callback, filters=regex(r"^cfmn_")), group=0)
     client.add_handler(CallbackQueryHandler(noop_callback, filters=regex(r"^noop$")), group=0)
     client.add_handler(CallbackQueryHandler(overflow_callback_router, filters=regex(r"^cbo_")), group=0)
 
@@ -992,7 +1086,7 @@ def get_callback_registry():
     client_name = f"{getattr(type(pyro), '__module__', 'pyrogram')}.{getattr(type(pyro), '__name__', 'Client')} (pyro)"
     return {
         "authoritative_client": client_name,
-        "callback_handlers": 23,
+        "callback_handlers": 27,
         "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume"],
         "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
         "upload_handlers": ["cancel_upload"],
@@ -1001,6 +1095,8 @@ def get_callback_registry():
         "queue_handlers": ["status"],
         "batch_handlers": ["preview"],
         "media_tool_handlers": ["crfa_", "crfd", "trk_"],
+        "power_handlers": ["dsk_", "fail_"],
+        "confirm_handlers": ["cfmy_", "cfmn_"],
         "utility_handlers": ["cbo_", "noop"],
         "fallback_handler": "fallback_callback_handler (group=99)",
     }

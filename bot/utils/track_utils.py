@@ -216,26 +216,40 @@ def build_map_args_from_selection(streams: list[dict[str, Any]]) -> list[str]:
 
 
 def build_tracks_text(sess: dict[str, Any]) -> str:
+    from bot.utils.ui_utils import expandable_quote, html_escape
+
     streams = sess.get("streams") or []
-    lines = [f"**🎛 Track Inspector —** `{sess.get('display_name', 'video')}`\n"]
+    header = f"<b>🎛 Track Inspector —</b> <code>{html_escape(sess.get('display_name', 'video'))}</code>\n"
     icons = {"video": "🎬", "audio": "🔊", "subtitle": "💬"}
+    lines: list[str] = []
     for st in streams[:18]:
         mark = "✅" if st.get("selected") else "⬜"
         icon = icons.get(st["type"], "•")
         short_t = st["type"][0].upper()
         extra = f" ({st['extra']})" if st.get("extra") else ""
         lines.append(
-            f"{mark} {icon} `{short_t}{st['rel_index']}` (`#{st['index']}`): `{st['lang']} {st['codec']}`{extra}"
+            f"{mark} {icon} {short_t}{st['rel_index']} (#{st['index']}): {st['lang']} {st['codec']}{extra}"
         )
     if len(streams) > 18:
-        lines.append(f"\n_Showing first 18 of {len(streams)} streams._")
+        lines.append(f"Showing first 18 of {len(streams)} streams.")
+
+    if len(streams) > 8:
+        body = expandable_quote("\n".join(lines))
+    else:
+        body = "\n".join(
+            f"{html_escape(line.split(':')[0])}: <code>{html_escape(line.split(':', 1)[1].strip())}</code>"
+            if ":" in line
+            else html_escape(line)
+            for line in lines
+        )
     map_args = build_map_args_from_selection(streams)
     map_preview = " ".join(map_args) if map_args else "(none selected!)"
-    lines.append(f"\n**Active Map:** `{map_preview}`")
-    return "\n".join(lines)
+    return f"{header}\n{body}\n\n<b>Active Map:</b> <code>{html_escape(map_preview)}</code>"
 
 
 def build_tracks_keyboard(token: str, sess: dict[str, Any]) -> list[list[Any]]:
+    from bot.utils.ui_utils import ui_button
+
     streams = sess.get("streams") or []
     rows: list[list[Any]] = []
     row: list[Any] = []
@@ -244,7 +258,13 @@ def build_tracks_keyboard(token: str, sess: dict[str, Any]) -> list[list[Any]]:
         mark = "✅" if st.get("selected") else "⬜"
         tag = f"{icons.get(st['type'], 'T')}{st['rel_index']}"
         lbl = f"{mark} {tag}: {st['lang']} {st['codec']}"[:26]
-        row.append(Button.inline(lbl, data=f"trk_t_{token}_{st['index']}"))
+        row.append(
+            ui_button(
+                lbl,
+                data=f"trk_t_{token}_{st['index']}",
+                style="primary" if st.get("selected") else None,
+            )
+        )
         if len(row) == 2:
             rows.append(row)
             row = []
@@ -252,15 +272,15 @@ def build_tracks_keyboard(token: str, sess: dict[str, Any]) -> list[list[Any]]:
         rows.append(row)
 
     rows.append([
-        Button.inline("✂️ Remux Selected Now", data=f"trk_m_{token}"),
-        Button.inline("📌 Save Map Next", data=f"trk_s_{token}"),
+        ui_button("✂️ Remux Selected Now", data=f"trk_m_{token}", style="success"),
+        ui_button("📌 Save Map Next", data=f"trk_s_{token}", style="primary"),
     ])
     bottom_row = []
     if sess.get("has_telegram_media"):
-        bottom_row.append(Button.inline("➕ Queue Encode Now", data=f"trk_q_{token}"))
+        bottom_row.append(ui_button("➕ Queue Encode Now", data=f"trk_q_{token}", style="primary"))
     elif is_http_url(sess.get("src")):
-        bottom_row.append(Button.inline("💾 Save Map for Next /l", data=f"trk_q_{token}"))
-    bottom_row.append(Button.inline("❌ Close", data=f"trk_x_{token}"))
+        bottom_row.append(ui_button("💾 Save Map for Next /l", data=f"trk_q_{token}", style="primary"))
+    bottom_row.append(ui_button("❌ Close", data=f"trk_x_{token}", style="danger"))
     rows.append(bottom_row)
     return rows
 

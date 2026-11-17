@@ -1,6 +1,8 @@
 import html
 import inspect
 import time
+import uuid
+from collections import OrderedDict
 from typing import Any, Dict, Optional, Tuple
 
 from bot import LOGS
@@ -142,6 +144,99 @@ def resolve_callback_data(data: Any) -> str:
         data = data.decode("utf-8", errors="replace")
     data_str = str(data).strip()
     return _overflow_table.get(data_str, data_str)
+
+
+# ---------------------------------------------------------------------------
+# 60s-TTL Requester-Locked 2-Step Confirmation Registry (cfmy_<tok> / cfmn_<tok>)
+# ---------------------------------------------------------------------------
+
+_CONFIRMATIONS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_CONFIRM_SEQ: int = 0
+_CONFIRM_DEFAULT_TTL_S: float = 60.0
+
+
+def _prune_expired_confirmations(now_mono: Optional[float] = None) -> None:
+    cur = time.monotonic() if now_mono is None else now_mono
+    expired = [k for k, v in _CONFIRMATIONS.items() if cur >= v.get("expires_at", 0.0)]
+    for k in expired:
+        _CONFIRMATIONS.pop(k, None)
+
+
+def create_confirmation_token(
+    action: str,
+    user_id: int,
+    chat_id: Any = None,
+    payload: Optional[dict[str, Any]] = None,
+    *,
+    on_confirm: Any = None,
+    ttl: float = _CONFIRM_DEFAULT_TTL_S,
+) -> str:
+    """Create a short, 60s-TTL requester-locked confirmation token."""
+    global _CONFIRM_SEQ
+    now_mono = time.monotonic()
+    _prune_expired_confirmations(now_mono)
+    _CONFIRM_SEQ = (_CONFIRM_SEQ + 1) % 1_000_000
+    token = f"{_CONFIRM_SEQ:x}_{uuid.uuid4().hex[:6]}"
+    entry: dict[str, Any] = {
+        "action": str(action),
+        "user_id": int(user_id),
+        "chat_id": chat_id,
+        "payload": dict(payload or {}),
+        "on_confirm": on_confirm,
+        "created_at": now_mono,
+        "expires_at": now_mono + max(1.0, float(ttl)),
+    }
+    _CONFIRMATIONS[token] = entry
+    _CONFIRMATIONS.move_to_end(token)
+    while len(_CONFIRMATIONS) > 200:
+        _CONFIRMATIONS.popitem(last=False)
+    return token
+
+
+def pop_confirmation_token(
+    token: str,
+    actor_user_id: Optional[int],
+    *,
+    peek: bool = False,
+) -> tuple[Optional[dict[str, Any]], str]:
+    """Validate requester lock and TTL on a pending confirmation token.
+
+    Returns `(entry, status)` where status is one of:
+      'ok', 'missing', 'expired', 'forbidden'
+    """
+    key = str(token or "").strip()
+    if not key:
+        return None, "missing"
+    entry = _CONFIRMATIONS.get(key)
+    if entry is None:
+        return None, "missing"
+
+    if time.monotonic() >= float(entry.get("expires_at", 0.0)):
+        _CONFIRMATIONS.pop(key, None)
+        return None, "expired"
+
+    if (
+        actor_user_id is None
+        or isinstance(actor_user_id, bool)
+        or actor_user_id != entry.get("user_id")
+    ):
+        return None, "forbidden"
+
+    if not peek:
+        _CONFIRMATIONS.pop(key, None)
+    return entry, "ok"
+
+
+def build_confirm_keyboard(token: str, confirm_label: str = "✅ Confirm") -> list[list[Any]]:
+    """Build styled cross-client 2-step confirmation inline keyboard."""
+    from bot.utils.ui_utils import ui_button
+
+    return [
+        [
+            ui_button(confirm_label, data=f"cfmy_{token}", style="danger"),
+            ui_button("✖️ Cancel", data=f"cfmn_{token}"),
+        ]
+    ]
 
 
 def normalize_callback_data(raw_data: Any) -> str:
@@ -305,7 +400,7 @@ async def safe_callback_answer(
         if inspect.isawaitable(res):
             await res
 
-        LOGS.info(f"[CALLBACK ANSWERED] data={data_str}")
+        LOGS.debug(f"[CALLBACK ANSWERED] data={data_str}")
         return True
     except Exception as exc:
         err_msg = str(exc).lower()

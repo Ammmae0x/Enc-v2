@@ -25,7 +25,6 @@ from .utils.msg_utils import event_handler
 from .workers.handlers.e_callbacks import (
     dispatch_telethon_callback,
     dl_stat,
-    log_callback_registry,
     pres,
     register_authoritative_callback_handlers,
     skip,
@@ -85,7 +84,10 @@ from .workers.handlers.rebut import (
 )
 from .workers.handlers.media_tools import (
     crftest_cmd,
+    disk_cmd,
+    failed_cmd,
     history_cmd,
+    quiet_cmd,
     sample_cmd,
     split_cmd,
     tracks_cmd,
@@ -366,6 +368,21 @@ async def _(e):
     await event_handler(e, history_cmd, pyro)
 
 
+@tele.on(events.NewMessage(pattern=command(["disk"])))
+async def _(e):
+    await event_handler(e, disk_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["quiet"])))
+async def _(e):
+    await event_handler(e, quiet_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["failed"])))
+async def _(e):
+    await event_handler(e, failed_cmd, pyro)
+
+
 
 
 @pyro.on_message(
@@ -450,7 +467,6 @@ async def _(pyro, message):
 ########### Start ############
 
 LOGS.info(f"{getattr(me, 'first_name', 'Bot')} has started.")
-log_callback_registry()
 with tele:
     try:
         tele.loop.run_until_complete(on_startup())

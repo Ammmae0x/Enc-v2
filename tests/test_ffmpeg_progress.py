@@ -165,7 +165,7 @@ def test_percentages(processed_s, total_dur, expected_pct):
         mock_proc.returncode = 0
         encoder.process = mock_proc
     event_text, _ = encoder._format_progress_messages(is_final=is_final)
-    assert f"**Progress:** `{expected_pct}`" in event_text
+    assert f" {expected_pct}</code>" in event_text or f"<code>{expected_pct}</code>" in event_text
 
 
 # ============================================================================
@@ -176,27 +176,27 @@ def test_eta_scenarios():
     # 1. No progress
     enc = Encoder("test_eta", duration=100.0)
     enc._start_time = time.time()
-    assert "**ETA:** `N/A`" in enc._format_progress_messages()[0]
+    assert "<b>⏳ ETA:</b> <code>N/A</code>" in enc._format_progress_messages()[0]
 
     # 2. Early progress (no speed yet, elapsed < 2s)
     enc._start_time = time.time()
     enc._progress_state.out_time_us = 1000000  # 1s
-    assert "**ETA:** `N/A`" in enc._format_progress_messages()[0]
+    assert "<b>⏳ ETA:</b> <code>N/A</code>" in enc._format_progress_messages()[0]
 
     # 3. Stable progress with speed factor (speed=2.0x, remaining 50s -> ETA 25s)
     enc._progress_state.out_time_us = 50000000  # 50s
     enc._progress_state.speed_factor = 2.0
     enc._progress_state.speed_str = "2.00x"
     event_text, _ = enc._format_progress_messages()
-    assert "**ETA:** `00:00:25`" in event_text
-    assert "**Speed:** `2.00x`" in event_text
+    assert "<b>⏳ ETA:</b> <code>00:00:25</code>" in event_text
+    assert "<b>⚡ Speed:</b> <code>2.00x</code>" in event_text
 
     # 4. Changing speed (speed drops to 1.0x -> ETA 50s)
     enc._progress_state.speed_factor = 1.0
     enc._progress_state.speed_str = "1.00x"
     event_text, _ = enc._format_progress_messages()
-    assert "**ETA:** `00:00:50`" in event_text
-    assert "**Speed:** `1.00x`" in event_text
+    assert "<b>⏳ ETA:</b> <code>00:00:50</code>" in event_text
+    assert "<b>⚡ Speed:</b> <code>1.00x</code>" in event_text
 
     # 5. Unknown duration
     enc_unk = Encoder("test_unk", duration=0.0)
@@ -204,8 +204,8 @@ def test_eta_scenarios():
     enc_unk._progress_state.out_time_us = 50000000
     enc_unk._progress_state.speed_factor = 1.5
     event_text, _ = enc_unk._format_progress_messages()
-    assert "**Progress:** `N/A`" in event_text
-    assert "**ETA:** `N/A`" in event_text
+    assert "<b>📊 Progress:</b> <code>N/A</code>" in event_text
+    assert "<b>⏳ ETA:</b> <code>N/A</code>" in event_text
     assert "00:00:50 / Unknown" in event_text
 
     # 6. Invalid duration (negative)
@@ -213,8 +213,8 @@ def test_eta_scenarios():
     enc_inv._start_time = time.time() - 10
     enc_inv._progress_state.out_time_us = 50000000
     event_text, _ = enc_inv._format_progress_messages()
-    assert "**Progress:** `N/A`" in event_text
-    assert "**ETA:** `N/A`" in event_text
+    assert "<b>📊 Progress:</b> <code>N/A</code>" in event_text
+    assert "<b>⏳ ETA:</b> <code>N/A</code>" in event_text
 
 
 # ============================================================================
@@ -553,7 +553,7 @@ async def test_real_ffmpeg_long_running_multi_tick_updates():
     print(f"\n--- TOTAL TELEGRAM EDITS CAPTURED: {len(event_edits)} ---")
     for i, edit in enumerate(event_edits):
         # Extract percentage from text
-        match = re.search(r"Progress:\*\* `([^`]+)`", edit["text"])
+        match = re.search(r"\]\s*([0-9.]+%|N/A)</code>", edit["text"])
         pct = match.group(1) if match else "N/A"
         print(f"Edit #{i}: running={edit['is_running']} | pct={pct} | processed_s={edit['processed_s']:.2f} | text_head={edit['text'][:60].strip()}...")
 
@@ -574,7 +574,7 @@ async def test_real_ffmpeg_long_running_multi_tick_updates():
     processed_times = []
     for edit in intermediate_edits:
         assert edit["is_running"] is True, f"Intermediate edit {edit} should have occurred while process was running"
-        match = re.search(r"Progress:\*\* `([0-9.]+)%`", edit["text"])
+        match = re.search(r"\]\s*([0-9.]+)%</code>", edit["text"])
         assert match, f"Could not parse percentage from edit text: {edit['text']}"
         val = float(match.group(1))
         percentages.append(val)
@@ -825,9 +825,9 @@ async def test_encoder_stderr_progress_fallback_when_stdout_starved():
     # Format message and verify it is NOT stuck at "Starting FFmpeg..."
     event_text, _ = encoder._format_progress_messages()
     assert "Starting FFmpeg..." not in event_text
-    assert "**Status:** `Encoding`" in event_text
-    assert "**Progress:** `16.7%`" in event_text
-    assert "**Time:** `00:00:10 / 00:01:00`" in event_text
+    assert "<i>Encoding</i>" in event_text
+    assert "16.7%</code>" in event_text
+    assert "Time: 00:00:10 / 00:01:00" in event_text
 
     # Complete
     mock_proc.returncode = 0
@@ -868,6 +868,6 @@ async def test_real_ffmpeg_with_stderr_progress_fallback():
 
     event_text, _ = encoder._format_progress_messages()
     assert "Starting FFmpeg..." not in event_text
-    assert "**Status:** `Encoding`" in event_text
+    assert "<i>Encoding</i>" in event_text
 
     await encoder.await_completion()

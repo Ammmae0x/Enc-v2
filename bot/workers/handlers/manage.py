@@ -36,6 +36,7 @@ from bot.utils.bot_utils import (
     sync_to_async,
     time_formatter,
 )
+from bot.utils.callback_protocol import build_confirm_keyboard, create_confirmation_token
 from bot.utils.db_utils import save2db, save2db2
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
@@ -48,6 +49,7 @@ from bot.utils.msg_utils import (
     extract_message_id,
     get_args,
     msg_sleep_delete,
+    reply_message,
     try_delete,
     user_is_owner,
 )
@@ -62,24 +64,70 @@ from bot.utils.os_utils import (
 )
 from bot.utils.rss_utils import schedule_rss, scheduler
 from bot.utils.tg_gate import tg_gate
+from bot.utils.ui_utils import expandable_quote, html_escape, ui_button
 from bot.workers.downloaders.dl_helpers import get_qbclient
 
 
+def _strip_confirm_force_flag(args: str | None) -> tuple[bool, str]:
+    """Return `(force_confirmed, remaining_args)` stripping `-y` / `--force` tokens."""
+    tokens = str(args or "").split()
+    force = False
+    kept = []
+    for tok in tokens:
+        if tok.lower() in ("-y", "--yes", "--force"):
+            force = True
+        else:
+            kept.append(tok)
+    return force, " ".join(kept).strip()
+
+
+async def _execute_nuke_action(reply_fn) -> None:
+    if not _bot.docker_deployed:
+        await reply_fn("<b>☢️ Nuked:</b> <code>Exited.</code>")
+        await clean_all_qb()
+        await qclean()
+        return exit(1)
+    rst = await reply_fn("<b>☢️ Trying To Nuke…</b>")
+    await asyncio.sleep(1)
+    await edit_message(rst, "<b>☢️ Nuked!</b>", buttons=[], force=True, min_interval=0.0, parse_mode="html")
+    await clean_all_qb()
+    x_or_66()
+
+
 async def nuke(event, args, client):
-    """Stop/Nuke bot."""
+    """Stop/Nuke bot. Requires inline confirmation unless `-y` or `--force` is passed."""
     if not user_is_owner(event.sender_id):
         return await msg_sleep_delete(event, "😂", time=5, del_rep=True)
     try:
-        if not _bot.docker_deployed:
-            await event.reply("`Exited.`")
-            await clean_all_qb()
-            await qclean()
-            return exit(1)
-        rst = await event.reply("`Trying To Nuke ☣️`")
-        await asyncio.sleep(1)
-        await edit_message(rst, "`☢️ Nuked!`")
-        await clean_all_qb()
-        x_or_66()
+        force, _ = _strip_confirm_force_flag(args)
+        if not force:
+            async def _on_nuke(query, _entry):
+                await _execute_nuke_action(
+                    lambda txt: edit_message(query, txt, buttons=[], force=True, min_interval=0.0, parse_mode="html")
+                )
+
+            token = create_confirmation_token(
+                "nuke",
+                event.sender_id,
+                extract_chat_id(event),
+                on_confirm=_on_nuke,
+            )
+            prompt = (
+                "<b>⚠️ Confirm Bot Nuke</b>\n"
+                "This will purge qBittorrent tasks, wipe workspace files, and shut down the bot.\n\n"
+                "<i>Tip: Pass <code>/nuke -y</code> to skip confirmation. Expires in 60s.</i>"
+            )
+            return await reply_message(
+                event,
+                prompt,
+                quote=True,
+                buttons=build_confirm_keyboard(token, "☢️ Yes, Nuke Bot"),
+                parse_mode="html",
+            )
+
+        await _execute_nuke_action(
+            lambda txt: reply_message(event, txt, quote=True, parse_mode="html")
+        )
     except Exception as _exc:
         await event.reply("Error Occurred")
         await logger(_exc)
@@ -147,6 +195,36 @@ async def clean_all_qb():
         )
 
 
+async def _execute_clean_queue() -> str:
+    from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+    cancel_prefetch(force=True)
+    count = len(get_queue())
+    get_bqueue().clear()
+    get_queue().clear()
+    await save2db()
+    await save2db("batches")
+    return f"<b>🧹 Cleared ALL queued items</b> (<code>{count}</code> removed)."
+
+
+async def _execute_clean_all() -> str:
+    from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+    cancel_prefetch(force=True)
+    q_count = len(get_queue())
+    get_bqueue().clear()
+    get_queue().clear()
+    await save2db()
+    await save2db("batches")
+    await qclean()
+    await clean_all_aria2()
+    try:
+        await clean_all_qb()
+    except Exception:
+        pass
+    return f"<b>🧹 Workspace Cleaned</b>\nCleared <code>{q_count}</code> queued job(s), stopped active processes, and wiped temporary/cached downloads."
+
+
 async def clean(event, args, client):
     """
     Cleans:
@@ -165,47 +243,63 @@ async def clean(event, args, client):
     if 'queue' is specified;
         clears all queued items.
             Not advised if encoding as already started, use /clear all instead
+    Pass `-y` or `--force` to skip inline confirmation.
     """
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
     try:
-        if args and args.casefold() == "ffmpeg":
+        force, cleaned_arg = _strip_confirm_force_flag(args)
+        low_arg = cleaned_arg.casefold()
+        if low_arg == "ffmpeg":
             kill_process("ffmpeg")
-            return await event.reply("Killed all ffmpeg processes.")
-        if args and args.casefold() == "queue":
-            from bot.workers.downloaders.dl_helpers import cancel_prefetch
-            cancel_prefetch(force=True)
-            get_bqueue().clear()
-            get_queue().clear()
-            await save2db()
-            await save2db("batches")
-            return await event.reply("Cleared ALL items on queue.")
+            return await reply_message(event, "<b>🛑 Killed all <code>ffmpeg</code> processes.</b>", quote=True, parse_mode="html")
+        if low_arg == "queue":
+            if not force:
+                q_count = len(get_queue())
+                async def _on_clean_q(query, _entry):
+                    msg = await _execute_clean_queue()
+                    await edit_message(query, msg, buttons=[], force=True, min_interval=0.0, parse_mode="html")
 
-        if args and args.casefold() in ("aria", "aria2"):
+                token = create_confirmation_token("clean_queue", event.sender_id, extract_chat_id(event), on_confirm=_on_clean_q)
+                return await reply_message(
+                    event,
+                    f"<b>⚠️ Confirm Queue Wipe</b>\nThis will clear all <code>{q_count}</code> queued job(s) &amp; batches.\n\n<i>Pass <code>/clean queue -y</code> to skip confirmation. Expires in 60s.</i>",
+                    quote=True,
+                    buttons=build_confirm_keyboard(token, "🧹 Clear All Queue"),
+                    parse_mode="html",
+                )
+            msg = await _execute_clean_queue()
+            return await reply_message(event, msg, quote=True, parse_mode="html")
+
+        if low_arg in ("aria", "aria2"):
             await clean_all_aria2()
-            return await event.reply("Cleaned up all aria2 files.")
-        if args and args.casefold() in ("qbit", "qbittorrent", "qb"):
+            return await reply_message(event, "<b>🧹 Cleaned up all aria2 files.</b>", quote=True, parse_mode="html")
+        if low_arg in ("qbit", "qbittorrent", "qb"):
             await clean_all_qb()
-            return await event.reply("Cleaned up all qbit fies.")
-        from bot.workers.downloaders.dl_helpers import cancel_prefetch
-        cancel_prefetch(force=True)
-        await event.reply(
-            "**Cleared all queued , encoding processes and cached downloads!**"
-        )
-        get_bqueue().clear()
-        get_queue().clear()
-        await save2db()
-        await save2db("batches")
-        await qclean()
-        await clean_all_aria2()
-        try:
-            await clean_all_qb()
-        except Exception:
-            pass
+            return await reply_message(event, "<b>🧹 Cleaned up all qBittorrent files.</b>", quote=True, parse_mode="html")
+
+        if not force:
+            q_count = len(get_queue())
+            async def _on_clean_all(query, _entry):
+                await edit_message(query, "<b>🧹 Cleaning workspace &amp; stopping encodes…</b>", buttons=[], force=True, min_interval=0.0, parse_mode="html")
+                msg = await _execute_clean_all()
+                await edit_message(query, msg, buttons=[], force=True, min_interval=0.0, parse_mode="html")
+
+            token = create_confirmation_token("clean_all", event.sender_id, extract_chat_id(event), on_confirm=_on_clean_all)
+            return await reply_message(
+                event,
+                f"<b>⚠️ Confirm Full Clean</b>\nStops active encodes, clears <code>{q_count}</code> queued job(s), and wipes downloads/encode/aria2/qBit files.\n\n<i>Pass <code>/clean -y</code> to skip confirmation. Expires in 60s.</i>",
+                quote=True,
+                buttons=build_confirm_keyboard(token, "🧹 Yes, Clean All"),
+                parse_mode="html",
+            )
+
+        msg = await _execute_clean_all()
+        await reply_message(event, msg, quote=True, parse_mode="html")
         return
     except Exception as e:
         await logger(e)
-        await event.reply(f"```\n{str(e)}\n```")
+        await reply_message(event, f"<b>🚨 Clean Error:</b> <pre><code>{html_escape(str(e))}</code></pre>", quote=True, parse_mode="html")
 
 
 async def allowgroupenc(event, args, client):
@@ -323,8 +417,11 @@ async def set_mux_args(event, args, client):
             args = conf.MUX_ARGS
         atomic_write_text(mux_file, str(args) + "\n")
         await save2db2(args, "mux_args")
-        await event.reply(
-            f"<pre>\n<code class='language-Changed mux_args to:'>{args}</code>\n</pre>",
+        await reply_message(
+            event,
+            f"<b>⚙️ Updated <code>mux_args</code></b>\n<pre><code>{html_escape(args)}</code></pre>",
+            quote=True,
+            buttons=[[ui_button("📋 Copy Mux Args", copy_text=str(args), style="primary")]],
             parse_mode="html",
         )
     except Exception as _exc:
@@ -343,8 +440,11 @@ async def get_mux_args(event, args, client):
     with open(mux_file, "r") as file:
         m = file.read().rstrip("\n").rstrip()
 
-    await event.reply(
-        f"<pre>\n<code class='language-Current mux_args:'>{m}</code>\n</pre>",
+    await reply_message(
+        event,
+        f"<b>⚙️ Current <code>mux_args</code></b>\n<pre><code>{html_escape(m)}</code></pre>",
+        quote=True,
+        buttons=[[ui_button("📋 Copy Mux Args", copy_text=m, style="primary")]],
         parse_mode="html",
     )
 
@@ -391,12 +491,16 @@ async def change(event, args, client):
         await save2db2(args, db)
         ejob.reset() if s else None
         busy_note = (
-            "\n_(Active multi-pass job keeps its snapshotted config until completion.)_"
+            "\n<i>(Active multi-pass job keeps its snapshotted config until completion.)</i>"
             if s and ejob.busy
             else ""
         )
-        await event.reply(
-            f"<pre>\n<code class='language-Changed ffmpeg{s} CLI parameters to:'>{args}</code>\n</pre>{busy_note}",
+        await reply_message(
+            event,
+            f"<b>⚙️ Updated <code>ffmpeg{html_escape(s)}</code> Parameters</b>\n"
+            f"<pre><code>{html_escape(args)}</code></pre>{busy_note}",
+            quote=True,
+            buttons=[[ui_button("📋 Copy Command", copy_text=str(args), style="primary")]],
             parse_mode="html",
         )
     except Exception as _exc:
@@ -435,8 +539,13 @@ async def check(event, args, client):
     with open(file, "r") as ffile:
         ffmpeg = ffile.read().rstrip()
 
-    await event.reply(
-        f"<pre>\n<code class='language-Current ffmpeg{args[1:]} CLI parameters:'>{ffmpeg}</code>\n</pre>",
+    slot = args[1:] if args else ""
+    await reply_message(
+        event,
+        f"<b>⚙️ Active <code>ffmpeg{html_escape(slot)}</code> Parameters</b>\n"
+        f"<pre><code>{html_escape(ffmpeg)}</code></pre>",
+        quote=True,
+        buttons=[[ui_button("📋 Copy Command", copy_text=ffmpeg, style="primary")]],
         parse_mode="html",
     )
 
@@ -460,8 +569,12 @@ async def reffmpeg(event, args, client):
         atomic_write_text(ffmpeg_file, str(conf.FFMPEG) + "\n")
 
         await save2db2(conf.FFMPEG, "ffmpeg")
-        await event.reply(
-            f"<pre>\n<code class='Reseted ffmpeg CLI parameters to:'>{conf.FFMPEG}</code>\n</pre>",
+        await reply_message(
+            event,
+            f"<b>♻️ Reset <code>ffmpeg</code> Parameters</b>\n"
+            f"<pre><code>{html_escape(conf.FFMPEG)}</code></pre>",
+            quote=True,
+            buttons=[[ui_button("📋 Copy Command", copy_text=str(conf.FFMPEG), style="primary")]],
             parse_mode="html",
         )
     except Exception as _exc:
@@ -474,48 +587,55 @@ async def reffmpeg2(event, args, client):
     """
     try:
         s = args[1:]
+        reset_cmd = None
         if "-2" in args:
             if not conf.FFMPEG2 and not file_exists(ffmpeg_file2):
-                res = f"FFMPEG{s} not set in .env or bot."
+                res = f"<b>ℹ️ FFMPEG{html_escape(s)}</b> not set in <code>.env</code> or bot."
+            elif file_exists(ffmpeg_file2):
+                s_remove(ffmpeg_file2)
+                await save2db2(None, f"ffmpeg{s}")
+                res = f"<b>🗑 Deleted <code>FFMPEG{html_escape(s)}</code> params.</b>\nRun again to reset to the value in <code>.env</code>."
             else:
-                if file_exists(ffmpeg_file2):
-                    s_remove(ffmpeg_file2)
-                    await save2db2(None, f"ffmpeg{s}")
-                    res = f"FFMPEG{s} params deleted.\nTry again to reset to the param in .env"
-                else:
-                    atomic_write_text(ffmpeg_file2, str(conf.FFMPEG2) + "\n")
-                    await save2db2(conf.FFMPEG2, f"ffmpeg{s}")
-                    res = f"<pre>\n<code class='Reseted ffmpeg{s} CLI parameters to:'>{conf.FFMPEG2}</code>\n</pre>"
+                reset_cmd = str(conf.FFMPEG2)
+                atomic_write_text(ffmpeg_file2, reset_cmd + "\n")
+                await save2db2(conf.FFMPEG2, f"ffmpeg{s}")
+                res = f"<b>♻️ Reset <code>ffmpeg{html_escape(s)}</code> Parameters</b>\n<pre><code>{html_escape(reset_cmd)}</code></pre>"
         elif "-3" in args:
             if not conf.FFMPEG3 and not file_exists(ffmpeg_file3):
-                res = f"FFMPEG{s} not set in .env or bot."
+                res = f"<b>ℹ️ FFMPEG{html_escape(s)}</b> not set in <code>.env</code> or bot."
+            elif file_exists(ffmpeg_file3):
+                s_remove(ffmpeg_file3)
+                await save2db2(None, f"ffmpeg{s}")
+                res = f"<b>🗑 Deleted <code>FFMPEG{html_escape(s)}</code> params.</b>\nRun again to reset to the value in <code>.env</code>."
             else:
-                if file_exists(ffmpeg_file3):
-                    s_remove(ffmpeg_file3)
-                    await save2db2(None, f"ffmpeg{s}")
-                    res = f"FFMPEG{s} params deleted.\nTry again to reset to the param in .env"
-                else:
-                    atomic_write_text(ffmpeg_file3, str(conf.FFMPEG3) + "\n")
-                    await save2db2(conf.FFMPEG3, f"ffmpeg{s}")
-                    res = f"<pre>\n<code class='Reseted ffmpeg{s} CLI parameters to:'>{conf.FFMPEG3}</code>\n</pre>"
+                reset_cmd = str(conf.FFMPEG3)
+                atomic_write_text(ffmpeg_file3, reset_cmd + "\n")
+                await save2db2(conf.FFMPEG3, f"ffmpeg{s}")
+                res = f"<b>♻️ Reset <code>ffmpeg{html_escape(s)}</code> Parameters</b>\n<pre><code>{html_escape(reset_cmd)}</code></pre>"
         elif "-4" in args:
             if not conf.FFMPEG4 and not file_exists(ffmpeg_file4):
-                res = f"FFMPEG{s} not set in .env or bot."
+                res = f"<b>ℹ️ FFMPEG{html_escape(s)}</b> not set in <code>.env</code> or bot."
+            elif file_exists(ffmpeg_file4):
+                s_remove(ffmpeg_file4)
+                await save2db2(None, f"ffmpeg{s}")
+                res = f"<b>🗑 Deleted <code>FFMPEG{html_escape(s)}</code> params.</b>\nRun again to reset to the value in <code>.env</code>."
             else:
-                if file_exists(ffmpeg_file4):
-                    s_remove(ffmpeg_file4)
-                    await save2db2(None, f"ffmpeg{s}")
-                    res = f"FFMPEG{s} params deleted.\nTry again to reset to the param in .env"
-                else:
-                    atomic_write_text(ffmpeg_file4, str(conf.FFMPEG4) + "\n")
-                    await save2db2(conf.FFMPEG4, f"ffmpeg{s}")
-                    res = f"<pre>\n<code class='Reseted ffmpeg{s} CLI parameters to:'>{conf.FFMPEG4}</code>\n</pre>"
+                reset_cmd = str(conf.FFMPEG4)
+                atomic_write_text(ffmpeg_file4, reset_cmd + "\n")
+                await save2db2(conf.FFMPEG4, f"ffmpeg{s}")
+                res = f"<b>♻️ Reset <code>ffmpeg{html_escape(s)}</code> Parameters</b>\n<pre><code>{html_escape(reset_cmd)}</code></pre>"
+        else:
+            return
 
         ejob.reset()
         if ejob.busy:
-            res += "\n_(Active multi-pass job keeps its snapshotted config until completion.)_"
-        await event.reply(
+            res += "\n<i>(Active multi-pass job keeps its snapshotted config until completion.)</i>"
+        btns = [[ui_button("📋 Copy Command", copy_text=reset_cmd, style="primary")]] if reset_cmd else None
+        await reply_message(
+            event,
             res,
+            quote=True,
+            buttons=btns,
             parse_mode="html",
         )
     except Exception as _exc:
@@ -731,21 +851,26 @@ async def v_auto_rename(event, args, client):
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
     if not file_exists(rename_file):
-        return await event.reply("`Nothing but a void.`")
+        return await reply_message(event, "<b>🏷 Name Filters:</b> <i>Nothing configured yet.</i>", quote=True, parse_mode="html")
     with open(rename_file, "r") as file:
         r_file = file.read().rstrip()
     if not r_file:
-        return await event.reply("`Nothing but a void.`")
-    reply = list_to_str(
-        r_file.split("\n"),
-        "\n\n",
-        0,
-        True,
-    )
+        return await reply_message(event, "<b>🏷 Name Filters:</b> <i>Nothing configured yet.</i>", quote=True, parse_mode="html")
+    lines = [f"{idx}. {line}" for idx, line in enumerate(r_file.split("\n")) if line.strip()]
+    joined = "\n".join(lines)
+    if len(joined) <= 3200:
+        header = f"<b>🏷 Auto-Rename Filters</b> (<code>{len(lines)}</code> rules)\n"
+        body = expandable_quote(joined) if len(lines) > 6 else f"<pre><code>{html_escape(joined)}</code></pre>"
+        return await reply_message(event, header + body, quote=True, parse_mode="html")
 
-    replies = await split_text(reply)
-    for i, reply in zip(itertools.count(1), replies):
-        await event.reply(f"**Here you go #{i}:**\n\n{reply}")
+    replies = await split_text(joined)
+    for i, chunk in zip(itertools.count(1), replies):
+        await reply_message(
+            event,
+            f"<b>🏷 Auto-Rename Filters #{i}</b>\n<pre><code>{html_escape(chunk)}</code></pre>",
+            quote=True,
+            parse_mode="html",
+        )
 
 
 async def del_auto_rename(event, args, client):
@@ -861,11 +986,14 @@ async def vfilter(event, args, client):
         with open("filter.txt", "r") as file:
             fil = file.read().strip("\n").split("\n")
         fil1, fil2, fil3 = (fil + ["N/A", "N/A", "N/A"])[:3]
-        await event.reply(
-            "Bot Will Automatically:\n\n"
-            f"**Remove:-** `{fil1}`\n"
-            f"**Tag Files as:-** `{fil2}`\n"
-            f"**Tag caption as:-** `{fil3}`"
+        await reply_message(
+            event,
+            "<b>🧩 Active Global Filter</b>\n\n"
+            f"<b>• Remove:</b> <code>{html_escape(fil1)}</code>\n"
+            f"<b>• Tag File as:</b> <code>{html_escape(fil2)}</code>\n"
+            f"<b>• Tag Caption as:</b> <code>{html_escape(fil3)}</code>",
+            quote=True,
+            parse_mode="html",
         )
     except Exception as _exc:
         await event.reply("An Error Occurred.")

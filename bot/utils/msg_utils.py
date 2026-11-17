@@ -175,6 +175,56 @@ def _extract_button_to_dict(obj: Any) -> dict:
     return {}
 
 
+def _extract_button_style_extra(layers: list[Any], raw_objs: tuple[Any, ...] = ()) -> dict:
+    """Extract normalized style ('primary'|'danger'|'success') and icon ID from button layers."""
+    extra: dict[str, Any] = {}
+    for layer in layers:
+        if "style" not in extra:
+            st = getattr(layer, "style", None)
+            if st is not None:
+                if hasattr(st, "value"):
+                    st_val = str(st.value).strip().lower()
+                    if st_val in ("primary", "danger", "success"):
+                        extra["style"] = st_val
+                elif isinstance(st, str):
+                    st_val = st.strip().lower()
+                    if st_val in ("primary", "danger", "success"):
+                        extra["style"] = st_val
+                else:
+                    if getattr(st, "bg_primary", False):
+                        extra["style"] = "primary"
+                    elif getattr(st, "bg_danger", False):
+                        extra["style"] = "danger"
+                    elif getattr(st, "bg_success", False):
+                        extra["style"] = "success"
+                    st_icon = getattr(st, "icon", None)
+                    if st_icon is not None and not isinstance(st_icon, bool) and "icon" not in extra:
+                        extra["icon"] = st_icon
+        if "icon" not in extra:
+            ic = getattr(layer, "icon_custom_emoji_id", None)
+            if ic is None:
+                ic = getattr(layer, "icon", None)
+            if ic is not None and not isinstance(ic, bool):
+                extra["icon"] = ic
+    if ("style" not in extra or "icon" not in extra) and raw_objs:
+        for obj in raw_objs:
+            d = _extract_button_to_dict(obj)
+            if not d:
+                continue
+            st_dict = d.get("style")
+            if isinstance(st_dict, dict):
+                if "style" not in extra:
+                    if st_dict.get("bg_primary"):
+                        extra["style"] = "primary"
+                    elif st_dict.get("bg_danger"):
+                        extra["style"] = "danger"
+                    elif st_dict.get("bg_success"):
+                        extra["style"] = "success"
+                if "icon" not in extra and st_dict.get("icon") is not None:
+                    extra["icon"] = st_dict["icon"]
+    return extra
+
+
 def _extract_button_payload(btn: Any) -> tuple[Optional[str], Optional[str], Any, dict]:
     """
     Extract (text, action_kind, action_value, extra) from any supported button object.
@@ -187,17 +237,29 @@ def _extract_button_payload(btn: Any) -> tuple[Optional[str], Optional[str], Any
     """
     if isinstance(btn, dict):
         text = str(btn.get("text", ""))
+        style_extra: dict[str, Any] = {}
+        if btn.get("style"):
+            st = str(btn["style"]).strip().lower()
+            if st in ("primary", "danger", "success"):
+                style_extra["style"] = st
+        if btn.get("icon") is not None:
+            style_extra["icon"] = btn["icon"]
+        elif btn.get("icon_custom_emoji_id") is not None:
+            style_extra["icon"] = btn["icon_custom_emoji_id"]
         if btn.get("url"):
-            return text, "url", str(btn["url"]), {}
+            return text, "url", str(btn["url"]), style_extra
+        if btn.get("copy_text") is not None:
+            return text, "copy", str(btn["copy_text"]), style_extra
         raw = btn.get("callback_data")
         if raw is None:
             raw = btn.get("data")
-        return text, "callback", raw, {}
+        return text, "callback", raw, style_extra
 
     if isinstance(btn, (list, tuple)) and len(btn) >= 2:
         return str(btn[0]), "callback", btn[1], {}
 
     base, layers = _unwrap_button_layers(btn)
+    style_extra = _extract_button_style_extra(layers, (btn, base))
     text_val = getattr(btn, "text", None)
     if text_val is None:
         text_val = getattr(base, "text", None)
@@ -211,39 +273,39 @@ def _extract_button_payload(btn: Any) -> tuple[Optional[str], Optional[str], Any
     for layer in layers:
         url_val = getattr(layer, "url", None)
         if url_val:
-            return text, "url", str(url_val), {}
+            return text, "url", str(url_val), dict(style_extra)
         web_app = getattr(layer, "web_app", None)
         if web_app is not None:
-            return text, "passthru", web_app, {}
+            return text, "passthru", web_app, dict(style_extra)
         login_url = getattr(layer, "login_url", None)
         if login_url is not None:
-            return text, "passthru", login_url, {}
+            return text, "passthru", login_url, dict(style_extra)
 
     # Check Pyrogram / Layer-229 switch_inline / copy_text / user_profile / buy / game actions
     for layer in layers:
         sw = getattr(layer, "switch_inline_query", None)
         if sw is not None:
-            return text, "switch_inline", str(sw), {"same_peer": False}
+            return text, "switch_inline", str(sw), {**style_extra, "same_peer": False}
         sw_cur = getattr(layer, "switch_inline_query_current_chat", None)
         if sw_cur is not None:
-            return text, "switch_inline", str(sw_cur), {"same_peer": True}
+            return text, "switch_inline", str(sw_cur), {**style_extra, "same_peer": True}
         sw_chosen = getattr(layer, "switch_inline_query_chosen_chat", None)
         if sw_chosen is not None:
-            return text, "passthru", sw_chosen, {}
+            return text, "passthru", sw_chosen, dict(style_extra)
         # Telethon KeyboardButtonSwitchInline or Layer 229 InlineButtonTypeSwitchInline
         if hasattr(layer, "query") and (
             "switchinline" in type(layer).__name__.lower() or hasattr(layer, "same_peer")
         ):
             q_val = getattr(layer, "query", "") or ""
-            return text, "switch_inline", str(q_val), {"same_peer": bool(getattr(layer, "same_peer", False))}
+            return text, "switch_inline", str(q_val), {**style_extra, "same_peer": bool(getattr(layer, "same_peer", False))}
         copy_val = getattr(layer, "copy_text", None)
         if copy_val is not None:
-            return text, "copy", copy_val, {}
+            return text, "copy", copy_val, dict(style_extra)
         uid_val = getattr(layer, "user_id", None)
         if uid_val is not None and not isinstance(uid_val, bool):
-            return text, "user_id", uid_val, {}
+            return text, "user_id", uid_val, dict(style_extra)
         if getattr(layer, "pay", False) or getattr(layer, "callback_game", None) is not None:
-            return text, "passthru", True, {}
+            return text, "passthru", True, dict(style_extra)
 
     # Extract callback data across attributes: .callback_data, .data, inner .type.data
     raw_data = None
@@ -267,7 +329,10 @@ def _extract_button_payload(btn: Any) -> tuple[Optional[str], Optional[str], Any
                 continue
             t_dict = d.get("type") if isinstance(d.get("type"), dict) else {}
             if d.get("url") or t_dict.get("url"):
-                return text, "url", str(d.get("url") or t_dict.get("url")), {}
+                return text, "url", str(d.get("url") or t_dict.get("url")), dict(style_extra)
+            if d.get("copy_text") is not None or t_dict.get("copy_text") is not None:
+                c_txt = d.get("copy_text") if d.get("copy_text") is not None else t_dict.get("copy_text")
+                return text, "copy", str(c_txt), dict(style_extra)
             dict_data = d.get("data")
             if dict_data is None or dict_data == b"":
                 dict_data = t_dict.get("data")
@@ -275,7 +340,45 @@ def _extract_button_payload(btn: Any) -> tuple[Optional[str], Optional[str], Any
                 raw_data = dict_data
                 break
 
-    return text, "callback", raw_data, {}
+    return text, "callback", raw_data, style_extra
+
+
+def _resolve_pyro_button_style_value(style: Optional[str]) -> Any:
+    if not style:
+        return None
+    norm = str(style).strip().lower()
+    if norm not in ("primary", "danger", "success"):
+        return None
+    for mod_name in ("wzgram.enums", "pyrogram.enums"):
+        try:
+            enums_mod = __import__(mod_name, fromlist=["ButtonStyle"])
+            ButtonStyle = getattr(enums_mod, "ButtonStyle", None)
+            if ButtonStyle is not None:
+                return getattr(ButtonStyle, norm.upper(), None)
+        except ImportError:
+            continue
+    return norm
+
+
+def _build_pyro_inline_button(InlineKeyboardButton, text: str, extra: dict, **kwargs):
+    """Build InlineKeyboardButton preserving style and custom emoji icon when supported."""
+    import inspect
+
+    try:
+        params = inspect.signature(InlineKeyboardButton.__init__).parameters
+    except (TypeError, ValueError):
+        params = {}
+
+    call_kwargs = dict(kwargs)
+    style = extra.get("style")
+    if style and "style" in params:
+        resolved = _resolve_pyro_button_style_value(style)
+        if resolved is not None:
+            call_kwargs["style"] = resolved
+    icon = extra.get("icon")
+    if icon is not None and "icon_custom_emoji_id" in params:
+        call_kwargs["icon_custom_emoji_id"] = str(icon)
+    return InlineKeyboardButton(text=text, **call_kwargs)
 
 
 def convert_buttons_to_pyrogram(buttons: Any) -> Any:
@@ -332,28 +435,30 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
                         cb_data = val
                         safe_cb = validate_callback_data(cb_data)
                         if safe_cb != cb_data:
-                            row_buttons.append(InlineKeyboardButton(text=btn.text, callback_data=safe_cb))
+                            row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, btn.text, extra, callback_data=safe_cb))
                         else:
                             row_buttons.append(btn)
                 elif kind == "url" and val:
-                    row_buttons.append(InlineKeyboardButton(text=text, url=str(val)))
+                    row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, text, extra, url=str(val)))
                 elif kind == "switch_inline":
                     if extra.get("same_peer"):
-                        row_buttons.append(InlineKeyboardButton(text=text, switch_inline_query_current_chat=str(val or "")))
+                        row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, text, extra, switch_inline_query_current_chat=str(val or "")))
                     else:
-                        row_buttons.append(InlineKeyboardButton(text=text, switch_inline_query=str(val or "")))
+                        row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, text, extra, switch_inline_query=str(val or "")))
                 elif kind == "copy" and val is not None:
-                    try:
-                        from wzgram.types import CopyTextButton
-                    except ImportError:
+                    CopyTextButton = None
+                    for mod_name in ("wzgram.types", "pyrogram.types"):
                         try:
-                            from pyrogram.types import CopyTextButton
+                            CopyTextButton = getattr(__import__(mod_name, fromlist=["CopyTextButton"]), "CopyTextButton", None)
+                            if CopyTextButton is not None:
+                                break
                         except ImportError:
-                            CopyTextButton = None
-                    copy_obj = val if (CopyTextButton is None or isinstance(val, CopyTextButton)) else CopyTextButton(text=str(val))
-                    row_buttons.append(InlineKeyboardButton(text=text, copy_text=copy_obj))
+                            continue
+                    copy_str = str(getattr(val, "text", getattr(val, "copy_text", val)))
+                    copy_obj = val if (CopyTextButton is None or isinstance(val, CopyTextButton)) else CopyTextButton(text=copy_str)
+                    row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, text, extra, copy_text=copy_obj))
                 elif kind == "user_id" and val is not None:
-                    row_buttons.append(InlineKeyboardButton(text=text, user_id=val))
+                    row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, text, extra, user_id=val))
                 else:
                     raw_data = val
                     if raw_data is None or raw_data == b"" or raw_data == "":
@@ -364,7 +469,7 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
                             f"text={text!r} attrs={sorted(k for k in getattr(btn, '__dict__', {}).keys())}"
                         )
                     safe_cb = validate_callback_data(raw_data if raw_data is not None else b"")
-                    row_buttons.append(InlineKeyboardButton(text=text, callback_data=safe_cb))
+                    row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, text, extra, callback_data=safe_cb))
             if row_buttons:
                 keyboard.append(row_buttons)
         if keyboard:
@@ -664,6 +769,15 @@ async def edit_message(message, text: str, buttons=None, **kwargs):
         return None
 
 
+def _coerce_telethon_icon_id(icon_val: Any) -> Optional[int]:
+    if icon_val is None or isinstance(icon_val, bool):
+        return None
+    try:
+        return int(icon_val)
+    except (TypeError, ValueError):
+        return None
+
+
 def convert_buttons_to_telethon(buttons: Any) -> Any:
     """Convert Pyrogram InlineKeyboardMarkup or button matrix into Telethon Button rows."""
     if buttons is None:
@@ -685,29 +799,49 @@ def convert_buttons_to_telethon(buttons: Any) -> Any:
         t_row = []
         for btn in row:
             text_val, kind, val, extra = _extract_button_payload(btn)
+            style = extra.get("style")
+            tele_icon = _coerce_telethon_icon_id(extra.get("icon"))
+            style_kwargs = {}
+            if style is not None:
+                style_kwargs["style"] = style
+            if tele_icon is not None:
+                style_kwargs["icon"] = tele_icon
+
             if kind == "url" and val:
-                t_row.append(Button.url(text_val, str(val)))
+                t_row.append(Button.url(text_val, str(val), **style_kwargs))
             elif kind == "switch_inline":
                 t_row.append(
                     Button.switch_inline(
                         text_val,
                         query=str(val or ""),
                         same_peer=bool(extra.get("same_peer")),
+                        **style_kwargs,
                     )
                 )
             elif kind == "copy" and val is not None:
-                copy_txt = str(getattr(val, "text", val))
+                copy_txt = str(getattr(val, "text", getattr(val, "copy_text", val)))
                 try:
                     from telethon.tl import types as tl_types
 
-                    t_row.append(tl_types.KeyboardButtonCopy(text=text_val, copy_text=copy_txt))
+                    style_obj = (
+                        Button._get_style(style, tele_icon)
+                        if (style is not None or tele_icon is not None)
+                        else None
+                    )
+                    t_row.append(
+                        tl_types.KeyboardButtonCopy(
+                            text=text_val,
+                            copy_text=copy_txt,
+                            style=style_obj,
+                        )
+                    )
                 except Exception:
-                    t_row.append(Button.inline(text_val, data=validate_callback_data(copy_txt)))
+                    t_row.append(Button.inline(text_val, data=validate_callback_data(copy_txt), **style_kwargs))
             elif kind == "user_id" and val is not None:
-                t_row.append(Button.url(text_val, f"tg://user?id={val}"))
+                t_row.append(Button.url(text_val, f"tg://user?id={val}", **style_kwargs))
             elif kind == "callback":
                 safe_cb = validate_callback_data(val if val is not None else b"")
-                t_row.append(Button.inline(text_val, data=safe_cb))
+                t_row.append(Button.inline(text_val, data=safe_cb, **style_kwargs))
             else:
                 t_row.append(btn)
         if t_row:
@@ -721,12 +855,16 @@ async def edit_progress_message(
     reply_markup: Any = None,
     max_wait: float = 1.0,
     priority: Optional[int] = None,
+    parse_mode: Optional[str] = None,
+    disable_preview: Optional[bool] = None,
 ) -> Any:
     """Safely edit a download/upload progress message across Telethon and Pyrogram."""
     if not message:
         return None
     if priority is None:
         priority = tg_gate.PRIORITY_NORMAL
+
+    from bot.utils.tg_gate import normalize_parse_mode
 
     mod = getattr(type(message), "__module__", "")
     is_telethon = (isinstance(mod, str) and "telethon" in mod.lower()) or (
@@ -736,35 +874,48 @@ async def edit_progress_message(
     )
     if is_telethon:
         tele_buttons = convert_buttons_to_telethon(reply_markup)
+        tele_kwargs: dict[str, Any] = {
+            "buttons": tele_buttons,
+            "max_wait": max_wait,
+            "raise_on_flood": False,
+            "max_retries": 1,
+            "priority": priority,
+        }
+        if parse_mode is not None:
+            tele_kwargs["parse_mode"] = normalize_parse_mode(parse_mode, is_pyrogram=False)
+        if disable_preview is not None:
+            tele_kwargs["link_preview"] = not bool(disable_preview)
         return await tg_gate.execute(
             message.edit,
             text,
-            buttons=tele_buttons,
-            max_wait=max_wait,
-            raise_on_flood=False,
-            max_retries=1,
-            priority=priority,
+            **tele_kwargs,
         )
+
+    pyro_markup = convert_buttons_to_pyrogram(reply_markup) if reply_markup is not None else None
+    pyro_kwargs: dict[str, Any] = {
+        "reply_markup": pyro_markup,
+        "max_wait": max_wait,
+        "raise_on_flood": False,
+        "max_retries": 1,
+        "priority": priority,
+    }
+    if parse_mode is not None:
+        pyro_kwargs["parse_mode"] = normalize_parse_mode(parse_mode, is_pyrogram=True)
 
     if getattr(message, "photo", False):
         return await tg_gate.execute(
             message.edit_caption,
             caption=text,
-            reply_markup=reply_markup,
-            max_wait=max_wait,
-            raise_on_flood=False,
-            max_retries=1,
-            priority=priority,
+            **pyro_kwargs,
         )
+
+    if disable_preview is not None:
+        pyro_kwargs["disable_web_page_preview"] = bool(disable_preview)
 
     return await tg_gate.execute(
         message.edit_text,
         text=text,
-        reply_markup=reply_markup,
-        max_wait=max_wait,
-        raise_on_flood=False,
-        max_retries=1,
-        priority=priority,
+        **pyro_kwargs,
     )
 
 
@@ -793,13 +944,35 @@ def get_args(*args, to_parse: str, get_unknown=False):
     return flag
 
 
-async def reply_message(message, text, quote=True):
+async def reply_message(message, text, quote=True, **kwargs):
     """A function to reply messages safely with FloodWait handling"""
-    if isinstance(message, pyrogram.types.Message):
-        return await tg_gate.execute(message.reply, text, quote=quote)
+    from bot.utils.tg_gate import _is_pyrogram_message, normalize_parse_mode
+
+    call_kwargs = dict(kwargs)
+    buttons = call_kwargs.pop("buttons", None)
+    disable_preview = call_kwargs.pop("disable_preview", None)
+
+    is_pyro = isinstance(message, pyrogram.types.Message) or _is_pyrogram_message(message)
+    if "parse_mode" in call_kwargs and call_kwargs["parse_mode"] is not None:
+        call_kwargs["parse_mode"] = normalize_parse_mode(call_kwargs["parse_mode"], is_pyrogram=is_pyro)
+
+    if is_pyro:
+        if buttons is not None and "reply_markup" not in call_kwargs:
+            pyro_markup = convert_buttons_to_pyrogram(buttons)
+            if pyro_markup is not None:
+                call_kwargs["reply_markup"] = pyro_markup
+        if disable_preview is not None:
+            call_kwargs.setdefault("disable_web_page_preview", bool(disable_preview))
+        return await tg_gate.execute(message.reply, text, quote=quote, **call_kwargs)
     else:
+        if buttons is not None:
+            tele_buttons = convert_buttons_to_telethon(buttons)
+            if tele_buttons is not None:
+                call_kwargs["buttons"] = tele_buttons
+        if disable_preview is not None:
+            call_kwargs.setdefault("link_preview", not bool(disable_preview))
         func = message.reply if quote else message.respond
-        return await tg_gate.execute(func, text)
+        return await tg_gate.execute(func, text, **call_kwargs)
 
 
 async def bc_msg(text, except_user=None, mlist=None):
@@ -880,12 +1053,13 @@ async def report_encode_status(
         log_mid = extract_message_id(log_msg)
         log_id = f"{log_cid}:{log_mid}" if (log_cid and log_mid) else None
     if process.returncode != 0:
-        reply = f"{_is} "
-        if file:
-            reply += f"of `{file}` "
+        from bot.utils.ui_utils import expandable_quote, html_escape
+
+        op_esc = html_escape(_is)
+        file_part = f" of <code>{html_escape(file)}</code>" if file else ""
         if _bot.e_cancel.get(_id) or (log_id and _bot.e_cancel.get(log_id)):
             cancelled = True
-            reply += f"was cancelled. ❌"
+            reply = f"<b>❌ {op_esc} Cancelled</b>{file_part}"
             who_cancel = _bot.e_cancel.get(_id)
             who_cancel = _bot.e_cancel.get(log_id) if not who_cancel else who_cancel
             if who_cancel != user:
@@ -894,26 +1068,26 @@ async def report_encode_status(
                     canceller = _user_cache.get(who_cancel)
                 if canceller:
                     _user_cache[who_cancel] = canceller
-                if not pyro_msg:
-                    first_n = getattr(canceller, "first_name", str(who_cancel)) if canceller else str(who_cancel)
-                    c_id = getattr(canceller, "id", who_cancel) if canceller else who_cancel
-                    reply += (
-                        f" by [{first_n}.](tg://user?id={c_id})"
-                    )
-                else:
-                    mention_txt = canceller.mention() if canceller and hasattr(canceller, "mention") else f"User `{who_cancel}`"
-                    reply += f"by {mention_txt}."
+                first_n = getattr(canceller, "first_name", str(who_cancel)) if canceller else str(who_cancel)
+                c_id = getattr(canceller, "id", who_cancel) if canceller else who_cancel
+                reply += f' by <a href="tg://user?id={c_id}">{html_escape(first_n)}</a>'
         else:
-            reply += f"Failed. {enmoji2()}\nLogs available below."
+            reply = f"<b>🚨 {op_esc} Failed</b>{file_part} {html_escape(enmoji2())}\n<i>Logs available below.</i>"
             if _bot.report_failed_enc and user and msg:
                 reportee = int(conf.OWNER.split()[0])
                 chat = extract_chat_id(msg)
                 if reportee == int(chat):
                     reportee = None
 
-        reply += "!"
         if reportee:
-            report = await tg_gate.execute(tele.send_message, reportee, reply, max_retries=1, raise_on_flood=False)
+            report = await tg_gate.execute(
+                tele.send_message,
+                reportee,
+                reply,
+                parse_mode="html",
+                max_retries=1,
+                raise_on_flood=False,
+            )
         if msg:
             await edit_message(
                 msg,
@@ -922,6 +1096,7 @@ async def report_encode_status(
                 force=True,
                 min_interval=0.0,
                 priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                parse_mode="html",
             )
             await asyncio.sleep(2)
 
@@ -933,6 +1108,7 @@ async def report_encode_status(
                 force=True,
                 min_interval=0.0,
                 priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                parse_mode="html",
             )
         er = stderr.decode(errors="replace")
         if stdout and (out := stdout.decode(errors="replace")):
@@ -960,6 +1136,7 @@ async def report_encode_status(
                 priority=tg_gate.PRIORITY_NORMAL,
             )
 
+        inline_err_html = None
         try:
             if len(er) > 4095 and not cancelled and reply_target:
                 safe_prefix = os.path.basename(str(exe_prefix or "ffmpeg"))
@@ -969,27 +1146,37 @@ async def report_encode_status(
                     error = await _send_error_document(reply_target, out_file)
                 except Exception:
                     error = None
+                tail = er[-3200:].strip()
+                if tail and msg:
+                    inline_err_html = (
+                        f"<b>🚨 FFmpeg Error Tail</b> (full log attached):\n"
+                        f"{expandable_quote(tail)}"
+                    )
+                    try:
+                        await reply_message(msg, inline_err_html, quote=True, parse_mode="html")
+                    except Exception:
+                        pass
             elif not cancelled and er and msg:
+                inline_err_html = (
+                    f"<b>🚨 {op_esc} Error Output:</b>\n"
+                    f"{expandable_quote(er[-3200:].strip())}"
+                )
                 try:
-                    error = await tg_gate.execute(
-                        msg.reply,
-                        f"`{er}`",
-                        max_retries=1,
-                        max_wait=5.0,
-                        raise_on_flood=False,
-                        priority=tg_gate.PRIORITY_NORMAL,
+                    error = await reply_message(
+                        msg,
+                        inline_err_html,
+                        quote=True,
+                        parse_mode="html",
                     )
                 except Exception:
                     error = None
             elif not cancelled and msg:
                 try:
-                    error = await tg_gate.execute(
-                        msg.reply,
-                        "`Couldn't get ffmpeg error\ncheck logs.`",
-                        max_retries=1,
-                        max_wait=5.0,
-                        raise_on_flood=False,
-                        priority=tg_gate.PRIORITY_NORMAL,
+                    error = await reply_message(
+                        msg,
+                        "<i>Couldn't capture ffmpeg error output — check logs.</i>",
+                        quote=True,
+                        parse_mode="html",
                     )
                 except Exception:
                     error = None
@@ -1009,6 +1196,8 @@ async def report_encode_status(
                     try:
                         if out_file and os.path.isfile(out_file):
                             await _send_error_document(log_msg, out_file)
+                        elif inline_err_html:
+                            await reply_message(log_msg, inline_err_html, quote=True, parse_mode="html")
                         elif err_text:
                             await tg_gate.execute(
                                 log_msg.reply,
@@ -1023,6 +1212,8 @@ async def report_encode_status(
                     try:
                         if out_file and os.path.isfile(out_file):
                             await _send_error_document(report, out_file)
+                        elif inline_err_html:
+                            await reply_message(report, inline_err_html, quote=True, parse_mode="html")
                         elif err_text:
                             await tg_gate.execute(
                                 report.reply,
@@ -1037,10 +1228,13 @@ async def report_encode_status(
             if out_file:
                 s_remove(out_file)
     else:
-        reply = f"**{_is}** "
+        from bot.utils.ui_utils import html_escape
+
+        op_esc = html_escape(_is)
+        reply = f"<b>✅ {op_esc}</b>"
         if file:
-            reply += f"**of** `{file}`"
-        reply += " **was successful!.**"
+            reply += f" of <code>{html_escape(file)}</code>"
+        reply += " <b>was successful!</b>"
         if msg:
             await edit_message(
                 msg,
@@ -1049,6 +1243,7 @@ async def report_encode_status(
                 force=True,
                 min_interval=0.0,
                 priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                parse_mode="html",
             )
             await asyncio.sleep(2)
         if log_msg:
@@ -1059,6 +1254,7 @@ async def report_encode_status(
                 force=True,
                 min_interval=0.0,
                 priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                parse_mode="html",
             )
     await asyncio.sleep(2)
 

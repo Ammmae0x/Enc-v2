@@ -143,7 +143,7 @@ async def test_rapid_help_commands_back_back_pyrogram_real_types():
 
         # Step 1: Help screen
         help_call = msg.edit.await_args_list[0]
-        assert "An Encode bot" in help_call.args[0]
+        assert "Video Encoder Bot" in help_call.args[0]
         help_markup = help_call.kwargs["reply_markup"]
         assert isinstance(help_markup, InlineKeyboardMarkup)
         assert [b.callback_data for row in help_markup.inline_keyboard for b in row] == ["icommands", "beck"]
@@ -163,11 +163,11 @@ async def test_rapid_help_commands_back_back_pyrogram_real_types():
         ]
 
         # Step 3: Back to Help
-        assert "An Encode bot" in msg.edit.await_args_list[2].args[0]
+        assert "Video Encoder Bot" in msg.edit.await_args_list[2].args[0]
 
         # Step 4: Back to Start (recognizes Pyrogram from_user and owner permission)
         start_text = msg.edit.await_args_list[3].args[0]
-        assert "Hi `Ammar`" in start_text
+        assert "Hi Ammar" in start_text
         assert "ready to encode videos" in start_text
         assert "not allowed" not in start_text
 
@@ -234,7 +234,7 @@ async def test_rapid_help_commands_back_back_telethon_real_event():
 
         # Verify beck rendered Start text for owner
         beck_text = clients[3][1].edit_message.await_args.args[2]
-        assert "Hi `Ammar`" in beck_text
+        assert "Hi Ammar" in beck_text
         assert "ready to encode videos" in beck_text
 
         # State key uses canonical (chat_id, 42), never query_id
@@ -314,12 +314,12 @@ def _collect_ast_callback_samples():
                 func_name = node.func.id
 
             target_expr = None
-            if func_name in ("inline", "InlineKeyboardButton"):
+            if func_name in ("inline", "InlineKeyboardButton", "ui_button", "_styled_ikb"):
                 for kw in node.keywords:
                     if kw.arg in ("data", "callback_data"):
                         target_expr = kw.value
                         break
-                if target_expr is None and len(node.args) >= 2:
+                if target_expr is None and len(node.args) >= 2 and func_name != "ui_button":
                     target_expr = node.args[1]
             elif func_name == "make_callback_data":
                 if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
@@ -521,7 +521,7 @@ async def test_icommands_tabs_length_cleanliness_and_main_command_wiring():
         assert msg.edit.await_count == 4
         assert "Media Utility" in msg.edit.await_args_list[0].args[0]
         assert "Presets, Filters" in msg.edit.await_args_list[1].args[0]
-        assert "RSS, Anime & Admin" in msg.edit.await_args_list[2].args[0]
+        assert "RSS, Anime &amp; Admin" in msg.edit.await_args_list[2].args[0]
         assert "All Commands" in msg.edit.await_args_list[3].args[0]
     finally:
         conf.TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL = orig_interval

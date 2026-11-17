@@ -1,0 +1,230 @@
+"""Timezone, DST fallback, and human-friendly completion-clock ETA formatting helpers."""
+
+from __future__ import annotations
+
+import logging
+import math
+from datetime import datetime, timedelta, timezone, tzinfo
+from functools import lru_cache
+from typing import Any, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+_LOGS = logging.getLogger(__name__)
+DEFAULT_DISPLAY_TIMEZONE = "Africa/Cairo"
+
+
+def _last_weekday_of_month(year: int, month: int, weekday: int) -> int:
+    """Return day-of-month for the last occurrence of `weekday` (Mon=0..Sun=6)."""
+    if month == 12:
+        nxt_first = datetime(year + 1, 1, 1)
+    else:
+        nxt_first = datetime(year, month + 1, 1)
+    last_day = nxt_first - timedelta(days=1)
+    offset = (last_day.weekday() - weekday) % 7
+    return last_day.day - offset
+
+
+class _EgyptRuleTZ(tzinfo):
+    """Exact Africa/Cairo EET (+02:00) / EEST (+03:00) fallback if system tzdata is missing.
+
+    Rule (restored April 2023):
+      - DST begins at 00:00 EET on the last Friday of April (clocks spring forward to 01:00).
+      - DST ends at 24:00 EEST on the last Thursday of October (00:00 Friday EEST -> 23:00 Thursday EET,
+        i.e. 21:00 UTC Thursday).
+    """
+
+    def _dst_bounds_utc(self, year: int) -> tuple[datetime, datetime]:
+        last_fri_apr = _last_weekday_of_month(year, 4, 4)
+        last_thu_oct = _last_weekday_of_month(year, 10, 3)
+        start_utc = datetime(year, 4, last_fri_apr, 0, 0) - timedelta(hours=2)
+        end_utc = datetime(year, 10, last_thu_oct, 0, 0) + timedelta(hours=21)
+        return start_utc, end_utc
+
+    def _is_dst(self, dt: Optional[datetime]) -> bool:
+        if dt is None:
+            return False
+        naive = dt.replace(tzinfo=None)
+        if dt.tzinfo is self:
+            last_fri_apr = _last_weekday_of_month(naive.year, 4, 4)
+            last_thu_oct = _last_weekday_of_month(naive.year, 10, 3)
+            start_local = datetime(naive.year, 4, last_fri_apr, 0, 0)
+            end_fold_start = datetime(naive.year, 10, last_thu_oct, 23, 0)
+            end_local = datetime(naive.year, 10, last_thu_oct, 0, 0) + timedelta(days=1)
+            if getattr(dt, "fold", 0) == 1 and naive >= end_fold_start:
+                return False
+            return start_local <= naive < end_local
+        utc_naive = (dt.astimezone(timezone.utc) if dt.tzinfo else dt).replace(tzinfo=None)
+        start_utc, end_utc = self._dst_bounds_utc(utc_naive.year)
+        return start_utc <= utc_naive < end_utc
+
+    def utcoffset(self, dt: Optional[datetime]) -> timedelta:
+        return timedelta(hours=3) if self._is_dst(dt) else timedelta(hours=2)
+
+    def dst(self, dt: Optional[datetime]) -> timedelta:
+        return timedelta(hours=1) if self._is_dst(dt) else timedelta(0)
+
+    def tzname(self, dt: Optional[datetime]) -> str:
+        return "EEST" if self._is_dst(dt) else "EET"
+
+    def fromutc(self, dt: datetime) -> datetime:
+        if dt.tzinfo is not self:
+            raise ValueError("fromutc: dt.tzinfo is not self")
+        utc_naive = dt.replace(tzinfo=None)
+        start_utc, end_utc = self._dst_bounds_utc(utc_naive.year)
+        is_dst = start_utc <= utc_naive < end_utc
+        offset = timedelta(hours=3 if is_dst else 2)
+        fold = 1 if (end_utc <= utc_naive < end_utc + timedelta(hours=1)) else 0
+        return (utc_naive + offset).replace(tzinfo=self, fold=fold)
+
+
+def _get_configured_tz_name(name: Optional[str] = None) -> str:
+    if name is not None:
+        cleaned = str(name).strip()
+        return cleaned or DEFAULT_DISPLAY_TIMEZONE
+    try:
+        from bot.config import conf
+
+        cfg = getattr(conf, "DISPLAY_TIMEZONE", DEFAULT_DISPLAY_TIMEZONE)
+        return str(cfg or DEFAULT_DISPLAY_TIMEZONE).strip() or DEFAULT_DISPLAY_TIMEZONE
+    except Exception:
+        return DEFAULT_DISPLAY_TIMEZONE
+
+
+def validate_display_timezone(name: Optional[str] = None) -> str:
+    """Validate configured timezone name, warning once and falling back cleanly if invalid."""
+    tz_name = _get_configured_tz_name(name)
+    try:
+        ZoneInfo(tz_name)
+        return tz_name
+    except Exception as exc:
+        if tz_name == DEFAULT_DISPLAY_TIMEZONE:
+            _LOGS.warning(
+                "[time] system ZoneInfo unavailable for %s (%s); using built-in Cairo DST fallback",
+                tz_name,
+                exc,
+            )
+            return DEFAULT_DISPLAY_TIMEZONE
+        _LOGS.warning(
+            "[time] invalid DISPLAY_TIMEZONE=%r (%s); falling back to %s",
+            tz_name,
+            exc,
+            DEFAULT_DISPLAY_TIMEZONE,
+        )
+        return DEFAULT_DISPLAY_TIMEZONE
+
+
+@lru_cache(maxsize=8)
+def get_display_tz(name: Optional[str] = None) -> tzinfo:
+    """Resolve display tzinfo via ZoneInfo (using tzdata) with Egypt DST fallback."""
+    tz_name = _get_configured_tz_name(name)
+    try:
+        return ZoneInfo(tz_name)
+    except Exception:
+        if tz_name != DEFAULT_DISPLAY_TIMEZONE:
+            try:
+                return ZoneInfo(DEFAULT_DISPLAY_TIMEZONE)
+            except Exception:
+                pass
+        if tz_name == DEFAULT_DISPLAY_TIMEZONE or tz_name:
+            return _EgyptRuleTZ()
+        return timezone(timedelta(hours=2), "EET")
+
+
+def _format_stdr(seconds: int) -> str:
+    minutes, sec = divmod(max(0, int(seconds)), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:02d}:{minutes:02d}:{sec:02d}"
+
+
+def format_finish_clock(
+    eta_s: float | int,
+    *,
+    now: Optional[datetime] = None,
+    tz: Optional[tzinfo] = None,
+) -> str:
+    """Format expected completion wall-clock time in 12-hour format (e.g. '03:05 PM')."""
+    tz_obj = tz or get_display_tz()
+    if now is None:
+        cur = datetime.now(tz_obj)
+    elif now.tzinfo is None:
+        cur = now.replace(tzinfo=tz_obj)
+    else:
+        cur = now.astimezone(tz_obj)
+
+    delta_s = max(0, int(round(float(eta_s))))
+    end = (cur.astimezone(timezone.utc) + timedelta(seconds=delta_s)).astimezone(tz_obj)
+    days = (end.date() - cur.date()).days
+    clock = end.strftime("%I:%M %p").lstrip("0")
+    if days <= 0:
+        return clock
+    if days == 1:
+        return f"Tomorrow {clock}"
+    return f"+{days}d {clock}"
+
+
+def _is_finish_clock_enabled(override: Optional[bool] = None) -> bool:
+    if override is not None:
+        return bool(override)
+    try:
+        from bot.config import conf
+
+        return bool(getattr(conf, "SHOW_FINISH_CLOCK", True))
+    except Exception:
+        return True
+
+
+def format_eta_value(
+    eta_s: Optional[float | int],
+    *,
+    paused: bool = False,
+    show_clock: Optional[bool] = None,
+    now: Optional[datetime] = None,
+    tz: Optional[tzinfo] = None,
+) -> tuple[str, str]:
+    """Return `(base_duration_str, clock_suffix_str)` for flexible Markdown or HTML card rendering."""
+    if eta_s is None:
+        return "N/A", " (Paused ⏸)" if paused else ""
+    try:
+        val = float(eta_s)
+    except (TypeError, ValueError):
+        return "N/A", " (Paused ⏸)" if paused else ""
+    if not math.isfinite(val) or val < 0:
+        return "N/A", " (Paused ⏸)" if paused else ""
+
+    eta_int = max(0, int(round(val)))
+    base = _format_stdr(eta_int)
+    if paused:
+        return base, " (Paused ⏸)"
+    if not _is_finish_clock_enabled(show_clock):
+        return base, ""
+    clock = format_finish_clock(eta_int, now=now, tz=tz)
+    return base, f" (Ends ~{clock})"
+
+
+def format_eta_line(
+    eta_s: Optional[float | int],
+    *,
+    paused: bool = False,
+    show_clock: Optional[bool] = None,
+    now: Optional[datetime] = None,
+    tz: Optional[tzinfo] = None,
+    short: bool = False,
+) -> str:
+    """Format complete ETA string including 12h completion clock or paused indicator."""
+    base, suffix = format_eta_value(
+        eta_s,
+        paused=paused,
+        show_clock=show_clock,
+        now=now,
+        tz=tz,
+    )
+    if base == "N/A":
+        return "N/A (Paused)" if paused else "N/A"
+    if paused:
+        return f"{base} (Paused)"
+    if not suffix:
+        return base
+    if short:
+        clock = format_finish_clock(float(eta_s), now=now, tz=tz)
+        return f"{base} → {clock}"
+    return f"{base}{suffix}"

@@ -68,9 +68,9 @@ async def test_encoder_pause_resume_eta_watchdog_and_force_kill():
         enc._progress_state.out_time_us = 20_000_000  # 20s processed (rate = 20/10 = 2.0s/s -> ETA = 80/2 = 40s)
         assert enc._get_active_elapsed_seconds() == pytest.approx(10.0, abs=0.01)
         event_text, _ = enc._format_progress_messages()
-        assert "**Elapsed:** `00:00:10`" in event_text
-        assert "**ETA:** `00:00:40`" in event_text
-        assert "**Status:** `Paused ⏸`" in event_text
+        assert "<b>⏱ Elapsed:</b> <code>00:00:10</code>" in event_text
+        assert "<b>⏳ ETA:</b> <code>00:00:40</code>" in event_text
+        assert "<i>Paused ⏸</i>" in event_text
 
     # Resume at monotonic t=1610 -> total paused 600s recorded cleanly
     with patch("bot.workers.encoders.encode.psutil.Process", return_value=root_proc), \
@@ -204,32 +204,32 @@ async def test_encoder_projected_size_and_compression_ratio(tmp_path):
     enc._progress_state.out_time_us = 1_500_000  # 1.5%
     enc._progress_state.total_size = 50_000
     text_early, _ = enc._format_progress_messages()
-    assert "**Size:**" not in text_early
+    assert "<b>💾 Size:</b>" not in text_early
 
     # 2. Active at 25%: current=125KB -> projected=500KB -> 50.0% saved
     enc._progress_state.out_time_us = 25_000_000  # 25.0%
     enc._progress_state.total_size = 125_000
     text_mid, _ = enc._format_progress_messages()
-    assert "**Size:**" in text_mid
+    assert "<b>💾 Size:</b>" in text_mid
     assert "50.0% saved" in text_mid
     assert "~" in text_mid
 
-    # Parses cleanly through Pyrogram Markdown parser
+    # Parses cleanly through Pyrogram HTML parser
     parser = Parser(None)
-    parsed = await parser.parse(text_mid, ParseMode.MARKDOWN)
+    parsed = await parser.parse(text_mid, ParseMode.HTML)
     assert parsed is not None and "50.0% saved" in parsed["message"]
 
     # 3. Fallback to output file size when state.total_size missing, and zero input_bytes safe
     enc._progress_state.total_size = None
     enc._input_bytes = 0
     text_zero_in, _ = enc._format_progress_messages()
-    assert "**Size:**" in text_zero_in
+    assert "<b>💾 Size:</b>" in text_zero_in
     assert "saved" not in text_zero_in
 
     # 4. Zero current_bytes omits Size cleanly (no ZeroDivisionError)
     enc._output_file = str(tmp_path / "missing.mkv")
     enc._input_bytes = 1_000_000
-    assert "**Size:**" not in enc._format_progress_messages()[0]
+    assert "<b>💾 Size:</b>" not in enc._format_progress_messages()[0]
 
 
 @pytest.mark.asyncio

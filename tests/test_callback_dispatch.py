@@ -494,7 +494,7 @@ async def test_n_telethon_bridging_dispatches_correctly():
 
 @pytest.mark.asyncio
 async def test_o_runtime_probe_logging_sequence(caplog):
-    caplog.set_level(logging.INFO)
+    caplog.set_level(logging.DEBUG, logger="bot")
     chat_id = -100777
     msg_id = 888
     job_id = f"{chat_id}:{msg_id}"

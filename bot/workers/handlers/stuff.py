@@ -24,6 +24,7 @@ from bot.utils.msg_utils import (
 )
 from bot.utils.os_utils import file_exists
 from bot.utils.tg_gate import _has_real_attr, tg_gate
+from bot.utils.ui_utils import expandable_quote, html_escape, render_progress_bar, ui_button
 
 
 async def up(event, args, client):
@@ -31,19 +32,20 @@ async def up(event, args, client):
     if not user_is_allowed(event.sender_id):
         return await event.delete()
     ist = dt.now()
-    msg = await reply_message(event, "…")
+    msg = await reply_message(event, "🏓 <i>Pinging…</i>", parse_mode="html")
     st = dt.now()
     ims = (st - ist).microseconds / 1000
-    msg1 = "**Pong! ——** `{}`__ms__"
+    msg1 = "<b>🏓 Pong!</b> <code>{:.1f} ms</code>"
     st = dt.now()
-    await edit_message(msg, msg1.format(ims), force=True, min_interval=0.0)
+    await edit_message(msg, msg1.format(ims), force=True, min_interval=0.0, parse_mode="html")
     ed = dt.now()
     ms = (ed - st).microseconds / 1000
     await edit_message(
         msg,
-        f"1. {msg1.format(ims)}\n2. {msg1.format(ms)}",
+        f"<b>1.</b> {msg1.format(ims)}\n<b>2.</b> {msg1.format(ms)}",
         force=True,
         min_interval=0.0,
+        parse_mode="html",
     )
 
 
@@ -52,8 +54,8 @@ async def status(event, args, client):
     Requires no arguments."""
     if not user_is_allowed(event.sender_id):
         return await event.delete()
-    branch = _bot.repo_branch or "❓"
-    last_commit = "UNAVAILABLE!"
+    branch = _bot.repo_branch or "?"
+    last_commit = "UNAVAILABLE"
     if os.path.exists(".git"):
         proc = None
         try:
@@ -80,91 +82,123 @@ async def status(event, args, client):
     if file_exists(version_file):
         with open(version_file, "r") as file:
             vercheck = file.read().strip()
-            file.close()
     else:
-        vercheck = "Tf?"
+        vercheck = "Unknown"
     currentTime = tf(time.time() - botStartTime)
     ostime = tf(time.time() - psutil.boot_time())
     swap = psutil.swap_memory()
-    total, used, free = shutil.disk_usage(".")
-    total = get_readable_file_size(total)
-    used = get_readable_file_size(used)
-    free = get_readable_file_size(free)
+    total_b, used_b, free_b = shutil.disk_usage(".")
+    disk_pct = ((used_b / total_b) * 100.0) if total_b > 0 else psutil.disk_usage("/").percent
+    total = get_readable_file_size(total_b)
+    used = get_readable_file_size(used_b)
+    free = get_readable_file_size(free_b)
     sent = get_readable_file_size(psutil.net_io_counters().bytes_sent)
     recv = get_readable_file_size(psutil.net_io_counters().bytes_recv)
     cpuUsage = await sync_to_async(psutil.cpu_percent, interval=0.5)
     p_cores = psutil.cpu_count(logical=False)
     t_cores = psutil.cpu_count(logical=True)
     memory = psutil.virtual_memory()
-    disk = psutil.disk_usage("/").percent
-    await event.reply(
-        f"**Version:** `{vercheck}`\n"
-        f"**Branch:** `{branch}`\n"
-        f"**Commit Date:** `{last_commit}`\n\n"
-        f"**Docker:** `{'Yes' if _bot.docker_deployed else 'No'}`\n"
-        f"**Bot Uptime:** `{currentTime}`\n"
-        f"**System Uptime:** `{ostime}`\n\n"
-        f"**Total Disk Space:** `{total}`\n"
-        f"**Used:** `{used}` "
-        f"**Free:** `{free}`\n\n"
-        f"**SWAP:** `{get_readable_file_size(swap.total)}`"
-        f"** | **"
-        f"**Used:** `{swap.percent}%`\n\n"
-        f"**Upload:** `{sent}`\n"
-        f"**Download:** `{recv}`\n\n"
-        f"**Physical Cores:** `{p_cores}`\n"
-        f"**Total Cores:** `{t_cores}`\n\n"
-        f"**CPU:** `{cpuUsage}%` "
-        f"**RAM:** `{memory.percent}%` "
-        f"**DISK:** `{disk}%`\n\n"
-        f"**Total RAM:** `{get_readable_file_size(memory.total)}`\n"
-        f"**Used:** `{get_readable_file_size(memory.used)}` "
-        f"**Free:** `{get_readable_file_size(memory.available)}`"
+
+    cpu_bar = render_progress_bar(cpuUsage, width=8)
+    ram_bar = render_progress_bar(memory.percent, width=8)
+    disk_bar = render_progress_bar(disk_pct, width=8)
+
+    ext_details = "\n".join(
+        [
+            f"Version: {vercheck} ({branch}) | Commit: {last_commit}",
+            f"Docker: {'Yes' if _bot.docker_deployed else 'No'} | System Uptime: {ostime}",
+            f"Cores: {p_cores} physical / {t_cores} logical",
+            f"RAM: {get_readable_file_size(memory.used)} / {get_readable_file_size(memory.total)} ({get_readable_file_size(memory.available)} free)",
+            f"Swap: {get_readable_file_size(swap.total)} ({swap.percent}% used)",
+            f"Disk: {used} used / {total} total ({free} free)",
+            f"Net I/O: ↑ {sent} | ↓ {recv}",
+        ]
     )
+
+    queue_line = ""
+    try:
+        q_map = getattr(_bot, "queue", None)
+        if q_map:
+            from bot.utils.queue_utils import estimate_queue_totals
+
+            q_tot = estimate_queue_totals(q_map)
+            q_pref = "~" if q_tot["approx"] else ""
+            queue_line = (
+                f"\n<b>🎬 Queue:</b> <code>{len(q_map)} job(s)</code> | "
+                f"<b>⏳ Total ETA:</b> <code>{q_pref}{html_escape(q_tot['eta_str'])}</code> "
+                f"(~<code>{html_escape(q_tot['finish_clock'])}</code>)"
+            )
+    except Exception:
+        queue_line = ""
+
+    text_html = (
+        f"<b>🖥 Bot &amp; Server Status</b>\n\n"
+        f"<pre><code>"
+        f"CPU  {cpu_bar} {cpuUsage:.1f}%\n"
+        f"RAM  {ram_bar} {memory.percent:.1f}%\n"
+        f"DISK {disk_bar} {disk_pct:.1f}%"
+        f"</code></pre>\n"
+        f"<b>⏱ Bot Uptime:</b> <code>{html_escape(currentTime)}</code>\n"
+        f"<b>💾 Free Disk:</b> <code>{html_escape(free)}</code> | "
+        f"<b>🧠 Free RAM:</b> <code>{html_escape(get_readable_file_size(memory.available))}</code>"
+        f"{queue_line}\n"
+        f"{expandable_quote(ext_details)}"
+    )
+    await reply_message(event, text_html, quote=True, parse_mode="html", disable_preview=True)
+
+
+def _start_buttons() -> list[list[Any]]:
+    return [
+        [ui_button("📚 Help & Commands", data="ihelp", style="primary")],
+        [
+            ui_button("Source (Original)", url="https://github.com/1Danish-00/compressorqueue"),
+            ui_button("Developer (Original)", url="https://t.me/danish_00"),
+        ],
+        [ui_button("Fork Maintainer", url="https://t.me/Col_serra")],
+    ]
+
+
+def _build_start_text(user_id: Any, sender_name: str, owner_id: Any, owner_name: str) -> str:
+    currentTime = tf(time.time() - botStartTime)
+    greet = f"<b>👋 Hi {html_escape(sender_name)}</b>"
+    alive = f"I've been alive for <code>{html_escape(currentTime)}</code> and I'm ready to encode videos!"
+    if temp_is_allowed(user_id):
+        return f"{greet}\n{alive}\n<i>(Temporary access active)</i>"
+    if not user_is_allowed(user_id):
+        owner_link = f'<a href="tg://user?id={owner_id}">{html_escape(owner_name)}</a>'
+        return (
+            f"{greet}\n"
+            f"You're not allowed access to this bot.\n"
+            f"Ask {owner_link} (nicely) to grant you access."
+        )
+    return f"{greet}\n{alive}"
 
 
 async def start(event, args, client):
     """A function for the start command, accepts no arguments yet!"""
-    currentTime = tf(time.time() - botStartTime)
-    msg = ""
     sender_first = getattr(getattr(event, "sender", None), "first_name", None) or "there"
-    msg1 = f"Hi `{sender_first}`\n"
-    msg2 = (
-        f"{msg1}I've been alive for `{currentTime}` and i'm ready to encode videos 😗"
-    )
-    msg3 = f"{msg2}\nand by the way you're a temporary user"
     user = event.sender_id
     if not user_is_owner(user) and event.is_private:
         if not pm_is_allowed(in_pm=True):
             return await event.delete()
-    if temp_is_allowed(user):
-        msg = msg3
-    elif not user_is_allowed(user):
-        owner_id = conf.OWNER.split()[0]
+
+    owner_id = conf.OWNER.split()[0]
+    owner_name = "Owner"
+    if not user_is_allowed(user) and not temp_is_allowed(user):
         try:
             priv = await event.client.get_entity(int(owner_id))
+            owner_name = getattr(priv, "first_name", None) or "Owner"
         except Exception:
-            priv = None
-        owner_name = getattr(priv, "first_name", None) or "Owner"
-        msg = f"{msg1}You're not allowed access to this bot"
-        msg += f"\nAsk [{owner_name}](tg://user?id={owner_id}) "
-        msg += "(nicely) to grant you access."
+            owner_name = "Owner"
 
-    if not msg:
-        msg = msg2
-    sent = await event.reply(
+    msg = _build_start_text(user, sender_first, owner_id, owner_name)
+    sent = await reply_message(
+        event,
         msg,
-        buttons=[
-            [Button.inline("Help", data="ihelp")],
-            [
-                Button.url(
-                    "Source-Code (Original)",
-                    url="github.com/1Danish-00/compressorqueue",
-                ),
-                Button.url("Developer (Original)", url="t.me/danish_00"),
-            ],
-            [Button.url("Fork Maintainer", url="t.me/Col_serra")],
-        ],
+        quote=True,
+        buttons=_start_buttons(),
+        parse_mode="html",
+        disable_preview=True,
     )
     if sent is not None:
         register_nav_panel_owner(extract_chat_id(sent), extract_message_id(sent), user)
@@ -178,23 +212,27 @@ async def ihelp(event):
     sender, _, _, _ = extract_callback_identity(event)
     buttons = []
     if user_is_allowed(sender):
-        buttons.append([Button.inline("Commands", data="icommands")])
-    buttons.append([Button.inline("🔙 Back", data="beck")])
-    await edit_message(
-        event,
-        "**⛩️ An Encode bot**\n\n+"
-        "This bot encodes videos With your custom ffmpeg or handbrake-cli settings."
-        "\n+Easy to Use (Depends)\n"
-        "-Due to your custom Settings & hosting server bot may or may not take a long time to encode"
-        ".\n\nJust Forward a Video…/videos"
+        buttons.append([ui_button("📋 Commands", data="icommands", style="primary")])
+    buttons.append([ui_button("🔙 Back", data="beck")])
+    text_html = (
+        "<b>⛩️ Video Encoder Bot</b>\n\n"
+        "• Encodes videos with your custom <code>ffmpeg</code> or <code>HandBrakeCLI</code> settings.\n"
+        "• Supports multi-pass templates, hardware-to-software fallback, smart highlight reels &amp; interactive track picking.\n\n"
+        "Forward a video or send <code>/leech &lt;url&gt;</code> to queue a job."
         + (
-            "\n\nFor available commands click the Commands button below."
+            "\n\nClick <b>Commands</b> below to browse the command reference."
             if user_is_allowed(sender)
             else ""
-        ),
+        )
+    )
+    await edit_message(
+        event,
+        text_html,
         buttons=buttons,
         force=True,
         min_interval=0.0,
+        parse_mode="html",
+        disable_preview=True,
     )
 
 
@@ -216,19 +254,11 @@ async def beck(event):
     if not isinstance(raw_name, str) or not raw_name:
         raw_name = None
     sender_name = raw_name or str(sender or "User")
-    currentTime = tf(time.time() - botStartTime)
-    msg = ""
-    msg1 = f"Hi `{sender_name}`\n"
-    msg2 = (
-        f"{msg1}I've been alive for `{currentTime}` and i'm ready to encode videos 😗"
-    )
-    msg3 = f"{msg2}\nand by the way you're a temporary user"
-    if temp_is_allowed(sender):
-        msg = msg3
-    elif not user_is_allowed(sender):
-        owner_id = int(conf.OWNER.split()[0])
+
+    owner_id = int(conf.OWNER.split()[0])
+    owner_name = "Owner"
+    if not user_is_allowed(sender) and not temp_is_allowed(sender):
         client = getattr(event, "client", None) or getattr(event, "_client", None) or tele
-        owner_name = "Owner"
         try:
             priv = await tg_gate.get_cached_user(pyro, owner_id)
             if priv and getattr(priv, "first_name", None):
@@ -238,27 +268,16 @@ async def beck(event):
                 owner_name = getattr(priv, "first_name", "Owner")
         except Exception:
             owner_name = "Owner"
-        msg = f"{msg1}You're not allowed access to this bot"
-        msg += f"\nAsk [{owner_name}](tg://user?id={owner_id}) "
-        msg += "(nicely) to grant you access."
-    if not msg:
-        msg = msg2
+
+    msg = _build_start_text(sender, sender_name, owner_id, owner_name)
     await edit_message(
         event,
         msg,
-        buttons=[
-            [Button.inline("Help", data="ihelp")],
-            [
-                Button.url(
-                    "Source-Code (Original)",
-                    url="github.com/1Danish-00/compressorqueue",
-                ),
-                Button.url("Developer (Original)", url="t.me/danish_00"),
-            ],
-            [Button.url("Fork Maintainer", url="t.me/Col_serra")],
-        ],
+        buttons=_start_buttons(),
         force=True,
         min_interval=0.0,
+        parse_mode="html",
+        disable_preview=True,
     )
 
 
@@ -353,82 +372,85 @@ async def temp_auth(event, args, client):
 
 def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, list[list[Any]]]:
     """Render categorized interactive command reference page and 2D tab buttons."""
-    s = suffix or ""
+    s = html_escape(suffix or "")
     norm_tab = (tab or "queue").strip().lower()
     if norm_tab not in ("queue", "media", "config", "admin", "all"):
         norm_tab = "queue"
 
     footer = (
-        "\n\nAll above commands accept `-h` / `--help` for detailed usage.\n"
-        "_Note: Use `/mset reset` to reset mux args. Prefixes `/` and `!` work on list/download/queue/top._"
+        "\n\n<i>All above commands accept <code>-h</code> / <code>--help</code>. "
+        "Prefixes <code>/</code> and <code>!</code> work on list/download/queue/top.</i>"
     )
 
     sections = {
         "queue": (
-            "**🎬 Queue & Encode Commands**\n\n"
-            f"`add{s}` (`releech{s}`) — Re-add replied video/command to queue\n"
-            f"`leech{s}` (`l{s}`) — Queue direct HTTP or torrent URL\n"
-            f"`qbleech{s}` (`ql{s}`) — Queue magnet/torrent via qBittorrent\n"
-            f"`select{s}` (`s{s}`) — Pick files from active batch preview\n"
-            f"`list{s}` (`/` / `!`) — List files inside a torrent/magnet\n"
-            f"`queue{s}` (`/` / `!`) — View or edit (`-e`), promote (`-f`), parse (`-p`) queue\n"
-            f"`top{s}` (`/` / `!`) — Promote queued job index to run next\n"
-            f"`batch{s}` (`gb{s}`) — View or live-preview queued batches\n"
-            f"`pause{s}` (`lock{s}`) — Pause/unpause bot encoding & timer\n"
-            f"`clear{s}` — Remove specific job index/range or `all` from queue\n"
-            f"`clean{s}` (`cancelall{s}`) — Stop active encodes & wipe temp files"
+            "<b>🎬 Queue &amp; Encode Commands</b>\n\n"
+            f"• <code>/add{s}</code> (<code>/releech{s}</code>) — Re-add replied video/command to queue\n"
+            f"• <code>/leech{s}</code> (<code>/l{s}</code>) — Queue direct HTTP or torrent URL\n"
+            f"• <code>/qbleech{s}</code> (<code>/ql{s}</code>) — Queue magnet/torrent via qBittorrent\n"
+            f"• <code>/select{s}</code> (<code>/s{s}</code>) — Pick files from active batch preview\n"
+            f"• <code>/list{s}</code> — List files inside a torrent/magnet\n"
+            f"• <code>/queue{s}</code> — View or edit (<code>-e</code>), promote (<code>-f</code>), parse (<code>-p</code>) queue\n"
+            f"• <code>/top{s}</code> — Promote queued job index to run next\n"
+            f"• <code>/batch{s}</code> (<code>/gb{s}</code>) — View or live-preview queued batches\n"
+            f"• <code>/pause{s}</code> (<code>/lock{s}</code>) — Pause/unpause bot encoding &amp; timer\n"
+            f"• <code>/failed{s}</code> — Inspect, retry, or clear failed encode jobs\n"
+            f"• <code>/clear{s}</code> — Remove job index/range or <code>all</code> (confirms unless <code>-y</code>)\n"
+            f"• <code>/clean{s}</code> (<code>/cancelall{s}</code>) — Stop active encodes &amp; wipe workspace (confirms unless <code>-y</code>)"
         ),
         "media": (
-            "**✂️ Media Utility & File Commands**\n\n"
-            f"`sample{s}` (`highlights{s}`, `hl{s}`) — Multi-clip highlight montage (`-t`, `-n`, `-c`, `-trim`, `-fast`, `-auto`)\n"
-            f"`crftest{s}` — Multi-point CRF sample benchmark & size projector\n"
-            f"`trim{s}` — Cut time range or `-ch` chapter (`-enc` optional)\n"
-            f"`split{s}` — Split video by `-m` minutes or `-ch` chapters\n"
-            f"`tracks{s}` — Interactive stream picker, remux & per-job `-map`\n"
-            f"`history{s}` (`estats{s}`) — View completed encode ledger & GB saved\n"
-            f"`download{s}` (`dl{s}`, `/` / `!`) — Download file or link to workspace\n"
-            f"`upload{s}` (`ul{s}`) — Upload local file/folder or URL\n"
-            f"`rename{s}` (`rn{s}`) — Download, parse/rename & upload\n"
-            f"`mux{s}` — Remux/encode replied video with custom flags\n"
-            f"`mediainfo{s}` (`m{s}`) — Generate Telegraph MediaInfo report\n"
-            f"`forward{s}` (`fforward{s}`) — Forward replied message to `FCHANNEL`"
+            "<b>✂️ Media Utility &amp; File Commands</b>\n\n"
+            f"• <code>/sample{s}</code> (<code>/highlights{s}</code>, <code>/hl{s}</code>) — Multi-clip highlight montage\n"
+            f"• <code>/crftest{s}</code> — Multi-point CRF sample benchmark &amp; size projector\n"
+            f"• <code>/trim{s}</code> — Cut time range or <code>-ch</code> chapter (<code>-enc</code> optional)\n"
+            f"• <code>/split{s}</code> — Split video by <code>-m</code> minutes or <code>-ch</code> chapters\n"
+            f"• <code>/tracks{s}</code> — Interactive stream picker, remux &amp; per-job <code>-map</code>\n"
+            f"• <code>/history{s}</code> (<code>/estats{s}</code>) — View completed encode ledger &amp; GB saved\n"
+            f"• <code>/download{s}</code> (<code>/dl{s}</code>) — Download file or link to workspace\n"
+            f"• <code>/upload{s}</code> (<code>/ul{s}</code>) — Upload local file/folder or URL\n"
+            f"• <code>/rename{s}</code> (<code>/rn{s}</code>) — Download, parse/rename &amp; upload\n"
+            f"• <code>/mux{s}</code> — Remux/encode replied video with custom flags\n"
+            f"• <code>/mediainfo{s}</code> (<code>/m{s}</code>) — Generate Telegraph MediaInfo report\n"
+            f"• <code>/forward{s}</code> (<code>/fforward{s}</code>) — Forward replied message to <code>FCHANNEL</code>"
         ),
         "config": (
-            "**⚙️ Presets, Filters & Naming Commands**\n\n"
-            f"`get{s}` — Show active `ffmpeg` CLI params (`-2`..`-4`)\n"
-            f"`set{s}` — Set active encoding command (`-2`..`-4`)\n"
-            f"`reset{s}` — Reset `ffmpeg` command back to env default\n"
-            f"`mget{s}` — Show current default post-encode mux args\n"
-            f"`mset{s}` — Set or reset (`reset`) default mux args\n"
-            f"`setrename{s}` — Set/check/delete custom rename template\n"
-            f"`name{s}` / `vname{s}` / `delname{s}` — Manage anime name replacement rules\n"
-            f"`filter{s}` / `vfilter{s}` / `delfilter{s}` — Manage filename & tag filters\n"
-            f"`parse{s}` — Toggle `anilist`, `caption`, `smart_remux`, `hw_fallback`\n"
-            f"`showthumb{s}` — Display saved thumbnails (send photo to save)"
+            "<b>⚙️ Presets, Filters &amp; Naming Commands</b>\n\n"
+            f"• <code>/get{s}</code> — Show &amp; copy active <code>ffmpeg</code> CLI params (<code>-2</code>..<code>-4</code>)\n"
+            f"• <code>/set{s}</code> — Set active encoding command (<code>-2</code>..<code>-4</code>)\n"
+            f"• <code>/reset{s}</code> — Reset <code>ffmpeg</code> command back to env default\n"
+            f"• <code>/mget{s}</code> — Show &amp; copy current default post-encode mux args\n"
+            f"• <code>/mset{s}</code> — Set or reset (<code>reset</code>) default mux args\n"
+            f"• <code>/setrename{s}</code> — Set/check/delete custom rename template\n"
+            f"• <code>/name{s}</code> / <code>/vname{s}</code> / <code>/delname{s}</code> — Manage anime name replacement rules\n"
+            f"• <code>/filter{s}</code> / <code>/vfilter{s}</code> / <code>/delfilter{s}</code> — Manage filename &amp; tag filters\n"
+            f"• <code>/parse{s}</code> — Toggle <code>anilist</code>, <code>caption</code>, <code>smart_remux</code>, <code>hw_fallback</code>\n"
+            f"• <code>/showthumb{s}</code> — Display saved thumbnails (send photo to save)"
         ),
         "admin": (
-            "**📡 RSS, Anime & Admin Commands**\n\n"
-            f"`rss{s}` — Subscribe (`-s`), list (`-l`), edit (`-e`), fetch (`-g`), delete (`-d`)\n"
-            f"`anime{s}` — Fetch anime metadata from AniList (`-m` for MAL ID)\n"
-            f"`airing{s}` — Get anime episode airing schedule\n"
-            f"`start{s}` / `help{s}` — Start screen & interactive help menu\n"
-            f"`ping{s}` — Check bot latency & responsiveness\n"
-            f"`status{s}` — Server CPU, RAM, disk, uptime & git commit date\n"
-            f"`v{s}` — Toggle `v2`/`v3`/`v4` release tag on filenames\n"
-            f"`groupenc{s}` — Toggle auto-encoding & thumbnails inside groups\n"
-            f"`permit{s}` / `unpermit{s}` — Grant/revoke temporary user access\n"
-            f"`logs{s}` — Fetch `Logs.txt` file or tail lines (`-t N`)\n"
-            f"`restart{s}` / `update{s}` / `nuke{s}` — Restart, git-update, or force-stop bot"
+            "<b>📡 RSS, Anime &amp; Admin Commands</b>\n\n"
+            f"• <code>/rss{s}</code> — Subscribe (<code>-s</code>), list (<code>-l</code>), edit (<code>-e</code>), fetch (<code>-g</code>), delete (<code>-d</code>)\n"
+            f"• <code>/anime{s}</code> — Fetch anime metadata from AniList (<code>-m</code> for MAL ID)\n"
+            f"• <code>/airing{s}</code> — Get anime episode airing schedule\n"
+            f"• <code>/start{s}</code> / <code>/help{s}</code> — Start screen &amp; interactive help menu\n"
+            f"• <code>/ping{s}</code> — Check bot latency &amp; responsiveness\n"
+            f"• <code>/status{s}</code> — Server CPU, RAM, disk, uptime &amp; queue total ETA\n"
+            f"• <code>/disk{s}</code> — Workspace disk usage &amp; safe temp/idle cleanup\n"
+            f"• <code>/quiet{s}</code> — Toggle Quiet Mode &amp; 60s pinned live dashboard\n"
+            f"• <code>/v{s}</code> — Toggle <code>v2</code>/<code>v3</code>/<code>v4</code> release tag on filenames\n"
+            f"• <code>/groupenc{s}</code> — Toggle auto-encoding &amp; thumbnails inside groups\n"
+            f"• <code>/permit{s}</code> / <code>/unpermit{s}</code> — Grant/revoke temporary user access\n"
+            f"• <code>/logs{s}</code> — Fetch <code>Logs.txt</code> or filter (<code>-t</code>, <code>-e</code>, <code>-g</code>, <code>-s</code>)\n"
+            f"• <code>/restart{s}</code> / <code>/update{s}</code> / <code>/nuke{s}</code> — Restart, git-update, or force-stop bot"
         ),
     }
 
     if norm_tab == "all":
         body = (
-            "**📋 All Commands (Categorized)**\n\n"
-            f"**🎬 Queue & Encode:**\n`add{s}` (`releech`), `leech{s}` (`l`), `qbleech{s}` (`ql`), `select{s}` (`s`), `list{s}`, `queue{s}`, `top{s}`, `batch{s}` (`gb`), `pause{s}` (`lock`), `clear{s}`, `clean{s}` (`cancelall`)\n\n"
-            f"**✂️ Media Tools:**\n`sample{s}` (`highlights`, `hl`), `crftest{s}`, `trim{s}`, `split{s}`, `tracks{s}`, `history{s}` (`estats`), `download{s}` (`dl`), `upload{s}` (`ul`), `rename{s}` (`rn`), `mux{s}`, `mediainfo{s}` (`m`), `forward{s}` (`fforward`)\n\n"
-            f"**⚙️ Presets & Filters:**\n`get{s}`, `set{s}`, `reset{s}`, `mget{s}`, `mset{s}` (`reset`), `setrename{s}`, `name{s}`, `vname{s}`, `delname{s}`, `filter{s}`, `vfilter{s}`, `delfilter{s}`, `parse{s}`, `showthumb{s}`\n\n"
-            f"**📡 RSS & Admin:**\n`rss{s}`, `anime{s}`, `airing{s}`, `start{s}`, `help{s}`, `ping{s}`, `status{s}`, `v{s}`, `groupenc{s}`, `permit{s}`, `unpermit{s}`, `logs{s}`, `restart{s}`, `update{s}`, `nuke{s}`"
+            "<b>📋 All Commands (Categorized)</b>\n\n"
+            f"<b>🎬 Queue &amp; Encode:</b>\n<code>add{s}</code> (<code>releech</code>), <code>leech{s}</code> (<code>l</code>), <code>qbleech{s}</code> (<code>ql</code>), <code>select{s}</code> (<code>s</code>), <code>list{s}</code>, <code>queue{s}</code>, <code>top{s}</code>, <code>batch{s}</code> (<code>gb</code>), <code>pause{s}</code> (<code>lock</code>), <code>failed{s}</code>, <code>clear{s}</code>, <code>clean{s}</code> (<code>cancelall</code>)\n\n"
+            f"<b>✂️ Media Tools:</b>\n<code>sample{s}</code> (<code>highlights</code>, <code>hl</code>), <code>crftest{s}</code>, <code>trim{s}</code>, <code>split{s}</code>, <code>tracks{s}</code>, <code>history{s}</code> (<code>estats</code>), <code>download{s}</code> (<code>dl</code>), <code>upload{s}</code> (<code>ul</code>), <code>rename{s}</code> (<code>rn</code>), <code>mux{s}</code>, <code>mediainfo{s}</code> (<code>m</code>), <code>forward{s}</code> (<code>fforward</code>)\n\n"
+            f"<b>⚙️ Presets &amp; Filters:</b>\n<code>get{s}</code>, <code>set{s}</code>, <code>reset{s}</code>, <code>mget{s}</code>, <code>mset{s}</code> (<code>reset</code>), <code>setrename{s}</code>, <code>name{s}</code>, <code>vname{s}</code>, <code>delname{s}</code>, <code>filter{s}</code>, <code>vfilter{s}</code>, <code>delfilter{s}</code>, <code>parse{s}</code>, <code>showthumb{s}</code>\n\n"
+            f"<b>📡 RSS &amp; Admin:</b>\n<code>rss{s}</code>, <code>anime{s}</code>, <code>airing{s}</code>, <code>start{s}</code>, <code>help{s}</code>, <code>ping{s}</code>, <code>status{s}</code>, <code>disk{s}</code>, <code>quiet{s}</code>, <code>v{s}</code>, <code>groupenc{s}</code>, <code>permit{s}</code>, <code>unpermit{s}</code>, <code>logs{s}</code>, <code>restart{s}</code>, <code>update{s}</code>, <code>nuke{s}</code>"
         )
     else:
         body = sections[norm_tab]
@@ -436,18 +458,21 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
     def _lbl(key: str, text: str) -> str:
         return f"• {text}" if norm_tab == key else text
 
+    def _style(key: str) -> str | None:
+        return "primary" if norm_tab == key else None
+
     buttons = [
         [
-            Button.inline(_lbl("queue", "🎬 Queue & Encode"), data="icmd_queue"),
-            Button.inline(_lbl("media", "✂️ Media Tools"), data="icmd_media"),
+            ui_button(_lbl("queue", "🎬 Queue & Encode"), data="icmd_queue", style=_style("queue")),
+            ui_button(_lbl("media", "✂️ Media Tools"), data="icmd_media", style=_style("media")),
         ],
         [
-            Button.inline(_lbl("config", "⚙️ Presets & Filters"), data="icmd_config"),
-            Button.inline(_lbl("admin", "📡 RSS & Admin"), data="icmd_admin"),
+            ui_button(_lbl("config", "⚙️ Presets & Filters"), data="icmd_config", style=_style("config")),
+            ui_button(_lbl("admin", "📡 RSS & Admin"), data="icmd_admin", style=_style("admin")),
         ],
         [
-            Button.inline(_lbl("all", "📋 All"), data="icmd_all"),
-            Button.inline("🔙 Back", data="ihelp"),
+            ui_button(_lbl("all", "📋 All"), data="icmd_all", style=_style("all")),
+            ui_button("🔙 Back", data="ihelp"),
         ],
     ]
     return body + footer, buttons
@@ -465,4 +490,6 @@ async def icommands(event, tab: str = "queue"):
         buttons=buttons,
         force=True,
         min_interval=0.0,
+        parse_mode="html",
+        disable_preview=True,
     )

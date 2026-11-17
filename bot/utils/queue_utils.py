@@ -1,18 +1,85 @@
+from typing import Any
+
 from telethon import events
 
 from bot import asyncio, Button, conf, itertools, pyro, queue_lock, re, tele
 from bot.config import _bot
 
 from .callback_protocol import extract_callback_identity, safe_callback_answer
+from .history_utils import estimate_job_seconds
 from .log_utils import logger
 from .msg_utils import user_is_allowed
 from .tg_gate import tg_gate
+from .time_utils import _format_stdr, format_finish_clock
+from .ui_utils import html_escape, ui_button
 
 STATUS_START = 1
 PAGES = 1
 PAGE_NO = 1
 STATUS_LIMIT = 10
 _queue_status_lock = asyncio.Lock()
+
+
+def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
+    """Estimate combined remaining ETA and local finish clock across active + pending queue items."""
+    from bot.utils.bot_utils import encode_info as einfo
+    from bot.workers.encoders.encode import get_active_encoder, get_all_active_encoders
+
+    keys = list(queue.keys()) if queue else []
+    if not keys:
+        return {
+            "total_eta_s": 0,
+            "eta_str": "00:00:00",
+            "finish_clock": format_finish_clock(0),
+            "approx": False,
+            "job_count": 0,
+        }
+
+    meta_map = getattr(_bot, "queue_meta", None)
+    if not isinstance(meta_map, dict):
+        meta_map = {}
+
+    active_key = getattr(einfo, "queue_id", None)
+    if active_key not in queue:
+        active_key = keys[0]
+
+    enc = active_encoder
+    if enc is None:
+        enc = get_active_encoder(getattr(einfo, "id", ""))
+        if enc is None:
+            actives = get_all_active_encoders()
+            if actives:
+                enc = actives[0]
+
+    total_s = 0.0
+    any_approx = False
+
+    for idx, k in enumerate(keys):
+        meta = meta_map.get(k) if isinstance(meta_map.get(k), dict) else {}
+        media_s = meta.get("media_seconds")
+        if k == active_key and idx == 0 and enc is not None:
+            try:
+                proc_s = enc._progress_state.get_processed_seconds()
+                el_s = enc._get_active_elapsed_seconds()
+                rem_s = enc._compute_eta_seconds(proc_s, el_s)
+            except Exception:
+                rem_s = None
+            if rem_s is not None and rem_s >= 0:
+                total_s += float(rem_s)
+                continue
+        est_s, is_approx = estimate_job_seconds(media_s)
+        total_s += est_s
+        if is_approx:
+            any_approx = True
+
+    total_int = max(0, int(round(total_s)))
+    return {
+        "total_eta_s": total_int,
+        "eta_str": _format_stdr(total_int),
+        "finish_clock": format_finish_clock(total_int),
+        "approx": any_approx,
+        "job_count": len(keys),
+    }
 
 
 async def q_dup_check(event):
@@ -116,30 +183,45 @@ async def get_queue_msg():
 
             if fil and len(fil.split("\n")) > 2:
                 rm, ftag, ctag = fil.split("\n", maxsplit=2)
-                fil = f"[-rm: `{rm}`, -tf: `{ftag}`, -tc: `{ctag}`]"
+                fil_str = f"[-rm: {rm}, -tf: {ftag}, -tc: {ctag}]"
+            else:
+                fil_str = str(fil)
 
-            batch = "  ├**Batch:** Yes\n" if mode[1].lower() == "batch." else ""
-            force_rnm = f"  ├**Force rename to:** `{rname}`\n" if rname else ""
-            anilist = "  ├**Anilist:** Off\n" if not ani_uri[0] else ""
+            badges = []
+            if mode[1].lower() == "batch.":
+                badges.append("[Batch]")
+            if rname:
+                badges.append(f"[Rename: {rname}]")
+            if not ani_uri[0]:
+                badges.append("[No AniList]")
+            badge_txt = f" <i>{html_escape(' '.join(badges))}</i>" if badges else ""
+            user_link = f'<a href="tg://user?id={user_id}">{html_escape(user_name)}</a>'
 
             msg += (
-                f"{_no}. `{file_name}`\n  ├**Filter:** {fil}\n  ├**Release version:** {ver}\n"
-                f"{batch}{force_rnm}{anilist}"
-                f"  └**Added by:** [{user_name}](tg://user?id={user_id})\n\n"
+                f"<b>{_no}.</b> <code>{html_escape(file_name)}</code>{badge_txt}\n"
+                f"  ├ <b>Filter:</b> <code>{html_escape(fil_str)}</code> | <b>Ver:</b> <code>{html_escape(ver)}</code>\n"
+                f"  └ <b>Added by:</b> {user_link}\n\n"
             )
 
         if not msg:
             return None, None
+        async with queue_lock:
+            q_totals = estimate_queue_totals(_bot.queue)
+        prefix_approx = "~" if q_totals["approx"] else ""
+        header = (
+            f"<b>📋 Encoding Queue</b> (<code>{i - 1}</code> pending)\n"
+            f"<b>⏳ Queue ETA:</b> <code>{prefix_approx}{html_escape(q_totals['eta_str'])}</code> "
+            f"(All finish ~<code>{html_escape(q_totals['finish_clock'])}</code>)\n\n"
+        )
+        msg = header + msg
         if (i - 1) > STATUS_LIMIT:
-            # Create the Inline button
-            btn_prev = Button.inline("<<", data="status prev")
-            btn_info = Button.inline(f"{PAGE_NO}/{PAGES} ({i - 1})", data="status 🙆")
-            btn_next = Button.inline(">>", data="status next")
-            # Define the button layout
+            btn_prev = ui_button("◀️ Prev", data="status prev", style="primary")
+            btn_info = ui_button(f"📄 {PAGE_NO}/{PAGES} ({i - 1})", data="status 🙆")
+            btn_next = ui_button("Next ▶️", data="status next", style="primary")
             button = [[btn_prev, btn_info, btn_next]]
         else:
-            msg += f"**Pending Tasks:** {i - 1}\n"
-        msg += f"\n**📌 Tip: To remove an item from queue use** /clear{cmd_s} <queue number>"
+            msg += f"<b>• Pending Tasks:</b> <code>{i - 1}</code>\n"
+        msg += f"\n<b>📌 Tip:</b> Use <code>/clear{html_escape(cmd_s)} &lt;queue number&gt;</code> to remove a job."
 
     except Exception as exc:
         await logger(exc)

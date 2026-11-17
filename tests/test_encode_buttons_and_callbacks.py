@@ -247,7 +247,7 @@ async def test_skip_jobs_not_double_wrapped():
             await _dispatch_pyro(q)
             m_impl.assert_awaited_once()
             assert m_impl.await_args.kwargs.get("skip_jobs") is True
-            received_logs = [c for c in m_logs.info.call_args_list if "[CALLBACK RECEIVED]" in str(c)]
+            received_logs = [c for c in m_logs.debug.call_args_list if "[CALLBACK RECEIVED]" in str(c)]
             assert len(received_logs) == 1
     finally:
         ejob.id = orig_ejob_id
@@ -730,15 +730,15 @@ async def test_all_menus_and_layer229_buttons_serialize_without_noop(caplog):
         # Layer 229 Encoder buttons match Layer <=228 _buttons_signature
         tok = enc.compact_id
         layer229_enc = [
-            [SimpleNamespace(text="ℹ️", type=SimpleNamespace(data=f"pres{tok}".encode()))],
             [
-                SimpleNamespace(text="Progress", type=SimpleNamespace(data=b"stats0")),
-                SimpleNamespace(text="Server-info", type=SimpleNamespace(data=b"stats1")),
+                SimpleNamespace(text="ℹ️ Info", type=SimpleNamespace(data=f"pres{tok}".encode())),
+                SimpleNamespace(text="📊 Progress", type=SimpleNamespace(data=b"stats0")),
+                SimpleNamespace(text="🖥 Server", type=SimpleNamespace(data=b"stats1")),
             ],
-            [SimpleNamespace(text="▶️ Resume", type=SimpleNamespace(data=f"eresume{tok}".encode()))],
             [
-                SimpleNamespace(text="Cancel", type=SimpleNamespace(data=f"skip{tok}".encode())),
-                SimpleNamespace(text="❌ all jobs", type=SimpleNamespace(data=f"jskip{tok}".encode())),
+                SimpleNamespace(text="▶️ Resume", type=SimpleNamespace(data=f"eresume{tok}".encode())),
+                SimpleNamespace(text="❌ Cancel", type=SimpleNamespace(data=f"skip{tok}".encode())),
+                SimpleNamespace(text="❌ All Jobs", type=SimpleNamespace(data=f"jskip{tok}".encode())),
             ],
         ]
         await _assert_matrix_serializes("layer229_encoder", layer229_enc)

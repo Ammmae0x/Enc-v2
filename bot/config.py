@@ -45,6 +45,9 @@ class Config:
             self.DATABASE_URL = config("DATABASE_URL", default=None)
             self.DBNAME = config("DBNAME", default="ENC")
             self.DEV = config("DEV", default=0, cast=int)
+            self.DISPLAY_TIMEZONE = config(
+                "DISPLAY_TIMEZONE", default="Africa/Cairo", cast=str
+            )
             self.DL_STUFF = config("DL_STUFF", default=None)
             self.DUMP_CHANNEL = config("DUMP_CHANNEL", default=0, cast=int)
             self.DUMP_LEECH = config("DUMP_LEECH", default=True, cast=bool)
@@ -69,7 +72,12 @@ class Config:
             self.HW_SW_FALLBACK = config("HW_SW_FALLBACK", default=True, cast=bool)
             self.LOCK_ON_STARTUP = config("LOCK_ON_STARTUP", default=False, cast=bool)
             self.LOG_CHANNEL = config("LOG_CHANNEL", default=0, cast=int)
+            self.LOG_LEVEL = config("LOG_LEVEL", default="INFO", cast=str)
+            self.LOG_VERBOSE = config("LOG_VERBOSE", default=False, cast=bool)
             self.LOGS_IN_CHANNEL = config("LOGS_IN_CHANNEL", default=False, cast=bool)
+            self.SHOW_FINISH_CLOCK = config(
+                "SHOW_FINISH_CLOCK", default=True, cast=bool
+            )
             self.MI_CAP = config("MI_IN_CAPTION", default=True, cast=bool)
             self.MUX_ARGS = config("MUX_ARGS", default=None)
             self.NO_BANNER = config("NO_BANNER", default=False, cast=bool)
@@ -287,6 +295,14 @@ class Config:
             )
             self.TURBO_FOLDER_NAME = self.TURBO_FOLDER_ID  # Backward compatibility alias
 
+            # Power-User Disk Guard & Quiet Mode Configuration
+            try:
+                self.DISK_MIN_FREE_GB = max(0.0, float(config("DISK_MIN_FREE_GB", default=2.0)))
+            except (ValueError, TypeError):
+                self.DISK_MIN_FREE_GB = 2.0
+            self.QUIET_MODE = config("QUIET_MODE", default=False, cast=bool)
+            self.QUIET_DASHBOARD = config("QUIET_DASHBOARD", default=True, cast=bool)
+
             # Validation & Diagnostics
             if "turbo" in self.UPLOAD_TARGETS and not self.TURBO_API_KEY:
                 print("WARNING: 'turbo' is in UPLOAD_TARGETS but TURBO_API_KEY is not set.")
@@ -318,6 +334,7 @@ class Runtime_Config:
             "total_elapsed_s": 0.0,
             "records": [],
         }
+        self.failed_jobs = []
         self.group_enc = False
         self.groupenc = []
         self.hw_sw_fallback = True
@@ -330,7 +347,18 @@ class Runtime_Config:
         self.preview_batch = {}
         self.preview_list = []
         self.queue = {}
+        self.queue_meta = {}
         self.queue_status = []
+        self.quiet_mode = False
+        self.quiet_dashboard = True
+        self.quiet_stats = {
+            "ok": 0,
+            "failed": 0,
+            "saved_bytes": 0,
+            "started_at": None,
+            "dashboard_msg": None,
+            "last_dash_edit": 0.0,
+        }
         self.r_queue = []
         self.repo_branch = None
         self.report_failed_dl = False
@@ -352,3 +380,5 @@ _bot = Runtime_Config()
 _bot.auto_sample = getattr(conf, "AUTO_SAMPLE", False)
 _bot.hw_sw_fallback = getattr(conf, "HW_SW_FALLBACK", True)
 _bot.smart_remux = getattr(conf, "SMART_REMUX_IF_MATCH", False)
+_bot.quiet_mode = getattr(conf, "QUIET_MODE", False)
+_bot.quiet_dashboard = getattr(conf, "QUIET_DASHBOARD", True)

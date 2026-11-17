@@ -20,6 +20,8 @@ from bot.utils.log_utils import logger
 from bot.utils.msg_utils import extract_chat_id, extract_client, extract_message_id
 from bot.utils.os_utils import get_file_duration
 from bot.utils.tg_gate import tg_gate
+from bot.utils.time_utils import format_eta_line, format_eta_value
+from bot.utils.ui_utils import expandable_quote, html_escape, render_progress_bar, ui_button
 
 def_enc_msg = "**Currently Encoding {}:**\n└`{}`\n\n{}**⏳This Might Take A While⏳**"
 
@@ -488,6 +490,126 @@ def maybe_prepare_smart_remux(
     return " ".join(shlex.quote(t) for t in rewritten), True, note
 
 
+_OOM_STDERR_MARKERS = (
+    "killed",
+    "cannot allocate memory",
+    "out of memory",
+    "std::bad_alloc",
+    "memory allocation failed",
+    "oom-killer",
+    "failed to allocate",
+)
+
+
+def detect_oom_failure(returncode: Optional[int], stderr_text: str) -> bool:
+    """Return True when FFmpeg was terminated by SIGKILL/OOM (`-9`/`137` or OOM stderr)."""
+    if returncode in (-9, 137):
+        return True
+    low = str(stderr_text or "").lower()
+    return any(marker in low for marker in _OOM_STDERR_MARKERS)
+
+
+def _find_ffmpeg_output_pos(tokens: list[str]) -> int:
+    """Return insertion index right before FFmpeg's output path token."""
+    standalone = frozenset({
+        "-y", "-n", "-nostats", "-hide_banner", "-an", "-sn", "-dn", "-vn",
+        "-fix_sub_duration", "-ignore_unknown", "-copy_unknown",
+    })
+    last_in_idx = -1
+    for idx, tok in enumerate(tokens):
+        if tok.lower() == "-i" and idx + 1 < len(tokens):
+            last_in_idx = idx + 1
+    candidate = len(tokens)
+    for idx in range(len(tokens) - 1, max(0, last_in_idx), -1):
+        tok = tokens[idx]
+        low = tok.lower()
+        if low in standalone or low.startswith("-"):
+            continue
+        prev = tokens[idx - 1].lower() if idx > 0 else ""
+        if prev.startswith("-") and prev not in standalone:
+            continue
+        candidate = idx
+        break
+    return candidate
+
+
+def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
+    """Rewrite an FFmpeg command to cap threads/lookahead/pools for OOM recovery."""
+    if not cmd:
+        return cmd, False, ""
+    is_list = isinstance(cmd, (list, tuple))
+    tokens = _cmd_tokens(cmd)
+    if not tokens:
+        return cmd, False, ""
+    exe = os.path.basename(tokens[0]).lower()
+    if "ffmpeg" not in exe:
+        return cmd, False, ""
+
+    rewritten: list[str] = []
+    i = 0
+    seen_threads = False
+    seen_filter_threads = False
+    has_x265_params = False
+    target_vcodec = ""
+
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+        if low in ("-c:v", "-codec:v", "-vcodec") and nxt is not None:
+            target_vcodec = nxt.lower()
+            rewritten.extend([tok, nxt])
+            i += 2
+            continue
+        if low == "-threads" and nxt is not None:
+            seen_threads = True
+            rewritten.extend([tok, "2"])
+            i += 2
+            continue
+        if low in ("-filter_threads", "-filter_complex_threads") and nxt is not None:
+            seen_filter_threads = True
+            rewritten.extend([tok, "1"])
+            i += 2
+            continue
+        if low in ("-rc-lookahead", "-lookahead") and nxt is not None:
+            try:
+                cur_la = int(nxt)
+                rewritten.extend([tok, str(min(cur_la, 8))])
+            except ValueError:
+                rewritten.extend([tok, "8"])
+            i += 2
+            continue
+        if low == "-x265-params" and nxt is not None:
+            has_x265_params = True
+            parts = [
+                p for p in nxt.split(":")
+                if p and not p.lower().startswith(("pools=", "frame-threads=", "rc-lookahead="))
+            ]
+            parts.extend(["pools=1", "frame-threads=1", "rc-lookahead=10"])
+            rewritten.extend([tok, ":".join(parts)])
+            i += 2
+            continue
+        rewritten.append(tok)
+        i += 1
+
+    inject: list[str] = []
+    if not seen_threads:
+        inject.extend(["-threads", "2"])
+    if not seen_filter_threads:
+        inject.extend(["-filter_threads", "1", "-filter_complex_threads", "1"])
+    if "x265" in target_vcodec and not has_x265_params:
+        inject.extend(["-x265-params", "pools=1:frame-threads=1:rc-lookahead=10"])
+
+    if inject:
+        out_pos = _find_ffmpeg_output_pos(rewritten)
+        rewritten = rewritten[:out_pos] + inject + rewritten[out_pos:]
+
+    note = "threads=2, filter_threads=1"
+    if is_list:
+        return rewritten, True, note
+    return " ".join(shlex.quote(t) for t in rewritten), True, note
+
+
 # Registry for active Encoder instances by enc_id / log_enc_id
 _ACTIVE_ENCODERS: Dict[str, "Encoder"] = {}
 
@@ -906,29 +1028,29 @@ class Encoder:
 
     def _init_buttons(self, token: Optional[str] = None):
         w = token if token is not None else self.compact_id
-        c_button = [Button.inline("Cancel", data=f"skip{w}")]
+        c_button = [ui_button("❌ Cancel", data=f"skip{w}", style="danger")]
         if self.sjob and ejob.jobs() > 1:
-            c_button.append(Button.inline("❌ all jobs", data=f"jskip{w}"))
+            c_button.append(ui_button("❌ All Jobs", data=f"jskip{w}", style="danger"))
         pause_btn = (
-            Button.inline("▶️ Resume", data=f"eresume{w}")
+            ui_button("▶️ Resume", data=f"eresume{w}", style="success")
             if self._is_paused
-            else Button.inline("⏸ Pause", data=f"epause{w}")
+            else ui_button("⏸ Pause", data=f"epause{w}", style="primary")
         )
         self._c_button = c_button
         self._event_buttons = [
-            [Button.inline("ℹ️", data=f"pres{w}")],
             [
-                Button.inline("Progress", data="stats0"),
-                Button.inline("Server-info", data="stats1"),
+                ui_button("ℹ️ Info", data=f"pres{w}"),
+                ui_button("📊 Progress", data="stats0"),
+                ui_button("🖥 Server", data="stats1"),
             ],
-            [pause_btn],
-            c_button,
+            [pause_btn, *c_button],
         ]
         self._log_buttons = [
-            [Button.inline("ℹ️", data=f"pres{w}")],
-            [Button.inline("CHECK PROGRESS", data="stats2")],
-            [pause_btn],
-            [Button.inline("CANCEL PROCESS", data=f"skip{w}")],
+            [
+                ui_button("ℹ️ Info", data=f"pres{w}"),
+                ui_button("📊 Progress", data="stats2"),
+            ],
+            [pause_btn, ui_button("❌ Cancel", data=f"skip{w}", style="danger")],
         ]
 
     def __str__(self):
@@ -948,7 +1070,7 @@ class Encoder:
         if isinstance(cmd, (list, tuple)):
             actual_args = prepare_ffmpeg_args(cmd)
             progress_injected = "-progress" in actual_args
-            LOGS.info(f"[Encoder] START: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
+            LOGS.debug(f"[Encoder] START raw_cmd: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
             LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(actual_args)} progress_injected={progress_injected}")
             process = await asyncio.create_subprocess_exec(
                 *[str(a) for a in actual_args],
@@ -960,7 +1082,7 @@ class Encoder:
         else:
             actual_cmd = prepare_ffmpeg_command(cmd)
             progress_injected = "-progress" in actual_cmd
-            LOGS.info(f"[Encoder] START: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
+            LOGS.debug(f"[Encoder] START raw_cmd: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
             LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(actual_cmd)} progress_injected={progress_injected}")
 
             process = await asyncio.create_subprocess_shell(
@@ -982,7 +1104,7 @@ class Encoder:
         if self.log_enc_id:
             register_encoder(self.log_enc_id, self)
 
-        LOGS.info(f"[Encoder] PROCESS LAUNCHED: pid={process.pid} enc_id={self.enc_id} stdout=PIPE stderr=PIPE")
+        LOGS.info(f"[Encoder] PROCESS LAUNCHED: pid={process.pid} enc_id={self.enc_id}")
 
         # Start stream reader tasks concurrently to avoid pipe deadlocks
         self._stdout_task = asyncio.create_task(self._read_stdout_stream())
@@ -995,7 +1117,7 @@ class Encoder:
         if not proc or not proc.stdout:
             LOGS.warning(f"[Encoder] STDOUT reader aborted: proc={proc} has no stdout stream")
             return
-        LOGS.info(f"[Encoder] STDOUT reader started: pid={proc.pid} enc_id={self.enc_id}")
+        LOGS.debug(f"[Encoder] STDOUT reader started: pid={proc.pid} enc_id={self.enc_id}")
         try:
             while True:
                 chunk = await proc.stdout.read(4096)
@@ -1007,10 +1129,10 @@ class Encoder:
                     self._first_output_time = self._last_output_time
                 if self._stdout_chunks_count <= 5 or (self._stdout_chunks_count % 30 == 0):
                     snippet = chunk[:80].decode("utf-8", errors="replace").replace("\n", "\\n").replace("\r", "\\r")
-                    LOGS.info(f"[Encoder] [PROGRESS STDOUT CHUNK] pid={proc.pid} chunk={self._stdout_chunks_count} len={len(chunk)} snippet={snippet}")
+                    LOGS.debug(f"[Encoder] [PROGRESS STDOUT CHUNK] pid={proc.pid} chunk={self._stdout_chunks_count} len={len(chunk)} snippet={snippet}")
                 self._progress_parser.feed_chunk(chunk, self._progress_state)
             self._progress_parser.flush(self._progress_state)
-            LOGS.info(f"[Encoder] STDOUT reader reached EOF: pid={proc.pid} total_chunks={self._stdout_chunks_count}")
+            LOGS.debug(f"[Encoder] STDOUT reader reached EOF: pid={proc.pid} total_chunks={self._stdout_chunks_count}")
         except asyncio.CancelledError:
             LOGS.debug(f"[Encoder] STDOUT reader cancelled: pid={proc.pid}")
         except Exception as e:
@@ -1022,7 +1144,7 @@ class Encoder:
         if not proc or not proc.stderr:
             LOGS.warning(f"[Encoder] STDERR reader aborted: proc={proc} has no stderr stream")
             return
-        LOGS.info(f"[Encoder] STDERR reader started: pid={proc.pid} enc_id={self.enc_id}")
+        LOGS.debug(f"[Encoder] STDERR reader started: pid={proc.pid} enc_id={self.enc_id}")
         head_budget = 8192
         tail_budget = 48640
         try:
@@ -1055,7 +1177,7 @@ class Encoder:
                     self._stderr_progress_count += 1
                     if self._stderr_progress_count <= 5 or (self._stderr_progress_count % 30 == 0):
                         snippet = chunk[:80].decode("utf-8", errors="replace").replace("\n", "\\n").replace("\r", "\\r")
-                        LOGS.info(f"[Encoder] [PROGRESS STDERR CHUNK] pid={proc.pid} prog_tick={self._stderr_progress_count} len={len(chunk)} snippet={snippet}")
+                        LOGS.debug(f"[Encoder] [PROGRESS STDERR CHUNK] pid={proc.pid} prog_tick={self._stderr_progress_count} len={len(chunk)} snippet={snippet}")
 
                 # Keep rolling tail bounded to tail_budget
                 tail_size = sum(len(c) for c in self._stderr_chunks)
@@ -1063,7 +1185,7 @@ class Encoder:
                     removed = self._stderr_chunks.pop(0)
                     tail_size -= len(removed)
 
-            LOGS.info(f"[Encoder] STDERR reader reached EOF: pid={proc.pid} total_chunks={self._stderr_chunks_count} total_bytes={self._stderr_total} progress_ticks={self._stderr_progress_count}")
+            LOGS.debug(f"[Encoder] STDERR reader reached EOF: pid={proc.pid} total_chunks={self._stderr_chunks_count} total_bytes={self._stderr_total} progress_ticks={self._stderr_progress_count}")
         except asyncio.CancelledError:
             LOGS.debug(f"[Encoder] STDERR reader cancelled: pid={proc.pid}")
         except Exception as e:
@@ -1204,6 +1326,8 @@ class Encoder:
                     raise_on_flood=False,
                     priority=tg_gate.PRIORITY_HIGH,
                     force=True,
+                    parse_mode="html",
+                    disable_preview=True,
                 )
                 if res is not None:
                     self._last_event_text = event_text
@@ -1221,6 +1345,8 @@ class Encoder:
                     raise_on_flood=False,
                     priority=tg_gate.PRIORITY_HIGH,
                     force=True,
+                    parse_mode="html",
+                    disable_preview=True,
                 )
                 if res is not None:
                     self._last_log_text = log_text
@@ -1298,6 +1424,25 @@ class Encoder:
         except Exception as e:
             LOGS.error(f"[Encoder] Error killing process: {e}")
 
+    def _compute_eta_seconds(
+        self, processed_s: float, elapsed_s: float
+    ) -> Optional[int]:
+        """Return estimated remaining seconds, or None if unavailable."""
+        duration = self._total_duration
+        if not duration or duration <= 0:
+            return None
+        remaining_s = max(0.0, duration - processed_s)
+        if remaining_s <= 0:
+            return 0
+        state = self._progress_state
+        if state.speed_factor and state.speed_factor > 0.01:
+            return max(0, int(remaining_s / state.speed_factor))
+        if processed_s > 0 and elapsed_s > 2.0:
+            rate = processed_s / elapsed_s
+            if rate > 0.01:
+                return max(0, int(remaining_s / rate))
+        return None
+
     def _compute_size_projection(
         self, pct_val: Optional[float], is_final: bool = False
     ) -> Optional[Tuple[int, int, Optional[float]]]:
@@ -1338,7 +1483,7 @@ class Encoder:
             pct_str = "100.0%"
             status_str = "Completed"
             processed_s = duration if duration > 0 else state.get_processed_seconds()
-            eta_str = "00:00:00"
+            eta_sec = 0
         else:
             processed_s = state.get_processed_seconds()
             if duration and duration > 0:
@@ -1356,27 +1501,18 @@ class Encoder:
             else:
                 status_str = "Starting FFmpeg..."
 
-            if duration and duration > 0:
-                remaining_s = max(0.0, duration - processed_s)
-                if remaining_s <= 0:
-                    eta_str = "00:00:00"
-                elif state.speed_factor and state.speed_factor > 0.01:
-                    eta_str = stdr(max(0, int(remaining_s / state.speed_factor)))
-                elif processed_s > 0 and elapsed_s > 2.0:
-                    rate = processed_s / elapsed_s
-                    eta_str = stdr(max(0, int(remaining_s / rate))) if rate > 0.01 else "N/A"
-                else:
-                    eta_str = "N/A"
-            else:
-                eta_str = "N/A"
+            eta_sec = self._compute_eta_seconds(processed_s, elapsed_s)
 
+        base_eta, clock_suffix = format_eta_value(
+            eta_sec,
+            paused=self._is_paused and not (is_final and rc == 0),
+            show_clock=not (is_final and rc == 0),
+        )
         elapsed_str = stdr(max(0, int(elapsed_s)))
 
         if duration and duration > 0:
             time_str = f"{stdr(int(processed_s))} / {stdr(int(duration))}"
-            bar_len = 10
-            filled = min(bar_len, max(0, int(pct_val / 10)))
-            bar_str = f"[{'█' * filled}{'░' * (bar_len - filled)}]"
+            bar_str = render_progress_bar(pct_val, width=10)
         else:
             time_str = f"{stdr(int(processed_s))} / Unknown"
             bar_str = None
@@ -1386,33 +1522,39 @@ class Encoder:
         frame_str = str(state.frame) if state.frame is not None else "N/A"
         bitrate_str = state.bitrate or "N/A"
 
-        # Build progress info block
+        # Build modern HTML progress card
         prog_lines = []
         if bar_str:
-            prog_lines.append(f"**Progress:** `{pct_str}`")
-            prog_lines.append(f"`{bar_str}`")
+            prog_lines.append(f"<pre><code>{html_escape(bar_str)} {html_escape(pct_str)}</code></pre>")
         else:
-            prog_lines.append(f"**Progress:** `{pct_str}`")
+            prog_lines.append(f"<b>📊 Progress:</b> <code>{html_escape(pct_str)}</code>")
 
-        prog_lines.append(f"**Time:** `{time_str}`")
-        prog_lines.append(f"**Elapsed:** `{elapsed_str}`")
-        prog_lines.append(f"**ETA:** `{eta_str}`")
-        prog_lines.append(f"**Speed:** `{speed_str}`")
-        if fps_str != "N/A":
-            prog_lines.append(f"**FPS:** `{fps_str}`")
-        if frame_str != "N/A":
-            prog_lines.append(f"**Frame:** `{frame_str}`")
-        if bitrate_str != "N/A":
-            prog_lines.append(f"**Bitrate:** `{bitrate_str}`")
+        prog_lines.append(
+            f"<b>⏱ Elapsed:</b> <code>{html_escape(elapsed_str)}</code> | "
+            f"<b>⏳ ETA:</b> <code>{html_escape(base_eta)}</code>{html_escape(clock_suffix)}"
+        )
+
+        speed_size_parts = [f"<b>⚡ Speed:</b> <code>{html_escape(speed_str)}</code>"]
         size_proj = self._compute_size_projection(pct_val, is_final=is_final)
         if size_proj is not None:
             cur_b, proj_b, saved_pct = size_proj
             proj_prefix = "" if (is_final and rc == 0) else "~"
-            size_text = f"{hbs(cur_b)} -> {proj_prefix}{hbs(proj_b)}" if not (is_final and rc == 0) else hbs(cur_b)
+            size_text = f"{hbs(cur_b)} → {proj_prefix}{hbs(proj_b)}" if not (is_final and rc == 0) else hbs(cur_b)
             if saved_pct is not None:
                 size_text += f" ({saved_pct:.1f}% saved)"
-            prog_lines.append(f"**Size:** `{size_text}`")
-        prog_lines.append(f"**Status:** `{status_str}`")
+            speed_size_parts.append(f"<b>💾 Size:</b> <code>{html_escape(size_text)}</code>")
+        prog_lines.append(" | ".join(speed_size_parts))
+
+        detail_lines = [f"Time: {time_str}"]
+        if fps_str != "N/A":
+            detail_lines.append(f"FPS: {fps_str}")
+        if frame_str != "N/A":
+            detail_lines.append(f"Frame: {frame_str}")
+        if bitrate_str != "N/A":
+            detail_lines.append(f"Bitrate: {bitrate_str}")
+        details_block = expandable_quote("\n".join(detail_lines))
+        if details_block:
+            prog_lines.append(details_block)
 
         progress_info = "\n".join(prog_lines)
 
@@ -1420,25 +1562,22 @@ class Encoder:
         safe_dl = safe_display_name(self._dl_name)
 
         event_text = (
-            f"**Currently {self.operation} {self._emoji}:**\n"
-            f"└`{safe_out}`\n\n"
+            f"<b>🎬 {html_escape(self.operation)} {html_escape(self._emoji)}</b> — <i>{html_escape(status_str)}</i>\n"
+            f"<code>{safe_out}</code>\n\n"
             f"{self._a_msg}"
             f"{progress_info}"
         )
 
         user_tag = (
-            f"[{self.sender.first_name}](tg://user?id={self.user_id})"
+            f'<a href="tg://user?id={self.user_id}">{html_escape(self.sender.first_name)}</a>'
             if (self.sender and hasattr(self.sender, "first_name"))
-            else f"User `{self.user_id}`"
+            else f"User <code>{self.user_id}</code>"
         )
         log_text = (
-            f"**User:**\n"
-            f"└{user_tag}\n\n"
+            f"<b>👤 User:</b> {user_tag}\n\n"
             f"{self._a_msg}"
-            f"**Currently {self.operation}:**\n"
-            f"└`{safe_out}`\n\n"
-            f"**Source File:**\n"
-            f"└`{safe_dl}`\n\n"
+            f"<b>🎬 {html_escape(self.operation)}:</b> <code>{safe_out}</code>\n"
+            f"<b>📁 Source:</b> <code>{safe_dl}</code>\n\n"
             f"{progress_info}"
         )
         return event_text, log_text
@@ -1455,19 +1594,12 @@ class Encoder:
             pct = (processed_s / duration) * 100.0
             pct_str = f"{max(0.0, min(100.0, pct)):.1f}%"
             time_str = f"{stdr(int(processed_s))} / {stdr(int(duration))}"
-            remaining_s = max(0.0, duration - processed_s)
-            speed_factor = state.speed_factor
-            if speed_factor and speed_factor > 0.01:
-                eta_str = stdr(max(0, int(remaining_s / speed_factor)))
-            elif processed_s > 0 and elapsed_s > 2.0:
-                rate = processed_s / elapsed_s
-                eta_str = stdr(max(0, int(remaining_s / rate))) if rate > 0.01 else "N/A"
-            else:
-                eta_str = "N/A"
         else:
             pct_str = "N/A"
             time_str = f"{stdr(int(processed_s))} / Unknown"
-            eta_str = "N/A"
+
+        eta_sec = self._compute_eta_seconds(processed_s, elapsed_s)
+        eta_str = format_eta_line(eta_sec, paused=self._is_paused, short=True)
 
         speed = state.speed_str or "N/A"
         fps = f"{state.fps:.1f}" if state.fps is not None else "N/A"
@@ -1498,6 +1630,9 @@ class Encoder:
         event_failed = False
         log_failed = False
         tick_count = 0
+        logged_milestones = set()
+        last_disk_check = time.monotonic()
+        low_disk_paused = False
 
         try:
             while self.process and self.process.returncode is None:
@@ -1518,47 +1653,76 @@ class Encoder:
                 if self.is_cancelled or (self.process and self.process.returncode is not None):
                     break
 
+                # Periodic safety disk check while active (pauses encode if < 1 GB / 50% threshold)
+                min_free_cfg = float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
+                now_mono = time.monotonic()
+                if (
+                    min_free_cfg > 0
+                    and not self._is_paused
+                    and not low_disk_paused
+                    and (now_mono - last_disk_check) >= 60.0
+                ):
+                    last_disk_check = now_mono
+                    try:
+                        from bot.utils.os_utils import get_disk_guard_status
+
+                        critical_gb = min(1.0, max(0.25, min_free_cfg * 0.5))
+                        d_stat = get_disk_guard_status(min_free_gb=critical_gb)
+                        if not d_stat["ok"] and self.pause():
+                            low_disk_paused = True
+                            LOGS.critical(
+                                f"[Encoder] Low disk space ({d_stat['free_gb']:.2f} GB < {critical_gb:.2f} GB) — "
+                                f"auto-paused enc_id={self.enc_id}"
+                            )
+                            await self.refresh_progress_card()
+                            if self.event:
+                                try:
+                                    from bot.utils.msg_utils import reply_message
+
+                                    await reply_message(
+                                        self.event,
+                                        f"🚨 <b>Low Disk Space Alert!</b> Only <code>{d_stat['free_gb']:.2f} GB</code> left.\n"
+                                        f"FFmpeg paused automatically. Free space with <code>/disk</code> then click <b>Resume</b>.",
+                                        quote=True,
+                                        parse_mode="html",
+                                    )
+                                except Exception:
+                                    pass
+                    except Exception:
+                        pass
+
                 if (event_failed or not self.event) and (log_failed or not self.log_msg):
                     break
 
                 event_text, log_text = self._format_progress_messages()
 
-                if duration and duration > 0:
-                    pct_str = f"{max(0.0, min(99.9, pct_val)):.1f}%"
-                    remaining_s = max(0.0, duration - processed_s)
-                    elapsed_s = self._get_active_elapsed_seconds()
-                    if remaining_s <= 0:
-                        eta_str = "00:00:00"
-                    elif state.speed_factor and state.speed_factor > 0.01:
-                        eta_str = stdr(max(0, int(remaining_s / state.speed_factor)))
-                    elif processed_s > 0 and elapsed_s > 2.0:
-                        rate = processed_s / elapsed_s
-                        eta_str = stdr(max(0, int(remaining_s / rate))) if rate > 0.01 else "N/A"
-                    else:
-                        eta_str = "N/A"
+                elapsed_s = self._get_active_elapsed_seconds()
+                eta_sec = self._compute_eta_seconds(processed_s, elapsed_s)
+                eta_str = stdr(eta_sec) if eta_sec is not None else "N/A"
+                if duration and duration > 0 and pct_val is not None:
+                    clamped_pct = max(0.0, min(99.9, pct_val))
+                    pct_str = f"{clamped_pct:.1f}%"
+                    for milestone in (25, 50, 75):
+                        if milestone not in logged_milestones and clamped_pct >= milestone:
+                            logged_milestones.add(milestone)
+                            LOGS.info(
+                                f"[Encoder] Milestone {milestone}% | enc_id={self.enc_id} | "
+                                f"eta={eta_str} | speed={state.speed_str or 'N/A'}"
+                            )
                 else:
                     pct_str = "N/A"
-                    eta_str = "N/A"
 
                 out_time_val = (
                     state.out_time
                     if (state.out_time and state.out_time != "N/A")
                     else (f"{processed_s:.2f}s" if processed_s > 0 else "N/A")
                 )
-                if tick_count <= 2 or (tick_count % 10 == 0):
-                    LOGS.info(
-                        f"[Encoder] PROGRESS UPDATER TICK #{tick_count}\n"
-                        f"progress={state.progress or 'continue'}\n"
-                        f"source={getattr(state, 'source', 'none')}\n"
-                        f"out_time={out_time_val}\n"
-                        f"percentage={pct_str}\n"
-                        f"eta={eta_str}\n"
-                        f"speed={state.speed_str or 'N/A'}\n"
-                        f"fps={state.fps if state.fps is not None else 'N/A'}\n"
-                        f"frame={state.frame if state.frame is not None else 'N/A'}"
-                    )
-                else:
-                    LOGS.debug(f"[Encoder] PROGRESS UPDATER TICK #{tick_count} percentage={pct_str}")
+                LOGS.debug(
+                    f"[Encoder] PROGRESS UPDATER TICK #{tick_count} "
+                    f"source={getattr(state, 'source', 'none')} out_time={out_time_val} "
+                    f"pct={pct_str} eta={eta_str} speed={state.speed_str or 'N/A'} "
+                    f"fps={state.fps if state.fps is not None else 'N/A'}"
+                )
 
                 now = time.time()
                 event_btn_sig = _buttons_signature(self._event_buttons)
@@ -1568,7 +1732,7 @@ class Encoder:
                 )
                 if self.event and not event_failed and event_changed:
                     try:
-                        LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
+                        LOGS.debug("[Encoder] TELEGRAM PROGRESS EDIT START")
                         res = await tg_gate.safe_edit_message(
                             self.event,
                             event_text,
@@ -1577,9 +1741,11 @@ class Encoder:
                             max_wait=0.0,
                             raise_on_flood=False,
                             priority=tg_gate.PRIORITY_LOW,
+                            parse_mode="html",
+                            disable_preview=True,
                         )
                         if res is not None:
-                            LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
+                            LOGS.debug("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
                             self._last_event_text = event_text
                             self._last_event_buttons_sig = event_btn_sig
                             self._last_event_edit_time = now
@@ -1598,7 +1764,7 @@ class Encoder:
                 )
                 if self.log_msg and not log_failed and log_changed:
                     try:
-                        LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
+                        LOGS.debug("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
                         res = await tg_gate.safe_edit_message(
                             self.log_msg,
                             log_text,
@@ -1607,9 +1773,11 @@ class Encoder:
                             max_wait=0.0,
                             raise_on_flood=False,
                             priority=tg_gate.PRIORITY_LOW,
+                            parse_mode="html",
+                            disable_preview=True,
                         )
                         if res is not None:
-                            LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
+                            LOGS.debug("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
                             self._last_log_text = log_text
                             self._last_log_buttons_sig = log_btn_sig
                             self._last_log_edit_time = now
@@ -1635,7 +1803,7 @@ class Encoder:
         try:
             event_text, log_text = self._format_progress_messages(is_final=True)
             if self.event and event_text:
-                LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
+                LOGS.debug("[Encoder] TELEGRAM PROGRESS EDIT START")
                 res = await tg_gate.safe_edit_message(
                     self.event,
                     event_text,
@@ -1644,16 +1812,18 @@ class Encoder:
                     raise_on_flood=False,
                     priority=tg_gate.PRIORITY_P1_IMPORTANT,
                     force=True,
+                    parse_mode="html",
+                    disable_preview=True,
                 )
                 if res is not None:
-                    LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
+                    LOGS.debug("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
                     self._last_event_text = event_text
                     self._last_event_buttons_sig = _buttons_signature(self._event_buttons)
                     self._last_event_edit_time = time.time()
                 else:
                     LOGS.debug("[Encoder] TELEGRAM FINAL PROGRESS EDIT SKIPPED/THROTTLED")
             if self.log_msg and log_text:
-                LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
+                LOGS.debug("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
                 res = await tg_gate.safe_edit_message(
                     self.log_msg,
                     log_text,
@@ -1662,9 +1832,11 @@ class Encoder:
                     raise_on_flood=False,
                     priority=tg_gate.PRIORITY_P1_IMPORTANT,
                     force=True,
+                    parse_mode="html",
+                    disable_preview=True,
                 )
                 if res is not None:
-                    LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
+                    LOGS.debug("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
                     self._last_log_text = log_text
                     self._last_log_buttons_sig = _buttons_signature(self._log_buttons)
                     self._last_log_edit_time = time.time()
@@ -1701,7 +1873,7 @@ class Encoder:
             codec_val = (await get_codec(ejob.pending())) if ejob.pending() else ""
             safe_codec = safe_display_name(codec_val)
             a_msg = (
-                f"**{ejob.get_pending_pos()} Job**\n└`{safe_codec}`\n\n"
+                f"<b>{html_escape(ejob.get_pending_pos())} Job</b>\n└ <code>{safe_codec}</code>\n\n"
                 if self.sjob and ejob.get_pending_pos()
                 else str()
             )
@@ -1719,7 +1891,7 @@ class Encoder:
 
             if event:
                 try:
-                    LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT START")
+                    LOGS.debug("[Encoder] TELEGRAM PROGRESS EDIT START")
                     res = await tg_gate.safe_edit_message(
                         event,
                         event_text,
@@ -1728,9 +1900,11 @@ class Encoder:
                         raise_on_flood=False,
                         priority=tg_gate.PRIORITY_NORMAL,
                         force=True,
+                        parse_mode="html",
+                        disable_preview=True,
                     )
                     if res is not None:
-                        LOGS.info("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
+                        LOGS.debug("[Encoder] TELEGRAM PROGRESS EDIT SUCCESS")
                         self._last_event_text = event_text
                         self._last_event_buttons_sig = _buttons_signature(self._event_buttons)
                         self._last_event_edit_time = time.time()
@@ -1743,7 +1917,7 @@ class Encoder:
                 code(self.process, dl, en, user, stime, self.log_enc_id)
                 register_encoder(self.log_enc_id, self)
                 try:
-                    LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
+                    LOGS.debug("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
                     res = await tg_gate.safe_edit_message(
                         self.log_msg,
                         log_text,
@@ -1752,9 +1926,11 @@ class Encoder:
                         raise_on_flood=False,
                         priority=tg_gate.PRIORITY_NORMAL,
                         force=True,
+                        parse_mode="html",
+                        disable_preview=True,
                     )
                     if res is not None:
-                        LOGS.info("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
+                        LOGS.debug("[Encoder] TELEGRAM LOG PROGRESS EDIT SUCCESS")
                         self._last_log_text = log_text
                         self._last_log_buttons_sig = _buttons_signature(self._log_buttons)
                         self._last_log_edit_time = time.time()

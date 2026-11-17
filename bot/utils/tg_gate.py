@@ -331,6 +331,47 @@ def _is_pyrogram_message(message: Any) -> bool:
     return False
 
 
+def normalize_parse_mode(parse_mode: Any, is_pyrogram: bool) -> Any:
+    """Normalize parse_mode ('html'/'md'/ParseMode) for Telethon or Pyrogram/wzgram."""
+    if parse_mode is None:
+        return None
+    if isinstance(parse_mode, str):
+        low = parse_mode.strip().lower()
+    elif hasattr(parse_mode, "name"):
+        low = str(parse_mode.name).strip().lower()
+    else:
+        return parse_mode
+
+    if not is_pyrogram:
+        if low == "html":
+            return "html"
+        if low in ("markdown", "md", "default"):
+            return "md"
+        if low in ("disabled", "none", ""):
+            return None
+        return parse_mode
+
+    ParseMode = None
+    for mod_name in ("wzgram.enums", "pyrogram.enums"):
+        try:
+            ParseMode = getattr(__import__(mod_name, fromlist=["ParseMode"]), "ParseMode", None)
+            if ParseMode is not None:
+                break
+        except ImportError:
+            continue
+    if ParseMode is None:
+        return parse_mode
+    if low == "html":
+        return ParseMode.HTML
+    if low in ("markdown", "md"):
+        return ParseMode.MARKDOWN
+    if low in ("disabled", "none"):
+        return ParseMode.DISABLED
+    if low == "default":
+        return ParseMode.DEFAULT
+    return parse_mode
+
+
 def _has_pyrogram_buttons(buttons: Any) -> bool:
     """Return True when buttons is a Pyrogram InlineKeyboardMarkup or row list of InlineKeyboardButton."""
     if hasattr(buttons, "inline_keyboard"):
@@ -340,7 +381,22 @@ def _has_pyrogram_buttons(buttons: Any) -> bool:
         for row in rows:
             if isinstance(row, (list, tuple)):
                 for btn in row:
-                    if hasattr(btn, "callback_data"):
+                    mod = getattr(type(btn), "__module__", "")
+                    if isinstance(mod, str):
+                        if "telethon" in mod.lower():
+                            continue
+                        if "pyrogram" in mod.lower() or "wzgram" in mod.lower():
+                            return True
+                    if any(
+                        hasattr(btn, attr)
+                        for attr in (
+                            "callback_data",
+                            "copy_text",
+                            "switch_inline_query",
+                            "switch_inline_query_current_chat",
+                            "user_id",
+                        )
+                    ):
                         return True
     return False
 
@@ -354,9 +410,27 @@ def _prepare_edit_call_kwargs(
 ) -> Tuple[tuple, Dict[str, Any]]:
     """Build positional args and keyword args matching Telethon (buttons=) or Pyrogram (reply_markup=)."""
     edit_kwargs = dict(extra_kwargs)
+    disable_preview = edit_kwargs.pop("disable_preview", None)
+    target = getattr(edit_func, "__self__", None) or message
+    is_pyro = _is_pyrogram_message(target) or (target is not message and _is_pyrogram_message(message))
+    is_caption = (edit_func == getattr(message, "edit_caption", None))
+
+    if "parse_mode" in edit_kwargs and edit_kwargs["parse_mode"] is not None:
+        edit_kwargs["parse_mode"] = normalize_parse_mode(edit_kwargs["parse_mode"], is_pyrogram=is_pyro)
+
+    if disable_preview is not None:
+        if is_pyro:
+            if not is_caption:
+                edit_kwargs.setdefault("disable_web_page_preview", bool(disable_preview))
+        else:
+            edit_kwargs.setdefault("link_preview", not bool(disable_preview))
+
+    if is_caption:
+        edit_kwargs.pop("disable_web_page_preview", None)
+        edit_kwargs.pop("link_preview", None)
+
     if buttons is not None:
-        target = getattr(edit_func, "__self__", None) or message
-        if _is_pyrogram_message(target) or (target is not message and _is_pyrogram_message(message)):
+        if is_pyro:
             from bot.utils.msg_utils import convert_buttons_to_pyrogram
             pyro_markup = convert_buttons_to_pyrogram(buttons)
             if pyro_markup is not None:
@@ -368,7 +442,6 @@ def _prepare_edit_call_kwargs(
         else:
             edit_kwargs["buttons"] = buttons
 
-    is_caption = (edit_func == getattr(message, "edit_caption", None))
     if is_caption:
         edit_kwargs["caption"] = text
         return (), edit_kwargs
@@ -538,10 +611,10 @@ class TelegramMediaGate:
     async def download_slot(self):
         """Acquires a dedicated media download slot and logs transport summary on completion."""
         if self._dl_semaphore._value <= 0:
-            LOGS.info("[TelegramMediaGate] waiting for download slot")
+            LOGS.debug("[TelegramMediaGate] waiting for download slot")
         async with self._acquire_with_debt(self._dl_semaphore, "_dl_release_debt"):
             active = self._dl_concurrency - self._dl_semaphore._value
-            LOGS.info(f"[TelegramMediaGate] download slot acquired | active={active}/{self._dl_concurrency}")
+            LOGS.debug(f"[TelegramMediaGate] download slot acquired | active={active}/{self._dl_concurrency}")
             start_time = time.monotonic()
             initial_chunks = self._getfile_chunks_count
             initial_waits = self._getfile_wait_events
@@ -566,10 +639,10 @@ class TelegramMediaGate:
     async def upload_slot(self):
         """Acquires a dedicated media upload slot."""
         if self._ul_semaphore._value <= 0:
-            LOGS.info("[TelegramMediaGate] waiting for upload slot")
+            LOGS.debug("[TelegramMediaGate] waiting for upload slot")
         async with self._acquire_with_debt(self._ul_semaphore, "_ul_release_debt"):
             active = self._ul_concurrency - self._ul_semaphore._value
-            LOGS.info(f"[TelegramMediaGate] upload slot acquired | active={active}/{self._ul_concurrency}")
+            LOGS.debug(f"[TelegramMediaGate] upload slot acquired | active={active}/{self._ul_concurrency}")
             try:
                 yield
             finally:
@@ -1509,9 +1582,9 @@ class TelegramGate:
                 if self._current_interval <= self._baseline_interval * 1.05:
                     self._current_interval = self._baseline_interval
                     self._flood_count = 0
-                    LOGS.info(f"[TelegramPacer] recovered to baseline pacing ({self._baseline_interval:.2f}s)")
+                    LOGS.debug(f"[TelegramPacer] recovered to baseline pacing ({self._baseline_interval:.2f}s)")
                 else:
-                    LOGS.info(
+                    LOGS.debug(
                         f"[TelegramPacer] adaptive backoff decaying: {old_interval:.2f}s -> {self._current_interval:.2f}s"
                     )
 
@@ -1556,8 +1629,10 @@ class TelegramGate:
         if wait_needed > 0:
             self._stats["delayed_requests"] += 1
             self._stats["requests_delayed"] += 1
-            if wait_needed >= 0.05:
+            if wait_needed >= 1.5:
                 LOGS.info(f"[TelegramPacer] control request delayed {wait_needed:.2f}s (priority={priority})")
+            elif wait_needed >= 0.05:
+                LOGS.debug(f"[TelegramPacer] control request delayed {wait_needed:.2f}s (priority={priority})")
             await asyncio.sleep(wait_needed)
 
         self._stats["paced_requests"] += 1

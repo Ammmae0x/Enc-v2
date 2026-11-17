@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import shlex
 import shutil
@@ -9,7 +10,7 @@ import time
 from collections import OrderedDict
 from typing import Any, Optional
 
-from bot import Button
+from bot import Button, LOGS
 from bot.config import _bot
 from bot.utils.sample_utils import is_http_url
 
@@ -18,6 +19,85 @@ MAX_TRACK_SESSIONS = 25
 
 _TRACK_SESSIONS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
 _SESSION_SEQ = 0
+_REAPER_TASK: Optional[asyncio.Task] = None
+
+
+def _schedule_clean_download(dl_obj: Any) -> None:
+    if not dl_obj or not hasattr(dl_obj, "clean_download"):
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    async def _do_clean():
+        try:
+            await dl_obj.clean_download()
+        except Exception:
+            pass
+
+    loop.create_task(_do_clean())
+
+
+async def cleanup_track_session_async(sess: Optional[dict[str, Any]], *, cleanup_dir: bool = True) -> None:
+    """Await downloader cleanup and wipe temp directory for a popped track session."""
+    if not sess:
+        return
+    dl_obj = sess.pop("download_obj", None)
+    if dl_obj and hasattr(dl_obj, "clean_download"):
+        try:
+            await dl_obj.clean_download()
+        except Exception as exc:
+            LOGS.debug("[track_utils] download cleanup warning: %s", exc)
+    if cleanup_dir and sess.get("work_dir"):
+        shutil.rmtree(sess["work_dir"], ignore_errors=True)
+
+
+def _cancel_reaper_if_idle() -> None:
+    global _REAPER_TASK
+    if _TRACK_SESSIONS or _REAPER_TASK is None:
+        return
+    try:
+        current = asyncio.current_task()
+    except RuntimeError:
+        current = None
+    if _REAPER_TASK is not current and not _REAPER_TASK.done():
+        _REAPER_TASK.cancel()
+    _REAPER_TASK = None
+
+
+async def _track_session_reaper() -> None:
+    global _REAPER_TASK
+    try:
+        while _TRACK_SESSIONS:
+            now = time.monotonic()
+            oldest_ts = min(float(v.get("created_at", now)) for v in _TRACK_SESSIONS.values())
+            wait_s = max(1.0, (oldest_ts + TRACK_SESSION_TTL_S) - now + 0.25)
+            await asyncio.sleep(min(wait_s, TRACK_SESSION_TTL_S))
+            prune_track_sessions()
+    except asyncio.CancelledError:
+        pass
+    finally:
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None
+        if _REAPER_TASK is current:
+            _REAPER_TASK = None
+
+
+def _ensure_reaper_running() -> None:
+    global _REAPER_TASK
+    if not _TRACK_SESSIONS:
+        return
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    if _REAPER_TASK is None or _REAPER_TASK.done():
+        from bot.utils.bot_utils import track_background_task
+
+        _REAPER_TASK = track_background_task(_track_session_reaper(), name="track_session_reaper")
 
 
 def prune_track_sessions(now: Optional[float] = None) -> None:
@@ -28,12 +108,17 @@ def prune_track_sessions(now: Optional[float] = None) -> None:
     ]
     for k in expired:
         sess = _TRACK_SESSIONS.pop(k, None)
-        if sess and sess.get("work_dir"):
-            shutil.rmtree(sess["work_dir"], ignore_errors=True)
+        if sess:
+            _schedule_clean_download(sess.get("download_obj"))
+            if sess.get("work_dir"):
+                shutil.rmtree(sess["work_dir"], ignore_errors=True)
     while len(_TRACK_SESSIONS) > MAX_TRACK_SESSIONS:
         _, sess = _TRACK_SESSIONS.popitem(last=False)
-        if sess and sess.get("work_dir"):
-            shutil.rmtree(sess["work_dir"], ignore_errors=True)
+        if sess:
+            _schedule_clean_download(sess.get("download_obj"))
+            if sess.get("work_dir"):
+                shutil.rmtree(sess["work_dir"], ignore_errors=True)
+    _cancel_reaper_if_idle()
 
 
 def extract_picker_streams(meta: dict[str, Any]) -> list[dict[str, Any]]:
@@ -84,6 +169,7 @@ def create_track_session(
     streams: list[dict[str, Any]],
     reply_msg_info: Optional[tuple[Any, Any]] = None,
     has_telegram_media: bool = False,
+    download_obj: Any = None,
 ) -> str:
     global _SESSION_SEQ
     prune_track_sessions()
@@ -97,9 +183,11 @@ def create_track_session(
         "streams": streams,
         "reply_msg_info": reply_msg_info,
         "has_telegram_media": has_telegram_media,
+        "download_obj": download_obj,
         "created_at": time.monotonic(),
     }
     _TRACK_SESSIONS.move_to_end(token)
+    _ensure_reaper_running()
     return token
 
 
@@ -110,8 +198,11 @@ def get_track_session(token: str) -> Optional[dict[str, Any]]:
 
 def pop_track_session(token: str, *, cleanup_dir: bool = True) -> Optional[dict[str, Any]]:
     sess = _TRACK_SESSIONS.pop(str(token or "").strip(), None)
-    if cleanup_dir and sess and sess.get("work_dir"):
-        shutil.rmtree(sess["work_dir"], ignore_errors=True)
+    if cleanup_dir and sess:
+        _schedule_clean_download(sess.get("download_obj"))
+        if sess.get("work_dir"):
+            shutil.rmtree(sess["work_dir"], ignore_errors=True)
+    _cancel_reaper_if_idle()
     return sess
 
 
@@ -165,8 +256,10 @@ def build_tracks_keyboard(token: str, sess: dict[str, Any]) -> list[list[Any]]:
         Button.inline("📌 Save Map Next", data=f"trk_s_{token}"),
     ])
     bottom_row = []
-    if sess.get("has_telegram_media") or is_http_url(sess.get("src")):
+    if sess.get("has_telegram_media"):
         bottom_row.append(Button.inline("➕ Queue Encode Now", data=f"trk_q_{token}"))
+    elif is_http_url(sess.get("src")):
+        bottom_row.append(Button.inline("💾 Save Map for Next /l", data=f"trk_q_{token}"))
     bottom_row.append(Button.inline("❌ Close", data=f"trk_x_{token}"))
     rows.append(bottom_row)
     return rows
@@ -211,31 +304,69 @@ def apply_map_override(cmd: Any, map_args: list[str]) -> Any:
             return [*cleaned, *map_args]
         return [*cleaned[:out_pos], *map_args, *cleaned[out_pos:]]
 
-    # String shell command fallback
+    # String shell command path: tokenize via shlex instead of fragile substring search
     cmd_str = str(cmd or "")
-    stripped = re.sub(r"(?:^|\s)-map(?:\s+\S+|=\S+)", "", cmd_str).strip()
-    map_str = " ".join(shlex.quote(m) for m in map_args)
     try:
-        toks = shlex.split(stripped, posix=True)
-        if len(toks) >= 2:
-            # Find position before last output token (accounting for trailing -y)
-            insert_before = toks[-2] if toks[-1] in ("-y", "-n") and len(toks) >= 3 else toks[-1]
-            idx = stripped.rfind(insert_before)
-            if idx > 0:
-                return f"{stripped[:idx].rstrip()} {map_str} {stripped[idx:]}"
+        tokens = shlex.split(cmd_str, posix=True)
+        cleaned: list[str] = []
+        i = 0
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok == "-map" and i + 1 < len(tokens):
+                i += 2
+                continue
+            if tok.startswith("-map="):
+                i += 1
+                continue
+            cleaned.append(tok)
+            i += 1
+        out_pos = len(cleaned) - 1
+        if out_pos > 0 and cleaned[out_pos] in ("-y", "-n"):
+            out_pos -= 1
+        if out_pos <= 0:
+            res_tokens = [*cleaned, *map_args]
+        else:
+            res_tokens = [*cleaned[:out_pos], *map_args, *cleaned[out_pos:]]
+        return " ".join(shlex.quote(t) if t != "{}" else '"{}"' for t in res_tokens)
     except ValueError:
-        pass
-    return f"{stripped} {map_str}"
+        stripped = re.sub(r"(?:^|\s)-map(?:\s+\S+|=\S+)", "", cmd_str).strip()
+        map_str = " ".join(shlex.quote(m) for m in map_args)
+        return f"{stripped} {map_str}".strip()
 
 
 def set_pending_next_map(map_args: Optional[list[str]]) -> None:
     _bot.pending_next_map = list(map_args) if map_args else None
 
 
+def peek_effective_job_map(queue_id: Any = None, *, consume_pending: bool = True) -> Optional[list[str]]:
+    """Return effective `-map` override for `queue_id` without clearing it across passes/retries."""
+    overrides = getattr(_bot, "job_map_overrides", None)
+    if isinstance(overrides, dict) and queue_id is not None and queue_id in overrides:
+        val = overrides.get(queue_id)
+        return list(val) if val else None
+    pending = getattr(_bot, "pending_next_map", None)
+    if pending:
+        val = list(pending)
+        if consume_pending:
+            _bot.pending_next_map = None
+            if isinstance(overrides, dict) and queue_id is not None:
+                overrides[queue_id] = list(val)
+        return val
+    return None
+
+
+def clear_job_map_override(queue_id: Any = None) -> None:
+    """Discard a per-job `-map` override when the job finishes, fails permanently, or is cancelled."""
+    overrides = getattr(_bot, "job_map_overrides", None)
+    if isinstance(overrides, dict) and queue_id is not None:
+        overrides.pop(queue_id, None)
+
+
 def pop_effective_job_map(queue_id: Any = None) -> Optional[list[str]]:
     overrides = getattr(_bot, "job_map_overrides", None)
     if isinstance(overrides, dict) and queue_id is not None and queue_id in overrides:
-        return overrides.pop(queue_id, None)
+        val = overrides.pop(queue_id, None)
+        return list(val) if val else None
     pending = getattr(_bot, "pending_next_map", None)
     if pending:
         _bot.pending_next_map = None

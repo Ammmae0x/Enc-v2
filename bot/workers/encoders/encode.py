@@ -190,6 +190,58 @@ _HW_PRESET_TO_SW = {
 
 _HW_TUNE_VALUES = frozenset({"hq", "ll", "ull", "lossless"})
 
+_SVTAV1_PRESET_MAP = {
+    "ultrafast": "12",
+    "superfast": "11",
+    "veryfast": "10",
+    "faster": "9",
+    "fast": "8",
+    "medium": "6",
+    "slow": "4",
+    "slower": "3",
+    "veryslow": "2",
+    "placebo": "1",
+    "p1": "10",
+    "p2": "10",
+    "p3": "8",
+    "hp": "8",
+    "p4": "6",
+    "hq": "6",
+    "ll": "6",
+    "llhq": "6",
+    "llhp": "8",
+    "p5": "4",
+    "p6": "4",
+    "p7": "4",
+    "bd": "6",
+    "lossless": "6",
+    "losslesshp": "8",
+}
+
+_HW_PIX_FMTS = frozenset({
+    "vaapi",
+    "vaapi_vld",
+    "cuda",
+    "qsv",
+    "dxva2_vld",
+    "d3d11",
+    "d3d11va_vld",
+    "videotoolbox_vld",
+})
+
+
+def map_preset_for_sw_codec(sw_codec: str, preset: Any) -> str:
+    """Normalize an encoder preset for `sw_codec` (converting named/HW presets for libsvtav1)."""
+    raw = str(preset or "").strip()
+    low = raw.lower()
+    if "svtav1" in str(sw_codec or "").lower():
+        if low in _SVTAV1_PRESET_MAP:
+            return _SVTAV1_PRESET_MAP[low]
+        if raw.isdigit() and 0 <= int(raw) <= 13:
+            return raw
+        return "8"
+    return _HW_PRESET_TO_SW.get(low, raw)
+
 _HW_STRIP_PAIR_FLAGS = frozenset({
     "-hwaccel",
     "-hwaccel_output_format",
@@ -346,12 +398,16 @@ def rewrite_hw_to_sw_command(cmd: Any) -> tuple[Any, Optional[tuple[str, str]]]:
         if low == "-tune" and nxt is not None and nxt.lower() in _HW_TUNE_VALUES:
             i += 2
             continue
+        if low == "-pix_fmt" and nxt is not None:
+            rewritten.extend([tok, "yuv420p" if nxt.lower() in _HW_PIX_FMTS else nxt])
+            i += 2
+            continue
         if low in ("-cq", "-qp", "-global_quality") and nxt is not None:
             rewritten.extend(["-crf", nxt])
             i += 2
             continue
         if low in ("-preset", "-preset:v") and nxt is not None:
-            mapped_preset = _HW_PRESET_TO_SW.get(nxt.lower(), nxt)
+            mapped_preset = map_preset_for_sw_codec(sw_codec, nxt)
             rewritten.extend([tok, mapped_preset])
             i += 2
             continue

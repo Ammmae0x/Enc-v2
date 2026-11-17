@@ -502,7 +502,7 @@ def build_sample_segment_args(
         argv.extend(["-map", "0:a:0?"])
 
     if opts.fast:
-        argv.extend(["-c", "copy", "-avoid_negative_ts", "make_zero"])
+        argv.extend(["-sn", "-c", "copy", "-avoid_negative_ts", "make_zero"])
         if opts.mute or not has_audio:
             argv.append("-an")
         argv.append(str(seg_out))
@@ -510,7 +510,9 @@ def build_sample_segment_args(
 
     vf_parts: list[str] = []
     if opts.resolution and opts.resolution > 0:
-        vf_parts.append(f"scale=-2:'min(ih,{opts.resolution})'")
+        vf_parts.append(f"scale=-2:'trunc(min(ih,{opts.resolution})/2)*2'")
+    else:
+        vf_parts.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
     if opts.stamp and allow_drawtext:
         eff_h = min(src_height, opts.resolution) if (src_height and opts.resolution) else (opts.resolution or src_height or 720)
         dt_filter = build_drawtext_filter(start_s, target_height=eff_h, font_path=opts.font_path)
@@ -525,7 +527,8 @@ def build_sample_segment_args(
         "-c:v", "libx264",
         "-preset", "veryfast",
         "-crf", str(opts.crf),
-        "-vsync", "cfr",
+        "-fps_mode", "cfr",
+        "-fpsmax", "60",
     ])
 
     if has_audio and not opts.mute:
@@ -542,11 +545,15 @@ def build_sample_segment_args(
 
 
 def build_concat_args(list_file: str, out_path: str) -> list[str]:
-    return [
+    argv = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-f", "concat", "-safe", "0", "-i", str(list_file),
-        "-c", "copy", "-movflags", "+faststart", str(out_path),
+        "-c", "copy",
     ]
+    if str(out_path).lower().endswith(".mp4"):
+        argv.extend(["-movflags", "+faststart"])
+    argv.append(str(out_path))
+    return argv
 
 
 async def generate_sample_montage(
@@ -580,11 +587,12 @@ async def generate_sample_montage(
         drawtext_fallback_used = bool(opts.stamp and not opts.fast and not allow_drawtext)
 
         seg_paths: list[str] = []
+        seg_ext = ".mkv" if opts.fast else ".mp4"
         total_segs = len(segments)
         for idx, (st_s, dur_s) in enumerate(segments):
             if on_status:
                 await on_status(f"✂️ Extracting highlight clip `{idx + 1}/{total_segs}` (`@{format_hms(st_s)}`)…")
-            seg_path = os.path.join(work_dir, f"seg_{idx:03d}.mp4")
+            seg_path = os.path.join(work_dir, f"seg_{idx:03d}{seg_ext}")
             argv = build_sample_segment_args(
                 src,
                 st_s,
@@ -622,25 +630,85 @@ async def generate_sample_montage(
         stem = Path(base_name).stem or "sample"
         out_path = os.path.join(work_dir, f"{stem}_sample.mp4")
 
-        if len(seg_paths) == 1:
-            shutil.copy2(seg_paths[0], out_path)
+        if not opts.fast:
+            if len(seg_paths) == 1:
+                shutil.copy2(seg_paths[0], out_path)
+                return out_path, segments, drawtext_fallback_used
+
+            list_file = os.path.join(work_dir, "concat.txt")
+            lines = [
+                f"file '{os.path.abspath(sp).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'"
+                for sp in seg_paths
+            ]
+            Path(list_file).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            if on_status:
+                await on_status("🎞 Stitching highlight clips into streaming MP4…")
+            concat_argv = build_concat_args(list_file, out_path)
+            rc, _, err_txt = await run_subprocess_exec(concat_argv, timeout=180.0)
+            if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
+                raise RuntimeError(f"Sample concat failed: {err_txt.strip() or f'exit {rc}'}")
             return out_path, segments, drawtext_fallback_used
 
+        # Fast mode uses MKV intermediate slices so MKV-only codecs never crash;
+        # attempt MP4 faststart remux/concat first, falling back cleanly to AAC audio or MKV.
+        out_mkv = os.path.join(work_dir, f"{stem}_sample.mkv")
+        if len(seg_paths) == 1:
+            if on_status:
+                await on_status("🎞 Packaging fast highlight clip…")
+            remux_copy = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", seg_paths[0], "-map", "0:v:0",
+            ]
+            if has_audio and not opts.mute:
+                remux_copy.extend(["-map", "0:a:0?", "-c", "copy"])
+            else:
+                remux_copy.extend(["-an", "-c:v", "copy"])
+            remux_copy.extend(["-movflags", "+faststart", out_path])
+            rc, _, _ = await run_subprocess_exec(remux_copy, timeout=120.0)
+            if rc == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                return out_path, segments, drawtext_fallback_used
+            if has_audio and not opts.mute:
+                remux_aac = [
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-i", seg_paths[0], "-map", "0:v:0", "-map", "0:a:0?",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+                    "-movflags", "+faststart", out_path,
+                ]
+                rc, _, _ = await run_subprocess_exec(remux_aac, timeout=120.0)
+                if rc == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                    return out_path, segments, drawtext_fallback_used
+            shutil.copy2(seg_paths[0], out_mkv)
+            return out_mkv, segments, drawtext_fallback_used
+
         list_file = os.path.join(work_dir, "concat.txt")
-        lines = []
-        for sp in seg_paths:
-            abs_p = os.path.abspath(sp).replace("'", r"'\''")
-            lines.append(f"file '{abs_p}'")
+        lines = [
+            f"file '{os.path.abspath(sp).replace(chr(39), chr(92) + chr(39) + chr(39))}'"
+            for sp in seg_paths
+        ]
         Path(list_file).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
         if on_status:
             await on_status("🎞 Stitching highlight clips into streaming MP4…")
         concat_argv = build_concat_args(list_file, out_path)
         rc, _, err_txt = await run_subprocess_exec(concat_argv, timeout=180.0)
-        if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
-            raise RuntimeError(f"Sample concat failed: {err_txt.strip() or f'exit {rc}'}")
+        if rc == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+            return out_path, segments, drawtext_fallback_used
+        if has_audio and not opts.mute:
+            concat_aac = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "concat", "-safe", "0", "-i", str(list_file),
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+                "-movflags", "+faststart", out_path,
+            ]
+            rc_aac, _, _ = await run_subprocess_exec(concat_aac, timeout=180.0)
+            if rc_aac == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                return out_path, segments, drawtext_fallback_used
 
-        return out_path, segments, drawtext_fallback_used
+        rc_mkv, _, err_mkv = await run_subprocess_exec(build_concat_args(list_file, out_mkv), timeout=180.0)
+        if rc_mkv != 0 or not os.path.isfile(out_mkv) or os.path.getsize(out_mkv) == 0:
+            raise RuntimeError(f"Sample concat failed: {err_mkv.strip() or err_txt.strip() or f'exit {rc_mkv}'}")
+        return out_mkv, segments, drawtext_fallback_used
 
 
 # ---------------------------------------------------------------------------
@@ -712,13 +780,35 @@ def parse_crftest_args(args_str: Optional[str]) -> tuple[list[int], int, float, 
     return crfs, points, clip_s, preset, positional
 
 
+def _sanitize_crftest_vf(vf_raw: str) -> str:
+    """Clean HW upload stages and external subtitle burn-in filters from a template -vf string."""
+    from bot.workers.encoders.encode import _clean_hw_vf_string
+
+    cleaned = _clean_hw_vf_string(vf_raw)
+    if not cleaned:
+        return ""
+    kept: list[str] = []
+    for part in cleaned.split(","):
+        p = part.strip()
+        if not p:
+            continue
+        if p.lower().startswith(("subtitles=", "ass=", "movie=", "libass=")):
+            continue
+        kept.append(p)
+    return ",".join(kept)
+
+
 def extract_base_encoder_settings(template: str) -> dict[str, Any]:
-    """Extract codec, preset, pix_fmt, and rate-control flag style from an FFmpeg template."""
+    """Extract codec, preset, pix_fmt, safe -vf filters, and rate-control flag style from an FFmpeg template."""
+    from bot.workers.encoders.encode import map_preset_for_sw_codec
+
     vcodec = "libx265"
     preset = "ultrafast"
+    explicit_preset = False
     pix_fmt = None
     rc_flag = "-crf"
     extra_v_args: list[str] = []
+    vf_filters: list[str] = []
 
     try:
         tokens = shlex.split(str(template or ""), posix=True)
@@ -735,23 +825,33 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
             continue
         if tok in ("-preset", "-preset:v") and nxt:
             preset = nxt
+            explicit_preset = True
             i += 2
             continue
         if tok in ("-pix_fmt",) and nxt:
             pix_fmt = nxt
             i += 2
             continue
-        if tok in ("-crf", "-cq", "-qp") and nxt:
+        if tok in ("-crf", "-cq", "-qp", "-global_quality") and nxt:
             rc_flag = tok
             i += 2
             continue
-        if tok in ("-tune", "-profile:v", "-x265-params", "-x264-params") and nxt:
+        if tok in ("-vf", "-filter:v") and nxt:
+            cleaned_vf = _sanitize_crftest_vf(nxt)
+            if cleaned_vf:
+                vf_filters.append(cleaned_vf)
+            i += 2
+            continue
+        if tok in ("-tune", "-profile:v", "-x265-params", "-x264-params", "-svtav1-params") and nxt:
             extra_v_args.extend([tok, nxt])
             i += 2
             continue
         i += 1
 
-    if any(tag in vcodec.lower() for tag in ("_nvenc", "_qsv", "_amf")) and rc_flag == "-crf":
+    if "svtav1" in vcodec.lower():
+        preset = map_preset_for_sw_codec(vcodec, preset if explicit_preset else "8")
+
+    if any(tag in vcodec.lower() for tag in ("_nvenc", "_qsv", "_amf", "_vaapi")) and rc_flag == "-crf":
         rc_flag = "-cq" if "_nvenc" in vcodec.lower() else "-global_quality"
 
     return {
@@ -760,15 +860,16 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
         "pix_fmt": pix_fmt,
         "rc_flag": rc_flag,
         "extra_v_args": extra_v_args,
+        "vf": ",".join(vf_filters) if vf_filters else None,
     }
 
 
 def build_crf_updated_template(template: str, new_crf: int) -> str:
-    """Safely update -crf / -cq / -qp inside an active FFmpeg command template."""
+    """Safely update -crf / -cq / -qp / -global_quality inside an active FFmpeg command template."""
     src = str(template or "").strip()
     if not src:
         return src
-    pattern = re.compile(r"(-(?:crf|cq|qp)(?::v)?\s+)(\d+(?:\.\d+)?)", re.IGNORECASE)
+    pattern = re.compile(r"(-(?:crf|cq|qp|global_quality)(?::v)?\s+)(\d+(?:\.\d+)?)", re.IGNORECASE)
     if pattern.search(src):
         return pattern.sub(rf"\g<1>{int(new_crf)}", src, count=1)
 
@@ -782,7 +883,13 @@ def build_crf_updated_template(template: str, new_crf: int) -> str:
             out_tokens.append(tok)
             if tok in ("-c:v", "-codec:v", "-vcodec") and i + 1 < len(tokens) and not inserted:
                 out_tokens.append(tokens[i + 1])
-                flag_name = "-cq" if "_nvenc" in tokens[i + 1].lower() else "-crf"
+                codec_low = tokens[i + 1].lower()
+                if "_nvenc" in codec_low:
+                    flag_name = "-cq"
+                elif "_qsv" in codec_low or "_amf" in codec_low or "_vaapi" in codec_low:
+                    flag_name = "-global_quality"
+                else:
+                    flag_name = "-crf"
                 out_tokens.extend([flag_name, str(int(new_crf))])
                 inserted = True
                 i += 2
@@ -815,9 +922,39 @@ async def run_crftest(
         if duration <= 0:
             raise ValueError("Could not determine video duration for CRF test.")
 
-        settings = extract_base_encoder_settings(base_template)
+        from bot.workers.encoders.encode import (
+            _HW_PIX_FMTS,
+            detect_hw_encoder_failure,
+            map_preset_for_sw_codec,
+            rewrite_hw_to_sw_command,
+        )
+
+        active_template = base_template
+        sw_template, hw_pair = rewrite_hw_to_sw_command(base_template)
+        fell_back_to_sw = False
+        tmpl_low = str(base_template or "").lower()
+        needs_device_fallback = bool(
+            hw_pair
+            and (
+                hw_pair[0].endswith("_vaapi")
+                or any(
+                    fl in tmpl_low
+                    for fl in ("-vaapi_device", "-init_hw_device", "-hwaccel", "-filter_hw_device", "hwupload")
+                )
+            )
+        )
+        if needs_device_fallback:
+            active_template = sw_template
+            fell_back_to_sw = True
+            LOGS.info(
+                "[sample_utils] Rewriting HW template (%s -> %s) for /crftest without HW device flags.",
+                hw_pair[0],
+                hw_pair[1],
+            )
+
+        settings = extract_base_encoder_settings(active_template)
         if preset_override:
-            settings["preset"] = preset_override
+            settings["preset"] = map_preset_for_sw_codec(settings["vcodec"], preset_override) if "svtav1" in settings["vcodec"].lower() else preset_override
 
         sample_opts = SampleOptions(
             total_duration=min(duration, points * clip_s),
@@ -837,13 +974,13 @@ async def run_crftest(
         slice_parts: list[str] = []
         actual_sample_dur = 0.0
         for idx, (st_s, dur_s) in enumerate(segments):
-            part_path = os.path.join(work_dir, f"slice_{idx:02d}.mp4")
+            part_path = os.path.join(work_dir, f"slice_{idx:02d}.mkv")
             argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
             if is_http_url(src):
                 argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
             argv.extend([
                 "-ss", f"{st_s:.3f}", "-i", str(src), "-t", f"{dur_s:.3f}",
-                "-map", "0:v:0", "-c:v", "copy", "-an", "-avoid_negative_ts", "make_zero",
+                "-map", "0:v:0", "-c:v", "copy", "-an", "-sn", "-avoid_negative_ts", "make_zero",
                 part_path,
             ])
             rc, _, err_txt = await run_subprocess_exec(argv, timeout=120.0)
@@ -858,7 +995,7 @@ async def run_crftest(
                 part_dur = 0.0
             actual_sample_dur += part_dur if part_dur > 0 else dur_s
 
-        master_slice = os.path.join(work_dir, "crftest_input.mp4")
+        master_slice = os.path.join(work_dir, "crftest_input.mkv")
         if len(slice_parts) == 1:
             master_slice = slice_parts[0]
         else:
@@ -882,30 +1019,62 @@ async def run_crftest(
         source_size = int(meta["size_bytes"] or 0)
         threads = 2 if _active_encode_count() > 0 else None
 
+        def _build_crftest_argv(cur_settings: dict[str, Any], crf_val: int, test_out: str) -> list[str]:
+            cmd_argv = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", master_slice,
+                "-map", "0:v:0",
+                "-c:v", str(cur_settings["vcodec"]),
+                "-preset", str(cur_settings["preset"]),
+                str(cur_settings["rc_flag"]), str(crf_val),
+            ]
+            if cur_settings.get("vf"):
+                cmd_argv.extend(["-vf", str(cur_settings["vf"])])
+            pix_fmt_val = cur_settings.get("pix_fmt")
+            if pix_fmt_val and str(pix_fmt_val).lower() not in _HW_PIX_FMTS:
+                cmd_argv.extend(["-pix_fmt", str(pix_fmt_val)])
+            if cur_settings.get("extra_v_args"):
+                cmd_argv.extend(cur_settings["extra_v_args"])
+            if threads:
+                cmd_argv.extend(["-threads", str(threads)])
+            cmd_argv.extend(["-an", test_out])
+            return cmd_argv
+
         results: list[dict[str, Any]] = []
         for idx, crf_val in enumerate(crfs):
             if on_status:
                 await on_status(f"🧪 Testing `{settings['vcodec']}` preset `{settings['preset']}` `{settings['rc_flag']} {crf_val}` (`{idx + 1}/{len(crfs)}`)…")
             test_out = os.path.join(work_dir, f"crf_{crf_val}.mp4")
-            argv = [
-                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                "-i", master_slice,
-                "-map", "0:v:0",
-                "-c:v", str(settings["vcodec"]),
-                "-preset", str(settings["preset"]),
-                str(settings["rc_flag"]), str(crf_val),
-            ]
-            if settings["pix_fmt"]:
-                argv.extend(["-pix_fmt", str(settings["pix_fmt"])])
-            if settings["extra_v_args"]:
-                argv.extend(settings["extra_v_args"])
-            if threads:
-                argv.extend(["-threads", str(threads)])
-            argv.extend(["-an", test_out])
+            argv = _build_crftest_argv(settings, crf_val, test_out)
 
             t0 = time.monotonic()
             rc, _, err_txt = await run_subprocess_exec(argv, timeout=300.0)
             elapsed_s = max(0.1, time.monotonic() - t0)
+            if (
+                (rc != 0 or not os.path.isfile(test_out) or os.path.getsize(test_out) == 0)
+                and hw_pair is not None
+                and not fell_back_to_sw
+                and detect_hw_encoder_failure(err_txt, None, argv)
+            ):
+                LOGS.warning(
+                    "[sample_utils] HW /crftest (%s) failed at init; falling back to SW (%s).",
+                    hw_pair[0],
+                    hw_pair[1],
+                )
+                fell_back_to_sw = True
+                settings = extract_base_encoder_settings(sw_template)
+                if preset_override:
+                    settings["preset"] = (
+                        map_preset_for_sw_codec(settings["vcodec"], preset_override)
+                        if "svtav1" in settings["vcodec"].lower()
+                        else preset_override
+                    )
+                if on_status:
+                    await on_status(f"♻️ HW unavailable; retrying with `{settings['vcodec']}` preset `{settings['preset']}` `{settings['rc_flag']} {crf_val}`…")
+                argv = _build_crftest_argv(settings, crf_val, test_out)
+                t0 = time.monotonic()
+                rc, _, err_txt = await run_subprocess_exec(argv, timeout=300.0)
+                elapsed_s = max(0.1, time.monotonic() - t0)
             if rc != 0 or not os.path.isfile(test_out) or os.path.getsize(test_out) == 0:
                 raise RuntimeError(f"CRF {crf_val} test encode failed: {err_txt.strip() or f'exit {rc}'}")
 
@@ -1107,10 +1276,13 @@ def build_trim_ffmpeg_args(
         else:
             argv.append("-an")
         argv.extend([
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-pix_fmt", "yuv420p",
             "-c:v", "libx264",
             "-preset", "veryfast",
             "-crf", str(crf),
+            "-fps_mode", "cfr",
+            "-fpsmax", "60",
         ])
 
     if str(out_path).lower().endswith(".mp4"):

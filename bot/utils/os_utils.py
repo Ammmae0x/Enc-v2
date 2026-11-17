@@ -240,8 +240,32 @@ def read_n_to_last_line(filename, n=1):
                     num_newlines += 1
         except OSError:
             f.seek(0)
-        last_line = f.readline().decode()
+        last_line = f.readline().decode("utf-8", errors="replace")
     return last_line
+
+
+def read_last_n_lines(filename: str, n: int = 20) -> str:
+    """Return the last `n` lines of a text file in chronological order cleanly."""
+    if n <= 0 or not os.path.isfile(filename):
+        return ""
+    lines = []
+    block_size = 8192
+    with open(filename, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        file_size = f.tell()
+        if file_size == 0:
+            return ""
+        pos = file_size
+        buf = b""
+        while pos > 0 and buf.count(b"\n") <= n:
+            read_size = min(block_size, pos)
+            pos -= read_size
+            f.seek(pos)
+            buf = f.read(read_size) + buf
+        text = buf.decode("utf-8", errors="replace")
+        raw_lines = text.splitlines()
+        lines = raw_lines[-n:] if n < len(raw_lines) else raw_lines
+    return "\n".join(lines) + ("\n" if lines else "")
 
 
 def _parse_positive_float(val) -> float:

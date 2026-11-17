@@ -12,14 +12,31 @@ from bot.utils.bot_utils import hbs, time_formatter
 from bot.utils.db_utils import save2db2
 
 MAX_HISTORY_RECORDS = 200
-_history_lock: asyncio.Lock | None = None
+_history_lock: tuple[Any, asyncio.Lock] | None = None
 
 
 def _get_history_lock() -> asyncio.Lock:
     global _history_lock
-    if _history_lock is None:
-        _history_lock = asyncio.Lock()
-    return _history_lock
+    cur_loop = asyncio.get_running_loop()
+    if _history_lock is None or _history_lock[0] is not cur_loop:
+        lock = asyncio.Lock()
+        _history_lock = (cur_loop, lock)
+        return lock
+    return _history_lock[1]
+
+
+def _coerce_nonneg_int(val: Any) -> int:
+    try:
+        return max(0, int(val or 0))
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
+
+def _coerce_nonneg_float(val: Any) -> float:
+    try:
+        return max(0.0, float(val or 0.0))
+    except (ValueError, TypeError, OverflowError):
+        return 0.0
 
 
 def ensure_history_dict() -> dict[str, Any]:
@@ -27,11 +44,14 @@ def ensure_history_dict() -> dict[str, Any]:
     if not isinstance(hist, dict):
         hist = {}
         _bot.encode_history = hist
-    hist.setdefault("total_jobs", 0)
-    hist.setdefault("total_input_bytes", 0)
-    hist.setdefault("total_output_bytes", 0)
-    hist.setdefault("total_elapsed_s", 0.0)
-    if not isinstance(hist.get("records"), list):
+    hist["total_jobs"] = _coerce_nonneg_int(hist.get("total_jobs"))
+    hist["total_input_bytes"] = _coerce_nonneg_int(hist.get("total_input_bytes"))
+    hist["total_output_bytes"] = _coerce_nonneg_int(hist.get("total_output_bytes"))
+    hist["total_elapsed_s"] = _coerce_nonneg_float(hist.get("total_elapsed_s"))
+    raw_records = hist.get("records")
+    if isinstance(raw_records, list):
+        hist["records"] = [r for r in raw_records if isinstance(r, dict)]
+    else:
         hist["records"] = []
     return hist
 
@@ -54,10 +74,10 @@ async def record_encode_history(
 
     async with _get_history_lock():
         hist = ensure_history_dict()
-        hist["total_jobs"] = int(hist.get("total_jobs", 0)) + 1
-        hist["total_input_bytes"] = int(hist.get("total_input_bytes", 0)) + in_b
-        hist["total_output_bytes"] = int(hist.get("total_output_bytes", 0)) + out_b
-        hist["total_elapsed_s"] = float(hist.get("total_elapsed_s", 0.0)) + dur_s
+        hist["total_jobs"] = _coerce_nonneg_int(hist.get("total_jobs")) + 1
+        hist["total_input_bytes"] = _coerce_nonneg_int(hist.get("total_input_bytes")) + in_b
+        hist["total_output_bytes"] = _coerce_nonneg_int(hist.get("total_output_bytes")) + out_b
+        hist["total_elapsed_s"] = _coerce_nonneg_float(hist.get("total_elapsed_s")) + dur_s
         hist["records"].append(
             {
                 "name": str(name or "output"),
@@ -74,11 +94,10 @@ async def record_encode_history(
         if len(hist["records"]) > MAX_HISTORY_RECORDS:
             hist["records"] = hist["records"][-MAX_HISTORY_RECORDS:]
         snapshot = copy.deepcopy(hist)
-
-    try:
-        await save2db2(snapshot, "history")
-    except Exception as exc:
-        LOGS.warning("[history_utils] Failed to persist encode history: %s", exc)
+        try:
+            await save2db2(snapshot, "history")
+        except Exception as exc:
+            LOGS.warning("[history_utils] Failed to persist encode history: %s", exc)
 
 
 async def clear_encode_history() -> None:
@@ -91,10 +110,10 @@ async def clear_encode_history() -> None:
             "records": [],
         }
         snapshot = copy.deepcopy(_bot.encode_history)
-    try:
-        await save2db2(snapshot, "history")
-    except Exception as exc:
-        LOGS.warning("[history_utils] Failed to persist cleared encode history: %s", exc)
+        try:
+            await save2db2(snapshot, "history")
+        except Exception as exc:
+            LOGS.warning("[history_utils] Failed to persist cleared encode history: %s", exc)
 
 
 def format_history_report(limit: int = 10) -> str:
@@ -122,12 +141,15 @@ def format_history_report(limit: int = 10) -> str:
         f"**Recent Encodes (Last {min(limit, len(records))}):**",
     ]
     for idx, rec in enumerate(reversed(records[-limit:]), start=1):
-        nm = str(rec.get("name", "file"))
+        nm = str(rec.get("name") or "file")
         disp = (nm[:42] + "…") if len(nm) > 42 else nm
-        in_str = hbs(int(rec.get("input_bytes", 0)))
-        out_str = hbs(int(rec.get("output_bytes", 0)))
-        pct = float(rec.get("saved_pct", 0.0))
-        dur = time_formatter(float(rec.get("encode_seconds", 0.0)))
+        in_str = hbs(_coerce_nonneg_int(rec.get("input_bytes")))
+        out_str = hbs(_coerce_nonneg_int(rec.get("output_bytes")))
+        try:
+            pct = float(rec.get("saved_pct") or 0.0)
+        except (ValueError, TypeError):
+            pct = 0.0
+        dur = time_formatter(_coerce_nonneg_float(rec.get("encode_seconds")))
         badges = []
         if rec.get("remuxed"):
             badges.append("⚡Remux")

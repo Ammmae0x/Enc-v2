@@ -1,23 +1,23 @@
 aiohttp==3.14.1
-anitopy
-apscheduler
-country_converter
-emoji-country-flag
-feedparser
-html_telegraph_poster
-humanize
+anitopy>=2.1.0,<3.0
+apscheduler>=3.10.4,<4.0
+country_converter>=1.2
+emoji-country-flag>=2.0.0
+feedparser>=6.0.10,<7.0
+html_telegraph_poster>=0.5.0
+humanize>=4.9.0
 lxml[html_clean]
-telethon
+telethon>=1.40,<2.0
 wzgram[fast]>=3.0.36
 uvloop>=0.21.0; sys_platform != "win32"
-psutil
-pycountry
-pymediainfo
-pymongo[srv]
-python-decouple
+psutil>=5.9,<8.0
+pycountry>=24.6.1
+pymediainfo>=6.0.1,<8.0
+pymongo[srv]>=4.6,<5.0
+python-decouple>=3.8
 quote
 random_word
-tzlocal
+tzlocal>=5.2
 #Snyk pins 
 certifi>=2023.7.22 # not directly required, pinned by Snyk to avoid a vulnerability
 dnspython>=2.6.0rc1 # not directly required, pinned by Snyk to avoid a vulnerability
@@ -25,4 +25,4 @@ requests>=2.32.0 # not directly required, pinned by Snyk to avoid a vulnerabilit
 setuptools>=65.5.1 # not directly required, pinned by Snyk to avoid a vulnerability
 urllib3>=2.5.0 # not directly required, pinned by Snyk to avoid a vulnerability
 Pillow>=10.0.0
-aiofiles
+aiofiles>=23.2

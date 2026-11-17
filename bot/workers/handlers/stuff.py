@@ -127,7 +127,8 @@ async def start(event, args, client):
     """A function for the start command, accepts no arguments yet!"""
     currentTime = tf(time.time() - botStartTime)
     msg = ""
-    msg1 = f"Hi `{event.sender.first_name}`\n"
+    sender_first = getattr(getattr(event, "sender", None), "first_name", None) or "there"
+    msg1 = f"Hi `{sender_first}`\n"
     msg2 = (
         f"{msg1}I've been alive for `{currentTime}` and i'm ready to encode videos 😗"
     )
@@ -139,9 +140,14 @@ async def start(event, args, client):
     if temp_is_allowed(user):
         msg = msg3
     elif not user_is_allowed(user):
-        priv = await event.client.get_entity(int(conf.OWNER.split()[0]))
+        owner_id = conf.OWNER.split()[0]
+        try:
+            priv = await event.client.get_entity(int(owner_id))
+        except Exception:
+            priv = None
+        owner_name = getattr(priv, "first_name", None) or "Owner"
         msg = f"{msg1}You're not allowed access to this bot"
-        msg += f"\nAsk [{priv.first_name}](tg://user?id={conf.OWNER.split()[0]}) "
+        msg += f"\nAsk [{owner_name}](tg://user?id={owner_id}) "
         msg += "(nicely) to grant you access."
 
     if not msg:

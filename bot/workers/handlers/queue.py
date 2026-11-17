@@ -131,6 +131,8 @@ async def listqueue(event, args, client, deletable=True):
         await msg_sleep_delete(event, empty_queue_msg)
         return await try_delete(event) if deletable else None
     event2 = await reply_message(event, lst_queue_msg)
+    if not event2:
+        return
     await queue_status(event2)
     await asyncio.sleep(2)
 
@@ -847,21 +849,24 @@ async def enselect(event, args, client):
 async def pencode(message, args=None, sender_id=None, flag=None):
     try:
         if not (message.from_user or sender_id):
-            return await msg_sleep_delete(message, f"`{enquip4()}`", time=20)
+            await msg_sleep_delete(message, f"`{enquip4()}`", time=20)
+            return False
         chat_id = extract_chat_id(message)
         if not chat_id:
-            return
+            return False
         sender_id = sender_id or message.from_user.id
         if sender_id != chat_id and not get_var("groupenc"):
-            return await msg_sleep_delete(
+            await msg_sleep_delete(
                 message,
                 "**Pm me with files to encode instead\nOR\nSend** `/groupenc on` **to turn on group encoding!**\n__This message will self destruct in 10 seconds__",
             )
+            return False
         if not (user_is_allowed(chat_id) or user_is_allowed(sender_id)):
-            return await message.delete()
+            await message.delete()
+            return False
         if message.document:
             if message.document.mime_type not in video_mimetype:
-                return
+                return False
         xxx = None
         if get_queue() or bot_is_paused():
             xxx = await tg_gate.send_status_message(chat_id, message, "`Adding To Queue`", max_wait=2.0)
@@ -928,12 +933,12 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                     await tg_gate.execute(xxx.edit, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", max_retries=1, max_wait=2.0, raise_on_flood=False)
                 except Exception:
                     pass
-                return
+                return False
             try:
                 await tg_gate.execute(message.reply, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", quote=True, max_retries=1, max_wait=2.0, raise_on_flood=False)
             except Exception:
                 pass
-            return
+            return False
 
         if queue_pos > 0 or bot_is_paused():
             text = (
@@ -950,9 +955,10 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                 except Exception:
                     pass
         await add_multi(message, args, sender_id, flag)
-        return
+        return True
     except Exception as exc:
         await logger(exc)
+        return False
 
 
 async def add_multi(message, args, sender_id, flag):

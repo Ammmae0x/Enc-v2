@@ -8,7 +8,7 @@ from bot.config import _bot, conf
 from bot.workers.auto.schedule import addjob, scheduler
 from bot.workers.handlers.queue import enleech, enleech2
 
-from .bot_utils import check_cmds, get_html, pause, rm_pause, track_background_task
+from .bot_utils import check_cmds, get_html, pause, rm_pause, sync_to_async, track_background_task
 from .db_utils import save2db2
 from .log_utils import log
 from .msg_utils import send_rss
@@ -38,37 +38,37 @@ async def rss_monitor():
                 if not html:
                     all_paused = False
                     continue
-                rss_d = feedparse(html)
+                rss_d = await sync_to_async(feedparse, html)
                 if not rss_d or not getattr(rss_d, "entries", None):
                     all_paused = False
                     continue
                 try:
                     last_link = rss_d.entries[0]["links"][1]["href"]
                 except (IndexError, KeyError, TypeError):
-                    last_link = rss_d.entries[0]["link"]
+                    last_link = rss_d.entries[0].get("link")
                 finally:
                     all_paused = False
-                last_title = rss_d.entries[0]["title"]
-                if data["last_feed"] == last_link or data["last_title"] == last_title:
+                last_title = rss_d.entries[0].get("title", "")
+                if data.get("last_feed") == last_link or data.get("last_title") == last_title:
                     continue
-                if not _bot.rss_ran_once:
-                    data["allow_rss_spam"] = True
+                allow_spam = bool(data.get("allow_rss_spam") or not _bot.rss_ran_once)
                 feed_count = 0
                 feed_list = []
                 while True:
                     try:
-                        item_title = rss_d.entries[feed_count]["title"]
+                        entry = rss_d.entries[feed_count]
+                        item_title = entry.get("title", "")
                         try:
-                            url = rss_d.entries[feed_count]["links"][1]["href"]
+                            url = entry["links"][1]["href"]
                         except (IndexError, KeyError, TypeError):
-                            url = rss_d.entries[feed_count]["link"]
-                        if data["last_feed"] == url or data["last_title"] == item_title:
+                            url = entry.get("link")
+                        if data.get("last_feed") == url or data.get("last_title") == item_title:
                             break
                     except IndexError:
                         log(
                             e=f"Reached Max index no. {feed_count} for this feed: {title}. Maybe you need to use less RSS_DELAY to not miss some torrents"
                         )
-                        if not data.get("allow_rss_spam"):
+                        if not allow_spam:
                             log(e="Due to spam prevention, RSS feed has been reset.")
                             feed_list = []
                         break
@@ -90,26 +90,32 @@ async def rss_monitor():
                     feed_msg = " ".join(cmd)
                     if not feed_msg.startswith("/"):
                         feed_msg = f"/{feed_msg}"
-                    feed_list.append(feed_msg)
+                    feed_list.append((url, item_title, feed_msg))
                     feed_count += 1
-                for feed_msg in reversed(feed_list):
+
+                async def _persist_rss_cursor(cur_link, cur_title):
+                    snap = None
+                    async with rss_dict_lock:
+                        if title in _bot.rss_dict:
+                            _bot.rss_dict[title].update(
+                                {
+                                    "allow_rss_spam": False,
+                                    "last_feed": cur_link,
+                                    "last_title": cur_title,
+                                }
+                            )
+                            snap = copy.deepcopy(_bot.rss_dict)
+                    if snap is not None:
+                        await save2db2(snap, "rss")
+
+                for entry_link, entry_title, feed_msg in reversed(feed_list):
                     event = await send_rss(feed_msg, data["chat"])
                     if event and data.get("direct", True):
                         await fake_event_handler(event)
+                    await _persist_rss_cursor(entry_link, entry_title)
                     await asyncio.sleep(1)
-                rss_snapshot = None
-                async with rss_dict_lock:
-                    if title in _bot.rss_dict:
-                        _bot.rss_dict[title].update(
-                            {
-                                "allow_rss_spam": False,
-                                "last_feed": last_link,
-                                "last_title": last_title,
-                            }
-                        )
-                        rss_snapshot = copy.deepcopy(_bot.rss_dict)
-                if rss_snapshot is not None:
-                    await save2db2(rss_snapshot, "rss")
+
+                await _persist_rss_cursor(last_link, last_title)
                 log(e=f"Feed Name: {title}")
                 log(e=f"Last item: {last_link}")
             except Exception as e:

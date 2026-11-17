@@ -24,6 +24,7 @@ from bot.utils.bot_utils import (
     is_url,
     is_video_file,
     split_text,
+    sync_to_async,
     u_cancelled,
     video_mimetype,
 )
@@ -52,6 +53,7 @@ from bot.utils.os_utils import (
     file_exists,
     info,
     pos_in_stm,
+    read_last_n_lines,
     read_n_to_last_line,
     s_remove,
     safe_join_under,
@@ -89,10 +91,7 @@ async def getlogs(event, args, client):
         return await event.reply(file=log_file_name, force_document=True)
     arg = get_args("-t", to_parse=args)
     if arg.t and arg.t.isdigit() and (ind := int(arg.t)):
-        msg = str()
-        for i in reversed(range(1, ind)):
-            msg += read_n_to_last_line(log_file_name, i)
-            msg += "\n"
+        msg = await sync_to_async(read_last_n_lines, log_file_name, max(1, ind - 1))
         msg = "Nothing Here.\nTry with a higher number" if not msg else msg
         pre_event = event
         for smsg in await split_text(msg):
@@ -145,7 +144,11 @@ async def en_download(event, args, client):
         loc = None
         link = None
         rep_event = await event.get_reply_message()
+        if not rep_event:
+            return await event.reply("`Could not fetch replied message.`")
         message = await client.get_messages(event.chat_id, int(rep_event.id))
+        if not message or getattr(message, "empty", False) is True:
+            return await event.reply("`Could not fetch replied message.`")
         if message.text and not (is_url(message.text) or is_magnet(message.text)):
             return await message.reply("`Not a valid link`")
         e = await message.reply(f"{enmoji()} `Downloading…`", quote=True)
@@ -157,6 +160,7 @@ async def en_download(event, args, client):
                 to_parse=args,
                 get_unknown=True,
             )
+            args = (args or "").strip()
             if args.endswith("/"):
                 _dir = args
             else:
@@ -169,7 +173,12 @@ async def en_download(event, args, client):
                 loc = str(message.caption or "").replace("/", " ").replace("\\", " ")
         link = message.text if message.text else link
         if not loc:
-            loc = rep_event.file.name if not link else link
+            loc = (
+                getattr(getattr(rep_event, "file", None), "name", None)
+                or get_filename(message)
+                if not link
+                else link
+            )
         _dir = "downloads/" if not _dir else _dir
         _dir += str() if _dir.endswith("/") else "/"
         try:
@@ -214,7 +223,11 @@ async def getminfo(event, args, client):
         loc = None
         link = None
         rep_event = await event.get_reply_message()
+        if not rep_event:
+            return await event.reply("`Could not fetch replied message.`")
         message = await client.get_messages(event.chat_id, int(rep_event.id))
+        if not message or getattr(message, "empty", False) is True:
+            return await event.reply("`Could not fetch replied message.`")
         if message.text and not (is_url(message.text) or is_magnet(message.text)):
             return await message.reply("`Not a valid link`")
         e = await message.reply(f"{enmoji()} `Downloading…`", quote=True)
@@ -233,7 +246,12 @@ async def getminfo(event, args, client):
             full = arg.f or arg.full
         link = message.text if message.text else link
         if not loc:
-            loc = rep_event.file.name if not link else link
+            loc = (
+                getattr(getattr(rep_event, "file", None), "name", None)
+                or get_filename(message)
+                if not link
+                else link
+            )
         await try_delete(event)
         d_id = f"{e.chat.id}:{e.id}"
         download = downloader(_id=d_id, uri=link, folder=_dir)
@@ -314,7 +332,7 @@ async def en_rename(event, args, client):
             _tf = arg.tf
             _v = arg.v
         if not args and not link:
-            loc = rep_event.file.name
+            loc = getattr(getattr(rep_event, "file", None), "name", None) or get_filename(message)
             if _forced:
                 return await event.reply("**Force rename to what exactly?**")
         elif args == "0" and not link:
@@ -369,8 +387,8 @@ async def en_rename(event, args, client):
         if not __pout == __out:
             await asyncio.sleep(3)
             await edit_message(e, f"Renaming:\n`{__out}`\n >>>\n`{__pout}`…")
-            ploc = work_folder + __pout
-            shutil.copy2(loc, ploc)
+            ploc = safe_join_under(work_folder, __pout)
+            await sync_to_async(shutil.copy2, loc, ploc)
             s_remove(loc)
             loc = ploc
             loc_cleanup = loc
@@ -1016,7 +1034,7 @@ async def en_upload(event, args, client):
                         r, f"`{out}` already exists;\nWill not overwrite!"
                     )
                 os.makedirs(os.path.dirname(out) or folder, exist_ok=True)
-                shutil.copy2(file, out)
+                await sync_to_async(shutil.copy2, file, out)
                 cap = fname
                 file = out
             upload = uploader(_id=u_id)
@@ -1119,7 +1137,10 @@ async def en_anime(event, args, client):
             get_unknown=True,
         )
         img, out = await anime_arch(args, arg)
-        await avoid_flood(event.reply, out, file=img)
+        if img:
+            await avoid_flood(event.reply, out, file=img)
+        else:
+            await avoid_flood(event.reply, out)
     except Exception as e:
         await logger(e)
         await avoid_flood(event.reply, f"Error - `{e}`")

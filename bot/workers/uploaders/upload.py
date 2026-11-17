@@ -71,20 +71,38 @@ class Uploader:
                         if not final_thumb and thum and file_exists(thum):
                             final_thumb = thum
                         async with tg_gate.media_upload_slot():
-                            s = await message.reply_document(
-                                document=filepath,
-                                quote=True,
-                                thumb=final_thumb,
-                                caption=caption,
-                                progress=self.progress_for_pyrogram,
-                                progress_args=(
-                                    pyro,
-                                    f"**{conf.CAP_DECO} Uploading…**",
-                                    reply,
-                                    u_start,
-                                    fm,
-                                ),
-                            )
+                            if message is not None and hasattr(message, "reply_document"):
+                                s = await message.reply_document(
+                                    document=filepath,
+                                    quote=True,
+                                    thumb=final_thumb,
+                                    caption=caption,
+                                    progress=self.progress_for_pyrogram,
+                                    progress_args=(
+                                        pyro,
+                                        f"**{conf.CAP_DECO} Uploading…**",
+                                        reply,
+                                        u_start,
+                                        fm,
+                                    ),
+                                )
+                            else:
+                                reply_mid = getattr(reply, "id", None) if (reply is not None and not hasattr(reply, "query_id") and hasattr(reply, "chat")) else None
+                                s = await pyro.send_document(
+                                    chat_id=from_user_id,
+                                    document=filepath,
+                                    reply_to_message_id=reply_mid if isinstance(reply_mid, int) and reply_mid < 2_147_483_647 else None,
+                                    thumb=final_thumb,
+                                    caption=caption,
+                                    progress=self.progress_for_pyrogram,
+                                    progress_args=(
+                                        pyro,
+                                        f"**{conf.CAP_DECO} Uploading…**",
+                                        reply,
+                                        u_start,
+                                        fm,
+                                    ),
+                                )
                         decode(self.id, pop=True)
                         return s
                     except pyro_errors.BadRequest as exc:
@@ -153,25 +171,48 @@ class Uploader:
                         pass
                     self.time = u_start = time.time()
                     async with tg_gate.media_upload_slot():
-                        s = await message.reply_video(
-                            video=filepath,
-                            quote=True,
-                            thumb=final_thumb,
-                            caption=caption,
-                            duration=dur,
-                            width=width,
-                            height=height,
-                            has_spoiler=conf.UVS,
-                            supports_streaming=True,
-                            progress=self.progress_for_pyrogram,
-                            progress_args=(
-                                pyro,
-                                f"**{conf.CAP_DECO} Uploading…**",
-                                reply,
-                                u_start,
-                                fm,
-                            ),
-                        )
+                        if message is not None and hasattr(message, "reply_video"):
+                            s = await message.reply_video(
+                                video=filepath,
+                                quote=True,
+                                thumb=final_thumb,
+                                caption=caption,
+                                duration=dur,
+                                width=width,
+                                height=height,
+                                has_spoiler=conf.UVS,
+                                supports_streaming=True,
+                                progress=self.progress_for_pyrogram,
+                                progress_args=(
+                                    pyro,
+                                    f"**{conf.CAP_DECO} Uploading…**",
+                                    reply,
+                                    u_start,
+                                    fm,
+                                ),
+                            )
+                        else:
+                            reply_mid = getattr(reply, "id", None) if (reply is not None and not hasattr(reply, "query_id") and hasattr(reply, "chat")) else None
+                            s = await pyro.send_video(
+                                chat_id=from_user_id,
+                                video=filepath,
+                                reply_to_message_id=reply_mid if isinstance(reply_mid, int) and reply_mid < 2_147_483_647 else None,
+                                thumb=final_thumb,
+                                caption=caption,
+                                duration=dur,
+                                width=width,
+                                height=height,
+                                has_spoiler=conf.UVS,
+                                supports_streaming=True,
+                                progress=self.progress_for_pyrogram,
+                                progress_args=(
+                                    pyro,
+                                    f"**{conf.CAP_DECO} Uploading…**",
+                                    reply,
+                                    u_start,
+                                    fm,
+                                ),
+                            )
                     decode(self.id, pop=True)
                     return s
                 except pyro_errors.BadRequest as exc:

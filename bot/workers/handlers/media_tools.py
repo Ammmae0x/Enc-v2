@@ -8,10 +8,10 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
-from bot import Button, ffmpeg_file, pyro
+from bot import Button, ffmpeg_file, pyro, tele
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
-from bot.utils.bot_utils import atomic_write_text, encode_job as ejob, get_filename, is_url, video_mimetype
+from bot.utils.bot_utils import atomic_write_text, encode_job as ejob, get_filename, get_queue, is_url, video_mimetype
 from bot.utils.callback_protocol import extract_callback_identity, safe_callback_answer
 from bot.utils.db_utils import save2db2
 from bot.utils.history_utils import clear_encode_history, format_history_report
@@ -27,6 +27,7 @@ from bot.utils.msg_utils import (
 )
 from bot.utils.os_utils import file_exists, safe_join_under, safe_resolve_under, sanitize_filename
 from bot.utils.sample_utils import (
+    _tokenize_cli,
     build_crf_updated_template,
     compute_split_ranges,
     format_crftest_report,
@@ -48,6 +49,7 @@ from bot.utils.track_utils import (
     build_remux_selected_argv,
     build_tracks_keyboard,
     build_tracks_text,
+    cleanup_track_session_async,
     create_track_session,
     extract_picker_streams,
     get_track_session,
@@ -66,18 +68,37 @@ def _get_sender_id(event: Any) -> Any:
     return uid
 
 
-async def _get_pyro_reply_target(event: Any, client: Any, rep_event: Any = None) -> Any:
-    pyro_client = client or pyro
-    chat_id = extract_chat_id(event)
-    target_id = getattr(rep_event, "id", None) or getattr(event, "id", None)
-    if chat_id and target_id and hasattr(pyro_client, "get_messages"):
+async def _resolve_pyro_message(client: Any, chat_id: Any, msg_id: Any) -> Any:
+    """Resolve a Pyrogram Message cleanly, avoiding Telethon Event/Message objects."""
+    if not chat_id or not msg_id:
+        return None
+    tg_client = pyro if (client is None or client is tele) else client
+    if hasattr(tg_client, "get_messages"):
         try:
-            msg = await pyro_client.get_messages(chat_id, int(target_id))
-            if msg and not getattr(msg, "empty", False):
+            msg = await tg_client.get_messages(chat_id, int(msg_id))
+            if msg and getattr(msg, "empty", False) is not True:
                 return msg
         except Exception:
             pass
-    return event
+    if tg_client is not pyro and hasattr(pyro, "get_messages"):
+        try:
+            msg = await pyro.get_messages(chat_id, int(msg_id))
+            if msg and getattr(msg, "empty", False) is not True:
+                return msg
+        except Exception:
+            pass
+    return None
+
+
+async def _get_pyro_reply_target(event: Any, client: Any, rep_event: Any = None) -> Any:
+    chat_id = extract_chat_id(event)
+    target_id = getattr(rep_event, "id", None) or getattr(event, "id", None)
+    msg = await _resolve_pyro_message(client, chat_id, target_id)
+    if msg is not None:
+        return msg
+    if hasattr(event, "reply_video") or hasattr(event, "reply_document"):
+        return event
+    return None
 
 
 async def _acquire_media_source(
@@ -678,7 +699,7 @@ async def tracks_cmd(event, args, client):
     if not user_is_allowed(sender_id):
         return await try_delete(event)
 
-    pos = [a for a in (args or "").split() if a.strip()]
+    pos = [a for a in _tokenize_cli(args or "") if a.strip()]
     work_dir = os.path.join("temp", f"tracks_{uuid.uuid4().hex[:10]}")
     download_obj = None
     status_msg = await reply_message(event, f"{enmoji()} `Inspecting media tracks…`")
@@ -712,6 +733,7 @@ async def tracks_cmd(event, args, client):
             streams=streams,
             reply_msg_info=rep_info,
             has_telegram_media=has_tg_media,
+            download_obj=download_obj,
         )
         sess = get_track_session(token)
         handoff_to_session = True
@@ -756,7 +778,8 @@ async def tracks_callback(client, query):
         return await safe_callback_answer(query, "Only the requester or owner can edit this session.", show_alert=True)
 
     if action == "x":
-        pop_track_session(token, cleanup_dir=True)
+        popped = pop_track_session(token, cleanup_dir=True)
+        await cleanup_track_session_async(popped, cleanup_dir=True)
         await safe_callback_answer(query, "Closed.")
         try:
             if hasattr(query, "message") and query.message is not None:
@@ -791,7 +814,8 @@ async def tracks_callback(client, query):
 
     if action == "s":
         set_pending_next_map(map_args)
-        pop_track_session(token, cleanup_dir=True)
+        popped = pop_track_session(token, cleanup_dir=True)
+        await cleanup_track_session_async(popped, cleanup_dir=True)
         await safe_callback_answer(query, "✅ Saved track map for next encode!", show_alert=True)
         await edit_message(
             query,
@@ -809,10 +833,26 @@ async def tracks_callback(client, query):
             try:
                 from bot.workers.handlers.queue import pencode
 
-                media = await (client or pyro).get_messages(r_cid, int(r_mid))
+                media = await _resolve_pyro_message(client, r_cid, int(r_mid))
+                if media is None:
+                    return await safe_callback_answer(
+                        query, "Original media message could not be fetched.", show_alert=True
+                    )
                 _bot.job_map_overrides[(r_cid, int(r_mid))] = list(map_args)
-                pop_track_session(token, cleanup_dir=True)
-                await pencode(media, None, user_id)
+                queued_res = await pencode(media, None, user_id)
+                is_queued = queued_res is not False and (
+                    not isinstance(queued_res, bool) or (r_cid, int(r_mid)) in get_queue()
+                )
+                if not is_queued:
+                    _bot.job_map_overrides.pop((r_cid, int(r_mid)), None)
+                    await safe_callback_answer(
+                        query,
+                        "Could not queue encode (duplicate, unsupported file, or groupenc disabled).",
+                        show_alert=True,
+                    )
+                    return
+                popped = pop_track_session(token, cleanup_dir=True)
+                await cleanup_track_session_async(popped, cleanup_dir=True)
                 await safe_callback_answer(query, "✅ Queued encode with selected tracks!", show_alert=True)
                 await edit_message(
                     query,
@@ -828,7 +868,8 @@ async def tracks_callback(client, query):
                 return await safe_callback_answer(query, f"Failed to queue: {exc}", show_alert=True)
 
         set_pending_next_map(map_args)
-        pop_track_session(token, cleanup_dir=True)
+        popped = pop_track_session(token, cleanup_dir=True)
+        await cleanup_track_session_async(popped, cleanup_dir=True)
         await safe_callback_answer(query, "Map saved for your next /l job!", show_alert=True)
         await edit_message(
             query,
@@ -870,30 +911,35 @@ async def tracks_callback(client, query):
                 )
                 return
 
-            reply_target = None
-            if chat_id and msg_id:
-                try:
-                    reply_target = await (client or pyro).get_messages(chat_id, int(msg_id))
-                except Exception:
-                    reply_target = getattr(query, "message", None)
-            if reply_target is None:
-                reply_target = getattr(query, "message", None) or query
-
             up_msg = getattr(query, "message", None)
+            if up_msg is None and chat_id and msg_id:
+                up_msg = await _resolve_pyro_message(client, chat_id, int(msg_id))
+            reply_target = (
+                up_msg
+                if (up_msg is not None and (hasattr(up_msg, "reply_video") or hasattr(up_msg, "reply_document")))
+                else None
+            )
+
             u_id = f"{chat_id}:{msg_id}"
             up = uploader(user_id or 0, u_id)
             cap = f"🎛 **Remuxed Selected Tracks** — `{out_name}`\n`{' '.join(map_args)}`"
             sent = await up.start(
                 chat_id,
                 out_path,
-                up_msg,
+                up_msg or query,
                 None,
                 cap,
                 reply_target,
                 force_video=True,
             )
-            if sent and up_msg:
-                await try_delete(up_msg)
+            if sent:
+                if up_msg:
+                    await try_delete(up_msg)
+                elif hasattr(query, "delete"):
+                    try:
+                        await tg_gate.execute(query.delete, max_retries=1, raise_on_flood=False)
+                    except Exception:
+                        pass
             elif not sent:
                 await edit_message(
                     query,
@@ -905,6 +951,7 @@ async def tracks_callback(client, query):
             await logger(exc)
             await edit_message(query, f"`Remux failed: {exc}`", force=True, min_interval=0.0)
         finally:
+            await cleanup_track_session_async(sess, cleanup_dir=False)
             shutil.rmtree(work_dir, ignore_errors=True)
         return
 

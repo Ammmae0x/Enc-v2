@@ -194,9 +194,10 @@ async def batch_preview(
                     return None
                 break
             async with batch_lock:
-                msg, button = await get_preview_msg(
-                    torrent.file_list, preview_queue, v, f
-                )
+                preview_snapshot = copy.deepcopy(preview_queue)
+            msg, button = await get_preview_msg(
+                torrent.file_list, preview_snapshot, v, f
+            )
             try:
                 await edit_message(event2, msg, buttons=button, min_interval=0.0)
                 await asyncio.sleep(5)

@@ -1,4 +1,5 @@
 import copy
+from typing import Any
 from pymongo.errors import ServerSelectionTimeoutError
 
 from bot import asyncio, batch_lock, bot_id, queue_lock, rss_dict_lock
@@ -22,68 +23,112 @@ _filter = {"_id": bot_id}
 
 database = conf.DATABASE_URL
 
+_db_write_locks: dict[str, tuple[Any, Any]] = {}
+_db_write_seq: dict[str, int] = {}
+_db_written_seq: dict[str, int] = {}
+
+
+def _get_db_write_lock(store: str):
+    """Return a per-store asyncio.Lock bound cleanly to the current running event loop."""
+    cur_loop = asyncio.get_running_loop()
+    entry = _db_write_locks.get(store)
+    if entry is None or entry[0] is not cur_loop:
+        lock = asyncio.Lock()
+        _db_write_locks[store] = (cur_loop, lock)
+        return lock
+    return entry[1]
+
+
+def _next_write_seq(store: str) -> int:
+    nxt = _db_write_seq.get(store, 0) + 1
+    _db_write_seq[store] = nxt
+    return nxt
+
 
 async def save2db(db="queue", retries=3):
-    if db == "batches":
-        async with batch_lock:
-            snap = copy.deepcopy(_bot.batch_queue)
-    else:
-        async with queue_lock:
-            snap = copy.deepcopy(_bot.queue)
-    if not database:
-        return await sync_to_async(save2db_lcl, db, snap)
-    data = pickle.dumps(snap)
-    _update = {db: data}
-    while retries:
-        try:
-            await sync_to_async(
-                queuedb.update_one, _filter, {"$set": _update}, upsert=True
-            )
-            break
-        except ServerSelectionTimeoutError as e:
-            retries -= 1
-            if not retries:
-                raise e
-            await asyncio.sleep(0.5)
+    store = "batches" if db == "batches" else "queue"
+    seq = _next_write_seq(store)
+    async with _get_db_write_lock(store):
+        if _db_written_seq.get(store, 0) > seq:
+            return
+        if db == "batches":
+            async with batch_lock:
+                snap = copy.deepcopy(_bot.batch_queue)
+        else:
+            async with queue_lock:
+                snap = copy.deepcopy(_bot.queue)
+        if not database:
+            res = await sync_to_async(save2db_lcl, db, snap)
+            _db_written_seq[store] = seq
+            return res
+        data = pickle.dumps(snap)
+        _update = {db: data}
+        rem = retries
+        while rem:
+            try:
+                await sync_to_async(
+                    queuedb.update_one, _filter, {"$set": _update}, upsert=True
+                )
+                break
+            except ServerSelectionTimeoutError as e:
+                rem -= 1
+                if not rem:
+                    raise e
+                await asyncio.sleep(0.5)
+        _db_written_seq[store] = seq
 
 
 async def save2db2(data: dict | str = False, db: str = None):
-    if data is False:
-        snap = list(_bot.temp_users)
-        if not database:
-            await sync_to_async(save2db_lcl2, db, snap)
+    store = "t_users" if data is False else str(db or "default")
+    seq = _next_write_seq(store)
+    async with _get_db_write_lock(store):
+        if _db_written_seq.get(store, 0) > seq:
             return
-        tusers = list_to_str(snap)
-        serialized = pickle.dumps(tusers)
-        _update = {"t_users": serialized}
-        await sync_to_async(userdb.update_one, _filter, {"$set": _update}, upsert=True)
-        return
+        if data is False:
+            snap = list(_bot.temp_users)
+            if not database:
+                await sync_to_async(save2db_lcl2, db, snap)
+                _db_written_seq[store] = seq
+                return
+            tusers = list_to_str(snap)
+            serialized = pickle.dumps(tusers)
+            _update = {"t_users": serialized}
+            await sync_to_async(userdb.update_one, _filter, {"$set": _update}, upsert=True)
+            _db_written_seq[store] = seq
+            return
 
-    if db == "rss":
-        async with rss_dict_lock:
-            snap = copy.deepcopy(data if isinstance(data, dict) else _bot.rss_dict)
-    elif isinstance(data, dict):
-        snap = copy.deepcopy(data)
-    else:
-        snap = data
+        if db == "rss":
+            async with rss_dict_lock:
+                if data is _bot.rss_dict or not isinstance(data, dict):
+                    snap = copy.deepcopy(_bot.rss_dict)
+                else:
+                    snap = copy.deepcopy(data)
+        elif isinstance(data, dict):
+            snap = copy.deepcopy(data)
+        else:
+            snap = data
 
-    if not database:
-        if db in ("rss", "cus_rename", "history"):
-            await sync_to_async(save2db_lcl2, db, snap)
-        return
+        if not database:
+            if db in ("rss", "cus_rename", "history"):
+                await sync_to_async(save2db_lcl2, db, snap)
+            _db_written_seq[store] = seq
+            return
 
-    p_data = pickle.dumps(snap)
-    _update = {db: p_data}
-    if db in ("ffmpeg", "mux_args", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
-        await sync_to_async(
-            ffmpegdb.update_one, _filter, {"$set": _update}, upsert=True
-        )
-        return
-    if db in ("autoname", "cus_rename", "filter", "history"):
-        await sync_to_async(
-            filterdb.update_one, _filter, {"$set": _update}, upsert=True
-        )
-        return
-    if db == "rss":
-        await sync_to_async(rssdb.update_one, _filter, {"$set": _update}, upsert=True)
-        return
+        p_data = pickle.dumps(snap)
+        _update = {db: p_data}
+        if db in ("ffmpeg", "mux_args", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
+            await sync_to_async(
+                ffmpegdb.update_one, _filter, {"$set": _update}, upsert=True
+            )
+            _db_written_seq[store] = seq
+            return
+        if db in ("autoname", "cus_rename", "filter", "history"):
+            await sync_to_async(
+                filterdb.update_one, _filter, {"$set": _update}, upsert=True
+            )
+            _db_written_seq[store] = seq
+            return
+        if db == "rss":
+            await sync_to_async(rssdb.update_one, _filter, {"$set": _update}, upsert=True)
+            _db_written_seq[store] = seq
+            return

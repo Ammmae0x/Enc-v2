@@ -5,6 +5,7 @@ from os.path import split as path_split
 
 from bot import LOGS, Path, pyro, pyro_errors
 from bot.config import conf
+from bot.utils.bot_utils import sync_to_async
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import edit_message
 from bot.utils.os_utils import parse_dl, s_remove, safe_join_under
@@ -21,7 +22,7 @@ async def dumpdl(dl, name, thum, user, message):
     dump_ = conf.DUMP_CHANNEL or None
     sticker = conf.FSTICKER or h_sticker
     try:
-        shutil.copy2(dl, dmp)
+        await sync_to_async(shutil.copy2, dl, dmp)
         _dmp = Path(dmp)
         fname = f"`{name}`"
         reply = None

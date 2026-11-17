@@ -139,7 +139,21 @@ async def upload_to_all(
 
     # Destination 2: TurboViPlay direct Web Upload
     if "turbo" in targets:
-        stage.turbo = await _upload_turbo(filepath, title, _id)
+        from bot.utils.bot_utils import enc_canceller, u_cancelled
+
+        prior_cancelled = bool(stage.telegram and stage.telegram.state == "CANCELLED")
+        flag_cancelled = bool(_id and (enc_canceller().get(_id) or _id in u_cancelled()))
+        if prior_cancelled or flag_cancelled:
+            LOGS.info("[coordinator] Skipping TurboViPlay upload because upload was cancelled.")
+            stage.turbo = UploadResult(
+                destination="turbo",
+                success=False,
+                state="CANCELLED",
+                error="Upload was cancelled",
+                retryable=False,
+            )
+        else:
+            stage.turbo = await _upload_turbo(filepath, title, _id)
 
     LOGS.info(f"[coordinator] Finished direct uploads | status={stage.overall_status}")
     return stage

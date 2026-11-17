@@ -23,6 +23,7 @@ from bot.utils.tg_gate import tg_gate
 _cache_task: asyncio.Task | None = None
 _cache_dl_path: str | None = None
 _cache_target_qid = None
+_self_cached_qid = None
 _cache_run_token: str | None = None
 _last_progress_edit: float = 0.0
 _progress_editing: bool = False
@@ -103,7 +104,9 @@ def cancel_prefetch(target_qid=None, *, force: bool = False) -> bool:
     When `target_qid` is provided (and `force` is False), cancellation/cleanup only
     applies if the active prefetch belongs to that queue item.
     """
-    global _cache_task, _cache_dl_path, _cache_target_qid, _cache_run_token
+    global _cache_task, _cache_dl_path, _cache_target_qid, _cache_run_token, _self_cached_qid
+    if force or target_qid is None:
+        _self_cached_qid = None
     matches = force or target_qid is None or _cache_target_qid == target_qid
     if not matches:
         return False
@@ -120,8 +123,18 @@ def cancel_prefetch(target_qid=None, *, force: bool = False) -> bool:
     _cache_task = None
     _cache_target_qid = None
     _cache_dl_path = None
-    _bot.cached = False
+    if _self_cached_qid is None:
+        _bot.cached = False
     return acted
+
+
+def clear_self_cache(target_qid=None) -> None:
+    """Clear current job's multi-pass self-cache flag without clobbering another job's prefetch."""
+    global _self_cached_qid
+    if target_qid is None or _self_cached_qid == target_qid:
+        _self_cached_qid = None
+        if _cache_target_qid is None and not (_cache_task is not None and not _cache_task.done()):
+            _bot.cached = False
 
 
 async def download2(dl, file, message=None, e=None, target_qid=None):
@@ -299,19 +312,18 @@ async def get_torrent(url):
 
 
 async def cache_dl(check=False, cached=False, active_queue_id=None):
-    global _cache_target_qid
+    global _self_cached_qid
     if check:
-        has_cache = bool(
-            _bot.cached or (_cache_task is not None and not _cache_task.done())
+        has_self = bool(
+            _bot.cached and (active_queue_id is None or _self_cached_qid == active_queue_id)
         )
-        if not has_cache:
-            return False
-        if active_queue_id is not None and _cache_target_qid is not None and _cache_target_qid != active_queue_id:
-            return False
-        return True
+        has_prefetch = bool(
+            ((_cache_task is not None and not _cache_task.done()) or _bot.cached)
+            and (active_queue_id is None or _cache_target_qid == active_queue_id)
+        )
+        return bool(has_self or has_prefetch)
     if cached:
-        if active_queue_id is not None:
-            _cache_target_qid = active_queue_id
+        _self_cached_qid = active_queue_id
         _bot.cached = True
         return
     if _cache_task is not None and not _cache_task.done():

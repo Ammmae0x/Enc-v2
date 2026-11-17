@@ -22,13 +22,18 @@ from bot.utils.batch_utils import (
 from bot.utils.bot_utils import enc_canceller as e_cancel
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.bot_utils import encode_job as ejob
-from bot.utils.bot_utils import get_bqueue, get_queue, get_var, hbs, track_background_task
+from bot.utils.bot_utils import get_bqueue, get_queue, get_var, hbs, sync_to_async, track_background_task, u_cancelled
 from bot.utils.bot_utils import time_formatter as tf
 from bot.utils.db_utils import save2db
 from bot.utils.history_utils import record_encode_history
 from bot.utils.log_utils import logger
 from bot.utils.sample_utils import probe_media_details
-from bot.utils.track_utils import apply_map_override, pop_effective_job_map
+from bot.utils.track_utils import (
+    apply_map_override,
+    clear_job_map_override,
+    peek_effective_job_map,
+    pop_effective_job_map,
+)
 from bot.workers.encoders.encode import (
     Encoder as encoder,
     _classify_stderr,
@@ -59,7 +64,7 @@ from bot.utils.os_utils import (
     validate_output_file,
 )
 from bot.utils.tg_gate import tg_gate
-from bot.workers.downloaders.dl_helpers import cache_dl, cancel_prefetch
+from bot.workers.downloaders.dl_helpers import cache_dl, cancel_prefetch, clear_self_cache
 from bot.workers.downloaders.download import Downloader as downloader
 from bot.workers.encoders.encode import Encoder as encoder, _classify_stderr
 from bot.workers.uploaders.dump import dumpdl
@@ -755,6 +760,7 @@ async def thing():
     using_cached_self = False
     keep_ejob_state = False
     keep_cached_download = False
+    keep_job_map = False
     queue_id = None
     _id = None
     msg_t = None
@@ -1021,6 +1027,7 @@ async def thing():
                     _job_attempts[queue_id] = attempts
                     keep_ejob_state = True
                     keep_cached_download = False
+                    keep_job_map = True
                     if getattr(ejob, "prev_dl_client", None) is download:
                         ejob.prev_dl_client = None
                     cancel_prefetch(target_qid=queue_id)
@@ -1105,9 +1112,23 @@ async def thing():
             LOGS.error(f"[thing] Input validation failed: {val_err}")
             try:
                 if op:
-                    await edit_message(op, f"`Input validation failed: {val_err}`")
+                    await edit_message(
+                        op,
+                        f"`Input validation failed: {val_err}`",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
                 if msg_p:
-                    await edit_message(msg_p, f"`Input validation failed: {val_err}`")
+                    await edit_message(
+                        msg_p,
+                        f"`Input validation failed: {val_err}`",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
             except Exception:
                 pass
             skip(queue_id, force=True)
@@ -1120,7 +1141,7 @@ async def thing():
         input_duration = await get_file_duration(dl)
 
         cmd = _build_ffmpeg_exec(ffmpeg_tmpl, dl, out, ep_info=_ep_meta, metadata=_file_meta)
-        map_override = pop_effective_job_map(queue_id)
+        map_override = peek_effective_job_map(queue_id)
         if map_override:
             cmd = apply_map_override(cmd, map_override)
 
@@ -1189,9 +1210,23 @@ async def thing():
                 LOGS.error(f"[thing] FFmpeg stderr tail: {stderr_summary}")
             try:
                 if op:
-                    await edit_message(op, f"`Output validation failed: {out_err}`")
+                    await edit_message(
+                        op,
+                        f"`Output validation failed: {out_err}`",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
                 if msg_p:
-                    await edit_message(msg_p, f"`Output validation failed: {out_err}`")
+                    await edit_message(
+                        msg_p,
+                        f"`Output validation failed: {out_err}`",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
             except Exception:
                 pass
             s_remove(out)
@@ -1233,8 +1268,21 @@ async def thing():
             ffmpeg_mux = 'ffmpeg -i {} ' f"{mux_tmpl} -codec copy" ' {} -y'
             _out = split_ext(out)[0] + " [Muxing]" + split_ext(out)[1]
             cmd = _build_ffmpeg_exec(ffmpeg_mux, o_out, _out, ep_info=_mux_ep, metadata=_mux_meta)
-            encode = encoder(_id, event=msg_t, duration=input_duration, operation="Muxing", client=pyro)
+            encode = encoder(
+                _id,
+                sender=sender,
+                event=msg_t,
+                log=op,
+                sjob=True,
+                duration=input_duration,
+                operation="Muxing",
+                client=pyro,
+            )
             await encode.start(cmd)
+            try:
+                await encode.callback(o_out, _out, msg_t, sender_id, stime=smt, text="Muxing…")
+            except Exception as _mux_cb_err:
+                LOGS.debug(f"[thing] Muxing callback UI error (non-fatal): {_mux_cb_err}")
             stderr = (await encode.await_completion())[1]
             if msg_t or op:
                 await report_encode_status(
@@ -1263,8 +1311,15 @@ async def thing():
                 await save2db("batches")
                 return
             s_remove(o_out)
-            copy_file(_out, out)
-            s_remove(_out)
+
+            def _move_or_copy(src_p: str, dst_p: str) -> None:
+                try:
+                    os.replace(src_p, dst_p)
+                except OSError:
+                    copy_file(src_p, dst_p)
+                    s_remove(src_p)
+
+            await sync_to_async(_move_or_copy, _out, out)
             emt = time.time()
             mtime = tf(emt - smt)
 
@@ -1276,9 +1331,23 @@ async def thing():
             LOGS.error(f"[thing] FINAL OUTPUT VALIDATION FAILED: {final_err}")
             try:
                 if op:
-                    await edit_message(op, f"`Final output validation failed: {final_err}`")
+                    await edit_message(
+                        op,
+                        f"`Final output validation failed: {final_err}`",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
                 if msg_p:
-                    await edit_message(msg_p, f"`Final output validation failed: {final_err}`")
+                    await edit_message(
+                        msg_p,
+                        f"`Final output validation failed: {final_err}`",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
             except Exception:
                 pass
             s_remove(out)
@@ -1311,7 +1380,7 @@ async def thing():
                 )
             except Exception:
                 pass
-        await edit_message(op, f"`Uploading…` `{out}`") if op else None
+        await edit_message(op, f"`Uploading…` `{out}`", force=True, min_interval=0.0) if op else None
 
         # --- Multi-destination upload via coordinator ---
         target_chat_id = extract_chat_id(msg_t, fallback=chat_id)
@@ -1329,15 +1398,34 @@ async def thing():
         eut = time.time()
         utime = tf(eut - sut)
 
-        # Check if Telegram upload was cancelled
+        # Check if upload stage was cancelled
         tg_result = upload_stage.telegram
-        if tg_result and not tg_result.success and tg_result.error == "Upload was cancelled":
+        tr_result = upload_stage.turbo
+        upload_was_cancelled = (
+            (tg_result and not tg_result.success and tg_result.state == "CANCELLED")
+            or (tr_result and not tr_result.success and tr_result.state == "CANCELLED" and not (tg_result and tg_result.success))
+        )
+        if upload_was_cancelled:
             # Preserve original cancellation behavior
             m = f"`Upload of {out} was cancelled!`"
             if msg_p:
-                await edit_message(msg_p, m)
+                await edit_message(
+                    msg_p,
+                    m,
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                    priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                )
             if op:
-                await edit_message(op, m)
+                await edit_message(
+                    op,
+                    m,
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                    priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                )
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
@@ -1378,14 +1466,23 @@ async def thing():
                         await edit_message(
                             msg_p,
                             f"`⚠️ Upload failed temporarily (attempt {_job_attempts[queue_id]}/{MAX_JOB_RETRIES}). Retrying…`",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                            priority=tg_gate.PRIORITY_P1_IMPORTANT,
                         )
                     if op:
                         await edit_message(
                             op,
                             f"`⚠️ Upload failed temporarily (attempt {_job_attempts[queue_id]}/{MAX_JOB_RETRIES}). Retrying…`",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                            priority=tg_gate.PRIORITY_P1_IMPORTANT,
                         )
                 except Exception:
                     pass
+                keep_job_map = True
                 keep_ejob_state, keep_cached_download = await _prepare_retry_state(
                     queue_id, download, download_ready, dl, self_cached, using_cached_self
                 )
@@ -1395,9 +1492,23 @@ async def thing():
             LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
             try:
                 if msg_p:
-                    await edit_message(msg_p, f"`Upload failed: {_err_detail}`")
+                    await edit_message(
+                        msg_p,
+                        f"`Upload failed: {_err_detail}`",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
                 if op:
-                    await edit_message(op, f"`Upload failed: {_err_detail}`")
+                    await edit_message(
+                        op,
+                        f"`Upload failed: {_err_detail}`",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
             except Exception:
                 pass
             skip(queue_id, force=True)
@@ -1551,6 +1662,10 @@ async def thing():
             if _ti.video_id:
                 turbo_stats.append(f"video_id: `{_ti.video_id}`")
             remote_info += f"\n\n**TurboViPlay:**\n" + "\n".join(turbo_stats)
+        elif upload_stage.turbo and not upload_stage.turbo.success:
+            _ti = upload_stage.turbo
+            _err_txt = _ti.error or "Upload failed"
+            remote_info += f"\n\n**TurboViPlay:** ❌ `{_ti.state}` (`{_err_txt}`)"
 
         text += f"**Source:** `[{rlsgrp}]`"
         if mi:
@@ -1629,6 +1744,7 @@ async def thing():
         skip(queue_id)
         remaining_pass = bool(ejob.pending())
         if remaining_pass:
+            keep_job_map = True
             keep_ejob_state = True
             keep_cached_download = bool(
                 download
@@ -1695,9 +1811,11 @@ async def thing():
 
         if _is_flood:
             # Tier 1: Telegram FloodWait / Rate-control — preserve job in queue
+            keep_job_map = True
             LOGS.warning(f"[thing] Preserving queue job {_q_id} due to Telegram rate limiting: {_exc}")
         elif _critical:
             # Tier 3 (Critical): System/DB failure — preserve job and pause bot, do NOT discard job
+            keep_job_map = True
             LOGS.error(
                 f"[thing] CRITICAL error: {type(_exc).__name__}: {_exc}\n"
                 f"Traceback: {_tb_str}"
@@ -1730,9 +1848,14 @@ async def thing():
                         await edit_message(
                             msg_t,
                             f"`⚠️ Transcode attempt {attempts}/{MAX_JOB_RETRIES} failed ({type(_exc).__name__}). Retrying…`",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                            priority=tg_gate.PRIORITY_P1_IMPORTANT,
                         )
                     except Exception:
                         pass
+                keep_job_map = True
                 keep_ejob_state, keep_cached_download = await _prepare_retry_state(
                     _q_id, download, download_ready, dl, self_cached, using_cached_self
                 )
@@ -1764,6 +1887,10 @@ async def thing():
                         await edit_message(
                             msg_t,
                             f"`❌ Encoding pipeline failed ({type(_exc).__name__}):` `{_exc}`",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                            priority=tg_gate.PRIORITY_P1_IMPORTANT,
                         )
                     except Exception:
                         pass
@@ -1801,8 +1928,12 @@ async def thing():
             await download.clean_download()
             if queue_id is not None and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download):
                 cancel_prefetch(target_qid=queue_id)
-                if self_cached or using_cached_self:
-                    _bot.cached = False
+                clear_self_cache(target_qid=queue_id)
+        if _id:
+            while _id in u_cancelled():
+                u_cancelled().remove(_id)
+        if not keep_job_map and queue_id is not None:
+            clear_job_map_override(queue_id)
         if not keep_ejob_state:
             ejob.reset(force=True)
         await asyncio.sleep(5)

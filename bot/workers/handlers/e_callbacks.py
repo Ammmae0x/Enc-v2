@@ -728,6 +728,8 @@ async def upload_button_callback(client, callback_query):
         await safe_callback_answer(callback_query, "Cancelling upload please wait…", show_alert=False)
         d.is_cancelled = True
         d.canceller = user_id
+        if _id not in u_cancelled():
+            u_cancelled().append(_id)
     except Exception as _exc:
         await logger(_exc)
 

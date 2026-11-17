@@ -14,12 +14,23 @@ from .persistence_compat import (
 )
 
 _local_db_lock = threading.Lock()
+_local_db_file_locks: dict[str, threading.Lock] = {}
+
+
+def _get_file_lock(filepath: str) -> threading.Lock:
+    norm = os.path.abspath(filepath)
+    with _local_db_lock:
+        lock = _local_db_file_locks.get(norm)
+        if lock is None:
+            lock = threading.Lock()
+            _local_db_file_locks[norm] = lock
+        return lock
 
 
 def _atomic_pickle_dump(obj, filepath):
     payload = pickle.dumps(obj)
     tmp_path = f"{filepath}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-    with _local_db_lock:
+    with _get_file_lock(filepath):
         try:
             with open(tmp_path, "wb") as file:
                 file.write(payload)

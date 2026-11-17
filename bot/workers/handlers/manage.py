@@ -113,7 +113,10 @@ async def restart(event, args, client):
 async def update2(client, message):
     """Fetches latest update for bot"""
     try:
-        if not user_is_owner(message.from_user.id):
+        sender_id = getattr(getattr(message, "from_user", None), "id", None) or getattr(
+            message, "sender_id", None
+        )
+        if not user_is_owner(sender_id):
             return await try_delete(message)
         upt_mess = "Updating…"
         reply = await message.reply(f"`{upt_mess}`", quote=True)
@@ -857,7 +860,7 @@ async def vfilter(event, args, client):
             return await event.reply("`❌ No Filters Found!`")
         with open("filter.txt", "r") as file:
             fil = file.read().strip("\n").split("\n")
-        fil1, fil2, fil3 = fil
+        fil1, fil2, fil3 = (fil + ["N/A", "N/A", "N/A"])[:3]
         await event.reply(
             "Bot Will Automatically:\n\n"
             f"**Remove:-** `{fil1}`\n"
@@ -1206,7 +1209,11 @@ async def rss_editor(event, args, client):
         _default = False
         data["chat"] = []
         for chat in arg.chat.split():
-            chat = str(event.chat.id) if chat == "." else chat
+            if chat == ".":
+                cid = extract_chat_id(event)
+                if cid is None:
+                    continue
+                chat = str(cid)
             if chat.casefold() != "default":
                 data["chat"].append(chat)
             else:
@@ -1354,7 +1361,10 @@ async def rss_sub(event, args, client):
             if chat_ == ".":
                 if _current:
                     continue
-                chat_ = str(event.chat.id)
+                cid = extract_chat_id(event)
+                if cid is None:
+                    continue
+                chat_ = str(cid)
                 _current = True
             if chat_.casefold() != "default":
                 chat.append(chat_)

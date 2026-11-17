@@ -81,7 +81,7 @@ def test_sample_argv_generation_and_drawtext_filter(tmp_path):
     assert "-threads" in argv and argv[argv.index("-threads") + 1] == "2"
     vf_idx = argv.index("-vf")
     vf_val = argv[vf_idx + 1]
-    assert "scale=-2:'min(ih,720)'" in vf_val
+    assert "scale=-2:'trunc(min(ih,720)/2)*2'" in vf_val
     assert "drawtext=" in vf_val
     assert r"00\:14\:32" in vf_val
     assert "-movflags" in argv and "+faststart" in argv

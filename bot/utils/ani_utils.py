@@ -404,9 +404,20 @@ async def filter_name(name, _filter):
 
 
 def conconvert(iso2_codes):
+    if not iso2_codes:
+        return ""
+    raw = str(iso2_codes).strip()
+    if not raw or raw.lower() in ("none", "null", "unknown"):
+        return ""
     iso3_codes = iso2_codes
     try:
-        iso3_codes = coco.convert(names=iso2_codes, to="ISO3").capitalize()
+        res = coco.convert(names=iso2_codes, to="ISO3")
+        if res and isinstance(res, str) and res.strip().lower() not in ("not found", "none"):
+            return res.capitalize()
+        country = pycountry.countries.get(alpha_2=raw.upper())
+        if country and getattr(country, "alpha_3", None):
+            return country.alpha_3.capitalize()
+        return ""
     except Exception as _exc:
         log(_exc)
     return iso3_codes
@@ -481,8 +492,8 @@ async def parse(
             ani_title = json["title"].get("english") or json["title"].get("romaji")
             if ani_title:
                 title = ani_title
-            con = f"{json.get('countryOfOrigin', '')}"
-            con = await sync_to_async(conconvert, con)
+            con = json.get("countryOfOrigin") or ""
+            con = (await sync_to_async(conconvert, con)) if con else ""
             te = f"{json.get('episodes')}" if json.get('episodes') is not None else None
             te = "0" + str(te) if te and epi and str(epi).startswith("0") else te
             title = string.capwords(title)
@@ -999,7 +1010,7 @@ async def f_post(
             a_lang = "N/A"
         if _sinfo:
             for s_lang_t in _sinfo.split("|"):
-                s_lang += get_flag(s_lang_t)
+                s_lang += await sync_to_async(get_flag, s_lang_t)
                 s_lang += ", "
             s_lang = s_lang.strip(", ")
         else:

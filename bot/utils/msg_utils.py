@@ -613,6 +613,7 @@ def get_expanded_chats(chats):
 
 async def send_rss(msg: str, chat_ids: list = None):
     try:
+        event = None
         chats = (
             [chat_ids] if not isinstance(chat_ids, list) else chat_ids
         )  # backward compatibility
@@ -625,6 +626,7 @@ async def send_rss(msg: str, chat_ids: list = None):
         return event
     except Exception as _exc:
         await logger(_exc)
+        return None
 
 
 async def avoid_flood(func, *args, **kwargs):
@@ -674,19 +676,38 @@ def convert_buttons_to_telethon(buttons: Any) -> Any:
     if matrix and not isinstance(matrix[0], (list, tuple)):
         matrix = [matrix]
 
+    from bot.utils.callback_protocol import validate_callback_data
+
     tele_rows = []
     for row in matrix:
         if not isinstance(row, (list, tuple)):
             continue
         t_row = []
         for btn in row:
-            url_val = getattr(btn, "url", None)
-            text_val = str(getattr(btn, "text", ""))
-            if url_val:
-                t_row.append(Button.url(text_val, str(url_val)))
-            elif hasattr(btn, "callback_data"):
-                cb_data = getattr(btn, "callback_data", b"")
-                t_row.append(Button.inline(text_val, data=cb_data))
+            text_val, kind, val, extra = _extract_button_payload(btn)
+            if kind == "url" and val:
+                t_row.append(Button.url(text_val, str(val)))
+            elif kind == "switch_inline":
+                t_row.append(
+                    Button.switch_inline(
+                        text_val,
+                        query=str(val or ""),
+                        same_peer=bool(extra.get("same_peer")),
+                    )
+                )
+            elif kind == "copy" and val is not None:
+                copy_txt = str(getattr(val, "text", val))
+                try:
+                    from telethon.tl import types as tl_types
+
+                    t_row.append(tl_types.KeyboardButtonCopy(text=text_val, copy_text=copy_txt))
+                except Exception:
+                    t_row.append(Button.inline(text_val, data=validate_callback_data(copy_txt)))
+            elif kind == "user_id" and val is not None:
+                t_row.append(Button.url(text_val, f"tg://user?id={val}"))
+            elif kind == "callback":
+                safe_cb = validate_callback_data(val if val is not None else b"")
+                t_row.append(Button.inline(text_val, data=safe_cb))
             else:
                 t_row.append(btn)
         if t_row:
@@ -894,11 +915,25 @@ async def report_encode_status(
         if reportee:
             report = await tg_gate.execute(tele.send_message, reportee, reply, max_retries=1, raise_on_flood=False)
         if msg:
-            await edit_message(msg, reply)
+            await edit_message(
+                msg,
+                reply,
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+                priority=tg_gate.PRIORITY_P1_IMPORTANT,
+            )
             await asyncio.sleep(2)
 
         if log_msg:
-            await edit_message(log_msg, reply)
+            await edit_message(
+                log_msg,
+                reply,
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+                priority=tg_gate.PRIORITY_P1_IMPORTANT,
+            )
         er = stderr.decode(errors="replace")
         if stdout and (out := stdout.decode(errors="replace")):
             er += "\n" + out
@@ -1007,10 +1042,24 @@ async def report_encode_status(
             reply += f"**of** `{file}`"
         reply += " **was successful!.**"
         if msg:
-            await edit_message(msg, reply)
+            await edit_message(
+                msg,
+                reply,
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+                priority=tg_gate.PRIORITY_P1_IMPORTANT,
+            )
             await asyncio.sleep(2)
         if log_msg:
-            await edit_message(log_msg, reply)
+            await edit_message(
+                log_msg,
+                reply,
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+                priority=tg_gate.PRIORITY_P1_IMPORTANT,
+            )
     await asyncio.sleep(2)
 
 
@@ -1045,7 +1094,14 @@ async def report_failed_download(download, msg, file, user=None):
         chat = extract_chat_id(msg)
         if not reportee == int(chat):
             await tg_gate.execute(tele.send_message, reportee, reply, max_retries=1, raise_on_flood=False)
-    return await edit_message(msg, reply)
+    return await edit_message(
+        msg,
+        reply,
+        buttons=[],
+        force=True,
+        min_interval=0.0,
+        priority=tg_gate.PRIORITY_P1_IMPORTANT,
+    )
 
 
 async def msg_sleep_delete(message, text, edit=False, time=10, del_rep=False):

@@ -1,5 +1,6 @@
 import functools
 import os
+import re
 import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -138,7 +139,8 @@ def track_background_task(coro_or_task, *, name: str | None = None) -> asyncio.T
 
 async def cancel_background_tasks(timeout: float = 5.0) -> int:
     """Cancel all tracked background tasks and wait up to `timeout` seconds for cleanup."""
-    tasks = [t for t in list(_BACKGROUND_TASKS) if not t.done()]
+    current = asyncio.current_task()
+    tasks = [t for t in list(_BACKGROUND_TASKS) if not t.done() and t is not current]
     for t in tasks:
         t.cancel()
     if not tasks:
@@ -670,16 +672,25 @@ async def post_to_tgph(title, out):
 
 
 def get_filename(message):
-    media_type = str(message.media)
-    if media_type == "MessageMediaType.VIDEO":
-        doc = message.video
+    doc = (
+        getattr(message, "video", None)
+        or getattr(message, "document", None)
+        or getattr(message, "animation", None)
+        or getattr(message, "audio", None)
+        or getattr(message, "video_note", None)
+    )
+    mcap = getattr(message, "caption", None)
+    mpcap = None if (mcap and "\n" in mcap) else mcap
+    doc_fname = getattr(doc, "file_name", None) if doc is not None else None
+    fallback = "video_" + dt.now().isoformat("_", "seconds") + ".mp4"
+    raw_name = mpcap if (mpcap and not Path(caption_file).is_file()) else doc_fname
+    if not raw_name:
+        file_name = fallback
     else:
-        doc = message.document
-    mcap = message.caption
-    mpcap = None if mcap and "\n" in mcap else mcap
-    file_name = mpcap if mpcap and not Path(caption_file).is_file() else doc.file_name
-    if not file_name:
-        file_name = "video_" + dt.now().isoformat("_", "seconds") + ".mp4"
+        from .os_utils import sanitize_filename
+
+        cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", str(raw_name))
+        file_name = sanitize_filename(cleaned, default=fallback)
     root, ext = os.path.splitext(file_name)
     file_name = root + ".mkv" if not ext else file_name
 
@@ -808,13 +819,17 @@ def hbs(size: int):
     return str(round(size, 2)) + " " + dict_power_n[raised_to_pow] + "B"
 
 
-async def crc32(filename: str, chunksize=65536):
-    """Compute the CRC-32 checksum of the contents of the given filename"""
+def _crc32_sync(filename: str, chunksize: int = 65536) -> str:
     with open(filename, "rb") as f:
         checksum = 0
         while chunk := f.read(chunksize):
             checksum = zlib.crc32(chunk, checksum)
         return "%X" % (checksum & 0xFFFFFFFF)
+
+
+async def crc32(filename: str, chunksize=65536):
+    """Compute the CRC-32 checksum of the contents of the given filename"""
+    return await sync_to_async(_crc32_sync, filename, chunksize)
 
 
 async def get_codecs(files):

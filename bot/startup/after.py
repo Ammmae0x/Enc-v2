@@ -132,38 +132,43 @@ async def on_termination(exit_process: bool = True):
         pass
 
     try:
-        await kill_all_active_encoders()
-    except Exception as exc:
-        LOGS.warning(f"[shutdown] Error stopping active encoders: {exc}")
-
-    try:
-        cancel_prefetch(force=True)
-    except Exception as exc:
-        LOGS.warning(f"[shutdown] Error cancelling prefetch: {exc}")
-
-    try:
-        if getattr(scheduler, "running", False):
-            scheduler.shutdown(wait=False)
-    except Exception as exc:
-        LOGS.warning(f"[shutdown] Error stopping scheduler: {exc}")
-
-    try:
-        await cancel_background_tasks(timeout=3.0)
-    except Exception as exc:
-        LOGS.warning(f"[shutdown] Error draining background tasks: {exc}")
-
-    for client_name, client_obj in (("pyro", pyro), ("tele", tele)):
         try:
-            stop_fn = getattr(client_obj, "stop", None) or getattr(client_obj, "disconnect", None)
-            if callable(stop_fn):
-                res = stop_fn()
-                if asyncio.iscoroutine(res):
-                    await asyncio.wait_for(res, timeout=3.0)
-        except Exception:
-            pass
+            await kill_all_active_encoders()
+        except Exception as exc:
+            LOGS.warning(f"[shutdown] Error stopping active encoders: {exc}")
 
-    if exit_process:
-        sys.exit(0)
+        try:
+            cancel_prefetch(force=True)
+        except Exception as exc:
+            LOGS.warning(f"[shutdown] Error cancelling prefetch: {exc}")
+
+        try:
+            if getattr(scheduler, "running", False):
+                scheduler.shutdown(wait=False)
+        except Exception as exc:
+            LOGS.warning(f"[shutdown] Error stopping scheduler: {exc}")
+
+        try:
+            await cancel_background_tasks(timeout=3.0)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            LOGS.warning(f"[shutdown] Error draining background tasks: {exc}")
+    finally:
+        for client_name, client_obj in (("pyro", pyro), ("tele", tele)):
+            try:
+                stop_fn = getattr(client_obj, "stop", None) or getattr(client_obj, "disconnect", None)
+                if callable(stop_fn):
+                    res = stop_fn()
+                    if asyncio.iscoroutine(res):
+                        await asyncio.wait_for(res, timeout=3.0)
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                LOGS.debug(f"[shutdown] Error stopping {client_name}: {exc}")
+
+        if exit_process:
+            sys.exit(0)
 
 
 async def something():

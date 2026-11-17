@@ -1567,10 +1567,10 @@ async def thing():
         mi = ejob.sminfo = await info(dl) if not ejob.sminfo else ejob.sminfo
         forward_task = None
         if up:
-            # Generate and upload 10-screenshot gallery from final video
-            ss_items = []
-            try:
-                if file_exists(out):
+            # Generate and upload 10-screenshot gallery (and synced adaptive Auto-Sample when enabled)
+            async def _run_gallery():
+                ss_items = []
+                try:
                     from bot.utils.screenshot_utils import cleanup_screenshots, generate_screenshots
                     from bot.workers.uploaders.gallery import upload_screenshot_gallery
 
@@ -1601,41 +1601,75 @@ async def thing():
                                         )
                             except Exception:
                                 pass
-            except Exception as e:
-                LOGS.error(f"[thing] Screenshot gallery stage failed: {e}")
-            finally:
-                if ss_items:
-                    try:
-                        from bot.utils.screenshot_utils import cleanup_screenshots
-                        cleanup_screenshots(ss_items)
-                    except Exception:
-                        pass
+                except Exception as e:
+                    LOGS.error(f"[thing] Screenshot gallery stage failed: {e}")
+                finally:
+                    if ss_items:
+                        try:
+                            from bot.utils.screenshot_utils import cleanup_screenshots
+                            cleanup_screenshots(ss_items)
+                        except Exception:
+                            pass
 
-            if getattr(_bot, "auto_sample", conf.AUTO_SAMPLE) and file_exists(out):
-                _sample_dir = safe_join_under("temp", f"autosample_{uuid.uuid4().hex[:8]}")
+            async def _run_auto_sample():
+                _sample_dir = None
                 try:
                     from bot.utils.sample_utils import (
-                        format_hms,
+                        build_auto_sample_options,
+                        format_auto_sample_caption,
                         generate_sample_montage,
-                        parse_sample_args,
+                        get_effective_auto_sample_min_duration,
                     )
                     from bot.workers.uploaders.upload import Uploader as _SampleUploader
 
-                    _s_opts, _ = parse_sample_args(getattr(conf, "AUTO_SAMPLE_ARGS", "-t 60 -n 6"))
-                    _sample_path, _s_segs, _ = await generate_sample_montage(
-                        out, _sample_dir, _s_opts, output_name=fname
+                    _meta = await asyncio.wait_for(
+                        probe_media_details(out, timeout=20.0), timeout=25.0
                     )
-                    _stamps = ", ".join(format_hms(s) for s, _ in _s_segs)
-                    _s_cap = f"🎬 **Auto-Sample** — `{fname}`\n⏱ `{_stamps}`"
-                    _s_up = _SampleUploader(sender_id_num, f"as:{target_c_id}:{up.id}")
-                    _s_msg = await _s_up.start(
-                        extract_chat_id(msg_t, fallback=chat_id),
-                        _sample_path,
-                        None,
-                        None,
-                        _s_cap,
-                        up,
-                        force_video=True,
+                    _dur = _meta.get("duration") if isinstance(_meta, dict) else None
+                    _min_dur = get_effective_auto_sample_min_duration()
+                    _s_opts, _plan = build_auto_sample_options(
+                        _dur,
+                        getattr(conf, "AUTO_SAMPLE_ARGS", "-res 720 -q 26"),
+                        min_duration=_min_dur,
+                    )
+                    if _s_opts is None or _plan is None:
+                        _dur_s = f"{float(_dur):.1f}s" if _dur is not None else "unknown"
+                        LOGS.info(
+                            f"[AutoSample] Skipped: duration {_dur_s} < min {_min_dur}s"
+                        )
+                        return
+
+                    _sample_dir = safe_join_under("temp", f"sample_{uuid.uuid4().hex[:10]}")
+                    _sample_path, _s_segs, _ = await asyncio.wait_for(
+                        generate_sample_montage(
+                            out,
+                            _sample_dir,
+                            _s_opts,
+                            output_name=fname,
+                            prefetched_meta=_meta,
+                        ),
+                        timeout=180.0,
+                    )
+                    _num_c, _clip_s = _plan
+                    _s_cap = format_auto_sample_caption(
+                        fname,
+                        _dur,
+                        len(_s_segs) or _num_c,
+                        _clip_s,
+                        segments=_s_segs,
+                    )
+                    _s_up = _SampleUploader(sender_id_num, f"as:{target_c_id}:{getattr(up, 'id', 0)}")
+                    _s_msg = await asyncio.wait_for(
+                        _s_up.start(
+                            extract_chat_id(msg_t, fallback=chat_id),
+                            _sample_path,
+                            None,
+                            None,
+                            _s_cap,
+                            up,
+                            force_video=True,
+                        ),
+                        timeout=180.0,
                     )
                     if _s_msg and log_channel and op and hasattr(_s_msg, "copy"):
                         await tg_gate.execute(
@@ -1644,10 +1678,24 @@ async def thing():
                             priority=tg_gate.PRIORITY_NORMAL,
                             max_retries=2,
                         )
+                except asyncio.TimeoutError:
+                    LOGS.warning("[AutoSample] Timed out generating/uploading highlights (non-fatal)")
+                except asyncio.CancelledError:
+                    LOGS.info("[AutoSample] Cancelled (non-fatal)")
+                    cur = asyncio.current_task()
+                    if cur and hasattr(cur, "cancelling") and cur.cancelling() > 0:
+                        raise
                 except Exception as _as_exc:
-                    LOGS.error(f"[thing] Auto-sample stage failed: {_as_exc}")
+                    LOGS.error(f"[AutoSample] Stage failed (non-fatal): {_as_exc}")
                 finally:
-                    s_remove(_sample_dir, folders=True)
+                    if _sample_dir:
+                        s_remove(_sample_dir, folders=True)
+
+            if file_exists(out):
+                if getattr(_bot, "auto_sample", conf.AUTO_SAMPLE):
+                    await asyncio.gather(_run_gallery(), _run_auto_sample())
+                else:
+                    await _run_gallery()
 
             forward_task = track_background_task(
                 forward_(name, out, up, mi, f, ani, n, param_file, queue_id=queue_id),

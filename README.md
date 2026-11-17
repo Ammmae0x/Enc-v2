@@ -109,8 +109,9 @@ All configuration is handled via environment variables. For local/VPS deployment
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `AUTO_SAMPLE` | bool | `False` | Auto-generate & upload a `/sample` montage reel after completed encodes |
-| `AUTO_SAMPLE_ARGS` | str | `-t 60 -n 6` | Default flags passed to post-encode auto-sample generation |
+| `AUTO_SAMPLE` | bool | `False` | Auto-generate & upload a screenshot-synced highlight reel after completed encodes |
+| `AUTO_SAMPLE_MIN_DURATION` | int | `90` | Minimum video duration (seconds) required to trigger `AUTO_SAMPLE` (shorter videos skip cleanly) |
+| `AUTO_SAMPLE_ARGS` | str | `-res 720 -q 26` | Style/quality flags (`-res`, `-q`, `-mute`, `-fast`, `-nostamp`) passed to smart auto-sample generation |
 | `HW_SW_FALLBACK` | bool | `True` | Auto-retry with software encoder (`libx265`/`libx264`/`libsvtav1`) if HW encoder fails at startup (`0` frames) |
 | `SMART_REMUX_IF_MATCH` | bool | `False` | Opt-in: swap `-c:v` to `copy` if input matches target codec and no video filters apply |
 
@@ -310,7 +311,7 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 
 | Command | Aliases & Prefixes | Description |
 |---------|--------------------|-------------|
-| `/sample` | `/highlights`, `/hl` | Generate highlight montage (`-t 60 -n 6 -trim 5 -q 26 -res 720`, `-fast`, `-mute`, `-stamp`/`-nostamp`, `-auto on\|off`) |
+| `/sample` | `/highlights`, `/hl` | Generate highlight montage (`-t 60 -n 6 -trim 5 -q 26 -res 720`, `-fast`, `-mute`, `-sync`, `-stamp`/`-nostamp`, `-auto on\|off\|status\|min <sec>`) |
 | `/crftest` | — | Benchmark CRF values (`24,27,30`) on multi-point slices with projected size & `[Apply CRF X]` buttons |
 | `/trim` | — | Cut time range (`/trim 01:24 03:50 [-enc]`) or chapter (`/trim -ch N`, `-chapters`) |
 | `/split` | — | Split video by minutes (`-m 10`) or chapters (`-ch`) and upload sequentially |

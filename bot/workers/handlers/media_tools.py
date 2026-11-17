@@ -33,6 +33,7 @@ from bot.utils.sample_utils import (
     format_crftest_report,
     format_hms,
     generate_sample_montage,
+    get_effective_auto_sample_min_duration,
     get_media_tool_semaphore,
     is_http_url,
     parse_crftest_args,
@@ -245,7 +246,8 @@ async def sample_cmd(event, args, client):
       -fast           Stream-copy keyframe seek mode (faster, no re-encode)
       -mute           Strip audio
       -stamp / -nostamp  Burn HH:MM:SS source badge (default ON)
-      -auto <on|off|status>  Toggle post-encode auto-sample generation (owner)
+      -sync           Align clips around evenly-spaced screenshot timestamps
+      -auto <on|off|status|min <sec>>  Configure post-encode smart auto-highlights (owner)
     Usage:
       Reply to a video or pass a direct URL: /sample -t 60 -n 6 -res 720
     """
@@ -261,19 +263,36 @@ async def sample_cmd(event, args, client):
     if opts.auto_action is not None:
         if not user_is_owner(sender_id):
             return await reply_message(event, "`Only the owner can toggle auto-sample.`")
+        if opts.auto_action == "min":
+            if opts.auto_min_duration == -1:
+                _bot.auto_sample_min_duration = None
+                eff_min = get_effective_auto_sample_min_duration()
+                return await reply_message(
+                    event,
+                    f"**Auto-Sample minimum duration reset to default:** `{eff_min}s`",
+                )
+            _bot.auto_sample_min_duration = int(opts.auto_min_duration)
+            return await reply_message(
+                event,
+                f"**Auto-Sample minimum duration set to:** `{_bot.auto_sample_min_duration}s`",
+            )
         if opts.auto_action == "status":
             cur = getattr(_bot, "auto_sample", conf.AUTO_SAMPLE)
+            eff_min = get_effective_auto_sample_min_duration()
+            src_tag = "runtime" if getattr(_bot, "auto_sample_min_duration", None) is not None else "default"
             return await reply_message(
                 event,
                 f"**Auto-Sample after encode:** `{'ON' if cur else 'OFF'}`\n"
+                f"**Min Duration:** `{eff_min}s` ({src_tag})\n"
                 f"**Default Args:** `{conf.AUTO_SAMPLE_ARGS}`",
             )
         enabled = opts.auto_action == "on"
         _bot.auto_sample = enabled
+        eff_min = get_effective_auto_sample_min_duration()
         return await reply_message(
             event,
             f"**Auto-Sample after encode turned** `{'ON' if enabled else 'OFF'}`.\n"
-            f"**Preset args:** `{conf.AUTO_SAMPLE_ARGS}`",
+            f"**Min Duration:** `{eff_min}s` | **Preset args:** `{conf.AUTO_SAMPLE_ARGS}`",
         )
 
     work_dir = os.path.join("temp", f"sample_{uuid.uuid4().hex[:10]}")

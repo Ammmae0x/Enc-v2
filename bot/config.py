@@ -27,7 +27,10 @@ class Config:
             self.ALLOW_ACTION = config("ALLOW_ACTION", default=True, cast=bool)
             self.AUTO_SAMPLE = config("AUTO_SAMPLE", default=False, cast=bool)
             self.AUTO_SAMPLE_ARGS = config(
-                "AUTO_SAMPLE_ARGS", default="-t 60 -n 6", cast=str
+                "AUTO_SAMPLE_ARGS", default="-res 720 -q 26", cast=str
+            )
+            self.AUTO_SAMPLE_MIN_DURATION = config(
+                "AUTO_SAMPLE_MIN_DURATION", default=90, cast=int
             )
             self.APP_ID = config("APP_ID", cast=int)
             self.API_HASH = config("API_HASH")
@@ -299,6 +302,7 @@ class Runtime_Config:
     def __init__(self):
         self.aria2 = None
         self.auto_sample = False
+        self.auto_sample_min_duration = None
         self.batch_ing = []
         self.batch_queue = {}
         self.cached = False

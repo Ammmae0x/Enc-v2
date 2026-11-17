@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import shlex
@@ -277,6 +278,8 @@ class SampleOptions:
     stamp: bool = True
     fade: bool = True
     auto_action: Optional[str] = None
+    auto_min_duration: Optional[int] = None
+    sync_timestamps: bool = False
     font_path: str = DEFAULT_SAMPLE_FONT
 
 
@@ -360,17 +363,38 @@ def parse_sample_args(args_str: Optional[str]) -> tuple[SampleOptions, list[str]
             opts.stamp = False
         elif low in ("-nofade", "--nofade"):
             opts.fade = False
+        elif low in ("-sync", "--sync"):
+            opts.sync_timestamps = True
         elif low in ("-auto", "--auto"):
             mode = "status"
-            if i + 1 < len(tokens) and tokens[i + 1].lower() in ("on", "off", "enable", "disable", "status", "true", "false"):
-                i += 1
-                raw_m = tokens[i].lower()
-                if raw_m in ("on", "enable", "true"):
-                    mode = "on"
-                elif raw_m in ("off", "disable", "false"):
-                    mode = "off"
-                else:
-                    mode = "status"
+            if i + 1 < len(tokens):
+                nxt_low = tokens[i + 1].lower()
+                if nxt_low in ("on", "off", "enable", "disable", "status", "true", "false"):
+                    i += 1
+                    if nxt_low in ("on", "enable", "true"):
+                        mode = "on"
+                    elif nxt_low in ("off", "disable", "false"):
+                        mode = "off"
+                    else:
+                        mode = "status"
+                elif nxt_low in ("min", "mindur", "min_duration"):
+                    if i + 2 >= len(tokens):
+                        raise ValueError(f"Missing seconds after {tokens[i]} {tokens[i + 1]}")
+                    raw_arg = tokens[i + 2].strip().lower()
+                    if raw_arg in ("default", "reset"):
+                        opts.auto_min_duration = -1
+                    else:
+                        try:
+                            val = int(round(float(raw_arg.rstrip("s"))))
+                        except ValueError as exc:
+                            raise ValueError(
+                                f"Invalid duration for -auto min: {tokens[i + 2]!r}"
+                            ) from exc
+                        if val < 0 or val > 86400:
+                            raise ValueError("-auto min seconds must be between 0 and 86400")
+                        opts.auto_min_duration = val
+                    mode = "min"
+                    i += 2
             opts.auto_action = mode
         else:
             if tok.startswith("-") and not is_http_url(tok):
@@ -379,6 +403,125 @@ def parse_sample_args(args_str: Optional[str]) -> tuple[SampleOptions, list[str]
         i += 1
 
     return opts, pos
+
+
+def get_effective_auto_sample_min_duration() -> int:
+    """Return active minimum duration (seconds) required for post-encode AUTO_SAMPLE."""
+    from bot.config import _bot, conf
+
+    runtime_val = getattr(_bot, "auto_sample_min_duration", None)
+    raw = runtime_val if runtime_val is not None else getattr(conf, "AUTO_SAMPLE_MIN_DURATION", 90)
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return 90
+
+
+def compute_auto_sample_plan(
+    duration: Optional[float],
+    *,
+    min_duration: Optional[float] = None,
+    trim_start_pct: float = 5.0,
+    trim_end_pct: float = 5.0,
+) -> Optional[tuple[int, float]]:
+    """Compute an adaptive `(num_clips, clip_sec)` auto-highlight plan for `duration`.
+
+    Returns `None` if `duration` is missing, non-positive, or below `min_duration`.
+    Never exceeds 25% of source duration or the usable trimmed window.
+    """
+    eff_min = float(min_duration) if min_duration is not None else float(get_effective_auto_sample_min_duration())
+    if duration is None:
+        return None
+    try:
+        dur = float(duration)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(dur) or dur <= 0 or dur < eff_min:
+        return None
+
+    if dur < 150.0:
+        num_clips, clip_sec = 4, 5.0
+    elif dur < 300.0:
+        num_clips, clip_sec = 5, 5.0
+    elif dur < 600.0:
+        num_clips, clip_sec = 7, 6.0
+    elif dur < 900.0:
+        num_clips, clip_sec = 8, 5.5
+    else:
+        num_clips, clip_sec = 10, 6.0
+
+    trim_frac = max(0.0, min(0.9, (float(trim_start_pct) + float(trim_end_pct)) / 100.0))
+    usable_window = dur * (1.0 - trim_frac)
+    if usable_window < min(dur, 2.0):
+        usable_window = dur
+
+    max_total = min(usable_window * 0.85, dur * 0.25)
+    if max_total <= 0.5:
+        return None
+
+    if num_clips * clip_sec > max_total:
+        scaled = max_total / num_clips
+        if scaled >= 2.0:
+            clip_sec = round(scaled, 2)
+        else:
+            num_clips = max(1, int(max_total // 2.0))
+            clip_sec = round(max(1.0, min(clip_sec, max_total / num_clips)), 2)
+
+    if num_clips * clip_sec >= usable_window:
+        clip_sec = round(max(0.5, (usable_window * 0.85) / num_clips), 2)
+
+    return int(num_clips), float(clip_sec)
+
+
+def build_auto_sample_options(
+    duration: Optional[float],
+    args_str: Optional[str] = None,
+    *,
+    min_duration: Optional[float] = None,
+) -> tuple[Optional[SampleOptions], Optional[tuple[int, float]]]:
+    """Build screenshot-synced SampleOptions using `compute_auto_sample_plan()`."""
+    opts, _ = parse_sample_args(args_str or "")
+    plan = compute_auto_sample_plan(
+        duration,
+        min_duration=min_duration,
+        trim_start_pct=opts.trim_start_pct,
+        trim_end_pct=opts.trim_end_pct,
+    )
+    if plan is None:
+        return None, None
+    num_clips, clip_sec = plan
+    opts.segments = num_clips
+    opts.clip_duration = clip_sec
+    opts.total_duration = round(num_clips * clip_sec, 3)
+    opts.sync_timestamps = True
+    return opts, plan
+
+
+def format_auto_sample_caption(
+    display_name: Optional[str],
+    source_duration: Optional[float],
+    num_clips: int,
+    clip_sec: float,
+    *,
+    segments: Optional[list[tuple[float, float]]] = None,
+) -> str:
+    """Format streamable highlight reel Telegram caption."""
+    clip_lbl = (
+        str(int(round(clip_sec)))
+        if abs(clip_sec - round(clip_sec)) < 0.05
+        else f"{clip_sec:.1f}"
+    )
+    approx_total = (
+        int(round(sum(d for _, d in segments)))
+        if segments
+        else int(round(num_clips * clip_sec))
+    )
+    src_hms = format_hms(source_duration or 0.0)
+    safe_name = sanitize_filename(display_name or "output")
+    return (
+        f"🎬 **Highlight Reel** ({num_clips} × {clip_lbl}s ≈ {approx_total}s) "
+        f"| **Source:** `{src_hms}`\n`{safe_name}`"
+    )
 
 
 def compute_sample_segments(duration: float, opts: SampleOptions) -> list[tuple[float, float]]:
@@ -409,7 +552,7 @@ def compute_sample_segments(duration: float, opts: SampleOptions) -> list[tuple[
         n = 6
         c = target_total / n
 
-    c = max(1.5, c)
+    c = max(1.0 if opts.sync_timestamps else 1.5, c)
     if n * c > usable_span:
         if usable_span / n >= 2.0:
             c = usable_span / n
@@ -417,12 +560,38 @@ def compute_sample_segments(duration: float, opts: SampleOptions) -> list[tuple[
             n = max(1, int(usable_span // 2.0))
             c = min(c, usable_span / n)
 
+    if opts.sync_timestamps:
+        from bot.utils.screenshot_utils import calculate_screenshot_timestamps
+
+        centers = calculate_screenshot_timestamps(duration, count=n)
+        if centers:
+            if len(centers) * c > usable_span:
+                c = max(0.5, min(c, usable_span / len(centers)))
+            segments: list[tuple[float, float]] = []
+            prev_end = usable_start
+            upper_lim = min(usable_end, duration)
+            total_centers = len(centers)
+            for idx, center in enumerate(centers):
+                remaining_after = (total_centers - 1 - idx) * c
+                max_start = upper_lim - c - remaining_after
+                desired = center - (c / 2.0)
+                t = max(prev_end, min(max_start, desired))
+                t = max(0.0, t)
+                clip_len = min(c, max(0.0, upper_lim - t))
+                t_round = round(t, 3)
+                clip_round = round(clip_len, 3)
+                if clip_round >= 0.5:
+                    segments.append((t_round, clip_round))
+                    prev_end = round(t_round + clip_round, 3)
+            if segments:
+                return segments
+
     if n == 1:
         start = max(usable_start, min(usable_end - c, usable_start + (usable_span - c) / 2.0))
         return [(round(max(0.0, start), 3), round(min(c, duration - max(0.0, start)), 3))]
 
     span_for_starts = max(0.0, usable_span - c)
-    segments: list[tuple[float, float]] = []
+    segments = []
     prev_end = 0.0
     for idx in range(n):
         frac = (idx + 0.5) / n
@@ -563,6 +732,7 @@ async def generate_sample_montage(
     *,
     output_name: Optional[str] = None,
     on_status: Optional[Callable[[str], Any]] = None,
+    prefetched_meta: Optional[dict[str, Any]] = None,
 ) -> tuple[str, list[tuple[float, float]], bool]:
     """Generate a highlight montage MP4 from `src` inside isolated `work_dir`.
 
@@ -570,7 +740,7 @@ async def generate_sample_montage(
     """
     os.makedirs(work_dir, exist_ok=True)
     async with get_media_tool_semaphore():
-        meta = await probe_media_details(src)
+        meta = prefetched_meta if prefetched_meta is not None else await probe_media_details(src)
         duration = meta["duration"]
         if duration <= 0:
             raise ValueError("Could not determine video duration for sample generation.")

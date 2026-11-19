@@ -60,7 +60,7 @@ async def save2db(db="queue", retries=3):
                 snap = copy.deepcopy(_bot.queue)
                 meta_snap = copy.deepcopy(_bot.queue_meta)
         if not database:
-            res = await sync_to_async(save2db_lcl, db, snap)
+            res = await sync_to_async(save2db_lcl, db, snap, meta_snap)
             _db_written_seq[store] = seq
             return res
         data = pickle.dumps(snap)
@@ -126,7 +126,7 @@ async def save2db2(data: dict | str = False, db: str = None):
             )
             _db_written_seq[store] = seq
             return
-        if db in ("autoname", "cus_rename", "filter", "history"):
+        if db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings"):
             await sync_to_async(
                 filterdb.update_one, _filter, {"$set": _update}, upsert=True
             )
@@ -136,3 +136,21 @@ async def save2db2(data: dict | str = False, db: str = None):
             await sync_to_async(rssdb.update_one, _filter, {"$set": _update}, upsert=True)
             _db_written_seq[store] = seq
             return
+
+
+def schedule_mongo_mirror(data: dict | str, db: str) -> None:
+    """Fire-and-forget mirror of local config files (presets/window/settings) to MongoDB when configured."""
+    if not database:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    async def _run():
+        try:
+            await save2db2(data, db)
+        except Exception:
+            pass
+
+    loop.create_task(_run())

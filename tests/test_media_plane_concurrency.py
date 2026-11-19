@@ -25,9 +25,8 @@ from bot.utils.tg_gate import (
 
 def test_max_concurrent_transmissions_default_is_one(monkeypatch):
     """
-    Verify that MAX_CONCURRENT_TRANSMISSIONS defaults to 1 (conservative baseline)
-    and TELEGRAM_GETFILE_CONCURRENCY / TELEGRAM_GETFILE_MIN_INTERVAL have safe defaults
-    when no environment variable is provided.
+    Verify that MAX_CONCURRENT_TRANSMISSIONS and TELEGRAM_GETFILE_CONCURRENCY
+    default to 4 (pipelined throughput) with TELEGRAM_GETFILE_MIN_INTERVAL=0.0.
     """
     monkeypatch.delenv("MAX_CONCURRENT_TRANSMISSIONS", raising=False)
     monkeypatch.delenv("TELEGRAM_DOWNLOAD_CONCURRENCY", raising=False)
@@ -35,10 +34,10 @@ def test_max_concurrent_transmissions_default_is_one(monkeypatch):
     monkeypatch.delenv("TELEGRAM_GETFILE_CONCURRENCY", raising=False)
     monkeypatch.delenv("TELEGRAM_GETFILE_MIN_INTERVAL", raising=False)
     conf = Config()
-    assert conf.MAX_CONCURRENT_TRANSMISSIONS == 1
+    assert conf.MAX_CONCURRENT_TRANSMISSIONS == 4
     assert conf.TELEGRAM_DOWNLOAD_CONCURRENCY == 2
     assert conf.TELEGRAM_UPLOAD_CONCURRENCY == 2
-    assert conf.TELEGRAM_GETFILE_CONCURRENCY == 1
+    assert conf.TELEGRAM_GETFILE_CONCURRENCY == 4
     assert conf.TELEGRAM_GETFILE_MIN_INTERVAL == 0.0
 
 
@@ -67,11 +66,11 @@ def test_config_override_and_bounds_clamping(monkeypatch):
     assert conf_low.TELEGRAM_GETFILE_CONCURRENCY == 1
     assert conf_low.TELEGRAM_GETFILE_MIN_INTERVAL == 0.0
 
-    # Test upper bound clamping (max 3 for getfile concurrency, max 2.0s for min interval)
+    # Test upper bound clamping (max 8 for getfile concurrency, max 2.0s for min interval)
     monkeypatch.setenv("TELEGRAM_GETFILE_CONCURRENCY", "10")
     monkeypatch.setenv("TELEGRAM_GETFILE_MIN_INTERVAL", "5.0")
     conf_high = Config()
-    assert conf_high.TELEGRAM_GETFILE_CONCURRENCY == 3
+    assert conf_high.TELEGRAM_GETFILE_CONCURRENCY == 8
     assert conf_high.TELEGRAM_GETFILE_MIN_INTERVAL == 2.0
 
 

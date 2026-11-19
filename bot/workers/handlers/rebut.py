@@ -161,12 +161,14 @@ async def _send_log_chunks(event, title_html: str, body: str) -> None:
     for idx, chunk in enumerate(chunks, 1):
         hdr = f"{title_html}" if total == 1 else f"{title_html} <i>({idx}/{total})</i>"
         msg_html = f"{hdr}\n<pre><code>{chunk}</code></pre>"
-        pre_event = await reply_message(
+        sent_msg = await reply_message(
             pre_event,
             msg_html,
             quote=True,
             parse_mode="html",
         )
+        if sent_msg is not None:
+            pre_event = sent_msg
         if idx < total:
             await asyncio.sleep(1.5)
 
@@ -402,17 +404,22 @@ async def getminfo(event, args, client):
             return await report_failed_download(
                 download, e, download.file_name, event.sender_id
             )
-        f_loc = _dir + download.file_name
+        f_loc = download.path or ((_dir + download.file_name) if download.file_name else None)
+        if not f_loc:
+            return await edit_message(e, "__Download did not produce a valid file path.__")
+        disp_fn = download.file_name or os.path.basename(f_loc)
         await edit_message(e, f"__Generating media info for__ `{f_loc}` __…__")
         m_info = await info(f_loc, full)
         if not m_info:
             return await edit_message(e, f"__Generating media info for__ `{f_loc}` __failed!__")
-        await edit_message(e, f"Mediainfo for: **[{download.file_name}]({m_info})**")
+        await edit_message(e, f"Mediainfo for: **[{disp_fn}]({m_info})**")
     except Exception as _exc:
         await logger(_exc)
     finally:
         if download and downloaded:
             await download.clean_download()
+        if _dir and os.path.isdir(_dir):
+            shutil.rmtree(_dir, ignore_errors=True)
 
 
 async def en_rename(event, args, client):
@@ -448,7 +455,11 @@ async def en_rename(event, args, client):
         work_folder = "temp/"
         _em = _forced = _q = _tc = _tf = _v = None
         rep_event = await event.get_reply_message()
+        if not rep_event:
+            return await event.reply("`Replied message could not be found.`")
         message = await client.get_messages(event.chat_id, int(rep_event.id))
+        if not message:
+            return await event.reply("`Replied message could not be loaded.`")
         if message.text and not (is_url(message.text) or is_magnet(message.text)):
             return await message.reply("`Not a valid link.`")
         elif not (message.text or message.document or message.video):
@@ -628,7 +639,11 @@ async def en_mux(event, args, client):
         cap_tag = file_tag = force_ext = None
 
         rep_event = await event.get_reply_message()
+        if not rep_event:
+            return await event.reply("`Replied message could not be found.`")
         message = await client.get_messages(event.chat_id, int(rep_event.id))
+        if not message:
+            return await event.reply("`Replied message could not be loaded.`")
         if message.document:
             if message.document.mime_type not in video_mimetype:
                 return
@@ -1277,7 +1292,7 @@ async def en_anime(event, args, client):
             get_unknown=True,
         )
         img, out = await anime_arch(args, arg)
-        if img:
+        if img and len(out) <= 1024:
             await avoid_flood(event.reply, out, file=img)
         else:
             await avoid_flood(event.reply, out)

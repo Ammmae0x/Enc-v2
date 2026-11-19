@@ -124,20 +124,22 @@ def load_local_db():
             LOGS.error(f"[local_db] Corrupted or unreadable {local_hdb}: {e}")
 
 
-def save2db_lcl(db=None, data=None):
+def save2db_lcl(db=None, data=None, meta_data=None):
     if db is None:
         _atomic_pickle_dump(dict(_bot.queue), local_qdb)
         _atomic_pickle_dump(dict(_bot.batch_queue), local_qdb2)
-        if _bot.queue_meta or file_exists(local_qmdb):
-            _atomic_pickle_dump(dict(_bot.queue_meta), local_qmdb)
+        meta_to_dump = meta_data if meta_data is not None else dict(_bot.queue_meta)
+        if meta_to_dump or file_exists(local_qmdb):
+            _atomic_pickle_dump(meta_to_dump, local_qmdb)
     elif db == "batches":
         _atomic_pickle_dump(data if data is not None else dict(_bot.batch_queue), local_qdb2)
     elif db == "queue_meta":
         _atomic_pickle_dump(data if data is not None else dict(_bot.queue_meta), local_qmdb)
     else:
         _atomic_pickle_dump(data if data is not None else dict(_bot.queue), local_qdb)
-        if _bot.queue_meta or file_exists(local_qmdb):
-            _atomic_pickle_dump(dict(_bot.queue_meta), local_qmdb)
+        meta_to_dump = meta_data if meta_data is not None else dict(_bot.queue_meta)
+        if meta_to_dump or file_exists(local_qmdb):
+            _atomic_pickle_dump(meta_to_dump, local_qmdb)
 
 
 def save2db_lcl2(db, data=None):

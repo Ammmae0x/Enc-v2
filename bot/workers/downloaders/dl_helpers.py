@@ -104,10 +104,11 @@ def cancel_prefetch(target_qid=None, *, force: bool = False) -> bool:
     """Cancel an in-flight background prefetch task and remove orphaned cached artifacts.
 
     When `target_qid` is provided (and `force` is False), cancellation/cleanup only
-    applies if the active prefetch belongs to that queue item.
+    applies if the active prefetch belongs to that queue item, leaving multi-pass
+    self-cache (`_self_cached_qid`) untouched unless `force=True` or `target_qid == _self_cached_qid`.
     """
     global _cache_task, _cache_dl_path, _cache_target_qid, _cache_run_token, _self_cached_qid
-    if force or target_qid is None:
+    if force or (target_qid is not None and _self_cached_qid == target_qid):
         _self_cached_qid = None
     matches = force or target_qid is None or _cache_target_qid == target_qid
     if not matches:
@@ -119,7 +120,7 @@ def cancel_prefetch(target_qid=None, *, force: bool = False) -> bool:
         _cache_task.cancel()
         acted = True
     dl_path = _cache_dl_path
-    if dl_path and (force or target_qid is not None):
+    if dl_path and (force or target_qid is not None or _cache_target_qid is not None):
         s_remove(dl_path, f"{dl_path}.temp")
         acted = True
     _cache_task = None

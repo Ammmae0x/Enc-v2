@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from bot import LOGS
+from bot.utils.bot_utils import sync_to_async
 from bot.utils.os_utils import get_stream_duration, get_video_metadata, is_image_blank_or_black, sanitize_filename
 
 try:
@@ -212,7 +213,7 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
                 )
             return False
 
-        if is_image_blank_or_black(out_jpg):
+        if await sync_to_async(is_image_blank_or_black, out_jpg):
             LOGS.info(f"[screenshot_utils] Frame at {ts:.3f}s is blank/black. Rejecting for replacement.")
             try:
                 os.remove(out_jpg)
@@ -383,24 +384,37 @@ async def generate_screenshots(
     tried_timestamps: Set[float] = set(target_timestamps)
     margin = 0.05 if dur < 1.0 else 0.15
     replacement_offsets = [0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 0.25, -0.25, 2.0, -2.0]
-    file_counter = 0
+    file_counter = len(target_timestamps)
     completed = False
+    extract_sem = asyncio.Semaphore(4)
 
     try:
-        for ts in target_timestamps:
-            file_counter += 1
-            out_jpg = os.path.join(folder, f"screenshot_{file_counter:03d}.jpg")
-            success = await _extract_frame(video_path, ts, out_jpg)
-
-            if success:
+        # Phase 1: bounded parallel primary frame extraction (3-4x faster on 10-16 frames)
+        async def _extract_primary(slot_idx: int, ts_val: float) -> Tuple[float, Optional[str]]:
+            out_jpg = os.path.join(folder, f"screenshot_{slot_idx:03d}.jpg")
+            async with extract_sem:
+                ok = await _extract_frame(video_path, ts_val, out_jpg)
+            if ok:
                 _register_owned_file(canon_owned_dir, out_jpg)
                 if overlay_timestamps:
-                    ts_str = format_timestamp(ts, dur)
-                    overlay_timestamp_badge(out_jpg, ts_str, title=title)
-                results.append((ts, out_jpg))
-                continue
+                    ts_str = format_timestamp(ts_val, dur)
+                    await sync_to_async(overlay_timestamp_badge, out_jpg, ts_str, title=title)
+                return (ts_val, out_jpg)
+            return (ts_val, None)
 
-            # Extraction failed at `ts`. Attempt bounded replacements.
+        primary_outcomes = await asyncio.gather(
+            *(_extract_primary(idx, ts) for idx, ts in enumerate(target_timestamps, start=1))
+        )
+
+        failed_timestamps: List[float] = []
+        for ts_val, out_path in primary_outcomes:
+            if out_path:
+                results.append((ts_val, out_path))
+            else:
+                failed_timestamps.append(ts_val)
+
+        # Phase 2: bounded replacement fallback for any failed/blank frames
+        for ts in failed_timestamps:
             LOGS.warning(f"[screenshot_utils] Primary extraction failed at {ts:.3f}s. Attempting replacements...")
             replacement_found = False
 
@@ -418,13 +432,14 @@ async def generate_screenshots(
                 file_counter += 1
                 alt_jpg = os.path.join(folder, f"screenshot_{file_counter:03d}.jpg")
 
-                alt_success = await _extract_frame(video_path, alt_ts, alt_jpg)
+                async with extract_sem:
+                    alt_success = await _extract_frame(video_path, alt_ts, alt_jpg)
                 if alt_success:
                     _register_owned_file(canon_owned_dir, alt_jpg)
                     LOGS.info(f"[screenshot_utils] Replacement succeeded at {alt_ts:.3f}s (offset {delta:+.2f}s)")
                     if overlay_timestamps:
                         alt_ts_str = format_timestamp(alt_ts, dur)
-                        overlay_timestamp_badge(alt_jpg, alt_ts_str, title=title)
+                        await sync_to_async(overlay_timestamp_badge, alt_jpg, alt_ts_str, title=title)
                     results.append((alt_ts, alt_jpg))
                     replacement_found = True
                     break

@@ -46,8 +46,9 @@ def test_p1_1_telethon_empty_buttons_never_emit_reply_keyboard_markup():
 
 
 @pytest.mark.asyncio
-async def test_p1_2_pre_encode_pause_gate_and_quiet_mode_enpause(tmp_path):
+async def test_p1_2_pre_encode_pause_gate_and_quiet_mode_enpause(tmp_path, monkeypatch):
     """thing() re-checks pause state before launching FFmpeg and never calls enpause() on user media."""
+    monkeypatch.setattr(local_db_utils, "local_hdb", str(tmp_path / ".encode_history.pkl"))
     orig_queue = dict(_bot.queue)
     orig_paused = list(_bot.paused)
     orig_qm = _bot.quiet_mode

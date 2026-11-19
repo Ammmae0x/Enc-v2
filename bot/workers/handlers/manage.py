@@ -192,11 +192,13 @@ async def update2(client, message):
 
 
 async def clean_all_aria2():
-    aria2 = get_aria2()
+    aria2 = await sync_to_async(get_aria2)
     if aria2:
-        downloads = aria2.get_downloads()
+        downloads = await sync_to_async(aria2.get_downloads)
         await asyncio.sleep(3)
-        aria2.remove(downloads, force=True, files=True, clean=True)
+        await sync_to_async(
+            aria2.remove, downloads, force=True, files=True, clean=True
+        )
 
 
 async def clean_all_qb():

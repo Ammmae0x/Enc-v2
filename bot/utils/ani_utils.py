@@ -917,8 +917,17 @@ async def simplecap(
     return caption
 
 
-async def qparse(name, ver=None, fil=None, rdir=None, ani=True):
-    return (await parse(name, anilist=ani, v=ver, _filter=fil, direct=rdir))[0]
+async def qparse(name, ver=None, fil=None, rdir=None, ani=True, cmd_override=None):
+    return (
+        await parse(
+            name,
+            anilist=ani,
+            v=ver,
+            _filter=fil,
+            direct=rdir,
+            cmd_override=cmd_override,
+        )
+    )[0]
 
 
 async def qparse_t(name, ver=None, fil=None):
@@ -1034,9 +1043,12 @@ async def f_post(
         else:
             msg += f"**{title_r}** | `{title}`"
         msg += "\n\n"
-        if rg or mi:
-            msg += f"**Source:** **[[{rg}]]({mi})**"
-            msg += "\n\n"
+        if rg and mi:
+            msg += f"**Source:** **[[{rg}]]({mi})**\n\n"
+        elif rg:
+            msg += f"**Source:** **[{rg}]**\n\n"
+        elif mi:
+            msg += f"**MediaInfo:** **[View Report]({mi})**\n\n"
         if gen and genre:
             msg += f"**‣ Genre** : {genre}\n"
         if epi:

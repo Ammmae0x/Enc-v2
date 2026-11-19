@@ -14,6 +14,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+import aiofiles
 import aiohttp
 
 from bot import LOGS
@@ -271,7 +272,7 @@ async def upload_to_turbo_direct(
                 retryable=True,
             )
 
-        # Step 2: Open a fresh file handle and stream multipart payload
+        # Step 2: Stream local file asynchronously via aiofiles without blocking the event loop
         try:
             timeout = aiohttp.ClientTimeout(
                 total=_READ_TIMEOUT_S,
@@ -279,15 +280,24 @@ async def upload_to_turbo_direct(
                 sock_connect=_CONNECT_TIMEOUT_S,
                 sock_read=_SOCK_READ_TIMEOUT_S,
             )
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                with open(filepath, "rb") as file_obj:
+            async with aiofiles.open(filepath, "rb") as af:
+                async def _iter_file_chunks(chunk_size: int = 1024 * 1024):
+                    while True:
+                        if _is_cancelled():
+                            raise asyncio.CancelledError("Turbo upload cancelled")
+                        chunk = await af.read(chunk_size)
+                        if not chunk:
+                            break
+                        yield chunk
+
+                async with aiohttp.ClientSession(timeout=timeout) as session:
                     form = aiohttp.FormData()
                     form.add_field("keyapi", conf.TURBO_API_KEY)
                     if target_folder:
                         form.add_field("folder_id", str(target_folder))
                     form.add_field(
                         "file",
-                        file_obj,
+                        _iter_file_chunks(),
                         filename=filename,
                         content_type="application/octet-stream",
                     )

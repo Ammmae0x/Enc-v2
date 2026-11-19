@@ -225,7 +225,15 @@ def configure_encode_window(
     apply_window_state(active=is_open)
 
     if persist and store_path:
-        atomic_write_text(store_path, f"{state_obj['start']}-{state_obj['end']}\n")
+        spec_val = f"{state_obj['start']}-{state_obj['end']}"
+        atomic_write_text(store_path, f"{spec_val}\n")
+        if path is None or store_path == WINDOW_FILE:
+            try:
+                from bot.utils.db_utils import schedule_mongo_mirror
+
+                schedule_mongo_mirror(spec_val, "window")
+            except Exception:
+                pass
 
     return dict(_bot.encode_window)
 
@@ -249,6 +257,13 @@ def disable_encode_window(*, remove_file: bool = True, path: Optional[str] = Non
             try:
                 os.remove(store_path)
             except OSError:
+                pass
+        if path is None or store_path == WINDOW_FILE:
+            try:
+                from bot.utils.db_utils import schedule_mongo_mirror
+
+                schedule_mongo_mirror(_WINDOW_OFF_SENTINEL, "window")
+            except Exception:
                 pass
     return had_window
 

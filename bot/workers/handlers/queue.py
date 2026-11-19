@@ -260,20 +260,26 @@ async def listqueuep(event, args, client):
                 "Send a range of number or number of item in queue to be parsed.\n**Range:** `1-10` Maximum 10."
             )
         x, y = map(int, args.split("-"))
-        if x < 0 or y < x or (y - x) > 10 or y == x or x >= len(queue_vals) or y >= len(queue_vals):
+        if x < 0 or y < x or (y - x) >= 10 or y == x or x >= len(queue_vals) or y >= len(queue_vals):
             return await event.reply(
                 "First and last number must be within the limits of the number of items on queue and must be less than or equal to 10."
             )
-        for file, i in zip(queue_vals[x : y + 1], itertools.count(start=1)):
+        footer_note = "\n**Queue based on auto-generated filename if you want the actual queue use the command** /queue"
+        max_len = 3900 - len(footer_note)
+        for file, i in zip(queue_vals[x : y + 1], itertools.count(start=x)):
             v, f, m, n, au = file[2]
             file_name = (
                 await qparse(file[0], v, f, n, au[0])
                 if not m[1].lower() == "batch."
                 else "[Batch]: " + file[0]
             )
-            rply += f"{i}. `{file_name}`\n\n"
+            entry_line = f"{i}. `{file_name}`\n\n"
+            if len(rply) + len(entry_line) > max_len:
+                rply += "… (truncated)\n"
+                break
+            rply += entry_line
         if rply:
-            rply += "\n**Queue based on auto-generated filename if you you want the actual queue use the command** /queue"
+            rply += footer_note
 
     except Exception as exc:
         rply = "__An error occurred.__"
@@ -1584,6 +1590,7 @@ async def sort_queue(event, args, client=None):
         )
 
     slot1_changed = False
+    old_next_key = None
     top_preview: list[str] = []
     pending_count = 0
 
@@ -1609,6 +1616,13 @@ async def sort_queue(event, args, client=None):
                     break
 
         pending = [(k, v) for k, v in items if k not in pinned_keys]
+        if len(pending) < 2:
+            return await reply_message(
+                event,
+                "<b>ℹ️ Need at least 2 pending items</b> to sort the queue.",
+                quote=True,
+                parse_mode="html",
+            )
         meta_map = dict(getattr(_bot, "queue_meta", None) or {})
         old_next_key = items[1][0] if len(items) > 1 else None
 
@@ -1625,9 +1639,9 @@ async def sort_queue(event, args, client=None):
         pending_count = len(pending)
         top_preview = [f"{i}. {kv[1][0]}" for i, kv in enumerate(rebuilt[1:6], start=1)]
 
-    if slot1_changed:
+    if slot1_changed and old_next_key is not None:
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
-        cancel_prefetch(force=False)
+        cancel_prefetch(target_qid=old_next_key)
 
     await save2db()
     order_lbl = "desc" if descending else "asc"
@@ -1660,6 +1674,7 @@ async def move_queue(event, args, client=None):
 
     src_idx, dst_idx = int(tokens[0]), int(tokens[1])
     slot1_changed = False
+    old_next_key = None
     moved_name = ""
 
     async with queue_lock:
@@ -1704,9 +1719,9 @@ async def move_queue(event, args, client=None):
         slot1_changed = old_next_key != new_next_key
         moved_name = moved_item[1][0]
 
-    if slot1_changed:
+    if slot1_changed and old_next_key is not None:
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
-        cancel_prefetch(force=False)
+        cancel_prefetch(target_qid=old_next_key)
 
     await save2db()
     return await reply_message(
@@ -1733,23 +1748,38 @@ async def queue_dry_run_preview(event, args=None, client=None):
     if not items:
         return await reply_message(event, "<b>📋 Queue is empty.</b>", quote=True, parse_mode="html")
 
+    from bot.utils.preset_utils import get_preset
+
+    active_id = getattr(einfo, "queue_id", None)
     lines: list[str] = []
     budget = 0
     for idx, (key, entry) in enumerate(items[:25]):
         orig_name, _, v_f = entry
         v, f, m, n, au = v_f
+        meta = meta_snap.get(key) if isinstance(meta_snap.get(key), dict) else {}
+        pre = meta.get("preset")
+        pre_cmd = None
+        if pre:
+            p_info = get_preset(pre)
+            if isinstance(p_info, dict):
+                pre_cmd = p_info.get("command")
         is_batch = isinstance(m, (list, tuple)) and len(m) > 1 and str(m[1]).lower() == "batch."
         if is_batch:
             parsed_name = f"[Batch] {orig_name}"
         else:
             try:
-                parsed_name = await qparse(orig_name, v, f, n, au[0])
+                if pre_cmd:
+                    try:
+                        parsed_name = await qparse(orig_name, v, f, n, au[0], cmd_override=pre_cmd)
+                    except TypeError:
+                        parsed_name = await qparse(orig_name, v, f, n, au[0])
+                else:
+                    parsed_name = await qparse(orig_name, v, f, n, au[0])
             except Exception:
                 parsed_name = str(orig_name)
-        meta = meta_snap.get(key) if isinstance(meta_snap.get(key), dict) else {}
-        pre = meta.get("preset")
         pre_tag = f" [{pre}]" if pre else ""
-        prefix_tag = "(Active) " if idx == 0 else ""
+        is_active = (active_id is not None and key == active_id) or (active_id is None and idx == 0)
+        prefix_tag = "(Active) " if is_active else ""
         short_orig = str(orig_name)[:65] + ("…" if len(str(orig_name)) > 65 else "")
         short_out = str(parsed_name)[:65] + ("…" if len(str(parsed_name)) > 65 else "")
         row_txt = f"{idx}. {prefix_tag}{short_orig} → {short_out}{pre_tag}"

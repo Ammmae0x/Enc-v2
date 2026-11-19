@@ -967,10 +967,15 @@ async def execute_encode_with_fallback(
         encode, stdout, stderr = await _run_attempt(final_cmd, "Stall-retry encoder")
 
     hw_fallback_used = False
+    _watchdog_killed = bool(
+        getattr(encode, "_killed_by_watchdog", False)
+        or getattr(encode, "_stall_action", None) == "retry"
+    )
     if (
         encode.process
         and encode.process.returncode != 0
         and not encode.is_cancelled
+        and not _watchdog_killed
         and getattr(_bot, "hw_sw_fallback", getattr(conf, "HW_SW_FALLBACK", True))
     ):
         stderr_text = (
@@ -1010,10 +1015,15 @@ async def execute_encode_with_fallback(
                 encode, stdout, stderr = await _run_attempt(sw_cmd, "Fallback encoder")
 
     oom_fallback_used = False
+    _watchdog_killed = bool(
+        getattr(encode, "_killed_by_watchdog", False)
+        or getattr(encode, "_stall_action", None) == "retry"
+    )
     if (
         encode.process
         and encode.process.returncode != 0
         and not encode.is_cancelled
+        and not _watchdog_killed
     ):
         stderr_text = (
             encode.get_stderr_text()
@@ -1062,12 +1072,15 @@ async def thing():
     download_ready = False
     self_cached = False
     using_cached_self = False
+    used_prefetch = False
     keep_ejob_state = False
     keep_cached_download = False
     keep_job_map = False
     queue_id = None
     _id = None
+    _log_enc_id = None
     msg_t = None
+    op = None
     out = None
     o_out = None
     _out = None
@@ -1358,6 +1371,7 @@ async def thing():
             download = ejob.prev_dl_client
             dl = download.path if download else dl
             using_cached_self = bool(download is not None and dl and getattr(download, "path", None) == dl)
+            used_prefetch = download is None
             rslt = await get_cached(dl, sender, sender_id_num, msg_t, op)
             if msg_r:
                 try:
@@ -1635,7 +1649,8 @@ async def thing():
             await save2db("batches")
             return
 
-        await asyncio.sleep(3)
+        if file_exists(mux_file):
+            await asyncio.sleep(1)
         await _wait_if_paused_for_encode(msg_p or op)
 
         mux_args = None
@@ -1655,6 +1670,7 @@ async def thing():
                 _filter=f,
                 direct=n,
                 p_file=param_file,
+                **_parse_extra,
             )
             out = safe_join_under(_dir, file_name)
             smt = time.time()
@@ -1728,10 +1744,12 @@ async def thing():
             emt = time.time()
             mtime = tf(emt - smt)
 
-        # Final validation: validate the file that will actually be uploaded.
-        # If mux was performed, this validates the muxed output.
-        # If no mux, this re-validates the encode output.
-        final_valid, final_err = await validate_output_file(out, dl, input_duration)
+        # Final validation: only re-validate if muxing produced a new output file
+        # (encode output was already validated immediately before muxing).
+        if mux_args is not None:
+            final_valid, final_err = await validate_output_file(out, dl, input_duration)
+        else:
+            final_valid, final_err = True, None
         if not final_valid:
             LOGS.error(f"[thing] FINAL OUTPUT VALIDATION FAILED: {final_err}")
             try:
@@ -2285,32 +2303,36 @@ async def thing():
             f"{expandable_quote(phase_lines)}"
         )
 
-        mi_html = f"<b>🏷 Source:</b> <code>[{html_escape(rlsgrp)}]</code>"
+        _mi_parts = []
+        if rlsgrp:
+            _mi_parts.append(f"<b>🏷 Source:</b> <code>[{html_escape(rlsgrp)}]</code>")
         if mi:
-            mi_html += f'\n\n<b>📊 MediaInfo:</b> <a href="{html_escape(mi)}">View Report</a>'
+            _mi_parts.append(f'<b>📊 MediaInfo:</b> <a href="{html_escape(mi)}">View Report</a>')
+        mi_html = "\n\n".join(_mi_parts)
 
         if up:
             if not quiet_mode:
-                try:
-                    mi_msg = await tg_gate.execute(
-                        up.reply,
-                        mi_html,
-                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
-                        disable_web_page_preview=True,
-                        max_retries=2,
-                    )
-                    if mi_msg and op:
-                        try:
-                            await tg_gate.execute(
-                                mi_msg.copy,
-                                chat_id=log_channel,
-                                priority=tg_gate.PRIORITY_NORMAL,
-                                max_retries=2,
-                            )
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
+                if mi_html:
+                    try:
+                        mi_msg = await tg_gate.execute(
+                            up.reply,
+                            mi_html,
+                            parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                            disable_web_page_preview=True,
+                            max_retries=2,
+                        )
+                        if mi_msg and op:
+                            try:
+                                await tg_gate.execute(
+                                    mi_msg.copy,
+                                    chat_id=log_channel,
+                                    priority=tg_gate.PRIORITY_NORMAL,
+                                    max_retries=2,
+                                )
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
 
                 try:
                     st_msg = await tg_gate.execute(
@@ -2557,16 +2579,30 @@ async def thing():
             except (asyncio.CancelledError, Exception):
                 pass
         einfo.reset()
-        if not keep_cached_download and download:
-            if conf.COMP_MODE:
-                download.un_register(True)
-            await download.clean_download()
-            if queue_id is not None and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download):
-                cancel_prefetch(target_qid=queue_id)
-                clear_self_cache(target_qid=queue_id)
+        if not keep_cached_download:
+            if download:
+                if conf.COMP_MODE:
+                    download.un_register(True)
+                await download.clean_download()
+                if queue_id is not None and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download):
+                    cancel_prefetch(target_qid=queue_id)
+                    clear_self_cache(target_qid=queue_id)
+            elif used_prefetch:
+                if dl:
+                    s_remove(dl, f"{dl}.temp")
+                if queue_id is not None:
+                    cancel_prefetch(target_qid=queue_id)
+                    clear_self_cache(target_qid=queue_id)
         if _id:
+            e_cancel().pop(_id, None)
             while _id in u_cancelled():
                 u_cancelled().remove(_id)
+        _op_cid = extract_chat_id(op, fallback=None) if op is not None else None
+        _op_mid = getattr(op, "id", None) if op is not None else None
+        if _op_cid is not None and _op_mid is not None:
+            _log_enc_id = f"{_op_cid}:{_op_mid}"
+        if _log_enc_id:
+            e_cancel().pop(_log_enc_id, None)
         if not keep_job_map and queue_id is not None:
             clear_job_map_override(queue_id)
         if not keep_ejob_state:
@@ -2575,4 +2611,4 @@ async def thing():
             _digest_chat = queue_id[0] if isinstance(queue_id, tuple) and queue_id else None
             if _digest_chat is not None:
                 await _maybe_send_quiet_digest(_digest_chat)
-        await asyncio.sleep(5)
+        await asyncio.sleep(5 if tg_gate.is_flooded() else 1)

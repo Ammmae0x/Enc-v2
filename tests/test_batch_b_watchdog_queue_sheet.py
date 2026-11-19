@@ -65,9 +65,9 @@ async def test_stall_watchdog_detection_snooze_retry_and_skip(tmp_path):
     btns = sent_calls[0][1]["buttons"]
     cb_list = [b.data for row in btns for b in row]
     assert cb_list == [
-        f"stl_r_{enc.compact_id}".encode(),
-        f"stl_s_{enc.compact_id}".encode(),
-        f"stl_w_{enc.compact_id}".encode(),
+        f"stl_r_{enc.compact_id}:{enc._attempt_nonce}".encode(),
+        f"stl_s_{enc.compact_id}:{enc._attempt_nonce}".encode(),
+        f"stl_w_{enc.compact_id}:{enc._attempt_nonce}".encode(),
     ]
 
     # 6. Actions + e_callbacks routing
@@ -192,7 +192,7 @@ async def test_sortq_move_and_queue_dry_run():
             assert list(_bot.queue.keys()) == [(1, 0), (1, 3), (1, 2), (1, 1)]
 
             # 4. /queue -dry renders parsed names + preset tag under 3500 chars
-            with patch.object(queue_handler, "qparse", AsyncMock(side_effect=lambda name, *_a: f"Parsed_{name}")):
+            with patch.object(queue_handler, "qparse", AsyncMock(side_effect=lambda name, *_a, **_kw: f"Parsed_{name}")):
                 await queue_handler.listqueue(ev, "-dry", None, deletable=False)
             assert len(replies[-1]) < 3500
             assert "Dry-Run Rename Preview" in replies[-1]

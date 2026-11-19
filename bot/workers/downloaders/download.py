@@ -619,7 +619,7 @@ class Downloader:
 
     async def progress_for_aria2(self, download, start, message, silent=False):
         try:
-            download = download.live
+            download = await sync_to_async(lambda: download.live)
             if download.followed_by_ids:
                 gid = download.followed_by_ids[0]
                 try:

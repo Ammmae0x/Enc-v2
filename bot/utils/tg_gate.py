@@ -541,9 +541,9 @@ class TelegramMediaGate:
                 try:
                     self._getfile_concurrency = int(env_gf)
                 except (ValueError, TypeError):
-                    self._getfile_concurrency = 1
+                    self._getfile_concurrency = 4
             else:
-                self._getfile_concurrency = 1
+                self._getfile_concurrency = 4
         else:
             self._getfile_concurrency = int(getfile_concurrency)
 
@@ -561,7 +561,7 @@ class TelegramMediaGate:
 
         self._dl_concurrency = max(1, min(10, self._dl_concurrency))
         self._ul_concurrency = max(1, min(10, self._ul_concurrency))
-        self._getfile_concurrency = max(1, min(3, self._getfile_concurrency))
+        self._getfile_concurrency = max(1, min(8, self._getfile_concurrency))
         self._getfile_min_interval = max(0.0, min(2.0, self._getfile_min_interval))
 
         self._dl_semaphore = asyncio.Semaphore(self._dl_concurrency)
@@ -630,7 +630,7 @@ class TelegramMediaGate:
             self._ul_concurrency = new_ul
             self._adjust_semaphore(self._ul_semaphore, diff, "_ul_release_debt")
         if getfile_concurrency is not None:
-            new_gf = max(1, min(3, int(getfile_concurrency)))
+            new_gf = max(1, min(8, int(getfile_concurrency)))
             diff = new_gf - self._getfile_concurrency
             self._getfile_concurrency = new_gf
             self._adjust_semaphore(self._getfile_semaphore, diff, "_getfile_release_debt")
@@ -808,6 +808,9 @@ class TelegramMediaGate:
 
                 target_invoke = getattr(type(self_sess), "_unpatched_invoke", orig_invoke)
                 if is_get_file:
+                    if gate_ref._getfile_min_interval <= 0.0 and gate_ref._getfile_concurrency >= 4:
+                        gate_ref._getfile_chunks_count += 1
+                        return await target_invoke(self_sess, query, *args, **kwargs)
                     async with gate_ref.getfile_slot():
                         return await target_invoke(self_sess, query, *args, **kwargs)
                 else:

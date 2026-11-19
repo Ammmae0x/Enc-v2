@@ -17,7 +17,6 @@ from bot.utils.bot_utils import hbs, sync_to_async
 from bot.utils.os_utils import _parse_positive_float, sanitize_filename
 from bot.utils.sample_utils import (
     format_hms,
-    get_media_tool_semaphore,
     probe_media_details,
 )
 from bot.utils.screenshot_utils import (
@@ -38,6 +37,24 @@ except ImportError:
 
 _GRID_RE = re.compile(r"^(\d+)[x×](\d+)$", re.IGNORECASE)
 _TG_PHOTO_MAX_BYTES = 9_500_000
+_TG_PHOTO_MAX_DIM_SUM = 9800
+_TG_PHOTO_MAX_ASPECT = 19.0
+_SHEET_FRAME_SEMS: dict[int, asyncio.Semaphore] = {}
+
+
+def get_sheet_frame_semaphore() -> asyncio.Semaphore:
+    """Lightweight frame-extraction semaphore decoupled from heavy video-encode tools."""
+    try:
+        loop_key = id(asyncio.get_running_loop())
+    except RuntimeError:
+        loop_key = 0
+    sem = _SHEET_FRAME_SEMS.get(loop_key)
+    if sem is None:
+        if len(_SHEET_FRAME_SEMS) > 8:
+            _SHEET_FRAME_SEMS.clear()
+        sem = asyncio.Semaphore(2)
+        _SHEET_FRAME_SEMS[loop_key] = sem
+    return sem
 
 
 @dataclass
@@ -155,7 +172,7 @@ def render_contact_sheet(
         src_w, src_h = 1280, 720
 
     tile_w = 480 if cols <= 3 else (400 if cols == 4 else 336)
-    tile_h = max(120, int(round(tile_w * (src_h / float(src_w)))))
+    tile_h = max(120, min(720, int(round(tile_w * (src_h / float(src_w))))))
     tile_h -= tile_h % 2
 
     pad = 12
@@ -165,6 +182,8 @@ def render_contact_sheet(
 
     canvas = Image.new("RGBA", (canvas_w, canvas_h), (18, 20, 26, 255))
     draw = ImageDraw.Draw(canvas)
+    badge_overlay = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    badge_draw = ImageDraw.Draw(badge_overlay)
 
     # Top metadata banner
     draw.rectangle([0, 0, canvas_w, banner_h], fill=(26, 29, 38, 255))
@@ -239,9 +258,10 @@ def render_contact_sheet(
         py2 = y0 + tile_h - bm
         px1 = px2 - tw - bx_pad * 2
         py1 = py2 - th - by_pad * 2
-        draw.rounded_rectangle([px1, py1, px2, py2], radius=5, fill=(0, 0, 0, 195))
-        draw.text((px1 + bx_pad, py1 + by_pad), badge, font=badge_font, fill=(255, 255, 255, 248))
+        badge_draw.rounded_rectangle([px1, py1, px2, py2], radius=5, fill=(0, 0, 0, 195))
+        badge_draw.text((px1 + bx_pad, py1 + by_pad), badge, font=badge_font, fill=(255, 255, 255, 248))
 
+    canvas = Image.alpha_composite(canvas, badge_overlay)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
     tmp_out = f"{out_path}.{uuid.uuid4().hex[:8]}.tmp"
     final_img = canvas.convert("RGB")
@@ -291,7 +311,7 @@ async def generate_contact_sheet(
     frame_items: list[tuple[float, str]] = []
     try:
         total_slots = opts.rows * opts.cols
-        async with get_media_tool_semaphore():
+        async with get_sheet_frame_semaphore():
             frame_items = await generate_screenshots(
                 video_path=video_path,
                 title=display_name,
@@ -360,6 +380,19 @@ async def upload_contact_sheet(
         from pyrogram.types import ReplyParameters
 
     send_as_doc = as_doc or (os.path.getsize(sheet_path) > _TG_PHOTO_MAX_BYTES)
+    if not send_as_doc and Image is not None:
+        try:
+            def _exceeds_tg_photo_dims(path: str) -> bool:
+                with Image.open(path) as probe_im:
+                    w, h = probe_im.size
+                if w <= 0 or h <= 0:
+                    return False
+                return (w + h) > _TG_PHOTO_MAX_DIM_SUM or (max(w, h) / float(min(w, h))) > _TG_PHOTO_MAX_ASPECT
+
+            if await sync_to_async(_exceeds_tg_photo_dims, sheet_path):
+                send_as_doc = True
+        except Exception:
+            pass
     reply_params = None
     mid = getattr(reply_to_msg, "id", None)
     if isinstance(mid, int) and not isinstance(mid, bool) and mid < 2_147_483_647:

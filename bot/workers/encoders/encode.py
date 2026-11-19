@@ -4,6 +4,7 @@ import re
 import shlex
 import signal
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -12,7 +13,7 @@ import psutil
 from bot import Button, LOGS, pyro
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
-from bot.utils.bot_utils import code, decode, enc_canceller, hbs, stdr
+from bot.utils.bot_utils import code, decode, enc_canceller, hbs, stdr, sync_to_async
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import get_codec
 from bot.utils.callback_protocol import register_job_token, safe_display_name
@@ -1078,6 +1079,11 @@ class Encoder:
         self._input_file: Optional[str] = None
         self._output_file: Optional[str] = None
         self._input_bytes: int = 0
+        self._attempt_nonce: str = uuid.uuid4().hex[:4]
+        self._killed_by_watchdog: bool = False
+        self._low_disk_paused: bool = False
+        self._last_disk_check_mono: float = time.monotonic()
+        self._last_disk_alert_mono: float = 0.0
         self._stall_action: Optional[str] = None
         self._stall_snooze_until: float = 0.0
         self._stall_alert_sent: bool = False
@@ -1374,6 +1380,7 @@ class Encoder:
         self._is_paused = False
         self._paused_by_window = False
         self._paused_by_disk = False
+        self._low_disk_paused = False
         self._init_buttons(self.compact_id)
         LOGS.info(f"[Encoder] RESUMED process pid={getattr(self.process, 'pid', None)} enc_id={self.enc_id} resumed={resumed}")
         return True
@@ -1455,6 +1462,7 @@ class Encoder:
         now_mono: Optional[float] = None,
         *,
         stall_timeout_s: Optional[float] = None,
+        cpu_seconds: Optional[float] = None,
     ) -> bool:
         """Return True once if active FFmpeg makes zero output/CPU progress for stall_timeout_s."""
         timeout = float(
@@ -1475,10 +1483,15 @@ class Encoder:
             return False
 
         out_bytes = max(self._get_output_file_bytes(), int(self._progress_state.total_size or 0))
+        cpu_val = (
+            float(cpu_seconds)
+            if cpu_seconds is not None
+            else self._sample_process_tree_cpu_seconds()
+        )
         sample = (
             round(float(self._progress_state.get_processed_seconds()), 3),
             out_bytes,
-            round(self._sample_process_tree_cpu_seconds(), 2),
+            round(cpu_val, 2),
         )
         prev = self._last_stall_sample
         if prev is None or sample[0] > prev[0] or sample[1] > prev[1] or (sample[2] - prev[2]) >= 0.25:
@@ -1537,12 +1550,13 @@ class Encoder:
             f"• <b>Processed:</b> <code>{stdr(proc_s)}</code> | <b>Active Elapsed:</b> <code>{stdr(int(self._get_active_elapsed_seconds()))}</code>\n\n"
             f"<i>Choose an action below (or Wait 10m if a slow filter is warming up).</i>"
         )
+        cb_tok = f"{self.compact_id}:{self._attempt_nonce}"
         buttons = [
             [
-                ui_button("🔁 Kill & Retry", data=f"stl_r_{self.compact_id}", style="primary"),
-                ui_button("⏭ Skip Job", data=f"stl_s_{self.compact_id}", style="danger"),
+                ui_button("🔁 Kill & Retry", data=f"stl_r_{cb_tok}", style="primary"),
+                ui_button("⏭ Skip Job", data=f"stl_s_{cb_tok}", style="danger"),
             ],
-            [ui_button("⏳ Wait 10m", data=f"stl_w_{self.compact_id}", style="default")],
+            [ui_button("⏳ Wait 10m", data=f"stl_w_{cb_tok}", style="default")],
         ]
         target = self.event or self.log_msg
         if target is not None:
@@ -1576,8 +1590,69 @@ class Encoder:
         except Exception:
             await bc_msg(html, parse_mode="html")
 
+    async def _check_disk_space_once(self, now_mono: Optional[float] = None) -> bool:
+        """Periodic low-disk guard (runs in _watchdog even in QUIET_MODE and re-arms after manual resume)."""
+        min_free_cfg = float(getattr(_bot, "disk_min_free_gb", getattr(conf, "DISK_MIN_FREE_GB", 2.0)) or 0.0)
+        if min_free_cfg <= 0 or self._is_paused:
+            return False
+        now = time.monotonic() if now_mono is None else float(now_mono)
+        if (now - self._last_disk_check_mono) < 60.0:
+            return False
+        self._last_disk_check_mono = now
+        try:
+            from bot.utils.os_utils import get_disk_guard_status
+
+            critical_gb = min(1.0, max(0.25, min_free_cfg * 0.5))
+            d_stat = await sync_to_async(get_disk_guard_status, min_free_gb=critical_gb)
+            if d_stat["ok"]:
+                self._low_disk_paused = False
+                return False
+            if self._low_disk_paused or (now - self._last_disk_alert_mono) < 60.0:
+                return False
+            if self.pause():
+                self._low_disk_paused = True
+                self._paused_by_disk = True
+                self._last_disk_alert_mono = now
+                LOGS.critical(
+                    f"[Encoder] Low disk space ({d_stat['free_gb']:.2f} GB < {critical_gb:.2f} GB) — "
+                    f"auto-paused enc_id={self.enc_id}"
+                )
+                await self.refresh_progress_card()
+                alert_html = (
+                    f"🚨 <b>Low Disk Space Alert!</b> Only <code>{d_stat['free_gb']:.2f} GB</code> left.\n"
+                    f"FFmpeg paused automatically. Free space with <code>/disk</code> then click <b>Resume</b>."
+                )
+                target = self.event or self.log_msg
+                if target is not None:
+                    try:
+                        from bot.utils.msg_utils import reply_message
+
+                        await reply_message(target, alert_html, quote=True, parse_mode="html")
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        from bot.utils.tg_gate import normalize_parse_mode
+
+                        owner_id = int(str(conf.OWNER).split()[0])
+                        await tg_gate.execute(
+                            pyro.send_message,
+                            owner_id,
+                            alert_html,
+                            parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                            disable_web_page_preview=True,
+                            max_wait=5.0,
+                            raise_on_flood=False,
+                        )
+                    except Exception:
+                        pass
+                return True
+        except Exception:
+            pass
+        return False
+
     async def _watchdog(self):
-        """Background safety net: enforces max runtime and alerts on flat CPU/output stalls."""
+        """Background safety net: enforces max runtime, periodic disk guard, and stall detection."""
         try:
             while self.process and self.process.returncode is None:
                 await asyncio.sleep(30)
@@ -1587,15 +1662,19 @@ class Encoder:
                     self._stall_detected_since = None
                     self._last_stall_sample = None
                     continue
+                if await self._check_disk_space_once():
+                    continue
                 elapsed = self._get_active_elapsed_seconds()
                 if elapsed > _MAX_RUNTIME_S:
                     LOGS.error(
                         f"[Encoder] FFMPEG_MAX_RUNTIME exceeded ({elapsed:.0f}s > {_MAX_RUNTIME_S}s). "
                         f"Killing process. enc_id={self.enc_id}"
                     )
+                    self._killed_by_watchdog = True
                     await self._force_kill()
                     return
-                if self._check_stall():
+                cpu_s = await sync_to_async(self._sample_process_tree_cpu_seconds)
+                if self._check_stall(cpu_seconds=cpu_s):
                     LOGS.warning(f"[Encoder] Stall watchdog triggered for enc_id={self.enc_id}")
                     await self._notify_stall()
         except asyncio.CancelledError:
@@ -1854,8 +1933,6 @@ class Encoder:
         log_failed = False
         tick_count = 0
         logged_milestones = set()
-        last_disk_check = time.monotonic()
-        low_disk_paused = False
 
         try:
             while self.process and self.process.returncode is None:
@@ -1875,46 +1952,6 @@ class Encoder:
 
                 if self.is_cancelled or (self.process and self.process.returncode is not None):
                     break
-
-                # Periodic safety disk check while active (pauses encode if < 1 GB / 50% threshold)
-                min_free_cfg = float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
-                now_mono = time.monotonic()
-                if (
-                    min_free_cfg > 0
-                    and not self._is_paused
-                    and (now_mono - last_disk_check) >= 60.0
-                ):
-                    last_disk_check = now_mono
-                    try:
-                        from bot.utils.os_utils import get_disk_guard_status
-
-                        critical_gb = min(1.0, max(0.25, min_free_cfg * 0.5))
-                        d_stat = get_disk_guard_status(min_free_gb=critical_gb)
-                        if d_stat["ok"]:
-                            low_disk_paused = False
-                        elif not low_disk_paused and self.pause():
-                            low_disk_paused = True
-                            self._paused_by_disk = True
-                            LOGS.critical(
-                                f"[Encoder] Low disk space ({d_stat['free_gb']:.2f} GB < {critical_gb:.2f} GB) — "
-                                f"auto-paused enc_id={self.enc_id}"
-                            )
-                            await self.refresh_progress_card()
-                            if self.event:
-                                try:
-                                    from bot.utils.msg_utils import reply_message
-
-                                    await reply_message(
-                                        self.event,
-                                        f"🚨 <b>Low Disk Space Alert!</b> Only <code>{d_stat['free_gb']:.2f} GB</code> left.\n"
-                                        f"FFmpeg paused automatically. Free space with <code>/disk</code> then click <b>Resume</b>.",
-                                        quote=True,
-                                        parse_mode="html",
-                                    )
-                                except Exception:
-                                    pass
-                    except Exception:
-                        pass
 
                 if (event_failed or not self.event) and (log_failed or not self.log_msg):
                     break

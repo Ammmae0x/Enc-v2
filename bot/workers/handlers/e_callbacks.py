@@ -873,7 +873,12 @@ async def stall_watchdog_callback(client, query):
     if len(parts) < 3 or parts[1] not in ("r", "s", "w"):
         return await safe_callback_answer(query, "Unknown watchdog action.", show_alert=True)
 
-    act_code, tok = parts[1], parts[2]
+    act_code, tok_raw = parts[1], parts[2]
+    if ":" in tok_raw:
+        tok, req_nonce = tok_raw.rsplit(":", 1)
+    else:
+        tok, req_nonce = tok_raw, None
+
     _, _, enc = _resolve_encoder_job(chat_id, msg_id, token=tok)
     if enc is None or getattr(enc, "process", None) is None or enc.process.returncode is not None:
         await safe_callback_answer(query, "Encode process already finished.", show_alert=True)
@@ -887,19 +892,59 @@ async def stall_watchdog_callback(client, query):
         )
         return
 
+    cur_nonce = getattr(enc, "_attempt_nonce", None)
+    if req_nonce is not None and cur_nonce and req_nonce != cur_nonce:
+        await safe_callback_answer(query, "Stale watchdog alert (a newer attempt is running).", show_alert=True)
+        await edit_message(
+            query,
+            "<b>ℹ️ Watchdog Notice Expired</b> (a newer encode attempt is already running).",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+        return
+
     action_map = {"r": "retry", "s": "skip", "w": "wait"}
     act = action_map[act_code]
     short_ack = {"retry": "Retrying stalled encode…", "skip": "Skipping stalled job…", "wait": "Snoozed 10m."}[act]
     await safe_callback_answer(query, short_ack)
+
+    # Clear buttons BEFORE awaiting _force_kill() so double-taps cannot kill a newly-spawned retry attempt
+    if act in ("retry", "skip"):
+        pending_html = (
+            "🔁 <b>Killing stalled FFmpeg and retrying job…</b>"
+            if act == "retry"
+            else "⏭ <b>Stopping and skipping stalled job…</b>"
+        )
+        await edit_message(
+            query,
+            pending_html,
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+
     status_html = await enc.handle_stall_action(act, canceller=user_id)
-    await edit_message(
-        query,
-        status_html,
-        buttons=[],
-        force=True,
-        min_interval=0.0,
-        parse_mode="html",
-    )
+    if act == "wait":
+        await edit_message(
+            query,
+            status_html,
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+    elif act == "skip":
+        await edit_message(
+            query,
+            status_html,
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
 
 
 #######! FALLBACK PROBE !#######

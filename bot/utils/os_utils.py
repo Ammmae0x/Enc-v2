@@ -110,9 +110,13 @@ async def info(file, full=False):
             pymediainfo.MediaInfo.parse, file, output="HTML", full=full
         )
         if len(out) > 65536:
+            cut = out[:65400]
+            last_gt = cut.rfind(">")
+            if last_gt > 60000:
+                cut = cut[: last_gt + 1]
             out = (
-                out[:65430]
-                + "<strong>...<strong><br><br><strong>(TRUNCATED DUE TO CONTENT EXCEEDING MAX LENGTH)<strong>"
+                cut
+                + "<strong>...</strong><br><br><strong>(TRUNCATED DUE TO CONTENT EXCEEDING MAX LENGTH)</strong>"
             )
         page = await post_to_tgph("MediaInfo", out)
         return page["url"]
@@ -828,7 +832,7 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
 
             if file_exists(output):
                 extracted_any = True
-                if not is_image_blank_or_black(output):
+                if not await sync_to_async(is_image_blank_or_black, output):
                     # Found a visually clear and representative frame
                     if with_dur:
                         return (output, dur)
@@ -1122,6 +1126,24 @@ async def validate_output_file(file, input_file=None, input_duration=0):
         return False, f"Error validating output: {e}"
 
 
+def _parse_tag_duration(val) -> float:
+    """Parse FFprobe stream/format duration or Matroska `HH:MM:SS.nnnnnn` DURATION tag."""
+    direct = _parse_positive_float(val)
+    if direct > 0:
+        return direct
+    if not isinstance(val, str):
+        return 0.0
+    parts = val.strip().split(":")
+    if len(parts) == 3:
+        try:
+            h, m, s = float(parts[0]), float(parts[1]), float(parts[2])
+            total = h * 3600.0 + m * 60.0 + s
+            return total if math.isfinite(total) and total > 0 else 0.0
+        except (ValueError, TypeError):
+            return 0.0
+    return 0.0
+
+
 async def get_file_duration(file):
     """Get duration of a media file in seconds. Returns float or 0."""
     try:
@@ -1131,16 +1153,31 @@ async def get_file_duration(file):
             "ffprobe",
             "-hide_banner",
             "-show_format",
+            "-show_streams",
             "-print_format",
             "json",
             str(file),
         ])
         details = json.loads(result[1])
         fmt = details.get("format", {})
-        dur = _parse_positive_float(fmt.get("duration"))
+        dur = _parse_tag_duration(fmt.get("duration"))
+        if dur == 0:
+            fmt_tags = fmt.get("tags") if isinstance(fmt.get("tags"), dict) else {}
+            for tk, tv in fmt_tags.items():
+                if str(tk).upper().startswith("DURATION"):
+                    dur = _parse_tag_duration(tv)
+                    if dur > 0:
+                        break
         if dur == 0:
             for s in details.get("streams", []):
-                sdur = _parse_positive_float(s.get("duration"))
+                sdur = _parse_tag_duration(s.get("duration"))
+                if sdur == 0:
+                    s_tags = s.get("tags") if isinstance(s.get("tags"), dict) else {}
+                    for tk, tv in s_tags.items():
+                        if str(tk).upper().startswith("DURATION"):
+                            sdur = _parse_tag_duration(tv)
+                            if sdur > 0:
+                                break
                 if sdur > 0:
                     dur = sdur
                     break

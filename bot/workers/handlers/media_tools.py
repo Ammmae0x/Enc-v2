@@ -550,13 +550,36 @@ async def trim_cmd(event, args, client):
 
         if opts.list_chapters:
             if not chapters:
-                return await edit_message(status_msg, "`No chapters found in this video.`", force=True, min_interval=0.0)
-            lines = [f"**📑 Chapters ({len(chapters)}) —** `{sanitize_filename(disp_name or 'video')}`\n"]
+                return await edit_message(
+                    status_msg,
+                    "<b>ℹ️ No chapters found in this video.</b>",
+                    force=True,
+                    min_interval=0.0,
+                    parse_mode="html",
+                )
+            lines = [f"<b>📑 Chapters ({len(chapters)}) —</b> <code>{html_escape(sanitize_filename(disp_name or 'video'))}</code>\n"]
+            budget = len(lines[0]) + 1
+            shown = 0
             for ch in chapters[:40]:
-                lines.append(f"`{ch['index']:>2}.` **{ch['title']}** (`{format_hms(ch['start'])} → {format_hms(ch['end'])}`)")
-            if len(chapters) > 40:
-                lines.append(f"\n_...and {len(chapters) - 40} more chapters._")
-            return await edit_message(status_msg, "\n".join(lines), force=True, min_interval=0.0)
+                row = (
+                    f"<code>{ch['index']:>2}.</code> <b>{html_escape(ch['title'])}</b> "
+                    f"(<code>{format_hms(ch['start'])} → {format_hms(ch['end'])}</code>)"
+                )
+                if shown > 0 and budget + len(row) + 1 > 3820:
+                    break
+                lines.append(row)
+                budget += len(row) + 1
+                shown += 1
+            remaining = len(chapters) - shown
+            if remaining > 0:
+                lines.append(f"\n<i>…and {remaining} more chapters.</i>")
+            return await edit_message(
+                status_msg,
+                "\n".join(lines),
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+            )
 
         if opts.chapter is not None:
             if not chapters or opts.chapter > len(chapters):

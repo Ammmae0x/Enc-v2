@@ -152,7 +152,6 @@ logging.basicConfig(
     ],
 )
 logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
-logging.getLogger("FastTelethon").setLevel(logging.INFO)
 no_verbose = [
     "telethon.client.updates",
     "telethon.client.users",

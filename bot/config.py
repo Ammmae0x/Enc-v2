@@ -124,7 +124,7 @@ class Config:
                 min(
                     16,
                     config(
-                        "MAX_CONCURRENT_TRANSMISSIONS", default=1, cast=int
+                        "MAX_CONCURRENT_TRANSMISSIONS", default=4, cast=int
                     ),
                 ),
             )
@@ -149,9 +149,9 @@ class Config:
             self.TELEGRAM_GETFILE_CONCURRENCY = max(
                 1,
                 min(
-                    3,
+                    8,
                     config(
-                        "TELEGRAM_GETFILE_CONCURRENCY", default=1, cast=int
+                        "TELEGRAM_GETFILE_CONCURRENCY", default=4, cast=int
                     ),
                 ),
             )

@@ -146,7 +146,15 @@ def _write_raw_store(
         "presets": custom,
         "deleted_builtins": sorted(deleted_builtins),
     }
-    atomic_write_text(store_path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    serialized = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    atomic_write_text(store_path, serialized)
+    if path is None or store_path == PRESETS_FILE:
+        try:
+            from bot.utils.db_utils import schedule_mongo_mirror
+
+            schedule_mongo_mirror(serialized.rstrip("\n"), "presets")
+        except Exception:
+            pass
 
 
 def load_presets(path: Optional[str] = None) -> dict[str, dict[str, Any]]:

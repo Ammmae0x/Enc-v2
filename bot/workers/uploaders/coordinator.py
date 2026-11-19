@@ -13,6 +13,7 @@ Guarantees:
   5. Immediate post-upload file cleanup after all selected destinations reach terminal state.
 """
 
+import asyncio
 import os
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -131,19 +132,66 @@ async def upload_to_all(
         f"file={os.path.basename(filepath)}"
     )
 
-    # Destination 1: Telegram direct upload
-    if "telegram" in targets:
+    want_tg = "telegram" in targets
+    want_turbo = "turbo" in targets
+
+    if want_tg and want_turbo:
+        from bot.utils.bot_utils import enc_canceller, u_cancelled
+
+        if _id and (enc_canceller().get(_id) or _id in u_cancelled()):
+            stage.telegram = UploadResult(
+                destination="telegram",
+                success=False,
+                state="CANCELLED",
+                error="Upload was cancelled",
+                retryable=False,
+            )
+            stage.turbo = UploadResult(
+                destination="turbo",
+                success=False,
+                state="CANCELLED",
+                error="Upload was cancelled",
+                retryable=False,
+            )
+        else:
+            tg_task = asyncio.create_task(
+                _upload_telegram(
+                    filepath, chat_id, reply_msg, thumb, caption, message, sender_id, _id
+                )
+            )
+            turbo_task = asyncio.create_task(_upload_turbo(filepath, title, _id))
+            done, pending = await asyncio.wait(
+                {tg_task, turbo_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if tg_task in done:
+                stage.telegram = tg_task.result()
+                if stage.telegram.state == "CANCELLED" and not turbo_task.done():
+                    LOGS.info("[coordinator] Telegram upload cancelled; cancelling concurrent TurboViPlay upload.")
+                    turbo_task.cancel()
+                    try:
+                        stage.turbo = await turbo_task
+                    except asyncio.CancelledError:
+                        stage.turbo = UploadResult(
+                            destination="turbo",
+                            success=False,
+                            state="CANCELLED",
+                            error="Upload was cancelled",
+                            retryable=False,
+                        )
+                else:
+                    stage.turbo = await turbo_task
+            else:
+                stage.turbo = turbo_task.result()
+                stage.telegram = await tg_task
+    elif want_tg:
         stage.telegram = await _upload_telegram(
             filepath, chat_id, reply_msg, thumb, caption, message, sender_id, _id
         )
-
-    # Destination 2: TurboViPlay direct Web Upload
-    if "turbo" in targets:
+    elif want_turbo:
         from bot.utils.bot_utils import enc_canceller, u_cancelled
 
-        prior_cancelled = bool(stage.telegram and stage.telegram.state == "CANCELLED")
         flag_cancelled = bool(_id and (enc_canceller().get(_id) or _id in u_cancelled()))
-        if prior_cancelled or flag_cancelled:
+        if flag_cancelled:
             LOGS.info("[coordinator] Skipping TurboViPlay upload because upload was cancelled.")
             stage.turbo = UploadResult(
                 destination="turbo",

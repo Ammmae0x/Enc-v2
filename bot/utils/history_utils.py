@@ -64,6 +64,7 @@ async def record_encode_history(
     output_bytes: int,
     elapsed_s: float,
     codec: str = "",
+    preset: str = "",
     remuxed: bool = False,
     fallback: bool = False,
     media_seconds: float = 0.0,
@@ -96,6 +97,7 @@ async def record_encode_history(
                 "dl_seconds": round(dl_s, 2),
                 "up_seconds": round(up_s, 2),
                 "codec": str(codec or ""),
+                "preset": str(preset or ""),
                 "remuxed": bool(remuxed),
                 "fallback": bool(fallback),
                 "timestamp": time.time(),
@@ -210,5 +212,246 @@ def format_history_report(limit: int = 10) -> str:
         )
 
     lines.append(expandable_quote("\n".join(rec_lines)))
-    lines.append("\n<i>(Use <code>/history clear</code> to reset the ledger.)</i>")
+    lines.append("\n<i>(Use <code>/history stats [7d|30d|all]</code> for analytics or <code>/history clear</code> to reset.)</i>")
     return "\n".join(lines)
+
+
+# ======================================================================
+# E-22: Rich Compression Analytics & Pillow Dark-Theme Chart
+# ======================================================================
+
+_WINDOW_SECONDS = {
+    "7d": 7 * 86400.0,
+    "30d": 30 * 86400.0,
+    "all": None,
+}
+
+
+def normalize_stats_window(window: str | None) -> str:
+    low = str(window or "all").strip().lower()
+    if low in ("7", "7d", "week", "w"):
+        return "7d"
+    if low in ("30", "30d", "month", "m"):
+        return "30d"
+    return "all"
+
+
+def compute_history_analytics(
+    window: str = "all",
+    *,
+    now_ts: float | None = None,
+) -> dict[str, Any]:
+    """Aggregate compression, throughput, per-preset breakdown, and best/worst records."""
+    win = normalize_stats_window(window)
+    hist = ensure_history_dict()
+    records = list(hist.get("records") or [])
+    cutoff_delta = _WINDOW_SECONDS[win]
+    ref_now = time.time() if now_ts is None else float(now_ts)
+
+    filtered: list[dict[str, Any]] = []
+    for rec in records:
+        if cutoff_delta is not None:
+            ts = _coerce_nonneg_float(rec.get("timestamp"))
+            if ts > 0 and (ref_now - ts) > cutoff_delta:
+                continue
+        filtered.append(rec)
+
+    total_in = sum(_coerce_nonneg_int(r.get("input_bytes")) for r in filtered)
+    total_out = sum(_coerce_nonneg_int(r.get("output_bytes")) for r in filtered)
+    total_enc_s = sum(_coerce_nonneg_float(r.get("encode_seconds")) for r in filtered)
+    total_med_s = sum(_coerce_nonneg_float(r.get("media_seconds")) for r in filtered)
+    saved_b = max(0, total_in - total_out)
+    saved_pct = ((total_in - total_out) / total_in) * 100.0 if total_in > 0 else 0.0
+    avg_speed_x = (total_med_s / total_enc_s) if (total_med_s > 0 and total_enc_s > 0) else 0.0
+
+    groups: dict[str, dict[str, Any]] = {}
+    best_rec = None
+    worst_rec = None
+    for r in filtered:
+        in_b = _coerce_nonneg_int(r.get("input_bytes"))
+        out_b = _coerce_nonneg_int(r.get("output_bytes"))
+        pct = ((in_b - out_b) / in_b) * 100.0 if in_b > 0 else float(r.get("saved_pct") or 0.0)
+        if best_rec is None or pct > best_rec["saved_pct"]:
+            best_rec = {"name": str(r.get("name") or "file"), "saved_pct": round(pct, 1), "in_b": in_b, "out_b": out_b}
+        if worst_rec is None or pct < worst_rec["saved_pct"]:
+            worst_rec = {"name": str(r.get("name") or "file"), "saved_pct": round(pct, 1), "in_b": in_b, "out_b": out_b}
+
+        grp_key = str(r.get("preset") or r.get("codec") or ("remux" if r.get("remuxed") else "default")).strip() or "default"
+        g = groups.setdefault(grp_key, {"label": grp_key, "count": 0, "in_bytes": 0, "out_bytes": 0})
+        g["count"] += 1
+        g["in_bytes"] += in_b
+        g["out_bytes"] += out_b
+
+    group_list = []
+    for g in groups.values():
+        g_in = g["in_bytes"]
+        g_out = g["out_bytes"]
+        g["saved_pct"] = round(((g_in - g_out) / g_in) * 100.0, 1) if g_in > 0 else 0.0
+        group_list.append(g)
+    group_list.sort(key=lambda x: x["in_bytes"], reverse=True)
+
+    return {
+        "window": win,
+        "count": len(filtered),
+        "records": filtered,
+        "total_in": total_in,
+        "total_out": total_out,
+        "saved_bytes": saved_b,
+        "saved_pct": round(saved_pct, 1),
+        "avg_encode_s": (total_enc_s / len(filtered)) if filtered else 0.0,
+        "avg_speed_x": round(avg_speed_x, 2),
+        "best": best_rec,
+        "worst": worst_rec,
+        "groups": group_list,
+    }
+
+
+def format_history_stats_report(window: str = "all", *, now_ts: float | None = None) -> tuple[str, list[list[Any]]]:
+    """Build rich HTML analytics card + interactive timeframe/chart buttons."""
+    from bot.utils.ui_utils import ui_button
+
+    win = normalize_stats_window(window)
+    st = compute_history_analytics(win, now_ts=now_ts)
+    win_lbl = {"7d": "Last 7 Days", "30d": "Last 30 Days", "all": "All Recorded"}[win]
+
+    tab_row = [
+        ui_button(
+            f"• {lbl} •" if k == win else lbl,
+            data=f"hst_w_{k}",
+            style="primary" if k == win else "default",
+        )
+        for k, lbl in (("7d", "7d"), ("30d", "30d"), ("all", "All"))
+    ]
+    buttons: list[list[Any]] = [tab_row]
+
+    if st["count"] <= 0:
+        html = (
+            f"<b>📈 Encode Analytics ({win_lbl})</b>\n\n"
+            f"<i>No completed encodes recorded in this timeframe.</i>"
+        )
+        return html, buttons
+
+    speed_txt = f"{st['avg_speed_x']:.2f}x" if st["avg_speed_x"] > 0 else "N/A"
+    lines = [
+        f"<b>📈 Encode Analytics — {win_lbl}</b>",
+        f"• <b>Jobs:</b> <code>{st['count']}</code> | <b>Avg Speed:</b> <code>{speed_txt}</code> | "
+        f"<b>Avg Time:</b> <code>{html_escape(time_formatter(st['avg_encode_s']))}</code>",
+        f"• <b>Volume:</b> <code>{html_escape(hbs(st['total_in']))} → {html_escape(hbs(st['total_out']))}</code>",
+        f"• <b>Net Saved:</b> <code>{html_escape(hbs(st['saved_bytes']))}</code> (<code>{st['saved_pct']:.1f}%</code>)",
+    ]
+    if st["best"]:
+        b = st["best"]
+        lines.append(
+            f"• <b>🏆 Best Saving:</b> <code>{html_escape(b['name'][:34])}</code> "
+            f"(<code>{b['saved_pct']:.1f}%</code>)"
+        )
+    if st["worst"] and st["count"] > 1:
+        w = st["worst"]
+        lines.append(
+            f"• <b>📉 Smallest Saving:</b> <code>{html_escape(w['name'][:34])}</code> "
+            f"(<code>{w['saved_pct']:.1f}%</code>)"
+        )
+
+    if st["groups"]:
+        grp_lines = []
+        for g in st["groups"][:8]:
+            grp_lines.append(
+                f"{g['label']:<12} | {g['count']:>3} jobs | "
+                f"{hbs(g['in_bytes'])} → {hbs(g['out_bytes'])} ({g['saved_pct']:.1f}%)"
+            )
+        lines.append("")
+        lines.append("<b>By Preset / Codec:</b>")
+        lines.append(expandable_quote("\n".join(grp_lines)))
+
+    buttons.append([ui_button("📊 Render Compression Chart", data=f"hst_chart_{win}", style="success")])
+    return "\n".join(lines), buttons
+
+
+def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | None = None) -> str:
+    """Render a dark-theme Pillow bar chart comparing Raw vs Encoded GB across presets or recent jobs."""
+    import os
+    from PIL import Image, ImageDraw, ImageFont
+
+    st = compute_history_analytics(window, now_ts=now_ts)
+    if st["count"] <= 0:
+        raise ValueError("No encode history records available for chart.")
+
+    # Choose per-group bars when >= 2 groups exist, else recent 8 individual jobs
+    bars: list[tuple[str, float, float]] = []
+    if len(st["groups"]) >= 2:
+        subtitle = "Raw vs Encoded Size (GB) by Preset / Codec"
+        for g in st["groups"][:8]:
+            bars.append((str(g["label"])[:14], g["in_bytes"] / (1024**3), g["out_bytes"] / (1024**3)))
+    else:
+        subtitle = "Raw vs Encoded Size (GB) — Recent Jobs"
+        for idx, r in enumerate(st["records"][-8:], start=1):
+            nm = str(r.get("name") or f"Job {idx}")
+            short = (nm[:12] + "…") if len(nm) > 13 else nm
+            bars.append((short, _coerce_nonneg_int(r.get("input_bytes")) / (1024**3), _coerce_nonneg_int(r.get("output_bytes")) / (1024**3)))
+
+    w, h = 960, 520
+    img = Image.new("RGB", (w, h), (18, 21, 28))
+    draw = ImageDraw.Draw(img)
+
+    def _font(sz: int):
+        for cand in (
+            "fonts/Imprima_Love.ttf",
+            "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        ):
+            if os.path.isfile(cand):
+                try:
+                    return ImageFont.truetype(cand, sz)
+                except Exception:
+                    pass
+        return ImageFont.load_default()
+
+    f_title = _font(22)
+    f_sub = _font(14)
+    f_lbl = _font(13)
+
+    # Header bar
+    draw.rectangle([0, 0, w, 74], fill=(26, 30, 42))
+    draw.line([(0, 74), (w, 74)], fill=(48, 56, 76), width=2)
+    draw.text((22, 14), f"Encode Analytics ({st['window'].upper()}) — {st['count']} Jobs", font=f_title, fill=(242, 245, 250))
+    draw.text(
+        (22, 44),
+        f"{subtitle}   |   Saved {hbs(st['saved_bytes'])} ({st['saved_pct']:.1f}%)",
+        font=f_sub,
+        fill=(158, 174, 200),
+    )
+
+    # Legend
+    draw.rectangle([w - 220, 22, w - 204, 36], fill=(92, 134, 214))
+    draw.text((w - 196, 21), "Raw GB", font=f_lbl, fill=(220, 228, 240))
+    draw.rectangle([w - 115, 22, w - 99, 36], fill=(54, 194, 132))
+    draw.text((w - 91, 21), "Encoded GB", font=f_lbl, fill=(220, 228, 240))
+
+    # Plot area
+    px1, py1, px2, py2 = 68, 102, w - 34, h - 72
+    max_val = max(max(a, b) for _, a, b in bars) if bars else 1.0
+    max_val = max(0.01, max_val * 1.15)
+
+    for step in range(5):
+        frac = step / 4.0
+        gy = int(py2 - frac * (py2 - py1))
+        draw.line([(px1, gy), (px2, gy)], fill=(36, 42, 56), width=1)
+        val_txt = f"{max_val * frac:.2f}" if max_val < 10 else f"{max_val * frac:.1f}"
+        draw.text((12, gy - 7), val_txt, font=f_lbl, fill=(138, 152, 176))
+
+    n = len(bars)
+    slot_w = (px2 - px1) / max(1, n)
+    bar_w = max(12, min(36, int(slot_w * 0.32)))
+
+    for idx, (lbl, raw_gb, enc_gb) in enumerate(bars):
+        cx = int(px1 + (idx + 0.5) * slot_w)
+        h_raw = max(2, int((raw_gb / max_val) * (py2 - py1)))
+        h_enc = max(2, int((enc_gb / max_val) * (py2 - py1)))
+
+        draw.rounded_rectangle([cx - bar_w - 3, py2 - h_raw, cx - 3, py2], radius=4, fill=(92, 134, 214))
+        draw.rounded_rectangle([cx + 3, py2 - h_enc, cx + bar_w + 3, py2], radius=4, fill=(54, 194, 132))
+        draw.text((cx - int(slot_w * 0.42), py2 + 12), lbl, font=f_lbl, fill=(215, 222, 235))
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
+    img.save(out_path, "PNG", optimize=True)
+    return out_path

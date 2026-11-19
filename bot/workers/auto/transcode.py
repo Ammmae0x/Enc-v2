@@ -967,8 +967,8 @@ async def execute_encode_with_fallback(
         encode, stdout, stderr = await _run_attempt(final_cmd, "Stall-retry encoder")
 
     hw_fallback_used = False
-    _watchdog_killed = bool(
-        getattr(encode, "_killed_by_watchdog", False)
+    _watchdog_killed = (
+        getattr(encode, "_killed_by_watchdog", False) is True
         or getattr(encode, "_stall_action", None) == "retry"
     )
     if (
@@ -1015,8 +1015,8 @@ async def execute_encode_with_fallback(
                 encode, stdout, stderr = await _run_attempt(sw_cmd, "Fallback encoder")
 
     oom_fallback_used = False
-    _watchdog_killed = bool(
-        getattr(encode, "_killed_by_watchdog", False)
+    _watchdog_killed = (
+        getattr(encode, "_killed_by_watchdog", False) is True
         or getattr(encode, "_stall_action", None) == "retry"
     )
     if (
@@ -2221,6 +2221,7 @@ async def thing():
                 input_bytes=org_s,
                 output_bytes=out_s,
                 elapsed_s=max(0.0, eet - _set),
+                preset=_job_preset_name or "",
                 remuxed=smart_remuxed,
                 fallback=bool(hw_fallback_used or oom_fallback_used),
                 media_seconds=float(input_duration or 0.0),

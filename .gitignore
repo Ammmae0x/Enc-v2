@@ -13,4 +13,8 @@ tele.session
 ffmpeg.txt
 .presets.json
 .window.txt
+.settings.json
+.watermark.json
+.job_journal.json
+.encode_history.pkl
 temp/

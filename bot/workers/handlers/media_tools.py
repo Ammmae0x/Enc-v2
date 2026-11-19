@@ -25,7 +25,13 @@ from bot.utils.bot_utils import (
 )
 from bot.utils.callback_protocol import extract_callback_identity, safe_callback_answer
 from bot.utils.db_utils import save2db, save2db2
-from bot.utils.history_utils import clear_encode_history, format_history_report
+from bot.utils.history_utils import (
+    clear_encode_history,
+    format_history_report,
+    format_history_stats_report,
+    normalize_stats_window,
+    render_history_chart,
+)
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
     edit_message,
@@ -1064,24 +1070,128 @@ async def tracks_callback(client, query):
 
 async def history_cmd(event, args, client):
     """
-    View completed encode statistics ledger and cumulative space saved.
+    View completed encode statistics ledger, analytics breakdown, and compression charts.
     Aliases: /history, /estats
     Arguments:
-      clear / reset   Clear stored encode history (owner only)
+      stats [7d|30d|all]   Rich compression & per-preset analytics + chart button
+      chart [7d|30d|all]   Render and send dark-theme Pillow compression bar chart
+      clear / reset        Clear stored encode history (owner only)
     """
     sender_id = _get_sender_id(event)
     if not user_is_allowed(sender_id):
         return await try_delete(event)
 
-    cleaned = (args or "").strip().casefold()
-    if cleaned in ("clear", "reset"):
+    raw_args = (args or "").strip()
+    parts = raw_args.split()
+    sub = parts[0].casefold() if parts else ""
+    win_arg = parts[1] if len(parts) > 1 else "all"
+
+    if sub in ("clear", "reset"):
         if not user_is_owner(sender_id):
             return await reply_message(event, "<b>🔒 Owner only!</b>", quote=True, parse_mode="html")
         await clear_encode_history()
         return await reply_message(event, "<b>🗑️ Encode history ledger cleared.</b>", quote=True, parse_mode="html")
 
+    if sub in ("stats", "analytics", "7d", "30d"):
+        win = normalize_stats_window(sub if sub in ("7d", "30d") else win_arg)
+        html, buttons = format_history_stats_report(window=win)
+        return await reply_message(
+            event,
+            html,
+            buttons=buttons,
+            quote=True,
+            parse_mode="html",
+            disable_preview=True,
+        )
+
+    if sub == "chart":
+        win = normalize_stats_window(win_arg)
+        chart_dir = safe_join_under("temp", f"hchart_{uuid.uuid4().hex[:8]}")
+        chart_path = os.path.join(chart_dir, f"history_chart_{win}.png")
+        try:
+            from bot.utils.tg_gate import normalize_parse_mode
+
+            await sync_to_async(render_history_chart, chart_path, win)
+            chat_id = extract_chat_id(event)
+            async with tg_gate.media_upload_slot():
+                await pyro.send_photo(
+                    chat_id=chat_id,
+                    photo=chart_path,
+                    caption=f"<b>📊 Encode Compression Chart ({win.upper()})</b>",
+                    parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                )
+        except ValueError as exc:
+            return await reply_message(event, f"<b>ℹ️ {html_escape(str(exc))}</b>", quote=True, parse_mode="html")
+        except Exception as exc:
+            await logger(exc)
+            return await reply_message(
+                event,
+                f"<b>❌ Chart render failed:</b> <code>{html_escape(str(exc))}</code>",
+                quote=True,
+                parse_mode="html",
+            )
+        finally:
+            shutil.rmtree(chart_dir, ignore_errors=True)
+        return
+
     report = format_history_report(limit=10)
-    return await reply_message(event, report, quote=True, parse_mode="html", disable_preview=True)
+    buttons = [[ui_button("📈 Analytics & Chart", data="hst_w_all", style="primary")]]
+    return await reply_message(
+        event,
+        report,
+        buttons=buttons,
+        quote=True,
+        parse_mode="html",
+        disable_preview=True,
+    )
+
+
+async def handle_history_stats_callback(client, query):
+    """Callback handler for `hst_*` analytics timeframe tabs and chart rendering."""
+    from bot.utils.tg_gate import normalize_parse_mode
+
+    user_id, chat_id, _, data = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    raw = str(data or "").strip()
+    if raw.startswith("hst_w_"):
+        win = normalize_stats_window(raw[len("hst_w_"):])
+        html, buttons = format_history_stats_report(window=win)
+        await safe_callback_answer(query, f"Showing {win.upper()} analytics")
+        await edit_message(
+            query,
+            html,
+            buttons=buttons,
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+            disable_preview=True,
+        )
+        return
+
+    if raw.startswith("hst_chart_"):
+        win = normalize_stats_window(raw[len("hst_chart_"):])
+        await safe_callback_answer(query, "Rendering chart…")
+        chart_dir = safe_join_under("temp", f"hchart_{uuid.uuid4().hex[:8]}")
+        chart_path = os.path.join(chart_dir, f"history_chart_{win}.png")
+        try:
+            await sync_to_async(render_history_chart, chart_path, win)
+            async with tg_gate.media_upload_slot():
+                await pyro.send_photo(
+                    chat_id=chat_id,
+                    photo=chart_path,
+                    caption=f"<b>📊 Encode Compression Chart ({win.upper()})</b>",
+                    parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                )
+        except Exception as exc:
+            await logger(exc)
+            await safe_callback_answer(query, f"Chart failed: {exc}", show_alert=True)
+        finally:
+            shutil.rmtree(chart_dir, ignore_errors=True)
+        return
+
+    await safe_callback_answer(query, "Unknown analytics action.")
 
 
 def _has_active_encode() -> bool:

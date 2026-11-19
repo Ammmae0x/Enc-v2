@@ -490,6 +490,15 @@ async def change(event, args, client):
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
     try:
+        do_check = False
+        raw_args = str(args or "").strip()
+        if raw_args.startswith("--check "):
+            do_check = True
+            args = raw_args[len("--check "):].strip()
+        elif raw_args.endswith(" --check"):
+            do_check = True
+            args = raw_args[: -len(" --check")].strip()
+
         if args.startswith("-2"):
             args = (args.split("-2", maxsplit=1)[1]).strip()
             file = ffmpeg_file2
@@ -509,6 +518,23 @@ async def change(event, args, client):
             file = ffmpeg_file
             db = "ffmpeg"
             s = str()
+
+        if args.startswith("--check "):
+            do_check = True
+            args = args[len("--check "):].strip()
+
+        if do_check:
+            from bot.utils.preset_utils import validate_ffmpeg_template
+
+            ok, elapsed_s, detail = await validate_ffmpeg_template(args)
+            if not ok:
+                return await reply_message(
+                    event,
+                    f"<b>❌ Dry-Run Validation Failed (<code>{elapsed_s:.2f}s</code>) — Not Saved</b>\n"
+                    f"<pre><code>{html_escape(detail)}</code></pre>",
+                    quote=True,
+                    parse_mode="html",
+                )
 
         atomic_write_text(file, str(args) + "\n")
 
@@ -1672,9 +1698,30 @@ async def preset_cmd(event, args, client):
             )
         name = parts[1]
         cmd_txt = parts[2].strip() if len(parts) >= 3 else ""
+        do_check = False
+        if name == "--check":
+            do_check = True
+            sub_p = cmd_txt.split(maxsplit=1)
+            name = sub_p[0] if sub_p else ""
+            cmd_txt = sub_p[1].strip() if len(sub_p) > 1 else ""
+        elif cmd_txt.startswith("--check "):
+            do_check = True
+            cmd_txt = cmd_txt[len("--check "):].strip()
         if not cmd_txt and getattr(event, "is_reply", False):
             rep = await event.get_reply_message()
             cmd_txt = (getattr(rep, "text", None) or getattr(rep, "raw_text", None) or "").strip()
+        if do_check:
+            from bot.utils.preset_utils import validate_ffmpeg_template
+
+            ok, elapsed_s, detail = await validate_ffmpeg_template(cmd_txt)
+            if not ok:
+                return await reply_message(
+                    event,
+                    f"<b>❌ Preset Dry-Run Failed (<code>{elapsed_s:.2f}s</code>) — Not Saved</b>\n"
+                    f"<pre><code>{html_escape(detail)}</code></pre>",
+                    quote=True,
+                    parse_mode="html",
+                )
         try:
             saved = save_preset(name, cmd_txt)
         except ValueError as exc:
@@ -2030,3 +2077,55 @@ async def watermark_cmd(event, args, client=None):
         quote=True,
         parse_mode="html",
     )
+
+
+async def testcmd_cmd(event, args, client=None):
+    """Dry-run validate an FFmpeg template against a 0.5s synthetic lavfi clip (`/testcmd`).
+
+    Usage:
+      `/testcmd` -> test current active `ffmpeg.txt`
+      `/testcmd <preset_name>` -> test a saved preset
+      `/testcmd <ffmpeg ... {} ... {}>` -> test an inline command (or reply to one)
+    """
+    if not user_is_allowed(event.sender_id):
+        return await try_delete(event)
+
+    from bot.utils.preset_utils import get_active_ffmpeg_command, validate_ffmpeg_template
+
+    raw = str(args or "").strip()
+    if not raw and getattr(event, "is_reply", False):
+        rep = await event.get_reply_message()
+        raw = (getattr(rep, "text", None) or getattr(rep, "raw_text", None) or "").strip()
+
+    label = "Inline Command"
+    if not raw:
+        raw = get_active_ffmpeg_command()
+        label = "Active ffmpeg.txt"
+    elif " " not in raw:
+        pre = get_preset(raw)
+        if pre and pre.get("command"):
+            label = f"Preset '{pre['name']}'"
+            raw = pre["command"]
+
+    status = await reply_message(
+        event,
+        f"<b>🧪 Dry-Running <code>{html_escape(label)}</code></b> against 0.5s synthetic clip…",
+        quote=True,
+        parse_mode="html",
+    )
+    ok, elapsed_s, detail = await validate_ffmpeg_template(raw)
+    if ok:
+        out_html = (
+            f"<b>✅ FFmpeg Dry-Run Passed</b> (<code>{html_escape(label)}</code>)\n"
+            f"• <code>{html_escape(detail)}</code>\n"
+            f"<pre><code>{html_escape(raw[:700])}</code></pre>"
+        )
+    else:
+        out_html = (
+            f"<b>❌ FFmpeg Dry-Run Failed</b> (<code>{html_escape(label)}</code> · <code>{elapsed_s:.2f}s</code>)\n"
+            f"<pre><code>{html_escape(detail)}</code></pre>"
+        )
+    if status:
+        await edit_message(status, out_html, force=True, min_interval=0.0, parse_mode="html")
+    else:
+        await reply_message(event, out_html, quote=True, parse_mode="html")

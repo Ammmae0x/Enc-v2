@@ -113,6 +113,7 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `AUTO_SAMPLE_MIN_DURATION` | int | `90` | Minimum video duration (seconds) required to trigger `AUTO_SAMPLE` (shorter videos skip cleanly) |
 | `AUTO_SAMPLE_ARGS` | str | `-res 720 -q 26` | Style/quality flags (`-res`, `-q`, `-mute`, `-fast`, `-nostamp`) passed to smart auto-sample generation |
 | `AUTO_SHEET` | bool | `False` | Auto-generate & upload a `4x4` tiled contact sheet photo after completed encodes |
+| `AUTO_SPLIT_2GB` | bool | `True` | Automatically split Telegram uploads > `1.95 GiB` into lossless keyframe-aligned parts (Turbo still receives full file) |
 | `STALL_TIMEOUT_SEC` | int | `300` | Alert with Retry/Skip/Snooze buttons if active FFmpeg has zero CPU/output progress for N seconds (`0` disables) |
 | `HW_SW_FALLBACK` | bool | `True` | Auto-retry with software encoder (`libx265`/`libx264`/`libsvtav1`) if HW encoder fails at startup (`0` frames) |
 | `SMART_REMUX_IF_MATCH` | bool | `False` | Opt-in: swap `-c:v` to `copy` if input matches target codec and no video filters apply |
@@ -155,8 +156,8 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `QBIT_TIMEOUT` | int | 20 | qBittorrent connection timeout |
 | `TG_DL_CLIENT` | str | `wzgram` | Telegram download client (`wzgram`/`pyrogram`/`telethon`) |
 | `TG_UL_CLIENT` | str | `wzgram` | Telegram upload client (`wzgram`/`pyrogram`/`telethon`) |
-| `MAX_CONCURRENT_TRANSMISSIONS` | int | `1` | Maximum concurrent chunk transmissions for client MTProto transfers |
-| `TELEGRAM_GETFILE_CONCURRENCY` | int | `1` | Low-level upload.GetFile RPC transmission concurrency (allowed: 1-3) |
+| `MAX_CONCURRENT_TRANSMISSIONS` | int | `4` | Maximum concurrent chunk transmissions for client MTProto transfers (allowed: 1-16) |
+| `TELEGRAM_GETFILE_CONCURRENCY` | int | `4` | Low-level upload.GetFile RPC transmission concurrency (allowed: 1-8; >=4 with 0.0 interval runs unthrottled) |
 | `TELEGRAM_GETFILE_MIN_INTERVAL` | float | `0.0` | Minimum spacing interval between successive GetFile RPCs in seconds |
 | `TELEGRAM_DOWNLOAD_CONCURRENCY` | int | `2` | Bounded file-level simultaneous download tasks (allowed: 1-10) |
 | `TELEGRAM_UPLOAD_CONCURRENCY` | int | `2` | Bounded file-level simultaneous upload tasks (allowed: 1-10) |
@@ -310,7 +311,7 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | `/qbleech` | `/ql` | Queue magnet/torrent via qBittorrent |
 | `/select` | `/s` | Select files in an active batch preview |
 | `/list` | `!list` | List all files and indices inside a magnet/torrent |
-| `/queue` | `!queue` | List queue (with Queue ETA & Finish Clock) or edit (`-e`), promote (`-f`), parse (`-p`), dry-run (`-dry`) |
+| `/queue` | `!queue` | List queue (with Queue ETA, Finish Clock & `[🛠 Manage Queue]` inline manager) or edit (`-e`), promote (`-f`), parse (`-p`), dry-run (`-dry`) |
 | `/top` | `!top` | Promote pending queue index `N` to run next (pos 1) |
 | `/sortq` | `!sortq` | Sort pending queue items (`size\|dur\|name [asc\|desc]`), preserving active slot 0 |
 | `/move` | `!move` | Move pending item from slot `a` to slot `b` (`/move 3 1`) |
@@ -332,7 +333,7 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | `/trim` | — | Cut time range (`/trim 01:24 03:50 [-enc]`) or chapter (`/trim -ch N`, `-chapters`) |
 | `/split` | — | Split video by minutes (`-m 10`) or chapters (`-ch`) and upload sequentially |
 | `/tracks` | — | Interactive stream inspector (`ffprobe`), track toggle buttons, instant remux & per-job `-map` override |
-| `/history` | `/estats` | View completed encode ledger, cumulative GB saved & recent 10 encodes (`/history clear` to reset) |
+| `/history` | `/estats` | View completed encode ledger, `/history stats [7d\|30d\|all]` analytics, `/history chart` Pillow graph, or `clear` |
 | `/download` | `/dl`, `!download`, `!dl` | Download replied file or link to workspace |
 | `/upload` | `/ul`, `!upload`, `!ul` | Upload local file/folder or remote link to Telegram |
 | `/rename` | `/rn`, `!rename`, `!rn` | Download, parse/rename filename & caption, and re-upload |
@@ -344,9 +345,13 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 
 | Command | Aliases | Description |
 |---------|---------|-------------|
-| `/preset` | — | Manage named FFmpeg presets (`save`, `load`, `del`), inline switcher, and `-pre <name>` job flag |
+| `/settings` | — | Interactive tabbed live Control Panel (Pipeline, Media, Uploads, Guards) persisted in `.settings.json` |
+| `/preset` | — | Manage named FFmpeg presets (`save [--check]`, `load`, `del`), inline switcher, `-pre <name>` & `-target tg2g\|500M` job flags |
+| `/testcmd` | — | Dry-run validate an FFmpeg template/preset against a 0.5s synthetic lavfi clip before saving |
+| `/spoiler` | — | Toggle Spoiler Privacy Mode across videos, galleries, contact sheets (photo) & samples (`on\|off\|status`, or per-job `-spoiler`) |
+| `/wm` | — | Configure optional text or PNG logo watermark overlay (`text\|set\|pos\|opacity\|on\|off\|clear`, or per-job `-wm`) |
 | `/get` | — | Display active FFmpeg encoding preset (`-2`, `-3`, `-4` for multi-pass) with `copy_text` button |
-| `/set` | — | Set custom FFmpeg encoding command (`-2`..`-4` for multi-pass) |
+| `/set` | — | Set custom FFmpeg encoding command (`-2`..`-4` for multi-pass; add `--check` to dry-run validate before saving) |
 | `/reset` | — | Reset active FFmpeg command back to env default |
 | `/mget` | — | View currently configured post-encode `mux_args` with `copy_text` button |
 | `/mset` | — | Set custom post-encode muxing args, or `/mset reset` to reset/unset (no `/mreset` command exists) |

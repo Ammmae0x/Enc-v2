@@ -375,3 +375,114 @@ def build_presets_view(
         ]
     )
     return "\n".join(lines), buttons
+
+
+async def validate_ffmpeg_template(
+    cmd_str: str,
+    *,
+    timeout_s: float = 12.0,
+) -> tuple[bool, float, str]:
+    """Dry-run an FFmpeg command template against a 0.5s synthetic lavfi clip before saving.
+
+    Returns `(ok, elapsed_seconds, summary_or_error)`.
+    """
+    import tempfile
+    from bot.utils.sample_utils import run_subprocess_exec
+
+    raw = str(cmd_str or "").strip()
+    if not raw:
+        return False, 0.0, "Command template is empty."
+
+    try:
+        tokens = shlex.split(raw, posix=True)
+    except ValueError as exc:
+        return False, 0.0, f"Shell quoting syntax error: {exc}"
+
+    if not tokens:
+        return False, 0.0, "Command template is empty."
+
+    exe = os.path.basename(tokens[0]).lower()
+    if exe not in ("ffmpeg", "ffmpeg.exe"):
+        return False, 0.0, f"Dry-run validator supports direct `ffmpeg` templates only (got `{tokens[0]}`)."
+
+    if "{}" not in raw:
+        return False, 0.0, "Template must include `{}` placeholders for input and output files."
+
+    t0 = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="enc_testcmd_") as td:
+        test_in = os.path.join(td, "synthetic_in.mkv")
+        test_out = os.path.join(td, "synthetic_out.mkv")
+
+        gen_argv = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=24:duration=0.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=0.5",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
+            test_in,
+        ]
+        g_rc, _, g_err = await run_subprocess_exec(gen_argv, timeout=min(8.0, timeout_s))
+        if g_rc != 0 or not os.path.isfile(test_in):
+            return False, round(time.monotonic() - t0, 2), f"Synthetic test-input generation failed: {g_err.strip()[:220]}"
+
+        replaced: list[str] = []
+        placeholder_idx = 0
+        for tok in tokens:
+            if "{}" in tok:
+                if placeholder_idx == 0:
+                    replaced.append(tok.replace("{}", test_in, 1))
+                elif placeholder_idx == 1:
+                    replaced.append(tok.replace("{}", test_out, 1))
+                else:
+                    replaced.append(tok.replace("{}", "TestMetadata", 1))
+                placeholder_idx += 1
+            else:
+                replaced.append(tok)
+
+        if "-y" not in replaced:
+            replaced.append("-y")
+
+        t_run = time.monotonic()
+        rc, _, err_txt = await run_subprocess_exec(replaced, timeout=timeout_s)
+        elapsed = round(time.monotonic() - t_run, 2)
+        if rc == 0 and os.path.isfile(test_out) and os.path.getsize(test_out) > 0:
+            summary = summarize_preset_command(raw)
+            return True, elapsed, f"Validated in {elapsed:.2f}s ({summary})"
+
+        err_lines = [ln.strip() for ln in (err_txt or "").splitlines() if ln.strip()]
+        reason = next(
+            (
+                ln
+                for ln in reversed(err_lines)
+                if any(
+                    kw in ln.lower()
+                    for kw in (
+                        "error",
+                        "unknown",
+                        "invalid",
+                        "unrecognized",
+                        "not found",
+                        "no such",
+                        "failed",
+                        "unable",
+                        "cannot",
+                    )
+                )
+            ),
+            err_lines[-1] if err_lines else f"FFmpeg exited with code {rc}",
+        )
+        return False, elapsed, reason[:320]

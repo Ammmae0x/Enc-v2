@@ -407,7 +407,7 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
             f"• <code>/trim{s}</code> — Cut time range or <code>-ch</code> chapter (<code>-enc</code> optional)\n"
             f"• <code>/split{s}</code> — Split video by <code>-m</code> minutes or <code>-ch</code> chapters\n"
             f"• <code>/tracks{s}</code> — Interactive stream picker, remux &amp; per-job <code>-map</code>\n"
-            f"• <code>/history{s}</code> (<code>/estats{s}</code>) — View completed encode ledger &amp; GB saved\n"
+            f"• <code>/history{s}</code> (<code>/estats{s}</code>) — Completed encode ledger, <code>stats [7d|30d|all]</code> &amp; charts\n"
             f"• <code>/download{s}</code> (<code>/dl{s}</code>) — Download file or link to workspace\n"
             f"• <code>/upload{s}</code> (<code>/ul{s}</code>) — Upload local file/folder or URL\n"
             f"• <code>/rename{s}</code> (<code>/rn{s}</code>) — Download, parse/rename &amp; upload\n"
@@ -417,9 +417,13 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
         ),
         "config": (
             "<b>⚙️ Presets, Filters &amp; Naming Commands</b>\n\n"
-            f"• <code>/preset{s}</code> — Interactive named encoding preset switcher (use <code>-pre &lt;name&gt;</code> on jobs)\n"
+            f"• <code>/settings{s}</code> — Interactive live Control Panel (Pipeline, Media, Uploads, Guards)\n"
+            f"• <code>/preset{s}</code> — Interactive named encoding preset switcher (<code>--check</code>, <code>-pre &lt;name&gt;</code>)\n"
+            f"• <code>/testcmd{s}</code> — Dry-run validate an FFmpeg command against a 0.5s synthetic clip\n"
+            f"• <code>/spoiler{s}</code> — Toggle Spoiler Privacy Mode across videos, galleries, sheets &amp; samples (or <code>-spoiler</code>)\n"
+            f"• <code>/wm{s}</code> — Configure optional text/PNG watermark overlay (<code>text|set|pos|opacity|on|off</code>, or <code>-wm</code>)\n"
             f"• <code>/get{s}</code> — Show &amp; copy active <code>ffmpeg</code> CLI params (<code>-2</code>..<code>-4</code>)\n"
-            f"• <code>/set{s}</code> — Set active encoding command (<code>-2</code>..<code>-4</code>)\n"
+            f"• <code>/set{s}</code> — Set active encoding command (<code>-2</code>..<code>-4</code>, <code>--check</code> dry-run)\n"
             f"• <code>/reset{s}</code> — Reset <code>ffmpeg</code> command back to env default\n"
             f"• <code>/mget{s}</code> — Show &amp; copy current default post-encode mux args\n"
             f"• <code>/mset{s}</code> — Set or reset (<code>reset</code>) default mux args\n"
@@ -453,7 +457,7 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
             "<b>📋 All Commands (Categorized)</b>\n\n"
             f"<b>🎬 Queue &amp; Encode:</b>\n<code>add{s}</code> (<code>releech</code>), <code>leech{s}</code> (<code>l</code>), <code>qbleech{s}</code> (<code>ql</code>), <code>select{s}</code> (<code>s</code>), <code>list{s}</code>, <code>queue{s}</code> (<code>-dry</code>), <code>top{s}</code>, <code>sortq{s}</code>, <code>move{s}</code>, <code>batch{s}</code> (<code>gb</code>), <code>pause{s}</code> (<code>lock</code>), <code>failed{s}</code>, <code>clear{s}</code>, <code>clean{s}</code> (<code>cancelall</code>)\n\n"
             f"<b>✂️ Media Tools:</b>\n<code>sample{s}</code> (<code>highlights</code>, <code>hl</code>), <code>sheet{s}</code>, <code>crftest{s}</code>, <code>trim{s}</code>, <code>split{s}</code>, <code>tracks{s}</code>, <code>history{s}</code> (<code>estats</code>), <code>download{s}</code> (<code>dl</code>), <code>upload{s}</code> (<code>ul</code>), <code>rename{s}</code> (<code>rn</code>), <code>mux{s}</code>, <code>mediainfo{s}</code> (<code>m</code>), <code>forward{s}</code> (<code>fforward</code>)\n\n"
-            f"<b>⚙️ Presets &amp; Filters:</b>\n<code>preset{s}</code>, <code>get{s}</code>, <code>set{s}</code>, <code>reset{s}</code>, <code>mget{s}</code>, <code>mset{s}</code> (<code>reset</code>), <code>setrename{s}</code>, <code>name{s}</code>, <code>vname{s}</code>, <code>delname{s}</code>, <code>filter{s}</code>, <code>vfilter{s}</code>, <code>delfilter{s}</code>, <code>parse{s}</code>, <code>showthumb{s}</code>\n\n"
+            f"<b>⚙️ Presets &amp; Filters:</b>\n<code>settings{s}</code>, <code>preset{s}</code>, <code>testcmd{s}</code>, <code>spoiler{s}</code>, <code>wm{s}</code>, <code>get{s}</code>, <code>set{s}</code>, <code>reset{s}</code>, <code>mget{s}</code>, <code>mset{s}</code> (<code>reset</code>), <code>setrename{s}</code>, <code>name{s}</code>, <code>vname{s}</code>, <code>delname{s}</code>, <code>filter{s}</code>, <code>vfilter{s}</code>, <code>delfilter{s}</code>, <code>parse{s}</code>, <code>showthumb{s}</code>\n\n"
             f"<b>📡 RSS &amp; Admin:</b>\n<code>rss{s}</code>, <code>anime{s}</code>, <code>airing{s}</code>, <code>start{s}</code>, <code>help{s}</code>, <code>ping{s}</code>, <code>status{s}</code>, <code>disk{s}</code>, <code>quiet{s}</code>, <code>window{s}</code>, <code>v{s}</code>, <code>groupenc{s}</code>, <code>permit{s}</code>, <code>unpermit{s}</code>, <code>logs{s}</code>, <code>restart{s}</code>, <code>update{s}</code>, <code>nuke{s}</code>"
         )
     else:

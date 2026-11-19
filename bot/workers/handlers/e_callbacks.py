@@ -1038,6 +1038,14 @@ async def queue_manage_callback(client, query):
 
 
 @wrap_callback_handler
+async def history_stats_callback(client, query):
+    """Handle `hst_*` /history stats timeframe tabs and chart rendering."""
+    from bot.workers.handlers.media_tools import handle_history_stats_callback
+
+    await handle_history_stats_callback(client, query)
+
+
+@wrap_callback_handler
 async def noop_callback(client, query):
     user_id, chat_id, msg_id, _ = extract_callback_identity(query)
     LOGS.warning(
@@ -1121,6 +1129,8 @@ def _resolve_callback_handler(data: str):
         return settings_panel_callback
     if data.startswith("qm_"):
         return queue_manage_callback
+    if data.startswith("hst_"):
+        return history_stats_callback
     if data == "noop":
         return noop_callback
     return None
@@ -1194,6 +1204,7 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(confirm_no_callback, filters=regex(r"^cfmn_")), group=0)
     client.add_handler(CallbackQueryHandler(settings_panel_callback, filters=regex(r"^cfg_")), group=0)
     client.add_handler(CallbackQueryHandler(queue_manage_callback, filters=regex(r"^qm_")), group=0)
+    client.add_handler(CallbackQueryHandler(history_stats_callback, filters=regex(r"^hst_")), group=0)
     client.add_handler(CallbackQueryHandler(noop_callback, filters=regex(r"^noop$")), group=0)
     client.add_handler(CallbackQueryHandler(overflow_callback_router, filters=regex(r"^cbo_")), group=0)
 
@@ -1205,7 +1216,7 @@ def get_callback_registry():
     client_name = f"{getattr(type(pyro), '__module__', 'pyrogram')}.{getattr(type(pyro), '__name__', 'Client')} (pyro)"
     return {
         "authoritative_client": client_name,
-        "callback_handlers": 31,
+        "callback_handlers": 32,
         "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume", "stl_"],
         "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
         "upload_handlers": ["cancel_upload"],
@@ -1213,7 +1224,7 @@ def get_callback_registry():
         "navigation_handlers": ["ihelp", "icommands", "icmd_", "beck"],
         "queue_handlers": ["status", "qm_"],
         "batch_handlers": ["preview"],
-        "media_tool_handlers": ["crfa_", "crfd", "trk_"],
+        "media_tool_handlers": ["crfa_", "crfd", "trk_", "hst_"],
         "power_handlers": ["dsk_", "fail_", "pre_", "cfg_"],
         "confirm_handlers": ["cfmy_", "cfmn_"],
         "utility_handlers": ["cbo_", "noop"],

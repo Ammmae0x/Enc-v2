@@ -54,11 +54,15 @@ from .workers.handlers.manage import (
     rss_handler,
     save_thumb,
     set_mux_args,
+    spoiler_cmd,
+    testcmd_cmd,
     update2,
     v_auto_rename,
     version2,
     vfilter,
+    watermark_cmd,
 )
+from .workers.handlers.settings import settings_cmd
 from .workers.handlers.queue import (
     addqueue,
     clearqueue,
@@ -401,6 +405,26 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["sheet"])))
 async def _(e):
     await event_handler(e, sheet_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["settings"])))
+async def _(e):
+    await event_handler(e, settings_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["spoiler"])))
+async def _(e):
+    await event_handler(e, spoiler_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["wm"])))
+async def _(e):
+    await event_handler(e, watermark_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["testcmd"])))
+async def _(e):
+    await event_handler(e, testcmd_cmd, pyro)
 
 
 

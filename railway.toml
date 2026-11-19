@@ -1,0 +1,16 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+watchPatterns = [
+  "bot/**",
+  "fonts/**",
+  "filters/**",
+  "Dockerfile",
+  "requirements.txt",
+  "run.sh",
+  "version.txt",
+]
+
+[deploy]
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5

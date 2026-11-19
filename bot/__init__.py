@@ -63,8 +63,15 @@ from telethon import Button, TelegramClient, errors, events, functions, types
 from telethon.sessions import StringSession
 from telethon.utils import pack_bot_file_id
 
-aria2p = importlib.import_module("aria" + "2p")
-qbClient = importlib.import_module("qbittor" + "rentapi").Client
+try:
+    import aria2p
+except ImportError:
+    aria2p = None
+
+try:
+    from qbittorrentapi import Client as qbClient
+except ImportError:
+    qbClient = None
 
 from .config import _bot, conf
 from bot.utils.persistence_compat import patch_str_compat

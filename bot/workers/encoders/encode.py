@@ -2,6 +2,7 @@ import asyncio
 import os
 import re
 import shlex
+import shutil
 import signal
 import time
 import uuid
@@ -1010,6 +1011,62 @@ class StderrProgressParser:
         return updated
 
 
+def _resolve_ffmpeg_nice(nice_level: Optional[int] = None) -> int:
+    """Resolve effective POSIX nice increment (0..19); returns 0 on Windows or when disabled."""
+    if os.name == "nt":
+        return 0
+    raw = (
+        nice_level
+        if nice_level is not None
+        else getattr(_bot, "ffmpeg_nice", getattr(conf, "FFMPEG_NICE", 10))
+    )
+    try:
+        val = int(raw or 0)
+    except (ValueError, TypeError):
+        return 0
+    return max(0, min(19, val))
+
+
+def apply_ffmpeg_nice_args(
+    args: List[str],
+    nice_level: Optional[int] = None,
+) -> List[str]:
+    """Prefix argv with `nice -n <val>` on POSIX so FFmpeg yields CPU politely.
+
+    No-op on Windows (`os.name == 'nt'`), when `nice_level <= 0`, when `nice` is
+    unavailable on PATH, or when argv already starts with `nice`.
+    """
+    out = [str(a) for a in args]
+    if not out:
+        return out
+    level = _resolve_ffmpeg_nice(nice_level)
+    if level <= 0:
+        return out
+    if os.path.basename(out[0]).lower() == "nice":
+        return out
+    if not shutil.which("nice"):
+        return out
+    return ["nice", "-n", str(level), *out]
+
+
+def apply_ffmpeg_nice_command(
+    cmd: str,
+    nice_level: Optional[int] = None,
+) -> str:
+    """Prefix shell-string FFmpeg command with `nice -n <val>` on POSIX when enabled."""
+    raw = str(cmd or "").strip()
+    if not raw:
+        return raw
+    level = _resolve_ffmpeg_nice(nice_level)
+    if level <= 0:
+        return raw
+    if re.match(r"^(?:/usr/bin/|/bin/)?nice\b", raw):
+        return raw
+    if not shutil.which("nice"):
+        return raw
+    return f"nice -n {level} {raw}"
+
+
 class Encoder:
     def __init__(
         self,
@@ -1137,10 +1194,11 @@ class Encoder:
         if isinstance(cmd, (list, tuple)):
             actual_args = prepare_ffmpeg_args(cmd)
             progress_injected = "-progress" in actual_args
+            exec_args = apply_ffmpeg_nice_args(actual_args)
             LOGS.debug(f"[Encoder] START raw_cmd: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
-            LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(actual_args)} progress_injected={progress_injected}")
+            LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(exec_args)} progress_injected={progress_injected}")
             process = await asyncio.create_subprocess_exec(
-                *[str(a) for a in actual_args],
+                *[str(a) for a in exec_args],
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -1149,11 +1207,12 @@ class Encoder:
         else:
             actual_cmd = prepare_ffmpeg_command(cmd)
             progress_injected = "-progress" in actual_cmd
+            exec_cmd = apply_ffmpeg_nice_command(actual_cmd)
             LOGS.debug(f"[Encoder] START raw_cmd: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
-            LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(actual_cmd)} progress_injected={progress_injected}")
+            LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(exec_cmd)} progress_injected={progress_injected}")
 
             process = await asyncio.create_subprocess_shell(
-                actual_cmd,
+                exec_cmd,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

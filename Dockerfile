@@ -1,33 +1,46 @@
-# Base Image 
+# Base Image
 FROM fedora:40
 
-# 1. Setup
-RUN mkdir -p /bot && chmod 777 /bot
+# 1. Runtime workspace & clean non-TTY environment
+ENV TZ=Africa/Cairo \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN mkdir -p /bot && chmod 0755 /bot
 WORKDIR /bot
-ENV DEBIAN_FRONTEND=noninteractive
-ENV TZ=Africa/Cairo
-ENV TERM=xterm
 
-# 2. Install runtime dependencies
+# 2. Install minimal deterministic runtime dependencies
 RUN dnf -qq -y update && \
-    dnf -qq -y install git bash xz wget curl pv jq python3-pip mediainfo psmisc procps-ng gcc python3-devel && \
-    python3 -m pip install --upgrade pip setuptools
+    dnf -qq -y install \
+        bash \
+        curl \
+        gcc \
+        mediainfo \
+        procps-ng \
+        python3-devel \
+        python3-pip \
+        tar \
+        wget \
+        xz && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf
 
-# 3. Install ffmpeg
+# 3. Install static FFmpeg release matching container architecture
 RUN arch=$(arch | sed s/aarch64/arm64/ | sed s/x86_64/64/) && \
-    wget -q https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux${arch}-gpl.tar.xz && \
-    tar -xf ffmpeg-master-latest-linux${arch}-gpl.tar.xz && \
-    cp ffmpeg-master-latest-linux${arch}-gpl/bin/* /usr/bin/ && \
-    rm -rf ffmpeg-master-latest-linux${arch}-gpl*
+    curl -fsSL -o /tmp/ffmpeg.tar.xz \
+        "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux${arch}-gpl.tar.xz" && \
+    tar -xf /tmp/ffmpeg.tar.xz -C /tmp && \
+    cp /tmp/ffmpeg-master-latest-linux${arch}-gpl/bin/* /usr/local/bin/ && \
+    rm -rf /tmp/ffmpeg.tar.xz /tmp/ffmpeg-master-latest-linux${arch}-gpl*
 
-# 4. Copy project
+# 4. Install Python dependencies (layer-cached cleanly before copying app code)
+COPY requirements.txt .
+RUN python3 -m pip install --no-cache-dir --upgrade pip setuptools && \
+    python3 -m pip install --no-cache-dir -r requirements.txt
+
+# 5. Copy application source (filtered by .dockerignore)
 COPY . .
+RUN sed -i 's/\r$//' /bot/run.sh && chmod 0755 /bot/run.sh
 
-# 5. Install requirements (لازم تتأكد بنفسك إنها مفيهاش a_r_i_a_2)
-RUN pip3 install -r requirements.txt && pip3 install a"ria"2p qbittor"rent"-api
-
-# 6. Cleanup
-RUN dnf clean all
-
-# 7. Run
-CMD ["bash","run.sh"]
+# 6. Start bot cleanly (exec preserves PID 1 signal handling)
+CMD ["bash", "run.sh"]

@@ -1,0 +1,62 @@
+# Version control & editor artifacts
+.git
+.gitignore
+.github/
+.vscode/
+.idea/
+
+# Tests, docs, and local scripts
+tests/
+scripts/
+*.md
+LICENSE
+AUDIT_REPORT.md
+IMPLEMENTATION_PLAN.md
+
+# Secrets, local env & sessions
+.env
+.env.*
+*.session
+*.session-journal
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.freebuff/
+
+# Runtime logs, databases & mutable state dotfiles
+*.log
+Logs.txt
+Logs.txt.*
+*.pkl
+*.bak
+.presets.json
+.window.txt
+.settings.json
+.watermark.json
+.job_journal.json
+ffmpeg.txt
+ffmpeg2.txt
+ffmpeg3.txt
+ffmpeg4.txt
+mux.txt
+filter.txt
+NO_PARSE
+NO_CAPTION
+
+# Media workspaces & temp directories
+downloads/
+encode/
+mux/
+temp/
+minfo/
+dump/
+screenshots/
+
+# Platform deploy config
+railway.toml
+railway.json

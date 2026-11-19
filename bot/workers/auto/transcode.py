@@ -2864,4 +2864,12 @@ async def thing():
             _digest_chat = queue_id[0] if isinstance(queue_id, tuple) and queue_id else None
             if _digest_chat is not None:
                 await _maybe_send_quiet_digest(_digest_chat)
-        await asyncio.sleep(5 if tg_gate.is_flooded() else 1)
+        _base_sleep = 5.0 if tg_gate.is_flooded() else 1.0
+        _cooldown_s = float(
+            getattr(_bot, "inter_job_cooldown_sec", getattr(conf, "INTER_JOB_COOLDOWN_SEC", 0.0)) or 0.0
+        )
+        if _cooldown_s > _base_sleep and (download_ready or encode is not None) and bool(get_queue()):
+            LOGS.info(f"[thing] Polite inter-job cooldown: sleeping {_cooldown_s:.0f}s before next queued job…")
+            await asyncio.sleep(_cooldown_s)
+        else:
+            await asyncio.sleep(_base_sleep)

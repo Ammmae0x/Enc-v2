@@ -58,6 +58,8 @@ def rm_leech_file(*gids):
 
 
 def get_qbclient(temp=False):
+    if qbClient is None:
+        raise RuntimeError("qbittorrent-api is not installed in this environment.")
     port = conf.QBIT_PORT if not temp else conf.QBIT_PORT2
     return qbClient(
         host="localhost",

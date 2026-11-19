@@ -115,6 +115,8 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `AUTO_SHEET` | bool | `False` | Auto-generate & upload a `4x4` tiled contact sheet photo after completed encodes |
 | `AUTO_SPLIT_2GB` | bool | `True` | Automatically split Telegram uploads > `1.95 GiB` into lossless keyframe-aligned parts (Turbo still receives full file) |
 | `STALL_TIMEOUT_SEC` | int | `300` | Alert with Retry/Skip/Snooze buttons if active FFmpeg has zero CPU/output progress for N seconds (`0` disables) |
+| `FFMPEG_NICE` | int | `10` | POSIX `nice -n <val>` priority increment for FFmpeg (`0`–`19`; `0` disables; safely ignored on Windows) |
+| `INTER_JOB_COOLDOWN_SEC` | float | `0` | Optional breathing cooldown (seconds, `0`–`300`, e.g. `15`–`30` on Railway) between consecutive queued jobs |
 | `HW_SW_FALLBACK` | bool | `True` | Auto-retry with software encoder (`libx265`/`libx264`/`libsvtav1`) if HW encoder fails at startup (`0` frames) |
 | `SMART_REMUX_IF_MATCH` | bool | `False` | Opt-in: swap `-c:v` to `copy` if input matches target codec and no video filters apply |
 

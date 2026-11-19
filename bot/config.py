@@ -32,6 +32,7 @@ class Config:
             self.AUTO_SAMPLE_MIN_DURATION = config(
                 "AUTO_SAMPLE_MIN_DURATION", default=90, cast=int
             )
+            self.AUTO_SHEET = config("AUTO_SHEET", default=False, cast=bool)
             self.APP_ID = config("APP_ID", cast=int)
             self.API_HASH = config("API_HASH")
             self.ARIA2_PORT = config("ARIA2_PORT", default=6800, cast=int)
@@ -310,6 +311,10 @@ class Config:
             except (ValueError, TypeError):
                 self.MAX_OUTPUT_RATIO = 0.98
             self.ENCODE_WINDOW = str(config("ENCODE_WINDOW", default="") or "").strip()
+            try:
+                self.STALL_TIMEOUT_SEC = max(0, int(config("STALL_TIMEOUT_SEC", default=300)))
+            except (ValueError, TypeError):
+                self.STALL_TIMEOUT_SEC = 300
 
             # Validation & Diagnostics
             if "turbo" in self.UPLOAD_TARGETS and not self.TURBO_API_KEY:
@@ -327,6 +332,7 @@ class Runtime_Config:
         self.aria2 = None
         self.auto_sample = False
         self.auto_sample_min_duration = None
+        self.auto_sheet = False
         self.bloat_guard = False
         self.batch_ing = []
         self.batch_queue = {}
@@ -379,6 +385,7 @@ class Runtime_Config:
         self.sas = False
         self.smart_remux = False
         self.sqs = False
+        self.stall_timeout_sec = 300
         self.started = False
         self.temp_only_in_group = False
         self.temp_users = []
@@ -389,9 +396,11 @@ class Runtime_Config:
 conf = Config()
 _bot = Runtime_Config()
 _bot.auto_sample = getattr(conf, "AUTO_SAMPLE", False)
+_bot.auto_sheet = getattr(conf, "AUTO_SHEET", False)
 _bot.hw_sw_fallback = getattr(conf, "HW_SW_FALLBACK", True)
 _bot.smart_remux = getattr(conf, "SMART_REMUX_IF_MATCH", False)
 _bot.quiet_mode = getattr(conf, "QUIET_MODE", False)
 _bot.quiet_dashboard = getattr(conf, "QUIET_DASHBOARD", True)
 _bot.bloat_guard = getattr(conf, "BLOAT_GUARD", False)
 _bot.max_output_ratio = getattr(conf, "MAX_OUTPUT_RATIO", 0.98)
+_bot.stall_timeout_sec = getattr(conf, "STALL_TIMEOUT_SEC", 300)

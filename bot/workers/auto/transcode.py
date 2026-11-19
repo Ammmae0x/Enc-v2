@@ -928,17 +928,45 @@ async def execute_encode_with_fallback(
     input_duration: float,
     stime: float,
 ):
-    """Run encode stage and auto-fallback once from HW encoder to SW encoder on startup failure."""
-    encode = encoder(enc_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
-    await encode.start(cmd)
-    try:
-        await encode.callback(dl, out, msg_t, sender_id, stime=stime)
-    except Exception as e:
-        LOGS.warning(f"[thing] Encoder callback UI error (non-fatal): {e}")
-    stdout, stderr = await encode.await_completion()
+    """Run encode stage with stall-retry, HW->SW startup fallback, and OOM retry."""
+    async def _run_attempt(attempt_cmd, label: str = "Encoder"):
+        enc_obj = encoder(enc_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
+        await enc_obj.start(attempt_cmd)
+        try:
+            await enc_obj.callback(dl, out, msg_t, sender_id, stime=stime)
+        except Exception as e:
+            LOGS.warning(f"[thing] {label} callback UI error (non-fatal): {e}")
+        out_b, err_b = await enc_obj.await_completion()
+        return enc_obj, out_b, err_b
+
+    final_cmd = cmd
+    encode, stdout, stderr = await _run_attempt(final_cmd, "Encoder")
+
+    stall_retries = 0
+    while getattr(encode, "_stall_action", None) == "retry" and stall_retries < 2:
+        stall_retries += 1
+        LOGS.warning(f"[thing] Retrying stalled encode attempt {stall_retries}/2 for {dl}")
+        s_remove(out)
+        stall_notice = (
+            f"<b>🔁 Retrying Stalled Encode</b> (<code>attempt {stall_retries}/2</code>)…"
+        )
+        for target_msg in (msg_t, op):
+            if target_msg:
+                try:
+                    await tg_gate.safe_edit_message(
+                        target_msg,
+                        stall_notice,
+                        force=True,
+                        max_wait=2.0,
+                        raise_on_flood=False,
+                        priority=tg_gate.PRIORITY_HIGH,
+                        parse_mode="html",
+                    )
+                except Exception:
+                    pass
+        encode, stdout, stderr = await _run_attempt(final_cmd, "Stall-retry encoder")
 
     hw_fallback_used = False
-    final_cmd = cmd
     if (
         encode.process
         and encode.process.returncode != 0
@@ -979,13 +1007,7 @@ async def execute_encode_with_fallback(
 
                 hw_fallback_used = True
                 final_cmd = sw_cmd
-                encode = encoder(enc_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
-                await encode.start(sw_cmd)
-                try:
-                    await encode.callback(dl, out, msg_t, sender_id, stime=stime)
-                except Exception as e:
-                    LOGS.warning(f"[thing] Fallback encoder callback UI error (non-fatal): {e}")
-                stdout, stderr = await encode.await_completion()
+                encode, stdout, stderr = await _run_attempt(sw_cmd, "Fallback encoder")
 
     oom_fallback_used = False
     if (
@@ -1026,13 +1048,7 @@ async def execute_encode_with_fallback(
                             pass
                 oom_fallback_used = True
                 final_cmd = oom_cmd
-                encode = encoder(enc_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
-                await encode.start(oom_cmd)
-                try:
-                    await encode.callback(dl, out, msg_t, sender_id, stime=stime)
-                except Exception as e:
-                    LOGS.warning(f"[thing] OOM-retry encoder callback UI error (non-fatal): {e}")
-                stdout, stderr = await encode.await_completion()
+                encode, stdout, stderr = await _run_attempt(oom_cmd, "OOM-retry encoder")
 
     try:
         setattr(encode, "_oom_fallback_used", oom_fallback_used)
@@ -2173,11 +2189,68 @@ async def thing():
                     if _sample_dir:
                         s_remove(_sample_dir, folders=True)
 
+            async def _run_auto_sheet():
+                _sheet_dir = None
+                try:
+                    from bot.utils.sheet_utils import (
+                        SheetOptions,
+                        format_sheet_caption,
+                        generate_contact_sheet,
+                        upload_contact_sheet,
+                    )
+
+                    _sheet_opts = SheetOptions(rows=4, cols=4, as_doc=False)
+                    _sheet_dir = safe_join_under("temp", f"sheet_{uuid.uuid4().hex[:10]}")
+                    _sheet_path, _smeta = await asyncio.wait_for(
+                        generate_contact_sheet(
+                            out,
+                            _sheet_dir,
+                            _sheet_opts,
+                            display_name=fname,
+                        ),
+                        timeout=120.0,
+                    )
+                    _sh_cap = format_sheet_caption(fname, _sheet_opts, _smeta)
+                    _sh_msg = await asyncio.wait_for(
+                        upload_contact_sheet(
+                            extract_chat_id(msg_t, fallback=chat_id),
+                            _sheet_path,
+                            _sh_cap,
+                            reply_to_msg=up,
+                            as_doc=False,
+                        ),
+                        timeout=60.0,
+                    )
+                    if _sh_msg and log_channel and op and hasattr(_sh_msg, "copy"):
+                        await tg_gate.execute(
+                            _sh_msg.copy,
+                            chat_id=log_channel,
+                            priority=tg_gate.PRIORITY_NORMAL,
+                            max_retries=2,
+                        )
+                except asyncio.TimeoutError:
+                    LOGS.warning("[AutoSheet] Timed out generating/uploading contact sheet (non-fatal)")
+                except asyncio.CancelledError:
+                    LOGS.info("[AutoSheet] Cancelled (non-fatal)")
+                    cur = asyncio.current_task()
+                    if cur and hasattr(cur, "cancelling") and cur.cancelling() > 0:
+                        raise
+                except Exception as _sh_exc:
+                    LOGS.error(f"[AutoSheet] Stage failed (non-fatal): {_sh_exc}")
+                finally:
+                    if _sheet_dir:
+                        s_remove(_sheet_dir, folders=True)
+
             if file_exists(out) and not quiet_mode:
+                post_tasks = [_run_gallery()]
                 if getattr(_bot, "auto_sample", conf.AUTO_SAMPLE):
-                    await asyncio.gather(_run_gallery(), _run_auto_sample())
+                    post_tasks.append(_run_auto_sample())
+                if getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False)):
+                    post_tasks.append(_run_auto_sheet())
+                if len(post_tasks) == 1:
+                    await post_tasks[0]
                 else:
-                    await _run_gallery()
+                    await asyncio.gather(*post_tasks)
 
             forward_task = track_background_task(
                 forward_(name, out, up, mi, f, ani, n, param_file, queue_id=queue_id),

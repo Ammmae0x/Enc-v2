@@ -862,6 +862,46 @@ async def preset_tools_callback(client, query):
     await preset_callback(client, query)
 
 
+@wrap_callback_handler
+async def stall_watchdog_callback(client, query):
+    """Handle `stl_r_`, `stl_s_`, `stl_w_` stalled-encode watchdog actions."""
+    user_id, chat_id, msg_id, data = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    parts = str(data or "").split("_", 2)
+    if len(parts) < 3 or parts[1] not in ("r", "s", "w"):
+        return await safe_callback_answer(query, "Unknown watchdog action.", show_alert=True)
+
+    act_code, tok = parts[1], parts[2]
+    _, _, enc = _resolve_encoder_job(chat_id, msg_id, token=tok)
+    if enc is None or getattr(enc, "process", None) is None or enc.process.returncode is not None:
+        await safe_callback_answer(query, "Encode process already finished.", show_alert=True)
+        await edit_message(
+            query,
+            "<b>ℹ️ Watchdog Notice Expired</b> (process already finished).",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+        return
+
+    action_map = {"r": "retry", "s": "skip", "w": "wait"}
+    act = action_map[act_code]
+    short_ack = {"retry": "Retrying stalled encode…", "skip": "Skipping stalled job…", "wait": "Snoozed 10m."}[act]
+    await safe_callback_answer(query, short_ack)
+    status_html = await enc.handle_stall_action(act, canceller=user_id)
+    await edit_message(
+        query,
+        status_html,
+        buttons=[],
+        force=True,
+        min_interval=0.0,
+        parse_mode="html",
+    )
+
+
 #######! FALLBACK PROBE !#######
 
 
@@ -1010,6 +1050,8 @@ def _resolve_callback_handler(data: str):
         return failed_jobs_callback
     if data.startswith("pre_"):
         return preset_tools_callback
+    if data.startswith("stl_"):
+        return stall_watchdog_callback
     if data.startswith("cfmy_"):
         return confirm_yes_callback
     if data.startswith("cfmn_"):
@@ -1082,6 +1124,7 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(disk_tools_callback, filters=regex(r"^dsk_")), group=0)
     client.add_handler(CallbackQueryHandler(failed_jobs_callback, filters=regex(r"^fail_")), group=0)
     client.add_handler(CallbackQueryHandler(preset_tools_callback, filters=regex(r"^pre_")), group=0)
+    client.add_handler(CallbackQueryHandler(stall_watchdog_callback, filters=regex(r"^stl_")), group=0)
     client.add_handler(CallbackQueryHandler(confirm_yes_callback, filters=regex(r"^cfmy_")), group=0)
     client.add_handler(CallbackQueryHandler(confirm_no_callback, filters=regex(r"^cfmn_")), group=0)
     client.add_handler(CallbackQueryHandler(noop_callback, filters=regex(r"^noop$")), group=0)
@@ -1095,8 +1138,8 @@ def get_callback_registry():
     client_name = f"{getattr(type(pyro), '__module__', 'pyrogram')}.{getattr(type(pyro), '__name__', 'Client')} (pyro)"
     return {
         "authoritative_client": client_name,
-        "callback_handlers": 28,
-        "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume"],
+        "callback_handlers": 29,
+        "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume", "stl_"],
         "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
         "upload_handlers": ["cancel_upload"],
         "turn_handlers": ["cancel_turn", "cancel_dl"],

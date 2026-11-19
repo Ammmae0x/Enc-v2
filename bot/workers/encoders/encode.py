@@ -9,8 +9,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import psutil
 
-from bot import Button, LOGS
-from bot.config import conf
+from bot import Button, LOGS, pyro
+from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
 from bot.utils.bot_utils import code, decode, enc_canceller, hbs, stdr
 from bot.utils.bot_utils import encode_job as ejob
@@ -1078,6 +1078,13 @@ class Encoder:
         self._input_file: Optional[str] = None
         self._output_file: Optional[str] = None
         self._input_bytes: int = 0
+        self._stall_action: Optional[str] = None
+        self._stall_snooze_until: float = 0.0
+        self._stall_alert_sent: bool = False
+        self._stall_alert_msg: Any = None
+        self._stall_detected_since: Optional[float] = None
+        self._last_stall_sample: Optional[Tuple[float, int, float]] = None
+        self._stall_warmup_s: float = 60.0
         self._init_buttons()
 
     def _init_buttons(self, token: Optional[str] = None):
@@ -1413,17 +1420,172 @@ class Encoder:
             except Exception as exc:
                 LOGS.warning(f"[Encoder] refresh_progress_card log edit failed: {exc}")
 
-    async def _watchdog(self):
-        """Background safety net: kills FFmpeg after _MAX_RUNTIME_S active encoding time.
+    def _get_output_file_bytes(self) -> int:
+        if not self._output_file:
+            return 0
+        try:
+            return int(os.path.getsize(self._output_file))
+        except OSError:
+            return 0
 
-        Excludes user-paused intervals from maximum runtime calculation.
-        """
+    def _sample_process_tree_cpu_seconds(self) -> float:
+        pid = getattr(self.process, "pid", None) if self.process else None
+        if not pid:
+            return 0.0
+        total = 0.0
+        try:
+            root = psutil.Process(int(pid))
+            procs = [root]
+            try:
+                procs.extend(root.children(recursive=True))
+            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                pass
+            for proc in procs:
+                try:
+                    ct = proc.cpu_times()
+                    total += float(getattr(ct, "user", 0.0) or 0.0) + float(getattr(ct, "system", 0.0) or 0.0)
+                except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                    continue
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError, ValueError, TypeError):
+            return 0.0
+        return total
+
+    def _check_stall(
+        self,
+        now_mono: Optional[float] = None,
+        *,
+        stall_timeout_s: Optional[float] = None,
+    ) -> bool:
+        """Return True once if active FFmpeg makes zero output/CPU progress for stall_timeout_s."""
+        timeout = float(
+            stall_timeout_s
+            if stall_timeout_s is not None
+            else getattr(_bot, "stall_timeout_sec", getattr(conf, "STALL_TIMEOUT_SEC", 300))
+        )
+        if timeout <= 0 or self.is_cancelled or not self.process or getattr(self.process, "returncode", None) is not None:
+            return False
+        if self._is_paused:
+            self._stall_detected_since = None
+            self._last_stall_sample = None
+            return False
+
+        now = time.monotonic() if now_mono is None else float(now_mono)
+        if now < self._stall_snooze_until or self._get_active_elapsed_seconds() < self._stall_warmup_s:
+            self._stall_detected_since = None
+            return False
+
+        out_bytes = max(self._get_output_file_bytes(), int(self._progress_state.total_size or 0))
+        sample = (
+            round(float(self._progress_state.get_processed_seconds()), 3),
+            out_bytes,
+            round(self._sample_process_tree_cpu_seconds(), 2),
+        )
+        prev = self._last_stall_sample
+        if prev is None or sample[0] > prev[0] or sample[1] > prev[1] or (sample[2] - prev[2]) >= 0.25:
+            self._last_stall_sample = sample
+            self._stall_detected_since = None
+            self._stall_alert_sent = False
+            return False
+
+        if self._stall_detected_since is None:
+            self._stall_detected_since = now
+            return False
+
+        if (now - self._stall_detected_since) >= timeout and not self._stall_alert_sent:
+            self._stall_alert_sent = True
+            return True
+        return False
+
+    def snooze_stall_watchdog(self, seconds: float = 600.0) -> None:
+        self._stall_snooze_until = time.monotonic() + max(60.0, float(seconds))
+        self._stall_detected_since = None
+        self._stall_alert_sent = False
+        self._last_stall_sample = None
+
+    async def handle_stall_action(self, action: str, canceller: Any = None) -> str:
+        act = str(action or "").strip().lower()
+        if act == "wait":
+            self.snooze_stall_watchdog(600.0)
+            return "⏳ <b>Stall Watchdog Snoozed</b> for <code>10m</code>."
+        if act == "retry":
+            self._stall_action = "retry"
+            await self._force_kill()
+            return "🔁 <b>Killing stalled FFmpeg and retrying job…</b>"
+        if act == "skip":
+            self._stall_action = "skip"
+            cancel_actor = canceller or self.user_id or "watchdog"
+            if self.enc_id:
+                enc_canceller()[self.enc_id] = cancel_actor
+            if self.log_enc_id:
+                enc_canceller()[self.log_enc_id] = cancel_actor
+            await self._force_kill()
+            return "⏭ <b>Skipped stalled job.</b>"
+        return "❓ Unknown watchdog action."
+
+    async def _notify_stall(self) -> None:
+        from bot.utils.msg_utils import bc_msg, reply_message
+
+        label = safe_display_name(self._out_name or self._dl_name or self.enc_id)
+        proc_s = int(self._progress_state.get_processed_seconds())
+        stall_m = max(1, int(round(
+            float(getattr(_bot, "stall_timeout_sec", getattr(conf, "STALL_TIMEOUT_SEC", 300))) / 60.0
+        )))
+        html = (
+            f"<b>⚠️ Possible Encode Stall Detected</b>\n"
+            f"<code>{label}</code>\n"
+            f"• <b>No output/CPU advance for:</b> <code>~{stall_m}m</code>\n"
+            f"• <b>Processed:</b> <code>{stdr(proc_s)}</code> | <b>Active Elapsed:</b> <code>{stdr(int(self._get_active_elapsed_seconds()))}</code>\n\n"
+            f"<i>Choose an action below (or Wait 10m if a slow filter is warming up).</i>"
+        )
+        buttons = [
+            [
+                ui_button("🔁 Kill & Retry", data=f"stl_r_{self.compact_id}", style="primary"),
+                ui_button("⏭ Skip Job", data=f"stl_s_{self.compact_id}", style="danger"),
+            ],
+            [ui_button("⏳ Wait 10m", data=f"stl_w_{self.compact_id}", style="default")],
+        ]
+        target = self.event or self.log_msg
+        if target is not None:
+            try:
+                self._stall_alert_msg = await reply_message(
+                    target,
+                    html,
+                    quote=True,
+                    buttons=buttons,
+                    parse_mode="html",
+                    disable_preview=True,
+                )
+                return
+            except Exception as exc:
+                LOGS.warning(f"[Encoder] Stall alert reply failed: {exc}")
+        try:
+            from bot.utils.msg_utils import convert_buttons_to_pyrogram
+            from bot.utils.tg_gate import normalize_parse_mode
+
+            owner_id = int(str(conf.OWNER).split()[0])
+            self._stall_alert_msg = await tg_gate.execute(
+                pyro.send_message,
+                owner_id,
+                html,
+                reply_markup=convert_buttons_to_pyrogram(buttons),
+                parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                disable_web_page_preview=True,
+                max_wait=5.0,
+                raise_on_flood=False,
+            )
+        except Exception:
+            await bc_msg(html, parse_mode="html")
+
+    async def _watchdog(self):
+        """Background safety net: enforces max runtime and alerts on flat CPU/output stalls."""
         try:
             while self.process and self.process.returncode is None:
-                await asyncio.sleep(300)  # Check every 5 minutes
+                await asyncio.sleep(30)
                 if not self._start_time and self._monotonic_start is None:
                     continue
                 if self._is_paused:
+                    self._stall_detected_since = None
+                    self._last_stall_sample = None
                     continue
                 elapsed = self._get_active_elapsed_seconds()
                 if elapsed > _MAX_RUNTIME_S:
@@ -1433,6 +1595,9 @@ class Encoder:
                     )
                     await self._force_kill()
                     return
+                if self._check_stall():
+                    LOGS.warning(f"[Encoder] Stall watchdog triggered for enc_id={self.enc_id}")
+                    await self._notify_stall()
         except asyncio.CancelledError:
             pass
         except Exception as e:

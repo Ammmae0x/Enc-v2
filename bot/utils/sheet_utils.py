@@ -1,0 +1,395 @@
+"""Contact sheet grid generator (`/sheet` & `AUTO_SHEET`) built on Pillow and screenshot_utils."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+import os
+import re
+import shlex
+import shutil
+import uuid
+from pathlib import Path
+from typing import Any, Optional
+
+from bot import LOGS, pyro, pyro_errors
+from bot.utils.bot_utils import hbs, sync_to_async
+from bot.utils.os_utils import _parse_positive_float, sanitize_filename
+from bot.utils.sample_utils import (
+    format_hms,
+    get_media_tool_semaphore,
+    probe_media_details,
+)
+from bot.utils.screenshot_utils import (
+    cleanup_screenshots,
+    format_timestamp,
+    generate_screenshots,
+)
+from bot.utils.tg_gate import normalize_parse_mode, tg_gate
+from bot.utils.ui_utils import html_escape
+
+try:
+    from PIL import Image, ImageDraw, ImageFont, ImageOps
+except ImportError:
+    Image = None
+    ImageDraw = None
+    ImageFont = None
+    ImageOps = None
+
+_GRID_RE = re.compile(r"^(\d+)[x×](\d+)$", re.IGNORECASE)
+_TG_PHOTO_MAX_BYTES = 9_500_000
+
+
+@dataclass
+class SheetOptions:
+    rows: int = 4
+    cols: int = 4
+    as_doc: bool = False
+    auto_action: Optional[str] = None
+
+
+def parse_sheet_args(args: str | None) -> tuple[SheetOptions, list[str]]:
+    """Parse `/sheet [RxC] [-doc] [-auto on|off|status] [url_or_path]`."""
+    opts = SheetOptions()
+    positionals: list[str] = []
+    raw = str(args or "").strip()
+    if not raw:
+        return opts, positionals
+
+    try:
+        tokens = shlex.split(raw)
+    except ValueError:
+        tokens = raw.split()
+
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+        if low in ("-doc", "--doc", "-png"):
+            opts.as_doc = True
+            i += 1
+            continue
+        if low in ("-auto", "--auto"):
+            nxt = tokens[i + 1].lower() if i + 1 < len(tokens) else ""
+            if nxt in ("on", "true", "1", "enable"):
+                opts.auto_action = "on"
+            elif nxt in ("off", "false", "0", "disable"):
+                opts.auto_action = "off"
+            elif nxt in ("status", "state", ""):
+                opts.auto_action = "status"
+            else:
+                raise ValueError(f"Invalid -auto value {nxt!r} (expected on/off/status).")
+            i += 2 if i + 1 < len(tokens) else 1
+            continue
+        m = _GRID_RE.match(low)
+        if m:
+            r_raw, c_raw = int(m.group(1)), int(m.group(2))
+            if r_raw <= 0 or c_raw <= 0:
+                raise ValueError("Grid rows and columns must be positive integers.")
+            opts.rows = max(2, min(5, r_raw))
+            opts.cols = max(2, min(5, c_raw))
+            i += 1
+            continue
+        if tok.startswith("-"):
+            raise ValueError(f"Unknown flag {tok!r}. Use RxC (e.g. 4x4), -doc, or -auto on|off|status.")
+        positionals.append(tok)
+        i += 1
+
+    return opts, positionals
+
+
+def _load_sheet_font(size: int):
+    if ImageFont is None:
+        return None
+    for candidate in (
+        "fonts/Imprima_Love.ttf",
+        "fonts/evolve.otf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ):
+        if os.path.isfile(candidate):
+            try:
+                return ImageFont.truetype(candidate, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def render_contact_sheet(
+    frame_items: list[tuple[float, str]],
+    out_path: str,
+    *,
+    rows: int = 4,
+    cols: int = 4,
+    filename: str = "video",
+    duration: float = 0.0,
+    width: int = 0,
+    height: int = 0,
+    vcodec: Optional[str] = None,
+    acodec: Optional[str] = None,
+    bitrate_bps: float = 0.0,
+    file_size: int = 0,
+    as_png: bool = False,
+) -> str:
+    """Composite extracted frames + dark metadata banner into one contact sheet image."""
+    if Image is None or ImageDraw is None:
+        raise RuntimeError("Pillow is required for /sheet generation.")
+
+    valid_items = [(ts, p) for ts, p in (frame_items or []) if p and os.path.isfile(p)]
+    if not valid_items:
+        raise ValueError("No valid video frames were extracted for the contact sheet.")
+
+    rows = max(2, min(5, int(rows)))
+    cols = max(2, min(5, int(cols)))
+
+    # Determine source aspect ratio from first frame (or probed dimensions)
+    src_w, src_h = width, height
+    try:
+        with Image.open(valid_items[0][1]) as probe_im:
+            if ImageOps:
+                probe_im = ImageOps.exif_transpose(probe_im)
+            src_w, src_h = probe_im.size
+    except Exception:
+        pass
+    if src_w <= 0 or src_h <= 0:
+        src_w, src_h = 1280, 720
+
+    tile_w = 480 if cols <= 3 else (400 if cols == 4 else 336)
+    tile_h = max(120, int(round(tile_w * (src_h / float(src_w)))))
+    tile_h -= tile_h % 2
+
+    pad = 12
+    banner_h = 84
+    canvas_w = cols * tile_w + (cols + 1) * pad
+    canvas_h = banner_h + rows * tile_h + (rows + 1) * pad
+
+    canvas = Image.new("RGBA", (canvas_w, canvas_h), (18, 20, 26, 255))
+    draw = ImageDraw.Draw(canvas)
+
+    # Top metadata banner
+    draw.rectangle([0, 0, canvas_w, banner_h], fill=(26, 29, 38, 255))
+    draw.line([(0, banner_h - 1), (canvas_w, banner_h - 1)], fill=(48, 54, 72, 255), width=2)
+
+    title_font = _load_sheet_font(22)
+    meta_font = _load_sheet_font(15)
+    badge_font = _load_sheet_font(max(13, min(20, int(tile_h * 0.085))))
+
+    disp_name = str(filename or "video").strip()
+    max_title_chars = max(36, int(canvas_w / 14))
+    if len(disp_name) > max_title_chars:
+        disp_name = disp_name[: max_title_chars - 1] + "…"
+    draw.text((pad + 4, 14), disp_name, font=title_font, fill=(242, 245, 250, 255))
+
+    meta_parts = []
+    if width > 0 and height > 0:
+        meta_parts.append(f"{width}x{height}")
+    elif src_w > 0 and src_h > 0:
+        meta_parts.append(f"{src_w}x{src_h}")
+    if vcodec or acodec:
+        codec_str = " / ".join(p.upper() for p in (vcodec, acodec) if p)
+        if codec_str:
+            meta_parts.append(codec_str)
+    if bitrate_bps and bitrate_bps > 0:
+        meta_parts.append(f"{int(round(bitrate_bps / 1000.0))} kbps")
+    if file_size and file_size > 0:
+        meta_parts.append(hbs(int(file_size)))
+    if duration and duration > 0:
+        meta_parts.append(format_hms(duration))
+    meta_parts.append(f"Grid {rows}x{cols}")
+
+    meta_line = "  |  ".join(meta_parts)
+    draw.text((pad + 4, 48), meta_line, font=meta_font, fill=(166, 178, 200, 255))
+
+    # Render each tile with timestamp pill
+    for idx in range(rows * cols):
+        r = idx // cols
+        c = idx % cols
+        x0 = pad + c * (tile_w + pad)
+        y0 = banner_h + pad + r * (tile_h + pad)
+        draw.rectangle([x0 - 1, y0 - 1, x0 + tile_w + 1, y0 + tile_h + 1], outline=(42, 47, 62, 255), width=1)
+
+        if idx >= len(valid_items):
+            draw.rectangle([x0, y0, x0 + tile_w, y0 + tile_h], fill=(12, 13, 18, 255))
+            continue
+
+        ts, img_path = valid_items[idx]
+        with Image.open(img_path) as im:
+            if ImageOps:
+                im = ImageOps.exif_transpose(im)
+            im = im.convert("RGBA")
+            if ImageOps:
+                fitted = ImageOps.contain(im, (tile_w, tile_h))
+            else:
+                im.thumbnail((tile_w, tile_h))
+                fitted = im
+            cell_bg = Image.new("RGBA", (tile_w, tile_h), (10, 11, 15, 255))
+            off_x = (tile_w - fitted.width) // 2
+            off_y = (tile_h - fitted.height) // 2
+            cell_bg.paste(fitted, (off_x, off_y))
+            canvas.paste(cell_bg, (x0, y0))
+
+        badge = format_timestamp(ts, duration or max(t for t, _ in valid_items))
+        try:
+            bbox = draw.textbbox((0, 0), badge, font=badge_font)
+            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        except Exception:
+            tw, th = int(len(badge) * 9), 14
+        bx_pad, by_pad, bm = 7, 4, 8
+        px2 = x0 + tile_w - bm
+        py2 = y0 + tile_h - bm
+        px1 = px2 - tw - bx_pad * 2
+        py1 = py2 - th - by_pad * 2
+        draw.rounded_rectangle([px1, py1, px2, py2], radius=5, fill=(0, 0, 0, 195))
+        draw.text((px1 + bx_pad, py1 + by_pad), badge, font=badge_font, fill=(255, 255, 255, 248))
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
+    tmp_out = f"{out_path}.{uuid.uuid4().hex[:8]}.tmp"
+    final_img = canvas.convert("RGB")
+    try:
+        if as_png:
+            final_img.save(tmp_out, "PNG", optimize=True)
+        else:
+            final_img.save(tmp_out, "JPEG", quality=90, optimize=True)
+            if os.path.getsize(tmp_out) > _TG_PHOTO_MAX_BYTES:
+                final_img.save(tmp_out, "JPEG", quality=80, optimize=True)
+            if os.path.getsize(tmp_out) > _TG_PHOTO_MAX_BYTES:
+                scaled = final_img.resize(
+                    (max(320, int(final_img.width * 0.8)), max(240, int(final_img.height * 0.8)))
+                )
+                scaled.save(tmp_out, "JPEG", quality=80, optimize=True)
+        os.replace(tmp_out, out_path)
+    finally:
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except OSError:
+                pass
+    return out_path
+
+
+async def generate_contact_sheet(
+    video_path: str,
+    work_dir: str,
+    opts: SheetOptions,
+    *,
+    display_name: Optional[str] = None,
+    prefetched_meta: Optional[dict[str, Any]] = None,
+) -> tuple[str, dict[str, Any]]:
+    """Extract `rows * cols` frames and render a contact sheet JPEG/PNG inside `work_dir`."""
+    os.makedirs(work_dir, exist_ok=True)
+    meta = prefetched_meta or await probe_media_details(video_path)
+    duration = float(meta.get("duration") or 0.0)
+    if duration <= 0:
+        raise ValueError("Could not determine video duration for /sheet.")
+
+    base_stem = Path(sanitize_filename(display_name or os.path.basename(video_path) or "video")).stem[:60]
+    ext = ".png" if opts.as_doc else ".jpg"
+    out_path = os.path.join(work_dir, f"{base_stem}_sheet_{opts.rows}x{opts.cols}{ext}")
+
+    frames_dir = os.path.join(work_dir, f"frames_{uuid.uuid4().hex[:8]}")
+    os.makedirs(frames_dir, exist_ok=True)
+    frame_items: list[tuple[float, str]] = []
+    try:
+        total_slots = opts.rows * opts.cols
+        async with get_media_tool_semaphore():
+            frame_items = await generate_screenshots(
+                video_path=video_path,
+                title=display_name,
+                count=total_slots,
+                work_dir=frames_dir,
+                overlay_timestamps=False,
+            )
+        if not frame_items:
+            raise RuntimeError("Failed to extract frames for contact sheet.")
+
+        audio_streams = meta.get("audio_streams") or []
+        acodec = (audio_streams[0].get("codec_name") or "").lower() if audio_streams else None
+        rendered = await sync_to_async(
+            render_contact_sheet,
+            frame_items,
+            out_path,
+            rows=opts.rows,
+            cols=opts.cols,
+            filename=display_name or os.path.basename(video_path),
+            duration=duration,
+            width=int(meta.get("width") or 0),
+            height=int(meta.get("height") or 0),
+            vcodec=meta.get("vcodec"),
+            acodec=acodec,
+            bitrate_bps=_parse_positive_float(meta.get("bitrate_bps")),
+            file_size=int(meta.get("size_bytes") or 0),
+            as_png=opts.as_doc,
+        )
+        return rendered, meta
+    finally:
+        if frame_items:
+            cleanup_screenshots(frame_items, owned_dir=frames_dir)
+        shutil.rmtree(frames_dir, ignore_errors=True)
+
+
+def format_sheet_caption(filename: str, opts: SheetOptions, meta: dict[str, Any]) -> str:
+    """Build concise HTML caption accompanying uploaded contact sheets."""
+    res = (
+        f"{int(meta.get('width') or 0)}x{int(meta.get('height') or 0)}"
+        if meta.get("width") and meta.get("height")
+        else "-"
+    )
+    codec = (meta.get("vcodec") or "video").upper()
+    dur = format_hms(float(meta.get("duration") or 0.0))
+    size_str = hbs(int(meta.get("size_bytes") or 0)) if meta.get("size_bytes") else "-"
+    return (
+        f"<b>🖼 Contact Sheet ({opts.rows}x{opts.cols})</b>\n"
+        f"<code>{html_escape(filename)}</code>\n"
+        f"• <code>{html_escape(res)}</code> | <code>{html_escape(codec)}</code> | "
+        f"<code>{html_escape(size_str)}</code> | <code>{html_escape(dur)}</code>"
+    )
+
+
+async def upload_contact_sheet(
+    chat_id: int,
+    sheet_path: str,
+    caption_html: str,
+    *,
+    reply_to_msg: Any = None,
+    as_doc: bool = False,
+) -> Any:
+    """Upload contact sheet as Telegram photo or document using ReplyParameters & media gate."""
+    try:
+        from wzgram.types import ReplyParameters
+    except ImportError:
+        from pyrogram.types import ReplyParameters
+
+    send_as_doc = as_doc or (os.path.getsize(sheet_path) > _TG_PHOTO_MAX_BYTES)
+    reply_params = None
+    mid = getattr(reply_to_msg, "id", None)
+    if isinstance(mid, int) and not isinstance(mid, bool) and mid < 2_147_483_647:
+        reply_params = ReplyParameters(message_id=mid)
+
+    thread_id = getattr(reply_to_msg, "message_thread_id", None) if reply_to_msg is not None else None
+    common_kw: dict[str, Any] = {
+        "caption": caption_html,
+        "parse_mode": normalize_parse_mode("html", is_pyrogram=True),
+    }
+    if reply_params is not None:
+        common_kw["reply_parameters"] = reply_params
+    if isinstance(thread_id, int) and not isinstance(thread_id, bool):
+        common_kw["message_thread_id"] = thread_id
+
+    curr_attempt = 1
+    max_retries = 3
+    while curr_attempt <= max_retries:
+        try:
+            async with tg_gate.media_upload_slot():
+                if send_as_doc:
+                    return await pyro.send_document(chat_id=chat_id, document=sheet_path, **common_kw)
+                return await pyro.send_photo(chat_id=chat_id, photo=sheet_path, **common_kw)
+        except pyro_errors.FloodWait as exc:
+            wait_val = float(getattr(exc, "value", 5) or 5)
+            await tg_gate.record_flood_wait(wait_val, method="send_document" if send_as_doc else "send_photo")
+            if wait_val > 60.0 or curr_attempt >= max_retries:
+                raise
+            await asyncio.sleep(wait_val + 1)
+            curr_attempt += 1
+        except pyro_errors.BadRequest as exc:
+            LOGS.error(f"[sheet_utils] Upload rejected: {exc}")
+            raise

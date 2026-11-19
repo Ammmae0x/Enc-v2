@@ -68,8 +68,10 @@ from .workers.handlers.queue import (
     enselect,
     enqueue_pencode_message,
     listqueue,
+    move_queue,
     pencode,
     promote_queue,
+    sort_queue,
 )
 from .workers.handlers.rebut import (
     en_airing,
@@ -90,6 +92,7 @@ from .workers.handlers.media_tools import (
     history_cmd,
     quiet_cmd,
     sample_cmd,
+    sheet_cmd,
     split_cmd,
     tracks_cmd,
     trim_cmd,
@@ -395,6 +398,11 @@ async def _(e):
     await event_handler(e, window_cmd, pyro)
 
 
+@tele.on(events.NewMessage(pattern=command(["sheet"])))
+async def _(e):
+    await event_handler(e, sheet_cmd, pyro)
+
+
 
 
 @pyro.on_message(
@@ -448,6 +456,16 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["top"], ["/", "!"])))
 async def _(e):
     await event_handler(e, promote_queue)
+
+
+@tele.on(events.NewMessage(pattern=command(["sortq"], ["/", "!"])))
+async def _(e):
+    await event_handler(e, sort_queue)
+
+
+@tele.on(events.NewMessage(pattern=command(["move"], ["/", "!"])))
+async def _(e):
+    await event_handler(e, move_queue)
 
 
 @tele.on(events.NewMessage(pattern=command(["batch", "gb"])))

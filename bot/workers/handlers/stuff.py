@@ -390,8 +390,9 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
             f"• <code>/qbleech{s}</code> (<code>/ql{s}</code>) — Queue magnet/torrent via qBittorrent\n"
             f"• <code>/select{s}</code> (<code>/s{s}</code>) — Pick files from active batch preview\n"
             f"• <code>/list{s}</code> — List files inside a torrent/magnet\n"
-            f"• <code>/queue{s}</code> — View or edit (<code>-e</code>), promote (<code>-f</code>), parse (<code>-p</code>) queue\n"
+            f"• <code>/queue{s}</code> — View, edit (<code>-e</code>), promote (<code>-f</code>), parse (<code>-p</code>), or dry-run (<code>-dry</code>)\n"
             f"• <code>/top{s}</code> — Promote queued job index to run next\n"
+            f"• <code>/sortq{s}</code> / <code>/move{s}</code> — Sort (<code>size|dur|name</code>) or move pending slots\n"
             f"• <code>/batch{s}</code> (<code>/gb{s}</code>) — View or live-preview queued batches\n"
             f"• <code>/pause{s}</code> (<code>/lock{s}</code>) — Pause/unpause bot encoding &amp; timer\n"
             f"• <code>/failed{s}</code> — Inspect, retry, or clear failed encode jobs\n"
@@ -401,6 +402,7 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
         "media": (
             "<b>✂️ Media Utility &amp; File Commands</b>\n\n"
             f"• <code>/sample{s}</code> (<code>/highlights{s}</code>, <code>/hl{s}</code>) — Multi-clip highlight montage\n"
+            f"• <code>/sheet{s}</code> — Contact sheet thumbnail grid (<code>4x4</code>, <code>-doc</code>, <code>-auto</code>)\n"
             f"• <code>/crftest{s}</code> — Multi-point CRF sample benchmark &amp; size projector\n"
             f"• <code>/trim{s}</code> — Cut time range or <code>-ch</code> chapter (<code>-enc</code> optional)\n"
             f"• <code>/split{s}</code> — Split video by <code>-m</code> minutes or <code>-ch</code> chapters\n"
@@ -449,8 +451,8 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
     if norm_tab == "all":
         body = (
             "<b>📋 All Commands (Categorized)</b>\n\n"
-            f"<b>🎬 Queue &amp; Encode:</b>\n<code>add{s}</code> (<code>releech</code>), <code>leech{s}</code> (<code>l</code>), <code>qbleech{s}</code> (<code>ql</code>), <code>select{s}</code> (<code>s</code>), <code>list{s}</code>, <code>queue{s}</code>, <code>top{s}</code>, <code>batch{s}</code> (<code>gb</code>), <code>pause{s}</code> (<code>lock</code>), <code>failed{s}</code>, <code>clear{s}</code>, <code>clean{s}</code> (<code>cancelall</code>)\n\n"
-            f"<b>✂️ Media Tools:</b>\n<code>sample{s}</code> (<code>highlights</code>, <code>hl</code>), <code>crftest{s}</code>, <code>trim{s}</code>, <code>split{s}</code>, <code>tracks{s}</code>, <code>history{s}</code> (<code>estats</code>), <code>download{s}</code> (<code>dl</code>), <code>upload{s}</code> (<code>ul</code>), <code>rename{s}</code> (<code>rn</code>), <code>mux{s}</code>, <code>mediainfo{s}</code> (<code>m</code>), <code>forward{s}</code> (<code>fforward</code>)\n\n"
+            f"<b>🎬 Queue &amp; Encode:</b>\n<code>add{s}</code> (<code>releech</code>), <code>leech{s}</code> (<code>l</code>), <code>qbleech{s}</code> (<code>ql</code>), <code>select{s}</code> (<code>s</code>), <code>list{s}</code>, <code>queue{s}</code> (<code>-dry</code>), <code>top{s}</code>, <code>sortq{s}</code>, <code>move{s}</code>, <code>batch{s}</code> (<code>gb</code>), <code>pause{s}</code> (<code>lock</code>), <code>failed{s}</code>, <code>clear{s}</code>, <code>clean{s}</code> (<code>cancelall</code>)\n\n"
+            f"<b>✂️ Media Tools:</b>\n<code>sample{s}</code> (<code>highlights</code>, <code>hl</code>), <code>sheet{s}</code>, <code>crftest{s}</code>, <code>trim{s}</code>, <code>split{s}</code>, <code>tracks{s}</code>, <code>history{s}</code> (<code>estats</code>), <code>download{s}</code> (<code>dl</code>), <code>upload{s}</code> (<code>ul</code>), <code>rename{s}</code> (<code>rn</code>), <code>mux{s}</code>, <code>mediainfo{s}</code> (<code>m</code>), <code>forward{s}</code> (<code>fforward</code>)\n\n"
             f"<b>⚙️ Presets &amp; Filters:</b>\n<code>preset{s}</code>, <code>get{s}</code>, <code>set{s}</code>, <code>reset{s}</code>, <code>mget{s}</code>, <code>mset{s}</code> (<code>reset</code>), <code>setrename{s}</code>, <code>name{s}</code>, <code>vname{s}</code>, <code>delname{s}</code>, <code>filter{s}</code>, <code>vfilter{s}</code>, <code>delfilter{s}</code>, <code>parse{s}</code>, <code>showthumb{s}</code>\n\n"
             f"<b>📡 RSS &amp; Admin:</b>\n<code>rss{s}</code>, <code>anime{s}</code>, <code>airing{s}</code>, <code>start{s}</code>, <code>help{s}</code>, <code>ping{s}</code>, <code>status{s}</code>, <code>disk{s}</code>, <code>quiet{s}</code>, <code>window{s}</code>, <code>v{s}</code>, <code>groupenc{s}</code>, <code>permit{s}</code>, <code>unpermit{s}</code>, <code>logs{s}</code>, <code>restart{s}</code>, <code>update{s}</code>, <code>nuke{s}</code>"
         )

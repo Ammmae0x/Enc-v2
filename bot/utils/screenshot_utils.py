@@ -329,6 +329,8 @@ async def generate_screenshots(
     title: Optional[str] = None,
     count: int = 10,
     work_dir: Optional[str] = None,
+    *,
+    overlay_timestamps: bool = True,
 ) -> List[Tuple[float, str]]:
     """
     Extract screenshots from the final video file with guaranteed bounded fallback
@@ -392,8 +394,9 @@ async def generate_screenshots(
 
             if success:
                 _register_owned_file(canon_owned_dir, out_jpg)
-                ts_str = format_timestamp(ts, dur)
-                overlay_timestamp_badge(out_jpg, ts_str, title=title)
+                if overlay_timestamps:
+                    ts_str = format_timestamp(ts, dur)
+                    overlay_timestamp_badge(out_jpg, ts_str, title=title)
                 results.append((ts, out_jpg))
                 continue
 
@@ -419,8 +422,9 @@ async def generate_screenshots(
                 if alt_success:
                     _register_owned_file(canon_owned_dir, alt_jpg)
                     LOGS.info(f"[screenshot_utils] Replacement succeeded at {alt_ts:.3f}s (offset {delta:+.2f}s)")
-                    alt_ts_str = format_timestamp(alt_ts, dur)
-                    overlay_timestamp_badge(alt_jpg, alt_ts_str, title=title)
+                    if overlay_timestamps:
+                        alt_ts_str = format_timestamp(alt_ts, dur)
+                        overlay_timestamp_badge(alt_jpg, alt_ts_str, title=title)
                     results.append((alt_ts, alt_jpg))
                     replacement_found = True
                     break

@@ -64,6 +64,12 @@ from bot.utils.sample_utils import (
     run_subprocess_exec,
     run_trim_clip,
 )
+from bot.utils.sheet_utils import (
+    format_sheet_caption,
+    generate_contact_sheet,
+    parse_sheet_args,
+    upload_contact_sheet,
+)
 from bot.utils.track_utils import (
     build_map_args_from_selection,
     build_remux_selected_argv,
@@ -1555,3 +1561,83 @@ async def window_cmd(event, args, client):
         parse_mode="html",
         disable_preview=True,
     )
+
+
+async def sheet_cmd(event, args, client):
+    """
+    Generate a tiled contact sheet grid with video metadata header (`/sheet [RxC] [-doc] [-auto on|off|status]`).
+    Examples:
+      `/sheet` (default 4x4 JPEG photo)
+      `/sheet 3x3 -doc` (lossless PNG document)
+      `/sheet -auto on|off|status` (owner toggle post-encode contact sheet)
+    """
+    sender_id = _get_sender_id(event)
+    if not user_is_allowed(sender_id):
+        return await try_delete(event)
+
+    try:
+        opts, pos = parse_sheet_args(args)
+    except ValueError as err:
+        return await reply_message(event, f"`Invalid argument: {err}`")
+
+    if opts.auto_action is not None:
+        if not user_is_owner(sender_id):
+            return await reply_message(event, "<b>🔒 Only the owner can toggle auto-sheet.</b>", quote=True, parse_mode="html")
+        if opts.auto_action == "status":
+            cur = bool(getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False)))
+            return await reply_message(
+                event,
+                f"<b>🖼 Auto Contact Sheet after encode:</b> <code>{'ON' if cur else 'OFF'}</code>",
+                quote=True,
+                parse_mode="html",
+            )
+        enabled = opts.auto_action == "on"
+        _bot.auto_sheet = enabled
+        return await reply_message(
+            event,
+            f"<b>🖼 Auto Contact Sheet after encode turned</b> <code>{'ON' if enabled else 'OFF'}</code>.",
+            quote=True,
+            parse_mode="html",
+        )
+
+    work_dir = os.path.join("temp", f"sheet_{uuid.uuid4().hex[:10]}")
+    download_obj = None
+    status_msg = await reply_message(event, f"{enmoji()} `Generating {opts.rows}x{opts.cols} contact sheet…`")
+    try:
+        src, disp_name, download_obj, reply_target = await _acquire_media_source(
+            event, pos, client, work_dir, status_msg
+        )
+        if not src:
+            return
+
+        out_path, meta = await generate_contact_sheet(
+            src,
+            work_dir,
+            opts,
+            display_name=disp_name,
+        )
+        cap_html = format_sheet_caption(disp_name or "video", opts, meta)
+        await upload_contact_sheet(
+            extract_chat_id(event),
+            out_path,
+            cap_html,
+            reply_to_msg=reply_target,
+            as_doc=opts.as_doc,
+        )
+        await try_delete(status_msg)
+    except Exception as exc:
+        await logger(exc)
+        await edit_message(
+            status_msg,
+            f"<b>🚨 Sheet generation failed:</b> <code>{html_escape(str(exc)[:1000])}</code>",
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+    finally:
+        if download_obj:
+            try:
+                await download_obj.clean_download()
+            except Exception:
+                pass
+        shutil.rmtree(work_dir, ignore_errors=True)

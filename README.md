@@ -112,6 +112,8 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `AUTO_SAMPLE` | bool | `False` | Auto-generate & upload a screenshot-synced highlight reel after completed encodes |
 | `AUTO_SAMPLE_MIN_DURATION` | int | `90` | Minimum video duration (seconds) required to trigger `AUTO_SAMPLE` (shorter videos skip cleanly) |
 | `AUTO_SAMPLE_ARGS` | str | `-res 720 -q 26` | Style/quality flags (`-res`, `-q`, `-mute`, `-fast`, `-nostamp`) passed to smart auto-sample generation |
+| `AUTO_SHEET` | bool | `False` | Auto-generate & upload a `4x4` tiled contact sheet photo after completed encodes |
+| `STALL_TIMEOUT_SEC` | int | `300` | Alert with Retry/Skip/Snooze buttons if active FFmpeg has zero CPU/output progress for N seconds (`0` disables) |
 | `HW_SW_FALLBACK` | bool | `True` | Auto-retry with software encoder (`libx265`/`libx264`/`libsvtav1`) if HW encoder fails at startup (`0` frames) |
 | `SMART_REMUX_IF_MATCH` | bool | `False` | Opt-in: swap `-c:v` to `copy` if input matches target codec and no video filters apply |
 
@@ -155,7 +157,7 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `TG_UL_CLIENT` | str | `wzgram` | Telegram upload client (`wzgram`/`pyrogram`/`telethon`) |
 | `MAX_CONCURRENT_TRANSMISSIONS` | int | `1` | Maximum concurrent chunk transmissions for client MTProto transfers |
 | `TELEGRAM_GETFILE_CONCURRENCY` | int | `1` | Low-level upload.GetFile RPC transmission concurrency (allowed: 1-3) |
-| `TELEGRAM_GETFILE_MIN_INTERVAL` | float | `0.25` | Minimum spacing interval between successive GetFile RPCs in seconds |
+| `TELEGRAM_GETFILE_MIN_INTERVAL` | float | `0.0` | Minimum spacing interval between successive GetFile RPCs in seconds |
 | `TELEGRAM_DOWNLOAD_CONCURRENCY` | int | `2` | Bounded file-level simultaneous download tasks (allowed: 1-10) |
 | `TELEGRAM_UPLOAD_CONCURRENCY` | int | `2` | Bounded file-level simultaneous upload tasks (allowed: 1-10) |
 
@@ -308,8 +310,10 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | `/qbleech` | `/ql` | Queue magnet/torrent via qBittorrent |
 | `/select` | `/s` | Select files in an active batch preview |
 | `/list` | `!list` | List all files and indices inside a magnet/torrent |
-| `/queue` | `!queue` | List queue (with Queue ETA & Finish Clock) or edit (`-e`), promote (`-f`), parse (`-p`) |
+| `/queue` | `!queue` | List queue (with Queue ETA & Finish Clock) or edit (`-e`), promote (`-f`), parse (`-p`), dry-run (`-dry`) |
 | `/top` | `!top` | Promote pending queue index `N` to run next (pos 1) |
+| `/sortq` | `!sortq` | Sort pending queue items (`size\|dur\|name [asc\|desc]`), preserving active slot 0 |
+| `/move` | `!move` | Move pending item from slot `a` to slot `b` (`/move 3 1`) |
 | `/batch` | `/gb` | View or trigger live preview for queued batches |
 | `/pause` | `/lock` | Pause/unpause bot encoding globally (`0` = indefinite, `off` = resume) |
 | `/failed` | — | Inspect failed encode jobs (`retry` / `clear` subcommands & inline **Retry All** button) |
@@ -323,6 +327,7 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | Command | Aliases & Prefixes | Description |
 |---------|--------------------|-------------|
 | `/sample` | `/highlights`, `/hl` | Generate highlight montage (`-t 60 -n 6 -trim 5 -q 26 -res 720`, `-fast`, `-mute`, `-sync`, `-stamp`/`-nostamp`, `-auto on\|off\|status\|min <sec>`) |
+| `/sheet` | — | Generate `R×C` tiled contact sheet (`4x4` default, `-doc` PNG, `-auto on\|off\|status`) |
 | `/crftest` | — | Benchmark CRF values (`24,27,30`) on multi-point slices with projected size & `[Apply CRF X]` buttons |
 | `/trim` | — | Cut time range (`/trim 01:24 03:50 [-enc]`) or chapter (`/trim -ch N`, `-chapters`) |
 | `/split` | — | Split video by minutes (`-m 10`) or chapters (`-ch`) and upload sequentially |

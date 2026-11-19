@@ -136,6 +136,7 @@ async def listqueue(event, args, client, deletable=True):
      -e (to edit configurations for queued items)
      -f <idx> (to promote queued item at index <idx> to run next)
      -p (for parsed queue)
+     -dry (preview original → parsed rename output without touching files)
        Not live (Doesn't reflect changes to actual queue)
        for additional help send without additional arguments
     """
@@ -147,8 +148,15 @@ async def listqueue(event, args, client, deletable=True):
     if args:
         or_args = args
         flag, args = get_args(
-            ["-e", "store_true"], ["-f", "store_true"], ["-p", "store_true"], to_parse=args, get_unknown=True
+            ["-e", "store_true"],
+            ["-f", "store_true"],
+            ["-p", "store_true"],
+            ["-dry", "store_true"],
+            to_parse=args,
+            get_unknown=True,
         )
+        if flag.dry:
+            return await queue_dry_run_preview(event, args, client)
         if flag.e:
             if not args:
                 return await event.reply(f"`{edit_queue.__doc__}`")
@@ -1517,4 +1525,248 @@ async def promote_queue(event, args, client=None):
 
     await save2db()
     await event.reply(f"`Promoted '{promoted_name}' to position {insert_at} (next up).`")
+
+
+def _sort_key_metric(key, val, meta_map: dict, mode: str, descending: bool):
+    """Build total-order sort key ensuring missing size/duration metrics always stay at the tail."""
+    if mode == "name":
+        return str(val[0] or "").casefold()
+    meta = meta_map.get(key) if isinstance(meta_map.get(key), dict) else {}
+    raw_val = meta.get("size_bytes") if mode == "size" else meta.get("media_seconds")
+    try:
+        num = float(raw_val or 0.0)
+    except (ValueError, TypeError):
+        num = 0.0
+    if num <= 0:
+        return (1, 0.0, str(val[0] or "").casefold())
+    return (0, -num if descending else num, str(val[0] or "").casefold())
+
+
+async def sort_queue(event, args, client=None):
+    """
+    Sort pending queue items without disturbing index 0 or the active job.
+    Usage: `/sortq size|dur|name [asc|desc]`
+    """
+    user = event.sender_id
+    if not user_is_allowed(user):
+        return await try_delete(event)
+
+    tokens = [t.strip().lower() for t in str(args or "").split() if t.strip()]
+    key_aliases = {
+        "size": "size",
+        "sz": "size",
+        "dur": "dur",
+        "duration": "dur",
+        "name": "name",
+        "alpha": "name",
+    }
+    dir_aliases = {"asc": False, "up": False, "desc": True, "rev": True}
+
+    mode = None
+    descending = False
+    invalid = False
+    for tok in tokens:
+        if tok in key_aliases and mode is None:
+            mode = key_aliases[tok]
+        elif tok in dir_aliases:
+            descending = dir_aliases[tok]
+        else:
+            invalid = True
+            break
+
+    if not mode or invalid:
+        return await reply_message(
+            event,
+            "<b>Usage:</b> <code>/sortq size|dur|name [asc|desc]</code>\n"
+            "<i>Sorts pending items while preserving index 0 (active job).</i>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    slot1_changed = False
+    top_preview: list[str] = []
+    pending_count = 0
+
+    async with queue_lock:
+        queue = get_queue()
+        items = list(queue.items())
+        if len(items) <= 2:
+            return await reply_message(
+                event,
+                "<b>ℹ️ Need at least 2 pending items</b> to sort the queue.",
+                quote=True,
+                parse_mode="html",
+            )
+
+        active_id = getattr(einfo, "queue_id", None)
+        pinned = [items[0]]
+        pinned_keys = {items[0][0]}
+        if active_id is not None and active_id not in pinned_keys:
+            for k, v in items[1:]:
+                if k == active_id:
+                    pinned.append((k, v))
+                    pinned_keys.add(k)
+                    break
+
+        pending = [(k, v) for k, v in items if k not in pinned_keys]
+        meta_map = dict(getattr(_bot, "queue_meta", None) or {})
+        old_next_key = items[1][0] if len(items) > 1 else None
+
+        if mode == "name":
+            pending.sort(key=lambda kv: _sort_key_metric(kv[0], kv[1], meta_map, mode, False), reverse=descending)
+        else:
+            pending.sort(key=lambda kv: _sort_key_metric(kv[0], kv[1], meta_map, mode, descending))
+
+        rebuilt = pinned + pending
+        queue.clear()
+        queue.update(rebuilt)
+        new_next_key = rebuilt[1][0] if len(rebuilt) > 1 else None
+        slot1_changed = old_next_key != new_next_key
+        pending_count = len(pending)
+        top_preview = [f"{i}. {kv[1][0]}" for i, kv in enumerate(rebuilt[1:6], start=1)]
+
+    if slot1_changed:
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+        cancel_prefetch(force=False)
+
+    await save2db()
+    order_lbl = "desc" if descending else "asc"
+    summary = (
+        f"<b>🔀 Sorted <code>{pending_count}</code> pending job(s)</b> "
+        f"(<code>{html_escape(mode)} {order_lbl}</code>):\n"
+        + expandable_quote("\n".join(top_preview))
+    )
+    return await reply_message(event, summary, quote=True, parse_mode="html")
+
+
+async def move_queue(event, args, client=None):
+    """
+    Move a pending queue item to another pending position (1 or higher).
+    Usage: `/move <from_idx> <to_idx>`
+    """
+    user = event.sender_id
+    if not user_is_allowed(user):
+        return await try_delete(event)
+
+    tokens = [t.strip() for t in str(args or "").split() if t.strip()]
+    if len(tokens) != 2 or not (tokens[0].isdigit() and tokens[1].isdigit()):
+        return await reply_message(
+            event,
+            "<b>Usage:</b> <code>/move &lt;from_idx&gt; &lt;to_idx&gt;</code>\n"
+            "<i>Indices must be pending slots (&gt;= 1). Index 0 is protected.</i>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    src_idx, dst_idx = int(tokens[0]), int(tokens[1])
+    slot1_changed = False
+    moved_name = ""
+
+    async with queue_lock:
+        queue = get_queue()
+        if not queue:
+            return await reply_message(event, "<b>ℹ️ Queue is empty.</b>", quote=True, parse_mode="html")
+        items = list(queue.items())
+        active_id = getattr(einfo, "queue_id", None)
+        if src_idx == 0 or dst_idx == 0 or (
+            0 <= src_idx < len(items) and items[src_idx][0] == active_id
+        ) or (
+            0 <= dst_idx < len(items) and items[dst_idx][0] == active_id
+        ):
+            return await reply_message(
+                event,
+                "<b>⚠️ Cannot move index 0 or the currently executing job.</b>",
+                quote=True,
+                parse_mode="html",
+            )
+        if src_idx < 1 or dst_idx < 1 or src_idx >= len(items) or dst_idx >= len(items):
+            upper = len(items) - 1
+            return await reply_message(
+                event,
+                f"<b>⚠️ Indices must be between <code>1</code> and <code>{upper}</code>.</b>",
+                quote=True,
+                parse_mode="html",
+            )
+        if src_idx == dst_idx:
+            return await reply_message(
+                event,
+                f"<b>ℹ️ Item <code>#{src_idx}</code> is already at position <code>{dst_idx}</code>.</b>",
+                quote=True,
+                parse_mode="html",
+            )
+
+        old_next_key = items[1][0] if len(items) > 1 else None
+        moved_item = items.pop(src_idx)
+        items.insert(dst_idx, moved_item)
+        queue.clear()
+        queue.update(items)
+        new_next_key = items[1][0] if len(items) > 1 else None
+        slot1_changed = old_next_key != new_next_key
+        moved_name = moved_item[1][0]
+
+    if slot1_changed:
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+        cancel_prefetch(force=False)
+
+    await save2db()
+    return await reply_message(
+        event,
+        f"<b>↕️ Moved job <code>#{src_idx} → #{dst_idx}</code></b>\n"
+        f"<code>{html_escape(moved_name)}</code>",
+        quote=True,
+        parse_mode="html",
+    )
+
+
+async def queue_dry_run_preview(event, args=None, client=None):
+    """
+    Preview `Original -> Parsed Output [Preset]` filenames across the queue without touching disk.
+    Invoked via `/queue -dry`.
+    """
+    if not user_is_allowed(event.sender_id):
+        return await try_delete(event)
+
+    async with queue_lock:
+        items = list(get_queue().items())
+        meta_snap = dict(getattr(_bot, "queue_meta", None) or {})
+
+    if not items:
+        return await reply_message(event, "<b>📋 Queue is empty.</b>", quote=True, parse_mode="html")
+
+    lines: list[str] = []
+    budget = 0
+    for idx, (key, entry) in enumerate(items[:25]):
+        orig_name, _, v_f = entry
+        v, f, m, n, au = v_f
+        is_batch = isinstance(m, (list, tuple)) and len(m) > 1 and str(m[1]).lower() == "batch."
+        if is_batch:
+            parsed_name = f"[Batch] {orig_name}"
+        else:
+            try:
+                parsed_name = await qparse(orig_name, v, f, n, au[0])
+            except Exception:
+                parsed_name = str(orig_name)
+        meta = meta_snap.get(key) if isinstance(meta_snap.get(key), dict) else {}
+        pre = meta.get("preset")
+        pre_tag = f" [{pre}]" if pre else ""
+        prefix_tag = "(Active) " if idx == 0 else ""
+        short_orig = str(orig_name)[:65] + ("…" if len(str(orig_name)) > 65 else "")
+        short_out = str(parsed_name)[:65] + ("…" if len(str(parsed_name)) > 65 else "")
+        row_txt = f"{idx}. {prefix_tag}{short_orig} → {short_out}{pre_tag}"
+        esc_len = len(html_escape(row_txt)) + 1
+        if lines and budget + esc_len > 3100:
+            break
+        lines.append(row_txt)
+        budget += esc_len
+
+    rem = len(items) - len(lines)
+    if rem > 0:
+        lines.append(f"… and +{rem} more")
+
+    header = f"<b>🔍 Queue Dry-Run Rename Preview</b> (<code>{len(items)}</code> item(s))\n"
+    body = expandable_quote("\n".join(lines)) if len(lines) > 3 else "\n".join(
+        f"• <code>{html_escape(ln)}</code>" for ln in lines
+    )
+    footer = "\n<i>Use /name, /filter, or /setrename to tweak naming before encoding starts.</i>"
+    return await reply_message(event, header + body + footer, quote=True, parse_mode="html")
 

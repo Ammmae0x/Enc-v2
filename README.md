@@ -158,11 +158,14 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `QBIT_TIMEOUT` | int | 20 | qBittorrent connection timeout |
 | `TG_DL_CLIENT` | str | `wzgram` | Telegram download client (`wzgram`/`pyrogram`/`telethon`) |
 | `TG_UL_CLIENT` | str | `wzgram` | Telegram upload client (`wzgram`/`pyrogram`/`telethon`) |
-| `MAX_CONCURRENT_TRANSMISSIONS` | int | `4` | Maximum concurrent chunk transmissions for client MTProto transfers (allowed: 1-16) |
-| `TELEGRAM_GETFILE_CONCURRENCY` | int | `4` | Low-level upload.GetFile RPC transmission concurrency (allowed: 1-8; >=4 with 0.0 interval runs unthrottled) |
-| `TELEGRAM_GETFILE_MIN_INTERVAL` | float | `0.0` | Minimum spacing interval between successive GetFile RPCs in seconds |
-| `TELEGRAM_DOWNLOAD_CONCURRENCY` | int | `2` | Bounded file-level simultaneous download tasks (allowed: 1-10) |
-| `TELEGRAM_UPLOAD_CONCURRENCY` | int | `2` | Bounded file-level simultaneous upload tasks (allowed: 1-10) |
+| `MAX_CONCURRENT_TRANSMISSIONS` | int | `2` | Maximum concurrent file transmissions for client MTProto transfers (allowed: 1-16; safe baseline: 1-3) |
+| `TELEGRAM_GETFILE_CONCURRENCY` | int | `2` | Low-level `upload.GetFile` RPC concurrency ceiling (allowed: 1-8; safe limit: 1-2; uploads bypass) |
+| `TELEGRAM_GETFILE_MIN_INTERVAL` | float | `0.08` | Base pacing interval (seconds) between successive `upload.GetFile` RPCs (0.0-2.0) |
+| `TELEGRAM_GETFILE_ADAPTIVE` | bool | `True` | Enable AIMD dynamic concurrency & pacing backoff on `upload.GetFile` FloodWaits/disconnects |
+| `TELEGRAM_GETFILE_MAX_INTERVAL` | float | `1.5` | Upper cap (seconds) for dynamic `upload.GetFile` AIMD pacing interval during backoff |
+| `TELEGRAM_GETFILE_RECOVERY_STREAK` | int | `20` | Consecutive clean `upload.GetFile` RPCs required before stepping AIMD pacing/concurrency back up |
+| `TELEGRAM_DOWNLOAD_CONCURRENCY` | int | `1` | Bounded file-level simultaneous Telegram download tasks (allowed: 1-10; foreground preempts `CACHE_DL`) |
+| `TELEGRAM_UPLOAD_CONCURRENCY` | int | `2` | Bounded file-level simultaneous Telegram upload tasks (allowed: 1-10; unthrottled by `GetFile` AIMD) |
 
 ### Forward Channel
 

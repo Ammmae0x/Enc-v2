@@ -124,7 +124,7 @@ class Config:
                 min(
                     16,
                     config(
-                        "MAX_CONCURRENT_TRANSMISSIONS", default=4, cast=int
+                        "MAX_CONCURRENT_TRANSMISSIONS", default=2, cast=int
                     ),
                 ),
             )
@@ -133,7 +133,7 @@ class Config:
                 min(
                     10,
                     config(
-                        "TELEGRAM_DOWNLOAD_CONCURRENCY", default=2, cast=int
+                        "TELEGRAM_DOWNLOAD_CONCURRENCY", default=1, cast=int
                     ),
                 ),
             )
@@ -151,7 +151,7 @@ class Config:
                 min(
                     8,
                     config(
-                        "TELEGRAM_GETFILE_CONCURRENCY", default=4, cast=int
+                        "TELEGRAM_GETFILE_CONCURRENCY", default=2, cast=int
                     ),
                 ),
             )
@@ -160,7 +160,28 @@ class Config:
                 min(
                     2.0,
                     config(
-                        "TELEGRAM_GETFILE_MIN_INTERVAL", default=0.0, cast=float
+                        "TELEGRAM_GETFILE_MIN_INTERVAL", default=0.08, cast=float
+                    ),
+                ),
+            )
+            self.TELEGRAM_GETFILE_ADAPTIVE = config(
+                "TELEGRAM_GETFILE_ADAPTIVE", default=True, cast=bool
+            )
+            self.TELEGRAM_GETFILE_MAX_INTERVAL = max(
+                self.TELEGRAM_GETFILE_MIN_INTERVAL,
+                min(
+                    10.0,
+                    config(
+                        "TELEGRAM_GETFILE_MAX_INTERVAL", default=1.5, cast=float
+                    ),
+                ),
+            )
+            self.TELEGRAM_GETFILE_RECOVERY_STREAK = max(
+                1,
+                min(
+                    500,
+                    config(
+                        "TELEGRAM_GETFILE_RECOVERY_STREAK", default=20, cast=int
                     ),
                 ),
             )

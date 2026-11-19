@@ -23,22 +23,50 @@ from bot.utils.tg_gate import (
 )
 
 
-def test_max_concurrent_transmissions_default_is_one(monkeypatch):
+def test_max_concurrent_transmissions_safe_asymmetric_defaults(monkeypatch):
     """
-    Verify that MAX_CONCURRENT_TRANSMISSIONS and TELEGRAM_GETFILE_CONCURRENCY
-    default to 4 (pipelined throughput) with TELEGRAM_GETFILE_MIN_INTERVAL=0.0.
+    Verify safe asymmetric defaults that eliminate startup warnings and FloodWait storms
+    while keeping uploads fast:
+      - MAX_CONCURRENT_TRANSMISSIONS = 2
+      - TELEGRAM_DOWNLOAD_CONCURRENCY = 1
+      - TELEGRAM_UPLOAD_CONCURRENCY = 2
+      - TELEGRAM_GETFILE_CONCURRENCY = 2
+      - TELEGRAM_GETFILE_MIN_INTERVAL = 0.08
+      - TELEGRAM_GETFILE_ADAPTIVE = True
+      - TELEGRAM_GETFILE_MAX_INTERVAL = 1.5
+      - TELEGRAM_GETFILE_RECOVERY_STREAK = 20
     """
-    monkeypatch.delenv("MAX_CONCURRENT_TRANSMISSIONS", raising=False)
-    monkeypatch.delenv("TELEGRAM_DOWNLOAD_CONCURRENCY", raising=False)
-    monkeypatch.delenv("TELEGRAM_UPLOAD_CONCURRENCY", raising=False)
-    monkeypatch.delenv("TELEGRAM_GETFILE_CONCURRENCY", raising=False)
-    monkeypatch.delenv("TELEGRAM_GETFILE_MIN_INTERVAL", raising=False)
+    for var in (
+        "MAX_CONCURRENT_TRANSMISSIONS",
+        "TELEGRAM_DOWNLOAD_CONCURRENCY",
+        "TELEGRAM_UPLOAD_CONCURRENCY",
+        "TELEGRAM_GETFILE_CONCURRENCY",
+        "TELEGRAM_GETFILE_MIN_INTERVAL",
+        "TELEGRAM_GETFILE_ADAPTIVE",
+        "TELEGRAM_GETFILE_MAX_INTERVAL",
+        "TELEGRAM_GETFILE_RECOVERY_STREAK",
+    ):
+        monkeypatch.delenv(var, raising=False)
     conf = Config()
-    assert conf.MAX_CONCURRENT_TRANSMISSIONS == 4
-    assert conf.TELEGRAM_DOWNLOAD_CONCURRENCY == 2
+    assert conf.MAX_CONCURRENT_TRANSMISSIONS == 2
+    assert conf.TELEGRAM_DOWNLOAD_CONCURRENCY == 1
     assert conf.TELEGRAM_UPLOAD_CONCURRENCY == 2
-    assert conf.TELEGRAM_GETFILE_CONCURRENCY == 4
-    assert conf.TELEGRAM_GETFILE_MIN_INTERVAL == 0.0
+    assert conf.TELEGRAM_GETFILE_CONCURRENCY == 2
+    assert conf.TELEGRAM_GETFILE_MIN_INTERVAL == 0.08
+    assert conf.TELEGRAM_GETFILE_ADAPTIVE is True
+    assert conf.TELEGRAM_GETFILE_MAX_INTERVAL == 1.5
+    assert conf.TELEGRAM_GETFILE_RECOVERY_STREAK == 20
+
+    gate = TelegramMediaGate()
+    assert gate._dl_concurrency == 1
+    assert gate._ul_concurrency == 2
+    assert gate._getfile_concurrency == 2
+    assert gate._effective_getfile_concurrency == 2
+    assert gate._getfile_min_interval == 0.08
+    assert gate._dynamic_interval == 0.08
+    assert gate._getfile_adaptive is True
+    assert gate._getfile_max_interval == 1.5
+    assert gate._getfile_recovery_streak == 20
 
 
 def test_config_override_and_bounds_clamping(monkeypatch):
@@ -647,3 +675,356 @@ async def test_deterministic_benchmark_getfile_concurrency_one_vs_three():
     assert benchmark_results[3]["max_active"] <= 3
     assert benchmark_results[3]["chunks_processed"] == 12
 
+
+@pytest.mark.asyncio
+async def test_getfile_aimd_backoff_on_floodwait_and_shared_cooldown(monkeypatch):
+    """
+    Verify upload.GetFile AIMD backoff on FloodWait through Session.send (simulating wzgram
+    Session._invoke retry loop):
+      1. Shrinks effective concurrency from 2 -> 1.
+      2. Increases dynamic interval (2x + 0.12).
+      3. Enforces global shared cooldown across sibling coroutines.
+      4. Does NOT double-sleep the retrying coroutine after Session._invoke sleeps e.value.
+    """
+    import pyrogram.session.session as pyro_sess
+    from pyrogram.errors import FloodWait
+
+    monkeypatch.setattr("bot.utils.tg_gate.random.uniform", lambda a, b: 0.25)
+
+    class MockGetFile:
+        ID = 0xBE5335BE
+
+    dispatch_times = []
+    call_num = 0
+    fw_raised_at = 0.0
+
+    class SimWzgramSession:
+        async def send(self, data, wait_response=True, timeout=60, retry=0):
+            nonlocal call_num, fw_raised_at
+            now = time.monotonic()
+            dispatch_times.append(now)
+            call_num += 1
+            if call_num == 1:
+                fw_raised_at = now
+                err = FloodWait(value=0)
+                err.value = 0.20
+                raise err
+            return b"chunk"
+
+        async def invoke(self, query, retries=5, timeout=60, sleep_threshold=30):
+            while retries > 0:
+                try:
+                    return await self.send(query, timeout=timeout)
+                except FloodWait as exc:
+                    if exc.value > sleep_threshold:
+                        raise
+                    await asyncio.sleep(exc.value)
+                    retries -= 1
+            raise TimeoutError("retries exhausted")
+
+    orig_session = pyro_sess.Session
+    pyro_sess.Session = SimWzgramSession
+    gate = TelegramMediaGate(
+        getfile_concurrency=2,
+        getfile_min_interval=0.05,
+        getfile_adaptive=True,
+        getfile_max_interval=1.5,
+        getfile_recovery_streak=10,
+    )
+
+    try:
+        gate.install_session_interceptor()
+        sess = pyro_sess.Session()
+
+        t_start = time.monotonic()
+        r1, r2 = await asyncio.gather(
+            sess.invoke(MockGetFile()),
+            sess.invoke(MockGetFile()),
+        )
+        total_elapsed = time.monotonic() - t_start
+
+        assert r1 == b"chunk" and r2 == b"chunk"
+        assert gate._effective_getfile_concurrency == 1
+        assert gate._dynamic_interval == pytest.approx(0.22, abs=1e-4)
+        assert gate.get_transport_stats()["floodwaits"] == 1
+        assert gate.get_transport_stats()["disconnects"] == 0
+
+        # Sibling & retry dispatches must wait until after shared cooldown (fw_raised_at + 0.20 + 0.25)
+        assert len(dispatch_times) == 3
+        for retry_ts in dispatch_times[1:]:
+            assert retry_ts - fw_raised_at >= 0.38, (
+                f"Expected shared cooldown >= ~0.45s, got {retry_ts - fw_raised_at:.3f}s"
+            )
+        # Verify no double-sleep: retrying worker did NOT sleep 0.20 + (0.20 + 0.25) + 0.22
+        assert total_elapsed < 1.15, f"Suspected double-sleep; total_elapsed={total_elapsed:.3f}s"
+    finally:
+        gate.uninstall_session_interceptor()
+        pyro_sess.Session = orig_session
+
+
+@pytest.mark.asyncio
+async def test_getfile_aimd_backoff_on_connection_reset_and_error(monkeypatch):
+    """
+    Verify upload.GetFile AIMD immediately shrinks concurrency to 1, escalates interval,
+    and sets shared cooldown on ConnectionResetError and ConnectionError.
+    """
+    import pyrogram.session.session as pyro_sess
+
+    monkeypatch.setattr("bot.utils.tg_gate.random.uniform", lambda a, b: 0.75)
+
+    class MockGetFile:
+        ID = 0xBE5335BE
+
+    class FailingSession:
+        def __init__(self, exc_to_raise):
+            self._exc = exc_to_raise
+
+        async def send(self, data, *args, **kwargs):
+            raise self._exc
+
+        async def invoke(self, query, *args, **kwargs):
+            return await self.send(query, *args, **kwargs)
+
+    orig_session = pyro_sess.Session
+    pyro_sess.Session = FailingSession
+    gate = TelegramMediaGate(
+        getfile_concurrency=3,
+        getfile_min_interval=0.08,
+        getfile_adaptive=True,
+        getfile_max_interval=1.5,
+        getfile_recovery_streak=20,
+    )
+
+    try:
+        gate.install_session_interceptor()
+
+        t0 = time.monotonic()
+        with pytest.raises(ConnectionResetError):
+            await FailingSession(ConnectionResetError("Connection closed by the server")).invoke(
+                MockGetFile()
+            )
+
+        assert gate._effective_getfile_concurrency == 1
+        assert gate._dynamic_interval == pytest.approx(0.31, abs=1e-4)  # 0.08*2 + 0.15
+        assert gate._getfile_cooldown_until - t0 >= 0.70
+        assert gate._clean_streak == 0
+        assert gate.get_transport_stats()["disconnects"] == 1
+
+        # Clear cooldown for fast second check with ConnectionError
+        gate._getfile_cooldown_until = 0.0
+        with pytest.raises(ConnectionError):
+            await FailingSession(ConnectionError("socket broken")).invoke(MockGetFile())
+
+        assert gate._effective_getfile_concurrency == 1
+        assert gate._dynamic_interval == pytest.approx(0.77, abs=1e-4)  # 0.31*2 + 0.15
+        assert gate.get_transport_stats()["disconnects"] == 2
+    finally:
+        gate.uninstall_session_interceptor()
+        pyro_sess.Session = orig_session
+
+
+@pytest.mark.asyncio
+async def test_getfile_aimd_clean_streak_recovery():
+    """
+    Verify gradual AIMD recovery on clean upload.GetFile streaks:
+      - Every recovery_streak clean calls decays _dynamic_interval by 0.85x toward base_interval.
+      - Once _dynamic_interval <= max(base * 1.5, base + 0.05) and another clean streak completes,
+        _effective_getfile_concurrency increments back toward configured_max.
+    """
+    gate = TelegramMediaGate(
+        getfile_concurrency=2,
+        getfile_min_interval=0.08,
+        getfile_adaptive=True,
+        getfile_max_interval=1.5,
+        getfile_recovery_streak=3,
+    )
+
+    # Trigger 1 FloodWait -> eff_conc=1, dynamic_interval=0.28
+    gate.record_getfile_floodwait(1.0)
+    assert gate._effective_getfile_concurrency == 1
+    assert gate._dynamic_interval == pytest.approx(0.28, abs=1e-4)
+
+    # Run streaks of 3 clean calls; healthy threshold = max(0.08*1.5, 0.08+0.05) = 0.13
+    # Streak 1: 0.28 -> 0.238 (still > 0.13, eff_conc stays 1)
+    for _ in range(3):
+        gate.record_getfile_success()
+    assert gate._dynamic_interval == pytest.approx(0.238, abs=1e-4)
+    assert gate._effective_getfile_concurrency == 1
+
+    # Streaks 2..4: 0.238 -> 0.2023 -> 0.172 -> 0.1462 (still > 0.13)
+    for _ in range(9):
+        gate.record_getfile_success()
+    assert gate._dynamic_interval == pytest.approx(0.1462, abs=1e-4)
+    assert gate._effective_getfile_concurrency == 1
+
+    # Streak 5: 0.1462 -> 0.1243 (<= 0.13, arms concurrency recovery for next clean streak)
+    for _ in range(3):
+        gate.record_getfile_success()
+    assert gate._dynamic_interval == pytest.approx(0.1243, abs=1e-4)
+    assert gate._effective_getfile_concurrency == 1
+
+    # Streak 6: another clean streak completes -> eff_conc steps up 1 -> 2
+    for _ in range(3):
+        gate.record_getfile_success()
+    assert gate._effective_getfile_concurrency == 2
+    assert gate._dynamic_interval == pytest.approx(0.1057, abs=1e-4)
+
+    # Remaining streaks decay smoothly down to base_interval=0.08
+    for _ in range(9):
+        gate.record_getfile_success()
+    assert gate._effective_getfile_concurrency == 2
+    assert gate._dynamic_interval == pytest.approx(0.08, abs=1e-4)
+
+
+@pytest.mark.asyncio
+async def test_upload_save_file_parts_bypass_getfile_aimd_gate():
+    """
+    CRITICAL: upload.SaveBigFilePart and upload.SaveFilePart must completely bypass
+    GetFile AIMD concurrency limits, pacing, and active cooldown windows.
+    """
+    import pyrogram.session.session as pyro_sess
+
+    class SaveBigFilePart:
+        ID = 0xDE7B673D
+
+    class SaveFilePart:
+        ID = 0xB304A621
+
+    active = 0
+    max_active = 0
+    lock = asyncio.Lock()
+
+    class MockUploadSession:
+        async def send(self, data, *args, **kwargs):
+            nonlocal active, max_active
+            async with lock:
+                active += 1
+                if active > max_active:
+                    max_active = active
+            await asyncio.sleep(0.03)
+            async with lock:
+                active -= 1
+            return True
+
+        async def invoke(self, query, *args, **kwargs):
+            return await self.send(query, *args, **kwargs)
+
+    orig_session = pyro_sess.Session
+    pyro_sess.Session = MockUploadSession
+    gate = TelegramMediaGate(
+        getfile_concurrency=1,
+        getfile_min_interval=1.0,
+        getfile_adaptive=True,
+    )
+    # Put GetFile into a long 30-second cooldown
+    gate._getfile_cooldown_until = time.monotonic() + 30.0
+
+    try:
+        gate.install_session_interceptor()
+        sess = pyro_sess.Session()
+
+        t0 = time.monotonic()
+        results = await asyncio.gather(
+            *[sess.invoke(SaveBigFilePart()) for _ in range(4)],
+            *[sess.invoke(SaveFilePart()) for _ in range(4)],
+        )
+        elapsed = time.monotonic() - t0
+
+        assert results == [True] * 8
+        assert max_active == 8, f"Upload parts were unexpectedly serialized! max_active={max_active}"
+        assert elapsed < 0.35, f"Upload parts were delayed by GetFile cooldown! elapsed={elapsed:.3f}s"
+        assert gate.get_transport_stats()["chunks"] == 0
+    finally:
+        gate.uninstall_session_interceptor()
+        pyro_sess.Session = orig_session
+
+
+def test_startup_default_config_emits_zero_warnings(monkeypatch, caplog):
+    """
+    Verify startup configuration validation emits zero warnings under default config.
+    """
+    for var in (
+        "MAX_CONCURRENT_TRANSMISSIONS",
+        "TELEGRAM_DOWNLOAD_CONCURRENCY",
+        "TELEGRAM_UPLOAD_CONCURRENCY",
+        "TELEGRAM_GETFILE_CONCURRENCY",
+        "TELEGRAM_GETFILE_MIN_INTERVAL",
+        "TELEGRAM_GETFILE_ADAPTIVE",
+        "TELEGRAM_GETFILE_MAX_INTERVAL",
+        "TELEGRAM_GETFILE_RECOVERY_STREAK",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    cfg = Config()
+    startup_logger = logging.getLogger("bot.startup_default_check")
+
+    with caplog.at_level(logging.WARNING, logger="bot.startup_default_check"):
+        if cfg.MAX_CONCURRENT_TRANSMISSIONS > 3:
+            startup_logger.warning(
+                f"[TelegramMedia] Warning: MAX_CONCURRENT_TRANSMISSIONS={cfg.MAX_CONCURRENT_TRANSMISSIONS} "
+                f"exceeds safe baseline (1-3)."
+            )
+        if cfg.TELEGRAM_GETFILE_CONCURRENCY > 2:
+            startup_logger.warning(
+                f"[TelegramMedia] Warning: TELEGRAM_GETFILE_CONCURRENCY={cfg.TELEGRAM_GETFILE_CONCURRENCY} "
+                f"exceeds recommended safe limit (1-2)."
+            )
+
+    assert len(caplog.records) == 0, f"Unexpected startup warnings: {[r.getMessage() for r in caplog.records]}"
+
+
+@pytest.mark.asyncio
+async def test_prefetch_preempted_when_foreground_download_needs_slot():
+    """
+    With TELEGRAM_DOWNLOAD_CONCURRENCY=1, a background CACHE_DL prefetch must never
+    starve or block an incoming foreground download.
+    """
+    gate = TelegramMediaGate(download_concurrency=1)
+    prefetch_started = asyncio.Event()
+    prefetch_cancelled = asyncio.Event()
+    fg_acquired = asyncio.Event()
+
+    async def bg_prefetch():
+        try:
+            async with gate.download_slot(is_prefetch=True):
+                prefetch_started.set()
+                await asyncio.sleep(5.0)
+        except asyncio.CancelledError:
+            prefetch_cancelled.set()
+            raise
+
+    async def fg_download():
+        await prefetch_started.wait()
+        async with gate.download_slot(is_prefetch=False):
+            fg_acquired.set()
+            await asyncio.sleep(0.02)
+
+    bg_task = asyncio.create_task(bg_prefetch())
+    await asyncio.wait_for(fg_download(), timeout=1.0)
+    assert fg_acquired.is_set()
+    assert prefetch_cancelled.is_set()
+    with pytest.raises(asyncio.CancelledError):
+        await bg_task
+
+
+def test_per_download_telemetry_summary_log(caplog):
+    """
+    Verify log_download_complete emits exact throughput and per-download AIMD delta metrics.
+    """
+    gate = TelegramMediaGate(
+        getfile_concurrency=2,
+        getfile_min_interval=0.08,
+        getfile_adaptive=True,
+    )
+    snap = gate.snapshot_aimd_counters()
+    gate.record_getfile_floodwait(1.0)
+    gate.record_getfile_disconnect(ConnectionResetError("Connection closed by the server"))
+
+    with caplog.at_level(logging.INFO, logger="bot.utils.tg_gate"):
+        gate.log_download_complete("episode01.mkv", 100 * 1024 * 1024, 10.0, snap)
+
+    assert (
+        "[TelegramMedia] Download complete: episode01.mkv "
+        "(100.0 MB in 10.0s, 10.00 MB/s | floodwaits=1, disconnects=1, eff_conc=1, "
+        f"eff_interval={gate._dynamic_interval:.3f}s)"
+    ) in caplog.text

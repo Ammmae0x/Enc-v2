@@ -193,17 +193,23 @@ class Downloader:
                 msg = "Currently downloading a video"
                 if self.uri:
                     msg += " from a link"
-                message = None
-                try:
-                    lc_cid = extract_chat_id(self.lc)
-                    lc_mid = extract_message_id(self.lc)
-                    if lc_cid is not None and lc_mid is not None:
-                        message = await asyncio.wait_for(
-                            pyro.get_messages(lc_cid, lc_mid),
-                            timeout=6,
-                        )
-                except Exception:
-                    pass
+                message = self.lm
+                if message is None:
+                    if getattr(self.lc, "_client", None) is pyro or (
+                        hasattr(self.lc, "edit_text") and hasattr(self.lc, "edit")
+                    ):
+                        message = self.lc
+                    else:
+                        try:
+                            lc_cid = extract_chat_id(self.lc)
+                            lc_mid = extract_message_id(self.lc)
+                            if lc_cid is not None and lc_mid is not None:
+                                message = await asyncio.wait_for(
+                                    pyro.get_messages(lc_cid, lc_mid),
+                                    timeout=6,
+                                )
+                        except Exception:
+                            pass
                 if not self._sender:
                     try:
                         self._sender = await tg_gate.get_cached_user(pyro, self.sender)
@@ -246,7 +252,8 @@ class Downloader:
 
         while curr_attempt <= max_attempts:
             try:
-                await self.log_download()
+                if curr_attempt == 1:
+                    await self.log_download()
                 base_folder = self.dl_folder or "."
                 if orig_dl is not None:
                     try:
@@ -287,6 +294,8 @@ class Downloader:
                     self.un_register()
                     return None
 
+                dl_snap = tg_gate.media_gate.snapshot_aimd_counters()
+                dl_t0 = time.monotonic()
                 if message and hasattr(message, "media") and message.media:
                     self.time = ttt = time.time()
                     media_type_str = str(message.media)
@@ -307,6 +316,8 @@ class Downloader:
                             pass
                     LOGS.info(f"[download] Starting Telegram media download | file={os.path.basename(dl)} | type={media_type}")
                     async with tg_gate.media_download_slot():
+                        dl_t0 = time.monotonic()
+                        dl_snap = tg_gate.media_gate.snapshot_aimd_counters()
                         download_task = await pyro.download_media(
                             message=target,
                             file_name=dl,
@@ -316,10 +327,13 @@ class Downloader:
                 else:
                     LOGS.info(f"[download] Starting Telegram media download from file object | file={os.path.basename(dl)} | type={media_type}")
                     async with tg_gate.media_download_slot():
+                        dl_t0 = time.monotonic()
+                        dl_snap = tg_gate.media_gate.snapshot_aimd_counters()
                         download_task = await pyro.download_media(
                             message=target,
                             file_name=dl,
                         )
+                dl_elapsed = time.monotonic() - dl_t0
                 if self.is_cancelled:
                     LOGS.info(f"[download] Download cancelled by user | file={os.path.basename(dl)}")
                     await self.clean_download()
@@ -333,6 +347,9 @@ class Downloader:
                     self.un_register()
                     return None
                 dl_size = os.path.getsize(download_task)
+                tg_gate.media_gate.log_download_complete(
+                    os.path.basename(download_task), dl_size, dl_elapsed, dl_snap
+                )
                 LOGS.info(f"[download] Telegram media download complete | file={os.path.basename(dl)} | size={hbs(dl_size)}")
                 await self.wait()
                 if self.is_cancelled:

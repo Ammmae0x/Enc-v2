@@ -476,8 +476,8 @@ async def test_p2_3_and_p2_4_eviction_cleanup_and_bloat_multipass(tmp_path):
         _bot.queue.update(orig_queue2)
 
 
-def test_p2_5_getfile_min_interval_default_is_zero(monkeypatch):
-    """TELEGRAM_GETFILE_MIN_INTERVAL defaults to 0.0 for unthrottled throughput."""
+def test_p2_5_getfile_min_interval_default_is_safe_floor(monkeypatch):
+    """TELEGRAM_GETFILE_MIN_INTERVAL defaults to 0.08s safe base pacing floor."""
     monkeypatch.delenv("TELEGRAM_GETFILE_MIN_INTERVAL", raising=False)
-    assert Config().TELEGRAM_GETFILE_MIN_INTERVAL == 0.0
-    assert TelegramMediaGate()._getfile_min_interval == 0.0
+    assert Config().TELEGRAM_GETFILE_MIN_INTERVAL == 0.08
+    assert TelegramMediaGate()._getfile_min_interval == 0.08

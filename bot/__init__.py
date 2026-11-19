@@ -214,7 +214,7 @@ try:
         flood_sleep_threshold=conf.FS_THRESHOLD,
     )
     pyro_kwargs = {
-        "sleep_threshold": conf.FS_THRESHOLD,
+        "sleep_threshold": max(30, int(conf.FS_THRESHOLD)),
         "workers": conf.WORKERS,
     }
     import inspect
@@ -241,6 +241,9 @@ try:
         upload_concurrency=conf.TELEGRAM_UPLOAD_CONCURRENCY,
         getfile_concurrency=conf.TELEGRAM_GETFILE_CONCURRENCY,
         getfile_min_interval=conf.TELEGRAM_GETFILE_MIN_INTERVAL,
+        getfile_adaptive=conf.TELEGRAM_GETFILE_ADAPTIVE,
+        getfile_max_interval=conf.TELEGRAM_GETFILE_MAX_INTERVAL,
+        getfile_recovery_streak=conf.TELEGRAM_GETFILE_RECOVERY_STREAK,
     )
     tg_media_gate.install_session_interceptor()
 
@@ -250,7 +253,10 @@ try:
         f"upload_concurrency={conf.TELEGRAM_UPLOAD_CONCURRENCY}\n"
         f"getfile_concurrency={conf.TELEGRAM_GETFILE_CONCURRENCY}\n"
         f"max_concurrent_transmissions={conf.MAX_CONCURRENT_TRANSMISSIONS}\n"
-        f"getfile_min_interval={conf.TELEGRAM_GETFILE_MIN_INTERVAL}"
+        f"getfile_min_interval={conf.TELEGRAM_GETFILE_MIN_INTERVAL}\n"
+        f"getfile_adaptive={conf.TELEGRAM_GETFILE_ADAPTIVE}\n"
+        f"getfile_max_interval={conf.TELEGRAM_GETFILE_MAX_INTERVAL}\n"
+        f"getfile_recovery_streak={conf.TELEGRAM_GETFILE_RECOVERY_STREAK}"
     )
 
     if conf.MAX_CONCURRENT_TRANSMISSIONS > 3:

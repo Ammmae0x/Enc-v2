@@ -609,6 +609,20 @@ async def get_cached(dl: str, sender, user: int, e, op):
     dl_check = Path(dl)
     dl_check2 = Path(dl + ".temp")
     try:
+        if not dl_check.is_file() and not dl_check2.is_file():
+            cache_task = getattr(dl_helpers, "_cache_task", None)
+            if cache_task is not None and not cache_task.done():
+                startup_deadline = time.monotonic() + 30.0
+                while (
+                    not dl_check.is_file()
+                    and not dl_check2.is_file()
+                    and not cache_task.done()
+                    and time.monotonic() < startup_deadline
+                ):
+                    try:
+                        await asyncio.wait_for(asyncio.shield(cache_task), timeout=1.0)
+                    except (asyncio.TimeoutError, Exception):
+                        pass
         if dl_check.is_file():
             if e:
                 await edit_message(e, "`Using cached download…`")

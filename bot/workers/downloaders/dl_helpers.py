@@ -147,28 +147,56 @@ async def download2(dl, file, message=None, e=None, target_qid=None):
     run_token = uuid.uuid4().hex
     try:
         async def _run_download(my_token: str):
+            max_attempts = 2
+            curr_attempt = 1
             try:
-                async with tg_gate.media_download_slot():
-                    if not message:
-                        res = await pyro.download_media(
-                            message=file,
-                            file_name=dl,
-                        )
-                    else:
-                        ttt = time.time()
-                        media_type = str(message.media)
-                        if media_type == "MessageMediaType.DOCUMENT":
-                            media_mssg = "Downloading a file…"
-                        else:
-                            media_mssg = "Downloading a video…"
-                        res = await pyro.download_media(
-                            message=message,
-                            file_name=dl,
-                            progress=progress_for_pyrogram,
-                            progress_args=(pyro, media_mssg, e, ttt),
-                        )
+                res = None
+                dl_t0 = time.monotonic()
+                dl_snap = tg_gate.media_gate.snapshot_aimd_counters()
+                while curr_attempt <= max_attempts:
+                    try:
+                        async with tg_gate.media_download_slot(
+                            is_prefetch=True,
+                            cancel_prefetch_cb=lambda qid=target_qid: cancel_prefetch(target_qid=qid),
+                        ):
+                            dl_t0 = time.monotonic()
+                            dl_snap = tg_gate.media_gate.snapshot_aimd_counters()
+                            if not message:
+                                res = await pyro.download_media(
+                                    message=file,
+                                    file_name=dl,
+                                )
+                            else:
+                                ttt = time.time()
+                                media_type = str(message.media)
+                                if media_type == "MessageMediaType.DOCUMENT":
+                                    media_mssg = "Downloading a file…"
+                                else:
+                                    media_mssg = "Downloading a video…"
+                                res = await pyro.download_media(
+                                    message=message,
+                                    file_name=dl,
+                                    progress=progress_for_pyrogram,
+                                    progress_args=(pyro, media_mssg, e, ttt),
+                                )
+                        break
+                    except pyro_errors.FloodWait as fw_err:
+                        wait_sec = float(getattr(fw_err, "value", 1) or 1)
+                        await tg_gate.record_flood_wait(wait_sec, method="download_media")
+                        if wait_sec > 30.0 or curr_attempt >= max_attempts:
+                            raise
+                        await asyncio.sleep(wait_sec + 1.0)
+                        curr_attempt += 1
+                        continue
+                dl_elapsed = time.monotonic() - dl_t0
                 target_path = res or dl
                 if target_path and os.path.isfile(target_path) and os.path.getsize(target_path) > 0:
+                    tg_gate.media_gate.log_download_complete(
+                        os.path.basename(target_path),
+                        os.path.getsize(target_path),
+                        dl_elapsed,
+                        dl_snap,
+                    )
                     if _cache_run_token == my_token:
                         _bot.cached = True
                     return target_path

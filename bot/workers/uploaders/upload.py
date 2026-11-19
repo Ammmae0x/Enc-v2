@@ -4,7 +4,7 @@ import json
 import os
 import uuid
 from bot import *
-from bot.config import conf
+from bot.config import _bot, conf
 from bot.fun.emojis import enhearts, enmoji, enmoji2
 from bot.utils.bot_utils import code, decode, hbs, time_formatter
 from bot.utils.log_utils import logger
@@ -42,6 +42,7 @@ class Uploader:
         message,
         attempt=1,
         force_video: bool = False,
+        has_spoiler: bool | None = None,
     ):
         try:
             if not thum or not (thum and file_exists(thum)):
@@ -56,7 +57,15 @@ class Uploader:
             ]
             if (conf.UAV or force_video) and not self.force_up_as_files:
                 s = await self.upload_video(
-                    caption, filepath, fm, from_user_id, message, reply, thum, attempt=attempt
+                    caption,
+                    filepath,
+                    fm,
+                    from_user_id,
+                    message,
+                    reply,
+                    thum,
+                    attempt=attempt,
+                    has_spoiler=has_spoiler,
                 )
                 return s
 
@@ -156,8 +165,22 @@ class Uploader:
             return None
 
     async def upload_video(
-        self, caption, filepath, fm, from_user_id, message, reply, thum, attempt=1
+        self,
+        caption,
+        filepath,
+        fm,
+        from_user_id,
+        message,
+        reply,
+        thum,
+        attempt=1,
+        has_spoiler: bool | None = None,
     ):
+        spoiler_flag = (
+            bool(has_spoiler)
+            if has_spoiler is not None
+            else bool(getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False)))
+        )
         max_retries = getattr(self, "max_retries", 3) or 3
         curr_attempt = attempt
         temp_thumb = f"thumb_{uuid.uuid4().hex[:8]}.jpg"
@@ -182,7 +205,7 @@ class Uploader:
                                 duration=dur,
                                 width=width,
                                 height=height,
-                                has_spoiler=conf.UVS,
+                                has_spoiler=spoiler_flag,
                                 supports_streaming=True,
                                 progress=self.progress_for_pyrogram,
                                 progress_args=(
@@ -204,7 +227,7 @@ class Uploader:
                                 duration=dur,
                                 width=width,
                                 height=height,
-                                has_spoiler=conf.UVS,
+                                has_spoiler=spoiler_flag,
                                 supports_streaming=True,
                                 progress=self.progress_for_pyrogram,
                                 progress_args=(

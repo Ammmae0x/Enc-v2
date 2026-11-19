@@ -106,6 +106,7 @@ async def upload_to_all(
     _id: str,
     # Common metadata
     title: Optional[str] = None,
+    has_spoiler: Optional[bool] = None,
 ) -> UploadStageResult:
     """
     Upload the validated final local output to all configured destinations directly.
@@ -159,7 +160,7 @@ async def upload_to_all(
         else:
             tg_task = asyncio.create_task(
                 _upload_telegram(
-                    filepath, chat_id, reply_msg, thumb, caption, message, sender_id, _id
+                    filepath, chat_id, reply_msg, thumb, caption, message, sender_id, _id, has_spoiler=has_spoiler
                 )
             )
             turbo_task = asyncio.create_task(_upload_turbo(filepath, title, _id))
@@ -188,7 +189,7 @@ async def upload_to_all(
                 stage.telegram = await tg_task
     elif want_tg:
         stage.telegram = await _upload_telegram(
-            filepath, chat_id, reply_msg, thumb, caption, message, sender_id, _id
+            filepath, chat_id, reply_msg, thumb, caption, message, sender_id, _id, has_spoiler=has_spoiler
         )
     elif want_turbo:
         from bot.utils.bot_utils import enc_canceller, u_cancelled
@@ -219,6 +220,7 @@ async def _upload_telegram(
     message: Any,
     sender_id: int,
     _id: str,
+    has_spoiler: Optional[bool] = None,
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
     split_dir = None
@@ -246,7 +248,8 @@ async def _upload_telegram(
                 if len(part_cap) > 1020:
                     part_cap = f"{(caption or '')[:1020 - len(part_suffix)]}{part_suffix}"
                 upload = TelegramUploader(sender_id, _id)
-                up = await upload.start(chat_id, part_path, reply_msg, thumb, part_cap, message)
+                _up_kw = {"has_spoiler": has_spoiler} if has_spoiler is not None else {}
+                up = await upload.start(chat_id, part_path, reply_msg, thumb, part_cap, message, **_up_kw)
                 if upload.is_cancelled:
                     return UploadResult(
                         destination="telegram",
@@ -276,7 +279,8 @@ async def _upload_telegram(
             )
 
         upload = TelegramUploader(sender_id, _id)
-        up = await upload.start(chat_id, filepath, reply_msg, thumb, caption, message)
+        _up_kw = {"has_spoiler": has_spoiler} if has_spoiler is not None else {}
+        up = await upload.start(chat_id, filepath, reply_msg, thumb, caption, message, **_up_kw)
         if upload.is_cancelled:
             return UploadResult(
                 destination="telegram",

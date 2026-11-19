@@ -368,6 +368,7 @@ class Runtime_Config:
         self.queue = {}
         self.queue_meta = {}
         self.queue_status = []
+        self.queue_manage_msgs = set()
         self.quiet_mode = False
         self.quiet_dashboard = True
         self.quiet_stats = {

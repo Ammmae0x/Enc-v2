@@ -218,10 +218,15 @@ async def get_queue_msg():
             btn_prev = ui_button("◀️ Prev", data="status prev", style="primary")
             btn_info = ui_button(f"📄 {PAGE_NO}/{PAGES} ({i - 1})", data="status 🙆")
             btn_next = ui_button("Next ▶️", data="status next", style="primary")
-            button = [[btn_prev, btn_info, btn_next]]
+            button = [
+                [btn_prev, btn_info, btn_next],
+                [ui_button("🛠 Manage Queue", data="qm_open_1", style="primary")],
+            ]
         else:
             msg += f"<b>• Pending Tasks:</b> <code>{i - 1}</code>\n"
-        msg += f"\n<b>📌 Tip:</b> Use <code>/clear{html_escape(cmd_s)} &lt;queue number&gt;</code> to remove a job."
+            if i > 1:
+                button = [[ui_button("🛠 Manage Queue", data="qm_open_1", style="primary")]]
+        msg += f"\n<b>📌 Tip:</b> Use <code>/clear{html_escape(cmd_s)} &lt;queue number&gt;</code> or tap <b>Manage Queue</b>."
 
     except Exception as exc:
         await logger(exc)
@@ -266,3 +271,307 @@ async def turn_page(event):
 
     except Exception as _exc:
         await logger(_exc)
+
+
+# ======================================================================
+# E-13: Interactive Paginated Queue Inline Manager (`qm_*`)
+# ======================================================================
+
+_QM_PAGE_SIZE = 5
+
+
+def _pending_queue_snapshot() -> list[tuple[int, Any, Any]]:
+    """Return `[(actual_index, key, entry), ...]` for pending (non-active, index >= 1) items."""
+    from bot.utils.bot_utils import encode_info as einfo
+
+    items = list((_bot.queue or {}).items())
+    active_id = getattr(einfo, "queue_id", None)
+    pending = []
+    for idx, (k, val) in enumerate(items):
+        if idx == 0 or (active_id is not None and k == active_id):
+            continue
+        pending.append((idx, k, val))
+    return pending
+
+
+def render_queue_manager_page(page: int = 1) -> tuple[str, list[list[Any]]]:
+    """Render compact interactive page of pending jobs with `#1..#5` 1-tap buttons."""
+    pending = _pending_queue_snapshot()
+    if not pending:
+        return (
+            "<b>🛠 Queue Manager</b>\n\n<i>No pending jobs available to manage.</i>",
+            [[ui_button("⬅️ Back to Queue", data="qm_back", style="primary")]],
+        )
+
+    total_pages = max(1, (len(pending) + _QM_PAGE_SIZE - 1) // _QM_PAGE_SIZE)
+    cur_page = max(1, min(total_pages, int(page)))
+    start = (cur_page - 1) * _QM_PAGE_SIZE
+    slice_items = pending[start : start + _QM_PAGE_SIZE]
+    meta_map = getattr(_bot, "queue_meta", None) or {}
+
+    lines = [f"<b>🛠 Queue Manager</b> (Page <code>{cur_page}/{total_pages}</code> · <code>{len(pending)}</code> pending)\n"]
+    pick_row = []
+    for actual_idx, key, entry in slice_items:
+        fname = str(entry[0])
+        short_fn = fname[:52] + ("…" if len(fname) > 52 else "")
+        meta = meta_map.get(key) if isinstance(meta_map.get(key), dict) else {}
+        tags = []
+        if meta.get("preset"):
+            tags.append(f"[{meta['preset']}]")
+        if meta.get("target_size_label"):
+            tags.append(f"[🎯 {meta['target_size_label']}]")
+        tag_str = f" <i>{html_escape(' '.join(tags))}</i>" if tags else ""
+        lines.append(f"<b>#{actual_idx}.</b> <code>{html_escape(short_fn)}</code>{tag_str}")
+        pick_row.append(ui_button(f"#{actual_idx}", data=f"qm_sel_{actual_idx}_{cur_page}", style="primary"))
+
+    lines.append("\n<i>Tap a job number below to promote, change preset, or remove.</i>")
+
+    buttons: list[list[Any]] = [pick_row]
+    if total_pages > 1:
+        prev_p = total_pages if cur_page == 1 else cur_page - 1
+        next_p = 1 if cur_page == total_pages else cur_page + 1
+        buttons.append([
+            ui_button("◀️ Prev", data=f"qm_p_{prev_p}", style="default"),
+            ui_button(f"📄 {cur_page}/{total_pages}", data="noop"),
+            ui_button("Next ▶️", data=f"qm_p_{next_p}", style="default"),
+        ])
+    buttons.append([
+        ui_button("⬅️ Back to Queue", data="qm_back", style="default"),
+        ui_button("✖️ Close", data="qm_close", style="danger"),
+    ])
+    return "\n".join(lines), buttons
+
+
+def render_queue_item_actions(idx: int, page: int = 1) -> tuple[str, list[list[Any]]]:
+    """Render 1-tap action card (`Move Top`, `Change Preset`, `Remove`) for pending queue slot `idx`."""
+    from bot.utils.bot_utils import encode_info as einfo, hbs
+    from bot.utils.time_utils import _format_stdr
+
+    items = list((_bot.queue or {}).items())
+    active_id = getattr(einfo, "queue_id", None)
+    if idx < 1 or idx >= len(items) or (active_id is not None and items[idx][0] == active_id):
+        return render_queue_manager_page(page)
+
+    key, entry = items[idx]
+    fname = str(entry[0])
+    meta = (getattr(_bot, "queue_meta", None) or {}).get(key) or {}
+    pre = meta.get("preset") or "Default (ffmpeg.txt)"
+    sz = hbs(int(meta["size_bytes"])) if meta.get("size_bytes") else "-"
+    dur = _format_stdr(int(meta["media_seconds"])) if meta.get("media_seconds") else "-"
+    tgt = meta.get("target_size_label") or "-"
+
+    html = (
+        f"<b>🎛 Managing Job <code>#{idx}</code></b>\n"
+        f"<code>{html_escape(fname[:120])}</code>\n\n"
+        f"• <b>Preset:</b> <code>{html_escape(pre)}</code>\n"
+        f"• <b>Size / Duration:</b> <code>{html_escape(sz)}</code> | <code>{html_escape(dur)}</code>\n"
+        f"• <b>Target Size:</b> <code>{html_escape(tgt)}</code>"
+    )
+    buttons = [
+        [
+            ui_button("⬆️ Move Top (#1)", data=f"qm_top_{idx}_{page}", style="primary"),
+            ui_button("🎛 Change Preset", data=f"qm_pre_{idx}_{page}", style="success"),
+        ],
+        [
+            ui_button("🗑 Remove Job", data=f"qm_del_{idx}_{page}", style="danger"),
+            ui_button("⬅️ Back", data=f"qm_p_{page}", style="default"),
+        ],
+    ]
+    return html, buttons
+
+
+def render_queue_item_presets(idx: int, page: int = 1) -> tuple[str, list[list[Any]]]:
+    """Render compact preset picker buttons for pending job `idx`."""
+    from bot.utils.preset_utils import load_presets
+
+    items = list((_bot.queue or {}).items())
+    if idx < 1 or idx >= len(items):
+        return render_queue_manager_page(page)
+
+    key, entry = items[idx]
+    presets = load_presets()
+    cur_pre = ((getattr(_bot, "queue_meta", None) or {}).get(key) or {}).get("preset")
+    html = (
+        f"<b>🎛 Select Preset for Job <code>#{idx}</code></b>\n"
+        f"<code>{html_escape(str(entry[0])[:100])}</code>\n"
+        f"<i>Current: <code>{html_escape(cur_pre or 'Default')}</code></i>"
+    )
+    buttons: list[list[Any]] = []
+    row: list[Any] = []
+    for pname in list(presets.keys())[:10]:
+        cb = f"qm_setp_{idx}_{page}_{pname}"
+        if len(cb.encode("utf-8")) > 64:
+            continue
+        lbl = f"✓ {pname}" if pname == cur_pre else pname
+        row.append(ui_button(lbl, data=cb, style="success" if pname == cur_pre else "primary"))
+        if len(row) == 2:
+            buttons.append(row)
+            row = []
+    if row:
+        buttons.append(row)
+    buttons.append([
+        ui_button("🔄 Reset to Default", data=f"qm_setp_{idx}_{page}_-", style="default"),
+        ui_button("⬅️ Back", data=f"qm_sel_{idx}_{page}", style="default"),
+    ])
+    return html, buttons
+
+
+async def handle_queue_manage_callback(client, query):
+    """Callback handler for `qm_*` Interactive Queue Manager inline buttons."""
+    from bot.utils.bot_utils import encode_info as einfo
+    from bot.utils.db_utils import save2db
+    from bot.utils.msg_utils import edit_message
+    from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+    user_id, chat_id, msg_id, data = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    manage_set = getattr(_bot, "queue_manage_msgs", None)
+    if not isinstance(manage_set, set):
+        manage_set = set()
+        _bot.queue_manage_msgs = manage_set
+    if len(manage_set) > 200:
+        manage_set.clear()
+
+    raw = str(data or "").strip()
+    if raw == "qm_close":
+        manage_set.discard((chat_id, msg_id))
+        await safe_callback_answer(query, "Closed.")
+        await edit_message(query, "<b>🛠 Queue Manager Closed.</b>", buttons=[], force=True, min_interval=0.0, parse_mode="html")
+        return
+
+    if raw == "qm_back":
+        manage_set.discard((chat_id, msg_id))
+        await safe_callback_answer(query, "Back to queue.")
+        q_msg, q_btns = await get_queue_msg()
+        await edit_message(
+            query,
+            q_msg or "<b>📋 Queue is empty.</b>",
+            buttons=q_btns or [],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+            disable_preview=True,
+        )
+        return
+
+    if raw.startswith("qm_open_") or raw.startswith("qm_p_"):
+        manage_set.add((chat_id, msg_id))
+        try:
+            page = int(raw.rsplit("_", 1)[1])
+        except (ValueError, IndexError):
+            page = 1
+        html, btns = render_queue_manager_page(page)
+        await safe_callback_answer(query, f"Page {page}")
+        await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
+        return
+
+    if raw.startswith("qm_sel_"):
+        manage_set.add((chat_id, msg_id))
+        parts = raw.split("_")
+        if len(parts) < 4 or not parts[2].isdigit():
+            return await safe_callback_answer(query, "Invalid queue selection.", show_alert=True)
+        idx, page = int(parts[2]), int(parts[3]) if parts[3].isdigit() else 1
+        html, btns = render_queue_item_actions(idx, page)
+        await safe_callback_answer(query, f"Job #{idx}")
+        await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
+        return
+
+    if raw.startswith("qm_pre_"):
+        parts = raw.split("_")
+        if len(parts) < 4 or not parts[2].isdigit():
+            return await safe_callback_answer(query, "Invalid selection.", show_alert=True)
+        idx, page = int(parts[2]), int(parts[3]) if parts[3].isdigit() else 1
+        html, btns = render_queue_item_presets(idx, page)
+        await safe_callback_answer(query, "Select preset")
+        await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
+        return
+
+    if raw.startswith("qm_setp_"):
+        parts = raw.split("_", 4)
+        if len(parts) < 5 or not parts[2].isdigit():
+            return await safe_callback_answer(query, "Invalid preset action.", show_alert=True)
+        idx = int(parts[2])
+        page = int(parts[3]) if parts[3].isdigit() else 1
+        chosen = parts[4]
+        async with queue_lock:
+            items = list(_bot.queue.items())
+            if idx < 1 or idx >= len(items):
+                return await safe_callback_answer(query, "Job no longer in queue.", show_alert=True)
+            key = items[idx][0]
+            meta = dict((_bot.queue_meta or {}).get(key) or {})
+            if chosen == "-":
+                meta.pop("preset", None)
+                toast = f"Job #{idx} preset reset to Default"
+            else:
+                meta["preset"] = chosen
+                toast = f"Job #{idx} preset → {chosen}"
+            if meta:
+                _bot.queue_meta[key] = meta
+            else:
+                _bot.queue_meta.pop(key, None)
+        await save2db()
+        html, btns = render_queue_item_actions(idx, page)
+        await safe_callback_answer(query, toast)
+        await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
+        return
+
+    if raw.startswith("qm_top_"):
+        parts = raw.split("_")
+        if len(parts) < 4 or not parts[2].isdigit():
+            return await safe_callback_answer(query, "Invalid move.", show_alert=True)
+        idx = int(parts[2])
+        old_next_key = None
+        moved = False
+        async with queue_lock:
+            items = list(_bot.queue.items())
+            active_id = getattr(einfo, "queue_id", None)
+            if idx >= 1 and idx < len(items) and items[idx][0] != active_id:
+                dst = 1 if (len(items) > 1 and items[1][0] != active_id) else 2
+                if dst < len(items) and idx != dst:
+                    old_next_key = items[1][0] if len(items) > 1 else None
+                    item = items.pop(idx)
+                    items.insert(dst, item)
+                    _bot.queue.clear()
+                    _bot.queue.update(items)
+                    moved = True
+        if moved:
+            if old_next_key is not None:
+                cancel_prefetch(target_qid=old_next_key)
+            await save2db()
+            toast = f"Moved job #{idx} to top!"
+        else:
+            toast = "Already at top or protected."
+        html, btns = render_queue_manager_page(1)
+        await safe_callback_answer(query, toast)
+        await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
+        return
+
+    if raw.startswith("qm_del_"):
+        parts = raw.split("_")
+        if len(parts) < 4 or not parts[2].isdigit():
+            return await safe_callback_answer(query, "Invalid remove.", show_alert=True)
+        idx = int(parts[2])
+        page = int(parts[3]) if parts[3].isdigit() else 1
+        removed_key = None
+        async with queue_lock:
+            items = list(_bot.queue.items())
+            active_id = getattr(einfo, "queue_id", None)
+            if idx >= 1 and idx < len(items) and items[idx][0] != active_id:
+                removed_key = items[idx][0]
+                _bot.queue.pop(removed_key, None)
+                _bot.queue_meta.pop(removed_key, None)
+                _bot.job_map_overrides.pop(removed_key, None)
+        if removed_key is not None:
+            cancel_prefetch(target_qid=removed_key)
+            await save2db()
+            toast = f"Removed job #{idx} from queue."
+        else:
+            toast = "Cannot remove active or missing job."
+        html, btns = render_queue_manager_page(page)
+        await safe_callback_answer(query, toast)
+        await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
+        return
+
+    await safe_callback_answer(query, "Unknown queue action.")

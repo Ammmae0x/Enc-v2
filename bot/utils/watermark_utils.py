@@ -1,0 +1,223 @@
+"""Optional PNG / text watermark configuration and FFmpeg filter injection (`/wm` & `-wm`)."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from typing import Any, Optional
+
+from bot import LOGS
+from bot.utils.bot_utils import atomic_write_text
+
+WATERMARK_FILE = ".watermark.json"
+WATERMARK_IMG_PATH = os.path.join("fonts", "watermark.png")
+_wm_lock = threading.Lock()
+
+VALID_POSITIONS = ("top-left", "top-right", "bottom-left", "bottom-right")
+
+_OVERLAY_COORDS = {
+    "top-left": "16:16",
+    "top-right": "main_w-overlay_w-16:16",
+    "bottom-left": "16:main_h-overlay_h-16",
+    "bottom-right": "main_w-overlay_w-16:main_h-overlay_h-16",
+}
+
+_DRAWTEXT_COORDS = {
+    "top-left": ("18", "18"),
+    "top-right": ("w-tw-18", "18"),
+    "bottom-left": ("18", "h-th-18"),
+    "bottom-right": ("w-tw-18", "h-th-18"),
+}
+
+
+def default_watermark_config() -> dict[str, Any]:
+    return {
+        "enabled": False,
+        "mode": "text",  # "text" | "image"
+        "text": "",
+        "image_path": WATERMARK_IMG_PATH,
+        "position": "bottom-right",
+        "opacity": 0.45,
+        "scale_pct": 14,
+    }
+
+
+def load_watermark_config(path: Optional[str] = None) -> dict[str, Any]:
+    store = WATERMARK_FILE if path is None else path
+    cfg = default_watermark_config()
+    if not store or not os.path.isfile(store):
+        return cfg
+    with _wm_lock:
+        try:
+            with open(store, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            if isinstance(raw, dict):
+                cfg.update(raw)
+        except Exception as exc:
+            LOGS.warning(f"[watermark] Failed reading {store}: {exc}")
+    if cfg.get("position") not in VALID_POSITIONS:
+        cfg["position"] = "bottom-right"
+    try:
+        cfg["opacity"] = max(0.1, min(1.0, float(cfg.get("opacity", 0.45))))
+    except (TypeError, ValueError):
+        cfg["opacity"] = 0.45
+    try:
+        cfg["scale_pct"] = max(5, min(40, int(cfg.get("scale_pct", 14))))
+    except (TypeError, ValueError):
+        cfg["scale_pct"] = 14
+    cfg["enabled"] = bool(cfg.get("enabled", False))
+    return cfg
+
+
+def save_watermark_config(cfg: dict[str, Any], path: Optional[str] = None) -> dict[str, Any]:
+    store = WATERMARK_FILE if path is None else path
+    merged = default_watermark_config()
+    merged.update(cfg or {})
+    if merged.get("position") not in VALID_POSITIONS:
+        merged["position"] = "bottom-right"
+    merged["opacity"] = round(max(0.1, min(1.0, float(merged.get("opacity", 0.45)))), 2)
+    merged["scale_pct"] = max(5, min(40, int(merged.get("scale_pct", 14))))
+    merged["enabled"] = bool(merged.get("enabled", False))
+    with _wm_lock:
+        atomic_write_text(store, json.dumps(merged, indent=2, sort_keys=True) + "\n")
+    return merged
+
+
+def _escape_drawtext(text: str) -> str:
+    return (
+        str(text or "")
+        .replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+        .replace("%", "\\%")
+    )
+
+
+def _find_font_file() -> Optional[str]:
+    for cand in (
+        "fonts/Imprima_Love.ttf",
+        "fonts/evolve.otf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def is_watermark_configured(cfg: Optional[dict[str, Any]]) -> bool:
+    if not isinstance(cfg, dict):
+        return False
+    mode = str(cfg.get("mode") or "text").lower()
+    if mode == "image":
+        img_p = str(cfg.get("image_path") or "")
+        return bool(img_p and os.path.isfile(img_p))
+    return bool(str(cfg.get("text") or "").strip())
+
+
+def apply_watermark_to_ffmpeg_cmd(
+    cmd: list[str] | str,
+    cfg: Optional[dict[str, Any]],
+) -> tuple[list[str] | str, Optional[str]]:
+    """Inject PNG overlay or drawtext watermark cleanly into a list-form FFmpeg command.
+
+    Returns `(updated_cmd, applied_note_or_None)`.
+    """
+    if not isinstance(cmd, list) or not cmd or not is_watermark_configured(cfg):
+        return cmd, None
+
+    # Do not apply video filter if video stream is set to stream-copy
+    for i, tok in enumerate(cmd):
+        if tok in ("-c:v", "-codec:v", "-vcodec") and i + 1 < len(cmd) and str(cmd[i + 1]).lower() == "copy":
+            return cmd, None
+
+    pos = cfg.get("position") if cfg.get("position") in VALID_POSITIONS else "bottom-right"
+    opacity = max(0.1, min(1.0, float(cfg.get("opacity", 0.45))))
+    mode = str(cfg.get("mode") or "text").lower()
+    out_cmd = list(cmd)
+
+    # Locate existing -vf / -filter:v if present
+    vf_idx = None
+    for i, tok in enumerate(out_cmd):
+        if tok in ("-vf", "-filter:v") and i + 1 < len(out_cmd):
+            vf_idx = i
+            break
+
+    if mode == "image":
+        img_p = str(cfg.get("image_path") or "")
+        if not img_p or not os.path.isfile(img_p):
+            return cmd, None
+        # Insert second input right after the first `-i <src>` pair
+        first_i = None
+        for i, tok in enumerate(out_cmd):
+            if tok == "-i" and i + 1 < len(out_cmd):
+                first_i = i
+                break
+        if first_i is None:
+            return cmd, None
+
+        existing_vf = ""
+        if vf_idx is not None:
+            existing_vf = str(out_cmd[vf_idx + 1]).strip()
+            del out_cmd[vf_idx : vf_idx + 2]
+            if vf_idx < first_i:
+                first_i -= 2
+
+        out_cmd.insert(first_i + 2, "-i")
+        out_cmd.insert(first_i + 3, img_p)
+
+        # If command already has -filter_complex, skip to avoid breaking custom graphs
+        if any(t in ("-filter_complex", "-lavfi") for t in out_cmd):
+            return cmd, None
+
+        scale_frac = max(0.05, min(0.40, float(cfg.get("scale_pct", 14)) / 100.0))
+        coords = _OVERLAY_COORDS[pos]
+        v_in = "[0:v]"
+        if existing_vf:
+            fc = (
+                f"{v_in}{existing_vf}[vbase];"
+                f"[1:v][vbase]scale2ref=w=main_w*{scale_frac:.2f}:h=-1[wmr][vref];"
+                f"[wmr]format=rgba,colorchannelmixer=aa={opacity:.2f}[wm];"
+                f"[vref][wm]overlay={coords}[vout]"
+            )
+        else:
+            fc = (
+                f"[1:v][0:v]scale2ref=w=main_w*{scale_frac:.2f}:h=-1[wmr][vref];"
+                f"[wmr]format=rgba,colorchannelmixer=aa={opacity:.2f}[wm];"
+                f"[vref][wm]overlay={coords}[vout]"
+            )
+
+        # Rewire any `-map 0:v` / `-map 0:v:0` to `[vout]`, or add `-map [vout]`
+        rewired = False
+        for i, tok in enumerate(out_cmd):
+            if tok == "-map" and i + 1 < len(out_cmd) and str(out_cmd[i + 1]).startswith("0:v"):
+                out_cmd[i + 1] = "[vout]"
+                rewired = True
+        insert_pos = max(first_i + 4, len(out_cmd) - 2)
+        if not rewired:
+            out_cmd.insert(insert_pos, "-map")
+            out_cmd.insert(insert_pos + 1, "[vout]")
+        out_cmd.insert(first_i + 4, "-filter_complex")
+        out_cmd.insert(first_i + 5, fc)
+        return out_cmd, f"Image ({pos}, {int(round(opacity * 100))}%)"
+
+    # Text watermark via drawtext
+    txt = _escape_drawtext(str(cfg.get("text") or "").strip())
+    if not txt:
+        return cmd, None
+    dx, dy = _DRAWTEXT_COORDS[pos]
+    font_p = _find_font_file()
+    font_part = f"fontfile='{_escape_drawtext(font_p)}':" if font_p else ""
+    dt_filter = (
+        f"drawtext={font_part}text='{txt}':x={dx}:y={dy}:"
+        f"fontsize=max(18\\,h/34):fontcolor=white@{opacity:.2f}:"
+        f"shadowcolor=black@{min(0.85, opacity + 0.25):.2f}:shadowx=2:shadowy=2"
+    )
+    if vf_idx is not None:
+        out_cmd[vf_idx + 1] = f"{out_cmd[vf_idx + 1]},{dt_filter}"
+    else:
+        insert_pos = max(1, len(out_cmd) - 2)
+        out_cmd.insert(insert_pos, "-vf")
+        out_cmd.insert(insert_pos + 1, dt_filter)
+    return out_cmd, f"Text '{cfg.get('text')}' ({pos})"

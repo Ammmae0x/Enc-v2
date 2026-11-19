@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import itertools
+import os
 
 from feedparser import parse as feedparse
 
@@ -1813,4 +1814,219 @@ async def preset_callback(client, query):
         min_interval=0.0,
         parse_mode="html",
         disable_preview=True,
+    )
+
+
+async def spoiler_cmd(event, args, client=None):
+    """Toggle global Spoiler Privacy Mode across videos, galleries, contact sheets (photo), and samples.
+
+    Usage:
+      `/spoiler` / `/spoiler status` -> show current state
+      `/spoiler on` / `/spoiler off` -> toggle globally (persisted in `.settings.json`)
+    """
+    if not user_is_owner(event.sender_id):
+        return await try_delete(event)
+
+    from bot.workers.handlers.settings import save_settings_store
+
+    tok = str(args or "").strip().lower()
+    if tok in ("on", "true", "1", "enable"):
+        _bot.spoiler_mode = True
+        conf.UVS = True
+        save_settings_store()
+        return await reply_message(
+            event,
+            "<b>🫣 Spoiler Privacy Mode:</b> <code>🟢 ON</code>\n"
+            "<i>All uploaded videos, 10-photo galleries, contact sheets (photo), and samples will be blurred.</i>",
+            quote=True,
+            parse_mode="html",
+        )
+    if tok in ("off", "false", "0", "disable"):
+        _bot.spoiler_mode = False
+        conf.UVS = False
+        save_settings_store()
+        return await reply_message(
+            event,
+            "<b>🫣 Spoiler Privacy Mode:</b> <code>🔴 OFF</code>\n"
+            "<i>You can still enable per-job spoilers with <code>-spoiler</code> on /add or /l.</i>",
+            quote=True,
+            parse_mode="html",
+        )
+    cur = bool(getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False)))
+    return await reply_message(
+        event,
+        f"<b>🫣 Spoiler Privacy Mode:</b> <code>{'🟢 ON' if cur else '🔴 OFF'}</code>\n"
+        f"<b>Usage:</b> <code>/spoiler on|off</code> (or per-job <code>-spoiler</code>)",
+        quote=True,
+        parse_mode="html",
+    )
+
+
+async def watermark_cmd(event, args, client=None):
+    """Configure optional text or PNG logo watermark overlay (`/wm`).
+
+    Usage:
+      `/wm` -> show current watermark status
+      `/wm on` | `/wm off` | `/wm clear`
+      `/wm text <label>` -> set text watermark
+      `/wm pos <top-left|top-right|bottom-left|bottom-right>`
+      `/wm opacity <0.1-1.0>`
+      Reply to a PNG/image with `/wm set` -> save logo watermark (`fonts/watermark.png`)
+    """
+    if not user_is_owner(event.sender_id):
+        return await try_delete(event)
+
+    from bot.utils.watermark_utils import (
+        VALID_POSITIONS,
+        WATERMARK_IMG_PATH,
+        is_watermark_configured,
+        load_watermark_config,
+        save_watermark_config,
+    )
+
+    cfg = load_watermark_config()
+    raw = str(args or "").strip()
+    parts = raw.split(maxsplit=1) if raw else []
+    sub = parts[0].lower() if parts else ""
+    rest = parts[1].strip() if len(parts) > 1 else ""
+
+    if sub in ("on", "enable", "true", "1"):
+        if not is_watermark_configured(cfg):
+            return await reply_message(
+                event,
+                "<b>⚠️ No watermark configured yet.</b>\n"
+                "Set text via <code>/wm text YourTag</code> or reply to a PNG with <code>/wm set</code>.",
+                quote=True,
+                parse_mode="html",
+            )
+        cfg["enabled"] = True
+        save_watermark_config(cfg)
+        return await reply_message(event, "<b>💧 Watermark:</b> <code>🟢 ON</code>", quote=True, parse_mode="html")
+
+    if sub in ("off", "disable", "false", "0"):
+        cfg["enabled"] = False
+        save_watermark_config(cfg)
+        return await reply_message(event, "<b>💧 Watermark:</b> <code>🔴 OFF</code>", quote=True, parse_mode="html")
+
+    if sub in ("clear", "reset", "del", "delete"):
+        cfg["enabled"] = False
+        cfg["text"] = ""
+        cfg["mode"] = "text"
+        save_watermark_config(cfg)
+        if os.path.isfile(WATERMARK_IMG_PATH):
+            try:
+                os.remove(WATERMARK_IMG_PATH)
+            except OSError:
+                pass
+        return await reply_message(event, "<b>🗑 Watermark cleared and disabled.</b>", quote=True, parse_mode="html")
+
+    if sub == "text":
+        if not rest:
+            return await reply_message(event, "<b>Usage:</b> <code>/wm text YourLabel</code>", quote=True, parse_mode="html")
+        cfg["mode"] = "text"
+        cfg["text"] = rest[:60]
+        save_watermark_config(cfg)
+        return await reply_message(
+            event,
+            f"<b>💧 Text Watermark Saved:</b> <code>{html_escape(cfg['text'])}</code>\n"
+            f"<i>Enable globally with <code>/wm on</code> or per job with <code>-wm</code>.</i>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    if sub in ("pos", "position"):
+        p_val = rest.lower()
+        if p_val not in VALID_POSITIONS:
+            return await reply_message(
+                event,
+                f"<b>⚠️ Invalid position.</b> Choose one of: <code>{', '.join(VALID_POSITIONS)}</code>",
+                quote=True,
+                parse_mode="html",
+            )
+        cfg["position"] = p_val
+        save_watermark_config(cfg)
+        return await reply_message(
+            event,
+            f"<b>💧 Watermark Position:</b> <code>{html_escape(p_val)}</code>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    if sub in ("opacity", "alpha"):
+        try:
+            op_v = float(rest)
+            if not (0.1 <= op_v <= 1.0):
+                raise ValueError
+        except ValueError:
+            return await reply_message(
+                event,
+                "<b>⚠️ Opacity must be a number between <code>0.1</code> and <code>1.0</code>.</b>",
+                quote=True,
+                parse_mode="html",
+            )
+        cfg["opacity"] = round(op_v, 2)
+        save_watermark_config(cfg)
+        return await reply_message(
+            event,
+            f"<b>💧 Watermark Opacity:</b> <code>{cfg['opacity']}</code>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    if sub == "set":
+        if not getattr(event, "is_reply", False):
+            return await reply_message(
+                event,
+                "<b>⚠️ Reply to a PNG/image</b> with <code>/wm set</code> to save a logo watermark.",
+                quote=True,
+                parse_mode="html",
+            )
+        rep = await event.get_reply_message()
+        if not rep:
+            return await reply_message(event, "<b>⚠️ Replied message not found.</b>", quote=True, parse_mode="html")
+        os.makedirs(os.path.dirname(WATERMARK_IMG_PATH) or "fonts", exist_ok=True)
+        dl_res = None
+        try:
+            if hasattr(rep, "download_media"):
+                dl_res = await rep.download_media(file=WATERMARK_IMG_PATH)
+        except Exception as exc:
+            return await reply_message(
+                event,
+                f"<b>❌ Failed saving watermark image:</b> <code>{html_escape(str(exc))}</code>",
+                quote=True,
+                parse_mode="html",
+            )
+        if not dl_res or not os.path.isfile(dl_res):
+            return await reply_message(event, "<b>⚠️ Replied message does not contain an image.</b>", quote=True, parse_mode="html")
+        cfg["mode"] = "image"
+        cfg["image_path"] = str(dl_res)
+        save_watermark_config(cfg)
+        return await reply_message(
+            event,
+            f"<b>💧 Image Watermark Saved</b> (<code>{html_escape(str(dl_res))}</code>)\n"
+            f"<i>Enable globally with <code>/wm on</code> or per job with <code>-wm</code>.</i>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    # Default: status card
+    configured = is_watermark_configured(cfg)
+    mode_desc = (
+        f"Image (<code>{html_escape(cfg['image_path'])}</code>)"
+        if cfg.get("mode") == "image"
+        else f"Text (<code>{html_escape(cfg.get('text') or '(unset)')}</code>)"
+    )
+    return await reply_message(
+        event,
+        f"<b>💧 Watermark Status</b>\n"
+        f"• <b>Enabled:</b> <code>{'🟢 ON' if cfg.get('enabled') else '🔴 OFF'}</code>\n"
+        f"• <b>Configured:</b> <code>{'Yes' if configured else 'No'}</code>\n"
+        f"• <b>Mode:</b> {mode_desc}\n"
+        f"• <b>Position:</b> <code>{html_escape(cfg['position'])}</code> | "
+        f"<b>Opacity:</b> <code>{cfg['opacity']}</code>\n\n"
+        f"<b>Usage:</b>\n"
+        f"<code>/wm text &lt;label&gt;</code> · <code>/wm set</code> (reply PNG)\n"
+        f"<code>/wm pos bottom-right</code> · <code>/wm opacity 0.45</code> · <code>/wm on|off|clear</code>",
+        quote=True,
+        parse_mode="html",
     )

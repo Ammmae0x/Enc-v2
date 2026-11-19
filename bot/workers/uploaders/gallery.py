@@ -19,6 +19,7 @@ async def upload_screenshot_gallery(
     title: Optional[str] = None,
     max_retries: int = 3,
     screenshot_dir: Optional[str] = None,
+    has_spoiler: bool = False,
 ) -> Optional[List]:
     """
     Upload 10 video screenshots as a single Telegram media group (album)
@@ -49,7 +50,13 @@ async def upload_screenshot_gallery(
             continue
         # Caption only on the first photo to present a single clean album caption
         caption = f"📸 Screenshots — `{clean_title}`" if idx == 0 else None
-        media_group.append(InputMediaPhoto(media=img_path, caption=caption))
+        if has_spoiler:
+            try:
+                media_group.append(InputMediaPhoto(media=img_path, caption=caption, has_spoiler=True))
+            except TypeError:
+                media_group.append(InputMediaPhoto(media=img_path, caption=caption))
+        else:
+            media_group.append(InputMediaPhoto(media=img_path, caption=caption))
 
     if not media_group:
         LOGS.warning("[gallery] Media group is empty after validation")

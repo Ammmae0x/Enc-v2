@@ -210,6 +210,10 @@ async def listqueue(event, args, client, deletable=True):
 
     while True:
         try:
+            _ev2_cid = getattr(getattr(event2, "chat", None), "id", None) or getattr(event2, "chat_id", None)
+            _ev2_mid = getattr(event2, "id", None)
+            if (_ev2_cid, _ev2_mid) in getattr(_bot, "queue_manage_msgs", set()):
+                break
             _is_duplicate = await q_dup_check(event2)
             if _is_duplicate:
                 await event2.delete()

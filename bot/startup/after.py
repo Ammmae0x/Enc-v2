@@ -208,6 +208,12 @@ async def on_startup():
         from bot.workers.handlers.e_callbacks import log_callback_registry
         log_callback_registry()
         scheduler.start()
+        try:
+            from bot.workers.handlers.settings import init_settings_on_startup
+
+            init_settings_on_startup()
+        except Exception as _set_exc:
+            LOGS.warning(f"[startup] Failed to initialize live settings: {_set_exc}")
         init_encode_window_on_startup()
         track_background_task(autostat(), name="autostat")
         loop = asyncio.get_running_loop()

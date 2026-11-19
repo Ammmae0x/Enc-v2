@@ -378,6 +378,7 @@ async def upload_contact_sheet(
     *,
     reply_to_msg: Any = None,
     as_doc: bool = False,
+    has_spoiler: bool = False,
 ) -> Any:
     """Upload contact sheet as Telegram photo or document using ReplyParameters & media gate."""
     try:
@@ -420,8 +421,12 @@ async def upload_contact_sheet(
         try:
             async with tg_gate.media_upload_slot():
                 if send_as_doc:
+                    # Never pass has_spoiler to send_document (Telegram rejects it on documents)
                     return await pyro.send_document(chat_id=chat_id, document=sheet_path, **common_kw)
-                return await pyro.send_photo(chat_id=chat_id, photo=sheet_path, **common_kw)
+                photo_kw = dict(common_kw)
+                if has_spoiler:
+                    photo_kw["has_spoiler"] = True
+                return await pyro.send_photo(chat_id=chat_id, photo=sheet_path, **photo_kw)
         except pyro_errors.FloodWait as exc:
             wait_val = float(getattr(exc, "value", 5) or 5)
             await tg_gate.record_flood_wait(wait_val, method="send_document" if send_as_doc else "send_photo")

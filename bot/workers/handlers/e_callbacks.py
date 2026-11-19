@@ -1022,6 +1022,22 @@ async def confirm_no_callback(client, query):
 
 
 @wrap_callback_handler
+async def settings_panel_callback(client, query):
+    """Handle `cfg_*` live /settings control panel callbacks."""
+    from bot.workers.handlers.settings import handle_settings_callback
+
+    await handle_settings_callback(client, query)
+
+
+@wrap_callback_handler
+async def queue_manage_callback(client, query):
+    """Handle `qm_*` interactive /queue manager callbacks."""
+    from bot.utils.queue_utils import handle_queue_manage_callback
+
+    await handle_queue_manage_callback(client, query)
+
+
+@wrap_callback_handler
 async def noop_callback(client, query):
     user_id, chat_id, msg_id, _ = extract_callback_identity(query)
     LOGS.warning(
@@ -1101,6 +1117,10 @@ def _resolve_callback_handler(data: str):
         return confirm_yes_callback
     if data.startswith("cfmn_"):
         return confirm_no_callback
+    if data.startswith("cfg_"):
+        return settings_panel_callback
+    if data.startswith("qm_"):
+        return queue_manage_callback
     if data == "noop":
         return noop_callback
     return None
@@ -1172,6 +1192,8 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(stall_watchdog_callback, filters=regex(r"^stl_")), group=0)
     client.add_handler(CallbackQueryHandler(confirm_yes_callback, filters=regex(r"^cfmy_")), group=0)
     client.add_handler(CallbackQueryHandler(confirm_no_callback, filters=regex(r"^cfmn_")), group=0)
+    client.add_handler(CallbackQueryHandler(settings_panel_callback, filters=regex(r"^cfg_")), group=0)
+    client.add_handler(CallbackQueryHandler(queue_manage_callback, filters=regex(r"^qm_")), group=0)
     client.add_handler(CallbackQueryHandler(noop_callback, filters=regex(r"^noop$")), group=0)
     client.add_handler(CallbackQueryHandler(overflow_callback_router, filters=regex(r"^cbo_")), group=0)
 
@@ -1183,16 +1205,16 @@ def get_callback_registry():
     client_name = f"{getattr(type(pyro), '__module__', 'pyrogram')}.{getattr(type(pyro), '__name__', 'Client')} (pyro)"
     return {
         "authoritative_client": client_name,
-        "callback_handlers": 29,
+        "callback_handlers": 31,
         "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume", "stl_"],
         "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
         "upload_handlers": ["cancel_upload"],
         "turn_handlers": ["cancel_turn", "cancel_dl"],
         "navigation_handlers": ["ihelp", "icommands", "icmd_", "beck"],
-        "queue_handlers": ["status"],
+        "queue_handlers": ["status", "qm_"],
         "batch_handlers": ["preview"],
         "media_tool_handlers": ["crfa_", "crfd", "trk_"],
-        "power_handlers": ["dsk_", "fail_", "pre_"],
+        "power_handlers": ["dsk_", "fail_", "pre_", "cfg_"],
         "confirm_handlers": ["cfmy_", "cfmn_"],
         "utility_handlers": ["cbo_", "noop"],
         "fallback_handler": "fallback_callback_handler (group=99)",

@@ -1591,6 +1591,12 @@ async def thing():
         smart_remuxed = False
         smart_remux_note = ""
         hw_fallback_used = False
+        watermark_note = None
+        _qmeta_job = (_bot.queue_meta or {}).get(queue_id) if queue_id is not None else None
+        _job_spoiler = bool(
+            (isinstance(_qmeta_job, dict) and _qmeta_job.get("spoiler"))
+            or getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False))
+        )
 
         if resumed_stage in ("ENCODED", "MUXED") and resumed_out_path and file_exists(resumed_out_path):
             out = resumed_out_path
@@ -1599,7 +1605,7 @@ async def thing():
             LOGS.info(f"[journal] Skipping encode; using checkpointed output: {out}")
         else:
             # Optional E-05 Smart Target-Size 2-point CRF probe
-            _qmeta_cur = (_bot.queue_meta or {}).get(queue_id) if queue_id is not None else None
+            _qmeta_cur = _qmeta_job
             _target_sz = _qmeta_cur.get("target_size_bytes") if isinstance(_qmeta_cur, dict) else None
             if _target_sz and int(_target_sz) > 0 and input_duration > 0:
                 try:
@@ -1633,7 +1639,26 @@ async def thing():
             if map_override:
                 cmd = apply_map_override(cmd, map_override)
 
-            if getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False)):
+            # Optional E-16 Watermark overlay (global enabled or per-job `-wm`)
+            _wm_requested = False
+            try:
+                from bot.utils.watermark_utils import (
+                    apply_watermark_to_ffmpeg_cmd,
+                    is_watermark_configured,
+                    load_watermark_config,
+                )
+
+                _wm_cfg = load_watermark_config()
+                _per_job_wm = _qmeta_cur.get("watermark") if isinstance(_qmeta_cur, dict) else None
+                _wm_requested = bool(_per_job_wm is True or (_per_job_wm is None and _wm_cfg.get("enabled")))
+                if _wm_requested and is_watermark_configured(_wm_cfg):
+                    cmd, watermark_note = apply_watermark_to_ffmpeg_cmd(cmd, _wm_cfg)
+                    if watermark_note:
+                        LOGS.info(f"[watermark] Applied {watermark_note} to {dl}")
+            except Exception as _wm_exc:
+                LOGS.warning(f"[watermark] Skipped due to error: {_wm_exc}")
+
+            if not watermark_note and getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False)):
                 try:
                     _src_meta = await probe_media_details(dl)
                     cmd, smart_remuxed, smart_remux_note = maybe_prepare_smart_remux(cmd, _src_meta)
@@ -2007,6 +2032,7 @@ async def thing():
             sender_id=sender_id,
             _id=_id,
             title=name,
+            **({"has_spoiler": True} if _job_spoiler else {}),
         )
         eut = time.time()
         utime = tf(eut - sut)
@@ -2172,6 +2198,10 @@ async def thing():
             detail_notes.append(f"🎛 Preset: {_job_preset_name}")
         if target_size_note:
             detail_notes.append(target_size_note)
+        if watermark_note:
+            detail_notes.append(f"💧 Watermark: {watermark_note}")
+        if _job_spoiler:
+            detail_notes.append("🫣 Privacy: Spoiler Mode")
         if resumed_stage:
             detail_notes.append(f"♻️ Resumed: {resumed_stage} checkpoint")
         if upload_stage.telegram and getattr(upload_stage.telegram, "part_count", 1) > 1:
@@ -2267,6 +2297,7 @@ async def thing():
                             reply_to_message_id=gallery_reply_id,
                             title=name,
                             screenshot_dir=gal_owned_dir,
+                            has_spoiler=_job_spoiler,
                         )
                         if gallery_res and log_channel and op:
                             try:
@@ -2349,6 +2380,7 @@ async def thing():
                             _s_cap,
                             up,
                             force_video=True,
+                            has_spoiler=_job_spoiler,
                         ),
                         timeout=180.0,
                     )
@@ -2403,6 +2435,7 @@ async def thing():
                             _sh_cap,
                             reply_to_msg=up,
                             as_doc=False,
+                            has_spoiler=_job_spoiler,
                         ),
                         timeout=60.0,
                     )

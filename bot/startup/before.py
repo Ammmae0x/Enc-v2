@@ -195,6 +195,15 @@ else:
 
     load_local_db()
 
+try:
+    from bot.utils.journal_utils import prune_orphaned_checkpoints
+
+    _pruned_j = prune_orphaned_checkpoints(_bot.queue.keys())
+    if _pruned_j:
+        LOGS.info(f"[journal] Pruned {_pruned_j} orphaned crash-recovery checkpoint(s) on boot.")
+except Exception as _j_exc:
+    LOGS.debug(f"[journal] Startup prune skipped: {_j_exc}")
+
 No_Flood = {}
 
 create_api_token()

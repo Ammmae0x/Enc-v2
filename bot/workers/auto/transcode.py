@@ -1073,9 +1073,13 @@ async def thing():
     self_cached = False
     using_cached_self = False
     used_prefetch = False
+    resumed_stage = None
+    resumed_out_path = None
+    target_size_note = None
     keep_ejob_state = False
     keep_cached_download = False
     keep_job_map = False
+    keep_journal_ckpt = False
     queue_id = None
     _id = None
     _log_enc_id = None
@@ -1087,6 +1091,7 @@ async def thing():
     dl = None
     dump_task = None
     forward_task = None
+    encode = None
     try:
         while get_var("paused"):
             await asyncio.sleep(10)
@@ -1286,6 +1291,19 @@ async def thing():
             except Exception:
                 op = None
 
+        _pass_idx = max(0, ejob.jobs() - len(ejob.list())) if hasattr(ejob, "list") else 0
+        try:
+            from bot.utils.journal_utils import (
+                clear_checkpoint,
+                load_valid_checkpoint,
+                make_template_hash,
+                record_checkpoint,
+            )
+
+            _ckpt = load_valid_checkpoint(queue_id, pass_index=_pass_idx)
+        except Exception:
+            _ckpt = None
+
         try:
             dl = safe_join_under("downloads", name)
             if einfo.uri:
@@ -1294,71 +1312,93 @@ async def thing():
                     if m[1].split()[0].lower() == "select.":
                         einfo.select = int(m[1].split()[1])
 
-            if await cache_dl(check=True, active_queue_id=queue_id):
-                raise (AlreadyDl)
-
-            sdt = time.time()
-            if msg_p:
-                try:
-                    await tg_gate.safe_edit_message(
-                        msg_p,
-                        "`Starting download…`",
-                        priority=tg_gate.PRIORITY_LOW,
-                    )
-                except Exception:
-                    pass
-            download = downloader(
-                sender_id_num, op, _id, uri=einfo.uri, dl_info=True, qbit=einfo.qbit
-            )
-            download._sender = sender
-            downloaded = await download.start(
-                name, None, message, msg_p, select=einfo.select
-            )
-            if download.is_cancelled or download.download_error:
-                f_msg = await report_failed_download(download, msg_p, name, sender_id_num)
-                if op and f_msg:
-                    f_text = getattr(getattr(f_msg, "text", None), "markdown", None) or getattr(f_msg, "text", str(f_msg))
+            if _ckpt and _ckpt.get("dl_path") and file_exists(_ckpt["dl_path"]):
+                dl = _ckpt["dl_path"]
+                resumed_stage = _ckpt.get("stage")
+                resumed_out_path = _ckpt.get("out_path")
+                einfo.cached_dl = True
+                download_ready = True
+                sdt = time.time()
+                LOGS.info(
+                    f"[journal] Resuming queue_id={queue_id} from {resumed_stage} checkpoint (dl={dl})"
+                )
+                if msg_p:
                     try:
-                        await tg_gate.execute(
-                            pyro.edit_message_text,
-                            log_channel,
-                            op.id,
-                            f"[{sender.first_name}'s](tg://user?id={sender_id_num}) {f_text}",
-                            max_retries=1,
-                            max_wait=5.0,
-                            raise_on_flood=False,
+                        await tg_gate.safe_edit_message(
+                            msg_p,
+                            f"<b>♻️ Resuming from <code>{html_escape(resumed_stage)}</code> checkpoint…</b>",
+                            force=True,
+                            parse_mode="html",
+                            priority=tg_gate.PRIORITY_HIGH,
                         )
                     except Exception:
                         pass
-            if not downloaded or download.is_cancelled:
-                if not download.is_cancelled:
-                    _record_failed_job(
-                        queue_id,
-                        name,
-                        getattr(download, "download_error", None) or "Download failed or empty file",
-                        job_val=job_val,
-                        err_type="DOWNLOAD",
-                    )
-                    _record_quiet_job_outcome(ok=False)
-                skip(queue_id, force=True)
-                mark_file_as_done(einfo.select, queue_id)
-                await save2db()
-                await save2db("batches")
-                await asyncio.sleep(2)
-                return
-            dl = download.path
-            download_ready = True
-            if msg_p:
-                try:
-                    await tg_gate.safe_edit_message(
-                        msg_p,
-                        "`Download complete. Preparing encode…`",
-                        buttons=[],
-                        priority=tg_gate.PRIORITY_NORMAL,
-                        force=True,
-                    )
-                except Exception:
-                    pass
+            else:
+                if await cache_dl(check=True, active_queue_id=queue_id):
+                    raise (AlreadyDl)
+
+                sdt = time.time()
+                if msg_p:
+                    try:
+                        await tg_gate.safe_edit_message(
+                            msg_p,
+                            "`Starting download…`",
+                            priority=tg_gate.PRIORITY_LOW,
+                        )
+                    except Exception:
+                        pass
+                download = downloader(
+                    sender_id_num, op, _id, uri=einfo.uri, dl_info=True, qbit=einfo.qbit
+                )
+                download._sender = sender
+                downloaded = await download.start(
+                    name, None, message, msg_p, select=einfo.select
+                )
+                if download.is_cancelled or download.download_error:
+                    f_msg = await report_failed_download(download, msg_p, name, sender_id_num)
+                    if op and f_msg:
+                        f_text = getattr(getattr(f_msg, "text", None), "markdown", None) or getattr(f_msg, "text", str(f_msg))
+                        try:
+                            await tg_gate.execute(
+                                pyro.edit_message_text,
+                                log_channel,
+                                op.id,
+                                f"[{sender.first_name}'s](tg://user?id={sender_id_num}) {f_text}",
+                                max_retries=1,
+                                max_wait=5.0,
+                                raise_on_flood=False,
+                            )
+                        except Exception:
+                            pass
+                if not downloaded or download.is_cancelled:
+                    if not download.is_cancelled:
+                        _record_failed_job(
+                            queue_id,
+                            name,
+                            getattr(download, "download_error", None) or "Download failed or empty file",
+                            job_val=job_val,
+                            err_type="DOWNLOAD",
+                        )
+                        _record_quiet_job_outcome(ok=False)
+                    skip(queue_id, force=True)
+                    mark_file_as_done(einfo.select, queue_id)
+                    await save2db()
+                    await save2db("batches")
+                    await asyncio.sleep(2)
+                    return
+                dl = download.path
+                download_ready = True
+                if msg_p:
+                    try:
+                        await tg_gate.safe_edit_message(
+                            msg_p,
+                            "`Download complete. Preparing encode…`",
+                            buttons=[],
+                            priority=tg_gate.PRIORITY_NORMAL,
+                            force=True,
+                        )
+                    except Exception:
+                        pass
         except AlreadyDl:
             einfo.cached_dl = True
             msg_r = None
@@ -1413,6 +1453,11 @@ async def thing():
             return
         edt = time.time()
         dtime = tf(edt - sdt)
+        if not resumed_stage and dl and file_exists(dl):
+            try:
+                record_checkpoint(queue_id, "DOWNLOADED", pass_index=_pass_idx, dl_path=dl)
+            except Exception:
+                pass
 
         nani = ejob.get_template(param_file)
         _job_preset_name = None
@@ -1423,6 +1468,15 @@ async def thing():
                 nani = _pre_cmd
                 _job_preset_name = _pre_name
                 LOGS.info(f"[thing] Using per-job preset '{_pre_name}' for queue_id={queue_id}")
+        _tpl_hash = make_template_hash(nani)
+        if resumed_stage in ("ENCODED", "MUXED"):
+            _recheck = load_valid_checkpoint(queue_id, pass_index=_pass_idx, template_hash=_tpl_hash)
+            if _recheck and _recheck.get("stage") in ("ENCODED", "MUXED") and _recheck.get("out_path") and file_exists(_recheck["out_path"]):
+                resumed_stage = _recheck["stage"]
+                resumed_out_path = _recheck["out_path"]
+            else:
+                resumed_stage = "DOWNLOADED"
+                resumed_out_path = None
 
         d_folder, d_fname = path_split(dl)
         d_ext = split_ext(d_fname)[-1]
@@ -1534,127 +1588,177 @@ async def thing():
         if quiet_mode:
             await _update_quiet_dashboard(chat_id, active_name=name, stage="Encoding", force=False)
 
-        cmd = _build_ffmpeg_exec(ffmpeg_tmpl, dl, out, ep_info=_ep_meta, metadata=_file_meta)
-        map_override = peek_effective_job_map(queue_id)
-        if map_override:
-            cmd = apply_map_override(cmd, map_override)
-
         smart_remuxed = False
         smart_remux_note = ""
-        if getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False)):
-            try:
-                _src_meta = await probe_media_details(dl)
-                cmd, smart_remuxed, smart_remux_note = maybe_prepare_smart_remux(cmd, _src_meta)
-                if smart_remuxed:
-                    LOGS.info(f"[thing] SMART REMUX active for {dl}: {smart_remux_note}")
-            except Exception as _sr_exc:
-                LOGS.warning(f"[thing] Smart remux preflight skipped: {_sr_exc}")
+        hw_fallback_used = False
 
-        await _wait_if_paused_for_encode(msg_p or op)
+        if resumed_stage in ("ENCODED", "MUXED") and resumed_out_path and file_exists(resumed_out_path):
+            out = resumed_out_path
+            eet = _set
+            etime = "0s (Resumed)"
+            LOGS.info(f"[journal] Skipping encode; using checkpointed output: {out}")
+        else:
+            # Optional E-05 Smart Target-Size 2-point CRF probe
+            _qmeta_cur = (_bot.queue_meta or {}).get(queue_id) if queue_id is not None else None
+            _target_sz = _qmeta_cur.get("target_size_bytes") if isinstance(_qmeta_cur, dict) else None
+            if _target_sz and int(_target_sz) > 0 and input_duration > 0:
+                try:
+                    from bot.utils.sample_utils import build_crf_updated_template
+                    from bot.utils.target_size import estimate_crf_for_target_size
 
-        exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
-        encode, stdout, stderr, cmd, hw_fallback_used = await execute_encode_with_fallback(
-            cmd=cmd,
-            dl=dl,
-            out=out,
-            enc_id=_id,
-            sender=sender,
-            sender_id=sender_id,
-            msg_t=msg_t,
-            op=op,
-            input_duration=input_duration,
-            stime=_set,
-        )
-        exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else exe_prefix
-        if msg_t or op:
-            await report_encode_status(
-                encode.process,
-                _id,
-                stderr,
-                msg_t,
-                sender_id,
-                out,
-                log_msg=op,
-                stdout=stdout,
-                exe_prefix=exe_prefix,
+                    if msg_p:
+                        try:
+                            await tg_gate.safe_edit_message(
+                                msg_p,
+                                f"<b>🎯 Probing CRF for target <code>{html_escape(hbs(int(_target_sz)))}</code>…</b>",
+                                force=True,
+                                parse_mode="html",
+                                priority=tg_gate.PRIORITY_NORMAL,
+                            )
+                        except Exception:
+                            pass
+                    _chosen_crf, _est_b, _ts_note = await estimate_crf_for_target_size(
+                        dl, nani, int(_target_sz), input_duration, "temp"
+                    )
+                    nani = build_crf_updated_template(nani, _chosen_crf)
+                    ffmpeg_tmpl, _ep_meta, _file_meta = await another(
+                        nani, title, epi, sn, metadata_name, dl, keep_placeholders=True
+                    )
+                    target_size_note = f"🎯 {_ts_note}"
+                except Exception as _ts_exc:
+                    LOGS.warning(f"[target_size] Probe failed (falling back to template CRF): {_ts_exc}")
+
+            cmd = _build_ffmpeg_exec(ffmpeg_tmpl, dl, out, ep_info=_ep_meta, metadata=_file_meta)
+            map_override = peek_effective_job_map(queue_id)
+            if map_override:
+                cmd = apply_map_override(cmd, map_override)
+
+            if getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False)):
+                try:
+                    _src_meta = await probe_media_details(dl)
+                    cmd, smart_remuxed, smart_remux_note = maybe_prepare_smart_remux(cmd, _src_meta)
+                    if smart_remuxed:
+                        LOGS.info(f"[thing] SMART REMUX active for {dl}: {smart_remux_note}")
+                except Exception as _sr_exc:
+                    LOGS.warning(f"[thing] Smart remux preflight skipped: {_sr_exc}")
+
+            await _wait_if_paused_for_encode(msg_p or op)
+
+            exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
+            encode, stdout, stderr, cmd, hw_fallback_used = await execute_encode_with_fallback(
+                cmd=cmd,
+                dl=dl,
+                out=out,
+                enc_id=_id,
+                sender=sender,
+                sender_id=sender_id,
+                msg_t=msg_t,
+                op=op,
+                input_duration=input_duration,
+                stime=_set,
             )
-        if encode.process.returncode != 0:
-            # Classify the FFmpeg error for diagnostics
-            stderr_text = encode.get_stderr_text() if hasattr(encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
-            err_type, err_detail = _classify_stderr(stderr_text)
-            LOGS.error(
-                f"[thing] ENCODE FAILED | rc={encode.process.returncode} | "
-                f"type={err_type} | detail={err_detail} | "
-                f"input={dl} | output={out} | cmd_prefix={exe_prefix}"
-            )
-            s_remove(out)
-            if not encode.is_cancelled:
+            exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else exe_prefix
+            if msg_t or op:
+                await report_encode_status(
+                    encode.process,
+                    _id,
+                    stderr,
+                    msg_t,
+                    sender_id,
+                    out,
+                    log_msg=op,
+                    stdout=stdout,
+                    exe_prefix=exe_prefix,
+                )
+            if encode.process.returncode != 0:
+                # Classify the FFmpeg error for diagnostics
+                stderr_text = encode.get_stderr_text() if hasattr(encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
+                err_type, err_detail = _classify_stderr(stderr_text)
+                LOGS.error(
+                    f"[thing] ENCODE FAILED | rc={encode.process.returncode} | "
+                    f"type={err_type} | detail={err_detail} | "
+                    f"input={dl} | output={out} | cmd_prefix={exe_prefix}"
+                )
+                s_remove(out)
+                if not encode.is_cancelled:
+                    _record_failed_job(
+                        queue_id,
+                        name,
+                        err_detail or f"FFmpeg exited with code {encode.process.returncode}",
+                        job_val=job_val,
+                        err_type=err_type or "ENCODE",
+                    )
+                    _record_quiet_job_outcome(ok=False)
+                skip(queue_id, force=True)
+                mark_file_as_done(einfo.select, queue_id)
+                e_cancel().pop(_id) if e_cancel().get(_id) else None
+                await save2db()
+                await save2db("batches")
+                return
+            eet = time.time()
+            etime = tf(eet - _set)
+
+            # Validate output file before proceeding to mux/upload
+            out_valid, out_err = await validate_output_file(out, dl, input_duration)
+            if not out_valid:
+                LOGS.error(f"[thing] Output validation failed: {out_err}")
+                stderr_summary = encode.get_stderr_text()[-500:] if hasattr(encode, 'get_stderr_text') else ''
+                if stderr_summary:
+                    LOGS.error(f"[thing] FFmpeg stderr tail: {stderr_summary}")
+                try:
+                    if op:
+                        await edit_message(
+                            op,
+                            f"`Output validation failed: {out_err}`",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                            priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                        )
+                    if msg_p:
+                        await edit_message(
+                            msg_p,
+                            f"`Output validation failed: {out_err}`",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                            priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                        )
+                except Exception:
+                    pass
+                s_remove(out)
                 _record_failed_job(
                     queue_id,
                     name,
-                    err_detail or f"FFmpeg exited with code {encode.process.returncode}",
+                    out_err or "Output validation failed",
                     job_val=job_val,
-                    err_type=err_type or "ENCODE",
+                    err_type="OUTPUT_INVALID",
                 )
                 _record_quiet_job_outcome(ok=False)
-            skip(queue_id, force=True)
-            mark_file_as_done(einfo.select, queue_id)
-            e_cancel().pop(_id) if e_cancel().get(_id) else None
-            await save2db()
-            await save2db("batches")
-            return
-        eet = time.time()
-        etime = tf(eet - _set)
+                skip(queue_id, force=True)
+                mark_file_as_done(einfo.select, queue_id)
+                await save2db()
+                await save2db("batches")
+                return
 
-        # Validate output file before proceeding to mux/upload
-        out_valid, out_err = await validate_output_file(out, dl, input_duration)
-        if not out_valid:
-            LOGS.error(f"[thing] Output validation failed: {out_err}")
-            stderr_summary = encode.get_stderr_text()[-500:] if hasattr(encode, 'get_stderr_text') else ''
-            if stderr_summary:
-                LOGS.error(f"[thing] FFmpeg stderr tail: {stderr_summary}")
             try:
-                if op:
-                    await edit_message(
-                        op,
-                        f"`Output validation failed: {out_err}`",
-                        buttons=[],
-                        force=True,
-                        min_interval=0.0,
-                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
-                    )
-                if msg_p:
-                    await edit_message(
-                        msg_p,
-                        f"`Output validation failed: {out_err}`",
-                        buttons=[],
-                        force=True,
-                        min_interval=0.0,
-                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
-                    )
+                record_checkpoint(
+                    queue_id,
+                    "ENCODED",
+                    pass_index=_pass_idx,
+                    dl_path=dl,
+                    out_path=out,
+                    template_hash=_tpl_hash,
+                )
             except Exception:
                 pass
-            s_remove(out)
-            _record_failed_job(
-                queue_id,
-                name,
-                out_err or "Output validation failed",
-                job_val=job_val,
-                err_type="OUTPUT_INVALID",
-            )
-            _record_quiet_job_outcome(ok=False)
-            skip(queue_id, force=True)
-            mark_file_as_done(einfo.select, queue_id)
-            await save2db()
-            await save2db("batches")
-            return
 
-        if file_exists(mux_file):
+        if file_exists(mux_file) and resumed_stage != "MUXED":
             await asyncio.sleep(1)
         await _wait_if_paused_for_encode(msg_p or op)
 
         mux_args = None
-        if file_exists(mux_file):
+        if file_exists(mux_file) and resumed_stage != "MUXED":
             with open(mux_file, "r") as file:
                 mux_args = file.read().rstrip("\n").rstrip()
             o_out = out
@@ -1787,6 +1891,19 @@ async def thing():
             await save2db()
             await save2db("batches")
             return
+
+        if mux_args is not None:
+            try:
+                record_checkpoint(
+                    queue_id,
+                    "MUXED",
+                    pass_index=_pass_idx,
+                    dl_path=dl,
+                    out_path=out,
+                    template_hash=_tpl_hash,
+                )
+            except Exception:
+                pass
 
         if getattr(_bot, "bloat_guard", getattr(conf, "BLOAT_GUARD", False)):
             _in_b = size_of(dl) if file_exists(dl) else 0
@@ -2053,6 +2170,12 @@ async def thing():
         detail_notes: list[str] = []
         if _job_preset_name:
             detail_notes.append(f"🎛 Preset: {_job_preset_name}")
+        if target_size_note:
+            detail_notes.append(target_size_note)
+        if resumed_stage:
+            detail_notes.append(f"♻️ Resumed: {resumed_stage} checkpoint")
+        if upload_stage.telegram and getattr(upload_stage.telegram, "part_count", 1) > 1:
+            detail_notes.append(f"✂️ Telegram Auto-Split: {upload_stage.telegram.part_count} parts")
         if _dup_info:
             detail_notes.append(f"♻️ History match: {_dup_info['match_kind']}")
         if smart_remuxed:
@@ -2084,18 +2207,57 @@ async def thing():
         forward_task = None
         if up:
             # Generate and upload 10-screenshot gallery (and synced adaptive Auto-Sample when enabled)
+            _out_profile = None
+            _shared_pool_dir = None
+            _shared_pool_frames: list[tuple[float, str]] = []
+
             async def _run_gallery():
                 ss_items = []
+                gal_owned_dir = None
                 try:
-                    from bot.utils.screenshot_utils import cleanup_screenshots, generate_screenshots
+                    import shutil as _shutil
+                    from bot.utils.screenshot_utils import (
+                        cleanup_screenshots,
+                        format_timestamp,
+                        generate_screenshots,
+                        overlay_timestamp_badge,
+                    )
                     from bot.workers.uploaders.gallery import upload_screenshot_gallery
 
-                    LOGS.info(f"[thing] Generating 10 screenshots from final video: {out}")
-                    ss_items = await generate_screenshots(
-                        video_path=out,
-                        title=name,
-                        count=10,
-                    )
+                    if _shared_pool_frames:
+                        # Reuse 10 evenly spaced raw frames from the shared 16-frame pool (zero extra FFmpeg!)
+                        n_pool = len(_shared_pool_frames)
+                        pick_count = min(10, n_pool)
+                        if pick_count == n_pool:
+                            chosen = list(_shared_pool_frames)
+                        else:
+                            chosen = [
+                                _shared_pool_frames[int(round(i * (n_pool - 1) / max(1, pick_count - 1)))]
+                                for i in range(pick_count)
+                            ]
+                        gal_owned_dir = safe_join_under("temp", f"gal_{uuid.uuid4().hex[:10]}")
+                        os.makedirs(gal_owned_dir, exist_ok=True)
+                        dur_ref = float((_out_profile or {}).get("duration") or input_duration or 0.0)
+
+                        async def _prep_gal_frame(idx: int, ts_v: float, src_p: str):
+                            dst_p = os.path.join(gal_owned_dir, f"screenshot_{idx:03d}.jpg")
+                            await sync_to_async(_shutil.copy2, src_p, dst_p)
+                            ts_str = format_timestamp(ts_v, dur_ref or ts_v)
+                            await sync_to_async(overlay_timestamp_badge, dst_p, ts_str, title=name)
+                            return (ts_v, dst_p)
+
+                        ss_items = list(
+                            await asyncio.gather(
+                                *(_prep_gal_frame(i, t, p) for i, (t, p) in enumerate(chosen, start=1))
+                            )
+                        )
+                    else:
+                        LOGS.info(f"[thing] Generating 10 screenshots from final video: {out}")
+                        ss_items = await generate_screenshots(
+                            video_path=out,
+                            title=name,
+                            count=10,
+                        )
                     if ss_items:
                         gallery_reply_id = up.id if hasattr(up, "id") else None
                         target_chat = extract_chat_id(msg_t, fallback=chat_id)
@@ -2104,6 +2266,7 @@ async def thing():
                             screenshot_items=ss_items,
                             reply_to_message_id=gallery_reply_id,
                             title=name,
+                            screenshot_dir=gal_owned_dir,
                         )
                         if gallery_res and log_channel and op:
                             try:
@@ -2120,7 +2283,9 @@ async def thing():
                 except Exception as e:
                     LOGS.error(f"[thing] Screenshot gallery stage failed: {e}")
                 finally:
-                    if ss_items:
+                    if gal_owned_dir:
+                        s_remove(gal_owned_dir, folders=True)
+                    elif ss_items:
                         try:
                             from bot.utils.screenshot_utils import cleanup_screenshots
                             cleanup_screenshots(ss_items)
@@ -2138,7 +2303,7 @@ async def thing():
                     )
                     from bot.workers.uploaders.upload import Uploader as _SampleUploader
 
-                    _meta = await asyncio.wait_for(
+                    _meta = _out_profile or await asyncio.wait_for(
                         probe_media_details(out, timeout=20.0), timeout=25.0
                     )
                     _dur = _meta.get("duration") if isinstance(_meta, dict) else None
@@ -2225,6 +2390,8 @@ async def thing():
                             _sheet_dir,
                             _sheet_opts,
                             display_name=fname,
+                            prefetched_meta=_out_profile,
+                            prefetched_frames=_shared_pool_frames or None,
                         ),
                         timeout=120.0,
                     )
@@ -2260,15 +2427,50 @@ async def thing():
                         s_remove(_sheet_dir, folders=True)
 
             if file_exists(out) and not quiet_mode:
-                post_tasks = [_run_gallery()]
-                if getattr(_bot, "auto_sample", conf.AUTO_SAMPLE):
-                    post_tasks.append(_run_auto_sample())
-                if getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False)):
-                    post_tasks.append(_run_auto_sheet())
-                if len(post_tasks) == 1:
-                    await post_tasks[0]
-                else:
-                    await asyncio.gather(*post_tasks)
+                want_sample = bool(getattr(_bot, "auto_sample", conf.AUTO_SAMPLE))
+                want_sheet = bool(getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False)))
+                try:
+                    from bot.utils.media_profile import probe_media_profile
+
+                    _out_profile = await asyncio.wait_for(probe_media_profile(out, timeout=20.0), timeout=25.0)
+                except Exception:
+                    _out_profile = None
+                try:
+                    if want_sheet:
+                        # Extract 16 clean raw frames ONCE and share between Gallery (10 stamped) & Sheet (16)!
+                        try:
+                            from bot.utils.screenshot_utils import generate_screenshots
+                            from bot.utils.sheet_utils import get_sheet_frame_semaphore
+
+                            _shared_pool_dir = safe_join_under("temp", f"fpool_{uuid.uuid4().hex[:10]}")
+                            os.makedirs(_shared_pool_dir, exist_ok=True)
+                            async with get_sheet_frame_semaphore():
+                                _shared_pool_frames = await asyncio.wait_for(
+                                    generate_screenshots(
+                                        video_path=out,
+                                        title=name,
+                                        count=16,
+                                        work_dir=_shared_pool_dir,
+                                        overlay_timestamps=False,
+                                    ),
+                                    timeout=90.0,
+                                )
+                        except Exception as _pool_exc:
+                            LOGS.debug(f"[thing] Shared frame pool skipped: {_pool_exc}")
+                            _shared_pool_frames = []
+
+                    post_tasks = [_run_gallery()]
+                    if want_sample:
+                        post_tasks.append(_run_auto_sample())
+                    if want_sheet:
+                        post_tasks.append(_run_auto_sheet())
+                    if len(post_tasks) == 1:
+                        await post_tasks[0]
+                    else:
+                        await asyncio.gather(*post_tasks)
+                finally:
+                    if _shared_pool_dir:
+                        s_remove(_shared_pool_dir, folders=True)
 
             forward_task = track_background_task(
                 forward_(name, out, up, mi, f, ani, n, param_file, queue_id=queue_id),
@@ -2414,15 +2616,25 @@ async def thing():
     except asyncio.CancelledError:
         LOGS.info(f"[thing] Transcode task cancelled for queue_id={queue_id}")
         keep_ejob_state = False
-        keep_cached_download = False
+        _has_ckpt = False
+        if queue_id is not None:
+            try:
+                from bot.utils.journal_utils import load_valid_checkpoint as _lvc
+
+                _has_ckpt = _lvc(queue_id, pass_index=_pass_idx) is not None
+            except Exception:
+                _has_ckpt = False
+        keep_journal_ckpt = _has_ckpt
+        keep_cached_download = _has_ckpt
         if dump_task and not dump_task.done():
             dump_task.cancel()
         if forward_task and not forward_task.done():
             forward_task.cancel()
         try:
-            for tmp_p in (out, o_out, _out):
-                if tmp_p:
-                    s_remove(tmp_p)
+            if not _has_ckpt:
+                for tmp_p in (out, o_out, _out):
+                    if tmp_p:
+                        s_remove(tmp_p)
             if _id:
                 e_cancel().pop(_id, None)
         except Exception:
@@ -2587,12 +2799,19 @@ async def thing():
                 if queue_id is not None and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download):
                     cancel_prefetch(target_qid=queue_id)
                     clear_self_cache(target_qid=queue_id)
-            elif used_prefetch:
+            elif used_prefetch or resumed_stage:
                 if dl:
                     s_remove(dl, f"{dl}.temp")
                 if queue_id is not None:
                     cancel_prefetch(target_qid=queue_id)
                     clear_self_cache(target_qid=queue_id)
+        if not keep_journal_ckpt and queue_id is not None:
+            try:
+                from bot.utils.journal_utils import clear_checkpoint as _clr_ckpt
+
+                _clr_ckpt(queue_id)
+            except Exception:
+                pass
         if _id:
             e_cancel().pop(_id, None)
             while _id in u_cancelled():

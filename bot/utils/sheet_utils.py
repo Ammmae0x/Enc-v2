@@ -294,8 +294,9 @@ async def generate_contact_sheet(
     *,
     display_name: Optional[str] = None,
     prefetched_meta: Optional[dict[str, Any]] = None,
+    prefetched_frames: Optional[list[tuple[float, str]]] = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Extract `rows * cols` frames and render a contact sheet JPEG/PNG inside `work_dir`."""
+    """Extract `rows * cols` frames (or reuse `prefetched_frames`) and render a contact sheet inside `work_dir`."""
     os.makedirs(work_dir, exist_ok=True)
     meta = prefetched_meta or await probe_media_details(video_path)
     duration = float(meta.get("duration") or 0.0)
@@ -307,18 +308,22 @@ async def generate_contact_sheet(
     out_path = os.path.join(work_dir, f"{base_stem}_sheet_{opts.rows}x{opts.cols}{ext}")
 
     frames_dir = os.path.join(work_dir, f"frames_{uuid.uuid4().hex[:8]}")
-    os.makedirs(frames_dir, exist_ok=True)
+    own_frames = not bool(prefetched_frames)
     frame_items: list[tuple[float, str]] = []
     try:
         total_slots = opts.rows * opts.cols
-        async with get_sheet_frame_semaphore():
-            frame_items = await generate_screenshots(
-                video_path=video_path,
-                title=display_name,
-                count=total_slots,
-                work_dir=frames_dir,
-                overlay_timestamps=False,
-            )
+        if prefetched_frames:
+            frame_items = list(prefetched_frames)[:total_slots]
+        else:
+            os.makedirs(frames_dir, exist_ok=True)
+            async with get_sheet_frame_semaphore():
+                frame_items = await generate_screenshots(
+                    video_path=video_path,
+                    title=display_name,
+                    count=total_slots,
+                    work_dir=frames_dir,
+                    overlay_timestamps=False,
+                )
         if not frame_items:
             raise RuntimeError("Failed to extract frames for contact sheet.")
 
@@ -342,9 +347,10 @@ async def generate_contact_sheet(
         )
         return rendered, meta
     finally:
-        if frame_items:
-            cleanup_screenshots(frame_items, owned_dir=frames_dir)
-        shutil.rmtree(frames_dir, ignore_errors=True)
+        if own_frames:
+            if frame_items:
+                cleanup_screenshots(frame_items, owned_dir=frames_dir)
+            shutil.rmtree(frames_dir, ignore_errors=True)
 
 
 def format_sheet_caption(filename: str, opts: SheetOptions, meta: dict[str, Any]) -> str:

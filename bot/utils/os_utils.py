@@ -522,8 +522,26 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
     return removed, reclaimed
 
 
-def clean_inactive_workspace_dirs(dirs: tuple[str, ...] = ("downloads", "encode")) -> tuple[int, int]:
-    """Clean workspace folders (`downloads/`, `encode/`) when no active job is running."""
+def clean_inactive_workspace_dirs(
+    dirs: tuple[str, ...] = ("downloads", "encode"),
+    *,
+    preserve_journal: bool = True,
+) -> tuple[int, int]:
+    """Clean workspace folders (`downloads/`, `encode/`) when no active job is running.
+
+    Preserves files referenced by valid `.job_journal.json` checkpoints when `preserve_journal=True`.
+    """
+    protected: set[str] = set()
+    if preserve_journal:
+        try:
+            from bot.config import _bot
+            from bot.utils.journal_utils import get_protected_journal_paths
+
+            q_keys = list(getattr(_bot, "queue", {}).keys()) if getattr(_bot, "queue", None) else None
+            protected = get_protected_journal_paths(valid_queue_ids=q_keys)
+        except Exception:
+            protected = set()
+
     removed = 0
     reclaimed = 0
     for folder in dirs:
@@ -532,6 +550,12 @@ def clean_inactive_workspace_dirs(dirs: tuple[str, ...] = ("downloads", "encode"
         try:
             with os.scandir(folder) as it:
                 for entry in it:
+                    try:
+                        ep = os.path.normcase(os.path.realpath(entry.path))
+                        if ep in protected:
+                            continue
+                    except OSError:
+                        pass
                     ok, sz = _remove_fs_entry(entry)
                     if ok:
                         removed += 1
@@ -1041,31 +1065,15 @@ async def validate_input_file(file):
         if file_size < 1024:
             return False, f"Input file too small ({file_size} bytes), likely corrupt: {file}"
         try:
-            result = await enshell([
-                "ffprobe",
-                "-hide_banner",
-                "-show_format",
-                "-show_streams",
-                "-print_format",
-                "json",
-                str(file),
-            ])
-            details = json.loads(result[1])
-            streams = details.get("streams", [])
+            from bot.utils.media_profile import probe_media_profile
+
+            profile = await probe_media_profile(str(file), raise_on_error=True)
+            streams = profile.get("streams") or []
             if not streams:
                 return False, f"No streams found in file: {file}"
-            has_video = any(s.get("codec_type") == "video" for s in streams)
-            has_audio = any(s.get("codec_type") == "audio" for s in streams)
-            if not has_video and not has_audio:
+            if not profile.get("has_video") and not profile.get("has_audio"):
                 return False, f"No video or audio streams found in file: {file}"
-            fmt = details.get("format", {})
-            duration = _parse_positive_float(fmt.get("duration"))
-            if duration == 0:
-                for s in streams:
-                    sdur = _parse_positive_float(s.get("duration"))
-                    if sdur > 0:
-                        duration = sdur
-                        break
+            duration = float(profile.get("duration") or 0.0)
             if duration == 0:
                 return False, f"File appears to have zero duration (corrupt?): {file}"
             return True, None
@@ -1086,31 +1094,15 @@ async def validate_output_file(file, input_file=None, input_duration=0):
         if fsize < 1024:
             return False, f"Output file suspiciously small ({fsize} bytes): {file}"
         try:
-            result = await enshell([
-                "ffprobe",
-                "-hide_banner",
-                "-show_format",
-                "-show_streams",
-                "-print_format",
-                "json",
-                str(file),
-            ])
-            details = json.loads(result[1])
-            streams = details.get("streams", [])
+            from bot.utils.media_profile import probe_media_profile
+
+            profile = await probe_media_profile(str(file), raise_on_error=True)
+            streams = profile.get("streams") or []
             if not streams:
                 return False, f"Output has no streams (corrupt output?): {file}"
-            has_video = any(s.get("codec_type") == "video" for s in streams)
-            has_audio = any(s.get("codec_type") == "audio" for s in streams)
-            if not has_video and not has_audio:
+            if not profile.get("has_video") and not profile.get("has_audio"):
                 return False, f"Output has no video/audio streams: {file}"
-            fmt = details.get("format", {})
-            out_dur = _parse_positive_float(fmt.get("duration"))
-            if out_dur == 0:
-                for s in streams:
-                    sdur = _parse_positive_float(s.get("duration"))
-                    if sdur > 0:
-                        out_dur = sdur
-                        break
+            out_dur = float(profile.get("duration") or 0.0)
             if input_duration > 0 and out_dur > 0:
                 diff_pct = abs(out_dur - input_duration) / input_duration * 100
                 if diff_pct > 5:
@@ -1145,43 +1137,14 @@ def _parse_tag_duration(val) -> float:
 
 
 async def get_file_duration(file):
-    """Get duration of a media file in seconds. Returns float or 0."""
+    """Get duration of a media file in seconds via unified cached MediaProfile. Returns float or 0."""
     try:
         if not Path(file).is_file():
             return 0
-        result = await enshell([
-            "ffprobe",
-            "-hide_banner",
-            "-show_format",
-            "-show_streams",
-            "-print_format",
-            "json",
-            str(file),
-        ])
-        details = json.loads(result[1])
-        fmt = details.get("format", {})
-        dur = _parse_tag_duration(fmt.get("duration"))
-        if dur == 0:
-            fmt_tags = fmt.get("tags") if isinstance(fmt.get("tags"), dict) else {}
-            for tk, tv in fmt_tags.items():
-                if str(tk).upper().startswith("DURATION"):
-                    dur = _parse_tag_duration(tv)
-                    if dur > 0:
-                        break
-        if dur == 0:
-            for s in details.get("streams", []):
-                sdur = _parse_tag_duration(s.get("duration"))
-                if sdur == 0:
-                    s_tags = s.get("tags") if isinstance(s.get("tags"), dict) else {}
-                    for tk, tv in s_tags.items():
-                        if str(tk).upper().startswith("DURATION"):
-                            sdur = _parse_tag_duration(tv)
-                            if sdur > 0:
-                                break
-                if sdur > 0:
-                    dur = sdur
-                    break
-        return dur
+        from bot.utils.media_profile import probe_media_profile
+
+        profile = await probe_media_profile(str(file))
+        return float(profile.get("duration") or 0.0)
     except Exception:
         return 0
 

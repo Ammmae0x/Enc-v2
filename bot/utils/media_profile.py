@@ -1,0 +1,217 @@
+"""Unified single-probe MediaProfile cache eliminating redundant ffprobe spawns across the pipeline."""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+import json
+import math
+import os
+from pathlib import Path
+from typing import Any, Optional
+
+from bot import LOGS
+
+_CACHE_MAX = 64
+_PROFILE_CACHE: "OrderedDict[tuple[str, int, int], dict[str, Any]]" = OrderedDict()
+
+
+def _parse_pos_float(val: Any) -> float:
+    if val is None:
+        return 0.0
+    try:
+        parsed = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return parsed if (math.isfinite(parsed) and parsed > 0.0) else 0.0
+
+
+def _parse_duration_any(val: Any) -> float:
+    direct = _parse_pos_float(val)
+    if direct > 0.0:
+        return direct
+    if not isinstance(val, str):
+        return 0.0
+    parts = val.strip().split(":")
+    if len(parts) == 3:
+        try:
+            total = float(parts[0]) * 3600.0 + float(parts[1]) * 60.0 + float(parts[2])
+            return total if (math.isfinite(total) and total > 0.0) else 0.0
+        except (ValueError, TypeError):
+            return 0.0
+    return 0.0
+
+
+def _cache_key(path: str) -> Optional[tuple[str, int, int]]:
+    try:
+        st = os.stat(path)
+        return (os.path.realpath(path), int(st.st_size), int(st.st_mtime_ns))
+    except OSError:
+        return None
+
+
+def invalidate_media_profile(path: Optional[str]) -> None:
+    if not path:
+        return
+    try:
+        rp = os.path.realpath(path)
+    except OSError:
+        rp = str(path)
+    for k in [key for key in _PROFILE_CACHE.keys() if key[0] == rp]:
+        _PROFILE_CACHE.pop(k, None)
+
+
+def clear_media_profile_cache() -> None:
+    _PROFILE_CACHE.clear()
+
+
+def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
+    """Normalize raw ffprobe JSON (`format`, `streams`, `chapters`) into a unified MediaProfile dict."""
+    fmt = payload.get("format") if isinstance(payload.get("format"), dict) else {}
+    streams = payload.get("streams") if isinstance(payload.get("streams"), list) else []
+    raw_chapters = payload.get("chapters") if isinstance(payload.get("chapters"), list) else []
+
+    duration = _parse_duration_any(fmt.get("duration"))
+    if duration <= 0.0:
+        fmt_tags = fmt.get("tags") if isinstance(fmt.get("tags"), dict) else {}
+        for tk, tv in fmt_tags.items():
+            if str(tk).upper().startswith("DURATION"):
+                duration = _parse_duration_any(tv)
+                if duration > 0.0:
+                    break
+
+    width = 0
+    height = 0
+    vcodec: Optional[str] = None
+    pix_fmt: Optional[str] = None
+    color_transfer: Optional[str] = None
+    video_streams: list[dict[str, Any]] = []
+    audio_streams: list[dict[str, Any]] = []
+    subtitle_streams: list[dict[str, Any]] = []
+
+    for s in streams:
+        if not isinstance(s, dict):
+            continue
+        stype = str(s.get("codec_type") or "").lower()
+        if duration <= 0.0:
+            sdur = _parse_duration_any(s.get("duration"))
+            if sdur <= 0.0:
+                s_tags = s.get("tags") if isinstance(s.get("tags"), dict) else {}
+                for tk, tv in s_tags.items():
+                    if str(tk).upper().startswith("DURATION"):
+                        sdur = _parse_duration_any(tv)
+                        if sdur > 0.0:
+                            break
+            if sdur > 0.0:
+                duration = sdur
+
+        if stype == "video":
+            video_streams.append(s)
+            if vcodec is None:
+                vcodec = s.get("codec_name")
+                pix_fmt = s.get("pix_fmt")
+                color_transfer = s.get("color_transfer")
+            if width <= 0 or height <= 0:
+                try:
+                    w = int(s.get("width") or 0)
+                    h = int(s.get("height") or 0)
+                    if w > 0 and h > 0:
+                        width, height = w, h
+                except (TypeError, ValueError):
+                    pass
+        elif stype == "audio":
+            audio_streams.append(s)
+        elif stype == "subtitle":
+            subtitle_streams.append(s)
+
+    chapters: list[dict[str, Any]] = []
+    for idx, ch in enumerate(raw_chapters, start=1):
+        if not isinstance(ch, dict):
+            continue
+        st = _parse_pos_float(ch.get("start_time"))
+        en = _parse_pos_float(ch.get("end_time"))
+        tags = ch.get("tags") if isinstance(ch.get("tags"), dict) else {}
+        title = str(tags.get("title") or f"Chapter {idx}").strip()
+        chapters.append({"index": idx, "start": st, "end": en, "title": title})
+
+    try:
+        size_bytes = int(fmt.get("size") or (os.path.getsize(path) if os.path.isfile(path) else 0))
+    except (OSError, TypeError, ValueError):
+        size_bytes = 0
+
+    bitrate_bps = _parse_pos_float(fmt.get("bit_rate"))
+    if bitrate_bps <= 0.0 and size_bytes > 0 and duration > 0.0:
+        bitrate_bps = (size_bytes * 8.0) / duration
+
+    return {
+        "path": str(path),
+        "duration": float(duration),
+        "width": int(width),
+        "height": int(height),
+        "vcodec": vcodec,
+        "pix_fmt": pix_fmt,
+        "color_transfer": color_transfer,
+        "has_video": bool(video_streams),
+        "has_audio": bool(audio_streams),
+        "video_streams": video_streams,
+        "audio_streams": audio_streams,
+        "subtitle_streams": subtitle_streams,
+        "chapters": chapters,
+        "size_bytes": int(size_bytes),
+        "bitrate_bps": float(bitrate_bps),
+        "format": fmt,
+        "streams": streams,
+        "raw": payload,
+    }
+
+
+async def probe_media_profile(
+    path: str,
+    *,
+    timeout: float = 20.0,
+    use_cache: bool = True,
+    raise_on_error: bool = False,
+) -> dict[str, Any]:
+    """Run a single comprehensive ffprobe and cache result by (realpath, size, mtime_ns)."""
+    if not path or not Path(path).is_file():
+        return parse_ffprobe_payload({}, str(path or ""))
+
+    key = _cache_key(path) if use_cache else None
+    if key is not None and key in _PROFILE_CACHE:
+        _PROFILE_CACHE.move_to_end(key)
+        return _PROFILE_CACHE[key]
+
+    from bot.utils.os_utils import enshell
+
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-hide_banner",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        "-show_chapters",
+        str(path),
+    ]
+    try:
+        import asyncio
+
+        res = await asyncio.wait_for(enshell(cmd), timeout=timeout)
+        raw_out = res[1] if isinstance(res, (list, tuple)) and len(res) >= 2 else ""
+        payload = json.loads(raw_out) if raw_out else {}
+        if not isinstance(payload, dict):
+            payload = {}
+    except Exception as exc:
+        if raise_on_error:
+            raise
+        LOGS.debug(f"[media_profile] ffprobe failed for {path}: {exc}")
+        return parse_ffprobe_payload({}, str(path))
+
+    profile = parse_ffprobe_payload(payload, str(path))
+    if key is not None and (profile["duration"] > 0.0 or profile["streams"]):
+        _PROFILE_CACHE[key] = profile
+        _PROFILE_CACHE.move_to_end(key)
+        while len(_PROFILE_CACHE) > _CACHE_MAX:
+            _PROFILE_CACHE.popitem(last=False)
+    return profile

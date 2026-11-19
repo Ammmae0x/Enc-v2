@@ -11,6 +11,7 @@ import shlex
 import shutil
 import signal
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -189,7 +190,19 @@ async def run_ffprobe_json(src: str, timeout: float = 30.0) -> dict[str, Any]:
 
 
 async def probe_media_details(src: str, timeout: float = 30.0) -> dict[str, Any]:
-    """Extract normalized video/audio/subtitle/chapter metadata from a file or URL."""
+    """Extract normalized video/audio/subtitle/chapter metadata from a file or URL.
+
+    Local files reuse the unified `media_profile.probe_media_profile` LRU cache.
+    """
+    if not is_http_url(src) and os.path.isfile(src):
+        try:
+            from bot.utils.media_profile import probe_media_profile
+
+            prof = await probe_media_profile(src, timeout=timeout)
+            if prof.get("streams") or prof.get("duration", 0.0) > 0:
+                return prof
+        except Exception:
+            pass
     details = await run_ffprobe_json(src, timeout=timeout)
     fmt = details.get("format", {}) or {}
     streams = details.get("streams", []) or []
@@ -1526,3 +1539,96 @@ async def run_trim_clip(
     if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
         raise RuntimeError(f"Trim failed: {err_txt.strip() or f'exit {rc}'}")
     return out_path
+
+
+TG_BOT_SPLIT_THRESHOLD_BYTES = 1950 * 1024 * 1024  # 1.904 GiB safe ceiling under 2000 MiB Telegram bot limit
+TG_BOT_HARD_PART_LIMIT_BYTES = 1990 * 1024 * 1024
+
+
+async def split_file_for_telegram_limit(
+    filepath: str,
+    work_dir: str,
+    *,
+    max_part_bytes: int = TG_BOT_SPLIT_THRESHOLD_BYTES,
+    duration: Optional[float] = None,
+) -> list[str]:
+    """Losslessly split a video exceeding Telegram's 2 GiB bot limit into keyframe-aligned parts."""
+    if not os.path.isfile(filepath):
+        raise FileNotFoundError(f"Cannot split missing file: {filepath}")
+    total_bytes = os.path.getsize(filepath)
+    if total_bytes <= max_part_bytes:
+        return [filepath]
+
+    dur = float(duration or 0.0)
+    if dur <= 0.0:
+        meta = await probe_media_details(filepath)
+        dur = float(meta.get("duration") or 0.0)
+    if dur <= 0.0:
+        raise RuntimeError("Cannot auto-split file > 1.95 GiB without valid video duration.")
+
+    os.makedirs(work_dir, exist_ok=True)
+    src_path = Path(filepath)
+    stem = sanitize_filename(src_path.stem or "video")[:80]
+    ext = src_path.suffix or ".mkv"
+
+    num_parts = max(2, int(math.ceil(total_bytes / float(max_part_bytes * 0.94))))
+    seg_time = max(10.0, dur / float(num_parts))
+    pattern = os.path.join(work_dir, f"{stem} [Part %02d]{ext}")
+
+    argv = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(filepath),
+        "-map",
+        "0",
+        "-c",
+        "copy",
+        "-f",
+        "segment",
+        "-segment_time",
+        f"{seg_time:.3f}",
+        "-reset_timestamps",
+        "1",
+        "-segment_start_number",
+        "1",
+        pattern,
+    ]
+    async with get_media_tool_semaphore():
+        rc, _, err_txt = await run_subprocess_exec(argv, timeout=1800.0)
+    if rc != 0:
+        raise RuntimeError(f"Auto-split failed (rc={rc}): {err_txt.strip() or 'ffmpeg segment error'}")
+
+    parts = sorted(
+        os.path.join(work_dir, fn)
+        for fn in os.listdir(work_dir)
+        if fn.startswith(f"{stem} [Part ") and fn.endswith(ext)
+        and os.path.getsize(os.path.join(work_dir, fn)) > 0
+    )
+    if not parts:
+        raise RuntimeError("Auto-split produced no output parts.")
+
+    # Verify no VBR segment exceeded hard 1990 MiB limit; if one did, sub-split it into 2 lossless halves
+    final_parts: list[str] = []
+    for p in parts:
+        if os.path.getsize(p) <= TG_BOT_HARD_PART_LIMIT_BYTES:
+            final_parts.append(p)
+            continue
+        p_meta = await probe_media_details(p)
+        p_dur = float(p_meta.get("duration") or 0.0)
+        if p_dur <= 2.0:
+            final_parts.append(p)
+            continue
+        sub_dir = os.path.join(work_dir, f"sub_{uuid.uuid4().hex[:6]}")
+        sub_parts = await split_file_for_telegram_limit(
+            p, sub_dir, max_part_bytes=int(max_part_bytes * 0.85), duration=p_dur
+        )
+        final_parts.extend(sub_parts)
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return final_parts

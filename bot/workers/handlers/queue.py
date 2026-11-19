@@ -67,12 +67,29 @@ def _resolve_preset_flag_name(flag) -> tuple[Optional[str], Optional[str]]:
     return entry["name"], None
 
 
+def _resolve_target_size_flag(flag) -> tuple[Optional[int], Optional[str], Optional[str]]:
+    raw = getattr(flag, "target", None) if flag is not None else None
+    if not raw:
+        return None, None, None
+    from bot.utils.target_size import parse_target_size_spec
+
+    try:
+        t_bytes, t_label = parse_target_size_spec(raw)
+        return t_bytes, t_label, None
+    except ValueError as exc:
+        return None, None, f"`{exc}`"
+
+
 def _attach_queue_meta(
     qid,
     *,
     size_bytes: int = 0,
     media_seconds: float = 0.0,
     preset: Optional[str] = None,
+    target_size_bytes: Optional[int] = None,
+    target_size_label: Optional[str] = None,
+    spoiler: Optional[bool] = None,
+    watermark: Optional[bool] = None,
 ) -> None:
     if qid is None:
         return
@@ -84,6 +101,14 @@ def _attach_queue_meta(
             meta["size_bytes"] = int(size_bytes)
         if preset:
             meta["preset"] = str(preset)
+        if target_size_bytes:
+            meta["target_size_bytes"] = int(target_size_bytes)
+            if target_size_label:
+                meta["target_size_label"] = str(target_size_label)
+        if spoiler is not None:
+            meta["spoiler"] = bool(spoiler)
+        if watermark is not None:
+            meta["watermark"] = bool(watermark)
         if meta:
             _bot.queue_meta[qid] = meta
     except Exception:
@@ -321,6 +346,10 @@ async def enleech(event, args: str, client, direct=False):
     cust_fil = cust_v = str()
     force_name = None
     preset_name = None
+    target_size_bytes = None
+    target_size_label = None
+    spoiler_flag = None
+    wm_flag = None
     mode = "None"
     o_args = None
     queue = get_queue()
@@ -341,7 +370,10 @@ async def enleech(event, args: str, client, direct=False):
             "-tf",
             "-v",
             "-pre",
+            "-target",
             ["-da", "store_false"],
+            ["-spoiler", "store_true"],
+            ["-wm", "store_true"],
             to_parse=args,
             get_unknown=True,
         )
@@ -358,6 +390,13 @@ async def enleech(event, args: str, client, direct=False):
         preset_name, pre_err = _resolve_preset_flag_name(flag)
         if pre_err:
             return await event.reply(pre_err)
+        target_size_bytes, target_size_label, t_err = _resolve_target_size_flag(flag)
+        if t_err:
+            return await event.reply(t_err)
+        if getattr(flag, "spoiler", False):
+            spoiler_flag = True
+        if getattr(flag, "wm", False):
+            wm_flag = True
     if getattr(event.reply_to, "forum_topic", None):
         topic_id = (
             top if (top := event.reply_to.reply_to_top_id) else event.reply_to_msg_id
@@ -429,6 +468,10 @@ async def enleech(event, args: str, client, direct=False):
                                 (chat_id, event2.id),
                                 size_bytes=int(getattr(file, "size", 0) or 0),
                                 preset=preset_name,
+                                target_size_bytes=target_size_bytes,
+                                target_size_label=target_size_label,
+                                spoiler=spoiler_flag,
+                                watermark=wm_flag,
                             )
                             q_len = len(queue)
                     if already_in_queue:
@@ -490,6 +533,10 @@ async def enleech(event, args: str, client, direct=False):
                     (chat_id, event.id),
                     size_bytes=int(getattr(file, "size", 0) or 0),
                     preset=preset_name,
+                    target_size_bytes=target_size_bytes,
+                    target_size_label=target_size_label,
+                    spoiler=spoiler_flag,
+                    watermark=wm_flag,
                 )
         if already_in_queue:
             return await event.reply(
@@ -552,6 +599,10 @@ async def enleech2(event, args: str, client, direct=False):
     cust_fil = cust_v = flag = str()
     force_name = None
     preset_name = None
+    target_size_bytes = None
+    target_size_label = None
+    spoiler_flag = None
+    wm_flag = None
     queue = get_queue()
     invalid_msg = "`Invalid torrent/direct link`"
     mode = "None"
@@ -573,9 +624,12 @@ async def enleech2(event, args: str, client, direct=False):
             "-tf",
             "-v",
             "-pre",
+            "-target",
             ["-b", "store_true"],
             ["-da", "store_false"],
             ["-y", "store_true"],
+            ["-spoiler", "store_true"],
+            ["-wm", "store_true"],
             to_parse=args,
             get_unknown=True,
         )
@@ -592,6 +646,13 @@ async def enleech2(event, args: str, client, direct=False):
         preset_name, pre_err = _resolve_preset_flag_name(flag)
         if pre_err:
             return await event.reply(pre_err)
+        target_size_bytes, target_size_label, t_err = _resolve_target_size_flag(flag)
+        if t_err:
+            return await event.reply(t_err)
+        if getattr(flag, "spoiler", False):
+            spoiler_flag = True
+        if getattr(flag, "wm", False):
+            wm_flag = True
         if flag.s and not flag.s.isdigit():
             return await event.reply("`Value for '-s' arg has to be digit.`")
     if getattr(event.reply_to, "forum_topic", None):
@@ -713,7 +774,14 @@ async def enleech2(event, args: str, client, direct=False):
                                 ]
                             }
                         )
-                        _attach_queue_meta((chat_id, event2.id), preset=preset_name)
+                        _attach_queue_meta(
+                            (chat_id, event2.id),
+                            preset=preset_name,
+                            target_size_bytes=target_size_bytes,
+                            target_size_label=target_size_label,
+                            spoiler=spoiler_flag,
+                            watermark=wm_flag,
+                        )
                         q_len = len(queue)
                     await save2db()
 
@@ -797,7 +865,14 @@ async def enleech2(event, args: str, client, direct=False):
                     ]
                 }
             )
-            _attach_queue_meta((chat_id, event.id), preset=preset_name)
+            _attach_queue_meta(
+                (chat_id, event.id),
+                preset=preset_name,
+                target_size_bytes=target_size_bytes,
+                target_size_label=target_size_label,
+                spoiler=spoiler_flag,
+                watermark=wm_flag,
+            )
         await save2db()
         if len(queue) > 1 or bot_is_paused():
             msg = await event.reply(
@@ -959,6 +1034,10 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                 cust_fil = cust_v = str()
                 force_name = None
                 preset_name = None
+                target_size_bytes = None
+                target_size_label = None
+                spoiler_flag = None
+                wm_flag = None
                 uri = None
                 if args:
                     if not flag:
@@ -971,6 +1050,9 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                             "-tf",
                             "-v",
                             "-pre",
+                            "-target",
+                            ["-spoiler", "store_true"],
+                            ["-wm", "store_true"],
                             to_parse=args,
                             get_unknown=True,
                         )
@@ -991,6 +1073,17 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                         else:
                             await reply_message(message, pre_err, quote=True)
                         return False
+                    target_size_bytes, target_size_label, t_err = _resolve_target_size_flag(flag)
+                    if t_err:
+                        if xxx:
+                            await edit_message(xxx, t_err, force=True, min_interval=0.0)
+                        else:
+                            await reply_message(message, t_err, quote=True)
+                        return False
+                    if getattr(flag, "spoiler", False):
+                        spoiler_flag = True
+                    if getattr(flag, "wm", False):
+                        wm_flag = True
                 queue.update(
                     {
                         (chat_id, message.id): [
@@ -1014,6 +1107,10 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                     size_bytes=int(sz_val or 0),
                     media_seconds=float(dur_val or 0),
                     preset=preset_name,
+                    target_size_bytes=target_size_bytes,
+                    target_size_label=target_size_label,
+                    spoiler=spoiler_flag,
+                    watermark=wm_flag,
                 )
                 queue_pos = len(queue) - 1
 

@@ -15,11 +15,13 @@ Guarantees:
 
 import asyncio
 import os
+import shutil
+import uuid
 from dataclasses import dataclass
 from typing import Any, Optional
 
 from bot import LOGS
-from bot.config import conf
+from bot.config import _bot, conf
 from bot.workers.uploaders.turbo import (
     TurboUploadResult,
     upload_to_turbo_direct,
@@ -34,6 +36,7 @@ class UploadResult:
     state: str = "PENDING"  # "SUCCESS", "FAILED", "CANCELLED"
     # Telegram
     message: Any = None
+    part_count: int = 1
     # Turbo
     video_id: Optional[str] = None
     slug: Optional[str] = None
@@ -217,8 +220,61 @@ async def _upload_telegram(
     sender_id: int,
     _id: str,
 ) -> UploadResult:
-    """Upload via existing Telegram Uploader."""
+    """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
+    split_dir = None
     try:
+        from bot.utils.os_utils import safe_join_under
+        from bot.utils.sample_utils import (
+            TG_BOT_SPLIT_THRESHOLD_BYTES,
+            split_file_for_telegram_limit,
+        )
+
+        auto_split = bool(getattr(_bot, "auto_split_2gb", getattr(conf, "AUTO_SPLIT_2GB", True)))
+        fsize = os.path.getsize(filepath) if (filepath and os.path.isfile(filepath)) else 0
+        if auto_split and fsize > TG_BOT_SPLIT_THRESHOLD_BYTES:
+            LOGS.info(
+                f"[coordinator] Output {os.path.basename(filepath)} ({fsize} bytes) exceeds 1.95 GiB TG bot limit; "
+                f"splitting losslessly into keyframe-aligned parts…"
+            )
+            split_dir = safe_join_under("temp", f"tgsplit_{uuid.uuid4().hex[:10]}")
+            parts = await split_file_for_telegram_limit(filepath, split_dir)
+            first_up = None
+            total_parts = len(parts)
+            for idx, part_path in enumerate(parts, start=1):
+                part_suffix = f"\n[Part {idx}/{total_parts}]"
+                part_cap = f"{caption or ''}{part_suffix}".strip()
+                if len(part_cap) > 1020:
+                    part_cap = f"{(caption or '')[:1020 - len(part_suffix)]}{part_suffix}"
+                upload = TelegramUploader(sender_id, _id)
+                up = await upload.start(chat_id, part_path, reply_msg, thumb, part_cap, message)
+                if upload.is_cancelled:
+                    return UploadResult(
+                        destination="telegram",
+                        success=False,
+                        state="CANCELLED",
+                        error="Upload was cancelled",
+                        retryable=False,
+                    )
+                if not up:
+                    _err = getattr(upload, "upload_error", None) or f"Telegram upload failed on part {idx}/{total_parts}"
+                    LOGS.error(f"[coordinator] TELEGRAM SPLIT UPLOAD FAILED | {_err}")
+                    return UploadResult(
+                        destination="telegram",
+                        success=False,
+                        state="FAILED",
+                        error=_err,
+                        retryable=True,
+                    )
+                if first_up is None:
+                    first_up = up
+            return UploadResult(
+                destination="telegram",
+                success=True,
+                state="SUCCESS",
+                message=first_up,
+                part_count=total_parts,
+            )
+
         upload = TelegramUploader(sender_id, _id)
         up = await upload.start(chat_id, filepath, reply_msg, thumb, caption, message)
         if upload.is_cancelled:
@@ -244,6 +300,7 @@ async def _upload_telegram(
             success=True,
             state="SUCCESS",
             message=up,
+            part_count=1,
         )
     except Exception as exc:
         _err_str = str(exc) or type(exc).__name__
@@ -255,6 +312,9 @@ async def _upload_telegram(
             error=_err_str,
             retryable=True,
         )
+    finally:
+        if split_dir and os.path.isdir(split_dir):
+            shutil.rmtree(split_dir, ignore_errors=True)
 
 
 async def _upload_turbo(

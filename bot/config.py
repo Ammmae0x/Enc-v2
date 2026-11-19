@@ -303,6 +303,7 @@ class Config:
                 self.DISK_MIN_FREE_GB = 2.0
             self.QUIET_MODE = config("QUIET_MODE", default=False, cast=bool)
             self.QUIET_DASHBOARD = config("QUIET_DASHBOARD", default=True, cast=bool)
+            self.AUTO_SPLIT_2GB = config("AUTO_SPLIT_2GB", default=True, cast=bool)
             self.BLOAT_GUARD = config("BLOAT_GUARD", default=False, cast=bool)
             try:
                 self.MAX_OUTPUT_RATIO = max(
@@ -333,6 +334,7 @@ class Runtime_Config:
         self.auto_sample = False
         self.auto_sample_min_duration = None
         self.auto_sheet = False
+        self.auto_split_2gb = True
         self.bloat_guard = False
         self.batch_ing = []
         self.batch_queue = {}
@@ -397,6 +399,9 @@ conf = Config()
 _bot = Runtime_Config()
 _bot.auto_sample = getattr(conf, "AUTO_SAMPLE", False)
 _bot.auto_sheet = getattr(conf, "AUTO_SHEET", False)
+_bot.auto_split_2gb = getattr(conf, "AUTO_SPLIT_2GB", True)
+_bot.disk_min_free_gb = getattr(conf, "DISK_MIN_FREE_GB", 2.0)
+_bot.spoiler_mode = getattr(conf, "UVS", False)
 _bot.hw_sw_fallback = getattr(conf, "HW_SW_FALLBACK", True)
 _bot.smart_remux = getattr(conf, "SMART_REMUX_IF_MATCH", False)
 _bot.quiet_mode = getattr(conf, "QUIET_MODE", False)

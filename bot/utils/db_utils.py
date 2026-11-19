@@ -54,15 +54,19 @@ async def save2db(db="queue", retries=3):
         if db == "batches":
             async with batch_lock:
                 snap = copy.deepcopy(_bot.batch_queue)
+            meta_snap = None
         else:
             async with queue_lock:
                 snap = copy.deepcopy(_bot.queue)
+                meta_snap = copy.deepcopy(_bot.queue_meta)
         if not database:
             res = await sync_to_async(save2db_lcl, db, snap)
             _db_written_seq[store] = seq
             return res
         data = pickle.dumps(snap)
         _update = {db: data}
+        if meta_snap is not None:
+            _update["queue_meta"] = pickle.dumps(meta_snap)
         rem = retries
         while rem:
             try:

@@ -17,8 +17,7 @@ from .bot_utils import get_pause_status, gfn, is_url, sync_to_async, track_backg
 from .log_utils import log, logger
 from .os_utils import s_remove
 from .tg_gate import _extract_inner_message, _is_callback_query, tg_gate
-
-_user_cache = {}
+from .ui_utils import MAX_COPY_TEXT_LEN
 
 def _to_valid_id(val):
     """
@@ -420,6 +419,8 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
                 continue
             row_buttons = []
             for btn in row:
+                if btn is None:
+                    continue
                 inner_btn = getattr(btn, "button", None)
                 if not (
                     isinstance(btn, (dict, list, tuple))
@@ -429,7 +430,26 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
                 ):
                     continue
                 text, kind, val, extra = _extract_button_payload(btn)
-                if isinstance(btn, InlineKeyboardButton):
+                if kind == "copy":
+                    if val is None:
+                        continue
+                    copy_str = str(getattr(val, "text", getattr(val, "copy_text", val)))
+                    if not copy_str or len(copy_str) > MAX_COPY_TEXT_LEN:
+                        continue
+                    CopyTextButton = None
+                    for mod_name in ("wzgram.types", "pyrogram.types"):
+                        try:
+                            CopyTextButton = getattr(__import__(mod_name, fromlist=["CopyTextButton"]), "CopyTextButton", None)
+                            if CopyTextButton is not None:
+                                break
+                        except ImportError:
+                            continue
+                    if isinstance(btn, InlineKeyboardButton):
+                        row_buttons.append(btn)
+                    else:
+                        copy_obj = val if (CopyTextButton is None or isinstance(val, CopyTextButton)) else CopyTextButton(text=copy_str)
+                        row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, text, extra, copy_text=copy_obj))
+                elif isinstance(btn, InlineKeyboardButton):
                     if kind != "callback":
                         row_buttons.append(btn)
                     else:
@@ -446,18 +466,6 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
                         row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, text, extra, switch_inline_query_current_chat=str(val or "")))
                     else:
                         row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, text, extra, switch_inline_query=str(val or "")))
-                elif kind == "copy" and val is not None:
-                    CopyTextButton = None
-                    for mod_name in ("wzgram.types", "pyrogram.types"):
-                        try:
-                            CopyTextButton = getattr(__import__(mod_name, fromlist=["CopyTextButton"]), "CopyTextButton", None)
-                            if CopyTextButton is not None:
-                                break
-                        except ImportError:
-                            continue
-                    copy_str = str(getattr(val, "text", getattr(val, "copy_text", val)))
-                    copy_obj = val if (CopyTextButton is None or isinstance(val, CopyTextButton)) else CopyTextButton(text=copy_str)
-                    row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, text, extra, copy_text=copy_obj))
                 elif kind == "user_id" and val is not None:
                     row_buttons.append(_build_pyro_inline_button(InlineKeyboardButton, text, extra, user_id=val))
                 else:
@@ -806,6 +814,8 @@ def convert_buttons_to_telethon(buttons: Any) -> Any:
             continue
         t_row = []
         for btn in row:
+            if btn is None:
+                continue
             text_val, kind, val, extra = _extract_button_payload(btn)
             style = extra.get("style")
             tele_icon = _coerce_telethon_icon_id(extra.get("icon"))
@@ -826,8 +836,12 @@ def convert_buttons_to_telethon(buttons: Any) -> Any:
                         **style_kwargs,
                     )
                 )
-            elif kind == "copy" and val is not None:
+            elif kind == "copy":
+                if val is None:
+                    continue
                 copy_txt = str(getattr(val, "text", getattr(val, "copy_text", val)))
+                if not copy_txt or len(copy_txt) > MAX_COPY_TEXT_LEN:
+                    continue
                 try:
                     from telethon.tl import types as tl_types
 
@@ -1122,10 +1136,6 @@ async def report_encode_status(
             who_cancel = _bot.e_cancel.get(log_id) if not who_cancel else who_cancel
             if who_cancel != user:
                 canceller = await tg_gate.get_cached_user(pyro, who_cancel)
-                if not canceller:
-                    canceller = _user_cache.get(who_cancel)
-                if canceller:
-                    _user_cache[who_cancel] = canceller
                 first_n = getattr(canceller, "first_name", str(who_cancel)) if canceller else str(who_cancel)
                 c_id = getattr(canceller, "id", who_cancel) if canceller else who_cancel
                 reply += f' by <a href="tg://user?id={c_id}">{html_escape(first_n)}</a>'

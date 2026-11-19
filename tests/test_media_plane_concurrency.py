@@ -39,7 +39,7 @@ def test_max_concurrent_transmissions_default_is_one(monkeypatch):
     assert conf.TELEGRAM_DOWNLOAD_CONCURRENCY == 2
     assert conf.TELEGRAM_UPLOAD_CONCURRENCY == 2
     assert conf.TELEGRAM_GETFILE_CONCURRENCY == 1
-    assert conf.TELEGRAM_GETFILE_MIN_INTERVAL == 0.25
+    assert conf.TELEGRAM_GETFILE_MIN_INTERVAL == 0.0
 
 
 def test_config_override_and_bounds_clamping(monkeypatch):

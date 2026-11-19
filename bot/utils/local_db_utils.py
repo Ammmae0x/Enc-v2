@@ -3,7 +3,7 @@ import pickle
 import threading
 import uuid
 
-from bot import LOGS, _bot, local_cdb, local_hdb, local_qdb, local_qdb2, local_rdb, local_udb
+from bot import LOGS, _bot, local_cdb, local_hdb, local_qdb, local_qdb2, local_qmdb, local_rdb, local_udb
 
 from .bot_utils import list_to_str
 from .os_utils import file_exists
@@ -67,6 +67,15 @@ def load_local_db():
         except Exception as e:
             LOGS.error(f"[local_db] Corrupted or unreadable {local_qdb2}: {e}")
 
+    if file_exists(local_qmdb):
+        try:
+            with open(local_qmdb, "rb") as file:
+                local_qmeta = safe_pickle_load(file)
+            if isinstance(local_qmeta, dict):
+                _bot.queue_meta.update(local_qmeta)
+        except Exception as e:
+            LOGS.error(f"[local_db] Corrupted or unreadable {local_qmdb}: {e}")
+
     if file_exists(local_rdb):
         try:
             with open(local_rdb, "rb") as file:
@@ -119,10 +128,16 @@ def save2db_lcl(db=None, data=None):
     if db is None:
         _atomic_pickle_dump(dict(_bot.queue), local_qdb)
         _atomic_pickle_dump(dict(_bot.batch_queue), local_qdb2)
+        if _bot.queue_meta or file_exists(local_qmdb):
+            _atomic_pickle_dump(dict(_bot.queue_meta), local_qmdb)
     elif db == "batches":
         _atomic_pickle_dump(data if data is not None else dict(_bot.batch_queue), local_qdb2)
+    elif db == "queue_meta":
+        _atomic_pickle_dump(data if data is not None else dict(_bot.queue_meta), local_qmdb)
     else:
         _atomic_pickle_dump(data if data is not None else dict(_bot.queue), local_qdb)
+        if _bot.queue_meta or file_exists(local_qmdb):
+            _atomic_pickle_dump(dict(_bot.queue_meta), local_qmdb)
 
 
 def save2db_lcl2(db, data=None):

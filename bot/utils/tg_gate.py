@@ -401,6 +401,29 @@ def _has_pyrogram_buttons(buttons: Any) -> bool:
     return False
 
 
+def _normalize_telethon_buttons(buttons: Any) -> Any:
+    """Drop None placeholders/empty rows and return None when no valid Telethon buttons remain."""
+    if buttons is None:
+        return None
+    matrix = getattr(buttons, "inline_keyboard", buttons)
+    if not isinstance(matrix, (list, tuple)):
+        return buttons
+    if not matrix:
+        return None
+    if any(isinstance(row, (list, tuple)) for row in matrix):
+        cleaned = []
+        for row in matrix:
+            if isinstance(row, (list, tuple)):
+                row_items = [b for b in row if b is not None]
+                if row_items:
+                    cleaned.append(row_items)
+            elif row is not None:
+                cleaned.append([row])
+        return cleaned or None
+    flat = [b for b in matrix if b is not None]
+    return flat or None
+
+
 def _prepare_edit_call_kwargs(
     message: Any,
     text: str,
@@ -440,9 +463,9 @@ def _prepare_edit_call_kwargs(
         elif _has_pyrogram_buttons(buttons):
             from bot.utils.msg_utils import convert_buttons_to_telethon
             tele_buttons = convert_buttons_to_telethon(buttons)
-            edit_kwargs["buttons"] = tele_buttons if tele_buttons is not None else []
+            edit_kwargs["buttons"] = tele_buttons
         else:
-            edit_kwargs["buttons"] = buttons
+            edit_kwargs["buttons"] = _normalize_telethon_buttons(buttons)
     elif is_pyro and "reply_markup" in edit_kwargs and edit_kwargs["reply_markup"] is not None:
         rm = edit_kwargs["reply_markup"]
         ik = getattr(rm, "inline_keyboard", None)
@@ -475,7 +498,7 @@ class TelegramMediaGate:
       - Enforces bounded simultaneous download tasks (TELEGRAM_DOWNLOAD_CONCURRENCY, default 2)
       - Enforces bounded simultaneous upload tasks (TELEGRAM_UPLOAD_CONCURRENCY, default 2)
       - Enforces bounded low-level chunk transmission concurrency (TELEGRAM_GETFILE_CONCURRENCY, default 1, range 1-3)
-      - Enforces inter-request RPC spacing (TELEGRAM_GETFILE_MIN_INTERVAL, default 0.25s, range 0.0-2.0s)
+      - Enforces inter-request RPC spacing (TELEGRAM_GETFILE_MIN_INTERVAL, default 0.0s, range 0.0-2.0s)
       - Never adds artificial sleeps or delay to streaming media chunks outside of inter-RPC spacing
       - Intercepts low-level Session.invoke for upload.GetFile to prevent MTProto flood wait storms and connection resets
       - Tracks aggregate transport metrics (waits, total wait time, resets) and logs a download transport summary
@@ -530,9 +553,9 @@ class TelegramMediaGate:
                 try:
                     self._getfile_min_interval = float(env_gfi)
                 except (ValueError, TypeError):
-                    self._getfile_min_interval = 0.25
+                    self._getfile_min_interval = 0.0
             else:
-                self._getfile_min_interval = 0.25
+                self._getfile_min_interval = 0.0
         else:
             self._getfile_min_interval = float(getfile_min_interval)
 
@@ -912,6 +935,10 @@ class TelegramProgressPublisher:
 
     def _evict_stale_states_locked(self):
         max_size = getattr(self.gate, "_max_cache_size", MAX_CACHE_SIZE)
+        if len(self._cancelled_keys) > max_size:
+            excess = len(self._cancelled_keys) - max_size
+            for k in list(self._cancelled_keys.keys())[:excess]:
+                self._cancelled_keys.pop(k, None)
         if len(self._states) <= max_size:
             return
         for k in list(self._states.keys()):
@@ -922,10 +949,6 @@ class TelegramProgressPublisher:
                 task = entry.get("delayed_task")
                 if task is None or task.done():
                     self._states.pop(k, None)
-        if len(self._cancelled_keys) > max_size:
-            excess = len(self._cancelled_keys) - max_size
-            for k in list(self._cancelled_keys.keys())[:excess]:
-                self._cancelled_keys.pop(k, None)
 
     async def report_progress(
         self,

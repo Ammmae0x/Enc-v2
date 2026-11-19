@@ -356,9 +356,9 @@ def build_presets_view(
         )
 
     if sel_entry:
-        buttons.append(
-            [ui_button(f"📋 Copy {sel_entry['name']}", copy_text=sel_entry["command"], style="primary")]
-        )
+        copy_btn = ui_button(f"📋 Copy {sel_entry['name']}", copy_text=sel_entry["command"], style="primary")
+        if copy_btn is not None:
+            buttons.append([copy_btn])
 
     buttons.append(
         [

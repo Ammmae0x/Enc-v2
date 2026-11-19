@@ -1123,9 +1123,26 @@ async def clearqueue(event, args, client):
         active_id = getattr(einfo, "queue_id", None)
         if active_id is not None and active_id in q_map:
             return target_key == active_id
-        if 0 not in _bot.paused and q_map:
+        if not _bot.paused and q_map:
             return target_key == list(q_map.keys())[0]
         return False
+
+    def _cleanup_cleared_job_state(keys_to_clean: list) -> None:
+        from bot.workers.auto import transcode
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+        for key in keys_to_clean:
+            _bot.queue_meta.pop(key, None)
+            _bot.job_map_overrides.pop(key, None)
+            transcode._job_attempts.pop(key, None)
+            if isinstance(key, tuple) and len(key) == 2:
+                str_colon = f"{key[0]}:{key[1]}"
+                str_tup = str(key)
+                _bot.job_map_overrides.pop(str_colon, None)
+                _bot.job_map_overrides.pop(str_tup, None)
+                transcode._job_attempts.pop(str_colon, None)
+                transcode._job_attempts.pop(str_tup, None)
+            cancel_prefetch(target_qid=key)
 
     async def _execute_clear_all(actor_id: int) -> tuple[str, int]:
         cleared_lines: list[str] = []
@@ -1143,10 +1160,8 @@ async def clearqueue(event, args, client):
                 cleared_lines.append(f"{idx_n}. {val[0]}")
                 queue.pop(key, None)
                 cleared_keys.append(key)
-        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+        _cleanup_cleared_job_state(cleared_keys)
         for key in cleared_keys:
-            _bot.queue_meta.pop(key, None)
-            cancel_prefetch(target_qid=key)
             await clean_batch(key=key)
         await save2db()
         await save2db("batches")
@@ -1154,9 +1169,24 @@ async def clearqueue(event, args, client):
             return "<b>ℹ️ Nothing was cleared</b> (only active or unowned jobs remained).", 0
         summary = f"<b>🧹 Cleared <code>{len(cleared_lines)}</code> job(s) from queue:</b>\n"
         if len(cleared_lines) > 5:
-            summary += expandable_quote("\n".join(cleared_lines))
+            shown: list[str] = []
+            char_budget = 0
+            for ln in cleared_lines[:25]:
+                short_ln = ln[:160] + ("…" if len(ln) > 160 else "")
+                escaped_len = len(html_escape(short_ln)) + 1
+                if shown and char_budget + escaped_len > 3200:
+                    break
+                shown.append(short_ln)
+                char_budget += escaped_len
+            rem_cnt = len(cleared_lines) - len(shown)
+            if rem_cnt > 0:
+                shown.append(f"… and +{rem_cnt} more")
+            summary += expandable_quote("\n".join(shown))
         else:
-            summary += "\n".join(f"• <code>{html_escape(line)}</code>" for line in cleared_lines)
+            summary += "\n".join(
+                f"• <code>{html_escape(line[:500] + ('…' if len(line) > 500 else ''))}</code>"
+                for line in cleared_lines
+            )
         return summary, len(cleared_lines)
 
     raw_tokens = str(args or "").split()
@@ -1187,9 +1217,7 @@ async def clearqueue(event, args, client):
                     "You didn't add this to queue so you can't remove it!"
                 )
             queue.pop(key, None)
-            _bot.queue_meta.pop(key, None)
-        from bot.workers.downloaders.dl_helpers import cancel_prefetch
-        cancel_prefetch(target_qid=key)
+        _cleanup_cleared_job_state([key])
         await clean_batch(key=key)
         await event.reply(f"`{q_values[0]}` has been removed from queue")
         await save2db()
@@ -1198,7 +1226,7 @@ async def clearqueue(event, args, client):
         return await event.reply("Send a valid range of numbers")
     elif "-" in args:
         x, y = map(int, args.split("-"))
-        reply = str()
+        cleared_items: list[str] = []
         cleared_keys = []
         skipped_active = False
         async with queue_lock:
@@ -1215,18 +1243,26 @@ async def clearqueue(event, args, client):
                 adder = val[1][0]
                 if not user_is_owner(user) and user != adder:
                     continue
-                reply += "{0}. `{1}`\n".format(i, val[0])
+                cleared_items.append("{0}. `{1}`\n".format(i, val[0]))
                 queue.pop(key, None)
                 cleared_keys.append(key)
-        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+        _cleanup_cleared_job_state(cleared_keys)
         for key in cleared_keys:
-            _bot.queue_meta.pop(key, None)
-            cancel_prefetch(target_qid=key)
             await clean_batch(key=key)
-        if not reply:
+        if not cleared_items:
             if skipped_active:
                 return await event.reply("`Cannot clear the currently executing job.`")
             return await event.reply("`Nothing was cleared.`")
+        reply = ""
+        shown_cnt = 0
+        for item_ln in cleared_items[:25]:
+            short_item = (item_ln[:180].rstrip("\n") + "…\n") if len(item_ln) > 180 else item_ln
+            if reply and len(btch_clr_msg) + len(reply) + len(short_item) > 3400:
+                break
+            reply += short_item
+            shown_cnt += 1
+        if len(cleared_items) > shown_cnt:
+            reply += f"\n_(… and +{len(cleared_items) - shown_cnt} more)_"
         if skipped_active:
             reply += "\n_(Skipped active running job.)_"
         msg = await event.reply(btch_clr_msg + reply)

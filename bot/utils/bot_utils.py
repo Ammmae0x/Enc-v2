@@ -840,11 +840,14 @@ async def get_codecs(files):
     return out.strip(", ")
 
 
-async def get_codec(file="ffmpeg.txt"):
+async def get_codec(file="ffmpeg.txt", cmd_override: str | None = None):
     """Get file codec from ffmpeg encoding parameters"""
-    if not file:
+    if cmd_override and str(cmd_override).strip():
+        ff_code = str(cmd_override)
+    elif not file:
         return ""
-    ff_code = encode_job.get_template(file)
+    else:
+        ff_code = encode_job.get_template(file)
     s_check = dict()
     __out = ""
     s_check.update(

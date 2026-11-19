@@ -139,14 +139,20 @@ async def _send_log_chunks(event, title_html: str, body: str) -> None:
     cur_len = 0
     for line in raw.splitlines():
         escaped = html_escape(line)
-        step = len(escaped) + 1
-        if cur and cur_len + step > 3400:
-            chunks.append("\n".join(cur))
-            cur = [escaped]
-            cur_len = step
-        else:
-            cur.append(escaped)
-            cur_len += step
+        segments = (
+            [escaped[i : i + 3400] for i in range(0, len(escaped), 3400)]
+            if len(escaped) > 3400
+            else [escaped]
+        )
+        for seg in segments:
+            step = len(seg) + 1
+            if cur and cur_len + step > 3400:
+                chunks.append("\n".join(cur))
+                cur = [seg]
+                cur_len = step
+            else:
+                cur.append(seg)
+                cur_len += step
     if cur:
         chunks.append("\n".join(cur))
 

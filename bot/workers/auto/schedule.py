@@ -14,6 +14,7 @@ from bot.config import _bot, conf
 from bot.utils.bot_utils import (
     acquire_pause_lease,
     atomic_write_text,
+    has_active_pause_lease,
     release_pause_lease_now,
 )
 from bot.utils.time_utils import get_display_tz
@@ -22,6 +23,8 @@ WINDOW_FILE = ".window.txt"
 WINDOW_PAUSE_STATUS = "window_pause"
 _WINDOW_OPEN_JOB_ID = "encode_window_open"
 _WINDOW_CLOSE_JOB_ID = "encode_window_close"
+_WINDOW_RECONCILE_JOB_ID = "encode_window_reconcile"
+_WINDOW_OFF_SENTINEL = "off"
 _WINDOW_RE = re.compile(r"^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$")
 _window_pause_token: Optional[str] = None
 
@@ -100,13 +103,13 @@ def apply_window_state(*, active: bool) -> dict[str, Any]:
             release_pause_lease_now(_window_pause_token)
             _window_pause_token = None
         for enc in get_all_active_encoders():
-            if getattr(enc, "_paused_by_window", False):
+            if getattr(enc, "_paused_by_window", False) is True and getattr(enc, "_paused_by_disk", False) is not True:
                 if enc.resume():
                     enc._paused_by_window = False
                     touched += 1
                     _schedule_card_refresh(enc)
     else:
-        if not _window_pause_token:
+        if not _window_pause_token or not has_active_pause_lease(WINDOW_PAUSE_STATUS):
             _window_pause_token = acquire_pause_lease(WINDOW_PAUSE_STATUS)
         for enc in get_all_active_encoders():
             if not getattr(enc, "_is_paused", False) and enc.pause():
@@ -124,12 +127,36 @@ def apply_window_state(*, active: bool) -> dict[str, Any]:
     return {"active": bool(active), "touched": touched}
 
 
+def reconcile_encode_window(*, now: Optional[datetime] = None) -> Optional[dict[str, Any]]:
+    """Reconcile active/paused state against clock (recovers DST spring-forward skipped ticks)."""
+    cfg = getattr(_bot, "encode_window", None)
+    if not isinstance(cfg, dict):
+        return None
+    spec = f"{cfg.get('start', '')}-{cfg.get('end', '')}"
+    try:
+        start_hm, end_hm = parse_window_spec(spec)
+    except ValueError:
+        return None
+    tz = get_display_tz()
+    expected_open = is_within_window(now or datetime.now(tz), start_hm, end_hm)
+    cur_active = bool(cfg.get("active"))
+    if expected_open != cur_active or (
+        not expected_open and not has_active_pause_lease(WINDOW_PAUSE_STATUS)
+    ):
+        return apply_window_state(active=expected_open)
+    return None
+
+
 async def _on_window_open() -> None:
     apply_window_state(active=True)
 
 
 async def _on_window_close() -> None:
     apply_window_state(active=False)
+
+
+async def _on_window_reconcile() -> None:
+    reconcile_encode_window()
 
 
 def _ensure_window_scheduler_started() -> None:
@@ -172,6 +199,15 @@ def configure_encode_window(
         max_instances=1,
         replace_existing=True,
     )
+    window_scheduler.add_job(
+        _on_window_reconcile,
+        trigger=IntervalTrigger(seconds=60),
+        id=_WINDOW_RECONCILE_JOB_ID,
+        name="EncodeWindowReconcile",
+        misfire_grace_time=30,
+        max_instances=1,
+        replace_existing=True,
+    )
     _ensure_window_scheduler_started()
 
     ref_now = now or datetime.now(tz)
@@ -198,18 +234,22 @@ def disable_encode_window(*, remove_file: bool = True, path: Optional[str] = Non
     """Disable scheduled encode window and release any window-owned pause immediately."""
     store_path = WINDOW_FILE if path is None else path
     had_window = bool(getattr(_bot, "encode_window", None) or _window_pause_token)
-    for jid in (_WINDOW_OPEN_JOB_ID, _WINDOW_CLOSE_JOB_ID):
+    for jid in (_WINDOW_OPEN_JOB_ID, _WINDOW_CLOSE_JOB_ID, _WINDOW_RECONCILE_JOB_ID):
         try:
             window_scheduler.remove_job(jid)
         except Exception:
             pass
     apply_window_state(active=True)
     _bot.encode_window = None
-    if remove_file and store_path and os.path.isfile(store_path):
-        try:
-            os.remove(store_path)
-        except OSError:
-            pass
+    if remove_file and store_path:
+        env_default = str(getattr(conf, "ENCODE_WINDOW", "") or "").strip()
+        if env_default:
+            atomic_write_text(store_path, f"{_WINDOW_OFF_SENTINEL}\n")
+        elif os.path.isfile(store_path):
+            try:
+                os.remove(store_path)
+            except OSError:
+                pass
     return had_window
 
 
@@ -236,9 +276,11 @@ def init_encode_window_on_startup(path: Optional[str] = None) -> None:
                 spec = fh.read().strip()
         except Exception:
             spec = ""
+    if spec.casefold() == _WINDOW_OFF_SENTINEL:
+        return
     if not spec:
         spec = str(getattr(conf, "ENCODE_WINDOW", "") or "").strip()
-    if not spec:
+    if not spec or spec.casefold() == _WINDOW_OFF_SENTINEL:
         return
     try:
         configure_encode_window(spec, persist=False, path=store_path)

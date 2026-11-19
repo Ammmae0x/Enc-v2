@@ -435,6 +435,7 @@ async def parse(
     ccodec=None,
     direct=None,
     p_file=ffmpeg_file,
+    cmd_override=None,
 ):
     try:
         if direct:
@@ -479,7 +480,7 @@ async def parse(
         folder += "/" if not folder.endswith("/") else str()
         _infile = folder + _file
         r_is_end = True if ri == "[END]" else False
-        codec = await get_codec(p_file)
+        codec = await get_codec(p_file, cmd_override=cmd_override)
         codec = ccodec or codec
         con = None
 
@@ -643,6 +644,7 @@ async def custcap(
     ccodec=None,
     direct=None,
     p_file=ffmpeg_file,
+    cmd_override=None,
 ):
     if direct:
         return f"`{direct}`"
@@ -661,6 +663,7 @@ async def custcap(
             ccodec,
             direct,
             p_file,
+            cmd_override=cmd_override,
         )
     try:
         name, fil2, fil3 = await filter_name(name, _filter)
@@ -698,7 +701,7 @@ async def custcap(
         ccd = conf.CAP_DECO if not ccd else ccd
         or_title = title
         r_is_end = True if ri == "[END]" else False
-        codec = await get_codec(p_file)
+        codec = await get_codec(p_file, cmd_override=cmd_override)
         codec = ccodec or codec
         cap_info = await get_cus_tag(name, rg, True)
         cap_info = await get_file_tag(out, True) if not cap_info else cap_info
@@ -790,6 +793,7 @@ async def simplecap(
     ccodec=None,
     direct=None,
     p_file=ffmpeg_file,
+    cmd_override=None,
 ):
     try:
         name, fil2, fil3 = await filter_name(name, _filter)
@@ -826,7 +830,7 @@ async def simplecap(
         out = folder + fname
         or_title = title
         r_is_end = True if ri == "[END]" else False
-        codec = await get_codec(p_file)
+        codec = await get_codec(p_file, cmd_override=cmd_override)
         codec = ccodec or codec
         cap_info = await get_cus_tag(name, rg, True)
         cap_info = await get_file_tag(out, True) if not cap_info else cap_info

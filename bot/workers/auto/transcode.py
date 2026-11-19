@@ -23,7 +23,16 @@ from bot.utils.batch_utils import (
 from bot.utils.bot_utils import enc_canceller as e_cancel
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.bot_utils import encode_job as ejob
-from bot.utils.bot_utils import get_bqueue, get_queue, get_var, hbs, sync_to_async, track_background_task, u_cancelled
+from bot.utils.bot_utils import (
+    get_bqueue,
+    get_pause_status,
+    get_queue,
+    get_var,
+    hbs,
+    sync_to_async,
+    track_background_task,
+    u_cancelled,
+)
 from bot.utils.bot_utils import time_formatter as tf
 from bot.utils.db_utils import save2db
 from bot.utils.history_utils import record_encode_history
@@ -663,6 +672,14 @@ def _record_failed_job(
         except Exception:
             snapshot = None
 
+    meta_snap = None
+    try:
+        meta_map = getattr(_bot, "queue_meta", None)
+        if isinstance(meta_map, dict) and queue_id in meta_map and isinstance(meta_map[queue_id], dict):
+            meta_snap = copy.deepcopy(meta_map[queue_id])
+    except Exception:
+        meta_snap = None
+
     failed_list.append(
         {
             "queue_id": queue_id,
@@ -671,10 +688,26 @@ def _record_failed_job(
             "err_type": str(err_type or "ERROR"),
             "timestamp": time.time(),
             "job_entry": snapshot,
+            "queue_meta": meta_snap,
         }
     )
     if len(failed_list) > _MAX_FAILED_JOBS:
         del failed_list[: len(failed_list) - _MAX_FAILED_JOBS]
+
+
+async def _wait_if_paused_for_encode(status_msg: Any = None) -> None:
+    """Pause safely before FFmpeg spawn or post-encode using status/log msg, never user media."""
+    if not _bot.paused:
+        return
+    if get_pause_status() == "rss" and len(_bot.paused) == 1:
+        return
+    if status_msg is not None:
+        await enpause(status_msg)
+        return
+    while _bot.paused:
+        if get_pause_status() == "rss" and len(_bot.paused) == 1:
+            break
+        await asyncio.sleep(10)
 
 
 def _is_quiet_mode() -> bool:
@@ -1351,9 +1384,20 @@ async def thing():
         edt = time.time()
         dtime = tf(edt - sdt)
 
+        nani = ejob.get_template(param_file)
+        _job_preset_name = None
+        _pre_cmd = None
+        if param_file == ffmpeg_file:
+            _pre_name, _pre_cmd = resolve_job_preset_command(queue_id)
+            if _pre_cmd:
+                nani = _pre_cmd
+                _job_preset_name = _pre_name
+                LOGS.info(f"[thing] Using per-job preset '{_pre_name}' for queue_id={queue_id}")
+
         d_folder, d_fname = path_split(dl)
         d_ext = split_ext(d_fname)[-1]
         _dir = "encode"
+        _parse_extra = {"cmd_override": _pre_cmd} if _pre_cmd else {}
         file_name, metadata_name = await parse(
             name,
             d_fname,
@@ -1364,6 +1408,7 @@ async def thing():
             _filter=f,
             direct=n,
             p_file=param_file,
+            **_parse_extra,
         )
         out = safe_join_under(_dir, file_name)
         title, epi, sn, rlsgrp = await dynamicthumb(
@@ -1397,14 +1442,6 @@ async def thing():
             self_cached = True
         elif len(queue) > 1 and conf.CACHE_DL and not einfo.batch:
             await cache_dl(active_queue_id=queue_id)
-        nani = ejob.get_template(param_file)
-        _job_preset_name = None
-        if param_file == ffmpeg_file:
-            _pre_name, _pre_cmd = resolve_job_preset_command(queue_id)
-            if _pre_cmd:
-                nani = _pre_cmd
-                _job_preset_name = _pre_name
-                LOGS.info(f"[thing] Using per-job preset '{_pre_name}' for queue_id={queue_id}")
         ffmpeg_tmpl, _ep_meta, _file_meta = await another(
             nani, title, epi, sn, metadata_name, dl, keep_placeholders=True
         )
@@ -1482,6 +1519,8 @@ async def thing():
                     LOGS.info(f"[thing] SMART REMUX active for {dl}: {smart_remux_note}")
             except Exception as _sr_exc:
                 LOGS.warning(f"[thing] Smart remux preflight skipped: {_sr_exc}")
+
+        await _wait_if_paused_for_encode(msg_p or op)
 
         exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
         encode, stdout, stderr, cmd, hw_fallback_used = await execute_encode_with_fallback(
@@ -1581,10 +1620,7 @@ async def thing():
             return
 
         await asyncio.sleep(3)
-        if msg_p:
-            await enpause(msg_p)
-        elif message:
-            await enpause(message)
+        await _wait_if_paused_for_encode(msg_p or op)
 
         mux_args = None
         if file_exists(mux_file):
@@ -1759,8 +1795,23 @@ async def thing():
                     err_type="BLOAT_GUARD",
                 )
                 _record_quiet_job_outcome(ok=False)
-                skip(queue_id, force=True)
-                mark_file_as_done(einfo.select, queue_id)
+                skip(queue_id, force=False)
+                if ejob.pending():
+                    keep_job_map = True
+                    keep_ejob_state = True
+                    keep_cached_download = bool(
+                        download
+                        and download_ready
+                        and dl
+                        and file_exists(dl)
+                        and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
+                    )
+                    if keep_cached_download:
+                        await cache_dl(cached=True, active_queue_id=queue_id)
+                else:
+                    keep_ejob_state = False
+                    keep_cached_download = False
+                    mark_file_as_done(einfo.select, queue_id)
                 await save2db()
                 await save2db("batches")
                 return
@@ -1776,6 +1827,7 @@ async def thing():
             _filter=f,
             direct=n,
             p_file=param_file,
+            **_parse_extra,
         )
         if msg_p:
             try:

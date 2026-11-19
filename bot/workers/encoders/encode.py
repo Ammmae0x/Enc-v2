@@ -1069,6 +1069,8 @@ class Encoder:
         self._progress_interval = None
         self.user_id = getattr(sender, "id", None)
         self._is_paused: bool = False
+        self._paused_by_window: bool = False
+        self._paused_by_disk: bool = False
         self._paused_total_s: float = 0.0
         self._pause_started_at: Optional[float] = None
         self._last_signal_process_missing: bool = False
@@ -1340,6 +1342,8 @@ class Encoder:
         if not self._signal_process_tree(suspend=True):
             return False
         self._is_paused = True
+        self._paused_by_window = False
+        self._paused_by_disk = False
         self._pause_started_at = time.monotonic()
         self._init_buttons(self.compact_id)
         LOGS.info(f"[Encoder] PAUSED process pid={getattr(self.process, 'pid', None)} enc_id={self.enc_id}")
@@ -1361,6 +1365,8 @@ class Encoder:
             self._paused_total_s += max(0.0, time.monotonic() - self._pause_started_at)
         self._pause_started_at = None
         self._is_paused = False
+        self._paused_by_window = False
+        self._paused_by_disk = False
         self._init_buttons(self.compact_id)
         LOGS.info(f"[Encoder] RESUMED process pid={getattr(self.process, 'pid', None)} enc_id={self.enc_id} resumed={resumed}")
         return True
@@ -1723,6 +1729,7 @@ class Encoder:
                             low_disk_paused = False
                         elif not low_disk_paused and self.pause():
                             low_disk_paused = True
+                            self._paused_by_disk = True
                             LOGS.critical(
                                 f"[Encoder] Low disk space ({d_stat['free_gb']:.2f} GB < {critical_gb:.2f} GB) — "
                                 f"auto-paused enc_id={self.enc_id}"

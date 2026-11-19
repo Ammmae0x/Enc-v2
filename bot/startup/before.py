@@ -169,6 +169,7 @@ if conf.DATABASE_URL:
 
     load_db(queuedb, "batches", _bot.batch_queue, "dict")
     load_db(queuedb, "queue", _bot.queue, "dict")
+    load_db(queuedb, "queue_meta", _bot.queue_meta, "dict")
     load_db(userdb, "t_users", _bot.temp_users, "list")
     load_db(filterdb, "autoname", rename_file)
     load_db(filterdb, "cus_rename", None, "cust_r")

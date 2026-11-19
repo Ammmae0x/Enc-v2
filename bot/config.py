@@ -159,7 +159,7 @@ class Config:
                 min(
                     2.0,
                     config(
-                        "TELEGRAM_GETFILE_MIN_INTERVAL", default=0.25, cast=float
+                        "TELEGRAM_GETFILE_MIN_INTERVAL", default=0.0, cast=float
                     ),
                 ),
             )

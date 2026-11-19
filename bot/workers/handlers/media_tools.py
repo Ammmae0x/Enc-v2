@@ -376,7 +376,7 @@ async def sample_cmd(event, args, client):
             await edit_message(status_msg, "`Sample upload cancelled.`", force=True, min_interval=0.0)
     except Exception as exc:
         await logger(exc)
-        await edit_message(status_msg, f"`Sample failed: {exc}`", force=True, min_interval=0.0)
+        await edit_message(status_msg, f"`Sample failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
     finally:
         if download_obj:
             try:
@@ -457,7 +457,7 @@ async def crftest_cmd(event, args, client):
         await logger(exc)
         await edit_message(
             status_msg,
-            f"<b>🚨 CRF test failed:</b> <code>{html_escape(str(exc))}</code>",
+            f"<b>🚨 CRF test failed:</b> <code>{html_escape(str(exc)[:1000])}</code>",
             force=True,
             min_interval=0.0,
             parse_mode="html",
@@ -615,7 +615,7 @@ async def trim_cmd(event, args, client):
             await edit_message(status_msg, "`Trim upload cancelled.`", force=True, min_interval=0.0)
     except Exception as exc:
         await logger(exc)
-        await edit_message(status_msg, f"`Trim failed: {exc}`", force=True, min_interval=0.0)
+        await edit_message(status_msg, f"`Trim failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
     finally:
         if download_obj:
             try:
@@ -731,7 +731,7 @@ async def split_cmd(event, args, client):
         )
     except Exception as exc:
         await logger(exc)
-        await edit_message(status_msg, f"`Split failed: {exc}`", force=True, min_interval=0.0)
+        await edit_message(status_msg, f"`Split failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
     finally:
         if download_obj:
             try:
@@ -803,7 +803,7 @@ async def tracks_cmd(event, args, client):
         await logger(exc)
         await edit_message(
             status_msg,
-            f"<b>🚨 Track inspection failed:</b> <code>{html_escape(str(exc))}</code>",
+            f"<b>🚨 Track inspection failed:</b> <code>{html_escape(str(exc)[:1000])}</code>",
             force=True,
             min_interval=0.0,
             parse_mode="html",
@@ -972,7 +972,7 @@ async def tracks_callback(client, query):
             if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
                 await edit_message(
                     query,
-                    f"<b>🚨 Remux failed:</b> <code>{html_escape(err_txt.strip() or f'exit {rc}')}</code>",
+                    f"<b>🚨 Remux failed:</b> <code>{html_escape((err_txt.strip() or f'exit {rc}')[-1200:])}</code>",
                     force=True,
                     min_interval=0.0,
                     parse_mode="html",
@@ -1300,6 +1300,9 @@ async def _requeue_failed_jobs() -> tuple[int, int, int]:
                     remaining.append(item)
                 else:
                     queue[qid] = [entry[0], entry[1], copy.deepcopy(entry[2])]
+                    qmeta = item.get("queue_meta")
+                    if isinstance(qmeta, dict) and qmeta:
+                        _bot.queue_meta[qid] = copy.deepcopy(qmeta)
                     requeued += 1
             else:
                 unretryable += 1

@@ -77,7 +77,7 @@ from bot.utils.os_utils import (
 )
 from bot.utils.rss_utils import schedule_rss, scheduler
 from bot.utils.tg_gate import tg_gate
-from bot.utils.ui_utils import expandable_quote, html_escape, ui_button
+from bot.utils.ui_utils import build_copy_buttons, expandable_quote, html_escape, ui_button
 from bot.workers.downloaders.dl_helpers import get_qbclient
 
 
@@ -209,24 +209,32 @@ async def clean_all_qb():
 
 
 async def _execute_clean_queue() -> str:
+    from bot.workers.auto import transcode
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
     cancel_prefetch(force=True)
     count = len(get_queue())
     get_bqueue().clear()
     get_queue().clear()
+    _bot.queue_meta.clear()
+    _bot.job_map_overrides.clear()
+    transcode._job_attempts.clear()
     await save2db()
     await save2db("batches")
     return f"<b>🧹 Cleared ALL queued items</b> (<code>{count}</code> removed)."
 
 
 async def _execute_clean_all() -> str:
+    from bot.workers.auto import transcode
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
     cancel_prefetch(force=True)
     q_count = len(get_queue())
     get_bqueue().clear()
     get_queue().clear()
+    _bot.queue_meta.clear()
+    _bot.job_map_overrides.clear()
+    transcode._job_attempts.clear()
     await save2db()
     await save2db("batches")
     await qclean()
@@ -434,7 +442,7 @@ async def set_mux_args(event, args, client):
             event,
             f"<b>⚙️ Updated <code>mux_args</code></b>\n<pre><code>{html_escape(args)}</code></pre>",
             quote=True,
-            buttons=[[ui_button("📋 Copy Mux Args", copy_text=str(args), style="primary")]],
+            buttons=build_copy_buttons("📋 Copy Mux Args", str(args)),
             parse_mode="html",
         )
     except Exception as _exc:
@@ -457,7 +465,7 @@ async def get_mux_args(event, args, client):
         event,
         f"<b>⚙️ Current <code>mux_args</code></b>\n<pre><code>{html_escape(m)}</code></pre>",
         quote=True,
-        buttons=[[ui_button("📋 Copy Mux Args", copy_text=m, style="primary")]],
+        buttons=build_copy_buttons("📋 Copy Mux Args", m),
         parse_mode="html",
     )
 
@@ -513,7 +521,7 @@ async def change(event, args, client):
             f"<b>⚙️ Updated <code>ffmpeg{html_escape(s)}</code> Parameters</b>\n"
             f"<pre><code>{html_escape(args)}</code></pre>{busy_note}",
             quote=True,
-            buttons=[[ui_button("📋 Copy Command", copy_text=str(args), style="primary")]],
+            buttons=build_copy_buttons("📋 Copy Command", str(args)),
             parse_mode="html",
         )
     except Exception as _exc:
@@ -558,7 +566,7 @@ async def check(event, args, client):
         f"<b>⚙️ Active <code>ffmpeg{html_escape(slot)}</code> Parameters</b>\n"
         f"<pre><code>{html_escape(ffmpeg)}</code></pre>",
         quote=True,
-        buttons=[[ui_button("📋 Copy Command", copy_text=ffmpeg, style="primary")]],
+        buttons=build_copy_buttons("📋 Copy Command", ffmpeg),
         parse_mode="html",
     )
 
@@ -587,7 +595,7 @@ async def reffmpeg(event, args, client):
             f"<b>♻️ Reset <code>ffmpeg</code> Parameters</b>\n"
             f"<pre><code>{html_escape(conf.FFMPEG)}</code></pre>",
             quote=True,
-            buttons=[[ui_button("📋 Copy Command", copy_text=str(conf.FFMPEG), style="primary")]],
+            buttons=build_copy_buttons("📋 Copy Command", str(conf.FFMPEG)),
             parse_mode="html",
         )
     except Exception as _exc:
@@ -643,7 +651,7 @@ async def reffmpeg2(event, args, client):
         ejob.reset()
         if ejob.busy:
             res += "\n<i>(Active multi-pass job keeps its snapshotted config until completion.)</i>"
-        btns = [[ui_button("📋 Copy Command", copy_text=reset_cmd, style="primary")]] if reset_cmd else None
+        btns = build_copy_buttons("📋 Copy Command", reset_cmd) if reset_cmd else None
         await reply_message(
             event,
             res,

@@ -7,6 +7,7 @@ import math
 from typing import Any, Iterable, Optional
 
 _VALID_STYLES = frozenset({"default", "primary", "danger", "success"})
+MAX_COPY_TEXT_LEN = 256
 
 
 def html_escape(value: Any) -> str:
@@ -128,6 +129,9 @@ def ui_button(
     icon_id = int(icon) if icon is not None else None
 
     if copy_text is not None:
+        copy_str = str(copy_text)
+        if not copy_str or len(copy_str) > MAX_COPY_TEXT_LEN:
+            return None
         style_obj = (
             Button._get_style(norm_style, icon_id)
             if (norm_style is not None or icon_id is not None)
@@ -135,7 +139,7 @@ def ui_button(
         )
         return tl_types.KeyboardButtonCopy(
             text=str(text),
-            copy_text=str(copy_text),
+            copy_text=copy_str,
             style=style_obj,
         )
 
@@ -143,3 +147,14 @@ def ui_button(
         return Button.url(str(text), url=str(url), style=norm_style, icon=icon_id)
 
     return Button.inline(str(text), data=data, style=norm_style, icon=icon_id)
+
+
+def build_copy_buttons(
+    text: str,
+    copy_text: Optional[str],
+    *,
+    style: Optional[str] = "primary",
+) -> Optional[list[list[Any]]]:
+    """Build a single-row inline keyboard with a copy button, or None if payload exceeds 256 chars."""
+    btn = ui_button(text, copy_text=copy_text, style=style)
+    return [[btn]] if btn is not None else None

@@ -78,7 +78,9 @@ from .workers.handlers.queue import (
     pencode,
     promote_queue,
     qbulk_cmd,
+    qexport_cmd,
     qfilter_cmd,
+    qimport_cmd,
     qundo_cmd,
     sort_queue,
 )
@@ -95,12 +97,15 @@ from .workers.handlers.rebut import (
     getthumb,
 )
 from .workers.handlers.media_tools import (
+    compare_cmd,
     crftest_cmd,
     diff_cmd,
     digest_cmd,
     disk_cmd,
     failed_cmd,
+    hardsub_cmd,
     history_cmd,
+    norm_cmd,
     quiet_cmd,
     sample_cmd,
     sheet_cmd,
@@ -395,6 +400,21 @@ async def _(e):
     await event_handler(e, diff_cmd, pyro)
 
 
+@tele.on(events.NewMessage(pattern=command(["norm"])))
+async def _(e):
+    await event_handler(e, norm_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["hardsub"])))
+async def _(e):
+    await event_handler(e, hardsub_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["compare"])))
+async def _(e):
+    await event_handler(e, compare_cmd, pyro)
+
+
 @tele.on(events.NewMessage(pattern=command(["digest"])))
 async def _(e):
     await event_handler(e, digest_cmd, pyro)
@@ -548,6 +568,16 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["qundo"], ["/", "!"])))
 async def _(e):
     await event_handler(e, qundo_cmd)
+
+
+@tele.on(events.NewMessage(pattern=command(["qexport"], ["/", "!"])))
+async def _(e):
+    await event_handler(e, qexport_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["qimport"], ["/", "!"])))
+async def _(e):
+    await event_handler(e, qimport_cmd, pyro)
 
 
 @tele.on(events.NewMessage(pattern=command(["batch", "gb"])))

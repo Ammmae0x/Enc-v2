@@ -373,3 +373,19 @@ async def detect_consensus_crop(
         samples.append(res)
 
     return compute_consensus_crop(samples, src_width=int(width), src_height=int(height))
+
+
+# ======================================================================
+# P12: Subtitle Burn-In Re-exports (`sub_utils`)
+# ======================================================================
+
+from bot.utils.sub_utils import (  # noqa: E402,F401
+    BITMAP_SUB_CODECS,
+    TEXT_SUB_CODECS,
+    build_text_sub_filter,
+    escape_ffmpeg_sub_path,
+    extract_subtitle_and_fonts,
+    inject_hardsub_into_ffmpeg_cmd,
+    select_subtitle_stream,
+    strip_subtitle_maps_and_codecs,
+)

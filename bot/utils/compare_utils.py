@@ -1,0 +1,796 @@
+"""Objective (SSIM/PSNR/VMAF) + Pillow 2x2 1:1 visual crop quality comparison (`P12`: `/compare`)."""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import time
+import uuid
+from typing import Any, Callable, Optional
+
+from bot import LOGS
+from bot.utils.bot_utils import hbs, sync_to_async
+from bot.utils.os_utils import sanitize_filename
+from bot.utils.sample_utils import (
+    format_hms,
+    get_media_tool_semaphore,
+    is_http_url,
+    probe_media_details,
+    run_subprocess_exec,
+)
+from bot.utils.ui_utils import html_escape
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:
+    Image = None
+    ImageDraw = None
+    ImageFont = None
+
+DEFAULT_CLIP_SECONDS = 4.0
+DEFAULT_SAMPLE_FRACTIONS = (0.20, 0.50, 0.80)
+
+_SSIM_RE = re.compile(r"\bSSIM\b[^\n]*?\bAll:\s*([0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
+_PSNR_RE = re.compile(r"\bPSNR\b[^\n]*?\baverage:\s*(inf|[0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
+_VMAF_RE = re.compile(r"\bVMAF\s+score\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
+_LIBVMAF_FILTER_RE = re.compile(r"\blibvmaf\b", re.IGNORECASE)
+
+_LIBVMAF_AVAILABLE: Optional[bool] = None
+_COMPARE_PAIRS: "OrderedDict[tuple[Any, Any], dict[str, Any]]" = OrderedDict()
+_COMPARE_PAIRS_CAP = 64
+_PENDING_COMPARE_SRC: "OrderedDict[tuple[Any, Any], dict[str, Any]]" = OrderedDict()
+_PENDING_COMPARE_CAP = 32
+_PENDING_COMPARE_TTL = 900.0
+
+
+def reset_compare_state() -> None:
+    """Reset cached libvmaf detection and in-memory compare session registries (for tests)."""
+    global _LIBVMAF_AVAILABLE
+    _LIBVMAF_AVAILABLE = None
+    _COMPARE_PAIRS.clear()
+    _PENDING_COMPARE_SRC.clear()
+
+
+def record_compare_pair(
+    chat_id: Any,
+    encoded_msg_id: Any,
+    *,
+    src_chat_id: Any,
+    src_msg_id: Any,
+    src_path: Optional[str] = None,
+    src_name: Optional[str] = None,
+    enc_name: Optional[str] = None,
+) -> None:
+    """Record `(chat_id, encoded_msg_id) -> source reference` for one-reply auto `/compare`."""
+    if not chat_id or not encoded_msg_id:
+        return
+    key = (int(chat_id), int(encoded_msg_id))
+    _COMPARE_PAIRS[key] = {
+        "src_chat_id": src_chat_id,
+        "src_msg_id": src_msg_id,
+        "src_path": str(src_path) if src_path else None,
+        "src_name": str(src_name or ""),
+        "enc_name": str(enc_name or ""),
+        "ts": time.time(),
+    }
+    _COMPARE_PAIRS.move_to_end(key)
+    while len(_COMPARE_PAIRS) > _COMPARE_PAIRS_CAP:
+        _COMPARE_PAIRS.popitem(last=False)
+
+
+def lookup_compare_source(chat_id: Any, encoded_msg_id: Any) -> Optional[dict[str, Any]]:
+    """Look up recorded source message or cached file for a bot-uploaded encoded message."""
+    if not chat_id or not encoded_msg_id:
+        return None
+    try:
+        key = (int(chat_id), int(encoded_msg_id))
+    except (ValueError, TypeError):
+        return None
+    entry = _COMPARE_PAIRS.get(key)
+    return dict(entry) if isinstance(entry, dict) else None
+
+
+def set_pending_compare_source(
+    user_id: Any,
+    chat_id: Any,
+    msg_id: Any,
+    *,
+    display_name: Optional[str] = None,
+    local_path: Optional[str] = None,
+) -> None:
+    """Store a user's first selected Source media for 2-step `/compare` workflow."""
+    now = time.time()
+    for k in list(_PENDING_COMPARE_SRC.keys()):
+        if (now - float(_PENDING_COMPARE_SRC[k].get("ts", 0.0))) > _PENDING_COMPARE_TTL:
+            _PENDING_COMPARE_SRC.pop(k, None)
+    key = (user_id, chat_id)
+    _PENDING_COMPARE_SRC[key] = {
+        "chat_id": chat_id,
+        "msg_id": msg_id,
+        "display_name": str(display_name or ""),
+        "local_path": str(local_path) if local_path else None,
+        "ts": now,
+    }
+    _PENDING_COMPARE_SRC.move_to_end(key)
+    while len(_PENDING_COMPARE_SRC) > _PENDING_COMPARE_CAP:
+        _PENDING_COMPARE_SRC.popitem(last=False)
+
+
+def pop_pending_compare_source(
+    user_id: Any,
+    chat_id: Any,
+    *,
+    ttl_s: float = _PENDING_COMPARE_TTL,
+) -> Optional[dict[str, Any]]:
+    """Pop unexpired pending Source media for `(user_id, chat_id)`, or None."""
+    key = (user_id, chat_id)
+    entry = _PENDING_COMPARE_SRC.pop(key, None)
+    if not entry:
+        return None
+    if (time.time() - float(entry.get("ts", 0.0))) > ttl_s:
+        return None
+    return entry
+
+
+async def check_libvmaf_available(timeout: float = 10.0, *, force_refresh: bool = False) -> bool:
+    """Detect whether the installed FFmpeg binary exposes the `libvmaf` filter."""
+    global _LIBVMAF_AVAILABLE
+    if _LIBVMAF_AVAILABLE is not None and not force_refresh:
+        return _LIBVMAF_AVAILABLE
+    try:
+        rc, stdout_txt, stderr_txt = await run_subprocess_exec(
+            ["ffmpeg", "-hide_banner", "-filters"],
+            timeout=timeout,
+            max_stdout=524_288,
+        )
+        combined = f"{stdout_txt}\n{stderr_txt}"
+        _LIBVMAF_AVAILABLE = bool(rc == 0 and _LIBVMAF_FILTER_RE.search(combined))
+    except Exception as exc:
+        LOGS.debug(f"[compare] libvmaf probe failed: {exc}")
+        _LIBVMAF_AVAILABLE = False
+    return _LIBVMAF_AVAILABLE
+
+
+def parse_ssim_stderr(stderr_text: str) -> Optional[float]:
+    """Extract aggregate `SSIM ... All:<val>` score from FFmpeg stderr."""
+    matches = _SSIM_RE.findall(str(stderr_text or ""))
+    if not matches:
+        return None
+    try:
+        val = float(matches[-1])
+    except ValueError:
+        return None
+    if not math.isfinite(val):
+        return None
+    return max(0.0, min(1.0, val))
+
+
+def parse_psnr_stderr(stderr_text: str) -> Optional[float]:
+    """Extract aggregate `PSNR ... average:<val>` dB score from FFmpeg stderr."""
+    matches = _PSNR_RE.findall(str(stderr_text or ""))
+    if not matches:
+        return None
+    raw = matches[-1].strip().lower()
+    if raw == "inf":
+        return float("inf")
+    try:
+        val = float(raw)
+    except ValueError:
+        return None
+    return val if math.isfinite(val) else None
+
+
+def parse_vmaf_stderr(stderr_text: str) -> Optional[float]:
+    """Extract aggregate `VMAF score: <val>` from FFmpeg `libvmaf` stderr."""
+    matches = _VMAF_RE.findall(str(stderr_text or ""))
+    if not matches:
+        return None
+    try:
+        val = float(matches[-1])
+    except ValueError:
+        return None
+    if not math.isfinite(val):
+        return None
+    return max(0.0, min(100.0, val))
+
+
+def compute_compare_timestamps(
+    duration: float,
+    *,
+    clip_seconds: float = DEFAULT_CLIP_SECONDS,
+    fractions: tuple[float, ...] = DEFAULT_SAMPLE_FRACTIONS,
+) -> list[tuple[float, float, int]]:
+    """Compute aligned `(start_s, clip_s, pct)` sample windows at 20%, 50%, 80%."""
+    dur = float(duration or 0.0)
+    if dur <= 0.0:
+        raise ValueError("Cannot sample comparison clips from a zero-duration video.")
+    target_clip = max(0.5, float(clip_seconds or DEFAULT_CLIP_SECONDS))
+
+    if dur <= target_clip * 1.25:
+        return [(0.0, max(0.5, min(dur, target_clip)), 50)]
+
+    eff_clip = min(target_clip, max(1.0, dur / (len(fractions) + 0.5)))
+    max_start = max(0.0, dur - eff_clip)
+    windows: list[tuple[float, float, int]] = []
+    for frac in fractions:
+        raw_start = dur * float(frac) - (eff_clip * 0.5)
+        start_s = max(0.0, min(max_start, raw_start))
+        windows.append((round(start_s, 3), round(eff_clip, 3), int(round(frac * 100))))
+    return windows
+
+
+def build_metrics_filtergraph(
+    *,
+    src_width: int,
+    src_height: int,
+    enc_width: int,
+    enc_height: int,
+    use_vmaf: bool = False,
+) -> str:
+    """Build single-pass aligned FFmpeg filtergraph computing SSIM + PSNR (+ optional libvmaf)."""
+    need_scale = (
+        src_width > 0
+        and src_height > 0
+        and (enc_width != src_width or enc_height != src_height)
+    )
+    scale_prefix = f"scale={int(src_width)}:{int(src_height)}:flags=bicubic," if need_scale else ""
+    if use_vmaf:
+        return (
+            f"[0:v]{scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=3[e0][e1][e2];"
+            f"[1:v]format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=3[s0][s1][s2];"
+            f"[e0][s0]ssim[out_ssim];"
+            f"[e1][s1]psnr,nullsink;"
+            f"[e2][s2]libvmaf,nullsink"
+        )
+    return (
+        f"[0:v]{scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[e0][e1];"
+        f"[1:v]format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[s0][s1];"
+        f"[e0][s0]ssim[out_ssim];"
+        f"[e1][s1]psnr,nullsink"
+    )
+
+
+def build_metrics_argv(
+    src_path: str,
+    enc_path: str,
+    *,
+    start_s: float,
+    clip_s: float,
+    src_width: int,
+    src_height: int,
+    enc_width: int,
+    enc_height: int,
+    use_vmaf: bool = False,
+) -> list[str]:
+    """Build FFmpeg argv comparing aligned 4s clip from `enc_path` against `src_path`."""
+    fc = build_metrics_filtergraph(
+        src_width=src_width,
+        src_height=src_height,
+        enc_width=enc_width,
+        enc_height=enc_height,
+        use_vmaf=use_vmaf,
+    )
+    argv: list[str] = ["ffmpeg", "-hide_banner", "-nostats"]
+    if is_http_url(enc_path):
+        argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+    argv.extend(["-ss", f"{max(0.0, float(start_s)):.3f}", "-t", f"{float(clip_s):.3f}", "-i", str(enc_path)])
+    if is_http_url(src_path):
+        argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+    argv.extend(["-ss", f"{max(0.0, float(start_s)):.3f}", "-t", f"{float(clip_s):.3f}", "-i", str(src_path)])
+    argv.extend(["-an", "-sn", "-dn", "-filter_complex", fc, "-map", "[out_ssim]", "-f", "null", "-"])
+    return argv
+
+
+async def _extract_single_frame_png(
+    video_path: str,
+    ts_sec: float,
+    out_png: str,
+    *,
+    timeout: float = 45.0,
+) -> bool:
+    """Extract one accurate lossless PNG frame at `ts_sec`."""
+    argv: list[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    if is_http_url(video_path):
+        argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+    argv.extend([
+        "-ss", f"{max(0.0, float(ts_sec)):.3f}",
+        "-i", str(video_path),
+        "-frames:v", "1",
+        "-an", "-sn", "-dn",
+        out_png,
+    ])
+    rc, _, _ = await run_subprocess_exec(argv, timeout=timeout)
+    return rc == 0 and os.path.isfile(out_png) and os.path.getsize(out_png) > 0
+
+
+def _load_compare_font(size: int):
+    if ImageFont is None:
+        return None
+    for candidate in (
+        "/usr/share/fonts/google-noto/NotoSansArabic-Bold.ttf",
+        "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "fonts/Imprima_Love.ttf",
+        "fonts/evolve.otf",
+    ):
+        if os.path.isfile(candidate):
+            try:
+                return ImageFont.truetype(candidate, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def quality_verdict_label(
+    *,
+    ssim: Optional[float] = None,
+    psnr: Optional[float] = None,
+    vmaf: Optional[float] = None,
+) -> str:
+    """Return a concise perceptual quality verdict from VMAF/SSIM/PSNR metrics."""
+    if vmaf is not None:
+        if vmaf >= 93.0:
+            return "Transparent"
+        if vmaf >= 85.0:
+            return "Very High"
+        if vmaf >= 75.0:
+            return "Good"
+        return "Noticeable Loss"
+    if ssim is not None:
+        if ssim >= 0.985:
+            return "Transparent"
+        if ssim >= 0.965:
+            return "Very High"
+        if ssim >= 0.935:
+            return "Good"
+        return "Noticeable Loss"
+    if psnr is not None:
+        if math.isinf(psnr) or psnr >= 42.0:
+            return "Transparent"
+        if psnr >= 37.0:
+            return "Very High"
+        if psnr >= 32.0:
+            return "Good"
+        return "Noticeable Loss"
+    return "N/A"
+
+
+def _format_psnr_val(val: Optional[float]) -> str:
+    if val is None:
+        return "N/A"
+    if math.isinf(val):
+        return "∞ dB"
+    return f"{val:.2f} dB"
+
+
+def render_compare_png(
+    frame_pairs: list[tuple[float, int, str, str]],
+    out_path: str,
+    *,
+    metrics: dict[str, Any],
+    src_name: str = "Source",
+    enc_name: str = "Encoded",
+    src_meta: Optional[dict[str, Any]] = None,
+    enc_meta: Optional[dict[str, Any]] = None,
+    crop_size: tuple[int, int] = (320, 180),
+    zoom_factor: int = 2,
+) -> str:
+    """Render a 2x2 zoomed 1:1 pixel-crop comparison PNG (`Source` vs `Encoded`) with metrics header.
+
+    Explicitly closes every Pillow `Image` instance in `finally:` blocks to keep RAM bounded.
+    """
+    if Image is None or ImageDraw is None:
+        raise RuntimeError("Pillow is required for /compare visual rendering.")
+
+    valid_pairs = [
+        (ts, pct, sp, ep)
+        for ts, pct, sp, ep in (frame_pairs or [])
+        if sp and ep and os.path.isfile(sp) and os.path.isfile(ep)
+    ]
+    if not valid_pairs:
+        raise ValueError("No valid aligned frame pairs available to render comparison PNG.")
+
+    # Select 2 rows for the 2x2 grid (Row 0 = first sample, Row 1 = last sample; if 1 pair, use 2 crop offsets)
+    if len(valid_pairs) >= 2:
+        row_specs = [
+            (valid_pairs[0], "center"),
+            (valid_pairs[-1], "center"),
+        ]
+    else:
+        row_specs = [
+            (valid_pairs[0], "center"),
+            (valid_pairs[0], "upper_left"),
+        ]
+
+    nearest_resample = getattr(getattr(Image, "Resampling", Image), "NEAREST")
+    bicubic_resample = getattr(getattr(Image, "Resampling", Image), "BICUBIC")
+
+    zoom = max(1, min(4, int(zoom_factor or 2)))
+    base_cw = max(80, int(crop_size[0]))
+    base_ch = max(60, int(crop_size[1]))
+    tile_w = base_cw * zoom
+    tile_h = base_ch * zoom
+
+    pad = 14
+    header_h = 112
+    canvas_w = 2 * tile_w + 3 * pad
+    canvas_h = header_h + 2 * tile_h + 3 * pad
+
+    canvas = Image.new("RGBA", (canvas_w, canvas_h), (16, 18, 24, 255))
+    overlay = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    composited = None
+    final_img = None
+    tmp_out = f"{out_path}.{uuid.uuid4().hex[:8]}.tmp"
+
+    try:
+        draw = ImageDraw.Draw(canvas)
+        ov_draw = ImageDraw.Draw(overlay)
+
+        # Header banner
+        draw.rectangle([0, 0, canvas_w, header_h], fill=(24, 28, 38, 255))
+        draw.line([(0, header_h - 1), (canvas_w, header_h - 1)], fill=(54, 62, 84, 255), width=2)
+
+        title_font = _load_compare_font(22)
+        sub_font = _load_compare_font(15)
+        metric_font = _load_compare_font(17)
+        pill_font = _load_compare_font(15)
+
+        draw.text(
+            (pad + 2, 12),
+            f"Visual Quality Comparison — Source vs Encoded ({zoom}x 1:1 Pixel Crop)",
+            font=title_font,
+            fill=(242, 246, 252, 255),
+        )
+
+        s_sz = int((src_meta or {}).get("size_bytes") or 0)
+        e_sz = int((enc_meta or {}).get("size_bytes") or 0)
+        s_res = f"{int((src_meta or {}).get('width') or 0)}x{int((src_meta or {}).get('height') or 0)}"
+        e_res = f"{int((enc_meta or {}).get('width') or 0)}x{int((enc_meta or {}).get('height') or 0)}"
+        delta_txt = ""
+        if s_sz > 0 and e_sz > 0:
+            saved_pct = (1.0 - (e_sz / float(s_sz))) * 100.0
+            delta_txt = f" ({saved_pct:+.1f}% saved)"
+        s_short = str(src_name or "Source")[:34]
+        e_short = str(enc_name or "Encoded")[:34]
+        info_line = (
+            f"SRC: {s_short} [{s_res}, {hbs(s_sz) if s_sz else '-'}]   →   "
+            f"ENC: {e_short} [{e_res}, {hbs(e_sz) if e_sz else '-'}]{delta_txt}"
+        )
+        draw.text((pad + 2, 44), info_line, font=sub_font, fill=(168, 180, 204, 255))
+
+        ssim_v = metrics.get("ssim")
+        psnr_v = metrics.get("psnr")
+        vmaf_v = metrics.get("vmaf")
+        verdict = str(metrics.get("verdict") or quality_verdict_label(ssim=ssim_v, psnr=psnr_v, vmaf=vmaf_v))
+        metric_parts = [
+            f"SSIM: {ssim_v:.4f}" if ssim_v is not None else "SSIM: N/A",
+            f"PSNR: {_format_psnr_val(psnr_v)}",
+        ]
+        if vmaf_v is not None:
+            metric_parts.append(f"VMAF: {vmaf_v:.2f}")
+        metric_parts.append(f"Verdict: {verdict}")
+        draw.text((pad + 2, 74), "   |   ".join(metric_parts), font=metric_font, fill=(116, 226, 178, 255))
+
+        # Render 2x2 grid rows
+        for row_idx, ((ts, pct, sp, ep), region_mode) in enumerate(row_specs):
+            src_im = None
+            enc_im = None
+            src_rgb = None
+            enc_rgb = None
+            enc_aligned = None
+            src_crop = None
+            enc_crop = None
+            src_zoom = None
+            enc_zoom = None
+            try:
+                src_im = Image.open(sp)
+                enc_im = Image.open(ep)
+                src_rgb = src_im.convert("RGB")
+                enc_rgb = enc_im.convert("RGB")
+
+                sw, sh = src_rgb.size
+                if enc_rgb.size != (sw, sh):
+                    enc_aligned = enc_rgb.resize((sw, sh), resample=bicubic_resample)
+                else:
+                    enc_aligned = enc_rgb
+
+                cw = min(base_cw, sw)
+                ch = min(base_ch, sh)
+                if region_mode == "upper_left":
+                    x0 = max(0, (sw - cw) // 4)
+                    y0 = max(0, (sh - ch) // 4)
+                else:
+                    x0 = max(0, (sw - cw) // 2)
+                    y0 = max(0, (sh - ch) // 2)
+                box = (x0, y0, x0 + cw, y0 + ch)
+
+                src_crop = src_rgb.crop(box)
+                enc_crop = enc_aligned.crop(box)
+                src_zoom = src_crop.resize((tile_w, tile_h), resample=nearest_resample)
+                enc_zoom = enc_crop.resize((tile_w, tile_h), resample=nearest_resample)
+
+                y_pos = header_h + pad + row_idx * (tile_h + pad)
+                x_left = pad
+                x_right = pad * 2 + tile_w
+
+                draw.rectangle([x_left - 1, y_pos - 1, x_left + tile_w + 1, y_pos + tile_h + 1], outline=(58, 68, 92, 255), width=1)
+                draw.rectangle([x_right - 1, y_pos - 1, x_right + tile_w + 1, y_pos + tile_h + 1], outline=(58, 68, 92, 255), width=1)
+                canvas.paste(src_zoom, (x_left, y_pos))
+                canvas.paste(enc_zoom, (x_right, y_pos))
+
+                ts_lbl = f"{format_hms(ts)} ({pct}%)"
+                for x_tile, lbl, pill_bg in (
+                    (x_left, f"SOURCE · {ts_lbl}", (24, 96, 62, 215)),
+                    (x_right, f"ENCODED · {ts_lbl}", (118, 64, 18, 215)),
+                ):
+                    try:
+                        bb = ov_draw.textbbox((0, 0), lbl, font=pill_font)
+                        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+                    except Exception:
+                        tw, th = len(lbl) * 8, 16
+                    px1, py1 = x_tile + 10, y_pos + 10
+                    px2, py2 = px1 + tw + 16, py1 + th + 10
+                    ov_draw.rounded_rectangle([px1, py1, px2, py2], radius=6, fill=pill_bg)
+                    ov_draw.text((px1 + 8, py1 + 5), lbl, font=pill_font, fill=(255, 255, 255, 252))
+            finally:
+                for img_obj in (src_zoom, enc_zoom, src_crop, enc_crop):
+                    if img_obj is not None:
+                        img_obj.close()
+                if enc_aligned is not None and enc_aligned is not enc_rgb:
+                    enc_aligned.close()
+                for img_obj in (src_rgb, enc_rgb, src_im, enc_im):
+                    if img_obj is not None:
+                        img_obj.close()
+
+        composited = Image.alpha_composite(canvas, overlay)
+        final_img = composited.convert("RGB")
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
+        final_img.save(tmp_out, "PNG", optimize=True)
+        os.replace(tmp_out, out_path)
+        return out_path
+    finally:
+        for img_obj in (final_img, composited, overlay, canvas):
+            if img_obj is not None:
+                try:
+                    img_obj.close()
+                except Exception:
+                    pass
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except OSError:
+                pass
+
+
+def _mean_finite(vals: list[float]) -> Optional[float]:
+    if not vals:
+        return None
+    if any(math.isinf(v) for v in vals):
+        finite = [v for v in vals if math.isfinite(v)]
+        return float("inf") if not finite else (sum(finite) / len(finite))
+    return sum(vals) / len(vals)
+
+
+async def run_quality_comparison(
+    src_path: str,
+    enc_path: str,
+    work_dir: str,
+    *,
+    src_name: Optional[str] = None,
+    enc_name: Optional[str] = None,
+    clip_seconds: float = DEFAULT_CLIP_SECONDS,
+    on_status: Optional[Callable[[str], Any]] = None,
+    timeout_per_clip: float = 180.0,
+) -> dict[str, Any]:
+    """Run 3x 4s objective comparison (SSIM/PSNR/+libvmaf) and render 2x2 1:1 crop PNG.
+
+    All temporary frame PNGs/clips are created in a private temp subdirectory and
+    always removed in `finally:`.
+    """
+    from bot.workers.encoders.encode import apply_ffmpeg_nice_args
+
+    os.makedirs(work_dir, exist_ok=True)
+    clips_dir = os.path.join(work_dir, f"cmp_clips_{uuid.uuid4().hex[:8]}")
+    os.makedirs(clips_dir, exist_ok=True)
+
+    try:
+        src_meta = await probe_media_details(src_path)
+        enc_meta = await probe_media_details(enc_path)
+
+        src_dur = float(src_meta.get("duration") or 0.0)
+        enc_dur = float(enc_meta.get("duration") or 0.0)
+        eff_dur = min(src_dur, enc_dur) if (src_dur > 0 and enc_dur > 0) else max(src_dur, enc_dur)
+        if eff_dur <= 0.0:
+            raise ValueError("Could not determine video duration for comparison.")
+
+        windows = compute_compare_timestamps(eff_dur, clip_seconds=clip_seconds)
+        use_vmaf = await check_libvmaf_available()
+
+        src_w = int(src_meta.get("width") or 0)
+        src_h = int(src_meta.get("height") or 0)
+        enc_w = int(enc_meta.get("width") or 0)
+        enc_h = int(enc_meta.get("height") or 0)
+
+        clip_results: list[dict[str, Any]] = []
+        frame_pairs: list[tuple[float, int, str, str]] = []
+
+        async with get_media_tool_semaphore():
+            for idx, (start_s, dur_s, pct) in enumerate(windows, start=1):
+                if on_status:
+                    res = on_status(
+                        f"Comparing clip {idx}/{len(windows)} ({pct}% @ {format_hms(start_s)})…"
+                    )
+                    if hasattr(res, "__await__"):
+                        await res
+
+                argv = build_metrics_argv(
+                    src_path,
+                    enc_path,
+                    start_s=start_s,
+                    clip_s=dur_s,
+                    src_width=src_w,
+                    src_height=src_h,
+                    enc_width=enc_w,
+                    enc_height=enc_h,
+                    use_vmaf=use_vmaf,
+                )
+                rc, _, stderr_txt = await run_subprocess_exec(
+                    apply_ffmpeg_nice_args(argv),
+                    timeout=timeout_per_clip,
+                    max_stderr=131_072,
+                )
+
+                # If libvmaf failed (e.g. missing model file), gracefully retry clip with SSIM + PSNR only
+                if use_vmaf and (rc != 0 or parse_ssim_stderr(stderr_txt) is None):
+                    LOGS.debug(f"[compare] libvmaf pass failed (rc={rc}); falling back to SSIM+PSNR.")
+                    use_vmaf = False
+                    fb_argv = build_metrics_argv(
+                        src_path,
+                        enc_path,
+                        start_s=start_s,
+                        clip_s=dur_s,
+                        src_width=src_w,
+                        src_height=src_h,
+                        enc_width=enc_w,
+                        enc_height=enc_h,
+                        use_vmaf=False,
+                    )
+                    rc, _, stderr_txt = await run_subprocess_exec(
+                        apply_ffmpeg_nice_args(fb_argv),
+                        timeout=timeout_per_clip,
+                        max_stderr=131_072,
+                    )
+
+                if rc != 0:
+                    raise RuntimeError(
+                        f"FFmpeg comparison failed at {pct}% (rc={rc}): {(stderr_txt or '').strip()[-260:]}"
+                    )
+
+                ssim_val = parse_ssim_stderr(stderr_txt)
+                psnr_val = parse_psnr_stderr(stderr_txt)
+                vmaf_val = parse_vmaf_stderr(stderr_txt) if use_vmaf else None
+                clip_results.append(
+                    {
+                        "pct": pct,
+                        "start_s": start_s,
+                        "duration_s": dur_s,
+                        "ssim": ssim_val,
+                        "psnr": psnr_val,
+                        "vmaf": vmaf_val,
+                    }
+                )
+
+                # Extract aligned midpoint frame PNGs for visual 2x2 crop rendering
+                mid_ts = start_s + (dur_s * 0.5)
+                src_png = os.path.join(clips_dir, f"src_{idx}.png")
+                enc_png = os.path.join(clips_dir, f"enc_{idx}.png")
+                ok_s = await _extract_single_frame_png(src_path, mid_ts, src_png)
+                ok_e = await _extract_single_frame_png(enc_path, mid_ts, enc_png)
+                if ok_s and ok_e:
+                    frame_pairs.append((mid_ts, pct, src_png, enc_png))
+
+        ssim_vals = [c["ssim"] for c in clip_results if c["ssim"] is not None]
+        psnr_vals = [c["psnr"] for c in clip_results if c["psnr"] is not None]
+        vmaf_vals = [c["vmaf"] for c in clip_results if c["vmaf"] is not None]
+
+        avg_ssim = _mean_finite(ssim_vals)
+        avg_psnr = _mean_finite(psnr_vals)
+        avg_vmaf = _mean_finite(vmaf_vals)
+        verdict = quality_verdict_label(ssim=avg_ssim, psnr=avg_psnr, vmaf=avg_vmaf)
+
+        metrics_summary = {
+            "ssim": avg_ssim,
+            "psnr": avg_psnr,
+            "vmaf": avg_vmaf,
+            "vmaf_available": bool(avg_vmaf is not None),
+            "verdict": verdict,
+            "clips": clip_results,
+        }
+
+        disp_src = sanitize_filename(src_name or os.path.basename(src_path) or "source")
+        disp_enc = sanitize_filename(enc_name or os.path.basename(enc_path) or "encoded")
+        out_png = os.path.join(work_dir, f"{Path(disp_enc).stem[:48]}_compare.png")
+
+        if frame_pairs:
+            await sync_to_async(
+                render_compare_png,
+                frame_pairs,
+                out_png,
+                metrics=metrics_summary,
+                src_name=disp_src,
+                enc_name=disp_enc,
+                src_meta=src_meta,
+                enc_meta=enc_meta,
+            )
+        else:
+            out_png = None
+
+        return {
+            "png_path": out_png,
+            "metrics": metrics_summary,
+            "src_meta": src_meta,
+            "enc_meta": enc_meta,
+            "src_name": disp_src,
+            "enc_name": disp_enc,
+        }
+    finally:
+        shutil.rmtree(clips_dir, ignore_errors=True)
+
+
+def format_compare_caption_html(result: dict[str, Any]) -> str:
+    """Format a concise Telegram HTML caption accompanying the `/compare` PNG (never slices mid-tag)."""
+    m = result.get("metrics") or {}
+    src_meta = result.get("src_meta") or {}
+    enc_meta = result.get("enc_meta") or {}
+    raw_src = str(result.get("src_name") or "Source")
+    raw_enc = str(result.get("enc_name") or "Encoded")
+
+    s_sz = int(src_meta.get("size_bytes") or 0)
+    e_sz = int(enc_meta.get("size_bytes") or 0)
+    sz_line = ""
+    if s_sz > 0 and e_sz > 0:
+        saved_pct = (1.0 - (e_sz / float(s_sz))) * 100.0
+        sz_line = (
+            f"\n• <b>Size:</b> <code>{html_escape(hbs(s_sz))}</code> → "
+            f"<code>{html_escape(hbs(e_sz))}</code> (<code>{saved_pct:+.1f}%</code>)"
+        )
+
+    ssim_v = m.get("ssim")
+    psnr_v = m.get("psnr")
+    vmaf_v = m.get("vmaf")
+    ssim_str = f"{ssim_v:.4f}" if ssim_v is not None else "N/A"
+    psnr_str = _format_psnr_val(psnr_v)
+    vmaf_bit = f" | <b>VMAF:</b> <code>{vmaf_v:.2f}</code>" if vmaf_v is not None else ""
+    verdict = html_escape(str(m.get("verdict") or "N/A"))
+
+    clip_bits = []
+    for c in (m.get("clips") or [])[:3]:
+        cs = f"{c['ssim']:.4f}" if c.get("ssim") is not None else "-"
+        cp = _format_psnr_val(c.get("psnr"))
+        cv = f"/{c['vmaf']:.1f}" if c.get("vmaf") is not None else ""
+        clip_bits.append(f"{c['pct']}%: {cs}/{cp}{cv}")
+    clips_line = f"\n• <b>Samples (3×4s):</b> <code>{html_escape(' · '.join(clip_bits))}</code>" if clip_bits else ""
+
+    def _assemble(name_limit: int, include_clips: bool) -> str:
+        s_txt = raw_src if len(raw_src) <= name_limit else raw_src[: max(1, name_limit - 1)] + "…"
+        e_txt = raw_enc if len(raw_enc) <= name_limit else raw_enc[: max(1, name_limit - 1)] + "…"
+        return (
+            f"<b>🔬 Quality Comparison — {verdict}</b>\n"
+            f"• <b>Source:</b> <code>{html_escape(s_txt)}</code>\n"
+            f"• <b>Encoded:</b> <code>{html_escape(e_txt)}</code>"
+            f"{sz_line}\n"
+            f"• <b>SSIM:</b> <code>{html_escape(ssim_str)}</code> | "
+            f"<b>PSNR:</b> <code>{html_escape(psnr_str)}</code>{vmaf_bit}"
+            f"{clips_line if include_clips else ''}"
+        )
+
+    for limit, inc_clips in ((90, True), (90, False), (60, False), (36, False), (20, False)):
+        cap = _assemble(limit, inc_clips)
+        if len(cap) <= 1020:
+            return cap
+    return _assemble(12, False)

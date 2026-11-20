@@ -29,12 +29,15 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
     from bot.utils import (
         ani_utils,
         autorule_utils,
+        backup_utils,
+        compare_utils,
         http_pool,
         journal_utils,
         local_db_utils,
         media_profile,
         preset_utils,
         queue_query,
+        sub_utils,
         watermark_utils,
     )
     from bot.utils.tg_gate import tg_media_gate
@@ -59,10 +62,12 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         (schedule, "WINDOW_FILE"),
         (watermark_utils, "WATERMARK_FILE"),
         (autorule_utils, "AUTORULES_FILE"),
+        (backup_utils, "AUTORULES_FILE"),
     ):
         orig = getattr(mod, attr, None)
         if isinstance(orig, str) and orig:
             monkeypatch.setattr(mod, attr, str(tmp_path / os.path.basename(orig)))
+    monkeypatch.setattr(backup_utils, "PRE_CLEAR_BACKUP_DIR", str(tmp_path / "pre_clear_backups"))
 
     def _reset_state():
         _bot.paused.clear()
@@ -76,6 +81,7 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         _bot.cached = False
         _bot.encode_window = None
         _bot.digest_time = getattr(conf, "DAILY_DIGEST_TIME", "")
+        _bot.quiet_mode = getattr(conf, "QUIET_MODE", False)
         _bot.caption_template = ""
         _bot.clean_filename_enabled = False
         _bot.last_caption_context = None
@@ -86,6 +92,8 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
             if hasattr(_bot, dyn_attr):
                 delattr(_bot, dyn_attr)
         pipeline.upload_pipeline.reset()
+        compare_utils.reset_compare_state()
+        sub_utils.reset_pending_hardsub_files()
         transcode._job_attempts.clear()
         try:
             transcode.ejob.reset(force=True)

@@ -6,12 +6,13 @@ A Telegram bot for automated video encoding with multi-destination upload suppor
 
 ## Features
 
-- FFmpeg-based video encoding with customizable presets, automatic HW-to-SW startup fallback, proactive container cgroup thread/memory bounds (`AUTO_CGROUP_TUNE`), automatic Out-of-Memory low-memory retry, Auto HDR10/HLG→SDR tonemapping (`HDR_MODE`, `-tonemap`), and 3-point consensus black-bar `-autocrop`
+- FFmpeg-based video encoding with customizable presets, opt-in 3-stage overlapped upload/encode pipeline (`PIPELINE_OVERLAP`, live `/settings` toggle), automatic HW-to-SW startup fallback, proactive container cgroup thread/memory bounds (`AUTO_CGROUP_TUNE`), automatic Out-of-Memory low-memory retry, Auto HDR10/HLG→SDR tonemapping (`HDR_MODE`, `-tonemap`), 3-point consensus black-bar `-autocrop`, 2-pass EBU R128 loudness normalization (`-norm`), and subtitle burn-in (`-hardsub`) with Arabic/Unicode Fedora font stack (`google-noto-sans-arabic-fonts`, `liberation-sans-fonts`)
+- Zero-touch automation: declarative `/autorule` router (`chat`/`re`/`size`/`height`/`dur` → preset/target/spoiler/pri/autocrop/tonemap), non-eval `/capfmt` rich caption template engine (20 tokens + conditionals), and `/cleanname` smart spam/codec filename cleaner
 - Live Telegram HTML progress cards with **12-hour completion clock** (`Ends ~03:05 PM` / `Tomorrow 01:15 AM` in `DISPLAY_TIMEZONE`, `/window`-aware), `<blockquote expandable>` Before→After `/diff` & technical panels, styled action buttons, and native `copy_text` buttons (`/get`, `/mget`, error traces)
-- Safe 60s requester-locked 2-step inline confirmations on destructive commands (`/clean`, `/clear all`, `/nuke`, with `-y` / `--force` override)
-- Flexible media utilities: highlight sample montage (`/sample` + adaptive post-encode `AUTO_SAMPLE`), multi-point CRF benchmark (`/crftest`), range/chapter `/trim` & `/split`, interactive `/tracks` stream picker + declarative `/tracks rule` auto-selector, `/diff` inspector, and persistent `/history` compression ledger
+- Safe 60s requester-locked 2-step inline confirmations on destructive commands (`/clean`, `/clear all` with automatic pre-clear JSON backup, `/nuke`, with `-y` / `--force` override)
+- Pro Media Studio utilities: highlight sample montage (`/sample` + adaptive post-encode `AUTO_SAMPLE`), multi-point CRF benchmark (`/crftest`), standalone EBU R128 2-pass `/norm`, embedded & external `.srt`/`.ass` `/hardsub`, 3×4s SSIM/PSNR/VMAF + Pillow 2×2 zoomed 1:1 pixel crop `/compare`, range/chapter `/trim` & `/split`, interactive `/tracks` stream picker + declarative `/tracks rule` auto-selector, `/diff` inspector, and persistent `/history` compression ledger
 - Multi-destination uploads: Telegram, TurboViPlay, or both (`UPLOAD_TARGETS`)
-- Large-queue power controls (600+ items): O(1) `file_unique_id` duplicate detection with Force Enqueue, priority lanes (`-pri high|low`), `/sortq series`, `/qfilter`, `/qbulk`, 1-step `/qundo`, per-codec EWMA ETA, `/settings` v2 (`⚡ Perf` tab + `export`/`import`), **Quiet Mode** (`/quiet` 60s pinned live dashboard + 25-job milestone & batch digests), scheduled Cairo `/digest`, persistent categorized `/failed` dead-letter queue, `/health` live telemetry card, and `DISK_MIN_FREE_GB` workspace guard + `/disk` cleanup panel
+- Large-queue power controls (600+ items): O(1) `file_unique_id` duplicate detection with Force Enqueue, priority lanes (`-pri high|low`), `/sortq series`, `/qfilter`, `/qbulk`, 1-step `/qundo`, portable UTF-8 JSON `/qexport` & `/qimport [merge|replace]`, `/cancel`/`/skip` Stage 2 control, per-codec EWMA ETA, `/settings` v2 (`⚡ Perf` tab + `export`/`import`), **Quiet Mode** (`/quiet` 60s pinned live dashboard + 25-job milestone & batch digests), scheduled Cairo `/digest`, persistent categorized `/failed` dead-letter queue, `/health` live telemetry card, and `DISK_MIN_FREE_GB` workspace guard + `/disk` cleanup panel
 - Tiered structured logging with 100-entry live error ring (`/logs -err`) and filtered file `/logs` (`-t`, `-e`, `-g`, `-s`)
 - AniList integration, RSS feed auto-processing, MediaInfo captioning, and custom pattern renaming
 - Persistent queue, filter, and encode ledger storage (MongoDB or local pickle fallback)
@@ -122,6 +123,7 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `SMART_REMUX_MAX_KBPS` | int | `2500` | Maximum source video bitrate (kbps) eligible for Smart Remux v2 (`0` disables bitrate ceiling) |
 | `SMART_REMUX_MAX_HEIGHT` | int | `1080` | Maximum source video height (px) eligible for Smart Remux v2 (`0` disables height ceiling) |
 | `AUTO_CGROUP_TUNE` | bool | `True` | Proactively cap FFmpeg `-threads`, `libx265` pools/frame-threads, and `libsvtav1` LP to real container cgroup RAM/vCPU limits |
+| `PIPELINE_OVERLAP` | bool | `False` | Opt-in 3-stage overlapped pipeline: upload validated Job N in background while Stage 2 encodes Job N+1 (disk-safe, live `/settings` toggle) |
 | `HDR_MODE` | str | `auto` | Auto HDR10/HLG → SDR tonemapping guard (`auto`, `hable`, `mobius`, `preserve`, `off`; overridable per job via `-tonemap`) |
 | `AUTO_CROP` | bool | `False` | Enable 3-point consensus black-bar auto-cropping globally (overridable per job via `-autocrop`) |
 
@@ -318,19 +320,25 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 
 | Command | Aliases & Prefixes | Description |
 |---------|--------------------|-------------|
-| `/add` | `/releech` | Re-add replied media or replied leech command to queue |
+| `/add` | `/releech` | Re-add replied media or replied leech command to queue (supports `-pre`, `-target`, `-pri`, `-tonemap`, `-autocrop`, `-norm`, `-hardsub`, `-spoiler`, `-wm`) |
 | `/leech` | `/l` | Queue direct HTTP link or torrent link via Aria2 |
 | `/qbleech` | `/ql` | Queue magnet/torrent via qBittorrent |
 | `/select` | `/s` | Select files in an active batch preview |
 | `/list` | `!list` | List all files and indices inside a magnet/torrent |
 | `/queue` | `!queue` | List queue (with Queue ETA, Finish Clock & `[🛠 Manage Queue]` inline manager) or edit (`-e`), promote (`-f`), parse (`-p`), dry-run (`-dry`) |
 | `/top` | `!top` | Promote pending queue index `N` to run next (pos 1) |
-| `/sortq` | `!sortq` | Sort pending queue items (`size\|dur\|name [asc\|desc]`), preserving active slot 0 |
+| `/sortq` | `!sortq` | Sort pending queue items (`size\|dur\|name\|series [asc\|desc]`), preserving active slot 0 |
 | `/move` | `!move` | Move pending item from slot `a` to slot `b` (`/move 3 1`) |
+| `/qfilter` | `!qfilter` | Filter large queues by filename/regex/preset/size/target/priority/range with 1-tap bulk actions |
+| `/qbulk` | `!qbulk` | Atomic bulk queue mutation (`top\|bottom\|del\|preset\|target\|pri <expr>`) with 10m `/qundo` |
+| `/qundo` | `!qundo` | Revert last `/qbulk` or `/qfilter` bulk change within 10 minutes |
+| `/qexport` | `!qexport` | Export versioned UTF-8 JSON backup (`queue`, `queue_meta`, `failed_jobs`, `presets`, `autorules`, `settings`) as Telegram document |
+| `/qimport` | `!qimport` | Restore replied `/qexport` JSON backup (`merge` default or `replace`, deduplicating by `queue_id` & `file_unique_id`) |
 | `/batch` | `/gb` | View or trigger live preview for queued batches |
 | `/pause` | `/lock` | Pause/unpause bot encoding globally (`0` = indefinite, `off` = resume) |
-| `/failed` | — | Inspect failed encode jobs (`retry` / `clear` subcommands & inline **Retry All** button) |
-| `/clear` | — | Remove specific queue index, range (`1-3`), or `all` (60s confirm unless `-y` / `--force`) |
+| `/cancel` | `/skip` | Cancel active Stage 2 FFmpeg encode or download without interrupting an active Stage 3 upload |
+| `/failed` | — | Inspect failed encode jobs (`retry [transient]` / `clear [permanent]` subcommands & inline buttons) |
+| `/clear` | — | Remove specific queue index, range (`1-3`), or `all` (auto-saves pre-clear local JSON backup; 60s confirm unless `-y` / `--force`) |
 | `/clean` | `/cancelall` | Cancel active encodes and clean temp/aria2/qbit files (60s confirm unless `-y` / `--force`) |
 
 *(Auto video/document ingestion in PM or enabled groups is also handled automatically `@pyro`.)*
@@ -342,9 +350,13 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | `/sample` | `/highlights`, `/hl` | Generate highlight montage (`-t 60 -n 6 -trim 5 -q 26 -res 720`, `-fast`, `-mute`, `-sync`, `-stamp`/`-nostamp`, `-auto on\|off\|status\|min <sec>`) |
 | `/sheet` | — | Generate `R×C` tiled contact sheet (`4x4` default, `-doc` PNG, `-auto on\|off\|status`) |
 | `/crftest` | — | Benchmark CRF values (`24,27,30`) on multi-point slices with projected size & `[Apply CRF X]` buttons |
+| `/norm` | — | Fast video-copy + EBU R128 2-pass linear audio loudness normalization (`-i -16 -tp -1.5 -lra 11 -c aac\|opus\|flac -stereo`) |
+| `/hardsub` | — | Burn embedded (`[idx\|lang]`) or staged external `.srt`/`.ass` subtitles into video (with MKV font attachment extraction & Arabic/Unicode font support) |
+| `/compare` | — | Sample 3×4s clips (20%/50%/80%) for SSIM/PSNR/auto-libvmaf + lossless Pillow 2×2 zoomed 1:1 pixel-crop PNG (`Source` vs `Encoded`, auto-compares cached/recorded source or 2-step reply) |
 | `/trim` | — | Cut time range (`/trim 01:24 03:50 [-enc]`) or chapter (`/trim -ch N`, `-chapters`) |
 | `/split` | — | Split video by minutes (`-m 10`) or chapters (`-ch`) and upload sequentially |
-| `/tracks` | — | Interactive stream inspector (`ffprobe`), track toggle buttons, instant remux & per-job `-map` override |
+| `/tracks` | — | Interactive stream inspector (`ffprobe`), track toggle buttons, instant remux, per-job `-map` override & `/tracks rule` auto-selector |
+| `/diff` | — | Show Before → After technical diff card for latest (or Nth recent) completed encode |
 | `/history` | `/estats` | View completed encode ledger, `/history stats [7d\|30d\|all]` analytics, `/history chart` Pillow graph, or `clear` |
 | `/download` | `/dl`, `!download`, `!dl` | Download replied file or link to workspace |
 | `/upload` | `/ul`, `!upload`, `!ul` | Upload local file/folder or remote link to Telegram |
@@ -353,12 +365,15 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | `/mediainfo` | `/m` | Generate full Telegraph MediaInfo report for replied file/link |
 | `/forward` | `/fforward` (`@pyro`) | Forward replied message to `FCHANNEL` |
 
-### Presets, Naming & Filters
+### Presets, Automation, Naming & Filters
 
 | Command | Aliases | Description |
 |---------|---------|-------------|
-| `/settings` | — | Interactive tabbed live Control Panel (Pipeline, Media, Uploads, Guards) persisted in `.settings.json` |
+| `/settings` | — | Interactive tabbed live Control Panel (Pipeline, Media, Uploads, Guards, Perf — including `Pipeline Overlap`) persisted in `.settings.json` + `export`/`import` |
 | `/preset` | — | Manage named FFmpeg presets (`save [--check]`, `load`, `del`), inline switcher, `-pre <name>` & `-target tg2g\|500M` job flags |
+| `/autorule` | — | Declarative auto-rule router (`list`, `add <matchers> -> <actions>`, `del <idx>`, `test` on replied video) persisted in `.autorules.json` + MongoDB |
+| `/capfmt` | — | Safe non-eval caption template engine (`show`, `set <template>`, `reset`, `test`) supporting 20 metadata tokens, `{?token}...{/token}` conditionals & UTF-16 clamping |
+| `/cleanname` | — | Toggle smart filename cleaner (`on\|off`) stripping website spam prefixes, redundant old codec tags, and excessive separators |
 | `/testcmd` | — | Dry-run validate an FFmpeg template/preset against a 0.5s synthetic lavfi clip before saving |
 | `/spoiler` | — | Toggle Spoiler Privacy Mode across videos, galleries, contact sheets (photo) & samples (`on\|off\|status`, or per-job `-spoiler`) |
 | `/wm` | — | Configure optional text or PNG logo watermark overlay (`text\|set\|pos\|opacity\|on\|off\|clear`, or per-job `-wm`) |

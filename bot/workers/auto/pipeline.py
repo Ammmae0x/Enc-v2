@@ -139,6 +139,8 @@ class UploadJobContext:
     watermark_note: Optional[str] = None
     hdr_note: Optional[str] = None
     autocrop_note: Optional[str] = None
+    hardsub_note: Optional[str] = None
+    loudnorm_note: Optional[str] = None
     track_policy_note: Optional[str] = None
     autorule_note: Optional[str] = None
     smart_remuxed: bool = False
@@ -715,6 +717,29 @@ class UploadPipelineManager:
                 return
 
             up = tg_result.message if tg_result and tg_result.success else None
+            if up is not None:
+                try:
+                    from bot.utils.compare_utils import record_compare_pair
+                    from bot.utils.queue_utils import resolve_source_msg_id
+
+                    _up_mid = getattr(up, "id", None)
+                    _src_mid = (
+                        resolve_source_msg_id(ctx.queue_id[1])
+                        if isinstance(ctx.queue_id, tuple) and len(ctx.queue_id) == 2
+                        else None
+                    )
+                    if isinstance(_up_mid, int) and not isinstance(_up_mid, bool):
+                        record_compare_pair(
+                            ctx.target_chat_id or ctx.chat_id,
+                            _up_mid,
+                            src_chat_id=ctx.chat_id,
+                            src_msg_id=_src_mid,
+                            src_path=ctx.dl_to_clean if (ctx.dl_to_clean and file_exists(ctx.dl_to_clean)) else None,
+                            src_name=ctx.name,
+                            enc_name=ctx.fname,
+                        )
+                except Exception:
+                    pass
             tg_msgs = (
                 list(tg_result.messages)
                 if (tg_result and tg_result.success and getattr(tg_result, "messages", None))
@@ -849,6 +874,10 @@ class UploadPipelineManager:
                 detail_notes.append(f"🌈 Tonemap: {ctx.hdr_note}")
             if ctx.autocrop_note:
                 detail_notes.append(f"✂️ Auto-Crop: {ctx.autocrop_note}")
+            if ctx.hardsub_note:
+                detail_notes.append(f"📝 Hardsub: {ctx.hardsub_note}")
+            if ctx.loudnorm_note:
+                detail_notes.append(f"🔊 Loudness: {ctx.loudnorm_note}")
             if ctx.track_policy_note:
                 detail_notes.append(f"🎛 Tracks Rule: {ctx.track_policy_note}")
             if ctx.autorule_note:

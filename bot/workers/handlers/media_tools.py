@@ -2097,3 +2097,572 @@ async def digest_cmd(event, args, client=None):
         quote=True,
         parse_mode="html",
     )
+
+
+# ======================================================================
+# Stage 3 Pro Media Studio: /norm, /hardsub, and /compare
+# ======================================================================
+
+
+async def _download_pyro_doc_to_path(
+    client: Any,
+    pyro_msg: Any,
+    dst_path: str,
+) -> Optional[str]:
+    """Download a small Telegram document (e.g. `.srt`/`.ass`) with iterative FloodWait retries."""
+    import asyncio as _asyncio
+    from bot import pyro_errors as _pe
+
+    cli = client or pyro
+    curr_attempt = 1
+    max_retries = 3
+    while curr_attempt <= max_retries:
+        try:
+            async with tg_gate.media_download_slot():
+                res = await cli.download_media(pyro_msg, file_name=dst_path)
+            return str(res) if res and os.path.isfile(str(res)) else None
+        except _pe.FloodWait as exc:
+            wait_val = float(getattr(exc, "value", 5) or 5)
+            await tg_gate.record_flood_wait(wait_val, method="download_media")
+            if wait_val > 60.0 or curr_attempt >= max_retries:
+                raise
+            await _asyncio.sleep(wait_val + 1)
+            curr_attempt += 1
+    return None
+
+
+async def _send_studio_document(
+    client: Any,
+    chat_id: Any,
+    doc_path: str,
+    caption_html: str,
+    *,
+    reply_to_msg: Any = None,
+) -> Any:
+    """Upload a lossless PNG/document via Pyrogram media plane with iterative FloodWait retries."""
+    import asyncio as _asyncio
+    from bot import pyro_errors as _pe
+    from bot.utils.tg_gate import normalize_parse_mode
+
+    cli = client or pyro
+    try:
+        from wzgram.types import ReplyParameters
+    except ImportError:
+        try:
+            from pyrogram.types import ReplyParameters
+        except ImportError:
+            ReplyParameters = None
+
+    send_kw: dict[str, Any] = {
+        "caption": caption_html,
+        "parse_mode": normalize_parse_mode("html", is_pyrogram=True),
+    }
+    mid = getattr(reply_to_msg, "id", None)
+    if ReplyParameters is not None and isinstance(mid, int) and not isinstance(mid, bool) and mid < 2_147_483_647:
+        send_kw["reply_parameters"] = ReplyParameters(message_id=mid)
+    thread_id = getattr(reply_to_msg, "message_thread_id", None) if reply_to_msg is not None else None
+    if isinstance(thread_id, int) and not isinstance(thread_id, bool):
+        send_kw["message_thread_id"] = thread_id
+
+    curr_attempt = 1
+    max_retries = 3
+    while curr_attempt <= max_retries:
+        try:
+            async with tg_gate.media_upload_slot():
+                return await cli.send_document(chat_id=chat_id, document=doc_path, **send_kw)
+        except _pe.FloodWait as exc:
+            wait_val = float(getattr(exc, "value", 5) or 5)
+            await tg_gate.record_flood_wait(wait_val, method="send_document")
+            if wait_val > 60.0 or curr_attempt >= max_retries:
+                raise
+            await _asyncio.sleep(wait_val + 1)
+            curr_attempt += 1
+    return None
+
+
+async def norm_cmd(event, args, client):
+    """
+    Fast EBU R128 2-pass linear audio loudness normalization with video stream-copy (`/norm`).
+    Flags:
+      -i <LUFS>    Target integrated loudness (default -16)
+      -tp <dBTP>   Target true peak (default -1.5)
+      -lra <LU>    Target loudness range (default 11)
+      -c <codec>   Audio codec: aac (default), opus, ac3, flac
+      -b <rate>    Audio bitrate (default 192k for aac, 128k for opus)
+      -stereo      Downmix to stereo (2ch)
+    Usage:
+      Reply to a video or pass a direct URL: /norm [-c opus] [-i -16]
+    """
+    from bot.utils.audio_utils import (
+        format_loudness_report_html,
+        normalize_audio_remux,
+        parse_norm_args,
+    )
+
+    sender_id = _get_sender_id(event)
+    if not user_is_allowed(sender_id):
+        return await try_delete(event)
+
+    try:
+        opts, pos = parse_norm_args(args)
+    except ValueError as err:
+        return await reply_message(event, f"`Invalid argument: {err}`")
+
+    work_dir = os.path.join("temp", f"norm_{uuid.uuid4().hex[:10]}")
+    download_obj = None
+    status_msg = await reply_message(event, f"{enmoji()} `Preparing EBU R128 2-pass loudness normalization…`")
+    try:
+        src, disp_name, download_obj, reply_target = await _acquire_media_source(
+            event, pos, client, work_dir, status_msg
+        )
+        if not src:
+            return
+
+        async def _status_cb(text: str):
+            await edit_message(status_msg, f"🔊 `{text}`")
+
+        out_path, stats = await normalize_audio_remux(
+            src,
+            work_dir,
+            opts,
+            output_name=disp_name,
+            on_status=_status_cb,
+        )
+        out_sz = os.path.getsize(out_path) if os.path.isfile(out_path) else 0
+        cap = format_loudness_report_html(os.path.basename(out_path), stats, opts, out_size=out_sz)
+
+        u_id = f"{extract_chat_id(status_msg)}:{getattr(status_msg, 'id', 0)}"
+        up = uploader(sender_id or 0, u_id)
+        sent = await up.start(
+            extract_chat_id(event),
+            out_path,
+            status_msg,
+            None,
+            cap,
+            reply_target,
+            force_video=True,
+        )
+        if not up.is_cancelled:
+            if sent:
+                await try_delete(status_msg)
+            else:
+                await edit_message(
+                    status_msg,
+                    f"`Normalized upload failed: {up.upload_error or 'unknown error'}`",
+                    force=True,
+                    min_interval=0.0,
+                )
+        else:
+            await edit_message(status_msg, "`Normalized upload cancelled.`", force=True, min_interval=0.0)
+    except Exception as exc:
+        await logger(exc)
+        await edit_message(status_msg, f"`Loudness normalization failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
+    finally:
+        if download_obj:
+            try:
+                await download_obj.clean_download()
+            except Exception:
+                pass
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+async def hardsub_cmd(event, args, client):
+    """
+    Burn embedded or external `.srt`/`.ass` subtitles into a video (`/hardsub [idx|lang]`).
+    Supports:
+      • Reply to a video: `/hardsub`, `/hardsub 0`, `/hardsub ar`, `/hardsub eng -q 22`
+      • Reply to an external `.srt`/`.ass`/`.ssa`/`.vtt` file first to stage it, then reply `/hardsub` to the video
+      • Or pass an owner local `.srt`/`.ass` path alongside a replied video
+    Flags:
+      -q <crf>        CRF quality (default 23)
+      -pre <preset>   x264/x265 preset (default veryfast)
+      -c <codec>      libx264 (default) or libx265
+    """
+    from bot.utils.sub_utils import (
+        format_hardsub_caption_html,
+        is_external_subtitle_file,
+        parse_hardsub_args,
+        pop_pending_hardsub_file,
+        run_standalone_hardsub,
+        set_pending_hardsub_file,
+    )
+
+    sender_id = _get_sender_id(event)
+    if not user_is_allowed(sender_id):
+        return await try_delete(event)
+
+    try:
+        opts, pos = parse_hardsub_args(args)
+    except ValueError as err:
+        return await reply_message(event, f"`Invalid argument: {err}`")
+
+    chat_id = extract_chat_id(event)
+    pyro_client = client or pyro
+    rep_event = await event.get_reply_message() if getattr(event, "is_reply", False) else None
+    pyro_rep = await _resolve_pyro_message(pyro_client, chat_id, getattr(rep_event, "id", None)) if rep_event else None
+
+    # Check if user replied directly to an external subtitle document (.srt/.ass/.ssa/.vtt)
+    rep_doc = getattr(pyro_rep, "document", None) if pyro_rep is not None else None
+    rep_doc_name = getattr(rep_doc, "file_name", "") or "" if rep_doc is not None else ""
+    if rep_doc is not None and is_external_subtitle_file(rep_doc_name):
+        sub_stage_dir = os.path.join("temp", f"sub_stage_{uuid.uuid4().hex[:10]}")
+        os.makedirs(sub_stage_dir, exist_ok=True)
+        safe_sub_name = sanitize_filename(rep_doc_name)
+        saved_sub = await _download_pyro_doc_to_path(
+            pyro_client, pyro_rep, os.path.join(sub_stage_dir, safe_sub_name)
+        )
+        if not saved_sub:
+            shutil.rmtree(sub_stage_dir, ignore_errors=True)
+            return await reply_message(event, "`Failed to download replied subtitle file.`")
+
+        # If no video URL/path was passed alongside, stage it for the next video reply
+        if not pos:
+            set_pending_hardsub_file(
+                sender_id,
+                chat_id,
+                saved_sub,
+                display_name=safe_sub_name,
+                owned_dir=sub_stage_dir,
+            )
+            return await reply_message(
+                event,
+                f"<b>📝 Subtitle Staged:</b> <code>{html_escape(safe_sub_name)}</code>\n"
+                f"<i>Now reply <code>/hardsub</code> to the target video within 15 minutes to burn it in.</i>",
+                quote=True,
+                parse_mode="html",
+            )
+
+        # User supplied both a replied subtitle AND a positional video URL/path: burn immediately!
+        work_dir = os.path.join("temp", f"hardsub_{uuid.uuid4().hex[:10]}")
+        download_obj = None
+        status_msg = await reply_message(event, f"{enmoji()} `Preparing external subtitle burn-in…`")
+        try:
+            src, disp_name, download_obj, reply_target = await _acquire_media_source(
+                event, pos, client, work_dir, status_msg
+            )
+            if not src:
+                return
+
+            async def _status_cb(text: str):
+                await edit_message(status_msg, f"📝 `{text}`")
+
+            out_path, sub_meta = await run_standalone_hardsub(
+                src,
+                work_dir,
+                opts,
+                external_sub_path=saved_sub,
+                output_name=disp_name,
+                on_status=_status_cb,
+            )
+            out_sz = os.path.getsize(out_path) if os.path.isfile(out_path) else 0
+            cap = format_hardsub_caption_html(os.path.basename(out_path), sub_meta, opts, out_size=out_sz)
+            u_id = f"{extract_chat_id(status_msg)}:{getattr(status_msg, 'id', 0)}"
+            up = uploader(sender_id or 0, u_id)
+            sent = await up.start(extract_chat_id(event), out_path, status_msg, None, cap, reply_target, force_video=True)
+            if not up.is_cancelled and sent:
+                await try_delete(status_msg)
+            elif not up.is_cancelled:
+                await edit_message(status_msg, f"`Hardsub upload failed: {up.upload_error or 'unknown'}`", force=True, min_interval=0.0)
+            else:
+                await edit_message(status_msg, "`Hardsub upload cancelled.`", force=True, min_interval=0.0)
+        except Exception as exc:
+            await logger(exc)
+            await edit_message(status_msg, f"`Hardsub failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
+        finally:
+            if download_obj:
+                try:
+                    await download_obj.clean_download()
+                except Exception:
+                    pass
+            shutil.rmtree(work_dir, ignore_errors=True)
+            shutil.rmtree(sub_stage_dir, ignore_errors=True)
+        return
+
+    # Check if positional arg is an owner local external subtitle file (when replying to a video)
+    ext_sub_path: Optional[str] = None
+    ext_sub_owned_dir: Optional[str] = None
+    video_pos = list(pos)
+    if video_pos and is_external_subtitle_file(video_pos[0]) and user_is_owner(sender_id):
+        try:
+            resolved_sub = safe_resolve_under(".", video_pos[0])
+            if os.path.isfile(str(resolved_sub)):
+                ext_sub_path = str(resolved_sub)
+                video_pos = video_pos[1:]
+        except ValueError:
+            pass
+
+    # If no explicit embedded selector was given, check for a staged external subtitle from this user
+    if ext_sub_path is None and opts.selector is None:
+        staged = pop_pending_hardsub_file(sender_id, chat_id)
+        if staged:
+            ext_sub_path = staged["path"]
+            ext_sub_owned_dir = staged.get("dir")
+
+    work_dir = os.path.join("temp", f"hardsub_{uuid.uuid4().hex[:10]}")
+    download_obj = None
+    status_msg = await reply_message(event, f"{enmoji()} `Preparing subtitle burn-in…`")
+    try:
+        src, disp_name, download_obj, reply_target = await _acquire_media_source(
+            event, video_pos, client, work_dir, status_msg
+        )
+        if not src:
+            return
+
+        async def _status_cb(text: str):
+            await edit_message(status_msg, f"📝 `{text}`")
+
+        out_path, sub_meta = await run_standalone_hardsub(
+            src,
+            work_dir,
+            opts,
+            external_sub_path=ext_sub_path,
+            output_name=disp_name,
+            on_status=_status_cb,
+        )
+        out_sz = os.path.getsize(out_path) if os.path.isfile(out_path) else 0
+        cap = format_hardsub_caption_html(os.path.basename(out_path), sub_meta, opts, out_size=out_sz)
+
+        u_id = f"{extract_chat_id(status_msg)}:{getattr(status_msg, 'id', 0)}"
+        up = uploader(sender_id or 0, u_id)
+        sent = await up.start(
+            extract_chat_id(event),
+            out_path,
+            status_msg,
+            None,
+            cap,
+            reply_target,
+            force_video=True,
+        )
+        if not up.is_cancelled:
+            if sent:
+                await try_delete(status_msg)
+            else:
+                await edit_message(
+                    status_msg,
+                    f"`Hardsub upload failed: {up.upload_error or 'unknown error'}`",
+                    force=True,
+                    min_interval=0.0,
+                )
+        else:
+            await edit_message(status_msg, "`Hardsub upload cancelled.`", force=True, min_interval=0.0)
+    except Exception as exc:
+        await logger(exc)
+        await edit_message(status_msg, f"`Hardsub failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
+    finally:
+        if download_obj:
+            try:
+                await download_obj.clean_download()
+            except Exception:
+                pass
+        shutil.rmtree(work_dir, ignore_errors=True)
+        if ext_sub_owned_dir:
+            shutil.rmtree(ext_sub_owned_dir, ignore_errors=True)
+
+
+async def _download_compare_media(
+    pyro_msg: Any,
+    sender_id: Any,
+    chat_id: Any,
+    status_msg: Any,
+    dest_dir: str,
+    label: str,
+) -> tuple[Optional[str], Optional[str], Any]:
+    """Download a Telegram video/document for `/compare` into `dest_dir`."""
+    os.makedirs(dest_dir, exist_ok=True)
+    fname = get_filename(pyro_msg) or f"{label}.mkv"
+    safe_name = sanitize_filename(fname)
+    dl_obj = downloader(
+        sender=sender_id or 0,
+        _id=f"{chat_id}:{getattr(status_msg, 'id', 0)}:{label}",
+        uri=None,
+        folder=dest_dir.rstrip("/") + "/",
+    )
+    downloaded = await dl_obj.start(safe_name, 0, pyro_msg, status_msg)
+    if dl_obj.is_cancelled or dl_obj.download_error or not downloaded:
+        await report_failed_download(dl_obj, status_msg, safe_name, sender_id)
+        return None, None, dl_obj
+    return dl_obj.path or safe_join_under(dest_dir, safe_name), safe_name, dl_obj
+
+
+async def compare_cmd(event, args, client):
+    """
+    Objective (SSIM + PSNR + auto libvmaf) & 2x2 zoomed 1:1 crop visual comparison (`/compare`).
+    Workflows:
+      1. Reply `/compare` to any bot-encoded video (auto-matches recorded/cached source)
+      2. Reply `/compare` to Source video (pins it), then reply `/compare` to Encoded video
+      3. Reply to Encoded video with `/compare <src_msg_id|url|path>`, or pass two paths/IDs: `/compare <src> <enc>`
+    """
+    from bot.utils.compare_utils import (
+        format_compare_caption_html,
+        lookup_compare_source,
+        pop_pending_compare_source,
+        run_quality_comparison,
+        set_pending_compare_source,
+    )
+
+    sender_id = _get_sender_id(event)
+    if not user_is_allowed(sender_id):
+        return await try_delete(event)
+
+    chat_id = extract_chat_id(event)
+    pyro_client = client or pyro
+    tokens = _tokenize_cli(args)
+    rep_event = await event.get_reply_message() if getattr(event, "is_reply", False) else None
+    pyro_rep = await _resolve_pyro_message(pyro_client, chat_id, getattr(rep_event, "id", None)) if rep_event else None
+
+    src_spec: Any = None  # ("path", path, name) | ("msg", pyro_msg) | ("url", url, name)
+    enc_spec: Any = None
+
+    def _resolve_token_spec(tok: str) -> Any:
+        if is_http_url(tok):
+            return ("url", tok, os.path.basename(tok.split("?")[0]) or "remote.mkv")
+        if tok.isdigit():
+            return ("msgid", int(tok), None)
+        if user_is_owner(sender_id):
+            try:
+                rp = safe_resolve_under(".", tok)
+                if os.path.isfile(str(rp)):
+                    return ("path", str(rp), os.path.basename(str(rp)))
+            except ValueError:
+                pass
+        return None
+
+    # Case 1: Two explicit arguments `/compare <src> <enc>`
+    if len(tokens) >= 2:
+        src_spec = _resolve_token_spec(tokens[0])
+        enc_spec = _resolve_token_spec(tokens[1])
+    # Case 2: Replied message + 1 explicit argument (arg = source, reply = encoded)
+    elif pyro_rep is not None and len(tokens) == 1:
+        src_spec = _resolve_token_spec(tokens[0])
+        enc_spec = ("msg", pyro_rep, get_filename(pyro_rep) or "encoded.mkv")
+    # Case 3: Replied message only -> auto-compare against recorded/cached source, or 2-step pin
+    elif pyro_rep is not None:
+        if not getattr(pyro_rep, "video", None) and not getattr(pyro_rep, "document", None):
+            return await reply_message(event, "`Reply to a video/document message to run /compare.`")
+        rep_mid = getattr(pyro_rep, "id", None)
+        auto_src = lookup_compare_source(chat_id, rep_mid)
+        if auto_src is not None:
+            cached_p = auto_src.get("src_path")
+            if cached_p and os.path.isfile(cached_p):
+                src_spec = ("path", cached_p, auto_src.get("src_name") or os.path.basename(cached_p))
+            elif auto_src.get("src_chat_id") and auto_src.get("src_msg_id"):
+                src_msg = await _resolve_pyro_message(pyro_client, auto_src["src_chat_id"], auto_src["src_msg_id"])
+                if src_msg is not None:
+                    src_spec = ("msg", src_msg, auto_src.get("src_name") or get_filename(src_msg) or "source.mkv")
+            enc_spec = ("msg", pyro_rep, auto_src.get("enc_name") or get_filename(pyro_rep) or "encoded.mkv")
+
+        if src_spec is None:
+            pending = pop_pending_compare_source(sender_id, chat_id)
+            if pending is not None and pending.get("msg_id") != rep_mid:
+                if pending.get("local_path") and os.path.isfile(pending["local_path"]):
+                    src_spec = ("path", pending["local_path"], pending.get("display_name") or "source.mkv")
+                else:
+                    p_msg = await _resolve_pyro_message(pyro_client, pending["chat_id"], pending["msg_id"])
+                    if p_msg is not None:
+                        src_spec = ("msg", p_msg, pending.get("display_name") or get_filename(p_msg) or "source.mkv")
+                enc_spec = ("msg", pyro_rep, get_filename(pyro_rep) or "encoded.mkv")
+            else:
+                disp = get_filename(pyro_rep) or "source.mkv"
+                set_pending_compare_source(sender_id, chat_id, rep_mid, display_name=disp)
+                return await reply_message(
+                    event,
+                    f"<b>📌 Source Video Pinned:</b> <code>{html_escape(disp[:120])}</code>\n"
+                    f"<i>Now reply <code>/compare</code> to the Encoded video within 15 minutes to run SSIM/PSNR/VMAF + 2×2 visual comparison.</i>",
+                    quote=True,
+                    parse_mode="html",
+                )
+    else:
+        return await reply_message(
+            event,
+            "<b>🔬 /compare Usage</b>\n"
+            "• Reply <code>/compare</code> to a bot-encoded video (auto-compares with source)\n"
+            "• Or reply <code>/compare</code> to Source, then reply <code>/compare</code> to Encoded\n"
+            "• Or pass two message IDs / paths: <code>/compare &lt;src&gt; &lt;enc&gt;</code>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    if src_spec is None or enc_spec is None:
+        return await reply_message(
+            event,
+            "<b>⚠️ Could not resolve both Source and Encoded media for /compare.</b>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    work_dir = os.path.join("temp", f"compare_{uuid.uuid4().hex[:10]}")
+    dl_objs: list[Any] = []
+    status_msg = await reply_message(event, f"{enmoji()} `Preparing 3×4s SSIM/PSNR/VMAF + 2×2 visual comparison…`")
+    try:
+        async def _materialize(spec, label: str) -> tuple[Optional[str], Optional[str]]:
+            kind, val, disp = spec
+            if kind in ("path", "url"):
+                return str(val), str(disp or os.path.basename(str(val)))
+            msg_obj = val
+            if kind == "msgid":
+                msg_obj = await _resolve_pyro_message(pyro_client, chat_id, val)
+                if msg_obj is None:
+                    await edit_message(status_msg, f"`Could not fetch message #{val} for {label}.`", force=True, min_interval=0.0)
+                    return None, None
+            path_out, name_out, dl_o = await _download_compare_media(
+                msg_obj, sender_id, chat_id, status_msg, os.path.join(work_dir, label), label
+            )
+            if dl_o is not None:
+                dl_objs.append(dl_o)
+            return path_out, name_out
+
+        src_path, src_name = await _materialize(src_spec, "src")
+        if not src_path:
+            return
+        enc_path, enc_name = await _materialize(enc_spec, "enc")
+        if not enc_path:
+            return
+
+        async def _status_cb(text: str):
+            await edit_message(status_msg, f"🔬 `{text}`")
+
+        result = await run_quality_comparison(
+            src_path,
+            enc_path,
+            work_dir,
+            src_name=src_name,
+            enc_name=enc_name,
+            on_status=_status_cb,
+        )
+        cap_html = format_compare_caption_html(result)
+        png_path = result.get("png_path")
+        reply_target = await _get_pyro_reply_target(event, pyro_client, rep_event)
+        if png_path and os.path.isfile(png_path):
+            await _send_studio_document(
+                pyro_client,
+                chat_id,
+                png_path,
+                cap_html,
+                reply_to_msg=reply_target,
+            )
+            await try_delete(status_msg)
+        else:
+            await edit_message(
+                status_msg,
+                cap_html,
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+                disable_preview=True,
+            )
+    except Exception as exc:
+        await logger(exc)
+        await edit_message(
+            status_msg,
+            f"<b>🚨 Comparison failed:</b> <code>{html_escape(str(exc)[:1000])}</code>",
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+    finally:
+        for dl_o in dl_objs:
+            try:
+                await dl_o.clean_download()
+            except Exception:
+                pass
+        shutil.rmtree(work_dir, ignore_errors=True)

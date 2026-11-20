@@ -17,6 +17,8 @@ RUN dnf -qq -y update && \
         dejavu-sans-fonts \
         fontconfig \
         gcc \
+        google-noto-sans-arabic-fonts \
+        liberation-sans-fonts \
         mediainfo \
         procps-ng \
         python3-devel \

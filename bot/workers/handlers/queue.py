@@ -288,6 +288,84 @@ def _resolve_tonemap_flag(flag) -> tuple[Optional[str], Optional[str]]:
     return val, None
 
 
+_NORM_INLINE_VALUES = frozenset({"auto", "on", "off", "true", "false", "yes", "no", "aac", "opus", "libopus", "stereo", "force"})
+
+
+def _extract_studio_job_flags(raw_args: Optional[str]) -> tuple[str, Any, Optional[str], Optional[str]]:
+    """Extract optional-value `-norm [mode]` and `-hardsub [idx|lang]` flags cleanly before `get_args()`.
+
+    Returns `(remaining_args_str, norm_value_or_None, hardsub_selector_or_None, err_msg_or_None)`.
+    """
+    import shlex as _shlex
+
+    raw = str(raw_args or "").strip()
+    if not raw:
+        return "", None, None, None
+    try:
+        tokens = _shlex.split(raw)
+    except ValueError:
+        tokens = raw.split()
+
+    norm_val: Any = None
+    hardsub_val: Optional[str] = None
+    kept: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+
+        if low == "-norm" or low.startswith("-norm="):
+            from bot.utils.audio_utils import parse_norm_flag
+
+            if "=" in tok:
+                val_str = tok.split("=", 1)[1].strip()
+                try:
+                    parsed = parse_norm_flag(val_str)
+                except ValueError as exc:
+                    return raw, None, None, f"`{exc}`"
+                norm_val = val_str.lower() if parsed else None
+                i += 1
+                continue
+            if nxt is not None and nxt.strip().lower() in _NORM_INLINE_VALUES:
+                val_str = nxt.strip().lower()
+                try:
+                    parsed = parse_norm_flag(val_str)
+                except ValueError as exc:
+                    return raw, None, None, f"`{exc}`"
+                norm_val = val_str if parsed else None
+                i += 2
+                continue
+            norm_val = True
+            i += 1
+            continue
+
+        if low == "-hardsub" or low.startswith("-hardsub="):
+            if "=" in tok:
+                sel = tok.split("=", 1)[1].strip()
+                hardsub_val = sel if sel else "auto"
+                i += 1
+                continue
+            if (
+                nxt is not None
+                and not nxt.startswith("-")
+                and not is_url(nxt)
+                and not is_magnet(nxt)
+            ):
+                hardsub_val = nxt.strip()
+                i += 2
+                continue
+            hardsub_val = "auto"
+            i += 1
+            continue
+
+        kept.append(tok)
+        i += 1
+
+    remaining = " ".join(_shlex.quote(t) for t in kept)
+    return remaining, norm_val, hardsub_val, None
+
+
 def _extract_explicit_autorule_fields(flag: Any) -> set[str]:
     """Return the set of autorule action fields explicitly specified via CLI flags."""
     explicit: set[str] = set()
@@ -415,6 +493,8 @@ def _attach_queue_meta(
     height: int = 0,
     tonemap: Optional[str] = None,
     autocrop: Optional[bool] = None,
+    norm: Any = None,
+    hardsub: Optional[str] = None,
     source_chat_id: Optional[int] = None,
     forward_from_chat_id: Optional[int] = None,
     explicit_fields: Optional[set[str] | list[str] | tuple[str, ...]] = None,
@@ -449,6 +529,10 @@ def _attach_queue_meta(
             meta["tonemap"] = str(tonemap)
         if autocrop is not None:
             meta["autocrop"] = bool(autocrop)
+        if norm:
+            meta["norm"] = norm if isinstance(norm, (bool, str)) else True
+        if hardsub:
+            meta["hardsub"] = str(hardsub).strip()
         if source_chat_id is not None and isinstance(source_chat_id, int) and not isinstance(source_chat_id, bool):
             meta["source_chat_id"] = int(source_chat_id)
         if (
@@ -709,6 +793,8 @@ async def enleech(event, args: str, client, direct=False):
     target_size_label = None
     tonemap_flag = None
     autocrop_flag = None
+    norm_flag = None
+    hardsub_flag = None
     spoiler_flag = None
     wm_flag = None
     priority_val = 1
@@ -725,6 +811,9 @@ async def enleech(event, args: str, client, direct=False):
     ukn_err_msg = "`An unknown error occurred, might an internal issue with aria2.\nCheck logs for more info`"
     if args:
         o_args = args
+        args, norm_flag, hardsub_flag, studio_err = _extract_studio_job_flags(args)
+        if studio_err:
+            return await event.reply(studio_err)
         flag, args = get_args(
             "-f",
             "-rm",
@@ -870,6 +959,8 @@ async def enleech(event, args: str, client, direct=False):
                                 priority=_eff_pri,
                                 tonemap=_eff_tm,
                                 autocrop=_eff_ac,
+                                norm=norm_flag,
+                                hardsub=hardsub_flag,
                                 source_chat_id=chat_id,
                                 explicit_fields=explicit_ar_fields,
                             )
@@ -962,6 +1053,8 @@ async def enleech(event, args: str, client, direct=False):
                     priority=_eff_pri,
                     tonemap=_eff_tm,
                     autocrop=_eff_ac,
+                    norm=norm_flag,
+                    hardsub=hardsub_flag,
                     source_chat_id=chat_id,
                     explicit_fields=explicit_ar_fields,
                 )
@@ -1033,6 +1126,8 @@ async def enleech2(event, args: str, client, direct=False):
     target_size_label = None
     tonemap_flag = None
     autocrop_flag = None
+    norm_flag = None
+    hardsub_flag = None
     spoiler_flag = None
     wm_flag = None
     priority_val = 1
@@ -1048,6 +1143,9 @@ async def enleech2(event, args: str, client, direct=False):
     or_event = event
     topic_id = None
     if args:
+        args, norm_flag, hardsub_flag, studio_err = _extract_studio_job_flags(args)
+        if studio_err:
+            return await event.reply(studio_err)
         flag, args = get_args(
             "-d",
             "-f",
@@ -1249,6 +1347,8 @@ async def enleech2(event, args: str, client, direct=False):
                             priority=_eff_pri,
                             tonemap=_eff_tm,
                             autocrop=_eff_ac,
+                            norm=norm_flag,
+                            hardsub=hardsub_flag,
                             source_chat_id=chat_id,
                             explicit_fields=explicit_ar_fields,
                         )
@@ -1366,6 +1466,8 @@ async def enleech2(event, args: str, client, direct=False):
                 priority=_eff_pri,
                 tonemap=_eff_tm,
                 autocrop=_eff_ac,
+                norm=norm_flag,
+                hardsub=hardsub_flag,
                 source_chat_id=chat_id,
                 explicit_fields=explicit_ar_fields,
             )
@@ -1596,9 +1698,18 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                 wm_flag = None
                 tonemap_flag = None
                 autocrop_flag = None
+                norm_flag = None
+                hardsub_flag = None
                 uri = None
                 if args:
                     if not flag:
+                        args, norm_flag, hardsub_flag, studio_err = _extract_studio_job_flags(args)
+                        if studio_err:
+                            if xxx:
+                                await edit_message(xxx, studio_err, force=True, min_interval=0.0)
+                            else:
+                                await reply_message(message, studio_err, quote=True)
+                            return False
                         flag, args = get_args(
                             ["-da", "store_false"],
                             "-f",
@@ -1617,6 +1728,14 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                             to_parse=args,
                             get_unknown=True,
                         )
+                        try:
+                            setattr(flag, "_norm_flag", norm_flag)
+                            setattr(flag, "_hardsub_flag", hardsub_flag)
+                        except Exception:
+                            pass
+                    else:
+                        norm_flag = getattr(flag, "_norm_flag", None)
+                        hardsub_flag = getattr(flag, "_hardsub_flag", None)
                     if flag.rm or flag.tc or flag.tf:
                         cust_fil = flag.rm or "disabled__"
                         cust_fil += str().join(
@@ -1722,6 +1841,8 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                     height=h_val,
                     tonemap=tonemap_flag,
                     autocrop=autocrop_flag,
+                    norm=norm_flag,
+                    hardsub=hardsub_flag,
                     source_chat_id=chat_id,
                     forward_from_chat_id=fwd_chat_id,
                     explicit_fields=explicit_ar_fields,
@@ -1957,6 +2078,30 @@ async def clearqueue(event, args, client):
     async def _execute_clear_all(actor_id: int) -> tuple[str, int]:
         cleared_lines: list[str] = []
         cleared_keys = []
+        pre_clear_backup_path: Optional[str] = None
+        pre_clear_q_snap: Optional[dict[Any, Any]] = None
+        pre_clear_qm_snap: Optional[dict[Any, Any]] = None
+        async with queue_lock:
+            has_clearable = any(
+                val
+                and not _is_active_protected(queue, key)
+                and (user_is_owner(actor_id) or actor_id == val[1][0])
+                for key, val in queue.items()
+            )
+            if has_clearable:
+                pre_clear_q_snap = copy.deepcopy(queue)
+                pre_clear_qm_snap = copy.deepcopy(getattr(_bot, "queue_meta", None) or {})
+        if pre_clear_q_snap is not None:
+            try:
+                from bot.utils.backup_utils import build_backup_payload, save_pre_clear_backup
+
+                _snap_payload = build_backup_payload(
+                    queue=pre_clear_q_snap,
+                    queue_meta=pre_clear_qm_snap,
+                )
+                pre_clear_backup_path, _ = save_pre_clear_backup(payload=_snap_payload)
+            except Exception as _bk_exc:
+                await logger(_bk_exc)
         async with queue_lock:
             for key, idx_n in zip(list(queue.keys()), itertools.count(start=1)):
                 val = queue.get(key)
@@ -1996,6 +2141,10 @@ async def clearqueue(event, args, client):
             summary += "\n".join(
                 f"• <code>{html_escape(line[:500] + ('…' if len(line) > 500 else ''))}</code>"
                 for line in cleared_lines
+            )
+        if pre_clear_backup_path:
+            summary += (
+                f"\n<i>💾 Pre-clear backup saved: <code>{html_escape(os.path.basename(pre_clear_backup_path))}</code></i>"
             )
         return summary, len(cleared_lines)
 
@@ -3280,3 +3429,216 @@ async def cancel_active_encode_cmd(event, args=None, client=None):
         quote=True,
         parse_mode="html",
     )
+
+
+# ======================================================================
+# P18: Portable UTF-8 JSON Queue & Config Backup (/qexport & /qimport)
+# ======================================================================
+
+
+async def qexport_cmd(event, args, client=None):
+    """Export queue, queue_meta, failed_jobs, presets, autorules & settings as versioned UTF-8 JSON (`/qexport`)."""
+    import shutil as _shutil
+    import uuid as _uuid
+    from datetime import datetime as _dt, timezone as _tz
+    from bot.utils.backup_utils import format_backup_export_caption, write_backup_file
+    from bot.utils.db_utils import export_portable_backup
+    from bot.utils.tg_gate import normalize_parse_mode
+
+    user = event.sender_id
+    if not user_is_owner(user):
+        return await try_delete(event)
+
+    chat_id = extract_chat_id(event)
+    work_dir = os.path.join("temp", f"qexport_{_uuid.uuid4().hex[:8]}")
+    try:
+        os.makedirs(work_dir, exist_ok=True)
+        payload = await export_portable_backup()
+        stamp = _dt.now(tz=_tz.utc).strftime("%Y%m%d_%H%M%S")
+        out_path = os.path.join(work_dir, f"enc_backup_{stamp}.json")
+        write_backup_file(out_path, payload=payload)
+
+        cap_html = format_backup_export_caption(payload)
+        cli = client or pyro
+        send_kw: dict[str, Any] = {
+            "caption": cap_html,
+            "parse_mode": normalize_parse_mode("html", is_pyrogram=True),
+        }
+        try:
+            from wzgram.types import ReplyParameters
+        except ImportError:
+            try:
+                from pyrogram.types import ReplyParameters
+            except ImportError:
+                ReplyParameters = None
+        mid = getattr(event, "id", None)
+        if ReplyParameters is not None and isinstance(mid, int) and not isinstance(mid, bool) and mid < 2_147_483_647:
+            send_kw["reply_parameters"] = ReplyParameters(message_id=mid)
+
+        curr_attempt = 1
+        max_retries = 3
+        while curr_attempt <= max_retries:
+            try:
+                async with tg_gate.media_upload_slot():
+                    await cli.send_document(chat_id=chat_id, document=out_path, **send_kw)
+                break
+            except pyro_errors.FloodWait as exc:
+                wait_val = float(getattr(exc, "value", 5) or 5)
+                await tg_gate.record_flood_wait(wait_val, method="send_document")
+                if wait_val > 60.0 or curr_attempt >= max_retries:
+                    raise
+                await asyncio.sleep(wait_val + 1)
+                curr_attempt += 1
+    except Exception as exc:
+        await logger(exc)
+        await reply_message(
+            event,
+            f"<b>🚨 Queue export failed:</b> <code>{html_escape(str(exc)[:600])}</code>",
+            quote=True,
+            parse_mode="html",
+        )
+    finally:
+        _shutil.rmtree(work_dir, ignore_errors=True)
+
+
+_MAX_QIMPORT_BYTES = 25 * 1024 * 1024
+
+
+async def qimport_cmd(event, args, client=None):
+    """Restore queue & config from a replied `/qexport` JSON document (`/qimport [merge|replace]`)."""
+    import json as _json
+    import shutil as _shutil
+    import uuid as _uuid
+    from bot.utils.backup_utils import format_backup_restore_html, validate_backup_payload
+    from bot.utils.db_utils import import_portable_backup
+
+    user = event.sender_id
+    if not user_is_owner(user):
+        return await try_delete(event)
+
+    tokens = [t.strip().lower() for t in str(args or "").split() if t.strip()]
+    mode = tokens[0] if tokens else "merge"
+    if mode not in ("merge", "replace"):
+        return await reply_message(
+            event,
+            "<b>Usage:</b> Reply to an exported JSON backup with <code>/qimport merge</code> or <code>/qimport replace</code>.",
+            quote=True,
+            parse_mode="html",
+        )
+
+    if not getattr(event, "is_reply", False):
+        return await reply_message(
+            event,
+            "<b>⚠️ Reply to a <code>/qexport</code> JSON document</b> with <code>/qimport [merge|replace]</code>.",
+            quote=True,
+            parse_mode="html",
+        )
+
+    work_dir = os.path.join("temp", f"qimport_{_uuid.uuid4().hex[:8]}")
+    try:
+        rep_ev = await event.get_reply_message()
+        if rep_ev is None:
+            return await reply_message(event, "<b>⚠️ Could not read replied message.</b>", quote=True, parse_mode="html")
+
+        raw_text: Optional[str] = None
+        chat_id = extract_chat_id(event)
+        cli = client or pyro
+        pyro_rep = None
+        if chat_id and getattr(rep_ev, "id", None) is not None and hasattr(cli, "get_messages"):
+            try:
+                pyro_rep = await cli.get_messages(chat_id, int(rep_ev.id))
+            except Exception:
+                pyro_rep = None
+
+        doc = getattr(pyro_rep, "document", None) if pyro_rep is not None else getattr(rep_ev, "document", None)
+        if doc is not None:
+            fsize = int(getattr(doc, "file_size", 0) or 0)
+            if fsize > _MAX_QIMPORT_BYTES:
+                return await reply_message(
+                    event,
+                    "<b>⚠️ Backup file exceeds 25 MiB safety limit.</b>",
+                    quote=True,
+                    parse_mode="html",
+                )
+            os.makedirs(work_dir, exist_ok=True)
+            dl_target = os.path.join(work_dir, "import_backup.json")
+            if pyro_rep is not None and hasattr(cli, "download_media"):
+                curr_dl_try = 1
+                saved_p = None
+                while curr_dl_try <= 3:
+                    try:
+                        async with tg_gate.media_download_slot():
+                            saved_p = await cli.download_media(pyro_rep, file_name=dl_target)
+                        break
+                    except pyro_errors.FloodWait as exc:
+                        wait_val = float(getattr(exc, "value", 5) or 5)
+                        await tg_gate.record_flood_wait(wait_val, method="download_media")
+                        if wait_val > 60.0 or curr_dl_try >= 3:
+                            raise
+                        await asyncio.sleep(wait_val + 1)
+                        curr_dl_try += 1
+            elif hasattr(rep_ev, "download_media"):
+                saved_p = await rep_ev.download_media(file=dl_target)
+            else:
+                saved_p = None
+            if not saved_p or not os.path.isfile(str(saved_p)):
+                return await reply_message(
+                    event,
+                    "<b>⚠️ Failed to download replied backup document.</b>",
+                    quote=True,
+                    parse_mode="html",
+                )
+            with open(str(saved_p), "r", encoding="utf-8") as fh:
+                raw_text = fh.read()
+        else:
+            raw_text = str(getattr(rep_ev, "raw_text", None) or getattr(rep_ev, "text", None) or "").strip()
+            if raw_text.startswith("```") and raw_text.endswith("```"):
+                inner = raw_text[3:-3].strip()
+                if inner.lower().startswith("json"):
+                    inner = inner[4:].strip()
+                raw_text = inner
+
+        if not raw_text:
+            return await reply_message(
+                event,
+                "<b>⚠️ Replied message contains neither a JSON document nor JSON text.</b>",
+                quote=True,
+                parse_mode="html",
+            )
+
+        try:
+            parsed = _json.loads(raw_text)
+        except _json.JSONDecodeError as exc:
+            return await reply_message(
+                event,
+                f"<b>⚠️ Invalid UTF-8 JSON:</b> <code>{html_escape(str(exc))}</code>",
+                quote=True,
+                parse_mode="html",
+            )
+
+        ok, val_err, _ = validate_backup_payload(parsed)
+        if not ok:
+            return await reply_message(
+                event,
+                f"<b>⚠️ Backup schema validation failed:</b> <code>{html_escape(str(val_err))}</code>",
+                quote=True,
+                parse_mode="html",
+            )
+
+        summary = await import_portable_backup(parsed, mode=mode)
+        return await reply_message(
+            event,
+            format_backup_restore_html(summary),
+            quote=True,
+            parse_mode="html",
+        )
+    except Exception as exc:
+        await logger(exc)
+        return await reply_message(
+            event,
+            f"<b>🚨 Queue import failed:</b> <code>{html_escape(str(exc)[:600])}</code>",
+            quote=True,
+            parse_mode="html",
+        )
+    finally:
+        _shutil.rmtree(work_dir, ignore_errors=True)

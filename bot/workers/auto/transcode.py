@@ -1648,6 +1648,7 @@ async def thing():
     dump_task = None
     forward_task = None
     encode = None
+    _hardsub_tmp_dir = None
     try:
         while get_var("paused"):
             await asyncio.sleep(10)
@@ -2202,6 +2203,8 @@ async def thing():
         watermark_note = None
         hdr_note = None
         autocrop_note = None
+        hardsub_note = None
+        loudnorm_note = None
         track_policy_note = None
         autorule_note = None
         _src_meta = None
@@ -2369,10 +2372,78 @@ async def thing():
             except Exception as _wm_exc:
                 LOGS.warning(f"[watermark] Skipped due to error: {_wm_exc}")
 
+            # Optional P12 per-job subtitle burn-in (`-hardsub [idx|lang]`)
+            try:
+                _hs_sel = _qmeta_cur.get("hardsub") if isinstance(_qmeta_cur, dict) else None
+                if _hs_sel:
+                    from bot.utils.sub_utils import (
+                        extract_subtitle_and_fonts,
+                        inject_hardsub_into_ffmpeg_cmd,
+                        select_subtitle_stream,
+                    )
+
+                    if _src_meta is None:
+                        _src_meta = await probe_media_details(dl)
+                    _sub_streams = (_src_meta or {}).get("subtitle_streams") or []
+                    _chosen_sub = select_subtitle_stream(_sub_streams, None if _hs_sel is True else str(_hs_sel))
+                    if _chosen_sub is not None:
+                        _hardsub_tmp_dir = safe_join_under("temp", f"hs_job_{uuid.uuid4().hex[:8]}")
+                        _sub_p, _fonts_d = await extract_subtitle_and_fonts(dl, _chosen_sub, _hardsub_tmp_dir)
+                        cmd, hardsub_note = inject_hardsub_into_ffmpeg_cmd(
+                            cmd,
+                            sub_path=_sub_p,
+                            fonts_dir=_fonts_d,
+                            bitmap_sub_rel_idx=(
+                                int(_chosen_sub["sub_rel_index"]) if _chosen_sub.get("is_bitmap") else None
+                            ),
+                        )
+                        if hardsub_note:
+                            LOGS.info(f"[hardsub] Applied {hardsub_note} to {dl}")
+                    else:
+                        LOGS.warning(f"[hardsub] No matching subtitle track ({_hs_sel!r}) in {dl}; skipping.")
+            except Exception as _hs_exc:
+                LOGS.warning(f"[hardsub] Skipped due to error: {_hs_exc}")
+
+            # Optional P10 per-job EBU R128 2-pass audio loudness normalization (`-norm`)
+            try:
+                _norm_raw = _qmeta_cur.get("norm") if isinstance(_qmeta_cur, dict) else None
+                if _norm_raw:
+                    from bot.utils.audio_utils import (
+                        _detect_audio_cmd_state,
+                        analyze_loudness,
+                        apply_loudnorm_to_ffmpeg_cmd,
+                        parse_norm_flag,
+                    )
+                    from bot.workers.encoders.encode import _cmd_tokens
+
+                    _norm_cfg = parse_norm_flag(_norm_raw)
+                    if _norm_cfg:
+                        _a_state = _detect_audio_cmd_state(_cmd_tokens(cmd))
+                        _can_norm = (
+                            not _a_state["has_an"]
+                            and "loudnorm=" not in _a_state["existing_filters"]
+                            and (not _a_state["is_copy"] or bool(_norm_cfg.get("force_reencode_audio")))
+                        )
+                        if _can_norm:
+                            _ln_stats = await analyze_loudness(dl)
+                            if _ln_stats:
+                                cmd, loudnorm_note = apply_loudnorm_to_ffmpeg_cmd(
+                                    cmd,
+                                    _ln_stats,
+                                    force_reencode_audio=bool(_norm_cfg.get("force_reencode_audio")),
+                                    fallback_codec=str(_norm_cfg.get("codec") or "aac"),
+                                    fallback_bitrate=str(_norm_cfg.get("bitrate") or "192k"),
+                                )
+                                if loudnorm_note:
+                                    LOGS.info(f"[loudnorm] Applied {loudnorm_note} to {dl}")
+            except Exception as _ln_exc:
+                LOGS.warning(f"[loudnorm] Skipped due to error: {_ln_exc}")
+
             if (
                 not watermark_note
                 and not autocrop_note
                 and not hdr_note
+                and not hardsub_note
                 and getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False))
             ):
                 try:
@@ -2863,6 +2934,8 @@ async def thing():
                 watermark_note=watermark_note,
                 hdr_note=hdr_note,
                 autocrop_note=autocrop_note,
+                hardsub_note=hardsub_note,
+                loudnorm_note=loudnorm_note,
                 track_policy_note=track_policy_note,
                 autorule_note=autorule_note,
                 smart_remuxed=bool(smart_remuxed),
@@ -3151,6 +3224,10 @@ async def thing():
             detail_notes.append(f"🌈 Tonemap: {hdr_note}")
         if autocrop_note:
             detail_notes.append(f"✂️ Auto-Crop: {autocrop_note}")
+        if hardsub_note:
+            detail_notes.append(f"📝 Hardsub: {hardsub_note}")
+        if loudnorm_note:
+            detail_notes.append(f"🔊 Loudness: {loudnorm_note}")
         if track_policy_note:
             detail_notes.append(f"🎛 Tracks Rule: {track_policy_note}")
         if autorule_note:
@@ -3202,6 +3279,22 @@ async def thing():
         mi = ejob.sminfo = await info(dl) if not ejob.sminfo else ejob.sminfo
         forward_task = None
         if up:
+            try:
+                from bot.utils.compare_utils import record_compare_pair
+
+                _up_mid = getattr(up, "id", None)
+                if isinstance(_up_mid, int) and not isinstance(_up_mid, bool):
+                    record_compare_pair(
+                        extract_chat_id(msg_t, fallback=chat_id),
+                        _up_mid,
+                        src_chat_id=chat_id,
+                        src_msg_id=source_msg_id,
+                        src_path=dl if (dl and file_exists(dl)) else None,
+                        src_name=name,
+                        enc_name=fname,
+                    )
+            except Exception:
+                pass
             # Generate and upload 10-screenshot gallery (and synced adaptive Auto-Sample when enabled)
             _shared_pool_dir = None
             _shared_pool_frames: list[tuple[float, str]] = []
@@ -3874,6 +3967,13 @@ async def thing():
                         pass
 
     finally:
+        if _hardsub_tmp_dir:
+            try:
+                import shutil as _shutil_hs
+
+                _shutil_hs.rmtree(_hardsub_tmp_dir, ignore_errors=True)
+            except Exception:
+                pass
         if forward_task is not None:
             if not forward_task.done():
                 try:

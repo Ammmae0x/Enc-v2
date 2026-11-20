@@ -158,3 +158,21 @@ def schedule_mongo_mirror(data: dict | str, db: str) -> None:
             pass
 
     loop.create_task(_run())
+
+
+async def export_portable_backup() -> dict[str, Any]:
+    """Snapshot queue, queue_meta, failed_jobs, presets, autorules, and settings into a versioned UTF-8 dict."""
+    from bot.utils.backup_utils import build_backup_payload
+
+    async with queue_lock:
+        q_snap = copy.deepcopy(_bot.queue)
+        qm_snap = copy.deepcopy(_bot.queue_meta)
+        fj_snap = copy.deepcopy(list(getattr(_bot, "failed_jobs", None) or []))
+    return build_backup_payload(queue=q_snap, queue_meta=qm_snap, failed_jobs=fj_snap)
+
+
+async def import_portable_backup(raw_payload: dict[str, Any], *, mode: str = "merge") -> dict[str, Any]:
+    """Validate and restore a portable backup payload under `queue_lock` with a single `save2db()` persist."""
+    from bot.utils.backup_utils import restore_backup_payload
+
+    return await restore_backup_payload(raw_payload, mode=mode, persist_db=True)

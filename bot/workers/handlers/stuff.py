@@ -423,17 +423,18 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
     sections = {
         "queue": (
             "<b>🎬 Queue &amp; Encode Commands</b>\n\n"
-            f"• <code>/add{s}</code> (<code>/releech{s}</code>) — Re-add replied video/command to queue\n"
+            f"• <code>/add{s}</code> (<code>/releech{s}</code>) — Re-add replied video/command (supports <code>-pre</code>, <code>-target</code>, <code>-pri</code>, <code>-tonemap</code>, <code>-autocrop</code>, <code>-spoiler</code>, <code>-wm</code>)\n"
             f"• <code>/leech{s}</code> (<code>/l{s}</code>) — Queue direct HTTP or torrent URL\n"
             f"• <code>/qbleech{s}</code> (<code>/ql{s}</code>) — Queue magnet/torrent via qBittorrent\n"
             f"• <code>/select{s}</code> (<code>/s{s}</code>) — Pick files from active batch preview\n"
             f"• <code>/list{s}</code> — List files inside a torrent/magnet\n"
             f"• <code>/queue{s}</code> — View, edit (<code>-e</code>), promote (<code>-f</code>), parse (<code>-p</code>), or dry-run (<code>-dry</code>)\n"
             f"• <code>/top{s}</code> — Promote queued job index to run next\n"
-            f"• <code>/sortq{s}</code> / <code>/move{s}</code> — Sort (<code>size|dur|name</code>) or move pending slots\n"
+            f"• <code>/sortq{s}</code> / <code>/move{s}</code> — Sort (<code>size|dur|name|series</code>) or move pending slots\n"
+            f"• <code>/qfilter{s}</code> / <code>/qbulk{s}</code> / <code>/qundo{s}</code> — Query, bulk-mutate, and 1-step undo large queues\n"
             f"• <code>/batch{s}</code> (<code>/gb{s}</code>) — View or live-preview queued batches\n"
             f"• <code>/pause{s}</code> (<code>/lock{s}</code>) — Pause/unpause bot encoding &amp; timer\n"
-            f"• <code>/failed{s}</code> — Inspect, retry, or clear failed encode jobs\n"
+            f"• <code>/failed{s}</code> — Persistent dead-letter queue (Retry Transient / Clear Permanent)\n"
             f"• <code>/clear{s}</code> — Remove job index/range or <code>all</code> (confirms unless <code>-y</code>)\n"
             f"• <code>/clean{s}</code> (<code>/cancelall{s}</code>) — Stop active encodes &amp; wipe workspace (confirms unless <code>-y</code>)"
         ),
@@ -444,7 +445,8 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
             f"• <code>/crftest{s}</code> — Multi-point CRF sample benchmark &amp; size projector\n"
             f"• <code>/trim{s}</code> — Cut time range or <code>-ch</code> chapter (<code>-enc</code> optional)\n"
             f"• <code>/split{s}</code> — Split video by <code>-m</code> minutes or <code>-ch</code> chapters\n"
-            f"• <code>/tracks{s}</code> — Interactive stream picker, remux &amp; per-job <code>-map</code>\n"
+            f"• <code>/tracks{s}</code> — Interactive stream picker, remux, or declarative <code>/tracks rule</code> auto-selector\n"
+            f"• <code>/diff{s}</code> — Show Before → After technical diff of the latest (or Nth recent) encode\n"
             f"• <code>/history{s}</code> (<code>/estats{s}</code>) — Completed encode ledger, <code>stats [7d|30d|all]</code> &amp; charts\n"
             f"• <code>/download{s}</code> (<code>/dl{s}</code>) — Download file or link to workspace\n"
             f"• <code>/upload{s}</code> (<code>/ul{s}</code>) — Upload local file/folder or URL\n"
@@ -455,7 +457,7 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
         ),
         "config": (
             "<b>⚙️ Presets, Filters &amp; Naming Commands</b>\n\n"
-            f"• <code>/settings{s}</code> — Interactive live Control Panel (Pipeline, Media, Uploads, Guards)\n"
+            f"• <code>/settings{s}</code> — Interactive v2 Control Panel (Pipeline, Media, Uploads, Guards, Perf) + <code>export</code>/<code>import</code>\n"
             f"• <code>/preset{s}</code> — Interactive named encoding preset switcher (<code>--check</code>, <code>-pre &lt;name&gt;</code>)\n"
             f"• <code>/testcmd{s}</code> — Dry-run validate an FFmpeg command against a 0.5s synthetic clip\n"
             f"• <code>/spoiler{s}</code> — Toggle Spoiler Privacy Mode across videos, galleries, sheets &amp; samples (or <code>-spoiler</code>)\n"
@@ -479,13 +481,15 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
             f"• <code>/start{s}</code> / <code>/help{s}</code> — Start screen &amp; interactive help menu\n"
             f"• <code>/ping{s}</code> — Check bot latency &amp; responsiveness\n"
             f"• <code>/status{s}</code> — Server CPU, RAM, disk, uptime &amp; queue total ETA\n"
+            f"• <code>/health{s}</code> — Live container cgroup RAM/vCPU, AIMD, throughput &amp; queue health card\n"
             f"• <code>/disk{s}</code> — Workspace disk usage &amp; safe temp/idle cleanup\n"
-            f"• <code>/quiet{s}</code> — Toggle Quiet Mode &amp; 60s pinned live dashboard\n"
+            f"• <code>/quiet{s}</code> — Toggle Quiet Mode, 60s pinned dashboard &amp; 25-job milestone digests\n"
             f"• <code>/window{s}</code> — Schedule daily Cairo-time encode window (<code>HH:MM-HH:MM</code> / <code>off</code>)\n"
+            f"• <code>/digest{s}</code> — Schedule daily Cairo 24h digest (<code>HH:MM</code> / <code>now</code> / <code>off</code>)\n"
             f"• <code>/v{s}</code> — Toggle <code>v2</code>/<code>v3</code>/<code>v4</code> release tag on filenames\n"
             f"• <code>/groupenc{s}</code> — Toggle auto-encoding &amp; thumbnails inside groups\n"
             f"• <code>/permit{s}</code> / <code>/unpermit{s}</code> — Grant/revoke temporary user access\n"
-            f"• <code>/logs{s}</code> — Fetch <code>Logs.txt</code> or filter (<code>-t</code>, <code>-e</code>, <code>-g</code>, <code>-s</code>)\n"
+            f"• <code>/logs{s}</code> — Fetch <code>Logs.txt</code>, live ring (<code>-err</code>), or filter (<code>-t</code>, <code>-e</code>, <code>-g</code>, <code>-s</code>)\n"
             f"• <code>/restart{s}</code> / <code>/update{s}</code> / <code>/nuke{s}</code> — Restart, git-update, or force-stop bot"
         ),
     }
@@ -493,10 +497,10 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
     if norm_tab == "all":
         body = (
             "<b>📋 All Commands (Categorized)</b>\n\n"
-            f"<b>🎬 Queue &amp; Encode:</b>\n<code>add{s}</code> (<code>releech</code>), <code>leech{s}</code> (<code>l</code>), <code>qbleech{s}</code> (<code>ql</code>), <code>select{s}</code> (<code>s</code>), <code>list{s}</code>, <code>queue{s}</code> (<code>-dry</code>), <code>top{s}</code>, <code>sortq{s}</code>, <code>move{s}</code>, <code>batch{s}</code> (<code>gb</code>), <code>pause{s}</code> (<code>lock</code>), <code>failed{s}</code>, <code>clear{s}</code>, <code>clean{s}</code> (<code>cancelall</code>)\n\n"
-            f"<b>✂️ Media Tools:</b>\n<code>sample{s}</code> (<code>highlights</code>, <code>hl</code>), <code>sheet{s}</code>, <code>crftest{s}</code>, <code>trim{s}</code>, <code>split{s}</code>, <code>tracks{s}</code>, <code>history{s}</code> (<code>estats</code>), <code>download{s}</code> (<code>dl</code>), <code>upload{s}</code> (<code>ul</code>), <code>rename{s}</code> (<code>rn</code>), <code>mux{s}</code>, <code>mediainfo{s}</code> (<code>m</code>), <code>forward{s}</code> (<code>fforward</code>)\n\n"
+            f"<b>🎬 Queue &amp; Encode:</b>\n<code>add{s}</code> (<code>releech</code>), <code>leech{s}</code> (<code>l</code>), <code>qbleech{s}</code> (<code>ql</code>), <code>select{s}</code> (<code>s</code>), <code>list{s}</code>, <code>queue{s}</code> (<code>-dry</code>), <code>top{s}</code>, <code>sortq{s}</code>, <code>move{s}</code>, <code>qfilter{s}</code>, <code>qbulk{s}</code>, <code>qundo{s}</code>, <code>batch{s}</code> (<code>gb</code>), <code>pause{s}</code> (<code>lock</code>), <code>failed{s}</code>, <code>clear{s}</code>, <code>clean{s}</code> (<code>cancelall</code>)\n\n"
+            f"<b>✂️ Media Tools:</b>\n<code>sample{s}</code> (<code>highlights</code>, <code>hl</code>), <code>sheet{s}</code>, <code>crftest{s}</code>, <code>trim{s}</code>, <code>split{s}</code>, <code>tracks{s}</code>, <code>diff{s}</code>, <code>history{s}</code> (<code>estats</code>), <code>download{s}</code> (<code>dl</code>), <code>upload{s}</code> (<code>ul</code>), <code>rename{s}</code> (<code>rn</code>), <code>mux{s}</code>, <code>mediainfo{s}</code> (<code>m</code>), <code>forward{s}</code> (<code>fforward</code>)\n\n"
             f"<b>⚙️ Presets &amp; Filters:</b>\n<code>settings{s}</code>, <code>preset{s}</code>, <code>testcmd{s}</code>, <code>spoiler{s}</code>, <code>wm{s}</code>, <code>get{s}</code>, <code>set{s}</code>, <code>reset{s}</code>, <code>mget{s}</code>, <code>mset{s}</code> (<code>reset</code>), <code>setrename{s}</code>, <code>name{s}</code>, <code>vname{s}</code>, <code>delname{s}</code>, <code>filter{s}</code>, <code>vfilter{s}</code>, <code>delfilter{s}</code>, <code>parse{s}</code>, <code>showthumb{s}</code>\n\n"
-            f"<b>📡 RSS &amp; Admin:</b>\n<code>rss{s}</code>, <code>anime{s}</code>, <code>airing{s}</code>, <code>start{s}</code>, <code>help{s}</code>, <code>ping{s}</code>, <code>status{s}</code>, <code>disk{s}</code>, <code>quiet{s}</code>, <code>window{s}</code>, <code>v{s}</code>, <code>groupenc{s}</code>, <code>permit{s}</code>, <code>unpermit{s}</code>, <code>logs{s}</code>, <code>restart{s}</code>, <code>update{s}</code>, <code>nuke{s}</code>"
+            f"<b>📡 RSS &amp; Admin:</b>\n<code>rss{s}</code>, <code>anime{s}</code>, <code>airing{s}</code>, <code>start{s}</code>, <code>help{s}</code>, <code>ping{s}</code>, <code>status{s}</code>, <code>health{s}</code>, <code>disk{s}</code>, <code>quiet{s}</code>, <code>window{s}</code>, <code>digest{s}</code>, <code>v{s}</code>, <code>groupenc{s}</code>, <code>permit{s}</code>, <code>unpermit{s}</code>, <code>logs{s}</code>, <code>restart{s}</code>, <code>update{s}</code>, <code>nuke{s}</code>"
         )
     else:
         body = sections[norm_tab]

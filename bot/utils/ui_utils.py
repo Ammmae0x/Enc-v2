@@ -192,3 +192,84 @@ def clamp_telegram_caption(text: Optional[str], max_utf16: int = 1024) -> Option
         else:
             hi = mid - 1
     return s[:lo].rstrip() + "…"
+
+
+def _fmt_size_compact(n_bytes: int) -> str:
+    b = max(0, int(n_bytes or 0))
+    if b >= 1024**3:
+        return f"{b / (1024**3):.2f} GiB"
+    if b >= 1024**2:
+        return f"{b / (1024**2):.1f} MiB"
+    if b >= 1024:
+        return f"{b / 1024:.1f} KiB"
+    return f"{b} B"
+
+
+def _fmt_profile_video(prof: Optional[dict[str, Any]]) -> str:
+    if not isinstance(prof, dict) or not prof:
+        return "unknown"
+    vcodec = str(prof.get("vcodec") or "?").upper()
+    w = int(prof.get("width") or 0)
+    h = int(prof.get("height") or 0)
+    res = f"{w}x{h}" if (w > 0 and h > 0) else "?"
+    bits = int(prof.get("bit_depth") or 0)
+    trc = str(prof.get("color_transfer") or "").lower()
+    dyn = "HDR10" if trc in ("smpte2084", "pq") else ("HLG" if trc in ("arib-std-b67", "hlg") else "SDR")
+    vbps = float(prof.get("vbitrate_bps") or prof.get("bitrate_bps") or 0.0)
+    kbps = f"{int(round(vbps / 1000.0))} kbps" if vbps > 0 else ""
+    parts = [vcodec, res]
+    if bits > 0:
+        parts.append(f"{bits}-bit")
+    parts.append(dyn)
+    if kbps:
+        parts.append(kbps)
+    return " · ".join(parts)
+
+
+def _fmt_profile_tracks(prof: Optional[dict[str, Any]]) -> str:
+    if not isinstance(prof, dict) or not prof:
+        return "?"
+    a_list = prof.get("audio_tracks") or []
+    s_list = prof.get("subtitle_tracks") or []
+    a_langs = [str(a.get("language") or "und").lower() for a in a_list[:3]]
+    a_desc = f"{len(a_list)}A" + (f"({','.join(a_langs)})" if a_langs else "")
+    s_desc = f"{len(s_list)}S"
+    return f"{a_desc} / {s_desc}"
+
+
+def format_encode_diff(
+    in_profile: Optional[dict[str, Any]],
+    out_profile: Optional[dict[str, Any]],
+    *,
+    input_bytes: int,
+    output_bytes: int,
+    elapsed_s: float = 0.0,
+    filename: str = "",
+    mode_note: str = "",
+    as_card: bool = False,
+) -> str:
+    """Build a compact Before -> After encoding diff string (zero extra ffprobe calls)."""
+    in_b = max(0, int(input_bytes or 0))
+    out_b = max(0, int(output_bytes or 0))
+    delta_pct = ((out_b - in_b) / in_b) * 100.0 if in_b > 0 else 0.0
+    ratio = (in_b / out_b) if (in_b > 0 and out_b > 0) else 0.0
+    ratio_str = f", {ratio:.2f}x smaller" if ratio >= 1.05 else ""
+    dur = float((in_profile or {}).get("duration") or (out_profile or {}).get("duration") or 0.0)
+    el_s = max(0.0, float(elapsed_s or 0.0))
+    spd_str = f" ({dur / el_s:.2f}x realtime)" if (dur > 0 and el_s > 0.5) else ""
+
+    lines = [
+        f"Video:  {_fmt_profile_video(in_profile)}  →  {_fmt_profile_video(out_profile)}",
+        f"Tracks: {_fmt_profile_tracks(in_profile)}  →  {_fmt_profile_tracks(out_profile)}",
+        f"Size:   {_fmt_size_compact(in_b)} → {_fmt_size_compact(out_b)} ({delta_pct:+.1f}%{ratio_str}){spd_str}",
+    ]
+    if mode_note:
+        lines.append(f"Notes:  {mode_note}")
+
+    if not as_card:
+        return "\n".join(lines)
+
+    hdr = f"<b>🔍 Encode Diff</b>"
+    if filename:
+        hdr += f"\n<code>{html_escape(filename[:110])}</code>"
+    return f"{hdr}\n\n<pre><code>{html_escape(chr(10).join(lines))}</code></pre>"

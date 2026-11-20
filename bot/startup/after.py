@@ -9,7 +9,11 @@ from bot.fun.quips import enquip, enquip2
 from bot.utils.bot_utils import cancel_background_tasks, encode_job as ejob, track_background_task
 from bot.utils.log_utils import logger
 from bot.utils.rss_utils import scheduler
-from bot.workers.auto.schedule import init_encode_window_on_startup, window_scheduler
+from bot.workers.auto.schedule import (
+    init_daily_digest_on_startup,
+    init_encode_window_on_startup,
+    window_scheduler,
+)
 from bot.workers.auto.status import autostat
 from bot.workers.auto.transcode import thing
 from bot.workers.downloaders.dl_helpers import cancel_prefetch
@@ -262,6 +266,7 @@ async def on_startup():
         except Exception as _set_exc:
             LOGS.warning(f"[startup] Failed to initialize live settings: {_set_exc}")
         init_encode_window_on_startup()
+        init_daily_digest_on_startup()
         track_background_task(autostat(), name="autostat")
         loop = asyncio.get_running_loop()
         for signame in {"SIGINT", "SIGTERM", "SIGABRT"}:

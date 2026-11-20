@@ -981,8 +981,10 @@ def _ensure_quiet_stats() -> dict[str, Any]:
             "started_at": None,
             "dashboard_msg": None,
             "last_dash_edit": 0.0,
+            "last_milestone_total": 0,
         }
         _bot.quiet_stats = st
+    st.setdefault("last_milestone_total", 0)
     return st
 
 
@@ -1114,6 +1116,62 @@ async def _maybe_send_quiet_digest(chat_id: Any) -> None:
     st["started_at"] = None
     st["dashboard_msg"] = None
     st["last_dash_edit"] = 0.0
+    st["last_milestone_total"] = 0
+
+
+QUIET_MILESTONE_INTERVAL = 25
+
+
+async def _maybe_send_quiet_milestone_digest(
+    chat_id: Any,
+    *,
+    interval: int = QUIET_MILESTONE_INTERVAL,
+) -> bool:
+    """Send an incremental Quiet Mode milestone digest every N completed jobs while queue is still non-empty."""
+    if not _is_quiet_mode() or not chat_id:
+        return False
+    q_map = get_queue()
+    if not q_map:
+        return False
+    step = max(1, int(interval or QUIET_MILESTONE_INTERVAL))
+    st = _ensure_quiet_stats()
+    ok_cnt = int(st.get("ok") or 0)
+    fail_cnt = int(st.get("failed") or 0)
+    total_done = ok_cnt + fail_cnt
+    last_m = int(st.get("last_milestone_total") or 0)
+    if total_done < (last_m + step):
+        return False
+
+    milestone = (total_done // step) * step
+    st["last_milestone_total"] = milestone
+    elapsed_str = tf(max(0.0, time.time() - float(st.get("started_at") or time.time())))
+    saved_str = hbs(int(st.get("saved_bytes") or 0))
+    from bot.utils.queue_utils import estimate_queue_totals
+
+    q_tot = estimate_queue_totals(q_map)
+    q_pref = "~" if q_tot["approx"] else ""
+    milestone_html = (
+        f"<b>🎯 Quiet Mode Milestone — <code>{milestone}</code> Jobs Processed</b>\n\n"
+        f"• <b>Session:</b> <code>✅ {ok_cnt}</code> | <code>❌ {fail_cnt}</code> | "
+        f"<b>Saved:</b> <code>{html_escape(saved_str)}</code>\n"
+        f"• <b>Elapsed:</b> <code>{html_escape(elapsed_str)}</code>\n"
+        f"• <b>Remaining Queue:</b> <code>{len(q_map)}</code> | "
+        f"<b>ETA:</b> <code>{q_pref}{html_escape(q_tot['eta_str'])}</code> "
+        f"(~<code>{html_escape(q_tot['finish_clock'])}</code>)"
+    )
+    try:
+        await tg_gate.execute(
+            tele.send_message,
+            chat_id,
+            milestone_html,
+            parse_mode="html",
+            max_retries=1,
+            max_wait=3.0,
+            raise_on_flood=False,
+        )
+        return True
+    except Exception:
+        return False
 
 
 def get_next_processable_job(queue):
@@ -1885,6 +1943,9 @@ async def thing():
         smart_remux_note = ""
         hw_fallback_used = False
         watermark_note = None
+        hdr_note = None
+        autocrop_note = None
+        track_policy_note = None
         _src_meta = None
         _qmeta_job = (_bot.queue_meta or {}).get(queue_id) if queue_id is not None else None
         _job_spoiler = bool(
@@ -1932,6 +1993,23 @@ async def thing():
             map_override = peek_effective_job_map(queue_id)
             if map_override:
                 cmd = apply_map_override(cmd, map_override)
+            else:
+                try:
+                    from bot.utils.track_utils import build_map_from_track_policy, get_track_policy
+
+                    _tpol = get_track_policy()
+                    if _tpol.get("enabled"):
+                        if _src_meta is None:
+                            _src_meta = await probe_media_details(dl)
+                        _pol_args, _pol_note = build_map_from_track_policy(
+                            _src_meta, _tpol, out_ext=split_ext(out)[-1]
+                        )
+                        if _pol_args:
+                            cmd = apply_map_override(cmd, _pol_args)
+                            track_policy_note = _pol_note
+                            LOGS.info(f"[tracks_rule] Applied declarative policy: {_pol_note}")
+                except Exception as _tp_exc:
+                    LOGS.debug(f"[tracks_rule] Skipped (non-fatal): {_tp_exc}")
 
             # Optional E-16 Watermark overlay (global enabled or per-job `-wm`)
             _wm_requested = False
@@ -1952,10 +2030,54 @@ async def thing():
             except Exception as _wm_exc:
                 LOGS.warning(f"[watermark] Skipped due to error: {_wm_exc}")
 
-            _src_meta = None
-            if not watermark_note and getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False)):
+            # Optional P8 Multi-point consensus `-autocrop` (global or per-job `-autocrop`)
+            try:
+                _per_job_crop = _qmeta_cur.get("autocrop") if isinstance(_qmeta_cur, dict) else None
+                _want_crop = bool(
+                    _per_job_crop is True
+                    or (_per_job_crop is None and getattr(_bot, "auto_crop", getattr(conf, "AUTO_CROP", False)))
+                )
+                if _want_crop:
+                    from bot.utils.video_filters import detect_consensus_crop, inject_vf_filter
+
+                    if _src_meta is None:
+                        _src_meta = await probe_media_details(dl)
+                    _cw = int((_src_meta or {}).get("width") or 0)
+                    _ch = int((_src_meta or {}).get("height") or 0)
+                    _crop_flt = await detect_consensus_crop(dl, float(input_duration or 0.0), width=_cw, height=_ch)
+                    if _crop_flt:
+                        cmd = inject_vf_filter(cmd, _crop_flt, before_scale=True)
+                        autocrop_note = _crop_flt
+                        LOGS.info(f"[autocrop] Applied consensus crop: {_crop_flt}")
+            except Exception as _ac_exc:
+                LOGS.debug(f"[autocrop] Skipped (non-fatal): {_ac_exc}")
+
+            # Optional P7 Auto HDR10/HLG -> SDR tonemapping guard (global `hdr_mode` or per-job `-tonemap`)
+            try:
+                from bot.utils.video_filters import maybe_apply_hdr_tonemap
+
+                _eff_hdr_mode = (
+                    (_qmeta_cur.get("tonemap") if isinstance(_qmeta_cur, dict) else None)
+                    or getattr(_bot, "hdr_mode", getattr(conf, "HDR_MODE", "auto"))
+                )
+                if str(_eff_hdr_mode or "auto").strip().lower() not in ("off", "preserve"):
+                    if _src_meta is None:
+                        _src_meta = await probe_media_details(dl)
+                    cmd, hdr_note = maybe_apply_hdr_tonemap(cmd, _src_meta, hdr_mode=str(_eff_hdr_mode))
+                    if hdr_note:
+                        LOGS.info(f"[hdr_tonemap] Applied {hdr_note} to {dl}")
+            except Exception as _hdr_exc:
+                LOGS.debug(f"[hdr_tonemap] Skipped (non-fatal): {_hdr_exc}")
+
+            if (
+                not watermark_note
+                and not autocrop_note
+                and not hdr_note
+                and getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False))
+            ):
                 try:
-                    _src_meta = await probe_media_details(dl)
+                    if _src_meta is None:
+                        _src_meta = await probe_media_details(dl)
                     cmd, smart_remuxed, smart_remux_note = maybe_prepare_smart_remux(cmd, _src_meta)
                     if smart_remuxed:
                         LOGS.info(f"[thing] SMART REMUX active for {dl}: {smart_remux_note}")
@@ -2544,6 +2666,12 @@ async def thing():
             detail_notes.append(target_size_note)
         if watermark_note:
             detail_notes.append(f"💧 Watermark: {watermark_note}")
+        if hdr_note:
+            detail_notes.append(f"🌈 Tonemap: {hdr_note}")
+        if autocrop_note:
+            detail_notes.append(f"✂️ Auto-Crop: {autocrop_note}")
+        if track_policy_note:
+            detail_notes.append(f"🎛 Tracks Rule: {track_policy_note}")
         if _job_spoiler:
             detail_notes.append("🫣 Privacy: Spoiler Mode")
         if resumed_stage:
@@ -2587,11 +2715,11 @@ async def thing():
         _record_quiet_job_outcome(ok=True, saved_bytes=max(0, org_s - out_s))
 
         text = str()
+        _out_profile = None
         mi = ejob.sminfo = await info(dl) if not ejob.sminfo else ejob.sminfo
         forward_task = None
         if up:
             # Generate and upload 10-screenshot gallery (and synced adaptive Auto-Sample when enabled)
-            _out_profile = None
             _shared_pool_dir = None
             _shared_pool_frames: list[tuple[float, str]] = []
 
@@ -2896,6 +3024,54 @@ async def thing():
             phase_lines.append(f"• {mux_msg.strip()}")
         phase_lines.append(f"• Uploaded in {utime}")
         phase_lines.extend(detail_notes)
+
+        # Build compact Before -> After /diff using already-probed MediaProfile dicts (zero extra ffprobe!)
+        try:
+            from bot.utils.ui_utils import format_encode_diff
+
+            _diff_fname = path_split(out)[1] if out else name
+            _diff_mode_notes = " · ".join(
+                x for x in (
+                    f"Preset: {_job_preset_name}" if _job_preset_name else "",
+                    smart_remux_note if smart_remuxed else "",
+                    hdr_note or "",
+                    autocrop_note or "",
+                    track_policy_note or "",
+                )
+                if x
+            )
+            _diff_inline = format_encode_diff(
+                _src_meta,
+                _out_profile,
+                input_bytes=org_s,
+                output_bytes=out_s,
+                elapsed_s=max(0.0, eet - _set),
+                filename=_diff_fname,
+                mode_note=_diff_mode_notes,
+                as_card=False,
+            )
+            _diff_card = format_encode_diff(
+                _src_meta,
+                _out_profile,
+                input_bytes=org_s,
+                output_bytes=out_s,
+                elapsed_s=max(0.0, eet - _set),
+                filename=_diff_fname,
+                mode_note=_diff_mode_notes,
+                as_card=True,
+            )
+            _bot.last_encode_diff = _diff_card
+            if not isinstance(getattr(_bot, "recent_encode_diffs", None), list):
+                _bot.recent_encode_diffs = []
+            _bot.recent_encode_diffs.append(_diff_card)
+            if len(_bot.recent_encode_diffs) > 10:
+                del _bot.recent_encode_diffs[:-10]
+            if _diff_inline:
+                phase_lines.append("")
+                phase_lines.extend(_diff_inline.splitlines())
+        except Exception as _diff_exc:
+            LOGS.debug(f"[diff] Diff card generation skipped: {_diff_exc}")
+
         stats_html = (
             f"<b>✅ Encode Complete</b>\n"
             f"<code>{html_escape(path_split(out)[1] if out else name)}</code>\n\n"
@@ -3241,7 +3417,10 @@ async def thing():
         if _is_quiet_mode() and queue_id is not None:
             _digest_chat = queue_id[0] if isinstance(queue_id, tuple) and queue_id else None
             if _digest_chat is not None:
-                await _maybe_send_quiet_digest(_digest_chat)
+                if get_queue():
+                    await _maybe_send_quiet_milestone_digest(_digest_chat)
+                else:
+                    await _maybe_send_quiet_digest(_digest_chat)
         _base_sleep = 5.0 if tg_gate.is_flooded() else 1.0
         _cooldown_s = float(
             getattr(_bot, "inter_job_cooldown_sec", getattr(conf, "INTER_JOB_COOLDOWN_SEC", 0.0)) or 0.0

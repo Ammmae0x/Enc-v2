@@ -94,6 +94,8 @@ from .workers.handlers.rebut import (
 )
 from .workers.handlers.media_tools import (
     crftest_cmd,
+    diff_cmd,
+    digest_cmd,
     disk_cmd,
     failed_cmd,
     history_cmd,
@@ -379,6 +381,16 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["tracks"])))
 async def _(e):
     await event_handler(e, tracks_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["diff"])))
+async def _(e):
+    await event_handler(e, diff_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["digest"])))
+async def _(e):
+    await event_handler(e, digest_cmd, pyro)
 
 
 @tele.on(events.NewMessage(pattern=command(["history", "estats"])))

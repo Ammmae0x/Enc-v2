@@ -329,8 +329,9 @@ async def sample_cmd(event, args, client):
                 f"**Default Args:** `{conf.AUTO_SAMPLE_ARGS}`",
             )
         enabled = opts.auto_action == "on"
-        _bot.auto_sample = enabled
-        save_settings_store()
+        from bot.workers.handlers.settings import update_runtime_setting
+
+        update_runtime_setting("auto_sample", enabled)
         eff_min = get_effective_auto_sample_min_duration()
         return await reply_message(
             event,
@@ -784,18 +785,98 @@ async def split_cmd(event, args, client):
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+async def _handle_tracks_rule_subcmd(event, tokens: list[str]) -> Any:
+    """Handle `/tracks rule [show|on|off|reset|audio=...|sub=...|max_audio=...|drop_commentary=...|drop_pgs=...|default_audio=...|default_sub=...]`."""
+    from bot.utils.track_utils import (
+        default_track_policy,
+        format_track_policy_html,
+        get_track_policy,
+        normalize_track_policy,
+    )
+    from bot.workers.handlers.settings import update_runtime_setting
+
+    sender_id = _get_sender_id(event)
+    pol = get_track_policy()
+    if not tokens or (len(tokens) == 1 and tokens[0].lower() in ("show", "status", "view")):
+        return await reply_message(event, format_track_policy_html(pol), quote=True, parse_mode="html")
+
+    if not user_is_owner(sender_id):
+        return await reply_message(
+            event, "<b>🔒 Only the owner can modify track auto-selector rules.</b>", quote=True, parse_mode="html"
+        )
+
+    updated = dict(pol)
+    errors_list: list[str] = []
+    for tok in tokens:
+        low = tok.strip().lower()
+        if low in ("on", "enable", "enabled"):
+            updated["enabled"] = True
+        elif low in ("off", "disable", "disabled"):
+            updated["enabled"] = False
+        elif low == "reset":
+            updated = default_track_policy()
+        elif "=" in tok:
+            k_raw, v_raw = tok.split("=", 1)
+            k = k_raw.strip().lower()
+            v = v_raw.strip()
+            v_low = v.lower()
+            if k in ("audio", "audio_langs", "a"):
+                updated["audio_langs"] = [] if v_low in ("all", "any", "*") else v
+                updated["enabled"] = True
+            elif k in ("sub", "subs", "sub_langs", "s"):
+                updated["sub_langs"] = [] if v_low in ("all", "any", "*") else v
+                updated["enabled"] = True
+            elif k in ("max_audio", "max_audio_tracks"):
+                try:
+                    updated["max_audio_tracks"] = max(0, int(v))
+                except ValueError:
+                    errors_list.append(f"Invalid max_audio={v}")
+            elif k in ("drop_commentary", "commentary"):
+                updated["drop_commentary"] = v_low in ("on", "true", "1", "yes", "drop")
+            elif k in ("drop_pgs", "drop_pgs_on_mp4", "pgs"):
+                updated["drop_pgs_on_mp4"] = v_low in ("on", "true", "1", "yes", "drop")
+            elif k in ("default_audio", "def_audio"):
+                updated["default_audio_lang"] = "" if v_low in ("none", "off", "-") else v
+            elif k in ("default_sub", "def_sub"):
+                updated["default_sub_lang"] = "" if v_low in ("none", "off", "-") else v
+            else:
+                errors_list.append(f"Unknown key '{k_raw}'")
+        else:
+            errors_list.append(f"Unknown token '{tok}'")
+
+    if errors_list:
+        return await reply_message(
+            event,
+            f"<b>⚠️ Invalid <code>/tracks rule</code> args:</b> <code>{html_escape('; '.join(errors_list))}</code>\n\n"
+            + format_track_policy_html(pol),
+            quote=True,
+            parse_mode="html",
+        )
+
+    saved_pol = update_runtime_setting("track_policy", normalize_track_policy(updated), persist=True)
+    return await reply_message(
+        event,
+        "<b>✅ Track auto-selector rule updated.</b>\n\n" + format_track_policy_html(saved_pol),
+        quote=True,
+        parse_mode="html",
+    )
+
+
 async def tracks_cmd(event, args, client):
     """
-    Inspect video/audio/subtitle streams and interactively toggle tracks to keep.
-    Supports instant stream-copy remuxing or saving custom `-map` selection for encoding.
+    Inspect video/audio/subtitle streams and interactively toggle tracks to keep,
+    or configure global declarative auto-selection rules (`/tracks rule ...`).
     Usage:
       Reply to a video/document or pass a direct URL: /tracks
+      Configure auto rules: /tracks rule on audio=jpn,eng sub=eng max_audio=2 drop_commentary=on
     """
     sender_id = _get_sender_id(event)
     if not user_is_allowed(sender_id):
         return await try_delete(event)
 
     pos = [a for a in _tokenize_cli(args or "") if a.strip()]
+    if pos and pos[0].lower() in ("rule", "rules", "policy"):
+        return await _handle_tracks_rule_subcmd(event, pos[1:])
     work_dir = os.path.join("temp", f"tracks_{uuid.uuid4().hex[:10]}")
     download_obj = None
     status_msg = await reply_message(event, f"{enmoji()} `Inspecting media tracks…`")
@@ -1365,10 +1446,9 @@ async def quiet_cmd(event, args, client):
         )
 
     if tokens[0] in ("on", "1", "true", "enable"):
-        from bot.workers.handlers.settings import save_settings_store
+        from bot.workers.handlers.settings import update_runtime_setting
 
-        _bot.quiet_mode = True
-        save_settings_store()
+        update_runtime_setting("quiet_mode", True)
         if not isinstance(getattr(_bot, "quiet_stats", None), dict):
             _bot.quiet_stats = {
                 "ok": 0,
@@ -1377,6 +1457,7 @@ async def quiet_cmd(event, args, client):
                 "started_at": None,
                 "dashboard_msg": None,
                 "last_dash_edit": 0.0,
+                "last_milestone_total": 0,
             }
         return await reply_message(
             event,
@@ -1389,10 +1470,9 @@ async def quiet_cmd(event, args, client):
         )
 
     if tokens[0] in ("off", "0", "false", "disable"):
-        from bot.workers.handlers.settings import save_settings_store
+        from bot.workers.handlers.settings import update_runtime_setting
 
-        _bot.quiet_mode = False
-        save_settings_store()
+        update_runtime_setting("quiet_mode", False)
         return await reply_message(
             event,
             _render_quiet_status("<b>🔔 Quiet Mode disabled.</b> Full per-file progress cards restored."),
@@ -1402,12 +1482,11 @@ async def quiet_cmd(event, args, client):
         )
 
     if tokens[0] in ("dashboard", "dash") and len(tokens) >= 2:
-        from bot.workers.handlers.settings import save_settings_store
+        from bot.workers.handlers.settings import update_runtime_setting
 
         sub = tokens[1]
         if sub in ("on", "1", "true", "enable"):
-            _bot.quiet_dashboard = True
-            save_settings_store()
+            update_runtime_setting("quiet_dashboard", True)
             return await reply_message(
                 event,
                 _render_quiet_status("<b>📌 Quiet Pinned Dashboard enabled.</b>"),
@@ -1416,8 +1495,7 @@ async def quiet_cmd(event, args, client):
                 disable_preview=True,
             )
         if sub in ("off", "0", "false", "disable"):
-            _bot.quiet_dashboard = False
-            save_settings_store()
+            update_runtime_setting("quiet_dashboard", False)
             return await reply_message(
                 event,
                 _render_quiet_status(
@@ -1839,10 +1917,9 @@ async def sheet_cmd(event, args, client):
                 parse_mode="html",
             )
         enabled = opts.auto_action == "on"
-        from bot.workers.handlers.settings import save_settings_store
+        from bot.workers.handlers.settings import update_runtime_setting
 
-        _bot.auto_sheet = enabled
-        save_settings_store()
+        update_runtime_setting("auto_sheet", enabled)
         return await reply_message(
             event,
             f"<b>🖼 Auto Contact Sheet after encode turned</b> <code>{'ON' if enabled else 'OFF'}</code>.",
@@ -1893,3 +1970,103 @@ async def sheet_cmd(event, args, client):
             except Exception:
                 pass
         shutil.rmtree(work_dir, ignore_errors=True)
+
+
+async def diff_cmd(event, args, client=None):
+    """Display the Before → After technical diff of the last (or Nth recent) completed encode (`/diff [N]`)."""
+    sender_id = _get_sender_id(event)
+    if not user_is_allowed(sender_id):
+        return await try_delete(event)
+
+    raw = str(args or "").strip()
+    recent = getattr(_bot, "recent_encode_diffs", None)
+    if raw.isdigit() and isinstance(recent, list) and recent:
+        idx = int(raw)
+        if 1 <= idx <= len(recent):
+            card = recent[-idx]
+            return await reply_message(event, card, quote=True, parse_mode="html", disable_preview=True)
+        return await reply_message(
+            event,
+            f"<b>ℹ️ Choose a recent diff index between <code>1</code> and <code>{len(recent)}</code>.</b>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    last_diff = getattr(_bot, "last_encode_diff", None)
+    if not last_diff:
+        return await reply_message(
+            event,
+            "<b>🔍 Encode Diff</b>\n\n<i>No completed encode diff recorded in this session yet.</i>",
+            quote=True,
+            parse_mode="html",
+        )
+    return await reply_message(event, str(last_diff), quote=True, parse_mode="html", disable_preview=True)
+
+
+async def digest_cmd(event, args, client=None):
+    """Configure or trigger the Cairo daily 24h compression & health digest (`/digest [HH:MM|off|now]`)."""
+    from bot.workers.auto.schedule import (
+        build_daily_digest_html,
+        configure_daily_digest,
+        disable_daily_digest,
+        get_daily_digest_status,
+    )
+
+    sender_id = _get_sender_id(event)
+    if not user_is_owner(sender_id):
+        return await reply_message(
+            event, "<b>🔒 Only the owner can configure the daily digest.</b>", quote=True, parse_mode="html"
+        )
+
+    tok = str(args or "").strip()
+    low = tok.lower()
+    if not tok or low == "status":
+        st = get_daily_digest_status()
+        if st["enabled"]:
+            msg = (
+                "<b>🗞 Daily Cairo Digest</b>\n"
+                f"• <b>Status:</b> <code>🟢 Scheduled</code>\n"
+                f"• <b>Time:</b> <code>{html_escape(st['time_24h'])}</code> "
+                f"(<code>{html_escape(st['time_12h'])}</code> · <code>{html_escape(st['timezone'])}</code>)\n\n"
+                "<i>Usage: <code>/digest HH:MM</code> | <code>/digest now</code> | <code>/digest off</code></i>"
+            )
+        else:
+            msg = (
+                "<b>🗞 Daily Cairo Digest</b>\n"
+                "• <b>Status:</b> <code>🔴 Disabled</code>\n\n"
+                "<i>Schedule with <code>/digest 09:00</code> (24h Cairo time) or run <code>/digest now</code>.</i>"
+            )
+        return await reply_message(event, msg, quote=True, parse_mode="html")
+
+    if low == "now":
+        html = build_daily_digest_html()
+        return await reply_message(event, html, quote=True, parse_mode="html", disable_preview=True)
+
+    if low in ("off", "disable", "none", "stop"):
+        disable_daily_digest(persist=True)
+        return await reply_message(
+            event,
+            "<b>🗞 Daily Cairo Digest disabled.</b>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    try:
+        st = configure_daily_digest(tok, persist=True)
+    except ValueError as exc:
+        return await reply_message(
+            event,
+            f"<b>⚠️ Invalid time:</b> <code>{html_escape(str(exc))}</code>\n"
+            "<i>Example: <code>/digest 09:00</code> or <code>/digest 22:30</code></i>",
+            quote=True,
+            parse_mode="html",
+        )
+    return await reply_message(
+        event,
+        f"<b>🗞 Daily Cairo Digest Scheduled</b>\n"
+        f"• <b>Daily at:</b> <code>{html_escape(st['time_24h'])}</code> "
+        f"(<code>{html_escape(st['time_12h'])}</code> · <code>{html_escape(st['timezone'])}</code>)\n"
+        f"<i>Use <code>/digest now</code> to preview immediately or <code>/digest off</code> to disable.</i>",
+        quote=True,
+        parse_mode="html",
+    )

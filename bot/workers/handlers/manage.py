@@ -782,45 +782,39 @@ async def discap(event, args, client):
 
     arg1, arg2 = args.split(maxsplit=1)
     if arg1.casefold() in ("bloat_guard", "bloat"):
-        from bot.workers.handlers.settings import save_settings_store
+        from bot.workers.handlers.settings import update_runtime_setting
 
         if arg2.casefold() in ("on", "enable", "true"):
-            _bot.bloat_guard = True
-            save_settings_store()
+            update_runtime_setting("bloat_guard", True)
             ratio = float(getattr(_bot, "max_output_ratio", getattr(conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98)
             reply = f"**Successfully enabled Size-Bloat Guard** (ratio threshold `{ratio:.2f}x`)."
         elif arg2.casefold() in ("off", "disable", "false"):
-            _bot.bloat_guard = False
-            save_settings_store()
+            update_runtime_setting("bloat_guard", False)
             reply = "**Successfully disabled Size-Bloat Guard.**"
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
         return await msg_sleep_delete(event, reply, time=20, del_rep=True)
     if arg1.casefold() in ("smart_remux", "remux"):
-        from bot.workers.handlers.settings import save_settings_store
+        from bot.workers.handlers.settings import update_runtime_setting
 
         if arg2.casefold() in ("on", "enable", "true"):
-            _bot.smart_remux = True
-            save_settings_store()
+            update_runtime_setting("smart_remux", True)
             reply = "**Successfully enabled Smart Remux (opt-in when codec matches).**"
         elif arg2.casefold() in ("off", "disable", "false"):
-            _bot.smart_remux = False
-            save_settings_store()
+            update_runtime_setting("smart_remux", False)
             reply = "**Successfully disabled Smart Remux.**"
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
         return await msg_sleep_delete(event, reply, time=20, del_rep=True)
 
     if arg1.casefold() in ("hw_fallback", "fallback"):
-        from bot.workers.handlers.settings import save_settings_store
+        from bot.workers.handlers.settings import update_runtime_setting
 
         if arg2.casefold() in ("on", "enable", "true"):
-            _bot.hw_sw_fallback = True
-            save_settings_store()
+            update_runtime_setting("hw_sw_fallback", True)
             reply = "**Successfully enabled HW-to-SW encoder auto-fallback.**"
         elif arg2.casefold() in ("off", "disable", "false"):
-            _bot.hw_sw_fallback = False
-            save_settings_store()
+            update_runtime_setting("hw_sw_fallback", False)
             reply = "**Successfully disabled HW-to-SW encoder auto-fallback.**"
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
@@ -1900,13 +1894,11 @@ async def spoiler_cmd(event, args, client=None):
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
 
-    from bot.workers.handlers.settings import save_settings_store
+    from bot.workers.handlers.settings import update_runtime_setting
 
     tok = str(args or "").strip().lower()
     if tok in ("on", "true", "1", "enable"):
-        _bot.spoiler_mode = True
-        conf.UVS = True
-        save_settings_store()
+        update_runtime_setting("spoiler_mode", True)
         return await reply_message(
             event,
             "<b>🫣 Spoiler Privacy Mode:</b> <code>🟢 ON</code>\n"
@@ -1915,9 +1907,7 @@ async def spoiler_cmd(event, args, client=None):
             parse_mode="html",
         )
     if tok in ("off", "false", "0", "disable"):
-        _bot.spoiler_mode = False
-        conf.UVS = False
-        save_settings_store()
+        update_runtime_setting("spoiler_mode", False)
         return await reply_message(
             event,
             "<b>🫣 Spoiler Privacy Mode:</b> <code>🔴 OFF</code>\n"

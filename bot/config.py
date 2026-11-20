@@ -335,6 +335,9 @@ class Config:
             self.QUIET_DASHBOARD = config("QUIET_DASHBOARD", default=True, cast=bool)
             self.AUTO_SPLIT_2GB = config("AUTO_SPLIT_2GB", default=True, cast=bool)
             self.AUTO_CGROUP_TUNE = config("AUTO_CGROUP_TUNE", default=True, cast=bool)
+            self.HDR_MODE = str(config("HDR_MODE", default="auto", cast=str) or "auto").strip().lower()
+            self.AUTO_CROP = config("AUTO_CROP", default=False, cast=bool)
+            self.DAILY_DIGEST_TIME = str(config("DAILY_DIGEST_TIME", default="", cast=str) or "").strip()
             self.BLOAT_GUARD = config("BLOAT_GUARD", default=False, cast=bool)
             try:
                 self.MAX_OUTPUT_RATIO = max(
@@ -421,7 +424,14 @@ class Runtime_Config:
             "started_at": None,
             "dashboard_msg": None,
             "last_dash_edit": 0.0,
+            "last_milestone_total": 0,
         }
+        self.hdr_mode = "auto"
+        self.auto_crop = False
+        self.digest_time = ""
+        self.track_policy = {}
+        self.last_encode_diff = None
+        self.recent_encode_diffs = []
         self.r_queue = []
         self.repo_branch = None
         self.report_failed_dl = False
@@ -455,3 +465,6 @@ _bot.max_output_ratio = getattr(conf, "MAX_OUTPUT_RATIO", 0.98)
 _bot.stall_timeout_sec = getattr(conf, "STALL_TIMEOUT_SEC", 300)
 _bot.ffmpeg_nice = getattr(conf, "FFMPEG_NICE", 10)
 _bot.inter_job_cooldown_sec = getattr(conf, "INTER_JOB_COOLDOWN_SEC", 0.0)
+_bot.hdr_mode = getattr(conf, "HDR_MODE", "auto")
+_bot.auto_crop = getattr(conf, "AUTO_CROP", False)
+_bot.digest_time = getattr(conf, "DAILY_DIGEST_TIME", "")

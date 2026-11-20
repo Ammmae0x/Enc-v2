@@ -409,3 +409,239 @@ def pop_effective_job_map(queue_id: Any = None) -> Optional[list[str]]:
         _bot.pending_next_map = None
         return list(pending)
     return None
+
+
+# ======================================================================
+# P11: Declarative `/tracks rule` Auto-Selector Policy
+# ======================================================================
+
+_LANG_ALIASES = {
+    "ja": "jpn", "jp": "jpn", "jap": "jpn", "japanese": "jpn", "jpn": "jpn",
+    "en": "eng", "english": "eng", "eng": "eng",
+    "ar": "ara", "arabic": "ara", "ara": "ara",
+    "es": "spa", "spanish": "spa", "spa": "spa",
+    "fr": "fre", "fra": "fre", "french": "fre", "fre": "fre",
+    "de": "ger", "deu": "ger", "german": "ger", "ger": "ger",
+    "it": "ita", "italian": "ita", "ita": "ita",
+    "pt": "por", "portuguese": "por", "por": "por",
+    "ru": "rus", "russian": "rus", "rus": "rus",
+    "zh": "chi", "zho": "chi", "chinese": "chi", "chi": "chi",
+    "ko": "kor", "korean": "kor", "kor": "kor",
+    "hi": "hin", "hindi": "hin", "hin": "hin",
+    "tr": "tur", "turkish": "tur", "tur": "tur",
+    "none": "none", "off": "none",
+}
+
+_BITMAP_SUB_CODECS = frozenset({
+    "hdmv_pgs_subtitle",
+    "pgssub",
+    "dvd_subtitle",
+    "dvdsub",
+    "dvb_subtitle",
+    "dvbsub",
+    "xsub",
+})
+
+_COMMENTARY_KEYWORDS = ("commentary", "director", "cast", "audio description", "descriptive")
+
+
+def default_track_policy() -> dict[str, Any]:
+    return {
+        "enabled": False,
+        "audio_langs": [],
+        "drop_commentary": False,
+        "max_audio_tracks": 0,
+        "sub_langs": [],
+        "drop_pgs_on_mp4": True,
+        "default_audio_lang": "",
+        "default_sub_lang": "",
+    }
+
+
+def normalize_lang_code(code: Any) -> str:
+    raw = str(code or "").strip().lower()
+    if not raw:
+        return ""
+    return _LANG_ALIASES.get(raw, raw[:3])
+
+
+def normalize_track_policy(raw: Any) -> dict[str, Any]:
+    base = default_track_policy()
+    if not isinstance(raw, dict):
+        return base
+    base["enabled"] = bool(raw.get("enabled", False))
+    base["drop_commentary"] = bool(raw.get("drop_commentary", False))
+    base["drop_pgs_on_mp4"] = bool(raw.get("drop_pgs_on_mp4", True))
+    try:
+        base["max_audio_tracks"] = max(0, min(16, int(raw.get("max_audio_tracks") or 0)))
+    except (ValueError, TypeError):
+        base["max_audio_tracks"] = 0
+
+    for list_key in ("audio_langs", "sub_langs"):
+        val = raw.get(list_key)
+        if isinstance(val, str):
+            items = [x.strip() for x in re.split(r"[,;\s]+", val) if x.strip()]
+        elif isinstance(val, (list, tuple)):
+            items = [str(x).strip() for x in val if str(x).strip()]
+        else:
+            items = []
+        normed: list[str] = []
+        for it in items:
+            c = normalize_lang_code(it)
+            if c and c not in normed:
+                normed.append(c)
+        base[list_key] = normed
+
+    base["default_audio_lang"] = normalize_lang_code(raw.get("default_audio_lang"))
+    base["default_sub_lang"] = normalize_lang_code(raw.get("default_sub_lang"))
+    return base
+
+
+def get_track_policy() -> dict[str, Any]:
+    pol = normalize_track_policy(getattr(_bot, "track_policy", None))
+    _bot.track_policy = pol
+    return dict(pol)
+
+
+def set_track_policy(policy: dict[str, Any]) -> dict[str, Any]:
+    norm = normalize_track_policy(policy)
+    _bot.track_policy = norm
+    return dict(norm)
+
+
+def _is_commentary_stream(st: dict[str, Any]) -> bool:
+    disp = st.get("disposition") or {}
+    if isinstance(disp, dict) and (disp.get("comment") or disp.get("visual_impaired")):
+        return True
+    title = str(st.get("title") or "").lower()
+    return any(kw in title for kw in _COMMENTARY_KEYWORDS)
+
+
+def build_map_from_track_policy(
+    profile: Optional[dict[str, Any]],
+    policy: Optional[dict[str, Any]] = None,
+    *,
+    out_ext: str = ".mkv",
+) -> tuple[list[str], str]:
+    """Compute FFmpeg `-map` (+ optional `-disposition`) args from declarative TrackPolicy.
+
+    Safely falls back to keeping primary video & first audio stream when language filters match 0 tracks
+    (e.g., `und`-tagged files) so videos are never accidentally muted.
+    """
+    pol = normalize_track_policy(policy if policy is not None else get_track_policy())
+    if not pol.get("enabled") or not isinstance(profile, dict):
+        return [], ""
+
+    streams = extract_picker_streams(profile)
+    if not streams:
+        return [], ""
+
+    v_streams = [s for s in streams if s["type"] == "video"]
+    a_streams = [s for s in streams if s["type"] == "audio"]
+    s_streams = [s for s in streams if s["type"] == "subtitle"]
+    if not v_streams:
+        return [], ""
+
+    # 1. Video: keep primary video stream
+    chosen_v = [v_streams[0]]
+
+    # 2. Audio filtering with safe non-empty fallback
+    chosen_a = list(a_streams)
+    if pol["drop_commentary"] and len(chosen_a) > 1:
+        non_comm = [s for s in chosen_a if not _is_commentary_stream(s)]
+        if non_comm:
+            chosen_a = non_comm
+
+    a_langs = pol["audio_langs"]
+    if a_langs and a_streams:
+        if a_langs == ["none"]:
+            chosen_a = []
+        else:
+            lang_rank = {lang: i for i, lang in enumerate(a_langs)}
+            matched = [s for s in chosen_a if normalize_lang_code(s.get("lang")) in lang_rank]
+            if matched:
+                matched.sort(key=lambda s: (lang_rank[normalize_lang_code(s.get("lang"))], s["rel_index"]))
+                chosen_a = matched
+            else:
+                # Safe fallback: never silently mute an `und`/unmatched file
+                chosen_a = [chosen_a[0]] if chosen_a else [a_streams[0]]
+
+    if pol["max_audio_tracks"] > 0 and len(chosen_a) > pol["max_audio_tracks"]:
+        chosen_a = chosen_a[: pol["max_audio_tracks"]]
+
+    # Reorder default_audio_lang first if present
+    def_a = pol["default_audio_lang"]
+    if def_a and len(chosen_a) > 1:
+        for idx, s in enumerate(chosen_a):
+            if normalize_lang_code(s.get("lang")) == def_a:
+                chosen_a.insert(0, chosen_a.pop(idx))
+                break
+
+    # 3. Subtitle filtering
+    chosen_s = list(s_streams)
+    is_mp4_like = str(out_ext or "").lower() in (".mp4", ".m4v", ".mov")
+    if pol["drop_pgs_on_mp4"] and is_mp4_like:
+        chosen_s = [
+            s for s in chosen_s
+            if str(s.get("codec") or "").lower() not in _BITMAP_SUB_CODECS
+        ]
+
+    s_langs = pol["sub_langs"]
+    if s_langs and chosen_s:
+        if s_langs == ["none"]:
+            chosen_s = []
+        else:
+            s_rank = {lang: i for i, lang in enumerate(s_langs)}
+            matched_s = [s for s in chosen_s if normalize_lang_code(s.get("lang")) in s_rank]
+            if matched_s:
+                matched_s.sort(key=lambda s: (s_rank[normalize_lang_code(s.get("lang"))], s["rel_index"]))
+                chosen_s = matched_s
+            else:
+                # Only drop unmatched subs if source actually has explicit non-und language tags
+                has_tagged = any(normalize_lang_code(s.get("lang")) not in ("", "und") for s in chosen_s)
+                if has_tagged:
+                    chosen_s = []
+
+    def_s = pol["default_sub_lang"]
+    if def_s and len(chosen_s) > 1:
+        for idx, s in enumerate(chosen_s):
+            if normalize_lang_code(s.get("lang")) == def_s:
+                chosen_s.insert(0, chosen_s.pop(idx))
+                break
+
+    args: list[str] = []
+    for s in chosen_v + chosen_a + chosen_s:
+        args.extend(["-map", f"0:{int(s['index'])}"])
+
+    if def_a and chosen_a and normalize_lang_code(chosen_a[0].get("lang")) == def_a:
+        args.extend(["-disposition:a", "0", "-disposition:a:0", "default"])
+    if def_s and chosen_s and normalize_lang_code(chosen_s[0].get("lang")) == def_s:
+        args.extend(["-disposition:s", "0", "-disposition:s:0", "default"])
+
+    a_lbl = ",".join(str(s.get("lang", "UND")).lower() for s in chosen_a) or "none"
+    s_lbl = ",".join(str(s.get("lang", "UND")).lower() for s in chosen_s) or "none"
+    note = f"{len(chosen_a)}A({a_lbl}) + {len(chosen_s)}S({s_lbl})"
+    return args, note
+
+
+def format_track_policy_html(policy: Optional[dict[str, Any]] = None) -> str:
+    from bot.utils.ui_utils import html_escape
+
+    pol = normalize_track_policy(policy if policy is not None else get_track_policy())
+    state = "🟢 ON" if pol["enabled"] else "🔴 OFF"
+    a_langs = ", ".join(pol["audio_langs"]) if pol["audio_langs"] else "All"
+    s_langs = ", ".join(pol["sub_langs"]) if pol["sub_langs"] else "All"
+    max_a = str(pol["max_audio_tracks"]) if pol["max_audio_tracks"] > 0 else "Unlimited"
+    def_a = pol["default_audio_lang"] or "-"
+    def_s = pol["default_sub_lang"] or "-"
+    return (
+        "<b>🎛 Declarative Track Auto-Selector (<code>/tracks rule</code>)</b>\n\n"
+        f"• <b>Status:</b> <code>{state}</code>\n"
+        f"• <b>Audio Languages:</b> <code>{html_escape(a_langs)}</code> (Max: <code>{max_a}</code>, Default: <code>{html_escape(def_a)}</code>)\n"
+        f"• <b>Drop Commentary:</b> <code>{'ON' if pol['drop_commentary'] else 'OFF'}</code>\n"
+        f"• <b>Subtitle Languages:</b> <code>{html_escape(s_langs)}</code> (Default: <code>{html_escape(def_s)}</code>)\n"
+        f"• <b>Drop PGS/Bitmap Subs on MP4:</b> <code>{'ON' if pol['drop_pgs_on_mp4'] else 'OFF'}</code>\n\n"
+        "<i>Examples:</i>\n"
+        "<code>/tracks rule on audio=jpn,eng sub=eng,ara max_audio=2 drop_commentary=on</code>\n"
+        "<code>/tracks rule default_audio=jpn default_sub=eng</code> | <code>/tracks rule off</code> | <code>/tracks rule reset</code>"
+    )

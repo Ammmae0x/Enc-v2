@@ -265,6 +265,18 @@ def _resolve_target_size_flag(flag) -> tuple[Optional[int], Optional[str], Optio
         return None, None, f"`{exc}`"
 
 
+def _resolve_tonemap_flag(flag) -> tuple[Optional[str], Optional[str]]:
+    raw = getattr(flag, "tonemap", None) if flag is not None else None
+    if raw is None or str(raw).strip() == "":
+        return None, None
+    from bot.utils.video_filters import VALID_HDR_MODES
+
+    val = str(raw).strip().lower()
+    if val not in VALID_HDR_MODES:
+        return None, f"Unknown tonemap mode `{raw}`. Use `-tonemap auto|hable|mobius|preserve|off`."
+    return val, None
+
+
 def _attach_queue_meta(
     qid,
     *,
@@ -278,6 +290,8 @@ def _attach_queue_meta(
     priority: Optional[int] = None,
     file_unique_id: Optional[str] = None,
     height: int = 0,
+    tonemap: Optional[str] = None,
+    autocrop: Optional[bool] = None,
 ) -> None:
     if qid is None:
         return
@@ -305,6 +319,10 @@ def _attach_queue_meta(
             meta["file_unique_id"] = str(file_unique_id)
         if height and int(height) > 0:
             meta["height"] = int(height)
+        if tonemap:
+            meta["tonemap"] = str(tonemap)
+        if autocrop is not None:
+            meta["autocrop"] = bool(autocrop)
         if meta:
             _bot.queue_meta[qid] = meta
     except Exception:
@@ -1307,6 +1325,8 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                 target_size_label = None
                 spoiler_flag = None
                 wm_flag = None
+                tonemap_flag = None
+                autocrop_flag = None
                 uri = None
                 if args:
                     if not flag:
@@ -1321,6 +1341,8 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                             "-pre",
                             "-target",
                             "-pri",
+                            "-tonemap",
+                            ["-autocrop", "store_true"],
                             ["-spoiler", "store_true"],
                             ["-wm", "store_true"],
                             to_parse=args,
@@ -1357,6 +1379,15 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                         else:
                             await reply_message(message, pri_err, quote=True)
                         return False
+                    tonemap_flag, tm_err = _resolve_tonemap_flag(flag)
+                    if tm_err:
+                        if xxx:
+                            await edit_message(xxx, tm_err, force=True, min_interval=0.0)
+                        else:
+                            await reply_message(message, tm_err, quote=True)
+                        return False
+                    if getattr(flag, "autocrop", False):
+                        autocrop_flag = True
                     if getattr(flag, "spoiler", False):
                         spoiler_flag = True
                     if getattr(flag, "wm", False):
@@ -1393,6 +1424,8 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                     priority=priority_val,
                     file_unique_id=file_uid,
                     height=h_val,
+                    tonemap=tonemap_flag,
+                    autocrop=autocrop_flag,
                 )
                 queue_pos = _insert_queue_item_with_priority(
                     queue, qid, entry_val, priority_val, _bot.queue_meta

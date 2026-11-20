@@ -6,13 +6,13 @@ A Telegram bot for automated video encoding with multi-destination upload suppor
 
 ## Features
 
-- FFmpeg-based video encoding with customizable presets (automatic HW-to-SW startup fallback + automatic Out-of-Memory low-memory retry)
-- Live Telegram HTML progress cards with **12-hour completion clock** (`Ends ~03:05 PM` / `Tomorrow 01:15 AM` in `DISPLAY_TIMEZONE`), `<blockquote expandable>` technical panels, styled action buttons, and native `copy_text` buttons (`/get`, `/mget`, error traces)
+- FFmpeg-based video encoding with customizable presets, automatic HW-to-SW startup fallback, proactive container cgroup thread/memory bounds (`AUTO_CGROUP_TUNE`), automatic Out-of-Memory low-memory retry, Auto HDR10/HLG→SDR tonemapping (`HDR_MODE`, `-tonemap`), and 3-point consensus black-bar `-autocrop`
+- Live Telegram HTML progress cards with **12-hour completion clock** (`Ends ~03:05 PM` / `Tomorrow 01:15 AM` in `DISPLAY_TIMEZONE`, `/window`-aware), `<blockquote expandable>` Before→After `/diff` & technical panels, styled action buttons, and native `copy_text` buttons (`/get`, `/mget`, error traces)
 - Safe 60s requester-locked 2-step inline confirmations on destructive commands (`/clean`, `/clear all`, `/nuke`, with `-y` / `--force` override)
-- Flexible media utilities: highlight sample montage (`/sample` + adaptive post-encode `AUTO_SAMPLE`), multi-point CRF benchmark (`/crftest`), range/chapter `/trim` & `/split`, interactive `/tracks` stream picker, and persistent `/history` compression ledger
+- Flexible media utilities: highlight sample montage (`/sample` + adaptive post-encode `AUTO_SAMPLE`), multi-point CRF benchmark (`/crftest`), range/chapter `/trim` & `/split`, interactive `/tracks` stream picker + declarative `/tracks rule` auto-selector, `/diff` inspector, and persistent `/history` compression ledger
 - Multi-destination uploads: Telegram, TurboViPlay, or both (`UPLOAD_TARGETS`)
-- Smart queue & power controls: combined Queue ETA & finish clock (`/queue`, `/status`), `/top`, `/pause`, `/batch`, **Quiet Mode** (`/quiet` 60s pinned live dashboard + batch digest), `/failed` retry/inspect queue, and `DISK_MIN_FREE_GB` workspace guard + `/disk` cleanup panel
-- Tiered structured logging with live error summary and filtered `/logs` (`-t`, `-e`, `-g`, `-s`)
+- Large-queue power controls (600+ items): O(1) `file_unique_id` duplicate detection with Force Enqueue, priority lanes (`-pri high|low`), `/sortq series`, `/qfilter`, `/qbulk`, 1-step `/qundo`, per-codec EWMA ETA, `/settings` v2 (`⚡ Perf` tab + `export`/`import`), **Quiet Mode** (`/quiet` 60s pinned live dashboard + 25-job milestone & batch digests), scheduled Cairo `/digest`, persistent categorized `/failed` dead-letter queue, `/health` live telemetry card, and `DISK_MIN_FREE_GB` workspace guard + `/disk` cleanup panel
+- Tiered structured logging with 100-entry live error ring (`/logs -err`) and filtered file `/logs` (`-t`, `-e`, `-g`, `-s`)
 - AniList integration, RSS feed auto-processing, MediaInfo captioning, and custom pattern renaming
 - Persistent queue, filter, and encode ledger storage (MongoDB or local pickle fallback)
 - Download support: direct links, Telegram files, torrents (aria2/qBittorrent)
@@ -118,7 +118,12 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `FFMPEG_NICE` | int | `10` | POSIX `nice -n <val>` priority increment for FFmpeg (`0`–`19`; `0` disables; safely ignored on Windows) |
 | `INTER_JOB_COOLDOWN_SEC` | float | `0` | Optional breathing cooldown (seconds, `0`–`300`, e.g. `15`–`30` on Railway) between consecutive queued jobs |
 | `HW_SW_FALLBACK` | bool | `True` | Auto-retry with software encoder (`libx265`/`libx264`/`libsvtav1`) if HW encoder fails at startup (`0` frames) |
-| `SMART_REMUX_IF_MATCH` | bool | `False` | Opt-in: swap `-c:v` to `copy` if input matches target codec and no video filters apply |
+| `SMART_REMUX_IF_MATCH` | bool | `False` | Opt-in: swap `-c:v` to `copy` if input matches target codec, within bitrate/height ceilings, and no active video transform applies |
+| `SMART_REMUX_MAX_KBPS` | int | `2500` | Maximum source video bitrate (kbps) eligible for Smart Remux v2 (`0` disables bitrate ceiling) |
+| `SMART_REMUX_MAX_HEIGHT` | int | `1080` | Maximum source video height (px) eligible for Smart Remux v2 (`0` disables height ceiling) |
+| `AUTO_CGROUP_TUNE` | bool | `True` | Proactively cap FFmpeg `-threads`, `libx265` pools/frame-threads, and `libsvtav1` LP to real container cgroup RAM/vCPU limits |
+| `HDR_MODE` | str | `auto` | Auto HDR10/HLG → SDR tonemapping guard (`auto`, `hable`, `mobius`, `preserve`, `off`; overridable per job via `-tonemap`) |
+| `AUTO_CROP` | bool | `False` | Enable 3-point consensus black-bar auto-cropping globally (overridable per job via `-autocrop`) |
 
 ### User Management
 
@@ -146,7 +151,8 @@ All configuration is handled via environment variables. For local/VPS deployment
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `CACHE_DL` | bool | False | Cache downloads for multi-encode scenarios |
+| `CACHE_DL` | bool | False | Cache downloads ahead using disk-aware `CACHE_DL` v2 prefetcher |
+| `CACHE_DL_MAX_ITEMS` | int | 2 | Max queued items prefetched ahead when `CACHE_DL=True` (`1`–`5`; disk-aware) |
 | `DUMP_LEECH` | bool | True | Auto-dump leeched files to bot PM/log channel |
 | `DUMP_CHANNEL` | int | 0 | Channel ID for dumping leeched files |
 | `DL_STUFF` | str | None | Comma-separated links to auto-download on startup |
@@ -209,6 +215,7 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `BLOAT_GUARD` | bool | False | Abort upload & mark failed when encoded size >= `MAX_OUTPUT_RATIO` of source |
 | `MAX_OUTPUT_RATIO` | float | `0.98` | Maximum allowed output/input ratio when `BLOAT_GUARD=True` |
 | `ENCODE_WINDOW` | str | `""` | Daily active encode window in Cairo time (`HH:MM-HH:MM`, e.g. `01:00-09:00`) |
+| `DAILY_DIGEST_TIME` | str | `""` | Optional daily Cairo-time 24h digest schedule (`HH:MM`, e.g. `09:00`; configure live via `/digest`) |
 
 ### Telegram API
 

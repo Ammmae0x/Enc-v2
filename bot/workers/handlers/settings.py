@@ -1,4 +1,4 @@
-"""Interactive live `/settings` control panel (`cfg_*` callbacks) with JSON + MongoDB persistence."""
+"""Interactive live `/settings` v2 control panel (`cfg_*` callbacks) + centralized mutation & JSON export/import."""
 
 from __future__ import annotations
 
@@ -17,9 +17,13 @@ from bot.utils.ui_utils import html_escape, ui_button
 SETTINGS_FILE = ".settings.json"
 _settings_lock = threading.Lock()
 
-VALID_TABS = ("pipeline", "media", "uploads", "guards")
+VALID_TABS = ("pipeline", "media", "uploads", "guards", "perf")
 _STALL_STEPS = (0, 180, 300, 600, 900)
 _DISK_STEPS = (0.0, 1.0, 2.0, 5.0, 10.0)
+_NICE_STEPS = (0, 5, 10, 15)
+_COOLDOWN_STEPS = (0.0, 10.0, 30.0, 60.0)
+_GF_CONC_STEPS = (1, 2, 3, 4)
+_HDR_MODE_STEPS = ("auto", "hable", "mobius", "preserve", "off")
 _UPLOAD_TARGET_STEPS = (
     ["telegram"],
     ["turbo"],
@@ -27,7 +31,7 @@ _UPLOAD_TARGET_STEPS = (
 )
 
 _BOOL_KEYS: dict[str, tuple[str, str, str]] = {
-    # key -> (runtime _bot attr, display label, default conf attr)
+    # callback short key -> (canonical setting key, display label, default conf attr)
     "quiet": ("quiet_mode", "Quiet Mode", "QUIET_MODE"),
     "remux": ("smart_remux", "Smart Remux", "SMART_REMUX_IF_MATCH"),
     "hwfb": ("hw_sw_fallback", "HW→SW Fallback", "HW_SW_FALLBACK"),
@@ -36,13 +40,56 @@ _BOOL_KEYS: dict[str, tuple[str, str, str]] = {
     "spoiler": ("spoiler_mode", "Spoiler Privacy Mode", "UVS"),
     "split2g": ("auto_split_2gb", "Auto-Split >1.95 GiB", "AUTO_SPLIT_2GB"),
     "bloat": ("bloat_guard", "Size-Bloat Guard", "BLOAT_GUARD"),
+    "cachedl": ("cache_dl", "CACHE_DL Prefetch", "CACHE_DL"),
+    "uav": ("upload_as_video", "Upload as Video", "UAV"),
+    "aimd": ("getfile_adaptive", "GetFile AIMD Adaptive", "TELEGRAM_GETFILE_ADAPTIVE"),
+    "autocrop": ("auto_crop", "Auto-Crop Black Bars", "AUTO_CROP"),
 }
+
+ALLOWLISTED_SETTING_KEYS = frozenset({
+    "quiet_mode",
+    "quiet_dashboard",
+    "smart_remux",
+    "hw_sw_fallback",
+    "auto_sample",
+    "auto_sheet",
+    "spoiler_mode",
+    "auto_split_2gb",
+    "bloat_guard",
+    "stall_timeout_sec",
+    "disk_min_free_gb",
+    "upload_targets",
+    "cache_dl",
+    "upload_as_video",
+    "ffmpeg_nice",
+    "inter_job_cooldown_sec",
+    "getfile_concurrency",
+    "getfile_adaptive",
+    "hdr_mode",
+    "auto_crop",
+    "track_policy",
+    "digest_time",
+})
 
 
 def snapshot_runtime_settings() -> dict[str, Any]:
     """Capture current mutable runtime settings into a JSON-serializable dict."""
+    from bot.utils.track_utils import get_track_policy
+    from bot.utils.video_filters import normalize_hdr_mode
+
+    gf_conc = int(getattr(conf, "TELEGRAM_GETFILE_CONCURRENCY", 2))
+    gf_adapt = bool(getattr(conf, "TELEGRAM_GETFILE_ADAPTIVE", True))
+    try:
+        from bot.utils.tg_gate import tg_media_gate
+
+        gf_conc = int(getattr(tg_media_gate, "_getfile_concurrency", gf_conc))
+        gf_adapt = bool(getattr(tg_media_gate, "_getfile_adaptive", gf_adapt))
+    except Exception:
+        pass
+
     return {
         "quiet_mode": bool(getattr(_bot, "quiet_mode", getattr(conf, "QUIET_MODE", False))),
+        "quiet_dashboard": bool(getattr(_bot, "quiet_dashboard", getattr(conf, "QUIET_DASHBOARD", True))),
         "smart_remux": bool(getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False))),
         "hw_sw_fallback": bool(getattr(_bot, "hw_sw_fallback", getattr(conf, "HW_SW_FALLBACK", True))),
         "auto_sample": bool(getattr(_bot, "auto_sample", getattr(conf, "AUTO_SAMPLE", False))),
@@ -53,44 +100,149 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         "stall_timeout_sec": int(getattr(_bot, "stall_timeout_sec", getattr(conf, "STALL_TIMEOUT_SEC", 300))),
         "disk_min_free_gb": float(getattr(_bot, "disk_min_free_gb", getattr(conf, "DISK_MIN_FREE_GB", 2.0))),
         "upload_targets": list(getattr(conf, "UPLOAD_TARGETS", ["telegram"]) or ["telegram"]),
+        "cache_dl": bool(getattr(conf, "CACHE_DL", False)),
+        "upload_as_video": bool(getattr(conf, "UAV", False)),
+        "ffmpeg_nice": int(getattr(_bot, "ffmpeg_nice", getattr(conf, "FFMPEG_NICE", 10))),
+        "inter_job_cooldown_sec": float(
+            getattr(_bot, "inter_job_cooldown_sec", getattr(conf, "INTER_JOB_COOLDOWN_SEC", 0.0))
+        ),
+        "getfile_concurrency": max(1, min(8, gf_conc)),
+        "getfile_adaptive": gf_adapt,
+        "hdr_mode": normalize_hdr_mode(getattr(_bot, "hdr_mode", getattr(conf, "HDR_MODE", "auto"))),
+        "auto_crop": bool(getattr(_bot, "auto_crop", getattr(conf, "AUTO_CROP", False))),
+        "track_policy": get_track_policy(),
+        "digest_time": str(getattr(_bot, "digest_time", getattr(conf, "DAILY_DIGEST_TIME", "")) or "").strip(),
     }
 
 
-def apply_settings_dict(raw: dict[str, Any]) -> None:
-    """Apply persisted settings dictionary onto live `_bot` / `conf` state."""
-    if not isinstance(raw, dict):
-        return
-    for attr in (
+def update_runtime_setting(
+    key: str,
+    value: Any,
+    *,
+    persist: bool = True,
+    settings_path: Optional[str] = None,
+) -> Any:
+    """Centralized, validated live runtime setting mutator shared by `/settings` and CLI commands."""
+    k = str(key or "").strip()
+    if k not in ALLOWLISTED_SETTING_KEYS:
+        raise ValueError(f"Unsupported setting key: {k}")
+
+    applied: Any = value
+    if k in (
         "quiet_mode",
+        "quiet_dashboard",
         "smart_remux",
         "hw_sw_fallback",
         "auto_sample",
         "auto_sheet",
-        "spoiler_mode",
         "auto_split_2gb",
         "bloat_guard",
+        "auto_crop",
     ):
-        if attr in raw:
-            setattr(_bot, attr, bool(raw[attr]))
-    if "spoiler_mode" in raw:
-        conf.UVS = bool(raw["spoiler_mode"])
-    if "stall_timeout_sec" in raw:
+        applied = bool(value)
+        setattr(_bot, k, applied)
+    elif k == "spoiler_mode":
+        applied = bool(value)
+        _bot.spoiler_mode = applied
+        conf.UVS = applied
+    elif k == "cache_dl":
+        applied = bool(value)
+        conf.CACHE_DL = applied
+    elif k == "upload_as_video":
+        applied = bool(value)
+        conf.UAV = applied
+    elif k == "stall_timeout_sec":
+        applied = max(0, min(86400, int(value)))
+        _bot.stall_timeout_sec = applied
+        conf.STALL_TIMEOUT_SEC = applied
+    elif k == "disk_min_free_gb":
+        applied = max(0.0, min(1000.0, float(value)))
+        _bot.disk_min_free_gb = applied
+        conf.DISK_MIN_FREE_GB = applied
+    elif k == "ffmpeg_nice":
+        applied = max(0, min(19, int(value)))
+        _bot.ffmpeg_nice = applied
+        conf.FFMPEG_NICE = applied
+    elif k == "inter_job_cooldown_sec":
+        applied = max(0.0, min(300.0, float(value)))
+        _bot.inter_job_cooldown_sec = applied
+        conf.INTER_JOB_COOLDOWN_SEC = applied
+    elif k == "getfile_concurrency":
+        applied = max(1, min(8, int(value)))
+        conf.TELEGRAM_GETFILE_CONCURRENCY = applied
         try:
-            _bot.stall_timeout_sec = max(0, int(raw["stall_timeout_sec"]))
-        except (TypeError, ValueError):
+            from bot.utils.tg_gate import tg_media_gate
+
+            tg_media_gate.configure(getfile_concurrency=applied)
+        except Exception:
             pass
-    if "disk_min_free_gb" in raw:
+    elif k == "getfile_adaptive":
+        applied = bool(value)
+        conf.TELEGRAM_GETFILE_ADAPTIVE = applied
         try:
-            val = max(0.0, float(raw["disk_min_free_gb"]))
-            _bot.disk_min_free_gb = val
-            conf.DISK_MIN_FREE_GB = val
-        except (TypeError, ValueError):
+            from bot.utils.tg_gate import tg_media_gate
+
+            tg_media_gate.configure(getfile_adaptive=applied)
+        except Exception:
             pass
-    if "upload_targets" in raw and isinstance(raw["upload_targets"], list):
-        valid = [t for t in raw["upload_targets"] if t in ("telegram", "turbo")]
-        if valid:
-            conf.UPLOAD_TARGETS = valid
-            conf.UPLOAD_MODE = "both" if set(valid) == {"telegram", "turbo"} else valid[0]
+    elif k == "hdr_mode":
+        from bot.utils.video_filters import normalize_hdr_mode
+
+        applied = normalize_hdr_mode(value)
+        _bot.hdr_mode = applied
+        conf.HDR_MODE = applied
+    elif k == "upload_targets":
+        if not isinstance(value, (list, tuple)):
+            raise ValueError("upload_targets must be a list of destinations.")
+        valid: list[str] = []
+        for t in value:
+            tl = str(t).strip().lower()
+            if tl in ("telegram", "turbo") and tl not in valid:
+                valid.append(tl)
+        if not valid:
+            raise ValueError("upload_targets must include at least one of 'telegram' or 'turbo'.")
+        applied = valid
+        conf.UPLOAD_TARGETS = list(valid)
+        conf.UPLOAD_MODE = "both" if set(valid) == {"telegram", "turbo"} else valid[0]
+    elif k == "track_policy":
+        from bot.utils.track_utils import set_track_policy
+
+        applied = set_track_policy(value if isinstance(value, dict) else {})
+    elif k == "digest_time":
+        raw_dt = str(value or "").strip()
+        if raw_dt and raw_dt.lower() not in ("off", "none"):
+            from bot.workers.auto.schedule import parse_digest_time
+
+            h, m = parse_digest_time(raw_dt)
+            applied = f"{h:02d}:{m:02d}"
+        else:
+            applied = ""
+        _bot.digest_time = applied
+
+    if persist:
+        save_settings_store(path=settings_path)
+    return applied
+
+
+def apply_settings_dict(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Apply allowlisted settings from `raw` onto live `_bot` / `conf` state.
+
+    Returns `(applied_keys, ignored_keys)`.
+    """
+    if not isinstance(raw, dict):
+        return [], []
+    applied: list[str] = []
+    ignored: list[str] = []
+    for k, v in raw.items():
+        if k not in ALLOWLISTED_SETTING_KEYS:
+            ignored.append(str(k))
+            continue
+        try:
+            update_runtime_setting(k, v, persist=False)
+            applied.append(k)
+        except Exception:
+            ignored.append(str(k))
+    return applied, ignored
 
 
 def save_settings_store(path: Optional[str] = None) -> dict[str, Any]:
@@ -130,7 +282,7 @@ def _badge(val: bool) -> str:
 
 
 def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
-    """Render tabbed HTML settings dashboard and compact inline button keyboard."""
+    """Render 5-tab HTML settings v2 dashboard and compact inline button keyboard."""
     active_tab = tab if tab in VALID_TABS else "pipeline"
     snap = snapshot_runtime_settings()
 
@@ -139,8 +291,9 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
         ("media", "🎬 Media"),
         ("uploads", "📤 Uploads"),
         ("guards", "🛡 Guards"),
+        ("perf", "⚡ Perf"),
     ]
-    tab_row = [
+    tab_btns = [
         ui_button(
             f"• {lbl} •" if t == active_tab else lbl,
             data=f"cfg_tab_{t}",
@@ -148,8 +301,8 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
         )
         for t, lbl in tab_labels
     ]
-    # Split 4 tabs into 2x2 rows for clean mobile readability
-    buttons: list[list[Any]] = [tab_row[:2], tab_row[2:]]
+    # Clean 3 + 2 tab layout for mobile screens
+    buttons: list[list[Any]] = [tab_btns[:3], tab_btns[3:]]
 
     if active_tab == "pipeline":
         from bot.utils.watermark_utils import load_watermark_config
@@ -199,7 +352,7 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
             ui_button(f"Auto-Split 2GB: {'ON' if snap['auto_split_2gb'] else 'OFF'}", data="cfg_tog_split2g_uploads", style="success" if snap["auto_split_2gb"] else "default"),
             ui_button(f"Targets: {tgt_str}", data="cfg_stp_targets_uploads", style="primary"),
         ])
-    else:
+    elif active_tab == "guards":
         stall_s = snap["stall_timeout_sec"]
         stall_lbl = "OFF" if stall_s <= 0 else f"{stall_s // 60}m"
         disk_gb = snap["disk_min_free_gb"]
@@ -218,17 +371,116 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
             ui_button(f"Stall: {stall_lbl} ↻", data="cfg_stp_stall_guards", style="primary"),
             ui_button(f"Disk: {disk_lbl} ↻", data="cfg_stp_disk_guards", style="primary"),
         ])
+    else:
+        nice_v = snap["ffmpeg_nice"]
+        cd_v = snap["inter_job_cooldown_sec"]
+        cd_lbl = "0s" if cd_v <= 0 else f"{int(round(cd_v))}s"
+        gf_c = snap["getfile_concurrency"]
+        hdr_m = snap["hdr_mode"]
+        html = (
+            "<b>⚡ Live Control Panel — Performance &amp; Video Intelligence</b>\n\n"
+            f"• <b>CACHE_DL Prefetch:</b> <code>{_badge(snap['cache_dl'])}</code> | "
+            f"<b>Upload as Video:</b> <code>{_badge(snap['upload_as_video'])}</code>\n"
+            f"• <b>FFmpeg Nice:</b> <code>{nice_v}</code> | "
+            f"<b>Inter-Job Cooldown:</b> <code>{cd_lbl}</code>\n"
+            f"• <b>GetFile Conc:</b> <code>{gf_c}</code> | "
+            f"<b>AIMD Adaptive:</b> <code>{_badge(snap['getfile_adaptive'])}</code>\n"
+            f"• <b>HDR→SDR Mode:</b> <code>{html_escape(hdr_m)}</code> | "
+            f"<b>Auto-Crop:</b> <code>{_badge(snap['auto_crop'])}</code>\n\n"
+            "<i>Use <code>/settings export</code> or <code>/settings import &lt;json&gt;</code> for backup/restore.</i>"
+        )
+        buttons.append([
+            ui_button(f"CACHE_DL: {'ON' if snap['cache_dl'] else 'OFF'}", data="cfg_tog_cachedl_perf", style="success" if snap["cache_dl"] else "default"),
+            ui_button(f"As Video: {'ON' if snap['upload_as_video'] else 'OFF'}", data="cfg_tog_uav_perf", style="success" if snap["upload_as_video"] else "default"),
+        ])
+        buttons.append([
+            ui_button(f"Nice: {nice_v} ↻", data="cfg_stp_nice_perf", style="primary"),
+            ui_button(f"Cooldown: {cd_lbl} ↻", data="cfg_stp_cooldown_perf", style="primary"),
+        ])
+        buttons.append([
+            ui_button(f"GetFile: {gf_c} ↻", data="cfg_stp_gfconc_perf", style="primary"),
+            ui_button(f"AIMD: {'ON' if snap['getfile_adaptive'] else 'OFF'}", data="cfg_tog_aimd_perf", style="success" if snap["getfile_adaptive"] else "default"),
+        ])
+        buttons.append([
+            ui_button(f"HDR: {hdr_m} ↻", data="cfg_stp_hdr_perf", style="primary"),
+            ui_button(f"Auto-Crop: {'ON' if snap['auto_crop'] else 'OFF'}", data="cfg_tog_autocrop_perf", style="success" if snap["auto_crop"] else "default"),
+        ])
 
     buttons.append([ui_button("✖️ Close", data="cfg_close", style="danger")])
     return html, buttons
 
 
 async def settings_cmd(event, args, client=None):
-    """Open interactive `/settings` live control panel (owner-only)."""
+    """Open interactive `/settings` v2 live control panel, or `export` / `import <json>` (owner-only)."""
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
-    req_tab = str(args or "").strip().lower()
-    tab = req_tab if req_tab in VALID_TABS else "pipeline"
+
+    raw = str(args or "").strip()
+    parts = raw.split(maxsplit=1)
+    sub = parts[0].lower() if parts else ""
+
+    if sub == "export":
+        snap = snapshot_runtime_settings()
+        payload = json.dumps(snap, indent=2, sort_keys=True)
+        return await reply_message(
+            event,
+            f"<b>📦 Runtime Settings Export</b>\n<pre><code>{html_escape(payload)}</code></pre>\n"
+            f"<i>Restore with <code>/settings import &lt;json&gt;</code>.</i>",
+            quote=True,
+            parse_mode="html",
+            disable_preview=True,
+        )
+
+    if sub == "import":
+        json_text = parts[1].strip() if len(parts) > 1 else ""
+        if not json_text and getattr(event, "is_reply", False):
+            try:
+                rep = await event.get_reply_message()
+                json_text = str(getattr(rep, "raw_text", None) or getattr(rep, "text", None) or "").strip()
+            except Exception:
+                json_text = ""
+        # Strip optional markdown code fences
+        if json_text.startswith("```") and json_text.endswith("```"):
+            inner = json_text[3:-3].strip()
+            if inner.lower().startswith("json"):
+                inner = inner[4:].strip()
+            json_text = inner
+        if not json_text:
+            return await reply_message(
+                event,
+                "<b>Usage:</b> <code>/settings import &lt;json&gt;</code> (or reply to a JSON export).",
+                quote=True,
+                parse_mode="html",
+            )
+        try:
+            parsed = json.loads(json_text)
+        except json.JSONDecodeError as exc:
+            return await reply_message(
+                event,
+                f"<b>⚠️ Invalid JSON:</b> <code>{html_escape(str(exc))}</code>",
+                quote=True,
+                parse_mode="html",
+            )
+        if not isinstance(parsed, dict):
+            return await reply_message(
+                event,
+                "<b>⚠️ Settings import expects a JSON object (<code>{...}</code>).</b>",
+                quote=True,
+                parse_mode="html",
+            )
+        applied, ignored = apply_settings_dict(parsed)
+        if applied:
+            save_settings_store()
+        ign_txt = f"\n• <b>Ignored:</b> <code>{html_escape(', '.join(ignored[:10]))}</code>" if ignored else ""
+        return await reply_message(
+            event,
+            f"<b>✅ Imported <code>{len(applied)}</code> setting(s)</b>\n"
+            f"• <b>Applied:</b> <code>{html_escape(', '.join(applied) or 'none')}</code>{ign_txt}",
+            quote=True,
+            parse_mode="html",
+        )
+
+    tab = sub if sub in VALID_TABS else "pipeline"
     html, buttons = render_settings_panel(tab)
     return await reply_message(
         event,
@@ -240,7 +492,9 @@ async def settings_cmd(event, args, client=None):
     )
 
 
-def handle_settings_callback_action(data: str, *, settings_path: Optional[str] = None) -> tuple[str, Optional[str], Optional[list[list[Any]]]]:
+def handle_settings_callback_action(
+    data: str, *, settings_path: Optional[str] = None
+) -> tuple[str, Optional[str], Optional[list[list[Any]]]]:
     """Pure synchronous state transition for `cfg_*` callbacks.
 
     Returns `(toast_text, updated_html_or_None, updated_buttons_or_None)`.
@@ -282,12 +536,9 @@ def handle_settings_callback_action(data: str, *, settings_path: Optional[str] =
         spec = _BOOL_KEYS.get(key)
         if not spec:
             return "Unknown setting.", None, None
-        attr, label, conf_attr = spec
-        new_val = not bool(getattr(_bot, attr, getattr(conf, conf_attr, False)))
-        setattr(_bot, attr, new_val)
-        if attr == "spoiler_mode":
-            conf.UVS = new_val
-        save_settings_store(path=settings_path)
+        canon_key, label, _ = spec
+        cur_val = bool(snapshot_runtime_settings().get(canon_key, False))
+        new_val = update_runtime_setting(canon_key, not cur_val, persist=True, settings_path=settings_path)
         html, btns = render_settings_panel(tab)
         return f"{label}: {'ON' if new_val else 'OFF'}", html, btns
 
@@ -296,47 +547,83 @@ def handle_settings_callback_action(data: str, *, settings_path: Optional[str] =
         parts = rest.rsplit("_", 1)
         key = parts[0]
         tab = parts[1] if len(parts) == 2 and parts[1] in VALID_TABS else "guards"
+        snap = snapshot_runtime_settings()
 
         if key == "stall":
-            cur = int(getattr(_bot, "stall_timeout_sec", 300))
+            cur = int(snap["stall_timeout_sec"])
             try:
                 nxt = _STALL_STEPS[(_STALL_STEPS.index(cur) + 1) % len(_STALL_STEPS)]
             except ValueError:
                 nxt = 300
-            _bot.stall_timeout_sec = nxt
-            save_settings_store(path=settings_path)
+            update_runtime_setting("stall_timeout_sec", nxt, persist=True, settings_path=settings_path)
             html, btns = render_settings_panel(tab)
             lbl = "OFF" if nxt <= 0 else f"{nxt // 60}m"
             return f"Stall timeout: {lbl}", html, btns
 
         if key == "disk":
-            cur = float(getattr(_bot, "disk_min_free_gb", getattr(conf, "DISK_MIN_FREE_GB", 2.0)))
-            idx = 0
+            cur = float(snap["disk_min_free_gb"])
+            idx = 2
             for i, step in enumerate(_DISK_STEPS):
                 if abs(step - cur) < 0.05:
                     idx = (i + 1) % len(_DISK_STEPS)
                     break
-            else:
-                idx = 2
             nxt = _DISK_STEPS[idx]
-            _bot.disk_min_free_gb = nxt
-            conf.DISK_MIN_FREE_GB = nxt
-            save_settings_store(path=settings_path)
+            update_runtime_setting("disk_min_free_gb", nxt, persist=True, settings_path=settings_path)
             html, btns = render_settings_panel(tab)
             lbl = "OFF" if nxt <= 0 else f"{nxt:g} GB"
             return f"Disk guard: {lbl}", html, btns
 
         if key == "targets":
-            cur_t = list(getattr(conf, "UPLOAD_TARGETS", ["telegram"]) or ["telegram"])
+            cur_t = list(snap["upload_targets"])
             try:
                 nxt_t = _UPLOAD_TARGET_STEPS[(_UPLOAD_TARGET_STEPS.index(cur_t) + 1) % len(_UPLOAD_TARGET_STEPS)]
             except ValueError:
                 nxt_t = ["telegram"]
-            conf.UPLOAD_TARGETS = list(nxt_t)
-            conf.UPLOAD_MODE = "both" if set(nxt_t) == {"telegram", "turbo"} else nxt_t[0]
-            save_settings_store(path=settings_path)
+            update_runtime_setting("upload_targets", list(nxt_t), persist=True, settings_path=settings_path)
             html, btns = render_settings_panel(tab)
             return f"Targets: {', '.join(nxt_t)}", html, btns
+
+        if key == "nice":
+            cur = int(snap["ffmpeg_nice"])
+            try:
+                nxt = _NICE_STEPS[(_NICE_STEPS.index(cur) + 1) % len(_NICE_STEPS)]
+            except ValueError:
+                nxt = 10
+            update_runtime_setting("ffmpeg_nice", nxt, persist=True, settings_path=settings_path)
+            html, btns = render_settings_panel(tab)
+            return f"FFmpeg Nice: {nxt}", html, btns
+
+        if key == "cooldown":
+            cur = float(snap["inter_job_cooldown_sec"])
+            idx = 0
+            for i, step in enumerate(_COOLDOWN_STEPS):
+                if abs(step - cur) < 0.5:
+                    idx = (i + 1) % len(_COOLDOWN_STEPS)
+                    break
+            nxt = _COOLDOWN_STEPS[idx]
+            update_runtime_setting("inter_job_cooldown_sec", nxt, persist=True, settings_path=settings_path)
+            html, btns = render_settings_panel(tab)
+            return f"Inter-job cooldown: {int(nxt)}s", html, btns
+
+        if key == "gfconc":
+            cur = int(snap["getfile_concurrency"])
+            try:
+                nxt = _GF_CONC_STEPS[(_GF_CONC_STEPS.index(cur) + 1) % len(_GF_CONC_STEPS)]
+            except ValueError:
+                nxt = 2
+            update_runtime_setting("getfile_concurrency", nxt, persist=True, settings_path=settings_path)
+            html, btns = render_settings_panel(tab)
+            return f"GetFile Concurrency: {nxt}", html, btns
+
+        if key == "hdr":
+            cur = str(snap["hdr_mode"])
+            try:
+                nxt = _HDR_MODE_STEPS[(_HDR_MODE_STEPS.index(cur) + 1) % len(_HDR_MODE_STEPS)]
+            except ValueError:
+                nxt = "auto"
+            update_runtime_setting("hdr_mode", nxt, persist=True, settings_path=settings_path)
+            html, btns = render_settings_panel(tab)
+            return f"HDR Mode: {nxt}", html, btns
 
     return "Unknown setting action.", None, None
 

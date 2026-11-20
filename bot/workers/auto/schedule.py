@@ -315,3 +315,171 @@ def init_encode_window_on_startup(path: Optional[str] = None) -> None:
         configure_encode_window(spec, persist=False, path=store_path)
     except Exception as exc:
         LOGS.warning(f"[EncodeWindow] Failed to restore window '{spec}': {exc}")
+
+
+# ======================================================================
+# P30: Scheduled Cairo Daily Digest (`/digest HH:MM|off|now`)
+# ======================================================================
+
+_DIGEST_JOB_ID = "daily_cairo_digest"
+_DIGEST_TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
+
+
+def parse_digest_time(spec: str) -> tuple[int, int]:
+    """Parse `HH:MM` (24-hour Cairo time) into `(hour, minute)`."""
+    m = _DIGEST_TIME_RE.match(str(spec or "").strip())
+    if not m:
+        raise ValueError("Expected HH:MM in 24-hour Cairo time (e.g. 09:00 or 22:30).")
+    h, mn = int(m.group(1)), int(m.group(2))
+    if not (0 <= h <= 23 and 0 <= mn <= 59):
+        raise ValueError("Hours must be 00-23 and minutes 00-59.")
+    return h, mn
+
+
+def build_daily_digest_html(*, now_ts: Optional[float] = None) -> str:
+    """Build 24h Cairo daily compression, queue ETA, and container health digest card."""
+    import time as _time
+    from bot.utils.bot_utils import get_readable_file_size, hbs
+    from bot.utils.history_utils import ensure_history_dict
+    from bot.utils.telemetry import collect_health_snapshot
+    from bot.utils.ui_utils import html_escape
+
+    ref_now = _time.time() if now_ts is None else float(now_ts)
+    cutoff = ref_now - 86400.0
+    hist = ensure_history_dict()
+    recent_24h = [
+        r for r in (hist.get("records") or [])
+        if isinstance(r, dict) and float(r.get("timestamp") or 0.0) >= cutoff
+    ]
+
+    jobs_24h = len(recent_24h)
+    in_24h = sum(max(0, int(r.get("input_bytes") or 0)) for r in recent_24h)
+    out_24h = sum(max(0, int(r.get("output_bytes") or 0)) for r in recent_24h)
+    saved_24h = max(0, in_24h - out_24h)
+    saved_pct = ((in_24h - out_24h) / in_24h) * 100.0 if in_24h > 0 else 0.0
+    med_24h = sum(max(0.0, float(r.get("media_seconds") or 0.0)) for r in recent_24h)
+    enc_24h = sum(max(0.0, float(r.get("encode_seconds") or 0.0)) for r in recent_24h)
+    avg_spd = f"{med_24h / enc_24h:.2f}x" if (med_24h > 0 and enc_24h > 0) else "N/A"
+
+    snap = collect_health_snapshot()
+    mem = snap["memory"]
+    disk = snap["disk"]
+    q = snap["queue"]
+    tp = (snap.get("media") or {}).get("throughput") or {}
+
+    tz = get_display_tz()
+    now_lbl = datetime.fromtimestamp(ref_now, tz=tz).strftime("%Y-%m-%d %I:%M %p")
+    q_pref = "~" if q["approx"] else ""
+    q_line = (
+        f"{q['count']} job(s) · ETA {q_pref}{q['eta_str']} (~{q['finish_clock']})"
+        if q["count"] > 0
+        else "Empty (Idle)"
+    )
+
+    lines = [
+        f"<b>🗞 Daily Cairo Encode Digest</b> (<code>{html_escape(now_lbl)}</code>)",
+        "",
+        "<b>📊 Last 24 Hours:</b>",
+        f"• <b>Completed:</b> <code>{jobs_24h}</code> job(s) | <b>Avg Speed:</b> <code>{avg_spd}</code>",
+        f"• <b>Volume:</b> <code>{html_escape(hbs(in_24h) or '0 B')} → {html_escape(hbs(out_24h) or '0 B')}</code>",
+        f"• <b>Space Saved:</b> <code>{html_escape(hbs(saved_24h) or '0 B')}</code> (<code>{saved_pct:.1f}%</code>)",
+        "",
+        "<b>🩺 Live Queue &amp; Container Health:</b>",
+        f"• <b>Queue:</b> <code>{html_escape(q_line)}</code>",
+        f"• <b>Failed Dead-Letter:</b> <code>{snap['failed_count']}</code> | <b>Warn/Err Ring:</b> <code>{snap['error_ring_count']}</code>",
+        f"• <b>RAM:</b> <code>{mem['pct']:.1f}%</code> ({html_escape(get_readable_file_size(mem['used_bytes']))}/{html_escape(get_readable_file_size(mem['limit_bytes']))}) | "
+        f"<b>Free Disk:</b> <code>{html_escape(get_readable_file_size(disk['free_bytes']))}</code>",
+        f"• <b>Throughput:</b> ↓ <code>{float(tp.get('rolling_dl_mbps', 0.0)):.2f} MB/s</code> | ↑ <code>{float(tp.get('rolling_ul_mbps', 0.0)):.2f} MB/s</code>",
+    ]
+    return "\n".join(lines)
+
+
+async def send_daily_digest() -> bool:
+    """Deliver scheduled daily Cairo digest to LOG_CHANNEL or primary OWNER."""
+    from bot import tele
+    from bot.utils.tg_gate import tg_gate
+
+    target_chat = int(getattr(conf, "LOG_CHANNEL", 0) or 0)
+    if not target_chat:
+        try:
+            target_chat = int(str(conf.OWNER).split()[0])
+        except Exception:
+            return False
+    html = build_daily_digest_html()
+    try:
+        await tg_gate.execute(
+            tele.send_message,
+            target_chat,
+            html,
+            parse_mode="html",
+            max_retries=1,
+            max_wait=5.0,
+            raise_on_flood=False,
+        )
+        return True
+    except Exception as exc:
+        LOGS.warning(f"[DailyDigest] Delivery failed: {exc}")
+        return False
+
+
+def configure_daily_digest(spec: str, *, persist: bool = True) -> dict[str, Any]:
+    """Schedule daily Cairo digest at `HH:MM` on `window_scheduler`."""
+    h, m = parse_digest_time(spec)
+    tz = get_display_tz()
+    if not window_scheduler.running:
+        window_scheduler.configure(timezone=tz)
+    window_scheduler.add_job(
+        send_daily_digest,
+        trigger=CronTrigger(hour=h, minute=m, timezone=tz),
+        id=_DIGEST_JOB_ID,
+        name="DailyCairoDigest",
+        misfire_grace_time=120,
+        max_instances=1,
+        replace_existing=True,
+    )
+    _ensure_window_scheduler_started()
+    hhmm = f"{h:02d}:{m:02d}"
+    _bot.digest_time = hhmm
+    if persist:
+        from bot.workers.handlers.settings import update_runtime_setting
+
+        update_runtime_setting("digest_time", hhmm, persist=True)
+    return {"enabled": True, "time_24h": hhmm, "time_12h": format_window_12h((h, m)), "timezone": str(tz)}
+
+
+def disable_daily_digest(*, persist: bool = True) -> bool:
+    had = bool(getattr(_bot, "digest_time", ""))
+    try:
+        window_scheduler.remove_job(_DIGEST_JOB_ID)
+        had = True
+    except Exception:
+        pass
+    _bot.digest_time = ""
+    if persist:
+        from bot.workers.handlers.settings import update_runtime_setting
+
+        update_runtime_setting("digest_time", "", persist=True)
+    return had
+
+
+def get_daily_digest_status() -> dict[str, Any]:
+    tz = get_display_tz()
+    spec = str(getattr(_bot, "digest_time", "") or "").strip()
+    if spec:
+        try:
+            h, m = parse_digest_time(spec)
+            return {"enabled": True, "time_24h": f"{h:02d}:{m:02d}", "time_12h": format_window_12h((h, m)), "timezone": str(tz)}
+        except ValueError:
+            pass
+    return {"enabled": False, "time_24h": "", "time_12h": "", "timezone": str(tz)}
+
+
+def init_daily_digest_on_startup() -> None:
+    spec = str(getattr(_bot, "digest_time", "") or getattr(conf, "DAILY_DIGEST_TIME", "") or "").strip()
+    if not spec or spec.lower() in ("off", "none"):
+        return
+    try:
+        configure_daily_digest(spec, persist=False)
+        LOGS.info(f"[DailyDigest] Scheduled daily Cairo digest at {spec}")
+    except Exception as exc:
+        LOGS.warning(f"[DailyDigest] Failed to restore schedule '{spec}': {exc}")

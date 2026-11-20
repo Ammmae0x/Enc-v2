@@ -19,12 +19,14 @@ import aiohttp
 
 from bot import LOGS
 from bot.config import conf
+from bot.utils.http_pool import get_http_session
 
 TURBO_API_BASE = "https://api.turboviplay.com"
 _MAX_RETRIES = 3
 _CONNECT_TIMEOUT_S = 30
 _SOCK_READ_TIMEOUT_S = 120
 _READ_TIMEOUT_S = 3600  # Large files may take substantial time to stream
+_CHUNK_SIZE = 1024 * 1024  # 1 MiB async streaming chunk reads
 
 
 @dataclass
@@ -154,20 +156,20 @@ async def get_turbo_upload_server(
         sock_read=20,
     )
     try:
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(endpoint, params=params) as resp:
-                if resp.status != 200:
-                    LOGS.warning(f"[turbo] Failed to get upload server (HTTP {resp.status})")
-                    return None
-
-                data = await resp.json(content_type=None)
-                if isinstance(data, dict):
-                    result = data.get("result") or data.get("server") or data.get("upload_server")
-                    if result:
-                        return str(result).strip()
-                    if "url" in data:
-                        return str(data["url"]).strip()
+        session = await get_http_session()
+        async with session.get(endpoint, params=params, timeout=timeout) as resp:
+            if resp.status != 200:
+                LOGS.warning(f"[turbo] Failed to get upload server (HTTP {resp.status})")
                 return None
+
+            data = await resp.json(content_type=None)
+            if isinstance(data, dict):
+                result = data.get("result") or data.get("server") or data.get("upload_server")
+                if result:
+                    return str(result).strip()
+                if "url" in data:
+                    return str(data["url"]).strip()
+            return None
     except Exception as exc:
         LOGS.warning(f"[turbo] Error during upload server discovery: {exc}")
         return None
@@ -281,7 +283,7 @@ async def upload_to_turbo_direct(
                 sock_read=_SOCK_READ_TIMEOUT_S,
             )
             async with aiofiles.open(filepath, "rb") as af:
-                async def _iter_file_chunks(chunk_size: int = 1024 * 1024):
+                async def _iter_file_chunks(chunk_size: int = _CHUNK_SIZE):
                     while True:
                         if _is_cancelled():
                             raise asyncio.CancelledError("Turbo upload cancelled")
@@ -290,19 +292,19 @@ async def upload_to_turbo_direct(
                             break
                         yield chunk
 
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    form = aiohttp.FormData()
-                    form.add_field("keyapi", conf.TURBO_API_KEY)
-                    if target_folder:
-                        form.add_field("folder_id", str(target_folder))
-                    form.add_field(
-                        "file",
-                        _iter_file_chunks(),
-                        filename=filename,
-                        content_type="application/octet-stream",
-                    )
+                session = await get_http_session()
+                form = aiohttp.FormData()
+                form.add_field("keyapi", conf.TURBO_API_KEY)
+                if target_folder:
+                    form.add_field("folder_id", str(target_folder))
+                form.add_field(
+                    "file",
+                    _iter_file_chunks(),
+                    filename=filename,
+                    content_type="application/octet-stream",
+                )
 
-                    async with session.post(upload_server_url, data=form) as resp:
+                async with session.post(upload_server_url, data=form, timeout=timeout) as resp:
                         is_retryable_status = resp.status in (408, 429) or resp.status >= 500
                         retry_delay = min(2 ** attempt * 2, 10)
                         if resp.status == 429:

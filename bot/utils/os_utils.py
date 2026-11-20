@@ -643,8 +643,19 @@ def safe_join_under(base_dir, candidate) -> str:
 
 
 async def get_stream_duration(file):
-    if not Path(file).is_file():
+    if not file or not Path(file).is_file():
         return 0
+    if getattr(enshell, "__module__", None) == __name__:
+        try:
+            from bot.utils.media_profile import probe_media_profile
+
+            prof = await probe_media_profile(str(file))
+            if isinstance(prof, dict):
+                p_dur = _parse_positive_float(prof.get("duration"))
+                if p_dur > 0:
+                    return round(p_dur)
+        except Exception:
+            pass
     result = 0
     try:
         out = await enshell([
@@ -987,19 +998,30 @@ async def get_stream_info(file):
     a_lang = ""
     s_lang = ""
     try:
-        if not Path(file).is_file():
+        if not file or not Path(file).is_file():
             return None, None
-        if Path(file + ".aria2").is_file():
+        if Path(str(file) + ".aria2").is_file():
             return None, None
-        out = await enshell([
-            "ffprobe",
-            "-hide_banner",
-            "-show_streams",
-            "-print_format",
-            "json",
-            str(file),
-        ])
-        details = json.loads(out[1])
+        details = None
+        if getattr(enshell, "__module__", None) == __name__:
+            try:
+                from bot.utils.media_profile import probe_media_profile
+
+                prof = await probe_media_profile(str(file))
+                if isinstance(prof, dict) and isinstance(prof.get("streams"), list) and prof["streams"]:
+                    details = {"streams": prof["streams"]}
+            except Exception:
+                details = None
+        if details is None:
+            out = await enshell([
+                "ffprobe",
+                "-hide_banner",
+                "-show_streams",
+                "-print_format",
+                "json",
+                str(file),
+            ])
+            details = json.loads(out[1])
         for stream in details["streams"]:
             stream["index"]
             try:

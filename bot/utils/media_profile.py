@@ -83,7 +83,13 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
     height = 0
     vcodec: Optional[str] = None
     pix_fmt: Optional[str] = None
+    color_primaries: Optional[str] = None
+    color_space: Optional[str] = None
     color_transfer: Optional[str] = None
+    bit_depth: int = 0
+    r_frame_rate: Optional[str] = None
+    fps: float = 0.0
+    vbitrate_bps: float = 0.0
     video_streams: list[dict[str, Any]] = []
     audio_streams: list[dict[str, Any]] = []
     subtitle_streams: list[dict[str, Any]] = []
@@ -124,11 +130,50 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
         primary_video = fallback_video
         video_streams.append(fallback_video)
 
+    def _parse_fps_fraction(val: Any) -> float:
+        raw = str(val or "").strip()
+        if not raw or raw in ("0/0", "N/A"):
+            return 0.0
+        if "/" in raw:
+            try:
+                num, den = raw.split("/", 1)
+                n_f, d_f = float(num), float(den)
+                if d_f > 0 and n_f > 0:
+                    res = n_f / d_f
+                    return round(res, 3) if math.isfinite(res) else 0.0
+            except (TypeError, ValueError):
+                return 0.0
+        return round(_parse_pos_float(raw), 3)
+
+    def _infer_bit_depth(vstream: dict[str, Any]) -> int:
+        try:
+            bprs = int(vstream.get("bits_per_raw_sample") or 0)
+            if bprs > 0:
+                return bprs
+        except (TypeError, ValueError):
+            pass
+        pf = str(vstream.get("pix_fmt") or "").lower()
+        if any(tok in pf for tok in ("12le", "12be", "p12", "12")):
+            return 12
+        if any(tok in pf for tok in ("10le", "10be", "p10", "10")):
+            return 10
+        if pf:
+            return 8
+        return 0
+
     rotation = 0
     if primary_video is not None:
         vcodec = primary_video.get("codec_name")
         pix_fmt = primary_video.get("pix_fmt")
+        color_primaries = primary_video.get("color_primaries")
+        color_space = primary_video.get("color_space")
         color_transfer = primary_video.get("color_transfer")
+        bit_depth = _infer_bit_depth(primary_video)
+        r_frame_rate = primary_video.get("r_frame_rate") or primary_video.get("avg_frame_rate")
+        fps = _parse_fps_fraction(primary_video.get("avg_frame_rate")) or _parse_fps_fraction(
+            primary_video.get("r_frame_rate")
+        )
+        vbitrate_bps = _parse_pos_float(primary_video.get("bit_rate"))
         try:
             w = int(primary_video.get("width") or 0)
             h = int(primary_video.get("height") or 0)
@@ -152,6 +197,34 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
                         rotation = 0
         if width > 0 and height > 0 and (abs(rotation) % 180) == 90:
             width, height = height, width
+
+    def _norm_track_list(raw_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out_tracks: list[dict[str, Any]] = []
+        for rel_i, st in enumerate(raw_list):
+            tags = st.get("tags") if isinstance(st.get("tags"), dict) else {}
+            disp = st.get("disposition") if isinstance(st.get("disposition"), dict) else {}
+            lang = str(tags.get("language") or tags.get("LANGUAGE") or "und").strip().lower() or "und"
+            title = str(tags.get("title") or tags.get("TITLE") or "").strip()
+            out_tracks.append({
+                "index": int(st.get("index") if st.get("index") is not None else rel_i),
+                "rel_index": rel_i,
+                "codec_name": str(st.get("codec_name") or "").lower(),
+                "language": lang,
+                "title": title,
+                "channels": int(st.get("channels") or 0),
+                "bit_rate": _parse_pos_float(st.get("bit_rate")),
+                "disposition": {
+                    "default": bool(disp.get("default")),
+                    "forced": bool(disp.get("forced")),
+                    "comment": bool(disp.get("comment")),
+                    "hearing_impaired": bool(disp.get("hearing_impaired")),
+                    "visual_impaired": bool(disp.get("visual_impaired")),
+                },
+            })
+        return out_tracks
+
+    audio_tracks = _norm_track_list(audio_streams)
+    subtitle_tracks = _norm_track_list(subtitle_streams)
 
     chapters: list[dict[str, Any]] = []
     for idx, ch in enumerate(raw_chapters, start=1):
@@ -177,14 +250,23 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
         "duration": float(duration),
         "width": int(width),
         "height": int(height),
+        "rotation": int(rotation),
         "vcodec": vcodec,
         "pix_fmt": pix_fmt,
+        "bit_depth": int(bit_depth),
+        "color_primaries": color_primaries,
+        "color_space": color_space,
         "color_transfer": color_transfer,
+        "r_frame_rate": r_frame_rate,
+        "fps": float(fps),
+        "vbitrate_bps": float(vbitrate_bps),
         "has_video": bool(video_streams),
         "has_audio": bool(audio_streams),
         "video_streams": video_streams,
         "audio_streams": audio_streams,
         "subtitle_streams": subtitle_streams,
+        "audio_tracks": audio_tracks,
+        "subtitle_tracks": subtitle_tracks,
         "chapters": chapters,
         "size_bytes": int(size_bytes),
         "bitrate_bps": float(bitrate_bps),

@@ -443,18 +443,179 @@ def _codec_family(codec_name: str) -> Optional[str]:
     return None
 
 
+def _parse_scale_dim_bound(expr: str) -> Optional[int]:
+    """Extract numeric upper-bound pixel dimension from simple FFmpeg scale exprs, or None if auto/unbounded."""
+    s = str(expr or "").strip().strip("'\"")
+    if not s:
+        return None
+    if re.fullmatch(r"-\d+", s):
+        return None  # aspect-preserving auto dimension (-1, -2, -4)
+    if re.fullmatch(r"\d+", s):
+        val = int(s)
+        return val if val > 0 else None
+    m_min = re.fullmatch(r"min\(\s*(\d+)\s*,\s*i[wh]\s*\)|min\(\s*i[wh]\s*,\s*(\d+)\s*\)", s, flags=re.IGNORECASE)
+    if m_min:
+        num = m_min.group(1) or m_min.group(2)
+        return int(num) if num and int(num) > 0 else None
+    return -1  # unrecognized complex expression -> treat as active transform
+
+
+def _parse_vf_for_smart_remux(vf_str: str, src_w: int, src_h: int) -> tuple[bool, Optional[int]]:
+    """Return `(is_noop, target_height)` if `-vf` only contains no-op scale filters for `(src_w, src_h)`."""
+    raw = str(vf_str or "").strip()
+    if not raw:
+        return True, None
+    # Reject complex filtergraph syntax (semicolons, pad labels)
+    if ";" in raw or "[" in raw or "]" in raw:
+        return False, None
+
+    # Split top-level commas (outside parentheses/quotes)
+    parts: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    quote: Optional[str] = None
+    for ch in raw:
+        if quote:
+            cur.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            cur.append(ch)
+        elif ch == "(":
+            depth += 1
+            cur.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            cur.append(ch)
+        elif ch == "," and depth == 0:
+            seg = "".join(cur).strip()
+            if seg:
+                parts.append(seg)
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        parts.append(tail)
+
+    target_h_bound: Optional[int] = None
+    for part in parts:
+        m = re.match(r"^scale=(.+)$", part, flags=re.IGNORECASE)
+        if not m:
+            return False, None  # Non-scale filter (crop, watermark, tonemap, etc.) requires encode
+        body = m.group(1).strip()
+        # Split top-level ':' inside scale=...
+        opts: list[str] = []
+        buf: list[str] = []
+        d2 = 0
+        q2: Optional[str] = None
+        for ch in body:
+            if q2:
+                buf.append(ch)
+                if ch == q2:
+                    q2 = None
+                continue
+            if ch in ("'", '"'):
+                q2 = ch
+                buf.append(ch)
+            elif ch == "(":
+                d2 += 1
+                buf.append(ch)
+            elif ch == ")":
+                d2 = max(0, d2 - 1)
+                buf.append(ch)
+            elif ch == ":" and d2 == 0:
+                opts.append("".join(buf).strip())
+                buf = []
+            else:
+                buf.append(ch)
+        if buf:
+            opts.append("".join(buf).strip())
+
+        w_expr = h_expr = None
+        pos_idx = 0
+        for opt in opts:
+            if "=" in opt:
+                k, v = opt.split("=", 1)
+                kl = k.strip().lower()
+                if kl in ("w", "width"):
+                    w_expr = v.strip()
+                elif kl in ("h", "height"):
+                    h_expr = v.strip()
+                elif kl in ("flags", "force_original_aspect_ratio", "force_divisible_by"):
+                    continue
+                else:
+                    return False, None
+            else:
+                if pos_idx == 0:
+                    w_expr = opt
+                elif pos_idx == 1:
+                    h_expr = opt
+                pos_idx += 1
+
+        w_bound = _parse_scale_dim_bound(w_expr) if w_expr is not None else None
+        h_bound = _parse_scale_dim_bound(h_expr) if h_expr is not None else None
+        if w_bound == -1 or h_bound == -1:
+            return False, None
+        # Need known source dimensions to confirm scale is truly a no-op
+        if src_w <= 0 or src_h <= 0:
+            return False, None
+        if w_bound is not None and src_w > w_bound:
+            return False, h_bound
+        if h_bound is not None and src_h > h_bound:
+            return False, h_bound
+        # For fixed explicit `scale=-2:1080` (not `min()`), require source matches target height
+        # (unless height is already <= target via min() or <= target_height ceiling — no-op check:
+        # upscaling e.g. 480p -> 1080p is NOT a no-op if user explicitly asked for scale=-2:1080 without min())
+        is_min_h = bool(h_expr and "min(" in str(h_expr).lower())
+        is_min_w = bool(w_expr and "min(" in str(w_expr).lower())
+        if h_bound is not None and not is_min_h and src_h < h_bound:
+            return False, h_bound
+        if w_bound is not None and not is_min_w and src_w < w_bound:
+            return False, h_bound
+        if h_bound is not None:
+            target_h_bound = h_bound if target_h_bound is None else min(target_h_bound, h_bound)
+        elif w_bound is not None:
+            inferred_h = int(round(w_bound * 9.0 / 16.0))
+            target_h_bound = inferred_h if target_h_bound is None else min(target_h_bound, inferred_h)
+
+    return True, target_h_bound
+
+
 def maybe_prepare_smart_remux(
     cmd: Any,
     src_meta: Optional[dict[str, Any]],
+    *,
+    max_kbps: Optional[int] = None,
+    max_height: Optional[int] = None,
 ) -> tuple[Any, bool, str]:
-    """If source video codec matches target encoder and no video filters apply, swap to `-c:v copy`."""
+    """Smart Remux v2: swap to `-c:v copy` when codec matches, bitrate/height are within ceiling,
+    and no active visual transform (crop/watermark/tonemap/scale-down) is required."""
     if not src_meta:
         return cmd, False, ""
 
     is_list = isinstance(cmd, (list, tuple))
     tokens = _cmd_tokens(cmd)
-    if any(t.lower() in ("-vf", "-filter:v", "-filter_complex", "-s", "-r", "-aspect") for t in tokens):
+    if any(t.lower() in ("-filter_complex", "-s", "-r", "-aspect") for t in tokens):
         return cmd, False, ""
+
+    src_w = int(src_meta.get("width") or 0)
+    src_h = int(src_meta.get("height") or 0)
+    src_bps = float(src_meta.get("vbitrate_bps") or src_meta.get("bitrate_bps") or 0.0)
+    src_kbps = src_bps / 1000.0 if src_bps > 0 else 0.0
+
+    scale_target_h: Optional[int] = None
+    strip_vf = False
+    for idx, tok in enumerate(tokens):
+        if tok.lower() in ("-vf", "-filter:v") and idx + 1 < len(tokens):
+            is_noop, scale_h = _parse_vf_for_smart_remux(tokens[idx + 1], src_w, src_h)
+            if not is_noop:
+                return cmd, False, ""
+            strip_vf = True
+            if scale_h is not None:
+                scale_target_h = scale_h if scale_target_h is None else min(scale_target_h, scale_h)
 
     target_codec = None
     for idx, tok in enumerate(tokens):
@@ -470,6 +631,24 @@ def maybe_prepare_smart_remux(
     if not target_fam or not src_fam or target_fam != src_fam:
         return cmd, False, ""
 
+    eff_max_kbps = (
+        int(max_kbps)
+        if max_kbps is not None
+        else int(getattr(_bot, "smart_remux_max_kbps", getattr(conf, "SMART_REMUX_MAX_KBPS", 2500)) or 0)
+    )
+    eff_max_h = (
+        int(max_height)
+        if max_height is not None
+        else int(getattr(_bot, "smart_remux_max_height", getattr(conf, "SMART_REMUX_MAX_HEIGHT", 1080)) or 0)
+    )
+    if scale_target_h is not None and scale_target_h > 0:
+        eff_max_h = min(eff_max_h, scale_target_h) if eff_max_h > 0 else scale_target_h
+
+    if eff_max_kbps > 0 and src_kbps > 0 and src_kbps > eff_max_kbps:
+        return cmd, False, ""
+    if eff_max_h > 0 and src_h > 0 and src_h > eff_max_h:
+        return cmd, False, ""
+
     rewritten: list[str] = []
     i = 0
     while i < len(tokens):
@@ -480,13 +659,21 @@ def maybe_prepare_smart_remux(
             rewritten.extend([tok, "copy"])
             i += 2
             continue
+        if strip_vf and low in ("-vf", "-filter:v"):
+            i += 2 if nxt is not None else 1
+            continue
         if low in _VIDEO_ENC_STRIP_PAIR_FLAGS:
             i += 2 if nxt is not None else 1
             continue
         rewritten.append(tok)
         i += 1
 
-    note = f"{src_meta.get('vcodec')} -> copy"
+    meta_bits = [str(src_meta.get("vcodec"))]
+    if src_h > 0:
+        meta_bits.append(f"{src_h}p")
+    if src_kbps > 0:
+        meta_bits.append(f"{int(round(src_kbps))}kbps")
+    note = f"{' '.join(meta_bits)} -> copy"
     if is_list:
         return rewritten, True, note
     return " ".join(shlex.quote(t) for t in rewritten), True, note

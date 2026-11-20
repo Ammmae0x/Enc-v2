@@ -1482,6 +1482,13 @@ async def thing():
             dl = download.path if download else dl
             using_cached_self = bool(download is not None and dl and getattr(download, "path", None) == dl)
             used_prefetch = download is None
+            if used_prefetch and queue_id is not None and dl:
+                try:
+                    from bot.workers.downloaders.dl_helpers import prefetch_manager
+
+                    prefetch_manager.claim_ready(queue_id, dl)
+                except Exception:
+                    pass
             rslt = await get_cached(dl, sender, sender_id_num, msg_t, op)
             if msg_r:
                 try:

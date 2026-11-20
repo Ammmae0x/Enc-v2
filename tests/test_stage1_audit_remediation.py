@@ -860,30 +860,40 @@ async def test_t14_window_disk_overlap_and_cli_settings_watermark_persistence(tm
 
     sfile = str(tmp_path / ".settings.json")
     ev = MagicMock(sender_id=123456789)
-    with (
-        patch.object(settings, "SETTINGS_FILE", sfile),
-        patch("bot.utils.db_utils.save2db2", AsyncMock()),
-        patch.object(media_tools, "user_is_owner", return_value=True),
-        patch.object(media_tools, "user_is_allowed", return_value=True),
-        patch.object(media_tools, "reply_message", AsyncMock()),
-        patch.object(manage, "user_is_owner", return_value=True),
-        patch.object(manage, "reply_message", AsyncMock()),
-    ):
-        await media_tools.quiet_cmd(ev, "on", None)
-        await media_tools.sample_cmd(ev, "-auto on", None)
-        await media_tools.sheet_cmd(ev, "-auto on", None)
-        await manage.discap(ev, "smart_remux on", None)
+    orig_qm = getattr(_bot, "quiet_mode", False)
+    orig_as = getattr(_bot, "auto_sample", False)
+    orig_ash = getattr(_bot, "auto_sheet", False)
+    orig_sr = getattr(_bot, "smart_remux", False)
+    try:
+        with (
+            patch.object(settings, "SETTINGS_FILE", sfile),
+            patch("bot.utils.db_utils.save2db2", AsyncMock()),
+            patch.object(media_tools, "user_is_owner", return_value=True),
+            patch.object(media_tools, "user_is_allowed", return_value=True),
+            patch.object(media_tools, "reply_message", AsyncMock()),
+            patch.object(manage, "user_is_owner", return_value=True),
+            patch.object(manage, "reply_message", AsyncMock()),
+        ):
+            await media_tools.quiet_cmd(ev, "on", None)
+            await media_tools.sample_cmd(ev, "-auto on", None)
+            await media_tools.sheet_cmd(ev, "-auto on", None)
+            await manage.discap(ev, "smart_remux on", None)
 
-        _bot.quiet_mode = False
-        _bot.auto_sample = False
-        _bot.auto_sheet = False
-        _bot.smart_remux = False
-        settings.init_settings_on_startup(path=sfile)
+            _bot.quiet_mode = False
+            _bot.auto_sample = False
+            _bot.auto_sheet = False
+            _bot.smart_remux = False
+            settings.init_settings_on_startup(path=sfile)
 
-        assert _bot.quiet_mode is True
-        assert _bot.auto_sample is True
-        assert _bot.auto_sheet is True
-        assert _bot.smart_remux is True
+            assert _bot.quiet_mode is True
+            assert _bot.auto_sample is True
+            assert _bot.auto_sheet is True
+            assert _bot.smart_remux is True
+    finally:
+        _bot.quiet_mode = orig_qm
+        _bot.auto_sample = orig_as
+        _bot.auto_sheet = orig_ash
+        _bot.smart_remux = orig_sr
 
     wm_file = str(tmp_path / ".watermark.json")
     logo_path = tmp_path / "wm_logo.png"

@@ -1,4 +1,8 @@
+from collections import OrderedDict
+import copy
+import json
 import string
+import time as _time
 from datetime import datetime
 
 import aiohttp
@@ -7,6 +11,8 @@ import country_converter as coco
 import flag
 import humanize
 import pycountry
+
+from bot.utils.http_pool import get_http_session
 
 from bot import (
     _bot,
@@ -135,20 +141,64 @@ query ($id: Int, $mediaId: Int, $notYetAired: Boolean) {
 """
 
 
+_ANI_CACHE_MAX = 1000
+_ANI_CACHE_TTL_S = 6.0 * 3600.0  # 6-hour TTL
+_ANI_CACHE: "OrderedDict[tuple[str, str], tuple[float, object]]" = OrderedDict()
+_ANI_CACHE_HITS = 0
+_ANI_CACHE_MISSES = 0
+
+
+def clear_ani_cache() -> None:
+    global _ANI_CACHE_HITS, _ANI_CACHE_MISSES
+    _ANI_CACHE.clear()
+    _ANI_CACHE_HITS = 0
+    _ANI_CACHE_MISSES = 0
+
+
+def get_ani_cache_stats() -> dict:
+    return {
+        "entries": len(_ANI_CACHE),
+        "max_entries": _ANI_CACHE_MAX,
+        "ttl_seconds": _ANI_CACHE_TTL_S,
+        "hits": _ANI_CACHE_HITS,
+        "misses": _ANI_CACHE_MISSES,
+    }
+
+
 async def get_ani_info(title=None, query=anime_query, var=None):
+    global _ANI_CACHE_HITS, _ANI_CACHE_MISSES
     try:
         variables = var or {"search": title, "type": "ANIME"}
+        cache_key = (str(query), json.dumps(variables, sort_keys=True, default=str))
+        now = _time.monotonic()
+        cached = _ANI_CACHE.get(cache_key)
+        if cached is not None:
+            exp_ts, payload = cached
+            if exp_ts > now:
+                _ANI_CACHE.move_to_end(cache_key)
+                _ANI_CACHE_HITS += 1
+                return copy.deepcopy(payload)
+            _ANI_CACHE.pop(cache_key, None)
+
+        _ANI_CACHE_MISSES += 1
         timeout = aiohttp.ClientTimeout(total=15)
-        async with aiohttp.ClientSession(timeout=timeout) as requests:
-            async with requests.post(url, json={"query": query, "variables": variables}) as result:
-                if result.status != 200:
-                    return None
-                data = await result.json()
-                if var:
-                    return data
-                if isinstance(data, dict) and "data" in data and isinstance(data["data"], dict):
-                    return data["data"].get("Media")
+        session = await get_http_session()
+        async with session.post(url, json={"query": query, "variables": variables}, timeout=timeout) as result:
+            if result.status != 200:
                 return None
+            data = await result.json()
+            if var:
+                out_val = data
+            elif isinstance(data, dict) and "data" in data and isinstance(data["data"], dict):
+                out_val = data["data"].get("Media")
+            else:
+                out_val = None
+            if out_val is not None:
+                _ANI_CACHE[cache_key] = (now + _ANI_CACHE_TTL_S, copy.deepcopy(out_val))
+                _ANI_CACHE.move_to_end(cache_key)
+                while len(_ANI_CACHE) > _ANI_CACHE_MAX:
+                    _ANI_CACHE.popitem(last=False)
+            return out_val
     except Exception:
         return None
 

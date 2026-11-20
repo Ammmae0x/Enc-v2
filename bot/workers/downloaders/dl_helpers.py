@@ -1,9 +1,12 @@
+from collections import OrderedDict
+import hashlib
 import json
+import shutil
 import uuid
 
 from pyrogram import errors as pyro_errors
 
-from bot import asyncio, math, os, pyro, qb_lock, qbClient, queue_lock, time
+from bot import LOGS, asyncio, math, os, pyro, qb_lock, qbClient, queue_lock, time
 from bot.config import _bot, conf
 from bot.utils.bot_utils import (
     Qbit_c,
@@ -33,6 +36,169 @@ _progress_editing: bool = False
 _last_message_edits: dict = {}
 _MAX_LAST_EDIT_ENTRIES: int = 500
 _editing_messages: set = set()
+
+
+class PrefetchManager:
+    """Disk-budget-aware lookahead prefetch manager (CACHE_DL v2) keyed by queue_id.
+
+    Stages prefetches into `downloads/.prefetch/{qid_hex}.{tok}.part` and atomically promotes
+    verified downloads to `downloads/.prefetch/{qid_hex}.ready` (or directly into `dl` when claimed),
+    preserving up to `CACHE_DL_MAX_ITEMS` completed files across `/move` or `/sortq` reordering.
+    """
+
+    def __init__(self) -> None:
+        self.ready: "OrderedDict[object, dict]" = OrderedDict()
+        self.in_flight: dict[object, asyncio.Task] = {}
+        self.stage_paths: dict[object, str] = {}
+
+    @staticmethod
+    def _qid_hex(target_qid, fallback: str = "") -> str:
+        return hashlib.sha1(str(target_qid if target_qid is not None else fallback).encode("utf-8", errors="ignore")).hexdigest()[:12]
+
+    @classmethod
+    def part_path(cls, dl: str, target_qid, run_token: str) -> str:
+        base_dir = os.path.dirname(os.path.abspath(dl)) or os.path.abspath("downloads")
+        pref_dir = os.path.join(base_dir, ".prefetch")
+        qid_hex = cls._qid_hex(target_qid, dl)
+        return os.path.join(pref_dir, f"{qid_hex}.{run_token[:8]}.part")
+
+    @classmethod
+    def ready_path(cls, dl: str, target_qid) -> str:
+        base_dir = os.path.dirname(os.path.abspath(dl)) or os.path.abspath("downloads")
+        pref_dir = os.path.join(base_dir, ".prefetch")
+        qid_hex = cls._qid_hex(target_qid, dl)
+        return os.path.join(pref_dir, f"{qid_hex}.ready")
+
+    @staticmethod
+    def max_items() -> int:
+        val = getattr(_bot, "cache_dl_max_items", getattr(conf, "CACHE_DL_MAX_ITEMS", 2))
+        try:
+            return max(1, min(5, int(val or 2)))
+        except (TypeError, ValueError):
+            return 2
+
+    @staticmethod
+    def compute_usable_budget_bytes(active_est_output_bytes: int = 0, path: str = ".") -> int:
+        """Compute `usable = free_bytes - (DISK_MIN_FREE_GB + 2.0) * GiB - active_est_output_bytes`."""
+        try:
+            usage = shutil.disk_usage(path)
+            free_bytes = int(usage.free)
+        except OSError:
+            return 0
+        min_free_gb = float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
+        reserve = int((min_free_gb + 2.0) * (1024 ** 3))
+        return max(0, free_bytes - reserve - max(0, int(active_est_output_bytes or 0)))
+
+    def has_disk_budget(
+        self,
+        est_file_bytes: int = 0,
+        *,
+        active_est_output_bytes: int = 0,
+        path: str = ".",
+    ) -> bool:
+        usable = self.compute_usable_budget_bytes(
+            active_est_output_bytes=active_est_output_bytes, path=path
+        )
+        need = int(est_file_bytes) if (est_file_bytes and est_file_bytes > 0) else (512 * 1024 * 1024)
+        return usable >= need
+
+    def prune_missing(self) -> None:
+        for qid in list(self.ready.keys()):
+            rp = self.ready[qid].get("ready_path")
+            if not rp or not os.path.isfile(rp) or os.path.getsize(rp) <= 0:
+                self.ready.pop(qid, None)
+        for qid, t in list(self.in_flight.items()):
+            if t is None or t.done():
+                self.in_flight.pop(qid, None)
+
+    def has_ready(self, qid) -> bool:
+        self.prune_missing()
+        return qid in self.ready
+
+    def is_in_flight(self, qid) -> bool:
+        t = self.in_flight.get(qid)
+        return bool(t is not None and not t.done())
+
+    def has_any_in_flight(self) -> bool:
+        self.prune_missing()
+        return bool(self.in_flight)
+
+    def register_ready(self, qid, ready_p: str, dl_p: str, size_bytes: int) -> None:
+        self.ready[qid] = {
+            "ready_path": ready_p,
+            "dl_path": dl_p,
+            "size_bytes": int(size_bytes),
+            "completed_at": time.time(),
+        }
+        self.ready.move_to_end(qid)
+        self._evict_excess()
+
+    def _evict_excess(self) -> None:
+        cap = self.max_items()
+        while len(self.ready) > cap:
+            old_qid, info = self.ready.popitem(last=False)
+            rp = info.get("ready_path")
+            if rp:
+                s_remove(rp)
+            LOGS.debug(f"[PrefetchManager] Evicted oldest ready prefetch for qid={old_qid}")
+
+    def claim_ready(self, qid, target_dl: str) -> str | None:
+        """Atomically move a completed `.ready` prefetch into `target_dl` when job starts."""
+        self.prune_missing()
+        info = self.ready.pop(qid, None)
+        if not info:
+            return None
+        rp = info.get("ready_path")
+        if not rp or not os.path.isfile(rp):
+            return None
+        os.makedirs(os.path.dirname(os.path.abspath(target_dl)) or ".", exist_ok=True)
+        if os.path.abspath(rp) != os.path.abspath(target_dl):
+            os.replace(rp, target_dl)
+        return target_dl
+
+    def discard(self, target_qid=None, *, force: bool = False) -> bool:
+        acted = False
+        if force or target_qid is None:
+            for qid, info in list(self.ready.items()):
+                rp = info.get("ready_path")
+                if rp:
+                    s_remove(rp)
+                    acted = True
+            self.ready.clear()
+            for qid, t in list(self.in_flight.items()):
+                if t is not None and not t.done():
+                    t.cancel()
+                    acted = True
+            self.in_flight.clear()
+            self.stage_paths.clear()
+            return acted
+
+        info = self.ready.pop(target_qid, None)
+        if info:
+            rp = info.get("ready_path")
+            if rp:
+                s_remove(rp)
+            acted = True
+        t = self.in_flight.pop(target_qid, None)
+        if t is not None and not t.done():
+            t.cancel()
+            acted = True
+        self.stage_paths.pop(target_qid, None)
+        return acted
+
+    def get_status(self) -> dict:
+        self.prune_missing()
+        return {
+            "ready_count": len(self.ready),
+            "ready_qids": list(self.ready.keys()),
+            "ready_bytes": sum(int(v.get("size_bytes") or 0) for v in self.ready.values()),
+            "in_flight_count": len(self.in_flight),
+            "max_items": self.max_items(),
+            "usable_budget_bytes": self.compute_usable_budget_bytes(),
+        }
+
+
+prefetch_manager = PrefetchManager()
 
 
 def clean_aria_dl(download):
@@ -105,31 +271,30 @@ async def get_files_from_torrent(hash, tag=None, qb=None):
 
 def _prefetch_stage_path(dl: str, target_qid, run_token: str) -> str:
     """Build an isolated staging path under `<dl_dir>/.prefetch/` that never collides with foreground `.temp`."""
-    import hashlib
-
-    base_dir = os.path.dirname(os.path.abspath(dl)) or os.path.abspath("downloads")
-    pref_dir = os.path.join(base_dir, ".prefetch")
-    qid_hex = hashlib.sha1(str(target_qid or dl).encode("utf-8", errors="ignore")).hexdigest()[:12]
-    return os.path.join(pref_dir, f"{qid_hex}.{run_token[:8]}.part")
+    return PrefetchManager.part_path(dl, target_qid, run_token)
 
 
-def cancel_prefetch(target_qid=None, *, force: bool = False) -> bool:
+def cancel_prefetch(target_qid=None, *, force: bool = False, preserve_ready: bool = False) -> bool:
     """Cancel an in-flight background prefetch task and remove orphaned cached artifacts.
 
     When `target_qid` is provided (and `force` is False), cancellation/cleanup only
-    applies if the active prefetch belongs to that queue item, leaving multi-pass
+    applies if the active/ready prefetch belongs to that queue item, leaving multi-pass
     self-cache (`_self_cached_qid`) untouched unless `force=True` or `target_qid == _self_cached_qid`.
-    Never synchronously unlinks an active in-flight staging/.temp file while `_cache_task` is running
-    (so `wzgram`'s `handle_download` never hits `FileNotFoundError` and foreground `.temp` is never touched).
+    When `preserve_ready=True`, completed `.ready` items remain cached across queue reorders (`/move`, `/sortq`).
     """
     global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _self_cached_qid
     if force or (target_qid is not None and _self_cached_qid == target_qid):
         _self_cached_qid = None
-    matches = force or target_qid is None or _cache_target_qid == target_qid
-    if not matches:
-        return False
 
     acted = False
+    if not preserve_ready:
+        if prefetch_manager.discard(target_qid=target_qid, force=force):
+            acted = True
+
+    matches = force or target_qid is None or _cache_target_qid == target_qid
+    if not matches:
+        return acted
+
     _cache_run_token = None
     task_running = _cache_task is not None and not _cache_task.done()
     if task_running:
@@ -143,14 +308,14 @@ def cancel_prefetch(target_qid=None, *, force: bool = False) -> bool:
         if stage_path:
             s_remove(stage_path, f"{stage_path}.temp")
             acted = True
-        if dl_path and (force or target_qid is not None or _cache_target_qid is not None):
+        if dl_path and not preserve_ready and (force or target_qid is not None or _cache_target_qid is not None):
             s_remove(dl_path, f"{dl_path}.temp")
             acted = True
     _cache_task = None
     _cache_target_qid = None
     _cache_dl_path = None
     _cache_stage_path = None
-    if _self_cached_qid is None:
+    if _self_cached_qid is None and not prefetch_manager.ready:
         _bot.cached = False
     return acted
 
@@ -160,20 +325,25 @@ def clear_self_cache(target_qid=None) -> None:
     global _self_cached_qid
     if target_qid is None or _self_cached_qid == target_qid:
         _self_cached_qid = None
-        if _cache_target_qid is None and not (_cache_task is not None and not _cache_task.done()):
+        if (
+            _cache_target_qid is None
+            and not (_cache_task is not None and not _cache_task.done())
+            and not prefetch_manager.ready
+        ):
             _bot.cached = False
 
 
-async def download2(dl, file, message=None, e=None, target_qid=None):
+async def download2(dl, file, message=None, e=None, target_qid=None, *, stage_as_ready: bool = False):
     global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token
     run_token = uuid.uuid4().hex
     stage_path = _prefetch_stage_path(dl, target_qid, run_token)
+    ready_target = PrefetchManager.ready_path(dl, target_qid) if (stage_as_ready and target_qid is not None) else dl
     try:
         os.makedirs(os.path.dirname(stage_path), exist_ok=True)
     except OSError:
         stage_path = dl
     try:
-        async def _run_download(my_token: str, my_stage: str):
+        async def _run_download(my_token: str, my_stage: str, my_ready: str):
             max_attempts = 2
             curr_attempt = 1
             try:
@@ -184,7 +354,7 @@ async def download2(dl, file, message=None, e=None, target_qid=None):
                     try:
                         async with tg_gate.media_download_slot(
                             is_prefetch=True,
-                            cancel_prefetch_cb=lambda qid=target_qid: cancel_prefetch(target_qid=qid),
+                            cancel_prefetch_cb=lambda qid=target_qid: cancel_prefetch(target_qid=qid, preserve_ready=True),
                         ):
                             try:
                                 dl_t0 = time.monotonic()
@@ -212,7 +382,7 @@ async def download2(dl, file, message=None, e=None, target_qid=None):
                                 s_remove(my_stage, f"{my_stage}.temp")
                                 if not tg_gate.media_gate.has_foreground_download():
                                     s_remove(f"{dl}.temp")
-                                if _cache_run_token == my_token:
+                                if _cache_run_token == my_token and not prefetch_manager.ready:
                                     _bot.cached = False
                                 raise
                         break
@@ -232,55 +402,66 @@ async def download2(dl, file, message=None, e=None, target_qid=None):
                     and os.path.isfile(actual_path)
                     and os.path.getsize(actual_path) > 0
                 ):
-                    final_path = dl
-                    if os.path.abspath(actual_path) != os.path.abspath(dl):
-                        os.makedirs(os.path.dirname(os.path.abspath(dl)) or ".", exist_ok=True)
-                        os.replace(actual_path, dl)
+                    final_path = my_ready
+                    if os.path.abspath(actual_path) != os.path.abspath(my_ready):
+                        os.makedirs(os.path.dirname(os.path.abspath(my_ready)) or ".", exist_ok=True)
+                        os.replace(actual_path, my_ready)
                     else:
                         final_path = actual_path
+                    fsize = os.path.getsize(final_path)
+                    if stage_as_ready and target_qid is not None:
+                        prefetch_manager.register_ready(target_qid, final_path, dl, fsize)
                     tg_gate.media_gate.log_download_complete(
-                        os.path.basename(final_path),
-                        os.path.getsize(final_path),
+                        os.path.basename(dl),
+                        fsize,
                         dl_elapsed,
                         dl_snap,
                     )
                     if _cache_run_token == my_token:
                         _bot.cached = True
                     return final_path
-                if _cache_run_token == my_token:
+                if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
                 s_remove(my_stage, f"{my_stage}.temp")
                 if not tg_gate.media_gate.has_foreground_download():
                     s_remove(f"{dl}.temp")
                 return None
             except asyncio.CancelledError:
-                if _cache_run_token == my_token:
+                if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
                 s_remove(my_stage, f"{my_stage}.temp")
                 if not tg_gate.media_gate.has_foreground_download():
                     s_remove(f"{dl}.temp")
                 raise
             except Exception as exc:
-                if _cache_run_token == my_token:
+                if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
                 s_remove(my_stage, f"{my_stage}.temp")
                 if not tg_gate.media_gate.has_foreground_download():
                     s_remove(f"{dl}.temp")
                 await logger(exc)
                 return None
+            finally:
+                if target_qid is not None:
+                    prefetch_manager.in_flight.pop(target_qid, None)
+                    prefetch_manager.stage_paths.pop(target_qid, None)
 
         _cache_target_qid = target_qid
         _cache_dl_path = dl
         _cache_stage_path = stage_path
         _cache_run_token = run_token
         _cache_task = track_background_task(
-            _run_download(run_token, stage_path),
+            _run_download(run_token, stage_path, ready_target),
             name=f"prefetch:{target_qid}",
         )
+        if target_qid is not None:
+            prefetch_manager.in_flight[target_qid] = _cache_task
+            prefetch_manager.stage_paths[target_qid] = stage_path
         return _cache_task
     except Exception as exc:
         if _cache_run_token == run_token:
-            _bot.cached = False
+            if not prefetch_manager.ready:
+                _bot.cached = False
             _cache_target_qid = None
             _cache_dl_path = None
             _cache_stage_path = None
@@ -399,26 +580,33 @@ async def get_torrent(url):
         return await base_get_torrent(url)
 
 
-async def cache_dl(check=False, cached=False, active_queue_id=None):
+async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_est_output_bytes: int = 0):
     global _self_cached_qid
+    prefetch_manager.prune_missing()
     if check:
         has_self = bool(
             _bot.cached and (active_queue_id is None or _self_cached_qid == active_queue_id)
+        )
+        has_ready = bool(
+            active_queue_id is not None and prefetch_manager.has_ready(active_queue_id)
         )
         has_prefetch = bool(
             ((_cache_task is not None and not _cache_task.done()) or _bot.cached)
             and (active_queue_id is None or _cache_target_qid == active_queue_id)
         )
-        return bool(has_self or has_prefetch)
+        return bool(has_self or has_ready or has_prefetch)
     if cached:
         _self_cached_qid = active_queue_id
         _bot.cached = True
         return
     if _cache_task is not None and not _cache_task.done():
         return
+    if len(prefetch_manager.ready) >= prefetch_manager.max_items():
+        return
     try:
         active_id = active_queue_id or getattr(einfo, "queue_id", None)
         target_pair = None
+        est_size_bytes = 0
         async with queue_lock:
             queue = get_queue()
             items = list(queue.items())
@@ -426,18 +614,33 @@ async def cache_dl(check=False, cached=False, active_queue_id=None):
                 candidates = [(k, val) for k, val in items if k != active_id]
             else:
                 candidates = items[1:]
+            meta_map = getattr(_bot, "queue_meta", None) or {}
             for k, val in candidates:
+                if prefetch_manager.has_ready(k) or prefetch_manager.is_in_flight(k):
+                    continue
                 try:
                     c_uri = val[2][4][1]
                 except (IndexError, KeyError, TypeError):
                     c_uri = None
                 if not c_uri:
                     target_pair = (k, val)
+                    c_meta = meta_map.get(k) if isinstance(meta_map.get(k), dict) else {}
+                    est_size_bytes = int(c_meta.get("size_bytes") or 0)
                     break
             if not target_pair:
                 return
             chat_id, msg_id = target_pair[0]
             filename, u_msg, v = target_pair[1]
+
+        if not prefetch_manager.has_disk_budget(
+            est_size_bytes, active_est_output_bytes=active_est_output_bytes
+        ):
+            LOGS.info(
+                f"[PrefetchManager] Skipping prefetch for qid={target_pair[0]}: insufficient disk budget "
+                f"(usable={hbs(prefetch_manager.compute_usable_budget_bytes(active_est_output_bytes=active_est_output_bytes)) or '0 B'})"
+            )
+            return
+
         dl = safe_join_under("downloads", filename)
         user, msg = u_msg
         if not msg:
@@ -455,15 +658,28 @@ async def cache_dl(check=False, cached=False, active_queue_id=None):
             return
         if getattr(msg, "video", None):
             file = msg.video.file_id
+            if not est_size_bytes:
+                est_size_bytes = int(getattr(msg.video, "file_size", 0) or 0)
         elif getattr(msg, "document", None):
             file = msg.document.file_id
+            if not est_size_bytes:
+                est_size_bytes = int(getattr(msg.document, "file_size", 0) or 0)
         else:
             return
-        _bot.cached = False
-        await download2(dl, file, target_qid=target_pair[0])
+        if est_size_bytes and not prefetch_manager.has_disk_budget(
+            est_size_bytes, active_est_output_bytes=active_est_output_bytes
+        ):
+            LOGS.info(
+                f"[PrefetchManager] Skipping prefetch for {filename}: file size {hbs(est_size_bytes)} exceeds disk budget."
+            )
+            return
+        if not prefetch_manager.ready:
+            _bot.cached = False
+        await download2(dl, file, target_qid=target_pair[0], stage_as_ready=True)
     except Exception as exc:
         await logger(exc)
-        _bot.cached = False
+        if not prefetch_manager.ready:
+            _bot.cached = False
 
 
 async def progress_for_pyrogram(current, total, bot, ud_type, message, start):

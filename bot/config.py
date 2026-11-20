@@ -38,6 +38,9 @@ class Config:
             self.ARIA2_PORT = config("ARIA2_PORT", default=6800, cast=int)
             self.BOT_TOKEN = config("BOT_TOKEN")
             self.CACHE_DL = config("CACHE_DL", default=False, cast=bool)
+            self.CACHE_DL_MAX_ITEMS = max(
+                1, min(5, config("CACHE_DL_MAX_ITEMS", default=2, cast=int))
+            )
             self.CAP_DECO = config("CAP_DECO", default="✧")
             self.C_LINK = config("C_LINK", default="@ANi_MiNE")
             self.CMD_SUFFIX = config("CMD_SUFFIX", default=str())
@@ -101,6 +104,12 @@ class Config:
             self.RSS_DIRECT = config("RSS_DIRECT", default=True, cast=bool)
             self.SMART_REMUX_IF_MATCH = config(
                 "SMART_REMUX_IF_MATCH", default=False, cast=bool
+            )
+            self.SMART_REMUX_MAX_KBPS = max(
+                0, config("SMART_REMUX_MAX_KBPS", default=2500, cast=int)
+            )
+            self.SMART_REMUX_MAX_HEIGHT = max(
+                0, config("SMART_REMUX_MAX_HEIGHT", default=1080, cast=int)
             )
             self.TELEGRAPH_API = config(
                 "TELEGRAPH_API", default="https://api.telegra.ph"

@@ -8,6 +8,7 @@ FFmpeg, or MTProto media transfers.
 """
 
 import asyncio
+from collections import deque
 import contextvars
 import logging
 import os
@@ -599,6 +600,73 @@ def _is_disconnect_error(exc: BaseException) -> bool:
     return False
 
 
+class RingThroughputTracker:
+    """Rolling ring-buffer transfer telemetry (last N downloads + last N uploads, rolling MB/s)."""
+
+    def __init__(self, maxlen: int = 10):
+        self.maxlen = max(1, int(maxlen))
+        self.downloads: deque = deque(maxlen=self.maxlen)
+        self.uploads: deque = deque(maxlen=self.maxlen)
+
+    def record_download(self, name: str, size_bytes: int, elapsed_s: float) -> dict[str, Any]:
+        sz = max(0, int(size_bytes or 0))
+        el = max(0.001, float(elapsed_s or 0.0))
+        mbps = (sz / (1024.0 * 1024.0)) / el
+        rec = {
+            "name": str(name or "file"),
+            "bytes": sz,
+            "elapsed_s": round(el, 2),
+            "mbps": round(mbps, 2),
+            "ts": time.time(),
+        }
+        self.downloads.append(rec)
+        return rec
+
+    def record_upload(self, name: str, size_bytes: int, elapsed_s: float) -> dict[str, Any]:
+        sz = max(0, int(size_bytes or 0))
+        el = max(0.001, float(elapsed_s or 0.0))
+        mbps = (sz / (1024.0 * 1024.0)) / el
+        rec = {
+            "name": str(name or "file"),
+            "bytes": sz,
+            "elapsed_s": round(el, 2),
+            "mbps": round(mbps, 2),
+            "ts": time.time(),
+        }
+        self.uploads.append(rec)
+        return rec
+
+    @staticmethod
+    def _rolling_mbps(entries: deque) -> float:
+        if not entries:
+            return 0.0
+        total_b = sum(int(e.get("bytes") or 0) for e in entries)
+        total_s = sum(float(e.get("elapsed_s") or 0.0) for e in entries)
+        if total_b <= 0 or total_s <= 0.0:
+            return 0.0
+        return round((total_b / (1024.0 * 1024.0)) / total_s, 2)
+
+    def rolling_dl_mbps(self) -> float:
+        return self._rolling_mbps(self.downloads)
+
+    def rolling_ul_mbps(self) -> float:
+        return self._rolling_mbps(self.uploads)
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "rolling_dl_mbps": self.rolling_dl_mbps(),
+            "rolling_ul_mbps": self.rolling_ul_mbps(),
+            "dl_samples": len(self.downloads),
+            "ul_samples": len(self.uploads),
+            "recent_downloads": list(self.downloads),
+            "recent_uploads": list(self.uploads),
+        }
+
+    def clear(self) -> None:
+        self.downloads.clear()
+        self.uploads.clear()
+
+
 class TelegramMediaGate:
     """
     Centralized concurrency & adaptive AIMD controller for Telegram Media Plane operations.
@@ -724,7 +792,7 @@ class TelegramMediaGate:
         self._fg_idle_event.set()
         self._active_prefetch_entries: Set[Tuple[Any, Optional[Callable[[], Any]]]] = set()
 
-        # Dynamic GetFile AIMD concurrency & pacing state
+        # Dynamic GetFile AIMD concurrency & pacing state (partitioned per-DC with global ceiling)
         self._effective_getfile_concurrency = self._getfile_concurrency
         self._getfile_in_flight = 0
         self._getfile_permit_event = asyncio.Event()
@@ -737,6 +805,10 @@ class TelegramMediaGate:
         self._clean_streak = 0
         self._interval_healthy_ready = False
         self._last_aimd_log_time = 0.0
+        self._dc_states: Dict[int, Dict[str, Any]] = {}
+
+        # Rolling Transfer Telemetry (last 10 downloads + last 10 uploads)
+        self.throughput = RingThroughputTracker(maxlen=10)
 
         # Transport & AIMD aggregate counters
         self._getfile_chunks_count = 0
@@ -806,11 +878,42 @@ class TelegramMediaGate:
             else:
                 sem.release()
 
-    def _sync_getfile_permit_event(self):
-        if self._getfile_in_flight < self._effective_getfile_concurrency:
+    def _get_dc_state(self, dc_id: int = 0) -> Dict[str, Any]:
+        """Return (or initialize) per-DC AIMD pacing & cooldown state."""
+        dc = int(dc_id or 0)
+        st = self._dc_states.get(dc)
+        if st is None:
+            st = {
+                "dc_id": dc,
+                "cooldown_until": 0.0,
+                "dynamic_interval": self._getfile_min_interval,
+                "effective_concurrency": self._getfile_concurrency,
+                "clean_streak": 0,
+                "interval_healthy_ready": False,
+                "last_dispatch": None,
+                "in_flight": 0,
+                "permit_event": asyncio.Event(),
+                "lock": asyncio.Lock(),
+                "floodwaits": 0,
+                "disconnects": 0,
+                "chunks": 0,
+            }
+            st["permit_event"].set()
+            self._dc_states[dc] = st
+        return st
+
+    def _sync_getfile_permit_event(self, dc_id: Optional[int] = None):
+        if self._getfile_in_flight < self._effective_getfile_concurrency and self._getfile_in_flight < self._getfile_concurrency:
             self._getfile_permit_event.set()
         else:
             self._getfile_permit_event.clear()
+        dcs = [self._dc_states[int(dc_id)]] if (dc_id is not None and int(dc_id) in self._dc_states) else list(self._dc_states.values())
+        for st in dcs:
+            eff_cap = min(self._getfile_concurrency, st["effective_concurrency"])
+            if st["in_flight"] < eff_cap and self._getfile_in_flight < self._getfile_concurrency:
+                st["permit_event"].set()
+            else:
+                st["permit_event"].clear()
 
     def configure(
         self,
@@ -839,6 +942,9 @@ class TelegramMediaGate:
             self._getfile_concurrency = new_gf
             if self._effective_getfile_concurrency == old_gf or self._effective_getfile_concurrency > new_gf:
                 self._effective_getfile_concurrency = new_gf
+            for st in self._dc_states.values():
+                if st["effective_concurrency"] == old_gf or st["effective_concurrency"] > new_gf:
+                    st["effective_concurrency"] = new_gf
             self._sync_getfile_permit_event()
             self._sync_client_getfile_semaphores(new_gf)
         if getfile_min_interval is not None:
@@ -849,11 +955,17 @@ class TelegramMediaGate:
                 self._getfile_max_interval = new_base
             if self._dynamic_interval == old_base or self._dynamic_interval < new_base:
                 self._dynamic_interval = new_base
+            for st in self._dc_states.values():
+                if st["dynamic_interval"] == old_base or st["dynamic_interval"] < new_base:
+                    st["dynamic_interval"] = new_base
         if getfile_adaptive is not None:
             self._getfile_adaptive = bool(getfile_adaptive)
             if not self._getfile_adaptive:
                 self._effective_getfile_concurrency = self._getfile_concurrency
                 self._dynamic_interval = self._getfile_min_interval
+                for st in self._dc_states.values():
+                    st["effective_concurrency"] = self._getfile_concurrency
+                    st["dynamic_interval"] = self._getfile_min_interval
                 self._sync_getfile_permit_event()
         if getfile_max_interval is not None:
             self._getfile_max_interval = max(
@@ -861,6 +973,9 @@ class TelegramMediaGate:
             )
             if self._dynamic_interval > self._getfile_max_interval:
                 self._dynamic_interval = self._getfile_max_interval
+            for st in self._dc_states.values():
+                if st["dynamic_interval"] > self._getfile_max_interval:
+                    st["dynamic_interval"] = self._getfile_max_interval
         if getfile_recovery_streak is not None:
             self._getfile_recovery_streak = max(1, min(500, int(getfile_recovery_streak)))
 
@@ -1011,11 +1126,14 @@ class TelegramMediaGate:
             finally:
                 pass
 
-    async def _sleep_until_cooldown_clear(self):
-        """Wait out any active shared GetFile cooldown without holding locks or permits."""
+    async def _sleep_until_cooldown_clear(self, dc_id: int = 0):
+        """Wait out any active GetFile cooldown for `dc_id` without holding locks or permits."""
+        dc = int(dc_id or 0)
         while True:
             now = time.monotonic()
-            rem = self._getfile_cooldown_until - now
+            st = self._get_dc_state(dc)
+            cd_until = max(st["cooldown_until"], self._getfile_cooldown_until) if dc == 0 else st["cooldown_until"]
+            rem = cd_until - now
             if rem <= 0.0:
                 return
             await asyncio.sleep(rem)
@@ -1024,53 +1142,63 @@ class TelegramMediaGate:
                 return
 
     @asynccontextmanager
-    async def getfile_slot(self):
+    async def getfile_slot(self, dc_id: int = 0):
         """
-        Acquires a dynamic upload.GetFile transmission permit and enforces
-        shared cooldown (_getfile_cooldown_until) + AIMD inter-request pacing.
-        Never holds _getfile_lock or a permit across cooldown waits.
+        Acquires a dynamic per-DC upload.GetFile transmission permit bounded by both
+        the DC's AIMD effective concurrency and the global ceiling, enforcing per-DC
+        cooldown + AIMD inter-request pacing without holding locks or permits across waits.
         """
+        dc = int(dc_id or 0)
+        st = self._get_dc_state(dc)
         holding_permit = False
         try:
             while True:
-                # 1. Wait out active shared cooldown before claiming a permit
-                await self._sleep_until_cooldown_clear()
+                # 1. Wait out active DC cooldown before claiming a permit
+                await self._sleep_until_cooldown_clear(dc)
 
-                # 2. Acquire dynamic permit bounded by _effective_getfile_concurrency
-                while self._getfile_in_flight >= self._effective_getfile_concurrency:
-                    self._getfile_permit_event.clear()
-                    await self._getfile_permit_event.wait()
-                    await self._sleep_until_cooldown_clear()
+                # 2. Acquire dynamic permit bounded by per-DC effective concurrency AND global ceiling
+                while True:
+                    dc_eff = self._effective_getfile_concurrency if dc == 0 else st["effective_concurrency"]
+                    eff_cap = min(self._getfile_concurrency, dc_eff)
+                    if st["in_flight"] < eff_cap and self._getfile_in_flight < self._getfile_concurrency:
+                        break
+                    st["permit_event"].clear()
+                    await st["permit_event"].wait()
+                    await self._sleep_until_cooldown_clear(dc)
 
                 self._getfile_in_flight += 1
+                st["in_flight"] += 1
                 holding_permit = True
                 self._sync_getfile_permit_event()
 
-                # 3. Enforce max(_getfile_cooldown_until, _last_getfile_dispatch + interval)
+                # 3. Enforce max(dc_cooldown_until, last_dispatch + interval)
                 cooldown_wait = 0.0
                 pacing_wait = 0.0
                 before_sleep = 0.0
-                async with self._getfile_lock:
+                async with st["lock"]:
                     now = time.monotonic()
-                    if self._getfile_cooldown_until > now:
-                        cooldown_wait = self._getfile_cooldown_until - now
+                    cd_until = max(st["cooldown_until"], self._getfile_cooldown_until) if dc == 0 else st["cooldown_until"]
+                    if cd_until > now:
+                        cooldown_wait = cd_until - now
                         before_sleep = now
                     else:
-                        interval = (
-                            self._dynamic_interval
-                            if self._getfile_adaptive
-                            else self._getfile_min_interval
-                        )
-                        if interval > 0.0 and self._last_getfile_dispatch is not None:
-                            pacing_target = self._last_getfile_dispatch + interval
+                        dyn_iv = self._dynamic_interval if dc == 0 else st["dynamic_interval"]
+                        interval = dyn_iv if self._getfile_adaptive else self._getfile_min_interval
+                        last_disp = self._last_getfile_dispatch if (dc == 0 and self._last_getfile_dispatch is not None) else st["last_dispatch"]
+                        if interval > 0.0 and last_disp is not None:
+                            pacing_target = last_disp + interval
                         else:
                             pacing_target = now
                         if pacing_target <= now:
-                            self._last_getfile_dispatch = now
+                            st["last_dispatch"] = now
+                            if dc == 0:
+                                self._last_getfile_dispatch = now
                             self._last_getfile_time = now
                             break
                         # Reserve staggered pacing slot and sleep outside the lock
-                        self._last_getfile_dispatch = pacing_target
+                        st["last_dispatch"] = pacing_target
+                        if dc == 0:
+                            self._last_getfile_dispatch = pacing_target
                         self._last_getfile_time = pacing_target
                         pacing_wait = pacing_target - now
                         before_sleep = now
@@ -1078,177 +1206,227 @@ class TelegramMediaGate:
                 if cooldown_wait > 0.0:
                     # Release permit before sleeping out cooldown
                     self._getfile_in_flight = max(0, self._getfile_in_flight - 1)
+                    st["in_flight"] = max(0, st["in_flight"] - 1)
                     holding_permit = False
                     self._sync_getfile_permit_event()
                     await asyncio.sleep(cooldown_wait)
                     if cooldown_wait > 0.01 and (time.monotonic() - before_sleep) < min(0.0005, cooldown_wait * 0.1):
                         self._getfile_in_flight += 1
+                        st["in_flight"] += 1
                         holding_permit = True
                         self._sync_getfile_permit_event()
-                        async with self._getfile_lock:
+                        async with st["lock"]:
                             now2 = time.monotonic()
-                            self._last_getfile_dispatch = now2
+                            st["last_dispatch"] = now2
+                            if dc == 0:
+                                self._last_getfile_dispatch = now2
                             self._last_getfile_time = now2
                         break
                     continue
 
                 if pacing_wait > 0.0:
                     await asyncio.sleep(pacing_wait)
-                    # If a sibling hit FloodWait/disconnect while we slept, release permit & honor cooldown
-                    if self._getfile_cooldown_until > time.monotonic():
+                    # If a sibling on the same DC hit FloodWait/disconnect while we slept, release permit & honor cooldown
+                    cur_cd = max(st["cooldown_until"], self._getfile_cooldown_until) if dc == 0 else st["cooldown_until"]
+                    if cur_cd > time.monotonic():
                         if pacing_wait > 0.01 and (time.monotonic() - before_sleep) < min(0.0005, pacing_wait * 0.1):
                             break
                         self._getfile_in_flight = max(0, self._getfile_in_flight - 1)
+                        st["in_flight"] = max(0, st["in_flight"] - 1)
                         holding_permit = False
                         self._sync_getfile_permit_event()
                         continue
                     break
 
             self._getfile_chunks_count += 1
+            st["chunks"] += 1
             yield
         finally:
             if holding_permit:
                 self._getfile_in_flight = max(0, self._getfile_in_flight - 1)
+                st["in_flight"] = max(0, st["in_flight"] - 1)
                 self._sync_getfile_permit_event()
 
-    def record_getfile_floodwait(self, wait_seconds: float):
-        """Apply AIMD backoff & global shared cooldown on upload.GetFile FloodWait."""
+    def record_getfile_floodwait(self, wait_seconds: float, *, dc_id: int = 0):
+        """Apply per-DC AIMD backoff & cooldown on upload.GetFile FloodWait."""
+        dc = int(dc_id or 0)
+        st = self._get_dc_state(dc)
         wait_sec = max(0.1, float(wait_seconds))
         now = time.monotonic()
         self._getfile_floodwait_count += 1
+        st["floodwaits"] += 1
         self._last_intercepted_fw_mono = now
         self.record_transport_wait(wait_sec)
 
         if not self._getfile_adaptive:
             return
 
-        old_conc = self._effective_getfile_concurrency
-        old_iv = self._dynamic_interval
+        old_conc = self._effective_getfile_concurrency if dc == 0 else st["effective_concurrency"]
+        old_iv = self._dynamic_interval if dc == 0 else st["dynamic_interval"]
         jitter = random.uniform(0.25, 0.50)
         cooldown_target = now + wait_sec + jitter
-        if cooldown_target > self._getfile_cooldown_until:
-            self._getfile_cooldown_until = cooldown_target
+        if cooldown_target > st["cooldown_until"]:
+            st["cooldown_until"] = cooldown_target
 
-        self._effective_getfile_concurrency = max(1, self._effective_getfile_concurrency - 1)
-        self._dynamic_interval = min(
+        new_conc = max(1, old_conc - 1)
+        new_iv = min(
             self._getfile_max_interval,
-            max(self._getfile_min_interval, round(self._dynamic_interval * 2.0 + 0.12, 4)),
+            max(self._getfile_min_interval, round(old_iv * 2.0 + 0.12, 4)),
         )
-        self._clean_streak = 0
-        self._interval_healthy_ready = False
+        st["effective_concurrency"] = new_conc
+        st["dynamic_interval"] = new_iv
+        st["clean_streak"] = 0
+        st["interval_healthy_ready"] = False
+
+        if dc == 0:
+            if cooldown_target > self._getfile_cooldown_until:
+                self._getfile_cooldown_until = cooldown_target
+            self._effective_getfile_concurrency = new_conc
+            self._dynamic_interval = new_iv
+            self._clean_streak = 0
+            self._interval_healthy_ready = False
         self._sync_getfile_permit_event()
 
-        state_changed = (
-            self._effective_getfile_concurrency != old_conc
-            or abs(self._dynamic_interval - old_iv) >= 1e-6
-        )
+        state_changed = new_conc != old_conc or abs(new_iv - old_iv) >= 1e-6
         if state_changed or (now - self._last_aimd_log_time) >= 2.0:
             self._last_aimd_log_time = now
+            dc_tag = f" dc={dc}" if dc else ""
             LOGS.warning(
-                f"[TelegramMediaGate] GetFile AIMD backoff (FloodWait {wait_sec:.1f}s): "
-                f"eff_conc={old_conc}->{self._effective_getfile_concurrency}, "
-                f"interval={old_iv:.3f}s->{self._dynamic_interval:.3f}s, "
-                f"cooldown={max(0.0, self._getfile_cooldown_until - now):.2f}s "
+                f"[TelegramMediaGate] GetFile AIMD backoff (FloodWait {wait_sec:.1f}s{dc_tag}): "
+                f"eff_conc={old_conc}->{new_conc}, "
+                f"interval={old_iv:.3f}s->{new_iv:.3f}s, "
+                f"cooldown={max(0.0, st['cooldown_until'] - now):.2f}s "
                 f"(floodwaits={self._getfile_floodwait_count})"
             )
 
-    def record_getfile_disconnect(self, exc: Optional[BaseException] = None):
-        """Apply AIMD backoff & global shared cooldown on upload.GetFile server disconnect."""
+    def record_getfile_disconnect(self, exc: Optional[BaseException] = None, *, dc_id: int = 0):
+        """Apply per-DC AIMD backoff & cooldown on upload.GetFile server disconnect."""
+        dc = int(dc_id or 0)
+        st = self._get_dc_state(dc)
         now = time.monotonic()
         self._getfile_disconnect_count += 1
+        st["disconnects"] += 1
         if (now - self._last_log_reset_mono) >= 0.25:
             self._connection_reset_events += 1
 
         if not self._getfile_adaptive:
             return
 
-        old_conc = self._effective_getfile_concurrency
-        old_iv = self._dynamic_interval
+        old_conc = self._effective_getfile_concurrency if dc == 0 else st["effective_concurrency"]
+        old_iv = self._dynamic_interval if dc == 0 else st["dynamic_interval"]
         cooldown_dur = random.uniform(0.75, 1.25)
         cooldown_target = now + cooldown_dur
-        if cooldown_target > self._getfile_cooldown_until:
-            self._getfile_cooldown_until = cooldown_target
+        if cooldown_target > st["cooldown_until"]:
+            st["cooldown_until"] = cooldown_target
 
-        self._effective_getfile_concurrency = 1
-        self._dynamic_interval = min(
+        new_conc = 1
+        new_iv = min(
             self._getfile_max_interval,
-            max(self._getfile_min_interval, round(self._dynamic_interval * 2.0 + 0.15, 4)),
+            max(self._getfile_min_interval, round(old_iv * 2.0 + 0.15, 4)),
         )
-        self._clean_streak = 0
-        self._interval_healthy_ready = False
+        st["effective_concurrency"] = new_conc
+        st["dynamic_interval"] = new_iv
+        st["clean_streak"] = 0
+        st["interval_healthy_ready"] = False
+
+        if dc == 0:
+            if cooldown_target > self._getfile_cooldown_until:
+                self._getfile_cooldown_until = cooldown_target
+            self._effective_getfile_concurrency = new_conc
+            self._dynamic_interval = new_iv
+            self._clean_streak = 0
+            self._interval_healthy_ready = False
         self._sync_getfile_permit_event()
 
-        state_changed = (
-            self._effective_getfile_concurrency != old_conc
-            or abs(self._dynamic_interval - old_iv) >= 1e-6
-        )
+        state_changed = new_conc != old_conc or abs(new_iv - old_iv) >= 1e-6
         if state_changed or (now - self._last_aimd_log_time) >= 2.0:
             self._last_aimd_log_time = now
             err_name = type(exc).__name__ if exc is not None else "ConnectionReset"
+            dc_tag = f" dc={dc}" if dc else ""
             LOGS.warning(
-                f"[TelegramMediaGate] GetFile AIMD backoff (disconnect {err_name}): "
-                f"eff_conc={old_conc}->{self._effective_getfile_concurrency}, "
-                f"interval={old_iv:.3f}s->{self._dynamic_interval:.3f}s, "
-                f"cooldown={max(0.0, self._getfile_cooldown_until - now):.2f}s "
+                f"[TelegramMediaGate] GetFile AIMD backoff (disconnect {err_name}{dc_tag}): "
+                f"eff_conc={old_conc}->{new_conc}, "
+                f"interval={old_iv:.3f}s->{new_iv:.3f}s, "
+                f"cooldown={max(0.0, st['cooldown_until'] - now):.2f}s "
                 f"(disconnects={self._getfile_disconnect_count})"
             )
 
-    def record_getfile_success(self):
-        """Track clean upload.GetFile calls and cautiously recover AIMD pacing & concurrency."""
+    def record_getfile_success(self, *, dc_id: int = 0):
+        """Track clean per-DC upload.GetFile calls and cautiously recover AIMD pacing & concurrency."""
         if not self._getfile_adaptive:
             return
 
-        self._clean_streak += 1
-        if self._clean_streak < self._getfile_recovery_streak:
+        dc = int(dc_id or 0)
+        st = self._get_dc_state(dc)
+        if dc == 0:
+            st["clean_streak"] = self._clean_streak + 1
+            self._clean_streak = st["clean_streak"]
+        else:
+            st["clean_streak"] += 1
+
+        if st["clean_streak"] < self._getfile_recovery_streak:
             return
 
-        self._clean_streak = 0
-        old_conc = self._effective_getfile_concurrency
-        old_iv = self._dynamic_interval
+        st["clean_streak"] = 0
+        if dc == 0:
+            self._clean_streak = 0
+
+        old_conc = self._effective_getfile_concurrency if dc == 0 else st["effective_concurrency"]
+        old_iv = self._dynamic_interval if dc == 0 else st["dynamic_interval"]
+        new_conc = old_conc
+        new_iv = old_iv
         base = self._getfile_min_interval
         healthy_threshold = max(base * 1.5, base + 0.05)
 
-        if self._dynamic_interval > base:
-            decayed = round(self._dynamic_interval * 0.85, 4)
+        if new_iv > base:
+            decayed = round(new_iv * 0.85, 4)
             if decayed <= base + 0.001:
                 decayed = base
-            self._dynamic_interval = max(base, decayed)
+            new_iv = max(base, decayed)
 
-        if self._effective_getfile_concurrency < self._getfile_concurrency:
-            if self._interval_healthy_ready:
-                self._effective_getfile_concurrency = min(
-                    self._getfile_concurrency, self._effective_getfile_concurrency + 1
-                )
-                self._interval_healthy_ready = False
-                self._sync_getfile_permit_event()
-            elif self._dynamic_interval <= healthy_threshold:
-                self._interval_healthy_ready = True
+        ready_flag = self._interval_healthy_ready if dc == 0 else st["interval_healthy_ready"]
+        if new_conc < self._getfile_concurrency:
+            if ready_flag:
+                new_conc = min(self._getfile_concurrency, new_conc + 1)
+                ready_flag = False
+            elif new_iv <= healthy_threshold:
+                ready_flag = True
         else:
-            self._interval_healthy_ready = False
+            ready_flag = False
 
-        if (
-            self._effective_getfile_concurrency != old_conc
-            or abs(self._dynamic_interval - old_iv) >= 1e-6
-        ):
+        st["effective_concurrency"] = new_conc
+        st["dynamic_interval"] = new_iv
+        st["interval_healthy_ready"] = ready_flag
+        if dc == 0:
+            self._effective_getfile_concurrency = new_conc
+            self._dynamic_interval = new_iv
+            self._interval_healthy_ready = ready_flag
+        self._sync_getfile_permit_event()
+
+        if new_conc != old_conc or abs(new_iv - old_iv) >= 1e-6:
+            dc_tag = f" dc={dc}" if dc else ""
             LOGS.info(
-                f"[TelegramMediaGate] GetFile AIMD recovery (streak={self._getfile_recovery_streak}): "
-                f"eff_conc={old_conc}->{self._effective_getfile_concurrency}, "
-                f"interval={old_iv:.3f}s->{self._dynamic_interval:.3f}s"
+                f"[TelegramMediaGate] GetFile AIMD recovery (streak={self._getfile_recovery_streak}{dc_tag}): "
+                f"eff_conc={old_conc}->{new_conc}, "
+                f"interval={old_iv:.3f}s->{new_iv:.3f}s"
             )
 
-    async def _execute_getfile_rpc(self, func: Callable, *args: Any, **kwargs: Any) -> Any:
-        """Execute a single upload.GetFile wire RPC inside the AIMD slot."""
-        async with self.getfile_slot():
+    async def _execute_getfile_rpc(
+        self, func: Callable, *args: Any, dc_id: int = 0, **kwargs: Any
+    ) -> Any:
+        """Execute a single upload.GetFile wire RPC inside the per-DC AIMD slot."""
+        dc = int(dc_id or 0)
+        async with self.getfile_slot(dc_id=dc):
             try:
                 res = await func(*args, **kwargs)
             except Exception as exc:
                 if _is_floodwait_error(exc):
-                    self.record_getfile_floodwait(_extract_floodwait_seconds(exc))
+                    self.record_getfile_floodwait(_extract_floodwait_seconds(exc), dc_id=dc)
                 elif _is_disconnect_error(exc):
-                    self.record_getfile_disconnect(exc)
+                    self.record_getfile_disconnect(exc, dc_id=dc)
                 raise
             else:
-                self.record_getfile_success()
+                self.record_getfile_success(dc_id=dc)
                 return res
 
     async def execute_download(self, func: Callable, *args: Any, **kwargs: Any) -> Any:
@@ -1277,7 +1455,8 @@ class TelegramMediaGate:
         elapsed: float,
         start_snapshot: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Emit concise per-download throughput & rate-limit telemetry summary."""
+        """Emit concise per-download throughput & rate-limit telemetry summary and update rolling tracker."""
+        self.throughput.record_download(name, size_bytes, elapsed)
         snap = start_snapshot or {}
         size_mb = max(0.0, float(size_bytes)) / (1024.0 * 1024.0)
         elapsed_s = max(0.0, float(elapsed))
@@ -1290,6 +1469,20 @@ class TelegramMediaGate:
             f"[TelegramMedia] Download complete: {name} "
             f"({size_mb:.1f} MB in {elapsed_s:.1f}s, {mbps:.2f} MB/s | "
             f"floodwaits={fw}, disconnects={dc}, eff_conc={eff_c}, eff_interval={eff_iv:.3f}s)"
+        )
+
+    def log_upload_complete(
+        self,
+        name: str,
+        size_bytes: int,
+        elapsed: float,
+    ) -> None:
+        """Record completed Telegram upload in rolling throughput tracker."""
+        rec = self.throughput.record_upload(name, size_bytes, elapsed)
+        size_mb = max(0.0, float(size_bytes)) / (1024.0 * 1024.0)
+        LOGS.info(
+            f"[TelegramMedia] Upload complete: {name} "
+            f"({size_mb:.1f} MB in {rec['elapsed_s']:.1f}s, {rec['mbps']:.2f} MB/s)"
         )
 
     def record_transport_wait(self, wait_seconds: float):
@@ -1306,6 +1499,21 @@ class TelegramMediaGate:
         self._last_log_reset_mono = time.monotonic()
         self._connection_reset_events += 1
 
+    def get_per_dc_stats(self) -> Dict[int, Dict[str, Any]]:
+        now = time.monotonic()
+        return {
+            dc: {
+                "effective_concurrency": st["effective_concurrency"],
+                "dynamic_interval": round(st["dynamic_interval"], 4),
+                "cooldown_remaining": round(max(0.0, st["cooldown_until"] - now), 2),
+                "in_flight": st["in_flight"],
+                "chunks": st["chunks"],
+                "floodwaits": st["floodwaits"],
+                "disconnects": st["disconnects"],
+            }
+            for dc, st in self._dc_states.items()
+        }
+
     def get_transport_stats(self) -> Dict[str, Any]:
         return {
             "chunks": self._getfile_chunks_count,
@@ -1318,6 +1526,8 @@ class TelegramMediaGate:
             "effective_getfile_concurrency": self._effective_getfile_concurrency,
             "dynamic_getfile_interval": round(self._dynamic_interval, 4),
             "clean_streak": self._clean_streak,
+            "per_dc": self.get_per_dc_stats(),
+            "throughput": self.throughput.snapshot(),
         }
 
     def reset_transport_stats(self):
@@ -1330,6 +1540,7 @@ class TelegramMediaGate:
         self._connection_reset_events = 0
         self._last_intercepted_fw_mono = 0.0
         self._last_log_reset_mono = 0.0
+        self.throughput.clear()
 
     def get_status(self) -> Dict[str, Any]:
         return {
@@ -1345,6 +1556,8 @@ class TelegramMediaGate:
             "getfile_adaptive": self._getfile_adaptive,
             "getfile_max_interval": self._getfile_max_interval,
             "getfile_recovery_streak": self._getfile_recovery_streak,
+            "per_dc": self.get_per_dc_stats(),
+            "throughput": self.throughput.snapshot(),
             "transport_stats": self.get_transport_stats(),
         }
 
@@ -1370,13 +1583,14 @@ class TelegramMediaGate:
         self._clean_streak = 0
         self._interval_healthy_ready = False
         self._last_aimd_log_time = 0.0
+        self._dc_states.clear()
         self.reset_transport_stats()
 
     def install_session_interceptor(self):
         """
         Installs an in-memory runtime interceptor on Session.send (and Session.invoke fallback).
         Intercepting Session.send ensures every upload.GetFile wire attempt — including retries
-        inside Session._invoke — passes through the AIMD controller so FloodWait and server
+        inside Session._invoke — passes through the per-DC AIMD controller so FloodWait and server
         disconnects are observed before Pyrogram/wzgram swallows and retries them, without
         double-sleeping. Upload parts (SaveFilePart / SaveBigFilePart) bypass completely.
         Does NOT modify installed package files on disk.
@@ -1411,9 +1625,10 @@ class TelegramMediaGate:
                     target_send = getattr(type(self_sess), "_unpatched_send", _orig)
                     if not _in_getfile_gate.get() and _is_getfile_query(data):
                         token = _in_getfile_gate.set(True)
+                        sess_dc = int(getattr(self_sess, "dc_id", 0) or 0)
                         try:
                             return await gate_ref._execute_getfile_rpc(
-                                target_send, self_sess, data, *args, **kwargs
+                                target_send, self_sess, data, *args, dc_id=sess_dc, **kwargs
                             )
                         finally:
                             _in_getfile_gate.reset(token)
@@ -1433,9 +1648,10 @@ class TelegramMediaGate:
                         return await target_invoke(self_sess, query, *args, **kwargs)
                     if not _in_getfile_gate.get() and _is_getfile_query(query):
                         token = _in_getfile_gate.set(True)
+                        sess_dc = int(getattr(self_sess, "dc_id", 0) or 0)
                         try:
                             return await gate_ref._execute_getfile_rpc(
-                                target_invoke, self_sess, query, *args, **kwargs
+                                target_invoke, self_sess, query, *args, dc_id=sess_dc, **kwargs
                             )
                         finally:
                             _in_getfile_gate.reset(token)

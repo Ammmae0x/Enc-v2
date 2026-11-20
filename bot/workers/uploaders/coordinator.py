@@ -181,7 +181,6 @@ async def upload_to_all(
                 )
                 if tg_task in done:
                     stage.telegram = tg_task.result()
-                    await _notify_done("telegram", stage.telegram)
                     if stage.telegram.state == "CANCELLED" and not turbo_task.done():
                         LOGS.info("[coordinator] Telegram upload cancelled; cancelling concurrent TurboViPlay upload.")
                         turbo_task.cancel()
@@ -196,13 +195,18 @@ async def upload_to_all(
                                 retryable=False,
                             )
                     else:
+                        if on_target_done is not None and stage.telegram.success:
+                            await _notify_done("telegram", stage.telegram)
                         stage.turbo = await turbo_task
-                        await _notify_done("turbo", stage.turbo)
+                        if on_target_done is not None and stage.turbo and stage.turbo.success:
+                            await _notify_done("turbo", stage.turbo)
                 else:
                     stage.turbo = turbo_task.result()
-                    await _notify_done("turbo", stage.turbo)
+                    if on_target_done is not None and stage.turbo and stage.turbo.success:
+                        await _notify_done("turbo", stage.turbo)
                     stage.telegram = await tg_task
-                    await _notify_done("telegram", stage.telegram)
+                    if on_target_done is not None and stage.telegram and stage.telegram.success:
+                        await _notify_done("telegram", stage.telegram)
             except BaseException:
                 for t in (tg_task, turbo_task):
                     if not t.done():

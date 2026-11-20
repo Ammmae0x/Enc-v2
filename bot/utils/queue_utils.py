@@ -715,7 +715,7 @@ async def handle_queue_manage_callback(client, query):
             return
         if moved:
             if old_next_key is not None:
-                cancel_prefetch(target_qid=old_next_key)
+                cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
             await save2db()
             toast = f"Moved job #{moved_idx} to top!"
         else:

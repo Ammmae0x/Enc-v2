@@ -122,7 +122,7 @@ def prune_track_sessions(now: Optional[float] = None) -> None:
 
 
 def extract_picker_streams(meta: dict[str, Any]) -> list[dict[str, Any]]:
-    """Build normalized selectable stream descriptors from probe_media_details() output."""
+    """Build normalized selectable stream descriptors from MediaProfile / probe_media_details() output."""
     streams = meta.get("streams") or []
     type_counts: dict[str, int] = {"video": 0, "audio": 0, "subtitle": 0}
     picked: list[dict[str, Any]] = []
@@ -153,11 +153,28 @@ def extract_picker_streams(meta: dict[str, Any]) -> list[dict[str, Any]]:
                 "rel_index": rel_idx,
                 "codec": codec,
                 "lang": lang,
+                "title": title,
+                "disposition": dict(disp) if isinstance(disp, dict) else {},
                 "extra": extra,
                 "selected": True,
             }
         )
     return picked
+
+
+async def probe_streams(src: str) -> list[dict[str, Any]]:
+    """Probe selectable video/audio/subtitle streams via unified MediaProfile cache (single ffprobe)."""
+    if not src:
+        return []
+    if is_http_url(src):
+        from bot.utils.sample_utils import probe_media_details
+
+        meta = await probe_media_details(src)
+    else:
+        from bot.utils.media_profile import probe_media_profile
+
+        meta = await probe_media_profile(str(src))
+    return extract_picker_streams(meta or {})
 
 
 def create_track_session(

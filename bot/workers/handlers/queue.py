@@ -1633,7 +1633,7 @@ async def promote_queue(event, args, client=None):
 
     if pos1_changed:
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
-        cancel_prefetch(force=False)
+        cancel_prefetch(force=False, preserve_ready=True)
 
     await save2db()
     await event.reply(f"`Promoted '{promoted_name}' to position {insert_at} (next up).`")
@@ -1747,7 +1747,7 @@ async def sort_queue(event, args, client=None):
 
     if slot1_changed and old_next_key is not None:
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
-        cancel_prefetch(target_qid=old_next_key)
+        cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
 
     await save2db()
     order_lbl = "desc" if descending else "asc"
@@ -1827,7 +1827,7 @@ async def move_queue(event, args, client=None):
 
     if slot1_changed and old_next_key is not None:
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
-        cancel_prefetch(target_qid=old_next_key)
+        cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
 
     await save2db()
     return await reply_message(

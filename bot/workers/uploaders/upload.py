@@ -162,6 +162,13 @@ class Uploader:
                                     **reply_kw,
                                 )
                         decode(self.id, pop=True)
+                        try:
+                            _fsize = os.path.getsize(filepath) if os.path.isfile(filepath) else 0
+                            tg_gate.media_gate.log_upload_complete(
+                                os.path.basename(str(filepath)), _fsize, time.time() - u_start
+                            )
+                        except Exception:
+                            pass
                         return s
                     except pyro_errors.BadRequest as exc:
                         if _is_reply_id_invalid_error(exc):
@@ -318,6 +325,13 @@ class Uploader:
                                 **reply_kw,
                             )
                     decode(self.id, pop=True)
+                    try:
+                        _fsize = os.path.getsize(filepath) if os.path.isfile(filepath) else 0
+                        tg_gate.media_gate.log_upload_complete(
+                            os.path.basename(str(filepath)), _fsize, time.time() - u_start
+                        )
+                    except Exception:
+                        pass
                     return s
                 except pyro_errors.BadRequest as exc:
                     if _is_reply_id_invalid_error(exc):
@@ -346,6 +360,13 @@ class Uploader:
                                     ),
                                 )
                             decode(self.id, pop=True)
+                            try:
+                                _fsize = os.path.getsize(filepath) if os.path.isfile(filepath) else 0
+                                tg_gate.media_gate.log_upload_complete(
+                                    os.path.basename(str(filepath)), _fsize, time.time() - u_start
+                                )
+                            except Exception:
+                                pass
                             return s
                         except Exception as fallback_exc:
                             exc = fallback_exc

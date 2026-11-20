@@ -68,13 +68,17 @@ def _insert_into_vf_chain(vf_str: str, filter_expr: str, *, before_scale: bool =
 def _insert_into_filter_complex(fc_str: str, filter_expr: str) -> str:
     """Safely prepend `filter_expr` onto the primary `[0:v]` video input inside `-filter_complex`."""
     raw = str(fc_str or "").strip()
+    n = 1
+    while f"[vpre{n}]" in raw:
+        n += 1
+    pad = f"[vpre{n}]"
     if not raw:
-        return f"[0:v]{filter_expr}[vpre]"
+        return f"[0:v]{filter_expr}{pad}"
     # If `[0:v]` appears at the start of a chain (e.g. `[0:v][1:v]overlay=...` or `[0:v]scale=...`),
-    # route `[0:v]` through `filter_expr` into `[vpre]` and rewrite the first `[0:v]` reference.
+    # route `[0:v]` through `filter_expr` into a unique `[vpreN]` pad and rewrite the first `[0:v]`.
     if "[0:v]" in raw:
-        updated = raw.replace("[0:v]", "[vpre]", 1)
-        return f"[0:v]{filter_expr}[vpre];{updated}"
+        updated = raw.replace("[0:v]", pad, 1)
+        return f"[0:v]{filter_expr}{pad};{updated}"
     return f"{filter_expr},{raw}"
 
 
@@ -101,7 +105,7 @@ def inject_vf_filter(cmd: Any, filter_expr: str, *, before_scale: bool = False) 
         low = tok.lower()
         if low in ("-vf", "-filter:v") and idx + 1 < len(rewritten):
             vf_idx = idx
-        elif low == "-filter_complex" and idx + 1 < len(rewritten):
+        elif low in ("-filter_complex", "-lavfi") and idx + 1 < len(rewritten):
             fc_idx = idx
 
     if vf_idx is not None:

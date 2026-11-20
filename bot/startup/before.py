@@ -221,6 +221,19 @@ try:
 except Exception as _j_exc:
     LOGS.debug(f"[journal] Startup prune skipped: {_j_exc}")
 
+try:
+    from bot.utils.bot_utils import hbs as _pf_hbs
+    from bot.workers.downloaders.dl_helpers import prefetch_manager
+
+    _pf_cnt, _pf_bytes = prefetch_manager.cleanup_orphaned_staging_files("downloads")
+    if _pf_cnt:
+        LOGS.info(
+            f"[PrefetchManager] Cleaned {_pf_cnt} orphaned staging file(s) "
+            f"({_pf_hbs(_pf_bytes) or '0 B'}) on boot."
+        )
+except Exception as _pf_exc:
+    LOGS.debug(f"[PrefetchManager] Boot staging cleanup skipped: {_pf_exc}")
+
 No_Flood = {}
 
 create_api_token()

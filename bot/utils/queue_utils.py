@@ -27,6 +27,18 @@ _QM_TOK_TO_KEY: "OrderedDict[str, Any]" = OrderedDict()
 _QM_TOKEN_CAP = 4096
 
 
+def resolve_source_msg_id(msg_id: Any) -> Optional[int]:
+    """Resolve canonical integer Telegram message ID from an int or `force_dup` composite ID."""
+    if isinstance(msg_id, int) and not isinstance(msg_id, bool):
+        return msg_id if msg_id > 0 else None
+    if isinstance(msg_id, str):
+        raw = msg_id.strip().split("_", 1)[0]
+        if raw.isdigit():
+            val = int(raw)
+            return val if val > 0 else None
+    return None
+
+
 def bump_queue_version() -> int:
     """Increment the monotonic queue mutation counter used by /status (O(1) change detection)."""
     ver = int(getattr(_bot, "queue_version", 0)) + 1

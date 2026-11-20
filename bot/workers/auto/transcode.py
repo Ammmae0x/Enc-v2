@@ -40,6 +40,7 @@ from bot.utils.db_utils import save2db, schedule_mongo_mirror
 from bot.utils.history_utils import record_encode_history
 from bot.utils.log_utils import logger
 from bot.utils.preset_utils import resolve_job_preset_command
+from bot.utils.queue_utils import resolve_source_msg_id
 from bot.utils.sample_utils import probe_media_details
 from bot.utils.track_utils import (
     apply_map_override,
@@ -1213,6 +1214,10 @@ async def _prepare_retry_state(
     using_cached_self: bool,
 ) -> tuple[bool, bool]:
     """Determine whether ejob state & downloaded input should survive a transient retry."""
+    if ejob.pending() is None:
+        if getattr(ejob, "prev_dl_client", None) is download:
+            ejob.prev_dl_client = None
+        return False, False
     reusable_dl = (
         download is not None
         and download_ready
@@ -1425,7 +1430,6 @@ async def thing():
     o_out = None
     _out = None
     dl = None
-    thumb2 = None
     dump_task = None
     forward_task = None
     encode = None
@@ -1453,6 +1457,7 @@ async def thing():
         queue_id, job_val = job
         einfo.queue_id = queue_id
         chat_id, msg_id = queue_id
+        source_msg_id = resolve_source_msg_id(msg_id)
         download = None
         log_channel = conf.LOG_CHANNEL
         name, u_msg, v_f = job_val
@@ -1468,17 +1473,20 @@ async def thing():
         param_file = ejob.pending()
         sender_id, message = u_msg
         if not message:
-            try:
-                message = await tg_gate.execute(
-                    pyro.get_messages,
-                    chat_id,
-                    msg_id,
-                    max_retries=2,
-                    max_wait=5.0,
-                    raise_on_flood=False,
-                )
-            except Exception:
+            if source_msg_id is None:
                 message = None
+            else:
+                try:
+                    message = await tg_gate.execute(
+                        pyro.get_messages,
+                        chat_id,
+                        source_msg_id,
+                        max_retries=2,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                    )
+                except Exception:
+                    message = None
         else:
             try:
                 message._client = pyro
@@ -1557,10 +1565,10 @@ async def thing():
         # Extract canonical chat and message identifiers across Pyrogram, wzgram, and Telethon
         if msg_p:
             target_c_id = extract_chat_id(msg_p, fallback=chat_id)
-            target_m_id = extract_message_id(msg_p, fallback=msg_id)
+            target_m_id = extract_message_id(msg_p, fallback=source_msg_id)
         else:
             target_c_id = extract_chat_id(message, fallback=chat_id)
-            target_m_id = extract_message_id(message, fallback=msg_id)
+            target_m_id = extract_message_id(message, fallback=source_msg_id)
 
         # If chat ID or message ID genuinely cannot be resolved, fail the job once with clear diagnostic
         if target_c_id is None or target_m_id is None:
@@ -2012,25 +2020,6 @@ async def thing():
                 except Exception as _tp_exc:
                     LOGS.debug(f"[tracks_rule] Skipped (non-fatal): {_tp_exc}")
 
-            # Optional E-16 Watermark overlay (global enabled or per-job `-wm`)
-            _wm_requested = False
-            try:
-                from bot.utils.watermark_utils import (
-                    apply_watermark_to_ffmpeg_cmd,
-                    is_watermark_configured,
-                    load_watermark_config,
-                )
-
-                _wm_cfg = load_watermark_config()
-                _per_job_wm = _qmeta_cur.get("watermark") if isinstance(_qmeta_cur, dict) else None
-                _wm_requested = bool(_per_job_wm is True or (_per_job_wm is None and _wm_cfg.get("enabled")))
-                if _wm_requested and is_watermark_configured(_wm_cfg):
-                    cmd, watermark_note = apply_watermark_to_ffmpeg_cmd(cmd, _wm_cfg)
-                    if watermark_note:
-                        LOGS.info(f"[watermark] Applied {watermark_note} to {dl}")
-            except Exception as _wm_exc:
-                LOGS.warning(f"[watermark] Skipped due to error: {_wm_exc}")
-
             # Optional P8 Multi-point consensus `-autocrop` (global or per-job `-autocrop`)
             try:
                 _per_job_crop = _qmeta_cur.get("autocrop") if isinstance(_qmeta_cur, dict) else None
@@ -2069,6 +2058,25 @@ async def thing():
                         LOGS.info(f"[hdr_tonemap] Applied {hdr_note} to {dl}")
             except Exception as _hdr_exc:
                 LOGS.debug(f"[hdr_tonemap] Skipped (non-fatal): {_hdr_exc}")
+
+            # Optional E-16 Watermark overlay (applied after autocrop & tonemap so scaling aligns cleanly)
+            _wm_requested = False
+            try:
+                from bot.utils.watermark_utils import (
+                    apply_watermark_to_ffmpeg_cmd,
+                    is_watermark_configured,
+                    load_watermark_config,
+                )
+
+                _wm_cfg = load_watermark_config()
+                _per_job_wm = _qmeta_cur.get("watermark") if isinstance(_qmeta_cur, dict) else None
+                _wm_requested = bool(_per_job_wm is True or (_per_job_wm is None and _wm_cfg.get("enabled")))
+                if _wm_requested and is_watermark_configured(_wm_cfg):
+                    cmd, watermark_note = apply_watermark_to_ffmpeg_cmd(cmd, _wm_cfg)
+                    if watermark_note:
+                        LOGS.info(f"[watermark] Applied {watermark_note} to {dl}")
+            except Exception as _wm_exc:
+                LOGS.warning(f"[watermark] Skipped due to error: {_wm_exc}")
 
             if (
                 not watermark_note
@@ -3186,8 +3194,11 @@ async def thing():
         mark_file_as_done(einfo.select, queue_id)
         await save2db()
         await save2db("batches")
-        s_remove(thumb2)
-        s_remove(out)
+        try:
+            s_remove(thumb2)
+            s_remove(out)
+        except Exception as _cln_exc:
+            LOGS.debug(f"[thing] Post-complete cleanup warning: {_cln_exc}")
 
     except asyncio.CancelledError:
         LOGS.info(f"[thing] Transcode task cancelled for queue_id={queue_id}")

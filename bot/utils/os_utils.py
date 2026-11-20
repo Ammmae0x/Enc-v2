@@ -144,12 +144,16 @@ def s_remove(*filenames, folders=False):
     """Deletes a single or tuple of files silently and return no errors if not found"""
     if folders:
         for _dir in filenames:
+            if not _dir:
+                continue
             try:
                 shutil.rmtree(_dir)
             except Exception as e:
                 log(e=f"s_remove: Failed to remove folder {_dir}: {e}")
         return
     for filename in filenames:
+        if not filename:
+            continue
         try:
             os.remove(filename)
         except OSError as e:

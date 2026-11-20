@@ -43,6 +43,7 @@ from bot.utils.msg_utils import (
     user_is_owner,
 )
 from bot.utils.os_utils import (
+    _dir_size_bytes,
     clean_inactive_workspace_dirs,
     cleanup_safe_temp_files,
     file_exists,
@@ -1320,6 +1321,17 @@ def _build_disk_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
 
     bar = render_progress_bar(used_pct)
     active_flag = "🔴 Active Encode" if _has_active_encode() else "🟢 Idle"
+    pf_bytes = _dir_size_bytes(os.path.join("downloads", ".prefetch"))
+    pf_ready = 0
+    pf_dl = 0
+    try:
+        from bot.workers.downloaders.dl_helpers import prefetch_manager
+
+        pf_st = prefetch_manager.get_status()
+        pf_ready = int(pf_st.get("ready_count", 0))
+        pf_dl = int(pf_st.get("in_flight_count", 0))
+    except Exception:
+        pass
     lines = [
         "<b>💾 Workspace Disk Monitor</b>",
         f"<blockquote><code>{bar}</code> <b>{used_pct:.1f}% used</b></blockquote>",
@@ -1330,6 +1342,7 @@ def _build_disk_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
         "",
         "<b>📁 Workspace Folders:</b>",
         f"• <code>downloads/</code>: <code>{hbs(folders.get('downloads', 0))}</code>",
+        f"• <code>Prefetch Staging</code> (<code>downloads/.prefetch/</code>): <code>{hbs(pf_bytes) or '0 B'}</code> (<code>{pf_ready} ready / {pf_dl} dl</code>)",
         f"• <code>encode/</code>: <code>{hbs(folders.get('encode', 0))}</code>",
         f"• <code>temp/</code>: <code>{hbs(folders.get('temp', 0))}</code>",
         f"• <code>thumbs/</code>: <code>{hbs(folders.get('thumbs', 0))}</code>",

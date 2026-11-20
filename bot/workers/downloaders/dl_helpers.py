@@ -21,6 +21,7 @@ from bot.utils.bot_utils import (
 )
 from bot.utils.log_utils import log, logger
 from bot.utils.os_utils import s_remove, safe_join_under
+from bot.utils.queue_utils import resolve_source_msg_id
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import render_transfer_card
@@ -238,6 +239,46 @@ class PrefetchManager:
             acted = True
         self.stage_paths.pop(target_qid, None)
         return acted
+
+    def cleanup_orphaned_staging_files(self, base_dir: str = "downloads") -> tuple[int, int]:
+        """Remove stale `.prefetch/` files not tracked in `ready` or active `stage_paths`."""
+        pref_dir = os.path.join(os.path.abspath(base_dir or "downloads"), ".prefetch")
+        if not os.path.isdir(pref_dir):
+            return 0, 0
+        tracked: set[str] = set()
+        for info in self.ready.values():
+            rp = info.get("ready_path") if isinstance(info, dict) else None
+            if rp:
+                tracked.add(os.path.normcase(os.path.realpath(rp)))
+        for qid, task in self.in_flight.items():
+            if task is not None and not task.done():
+                sp = self.stage_paths.get(qid)
+                if sp:
+                    tracked.add(os.path.normcase(os.path.realpath(sp)))
+                    tracked.add(os.path.normcase(os.path.realpath(f"{sp}.temp")))
+        removed = 0
+        reclaimed = 0
+        try:
+            with os.scandir(pref_dir) as it:
+                for entry in it:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        norm_p = os.path.normcase(os.path.realpath(entry.path))
+                        if norm_p in tracked:
+                            continue
+                        if entry.is_file(follow_symlinks=False):
+                            sz = int(entry.stat(follow_symlinks=False).st_size)
+                            os.remove(entry.path)
+                            removed += 1
+                            reclaimed += sz
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+        return removed, reclaimed
 
     def get_status(self) -> dict:
         self.prune_missing()
@@ -697,10 +738,13 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
         dl = safe_join_under("downloads", filename)
         user, msg = u_msg
         if not msg:
+            source_msg_id = resolve_source_msg_id(msg_id)
+            if source_msg_id is None:
+                return
             msg = await tg_gate.execute(
                 pyro.get_messages,
                 chat_id,
-                msg_id,
+                source_msg_id,
                 max_retries=2,
                 max_wait=5.0,
                 raise_on_flood=False,

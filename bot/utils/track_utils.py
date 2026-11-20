@@ -342,7 +342,9 @@ def apply_map_override(cmd: Any, map_args: list[str]) -> Any:
         return [*cleaned[:out_pos], *map_args, *cleaned[out_pos:]]
 
     # String shell command path: tokenize via shlex instead of fragile substring search
-    cmd_str = str(cmd or "")
+    from bot.workers.encoders.encode import sanitize_ffmpeg_template
+
+    cmd_str = sanitize_ffmpeg_template(cmd)
     try:
         tokens = shlex.split(cmd_str, posix=True)
         cleaned: list[str] = []

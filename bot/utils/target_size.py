@@ -97,10 +97,13 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
     """Estimate output audio + subtitle footprint in bytes for multi-track target-size budgeting."""
     if not meta.get("has_audio") or duration <= 0:
         return 0
+    from bot.workers.encoders.encode import sanitize_ffmpeg_template
+
+    cleaned = sanitize_ffmpeg_template(template)
     try:
-        tokens = shlex.split(str(template or ""), posix=True)
+        tokens = shlex.split(cleaned, posix=True)
     except ValueError:
-        tokens = str(template or "").split()
+        tokens = cleaned.split()
 
     if "-an" in tokens:
         return 0

@@ -314,10 +314,11 @@ def _clean_hw_vf_string(vf_str: str) -> str:
 def _cmd_tokens(cmd: Any) -> list[str]:
     if isinstance(cmd, (list, tuple)):
         return [str(x) for x in cmd]
+    cleaned = sanitize_ffmpeg_template(cmd)
     try:
-        return shlex.split(str(cmd or ""), posix=True)
+        return shlex.split(cleaned, posix=True)
     except ValueError:
-        return str(cmd or "").split()
+        return cleaned.split()
 
 
 def _detect_target_hw_codec(tokens: list[str]) -> Optional[str]:
@@ -774,8 +775,59 @@ def _find_ffmpeg_output_pos(tokens: list[str]) -> int:
     return candidate
 
 
+def _collapse_unquoted_newlines(text: str) -> str:
+    """Replace raw newlines outside single/double quotes with single spaces."""
+    if "\n" not in text and "\r" not in text:
+        return text
+    out: list[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            out.append(ch)
+            i += 1
+        elif in_double:
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i : i + 2])
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            out.append(ch)
+            i += 1
+        else:
+            if ch == "\\" and i + 1 < n and text[i + 1] not in ("\r", "\n"):
+                out.append(text[i : i + 2])
+                i += 2
+                continue
+            if ch == "'":
+                in_single = True
+                out.append(ch)
+                i += 1
+            elif ch == '"':
+                in_double = True
+                out.append(ch)
+                i += 1
+            elif ch in ("\r", "\n"):
+                while i < n and text[i] in ("\r", "\n", " ", "\t"):
+                    i += 1
+                if out and out[-1] not in (" ", "\t"):
+                    out.append(" ")
+            else:
+                out.append(ch)
+                i += 1
+    if in_single or in_double:
+        return re.sub(r"[ \t]*\r?\n+[ \t]*", " ", text)
+    return "".join(out)
+
+
 def sanitize_ffmpeg_template(raw: Any) -> str:
-    """Strip accidental Markdown code fences (```bash ... ```) or wrapping backticks from FFmpeg templates."""
+    """Strip Markdown code fences/backticks and normalize multi-line shell continuations in FFmpeg templates."""
     text = str(raw or "").strip()
     if not text:
         return ""
@@ -790,7 +842,11 @@ def sanitize_ffmpeg_template(raw: Any) -> str:
     # Strip any remaining symmetric leading/trailing backticks (`ffmpeg ...`)
     while len(text) >= 2 and text.startswith("`") and text.endswith("`"):
         text = text[1:-1].strip()
-    return text
+    # Collapse POSIX shell line continuations (`\` + optional trailing spaces + newline + indent)
+    text = re.sub(r"[ \t]*(?<!\\)\\[ \t]*\r?\n[ \t]*", " ", text)
+    # Normalize any remaining raw newlines outside quotes into spaces
+    text = _collapse_unquoted_newlines(text)
+    return text.strip()
 
 
 def _find_ffmpeg_token_index(tokens: list[str]) -> Optional[int]:
@@ -977,7 +1033,7 @@ def apply_cgroup_tune(
             notes.append(f"svtav1:lp={vcpus}")
 
     if not notes:
-        return cmd, None
+        return (sanitize_ffmpeg_template(cmd) if not is_list else cmd), None
 
     if inject:
         out_pos = _find_ffmpeg_output_pos(rewritten)
@@ -1142,7 +1198,7 @@ def prepare_ffmpeg_command(cmd: str) -> str:
     # If there's a prefix, ensure it's a valid command boundary (e.g. wrapper or pipe or whitespace)
     # Don't match if it's an unrelated binary ending in ffmpeg (e.g. not_my_ffmpeg)
     if pre and not (pre.endswith(" ") or pre.endswith("\t") or pre.endswith("|") or pre.endswith(";")):
-        return cmd
+        return cmd_stripped
 
     opts_to_add = []
     # Check if -progress is already passed as a separate argument
@@ -1154,7 +1210,7 @@ def prepare_ffmpeg_command(cmd: str) -> str:
     if opts_to_add:
         inserted = " ".join(opts_to_add)
         return f"{pre}{ffmpeg_bin} {inserted}{post}".strip()
-    return cmd
+    return cmd_stripped
 
 
 class FFmpegProgressState:

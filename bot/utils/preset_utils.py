@@ -50,7 +50,9 @@ def normalize_preset_name(name: Any) -> str:
 
 def summarize_preset_command(cmd: str) -> str:
     """Return concise human summary such as `libx265 | crf=22 | slow`."""
-    raw = str(cmd or "").strip()
+    from bot.workers.encoders.encode import sanitize_ffmpeg_template
+
+    raw = sanitize_ffmpeg_template(cmd)
     if not raw:
         return "(empty)"
     try:

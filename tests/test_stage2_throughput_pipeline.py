@@ -324,3 +324,211 @@ async def test_p6_http_pool_singleton_anilist_lru_and_turbo_chunk_size():
         stats = ani_utils.get_ani_cache_stats()
         assert stats["hits"] == 1 and stats["misses"] == 1 and stats["entries"] == 1
     ani_utils.clear_ani_cache()
+
+
+# ======================================================================
+# Hotfix Regressions: Multi-line FFmpeg `\\\n` + CACHE_DL v2 get_cached()
+# ======================================================================
+
+
+def test_multiline_ffmpeg_line_continuations_sanitize_progress_and_cgroup_tune():
+    from bot.utils import preset_utils, track_utils
+    from bot.workers.auto import transcode
+
+    raw_multiline = (
+        'ffmpeg -i "{}" \\\n'
+        "-c:v libx265 -preset veryfast -crf 28 \\\n"
+        "-x265-params pools=1 \\\n"
+        "-threads 1 \\\n"
+        '"{}"'
+    )
+
+    clean = encode_mod.sanitize_ffmpeg_template(raw_multiline)
+    assert "\n" not in clean and "\r" not in clean
+    assert clean == 'ffmpeg -i "{}" -c:v libx265 -preset veryfast -crf 28 -x265-params pools=1 -threads 1 "{}"'
+
+    # Also handles fenced CRLF continuations and raw Telegram multi-line pastes without backslashes
+    fenced_crlf = "```bash\r\nffmpeg -i \"{}\" \\\r\n  -c:v libx265 \\\r\n  -threads 1 \"{}\"\r\n```"
+    assert encode_mod.sanitize_ffmpeg_template(fenced_crlf) == 'ffmpeg -i "{}" -c:v libx265 -threads 1 "{}"'
+
+    raw_newlines = 'ffmpeg -i "{}"\n-c:v libx265\n-threads 1 "{}"'
+    assert encode_mod.sanitize_ffmpeg_template(raw_newlines) == 'ffmpeg -i "{}" -c:v libx265 -threads 1 "{}"'
+
+    # _build_ffmpeg_exec + prepare_ffmpeg_args -> zero \n tokens & progress_injected=True
+    argv = transcode._build_ffmpeg_exec(raw_multiline, "downloads/in.mkv", "encode/out.mkv")
+    assert isinstance(argv, list)
+    assert all("\n" not in tok and "\r" not in tok for tok in argv)
+    assert "-c:v" in argv and "-threads" in argv
+    assert argv[argv.index("-threads") + 1] == "1"
+
+    prog_argv = encode_mod.prepare_ffmpeg_args(argv)
+    assert "-progress" in prog_argv and "pipe:1" in prog_argv and "-nostats" in prog_argv
+    assert all("\n" not in tok and "\r" not in tok for tok in prog_argv)
+
+    # prepare_ffmpeg_command on raw string also strips continuations & injects -progress
+    prog_str = encode_mod.prepare_ffmpeg_command(raw_multiline)
+    assert "\n" not in prog_str and "-progress pipe:1" in prog_str and "-nostats" in prog_str
+
+    # apply_cgroup_tune respects explicit `-threads 1` on both raw string & list argv
+    import shlex
+
+    tuned_str, _note_str = encode_mod.apply_cgroup_tune(
+        raw_multiline,
+        src_height=1080,
+        cgroup_mem_bytes=2 * 1024**3,
+        cgroup_vcpus=4.0,
+    )
+    assert "\n" not in tuned_str
+    tuned_tokens = shlex.split(tuned_str, posix=True)
+    assert tuned_tokens.count("-threads") == 1
+    assert tuned_tokens[tuned_tokens.index("-threads") + 1] == "1"
+    assert "pools=1" in tuned_str
+
+    tuned_argv, _note_argv = encode_mod.apply_cgroup_tune(
+        argv,
+        src_height=1080,
+        cgroup_mem_bytes=2 * 1024**3,
+        cgroup_vcpus=4.0,
+    )
+    assert tuned_argv.count("-threads") == 1
+    assert tuned_argv[tuned_argv.index("-threads") + 1] == "1"
+
+    # Defensive sanitization in preset_utils and track_utils
+    assert "libx265" in preset_utils.summarize_preset_command(raw_multiline)
+    assert "crf=28" in preset_utils.summarize_preset_command(raw_multiline)
+    mapped = track_utils.apply_map_override(raw_multiline, ["-map", "0:v:0", "-map", "0:a:0"])
+    assert "\n" not in mapped and "-c:v" in mapped
+
+
+@pytest.mark.asyncio
+async def test_get_cached_wired_to_prefetch_manager_ready_inflight_and_cancelled(tmp_path):
+    from types import SimpleNamespace
+    from bot.config import _bot
+    from bot.utils import msg_utils
+
+    pm = dl_helpers.prefetch_manager
+    orig_ready = pm.ready.copy()
+    orig_in_flight = pm.in_flight.copy()
+    orig_stages = pm.stage_paths.copy()
+    orig_cached = _bot.cached
+    orig_cache_task = dl_helpers._cache_task
+    orig_cache_dl = dl_helpers._cache_dl_path
+    orig_cache_stage = dl_helpers._cache_stage_path
+    orig_cache_qid = dl_helpers._cache_target_qid
+
+    try:
+        pm.ready.clear()
+        pm.in_flight.clear()
+        pm.stage_paths.clear()
+        dl_helpers._cache_task = None
+        dl_helpers._cache_dl_path = None
+        dl_helpers._cache_stage_path = None
+        dl_helpers._cache_target_qid = None
+        _bot.cached = False
+
+        sender = SimpleNamespace(first_name="Owner")
+        logger_spy = AsyncMock()
+
+        with patch.object(msg_utils, "edit_message", new_callable=AsyncMock), \
+             patch.object(msg_utils, "logger", logger_spy):
+
+            # Case 1: Already `.ready` in PrefetchManager -> promoted atomically to `dl`
+            qid1 = (-1001, 501)
+            dl1 = tmp_path / "downloads" / "ep01.mkv"
+            ready1 = Path(pm.ready_path(str(dl1), qid1))
+            ready1.parent.mkdir(parents=True, exist_ok=True)
+            ready1.write_bytes(b"READY_VIDEO_BYTES")
+            pm.register_ready(qid1, str(ready1), str(dl1), len(b"READY_VIDEO_BYTES"))
+
+            ok1 = await msg_utils.get_cached(str(dl1), sender, 1, None, None, queue_id=qid1)
+            assert ok1 is True
+            assert dl1.is_file() and dl1.read_bytes() == b"READY_VIDEO_BYTES"
+            assert not ready1.exists()
+            assert logger_spy.await_count == 0
+
+            # Case 1b: Already `.ready`, caller omits queue_id -> matched by dl_path & promoted
+            qid1b = (-1001, 502)
+            dl1b = tmp_path / "downloads" / "ep02.mkv"
+            ready1b = Path(pm.ready_path(str(dl1b), qid1b))
+            ready1b.write_bytes(b"READY_BY_DL_PATH")
+            pm.register_ready(qid1b, str(ready1b), str(dl1b), len(b"READY_BY_DL_PATH"))
+
+            ok1b = await msg_utils.get_cached(str(dl1b), sender, 1, None, None)
+            assert ok1b is True
+            assert dl1b.is_file() and dl1b.read_bytes() == b"READY_BY_DL_PATH"
+            assert logger_spy.await_count == 0
+
+            # Case 2: Active in-flight `.part` prefetch -> get_cached awaits completion, then promotes `.ready` -> `dl`
+            qid2 = (-1001, 503)
+            dl2 = tmp_path / "downloads" / "ep03.mkv"
+            part2 = Path(pm.part_path(str(dl2), qid2, "abcdef12"))
+            ready2 = Path(pm.ready_path(str(dl2), qid2))
+            part2.parent.mkdir(parents=True, exist_ok=True)
+
+            async def _fake_inflight():
+                part2.with_name(part2.name + ".temp").write_bytes(b"CHUNKS_IN_PROGRESS")
+                await asyncio.sleep(0.05)
+                part2.with_name(part2.name + ".temp").unlink(missing_ok=True)
+                ready2.write_bytes(b"COMPLETED_PREFETCH_PAYLOAD")
+                pm.register_ready(qid2, str(ready2), str(dl2), len(b"COMPLETED_PREFETCH_PAYLOAD"))
+                pm.in_flight.pop(qid2, None)
+                pm.stage_paths.pop(qid2, None)
+                return str(ready2)
+
+            t2 = asyncio.create_task(_fake_inflight())
+            pm.in_flight[qid2] = t2
+            pm.stage_paths[qid2] = str(part2)
+
+            ok2 = await asyncio.wait_for(
+                msg_utils.get_cached(str(dl2), sender, 1, None, None, queue_id=qid2),
+                timeout=3.0,
+            )
+            assert ok2 is True
+            assert dl2.is_file() and dl2.read_bytes() == b"COMPLETED_PREFETCH_PAYLOAD"
+            assert not ready2.exists()
+            assert logger_spy.await_count == 0
+
+            # Case 3a: Cancelled in-flight prefetch -> returns False cleanly, zero logger traceback
+            qid3 = (-1001, 504)
+            dl3 = tmp_path / "downloads" / "ep04.mkv"
+            part3 = Path(pm.part_path(str(dl3), qid3, "deadbeef"))
+
+            async def _fake_cancelled():
+                await asyncio.sleep(5.0)
+
+            t3 = asyncio.create_task(_fake_cancelled())
+            pm.in_flight[qid3] = t3
+            pm.stage_paths[qid3] = str(part3)
+
+            async def _cancel_soon():
+                await asyncio.sleep(0.03)
+                t3.cancel()
+
+            canceller = asyncio.create_task(_cancel_soon())
+            ok3 = await asyncio.wait_for(
+                msg_utils.get_cached(str(dl3), sender, 1, None, None, queue_id=qid3),
+                timeout=3.0,
+            )
+            await canceller
+            assert ok3 is False
+            assert not dl3.exists()
+            assert logger_spy.await_count == 0
+
+            # Case 3b: Absent prefetch (never started / already evicted) -> returns False cleanly, zero traceback
+            qid4 = (-1001, 505)
+            dl4 = tmp_path / "downloads" / "ep05.mkv"
+            ok4 = await msg_utils.get_cached(str(dl4), sender, 1, None, None, queue_id=qid4)
+            assert ok4 is False
+            assert logger_spy.await_count == 0
+    finally:
+        pm.ready.clear()
+        pm.ready.update(orig_ready)
+        pm.in_flight.clear()
+        pm.in_flight.update(orig_in_flight)
+        pm.stage_paths.clear()
+        pm.stage_paths.update(orig_stages)
+        _bot.cached = orig_cached
+        dl_helpers._cache_task = orig_cache_task
+        dl_helpers._cache_dl_path = orig_cache_dl
+        dl_helpers._cache_stage_path = orig_cache_stage
+        dl_helpers._cache_target_qid = orig_cache_qid

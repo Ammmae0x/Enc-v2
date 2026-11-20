@@ -603,33 +603,152 @@ async def try_delete(msg):
         await logger(_exc)
 
 
-async def get_cached(dl: str, sender, user: int, e, op):
+async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
     from bot.workers.downloaders import dl_helpers
 
+    prefetch_manager = dl_helpers.prefetch_manager
     dl_check = Path(dl)
     dl_check2 = Path(dl + ".temp")
+
+    def _dl_is_ready() -> bool:
+        try:
+            return dl_check.is_file() and dl_check.stat().st_size > 0
+        except OSError:
+            return False
+
+    def _try_promote_ready(qid) -> bool:
+        if _dl_is_ready():
+            return True
+        try:
+            promoted = prefetch_manager.claim_ready(qid, dl)
+        except Exception as exc:
+            LOGS.warning(f"[get_cached] Failed promoting ready prefetch for qid={qid}: {exc}")
+            promoted = None
+        if promoted and _dl_is_ready():
+            return True
+        if qid is None:
+            matched = prefetch_manager.find_qid_by_dl(dl)
+            if matched is not None:
+                try:
+                    promoted = prefetch_manager.claim_ready(matched, dl)
+                except Exception as exc:
+                    LOGS.warning(f"[get_cached] Failed promoting matched ready prefetch for qid={matched}: {exc}")
+                    promoted = None
+                if promoted and _dl_is_ready():
+                    return True
+        return False
+
+    def _stage_file_size(stage_p: Optional[str]) -> int:
+        if not stage_p:
+            return -1
+        for cand in (f"{stage_p}.temp", stage_p):
+            try:
+                if os.path.isfile(cand):
+                    return os.path.getsize(cand)
+            except OSError:
+                continue
+        return -1
+
+    async def _safe_status_edit(target, text: str) -> None:
+        if not target:
+            return
+        try:
+            await edit_message(target, text)
+        except errors.rpcerrorlist.MessageNotModifiedError:
+            pass
+        except (errors.FloodWaitError, pyro_errors.FloodWait) as fw_err:
+            wait_s = getattr(fw_err, "seconds", None)
+            if wait_s is None:
+                wait_s = getattr(fw_err, "value", 30)
+            wait_s = float(wait_s if wait_s is not None else 30)
+            await tg_gate.record_flood_wait(wait_s, method="edit")
+        except Exception:
+            pass
+
     try:
-        if not dl_check.is_file() and not dl_check2.is_file():
-            cache_task = getattr(dl_helpers, "_cache_task", None)
-            if cache_task is not None and not cache_task.done():
-                startup_deadline = time.monotonic() + 30.0
-                while (
-                    not dl_check.is_file()
-                    and not dl_check2.is_file()
-                    and not cache_task.done()
-                    and time.monotonic() < startup_deadline
-                ):
-                    try:
-                        await asyncio.wait_for(asyncio.shield(cache_task), timeout=1.0)
-                    except (asyncio.TimeoutError, Exception):
-                        pass
-        if dl_check.is_file():
+        eff_qid = queue_id if queue_id is not None else prefetch_manager.find_qid_by_dl(dl)
+
+        # 1. Fast path: already at final `dl` path or already `.ready` in PrefetchManager
+        if _try_promote_ready(eff_qid):
             if e:
-                await edit_message(e, "`Using cached download…`")
+                await _safe_status_edit(e, "`Using cached download…`")
             if op:
-                await edit_message(op, "`Using cached download…`")
-            await asyncio.sleep(3)
-        if dl_check2.is_file():
+                await _safe_status_edit(op, "`Using cached download…`")
+            if e or op:
+                await asyncio.sleep(1)
+            _bot.cached = bool(prefetch_manager.ready)
+            return True
+
+        # 2. Active CACHE_DL v2 in-flight prefetch (.part -> .ready)
+        matched_qid, in_flight_task, stage_path = prefetch_manager.get_in_flight(
+            eff_qid, target_dl=dl
+        )
+        if matched_qid is not None:
+            eff_qid = matched_qid
+
+        if in_flight_task is not None and not in_flight_task.done():
+            prog_msg = f"{enmoji()} Waiting for download to complete"
+            false_prog = "..."
+            last_size = -1
+            stale_checks = 0
+            wait_start = time.monotonic()
+            startup_grace = 30.0
+            max_wait_seconds = 3600.0
+
+            while not in_flight_task.done():
+                if _try_promote_ready(eff_qid):
+                    break
+
+                curr_size = _stage_file_size(stage_path)
+                elapsed = time.monotonic() - wait_start
+                if curr_size >= 0:
+                    if curr_size == last_size:
+                        stale_checks += 1
+                    else:
+                        stale_checks = 0
+                        last_size = curr_size
+                elif elapsed >= startup_grace:
+                    stale_checks += 1
+
+                if stale_checks >= 8 or elapsed > max_wait_seconds:
+                    LOGS.info(
+                        f"[get_cached] In-flight prefetch stalled for qid={eff_qid} "
+                        f"({os.path.basename(dl)}, elapsed={elapsed:.1f}s); falling back to direct download."
+                    )
+                    break
+
+                false_prog = "..." if len(false_prog) > 20 else false_prog
+                if e:
+                    await _safe_status_edit(e, "`" + prog_msg + false_prog + "`")
+                if op:
+                    sender_name = getattr(sender, "first_name", str(user)) if sender else str(user)
+                    await _safe_status_edit(
+                        op,
+                        f"{enmoji()} `Waiting for` [{sender_name}'s](tg://user?id={user}) `download to complete{false_prog}`",
+                    )
+                false_prog += "."
+
+                try:
+                    await asyncio.wait_for(asyncio.shield(in_flight_task), timeout=15.0)
+                except asyncio.TimeoutError:
+                    continue
+                except asyncio.CancelledError:
+                    if in_flight_task.cancelled():
+                        break
+                    raise
+                except Exception:
+                    break
+
+            if _try_promote_ready(eff_qid):
+                if e:
+                    await _safe_status_edit(e, "`Using cached download…`")
+                if op:
+                    await _safe_status_edit(op, "`Using cached download…`")
+                _bot.cached = bool(prefetch_manager.ready)
+                return True
+
+        # 3. Legacy `dl.temp` fallback path (non-PrefetchManager downloads / orphaned `.temp` cleanup)
+        if not _dl_is_ready() and dl_check2.is_file():
             prog_msg = f"{enmoji()} Waiting for download to complete"
             false_prog = "..."
             last_size = -1
@@ -639,11 +758,14 @@ async def get_cached(dl: str, sender, user: int, e, op):
             while dl_check2.is_file():
                 cache_task = getattr(dl_helpers, "_cache_task", None)
                 if cache_task is None or cache_task.done():
-                    # Re-check completed target file before discarding (handles rename race)
-                    if dl_check.is_file() and dl_check.stat().st_size > 0:
+                    if _dl_is_ready():
                         break
                     s_remove(str(dl_check2))
-                    _bot.cached = False
+                    _bot.cached = bool(prefetch_manager.ready)
+                    LOGS.info(
+                        f"[get_cached] Cleaned orphaned legacy temp file {os.path.basename(str(dl_check2))}; "
+                        "falling back to direct download."
+                    )
                     return False
 
                 try:
@@ -657,52 +779,63 @@ async def get_cached(dl: str, sender, user: int, e, op):
                     last_size = curr_size
 
                 if stale_checks >= 8 or (time.monotonic() - wait_start) > max_wait_seconds:
-                    if dl_check.is_file() and dl_check.stat().st_size > 0:
+                    if _dl_is_ready():
                         break
                     s_remove(str(dl_check2))
-                    _bot.cached = False
+                    _bot.cached = bool(prefetch_manager.ready)
+                    LOGS.info(
+                        f"[get_cached] Legacy temp file {os.path.basename(str(dl_check2))} stalled; "
+                        "falling back to direct download."
+                    )
                     return False
 
+                false_prog = "..." if len(false_prog) > 20 else false_prog
+                if e:
+                    await _safe_status_edit(e, "`" + prog_msg + false_prog + "`")
+                if op:
+                    sender_name = getattr(sender, "first_name", str(user)) if sender else str(user)
+                    await _safe_status_edit(
+                        op,
+                        f"{enmoji()} `Waiting for` [{sender_name}'s](tg://user?id={user}) `download to complete{false_prog}`",
+                    )
+                false_prog += "."
                 try:
-                    false_prog = "..." if len(false_prog) > 20 else false_prog
-                    if e:
-                        await edit_message(e, "`" + prog_msg + false_prog + "`")
-                    if op:
-                        await asyncio.sleep(3)
-                        sender_name = getattr(sender, "first_name", str(user)) if sender else str(user)
-                        await edit_message(
-                            op,
-                            f"{enmoji()} `Waiting for` [{sender_name}'s](tg://user?id={user}) `download to complete{false_prog}`",
-                        )
-                    false_prog += "."
-                    try:
-                        await asyncio.wait_for(asyncio.shield(cache_task), timeout=15)
-                    except (asyncio.TimeoutError, Exception):
-                        pass
-                except errors.rpcerrorlist.MessageNotModifiedError:
-                    await asyncio.sleep(15)
+                    await asyncio.wait_for(asyncio.shield(cache_task), timeout=15.0)
+                except asyncio.TimeoutError:
                     continue
-                except (errors.FloodWaitError, pyro_errors.FloodWait) as e_err:
-                    wait_s = getattr(e_err, "seconds", None)
-                    if wait_s is None:
-                        wait_s = getattr(e_err, "value", 30)
-                    wait_s = float(wait_s if wait_s is not None else 30)
-                    await tg_gate.record_flood_wait(wait_s, method="edit")
-                    await asyncio.sleep(min(wait_s, 30.0))
-                    continue
-        # CACHE_QUEUE.clear()
-        _bot.cached = False
-        if not dl_check.is_file():
-            raise Exception("Getting cached file failed\nfile might have been deleted.")
-        return True
-    except Exception as exc:
-        await logger(exc)
+                except asyncio.CancelledError:
+                    if cache_task.cancelled():
+                        break
+                    raise
+                except Exception:
+                    break
+
+        if _try_promote_ready(eff_qid):
+            _bot.cached = bool(prefetch_manager.ready)
+            return True
+
+        LOGS.info(
+            f"[get_cached] No cached prefetch available for qid={eff_qid} "
+            f"({os.path.basename(dl)}); falling back to direct download."
+        )
         if e:
-            await edit_message(e, "`Using cached download failed\nRe-downloading…`")
+            await _safe_status_edit(e, "`Cached download unavailable\nDownloading…`")
         if op:
-            await edit_message(op, "`Using cached download failed\nRe-downloading…`")
-        # CACHE_QUEUE.clear()
-        _bot.cached = False
+            await _safe_status_edit(op, "`Cached download unavailable\nDownloading…`")
+        _bot.cached = bool(prefetch_manager.ready)
+        return False
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        LOGS.info(
+            f"[get_cached] Cached download check failed cleanly for {os.path.basename(dl)}: {exc}; "
+            "falling back to direct download."
+        )
+        if e:
+            await _safe_status_edit(e, "`Cached download unavailable\nDownloading…`")
+        if op:
+            await _safe_status_edit(op, "`Cached download unavailable\nDownloading…`")
+        _bot.cached = bool(prefetch_manager.ready)
         return False
 
 

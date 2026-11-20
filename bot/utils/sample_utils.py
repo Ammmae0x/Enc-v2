@@ -983,7 +983,7 @@ def _sanitize_crftest_vf(vf_raw: str) -> str:
 
 def extract_base_encoder_settings(template: str) -> dict[str, Any]:
     """Extract codec, preset, pix_fmt, safe -vf filters, and rate-control flag style from an FFmpeg template."""
-    from bot.workers.encoders.encode import map_preset_for_sw_codec
+    from bot.workers.encoders.encode import map_preset_for_sw_codec, sanitize_ffmpeg_template
 
     vcodec = "libx265"
     preset = "ultrafast"
@@ -993,10 +993,11 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
     extra_v_args: list[str] = []
     vf_filters: list[str] = []
 
+    cleaned_tpl = sanitize_ffmpeg_template(template)
     try:
-        tokens = shlex.split(str(template or ""), posix=True)
+        tokens = shlex.split(cleaned_tpl, posix=True)
     except ValueError:
-        tokens = str(template or "").split()
+        tokens = cleaned_tpl.split()
 
     i = 0
     while i < len(tokens):
@@ -1054,7 +1055,9 @@ def build_crf_updated_template(template: str, new_crf: float | int) -> str:
     `math.ceil()` for integer-only encoders so target-size encodes err safely *under* target.
     Strips conflicting `-b:v` rate-control flags when overriding with CRF.
     """
-    src = str(template or "").strip()
+    from bot.workers.encoders.encode import sanitize_ffmpeg_template
+
+    src = sanitize_ffmpeg_template(template)
     if not src:
         return src
     crf_f = float(new_crf)

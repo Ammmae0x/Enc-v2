@@ -142,9 +142,59 @@ class PrefetchManager:
                 s_remove(rp)
             LOGS.debug(f"[PrefetchManager] Evicted oldest ready prefetch for qid={old_qid}")
 
+    def find_qid_by_dl(self, target_dl: str):
+        """Find a ready or in-flight prefetch queue_id whose target path matches `target_dl`."""
+        self.prune_missing()
+        if not target_dl:
+            return None
+        target_abs = os.path.abspath(target_dl)
+        for qid, info in self.ready.items():
+            dp = info.get("dl_path")
+            if dp and os.path.abspath(dp) == target_abs:
+                return qid
+        if (
+            _cache_target_qid is not None
+            and _cache_dl_path
+            and os.path.abspath(_cache_dl_path) == target_abs
+            and (
+                self.is_in_flight(_cache_target_qid)
+                or (_cache_task is not None and not _cache_task.done())
+            )
+        ):
+            return _cache_target_qid
+        return None
+
+    def get_in_flight(self, qid=None, target_dl: str | None = None):
+        """Return `(matched_qid, task, stage_path)` if a prefetch is currently running for `qid` or `target_dl`."""
+        self.prune_missing()
+        if qid is not None:
+            task = self.in_flight.get(qid)
+            if task is not None and not task.done():
+                return qid, task, self.stage_paths.get(qid)
+            if (
+                _cache_task is not None
+                and not _cache_task.done()
+                and _cache_target_qid == qid
+            ):
+                return qid, _cache_task, _cache_stage_path
+        if target_dl:
+            target_abs = os.path.abspath(target_dl)
+            if (
+                _cache_task is not None
+                and not _cache_task.done()
+                and _cache_dl_path
+                and os.path.abspath(_cache_dl_path) == target_abs
+            ):
+                return _cache_target_qid, _cache_task, _cache_stage_path
+        return qid, None, None
+
     def claim_ready(self, qid, target_dl: str) -> str | None:
         """Atomically move a completed `.ready` prefetch into `target_dl` when job starts."""
         self.prune_missing()
+        if qid is None and target_dl:
+            qid = self.find_qid_by_dl(target_dl)
+        if qid is None:
+            return None
         info = self.ready.pop(qid, None)
         if not info:
             return None
@@ -153,7 +203,10 @@ class PrefetchManager:
             return None
         os.makedirs(os.path.dirname(os.path.abspath(target_dl)) or ".", exist_ok=True)
         if os.path.abspath(rp) != os.path.abspath(target_dl):
-            os.replace(rp, target_dl)
+            try:
+                os.replace(rp, target_dl)
+            except OSError:
+                shutil.move(rp, target_dl)
         return target_dl
 
     def discard(self, target_qid=None, *, force: bool = False) -> bool:

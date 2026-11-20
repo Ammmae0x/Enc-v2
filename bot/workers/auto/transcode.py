@@ -429,6 +429,7 @@ def _substitute_shell_template(
 
 def _ensure_nonblocking_ffmpeg_shell(cmd: str) -> str:
     """Inject -y inside the ffmpeg command segment when falling back to shell pipelines."""
+    cmd = _re.sub(r"[ \t]*(?<!\\)\\[ \t]*\r?\n[ \t]*", " ", str(cmd or ""))
     # Find end of the first command segment (first unquoted |, ;, &, or newline)
     in_s = False
     in_d = False
@@ -1751,14 +1752,14 @@ async def thing():
             dl = download.path if download else dl
             using_cached_self = bool(download is not None and dl and getattr(download, "path", None) == dl)
             used_prefetch = download is None
-            if used_prefetch and queue_id is not None and dl:
-                try:
-                    from bot.workers.downloaders.dl_helpers import prefetch_manager
-
-                    prefetch_manager.claim_ready(queue_id, dl)
-                except Exception:
-                    pass
-            rslt = await get_cached(dl, sender, sender_id_num, msg_t, op)
+            rslt = await get_cached(
+                dl,
+                sender,
+                sender_id_num,
+                msg_t,
+                op,
+                queue_id=queue_id if used_prefetch else None,
+            )
             if msg_r:
                 try:
                     await msg_r.delete()

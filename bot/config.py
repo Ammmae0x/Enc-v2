@@ -430,6 +430,9 @@ class Runtime_Config:
         self.hdr_mode = "auto"
         self.auto_crop = False
         self.digest_time = ""
+        self.caption_template = ""
+        self.clean_filename_enabled = False
+        self.last_caption_context = None
         self.track_policy = {}
         self.last_encode_diff = None
         self.recent_encode_diffs = []

@@ -1,0 +1,661 @@
+"""Safe non-eval Rich Caption Template Engine (`/capfmt`) & Smart Filename Cleaner (`/cleanname`)."""
+
+from __future__ import annotations
+
+import os
+import re
+from typing import Any, Optional
+
+from bot.utils.bot_utils import hbs, time_formatter
+
+MAX_CAPTION_UTF16 = 1020
+
+SUPPORTED_TOKENS: tuple[str, ...] = (
+    "title",
+    "clean_name",
+    "season",
+    "episode",
+    "res",
+    "vcodec",
+    "bitdepth",
+    "hdr",
+    "acodec",
+    "alang",
+    "slang",
+    "duration",
+    "in_size",
+    "out_size",
+    "saved_pct",
+    "enc_time",
+    "preset",
+    "crc32",
+    "mediainfo_link",
+    "part_tag",
+)
+SUPPORTED_TOKEN_SET: frozenset[str] = frozenset(SUPPORTED_TOKENS)
+
+DEFAULT_SAMPLE_TEMPLATE = (
+    "🎬 {title}{?season} · S{season}{/season}{?episode} · Ep {episode}{/episode}{?part_tag} {part_tag}{/part_tag}\n"
+    "🎞 {res} · {vcodec}{?bitdepth} {bitdepth}{/bitdepth}{?hdr} · {hdr}{/hdr}\n"
+    "{?acodec}🔊 {acodec}{?alang} ({alang}){/alang}{/acodec}{?slang} | 💬 {slang}{/slang}\n"
+    "{?in_size}📦 {in_size} → {out_size}{?saved_pct} (-{saved_pct}){/saved_pct}{/in_size}{?duration} · ⏱ {duration}{/duration}\n"
+    "{?preset}🎛 Preset: {preset}{/preset}{?enc_time} · ⚡ {enc_time}{/enc_time}{?crc32} · [{crc32}]{/crc32}\n"
+    "{?mediainfo_link}📋 MediaInfo: {mediainfo_link}{/mediainfo_link}"
+)
+
+SAMPLE_CAPTION_CONTEXT: dict[str, str] = {
+    "title": "Frieren Beyond Journey's End",
+    "clean_name": "Frieren Beyond Journey's End S01E01 1080p HEVC.mkv",
+    "season": "01",
+    "episode": "01",
+    "res": "1080p",
+    "vcodec": "HEVC",
+    "bitdepth": "10-bit",
+    "hdr": "HDR10",
+    "acodec": "Opus",
+    "alang": "jpn, eng",
+    "slang": "eng, ara",
+    "duration": "24:12",
+    "in_size": "1.42 GiB",
+    "out_size": "386.5 MiB",
+    "saved_pct": "73.4%",
+    "enc_time": "2m 48s",
+    "preset": "anime10",
+    "crc32": "9A4F2C1E",
+    "mediainfo_link": "https://telegra.ph/MediaInfo-Sample-01",
+    "part_tag": "",
+}
+
+_TAG_RE = re.compile(
+    r"\{\?([a-zA-Z_][a-zA-Z0-9_]*)\}|\{/([a-zA-Z_][a-zA-Z0-9_]*)\}|\{([a-zA-Z_][a-zA-Z0-9_]*)\}"
+)
+
+_OMIT_SENTINEL = "\x00"
+
+
+class TemplateSyntaxError(ValueError):
+    """Raised when a caption template has unbalanced or malformed conditional blocks."""
+
+
+# ======================================================================
+# UTF-16 Clamping (Telegram Caption Limit <= 1020 UTF-16 code units)
+# ======================================================================
+
+
+def utf16_len(text: Optional[str]) -> int:
+    """Return exact UTF-16 code unit length (astral emojis count as 2 units)."""
+    if not text:
+        return 0
+    return len(str(text).encode("utf-16-le")) // 2
+
+
+def clamp_caption_utf16(text: Optional[str], max_utf16: int = MAX_CAPTION_UTF16) -> str:
+    """Cleanly clamp `text` to at most `max_utf16` UTF-16 code units without splitting surrogates."""
+    s = str(text or "")
+    limit = max(0, int(max_utf16))
+    if limit == 0:
+        return ""
+    if utf16_len(s) <= limit:
+        return s
+    if limit == 1:
+        return "…"
+    target = limit - 1  # reserve 1 UTF-16 code unit for ellipsis
+    lo, hi = 0, len(s)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if utf16_len(s[:mid]) <= target:
+            lo = mid
+        else:
+            hi = mid - 1
+    return s[:lo].rstrip() + "…"
+
+
+# ======================================================================
+# Safe Non-Eval Template Parser, Validator & Renderer
+# ======================================================================
+
+
+def _parse_template_ast(template: str, *, strict: bool = True) -> tuple[list[Any], list[str]]:
+    """Parse template into a safe AST without `eval()` or `str.format()` attribute traversal.
+
+    Returns `(ast_nodes, unknown_tokens)`.
+    """
+    src = str(template or "")
+    stack: list[tuple[Optional[str], list[Any]]] = [(None, [])]
+    unknown_tokens: list[str] = []
+    pos = 0
+
+    for m in _TAG_RE.finditer(src):
+        if m.start() > pos:
+            stack[-1][1].append(("lit", src[pos : m.start()]))
+        pos = m.end()
+
+        open_name, close_name, tok_name = m.group(1), m.group(2), m.group(3)
+        if open_name is not None:
+            key = open_name.lower()
+            if key not in SUPPORTED_TOKEN_SET and key not in unknown_tokens:
+                unknown_tokens.append(key)
+            stack.append((key, []))
+        elif close_name is not None:
+            key = close_name.lower()
+            if len(stack) == 1 or stack[-1][0] != key:
+                if strict:
+                    expected = stack[-1][0]
+                    if expected:
+                        raise TemplateSyntaxError(
+                            f"Mismatched closing tag `{{/{close_name}}}`; expected `{{/{expected}}}`."
+                        )
+                    raise TemplateSyntaxError(f"Unexpected closing tag `{{/{close_name}}}` with no matching opener.")
+                stack[-1][1].append(("lit", m.group(0)))
+                continue
+            cond_key, children = stack.pop()
+            stack[-1][1].append(("cond", cond_key, children))
+        elif tok_name is not None:
+            key = tok_name.lower()
+            if key in SUPPORTED_TOKEN_SET:
+                stack[-1][1].append(("tok", key))
+            else:
+                if key not in unknown_tokens:
+                    unknown_tokens.append(key)
+                stack[-1][1].append(("lit", m.group(0)))
+
+    if pos < len(src):
+        stack[-1][1].append(("lit", src[pos:]))
+
+    if len(stack) > 1:
+        unclosed = [frame[0] for frame in stack[1:] if frame[0]]
+        if strict:
+            raise TemplateSyntaxError(f"Unclosed conditional block(s): {', '.join('{?' + u + '}' for u in unclosed)}.")
+        while len(stack) > 1:
+            cond_key, children = stack.pop()
+            stack[-1][1].append(("cond", cond_key, children))
+
+    return stack[0][1], unknown_tokens
+
+
+def validate_caption_template(template: str) -> tuple[bool, list[str], Optional[str]]:
+    """Validate caption template syntax and token names.
+
+    Returns `(is_valid, unknown_tokens, error_message_or_None)`.
+    """
+    raw = str(template or "").strip()
+    if not raw:
+        return False, [], "Template cannot be empty."
+    if utf16_len(raw) > 2048:
+        return False, [], "Template is too long (maximum 2048 UTF-16 units)."
+    try:
+        _, unknown = _parse_template_ast(raw, strict=True)
+        return True, unknown, None
+    except TemplateSyntaxError as exc:
+        return False, [], str(exc)
+
+
+def _eval_nodes(nodes: list[Any], ctx: dict[str, str]) -> str:
+    out: list[str] = []
+    for node in nodes:
+        kind = node[0]
+        if kind == "lit":
+            out.append(node[1])
+        elif kind == "tok":
+            val = ctx.get(node[1], "")
+            out.append(val if val else _OMIT_SENTINEL)
+        elif kind == "cond":
+            cond_val = ctx.get(node[1], "")
+            if cond_val:
+                out.append(_eval_nodes(node[2], ctx))
+            else:
+                out.append(_OMIT_SENTINEL)
+    return "".join(out)
+
+
+def _cleanup_line_omissions(line: str) -> Optional[str]:
+    """Clean dangling separators/brackets left by omitted tokens or conditional blocks.
+
+    Returns `None` when a line became completely empty due to omissions (so the line is dropped).
+    """
+    if _OMIT_SENTINEL not in line:
+        return line.rstrip()
+
+    s = line
+    # Remove empty brackets/parens that only contained omitted tokens/separators
+    s = re.sub(r"\[\s*(?:\x00|[|·/\-,:\s])*\x00(?:\x00|[|·/\-,:\s])*\]", _OMIT_SENTINEL, s)
+    s = re.sub(r"\(\s*(?:\x00|[|·/\-,:\s])*\x00(?:\x00|[|·/\-,:\s])*\)", _OMIT_SENTINEL, s)
+
+    # Collapse repeated separators around omissions (e.g. `1080p | \x00 | AAC` -> `1080p | AAC`)
+    prev = None
+    while prev != s:
+        prev = s
+        s = re.sub(r"([|·/])\s*\x00+\s*[|·/]", r"\1", s)
+        s = re.sub(r"(\s+-\s+)\x00+\s*-\s+", r"\1", s)
+        s = re.sub(r",\s*\x00+\s*,", ",", s)
+        # Leading separator immediately after an omitted section at start of line
+        s = re.sub(r"^\s*\x00+(?:\s*[|·/,\-–—:]+\s*)?", "", s)
+        # Trailing separator immediately before an omitted section at end of line
+        s = re.sub(r"(?:\s*[|·/,\-–—:]+\s*)?\x00+\s*$", "", s)
+        # Adjacent separators immediately followed by omission before space/end
+        s = re.sub(r"\s*[|·]\s*\x00+(?=\s|$)", "", s)
+        s = re.sub(r"(?:^|\s)\x00+\s*[|·]\s*", " ", s)
+
+    # Strip remaining sentinels
+    s = s.replace(_OMIT_SENTINEL, "")
+    # Collapse horizontal spaces created by omissions while preserving leading indentation
+    leading_ws = len(s) - len(s.lstrip(" \t"))
+    body = re.sub(r"[ \t]{2,}", " ", s[leading_ws:]).strip()
+    if not body or not re.search(r"[^\W_]", body):
+        return None
+    return s[:leading_ws] + body
+
+
+def render_caption_template(
+    template: str,
+    context: Optional[dict[str, Any]] = None,
+    *,
+    max_utf16: int = MAX_CAPTION_UTF16,
+) -> str:
+    """Safely render a caption template with conditional blocks, separator cleanup, and UTF-16 clamping."""
+    raw_tmpl = str(template or "")
+    if not raw_tmpl.strip():
+        return ""
+
+    norm_ctx: dict[str, str] = {}
+    if isinstance(context, dict):
+        for key in SUPPORTED_TOKENS:
+            val = context.get(key)
+            if val is None:
+                norm_ctx[key] = ""
+            else:
+                norm_ctx[key] = str(val).strip()
+
+    nodes, _ = _parse_template_ast(raw_tmpl, strict=False)
+    evaluated = _eval_nodes(nodes, norm_ctx)
+
+    cleaned_lines: list[str] = []
+    for line in evaluated.split("\n"):
+        cleaned = _cleanup_line_omissions(line)
+        if cleaned is not None:
+            cleaned_lines.append(cleaned)
+
+    joined = "\n".join(cleaned_lines)
+    # Collapse 3+ consecutive newlines down to 2 and trim leading/trailing blank lines
+    joined = re.sub(r"\n{3,}", "\n\n", joined).strip("\n").strip()
+    return clamp_caption_utf16(joined, max_utf16=max_utf16)
+
+
+# ======================================================================
+# Smart Filename Cleaner (`/cleanname`)
+# ======================================================================
+
+_MEDIA_EXTS = frozenset({
+    ".mkv", ".mp4", ".m4v", ".webm", ".mov", ".avi", ".ts", ".m2ts",
+    ".flv", ".wmv", ".mpg", ".mpeg", ".3gp", ".ogm", ".ogv", ".srt", ".ass", ".ssa",
+})
+
+# Unambiguous web TLDs safe for bare (no `www.`/`http://`) domain stripping.
+# Excludes English/media words like hd, tv, live, movies, watch, stream, me, us, to, in, pro, top, fun, co.
+_STRICT_WEB_TLDS = (
+    r"com|net|org|xyz|info|biz|site|online|club|vip|cc|ws|su|ru|pw|gg|io"
+)
+
+# Bracketed or parenthesized URLs/domains/handles anywhere
+_BRACKET_DOMAIN_RE = re.compile(
+    rf"[\[\(]\s*(?:(?:https?://|www\.)[a-z0-9][a-z0-9\-]*(?:\.[a-z0-9\-]+)+(?:/[^\s\]\)]*)?|"
+    rf"[a-z0-9][a-z0-9\-]*(?:\.[a-z0-9\-]+)*\.(?:{_STRICT_WEB_TLDS})(?:/[^\s\]\)]*)?)\s*[\]\)]",
+    re.IGNORECASE,
+)
+_BRACKET_HANDLE_RE = re.compile(r"[\[\(]\s*(?:join\s+)?@[a-zA-Z0-9_]{3,}\s*[\]\)]", re.IGNORECASE)
+_BRACKET_PROMO_RE = re.compile(
+    r"[\[\(]\s*(?:free\s+at|download(?:ed)?\s+(?:from|at)|watch\s+(?:at|on)|join(?:\s+us)?\s+(?:on|at)?|visit)\s+[^\]\)]+[\]\)]",
+    re.IGNORECASE,
+)
+
+# Leading junk prefixes
+_LEAD_URL_RE = re.compile(
+    r"^(?:https?://)(?:www\.)?[a-z0-9][a-z0-9\-]*(?:\.[a-z0-9\-]+)+(?:/\S*)?\s*(?:[-–—_|·•:]+\s*)*",
+    re.IGNORECASE,
+)
+_LEAD_WWW_RE = re.compile(
+    r"^www\.[a-z0-9][a-z0-9\-]*(?:\.[a-z0-9\-]+)+(?:/\S*)?\s*(?:[-–—_|·•:]+\s*)*",
+    re.IGNORECASE,
+)
+_LEAD_DOMAIN_RE = re.compile(
+    rf"^[a-z0-9][a-z0-9\-]*(?:\.[a-z0-9\-]+)*\.(?:{_STRICT_WEB_TLDS})(?![a-z0-9])\s*[-–—_|·•:]+\s*",
+    re.IGNORECASE,
+)
+_LEAD_PROMO_RE = re.compile(
+    r"^(?:free\s+at|download(?:ed)?\s+(?:from|at)|watch\s+(?:at|on)|join(?:\s+us)?\s+(?:on|at)?|"
+    r"visit|shared\s+by|uploaded\s+by|mirror(?:ed)?\s+by|powered\s+by)\s+[^-–—|\n]+?\s*[-–—_|·•:]+\s*",
+    re.IGNORECASE,
+)
+_LEAD_HANDLE_RE = re.compile(
+    r"^(?:join\s+)?@[a-zA-Z0-9_]{3,}\s*(?:[-–—_|·•:]+\s*)+",
+    re.IGNORECASE,
+)
+
+# Trailing junk suffixes
+_TRAIL_HANDLE_RE = re.compile(r"\s*[-–—_|·•]+\s*@[a-zA-Z0-9_]{3,}\s*$", re.IGNORECASE)
+_TRAIL_DOMAIN_RE = re.compile(
+    rf"\s*[-–—_|·•]+\s*(?:(?:https?://|www\.)[a-z0-9][a-z0-9\-]*(?:\.[a-z0-9\-]+)+(?:/\S*)?|"
+    rf"[a-z0-9][a-z0-9\-]*(?:\.[a-z0-9\-]+)*\.(?:{_STRICT_WEB_TLDS})(?:/\S*)?)\s*$",
+    re.IGNORECASE,
+)
+
+_CODEC_FAMILY_PATTERNS: dict[str, re.Pattern[str]] = {
+    "h264": re.compile(r"(?<![A-Za-z0-9])(?:x264|h\.?\s*264|avc1?)(?![A-Za-z0-9])", re.IGNORECASE),
+    "hevc": re.compile(r"(?<![A-Za-z0-9])(?:x265|h\.?\s*265|hevc)(?![A-Za-z0-9])", re.IGNORECASE),
+    "av1": re.compile(r"(?<![A-Za-z0-9])(?:av1|svtav1)(?![A-Za-z0-9])", re.IGNORECASE),
+    "vp9": re.compile(r"(?<![A-Za-z0-9])(?:vp9)(?![A-Za-z0-9])", re.IGNORECASE),
+    "legacy": re.compile(r"(?<![A-Za-z0-9])(?:xvid|divx|mpeg4)(?![A-Za-z0-9])", re.IGNORECASE),
+}
+
+_PROTECTED_DOT_RE = re.compile(r"(?<!\d)(?:[1-9]\.[01])(?!\d)|(?<![A-Za-z0-9])(?:v\d+\.\d+)(?!\d)", re.IGNORECASE)
+
+
+def _codec_family(vcodec: Optional[str]) -> Optional[str]:
+    low = str(vcodec or "").strip().lower()
+    if not low or low == "copy":
+        return None
+    if any(k in low for k in ("265", "hevc")):
+        return "hevc"
+    if any(k in low for k in ("264", "avc")):
+        return "h264"
+    if "av1" in low:
+        return "av1"
+    if "vp9" in low:
+        return "vp9"
+    return None
+
+
+def _strip_dots_preserving_decimals(stem: str) -> str:
+    """Replace dot-separated release delimiters with spaces while keeping `5.1`, `2.0`, `v1.2`, etc."""
+    s = re.sub(r"\.{2,}", " ", stem)
+    placeholders: list[tuple[str, str]] = []
+
+    def _hold(m: re.Match[str]) -> str:
+        tok = f"\x01DOT{len(placeholders)}\x02"
+        placeholders.append((tok, m.group(0)))
+        return tok
+
+    protected = _PROTECTED_DOT_RE.sub(_hold, s)
+    dot_count = protected.count(".")
+    if dot_count >= 2 or (dot_count == 1 and " " not in protected):
+        protected = protected.replace(".", " ")
+    elif dot_count == 1:
+        protected = re.sub(r"(?<=[A-Za-z0-9]{2})\.(?=[A-Za-z0-9]{2})", " ", protected)
+    for tok, orig in placeholders:
+        protected = protected.replace(tok, orig)
+    return protected
+
+
+def clean_filename(
+    filename: str,
+    *,
+    target_vcodec: Optional[str] = None,
+    keep_ext: bool = True,
+) -> str:
+    """Clean messy Telegram/release filenames of junk prefixes, mismatched codecs, and noisy delimiters."""
+    raw = str(filename or "").replace("\x00", "").strip()
+    if not raw:
+        return ""
+
+    # Strip any directory prefix safely
+    raw = raw.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    stem, ext = os.path.splitext(raw)
+    if ext.lower() not in _MEDIA_EXTS:
+        stem, ext = raw, ""
+    orig_stem = stem
+
+    # 1. Remove bracketed/parenthesized domains, handles, and promo tags
+    s = _BRACKET_DOMAIN_RE.sub(" ", stem)
+    s = _BRACKET_HANDLE_RE.sub(" ", s)
+    s = _BRACKET_PROMO_RE.sub(" ", s)
+
+    # 2. Iteratively strip stacked leading/trailing junk prefixes & suffixes
+    for _ in range(6):
+        before = s
+        s = s.lstrip(" \t-–—_|·•:")
+        s = _LEAD_URL_RE.sub("", s)
+        s = _LEAD_WWW_RE.sub("", s)
+        s = _LEAD_DOMAIN_RE.sub("", s)
+        s = _LEAD_PROMO_RE.sub("", s)
+        s = _LEAD_HANDLE_RE.sub("", s)
+        s = _TRAIL_HANDLE_RE.sub("", s)
+        s = _TRAIL_DOMAIN_RE.sub("", s)
+        s = s.strip()
+        if s == before:
+            break
+
+    # 3. Strip redundant mismatched video codec tags when target codec is known
+    target_fam = _codec_family(target_vcodec)
+    if target_fam is not None:
+        for fam, pat in _CODEC_FAMILY_PATTERNS.items():
+            if fam == target_fam:
+                continue
+            s = pat.sub(" ", s)
+
+    # 4. Normalize underscores and excessive dots
+    s = re.sub(r"_+", " ", s)
+    s = _strip_dots_preserving_decimals(s)
+
+    # 5. Remove empty brackets/parens and collapse separators & whitespace
+    for _ in range(3):
+        s = re.sub(r"\[\s*(?:[-–—|·/,\s]*)\]", " ", s)
+        s = re.sub(r"\(\s*(?:[-–—|·/,\s]*)\)", " ", s)
+        s = re.sub(r"\[\s+", "[", s)
+        s = re.sub(r"\s+\]", "]", s)
+        s = re.sub(r"\(\s+", "(", s)
+        s = re.sub(r"\s+\)", ")", s)
+        s = re.sub(r"\s+[-–—]\s+(?:[-–—]\s+)+", " - ", s)
+        s = re.sub(r"\s{2,}", " ", s)
+
+    s = s.strip(" \t-–—_|·•.")
+    if not s:
+        s = re.sub(r"\s{2,}", " ", orig_stem.replace("_", " ")).strip() or "video"
+
+    return f"{s}{ext}" if (keep_ext and ext) else s
+
+
+# ======================================================================
+# Context Builder for Live Pipeline & `/capfmt test`
+# ======================================================================
+
+
+def _normalize_res_label(width: int, height: int) -> str:
+    w = max(0, int(width or 0))
+    h = max(0, int(height or 0))
+    if h >= 2000 or w >= 3800:
+        return "2160p"
+    if h >= 1350 or w >= 2500:
+        return "1440p"
+    if h >= 1000 or w >= 1900:
+        return "1080p"
+    if h >= 680 or w >= 1260:
+        return "720p"
+    if h >= 440 or w >= 820:
+        return "480p"
+    if h > 0:
+        return f"{h}p"
+    return ""
+
+
+def _normalize_vcodec_label(vcodec: Optional[str]) -> str:
+    low = str(vcodec or "").strip().lower()
+    if not low:
+        return ""
+    if any(k in low for k in ("265", "hevc")):
+        return "HEVC"
+    if any(k in low for k in ("264", "avc")):
+        return "H.264"
+    if "av1" in low:
+        return "AV1"
+    if "vp9" in low:
+        return "VP9"
+    return low.upper()
+
+
+def _normalize_acodec_label(acodec: Optional[str]) -> str:
+    low = str(acodec or "").strip().lower()
+    if not low:
+        return ""
+    mapping = {
+        "opus": "Opus",
+        "libopus": "Opus",
+        "aac": "AAC",
+        "ac3": "AC3",
+        "eac3": "EAC3",
+        "flac": "FLAC",
+        "dts": "DTS",
+        "mp3": "MP3",
+        "vorbis": "Vorbis",
+        "truehd": "TrueHD",
+    }
+    return mapping.get(low, low.upper())
+
+
+def _format_media_duration(seconds: float) -> str:
+    secs = int(round(max(0.0, float(seconds or 0.0))))
+    if secs <= 0:
+        return ""
+    hrs, rem = divmod(secs, 3600)
+    mins, s = divmod(rem, 60)
+    if hrs > 0:
+        return f"{hrs}:{mins:02d}:{s:02d}"
+    return f"{mins:02d}:{s:02d}"
+
+
+def _format_track_langs(tracks: Any) -> str:
+    if not isinstance(tracks, list) or not tracks:
+        return ""
+    seen: list[str] = []
+    non_und: list[str] = []
+    for t in tracks:
+        if not isinstance(t, dict):
+            continue
+        lang = str(t.get("language") or "und").strip().lower() or "und"
+        if lang not in seen:
+            seen.append(lang)
+        if lang != "und" and lang not in non_und:
+            non_und.append(lang)
+    chosen = non_und if non_und else seen
+    return ", ".join(chosen[:5])
+
+
+def build_caption_context(
+    *,
+    filename: str = "",
+    output_filename: str = "",
+    title: Optional[str] = None,
+    season: Optional[Any] = None,
+    episode: Optional[Any] = None,
+    out_profile: Optional[dict[str, Any]] = None,
+    src_profile: Optional[dict[str, Any]] = None,
+    input_bytes: int = 0,
+    output_bytes: int = 0,
+    encode_seconds: float = 0.0,
+    preset: str = "",
+    crc32_val: str = "",
+    mediainfo_link: str = "",
+    part_tag: str = "",
+    target_vcodec: Optional[str] = None,
+) -> dict[str, str]:
+    """Build a complete 20-token context dictionary from media probe profiles and job stats."""
+    prof = out_profile if isinstance(out_profile, dict) and out_profile else (
+        src_profile if isinstance(src_profile, dict) else {}
+    )
+
+    raw_vcodec = prof.get("vcodec") or target_vcodec or ""
+    vcodec_lbl = _normalize_vcodec_label(raw_vcodec)
+
+    ref_name = output_filename or filename or ""
+    cleaned = clean_filename(ref_name, target_vcodec=raw_vcodec or target_vcodec)
+
+    parsed_title = str(title or "").strip()
+    parsed_season = str(season).strip() if season not in (None, "") else ""
+    parsed_episode = str(episode).strip() if episode not in (None, "") else ""
+
+    if not parsed_title or (not parsed_season and not parsed_episode):
+        try:
+            import anitopy
+
+            p = anitopy.parse(clean_filename(filename or output_filename or "", target_vcodec=raw_vcodec))
+            if isinstance(p, dict):
+                if not parsed_title:
+                    parsed_title = str(p.get("anime_title") or "").strip()
+                if not parsed_season:
+                    sn = p.get("anime_season")
+                    if isinstance(sn, list) and sn:
+                        sn = sn[0]
+                    if sn:
+                        parsed_season = str(sn).strip()
+                if not parsed_episode:
+                    ep = p.get("episode_number")
+                    if isinstance(ep, list) and ep:
+                        ep = ep[0]
+                    if ep:
+                        parsed_episode = str(ep).strip()
+        except Exception:
+            pass
+
+    if not parsed_title:
+        parsed_title = os.path.splitext(cleaned or ref_name)[0].strip()
+
+    width = int(prof.get("width") or 0)
+    height = int(prof.get("height") or 0)
+    res_lbl = _normalize_res_label(width, height)
+
+    bits = int(prof.get("bit_depth") or 0)
+    bitdepth_lbl = f"{bits}-bit" if bits > 0 else ""
+
+    trc = str(prof.get("color_transfer") or "").strip().lower()
+    if trc in ("smpte2084", "pq"):
+        hdr_lbl = "HDR10"
+    elif trc in ("arib-std-b67", "hlg"):
+        hdr_lbl = "HLG"
+    else:
+        hdr_lbl = ""
+
+    audio_tracks = prof.get("audio_tracks") or []
+    sub_tracks = prof.get("subtitle_tracks") or []
+    first_acodec = audio_tracks[0].get("codec_name") if (audio_tracks and isinstance(audio_tracks[0], dict)) else ""
+    acodec_lbl = _normalize_acodec_label(first_acodec)
+    alang_lbl = _format_track_langs(audio_tracks)
+    slang_lbl = _format_track_langs(sub_tracks)
+
+    dur_val = float(prof.get("duration") or (src_profile or {}).get("duration") or 0.0)
+    dur_lbl = _format_media_duration(dur_val)
+
+    in_b = max(0, int(input_bytes or (src_profile or {}).get("size_bytes") or 0))
+    out_b = max(0, int(output_bytes or prof.get("size_bytes") or 0))
+    in_sz_lbl = hbs(in_b) if in_b > 0 else ""
+    out_sz_lbl = hbs(out_b) if out_b > 0 else ""
+
+    saved_lbl = ""
+    if in_b > 0 and out_b > 0 and out_b < in_b:
+        pct = ((in_b - out_b) / in_b) * 100.0
+        if pct >= 0.05:
+            saved_lbl = f"{pct:.1f}%"
+
+    enc_s = max(0.0, float(encode_seconds or 0.0))
+    enc_time_lbl = time_formatter(enc_s) if enc_s > 0 else ""
+
+    return {
+        "title": parsed_title,
+        "clean_name": cleaned,
+        "season": parsed_season,
+        "episode": parsed_episode,
+        "res": res_lbl,
+        "vcodec": vcodec_lbl,
+        "bitdepth": bitdepth_lbl,
+        "hdr": hdr_lbl,
+        "acodec": acodec_lbl,
+        "alang": alang_lbl,
+        "slang": slang_lbl,
+        "duration": dur_lbl,
+        "in_size": in_sz_lbl,
+        "out_size": out_sz_lbl,
+        "saved_pct": saved_lbl,
+        "enc_time": enc_time_lbl,
+        "preset": str(preset or "").strip(),
+        "crc32": str(crc32_val or "").strip().upper(),
+        "mediainfo_link": str(mediainfo_link or "").strip(),
+        "part_tag": str(part_tag or "").strip(),
+    }

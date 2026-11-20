@@ -100,6 +100,8 @@ class UploadJobContext:
     sender_id_num: int = 777000
     log_enc_id: Optional[str] = None
     caption: str = ""
+    caption_template: str = ""
+    caption_context: Optional[Mapping[str, Any]] = None
     spoiler: bool = False
     src_meta: Optional[Mapping[str, Any]] = None
     sminfo: Optional[str] = None
@@ -138,6 +140,7 @@ class UploadJobContext:
     hdr_note: Optional[str] = None
     autocrop_note: Optional[str] = None
     track_policy_note: Optional[str] = None
+    autorule_note: Optional[str] = None
     smart_remuxed: bool = False
     smart_remux_note: str = ""
     hw_fallback_used: bool = False
@@ -149,6 +152,7 @@ class UploadJobContext:
     def __post_init__(self) -> None:
         object.__setattr__(self, "meta", _freeze_mapping(self.meta) or MappingProxyType({}))
         object.__setattr__(self, "src_meta", _freeze_mapping(self.src_meta))
+        object.__setattr__(self, "caption_context", _freeze_mapping(self.caption_context))
         object.__setattr__(self, "dup_info", _freeze_mapping(self.dup_info))
         object.__setattr__(self, "job_val", _freeze_job_val(self.job_val))
         object.__setattr__(
@@ -652,6 +656,9 @@ class UploadPipelineManager:
                 up_extra["has_spoiler"] = True
             if uploaded_targets:
                 up_extra["skip_targets"] = set(uploaded_targets)
+            if ctx.caption_template and "{part_tag}" in ctx.caption_template and ctx.caption_context:
+                up_extra["caption_template"] = ctx.caption_template
+                up_extra["caption_context"] = ctx.caption_context
 
             upload_stage = await _tc.upload_to_all(
                 filepath=ctx.out,
@@ -844,6 +851,8 @@ class UploadPipelineManager:
                 detail_notes.append(f"✂️ Auto-Crop: {ctx.autocrop_note}")
             if ctx.track_policy_note:
                 detail_notes.append(f"🎛 Tracks Rule: {ctx.track_policy_note}")
+            if ctx.autorule_note:
+                detail_notes.append(f"🧭 Auto-Rule: {ctx.autorule_note}")
             if ctx.spoiler:
                 detail_notes.append("🫣 Privacy: Spoiler Mode")
             if ctx.resumed_stage:

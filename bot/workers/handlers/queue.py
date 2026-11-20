@@ -288,6 +288,118 @@ def _resolve_tonemap_flag(flag) -> tuple[Optional[str], Optional[str]]:
     return val, None
 
 
+def _extract_explicit_autorule_fields(flag: Any) -> set[str]:
+    """Return the set of autorule action fields explicitly specified via CLI flags."""
+    explicit: set[str] = set()
+    if flag is None:
+        return explicit
+    if getattr(flag, "pre", None):
+        explicit.add("preset")
+    if getattr(flag, "target", None):
+        explicit.add("target")
+    if getattr(flag, "spoiler", False):
+        explicit.add("spoiler")
+    raw_pri = getattr(flag, "pri", None)
+    if raw_pri is not None and str(raw_pri).strip() != "":
+        explicit.add("pri")
+    if getattr(flag, "autocrop", False):
+        explicit.add("autocrop")
+    raw_tm = getattr(flag, "tonemap", None)
+    if raw_tm is not None and str(raw_tm).strip() != "":
+        explicit.add("tonemap")
+    return explicit
+
+
+def _apply_enqueue_autorules(
+    *,
+    chat_id: Any,
+    filename: str,
+    size_bytes: int = 0,
+    forward_from_chat_id: Optional[int] = None,
+    explicit_fields: Optional[set[str]] = None,
+    preset_name: Optional[str] = None,
+    target_size_bytes: Optional[int] = None,
+    target_size_label: Optional[str] = None,
+    spoiler_flag: Optional[bool] = None,
+    priority_val: int = 1,
+    tonemap_flag: Optional[str] = None,
+    autocrop_flag: Optional[bool] = None,
+) -> tuple[
+    Optional[str],
+    Optional[int],
+    Optional[str],
+    Optional[bool],
+    int,
+    Optional[str],
+    Optional[bool],
+    dict[str, Any],
+]:
+    """Evaluate enqueue-time autorules (`chat`/`re`/`size`) without overriding explicit CLI flags."""
+    try:
+        from bot.utils.autorule_utils import PRIORITY_CANON_TO_INT, evaluate_autorules
+        from bot.utils.target_size import parse_target_size_spec
+
+        explicit_set = set(explicit_fields or ())
+        ctx = {
+            "chat_id": chat_id,
+            "forward_from_chat_id": forward_from_chat_id,
+            "filename": str(filename or ""),
+            "size_bytes": int(size_bytes or 0),
+        }
+        ev = evaluate_autorules(ctx, stage="enqueue", explicit_fields=explicit_set)
+        actions = ev.get("actions") or {}
+        if not actions:
+            return (
+                preset_name,
+                target_size_bytes,
+                target_size_label,
+                spoiler_flag,
+                priority_val,
+                tonemap_flag,
+                autocrop_flag,
+                {},
+            )
+
+        if "preset" in actions and "preset" not in explicit_set:
+            preset_name = str(actions["preset"])
+        if "target" in actions and "target" not in explicit_set:
+            try:
+                t_b, t_lbl = parse_target_size_spec(actions["target"])
+                target_size_bytes, target_size_label = int(t_b), str(t_lbl)
+            except ValueError:
+                pass
+        if "spoiler" in actions and "spoiler" not in explicit_set:
+            spoiler_flag = bool(actions["spoiler"])
+        if "pri" in actions and "pri" not in explicit_set:
+            priority_val = PRIORITY_CANON_TO_INT.get(str(actions["pri"]).lower(), 1)
+        if "tonemap" in actions and "tonemap" not in explicit_set:
+            tonemap_flag = str(actions["tonemap"]).lower()
+        if "autocrop" in actions and "autocrop" not in explicit_set:
+            autocrop_flag = bool(actions["autocrop"])
+
+        return (
+            preset_name,
+            target_size_bytes,
+            target_size_label,
+            spoiler_flag,
+            priority_val,
+            tonemap_flag,
+            autocrop_flag,
+            actions,
+        )
+    except Exception:
+        return (
+            preset_name,
+            target_size_bytes,
+            target_size_label,
+            spoiler_flag,
+            priority_val,
+            tonemap_flag,
+            autocrop_flag,
+            {},
+        )
+
+
 def _attach_queue_meta(
     qid,
     *,
@@ -303,6 +415,9 @@ def _attach_queue_meta(
     height: int = 0,
     tonemap: Optional[str] = None,
     autocrop: Optional[bool] = None,
+    source_chat_id: Optional[int] = None,
+    forward_from_chat_id: Optional[int] = None,
+    explicit_fields: Optional[set[str] | list[str] | tuple[str, ...]] = None,
 ) -> None:
     if qid is None:
         return
@@ -334,6 +449,16 @@ def _attach_queue_meta(
             meta["tonemap"] = str(tonemap)
         if autocrop is not None:
             meta["autocrop"] = bool(autocrop)
+        if source_chat_id is not None and isinstance(source_chat_id, int) and not isinstance(source_chat_id, bool):
+            meta["source_chat_id"] = int(source_chat_id)
+        if (
+            forward_from_chat_id is not None
+            and isinstance(forward_from_chat_id, int)
+            and not isinstance(forward_from_chat_id, bool)
+        ):
+            meta["forward_from_chat_id"] = int(forward_from_chat_id)
+        if explicit_fields:
+            meta["explicit_fields"] = sorted({str(x).strip().lower() for x in explicit_fields if x})
         if meta:
             _bot.queue_meta[qid] = meta
     except Exception:
@@ -587,6 +712,7 @@ async def enleech(event, args: str, client, direct=False):
     spoiler_flag = None
     wm_flag = None
     priority_val = 1
+    explicit_ar_fields: set[str] = set()
     mode = "None"
     o_args = None
     queue = get_queue()
@@ -645,6 +771,7 @@ async def enleech(event, args: str, client, direct=False):
             spoiler_flag = True
         if getattr(flag, "wm", False):
             wm_flag = True
+        explicit_ar_fields = _extract_explicit_autorule_fields(flag)
     if getattr(event.reply_to, "forum_topic", None):
         topic_id = (
             top if (top := event.reply_to.reply_to_top_id) else event.reply_to_msg_id
@@ -709,20 +836,45 @@ async def enleech(event, args: str, client, direct=False):
                                     (anilist, uri),
                                 ),
                             ]
-                            _attach_queue_meta(
-                                _l_qid,
-                                size_bytes=int(getattr(file, "size", 0) or 0),
-                                preset=preset_name,
+                            _l_sz = int(getattr(file, "size", 0) or 0)
+                            (
+                                _eff_pre,
+                                _eff_tb,
+                                _eff_tl,
+                                _eff_sp,
+                                _eff_pri,
+                                _eff_tm,
+                                _eff_ac,
+                                _,
+                            ) = _apply_enqueue_autorules(
+                                chat_id=chat_id,
+                                filename=file.name,
+                                size_bytes=_l_sz,
+                                explicit_fields=explicit_ar_fields,
+                                preset_name=preset_name,
                                 target_size_bytes=target_size_bytes,
                                 target_size_label=target_size_label,
-                                spoiler=spoiler_flag,
+                                spoiler_flag=spoiler_flag,
+                                priority_val=priority_val,
+                                tonemap_flag=tonemap_flag,
+                                autocrop_flag=autocrop_flag,
+                            )
+                            _attach_queue_meta(
+                                _l_qid,
+                                size_bytes=_l_sz,
+                                preset=_eff_pre,
+                                target_size_bytes=_eff_tb,
+                                target_size_label=_eff_tl,
+                                spoiler=_eff_sp,
                                 watermark=wm_flag,
-                                priority=priority_val,
-                                tonemap=tonemap_flag,
-                                autocrop=autocrop_flag,
+                                priority=_eff_pri,
+                                tonemap=_eff_tm,
+                                autocrop=_eff_ac,
+                                source_chat_id=chat_id,
+                                explicit_fields=explicit_ar_fields,
                             )
                             l_pos = _insert_queue_item_with_priority(
-                                queue, _l_qid, _l_entry, priority_val, _bot.queue_meta
+                                queue, _l_qid, _l_entry, _eff_pri, _bot.queue_meta
                             )
                     if already_in_queue:
                         await event2.reply(
@@ -776,20 +928,45 @@ async def enleech(event, args: str, client, direct=False):
                         (anilist, uri),
                     ),
                 ]
-                _attach_queue_meta(
-                    _l_qid,
-                    size_bytes=int(getattr(file, "size", 0) or 0),
-                    preset=preset_name,
+                _l_sz = int(getattr(file, "size", 0) or 0)
+                (
+                    _eff_pre,
+                    _eff_tb,
+                    _eff_tl,
+                    _eff_sp,
+                    _eff_pri,
+                    _eff_tm,
+                    _eff_ac,
+                    _,
+                ) = _apply_enqueue_autorules(
+                    chat_id=chat_id,
+                    filename=file.name,
+                    size_bytes=_l_sz,
+                    explicit_fields=explicit_ar_fields,
+                    preset_name=preset_name,
                     target_size_bytes=target_size_bytes,
                     target_size_label=target_size_label,
-                    spoiler=spoiler_flag,
+                    spoiler_flag=spoiler_flag,
+                    priority_val=priority_val,
+                    tonemap_flag=tonemap_flag,
+                    autocrop_flag=autocrop_flag,
+                )
+                _attach_queue_meta(
+                    _l_qid,
+                    size_bytes=_l_sz,
+                    preset=_eff_pre,
+                    target_size_bytes=_eff_tb,
+                    target_size_label=_eff_tl,
+                    spoiler=_eff_sp,
                     watermark=wm_flag,
-                    priority=priority_val,
-                    tonemap=tonemap_flag,
-                    autocrop=autocrop_flag,
+                    priority=_eff_pri,
+                    tonemap=_eff_tm,
+                    autocrop=_eff_ac,
+                    source_chat_id=chat_id,
+                    explicit_fields=explicit_ar_fields,
                 )
                 l_pos = _insert_queue_item_with_priority(
-                    queue, _l_qid, _l_entry, priority_val, _bot.queue_meta
+                    queue, _l_qid, _l_entry, _eff_pri, _bot.queue_meta
                 )
         if already_in_queue:
             return await event.reply(
@@ -859,6 +1036,7 @@ async def enleech2(event, args: str, client, direct=False):
     spoiler_flag = None
     wm_flag = None
     priority_val = 1
+    explicit_ar_fields: set[str] = set()
     queue = get_queue()
     invalid_msg = "`Invalid torrent/direct link`"
     mode = "None"
@@ -920,6 +1098,7 @@ async def enleech2(event, args: str, client, direct=False):
             spoiler_flag = True
         if getattr(flag, "wm", False):
             wm_flag = True
+        explicit_ar_fields = _extract_explicit_autorule_fields(flag)
         if flag.s and not flag.s.isdigit():
             return await event.reply("`Value for '-s' arg has to be digit.`")
     if getattr(event.reply_to, "forum_topic", None):
@@ -1038,19 +1217,43 @@ async def enleech2(event, args: str, client, direct=False):
                                 (anilist, uri),
                             ),
                         ]
-                        _attach_queue_meta(
-                            _ql_qid,
-                            preset=preset_name,
+                        (
+                            _eff_pre,
+                            _eff_tb,
+                            _eff_tl,
+                            _eff_sp,
+                            _eff_pri,
+                            _eff_tm,
+                            _eff_ac,
+                            _,
+                        ) = _apply_enqueue_autorules(
+                            chat_id=chat_id,
+                            filename=file.name,
+                            size_bytes=int(getattr(file, "size", 0) or 0),
+                            explicit_fields=explicit_ar_fields,
+                            preset_name=preset_name,
                             target_size_bytes=target_size_bytes,
                             target_size_label=target_size_label,
-                            spoiler=spoiler_flag,
+                            spoiler_flag=spoiler_flag,
+                            priority_val=priority_val,
+                            tonemap_flag=tonemap_flag,
+                            autocrop_flag=autocrop_flag,
+                        )
+                        _attach_queue_meta(
+                            _ql_qid,
+                            preset=_eff_pre,
+                            target_size_bytes=_eff_tb,
+                            target_size_label=_eff_tl,
+                            spoiler=_eff_sp,
                             watermark=wm_flag,
-                            priority=priority_val,
-                            tonemap=tonemap_flag,
-                            autocrop=autocrop_flag,
+                            priority=_eff_pri,
+                            tonemap=_eff_tm,
+                            autocrop=_eff_ac,
+                            source_chat_id=chat_id,
+                            explicit_fields=explicit_ar_fields,
                         )
                         ql_pos = _insert_queue_item_with_priority(
-                            queue, _ql_qid, _ql_entry, priority_val, _bot.queue_meta
+                            queue, _ql_qid, _ql_entry, _eff_pri, _bot.queue_meta
                         )
                     await save2db()
 
@@ -1131,19 +1334,43 @@ async def enleech2(event, args: str, client, direct=False):
                     (anilist, uri),
                 ),
             ]
-            _attach_queue_meta(
-                _ql_qid,
-                preset=preset_name,
+            (
+                _eff_pre,
+                _eff_tb,
+                _eff_tl,
+                _eff_sp,
+                _eff_pri,
+                _eff_tm,
+                _eff_ac,
+                _,
+            ) = _apply_enqueue_autorules(
+                chat_id=chat_id,
+                filename=file.name,
+                size_bytes=int(getattr(file, "size", 0) or 0),
+                explicit_fields=explicit_ar_fields,
+                preset_name=preset_name,
                 target_size_bytes=target_size_bytes,
                 target_size_label=target_size_label,
-                spoiler=spoiler_flag,
+                spoiler_flag=spoiler_flag,
+                priority_val=priority_val,
+                tonemap_flag=tonemap_flag,
+                autocrop_flag=autocrop_flag,
+            )
+            _attach_queue_meta(
+                _ql_qid,
+                preset=_eff_pre,
+                target_size_bytes=_eff_tb,
+                target_size_label=_eff_tl,
+                spoiler=_eff_sp,
                 watermark=wm_flag,
-                priority=priority_val,
-                tonemap=tonemap_flag,
-                autocrop=autocrop_flag,
+                priority=_eff_pri,
+                tonemap=_eff_tm,
+                autocrop=_eff_ac,
+                source_chat_id=chat_id,
+                explicit_fields=explicit_ar_fields,
             )
             ql_pos = _insert_queue_item_with_priority(
-                queue, _ql_qid, _ql_entry, priority_val, _bot.queue_meta
+                queue, _ql_qid, _ql_entry, _eff_pri, _bot.queue_meta
             )
         await save2db()
         if len(queue) > 1 or bot_is_paused():
@@ -1454,6 +1681,33 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                 sz_val = getattr(m_obj, "file_size", 0) if m_obj is not None else 0
                 raw_h = getattr(m_obj, "height", 0) if m_obj is not None else 0
                 h_val = int(raw_h) if isinstance(raw_h, int) and not isinstance(raw_h, bool) and raw_h > 0 else 0
+                explicit_ar_fields = _extract_explicit_autorule_fields(flag)
+                from bot.utils.autorule_utils import extract_forward_chat_id
+
+                fwd_chat_id = extract_forward_chat_id(message)
+                (
+                    preset_name,
+                    target_size_bytes,
+                    target_size_label,
+                    spoiler_flag,
+                    priority_val,
+                    tonemap_flag,
+                    autocrop_flag,
+                    _,
+                ) = _apply_enqueue_autorules(
+                    chat_id=chat_id,
+                    filename=raw_name,
+                    size_bytes=int(sz_val or 0),
+                    forward_from_chat_id=fwd_chat_id,
+                    explicit_fields=explicit_ar_fields,
+                    preset_name=preset_name,
+                    target_size_bytes=target_size_bytes,
+                    target_size_label=target_size_label,
+                    spoiler_flag=spoiler_flag,
+                    priority_val=priority_val,
+                    tonemap_flag=tonemap_flag,
+                    autocrop_flag=autocrop_flag,
+                )
                 _attach_queue_meta(
                     qid,
                     size_bytes=int(sz_val or 0),
@@ -1468,6 +1722,9 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                     height=h_val,
                     tonemap=tonemap_flag,
                     autocrop=autocrop_flag,
+                    source_chat_id=chat_id,
+                    forward_from_chat_id=fwd_chat_id,
+                    explicit_fields=explicit_ar_fields,
                 )
                 queue_pos = _insert_queue_item_with_priority(
                     queue, qid, entry_val, priority_val, _bot.queue_meta

@@ -183,6 +183,7 @@ if conf.DATABASE_URL:
     load_db(filterdb, "settings", ".settings.json")
     load_db(filterdb, "watermark", ".watermark.json")
     load_db(filterdb, "failed_jobs", ".failed_jobs.json")
+    load_db(filterdb, "autorules", ".autorules.json")
     try:
         from bot.utils.watermark_utils import restore_watermark_image_if_needed
 

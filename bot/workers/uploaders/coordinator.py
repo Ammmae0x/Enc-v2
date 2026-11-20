@@ -19,7 +19,7 @@ import os
 import shutil
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional, Set
+from typing import Any, Callable, Mapping, Optional, Set
 
 from bot import LOGS
 from bot.config import _bot, conf
@@ -113,6 +113,8 @@ async def upload_to_all(
     skip_targets: Optional[Set[str]] = None,
     on_target_done: Optional[Callable[[str, UploadResult], Any]] = None,
     targets: Optional[list[str] | tuple[str, ...]] = None,
+    caption_template: Optional[str] = None,
+    caption_context: Optional[Mapping[str, Any]] = None,
 ) -> UploadStageResult:
     """
     Upload the validated final local output to all configured destinations directly.
@@ -172,7 +174,17 @@ async def upload_to_all(
         else:
             tg_task = asyncio.create_task(
                 _upload_telegram(
-                    filepath, chat_id, reply_msg, thumb, caption, message, sender_id, _id, has_spoiler=has_spoiler
+                    filepath,
+                    chat_id,
+                    reply_msg,
+                    thumb,
+                    caption,
+                    message,
+                    sender_id,
+                    _id,
+                    has_spoiler=has_spoiler,
+                    caption_template=caption_template,
+                    caption_context=caption_context,
                 )
             )
             turbo_task = asyncio.create_task(_upload_turbo(filepath, title, _id))
@@ -216,7 +228,17 @@ async def upload_to_all(
                 raise
     elif want_tg:
         stage.telegram = await _upload_telegram(
-            filepath, chat_id, reply_msg, thumb, caption, message, sender_id, _id, has_spoiler=has_spoiler
+            filepath,
+            chat_id,
+            reply_msg,
+            thumb,
+            caption,
+            message,
+            sender_id,
+            _id,
+            has_spoiler=has_spoiler,
+            caption_template=caption_template,
+            caption_context=caption_context,
         )
         await _notify_done("telegram", stage.telegram)
     elif want_turbo:
@@ -250,6 +272,8 @@ async def _upload_telegram(
     sender_id: int,
     _id: str,
     has_spoiler: Optional[bool] = None,
+    caption_template: Optional[str] = None,
+    caption_context: Optional[Mapping[str, Any]] = None,
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
     split_dir = None
@@ -273,10 +297,18 @@ async def _upload_telegram(
             prev_up = None
             total_parts = len(parts)
             for idx, part_path in enumerate(parts, start=1):
-                part_suffix = f"\n[Part {idx}/{total_parts}]"
-                max_base = max(0, 1024 - (len(part_suffix.encode("utf-16-le")) // 2))
-                base_cap = clamp_telegram_caption(caption or "", max_base) or ""
-                part_cap = f"{base_cap}{part_suffix}".strip()
+                part_tag_lbl = f"[Part {idx}/{total_parts}]"
+                if caption_template and caption_context and "{part_tag}" in caption_template:
+                    from bot.utils.caption_template import render_caption_template
+
+                    part_ctx = dict(caption_context)
+                    part_ctx["part_tag"] = part_tag_lbl
+                    part_cap = render_caption_template(caption_template, part_ctx)
+                else:
+                    part_suffix = f"\n{part_tag_lbl}"
+                    max_base = max(0, 1024 - (len(part_suffix.encode("utf-16-le")) // 2))
+                    base_cap = clamp_telegram_caption(caption or "", max_base) or ""
+                    part_cap = f"{base_cap}{part_suffix}".strip()
                 upload = TelegramUploader(sender_id, _id)
                 upload.part_label = f"Part {idx}/{total_parts}"
                 _up_kw = {"has_spoiler": has_spoiler} if has_spoiler is not None else {}

@@ -62,6 +62,7 @@ from .workers.handlers.manage import (
     vfilter,
     watermark_cmd,
 )
+from .workers.handlers.automation import autorule_cmd, capfmt_cmd, cleanname_cmd
 from .workers.handlers.settings import settings_cmd
 from .workers.handlers.queue import (
     addqueue,
@@ -452,6 +453,21 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["testcmd"])))
 async def _(e):
     await event_handler(e, testcmd_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["autorule"])))
+async def _(e):
+    await event_handler(e, autorule_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["capfmt"])))
+async def _(e):
+    await event_handler(e, capfmt_cmd, pyro)
+
+
+@tele.on(events.NewMessage(pattern=command(["cleanname"])))
+async def _(e):
+    await event_handler(e, cleanname_cmd, pyro)
 
 
 

@@ -9,7 +9,7 @@ import subprocess
 import asyncio
 import time
 import uuid
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from bot import LOGS, ffmpeg_file, mux_file, pyro, queue_lock, tele
 from bot.config import _bot, conf
@@ -518,6 +518,176 @@ def _extract_target_codec(cmd_or_tpl: Any, *, remuxed: bool = False) -> str:
     except Exception:
         pass
     return ""
+
+
+def _resolve_effective_parse_name(
+    raw_name: str,
+    cmd_or_tpl: Any,
+    *,
+    direct_override: Any = None,
+) -> str:
+    """Apply Smart Filename Cleaner when `/cleanname on` is active and `-n` was not explicitly forced."""
+    if direct_override or not bool(getattr(_bot, "clean_filename_enabled", False)):
+        return raw_name
+    try:
+        from bot.utils.caption_template import clean_filename
+
+        target_vc = _extract_target_codec(cmd_or_tpl)
+        cleaned = clean_filename(raw_name, target_vcodec=target_vc or None)
+        return cleaned or raw_name
+    except Exception:
+        return raw_name
+
+
+async def _evaluate_post_probe_autorules(
+    queue_id: Any,
+    *,
+    chat_id: Any,
+    name: str,
+    dl: str,
+    src_meta: Any,
+    input_duration: float,
+) -> tuple[dict[str, Any], Optional[str], Any, Optional[dict[str, Any]]]:
+    """Evaluate post-probe autorules (`height`/`dur`) without overriding explicit CLI flags."""
+    qmeta_map = getattr(_bot, "queue_meta", None)
+    qmeta_existing = qmeta_map.get(queue_id) if (queue_id is not None and isinstance(qmeta_map, dict)) else None
+    qmeta_dict = dict(qmeta_existing) if isinstance(qmeta_existing, dict) else {}
+
+    try:
+        from bot.utils.autorule_utils import (
+            apply_autorule_actions_to_meta,
+            evaluate_autorules,
+            load_autorules,
+            rule_has_probe_matchers,
+        )
+
+        rules = load_autorules()
+        if not rules or not any(rule_has_probe_matchers(r) for r in rules):
+            return {}, None, src_meta, (qmeta_dict or qmeta_existing)
+
+        if src_meta is None and dl and file_exists(dl):
+            src_meta = await probe_media_details(dl)
+
+        height_val = int((src_meta or {}).get("height") or qmeta_dict.get("height") or 0) or None
+        dur_val = float(input_duration or (src_meta or {}).get("duration") or qmeta_dict.get("media_seconds") or 0.0) or None
+        size_val = (size_of(dl) if (dl and file_exists(dl)) else 0) or int(qmeta_dict.get("size_bytes") or 0)
+
+        ar_ctx = {
+            "chat_id": qmeta_dict.get("source_chat_id", chat_id),
+            "forward_from_chat_id": qmeta_dict.get("forward_from_chat_id"),
+            "filename": name,
+            "size_bytes": size_val,
+            "height": height_val,
+            "duration": dur_val,
+        }
+        explicit_fields = set(qmeta_dict.get("explicit_fields") or ())
+        ev = evaluate_autorules(ar_ctx, rules=rules, stage="post_probe", explicit_fields=explicit_fields)
+        actions = ev.get("actions") or {}
+        if not actions:
+            return {}, None, src_meta, (qmeta_dict or qmeta_existing)
+
+        applied = apply_autorule_actions_to_meta(qmeta_dict, actions, explicit_fields=explicit_fields)
+        if applied and queue_id is not None and isinstance(qmeta_map, dict):
+            qmeta_map[queue_id] = qmeta_dict
+
+        note = None
+        if applied:
+            parts = [
+                f"{k}={'on' if v else 'off'}" if isinstance(v, bool) else f"{k}={v}"
+                for k, v in applied.items()
+            ]
+            note = ", ".join(parts)
+            LOGS.info(f"[autorule] Post-probe applied ({note}) for queue_id={queue_id}")
+        return applied, note, src_meta, (qmeta_dict or qmeta_existing)
+    except Exception as exc:
+        LOGS.debug(f"[autorule] Post-probe evaluation skipped (non-fatal): {exc}")
+        return {}, None, src_meta, (qmeta_dict or qmeta_existing)
+
+
+async def _build_effective_job_caption(
+    *,
+    name: str,
+    fname: str,
+    out: str,
+    title: Any,
+    sn: Any,
+    epi: Any,
+    ani: Any,
+    v: Any,
+    f: Any,
+    n: Any,
+    param_file: str,
+    parse_extra: dict[str, Any],
+    src_meta: Any,
+    input_bytes: int,
+    output_bytes: int,
+    encode_seconds: float,
+    preset_name: Optional[str],
+    nani: str,
+    smart_remuxed: bool,
+) -> tuple[str, Optional[dict[str, str]], str]:
+    """Build upload caption via `/capfmt` template when configured, else legacy `custcap()`."""
+    cap_tmpl = str(getattr(_bot, "caption_template", "") or "").strip()
+    if not cap_tmpl:
+        pcap = await custcap(
+            name,
+            fname,
+            anilist=ani,
+            ver=v,
+            encoder=conf.ENCODER,
+            _filter=f,
+            direct=n,
+            p_file=param_file,
+            **parse_extra,
+        )
+        return pcap, None, ""
+
+    from bot.utils.bot_utils import crc32 as _calc_crc32
+    from bot.utils.caption_template import build_caption_context, render_caption_template
+    from bot.utils.media_profile import probe_media_profile
+
+    out_prof = None
+    if out and file_exists(out):
+        try:
+            out_prof = await asyncio.wait_for(probe_media_profile(out, timeout=20.0), timeout=25.0)
+        except Exception:
+            out_prof = None
+
+    low_tmpl = cap_tmpl.lower()
+    crc_val = ""
+    if "crc32" in low_tmpl and out and file_exists(out):
+        try:
+            crc_val = str(await _calc_crc32(out) or "")
+        except Exception:
+            crc_val = ""
+
+    mi_link = ""
+    if "mediainfo_link" in low_tmpl and out and file_exists(out):
+        try:
+            mi_link = str(await info(out) or "")
+        except Exception:
+            mi_link = ""
+
+    cap_ctx = build_caption_context(
+        filename=name,
+        output_filename=fname,
+        title=title,
+        season=sn,
+        episode=epi,
+        out_profile=out_prof,
+        src_profile=src_meta if isinstance(src_meta, dict) else None,
+        input_bytes=input_bytes,
+        output_bytes=output_bytes,
+        encode_seconds=encode_seconds,
+        preset=preset_name or "",
+        crc32_val=crc_val,
+        mediainfo_link=mi_link,
+        part_tag="",
+        target_vcodec=_extract_target_codec(nani, remuxed=smart_remuxed),
+    )
+    _bot.last_caption_context = dict(cap_ctx)
+    rendered = render_caption_template(cap_tmpl, cap_ctx)
+    return rendered, cap_ctx, cap_tmpl
 
 
 def _build_ffmpeg_exec(
@@ -1915,8 +2085,9 @@ async def thing():
         d_ext = split_ext(d_fname)[-1]
         _dir = "encode"
         _parse_extra = {"cmd_override": _pre_cmd} if _pre_cmd else {}
+        _parse_src_name = _resolve_effective_parse_name(name, nani, direct_override=n)
         file_name, metadata_name = await parse(
-            name,
+            _parse_src_name,
             d_fname,
             d_ext,
             anilist=ani,
@@ -1927,11 +2098,12 @@ async def thing():
             p_file=param_file,
             **_parse_extra,
         )
+        file_name = _resolve_effective_parse_name(file_name, nani, direct_override=n)
         out = safe_join_under(_dir, file_name)
         if upload_pipeline.is_active:
             await upload_pipeline.wait_if_path_conflicts(out, dl)
         title, epi, sn, rlsgrp = await dynamicthumb(
-            name, anilist=(not n or ani), _filter=f
+            _parse_src_name, anilist=(not n or ani), _filter=f
         )
 
         c_n = f"{title} {sn or str()}".strip()
@@ -2031,11 +2203,54 @@ async def thing():
         hdr_note = None
         autocrop_note = None
         track_policy_note = None
+        autorule_note = None
         _src_meta = None
-        _qmeta_job = (_bot.queue_meta or {}).get(queue_id) if queue_id is not None else None
+        _ar_applied, autorule_note, _src_meta, _qmeta_job = await _evaluate_post_probe_autorules(
+            queue_id,
+            chat_id=chat_id,
+            name=name,
+            dl=dl,
+            src_meta=_src_meta,
+            input_duration=float(input_duration or 0.0),
+        )
+        if _ar_applied and param_file == ffmpeg_file and "preset" in _ar_applied:
+            _pp_pre_name, _pp_pre_cmd = resolve_job_preset_command(queue_id)
+            if _pp_pre_cmd and _pp_pre_cmd != nani:
+                nani = _pp_pre_cmd
+                _job_preset_name = _pp_pre_name
+                _parse_extra = {"cmd_override": _pp_pre_cmd}
+                _tpl_hash = make_template_hash(nani)
+                ffmpeg_tmpl, _ep_meta, _file_meta = await another(
+                    nani, title, epi, sn, metadata_name, dl, keep_placeholders=True
+                )
+                if resumed_stage in _POST_ENC_STAGES:
+                    _recheck = load_valid_checkpoint(queue_id, pass_index=_pass_idx, template_hash=_tpl_hash)
+                    if (
+                        _recheck
+                        and _recheck.get("stage") in _POST_ENC_STAGES
+                        and _recheck.get("out_path")
+                        and file_exists(_recheck["out_path"])
+                    ):
+                        resumed_stage = _recheck["stage"]
+                        resumed_out_path = _recheck["out_path"]
+                    else:
+                        resumed_stage = "DOWNLOADED"
+                        resumed_out_path = None
+                        _ckpt_uploaded_targets = set()
+                if bool(getattr(_bot, "clean_filename_enabled", False)) and not n:
+                    _reclean = _resolve_effective_parse_name(file_name, nani, direct_override=n)
+                    if _reclean != file_name:
+                        file_name = _reclean
+                        out = safe_join_under(_dir, file_name)
+                        einfo.current = file_name
+                        if upload_pipeline.is_active:
+                            await upload_pipeline.wait_if_path_conflicts(out, dl)
+
+        _per_job_spoiler = _qmeta_job.get("spoiler") if isinstance(_qmeta_job, dict) else None
         _job_spoiler = bool(
-            (isinstance(_qmeta_job, dict) and _qmeta_job.get("spoiler"))
-            or getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False))
+            _per_job_spoiler
+            if _per_job_spoiler is not None
+            else getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False))
         )
 
         if resumed_stage in _POST_ENC_STAGES and resumed_out_path and file_exists(resumed_out_path):
@@ -2304,8 +2519,9 @@ async def thing():
             o_out = out
             o_fold, o_fname = path_split(out)
             o_ext = split_ext(o_fname)[-1]
+            _mux_parse_name = _resolve_effective_parse_name(name, nani, direct_override=n)
             file_name, metadata_name = await parse(
-                name,
+                _mux_parse_name,
                 o_fname,
                 o_ext,
                 anilist=ani,
@@ -2316,6 +2532,7 @@ async def thing():
                 p_file=param_file,
                 **_parse_extra,
             )
+            file_name = _resolve_effective_parse_name(file_name, nani, direct_override=n)
             out = safe_join_under(_dir, file_name)
             smt = time.time()
             mux_tmpl, _mux_ep, _mux_meta = await another(
@@ -2511,16 +2728,28 @@ async def thing():
 
         sut = time.time()
         fname = path_split(out)[1]
-        pcap = await custcap(
-            name,
-            fname,
-            anilist=ani,
-            ver=v,
-            encoder=conf.ENCODER,
-            _filter=f,
-            direct=n,
-            p_file=param_file,
-            **_parse_extra,
+        _cap_in_bytes = size_of(dl) if (dl and file_exists(dl)) else 0
+        _cap_out_bytes = size_of(out) if (out and file_exists(out)) else 0
+        pcap, _cap_ctx, _cap_tmpl = await _build_effective_job_caption(
+            name=name,
+            fname=fname,
+            out=out,
+            title=title,
+            sn=sn,
+            epi=epi,
+            ani=ani,
+            v=v,
+            f=f,
+            n=n,
+            param_file=param_file,
+            parse_extra=_parse_extra,
+            src_meta=_src_meta,
+            input_bytes=_cap_in_bytes,
+            output_bytes=_cap_out_bytes,
+            encode_seconds=max(0.0, eet - _set),
+            preset_name=_job_preset_name,
+            nani=nani,
+            smart_remuxed=bool(smart_remuxed),
         )
 
         # --- Stage 3 Overlapped Producer-Consumer Pipeline Handoff (opt-in, single-pass) ---
@@ -2595,6 +2824,8 @@ async def thing():
                 sender_id=sender_id,
                 sender_id_num=sender_id_num,
                 caption=pcap,
+                caption_template=_cap_tmpl,
+                caption_context=_cap_ctx,
                 spoiler=bool(_job_spoiler),
                 src_meta=_src_meta if isinstance(_src_meta, dict) else None,
                 sminfo=ejob.sminfo,
@@ -2633,6 +2864,7 @@ async def thing():
                 hdr_note=hdr_note,
                 autocrop_note=autocrop_note,
                 track_policy_note=track_policy_note,
+                autorule_note=autorule_note,
                 smart_remuxed=bool(smart_remuxed),
                 smart_remux_note=smart_remux_note,
                 hw_fallback_used=bool(hw_fallback_used),
@@ -2723,6 +2955,9 @@ async def thing():
             _up_extra["has_spoiler"] = True
         if _ckpt_uploaded_targets:
             _up_extra["skip_targets"] = set(_ckpt_uploaded_targets)
+        if _cap_tmpl and "{part_tag}" in _cap_tmpl and _cap_ctx:
+            _up_extra["caption_template"] = _cap_tmpl
+            _up_extra["caption_context"] = _cap_ctx
         _up_extra["on_target_done"] = _on_upload_target_done
 
         upload_stage = await upload_to_all(
@@ -2918,6 +3153,8 @@ async def thing():
             detail_notes.append(f"✂️ Auto-Crop: {autocrop_note}")
         if track_policy_note:
             detail_notes.append(f"🎛 Tracks Rule: {track_policy_note}")
+        if autorule_note:
+            detail_notes.append(f"🧭 Auto-Rule: {autorule_note}")
         if _job_spoiler:
             detail_notes.append("🫣 Privacy: Spoiler Mode")
         if resumed_stage:

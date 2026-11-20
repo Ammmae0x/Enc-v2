@@ -26,7 +26,17 @@ os.environ.setdefault("TELEGRAM_GETFILE_MIN_INTERVAL", "0.0")
 def _isolate_global_bot_state(tmp_path, monkeypatch):
     """Isolate mutable bot singletons and local persistence paths per test to prevent leaks/spins."""
     from bot.config import _bot, conf
-    from bot.utils import ani_utils, http_pool, journal_utils, local_db_utils, media_profile, preset_utils, queue_query, watermark_utils
+    from bot.utils import (
+        ani_utils,
+        autorule_utils,
+        http_pool,
+        journal_utils,
+        local_db_utils,
+        media_profile,
+        preset_utils,
+        queue_query,
+        watermark_utils,
+    )
     from bot.utils.tg_gate import tg_media_gate
     from bot.workers.auto import pipeline, schedule, transcode
     from bot.workers.downloaders import dl_helpers
@@ -48,6 +58,7 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         (preset_utils, "PRESETS_FILE"),
         (schedule, "WINDOW_FILE"),
         (watermark_utils, "WATERMARK_FILE"),
+        (autorule_utils, "AUTORULES_FILE"),
     ):
         orig = getattr(mod, attr, None)
         if isinstance(orig, str) and orig:
@@ -65,6 +76,9 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         _bot.cached = False
         _bot.encode_window = None
         _bot.digest_time = getattr(conf, "DAILY_DIGEST_TIME", "")
+        _bot.caption_template = ""
+        _bot.clean_filename_enabled = False
+        _bot.last_caption_context = None
         conf.CACHE_DL_MAX_ITEMS = orig_cache_max
         conf.AUTO_CGROUP_TUNE = orig_cgtune
         conf.PIPELINE_OVERLAP = orig_pipeline_overlap

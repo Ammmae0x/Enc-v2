@@ -73,6 +73,8 @@ ALLOWLISTED_SETTING_KEYS = frozenset({
     "auto_crop",
     "auto_cgroup_tune",
     "pipeline_overlap",
+    "caption_template",
+    "clean_filename_enabled",
     "track_policy",
     "digest_time",
 })
@@ -119,6 +121,8 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         "auto_crop": bool(getattr(_bot, "auto_crop", getattr(conf, "AUTO_CROP", False))),
         "auto_cgroup_tune": bool(getattr(_bot, "auto_cgroup_tune", getattr(conf, "AUTO_CGROUP_TUNE", True))),
         "pipeline_overlap": bool(getattr(_bot, "pipeline_overlap", getattr(conf, "PIPELINE_OVERLAP", False))),
+        "caption_template": str(getattr(_bot, "caption_template", "") or ""),
+        "clean_filename_enabled": bool(getattr(_bot, "clean_filename_enabled", False)),
         "track_policy": get_track_policy(),
         "digest_time": str(getattr(_bot, "digest_time", getattr(conf, "DAILY_DIGEST_TIME", "")) or "").strip(),
     }
@@ -148,9 +152,20 @@ def update_runtime_setting(
         "auto_split_2gb",
         "bloat_guard",
         "auto_crop",
+        "clean_filename_enabled",
     ):
         applied = bool(value)
         setattr(_bot, k, applied)
+    elif k == "caption_template":
+        raw_tmpl = str(value or "").strip()
+        if raw_tmpl:
+            from bot.utils.caption_template import validate_caption_template
+
+            ok, _, err = validate_caption_template(raw_tmpl)
+            if not ok:
+                raise ValueError(err or "Invalid caption template.")
+        applied = raw_tmpl
+        _bot.caption_template = applied
     elif k == "auto_cgroup_tune":
         applied = bool(value)
         _bot.auto_cgroup_tune = applied

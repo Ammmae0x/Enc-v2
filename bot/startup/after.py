@@ -2,7 +2,7 @@ import asyncio
 import signal
 import sys
 
-from bot import LOGS, pyro, tele
+from bot import LOGS, pyro, queue_lock, tele
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji, enmoji2
 from bot.fun.quips import enquip, enquip2
@@ -105,12 +105,26 @@ async def on_termination(exit_process: bool = True):
     _terminating = True
     _bot.shutting_down = True
 
-    # Phase 1 (<=2.8s): stop active encoders in parallel + cancel prefetch & schedulers
     try:
+        from bot.workers.auto.pipeline import upload_pipeline
+
+        upload_pipeline.begin_shutdown()
+    except Exception:
+        upload_pipeline = None
+
+    # Phase 1 (<=2.8s): stop active Stage 2 encoders (2.5s grace) & Stage 3 upload worker in parallel
+    # while preserving any unfinished Stage 3 ENCODED checkpoint in .job_journal.json + _bot.queue
+    try:
+        async def _stop_stage2_and_stage3():
+            coros = [kill_all_active_encoders(grace_timeout=2.5)]
+            if upload_pipeline is not None:
+                coros.append(upload_pipeline.shutdown(timeout=1.0, preserve_checkpoints=True))
+            await asyncio.gather(*coros, return_exceptions=True)
+
         try:
-            await asyncio.wait_for(kill_all_active_encoders(grace_timeout=2.5), timeout=2.8)
+            await asyncio.wait_for(_stop_stage2_and_stage3(), timeout=2.8)
         except Exception as exc:
-            LOGS.warning(f"[shutdown] Error stopping active encoders: {exc}")
+            LOGS.warning(f"[shutdown] Error stopping active encoders/pipeline: {exc}")
 
         try:
             cancel_prefetch(force=True)
@@ -238,12 +252,18 @@ async def something():
                 await asyncio.sleep(min(rem, 15.0))
                 continue
 
+            from bot.workers.auto.pipeline import upload_pipeline
             from bot.workers.auto.transcode import get_next_processable_job
 
-            q_id, _ = get_next_processable_job(_bot.queue)
+            async with queue_lock:
+                q_id, _ = get_next_processable_job(_bot.queue)
             if not q_id:
-                # If queue has items but none are processable, sleep without busy-looping
-                sleep_time = 30 if _bot.queue else 2
+                # If queue has items ONLY in Stage 3 upload, sleep briefly (2s) so
+                # we stay responsive to newly queued jobs or retryable upload retries.
+                if upload_pipeline.is_active:
+                    sleep_time = 2
+                else:
+                    sleep_time = 30 if _bot.queue else 2
                 await asyncio.sleep(sleep_time)
                 continue
             await thing()

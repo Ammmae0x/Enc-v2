@@ -278,10 +278,10 @@ def get_downloadable_batch(q_id):
     return file_name, k, name
 
 
-def mark_file_as_done(file_id, q_id):
+def mark_file_as_done(file_id, q_id, *, force: bool = False):
     if file_id is None:
         return
-    if encode_job.pending():
+    if not force and encode_job.pending():
         return
     bqueue = get_bqueue()
     value = bqueue.get(q_id, False)

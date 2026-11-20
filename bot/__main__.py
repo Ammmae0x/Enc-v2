@@ -65,6 +65,7 @@ from .workers.handlers.manage import (
 from .workers.handlers.settings import settings_cmd
 from .workers.handlers.queue import (
     addqueue,
+    cancel_active_encode_cmd,
     clearqueue,
     edit_batch,
     enleech,
@@ -216,6 +217,11 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["clear"])))
 async def _(e):
     await event_handler(e, clearqueue, require_args=True)
+
+
+@tele.on(events.NewMessage(pattern=command(["cancel", "skip"])))
+async def _(e):
+    await event_handler(e, cancel_active_encode_cmd)
 
 
 @tele.on(events.NewMessage(pattern=command(["permit"])))

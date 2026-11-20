@@ -232,11 +232,17 @@ async def _fast_qparse(file_name, v, f, n, use_ani: bool):
 
 async def get_next(length, queue, active_key=None):
     try:
+        try:
+            from bot.workers.auto.pipeline import upload_pipeline
+
+            in_flight_uploads = upload_pipeline.in_flight_qids
+        except Exception:
+            in_flight_uploads = frozenset()
         items = list(queue.items())
         if active_key is not None and active_key in queue:
-            remaining = [v for k, v in items if k != active_key]
+            remaining = [v for k, v in items if k != active_key and k not in in_flight_uploads]
         else:
-            remaining = [v for _, v in items[1:]]
+            remaining = [v for k, v in items[1:] if k not in in_flight_uploads]
         if len(remaining) >= 1:
             file_name, _id, v_f = remaining[0]
             v, f, m, n, au = v_f

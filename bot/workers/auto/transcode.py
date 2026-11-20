@@ -11,7 +11,7 @@ import time
 import uuid
 from typing import Any, Dict
 
-from bot import LOGS, ffmpeg_file, mux_file, pyro, tele
+from bot import LOGS, ffmpeg_file, mux_file, pyro, queue_lock, tele
 from bot.config import _bot, conf
 from bot.others.exceptions import AlreadyDl
 from bot.startup.before import entime
@@ -578,15 +578,44 @@ def _build_ffmpeg_cmd(template: str, src: str, dst: str) -> str:
     return _substitute_shell_template(sanitize_ffmpeg_template(str(template or "")), src, dst)
 
 
-async def forward_(name, out, ds, mi, f, ani, n, pf, queue_id=None):
-    fb = conf.FBANNER
-    fc = conf.FCHANNEL
-    fs = conf.FSTICKER
+async def forward_(
+    name,
+    out,
+    ds,
+    mi,
+    f,
+    ani,
+    n,
+    pf,
+    queue_id=None,
+    *,
+    remaining_jobs=None,
+    current_name=None,
+    pending_files=None,
+    fchannel=None,
+    fbanner=None,
+    fsticker=None,
+    fcodec=None,
+):
+    fb = conf.FBANNER if fbanner is None else fbanner
+    fc = conf.FCHANNEL if fchannel is None else fchannel
+    fs = conf.FSTICKER if fsticker is None else fsticker
+    f_codec = conf.FCODEC if fcodec is None else fcodec
     if not fc:
         return
     try:
         pic_id, f_msg = await f_post(
-            name, out, ani, conf.FCODEC, mi, _filter=f, evt=fb, direct=n, p_file=pf
+            name,
+            out,
+            ani,
+            f_codec,
+            mi,
+            _filter=f,
+            evt=fb,
+            direct=n,
+            p_file=pf,
+            pending_file=pf if remaining_jobs is not None else None,
+            pending_files=pending_files,
         )
         if pic_id:
             await tg_gate.execute(
@@ -613,7 +642,8 @@ async def forward_(name, out, ds, mi, f, ani, n, pf, queue_id=None):
                 await logger(exc)
     if not fs:
         return
-    if ejob.jobs() > 1:
+    rem_jobs = int(remaining_jobs) if remaining_jobs is not None else ejob.jobs()
+    if rem_jobs > 1:
         return
     if not fb:
         queue = get_queue()
@@ -621,11 +651,12 @@ async def forward_(name, out, ds, mi, f, ani, n, pf, queue_id=None):
             return
         bqueue = get_bqueue()
         active_qid = queue_id if (queue_id is not None and queue_id in queue) else list(queue.keys())[0]
+        cur_nm = current_name if current_name is not None else einfo._current
         if bqueue.get(active_qid):
             name, _none, v_f = queue[active_qid]
-            blist = await get_batch_list(einfo._current, 1, v_f[0], v_f[1], parse=False)
+            blist = await get_batch_list(cur_nm, 1, v_f[0], v_f[1], parse=False)
             if blist:
-                _pname = await qparse_t(einfo._current, v_f[0], v_f[1])
+                _pname = await qparse_t(cur_nm, v_f[0], v_f[1])
                 _pname2 = await qparse_t(blist[0], v_f[0], v_f[1])
                 if _pname == _pname2:
                     return
@@ -655,17 +686,18 @@ _job_attempts: Dict[Any, int] = {}
 MAX_JOB_RETRIES: int = 2
 
 
-def skip(queue_id, force=False):
-    ejob.busy = True
-    if force:
-        ejob.complete()
-        einfo.batch = None
-    else:
-        ejob.done()
-        if ejob.pending():
-            return
-        if einfo.batch:
-            return
+def skip(queue_id, force=False, *, touch_ejob: bool = True):
+    if touch_ejob:
+        ejob.busy = True
+        if force:
+            ejob.complete()
+            einfo.batch = None
+        else:
+            ejob.done()
+            if ejob.pending():
+                return
+            if einfo.batch:
+                return
     _job_attempts.pop(queue_id, None)
     if isinstance(queue_id, tuple) and len(queue_id) == 2:
         _job_attempts.pop(f"{queue_id[0]}:{queue_id[1]}", None)
@@ -1176,12 +1208,13 @@ async def _maybe_send_quiet_milestone_digest(
         return False
 
 
-def get_next_processable_job(queue):
+def get_next_processable_job(queue, *, exclude_qids=None):
     """
     Inspects queue items in their existing FIFO order and returns the first
     job that the current deployment can actually process.
 
     Unsupported URL/torrent jobs (requiring external daemons that are offline)
+    and jobs currently in-flight in Stage 3 (`upload_pipeline.in_flight_qids`)
     are bypassed without deleting or mutating them in MongoDB.
 
     Returns:
@@ -1189,7 +1222,16 @@ def get_next_processable_job(queue):
     """
     if not queue:
         return None, None
+    excluded = set(exclude_qids) if exclude_qids is not None else set()
+    try:
+        from bot.workers.auto.pipeline import upload_pipeline
+
+        excluded.update(upload_pipeline.in_flight_qids)
+    except Exception:
+        pass
     for q_id, q_val in list(queue.items()):
+        if q_id in excluded:
+            continue
         try:
             # Structure: [name, (sender_id, message), (v, f, m, n, (ani, uri))]
             v_f = q_val[2]
@@ -1409,6 +1451,9 @@ async def execute_encode_with_fallback(
 async def thing():
     download = None
     download_ready = False
+    download_unregistered = False
+    handed_off_to_pipeline = False
+    isolated_thumb = None
     self_cached = False
     using_cached_self = False
     used_prefetch = False
@@ -1443,14 +1488,15 @@ async def thing():
         while True:
             queue_no = len(queue)
             await asyncio.sleep(2)
-            if len(queue) == queue_no:
+            if len(queue) <= queue_no:
                 break
             await asyncio.sleep(10)
         # Guard against race: queue may have been emptied between stability check and access
         if not queue:
             await asyncio.sleep(1.5)
             return
-        job = get_next_processable_job(queue)
+        async with queue_lock:
+            job = get_next_processable_job(queue)
         if not job or not job[0]:
             await asyncio.sleep(5)
             return
@@ -1523,8 +1569,24 @@ async def thing():
                 await asyncio.sleep(2)
                 return
 
-        # Pre-download disk-space guard (keeps job safely queued & pauses bot cleanly)
+        # Stage 3 disk safety check: wait for background upload worker to free space before Stage 2 consumes disk
+        from bot.workers.auto.pipeline import (
+            PipelineShuttingDownError,
+            UploadJobContext,
+            is_pipeline_overlap_enabled,
+            isolate_thumb_for_upload,
+            upload_pipeline,
+        )
+
         min_free_gb = float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
+        if upload_pipeline.is_active:
+            await upload_pipeline.ensure_disk_headroom(
+                extra_gb=1.5,
+                min_free_gb=min_free_gb,
+                disk_status_fn=get_disk_guard_status,
+            )
+
+        # Pre-download disk-space guard (keeps job safely queued & pauses bot cleanly)
         if min_free_gb > 0:
             try:
                 d_guard = get_disk_guard_status(min_free_gb=min_free_gb)
@@ -1651,6 +1713,8 @@ async def thing():
 
         try:
             dl = safe_join_under("downloads", name)
+            if upload_pipeline.is_active and dl:
+                await upload_pipeline.wait_if_path_conflicts(dl)
             if einfo.uri:
                 if m[0] == "qbit":
                     einfo.qbit = True
@@ -1864,6 +1928,8 @@ async def thing():
             **_parse_extra,
         )
         out = safe_join_under(_dir, file_name)
+        if upload_pipeline.is_active:
+            await upload_pipeline.wait_if_path_conflicts(out, dl)
         title, epi, sn, rlsgrp = await dynamicthumb(
             name, anilist=(not n or ani), _filter=f
         )
@@ -2257,6 +2323,8 @@ async def thing():
             )
             ffmpeg_mux = 'ffmpeg -i {} ' f"{mux_tmpl} -codec copy" ' {} -y'
             _out = split_ext(out)[0] + " [Muxing]" + split_ext(out)[1]
+            if upload_pipeline.is_active:
+                await upload_pipeline.wait_if_path_conflicts(out, _out)
             cmd = _build_ffmpeg_exec(ffmpeg_mux, o_out, _out, ep_info=_mux_ep, metadata=_mux_meta)
             encode = encoder(
                 _id,
@@ -2454,6 +2522,165 @@ async def thing():
             p_file=param_file,
             **_parse_extra,
         )
+
+        # --- Stage 3 Overlapped Producer-Consumer Pipeline Handoff (opt-in, single-pass) ---
+        if (
+            is_pipeline_overlap_enabled()
+            and ejob.jobs() == 1
+            and not is_batch
+            and not getattr(_bot, "shutting_down", False)
+        ):
+            if dump_task is not None:
+                if not dump_task.done():
+                    try:
+                        await asyncio.wait_for(asyncio.shield(dump_task), timeout=30)
+                    except asyncio.TimeoutError:
+                        LOGS.warning(
+                            f"[thing] dump_task timed out after 30s before pipeline handoff (queue_id={queue_id})"
+                        )
+                        dump_task.cancel()
+                    except Exception:
+                        pass
+                try:
+                    await dump_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+                dump_task = None
+
+            isolated_thumb = isolate_thumb_for_upload(thumb2)
+            if download and conf.COMP_MODE:
+                download.un_register(True)
+                download_unregistered = True
+
+            _op_cid_p = extract_chat_id(op, fallback=None) if op is not None else None
+            _op_mid_p = getattr(op, "id", None) if op is not None else None
+            _pipe_log_enc_id = (
+                f"{_op_cid_p}:{_op_mid_p}" if (_op_cid_p is not None and _op_mid_p is not None) else None
+            )
+            _org_sz_snap = size_of(dl) if (dl and file_exists(dl)) else 0
+            _out_sz_snap = size_of(out) if (out and file_exists(out)) else 0
+            _rec_h_snap = int(
+                (_src_meta or {}).get("height")
+                or ((_qmeta_job or {}).get("height") if isinstance(_qmeta_job, dict) else 0)
+                or 0
+            )
+            _rec_uid_snap = (
+                str((_qmeta_job or {}).get("file_unique_id") or "")
+                if isinstance(_qmeta_job, dict)
+                else ""
+            )
+
+            ctx = UploadJobContext(
+                queue_id=queue_id,
+                chat_id=chat_id,
+                target_chat_id=extract_chat_id(msg_t, fallback=chat_id),
+                target_c_id=target_c_id,
+                enc_id=_id,
+                log_enc_id=_pipe_log_enc_id,
+                name=name,
+                fname=fname,
+                out=out,
+                dl_to_clean=dl,
+                dl_client=download,
+                used_prefetch=bool(used_prefetch),
+                thumb_path=isolated_thumb,
+                org_size=int(_org_sz_snap or 0),
+                out_size=int(_out_sz_snap or 0),
+                meta=_qmeta_job if isinstance(_qmeta_job, dict) else {},
+                job_val=job_val,
+                message=message,
+                msg_p=msg_p,
+                msg_t=msg_t,
+                op=op,
+                sender_id=sender_id,
+                sender_id_num=sender_id_num,
+                caption=pcap,
+                spoiler=bool(_job_spoiler),
+                src_meta=_src_meta if isinstance(_src_meta, dict) else None,
+                sminfo=ejob.sminfo,
+                input_duration=float(input_duration or 0.0),
+                encode_s=max(0.0, eet - _set),
+                etime=etime,
+                dl_s=max(0.0, edt - sdt),
+                dtime=dtime,
+                mux_msg=f"Muxed in {mtime}\n" if mux_args else "",
+                pass_idx=int(_pass_idx),
+                param_file=param_file,
+                pending_files=tuple(ejob.get_pending()),
+                remaining_jobs=int(ejob.jobs()),
+                template_hash=_tpl_hash,
+                nani=nani,
+                checkpoint_stage="MUXED" if mux_args is not None else "ENCODED",
+                resumed_stage=resumed_stage,
+                ckpt_uploaded_targets=frozenset(_ckpt_uploaded_targets),
+                upload_targets=tuple(getattr(conf, "UPLOAD_TARGETS", ["telegram"]) or ["telegram"]),
+                log_channel=log_channel,
+                fchannel=conf.FCHANNEL,
+                fbanner=bool(conf.FBANNER),
+                fsticker=conf.FSTICKER,
+                fcodec=conf.FCODEC,
+                v=v,
+                f=f,
+                n=n,
+                ani=ani,
+                rlsgrp=rlsgrp,
+                select=einfo.select,
+                cached_dl=bool(einfo.cached_dl),
+                quiet_mode=bool(quiet_mode),
+                job_preset_name=_job_preset_name,
+                target_size_note=target_size_note,
+                watermark_note=watermark_note,
+                hdr_note=hdr_note,
+                autocrop_note=autocrop_note,
+                track_policy_note=track_policy_note,
+                smart_remuxed=bool(smart_remuxed),
+                smart_remux_note=smart_remux_note,
+                hw_fallback_used=bool(hw_fallback_used),
+                oom_fallback_used=bool(getattr(encode, "_oom_fallback_used", False)),
+                dup_info=_dup_info if isinstance(_dup_info, dict) else None,
+                rec_height=_rec_h_snap,
+                rec_uid=_rec_uid_snap,
+            )
+
+            if msg_p and upload_pipeline.is_active:
+                try:
+                    await tg_gate.safe_edit_message(
+                        msg_p,
+                        f"`Encoding complete. Queued for upload: {name}…`",
+                        buttons=[],
+                        priority=tg_gate.PRIORITY_LOW,
+                        force=False,
+                    )
+                except Exception:
+                    pass
+
+            try:
+                await upload_pipeline.enqueue(ctx)
+            except PipelineShuttingDownError:
+                LOGS.info(
+                    f"[thing] Pipeline shutting down during handoff for queue_id={queue_id}; "
+                    f"preserving ENCODED checkpoint & output for resume."
+                )
+                if isolated_thumb:
+                    s_remove(isolated_thumb)
+                    isolated_thumb = None
+                keep_cached_download = True
+                keep_journal_ckpt = True
+                keep_job_map = True
+                keep_ejob_state = False
+                return
+            isolated_thumb = None
+            handed_off_to_pipeline = True
+            keep_cached_download = True
+            keep_journal_ckpt = True
+            keep_job_map = True
+            keep_ejob_state = False
+            LOGS.info(
+                f"[thing] Handed off queue_id={queue_id} ({name}) to Stage 3 upload pipeline; "
+                f"advancing Stage 2 immediately."
+            )
+            return
+
         if msg_p:
             try:
                 await tg_gate.safe_edit_message(
@@ -3270,6 +3497,9 @@ async def thing():
                     s_remove(tmp_p)
             if thumb2:
                 s_remove(thumb2)
+            if isolated_thumb:
+                s_remove(isolated_thumb)
+                isolated_thumb = None
             if _id:
                 e_cancel().pop(_id, None)
             if queue_id is not None:
@@ -3301,6 +3531,9 @@ async def thing():
                 s_remove(_out)
             if thumb2:
                 s_remove(thumb2)
+            if isolated_thumb:
+                s_remove(isolated_thumb)
+                isolated_thumb = None
         except Exception:
             pass
 
@@ -3432,7 +3665,7 @@ async def thing():
         einfo.reset()
         if not keep_cached_download:
             if download:
-                if conf.COMP_MODE:
+                if conf.COMP_MODE and not download_unregistered:
                     download.un_register(True)
                 await download.clean_download()
                 if queue_id is not None and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download):
@@ -3451,33 +3684,36 @@ async def thing():
                 _clr_ckpt(queue_id)
             except Exception:
                 pass
-        if _id:
-            e_cancel().pop(_id, None)
-            while _id in u_cancelled():
-                u_cancelled().remove(_id)
-        _op_cid = extract_chat_id(op, fallback=None) if op is not None else None
-        _op_mid = getattr(op, "id", None) if op is not None else None
-        if _op_cid is not None and _op_mid is not None:
-            _log_enc_id = f"{_op_cid}:{_op_mid}"
-        if _log_enc_id:
-            e_cancel().pop(_log_enc_id, None)
+        if not handed_off_to_pipeline:
+            if _id:
+                e_cancel().pop(_id, None)
+                while _id in u_cancelled():
+                    u_cancelled().remove(_id)
+            _op_cid = extract_chat_id(op, fallback=None) if op is not None else None
+            _op_mid = getattr(op, "id", None) if op is not None else None
+            if _op_cid is not None and _op_mid is not None:
+                _log_enc_id = f"{_op_cid}:{_op_mid}"
+            if _log_enc_id:
+                e_cancel().pop(_log_enc_id, None)
         if not keep_job_map and queue_id is not None:
             clear_job_map_override(queue_id)
         if not keep_ejob_state:
             ejob.reset(force=True)
-        if _is_quiet_mode() and queue_id is not None:
+        if not handed_off_to_pipeline and _is_quiet_mode() and queue_id is not None:
             _digest_chat = queue_id[0] if isinstance(queue_id, tuple) and queue_id else None
             if _digest_chat is not None:
                 if get_queue():
                     await _maybe_send_quiet_milestone_digest(_digest_chat)
                 else:
                     await _maybe_send_quiet_digest(_digest_chat)
-        _base_sleep = 5.0 if tg_gate.is_flooded() else 1.0
+        _base_sleep = 5.0 if tg_gate.is_flooded() else (0.0 if handed_off_to_pipeline else 1.0)
         _cooldown_s = float(
             getattr(_bot, "inter_job_cooldown_sec", getattr(conf, "INTER_JOB_COOLDOWN_SEC", 0.0)) or 0.0
         )
         if _cooldown_s > _base_sleep and (download_ready or encode is not None) and bool(get_queue()):
             LOGS.info(f"[thing] Polite inter-job cooldown: sleeping {_cooldown_s:.0f}s before next queued job…")
             await asyncio.sleep(_cooldown_s)
-        else:
+        elif _base_sleep > 0:
             await asyncio.sleep(_base_sleep)
+        else:
+            await asyncio.sleep(0)

@@ -1,0 +1,1449 @@
+"""3-stage overlapped producer-consumer upload pipeline (Stage 3 background worker).
+
+Architecture:
+- Stage 1 (Download / Prefetch) & Stage 2 (strictly 1 active FFmpeg encode) run in `transcode.thing()`.
+- Stage 3 (`UploadPipelineManager._upload_worker`) runs concurrently in a single background worker
+  consuming immutable `UploadJobContext` snapshots from a bounded `asyncio.Queue(maxsize=1)`.
+- Stage 3 NEVER reads mutable global `encode_info` (`einfo`) or `encode_job` (`ejob`) singletons.
+- On retryable upload failure or Railway `SIGTERM`, Stage 3 preserves `out`, `dl_to_clean`,
+  `_bot.queue[queue_id]`, and the `.job_journal.json` `ENCODED`/`MUXED`/`UPLOADED_*` checkpoint
+  so the job resumes directly at Stage 3 without re-downloading or re-encoding.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from dataclasses import dataclass, field
+import os
+from os.path import split as path_split
+import shutil
+import time
+from types import MappingProxyType
+from typing import Any, Awaitable, Callable, Mapping, Optional
+import uuid
+
+from bot import LOGS, queue_lock
+from bot.config import _bot, conf
+from bot.utils.bot_utils import (
+    enc_canceller as e_cancel,
+    hbs,
+    sync_to_async,
+    time_formatter as tf,
+    track_background_task,
+    u_cancelled,
+)
+from bot.utils.os_utils import file_exists, get_disk_guard_status, s_remove, safe_join_under
+from bot.utils.tg_gate import normalize_parse_mode, tg_gate
+from bot.utils.ui_utils import expandable_quote, html_escape
+
+_POST_ENCODE_STAGES = frozenset({"ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO"})
+
+
+class PipelineShuttingDownError(RuntimeError):
+    """Raised when `UploadPipelineManager.enqueue()` is aborted because shutdown started."""
+
+
+def is_pipeline_overlap_enabled() -> bool:
+    """Return True when opt-in 3-stage pipeline overlap is enabled via live settings or config."""
+    if hasattr(_bot, "pipeline_overlap"):
+        return bool(getattr(_bot, "pipeline_overlap"))
+    return bool(getattr(conf, "PIPELINE_OVERLAP", False))
+
+
+def _freeze_job_val(job_val: Any) -> Any:
+    """Create a deep-copied, message-handle-free snapshot of a queue entry for failed-job recording."""
+    if not isinstance(job_val, (list, tuple)) or len(job_val) < 3:
+        return None
+    try:
+        u_msg = job_val[1]
+        u_id = u_msg[0] if isinstance(u_msg, (list, tuple)) and u_msg else None
+        return (job_val[0], (u_id, None), copy.deepcopy(job_val[2]))
+    except Exception:
+        return None
+
+
+def _freeze_mapping(raw: Optional[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    if raw is None:
+        return None
+    try:
+        return MappingProxyType(copy.deepcopy(dict(raw)))
+    except Exception:
+        return MappingProxyType(dict(raw))
+
+
+@dataclass(frozen=True)
+class UploadJobContext:
+    """Immutable snapshot of a validated encoded output handed off from Stage 2 to Stage 3."""
+
+    queue_id: Any
+    chat_id: Any
+    target_chat_id: Any
+    target_c_id: Any
+    enc_id: str
+    name: str
+    fname: str
+    out: str
+    dl_to_clean: Optional[str] = None
+    dl_client: Any = None
+    used_prefetch: bool = False
+    thumb_path: Optional[str] = None
+    org_size: int = 0
+    out_size: int = 0
+    meta: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    job_val: Any = None
+    message: Any = None
+    msg_p: Any = None
+    msg_t: Any = None
+    op: Any = None
+    sender_id: Any = None
+    sender_id_num: int = 777000
+    log_enc_id: Optional[str] = None
+    caption: str = ""
+    spoiler: bool = False
+    src_meta: Optional[Mapping[str, Any]] = None
+    sminfo: Optional[str] = None
+    input_duration: float = 0.0
+    encode_s: float = 0.0
+    etime: str = "0s"
+    dl_s: float = 0.0
+    dtime: str = "0s"
+    mux_msg: str = ""
+    pass_idx: int = 0
+    param_file: str = "ffmpeg.txt"
+    pending_files: tuple[str, ...] = ("ffmpeg.txt",)
+    remaining_jobs: int = 1
+    template_hash: str = ""
+    nani: str = ""
+    checkpoint_stage: str = "ENCODED"
+    resumed_stage: Optional[str] = None
+    ckpt_uploaded_targets: frozenset[str] = field(default_factory=frozenset)
+    upload_targets: tuple[str, ...] = ("telegram",)
+    log_channel: Any = 0
+    fchannel: Any = 0
+    fbanner: bool = False
+    fsticker: Any = None
+    fcodec: Any = None
+    v: Any = None
+    f: Any = None
+    n: Any = None
+    ani: Any = True
+    rlsgrp: Optional[str] = None
+    select: Any = None
+    cached_dl: bool = False
+    quiet_mode: bool = False
+    job_preset_name: Optional[str] = None
+    target_size_note: Optional[str] = None
+    watermark_note: Optional[str] = None
+    hdr_note: Optional[str] = None
+    autocrop_note: Optional[str] = None
+    track_policy_note: Optional[str] = None
+    smart_remuxed: bool = False
+    smart_remux_note: str = ""
+    hw_fallback_used: bool = False
+    oom_fallback_used: bool = False
+    dup_info: Optional[Mapping[str, Any]] = None
+    rec_height: int = 0
+    rec_uid: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "meta", _freeze_mapping(self.meta) or MappingProxyType({}))
+        object.__setattr__(self, "src_meta", _freeze_mapping(self.src_meta))
+        object.__setattr__(self, "dup_info", _freeze_mapping(self.dup_info))
+        object.__setattr__(self, "job_val", _freeze_job_val(self.job_val))
+        object.__setattr__(
+            self,
+            "upload_targets",
+            tuple(str(t).strip().lower() for t in (self.upload_targets or ("telegram",)) if t),
+        )
+        object.__setattr__(
+            self,
+            "ckpt_uploaded_targets",
+            frozenset(str(t).strip().lower() for t in (self.ckpt_uploaded_targets or ()) if t),
+        )
+        object.__setattr__(
+            self,
+            "pending_files",
+            tuple(self.pending_files) if self.pending_files else (self.param_file,),
+        )
+
+
+def isolate_thumb_for_upload(src_thumb: Optional[str]) -> Optional[str]:
+    """Move a shared thumbnail file (e.g. `thumb2.jpg`) to an isolated per-job temp path."""
+    if not src_thumb or not file_exists(src_thumb):
+        return None
+    try:
+        os.makedirs("temp", exist_ok=True)
+        dst = safe_join_under("temp", f"thumb_up_{uuid.uuid4().hex[:10]}.jpg")
+        try:
+            os.replace(src_thumb, dst)
+        except OSError:
+            shutil.copy2(src_thumb, dst)
+            try:
+                os.remove(src_thumb)
+            except OSError:
+                pass
+        return dst
+    except Exception as exc:
+        LOGS.debug(f"[pipeline] Failed isolating thumbnail {src_thumb}: {exc}")
+        return None
+
+
+class UploadPipelineManager:
+    """Bounded `asyncio.Queue(maxsize=1)` Stage 3 upload/post-media background manager."""
+
+    def __init__(self, *, maxsize: int = 1) -> None:
+        self._maxsize = max(1, int(maxsize))
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._queue: Optional[asyncio.Queue[UploadJobContext]] = None
+        self._idle_event: Optional[asyncio.Event] = None
+        self._worker_task: Optional[asyncio.Task] = None
+        self._active_ctx: Optional[UploadJobContext] = None
+        self._queued_ctxs: list[UploadJobContext] = []
+        self._in_flight_qids: set[Any] = set()
+        self._shutting_down: bool = False
+        self._custom_processor: Optional[Callable[[UploadJobContext], Awaitable[Any]]] = None
+
+    def _ensure_loop(self) -> None:
+        running = asyncio.get_running_loop()
+        if self._loop is not running or self._queue is None or self._idle_event is None:
+            self._loop = running
+            self._queue = asyncio.Queue(maxsize=self._maxsize)
+            self._idle_event = asyncio.Event()
+            if not self._active_ctx and not self._in_flight_qids:
+                self._idle_event.set()
+            self._worker_task = None
+            self._queued_ctxs.clear()
+
+    def _ensure_worker_started(self) -> None:
+        self._ensure_loop()
+        if self._worker_task is None or self._worker_task.done():
+            self._worker_task = track_background_task(
+                self._upload_worker(),
+                name="upload_pipeline_worker",
+            )
+
+    @property
+    def in_flight_qids(self) -> frozenset[Any]:
+        return frozenset(self._in_flight_qids)
+
+    def is_in_flight(self, queue_id: Any) -> bool:
+        return queue_id in self._in_flight_qids
+
+    @property
+    def is_active(self) -> bool:
+        if self._active_ctx is not None or self._in_flight_qids:
+            return True
+        if self._queue is not None and not self._queue.empty():
+            return True
+        return False
+
+    @property
+    def active_context(self) -> Optional[UploadJobContext]:
+        return self._active_ctx
+
+    @property
+    def maxsize(self) -> int:
+        return self._maxsize
+
+    def get_status(self) -> dict[str, Any]:
+        active = self._active_ctx
+        queued_cnt = self._queue.qsize() if self._queue is not None else len(self._queued_ctxs)
+        return {
+            "enabled": is_pipeline_overlap_enabled(),
+            "state": "uploading" if active is not None else "idle",
+            "active_name": active.name if active is not None else None,
+            "active_queue_id": active.queue_id if active is not None else None,
+            "queued_count": int(queued_cnt),
+            "in_flight_count": len(self._in_flight_qids),
+        }
+
+    @staticmethod
+    def _norm_path(path: Optional[str]) -> Optional[str]:
+        if not path:
+            return None
+        try:
+            return os.path.normcase(os.path.abspath(str(path)))
+        except OSError:
+            return str(path)
+
+    def active_paths(self) -> frozenset[str]:
+        """Return normalized absolute `dl_to_clean` and `out` paths currently owned by Stage 3."""
+        paths: set[str] = set()
+        ctxs: list[UploadJobContext] = []
+        if self._active_ctx is not None:
+            ctxs.append(self._active_ctx)
+        ctxs.extend(self._queued_ctxs)
+        for ctx in ctxs:
+            for p in (ctx.dl_to_clean, ctx.out):
+                norm = self._norm_path(p)
+                if norm:
+                    paths.add(norm)
+        return frozenset(paths)
+
+    def has_path_conflict(self, *paths: Optional[str]) -> bool:
+        """Return True if any non-empty candidate path matches an active or queued Stage 3 `dl`/`out` path."""
+        if not self.is_active:
+            return False
+        owned = self.active_paths()
+        if not owned:
+            return False
+        for p in paths:
+            norm = self._norm_path(p)
+            if norm and norm in owned:
+                return True
+        return False
+
+    async def wait_if_path_conflicts(self, *paths: Optional[str]) -> bool:
+        """Wait until Stage 3 is idle if any candidate path collides with an active/queued Stage 3 job."""
+        if not self.has_path_conflict(*paths):
+            return False
+        LOGS.info(
+            "[pipeline] Path collision detected between Stage 2 and active Stage 3 job; "
+            "waiting for upload worker to finish before touching shared path…"
+        )
+        waited = False
+        while self.is_active and self.has_path_conflict(*paths):
+            waited = True
+            await self.wait_until_idle()
+        return waited
+
+    async def enqueue(self, ctx: UploadJobContext) -> None:
+        """Enqueue an immutable `UploadJobContext`, applying `maxsize=1` backpressure."""
+        if self._shutting_down or getattr(_bot, "shutting_down", False):
+            self._ensure_checkpoint_preserved(ctx)
+            raise PipelineShuttingDownError("UploadPipelineManager is shutting down; refusing new enqueue.")
+        self._ensure_loop()
+        self._ensure_worker_started()
+        assert self._queue is not None and self._idle_event is not None
+
+        my_queue = self._queue
+        my_idle = self._idle_event
+        if ctx.queue_id is not None:
+            self._in_flight_qids.add(ctx.queue_id)
+        my_idle.clear()
+        try:
+            await my_queue.put(ctx)
+            if self._shutting_down or getattr(_bot, "shutting_down", False):
+                while not my_queue.empty():
+                    try:
+                        my_queue.get_nowait()
+                        my_queue.task_done()
+                    except asyncio.QueueEmpty:
+                        break
+                self._ensure_checkpoint_preserved(ctx)
+                raise PipelineShuttingDownError(
+                    "UploadPipelineManager shut down while enqueueing; preserving checkpoint."
+                )
+            self._queued_ctxs.append(ctx)
+        except BaseException:
+            still_present = (
+                (self._active_ctx is not None and self._active_ctx.queue_id == ctx.queue_id)
+                or any(item.queue_id == ctx.queue_id for item in self._queued_ctxs)
+            )
+            if ctx.queue_id is not None and not still_present:
+                self._in_flight_qids.discard(ctx.queue_id)
+            if self._active_ctx is None and my_queue.empty() and not self._in_flight_qids:
+                my_idle.set()
+            raise
+
+    async def wait_until_idle(self, timeout: Optional[float] = None) -> bool:
+        """Wait until all active and queued Stage 3 jobs have completed."""
+        if not self.is_active:
+            return True
+        self._ensure_loop()
+        assert self._idle_event is not None
+        if not self.is_active:
+            self._idle_event.set()
+            return True
+        if timeout is None:
+            await self._idle_event.wait()
+            return True
+        try:
+            await asyncio.wait_for(self._idle_event.wait(), timeout=timeout)
+            return True
+        except asyncio.TimeoutError:
+            return False
+
+    async def ensure_disk_headroom(
+        self,
+        *,
+        extra_gb: float = 1.5,
+        min_free_gb: Optional[float] = None,
+        path: str = ".",
+        disk_status_fn: Optional[Callable[..., dict[str, Any]]] = None,
+    ) -> bool:
+        """If Stage 3 is active and free disk < DISK_MIN_FREE_GB + extra_gb, wait for idle.
+
+        Returns True when Stage 2 waited for Stage 3 to finish and reclaim disk space.
+        """
+        if not self.is_active:
+            return False
+        threshold_base = (
+            float(min_free_gb)
+            if min_free_gb is not None
+            else float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
+        )
+        needed_gb = max(0.0, threshold_base) + max(0.0, float(extra_gb))
+        _status_fn = disk_status_fn or get_disk_guard_status
+        try:
+            d_guard = _status_fn(path=path, min_free_gb=threshold_base)
+            free_gb = float(d_guard.get("free_gb", 0.0))
+        except Exception as exc:
+            LOGS.warning(f"[pipeline] Disk headroom check failed (continuing): {exc}")
+            return False
+        if free_gb < needed_gb:
+            LOGS.info(
+                f"[pipeline] Low disk while Stage 3 active "
+                f"(free={free_gb:.2f} GB < required={needed_gb:.2f} GB); "
+                f"waiting for upload worker to finish and free space…"
+            )
+            await self.wait_until_idle()
+            return True
+        return False
+
+    def begin_shutdown(self) -> None:
+        """Stop accepting new Stage 3 jobs immediately during shutdown."""
+        self._shutting_down = True
+
+    @staticmethod
+    def _ensure_checkpoint_preserved(ctx: UploadJobContext) -> None:
+        """Ensure an unfinished Stage 3 job keeps a valid post-encode checkpoint in `.job_journal.json`."""
+        if ctx.queue_id is None:
+            return
+        if ctx.queue_id not in getattr(_bot, "queue", {}):
+            return
+        try:
+            from bot.utils.journal_utils import load_valid_checkpoint, record_checkpoint
+
+            existing = load_valid_checkpoint(ctx.queue_id, pass_index=ctx.pass_idx)
+            if existing and str(existing.get("stage") or "").upper() in _POST_ENCODE_STAGES:
+                return
+            if ctx.out and file_exists(ctx.out):
+                record_checkpoint(
+                    ctx.queue_id,
+                    ctx.checkpoint_stage or "ENCODED",
+                    pass_index=ctx.pass_idx,
+                    dl_path=ctx.dl_to_clean,
+                    out_path=ctx.out,
+                    template_hash=ctx.template_hash or None,
+                )
+        except Exception as exc:
+            LOGS.warning(f"[pipeline] Failed preserving checkpoint for {ctx.queue_id}: {exc}")
+
+    async def shutdown(self, *, timeout: float = 1.0, preserve_checkpoints: bool = True) -> None:
+        """Gracefully stop Stage 3 on SIGTERM, preserving unfinished ENCODED checkpoints & queue entries."""
+        self._shutting_down = True
+        unfinished: list[UploadJobContext] = []
+        if self._active_ctx is not None:
+            unfinished.append(self._active_ctx)
+        for qctx in list(self._queued_ctxs):
+            if qctx not in unfinished:
+                unfinished.append(qctx)
+
+        if preserve_checkpoints:
+            for ctx in unfinished:
+                self._ensure_checkpoint_preserved(ctx)
+
+        task = self._worker_task
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(task, return_exceptions=True),
+                    timeout=max(0.05, float(timeout)),
+                )
+            except asyncio.TimeoutError:
+                LOGS.warning("[pipeline] Upload worker did not exit within shutdown timeout.")
+
+        if preserve_checkpoints:
+            for ctx in unfinished:
+                self._ensure_checkpoint_preserved(ctx)
+        for ctx in unfinished:
+            if ctx.thumb_path:
+                s_remove(ctx.thumb_path)
+
+        my_queue = self._queue
+        if my_queue is not None:
+            while not my_queue.empty():
+                try:
+                    my_queue.get_nowait()
+                    my_queue.task_done()
+                except Exception:
+                    break
+            # Yield one event-loop turn so any putter blocked on maxsize=1 wakes,
+            # sees `_shutting_down=True`, and rolls itself back cleanly.
+            await asyncio.sleep(0)
+            while not my_queue.empty():
+                try:
+                    my_queue.get_nowait()
+                    my_queue.task_done()
+                except Exception:
+                    break
+        self._queued_ctxs.clear()
+        self._active_ctx = None
+        self._in_flight_qids.clear()
+        self._worker_task = None
+        if self._idle_event is not None:
+            self._idle_event.set()
+
+    async def cancel_all(self, *, timeout: float = 1.0) -> None:
+        """Abort active & queued Stage 3 uploads (used by full `/clean -y` workspace wipe)."""
+        await self.shutdown(timeout=timeout, preserve_checkpoints=False)
+        self._shutting_down = False
+
+    def reset(self) -> None:
+        """Synchronously reset pipeline state (primarily for test isolation)."""
+        task = self._worker_task
+        if task is not None and not task.done():
+            try:
+                task.cancel()
+            except Exception:
+                pass
+        self._worker_task = None
+        self._active_ctx = None
+        self._queued_ctxs.clear()
+        self._in_flight_qids.clear()
+        self._shutting_down = False
+        self._custom_processor = None
+        self._queue = None
+        self._idle_event = None
+        self._loop = None
+
+    async def _upload_worker(self) -> None:
+        assert self._queue is not None and self._idle_event is not None
+        try:
+            while True:
+                ctx = await self._queue.get()
+                if ctx in self._queued_ctxs:
+                    try:
+                        self._queued_ctxs.remove(ctx)
+                    except ValueError:
+                        pass
+                self._active_ctx = ctx
+                try:
+                    if self._custom_processor is not None:
+                        await self._custom_processor(ctx)
+                    else:
+                        await self._process_job(ctx)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    LOGS.error(
+                        f"[pipeline] Unhandled Stage 3 error for queue_id={ctx.queue_id}: {exc}",
+                        exc_info=True,
+                    )
+                finally:
+                    self._active_ctx = None
+                    if ctx.queue_id is not None:
+                        still_queued = any(item.queue_id == ctx.queue_id for item in self._queued_ctxs)
+                        if not still_queued:
+                            self._in_flight_qids.discard(ctx.queue_id)
+                    self._queue.task_done()
+                    if (
+                        self._active_ctx is None
+                        and self._queue.empty()
+                        and not self._in_flight_qids
+                    ):
+                        self._idle_event.set()
+        except asyncio.CancelledError:
+            raise
+        finally:
+            if self._worker_task is asyncio.current_task():
+                self._worker_task = None
+
+    @staticmethod
+    def _cleanup_cancel_markers(ctx: UploadJobContext) -> None:
+        if ctx.enc_id:
+            e_cancel().pop(ctx.enc_id, None)
+            while ctx.enc_id in u_cancelled():
+                u_cancelled().remove(ctx.enc_id)
+        if ctx.log_enc_id:
+            e_cancel().pop(ctx.log_enc_id, None)
+
+    @staticmethod
+    async def _cleanup_download_source(ctx: UploadJobContext, _tc: Any) -> None:
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch, clear_self_cache
+
+        if ctx.dl_client is not None:
+            try:
+                await ctx.dl_client.clean_download()
+            except Exception as exc:
+                LOGS.debug(f"[pipeline] dl_client.clean_download warning: {exc}")
+        elif ctx.dl_to_clean:
+            _tc.s_remove(ctx.dl_to_clean, f"{ctx.dl_to_clean}.temp")
+        if ctx.queue_id is not None and (ctx.used_prefetch or ctx.resumed_stage):
+            try:
+                cancel_prefetch(target_qid=ctx.queue_id)
+                clear_self_cache(target_qid=ctx.queue_id)
+            except Exception:
+                pass
+
+    @staticmethod
+    async def _maybe_send_quiet_followups(ctx: UploadJobContext, _tc: Any) -> None:
+        if not _tc._is_quiet_mode() or ctx.queue_id is None:
+            return
+        digest_chat = ctx.queue_id[0] if isinstance(ctx.queue_id, tuple) and ctx.queue_id else None
+        if digest_chat is None:
+            return
+        if _tc.get_queue():
+            await _tc._maybe_send_quiet_milestone_digest(digest_chat)
+        else:
+            await _tc._maybe_send_quiet_digest(digest_chat)
+
+    async def _process_job(self, ctx: UploadJobContext) -> None:
+        """Execute full Stage 3 upload, post-media generation, history, forward, DB persist, and cleanup."""
+        from bot.utils.journal_utils import clear_checkpoint, record_checkpoint
+        from bot.utils.track_utils import clear_job_map_override
+        from bot.workers.auto import transcode as _tc
+
+        forward_task: Optional[asyncio.Task] = None
+        preserve_for_retry = False
+        cancelled_by_shutdown = False
+        uploaded_targets: set[str] = set(ctx.ckpt_uploaded_targets)
+
+        try:
+            sut = time.time()
+            if ctx.msg_p:
+                try:
+                    await tg_gate.safe_edit_message(
+                        ctx.msg_p,
+                        f"`Encoding complete. Uploading {ctx.name}…`",
+                        buttons=[],
+                        priority=tg_gate.PRIORITY_NORMAL,
+                        force=True,
+                    )
+                except Exception:
+                    pass
+            elif ctx.quiet_mode:
+                await _tc._update_quiet_dashboard(
+                    ctx.chat_id, active_name=ctx.name, stage="Uploading", force=False
+                )
+            if ctx.op:
+                try:
+                    await _tc.edit_message(ctx.op, f"`Uploading…` `{ctx.out}`", force=True, min_interval=0.0)
+                except Exception:
+                    pass
+
+            def _on_upload_target_done(dest_name: str, _res_obj: Any) -> None:
+                if ctx.queue_id is None:
+                    return
+                try:
+                    dest_low = str(dest_name).lower()
+                    uploaded_targets.add(dest_low)
+                    stage_lbl = "UPLOADED_TG" if dest_low == "telegram" else f"UPLOADED_{dest_low.upper()}"
+                    record_checkpoint(
+                        ctx.queue_id,
+                        stage_lbl,
+                        pass_index=ctx.pass_idx,
+                        dl_path=ctx.dl_to_clean,
+                        out_path=ctx.out,
+                        template_hash=ctx.template_hash or None,
+                        uploaded_target=dest_low,
+                    )
+                except Exception:
+                    pass
+
+            up_extra: dict[str, Any] = {
+                "on_target_done": _on_upload_target_done,
+                "targets": list(ctx.upload_targets),
+            }
+            if ctx.spoiler:
+                up_extra["has_spoiler"] = True
+            if uploaded_targets:
+                up_extra["skip_targets"] = set(uploaded_targets)
+
+            upload_stage = await _tc.upload_to_all(
+                filepath=ctx.out,
+                chat_id=ctx.target_chat_id,
+                reply_msg=ctx.msg_p,
+                thumb=ctx.thumb_path,
+                caption=ctx.caption,
+                message=ctx.message,
+                sender_id=ctx.sender_id,
+                _id=ctx.enc_id,
+                title=ctx.name,
+                **up_extra,
+            )
+            eut = time.time()
+            utime = tf(eut - sut)
+
+            tg_result = upload_stage.telegram
+            tr_result = upload_stage.turbo
+            upload_was_cancelled = (
+                (tg_result and not tg_result.success and tg_result.state == "CANCELLED")
+                or (
+                    tr_result
+                    and not tr_result.success
+                    and tr_result.state == "CANCELLED"
+                    and not (tg_result and tg_result.success)
+                )
+            )
+            if upload_was_cancelled:
+                cancel_msg = f"`Upload of {ctx.out} was cancelled!`"
+                if ctx.msg_p:
+                    await _tc.edit_message(
+                        ctx.msg_p,
+                        cancel_msg,
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
+                if ctx.op:
+                    await _tc.edit_message(
+                        ctx.op,
+                        cancel_msg,
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                        priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                    )
+                async with queue_lock:
+                    _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
+                _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
+                await _tc.save2db()
+                await _tc.save2db("batches")
+                _tc.s_remove(ctx.thumb_path, ctx.out)
+                return
+
+            up = tg_result.message if tg_result and tg_result.success else None
+            tg_msgs = (
+                list(tg_result.messages)
+                if (tg_result and tg_result.success and getattr(tg_result, "messages", None))
+                else ([up] if up else [])
+            )
+            LOGS.info(f"[pipeline] {upload_stage.summary}")
+
+            if not upload_stage.overall_success:
+                errors = []
+                if tg_result and not tg_result.success:
+                    errors.append(f"Telegram: {tg_result.error}")
+                if tr_result and not tr_result.success:
+                    errors.append(f"Turbo: {tr_result.error}")
+                err_detail = "; ".join(errors) if errors else "unknown"
+                active_results = [r for r in (tg_result, tr_result) if r is not None and not r.success]
+                can_retry_upload = (
+                    bool(active_results)
+                    and any(getattr(r, "retryable", False) for r in active_results)
+                    and ctx.queue_id is not None
+                    and (_tc._job_attempts.get(ctx.queue_id, 0) + 1) < _tc.MAX_JOB_RETRIES
+                )
+                if can_retry_upload:
+                    preserve_for_retry = True
+                    _tc.s_remove(ctx.thumb_path)
+                    _tc._job_attempts[ctx.queue_id] = _tc._job_attempts.get(ctx.queue_id, 0) + 1
+                    attempt_num = _tc._job_attempts[ctx.queue_id]
+                    LOGS.warning(
+                        f"[pipeline] Retryable upload failure (attempt {attempt_num}/{_tc.MAX_JOB_RETRIES}): {err_detail}"
+                    )
+                    self._ensure_checkpoint_preserved(ctx)
+                    try:
+                        if ctx.msg_p:
+                            await _tc.edit_message(
+                                ctx.msg_p,
+                                f"`⚠️ Upload failed temporarily (attempt {attempt_num}/{_tc.MAX_JOB_RETRIES}). Retrying…`",
+                                buttons=[],
+                                force=True,
+                                min_interval=0.0,
+                                priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                            )
+                        if ctx.op:
+                            await _tc.edit_message(
+                                ctx.op,
+                                f"`⚠️ Upload failed temporarily (attempt {attempt_num}/{_tc.MAX_JOB_RETRIES}). Retrying…`",
+                                buttons=[],
+                                force=True,
+                                min_interval=0.0,
+                                priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                            )
+                    except Exception:
+                        pass
+                    await _tc.save2db()
+                    await _tc.save2db("batches")
+                    return
+
+                _tc.s_remove(ctx.thumb_path, ctx.out)
+                LOGS.error(f"[pipeline] ALL UPLOADS FAILED | {err_detail}")
+                _tc._record_failed_job(
+                    ctx.queue_id,
+                    ctx.name,
+                    err_detail or "Upload failed",
+                    job_val=ctx.job_val,
+                    err_type="UPLOAD",
+                )
+                _tc._record_quiet_job_outcome(ok=False)
+                try:
+                    if ctx.msg_p:
+                        await _tc.edit_message(
+                            ctx.msg_p,
+                            f"`Upload failed: {err_detail}`",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                            priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                        )
+                    if ctx.op:
+                        await _tc.edit_message(
+                            ctx.op,
+                            f"`Upload failed: {err_detail}`",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                            priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                        )
+                except Exception:
+                    pass
+                async with queue_lock:
+                    _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
+                _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
+                await _tc.save2db()
+                await _tc.save2db("batches")
+                await self._maybe_send_quiet_followups(ctx, _tc)
+                return
+
+            if ctx.msg_p:
+                try:
+                    await ctx.msg_p.delete()
+                except Exception:
+                    pass
+            if ctx.op:
+                try:
+                    await ctx.op.delete()
+                except Exception:
+                    pass
+            if tg_msgs and ctx.op:
+                for part_msg in tg_msgs:
+                    if hasattr(part_msg, "copy"):
+                        try:
+                            await tg_gate.execute(
+                                part_msg.copy,
+                                chat_id=ctx.log_channel,
+                                priority=tg_gate.PRIORITY_NORMAL,
+                                max_retries=2,
+                            )
+                        except Exception:
+                            pass
+
+            org_s = ctx.org_size or (
+                _tc.size_of(ctx.dl_to_clean) if (ctx.dl_to_clean and file_exists(ctx.dl_to_clean)) else 0
+            )
+            out_s = _tc.size_of(ctx.out) if (ctx.out and file_exists(ctx.out)) else ctx.out_size
+            pe = (100 - ((out_s / org_s) * 100)) if org_s > 0 else 0.0
+            per = f"{pe:.2f}%"
+            detail_notes: list[str] = []
+            if ctx.job_preset_name:
+                detail_notes.append(f"🎛 Preset: {ctx.job_preset_name}")
+            if ctx.target_size_note:
+                detail_notes.append(ctx.target_size_note)
+            if ctx.watermark_note:
+                detail_notes.append(f"💧 Watermark: {ctx.watermark_note}")
+            if ctx.hdr_note:
+                detail_notes.append(f"🌈 Tonemap: {ctx.hdr_note}")
+            if ctx.autocrop_note:
+                detail_notes.append(f"✂️ Auto-Crop: {ctx.autocrop_note}")
+            if ctx.track_policy_note:
+                detail_notes.append(f"🎛 Tracks Rule: {ctx.track_policy_note}")
+            if ctx.spoiler:
+                detail_notes.append("🫣 Privacy: Spoiler Mode")
+            if ctx.resumed_stage:
+                detail_notes.append(f"♻️ Resumed: {ctx.resumed_stage} checkpoint")
+            if upload_stage.telegram and getattr(upload_stage.telegram, "part_count", 1) > 1:
+                detail_notes.append(f"✂️ Telegram Auto-Split: {upload_stage.telegram.part_count} parts")
+            if ctx.dup_info:
+                detail_notes.append(f"♻️ History match: {ctx.dup_info.get('match_kind', '')}")
+            if ctx.smart_remuxed:
+                detail_notes.append(f"⚡ Mode: Smart Remuxed ({ctx.smart_remux_note})")
+            if ctx.hw_fallback_used:
+                detail_notes.append("🔄 Fallback: Software Encoder Retry")
+            if ctx.oom_fallback_used:
+                detail_notes.append("🧠 Fallback: Low-Memory OOM Retry")
+
+            try:
+                await _tc.record_encode_history(
+                    name=path_split(ctx.out)[1] if ctx.out else ctx.name,
+                    input_bytes=org_s,
+                    output_bytes=out_s,
+                    elapsed_s=ctx.encode_s,
+                    codec=_tc._extract_target_codec(ctx.nani, remuxed=ctx.smart_remuxed),
+                    preset=ctx.job_preset_name or "",
+                    remuxed=ctx.smart_remuxed,
+                    fallback=bool(ctx.hw_fallback_used or ctx.oom_fallback_used),
+                    media_seconds=ctx.input_duration,
+                    dl_seconds=ctx.dl_s,
+                    up_seconds=max(0.0, eut - sut),
+                    height=ctx.rec_height,
+                    file_unique_id=ctx.rec_uid,
+                )
+            except Exception as hist_exc:
+                LOGS.warning(f"[pipeline] Failed to record encode history: {hist_exc}")
+
+            _tc._record_quiet_job_outcome(ok=True, saved_bytes=max(0, org_s - out_s))
+
+            out_profile = None
+            mi = ctx.sminfo
+            if not mi and ctx.dl_to_clean and file_exists(ctx.dl_to_clean):
+                try:
+                    mi = await _tc.info(ctx.dl_to_clean)
+                except Exception:
+                    mi = None
+
+            if up:
+                shared_pool_dir = None
+                shared_pool_frames: list[tuple[float, str]] = []
+
+                async def _run_gallery() -> None:
+                    ss_items = []
+                    gal_owned_dir = None
+                    try:
+                        from bot.utils.screenshot_utils import (
+                            cleanup_screenshots,
+                            format_timestamp,
+                            generate_screenshots,
+                            overlay_timestamp_badge,
+                        )
+                        from bot.workers.uploaders.gallery import upload_screenshot_gallery
+
+                        if shared_pool_frames:
+                            n_pool = len(shared_pool_frames)
+                            pick_count = min(10, n_pool)
+                            if pick_count == n_pool:
+                                chosen = list(shared_pool_frames)
+                            else:
+                                chosen = [
+                                    shared_pool_frames[int(round(i * (n_pool - 1) / max(1, pick_count - 1)))]
+                                    for i in range(pick_count)
+                                ]
+                            gal_owned_dir = safe_join_under("temp", f"gal_{uuid.uuid4().hex[:10]}")
+                            os.makedirs(gal_owned_dir, exist_ok=True)
+                            dur_ref = float((out_profile or {}).get("duration") or ctx.input_duration or 0.0)
+                            gal_sem = asyncio.Semaphore(2)
+
+                            async def _prep_gal_frame(idx: int, ts_v: float, src_p: str):
+                                async with gal_sem:
+                                    dst_p = os.path.join(gal_owned_dir, f"screenshot_{idx:03d}.jpg")
+                                    await sync_to_async(shutil.copy2, src_p, dst_p)
+                                    ts_str = format_timestamp(ts_v, dur_ref or ts_v)
+                                    await sync_to_async(overlay_timestamp_badge, dst_p, ts_str, title=ctx.name)
+                                    return (ts_v, dst_p)
+
+                            ss_items = list(
+                                await asyncio.gather(
+                                    *(_prep_gal_frame(i, t, p) for i, (t, p) in enumerate(chosen, start=1))
+                                )
+                            )
+                        else:
+                            LOGS.info(f"[pipeline] Generating 10 screenshots from final video: {ctx.out}")
+                            ss_items = await generate_screenshots(
+                                video_path=ctx.out,
+                                title=ctx.name,
+                                count=10,
+                            )
+                        if ss_items:
+                            gallery_reply_id = up.id if hasattr(up, "id") else None
+                            gallery_res = await upload_screenshot_gallery(
+                                chat_id=ctx.target_chat_id,
+                                screenshot_items=ss_items,
+                                reply_to_message_id=gallery_reply_id,
+                                title=ctx.name,
+                                screenshot_dir=gal_owned_dir,
+                                has_spoiler=ctx.spoiler,
+                            )
+                            if gallery_res and ctx.log_channel and ctx.op:
+                                try:
+                                    for g_msg in gallery_res:
+                                        if hasattr(g_msg, "copy"):
+                                            await tg_gate.execute(
+                                                g_msg.copy,
+                                                chat_id=ctx.log_channel,
+                                                priority=tg_gate.PRIORITY_NORMAL,
+                                                max_retries=2,
+                                            )
+                                except Exception:
+                                    pass
+                    except Exception as exc:
+                        LOGS.error(f"[pipeline] Screenshot gallery stage failed: {exc}")
+                    finally:
+                        if gal_owned_dir:
+                            _tc.s_remove(gal_owned_dir, folders=True)
+                        elif ss_items:
+                            try:
+                                from bot.utils.screenshot_utils import cleanup_screenshots
+
+                                cleanup_screenshots(ss_items)
+                            except Exception:
+                                pass
+
+                async def _run_auto_sample() -> None:
+                    sample_dir = None
+                    try:
+                        from bot.utils.sample_utils import (
+                            build_auto_sample_options,
+                            format_auto_sample_caption,
+                            generate_sample_montage,
+                            get_effective_auto_sample_min_duration,
+                        )
+                        from bot.workers.uploaders.upload import Uploader as _SampleUploader
+
+                        valid_out_profile = (
+                            out_profile
+                            if isinstance(out_profile, dict) and float(out_profile.get("duration") or 0.0) > 0.0
+                            else None
+                        )
+                        meta_d = valid_out_profile or await asyncio.wait_for(
+                            _tc.probe_media_details(ctx.out, timeout=20.0), timeout=25.0
+                        )
+                        dur = meta_d.get("duration") if isinstance(meta_d, dict) else None
+                        min_dur = get_effective_auto_sample_min_duration()
+                        s_opts, plan = build_auto_sample_options(
+                            dur,
+                            getattr(conf, "AUTO_SAMPLE_ARGS", "-res 720 -q 26"),
+                            min_duration=min_dur,
+                        )
+                        if s_opts is None or plan is None:
+                            return
+                        sample_dir = safe_join_under("temp", f"sample_{uuid.uuid4().hex[:10]}")
+                        sample_path, s_segs, _ = await asyncio.wait_for(
+                            generate_sample_montage(
+                                ctx.out,
+                                sample_dir,
+                                s_opts,
+                                output_name=ctx.fname,
+                                prefetched_meta=meta_d,
+                            ),
+                            timeout=180.0,
+                        )
+                        num_c, clip_s = plan
+                        s_cap = format_auto_sample_caption(
+                            ctx.fname,
+                            dur,
+                            len(s_segs) or num_c,
+                            clip_s,
+                            segments=s_segs,
+                        )
+                        s_up = _SampleUploader(ctx.sender_id_num, f"as:{ctx.target_c_id}:{getattr(up, 'id', 0)}")
+                        s_msg = await asyncio.wait_for(
+                            s_up.start(
+                                ctx.target_chat_id,
+                                sample_path,
+                                None,
+                                None,
+                                s_cap,
+                                up,
+                                force_video=True,
+                                has_spoiler=ctx.spoiler,
+                            ),
+                            timeout=180.0,
+                        )
+                        if s_msg and ctx.log_channel and ctx.op and hasattr(s_msg, "copy"):
+                            await tg_gate.execute(
+                                s_msg.copy,
+                                chat_id=ctx.log_channel,
+                                priority=tg_gate.PRIORITY_NORMAL,
+                                max_retries=2,
+                            )
+                    except asyncio.TimeoutError:
+                        LOGS.warning("[AutoSample] Timed out generating/uploading highlights (non-fatal)")
+                    except asyncio.CancelledError:
+                        cur = asyncio.current_task()
+                        if cur and hasattr(cur, "cancelling") and cur.cancelling() > 0:
+                            raise
+                    except Exception as as_exc:
+                        LOGS.error(f"[AutoSample] Stage failed (non-fatal): {as_exc}")
+                    finally:
+                        if sample_dir:
+                            _tc.s_remove(sample_dir, folders=True)
+
+                async def _run_auto_sheet() -> None:
+                    sheet_dir = None
+                    try:
+                        from bot.utils.sheet_utils import (
+                            SheetOptions,
+                            format_sheet_caption,
+                            generate_contact_sheet,
+                            upload_contact_sheet,
+                        )
+
+                        sheet_opts = SheetOptions(rows=4, cols=4, as_doc=False)
+                        sheet_dir = safe_join_under("temp", f"sheet_{uuid.uuid4().hex[:10]}")
+                        valid_sheet_meta = (
+                            out_profile
+                            if isinstance(out_profile, dict) and float(out_profile.get("duration") or 0.0) > 0.0
+                            else None
+                        )
+                        sheet_path, smeta = await asyncio.wait_for(
+                            generate_contact_sheet(
+                                ctx.out,
+                                sheet_dir,
+                                sheet_opts,
+                                display_name=ctx.fname,
+                                prefetched_meta=valid_sheet_meta,
+                                prefetched_frames=shared_pool_frames or None,
+                            ),
+                            timeout=120.0,
+                        )
+                        sh_cap = format_sheet_caption(ctx.fname, sheet_opts, smeta)
+                        sh_msg = await asyncio.wait_for(
+                            upload_contact_sheet(
+                                ctx.target_chat_id,
+                                sheet_path,
+                                sh_cap,
+                                reply_to_msg=up,
+                                as_doc=False,
+                                has_spoiler=ctx.spoiler,
+                            ),
+                            timeout=60.0,
+                        )
+                        if sh_msg and ctx.log_channel and ctx.op and hasattr(sh_msg, "copy"):
+                            await tg_gate.execute(
+                                sh_msg.copy,
+                                chat_id=ctx.log_channel,
+                                priority=tg_gate.PRIORITY_NORMAL,
+                                max_retries=2,
+                            )
+                    except asyncio.TimeoutError:
+                        LOGS.warning("[AutoSheet] Timed out generating/uploading contact sheet (non-fatal)")
+                    except asyncio.CancelledError:
+                        cur = asyncio.current_task()
+                        if cur and hasattr(cur, "cancelling") and cur.cancelling() > 0:
+                            raise
+                    except Exception as sh_exc:
+                        LOGS.error(f"[AutoSheet] Stage failed (non-fatal): {sh_exc}")
+                    finally:
+                        if sheet_dir:
+                            _tc.s_remove(sheet_dir, folders=True)
+
+                if file_exists(ctx.out) and not ctx.quiet_mode:
+                    want_sample = bool(getattr(_bot, "auto_sample", conf.AUTO_SAMPLE))
+                    want_sheet = bool(getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False)))
+                    try:
+                        from bot.utils.media_profile import probe_media_profile
+
+                        out_profile = await asyncio.wait_for(probe_media_profile(ctx.out, timeout=20.0), timeout=25.0)
+                    except Exception:
+                        out_profile = None
+                    try:
+                        if want_sheet:
+                            try:
+                                from bot.utils.screenshot_utils import generate_screenshots
+                                from bot.utils.sheet_utils import get_sheet_frame_semaphore
+
+                                shared_pool_dir = safe_join_under("temp", f"fpool_{uuid.uuid4().hex[:10]}")
+                                os.makedirs(shared_pool_dir, exist_ok=True)
+                                async with get_sheet_frame_semaphore():
+                                    shared_pool_frames = await asyncio.wait_for(
+                                        generate_screenshots(
+                                            video_path=ctx.out,
+                                            title=ctx.name,
+                                            count=16,
+                                            work_dir=shared_pool_dir,
+                                            overlay_timestamps=False,
+                                        ),
+                                        timeout=90.0,
+                                    )
+                            except Exception as pool_exc:
+                                LOGS.debug(f"[pipeline] Shared frame pool skipped: {pool_exc}")
+                                shared_pool_frames = []
+
+                        post_tasks = [_run_gallery()]
+                        if want_sample:
+                            post_tasks.append(_run_auto_sample())
+                        if want_sheet:
+                            post_tasks.append(_run_auto_sheet())
+                        if len(post_tasks) == 1:
+                            await post_tasks[0]
+                        else:
+                            await asyncio.gather(*post_tasks)
+                    finally:
+                        if shared_pool_dir:
+                            _tc.s_remove(shared_pool_dir, folders=True)
+
+                forward_task = track_background_task(
+                    _tc.forward_(
+                        ctx.name,
+                        ctx.out,
+                        tg_msgs if len(tg_msgs) > 1 else up,
+                        mi,
+                        ctx.f,
+                        ctx.ani,
+                        ctx.n,
+                        ctx.param_file,
+                        queue_id=ctx.queue_id,
+                        remaining_jobs=ctx.remaining_jobs,
+                        current_name=ctx.name,
+                        pending_files=list(ctx.pending_files),
+                        fchannel=ctx.fchannel,
+                        fbanner=ctx.fbanner,
+                        fsticker=ctx.fsticker,
+                        fcodec=ctx.fcodec,
+                    ),
+                    name=f"forward:{ctx.queue_id}",
+                )
+
+            if upload_stage.turbo and upload_stage.turbo.success:
+                ti = upload_stage.turbo
+                detail_notes.append(f"TurboViPlay Status: {ti.state}")
+                if ti.video_id:
+                    detail_notes.append(f"TurboViPlay video_id: {ti.video_id}")
+            elif upload_stage.turbo and not upload_stage.turbo.success:
+                ti = upload_stage.turbo
+                err_txt = ti.error or "Upload failed"
+                detail_notes.append(f"TurboViPlay: ❌ {ti.state} ({err_txt})")
+
+            dl_verb = "Cached" if ctx.cached_dl else "Downloaded"
+            phase_lines = [
+                f"• {dl_verb} in {ctx.dtime}",
+                f"• Encoded in {ctx.etime}",
+            ]
+            if ctx.mux_msg:
+                phase_lines.append(f"• {ctx.mux_msg.strip()}")
+            phase_lines.append(f"• Uploaded in {utime}")
+            phase_lines.extend(detail_notes)
+
+            try:
+                from bot.utils.media_profile import probe_media_profile
+                from bot.utils.ui_utils import format_encode_diff
+
+                if out_profile is None and ctx.out and file_exists(ctx.out):
+                    try:
+                        out_profile = await asyncio.wait_for(
+                            probe_media_profile(ctx.out, timeout=15.0), timeout=20.0
+                        )
+                    except Exception:
+                        out_profile = None
+                src_meta_dict = dict(ctx.src_meta) if ctx.src_meta is not None else None
+                if src_meta_dict is None and ctx.dl_to_clean and file_exists(ctx.dl_to_clean):
+                    try:
+                        src_meta_dict = await asyncio.wait_for(
+                            probe_media_profile(ctx.dl_to_clean, timeout=15.0), timeout=20.0
+                        )
+                    except Exception:
+                        src_meta_dict = None
+
+                diff_fname = path_split(ctx.out)[1] if ctx.out else ctx.name
+                diff_mode_notes = " · ".join(
+                    x
+                    for x in (
+                        f"Preset: {ctx.job_preset_name}" if ctx.job_preset_name else "",
+                        ctx.smart_remux_note if ctx.smart_remuxed else "",
+                        ctx.hdr_note or "",
+                        ctx.autocrop_note or "",
+                        ctx.track_policy_note or "",
+                    )
+                    if x
+                )
+                diff_inline = format_encode_diff(
+                    src_meta_dict,
+                    out_profile,
+                    input_bytes=org_s,
+                    output_bytes=out_s,
+                    elapsed_s=ctx.encode_s,
+                    filename=diff_fname,
+                    mode_note=diff_mode_notes,
+                    as_card=False,
+                )
+                diff_card = format_encode_diff(
+                    src_meta_dict,
+                    out_profile,
+                    input_bytes=org_s,
+                    output_bytes=out_s,
+                    elapsed_s=ctx.encode_s,
+                    filename=diff_fname,
+                    mode_note=diff_mode_notes,
+                    as_card=True,
+                )
+                _bot.last_encode_diff = diff_card
+                if not isinstance(getattr(_bot, "recent_encode_diffs", None), list):
+                    _bot.recent_encode_diffs = []
+                _bot.recent_encode_diffs.append(diff_card)
+                if len(_bot.recent_encode_diffs) > 10:
+                    del _bot.recent_encode_diffs[:-10]
+                if diff_inline:
+                    phase_lines.append("")
+                    phase_lines.extend(diff_inline.splitlines())
+            except Exception as diff_exc:
+                LOGS.debug(f"[pipeline] Diff card generation skipped: {diff_exc}")
+
+            stats_html = (
+                f"<b>✅ Encode Complete</b>\n"
+                f"<code>{html_escape(path_split(ctx.out)[1] if ctx.out else ctx.name)}</code>\n\n"
+                f"<b>📦 Original:</b> <code>{html_escape(hbs(org_s))}</code> → "
+                f"<b>Encoded:</b> <code>{html_escape(hbs(out_s))}</code> (<code>{html_escape(per)}</code> saved)\n"
+                f"{expandable_quote(phase_lines)}"
+            )
+
+            mi_parts = []
+            if ctx.rlsgrp:
+                mi_parts.append(f"<b>🏷 Source:</b> <code>[{html_escape(ctx.rlsgrp)}]</code>")
+            if mi:
+                mi_parts.append(f'<b>📊 MediaInfo:</b> <a href="{html_escape(mi)}">View Report</a>')
+            mi_html = "\n\n".join(mi_parts)
+
+            if up:
+                if not ctx.quiet_mode:
+                    if mi_html:
+                        try:
+                            mi_msg = await tg_gate.execute(
+                                up.reply,
+                                mi_html,
+                                parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                                disable_web_page_preview=True,
+                                max_retries=2,
+                            )
+                            if mi_msg and ctx.op:
+                                try:
+                                    await tg_gate.execute(
+                                        mi_msg.copy,
+                                        chat_id=ctx.log_channel,
+                                        priority=tg_gate.PRIORITY_NORMAL,
+                                        max_retries=2,
+                                    )
+                                except Exception:
+                                    pass
+                        except Exception:
+                            pass
+
+                    try:
+                        st_msg = await tg_gate.execute(
+                            up.reply,
+                            stats_html,
+                            parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                            disable_web_page_preview=True,
+                            max_retries=2,
+                        )
+                        if st_msg and ctx.op:
+                            try:
+                                await tg_gate.execute(
+                                    st_msg.copy,
+                                    chat_id=ctx.log_channel,
+                                    priority=tg_gate.PRIORITY_NORMAL,
+                                    max_retries=2,
+                                )
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+                elif ctx.op:
+                    try:
+                        await _tc.reply_message(
+                            ctx.op,
+                            stats_html,
+                            quote=True,
+                            parse_mode="html",
+                            disable_preview=True,
+                            max_retries=2,
+                            max_wait=5.0,
+                            raise_on_flood=False,
+                        )
+                    except Exception:
+                        pass
+                if forward_task:
+                    await forward_task
+                    forward_task = None
+            elif ctx.op:
+                try:
+                    await _tc.reply_message(
+                        ctx.op,
+                        stats_html,
+                        quote=True,
+                        parse_mode="html",
+                        disable_preview=True,
+                        max_retries=2,
+                        max_wait=5.0,
+                        raise_on_flood=False,
+                    )
+                except Exception:
+                    pass
+
+            async with queue_lock:
+                _tc._job_attempts.pop(ctx.queue_id, None)
+                _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
+            _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
+            await _tc.save2db()
+            await _tc.save2db("batches")
+            try:
+                _tc.s_remove(ctx.thumb_path, ctx.out)
+            except Exception as cln_exc:
+                LOGS.debug(f"[pipeline] Post-complete cleanup warning: {cln_exc}")
+            await self._maybe_send_quiet_followups(ctx, _tc)
+
+        except asyncio.CancelledError:
+            # SIGTERM / shutdown cancellation: preserve out, dl_to_clean, _bot.queue entry,
+            # and .job_journal.json ENCODED checkpoint so the job resumes directly at upload on reboot!
+            preserve_for_retry = True
+            cancelled_by_shutdown = True
+            LOGS.info(
+                f"[pipeline] Stage 3 cancelled for queue_id={ctx.queue_id}; "
+                f"preserving ENCODED checkpoint and output for resume."
+            )
+            if forward_task and not forward_task.done():
+                forward_task.cancel()
+            _tc.s_remove(ctx.thumb_path)
+            self._ensure_checkpoint_preserved(ctx)
+            raise
+
+        except Exception as exc:
+            await _tc.logger(exc)
+            exc_lower = str(exc).lower()
+            is_flood = any(x in exc_lower for x in ("floodwait", "flood_wait", "flood"))
+            attempts = _tc._job_attempts.get(ctx.queue_id, 0) + 1
+            if ctx.queue_id is not None and (is_flood or attempts < _tc.MAX_JOB_RETRIES):
+                preserve_for_retry = True
+                if not is_flood:
+                    _tc._job_attempts[ctx.queue_id] = attempts
+                self._ensure_checkpoint_preserved(ctx)
+                _tc.s_remove(ctx.thumb_path)
+                LOGS.warning(
+                    f"[pipeline] Preserving Stage 3 job {ctx.queue_id} & ENCODED checkpoint after error: {exc}"
+                )
+            else:
+                _tc._job_attempts.pop(ctx.queue_id, None)
+                _tc.s_remove(ctx.thumb_path, ctx.out)
+                _tc._record_failed_job(
+                    ctx.queue_id,
+                    ctx.name,
+                    f"{type(exc).__name__}: {exc}",
+                    job_val=ctx.job_val,
+                    err_type=type(exc).__name__,
+                )
+                _tc._record_quiet_job_outcome(ok=False)
+                async with queue_lock:
+                    _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
+                _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
+                await _tc.save2db()
+                await _tc.save2db("batches")
+
+        finally:
+            if forward_task is not None:
+                if not forward_task.done():
+                    try:
+                        if cancelled_by_shutdown:
+                            forward_task.cancel()
+                            await asyncio.wait_for(asyncio.gather(forward_task, return_exceptions=True), timeout=0.2)
+                        else:
+                            await asyncio.wait_for(asyncio.shield(forward_task), timeout=15)
+                    except asyncio.TimeoutError:
+                        forward_task.cancel()
+                    except Exception:
+                        pass
+                if not cancelled_by_shutdown:
+                    try:
+                        await forward_task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+
+            self._cleanup_cancel_markers(ctx)
+            if not preserve_for_retry:
+                await self._cleanup_download_source(ctx, _tc)
+                if ctx.queue_id is not None:
+                    try:
+                        clear_checkpoint(ctx.queue_id)
+                    except Exception:
+                        pass
+                    try:
+                        clear_job_map_override(ctx.queue_id)
+                    except Exception:
+                        pass
+
+
+upload_pipeline = UploadPipelineManager(maxsize=1)

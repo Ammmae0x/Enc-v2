@@ -192,6 +192,15 @@ def _get_item_priority(meta_map: dict, qid: Any) -> int:
     return 1
 
 
+def _get_in_flight_upload_qids() -> frozenset[Any]:
+    try:
+        from bot.workers.auto.pipeline import upload_pipeline
+
+        return upload_pipeline.in_flight_qids
+    except Exception:
+        return frozenset()
+
+
 def _insert_queue_item_with_priority(
     queue: dict,
     qid: Any,
@@ -200,7 +209,7 @@ def _insert_queue_item_with_priority(
     meta_map: dict,
 ) -> int:
     """Insert `(qid, entry)` into `queue` respecting priority lanes (HIGH=2 > NORMAL=1 > LOW=0)
-    without ever displacing index 0 / active job."""
+    without ever displacing index 0 / active Stage 2 or Stage 3 upload jobs."""
     if not queue:
         queue[qid] = entry
         return 0
@@ -210,13 +219,15 @@ def _insert_queue_item_with_priority(
 
     items = list(queue.items())
     active_id = getattr(einfo, "queue_id", None)
-    # Find protected prefix end (at least index 0, plus active_id if located later)
-    start_pending = 1
+    protected_ids = set(_get_in_flight_upload_qids())
     if active_id is not None:
+        protected_ids.add(active_id)
+    # Find protected prefix end (at least index 0, plus any active Stage 2 / Stage 3 job)
+    start_pending = 1
+    if protected_ids:
         for idx, (k, _) in enumerate(items):
-            if k == active_id:
+            if k in protected_ids:
                 start_pending = max(start_pending, idx + 1)
-                break
 
     # Fast path for NORMAL priority when no LOW items exist in pending tail
     if priority == 1:
@@ -1656,6 +1667,8 @@ async def clearqueue(event, args, client):
     msg = None
 
     def _is_active_protected(q_map, target_key):
+        if target_key in _get_in_flight_upload_qids():
+            return True
         active_id = getattr(einfo, "queue_id", None)
         if active_id is not None and active_id in q_map:
             return target_key == active_id
@@ -2025,7 +2038,11 @@ async def promote_queue(event, args, client=None):
             return await event.reply("`No items in queue.`")
         keys = list(queue.keys())
         active_id = getattr(einfo, "queue_id", None)
-        if target_idx == 0 or (0 <= target_idx < len(keys) and keys[target_idx] == active_id):
+        in_flight_uploads = _get_in_flight_upload_qids()
+        if (
+            target_idx == 0
+            or (0 <= target_idx < len(keys) and (keys[target_idx] == active_id or keys[target_idx] in in_flight_uploads))
+        ):
             return await event.reply("`Cannot promote index 0 or the currently executing job.`")
         if target_idx < 1 or target_idx >= len(keys):
             upper = len(keys) - 1
@@ -2033,10 +2050,11 @@ async def promote_queue(event, args, client=None):
             return await event.reply(f"`Kindly pass a valid pending queue number {hint}.`")
 
         target_key = keys[target_idx]
-        if active_id is not None and active_id in keys:
-            dest_pos = keys.index(active_id) + 1
-        else:
-            dest_pos = 1
+        protected_last = 0
+        for idx_k, k_val in enumerate(keys):
+            if k_val == active_id or k_val in in_flight_uploads:
+                protected_last = max(protected_last, idx_k)
+        dest_pos = protected_last + 1
 
         if target_idx == dest_pos:
             return await event.reply(f"`'{queue[target_key][0]}' is already next in queue.`")
@@ -2197,14 +2215,14 @@ async def sort_queue(event, args, client=None):
             )
 
         active_id = getattr(einfo, "queue_id", None)
+        in_flight_uploads = _get_in_flight_upload_qids()
         pinned = [items[0]]
         pinned_keys = {items[0][0]}
-        if active_id is not None and active_id not in pinned_keys:
-            for k, v in items[1:]:
-                if k == active_id:
+        for k, v in items[1:]:
+            if (active_id is not None and k == active_id) or k in in_flight_uploads:
+                if k not in pinned_keys:
                     pinned.append((k, v))
                     pinned_keys.add(k)
-                    break
 
         pending = [(k, v) for k, v in items if k not in pinned_keys]
         if len(pending) < 2:
@@ -2290,10 +2308,12 @@ async def move_queue(event, args, client=None):
             return await reply_message(event, "<b>ℹ️ Queue is empty.</b>", quote=True, parse_mode="html")
         items = list(queue.items())
         active_id = getattr(einfo, "queue_id", None)
-        if src_idx == 0 or dst_idx == 0 or (
-            0 <= src_idx < len(items) and items[src_idx][0] == active_id
-        ) or (
-            0 <= dst_idx < len(items) and items[dst_idx][0] == active_id
+        in_flight_uploads = _get_in_flight_upload_qids()
+        if (
+            src_idx == 0
+            or dst_idx == 0
+            or (0 <= src_idx < len(items) and (items[src_idx][0] == active_id or items[src_idx][0] in in_flight_uploads))
+            or (0 <= dst_idx < len(items) and (items[dst_idx][0] == active_id or items[dst_idx][0] in in_flight_uploads))
         ):
             return await reply_message(
                 event,
@@ -2485,10 +2505,13 @@ async def _execute_bulk_queue_action(
             meta_map = {}
             _bot.queue_meta = meta_map
 
+        in_flight_uploads = _get_in_flight_upload_qids()
         try:
             matches = match_queue_items(items, meta_map, expr, active_id=active_id, include_active=False)
         except ValueError as exc:
             return False, f"<b>⚠️ Invalid filter:</b> <code>{html_escape(str(exc))}</code>", 0
+        if in_flight_uploads:
+            matches = [m for m in matches if m[1] not in in_flight_uploads]
 
         if actor_id is not None and not user_is_owner(actor_id):
             matches = [
@@ -2509,12 +2532,11 @@ async def _execute_bulk_queue_action(
 
         pinned = [items[0]]
         pinned_keys = {items[0][0]}
-        if active_id is not None and active_id not in pinned_keys:
-            for k, v in items[1:]:
-                if k == active_id:
+        for k, v in items[1:]:
+            if (active_id is not None and k == active_id) or k in in_flight_uploads:
+                if k not in pinned_keys:
                     pinned.append((k, v))
                     pinned_keys.add(k)
-                    break
         pending = [(k, v) for k, v in items if k not in pinned_keys]
 
         if act == "top":
@@ -2844,18 +2866,18 @@ async def qundo_cmd(event, args, client=None):
         old_next_key = cur_items[1][0] if len(cur_items) > 1 else None
         active_id = getattr(einfo, "queue_id", None)
 
-        # Preserve current active running slot 0 if still present
+        # Preserve current active running slot 0 and any Stage 2 / Stage 3 active job
+        in_flight_uploads = _get_in_flight_upload_qids()
         pinned: list[tuple[Any, Any]] = []
         pinned_keys: set[Any] = set()
         if cur_items:
             pinned.append(cur_items[0])
             pinned_keys.add(cur_items[0][0])
-            if active_id is not None and active_id not in pinned_keys:
-                for k, v in cur_items[1:]:
-                    if k == active_id:
+            for k, v in cur_items[1:]:
+                if (active_id is not None and k == active_id) or k in in_flight_uploads:
+                    if k not in pinned_keys:
                         pinned.append((k, v))
                         pinned_keys.add(k)
-                        break
 
         snap_items = snap.get("queue_items") or []
         snap_meta = snap.get("queue_meta") or {}
@@ -2893,6 +2915,111 @@ async def qundo_cmd(event, args, client=None):
         f"<b>↩️ Queue Undo Complete</b>\n"
         f"• <b>Reverted:</b> <code>{html_escape(label)}</code>\n"
         f"• <b>Queue Size:</b> <code>{restored_count}</code> item(s)",
+        quote=True,
+        parse_mode="html",
+    )
+
+
+async def cancel_active_encode_cmd(event, args=None, client=None):
+    """Cancel or skip the active Stage 2 FFmpeg job (or Stage 2 download) without aborting Stage 3 uploads.
+
+    Invoked via `/cancel` or `/skip`. To cancel a running Stage 3 upload, use its inline Cancel button.
+    """
+    import signal as _signal
+
+    from bot.utils.bot_utils import decode, enc_canceller, encode_job as ejob
+    from bot.utils.os_utils import s_remove
+    from bot.workers.auto.pipeline import upload_pipeline
+    from bot.workers.encoders.encode import get_all_active_encoders
+
+    user = event.sender_id
+    if not user_is_allowed(user):
+        return await try_delete(event)
+
+    active_encs = [
+        enc
+        for enc in get_all_active_encoders()
+        if getattr(enc, "process", None) is not None and enc.process.returncode is None
+    ]
+    if active_encs:
+        cancelled_names: list[str] = []
+        for enc in active_encs:
+            if getattr(enc, "_is_paused", False):
+                try:
+                    enc.resume()
+                except Exception:
+                    pass
+            enc_id = getattr(enc, "enc_id", None)
+            log_enc_id = getattr(enc, "log_enc_id", None)
+            if enc_id:
+                enc_canceller()[enc_id] = user
+            if log_enc_id:
+                enc_canceller()[log_enc_id] = user
+            proc = enc.process
+            if hasattr(os, "getpgid") and hasattr(os, "killpg"):
+                try:
+                    pgid = os.getpgid(proc.pid)
+                    os.killpg(pgid, _signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            else:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            out_f = getattr(enc, "_output_file", None)
+            if out_f:
+                s_remove(out_f)
+            cancelled_names.append(os.path.basename(str(out_f or getattr(enc, "_input_file", None) or "encode")))
+
+        uw_note = ""
+        if upload_pipeline.is_active:
+            uw_st = upload_pipeline.get_status()
+            uw_nm = uw_st.get("active_name") or "active upload"
+            uw_note = (
+                f"\n<i>Stage 3 upload (<code>{html_escape(str(uw_nm)[:60])}</code>) "
+                f"continues uninterrupted.</i>"
+            )
+        return await reply_message(
+            event,
+            f"<b>⏭ Cancelled Stage 2 encode:</b> <code>{html_escape(', '.join(cancelled_names))}</code>{uw_note}",
+            quote=True,
+            parse_mode="html",
+        )
+
+    stage2_id = getattr(ejob, "id", None)
+    stage3_active = upload_pipeline.active_context
+    stage3_enc_id = stage3_active.enc_id if stage3_active is not None else None
+    if stage2_id and stage2_id != stage3_enc_id:
+        req_info = decode(stage2_id)
+        if req_info and hasattr(req_info[0], "download_error"):
+            dl_obj = req_info[0]
+            dl_obj.is_cancelled = True
+            dl_obj.canceller = user
+            return await reply_message(
+                event,
+                "<b>⏭ Cancelled active Stage 2 download.</b>",
+                quote=True,
+                parse_mode="html",
+            )
+
+    if upload_pipeline.is_active:
+        uw_st = upload_pipeline.get_status()
+        uw_nm = uw_st.get("active_name") or "encoded file"
+        return await reply_message(
+            event,
+            f"<b>ℹ️ No active Stage 2 encode to cancel.</b>\n"
+            f"<i>Stage 3 upload worker is uploading <code>{html_escape(str(uw_nm)[:60])}</code> — "
+            f"use its inline ❌ Cancel button to cancel the upload.</i>",
+            quote=True,
+            parse_mode="html",
+        )
+    return await reply_message(
+        event,
+        "<b>ℹ️ No active Stage 2 encode or download to cancel.</b>",
         quote=True,
         parse_mode="html",
     )

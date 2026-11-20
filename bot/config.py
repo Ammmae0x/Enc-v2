@@ -335,6 +335,7 @@ class Config:
             self.QUIET_DASHBOARD = config("QUIET_DASHBOARD", default=True, cast=bool)
             self.AUTO_SPLIT_2GB = config("AUTO_SPLIT_2GB", default=True, cast=bool)
             self.AUTO_CGROUP_TUNE = config("AUTO_CGROUP_TUNE", default=True, cast=bool)
+            self.PIPELINE_OVERLAP = config("PIPELINE_OVERLAP", default=False, cast=bool)
             self.HDR_MODE = str(config("HDR_MODE", default="auto", cast=str) or "auto").strip().lower()
             self.AUTO_CROP = config("AUTO_CROP", default=False, cast=bool)
             self.DAILY_DIGEST_TIME = str(config("DAILY_DIGEST_TIME", default="", cast=str) or "").strip()

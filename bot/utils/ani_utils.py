@@ -1002,10 +1002,14 @@ async def f_post(
     evt=True,
     direct=None,
     p_file=ffmpeg_file,
+    *,
+    pending_file=None,
+    pending_files=None,
 ):
     if conf.NO_BANNER:
         return None, None
-    if encode_job.pending() != ffmpeg_file:
+    _active_pending = pending_file if pending_file is not None else encode_job.pending()
+    if _active_pending != ffmpeg_file:
         return None, None
     try:
         name = (await filter_name(name, _filter))[0]
@@ -1036,7 +1040,8 @@ async def f_post(
         tparse, title_ = await auto_rename(title, title, ar, general=True)
         anilist = False if not tparse else anilist
         title = title_
-        codec = fcodec if fcodec else await get_codecs(encode_job.get_pending())
+        _codec_pending = pending_files if pending_files is not None else encode_job.get_pending()
+        codec = fcodec if fcodec else await get_codecs(_codec_pending)
 
         try:
             if file_exists(parse_file) or not anilist or direct:

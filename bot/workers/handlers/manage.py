@@ -232,8 +232,10 @@ async def _execute_clean_queue() -> str:
 async def _execute_clean_all() -> str:
     from bot.utils.queue_query import clear_queue_undo_snapshot
     from bot.workers.auto import transcode
+    from bot.workers.auto.pipeline import upload_pipeline
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
+    await upload_pipeline.cancel_all(timeout=1.0)
     cancel_prefetch(force=True)
     clear_queue_undo_snapshot()
     q_count = len(get_queue())

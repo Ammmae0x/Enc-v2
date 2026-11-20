@@ -191,6 +191,22 @@ def collect_health_snapshot() -> dict[str, Any]:
     except Exception:
         pass
 
+    # Stage 3 Upload Pipeline Worker
+    upload_worker_status: dict[str, Any] = {
+        "enabled": bool(getattr(_bot, "pipeline_overlap", getattr(conf, "PIPELINE_OVERLAP", False))),
+        "state": "idle",
+        "active_name": None,
+        "active_queue_id": None,
+        "queued_count": 0,
+        "in_flight_count": 0,
+    }
+    try:
+        from bot.workers.auto.pipeline import upload_pipeline
+
+        upload_worker_status = upload_pipeline.get_status()
+    except Exception:
+        pass
+
     # Queue & ETA
     q_map = getattr(_bot, "queue", None) or {}
     q_len = len(q_map)
@@ -234,6 +250,7 @@ def collect_health_snapshot() -> dict[str, Any]:
             "pct": disk_pct,
         },
         "active_encoders": active_encoders,
+        "upload_worker": upload_worker_status,
         "media": media_status,
         "prefetch": {"ready": prefetch_ready, "inflight": prefetch_inflight},
         "queue": {
@@ -314,6 +331,20 @@ def render_health_card() -> tuple[str, list[list[Any]]]:
     else:
         state_txt = "⏸ Paused" if snap["paused"] else "💤 Idle"
         lines.append(f"• <b>🎬 FFmpeg:</b> <code>{state_txt}</code>")
+
+    # Stage 3 Upload Worker
+    uw = snap.get("upload_worker") or {}
+    uw_active = uw.get("active_name")
+    uw_queued = int(uw.get("queued_count") or 0)
+    if uw_active:
+        uw_txt = f"uploading {str(uw_active)[:38]}"
+        if uw_queued > 0:
+            uw_txt += f" (+{uw_queued} queued)"
+    elif uw_queued > 0:
+        uw_txt = f"queued ({uw_queued})"
+    else:
+        uw_txt = "idle"
+    lines.append(f"• <b>📤 Upload Worker:</b> <code>{html_escape(uw_txt)}</code>")
 
     # AIMD & Media Plane
     lines.append(

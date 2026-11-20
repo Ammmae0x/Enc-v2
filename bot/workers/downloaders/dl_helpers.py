@@ -704,10 +704,20 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
         async with queue_lock:
             queue = get_queue()
             items = list(queue.items())
+            try:
+                from bot.workers.auto.pipeline import upload_pipeline
+
+                in_flight_uploads = upload_pipeline.in_flight_qids
+            except Exception:
+                in_flight_uploads = frozenset()
             if active_id is not None and active_id in queue:
-                candidates = [(k, val) for k, val in items if k != active_id]
+                candidates = [
+                    (k, val) for k, val in items if k != active_id and k not in in_flight_uploads
+                ]
             else:
-                candidates = items[1:]
+                candidates = [
+                    (k, val) for k, val in items[1:] if k not in in_flight_uploads
+                ]
             meta_map = getattr(_bot, "queue_meta", None) or {}
             for k, val in candidates:
                 if prefetch_manager.has_ready(k) or prefetch_manager.is_in_flight(k):

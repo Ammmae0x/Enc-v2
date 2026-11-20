@@ -28,12 +28,13 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
     from bot.config import _bot, conf
     from bot.utils import ani_utils, http_pool, journal_utils, local_db_utils, media_profile, preset_utils, queue_query, watermark_utils
     from bot.utils.tg_gate import tg_media_gate
-    from bot.workers.auto import schedule, transcode
+    from bot.workers.auto import pipeline, schedule, transcode
     from bot.workers.downloaders import dl_helpers
     from bot.workers.handlers import settings
 
     orig_cache_max = conf.CACHE_DL_MAX_ITEMS
     orig_cgtune = conf.AUTO_CGROUP_TUNE
+    orig_pipeline_overlap = conf.PIPELINE_OVERLAP
 
     for attr in ("local_qdb", "local_qdb2", "local_qmdb", "local_rdb", "local_udb", "local_hdb", "local_cdb"):
         orig = getattr(local_db_utils, attr, None)
@@ -66,9 +67,11 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         _bot.digest_time = getattr(conf, "DAILY_DIGEST_TIME", "")
         conf.CACHE_DL_MAX_ITEMS = orig_cache_max
         conf.AUTO_CGROUP_TUNE = orig_cgtune
-        for dyn_attr in ("cache_dl_max_items", "auto_cgroup_tune"):
+        conf.PIPELINE_OVERLAP = orig_pipeline_overlap
+        for dyn_attr in ("cache_dl_max_items", "auto_cgroup_tune", "pipeline_overlap"):
             if hasattr(_bot, dyn_attr):
                 delattr(_bot, dyn_attr)
+        pipeline.upload_pipeline.reset()
         transcode._job_attempts.clear()
         try:
             transcode.ejob.reset(force=True)

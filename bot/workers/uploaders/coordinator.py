@@ -112,11 +112,12 @@ async def upload_to_all(
     has_spoiler: Optional[bool] = None,
     skip_targets: Optional[Set[str]] = None,
     on_target_done: Optional[Callable[[str, UploadResult], Any]] = None,
+    targets: Optional[list[str] | tuple[str, ...]] = None,
 ) -> UploadStageResult:
     """
     Upload the validated final local output to all configured destinations directly.
     """
-    targets = conf.UPLOAD_TARGETS
+    targets = list(targets) if targets is not None else conf.UPLOAD_TARGETS
     stage = UploadStageResult()
     skip_set = {str(t).lower() for t in (skip_targets or ())}
 

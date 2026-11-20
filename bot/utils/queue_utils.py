@@ -68,6 +68,15 @@ def register_qm_key(key: Any) -> str:
     return tok
 
 
+def _in_flight_upload_qids() -> frozenset[Any]:
+    try:
+        from bot.workers.auto.pipeline import upload_pipeline
+
+        return upload_pipeline.in_flight_qids
+    except Exception:
+        return frozenset()
+
+
 def resolve_qm_token(
     token_or_idx: str,
     items: list[tuple[Any, Any]],
@@ -77,11 +86,12 @@ def resolve_qm_token(
     raw = str(token_or_idx or "").strip()
     if not raw:
         return None, None
+    in_flight = _in_flight_upload_qids()
     if raw in _QM_TOK_TO_KEY:
         target_key = _QM_TOK_TO_KEY[raw]
         for idx, (k, _) in enumerate(items):
             if k == target_key:
-                if idx == 0 or (active_id is not None and k == active_id):
+                if idx == 0 or (active_id is not None and k == active_id) or k in in_flight:
                     return None, None
                 return idx, k
         return None, None
@@ -92,7 +102,7 @@ def resolve_qm_token(
         if idx < 1 or idx >= len(items):
             return None, None
         k = items[idx][0]
-        if active_id is not None and k == active_id:
+        if (active_id is not None and k == active_id) or k in in_flight:
             return None, None
         return idx, k
     return None, None
@@ -429,9 +439,10 @@ def _pending_queue_snapshot(items: Optional[list[tuple[Any, Any]]] = None) -> li
 
     src = items if items is not None else list((_bot.queue or {}).items())
     active_id = getattr(einfo, "queue_id", None)
+    in_flight = _in_flight_upload_qids()
     pending = []
     for idx, (k, val) in enumerate(src):
-        if idx == 0 or (active_id is not None and k == active_id):
+        if idx == 0 or (active_id is not None and k == active_id) or k in in_flight:
             continue
         pending.append((idx, k, val))
     return pending

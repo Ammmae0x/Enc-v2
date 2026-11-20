@@ -46,6 +46,7 @@ _BOOL_KEYS: dict[str, tuple[str, str, str]] = {
     "aimd": ("getfile_adaptive", "GetFile AIMD Adaptive", "TELEGRAM_GETFILE_ADAPTIVE"),
     "autocrop": ("auto_crop", "Auto-Crop Black Bars", "AUTO_CROP"),
     "cgtune": ("auto_cgroup_tune", "Auto Cgroup Tune", "AUTO_CGROUP_TUNE"),
+    "overlap": ("pipeline_overlap", "Pipeline Overlap", "PIPELINE_OVERLAP"),
 }
 
 ALLOWLISTED_SETTING_KEYS = frozenset({
@@ -71,6 +72,7 @@ ALLOWLISTED_SETTING_KEYS = frozenset({
     "hdr_mode",
     "auto_crop",
     "auto_cgroup_tune",
+    "pipeline_overlap",
     "track_policy",
     "digest_time",
 })
@@ -116,6 +118,7 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         "hdr_mode": normalize_hdr_mode(getattr(_bot, "hdr_mode", getattr(conf, "HDR_MODE", "auto"))),
         "auto_crop": bool(getattr(_bot, "auto_crop", getattr(conf, "AUTO_CROP", False))),
         "auto_cgroup_tune": bool(getattr(_bot, "auto_cgroup_tune", getattr(conf, "AUTO_CGROUP_TUNE", True))),
+        "pipeline_overlap": bool(getattr(_bot, "pipeline_overlap", getattr(conf, "PIPELINE_OVERLAP", False))),
         "track_policy": get_track_policy(),
         "digest_time": str(getattr(_bot, "digest_time", getattr(conf, "DAILY_DIGEST_TIME", "")) or "").strip(),
     }
@@ -152,6 +155,10 @@ def update_runtime_setting(
         applied = bool(value)
         _bot.auto_cgroup_tune = applied
         conf.AUTO_CGROUP_TUNE = applied
+    elif k == "pipeline_overlap":
+        applied = bool(value)
+        _bot.pipeline_overlap = applied
+        conf.PIPELINE_OVERLAP = applied
     elif k == "spoiler_mode":
         applied = bool(value)
         _bot.spoiler_mode = applied
@@ -417,7 +424,8 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
             f"• <b>GetFile Conc:</b> <code>{gf_c}</code> | "
             f"<b>AIMD Adaptive:</b> <code>{_badge(snap['getfile_adaptive'])}</code>\n"
             f"• <b>HDR→SDR Mode:</b> <code>{html_escape(hdr_m)}</code> | "
-            f"<b>Auto-Crop:</b> <code>{_badge(snap['auto_crop'])}</code>\n\n"
+            f"<b>Auto-Crop:</b> <code>{_badge(snap['auto_crop'])}</code>\n"
+            f"• <b>Pipeline Overlap (3-Stage):</b> <code>{_badge(snap['pipeline_overlap'])}</code>\n\n"
             "<i>Use <code>/settings export</code> or <code>/settings import &lt;json&gt;</code> for backup/restore.</i>"
         )
         buttons.append([
@@ -439,6 +447,13 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
         buttons.append([
             ui_button(f"HDR: {hdr_m} ↻", data="cfg_stp_hdr_perf", style="primary"),
             ui_button(f"Auto-Crop: {'ON' if snap['auto_crop'] else 'OFF'}", data="cfg_tog_autocrop_perf", style="success" if snap["auto_crop"] else "default"),
+        ])
+        buttons.append([
+            ui_button(
+                f"Pipeline Overlap: {'ON' if snap['pipeline_overlap'] else 'OFF'}",
+                data="cfg_tog_overlap_perf",
+                style="success" if snap["pipeline_overlap"] else "default",
+            ),
         ])
 
     buttons.append([ui_button("✖️ Close", data="cfg_close", style="danger")])

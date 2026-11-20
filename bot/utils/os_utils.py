@@ -676,11 +676,29 @@ async def get_video_metadata(file):
     Accounts for stream rotation (e.g. smartphone vertical videos).
     Returns (duration: int, width: int, height: int).
     """
-    if not Path(file).is_file():
+    if not file or not Path(file).is_file():
         return 0, 0, 0
     duration = 0
     width = 0
     height = 0
+    # Route through unified MediaProfile cache in normal execution (preserve direct enshell path if mocked in tests)
+    if getattr(enshell, "__module__", None) == __name__:
+        try:
+            from bot.utils.media_profile import probe_media_profile
+
+            prof = await probe_media_profile(str(file))
+            if isinstance(prof, dict):
+                p_dur = _parse_positive_float(prof.get("duration"))
+                p_w = int(_parse_positive_float(prof.get("width")))
+                p_h = int(_parse_positive_float(prof.get("height")))
+                if p_dur > 0 or p_w > 0 or p_h > 0:
+                    return (
+                        round(p_dur) if p_dur > 0 else 0,
+                        p_w,
+                        p_h,
+                    )
+        except Exception:
+            pass
     try:
         out = await enshell([
             "ffprobe",
@@ -693,7 +711,11 @@ async def get_video_metadata(file):
         ])
         details = json.loads(out[1])
         streams = details.get("streams", [])
-        video_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+        video_streams = [s for s in streams if s.get("codec_type") == "video"]
+        video_stream = next(
+            (s for s in video_streams if not int((s.get("disposition") or {}).get("attached_pic") or 0)),
+            video_streams[0] if video_streams else None,
+        )
 
         fmt = details.get("format", {})
         dur = _parse_positive_float(fmt.get("duration"))

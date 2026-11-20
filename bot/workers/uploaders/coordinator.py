@@ -14,14 +14,16 @@ Guarantees:
 """
 
 import asyncio
+import inspect
 import os
 import shutil
 import uuid
-from dataclasses import dataclass
-from typing import Any, Optional
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional, Set
 
 from bot import LOGS
 from bot.config import _bot, conf
+from bot.utils.ui_utils import clamp_telegram_caption
 from bot.workers.uploaders.turbo import (
     TurboUploadResult,
     upload_to_turbo_direct,
@@ -36,6 +38,7 @@ class UploadResult:
     state: str = "PENDING"  # "SUCCESS", "FAILED", "CANCELLED"
     # Telegram
     message: Any = None
+    messages: list[Any] = field(default_factory=list)
     part_count: int = 1
     # Turbo
     video_id: Optional[str] = None
@@ -107,37 +110,45 @@ async def upload_to_all(
     # Common metadata
     title: Optional[str] = None,
     has_spoiler: Optional[bool] = None,
+    skip_targets: Optional[Set[str]] = None,
+    on_target_done: Optional[Callable[[str, UploadResult], Any]] = None,
 ) -> UploadStageResult:
     """
     Upload the validated final local output to all configured destinations directly.
-
-    Args:
-        filepath: path to the validated final output file
-        chat_id: Telegram chat ID for upload
-        reply_msg: Telegram message to reply to / edit
-        thumb: thumbnail path
-        caption: caption text
-        message: original Telegram message object
-        sender_id: user ID of the requester
-        _id: job identifier
-        title: optional title for remote platforms (defaults to filename)
-
-    Returns:
-        UploadStageResult with per-destination results.
     """
     targets = conf.UPLOAD_TARGETS
     stage = UploadStageResult()
+    skip_set = {str(t).lower() for t in (skip_targets or ())}
+
+    async def _notify_done(dest: str, res: Optional[UploadResult]):
+        if on_target_done is None or res is None or not res.success:
+            return
+        try:
+            rv = on_target_done(dest, res)
+            if inspect.isawaitable(rv):
+                await rv
+        except Exception as cb_exc:
+            LOGS.warning(f"[coordinator] on_target_done({dest}) callback failed: {cb_exc}")
 
     if not title:
         title = os.path.basename(filepath)
 
     LOGS.info(
         f"[coordinator] Starting direct uploads to targets={targets} | "
-        f"file={os.path.basename(filepath)}"
+        f"skip={sorted(skip_set)} | file={os.path.basename(filepath)}"
     )
 
     want_tg = "telegram" in targets
     want_turbo = "turbo" in targets
+
+    if want_tg and "telegram" in skip_set:
+        LOGS.info("[coordinator] Skipping Telegram upload (already completed in checkpoint).")
+        stage.telegram = UploadResult(destination="telegram", success=True, state="SUCCESS")
+        want_tg = False
+    if want_turbo and "turbo" in skip_set:
+        LOGS.info("[coordinator] Skipping TurboViPlay upload (already completed in checkpoint).")
+        stage.turbo = UploadResult(destination="turbo", success=True, state="SUCCESS")
+        want_turbo = False
 
     if want_tg and want_turbo:
         from bot.utils.bot_utils import enc_canceller, u_cancelled
@@ -164,33 +175,45 @@ async def upload_to_all(
                 )
             )
             turbo_task = asyncio.create_task(_upload_turbo(filepath, title, _id))
-            done, pending = await asyncio.wait(
-                {tg_task, turbo_task}, return_when=asyncio.FIRST_COMPLETED
-            )
-            if tg_task in done:
-                stage.telegram = tg_task.result()
-                if stage.telegram.state == "CANCELLED" and not turbo_task.done():
-                    LOGS.info("[coordinator] Telegram upload cancelled; cancelling concurrent TurboViPlay upload.")
-                    turbo_task.cancel()
-                    try:
+            try:
+                done, pending = await asyncio.wait(
+                    {tg_task, turbo_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if tg_task in done:
+                    stage.telegram = tg_task.result()
+                    await _notify_done("telegram", stage.telegram)
+                    if stage.telegram.state == "CANCELLED" and not turbo_task.done():
+                        LOGS.info("[coordinator] Telegram upload cancelled; cancelling concurrent TurboViPlay upload.")
+                        turbo_task.cancel()
+                        try:
+                            stage.turbo = await turbo_task
+                        except asyncio.CancelledError:
+                            stage.turbo = UploadResult(
+                                destination="turbo",
+                                success=False,
+                                state="CANCELLED",
+                                error="Upload was cancelled",
+                                retryable=False,
+                            )
+                    else:
                         stage.turbo = await turbo_task
-                    except asyncio.CancelledError:
-                        stage.turbo = UploadResult(
-                            destination="turbo",
-                            success=False,
-                            state="CANCELLED",
-                            error="Upload was cancelled",
-                            retryable=False,
-                        )
+                        await _notify_done("turbo", stage.turbo)
                 else:
-                    stage.turbo = await turbo_task
-            else:
-                stage.turbo = turbo_task.result()
-                stage.telegram = await tg_task
+                    stage.turbo = turbo_task.result()
+                    await _notify_done("turbo", stage.turbo)
+                    stage.telegram = await tg_task
+                    await _notify_done("telegram", stage.telegram)
+            except BaseException:
+                for t in (tg_task, turbo_task):
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(tg_task, turbo_task, return_exceptions=True)
+                raise
     elif want_tg:
         stage.telegram = await _upload_telegram(
             filepath, chat_id, reply_msg, thumb, caption, message, sender_id, _id, has_spoiler=has_spoiler
         )
+        await _notify_done("telegram", stage.telegram)
     elif want_turbo:
         from bot.utils.bot_utils import enc_canceller, u_cancelled
 
@@ -206,6 +229,7 @@ async def upload_to_all(
             )
         else:
             stage.turbo = await _upload_turbo(filepath, title, _id)
+            await _notify_done("turbo", stage.turbo)
 
     LOGS.info(f"[coordinator] Finished direct uploads | status={stage.overall_status}")
     return stage
@@ -240,21 +264,29 @@ async def _upload_telegram(
             )
             split_dir = safe_join_under("temp", f"tgsplit_{uuid.uuid4().hex[:10]}")
             parts = await split_file_for_telegram_limit(filepath, split_dir)
-            first_up = None
+            uploaded_msgs: list[Any] = []
+            prev_up = None
             total_parts = len(parts)
             for idx, part_path in enumerate(parts, start=1):
                 part_suffix = f"\n[Part {idx}/{total_parts}]"
-                part_cap = f"{caption or ''}{part_suffix}".strip()
-                if len(part_cap) > 1020:
-                    part_cap = f"{(caption or '')[:1020 - len(part_suffix)]}{part_suffix}"
+                max_base = max(0, 1024 - (len(part_suffix.encode("utf-16-le")) // 2))
+                base_cap = clamp_telegram_caption(caption or "", max_base) or ""
+                part_cap = f"{base_cap}{part_suffix}".strip()
                 upload = TelegramUploader(sender_id, _id)
+                upload.part_label = f"Part {idx}/{total_parts}"
                 _up_kw = {"has_spoiler": has_spoiler} if has_spoiler is not None else {}
-                up = await upload.start(chat_id, part_path, reply_msg, thumb, part_cap, message, **_up_kw)
+                part_reply_target = (
+                    prev_up
+                    if (prev_up is not None and (hasattr(prev_up, "reply_video") or hasattr(prev_up, "reply_document")))
+                    else message
+                )
+                up = await upload.start(chat_id, part_path, reply_msg, thumb, part_cap, part_reply_target, **_up_kw)
                 if upload.is_cancelled:
                     return UploadResult(
                         destination="telegram",
                         success=False,
                         state="CANCELLED",
+                        messages=uploaded_msgs,
                         error="Upload was cancelled",
                         retryable=False,
                     )
@@ -265,16 +297,19 @@ async def _upload_telegram(
                         destination="telegram",
                         success=False,
                         state="FAILED",
+                        message=uploaded_msgs[0] if uploaded_msgs else None,
+                        messages=uploaded_msgs,
                         error=_err,
                         retryable=True,
                     )
-                if first_up is None:
-                    first_up = up
+                uploaded_msgs.append(up)
+                prev_up = up
             return UploadResult(
                 destination="telegram",
                 success=True,
                 state="SUCCESS",
-                message=first_up,
+                message=uploaded_msgs[0] if uploaded_msgs else None,
+                messages=uploaded_msgs,
                 part_count=total_parts,
             )
 
@@ -304,6 +339,7 @@ async def _upload_telegram(
             success=True,
             state="SUCCESS",
             message=up,
+            messages=[up],
             part_count=1,
         )
     except Exception as exc:

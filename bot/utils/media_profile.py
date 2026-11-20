@@ -88,6 +88,8 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
     audio_streams: list[dict[str, Any]] = []
     subtitle_streams: list[dict[str, Any]] = []
 
+    primary_video: Optional[dict[str, Any]] = None
+    fallback_video: Optional[dict[str, Any]] = None
     for s in streams:
         if not isinstance(s, dict):
             continue
@@ -105,23 +107,51 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
                 duration = sdur
 
         if stype == "video":
-            video_streams.append(s)
-            if vcodec is None:
-                vcodec = s.get("codec_name")
-                pix_fmt = s.get("pix_fmt")
-                color_transfer = s.get("color_transfer")
-            if width <= 0 or height <= 0:
-                try:
-                    w = int(s.get("width") or 0)
-                    h = int(s.get("height") or 0)
-                    if w > 0 and h > 0:
-                        width, height = w, h
-                except (TypeError, ValueError):
-                    pass
+            disp = s.get("disposition") if isinstance(s.get("disposition"), dict) else {}
+            is_attached_pic = bool(disp.get("attached_pic") == 1)
+            if not is_attached_pic:
+                video_streams.append(s)
+                if primary_video is None:
+                    primary_video = s
+            elif fallback_video is None:
+                fallback_video = s
         elif stype == "audio":
             audio_streams.append(s)
         elif stype == "subtitle":
             subtitle_streams.append(s)
+
+    if primary_video is None and fallback_video is not None:
+        primary_video = fallback_video
+        video_streams.append(fallback_video)
+
+    rotation = 0
+    if primary_video is not None:
+        vcodec = primary_video.get("codec_name")
+        pix_fmt = primary_video.get("pix_fmt")
+        color_transfer = primary_video.get("color_transfer")
+        try:
+            w = int(primary_video.get("width") or 0)
+            h = int(primary_video.get("height") or 0)
+            if w > 0 and h > 0:
+                width, height = w, h
+        except (TypeError, ValueError):
+            pass
+        v_tags = primary_video.get("tags") if isinstance(primary_video.get("tags"), dict) else {}
+        if "rotate" in v_tags:
+            try:
+                rotation = int(float(v_tags["rotate"]))
+            except (TypeError, ValueError):
+                rotation = 0
+        if not rotation:
+            for sd in primary_video.get("side_data_list") or []:
+                if isinstance(sd, dict) and "rotation" in sd:
+                    try:
+                        rotation = int(float(sd["rotation"]))
+                        break
+                    except (TypeError, ValueError):
+                        rotation = 0
+        if width > 0 and height > 0 and (abs(rotation) % 180) == 90:
+            width, height = height, width
 
     chapters: list[dict[str, Any]] = []
     for idx, ch in enumerate(raw_chapters, start=1):

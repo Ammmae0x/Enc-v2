@@ -236,6 +236,7 @@ try:
         pyro.get_file_semaphore = asyncio.Semaphore(conf.TELEGRAM_GETFILE_CONCURRENCY)
 
     from bot.utils.tg_gate import tg_media_gate
+    tg_media_gate.register_client(pyro)
     tg_media_gate.configure(
         download_concurrency=conf.TELEGRAM_DOWNLOAD_CONCURRENCY,
         upload_concurrency=conf.TELEGRAM_UPLOAD_CONCURRENCY,

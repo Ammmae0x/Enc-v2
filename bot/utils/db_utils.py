@@ -47,9 +47,12 @@ def _next_write_seq(store: str) -> int:
 
 async def save2db(db="queue", retries=3):
     store = "batches" if db == "batches" else "queue"
-    seq = _next_write_seq(store)
+    if store != "batches":
+        _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
+    _next_write_seq(store)
     async with _get_db_write_lock(store):
-        if _db_written_seq.get(store, 0) > seq:
+        target_seq = _db_write_seq.get(store, 0)
+        if _db_written_seq.get(store, 0) >= target_seq:
             return
         if db == "batches":
             async with batch_lock:
@@ -61,7 +64,7 @@ async def save2db(db="queue", retries=3):
                 meta_snap = copy.deepcopy(_bot.queue_meta)
         if not database:
             res = await sync_to_async(save2db_lcl, db, snap, meta_snap)
-            _db_written_seq[store] = seq
+            _db_written_seq[store] = target_seq
             return res
         data = pickle.dumps(snap)
         _update = {db: data}
@@ -79,26 +82,27 @@ async def save2db(db="queue", retries=3):
                 if not rem:
                     raise e
                 await asyncio.sleep(0.5)
-        _db_written_seq[store] = seq
+        _db_written_seq[store] = target_seq
 
 
 async def save2db2(data: dict | str = False, db: str = None):
     store = "t_users" if data is False else str(db or "default")
-    seq = _next_write_seq(store)
+    _next_write_seq(store)
     async with _get_db_write_lock(store):
-        if _db_written_seq.get(store, 0) > seq:
+        target_seq = _db_write_seq.get(store, 0)
+        if _db_written_seq.get(store, 0) >= target_seq:
             return
         if data is False:
             snap = list(_bot.temp_users)
             if not database:
                 await sync_to_async(save2db_lcl2, db, snap)
-                _db_written_seq[store] = seq
+                _db_written_seq[store] = target_seq
                 return
             tusers = list_to_str(snap)
             serialized = pickle.dumps(tusers)
             _update = {"t_users": serialized}
             await sync_to_async(userdb.update_one, _filter, {"$set": _update}, upsert=True)
-            _db_written_seq[store] = seq
+            _db_written_seq[store] = target_seq
             return
 
         if db == "rss":
@@ -115,7 +119,7 @@ async def save2db2(data: dict | str = False, db: str = None):
         if not database:
             if db in ("rss", "cus_rename", "history"):
                 await sync_to_async(save2db_lcl2, db, snap)
-            _db_written_seq[store] = seq
+            _db_written_seq[store] = target_seq
             return
 
         p_data = pickle.dumps(snap)
@@ -124,17 +128,17 @@ async def save2db2(data: dict | str = False, db: str = None):
             await sync_to_async(
                 ffmpegdb.update_one, _filter, {"$set": _update}, upsert=True
             )
-            _db_written_seq[store] = seq
+            _db_written_seq[store] = target_seq
             return
-        if db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings"):
+        if db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings", "watermark"):
             await sync_to_async(
                 filterdb.update_one, _filter, {"$set": _update}, upsert=True
             )
-            _db_written_seq[store] = seq
+            _db_written_seq[store] = target_seq
             return
         if db == "rss":
             await sync_to_async(rssdb.update_one, _filter, {"$set": _update}, upsert=True)
-            _db_written_seq[store] = seq
+            _db_written_seq[store] = target_seq
             return
 
 

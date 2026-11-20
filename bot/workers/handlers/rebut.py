@@ -1077,8 +1077,8 @@ async def en_upload(event, args, client):
                             return arg.s or await reply_message(
                                 event, u_can_msg, quote=True
                             )
-                        file = os.path.join(path, name)
-                        if size_of(file) > 2126000000:
+                        item_path = os.path.join(path, name)
+                        if size_of(item_path) > 2126000000:
                             chain_msg = await reply_message(
                                 chain_msg,
                                 f"Uploading of `{name}` failed because file was larger than 2GB",
@@ -1095,12 +1095,12 @@ async def en_upload(event, args, client):
                                     f"**from 📁:**\n `{path}`\n`({t}/{i})`…",
                                 )
                                 u_id = f"{ul.chat.id}:{ul.id}"
-                                await asyncio.sleep(10)
+                                await asyncio.sleep(1.5)
                                 upload = uploader(_id=u_id)
                                 upload.force_up_as_files = True
                                 d_msg = await upload.start(
                                     event.chat_id,
-                                    file,
+                                    item_path,
                                     ul,
                                     thumb,
                                     cap,
@@ -1147,7 +1147,7 @@ async def en_upload(event, args, client):
                                     )
                                     t = t + 1
                                     break
-                                await asyncio.sleep(10)
+                                await asyncio.sleep(1.5)
                                 continue
                             break
                         else:
@@ -1155,7 +1155,7 @@ async def en_upload(event, args, client):
                             if not arg.s:
                                 return await event.reply(u_can_msg)
                             return None
-                    await asyncio.sleep(10)
+                    await asyncio.sleep(1.5)
                     f_jump = arg.s or await reply_message(
                         f_jump,
                         f"`All files in`:\n'`{path}`'\n`have been uploaded successfully. {enmoji()}`",

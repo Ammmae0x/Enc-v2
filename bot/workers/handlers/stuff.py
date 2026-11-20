@@ -34,12 +34,12 @@ async def up(event, args, client):
     ist = dt.now()
     msg = await reply_message(event, "🏓 <i>Pinging…</i>", parse_mode="html")
     st = dt.now()
-    ims = (st - ist).microseconds / 1000
+    ims = (st - ist).total_seconds() * 1000.0
     msg1 = "<b>🏓 Pong!</b> <code>{:.1f} ms</code>"
     st = dt.now()
     await edit_message(msg, msg1.format(ims), force=True, min_interval=0.0, parse_mode="html")
     ed = dt.now()
-    ms = (ed - st).microseconds / 1000
+    ms = (ed - st).total_seconds() * 1000.0
     await edit_message(
         msg,
         f"<b>1.</b> {msg1.format(ims)}\n<b>2.</b> {msg1.format(ms)}",

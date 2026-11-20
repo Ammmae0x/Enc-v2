@@ -545,7 +545,7 @@ def _is_getfile_query(query: Any) -> bool:
             return False
         if qid in _GETFILE_QUERY_IDS:
             return True
-        if cls_name in ("GetFile", "GetFileHashes") or "GetFile" in cls_name:
+        if cls_name in ("GetFile", "GetFileHashes", "GetCdnFile") or "GetFile" in cls_name or "GetCdnFile" in cls_name:
             return True
     except Exception:
         pass
@@ -750,8 +750,29 @@ class TelegramMediaGate:
         self._last_intercepted_fw_mono = 0.0
         self._last_log_reset_mono = 0.0
         self._interceptor_installed = False
+        self._active_dl_max_waits: list[list[float]] = []
+        self._registered_clients: list[Any] = []
 
         self._setup_transport_log_listener()
+
+    def register_client(self, client: Any) -> None:
+        """Register a Pyrogram/wzgram Client so live configure() updates its get_file_semaphore."""
+        if client is not None and client not in self._registered_clients:
+            self._registered_clients.append(client)
+
+    def _sync_client_getfile_semaphores(self, new_gf: int) -> None:
+        for cli in list(self._registered_clients):
+            try:
+                sem = getattr(cli, "get_file_semaphore", None)
+                if sem is None:
+                    continue
+                cur_val = getattr(sem, "_value", None)
+                if isinstance(cur_val, int):
+                    # Update cleanly only when semaphore is idle or raising cap
+                    if not getattr(sem, "_waiters", None):
+                        cli.get_file_semaphore = asyncio.Semaphore(new_gf)
+            except Exception:
+                pass
 
     def _adjust_semaphore(self, sem: asyncio.Semaphore, diff: int, debt_attr: str):
         """Safely resize a live semaphore without replacing it underneath waiters."""
@@ -766,7 +787,12 @@ class TelegramMediaGate:
             for _ in range(diff):
                 sem.release()
         else:
-            setattr(self, debt_attr, debt + (-diff))
+            to_shrink = -diff
+            cur_val = getattr(sem, "_value", 0)
+            drain = min(to_shrink, max(0, cur_val))
+            if drain > 0:
+                sem._value = cur_val - drain
+            setattr(self, debt_attr, debt + (to_shrink - drain))
 
     @asynccontextmanager
     async def _acquire_with_debt(self, sem: asyncio.Semaphore, debt_attr: str):
@@ -814,6 +840,7 @@ class TelegramMediaGate:
             if self._effective_getfile_concurrency == old_gf or self._effective_getfile_concurrency > new_gf:
                 self._effective_getfile_concurrency = new_gf
             self._sync_getfile_permit_event()
+            self._sync_client_getfile_semaphores(new_gf)
         if getfile_min_interval is not None:
             old_base = self._getfile_min_interval
             new_base = max(0.0, min(2.0, float(getfile_min_interval)))
@@ -886,7 +913,7 @@ class TelegramMediaGate:
                     cur_task = asyncio.current_task()
                     entry = (cur_task, cancel_prefetch_cb)
                     self._active_prefetch_entries.add(entry)
-                    active = self._dl_concurrency - self._dl_semaphore._value
+                    active = max(0, self._dl_concurrency - self._dl_semaphore._value)
                     LOGS.debug(
                         f"[TelegramMediaGate] prefetch download slot acquired | "
                         f"active={active}/{self._dl_concurrency}"
@@ -896,10 +923,16 @@ class TelegramMediaGate:
                     initial_waits = self._getfile_wait_events
                     initial_wait_sec = self._getfile_total_wait_seconds
                     initial_resets = self._connection_reset_events
+                    slot_max_wait = [0.0]
+                    self._active_dl_max_waits.append(slot_max_wait)
                     try:
                         yield
                     finally:
                         self._active_prefetch_entries.discard(entry)
+                        try:
+                            self._active_dl_max_waits.remove(slot_max_wait)
+                        except ValueError:
+                            pass
                         elapsed_dl = time.monotonic() - start_time
                         dl_chunks = self._getfile_chunks_count - initial_chunks
                         dl_waits = self._getfile_wait_events - initial_waits
@@ -908,7 +941,7 @@ class TelegramMediaGate:
                         LOGS.info(
                             f"[TelegramMediaGate] download completed | duration={elapsed_dl:.1f}s | "
                             f"chunks={dl_chunks} | wait_events={dl_waits} | "
-                            f"total_wait={dl_wait_sec:.1f}s | max_wait={self._getfile_max_wait_seconds:.1f}s | "
+                            f"total_wait={dl_wait_sec:.1f}s | max_wait={slot_max_wait[0]:.1f}s | "
                             f"resets={dl_resets}"
                         )
                     return
@@ -927,7 +960,7 @@ class TelegramMediaGate:
                 self._waiting_fg_downloads = max(0, self._waiting_fg_downloads - 1)
                 self._active_fg_downloads += 1
                 acquired = True
-                active = self._dl_concurrency - self._dl_semaphore._value
+                active = max(0, self._dl_concurrency - self._dl_semaphore._value)
                 LOGS.debug(
                     f"[TelegramMediaGate] download slot acquired | active={active}/{self._dl_concurrency}"
                 )
@@ -936,12 +969,18 @@ class TelegramMediaGate:
                 initial_waits = self._getfile_wait_events
                 initial_wait_sec = self._getfile_total_wait_seconds
                 initial_resets = self._connection_reset_events
+                slot_max_wait = [0.0]
+                self._active_dl_max_waits.append(slot_max_wait)
                 try:
                     yield
                 finally:
                     self._active_fg_downloads = max(0, self._active_fg_downloads - 1)
                     if self._active_fg_downloads == 0 and self._waiting_fg_downloads == 0:
                         self._fg_idle_event.set()
+                    try:
+                        self._active_dl_max_waits.remove(slot_max_wait)
+                    except ValueError:
+                        pass
                     elapsed_dl = time.monotonic() - start_time
                     dl_chunks = self._getfile_chunks_count - initial_chunks
                     dl_waits = self._getfile_wait_events - initial_waits
@@ -950,7 +989,7 @@ class TelegramMediaGate:
                     LOGS.info(
                         f"[TelegramMediaGate] download completed | duration={elapsed_dl:.1f}s | "
                         f"chunks={dl_chunks} | wait_events={dl_waits} | "
-                        f"total_wait={dl_wait_sec:.1f}s | max_wait={self._getfile_max_wait_seconds:.1f}s | "
+                        f"total_wait={dl_wait_sec:.1f}s | max_wait={slot_max_wait[0]:.1f}s | "
                         f"resets={dl_resets}"
                     )
         finally:
@@ -965,7 +1004,7 @@ class TelegramMediaGate:
         if self._ul_semaphore._value <= 0:
             LOGS.debug("[TelegramMediaGate] waiting for upload slot")
         async with self._acquire_with_debt(self._ul_semaphore, "_ul_release_debt"):
-            active = self._ul_concurrency - self._ul_semaphore._value
+            active = max(0, self._ul_concurrency - self._ul_semaphore._value)
             LOGS.debug(f"[TelegramMediaGate] upload slot acquired | active={active}/{self._ul_concurrency}")
             try:
                 yield
@@ -989,23 +1028,25 @@ class TelegramMediaGate:
         """
         Acquires a dynamic upload.GetFile transmission permit and enforces
         shared cooldown (_getfile_cooldown_until) + AIMD inter-request pacing.
-        Never holds _getfile_lock while sleeping or yielding.
+        Never holds _getfile_lock or a permit across cooldown waits.
         """
-        # 1. Wait out active shared cooldown before claiming a permit
-        await self._sleep_until_cooldown_clear()
-
-        # 2. Acquire dynamic permit bounded by _effective_getfile_concurrency
-        while self._getfile_in_flight >= self._effective_getfile_concurrency:
-            self._getfile_permit_event.clear()
-            await self._getfile_permit_event.wait()
-            await self._sleep_until_cooldown_clear()
-
-        self._getfile_in_flight += 1
-        self._sync_getfile_permit_event()
-
+        holding_permit = False
         try:
-            # 3. Enforce max(_getfile_cooldown_until, _last_getfile_dispatch + interval)
             while True:
+                # 1. Wait out active shared cooldown before claiming a permit
+                await self._sleep_until_cooldown_clear()
+
+                # 2. Acquire dynamic permit bounded by _effective_getfile_concurrency
+                while self._getfile_in_flight >= self._effective_getfile_concurrency:
+                    self._getfile_permit_event.clear()
+                    await self._getfile_permit_event.wait()
+                    await self._sleep_until_cooldown_clear()
+
+                self._getfile_in_flight += 1
+                holding_permit = True
+                self._sync_getfile_permit_event()
+
+                # 3. Enforce max(_getfile_cooldown_until, _last_getfile_dispatch + interval)
                 cooldown_wait = 0.0
                 pacing_wait = 0.0
                 before_sleep = 0.0
@@ -1035,8 +1076,15 @@ class TelegramMediaGate:
                         before_sleep = now
 
                 if cooldown_wait > 0.0:
+                    # Release permit before sleeping out cooldown
+                    self._getfile_in_flight = max(0, self._getfile_in_flight - 1)
+                    holding_permit = False
+                    self._sync_getfile_permit_event()
                     await asyncio.sleep(cooldown_wait)
                     if cooldown_wait > 0.01 and (time.monotonic() - before_sleep) < min(0.0005, cooldown_wait * 0.1):
+                        self._getfile_in_flight += 1
+                        holding_permit = True
+                        self._sync_getfile_permit_event()
                         async with self._getfile_lock:
                             now2 = time.monotonic()
                             self._last_getfile_dispatch = now2
@@ -1046,18 +1094,22 @@ class TelegramMediaGate:
 
                 if pacing_wait > 0.0:
                     await asyncio.sleep(pacing_wait)
-                    # If a sibling hit FloodWait/disconnect while we slept, honor the new cooldown
+                    # If a sibling hit FloodWait/disconnect while we slept, release permit & honor cooldown
                     if self._getfile_cooldown_until > time.monotonic():
                         if pacing_wait > 0.01 and (time.monotonic() - before_sleep) < min(0.0005, pacing_wait * 0.1):
                             break
+                        self._getfile_in_flight = max(0, self._getfile_in_flight - 1)
+                        holding_permit = False
+                        self._sync_getfile_permit_event()
                         continue
                     break
 
             self._getfile_chunks_count += 1
             yield
         finally:
-            self._getfile_in_flight = max(0, self._getfile_in_flight - 1)
-            self._sync_getfile_permit_event()
+            if holding_permit:
+                self._getfile_in_flight = max(0, self._getfile_in_flight - 1)
+                self._sync_getfile_permit_event()
 
     def record_getfile_floodwait(self, wait_seconds: float):
         """Apply AIMD backoff & global shared cooldown on upload.GetFile FloodWait."""
@@ -1241,10 +1293,14 @@ class TelegramMediaGate:
         )
 
     def record_transport_wait(self, wait_seconds: float):
+        w = float(wait_seconds)
         self._getfile_wait_events += 1
-        self._getfile_total_wait_seconds += float(wait_seconds)
-        if float(wait_seconds) > self._getfile_max_wait_seconds:
-            self._getfile_max_wait_seconds = float(wait_seconds)
+        self._getfile_total_wait_seconds += w
+        if w > self._getfile_max_wait_seconds:
+            self._getfile_max_wait_seconds = w
+        for slot_hw in self._active_dl_max_waits:
+            if w > slot_hw[0]:
+                slot_hw[0] = w
 
     def record_connection_reset(self):
         self._last_log_reset_mono = time.monotonic()
@@ -1278,9 +1334,9 @@ class TelegramMediaGate:
     def get_status(self) -> Dict[str, Any]:
         return {
             "download_concurrency": self._dl_concurrency,
-            "active_downloads": self._dl_concurrency - self._dl_semaphore._value,
+            "active_downloads": max(0, self._dl_concurrency - self._dl_semaphore._value),
             "upload_concurrency": self._ul_concurrency,
-            "active_uploads": self._ul_concurrency - self._ul_semaphore._value,
+            "active_uploads": max(0, self._ul_concurrency - self._ul_semaphore._value),
             "getfile_concurrency": self._getfile_concurrency,
             "effective_getfile_concurrency": self._effective_getfile_concurrency,
             "active_getfile": self._getfile_in_flight,
@@ -1660,6 +1716,7 @@ class TelegramProgressPublisher:
             return res
 
         # Immediate non-final publish
+        res = None
         try:
             res = await self.gate.safe_edit_message(
                 message,

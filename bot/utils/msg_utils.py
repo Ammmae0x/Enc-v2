@@ -639,6 +639,9 @@ async def get_cached(dl: str, sender, user: int, e, op):
             while dl_check2.is_file():
                 cache_task = getattr(dl_helpers, "_cache_task", None)
                 if cache_task is None or cache_task.done():
+                    # Re-check completed target file before discarding (handles rename race)
+                    if dl_check.is_file() and dl_check.stat().st_size > 0:
+                        break
                     s_remove(str(dl_check2))
                     _bot.cached = False
                     return False
@@ -654,6 +657,8 @@ async def get_cached(dl: str, sender, user: int, e, op):
                     last_size = curr_size
 
                 if stale_checks >= 8 or (time.monotonic() - wait_start) > max_wait_seconds:
+                    if dl_check.is_file() and dl_check.stat().st_size > 0:
+                        break
                     s_remove(str(dl_check2))
                     _bot.cached = False
                     return False
@@ -664,9 +669,10 @@ async def get_cached(dl: str, sender, user: int, e, op):
                         await edit_message(e, "`" + prog_msg + false_prog + "`")
                     if op:
                         await asyncio.sleep(3)
+                        sender_name = getattr(sender, "first_name", str(user)) if sender else str(user)
                         await edit_message(
                             op,
-                            f"{enmoji()} `Waiting for` [{sender.first_name}'s](tg://user?id={user}) `download to complete{false_prog}`",
+                            f"{enmoji()} `Waiting for` [{sender_name}'s](tg://user?id={user}) `download to complete{false_prog}`",
                         )
                     false_prog += "."
                     try:
@@ -859,20 +865,21 @@ def convert_buttons_to_telethon(buttons: Any) -> Any:
                 try:
                     from telethon.tl import types as tl_types
 
+                    copy_cls = getattr(tl_types, "KeyboardButtonCopy", None)
+                    if copy_cls is None:
+                        continue
+                    get_style = getattr(Button, "_get_style", None)
                     style_obj = (
-                        Button._get_style(style, tele_icon)
-                        if (style is not None or tele_icon is not None)
+                        get_style(style, tele_icon)
+                        if (callable(get_style) and (style is not None or tele_icon is not None))
                         else None
                     )
-                    t_row.append(
-                        tl_types.KeyboardButtonCopy(
-                            text=text_val,
-                            copy_text=copy_txt,
-                            style=style_obj,
-                        )
-                    )
+                    if style_obj is not None:
+                        t_row.append(copy_cls(text=text_val, copy_text=copy_txt, style=style_obj))
+                    else:
+                        t_row.append(copy_cls(text=text_val, copy_text=copy_txt))
                 except Exception:
-                    t_row.append(Button.inline(text_val, data=validate_callback_data(copy_txt), **style_kwargs))
+                    continue
             elif kind == "user_id" and val is not None:
                 t_row.append(Button.url(text_val, f"tg://user?id={val}", **style_kwargs))
             elif kind == "callback":
@@ -1122,7 +1129,7 @@ async def report_encode_status(
     stdout=None,
     exe_prefix="ffmpeg",
 ):
-    _dir, file = os.path.split(file)
+    _dir, file = os.path.split(file) if file else ("", "")
     if not msg and not log_msg:
         return
     if msg_2_delete:
@@ -1158,7 +1165,7 @@ async def report_encode_status(
             if _bot.report_failed_enc and user and msg:
                 reportee = int(conf.OWNER.split()[0])
                 chat = extract_chat_id(msg)
-                if reportee == int(chat):
+                if chat is not None and reportee == int(chat):
                     reportee = None
 
         if reportee:
@@ -1196,8 +1203,23 @@ async def report_encode_status(
         if stdout and (out := stdout.decode(errors="replace")):
             er += "\n" + out
         error = None
-        reply_target = msg_2_delete or msg
+        # Never reply to msg_2_delete which was already deleted above
+        reply_target = msg or log_msg
         out_file = None
+
+        def _clamped_err_html(prefix: str, raw_tail: str, max_len: int = 4000) -> str:
+            body = raw_tail.strip()
+            candidate = f"{prefix}{expandable_quote(body)}"
+            if len(candidate) <= max_len:
+                return candidate
+            # Trim tail progressively so HTML entity expansion stays safely under Telegram's 4096-char limit
+            cut = min(len(body), max(200, max_len - len(prefix) - 80))
+            while cut > 200:
+                candidate = f"{prefix}{expandable_quote(body[-cut:])}"
+                if len(candidate) <= max_len:
+                    return candidate
+                cut = int(cut * 0.75)
+            return f"{prefix}{expandable_quote(body[-200:])}"
 
         async def _send_error_document(target, file_path: str):
             if not target or not os.path.isfile(file_path):
@@ -1230,18 +1252,18 @@ async def report_encode_status(
                     error = None
                 tail = er[-3200:].strip()
                 if tail and msg:
-                    inline_err_html = (
-                        f"<b>🚨 FFmpeg Error Tail</b> (full log attached):\n"
-                        f"{expandable_quote(tail)}"
+                    inline_err_html = _clamped_err_html(
+                        "<b>🚨 FFmpeg Error Tail</b> (full log attached):\n",
+                        tail,
                     )
                     try:
                         await reply_message(msg, inline_err_html, quote=True, parse_mode="html")
                     except Exception:
                         pass
             elif not cancelled and er and msg:
-                inline_err_html = (
-                    f"<b>🚨 {op_esc} Error Output:</b>\n"
-                    f"{expandable_quote(er[-3200:].strip())}"
+                inline_err_html = _clamped_err_html(
+                    f"<b>🚨 {op_esc} Error Output:</b>\n",
+                    er[-3200:].strip(),
                 )
                 try:
                     error = await reply_message(

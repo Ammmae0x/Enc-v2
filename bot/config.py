@@ -398,8 +398,10 @@ class Runtime_Config:
         self.preview_list = []
         self.queue = {}
         self.queue_meta = {}
+        self.queue_version = 0
         self.queue_status = []
         self.queue_manage_msgs = set()
+        self.shutting_down = False
         self.quiet_mode = False
         self.quiet_dashboard = True
         self.quiet_stats = {

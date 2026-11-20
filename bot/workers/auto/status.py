@@ -104,43 +104,51 @@ async def autostat():
 
         class Check:
             def __init__(self):
-                self.batch = {}
+                self.batch_sig = None
                 self.done = False
                 self.file = None
-                self.queue = {}
+                self.queue_sig = None
                 self.state = None
                 self.job = None
 
         check = Check()
 
-        async def conditions():
+        async def _current_sigs():
             async with queue_lock:
-                q_snap = copy.deepcopy(_bot.queue)
+                q_sig = (
+                    int(getattr(_bot, "queue_version", 0)),
+                    len(_bot.queue),
+                    next(iter(_bot.queue), None),
+                )
             async with batch_lock:
-                b_snap = copy.deepcopy(_bot.batch_queue)
+                b_sig = (
+                    len(_bot.batch_queue),
+                    next(iter(_bot.batch_queue), None),
+                )
+            return q_sig, b_sig
+
+        async def conditions():
+            q_sig, b_sig = await _current_sigs()
             return (
-                q_snap == check.queue
-                and b_snap == check.batch
+                q_sig == check.queue_sig
+                and b_sig == check.batch_sig
                 and check.file == encode_info._current
                 and check.state == (get_pause_status() == 0)
                 and check.job == encode_job.pending()
             )
 
         async def wait():
-            async with queue_lock:
-                q_snap = copy.deepcopy(_bot.queue)
-            async with batch_lock:
-                b_snap = copy.deepcopy(_bot.batch_queue)
+            q_sig, b_sig = await _current_sigs()
             if (
-                q_snap == check.queue
-                and b_snap == check.batch
+                q_sig == check.queue_sig
+                and b_sig == check.batch_sig
                 and check.file == encode_info._current
                 and check.state == (get_pause_status() == 0)
                 and check.job == encode_job.pending()
             ):
                 return True
-            check.batch = b_snap
-            check.queue = q_snap
+            check.batch_sig = b_sig
+            check.queue_sig = q_sig
             check.file = encode_info._current
             check.job = encode_job.pending()
             check.state = get_pause_status() == 0

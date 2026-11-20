@@ -207,9 +207,11 @@ def save_preset(
     description: str = "",
     path: Optional[str] = None,
 ) -> dict[str, Any]:
+    from bot.workers.encoders.encode import sanitize_ffmpeg_template
+
     store_path = PRESETS_FILE if path is None else path
     key = normalize_preset_name(name)
-    cmd = str(command or "").strip()
+    cmd = sanitize_ffmpeg_template(command)
     if not cmd:
         raise ValueError("Preset command cannot be empty.")
 
@@ -388,8 +390,9 @@ async def validate_ffmpeg_template(
     """
     import tempfile
     from bot.utils.sample_utils import run_subprocess_exec
+    from bot.workers.encoders.encode import _find_ffmpeg_token_index, sanitize_ffmpeg_template
 
-    raw = str(cmd_str or "").strip()
+    raw = sanitize_ffmpeg_template(cmd_str)
     if not raw:
         return False, 0.0, "Command template is empty."
 
@@ -401,12 +404,14 @@ async def validate_ffmpeg_template(
     if not tokens:
         return False, 0.0, "Command template is empty."
 
-    exe = os.path.basename(tokens[0]).lower()
-    if exe not in ("ffmpeg", "ffmpeg.exe"):
+    ff_idx = _find_ffmpeg_token_index(tokens)
+    if ff_idx is None:
         return False, 0.0, f"Dry-run validator supports direct `ffmpeg` templates only (got `{tokens[0]}`)."
 
     if "{}" not in raw:
         return False, 0.0, "Template must include `{}` placeholders for input and output files."
+
+    ff_tokens = tokens[ff_idx:]
 
     t0 = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="enc_testcmd_") as td:
@@ -441,7 +446,18 @@ async def validate_ffmpeg_template(
 
         replaced: list[str] = []
         placeholder_idx = 0
-        for tok in tokens:
+        idx = 0
+        while idx < len(ff_tokens):
+            tok = ff_tokens[idx]
+            nxt = ff_tokens[idx + 1] if idx + 1 < len(ff_tokens) else None
+            if tok == "-disposition:a" and nxt == "auto":
+                replaced.extend(["-disposition:a", "0", "-disposition:a:0", "default"])
+                idx += 2
+                continue
+            if tok == "-disposition:s" and nxt == "auto":
+                replaced.extend(["-disposition:s", "0"])
+                idx += 2
+                continue
             if "{}" in tok:
                 if placeholder_idx == 0:
                     replaced.append(tok.replace("{}", test_in, 1))
@@ -451,7 +467,9 @@ async def validate_ffmpeg_template(
                     replaced.append(tok.replace("{}", "TestMetadata", 1))
                 placeholder_idx += 1
             else:
-                replaced.append(tok)
+                val = tok.replace("This Episode", "Test Episode").replace("Fileinfo", "Test Info")
+                replaced.append(val)
+            idx += 1
 
         if "-y" not in replaced:
             replaced.append("-y")

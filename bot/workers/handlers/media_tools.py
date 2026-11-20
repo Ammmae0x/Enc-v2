@@ -301,15 +301,19 @@ async def sample_cmd(event, args, client):
     if opts.auto_action is not None:
         if not user_is_owner(sender_id):
             return await reply_message(event, "`Only the owner can toggle auto-sample.`")
+        from bot.workers.handlers.settings import save_settings_store
+
         if opts.auto_action == "min":
             if opts.auto_min_duration == -1:
                 _bot.auto_sample_min_duration = None
+                save_settings_store()
                 eff_min = get_effective_auto_sample_min_duration()
                 return await reply_message(
                     event,
                     f"**Auto-Sample minimum duration reset to default:** `{eff_min}s`",
                 )
             _bot.auto_sample_min_duration = int(opts.auto_min_duration)
+            save_settings_store()
             return await reply_message(
                 event,
                 f"**Auto-Sample minimum duration set to:** `{_bot.auto_sample_min_duration}s`",
@@ -326,6 +330,7 @@ async def sample_cmd(event, args, client):
             )
         enabled = opts.auto_action == "on"
         _bot.auto_sample = enabled
+        save_settings_store()
         eff_min = get_effective_auto_sample_min_duration()
         return await reply_message(
             event,
@@ -357,10 +362,13 @@ async def sample_cmd(event, args, client):
         stamps = ", ".join(format_hms(s) for s, _ in segments)
         mode_note = "Fast Copy" if opts.fast else f"x264 CRF {opts.crf}"
         fallback_note = "\n_(Timestamp overlay skipped: drawtext/font unavailable)_" if fallback_used else ""
-        cap = (
+        from bot.utils.ui_utils import clamp_telegram_caption
+
+        cap = clamp_telegram_caption(
             f"🎬 **Highlights Reel** — `{sanitize_filename(disp_name or 'video')}`\n"
             f"⏱ **Clips ({len(segments)}):** `{stamps}`\n"
-            f"⚙️ **Mode:** `{mode_note}`{fallback_note}"
+            f"⚙️ **Mode:** `{mode_note}`{fallback_note}",
+            1024,
         )
 
         u_id = f"{extract_chat_id(status_msg)}:{getattr(status_msg, 'id', 0)}"
@@ -1186,7 +1194,17 @@ async def handle_history_stats_callback(client, query):
                 )
         except Exception as exc:
             await logger(exc)
-            await safe_callback_answer(query, f"Chart failed: {exc}", show_alert=True)
+            try:
+                await tg_gate.execute(
+                    pyro.send_message,
+                    chat_id,
+                    f"<b>🚨 Compression chart failed:</b> <code>{html_escape(str(exc)[:400])}</code>",
+                    parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                    max_retries=1,
+                    raise_on_flood=False,
+                )
+            except Exception:
+                pass
         finally:
             shutil.rmtree(chart_dir, ignore_errors=True)
         return
@@ -1347,7 +1365,10 @@ async def quiet_cmd(event, args, client):
         )
 
     if tokens[0] in ("on", "1", "true", "enable"):
+        from bot.workers.handlers.settings import save_settings_store
+
         _bot.quiet_mode = True
+        save_settings_store()
         if not isinstance(getattr(_bot, "quiet_stats", None), dict):
             _bot.quiet_stats = {
                 "ok": 0,
@@ -1368,7 +1389,10 @@ async def quiet_cmd(event, args, client):
         )
 
     if tokens[0] in ("off", "0", "false", "disable"):
+        from bot.workers.handlers.settings import save_settings_store
+
         _bot.quiet_mode = False
+        save_settings_store()
         return await reply_message(
             event,
             _render_quiet_status("<b>🔔 Quiet Mode disabled.</b> Full per-file progress cards restored."),
@@ -1378,9 +1402,12 @@ async def quiet_cmd(event, args, client):
         )
 
     if tokens[0] in ("dashboard", "dash") and len(tokens) >= 2:
+        from bot.workers.handlers.settings import save_settings_store
+
         sub = tokens[1]
         if sub in ("on", "1", "true", "enable"):
             _bot.quiet_dashboard = True
+            save_settings_store()
             return await reply_message(
                 event,
                 _render_quiet_status("<b>📌 Quiet Pinned Dashboard enabled.</b>"),
@@ -1390,6 +1417,7 @@ async def quiet_cmd(event, args, client):
             )
         if sub in ("off", "0", "false", "disable"):
             _bot.quiet_dashboard = False
+            save_settings_store()
             return await reply_message(
                 event,
                 _render_quiet_status(
@@ -1725,7 +1753,10 @@ async def sheet_cmd(event, args, client):
                 parse_mode="html",
             )
         enabled = opts.auto_action == "on"
+        from bot.workers.handlers.settings import save_settings_store
+
         _bot.auto_sheet = enabled
+        save_settings_store()
         return await reply_message(
             event,
             f"<b>🖼 Auto Contact Sheet after encode turned</b> <code>{'ON' if enabled else 'OFF'}</code>.",
@@ -1750,12 +1781,14 @@ async def sheet_cmd(event, args, client):
             display_name=disp_name,
         )
         cap_html = format_sheet_caption(disp_name or "video", opts, meta)
+        sheet_spoiler = bool(getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False)))
         await upload_contact_sheet(
             extract_chat_id(event),
             out_path,
             cap_html,
             reply_to_msg=reply_target,
             as_doc=opts.as_doc,
+            has_spoiler=sheet_spoiler,
         )
         await try_delete(status_msg)
     except Exception as exc:

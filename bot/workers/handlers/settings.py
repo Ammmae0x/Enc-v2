@@ -263,10 +263,18 @@ def handle_settings_callback_action(data: str, *, settings_path: Optional[str] =
         tab = parts[1] if len(parts) == 2 and parts[1] in VALID_TABS else "pipeline"
 
         if key == "wm":
-            from bot.utils.watermark_utils import load_watermark_config, save_watermark_config
+            from bot.utils.watermark_utils import (
+                is_watermark_configured,
+                load_watermark_config,
+                save_watermark_config,
+            )
 
             wm_cfg = load_watermark_config()
-            wm_cfg["enabled"] = not bool(wm_cfg.get("enabled", False))
+            want_on = not bool(wm_cfg.get("enabled", False))
+            if want_on and not is_watermark_configured(wm_cfg):
+                html, btns = render_settings_panel(tab)
+                return "Configure /wm text or /wm set first!", html, btns
+            wm_cfg["enabled"] = want_on
             save_watermark_config(wm_cfg)
             html, btns = render_settings_panel(tab)
             return f"Watermark {'ON' if wm_cfg['enabled'] else 'OFF'}", html, btns

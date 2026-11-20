@@ -14,6 +14,8 @@ RUN dnf -qq -y update && \
     dnf -qq -y install \
         bash \
         curl \
+        dejavu-sans-fonts \
+        fontconfig \
         gcc \
         mediainfo \
         procps-ng \
@@ -22,6 +24,7 @@ RUN dnf -qq -y update && \
         tar \
         wget \
         xz && \
+    fc-cache -f && \
     dnf clean all && \
     rm -rf /var/cache/dnf
 

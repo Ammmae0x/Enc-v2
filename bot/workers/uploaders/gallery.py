@@ -3,13 +3,18 @@ import os
 from typing import List, Optional, Tuple
 
 try:
-    from wzgram.types import InputMediaPhoto
+    from wzgram.types import InputMediaPhoto, ReplyParameters as _ReplyParameters
 except ImportError:
     from pyrogram.types import InputMediaPhoto
+    try:
+        from pyrogram.types import ReplyParameters as _ReplyParameters
+    except ImportError:
+        _ReplyParameters = None
 
 from bot import LOGS, pyro, pyro_errors
 from bot.utils.screenshot_utils import cleanup_screenshots
 from bot.utils.tg_gate import tg_gate
+from bot.utils.ui_utils import clamp_telegram_caption
 
 
 async def upload_screenshot_gallery(
@@ -44,12 +49,13 @@ async def upload_screenshot_gallery(
 
     # Construct media group
     clean_title = (title or "Video Release").replace("`", "")
+    first_caption = clamp_telegram_caption(f"📸 Screenshots — `{clean_title}`", 1024)
     media_group = []
     for idx, (ts, img_path) in enumerate(sorted_items):
         if not img_path or not os.path.exists(img_path) or os.path.getsize(img_path) == 0:
             continue
         # Caption only on the first photo to present a single clean album caption
-        caption = f"📸 Screenshots — `{clean_title}`" if idx == 0 else None
+        caption = first_caption if idx == 0 else None
         if has_spoiler:
             try:
                 media_group.append(InputMediaPhoto(media=img_path, caption=caption, has_spoiler=True))
@@ -63,18 +69,38 @@ async def upload_screenshot_gallery(
         cleanup_screenshots(sorted_items, owned_dir=screenshot_dir)
         return None
 
+    reply_kw = {}
+    if isinstance(reply_to_message_id, int) and 0 < reply_to_message_id < 2_147_483_647:
+        if _ReplyParameters is not None:
+            reply_kw["reply_parameters"] = _ReplyParameters(message_id=reply_to_message_id)
+        else:
+            reply_kw["reply_to_message_id"] = reply_to_message_id
+
     try:
         try:
             LOGS.info(
                 f"[gallery] Uploading screenshot album ({len(media_group)} items) to chat {chat_id}"
             )
-            album_messages = await tg_gate.execute_media_group(
-                pyro.send_media_group,
-                chat_id,
-                media=media_group,
-                reply_to_message_id=reply_to_message_id,
-                max_retries=max_retries,
-            )
+            try:
+                album_messages = await tg_gate.execute_media_group(
+                    pyro.send_media_group,
+                    chat_id,
+                    media=media_group,
+                    max_retries=max_retries,
+                    **reply_kw,
+                )
+            except pyro_errors.BadRequest as br:
+                br_up = str(br or "").upper()
+                if reply_kw and ("MESSAGE_ID_INVALID" in br_up or "REPLY_MESSAGE_NOT_FOUND" in br_up):
+                    LOGS.warning(f"[gallery] Reply parent invalid ({br}); retrying album unquoted.")
+                    album_messages = await tg_gate.execute_media_group(
+                        pyro.send_media_group,
+                        chat_id,
+                        media=media_group,
+                        max_retries=max_retries,
+                    )
+                else:
+                    raise
             LOGS.info(f"[gallery] Screenshot album successfully sent to {chat_id}")
             return album_messages
 

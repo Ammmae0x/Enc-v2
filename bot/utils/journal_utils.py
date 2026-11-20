@@ -83,6 +83,7 @@ def record_checkpoint(
     dl_path: Optional[str] = None,
     out_path: Optional[str] = None,
     template_hash: Optional[str] = None,
+    uploaded_target: Optional[str] = None,
     extra: Optional[dict[str, Any]] = None,
     path: Optional[str] = None,
 ) -> dict[str, Any]:
@@ -107,6 +108,13 @@ def record_checkpoint(
             out_stat = _stat_file(out_path)
             if out_stat:
                 entry["out_path"], entry["out_size"], entry["out_mtime_ns"] = out_stat
+        if uploaded_target:
+            tgt_norm = str(uploaded_target).strip().lower()
+            prev_tgts = entry.get("uploaded_targets")
+            tgts = list(prev_tgts) if isinstance(prev_tgts, list) else []
+            if tgt_norm and tgt_norm not in tgts:
+                tgts.append(tgt_norm)
+            entry["uploaded_targets"] = tgts
         if extra:
             entry.update(extra)
         entry["updated_at"] = time.time()

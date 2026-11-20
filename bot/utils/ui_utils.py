@@ -132,21 +132,35 @@ def ui_button(
         copy_str = str(copy_text)
         if not copy_str or len(copy_str) > MAX_COPY_TEXT_LEN:
             return None
+        copy_cls = getattr(tl_types, "KeyboardButtonCopy", None)
+        if copy_cls is None:
+            return None
+        get_style = getattr(Button, "_get_style", None)
         style_obj = (
-            Button._get_style(norm_style, icon_id)
-            if (norm_style is not None or icon_id is not None)
+            get_style(norm_style, icon_id)
+            if (callable(get_style) and (norm_style is not None or icon_id is not None))
             else None
         )
-        return tl_types.KeyboardButtonCopy(
-            text=str(text),
-            copy_text=copy_str,
-            style=style_obj,
-        )
+        try:
+            if style_obj is not None:
+                return copy_cls(text=str(text), copy_text=copy_str, style=style_obj)
+            return copy_cls(text=str(text), copy_text=copy_str)
+        except TypeError:
+            try:
+                return copy_cls(text=str(text), copy_text=copy_str)
+            except Exception:
+                return None
 
     if url is not None:
-        return Button.url(str(text), url=str(url), style=norm_style, icon=icon_id)
+        try:
+            return Button.url(str(text), url=str(url), style=norm_style, icon=icon_id)
+        except TypeError:
+            return Button.url(str(text), url=str(url))
 
-    return Button.inline(str(text), data=data, style=norm_style, icon=icon_id)
+    try:
+        return Button.inline(str(text), data=data, style=norm_style, icon=icon_id)
+    except TypeError:
+        return Button.inline(str(text), data=data)
 
 
 def build_copy_buttons(
@@ -158,3 +172,23 @@ def build_copy_buttons(
     """Build a single-row inline keyboard with a copy button, or None if payload exceeds 256 chars."""
     btn = ui_button(text, copy_text=copy_text, style=style)
     return [[btn]] if btn is not None else None
+
+
+def clamp_telegram_caption(text: Optional[str], max_utf16: int = 1024) -> Optional[str]:
+    """Clamp a Telegram media caption to ``max_utf16`` UTF-16 code units."""
+    if text is None:
+        return None
+    s = str(text)
+    if len(s.encode("utf-16-le")) // 2 <= max_utf16:
+        return s
+    if max_utf16 <= 1:
+        return "…"[:max_utf16]
+    target = max_utf16 - 1  # reserve 1 UTF-16 unit for ellipsis
+    lo, hi = 0, len(s)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(s[:mid].encode("utf-16-le")) // 2 <= target:
+            lo = mid
+        else:
+            hi = mid - 1
+    return s[:lo].rstrip() + "…"

@@ -389,6 +389,12 @@ class Downloader:
                 curr_attempt += 1
                 continue
 
+            except asyncio.CancelledError:
+                LOGS.info(f"[download] Download task cancelled | file={os.path.basename(str(dl or self.path or ''))}")
+                await self.clean_download()
+                self.un_register(force=True)
+                raise
+
             except Exception as err:
                 self.download_error = self.download_error or str(err) or "Download error"
                 LOGS.error(f"[download] Unexpected download error: {type(err).__name__}: {err}")
@@ -713,6 +719,8 @@ class Downloader:
             if silent:
                 await asyncio.sleep(10)
                 return download
+            dsp = card_text
+            reply_markup = None
             try:
                 reply_markup = []
                 dl_info = _dl_info_to_html(await self.get_dl_info())
@@ -733,6 +741,7 @@ class Downloader:
                     dsp = dl_info
                 reply_markup = InlineKeyboardMarkup(reply_markup)
             except Exception as exc:
+                reply_markup = None
                 await logger(exc)
             if not message:
                 await asyncio.sleep(10)
@@ -826,6 +835,8 @@ class Downloader:
                 eta_clock=eta_clock,
                 elapsed_str=time_formatter(diff),
             )
+            dsp = card_text
+            reply_markup = None
             try:
                 reply_markup = []
                 dl_info = _dl_info_to_html(await self.get_dl_info())
@@ -846,6 +857,7 @@ class Downloader:
                     dsp = dl_info
                 reply_markup = InlineKeyboardMarkup(reply_markup)
             except Exception as exc:
+                reply_markup = None
                 await logger(exc)
             if not self.message:
                 await asyncio.sleep(10)
@@ -937,17 +949,30 @@ class Downloader:
             ) = self.gen_buttons()
             reply_markup.extend(([more_button], [back_button]))
             reply_markup = InlineKeyboardMarkup(reply_markup)
+            base_text = ""
+            raw_msg_text = getattr(self.message, "text", None)
+            if raw_msg_text is not None:
+                base_text = getattr(raw_msg_text, "markdown", None) or str(raw_msg_text)
+            edit_ok = False
             try:
-                await tg_gate.execute(
+                res = await tg_gate.execute(
                     self.message.edit,
-                    self.message.text.markdown + f"\n\n`Download has {msg}\n"
+                    base_text + f"\n\n`Download has {msg}\n"
                     "To continue click back.`",
                     reply_markup=reply_markup,
                     max_retries=1,
                     max_wait=3.0,
                     raise_on_flood=False,
                 )
+                edit_ok = res is not None
             except Exception:
-                pass
+                edit_ok = False
+            if not edit_ok:
+                self.display_dl_info = False
+                return
+        deadline = time.monotonic() + 120.0
         while self.dl_info and self.display_dl_info and self.pause_on_dl_info:
+            if time.monotonic() >= deadline:
+                self.display_dl_info = False
+                break
             await asyncio.sleep(5)

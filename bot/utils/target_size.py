@@ -84,8 +84,17 @@ def compute_secant_crf(
     return round(clamped_crf, 1), int(round(est_bytes))
 
 
+def _parse_bps_token(raw: str) -> float:
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*([km])?$", str(raw or "").strip().lower())
+    if not m:
+        return 0.0
+    val = float(m.group(1))
+    unit = m.group(2) or ""
+    return val * (1_000_000.0 if unit == "m" else (1000.0 if unit == "k" else 1.0))
+
+
 def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) -> int:
-    """Estimate output audio + subtitle footprint in bytes for target-size budgeting."""
+    """Estimate output audio + subtitle footprint in bytes for multi-track target-size budgeting."""
     if not meta.get("has_audio") or duration <= 0:
         return 0
     try:
@@ -96,30 +105,76 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
     if "-an" in tokens:
         return 0
 
-    audio_bps = 0.0
+    audio_streams = list(meta.get("audio_streams") or [])
+    n_src_audio = max(1, len(audio_streams))
+
+    # Determine how many audio tracks the template maps
+    mapped_audio_indices: list[int] = []
+    saw_map = False
+    map_all_audio = False
+    for i, tok in enumerate(tokens):
+        if tok.lower() == "-map" and i + 1 < len(tokens):
+            saw_map = True
+            spec = tokens[i + 1].rstrip("?")
+            if spec in ("0", "0:a"):
+                map_all_audio = True
+            elif spec.startswith("0:a:"):
+                try:
+                    idx_a = int(spec.split(":")[2])
+                    if 0 <= idx_a < n_src_audio:
+                        mapped_audio_indices.append(idx_a)
+                except (ValueError, IndexError):
+                    pass
+    if map_all_audio or not saw_map:
+        mapped_audio_indices = list(range(n_src_audio))
+    elif not mapped_audio_indices:
+        # Explicit -map flags with no audio mapped -> 0 audio bytes
+        return 0
+
+    global_abps = 0.0
+    per_stream_abps: dict[int, float] = {}
+    is_audio_copy = False
     for i, tok in enumerate(tokens):
         low = tok.lower()
         nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        if low in ("-b:a", "-ab") and nxt:
-            m = re.match(r"^(\d+(?:\.\d+)?)\s*([km])?$", nxt.lower())
-            if m:
-                val = float(m.group(1))
-                unit = m.group(2) or ""
-                audio_bps = val * (1_000_000.0 if unit == "m" else (1000.0 if unit == "k" else 1.0))
-                break
-        if low in ("-c:a", "-acodec") and nxt and nxt.lower() == "copy":
-            for a_st in meta.get("audio_streams") or []:
-                try:
-                    audio_bps += float(a_st.get("bit_rate") or 0)
-                except (TypeError, ValueError):
-                    pass
-            if audio_bps <= 0:
-                audio_bps = 192_000.0
-            break
+        if not nxt:
+            continue
+        if low in ("-b:a", "-ab"):
+            parsed = _parse_bps_token(nxt)
+            if parsed > 0:
+                global_abps = parsed
+        elif low.startswith("-b:a:"):
+            try:
+                s_idx = int(low.split(":")[2])
+                parsed = _parse_bps_token(nxt)
+                if parsed > 0:
+                    per_stream_abps[s_idx] = parsed
+            except (ValueError, IndexError):
+                pass
+        elif low in ("-c:a", "-acodec") and nxt.lower() == "copy":
+            is_audio_copy = True
 
-    if audio_bps <= 0:
-        audio_bps = 128_000.0
-    return int(round((audio_bps * duration) / 8.0))
+    total_bps = 0.0
+    for out_i, src_i in enumerate(mapped_audio_indices):
+        st = audio_streams[src_i] if src_i < len(audio_streams) and isinstance(audio_streams[src_i], dict) else {}
+        if is_audio_copy:
+            try:
+                st_bps = float(st.get("bit_rate") or 0)
+            except (TypeError, ValueError):
+                st_bps = 0.0
+            if st_bps <= 0:
+                ch = int(st.get("channels") or 2)
+                st_bps = 384_000.0 if ch >= 6 else 192_000.0
+            total_bps += st_bps
+        elif out_i in per_stream_abps:
+            total_bps += per_stream_abps[out_i]
+        elif global_abps > 0:
+            total_bps += global_abps
+        else:
+            ch = int(st.get("channels") or 2)
+            total_bps += 192_000.0 if ch >= 6 else 128_000.0
+
+    return int(round((total_bps * duration) / 8.0))
 
 
 def _detect_crf_bounds(enc_args: list[str]) -> tuple[float, float, float, float]:
@@ -213,11 +268,13 @@ async def estimate_crf_for_target_size(
     video_budget = max(int(target_bytes * 0.35), int(target_bytes - audio_bytes - container_overhead))
 
     settings = extract_base_encoder_settings(ffmpeg_template)
+    if str(settings.get("vcodec") or "").lower() == "copy":
+        raise ValueError("Cannot run target-size CRF probe when video codec is set to 'copy'.")
     enc_args, rc_flag = _build_probe_video_args(settings)
     crf1, crf2, min_crf, max_crf = _detect_crf_bounds(enc_args)
 
     if duration <= 20.0:
-        slice_dur = max(2.0, min(6.0, duration * 0.5))
+        slice_dur = min(duration, max(1.0, min(6.0, duration * 0.5)))
         slices = [(max(0.0, (duration - slice_dur) * 0.5), slice_dur)]
     else:
         slice_dur = 4.0
@@ -227,7 +284,7 @@ async def estimate_crf_for_target_size(
             (duration * 0.80, slice_dur),
         ]
     sampled_total_s = sum(d for _, d in slices)
-    scale_factor = duration / max(0.5, sampled_total_s)
+    scale_factor = max(1.0, duration / max(0.5, sampled_total_s))
 
     probe_dir = os.path.join(work_dir, f"tsize_{uuid.uuid4().hex[:8]}")
     os.makedirs(probe_dir, exist_ok=True)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import threading
@@ -12,6 +13,7 @@ from bot.utils.bot_utils import atomic_write_text
 
 WATERMARK_FILE = ".watermark.json"
 WATERMARK_IMG_PATH = os.path.join("fonts", "watermark.png")
+_MAX_MIRROR_IMG_BYTES = 512 * 1024
 _wm_lock = threading.Lock()
 
 VALID_POSITIONS = ("top-left", "top-right", "bottom-left", "bottom-right")
@@ -70,6 +72,30 @@ def load_watermark_config(path: Optional[str] = None) -> dict[str, Any]:
     return cfg
 
 
+def restore_watermark_image_if_needed(path: Optional[str] = None) -> bool:
+    """Restore PNG logo watermark from embedded `image_b64` in `.watermark.json` after container rebuild."""
+    cfg = load_watermark_config(path=path)
+    img_b64 = cfg.get("image_b64")
+    if not img_b64 or not isinstance(img_b64, str):
+        return False
+    target = str(cfg.get("image_path") or WATERMARK_IMG_PATH)
+    if os.path.isfile(target) and os.path.getsize(target) > 0:
+        return False
+    try:
+        raw_bytes = base64.b64decode(img_b64.encode("ascii"), validate=True)
+        if not raw_bytes or len(raw_bytes) > _MAX_MIRROR_IMG_BYTES:
+            return False
+        os.makedirs(os.path.dirname(target) or "fonts", exist_ok=True)
+        tmp = f"{target}.tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(raw_bytes)
+        os.replace(tmp, target)
+        return True
+    except Exception as exc:
+        LOGS.warning(f"[watermark] Failed restoring watermark image: {exc}")
+        return False
+
+
 def save_watermark_config(cfg: dict[str, Any], path: Optional[str] = None) -> dict[str, Any]:
     store = WATERMARK_FILE if path is None else path
     merged = default_watermark_config()
@@ -79,18 +105,47 @@ def save_watermark_config(cfg: dict[str, Any], path: Optional[str] = None) -> di
     merged["opacity"] = round(max(0.1, min(1.0, float(merged.get("opacity", 0.45)))), 2)
     merged["scale_pct"] = max(5, min(40, int(merged.get("scale_pct", 14))))
     merged["enabled"] = bool(merged.get("enabled", False))
+    if merged.get("mode") == "image":
+        img_p = str(merged.get("image_path") or WATERMARK_IMG_PATH)
+        if os.path.isfile(img_p):
+            try:
+                if os.path.getsize(img_p) <= _MAX_MIRROR_IMG_BYTES:
+                    with open(img_p, "rb") as fh:
+                        merged["image_b64"] = base64.b64encode(fh.read()).decode("ascii")
+                else:
+                    merged.pop("image_b64", None)
+            except OSError:
+                pass
+    else:
+        merged.pop("image_b64", None)
+
+    serialized = json.dumps(merged, indent=2, sort_keys=True) + "\n"
     with _wm_lock:
-        atomic_write_text(store, json.dumps(merged, indent=2, sort_keys=True) + "\n")
+        atomic_write_text(store, serialized)
+    if path is None or store == WATERMARK_FILE:
+        try:
+            from bot.utils.db_utils import schedule_mongo_mirror
+
+            schedule_mongo_mirror(serialized.rstrip("\n"), "watermark")
+        except Exception:
+            pass
     return merged
 
 
 def _escape_drawtext(text: str) -> str:
     return (
         str(text or "")
+        .replace("\r\n", " ")
+        .replace("\r", " ")
+        .replace("\n", " ")
         .replace("\\", "\\\\")
         .replace(":", "\\:")
         .replace("'", "\\'")
         .replace("%", "\\%")
+        .replace(",", "\\,")
+        .replace(";", "\\;")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
     )
 
 
@@ -189,15 +244,22 @@ def apply_watermark_to_ffmpeg_cmd(
             )
 
         # Rewire any `-map 0:v` / `-map 0:v:0` to `[vout]`, or add `-map [vout]`
+        from bot.workers.encoders.encode import _find_ffmpeg_output_pos
+
         rewired = False
+        has_map_all = False
         for i, tok in enumerate(out_cmd):
-            if tok == "-map" and i + 1 < len(out_cmd) and str(out_cmd[i + 1]).startswith("0:v"):
-                out_cmd[i + 1] = "[vout]"
-                rewired = True
-        insert_pos = max(first_i + 4, len(out_cmd) - 2)
+            if tok == "-map" and i + 1 < len(out_cmd):
+                nxt_map = str(out_cmd[i + 1])
+                if nxt_map.startswith("0:v"):
+                    out_cmd[i + 1] = "[vout]"
+                    rewired = True
+                elif nxt_map == "0":
+                    has_map_all = True
+        insert_pos = max(first_i + 4, _find_ffmpeg_output_pos(out_cmd))
         if not rewired:
-            out_cmd.insert(insert_pos, "-map")
-            out_cmd.insert(insert_pos + 1, "[vout]")
+            map_inject = ["-map", "-0:v", "-map", "[vout]"] if has_map_all else ["-map", "[vout]"]
+            out_cmd[insert_pos:insert_pos] = map_inject
         out_cmd.insert(first_i + 4, "-filter_complex")
         out_cmd.insert(first_i + 5, fc)
         return out_cmd, f"Image ({pos}, {int(round(opacity * 100))}%)"
@@ -217,7 +279,9 @@ def apply_watermark_to_ffmpeg_cmd(
     if vf_idx is not None:
         out_cmd[vf_idx + 1] = f"{out_cmd[vf_idx + 1]},{dt_filter}"
     else:
-        insert_pos = max(1, len(out_cmd) - 2)
+        from bot.workers.encoders.encode import _find_ffmpeg_output_pos
+
+        insert_pos = max(1, _find_ffmpeg_output_pos(out_cmd))
         out_cmd.insert(insert_pos, "-vf")
         out_cmd.insert(insert_pos + 1, dt_filter)
     return out_cmd, f"Text '{cfg.get('text')}' ({pos})"

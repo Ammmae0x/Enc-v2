@@ -1103,7 +1103,7 @@ def _resolve_callback_handler(data: str):
         return icommands_callback
     if data == "beck":
         return beck_callback
-    if data.startswith("status"):
+    if data.startswith("status") or data.startswith("qpage_"):
         return turn_page_callback
     if data.startswith("preview"):
         return preview_actions_callback
@@ -1191,7 +1191,7 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(ihelp_callback, filters=regex(r"^ihelp$")), group=0)
     client.add_handler(CallbackQueryHandler(icommands_callback, filters=regex(r"^(?:icommands$|icmd_)")), group=0)
     client.add_handler(CallbackQueryHandler(beck_callback, filters=regex(r"^beck$")), group=0)
-    client.add_handler(CallbackQueryHandler(turn_page_callback, filters=regex(r"^status")), group=0)
+    client.add_handler(CallbackQueryHandler(turn_page_callback, filters=regex(r"^(?:status|qpage_)")), group=0)
     client.add_handler(CallbackQueryHandler(preview_actions_callback, filters=regex(r"^preview")), group=0)
     client.add_handler(CallbackQueryHandler(crftest_apply_callback, filters=regex(r"^crfa_")), group=0)
     client.add_handler(CallbackQueryHandler(crftest_dismiss_callback, filters=regex(r"^crfd$")), group=0)
@@ -1222,7 +1222,7 @@ def get_callback_registry():
         "upload_handlers": ["cancel_upload"],
         "turn_handlers": ["cancel_turn", "cancel_dl"],
         "navigation_handlers": ["ihelp", "icommands", "icmd_", "beck"],
-        "queue_handlers": ["status", "qm_"],
+        "queue_handlers": ["status", "qpage_", "qm_"],
         "batch_handlers": ["preview"],
         "media_tool_handlers": ["crfa_", "crfd", "trk_", "hst_"],
         "power_handlers": ["dsk_", "fail_", "pre_", "cfg_"],

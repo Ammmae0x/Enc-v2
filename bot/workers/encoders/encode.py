@@ -587,6 +587,38 @@ def _find_ffmpeg_output_pos(tokens: list[str]) -> int:
     return candidate
 
 
+def sanitize_ffmpeg_template(raw: Any) -> str:
+    """Strip accidental Markdown code fences (```bash ... ```) or wrapping backticks from FFmpeg templates."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    # Strip outer triple-backtick code fences (single-line or multi-line, optional language tag)
+    if text.startswith("```") and text.endswith("```") and len(text) >= 6:
+        inner = text[3:-3]
+        # Strip optional language tag on first line (e.g. ```bash\nffmpeg ... or ```sh ffmpeg ...)
+        m_lang = re.match(r"^[a-zA-Z0-9_+-]+(?:\r?\n|\s+(?=ffmpeg\b|nice\b|ionice\b|taskset\b|env\b|nohup\b))", inner, flags=re.IGNORECASE)
+        if m_lang:
+            inner = inner[m_lang.end():]
+        text = inner.strip()
+    # Strip any remaining symmetric leading/trailing backticks (`ffmpeg ...`)
+    while len(text) >= 2 and text.startswith("`") and text.endswith("`"):
+        text = text[1:-1].strip()
+    return text
+
+
+def _find_ffmpeg_token_index(tokens: list[str]) -> Optional[int]:
+    """Locate the ffmpeg executable index even when prefixed by wrappers (nice, ionice, taskset, env, nohup, chrt)."""
+    wrappers = frozenset({"nice", "ionice", "taskset", "env", "nohup", "chrt", "stdbuf"})
+    for idx, tok in enumerate(tokens):
+        base = str(tok).replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if base in ("ffmpeg", "ffmpeg.exe"):
+            if idx == 0 or not str(tokens[idx - 1]).startswith("-"):
+                return idx
+        elif idx == 0 and base not in wrappers and "=" not in str(tok):
+            return None
+    return None
+
+
 def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     """Rewrite an FFmpeg command to cap threads/lookahead/pools for OOM recovery."""
     if not cmd:
@@ -595,8 +627,7 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     tokens = _cmd_tokens(cmd)
     if not tokens:
         return cmd, False, ""
-    exe = os.path.basename(tokens[0]).lower()
-    if "ffmpeg" not in exe:
+    if _find_ffmpeg_token_index(tokens) is None:
         return cmd, False, ""
 
     rewritten: list[str] = []
@@ -734,12 +765,12 @@ def _buttons_signature(buttons: Any) -> Optional[Tuple[Tuple[Tuple[str, str], ..
     return tuple(sig_rows)
 
 
-async def kill_all_active_encoders():
+async def kill_all_active_encoders(grace_timeout: float = 10.0):
     """Forcefully terminate all currently registered active FFmpeg encoders and child groups."""
     active = list(set(_ACTIVE_ENCODERS.values()))
     if not active:
         return 0
-    await asyncio.gather(*(enc._force_kill() for enc in active), return_exceptions=True)
+    await asyncio.gather(*(enc._force_kill(grace_timeout=grace_timeout) for enc in active), return_exceptions=True)
     _ACTIVE_ENCODERS.clear()
     return len(active)
 
@@ -764,12 +795,14 @@ def _sanitize_cmd(cmd) -> str:
 def prepare_ffmpeg_args(argv) -> list[str]:
     """Ensure -progress pipe:1 and -nostats are present in an FFmpeg argv sequence without shell execution."""
     args = [str(a) for a in argv]
-    ffmpeg_idx = None
-    for idx, tok in enumerate(args):
-        base = tok.replace("\\", "/").rsplit("/", 1)[-1].lower()
-        if base in ("ffmpeg", "ffmpeg.exe") and (idx == 0 or not args[idx - 1].startswith("-")):
-            ffmpeg_idx = idx
-            break
+    if args and (args[0].startswith("`") or args[-1].endswith("`")):
+        rejoined = sanitize_ffmpeg_template(" ".join(shlex.quote(a) if " " in a else a for a in args))
+        try:
+            args = shlex.split(rejoined, posix=True)
+        except ValueError:
+            args[0] = args[0].lstrip("`")
+            args[-1] = args[-1].rstrip("`")
+    ffmpeg_idx = _find_ffmpeg_token_index(args)
     if ffmpeg_idx is None:
         return args
 
@@ -803,10 +836,10 @@ def prepare_ffmpeg_command(cmd: str) -> str:
     Handles quotes around executable, absolute/relative paths, wrappers
     like nice/ionice/taskset/nohup/env, and environment variables.
     """
-    cmd_stripped = cmd.strip()
+    cmd_stripped = sanitize_ffmpeg_template(cmd)
     m = _FFMPEG_CMD_PATTERN.match(cmd_stripped)
     if not m:
-        return cmd
+        return cmd_stripped
 
     pre = m.group("pre")
     ffmpeg_bin = m.group("bin")
@@ -1741,13 +1774,14 @@ class Encoder:
         except Exception as e:
             LOGS.error(f"[Encoder] Watchdog error: {e}")
 
-    async def _force_kill(self):
+    async def _force_kill(self, grace_timeout: float = 10.0):
         """Forcefully terminate the FFmpeg process and ALL its children.
 
         Resumes suspended processes first so SIGTERM/SIGKILL never leaves stopped orphans.
         """
         if not self.process:
             return
+        grace = max(0.5, float(grace_timeout or 10.0))
         try:
             if self._is_paused:
                 self.resume()
@@ -1758,11 +1792,11 @@ class Encoder:
                 pgid = os.getpgid(self.process.pid)
                 os.killpg(pgid, signal.SIGTERM)
                 try:
-                    await asyncio.wait_for(self.process.wait(), timeout=10)
+                    await asyncio.wait_for(self.process.wait(), timeout=grace)
                 except (asyncio.TimeoutError, Exception):
                     # Force kill the entire group
                     os.killpg(pgid, signal.SIGKILL)
-                    await self.process.wait()
+                    await asyncio.wait_for(self.process.wait(), timeout=2.0)
                 return
             except (ProcessLookupError, PermissionError, OSError):
                 # Process already dead, or we can't get pgid —
@@ -1774,10 +1808,10 @@ class Encoder:
             try:
                 self.process.terminate()
                 try:
-                    await asyncio.wait_for(self.process.wait(), timeout=5)
+                    await asyncio.wait_for(self.process.wait(), timeout=min(5.0, grace))
                 except (asyncio.TimeoutError, Exception):
                     self.process.kill()
-                    await self.process.wait()
+                    await asyncio.wait_for(self.process.wait(), timeout=2.0)
             except (ProcessLookupError, Exception):
                 pass
         except ProcessLookupError:

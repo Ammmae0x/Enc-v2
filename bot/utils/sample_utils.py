@@ -1047,14 +1047,34 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
     }
 
 
-def build_crf_updated_template(template: str, new_crf: int) -> str:
-    """Safely update -crf / -cq / -qp / -global_quality inside an active FFmpeg command template."""
+def build_crf_updated_template(template: str, new_crf: float | int) -> str:
+    """Safely update -crf / -cq / -qp / -global_quality inside an active FFmpeg command template.
+
+    Uses 1-decimal precision for libx264/libx265 (which natively support fractional CRF) and
+    `math.ceil()` for integer-only encoders so target-size encodes err safely *under* target.
+    Strips conflicting `-b:v` rate-control flags when overriding with CRF.
+    """
     src = str(template or "").strip()
     if not src:
         return src
+    crf_f = float(new_crf)
+    low_src = src.lower()
+    supports_fractional = ("libx264" in low_src or "libx265" in low_src) and not any(
+        hw in low_src for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
+    )
+    if supports_fractional and abs(crf_f - round(crf_f)) > 1e-6:
+        crf_str = f"{round(crf_f, 1):g}"
+    else:
+        crf_str = str(int(math.ceil(crf_f)))
+
+    # Strip conflicting -b:v <rate> if present
+    src_no_bv = re.sub(r"(?:^|\s)-b:v(?::\d+)?\s+\S+", "", src, flags=re.IGNORECASE).strip()
+    if src_no_bv:
+        src = src_no_bv
+
     pattern = re.compile(r"(-(?:crf|cq|qp|global_quality)(?::v)?\s+)(\d+(?:\.\d+)?)", re.IGNORECASE)
     if pattern.search(src):
-        return pattern.sub(rf"\g<1>{int(new_crf)}", src, count=1)
+        return pattern.sub(rf"\g<1>{crf_str}", src, count=1)
 
     try:
         tokens = shlex.split(src, posix=True)
@@ -1073,17 +1093,17 @@ def build_crf_updated_template(template: str, new_crf: int) -> str:
                     flag_name = "-global_quality"
                 else:
                     flag_name = "-crf"
-                out_tokens.extend([flag_name, str(int(new_crf))])
+                out_tokens.extend([flag_name, crf_str])
                 inserted = True
                 i += 2
                 continue
             i += 1
         if not inserted:
             out_tokens.insert(max(1, len(out_tokens) - 1), "-crf")
-            out_tokens.insert(max(2, len(out_tokens) - 1), str(int(new_crf)))
+            out_tokens.insert(max(2, len(out_tokens) - 1), crf_str)
         return " ".join(shlex.quote(t) if t != "{}" else '"{}"' for t in out_tokens)
     except ValueError:
-        return f"{src} -crf {int(new_crf)}"
+        return f"{src} -crf {crf_str}"
 
 
 async def run_crftest(
@@ -1551,6 +1571,8 @@ async def split_file_for_telegram_limit(
     *,
     max_part_bytes: int = TG_BOT_SPLIT_THRESHOLD_BYTES,
     duration: Optional[float] = None,
+    _depth: int = 0,
+    _max_depth: int = 2,
 ) -> list[str]:
     """Losslessly split a video exceeding Telegram's 2 GiB bot limit into keyframe-aligned parts."""
     if not os.path.isfile(filepath):
@@ -1570,10 +1592,22 @@ async def split_file_for_telegram_limit(
     src_path = Path(filepath)
     stem = sanitize_filename(src_path.stem or "video")[:80]
     ext = src_path.suffix or ".mkv"
+    ext_low = ext.lower()
 
     num_parts = max(2, int(math.ceil(total_bytes / float(max_part_bytes * 0.94))))
     seg_time = max(10.0, dur / float(num_parts))
-    pattern = os.path.join(work_dir, f"{stem} [Part %02d]{ext}")
+    # Escape literal '%' for FFmpeg's segment muxer strftime/printf template parser
+    ffmpeg_stem = stem.replace("%", "%%")
+    pattern = os.path.join(work_dir, f"{ffmpeg_stem} [Part %02d]{ext}")
+
+    # Explicit safe stream mapping avoids data/attached_pic/unsupported track crashes
+    map_args = ["-map", "0:v", "-map", "0:a?", "-map", "0:s?"]
+    if ext_low == ".mkv":
+        map_args.extend(["-map", "0:t?"])
+
+    seg_opts: list[str] = []
+    if ext_low in (".mp4", ".m4v", ".mov"):
+        seg_opts.extend(["-segment_format_options", "movflags=+faststart"])
 
     argv = [
         "ffmpeg",
@@ -1583,8 +1617,7 @@ async def split_file_for_telegram_limit(
         "-y",
         "-i",
         str(filepath),
-        "-map",
-        "0",
+        *map_args,
         "-c",
         "copy",
         "-f",
@@ -1595,6 +1628,7 @@ async def split_file_for_telegram_limit(
         "1",
         "-segment_start_number",
         "1",
+        *seg_opts,
         pattern,
     ]
     async with get_media_tool_semaphore():
@@ -1602,19 +1636,20 @@ async def split_file_for_telegram_limit(
     if rc != 0:
         raise RuntimeError(f"Auto-split failed (rc={rc}): {err_txt.strip() or 'ffmpeg segment error'}")
 
+    valid_prefixes = (f"{stem} [Part ", f"{ffmpeg_stem} [Part ")
     parts = sorted(
         os.path.join(work_dir, fn)
         for fn in os.listdir(work_dir)
-        if fn.startswith(f"{stem} [Part ") and fn.endswith(ext)
+        if fn.startswith(valid_prefixes) and fn.endswith(ext)
         and os.path.getsize(os.path.join(work_dir, fn)) > 0
     )
     if not parts:
         raise RuntimeError("Auto-split produced no output parts.")
 
-    # Verify no VBR segment exceeded hard 1990 MiB limit; if one did, sub-split it into 2 lossless halves
+    # Verify no VBR segment exceeded hard 1990 MiB limit; if one did, sub-split with bounded recursion
     final_parts: list[str] = []
     for p in parts:
-        if os.path.getsize(p) <= TG_BOT_HARD_PART_LIMIT_BYTES:
+        if os.path.getsize(p) <= TG_BOT_HARD_PART_LIMIT_BYTES or _depth >= _max_depth:
             final_parts.append(p)
             continue
         p_meta = await probe_media_details(p)
@@ -1624,8 +1659,28 @@ async def split_file_for_telegram_limit(
             continue
         sub_dir = os.path.join(work_dir, f"sub_{uuid.uuid4().hex[:6]}")
         sub_parts = await split_file_for_telegram_limit(
-            p, sub_dir, max_part_bytes=int(max_part_bytes * 0.85), duration=p_dur
+            p,
+            sub_dir,
+            max_part_bytes=int(max_part_bytes * 0.85),
+            duration=p_dur,
+            _depth=_depth + 1,
+            _max_depth=_max_depth,
         )
+        if len(sub_parts) <= 1:
+            # Cannot split further (e.g. single long GOP); keep original part and clean sub_dir
+            for sp in sub_parts:
+                if sp != p:
+                    try:
+                        os.remove(sp)
+                    except OSError:
+                        pass
+            try:
+                if os.path.isdir(sub_dir) and not os.listdir(sub_dir):
+                    os.rmdir(sub_dir)
+            except OSError:
+                pass
+            final_parts.append(p)
+            continue
         final_parts.extend(sub_parts)
         try:
             os.remove(p)

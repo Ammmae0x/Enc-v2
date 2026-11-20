@@ -476,6 +476,45 @@ def _ensure_nonblocking_ffmpeg_shell(cmd: str) -> str:
     return f"{stripped_seg} -y{trailing_ws}{rest}"
 
 
+def _compute_pass_index(job_obj) -> int:
+    """Return 0-based pass index for multi-pass Encode_job (`0` for Pass 1, `1` for Pass 2, etc.)."""
+    try:
+        p_idx = job_obj.get_pending_index()
+        if isinstance(p_idx, int) and p_idx >= 1:
+            return p_idx - 1
+    except Exception:
+        pass
+    try:
+        total_snaps = len(getattr(job_obj, "snapshots", None) or {})
+        rem = len(job_obj.get_pending()) if hasattr(job_obj, "get_pending") else int(job_obj.jobs() or 0)
+        if total_snaps >= rem and total_snaps > 0:
+            return max(0, total_snaps - rem)
+    except Exception:
+        pass
+    return 0
+
+
+def _extract_target_codec(cmd_or_tpl: Any, *, remuxed: bool = False) -> str:
+    """Extract normalized video codec label from FFmpeg argv/template for history analytics."""
+    if remuxed:
+        return "remux"
+    try:
+        if isinstance(cmd_or_tpl, (list, tuple)):
+            tokens = [str(t) for t in cmd_or_tpl]
+        else:
+            from bot.workers.encoders.encode import sanitize_ffmpeg_template
+
+            tokens = shlex.split(sanitize_ffmpeg_template(str(cmd_or_tpl or "")), posix=True)
+        for idx, tok in enumerate(tokens):
+            if tok in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
+                c = tokens[idx + 1].strip().lower()
+                if c:
+                    return c
+    except Exception:
+        pass
+    return ""
+
+
 def _build_ffmpeg_exec(
     template: str,
     src: str,
@@ -486,7 +525,9 @@ def _build_ffmpeg_exec(
     """Build a direct execve argv list for FFmpeg templates when free of shell operators,
     falling back to a safely quoted shell command only for genuine multi-command pipelines.
     """
-    tmpl = str(template or "")
+    from bot.workers.encoders.encode import sanitize_ffmpeg_template
+
+    tmpl = sanitize_ffmpeg_template(str(template or ""))
     for _tok in (_SRC_TOK, _DST_TOK):
         if '"""{}"""' in tmpl:
             tmpl = tmpl.replace('"""{}"""', _tok, 1)
@@ -520,14 +561,16 @@ def _build_ffmpeg_exec(
             pass
 
     built = _substitute_shell_template(
-        template, src, dst, ep_info=ep_info, metadata=metadata
+        sanitize_ffmpeg_template(str(template or "")), src, dst, ep_info=ep_info, metadata=metadata
     )
     return _ensure_nonblocking_ffmpeg_shell(built)
 
 
 def _build_ffmpeg_cmd(template: str, src: str, dst: str) -> str:
     """Safely inject input/output paths into ffmpeg templates without str.format() failures."""
-    return _substitute_shell_template(template, src, dst)
+    from bot.workers.encoders.encode import sanitize_ffmpeg_template
+
+    return _substitute_shell_template(sanitize_ffmpeg_template(str(template or "")), src, dst)
 
 
 async def forward_(name, out, ds, mi, f, ani, n, pf, queue_id=None):
@@ -551,16 +594,18 @@ async def forward_(name, out, ds, mi, f, ani, n, pf, queue_id=None):
             )
     except Exception as exc:
         await logger(exc)
-    if ds and hasattr(ds, "copy"):
-        try:
-            await tg_gate.execute(
-                ds.copy,
-                chat_id=fc,
-                priority=tg_gate.PRIORITY_NORMAL,
-                max_retries=2,
-            )
-        except Exception as exc:
-            await logger(exc)
+    ds_list = list(ds) if isinstance(ds, (list, tuple)) else ([ds] if ds else [])
+    for ds_item in ds_list:
+        if ds_item and hasattr(ds_item, "copy"):
+            try:
+                await tg_gate.execute(
+                    ds_item.copy,
+                    chat_id=fc,
+                    priority=tg_gate.PRIORITY_NORMAL,
+                    max_retries=2,
+                )
+            except Exception as exc:
+                await logger(exc)
     if not fs:
         return
     if ejob.jobs() > 1:
@@ -642,6 +687,7 @@ def skip(queue_id, force=False):
             meta_map.pop(queue_id, None)
     except Exception:
         pass
+    _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
 
 
 _MAX_FAILED_JOBS = 50
@@ -966,6 +1012,24 @@ async def execute_encode_with_fallback(
                     pass
         encode, stdout, stderr = await _run_attempt(final_cmd, "Stall-retry encoder")
 
+    if getattr(encode, "_stall_action", None) == "retry" and stall_retries >= 2:
+        LOGS.error(f"[thing] Stall retry limit reached (2/2) for {dl}; failing current encode.")
+        cap_notice = "<b>⚠️ Stall Retry Limit Reached (2/2).</b> Failing current encode."
+        for target_msg in (msg_t, op):
+            if target_msg:
+                try:
+                    await tg_gate.safe_edit_message(
+                        target_msg,
+                        cap_notice,
+                        force=True,
+                        max_wait=2.0,
+                        raise_on_flood=False,
+                        priority=tg_gate.PRIORITY_HIGH,
+                        parse_mode="html",
+                    )
+                except Exception:
+                    pass
+
     hw_fallback_used = False
     _watchdog_killed = (
         getattr(encode, "_killed_by_watchdog", False) is True
@@ -1075,6 +1139,8 @@ async def thing():
     used_prefetch = False
     resumed_stage = None
     resumed_out_path = None
+    _ckpt_uploaded_targets: set[str] = set()
+    _pass_idx = 0
     target_size_note = None
     keep_ejob_state = False
     keep_cached_download = False
@@ -1089,6 +1155,7 @@ async def thing():
     o_out = None
     _out = None
     dl = None
+    thumb2 = None
     dump_task = None
     forward_task = None
     encode = None
@@ -1291,7 +1358,7 @@ async def thing():
             except Exception:
                 op = None
 
-        _pass_idx = max(0, ejob.jobs() - len(ejob.list())) if hasattr(ejob, "list") else 0
+        _pass_idx = _compute_pass_index(ejob)
         try:
             from bot.utils.journal_utils import (
                 clear_checkpoint,
@@ -1316,6 +1383,9 @@ async def thing():
                 dl = _ckpt["dl_path"]
                 resumed_stage = _ckpt.get("stage")
                 resumed_out_path = _ckpt.get("out_path")
+                _ckpt_uploaded_targets = {
+                    str(t).lower() for t in (_ckpt.get("uploaded_targets") or []) if t
+                }
                 einfo.cached_dl = True
                 download_ready = True
                 sdt = time.time()
@@ -1469,14 +1539,19 @@ async def thing():
                 _job_preset_name = _pre_name
                 LOGS.info(f"[thing] Using per-job preset '{_pre_name}' for queue_id={queue_id}")
         _tpl_hash = make_template_hash(nani)
-        if resumed_stage in ("ENCODED", "MUXED"):
+        _POST_ENC_STAGES = ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
+        if resumed_stage in _POST_ENC_STAGES:
             _recheck = load_valid_checkpoint(queue_id, pass_index=_pass_idx, template_hash=_tpl_hash)
-            if _recheck and _recheck.get("stage") in ("ENCODED", "MUXED") and _recheck.get("out_path") and file_exists(_recheck["out_path"]):
+            if _recheck and _recheck.get("stage") in _POST_ENC_STAGES and _recheck.get("out_path") and file_exists(_recheck["out_path"]):
                 resumed_stage = _recheck["stage"]
                 resumed_out_path = _recheck["out_path"]
+                _ckpt_uploaded_targets = {
+                    str(t).lower() for t in (_recheck.get("uploaded_targets") or []) if t
+                }
             else:
                 resumed_stage = "DOWNLOADED"
                 resumed_out_path = None
+                _ckpt_uploaded_targets = set()
 
         d_folder, d_fname = path_split(dl)
         d_ext = split_ext(d_fname)[-1]
@@ -1598,7 +1673,7 @@ async def thing():
             or getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False))
         )
 
-        if resumed_stage in ("ENCODED", "MUXED") and resumed_out_path and file_exists(resumed_out_path):
+        if resumed_stage in _POST_ENC_STAGES and resumed_out_path and file_exists(resumed_out_path):
             out = resumed_out_path
             eet = _set
             etime = "0s (Resumed)"
@@ -1778,12 +1853,13 @@ async def thing():
             except Exception:
                 pass
 
-        if file_exists(mux_file) and resumed_stage != "MUXED":
+        _POST_MUX_STAGES = ("MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
+        if file_exists(mux_file) and resumed_stage not in _POST_MUX_STAGES:
             await asyncio.sleep(1)
         await _wait_if_paused_for_encode(msg_p or op)
 
         mux_args = None
-        if file_exists(mux_file) and resumed_stage != "MUXED":
+        if file_exists(mux_file) and resumed_stage not in _POST_MUX_STAGES:
             with open(mux_file, "r") as file:
                 mux_args = file.read().rstrip("\n").rstrip()
             o_out = out
@@ -2022,6 +2098,33 @@ async def thing():
 
         # --- Multi-destination upload via coordinator ---
         target_chat_id = extract_chat_id(msg_t, fallback=chat_id)
+
+        def _on_upload_target_done(dest_name: str, _res_obj):
+            if queue_id is None:
+                return
+            try:
+                _dest_low = str(dest_name).lower()
+                _ckpt_uploaded_targets.add(_dest_low)
+                _stage_lbl = "UPLOADED_TG" if _dest_low == "telegram" else f"UPLOADED_{_dest_low.upper()}"
+                record_checkpoint(
+                    queue_id,
+                    _stage_lbl,
+                    pass_index=_pass_idx,
+                    dl_path=dl,
+                    out_path=out,
+                    template_hash=_tpl_hash,
+                    uploaded_target=_dest_low,
+                )
+            except Exception:
+                pass
+
+        _up_extra = {}
+        if _job_spoiler:
+            _up_extra["has_spoiler"] = True
+        if _ckpt_uploaded_targets:
+            _up_extra["skip_targets"] = set(_ckpt_uploaded_targets)
+        _up_extra["on_target_done"] = _on_upload_target_done
+
         upload_stage = await upload_to_all(
             filepath=out,
             chat_id=target_chat_id,
@@ -2032,7 +2135,7 @@ async def thing():
             sender_id=sender_id,
             _id=_id,
             title=name,
-            **({"has_spoiler": True} if _job_spoiler else {}),
+            **_up_extra,
         )
         eut = time.time()
         utime = tf(eut - sut)
@@ -2072,8 +2175,13 @@ async def thing():
             s_remove(thumb2, out)
             return
 
-        # Get the Telegram message object for subsequent operations (copy, forward, reply)
+        # Get the Telegram message object(s) for subsequent operations (copy, forward, reply)
         up = tg_result.message if tg_result and tg_result.success else None
+        _tg_msgs = (
+            list(tg_result.messages)
+            if (tg_result and tg_result.success and getattr(tg_result, "messages", None))
+            else ([up] if up else [])
+        )
 
         # Log upload stage summary
         LOGS.info(f"[thing] {upload_stage.summary}")
@@ -2094,8 +2202,9 @@ async def thing():
                 and queue_id is not None
                 and (_job_attempts.get(queue_id, 0) + 1) < MAX_JOB_RETRIES
             )
-            s_remove(thumb2, out)
             if _can_retry_upload:
+                s_remove(thumb2)
+                keep_journal_ckpt = True
                 _job_attempts[queue_id] = _job_attempts.get(queue_id, 0) + 1
                 LOGS.warning(
                     f"[thing] Retryable upload failure (attempt {_job_attempts[queue_id]}/{MAX_JOB_RETRIES}): {_err_detail}"
@@ -2128,6 +2237,7 @@ async def thing():
                 await save2db()
                 await save2db("batches")
                 return
+            s_remove(thumb2, out)
             LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
             _record_failed_job(
                 queue_id,
@@ -2176,16 +2286,18 @@ async def thing():
                 await op.delete()
             except Exception:
                 pass
-        if up and op:
-            try:
-                await tg_gate.execute(
-                    up.copy,
-                    chat_id=log_channel,
-                    priority=tg_gate.PRIORITY_NORMAL,
-                    max_retries=2,
-                )
-            except Exception:
-                pass
+        if _tg_msgs and op:
+            for _part_msg in _tg_msgs:
+                if hasattr(_part_msg, "copy"):
+                    try:
+                        await tg_gate.execute(
+                            _part_msg.copy,
+                            chat_id=log_channel,
+                            priority=tg_gate.PRIORITY_NORMAL,
+                            max_retries=2,
+                        )
+                    except Exception:
+                        pass
 
         org_s = size_of(dl)
         out_s = size_of(out)
@@ -2221,6 +2333,7 @@ async def thing():
                 input_bytes=org_s,
                 output_bytes=out_s,
                 elapsed_s=max(0.0, eet - _set),
+                codec=_extract_target_codec(nani, remuxed=smart_remuxed),
                 preset=_job_preset_name or "",
                 remuxed=smart_remuxed,
                 fallback=bool(hw_fallback_used or oom_fallback_used),
@@ -2269,13 +2382,15 @@ async def thing():
                         gal_owned_dir = safe_join_under("temp", f"gal_{uuid.uuid4().hex[:10]}")
                         os.makedirs(gal_owned_dir, exist_ok=True)
                         dur_ref = float((_out_profile or {}).get("duration") or input_duration or 0.0)
+                        _gal_sem = asyncio.Semaphore(2)
 
                         async def _prep_gal_frame(idx: int, ts_v: float, src_p: str):
-                            dst_p = os.path.join(gal_owned_dir, f"screenshot_{idx:03d}.jpg")
-                            await sync_to_async(_shutil.copy2, src_p, dst_p)
-                            ts_str = format_timestamp(ts_v, dur_ref or ts_v)
-                            await sync_to_async(overlay_timestamp_badge, dst_p, ts_str, title=name)
-                            return (ts_v, dst_p)
+                            async with _gal_sem:
+                                dst_p = os.path.join(gal_owned_dir, f"screenshot_{idx:03d}.jpg")
+                                await sync_to_async(_shutil.copy2, src_p, dst_p)
+                                ts_str = format_timestamp(ts_v, dur_ref or ts_v)
+                                await sync_to_async(overlay_timestamp_badge, dst_p, ts_str, title=name)
+                                return (ts_v, dst_p)
 
                         ss_items = list(
                             await asyncio.gather(
@@ -2507,7 +2622,17 @@ async def thing():
                         s_remove(_shared_pool_dir, folders=True)
 
             forward_task = track_background_task(
-                forward_(name, out, up, mi, f, ani, n, param_file, queue_id=queue_id),
+                forward_(
+                    name,
+                    out,
+                    _tg_msgs if len(_tg_msgs) > 1 else up,
+                    mi,
+                    f,
+                    ani,
+                    n,
+                    param_file,
+                    queue_id=queue_id,
+                ),
                 name=f"forward:{queue_id}",
             )
 
@@ -2650,14 +2775,24 @@ async def thing():
     except asyncio.CancelledError:
         LOGS.info(f"[thing] Transcode task cancelled for queue_id={queue_id}")
         keep_ejob_state = False
-        _has_ckpt = False
+        _ckpt_c = None
         if queue_id is not None:
             try:
                 from bot.utils.journal_utils import load_valid_checkpoint as _lvc
 
-                _has_ckpt = _lvc(queue_id, pass_index=_pass_idx) is not None
+                _ckpt_c = _lvc(queue_id, pass_index=_pass_idx)
             except Exception:
-                _has_ckpt = False
+                _ckpt_c = None
+        _has_ckpt = _ckpt_c is not None
+        _valid_ckpt_out = (
+            os.path.abspath(_ckpt_c["out_path"])
+            if (
+                _ckpt_c
+                and _ckpt_c.get("stage") in ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
+                and _ckpt_c.get("out_path")
+            )
+            else None
+        )
         keep_journal_ckpt = _has_ckpt
         keep_cached_download = _has_ckpt
         if dump_task and not dump_task.done():
@@ -2665,10 +2800,11 @@ async def thing():
         if forward_task and not forward_task.done():
             forward_task.cancel()
         try:
-            if not _has_ckpt:
-                for tmp_p in (out, o_out, _out):
-                    if tmp_p:
-                        s_remove(tmp_p)
+            for tmp_p in (out, o_out, _out):
+                if tmp_p and (_valid_ckpt_out is None or os.path.abspath(tmp_p) != _valid_ckpt_out):
+                    s_remove(tmp_p)
+            if thumb2:
+                s_remove(thumb2)
             if _id:
                 e_cancel().pop(_id, None)
         except Exception:
@@ -2696,6 +2832,8 @@ async def thing():
                 s_remove(o_out)
             if _out:
                 s_remove(_out)
+            if thumb2:
+                s_remove(thumb2)
         except Exception:
             pass
 

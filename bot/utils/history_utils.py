@@ -112,11 +112,13 @@ async def record_encode_history(
             LOGS.warning("[history_utils] Failed to persist encode history: %s", exc)
 
 
-def estimate_job_seconds(media_seconds: float | None = None) -> tuple[float, bool]:
-    """Estimate total processing time (encode + dl/up overhead) for a queued job.
+def _hbs0(val: Any) -> str:
+    """Human-readable byte formatter that never returns empty string for 0."""
+    return hbs(_coerce_nonneg_int(val)) or "0 B"
 
-    Returns `(estimated_seconds, is_approx)`.
-    """
+
+def compute_speed_averages() -> tuple[float | None, float, float | None]:
+    """Compute `(avg_rtf, avg_overhead_s, avg_job_elapsed_s)` once for O(N) queue ETA."""
     hist = ensure_history_dict()
     records = list(hist.get("records") or [])
 
@@ -134,17 +136,33 @@ def estimate_job_seconds(media_seconds: float | None = None) -> tuple[float, boo
         if dl_s > 0 or up_s > 0:
             overhead_samples.append(dl_s + up_s)
 
-    avg_overhead = sum(overhead_samples) / len(overhead_samples) if overhead_samples else 30.0
+    avg_rtf = (sum(rtf_samples) / len(rtf_samples)) if rtf_samples else None
+    avg_overhead = (sum(overhead_samples) / len(overhead_samples)) if overhead_samples else 30.0
+    total_jobs = _coerce_nonneg_int(hist.get("total_jobs"))
+    total_elapsed = _coerce_nonneg_float(hist.get("total_elapsed_s"))
+    avg_job = (total_elapsed / total_jobs) if (total_jobs > 0 and total_elapsed > 0) else None
+    return avg_rtf, avg_overhead, avg_job
+
+
+def estimate_job_seconds(
+    media_seconds: float | None = None,
+    *,
+    _precomputed: tuple[float | None, float, float | None] | None = None,
+) -> tuple[float, bool]:
+    """Estimate total processing time (encode + dl/up overhead) for a queued job.
+
+    Returns `(estimated_seconds, is_approx)`.
+    """
+    avg_rtf, avg_overhead, avg_job = (
+        _precomputed if _precomputed is not None else compute_speed_averages()
+    )
     if media_seconds is not None and media_seconds > 0:
-        if rtf_samples:
-            avg_rtf = sum(rtf_samples) / len(rtf_samples)
+        if avg_rtf is not None:
             return max(10.0, (float(media_seconds) * avg_rtf) + avg_overhead), False
         return max(15.0, (float(media_seconds) * 0.85) + avg_overhead), True
 
-    total_jobs = _coerce_nonneg_int(hist.get("total_jobs"))
-    total_elapsed = _coerce_nonneg_float(hist.get("total_elapsed_s"))
-    if total_jobs > 0 and total_elapsed > 0:
-        return max(15.0, (total_elapsed / total_jobs) + avg_overhead), True
+    if avg_job is not None:
+        return max(15.0, avg_job + avg_overhead), True
 
     return 180.0, True
 
@@ -183,8 +201,8 @@ def format_history_report(limit: int = 10) -> str:
     lines = [
         "<b>📊 Encode Ledger &amp; Compression Stats</b>",
         f"• <b>Completed Jobs:</b> <code>{total_jobs}</code>",
-        f"• <b>Total Processed:</b> <code>{html_escape(hbs(total_in))} → {html_escape(hbs(total_out))}</code>",
-        f"• <b>Net Space Saved:</b> <code>{html_escape(hbs(max(0, saved_bytes)))}</code> (<code>{saved_pct:.1f}%</code>)",
+        f"• <b>Total Processed:</b> <code>{html_escape(_hbs0(total_in))} → {html_escape(_hbs0(total_out))}</code>",
+        f"• <b>Net Space Saved:</b> <code>{html_escape(_hbs0(max(0, saved_bytes)))}</code> (<code>{saved_pct:.1f}%</code>)",
         f"• <b>Avg Encode Time:</b> <code>{html_escape(avg_time)}</code>",
         "",
         f"<b>Recent Encodes (Last {min(limit, len(records))}):</b>",
@@ -193,8 +211,8 @@ def format_history_report(limit: int = 10) -> str:
     for idx, rec in enumerate(reversed(records[-limit:]), start=1):
         nm = str(rec.get("name") or "file")
         disp = (nm[:42] + "…") if len(nm) > 42 else nm
-        in_str = hbs(_coerce_nonneg_int(rec.get("input_bytes")))
-        out_str = hbs(_coerce_nonneg_int(rec.get("output_bytes")))
+        in_str = _hbs0(_coerce_nonneg_int(rec.get("input_bytes")))
+        out_str = _hbs0(_coerce_nonneg_int(rec.get("output_bytes")))
         try:
             pct = float(rec.get("saved_pct") or 0.0)
         except (ValueError, TypeError):
@@ -252,7 +270,7 @@ def compute_history_analytics(
     for rec in records:
         if cutoff_delta is not None:
             ts = _coerce_nonneg_float(rec.get("timestamp"))
-            if ts > 0 and (ref_now - ts) > cutoff_delta:
+            if ts <= 0 or (ref_now - ts) > cutoff_delta:
                 continue
         filtered.append(rec)
 
@@ -336,8 +354,8 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
         f"<b>📈 Encode Analytics — {win_lbl}</b>",
         f"• <b>Jobs:</b> <code>{st['count']}</code> | <b>Avg Speed:</b> <code>{speed_txt}</code> | "
         f"<b>Avg Time:</b> <code>{html_escape(time_formatter(st['avg_encode_s']))}</code>",
-        f"• <b>Volume:</b> <code>{html_escape(hbs(st['total_in']))} → {html_escape(hbs(st['total_out']))}</code>",
-        f"• <b>Net Saved:</b> <code>{html_escape(hbs(st['saved_bytes']))}</code> (<code>{st['saved_pct']:.1f}%</code>)",
+        f"• <b>Volume:</b> <code>{html_escape(_hbs0(st['total_in']))} → {html_escape(_hbs0(st['total_out']))}</code>",
+        f"• <b>Net Saved:</b> <code>{html_escape(_hbs0(st['saved_bytes']))}</code> (<code>{st['saved_pct']:.1f}%</code>)",
     ]
     if st["best"]:
         b = st["best"]
@@ -357,7 +375,7 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
         for g in st["groups"][:8]:
             grp_lines.append(
                 f"{g['label']:<12} | {g['count']:>3} jobs | "
-                f"{hbs(g['in_bytes'])} → {hbs(g['out_bytes'])} ({g['saved_pct']:.1f}%)"
+                f"{_hbs0(g['in_bytes'])} → {_hbs0(g['out_bytes'])} ({g['saved_pct']:.1f}%)"
             )
         lines.append("")
         lines.append("<b>By Preset / Codec:</b>")
@@ -391,67 +409,75 @@ def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | 
 
     w, h = 960, 520
     img = Image.new("RGB", (w, h), (18, 21, 28))
-    draw = ImageDraw.Draw(img)
+    try:
+        draw = ImageDraw.Draw(img)
 
-    def _font(sz: int):
-        for cand in (
-            "fonts/Imprima_Love.ttf",
-            "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        ):
-            if os.path.isfile(cand):
-                try:
-                    return ImageFont.truetype(cand, sz)
-                except Exception:
-                    pass
-        return ImageFont.load_default()
+        def _font(sz: int):
+            for cand in (
+                "fonts/Imprima_Love.ttf",
+                "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            ):
+                if os.path.isfile(cand):
+                    try:
+                        return ImageFont.truetype(cand, sz)
+                    except Exception:
+                        pass
+            return ImageFont.load_default()
 
-    f_title = _font(22)
-    f_sub = _font(14)
-    f_lbl = _font(13)
+        f_title = _font(22)
+        f_sub = _font(14)
+        f_lbl = _font(13)
 
-    # Header bar
-    draw.rectangle([0, 0, w, 74], fill=(26, 30, 42))
-    draw.line([(0, 74), (w, 74)], fill=(48, 56, 76), width=2)
-    draw.text((22, 14), f"Encode Analytics ({st['window'].upper()}) — {st['count']} Jobs", font=f_title, fill=(242, 245, 250))
-    draw.text(
-        (22, 44),
-        f"{subtitle}   |   Saved {hbs(st['saved_bytes'])} ({st['saved_pct']:.1f}%)",
-        font=f_sub,
-        fill=(158, 174, 200),
-    )
+        # Header bar
+        draw.rectangle([0, 0, w, 74], fill=(26, 30, 42))
+        draw.line([(0, 74), (w, 74)], fill=(48, 56, 76), width=2)
+        draw.text((22, 14), f"Encode Analytics ({st['window'].upper()}) — {st['count']} Jobs", font=f_title, fill=(242, 245, 250))
+        draw.text(
+            (22, 44),
+            f"{subtitle}   |   Saved {_hbs0(st['saved_bytes'])} ({st['saved_pct']:.1f}%)",
+            font=f_sub,
+            fill=(158, 174, 200),
+        )
 
-    # Legend
-    draw.rectangle([w - 220, 22, w - 204, 36], fill=(92, 134, 214))
-    draw.text((w - 196, 21), "Raw GB", font=f_lbl, fill=(220, 228, 240))
-    draw.rectangle([w - 115, 22, w - 99, 36], fill=(54, 194, 132))
-    draw.text((w - 91, 21), "Encoded GB", font=f_lbl, fill=(220, 228, 240))
+        # Legend
+        draw.rectangle([w - 220, 22, w - 204, 36], fill=(92, 134, 214))
+        draw.text((w - 196, 21), "Raw GB", font=f_lbl, fill=(220, 228, 240))
+        draw.rectangle([w - 115, 22, w - 99, 36], fill=(54, 194, 132))
+        draw.text((w - 91, 21), "Encoded GB", font=f_lbl, fill=(220, 228, 240))
 
-    # Plot area
-    px1, py1, px2, py2 = 68, 102, w - 34, h - 72
-    max_val = max(max(a, b) for _, a, b in bars) if bars else 1.0
-    max_val = max(0.01, max_val * 1.15)
+        # Plot area
+        px1, py1, px2, py2 = 68, 102, w - 34, h - 72
+        max_val = max(max(a, b) for _, a, b in bars) if bars else 1.0
+        max_val = max(0.01, max_val * 1.15)
 
-    for step in range(5):
-        frac = step / 4.0
-        gy = int(py2 - frac * (py2 - py1))
-        draw.line([(px1, gy), (px2, gy)], fill=(36, 42, 56), width=1)
-        val_txt = f"{max_val * frac:.2f}" if max_val < 10 else f"{max_val * frac:.1f}"
-        draw.text((12, gy - 7), val_txt, font=f_lbl, fill=(138, 152, 176))
+        for step in range(5):
+            frac = step / 4.0
+            gy = int(py2 - frac * (py2 - py1))
+            draw.line([(px1, gy), (px2, gy)], fill=(36, 42, 56), width=1)
+            val_txt = f"{max_val * frac:.2f}" if max_val < 10 else f"{max_val * frac:.1f}"
+            draw.text((12, gy - 7), val_txt, font=f_lbl, fill=(138, 152, 176))
 
-    n = len(bars)
-    slot_w = (px2 - px1) / max(1, n)
-    bar_w = max(12, min(36, int(slot_w * 0.32)))
+        n = len(bars)
+        slot_w = (px2 - px1) / max(1, n)
+        bar_w = max(12, min(36, int(slot_w * 0.32)))
 
-    for idx, (lbl, raw_gb, enc_gb) in enumerate(bars):
-        cx = int(px1 + (idx + 0.5) * slot_w)
-        h_raw = max(2, int((raw_gb / max_val) * (py2 - py1)))
-        h_enc = max(2, int((enc_gb / max_val) * (py2 - py1)))
+        for idx, (lbl, raw_gb, enc_gb) in enumerate(bars):
+            cx = int(px1 + (idx + 0.5) * slot_w)
+            h_raw = max(2, int((raw_gb / max_val) * (py2 - py1)))
+            h_enc = max(2, int((enc_gb / max_val) * (py2 - py1)))
 
-        draw.rounded_rectangle([cx - bar_w - 3, py2 - h_raw, cx - 3, py2], radius=4, fill=(92, 134, 214))
-        draw.rounded_rectangle([cx + 3, py2 - h_enc, cx + bar_w + 3, py2], radius=4, fill=(54, 194, 132))
-        draw.text((cx - int(slot_w * 0.42), py2 + 12), lbl, font=f_lbl, fill=(215, 222, 235))
+            draw.rounded_rectangle([cx - bar_w - 3, py2 - h_raw, cx - 3, py2], radius=4, fill=(92, 134, 214))
+            draw.rounded_rectangle([cx + 3, py2 - h_enc, cx + bar_w + 3, py2], radius=4, fill=(54, 194, 132))
+            try:
+                tw = float(draw.textlength(lbl, font=f_lbl))
+            except Exception:
+                tw = len(lbl) * 7.5
+            lbl_x = max(px1, min(int(px2 - tw), int(cx - tw / 2.0)))
+            draw.text((lbl_x, py2 + 12), lbl, font=f_lbl, fill=(215, 222, 235))
 
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
-    img.save(out_path, "PNG", optimize=True)
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
+        img.save(out_path, "PNG", optimize=True)
+    finally:
+        img.close()
     return out_path

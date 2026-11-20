@@ -1,4 +1,6 @@
-from typing import Any
+from collections import OrderedDict
+import hashlib
+from typing import Any, Optional
 
 from telethon import events
 
@@ -6,7 +8,7 @@ from bot import asyncio, Button, conf, itertools, pyro, queue_lock, re, tele
 from bot.config import _bot
 
 from .callback_protocol import extract_callback_identity, safe_callback_answer
-from .history_utils import estimate_job_seconds
+from .history_utils import compute_speed_averages, estimate_job_seconds
 from .log_utils import logger
 from .msg_utils import user_is_allowed
 from .tg_gate import tg_gate
@@ -18,6 +20,70 @@ PAGES = 1
 PAGE_NO = 1
 STATUS_LIMIT = 10
 _queue_status_lock = asyncio.Lock()
+
+# Immutable compact token registry for Queue Manager callbacks (<= 64 bytes, immune to index shift)
+_QM_KEY_TO_TOK: "OrderedDict[Any, str]" = OrderedDict()
+_QM_TOK_TO_KEY: "OrderedDict[str, Any]" = OrderedDict()
+_QM_TOKEN_CAP = 4096
+
+
+def bump_queue_version() -> int:
+    """Increment the monotonic queue mutation counter used by /status (O(1) change detection)."""
+    ver = int(getattr(_bot, "queue_version", 0)) + 1
+    _bot.queue_version = ver
+    return ver
+
+
+def register_qm_key(key: Any) -> str:
+    """Return a compact, underscore-free immutable token (`k<8hex>`) for queue key `key`."""
+    existing = _QM_KEY_TO_TOK.get(key)
+    if existing and _QM_TOK_TO_KEY.get(existing) == key:
+        _QM_KEY_TO_TOK.move_to_end(key)
+        _QM_TOK_TO_KEY.move_to_end(existing)
+        return existing
+    base = "k" + hashlib.blake2s(repr(key).encode("utf-8"), digest_size=4).hexdigest()
+    tok = base
+    suffix = 0
+    while tok in _QM_TOK_TO_KEY and _QM_TOK_TO_KEY[tok] != key:
+        suffix += 1
+        tok = f"{base}{suffix:x}"
+    _QM_KEY_TO_TOK[key] = tok
+    _QM_TOK_TO_KEY[tok] = key
+    while len(_QM_TOK_TO_KEY) > _QM_TOKEN_CAP:
+        old_tok, old_key = _QM_TOK_TO_KEY.popitem(last=False)
+        if _QM_KEY_TO_TOK.get(old_key) == old_tok:
+            _QM_KEY_TO_TOK.pop(old_key, None)
+    return tok
+
+
+def resolve_qm_token(
+    token_or_idx: str,
+    items: list[tuple[Any, Any]],
+    active_id: Any = None,
+) -> tuple[Optional[int], Any]:
+    """Resolve an immutable queue token (or legacy numeric index) to `(current_idx, key)` if still pending."""
+    raw = str(token_or_idx or "").strip()
+    if not raw:
+        return None, None
+    if raw in _QM_TOK_TO_KEY:
+        target_key = _QM_TOK_TO_KEY[raw]
+        for idx, (k, _) in enumerate(items):
+            if k == target_key:
+                if idx == 0 or (active_id is not None and k == active_id):
+                    return None, None
+                return idx, k
+        return None, None
+    if raw.startswith("k"):
+        return None, None
+    if raw.isdigit():
+        idx = int(raw)
+        if idx < 1 or idx >= len(items):
+            return None, None
+        k = items[idx][0]
+        if active_id is not None and k == active_id:
+            return None, None
+        return idx, k
+    return None, None
 
 
 def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
@@ -51,6 +117,7 @@ def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
             if actives:
                 enc = actives[0]
 
+    precomputed = compute_speed_averages()
     total_s = 0.0
     any_approx = False
 
@@ -67,7 +134,7 @@ def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
             if rem_s is not None and rem_s >= 0:
                 total_s += float(rem_s)
                 continue
-        est_s, is_approx = estimate_job_seconds(media_s)
+        est_s, is_approx = estimate_job_seconds(media_s, _precomputed=precomputed)
         total_s += est_s
         if is_approx:
             any_approx = True
@@ -131,7 +198,7 @@ async def queue_status(event):
         await logger(exc)
 
 
-async def get_queue_msg():
+async def get_queue_msg(page: Optional[int] = None):
     msg = str()
     button = None
     cmd_s = conf.CMD_SUFFIX.strip()
@@ -139,12 +206,18 @@ async def get_queue_msg():
         async with queue_lock:
             queue_items = list(_bot.queue.items())
             i = len(queue_items)
-            globals()["PAGES"] = max(1, (i + STATUS_LIMIT - 2) // STATUS_LIMIT)
-            if PAGE_NO > PAGES and PAGES != 0:
-                globals()["STATUS_START"] = max(1, (STATUS_LIMIT * PAGES) - 9)
-                globals()["PAGE_NO"] = PAGES
-            start_idx = STATUS_START
+            total_pending = max(0, i - 1)
+            pages = max(1, (total_pending + STATUS_LIMIT - 1) // STATUS_LIMIT)
+            if page is not None:
+                cur_page = max(1, min(pages, int(page)))
+            else:
+                cur_page = max(1, min(pages, int(PAGE_NO)))
+            start_idx = ((cur_page - 1) * STATUS_LIMIT) + 1
+            globals()["PAGES"] = pages
+            globals()["PAGE_NO"] = cur_page
+            globals()["STATUS_START"] = start_idx
             page_pairs = queue_items[start_idx : STATUS_LIMIT + start_idx]
+            queue_snap = dict(queue_items)
 
         user_ids = set()
         for _, file in page_pairs:
@@ -167,6 +240,19 @@ async def get_queue_msg():
 
             await asyncio.gather(*[_fetch_user(uid) for uid in user_ids])
 
+        q_totals = estimate_queue_totals(queue_snap)
+        prefix_approx = "~" if q_totals["approx"] else ""
+        header = (
+            f"<b>📋 Encoding Queue</b> (<code>{total_pending}</code> pending)\n"
+            f"<b>⏳ Queue ETA:</b> <code>{prefix_approx}{html_escape(q_totals['eta_str'])}</code> "
+            f"(All finish ~<code>{html_escape(q_totals['finish_clock'])}</code>)\n\n"
+        )
+        footer = f"\n<b>📌 Tip:</b> Use <code>/clear{html_escape(cmd_s)} &lt;queue number&gt;</code> or tap <b>Manage Queue</b>."
+        if total_pending <= STATUS_LIMIT:
+            footer = f"<b>• Pending Tasks:</b> <code>{total_pending}</code>\n" + footer
+        max_body_chars = 3850 - len(header) - len(footer)
+
+        body = ""
         for (chat_id, msg_id), file, _no in zip(
             [k for k, _ in page_pairs],
             [v for _, v in page_pairs],
@@ -191,42 +277,51 @@ async def get_queue_msg():
             if mode[1].lower() == "batch.":
                 badges.append("[Batch]")
             if rname:
-                badges.append(f"[Rename: {rname}]")
+                short_r = (str(rname)[:36] + "…") if len(str(rname)) > 36 else str(rname)
+                badges.append(f"[Rename: {short_r}]")
             if not ani_uri[0]:
                 badges.append("[No AniList]")
             badge_txt = f" <i>{html_escape(' '.join(badges))}</i>" if badges else ""
             user_link = f'<a href="tg://user?id={user_id}">{html_escape(user_name)}</a>'
 
-            msg += (
-                f"<b>{_no}.</b> <code>{html_escape(file_name)}</code>{badge_txt}\n"
-                f"  ├ <b>Filter:</b> <code>{html_escape(fil_str)}</code> | <b>Ver:</b> <code>{html_escape(ver)}</code>\n"
+            disp_fn = str(file_name or "file")
+            if len(disp_fn) > 80:
+                disp_fn = disp_fn[:79] + "…"
+            fil_disp = fil_str[:80] + ("…" if len(fil_str) > 80 else "")
+
+            entry_txt = (
+                f"<b>{_no}.</b> <code>{html_escape(disp_fn)}</code>{badge_txt}\n"
+                f"  ├ <b>Filter:</b> <code>{html_escape(fil_disp)}</code> | <b>Ver:</b> <code>{html_escape(ver)}</code>\n"
                 f"  └ <b>Added by:</b> {user_link}\n\n"
             )
+            if len(body) + len(entry_txt) > max_body_chars:
+                body += "<i>… (page truncated to fit Telegram limit)</i>\n"
+                break
+            body += entry_txt
 
-        if not msg:
+        if not body:
             return None, None
-        async with queue_lock:
-            q_totals = estimate_queue_totals(_bot.queue)
-        prefix_approx = "~" if q_totals["approx"] else ""
-        header = (
-            f"<b>📋 Encoding Queue</b> (<code>{i - 1}</code> pending)\n"
-            f"<b>⏳ Queue ETA:</b> <code>{prefix_approx}{html_escape(q_totals['eta_str'])}</code> "
-            f"(All finish ~<code>{html_escape(q_totals['finish_clock'])}</code>)\n\n"
-        )
-        msg = header + msg
-        if (i - 1) > STATUS_LIMIT:
-            btn_prev = ui_button("◀️ Prev", data="status prev", style="primary")
-            btn_info = ui_button(f"📄 {PAGE_NO}/{PAGES} ({i - 1})", data="status 🙆")
-            btn_next = ui_button("Next ▶️", data="status next", style="primary")
+        msg = header + body + footer
+        if total_pending > STATUS_LIMIT:
+            prev_p = pages if cur_page <= 1 else cur_page - 1
+            next_p = 1 if cur_page >= pages else cur_page + 1
+            btn_prev = ui_button("◀️ Prev", data=f"qpage_{prev_p}", style="primary")
+            btn_info = ui_button(f"📄 {cur_page}/{pages} ({total_pending})", data=f"qpage_{cur_page}")
+            btn_next = ui_button("Next ▶️", data=f"qpage_{next_p}", style="primary")
             button = [
                 [btn_prev, btn_info, btn_next],
-                [ui_button("🛠 Manage Queue", data="qm_open_1", style="primary")],
+                [
+                    ui_button("🔄 Refresh", data=f"qpage_{cur_page}", style="default"),
+                    ui_button("🛠 Manage Queue", data="qm_open_1", style="primary"),
+                ],
             ]
-        else:
-            msg += f"<b>• Pending Tasks:</b> <code>{i - 1}</code>\n"
-            if i > 1:
-                button = [[ui_button("🛠 Manage Queue", data="qm_open_1", style="primary")]]
-        msg += f"\n<b>📌 Tip:</b> Use <code>/clear{html_escape(cmd_s)} &lt;queue number&gt;</code> or tap <b>Manage Queue</b>."
+        elif i > 1:
+            button = [
+                [
+                    ui_button("🔄 Refresh", data=f"qpage_{cur_page}", style="default"),
+                    ui_button("🛠 Manage Queue", data="qm_open_1", style="primary"),
+                ]
+            ]
 
     except Exception as exc:
         await logger(exc)
@@ -236,38 +331,56 @@ async def get_queue_msg():
 
 async def turn_page(event):
     try:
-        user_id, _, _, data = extract_callback_identity(event)
+        from bot.utils.msg_utils import edit_message
+
+        user_id, _, _, raw_data = extract_callback_identity(event)
         if not user_is_allowed(user_id):
             return await safe_callback_answer(
                 event, "You're not allowed to do this!", show_alert=True
             )
 
-        if hasattr(event, "pattern_match") and event.pattern_match:
+        target_page: Optional[int] = None
+        toast = "Refreshed"
+        raw_str = str(raw_data or "").strip()
+
+        if raw_str.startswith("qpage_"):
             try:
-                data = event.pattern_match.group(1).decode().strip()
-            except Exception:
-                data = str(event.pattern_match.group(1)).strip()
+                target_page = max(1, int(raw_str.split("_", 1)[1]))
+            except (ValueError, IndexError):
+                target_page = 1
+            toast = f"Page {target_page}"
         else:
-            data = data.replace("status", "").strip()
+            if hasattr(event, "pattern_match") and event.pattern_match:
+                try:
+                    data = event.pattern_match.group(1).decode().strip()
+                except Exception:
+                    data = str(event.pattern_match.group(1)).strip()
+            else:
+                data = raw_str.replace("status", "").strip()
 
-        global STATUS_START, PAGE_NO
-        async with queue_lock:
-            if data == "next":
-                if PAGE_NO == PAGES:
-                    STATUS_START = 1
-                    PAGE_NO = 1
-                else:
-                    STATUS_START += STATUS_LIMIT
-                    PAGE_NO += 1
-            elif data == "prev":
-                if PAGE_NO == 1:
-                    STATUS_START = (STATUS_LIMIT * (PAGES - 1)) + 1
-                    PAGE_NO = PAGES
-                else:
-                    STATUS_START -= STATUS_LIMIT
-                    PAGE_NO -= 1
+            global STATUS_START, PAGE_NO, PAGES
+            async with queue_lock:
+                total_pending = max(0, len(_bot.queue) - 1)
+                PAGES = max(1, (total_pending + STATUS_LIMIT - 1) // STATUS_LIMIT)
+                if data == "next":
+                    PAGE_NO = 1 if PAGE_NO >= PAGES else PAGE_NO + 1
+                elif data == "prev":
+                    PAGE_NO = PAGES if PAGE_NO <= 1 else PAGE_NO - 1
+                STATUS_START = ((PAGE_NO - 1) * STATUS_LIMIT) + 1
+                target_page = PAGE_NO
+            toast = f"{data}…"
 
-        await safe_callback_answer(event, f"{data}…")
+        q_msg, q_btns = await get_queue_msg(page=target_page)
+        await safe_callback_answer(event, toast)
+        await edit_message(
+            event,
+            q_msg or "<b>📋 Queue is empty.</b>",
+            buttons=q_btns or [],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+            disable_preview=True,
+        )
 
     except Exception as _exc:
         await logger(_exc)
@@ -280,23 +393,27 @@ async def turn_page(event):
 _QM_PAGE_SIZE = 5
 
 
-def _pending_queue_snapshot() -> list[tuple[int, Any, Any]]:
+def _pending_queue_snapshot(items: Optional[list[tuple[Any, Any]]] = None) -> list[tuple[int, Any, Any]]:
     """Return `[(actual_index, key, entry), ...]` for pending (non-active, index >= 1) items."""
     from bot.utils.bot_utils import encode_info as einfo
 
-    items = list((_bot.queue or {}).items())
+    src = items if items is not None else list((_bot.queue or {}).items())
     active_id = getattr(einfo, "queue_id", None)
     pending = []
-    for idx, (k, val) in enumerate(items):
+    for idx, (k, val) in enumerate(src):
         if idx == 0 or (active_id is not None and k == active_id):
             continue
         pending.append((idx, k, val))
     return pending
 
 
-def render_queue_manager_page(page: int = 1) -> tuple[str, list[list[Any]]]:
-    """Render compact interactive page of pending jobs with `#1..#5` 1-tap buttons."""
-    pending = _pending_queue_snapshot()
+def render_queue_manager_page(
+    page: int = 1,
+    *,
+    items: Optional[list[tuple[Any, Any]]] = None,
+) -> tuple[str, list[list[Any]]]:
+    """Render compact interactive page of pending jobs with immutable token buttons."""
+    pending = _pending_queue_snapshot(items=items)
     if not pending:
         return (
             "<b>🛠 Queue Manager</b>\n\n<i>No pending jobs available to manage.</i>",
@@ -322,7 +439,8 @@ def render_queue_manager_page(page: int = 1) -> tuple[str, list[list[Any]]]:
             tags.append(f"[🎯 {meta['target_size_label']}]")
         tag_str = f" <i>{html_escape(' '.join(tags))}</i>" if tags else ""
         lines.append(f"<b>#{actual_idx}.</b> <code>{html_escape(short_fn)}</code>{tag_str}")
-        pick_row.append(ui_button(f"#{actual_idx}", data=f"qm_sel_{actual_idx}_{cur_page}", style="primary"))
+        tok = register_qm_key(key)
+        pick_row.append(ui_button(f"#{actual_idx}", data=f"qm_sel_{tok}_{cur_page}", style="primary"))
 
     lines.append("\n<i>Tap a job number below to promote, change preset, or remove.</i>")
 
@@ -342,17 +460,24 @@ def render_queue_manager_page(page: int = 1) -> tuple[str, list[list[Any]]]:
     return "\n".join(lines), buttons
 
 
-def render_queue_item_actions(idx: int, page: int = 1) -> tuple[str, list[list[Any]]]:
-    """Render 1-tap action card (`Move Top`, `Change Preset`, `Remove`) for pending queue slot `idx`."""
+def render_queue_item_actions(
+    idx_or_tok: Any,
+    page: int = 1,
+    *,
+    items: Optional[list[tuple[Any, Any]]] = None,
+) -> tuple[str, list[list[Any]]]:
+    """Render 1-tap action card (`Move Top`, `Change Preset`, `Remove`) using immutable queue token."""
     from bot.utils.bot_utils import encode_info as einfo, hbs
     from bot.utils.time_utils import _format_stdr
 
-    items = list((_bot.queue or {}).items())
+    src = items if items is not None else list((_bot.queue or {}).items())
     active_id = getattr(einfo, "queue_id", None)
-    if idx < 1 or idx >= len(items) or (active_id is not None and items[idx][0] == active_id):
-        return render_queue_manager_page(page)
+    idx, key = resolve_qm_token(str(idx_or_tok), src, active_id=active_id)
+    if idx is None or key is None:
+        return render_queue_manager_page(page, items=src)
 
-    key, entry = items[idx]
+    entry = src[idx][1]
+    tok = register_qm_key(key)
     fname = str(entry[0])
     meta = (getattr(_bot, "queue_meta", None) or {}).get(key) or {}
     pre = meta.get("preset") or "Default (ffmpeg.txt)"
@@ -369,26 +494,35 @@ def render_queue_item_actions(idx: int, page: int = 1) -> tuple[str, list[list[A
     )
     buttons = [
         [
-            ui_button("⬆️ Move Top (#1)", data=f"qm_top_{idx}_{page}", style="primary"),
-            ui_button("🎛 Change Preset", data=f"qm_pre_{idx}_{page}", style="success"),
+            ui_button("⬆️ Move Top (#1)", data=f"qm_top_{tok}_{page}", style="primary"),
+            ui_button("🎛 Change Preset", data=f"qm_pre_{tok}_{page}", style="success"),
         ],
         [
-            ui_button("🗑 Remove Job", data=f"qm_del_{idx}_{page}", style="danger"),
+            ui_button("🗑 Remove Job", data=f"qm_del_{tok}_{page}", style="danger"),
             ui_button("⬅️ Back", data=f"qm_p_{page}", style="default"),
         ],
     ]
     return html, buttons
 
 
-def render_queue_item_presets(idx: int, page: int = 1) -> tuple[str, list[list[Any]]]:
-    """Render compact preset picker buttons for pending job `idx`."""
+def render_queue_item_presets(
+    idx_or_tok: Any,
+    page: int = 1,
+    *,
+    items: Optional[list[tuple[Any, Any]]] = None,
+) -> tuple[str, list[list[Any]]]:
+    """Render compact preset picker buttons for pending job using immutable queue token."""
+    from bot.utils.bot_utils import encode_info as einfo
     from bot.utils.preset_utils import load_presets
 
-    items = list((_bot.queue or {}).items())
-    if idx < 1 or idx >= len(items):
-        return render_queue_manager_page(page)
+    src = items if items is not None else list((_bot.queue or {}).items())
+    active_id = getattr(einfo, "queue_id", None)
+    idx, key = resolve_qm_token(str(idx_or_tok), src, active_id=active_id)
+    if idx is None or key is None:
+        return render_queue_manager_page(page, items=src)
 
-    key, entry = items[idx]
+    entry = src[idx][1]
+    tok = register_qm_key(key)
     presets = load_presets()
     cur_pre = ((getattr(_bot, "queue_meta", None) or {}).get(key) or {}).get("preset")
     html = (
@@ -399,7 +533,7 @@ def render_queue_item_presets(idx: int, page: int = 1) -> tuple[str, list[list[A
     buttons: list[list[Any]] = []
     row: list[Any] = []
     for pname in list(presets.keys())[:10]:
-        cb = f"qm_setp_{idx}_{page}_{pname}"
+        cb = f"qm_setp_{tok}_{page}_{pname}"
         if len(cb.encode("utf-8")) > 64:
             continue
         lbl = f"✓ {pname}" if pname == cur_pre else pname
@@ -410,14 +544,15 @@ def render_queue_item_presets(idx: int, page: int = 1) -> tuple[str, list[list[A
     if row:
         buttons.append(row)
     buttons.append([
-        ui_button("🔄 Reset to Default", data=f"qm_setp_{idx}_{page}_-", style="default"),
-        ui_button("⬅️ Back", data=f"qm_sel_{idx}_{page}", style="default"),
+        ui_button("🔄 Reset to Default", data=f"qm_setp_{tok}_{page}_-", style="default"),
+        ui_button("⬅️ Back", data=f"qm_sel_{tok}_{page}", style="default"),
     ])
     return html, buttons
 
 
 async def handle_queue_manage_callback(client, query):
     """Callback handler for `qm_*` Interactive Queue Manager inline buttons."""
+    from bot.utils.batch_utils import clean_batch
     from bot.utils.bot_utils import encode_info as einfo
     from bot.utils.db_utils import save2db
     from bot.utils.msg_utils import edit_message
@@ -462,7 +597,9 @@ async def handle_queue_manage_callback(client, query):
             page = int(raw.rsplit("_", 1)[1])
         except (ValueError, IndexError):
             page = 1
-        html, btns = render_queue_manager_page(page)
+        async with queue_lock:
+            snap = list((_bot.queue or {}).items())
+        html, btns = render_queue_manager_page(page, items=snap)
         await safe_callback_answer(query, f"Page {page}")
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
         return
@@ -470,64 +607,96 @@ async def handle_queue_manage_callback(client, query):
     if raw.startswith("qm_sel_"):
         manage_set.add((chat_id, msg_id))
         parts = raw.split("_")
-        if len(parts) < 4 or not parts[2].isdigit():
+        if len(parts) < 4:
             return await safe_callback_answer(query, "Invalid queue selection.", show_alert=True)
-        idx, page = int(parts[2]), int(parts[3]) if parts[3].isdigit() else 1
-        html, btns = render_queue_item_actions(idx, page)
+        tok, page = parts[2], int(parts[3]) if parts[3].isdigit() else 1
+        async with queue_lock:
+            snap = list((_bot.queue or {}).items())
+            idx, key = resolve_qm_token(tok, snap, active_id=getattr(einfo, "queue_id", None))
+        if idx is None or key is None:
+            html, btns = render_queue_manager_page(page, items=snap)
+            await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
+            await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
+            return
+        html, btns = render_queue_item_actions(register_qm_key(key), page, items=snap)
         await safe_callback_answer(query, f"Job #{idx}")
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
         return
 
     if raw.startswith("qm_pre_"):
         parts = raw.split("_")
-        if len(parts) < 4 or not parts[2].isdigit():
+        if len(parts) < 4:
             return await safe_callback_answer(query, "Invalid selection.", show_alert=True)
-        idx, page = int(parts[2]), int(parts[3]) if parts[3].isdigit() else 1
-        html, btns = render_queue_item_presets(idx, page)
+        tok, page = parts[2], int(parts[3]) if parts[3].isdigit() else 1
+        async with queue_lock:
+            snap = list((_bot.queue or {}).items())
+            idx, key = resolve_qm_token(tok, snap, active_id=getattr(einfo, "queue_id", None))
+        if idx is None or key is None:
+            html, btns = render_queue_manager_page(page, items=snap)
+            await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
+            await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
+            return
+        html, btns = render_queue_item_presets(register_qm_key(key), page, items=snap)
         await safe_callback_answer(query, "Select preset")
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
         return
 
     if raw.startswith("qm_setp_"):
         parts = raw.split("_", 4)
-        if len(parts) < 5 or not parts[2].isdigit():
+        if len(parts) < 5:
             return await safe_callback_answer(query, "Invalid preset action.", show_alert=True)
-        idx = int(parts[2])
+        tok = parts[2]
         page = int(parts[3]) if parts[3].isdigit() else 1
         chosen = parts[4]
+        target_tok = None
         async with queue_lock:
             items = list(_bot.queue.items())
-            if idx < 1 or idx >= len(items):
-                return await safe_callback_answer(query, "Job no longer in queue.", show_alert=True)
-            key = items[idx][0]
-            meta = dict((_bot.queue_meta or {}).get(key) or {})
-            if chosen == "-":
-                meta.pop("preset", None)
-                toast = f"Job #{idx} preset reset to Default"
+            idx, key = resolve_qm_token(tok, items, active_id=getattr(einfo, "queue_id", None))
+            if idx is None or key is None:
+                snap = items
             else:
-                meta["preset"] = chosen
-                toast = f"Job #{idx} preset → {chosen}"
-            if meta:
-                _bot.queue_meta[key] = meta
-            else:
-                _bot.queue_meta.pop(key, None)
+                meta = dict((_bot.queue_meta or {}).get(key) or {})
+                if chosen == "-":
+                    meta.pop("preset", None)
+                    toast = f"Job #{idx} preset reset to Default"
+                else:
+                    meta["preset"] = chosen
+                    toast = f"Job #{idx} preset → {chosen}"
+                if meta:
+                    _bot.queue_meta[key] = meta
+                else:
+                    _bot.queue_meta.pop(key, None)
+                bump_queue_version()
+                target_tok = register_qm_key(key)
+                snap = list(_bot.queue.items())
+        if target_tok is None:
+            html, btns = render_queue_manager_page(page, items=snap)
+            await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
+            await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
+            return
         await save2db()
-        html, btns = render_queue_item_actions(idx, page)
+        html, btns = render_queue_item_actions(target_tok, page, items=snap)
         await safe_callback_answer(query, toast)
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
         return
 
     if raw.startswith("qm_top_"):
         parts = raw.split("_")
-        if len(parts) < 4 or not parts[2].isdigit():
+        if len(parts) < 4:
             return await safe_callback_answer(query, "Invalid move.", show_alert=True)
-        idx = int(parts[2])
+        tok = parts[2]
         old_next_key = None
         moved = False
+        stale = False
+        moved_idx = None
         async with queue_lock:
             items = list(_bot.queue.items())
             active_id = getattr(einfo, "queue_id", None)
-            if idx >= 1 and idx < len(items) and items[idx][0] != active_id:
+            idx, key = resolve_qm_token(tok, items, active_id=active_id)
+            if idx is None or key is None:
+                stale = True
+                snap = items
+            else:
                 dst = 1 if (len(items) > 1 and items[1][0] != active_id) else 2
                 if dst < len(items) and idx != dst:
                     old_next_key = items[1][0] if len(items) > 1 else None
@@ -535,41 +704,68 @@ async def handle_queue_manage_callback(client, query):
                     items.insert(dst, item)
                     _bot.queue.clear()
                     _bot.queue.update(items)
+                    bump_queue_version()
                     moved = True
+                    moved_idx = idx
+                snap = list(_bot.queue.items())
+        if stale:
+            html, btns = render_queue_manager_page(1, items=snap)
+            await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
+            await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
+            return
         if moved:
             if old_next_key is not None:
                 cancel_prefetch(target_qid=old_next_key)
             await save2db()
-            toast = f"Moved job #{idx} to top!"
+            toast = f"Moved job #{moved_idx} to top!"
         else:
             toast = "Already at top or protected."
-        html, btns = render_queue_manager_page(1)
+        html, btns = render_queue_manager_page(1, items=snap)
         await safe_callback_answer(query, toast)
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
         return
 
     if raw.startswith("qm_del_"):
         parts = raw.split("_")
-        if len(parts) < 4 or not parts[2].isdigit():
+        if len(parts) < 4:
             return await safe_callback_answer(query, "Invalid remove.", show_alert=True)
-        idx = int(parts[2])
+        tok = parts[2]
         page = int(parts[3]) if parts[3].isdigit() else 1
         removed_key = None
+        removed_idx = None
         async with queue_lock:
             items = list(_bot.queue.items())
             active_id = getattr(einfo, "queue_id", None)
-            if idx >= 1 and idx < len(items) and items[idx][0] != active_id:
-                removed_key = items[idx][0]
+            idx, key = resolve_qm_token(tok, items, active_id=active_id)
+            if idx is not None and key is not None:
+                removed_key = key
+                removed_idx = idx
                 _bot.queue.pop(removed_key, None)
                 _bot.queue_meta.pop(removed_key, None)
                 _bot.job_map_overrides.pop(removed_key, None)
+                bump_queue_version()
+            snap = list(_bot.queue.items())
         if removed_key is not None:
             cancel_prefetch(target_qid=removed_key)
+            try:
+                await clean_batch(key=removed_key)
+            except Exception:
+                pass
+            try:
+                from bot.workers.auto import transcode as _tc
+
+                _tc._job_attempts.pop(removed_key, None)
+            except Exception:
+                pass
             await save2db()
-            toast = f"Removed job #{idx} from queue."
+            await save2db("batches")
+            toast = f"Removed job #{removed_idx} from queue."
         else:
-            toast = "Cannot remove active or missing job."
-        html, btns = render_queue_manager_page(page)
+            html, btns = render_queue_manager_page(page, items=snap)
+            await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
+            await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
+            return
+        html, btns = render_queue_manager_page(page, items=snap)
         await safe_callback_answer(query, toast)
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
         return

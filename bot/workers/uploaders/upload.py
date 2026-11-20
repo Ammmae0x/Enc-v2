@@ -12,7 +12,37 @@ from bot.utils.msg_utils import convert_buttons_to_pyrogram, edit_message, edit_
 from bot.utils.os_utils import file_exists, get_video_metadata, get_video_thumbnail, prepare_thumbnail, s_remove
 from bot.utils.tg_gate import tg_gate
 from bot.utils.time_utils import format_eta_value
-from bot.utils.ui_utils import render_transfer_card, ui_button
+from bot.utils.ui_utils import clamp_telegram_caption, render_transfer_card, ui_button
+
+try:
+    from wzgram.types import ReplyParameters as _ReplyParameters
+except ImportError:
+    try:
+        from pyrogram.types import ReplyParameters as _ReplyParameters
+    except ImportError:
+        _ReplyParameters = None
+
+
+def _is_reply_id_invalid_error(exc: Exception) -> bool:
+    s = str(exc or "").upper()
+    return (
+        "MESSAGE_ID_INVALID" in s
+        or "REPLY_MESSAGE_NOT_FOUND" in s
+        or "REPLY_TO_MESSAGE_ID_INVALID" in s
+    )
+
+
+def _extract_reply_params(reply_obj):
+    reply_mid = (
+        getattr(reply_obj, "id", None)
+        if (reply_obj is not None and not hasattr(reply_obj, "query_id") and hasattr(reply_obj, "chat"))
+        else None
+    )
+    if isinstance(reply_mid, int) and 0 < reply_mid < 2_147_483_647:
+        if _ReplyParameters is not None:
+            return {"reply_parameters": _ReplyParameters(message_id=reply_mid)}
+        return {"reply_to_message_id": reply_mid}
+    return {}
 
 
 class Uploader:
@@ -28,6 +58,7 @@ class Uploader:
         self._progress_editing = False
         self.upload_error = None
         self.unfin_str = conf.UN_FINISHED_PROGRESS_STR
+        self.part_label = None
 
     def __str__(self):
         return "#wip"
@@ -43,8 +74,11 @@ class Uploader:
         attempt=1,
         force_video: bool = False,
         has_spoiler: bool | None = None,
+        part_label: str | None = None,
     ):
         try:
+            eff_part_label = part_label or self.part_label
+            caption = clamp_telegram_caption(caption, 1024)
             if not thum or not (thum and file_exists(thum)):
                 if not file_exists(thumb):
                     thum = None
@@ -55,7 +89,12 @@ class Uploader:
                 f"From folder: {os.path.split(filepath)[0]}",
                 f"File: {os.path.split(filepath)[1]}",
             ]
-            if (conf.UAV or force_video) and not self.force_up_as_files:
+            spoiler_flag = (
+                bool(has_spoiler)
+                if has_spoiler is not None
+                else bool(getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False)))
+            )
+            if (conf.UAV or force_video or spoiler_flag) and not self.force_up_as_files:
                 s = await self.upload_video(
                     caption,
                     filepath,
@@ -65,24 +104,31 @@ class Uploader:
                     reply,
                     thum,
                     attempt=attempt,
-                    has_spoiler=has_spoiler,
+                    has_spoiler=spoiler_flag,
+                    part_label=eff_part_label,
                 )
                 return s
 
             max_retries = getattr(self, "max_retries", 3) or 3
             curr_attempt = attempt
             temp_thumb = f"thumb_{uuid.uuid4().hex[:8]}.jpg"
+            upload_header = f"🔺 Uploading {eff_part_label}…" if eff_part_label else "🔺Uploading🔺"
+            ud_title = (
+                f"**{conf.CAP_DECO} Uploading {eff_part_label}…**"
+                if eff_part_label
+                else f"**{conf.CAP_DECO} Uploading…**"
+            )
             try:
+                final_thumb = await prepare_thumbnail(filepath, output=temp_thumb)
+                if not final_thumb and thum and file_exists(thum):
+                    final_thumb = thum
                 while curr_attempt <= max_retries:
                     try:
                         try:
-                            await edit_message(reply, "🔺Uploading🔺")
+                            await edit_message(reply, upload_header)
                         except Exception:
                             pass
                         self.time = u_start = time.time()
-                        final_thumb = await prepare_thumbnail(filepath, output=temp_thumb)
-                        if not final_thumb and thum and file_exists(thum):
-                            final_thumb = thum
                         async with tg_gate.media_upload_slot():
                             if message is not None and hasattr(message, "reply_document"):
                                 s = await message.reply_document(
@@ -92,32 +138,56 @@ class Uploader:
                                     progress=self.progress_for_pyrogram,
                                     progress_args=(
                                         pyro,
-                                        f"**{conf.CAP_DECO} Uploading…**",
+                                        ud_title,
                                         reply,
                                         u_start,
                                         fm,
                                     ),
                                 )
                             else:
-                                reply_mid = getattr(reply, "id", None) if (reply is not None and not hasattr(reply, "query_id") and hasattr(reply, "chat")) else None
+                                reply_kw = _extract_reply_params(reply)
                                 s = await pyro.send_document(
                                     chat_id=from_user_id,
                                     document=filepath,
-                                    reply_to_message_id=reply_mid if isinstance(reply_mid, int) and reply_mid < 2_147_483_647 else None,
                                     thumb=final_thumb,
                                     caption=caption,
                                     progress=self.progress_for_pyrogram,
                                     progress_args=(
                                         pyro,
-                                        f"**{conf.CAP_DECO} Uploading…**",
+                                        ud_title,
                                         reply,
                                         u_start,
                                         fm,
                                     ),
+                                    **reply_kw,
                                 )
                         decode(self.id, pop=True)
                         return s
                     except pyro_errors.BadRequest as exc:
+                        if _is_reply_id_invalid_error(exc):
+                            LOGS.warning(
+                                f"[uploader] Reply parent invalid ({exc}); falling back to unquoted send_document."
+                            )
+                            try:
+                                async with tg_gate.media_upload_slot():
+                                    s = await pyro.send_document(
+                                        chat_id=from_user_id,
+                                        document=filepath,
+                                        thumb=final_thumb,
+                                        caption=caption,
+                                        progress=self.progress_for_pyrogram,
+                                        progress_args=(
+                                            pyro,
+                                            ud_title,
+                                            reply,
+                                            u_start,
+                                            fm,
+                                        ),
+                                    )
+                                decode(self.id, pop=True)
+                                return s
+                            except Exception as fallback_exc:
+                                exc = fallback_exc
                         self.upload_error = f"Telegram BadRequest: {exc}"
                         LOGS.error(f"[uploader] Telegram upload rejected with BadRequest: {exc}")
                         decode(self.id, pop=True)
@@ -175,7 +245,10 @@ class Uploader:
         thum,
         attempt=1,
         has_spoiler: bool | None = None,
+        part_label: str | None = None,
     ):
+        eff_part_label = part_label or self.part_label
+        caption = clamp_telegram_caption(caption, 1024)
         spoiler_flag = (
             bool(has_spoiler)
             if has_spoiler is not None
@@ -184,15 +257,21 @@ class Uploader:
         max_retries = getattr(self, "max_retries", 3) or 3
         curr_attempt = attempt
         temp_thumb = f"thumb_{uuid.uuid4().hex[:8]}.jpg"
+        upload_header = f"🔺 Uploading {eff_part_label}…" if eff_part_label else "🔺Uploading🔺"
+        ud_title = (
+            f"**{conf.CAP_DECO} Uploading {eff_part_label}…**"
+            if eff_part_label
+            else f"**{conf.CAP_DECO} Uploading…**"
+        )
         try:
+            dur, width, height = await get_video_metadata(filepath)
+            final_thumb = await prepare_thumbnail(filepath, duration=dur, output=temp_thumb)
+            if not final_thumb and thum and file_exists(thum):
+                final_thumb = thum
             while curr_attempt <= max_retries:
                 try:
-                    dur, width, height = await get_video_metadata(filepath)
-                    final_thumb = await prepare_thumbnail(filepath, duration=dur, output=temp_thumb)
-                    if not final_thumb and thum and file_exists(thum):
-                        final_thumb = thum
                     try:
-                        await edit_message(reply, "🔺Uploading🔺")
+                        await edit_message(reply, upload_header)
                     except Exception:
                         pass
                     self.time = u_start = time.time()
@@ -210,18 +289,17 @@ class Uploader:
                                 progress=self.progress_for_pyrogram,
                                 progress_args=(
                                     pyro,
-                                    f"**{conf.CAP_DECO} Uploading…**",
+                                    ud_title,
                                     reply,
                                     u_start,
                                     fm,
                                 ),
                             )
                         else:
-                            reply_mid = getattr(reply, "id", None) if (reply is not None and not hasattr(reply, "query_id") and hasattr(reply, "chat")) else None
+                            reply_kw = _extract_reply_params(reply)
                             s = await pyro.send_video(
                                 chat_id=from_user_id,
                                 video=filepath,
-                                reply_to_message_id=reply_mid if isinstance(reply_mid, int) and reply_mid < 2_147_483_647 else None,
                                 thumb=final_thumb,
                                 caption=caption,
                                 duration=dur,
@@ -232,15 +310,45 @@ class Uploader:
                                 progress=self.progress_for_pyrogram,
                                 progress_args=(
                                     pyro,
-                                    f"**{conf.CAP_DECO} Uploading…**",
+                                    ud_title,
                                     reply,
                                     u_start,
                                     fm,
                                 ),
+                                **reply_kw,
                             )
                     decode(self.id, pop=True)
                     return s
                 except pyro_errors.BadRequest as exc:
+                    if _is_reply_id_invalid_error(exc):
+                        LOGS.warning(
+                            f"[uploader] Reply parent invalid ({exc}); falling back to unquoted send_video."
+                        )
+                        try:
+                            async with tg_gate.media_upload_slot():
+                                s = await pyro.send_video(
+                                    chat_id=from_user_id,
+                                    video=filepath,
+                                    thumb=final_thumb,
+                                    caption=caption,
+                                    duration=dur,
+                                    width=width,
+                                    height=height,
+                                    has_spoiler=spoiler_flag,
+                                    supports_streaming=True,
+                                    progress=self.progress_for_pyrogram,
+                                    progress_args=(
+                                        pyro,
+                                        ud_title,
+                                        reply,
+                                        u_start,
+                                        fm,
+                                    ),
+                                )
+                            decode(self.id, pop=True)
+                            return s
+                        except Exception as fallback_exc:
+                            exc = fallback_exc
                     self.upload_error = f"Telegram BadRequest: {exc}"
                     LOGS.error(f"[uploader] Telegram video upload rejected with BadRequest: {exc}")
                     decode(self.id, pop=True)

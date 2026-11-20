@@ -24,6 +24,7 @@ from bot.utils.ui_utils import render_transfer_card
 
 _cache_task: asyncio.Task | None = None
 _cache_dl_path: str | None = None
+_cache_stage_path: str | None = None
 _cache_target_qid = None
 _self_cached_qid = None
 _cache_run_token: str | None = None
@@ -102,14 +103,26 @@ async def get_files_from_torrent(hash, tag=None, qb=None):
     return file_list
 
 
+def _prefetch_stage_path(dl: str, target_qid, run_token: str) -> str:
+    """Build an isolated staging path under `<dl_dir>/.prefetch/` that never collides with foreground `.temp`."""
+    import hashlib
+
+    base_dir = os.path.dirname(os.path.abspath(dl)) or os.path.abspath("downloads")
+    pref_dir = os.path.join(base_dir, ".prefetch")
+    qid_hex = hashlib.sha1(str(target_qid or dl).encode("utf-8", errors="ignore")).hexdigest()[:12]
+    return os.path.join(pref_dir, f"{qid_hex}.{run_token[:8]}.part")
+
+
 def cancel_prefetch(target_qid=None, *, force: bool = False) -> bool:
     """Cancel an in-flight background prefetch task and remove orphaned cached artifacts.
 
     When `target_qid` is provided (and `force` is False), cancellation/cleanup only
     applies if the active prefetch belongs to that queue item, leaving multi-pass
     self-cache (`_self_cached_qid`) untouched unless `force=True` or `target_qid == _self_cached_qid`.
+    Never synchronously unlinks an active in-flight staging/.temp file while `_cache_task` is running
+    (so `wzgram`'s `handle_download` never hits `FileNotFoundError` and foreground `.temp` is never touched).
     """
-    global _cache_task, _cache_dl_path, _cache_target_qid, _cache_run_token, _self_cached_qid
+    global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _self_cached_qid
     if force or (target_qid is not None and _self_cached_qid == target_qid):
         _self_cached_qid = None
     matches = force or target_qid is None or _cache_target_qid == target_qid
@@ -118,16 +131,25 @@ def cancel_prefetch(target_qid=None, *, force: bool = False) -> bool:
 
     acted = False
     _cache_run_token = None
-    if _cache_task is not None and not _cache_task.done():
+    task_running = _cache_task is not None and not _cache_task.done()
+    if task_running:
         _cache_task.cancel()
         acted = True
     dl_path = _cache_dl_path
-    if dl_path and (force or target_qid is not None or _cache_target_qid is not None):
-        s_remove(dl_path, f"{dl_path}.temp")
-        acted = True
+    stage_path = _cache_stage_path
+    # Only unlink synchronously when the background task is already finished/absent;
+    # an in-flight task cleans up its own isolated staging path inside media_download_slot.
+    if not task_running:
+        if stage_path:
+            s_remove(stage_path, f"{stage_path}.temp")
+            acted = True
+        if dl_path and (force or target_qid is not None or _cache_target_qid is not None):
+            s_remove(dl_path, f"{dl_path}.temp")
+            acted = True
     _cache_task = None
     _cache_target_qid = None
     _cache_dl_path = None
+    _cache_stage_path = None
     if _self_cached_qid is None:
         _bot.cached = False
     return acted
@@ -143,10 +165,15 @@ def clear_self_cache(target_qid=None) -> None:
 
 
 async def download2(dl, file, message=None, e=None, target_qid=None):
-    global _cache_task, _cache_dl_path, _cache_target_qid, _cache_run_token
+    global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token
     run_token = uuid.uuid4().hex
+    stage_path = _prefetch_stage_path(dl, target_qid, run_token)
     try:
-        async def _run_download(my_token: str):
+        os.makedirs(os.path.dirname(stage_path), exist_ok=True)
+    except OSError:
+        stage_path = dl
+    try:
+        async def _run_download(my_token: str, my_stage: str):
             max_attempts = 2
             curr_attempt = 1
             try:
@@ -159,26 +186,35 @@ async def download2(dl, file, message=None, e=None, target_qid=None):
                             is_prefetch=True,
                             cancel_prefetch_cb=lambda qid=target_qid: cancel_prefetch(target_qid=qid),
                         ):
-                            dl_t0 = time.monotonic()
-                            dl_snap = tg_gate.media_gate.snapshot_aimd_counters()
-                            if not message:
-                                res = await pyro.download_media(
-                                    message=file,
-                                    file_name=dl,
-                                )
-                            else:
-                                ttt = time.time()
-                                media_type = str(message.media)
-                                if media_type == "MessageMediaType.DOCUMENT":
-                                    media_mssg = "Downloading a file…"
+                            try:
+                                dl_t0 = time.monotonic()
+                                dl_snap = tg_gate.media_gate.snapshot_aimd_counters()
+                                if not message:
+                                    res = await pyro.download_media(
+                                        message=file,
+                                        file_name=my_stage,
+                                    )
                                 else:
-                                    media_mssg = "Downloading a video…"
-                                res = await pyro.download_media(
-                                    message=message,
-                                    file_name=dl,
-                                    progress=progress_for_pyrogram,
-                                    progress_args=(pyro, media_mssg, e, ttt),
-                                )
+                                    ttt = time.time()
+                                    media_type = str(message.media)
+                                    if media_type == "MessageMediaType.DOCUMENT":
+                                        media_mssg = "Downloading a file…"
+                                    else:
+                                        media_mssg = "Downloading a video…"
+                                    res = await pyro.download_media(
+                                        message=message,
+                                        file_name=my_stage,
+                                        progress=progress_for_pyrogram,
+                                        progress_args=(pyro, media_mssg, e, ttt),
+                                    )
+                            except asyncio.CancelledError:
+                                # Clean our isolated staging file BEFORE releasing _dl_semaphore
+                                s_remove(my_stage, f"{my_stage}.temp")
+                                if not tg_gate.media_gate.has_foreground_download():
+                                    s_remove(f"{dl}.temp")
+                                if _cache_run_token == my_token:
+                                    _bot.cached = False
+                                raise
                         break
                     except pyro_errors.FloodWait as fw_err:
                         wait_sec = float(getattr(fw_err, "value", 1) or 1)
@@ -189,38 +225,56 @@ async def download2(dl, file, message=None, e=None, target_qid=None):
                         curr_attempt += 1
                         continue
                 dl_elapsed = time.monotonic() - dl_t0
-                target_path = res or dl
-                if target_path and os.path.isfile(target_path) and os.path.getsize(target_path) > 0:
+                actual_path = res or my_stage
+                if (
+                    _cache_run_token == my_token
+                    and actual_path
+                    and os.path.isfile(actual_path)
+                    and os.path.getsize(actual_path) > 0
+                ):
+                    final_path = dl
+                    if os.path.abspath(actual_path) != os.path.abspath(dl):
+                        os.makedirs(os.path.dirname(os.path.abspath(dl)) or ".", exist_ok=True)
+                        os.replace(actual_path, dl)
+                    else:
+                        final_path = actual_path
                     tg_gate.media_gate.log_download_complete(
-                        os.path.basename(target_path),
-                        os.path.getsize(target_path),
+                        os.path.basename(final_path),
+                        os.path.getsize(final_path),
                         dl_elapsed,
                         dl_snap,
                     )
                     if _cache_run_token == my_token:
                         _bot.cached = True
-                    return target_path
+                    return final_path
                 if _cache_run_token == my_token:
                     _bot.cached = False
-                s_remove(dl, f"{dl}.temp")
+                s_remove(my_stage, f"{my_stage}.temp")
+                if not tg_gate.media_gate.has_foreground_download():
+                    s_remove(f"{dl}.temp")
                 return None
             except asyncio.CancelledError:
                 if _cache_run_token == my_token:
                     _bot.cached = False
-                s_remove(dl, f"{dl}.temp")
+                s_remove(my_stage, f"{my_stage}.temp")
+                if not tg_gate.media_gate.has_foreground_download():
+                    s_remove(f"{dl}.temp")
                 raise
             except Exception as exc:
                 if _cache_run_token == my_token:
                     _bot.cached = False
-                s_remove(dl, f"{dl}.temp")
+                s_remove(my_stage, f"{my_stage}.temp")
+                if not tg_gate.media_gate.has_foreground_download():
+                    s_remove(f"{dl}.temp")
                 await logger(exc)
                 return None
 
         _cache_target_qid = target_qid
         _cache_dl_path = dl
+        _cache_stage_path = stage_path
         _cache_run_token = run_token
         _cache_task = track_background_task(
-            _run_download(run_token),
+            _run_download(run_token, stage_path),
             name=f"prefetch:{target_qid}",
         )
         return _cache_task
@@ -229,8 +283,9 @@ async def download2(dl, file, message=None, e=None, target_qid=None):
             _bot.cached = False
             _cache_target_qid = None
             _cache_dl_path = None
+            _cache_stage_path = None
             _cache_run_token = None
-        s_remove(dl, f"{dl}.temp")
+        s_remove(stage_path, f"{stage_path}.temp")
         await logger(exc)
         return None
 

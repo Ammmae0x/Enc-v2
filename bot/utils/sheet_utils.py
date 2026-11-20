@@ -233,19 +233,29 @@ def render_contact_sheet(
 
         ts, img_path = valid_items[idx]
         with Image.open(img_path) as im:
-            if ImageOps:
-                im = ImageOps.exif_transpose(im)
-            im = im.convert("RGBA")
-            if ImageOps:
-                fitted = ImageOps.contain(im, (tile_w, tile_h))
-            else:
-                im.thumbnail((tile_w, tile_h))
-                fitted = im
-            cell_bg = Image.new("RGBA", (tile_w, tile_h), (10, 11, 15, 255))
-            off_x = (tile_w - fitted.width) // 2
-            off_y = (tile_h - fitted.height) // 2
-            cell_bg.paste(fitted, (off_x, off_y))
-            canvas.paste(cell_bg, (x0, y0))
+            work_im = ImageOps.exif_transpose(im) if ImageOps else im
+            rgba_im = work_im.convert("RGBA")
+            fitted = None
+            cell_bg = None
+            try:
+                if ImageOps:
+                    fitted = ImageOps.contain(rgba_im, (tile_w, tile_h))
+                else:
+                    rgba_im.thumbnail((tile_w, tile_h))
+                    fitted = rgba_im
+                cell_bg = Image.new("RGBA", (tile_w, tile_h), (10, 11, 15, 255))
+                off_x = (tile_w - fitted.width) // 2
+                off_y = (tile_h - fitted.height) // 2
+                cell_bg.paste(fitted, (off_x, off_y))
+                canvas.paste(cell_bg, (x0, y0))
+            finally:
+                if cell_bg is not None:
+                    cell_bg.close()
+                if fitted is not None and fitted is not rgba_im:
+                    fitted.close()
+                rgba_im.close()
+                if work_im is not im:
+                    work_im.close()
 
         badge = format_timestamp(ts, duration or max(t for t, _ in valid_items))
         try:
@@ -261,10 +271,13 @@ def render_contact_sheet(
         badge_draw.rounded_rectangle([px1, py1, px2, py2], radius=5, fill=(0, 0, 0, 195))
         badge_draw.text((px1 + bx_pad, py1 + by_pad), badge, font=badge_font, fill=(255, 255, 255, 248))
 
-    canvas = Image.alpha_composite(canvas, badge_overlay)
+    composited = Image.alpha_composite(canvas, badge_overlay)
+    canvas.close()
+    badge_overlay.close()
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
     tmp_out = f"{out_path}.{uuid.uuid4().hex[:8]}.tmp"
-    final_img = canvas.convert("RGB")
+    final_img = composited.convert("RGB")
+    composited.close()
     try:
         if as_png:
             final_img.save(tmp_out, "PNG", optimize=True)
@@ -276,9 +289,13 @@ def render_contact_sheet(
                 scaled = final_img.resize(
                     (max(320, int(final_img.width * 0.8)), max(240, int(final_img.height * 0.8)))
                 )
-                scaled.save(tmp_out, "JPEG", quality=80, optimize=True)
+                try:
+                    scaled.save(tmp_out, "JPEG", quality=80, optimize=True)
+                finally:
+                    scaled.close()
         os.replace(tmp_out, out_path)
     finally:
+        final_img.close()
         if os.path.exists(tmp_out):
             try:
                 os.remove(tmp_out)
@@ -354,7 +371,7 @@ async def generate_contact_sheet(
 
 
 def format_sheet_caption(filename: str, opts: SheetOptions, meta: dict[str, Any]) -> str:
-    """Build concise HTML caption accompanying uploaded contact sheets."""
+    """Build concise HTML caption accompanying uploaded contact sheets (clamped <= 1024 chars)."""
     res = (
         f"{int(meta.get('width') or 0)}x{int(meta.get('height') or 0)}"
         if meta.get("width") and meta.get("height")
@@ -363,12 +380,18 @@ def format_sheet_caption(filename: str, opts: SheetOptions, meta: dict[str, Any]
     codec = (meta.get("vcodec") or "video").upper()
     dur = format_hms(float(meta.get("duration") or 0.0))
     size_str = hbs(int(meta.get("size_bytes") or 0)) if meta.get("size_bytes") else "-"
-    return (
+    fname_clean = str(filename or "video")
+    if len(fname_clean) > 240:
+        fname_clean = fname_clean[:239] + "…"
+    cap = (
         f"<b>🖼 Contact Sheet ({opts.rows}x{opts.cols})</b>\n"
-        f"<code>{html_escape(filename)}</code>\n"
+        f"<code>{html_escape(fname_clean)}</code>\n"
         f"• <code>{html_escape(res)}</code> | <code>{html_escape(codec)}</code> | "
         f"<code>{html_escape(size_str)}</code> | <code>{html_escape(dur)}</code>"
     )
+    if len(cap) > 1024:
+        cap = cap[:1020].rstrip() + "…"
+    return cap
 
 
 async def upload_contact_sheet(

@@ -181,6 +181,13 @@ if conf.DATABASE_URL:
     load_db(filterdb, "presets", ".presets.json")
     load_db(filterdb, "window", ".window.txt")
     load_db(filterdb, "settings", ".settings.json")
+    load_db(filterdb, "watermark", ".watermark.json")
+    try:
+        from bot.utils.watermark_utils import restore_watermark_image_if_needed
+
+        restore_watermark_image_if_needed()
+    except Exception as _wm_rest_exc:
+        LOGS.debug(f"[watermark] Boot image restore skipped: {_wm_rest_exc}")
     other_ff = [
         ("ffmpeg2", ffmpeg_file2),
         ("ffmpeg3", ffmpeg_file3),

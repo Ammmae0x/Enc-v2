@@ -99,42 +99,12 @@ async def on_termination(exit_process: bool = True):
     if _terminating:
         return
     _terminating = True
-    try:
-        dead_msg = f"**I'm {enquip2()} {enmoji2()}**"
-        if conf.LOG_CHANNEL:
-            await asyncio.wait_for(
-                tg_gate.execute(
-                    tele.send_message,
-                    conf.LOG_CHANNEL,
-                    dead_msg,
-                    max_retries=1,
-                    max_wait=3.0,
-                    raise_on_flood=False,
-                ),
-                timeout=5.0,
-            )
-        else:
-            for i in conf.OWNER.split():
-                try:
-                    await asyncio.wait_for(
-                        tg_gate.execute(
-                            tele.send_message,
-                            int(i),
-                            dead_msg,
-                            max_retries=1,
-                            max_wait=3.0,
-                            raise_on_flood=False,
-                        ),
-                        timeout=3.0,
-                    )
-                except Exception:
-                    pass
-    except Exception:
-        pass
+    _bot.shutting_down = True
 
+    # Phase 1 (<=2.8s): stop active encoders in parallel + cancel prefetch & schedulers
     try:
         try:
-            await kill_all_active_encoders()
+            await asyncio.wait_for(kill_all_active_encoders(grace_timeout=2.5), timeout=2.8)
         except Exception as exc:
             LOGS.warning(f"[shutdown] Error stopping active encoders: {exc}")
 
@@ -143,43 +113,120 @@ async def on_termination(exit_process: bool = True):
         except Exception as exc:
             LOGS.warning(f"[shutdown] Error cancelling prefetch: {exc}")
 
-        try:
-            if getattr(scheduler, "running", False):
-                scheduler.shutdown(wait=False)
-        except Exception as exc:
-            LOGS.warning(f"[shutdown] Error stopping scheduler: {exc}")
+        for sched_name, sched_obj in (("scheduler", scheduler), ("window_scheduler", window_scheduler)):
+            try:
+                if getattr(sched_obj, "running", False):
+                    sched_obj.shutdown(wait=False)
+            except Exception as exc:
+                LOGS.warning(f"[shutdown] Error stopping {sched_name}: {exc}")
+
+        # Phase 2 (<=2.0s): flush persistent queue, batches, and settings store
+        async def _flush_state():
+            from bot.utils.db_utils import save2db
+            from bot.workers.handlers.settings import save_settings_store
+
+            try:
+                save_settings_store()
+            except Exception as exc:
+                LOGS.warning(f"[shutdown] Error saving settings store: {exc}")
+            await asyncio.gather(
+                save2db("queue"),
+                save2db("batches"),
+                return_exceptions=True,
+            )
 
         try:
-            if getattr(window_scheduler, "running", False):
-                window_scheduler.shutdown(wait=False)
+            await asyncio.wait_for(_flush_state(), timeout=2.0)
         except Exception as exc:
-            LOGS.warning(f"[shutdown] Error stopping window_scheduler: {exc}")
+            LOGS.warning(f"[shutdown] Timed out or failed flushing DB state: {exc}")
 
+        # Phase 3 (<=1.5s): cancel remaining background tasks
         try:
-            await cancel_background_tasks(timeout=3.0)
+            await cancel_background_tasks(timeout=1.5)
         except asyncio.CancelledError:
             pass
         except Exception as exc:
             LOGS.warning(f"[shutdown] Error draining background tasks: {exc}")
     finally:
-        for client_name, client_obj in (("pyro", pyro), ("tele", tele)):
+        # Phase 4 (<=1.5s): send goodbye + stop pyro/tele/HTTP pool concurrently
+        async def _send_goodbye():
+            dead_msg = f"**I'm {enquip2()} {enmoji2()}**"
+            if conf.LOG_CHANNEL:
+                await tg_gate.execute(
+                    tele.send_message,
+                    conf.LOG_CHANNEL,
+                    dead_msg,
+                    max_retries=1,
+                    max_wait=1.0,
+                    raise_on_flood=False,
+                )
+            else:
+                targets = []
+                for i in conf.OWNER.split():
+                    try:
+                        targets.append(
+                            tg_gate.execute(
+                                tele.send_message,
+                                int(i),
+                                dead_msg,
+                                max_retries=1,
+                                max_wait=1.0,
+                                raise_on_flood=False,
+                            )
+                        )
+                    except Exception:
+                        pass
+                if targets:
+                    await asyncio.gather(*targets, return_exceptions=True)
+
+        async def _stop_client(client_name, client_obj):
             try:
                 stop_fn = getattr(client_obj, "stop", None) or getattr(client_obj, "disconnect", None)
                 if callable(stop_fn):
                     res = stop_fn()
                     if asyncio.iscoroutine(res):
-                        await asyncio.wait_for(res, timeout=3.0)
+                        await res
             except asyncio.CancelledError:
                 pass
             except Exception as exc:
                 LOGS.debug(f"[shutdown] Error stopping {client_name}: {exc}")
 
+        async def _close_http_pool():
+            try:
+                from bot.utils.http_pool import close_http_session
+
+                await close_http_session()
+            except ImportError:
+                pass
+            except Exception as exc:
+                LOGS.debug(f"[shutdown] Error closing HTTP pool: {exc}")
+
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(
+                    _send_goodbye(),
+                    _stop_client("pyro", pyro),
+                    _stop_client("tele", tele),
+                    _close_http_pool(),
+                    return_exceptions=True,
+                ),
+                timeout=1.5,
+            )
+        except Exception:
+            pass
+
         if exit_process:
-            sys.exit(0)
+            try:
+                loop = asyncio.get_running_loop()
+                loop.call_soon(loop.stop)
+            except RuntimeError:
+                sys.exit(0)
 
 
 async def something():
     while True:
+        if getattr(_bot, "shutting_down", False):
+            break
         try:
             from bot.utils.tg_gate import tg_gate
             rem = max(tg_gate.get_flood_wait_remaining(), tg_gate.get_flood_wait_remaining(method="send"))

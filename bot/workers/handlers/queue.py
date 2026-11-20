@@ -206,9 +206,13 @@ async def listqueue(event, args, client, deletable=True):
     if not event2:
         return
     await queue_status(event2)
-    await asyncio.sleep(2)
+    await asyncio.sleep(0.5)
+    from bot.utils import queue_utils as _qu
 
-    while True:
+    _qu.PAGE_NO = 1
+    _qu.STATUS_START = 1
+
+    for _attempt in range(3):
         try:
             _ev2_cid = getattr(getattr(event2, "chat", None), "id", None) or getattr(event2, "chat_id", None)
             _ev2_mid = getattr(event2, "id", None)
@@ -226,15 +230,16 @@ async def listqueue(event, args, client, deletable=True):
                 event2,
                 msg,
                 buttons=button,
-                min_interval=conf.TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL,
-                priority=tg_gate.PRIORITY_LOW,
+                force=True,
+                min_interval=0.0,
+                priority=tg_gate.PRIORITY_P2_NORMAL,
                 parse_mode="html",
                 disable_preview=True,
             )
-            await asyncio.sleep(15)
+            await asyncio.sleep(0)
+            break
         except errors.rpcerrorlist.MessageNotModifiedError:
-            await asyncio.sleep(15)
-            continue
+            break
         except (errors.FloodWaitError, pyro_errors.FloodWait) as e:
             wait_s = getattr(e, "seconds", None)
             if wait_s is None:
@@ -1900,4 +1905,3 @@ async def queue_dry_run_preview(event, args=None, client=None):
     )
     footer = "\n<i>Use /name, /filter, or /setrename to tweak naming before encoding starts.</i>"
     return await reply_message(event, header + body + footer, quote=True, parse_mode="html")
-

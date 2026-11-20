@@ -88,8 +88,11 @@ def _schedule_card_refresh(enc: Any) -> None:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    if hasattr(enc, "refresh_progress_card"):
-        loop.create_task(enc.refresh_progress_card())
+    fn = getattr(enc, "refresh_progress_card", None)
+    if callable(fn):
+        coro = fn()
+        if asyncio.iscoroutine(coro):
+            loop.create_task(coro)
 
 
 def apply_window_state(*, active: bool) -> dict[str, Any]:
@@ -112,7 +115,11 @@ def apply_window_state(*, active: bool) -> dict[str, Any]:
         if not _window_pause_token or not has_active_pause_lease(WINDOW_PAUSE_STATUS):
             _window_pause_token = acquire_pause_lease(WINDOW_PAUSE_STATUS)
         for enc in get_all_active_encoders():
-            if not getattr(enc, "_is_paused", False) and enc.pause():
+            if getattr(enc, "_is_paused", False):
+                # Record window ownership if already paused by disk guard so disk-resume cannot escape closed window
+                if getattr(enc, "_paused_by_disk", False) is True:
+                    enc._paused_by_window = True
+            elif enc.pause():
                 enc._paused_by_window = True
                 touched += 1
                 _schedule_card_refresh(enc)
@@ -140,8 +147,15 @@ def reconcile_encode_window(*, now: Optional[datetime] = None) -> Optional[dict[
     tz = get_display_tz()
     expected_open = is_within_window(now or datetime.now(tz), start_hm, end_hm)
     cur_active = bool(cfg.get("active"))
+    has_unpaused_encoder = False
+    if not expected_open:
+        from bot.workers.encoders.encode import get_all_active_encoders
+
+        has_unpaused_encoder = any(
+            not getattr(enc, "_is_paused", False) for enc in get_all_active_encoders()
+        )
     if expected_open != cur_active or (
-        not expected_open and not has_active_pause_lease(WINDOW_PAUSE_STATUS)
+        not expected_open and (not has_active_pause_lease(WINDOW_PAUSE_STATUS) or has_unpaused_encoder)
     ):
         return apply_window_state(active=expected_open)
     return None

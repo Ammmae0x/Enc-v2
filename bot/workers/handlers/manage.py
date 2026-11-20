@@ -523,6 +523,10 @@ async def change(event, args, client):
             do_check = True
             args = args[len("--check "):].strip()
 
+        from bot.workers.encoders.encode import sanitize_ffmpeg_template
+
+        args = sanitize_ffmpeg_template(args)
+
         if do_check:
             from bot.utils.preset_utils import validate_ffmpeg_template
 
@@ -778,33 +782,45 @@ async def discap(event, args, client):
 
     arg1, arg2 = args.split(maxsplit=1)
     if arg1.casefold() in ("bloat_guard", "bloat"):
+        from bot.workers.handlers.settings import save_settings_store
+
         if arg2.casefold() in ("on", "enable", "true"):
             _bot.bloat_guard = True
+            save_settings_store()
             ratio = float(getattr(_bot, "max_output_ratio", getattr(conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98)
             reply = f"**Successfully enabled Size-Bloat Guard** (ratio threshold `{ratio:.2f}x`)."
         elif arg2.casefold() in ("off", "disable", "false"):
             _bot.bloat_guard = False
+            save_settings_store()
             reply = "**Successfully disabled Size-Bloat Guard.**"
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
         return await msg_sleep_delete(event, reply, time=20, del_rep=True)
     if arg1.casefold() in ("smart_remux", "remux"):
+        from bot.workers.handlers.settings import save_settings_store
+
         if arg2.casefold() in ("on", "enable", "true"):
             _bot.smart_remux = True
+            save_settings_store()
             reply = "**Successfully enabled Smart Remux (opt-in when codec matches).**"
         elif arg2.casefold() in ("off", "disable", "false"):
             _bot.smart_remux = False
+            save_settings_store()
             reply = "**Successfully disabled Smart Remux.**"
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
         return await msg_sleep_delete(event, reply, time=20, del_rep=True)
 
     if arg1.casefold() in ("hw_fallback", "fallback"):
+        from bot.workers.handlers.settings import save_settings_store
+
         if arg2.casefold() in ("on", "enable", "true"):
             _bot.hw_sw_fallback = True
+            save_settings_store()
             reply = "**Successfully enabled HW-to-SW encoder auto-fallback.**"
         elif arg2.casefold() in ("off", "disable", "false"):
             _bot.hw_sw_fallback = False
+            save_settings_store()
             reply = "**Successfully disabled HW-to-SW encoder auto-fallback.**"
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
@@ -1129,6 +1145,8 @@ async def pause(event, args, client):
                 reply = "**Pause Status:** `Bot is not paused.`"
             return await event.reply(reply)
         elif args.casefold() in ("disable", "off"):
+            from bot.workers.auto.schedule import WINDOW_PAUSE_STATUS
+
             if 0 in _bot.paused:
                 entime.stop_timer()
                 reply = "**Pausing Cancelled**"
@@ -1138,6 +1156,11 @@ async def pause(event, args, client):
                 else:
                     _bot.paused[:] = [x for x in _bot.paused if x != dl_pause]
                     reply = "**Cleared stale internal download pause (`dl_pause`).**"
+            elif WINDOW_PAUSE_STATUS in _bot.paused:
+                reply = (
+                    "**Bot is paused by the scheduled `/window` pause.**\n"
+                    "Use `/window off` to disable the active schedule window."
+                )
             else:
                 reply = "**Bot was not paused**"
             return await event.reply(reply)
@@ -1704,12 +1727,15 @@ async def preset_cmd(event, args, client):
             sub_p = cmd_txt.split(maxsplit=1)
             name = sub_p[0] if sub_p else ""
             cmd_txt = sub_p[1].strip() if len(sub_p) > 1 else ""
-        elif cmd_txt.startswith("--check "):
+        elif cmd_txt == "--check" or cmd_txt.startswith("--check "):
             do_check = True
-            cmd_txt = cmd_txt[len("--check "):].strip()
+            cmd_txt = cmd_txt[len("--check"):].strip()
         if not cmd_txt and getattr(event, "is_reply", False):
             rep = await event.get_reply_message()
             cmd_txt = (getattr(rep, "text", None) or getattr(rep, "raw_text", None) or "").strip()
+        from bot.workers.encoders.encode import sanitize_ffmpeg_template
+
+        cmd_txt = sanitize_ffmpeg_template(cmd_txt)
         if do_check:
             from bot.utils.preset_utils import validate_ffmpeg_template
 

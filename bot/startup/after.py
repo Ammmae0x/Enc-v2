@@ -274,6 +274,41 @@ async def something():
             await asyncio.sleep(5)
 
 
+async def register_bot_commands(
+    pyro_client,
+    *,
+    timeout: float = 10.0,
+) -> bool:
+    """Auto-register all bot commands with Telegram via `set_bot_commands`.
+
+    Non-fatal: any timeout, FloodWait, or transient Telegram error is logged
+    as WARNING and swallowed so bot startup can never be blocked or crashed.
+    """
+    if pyro_client is None or not callable(getattr(pyro_client, "set_bot_commands", None)):
+        LOGS.warning("[BotCommands] Skipping command registration: invalid pyro client")
+        return False
+    if getattr(pyro_client, "is_connected", True) in (False, None):
+        LOGS.debug("[BotCommands] Skipping command registration: pyro client is not connected")
+        return False
+    try:
+        try:
+            from wzgram.types import BotCommand
+        except ImportError:
+            from pyrogram.types import BotCommand
+
+        from bot.utils.bot_commands import build_bot_commands
+
+        suffix = (getattr(conf, "CMD_SUFFIX", "") or "").strip()
+        pairs = build_bot_commands(suffix=suffix)
+        commands = [BotCommand(command=cmd, description=desc) for cmd, desc in pairs]
+        await asyncio.wait_for(pyro_client.set_bot_commands(commands), timeout=timeout)
+        LOGS.info(f"[BotCommands] Registered {len(commands)} commands with Telegram")
+        return True
+    except Exception as exc:
+        LOGS.warning(f"[BotCommands] Failed to register commands with Telegram: {exc}")
+        return False
+
+
 async def on_startup():
     try:
         from bot.workers.handlers.e_callbacks import log_callback_registry
@@ -304,6 +339,7 @@ async def on_startup():
         else:
             await asyncio.sleep(1)
             await onstart()
+        await register_bot_commands(pyro)
         await entime.start()
         ejob.reset(force=True)
         await asyncio.sleep(30)

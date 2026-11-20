@@ -314,7 +314,7 @@ DATABASE_URL=mongodb+srv://user:pass@cluster.mongodb.net
 
 ## Commands
 
-All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_SUFFIX` is configured, append the suffix to every command name. Commands marked **`@pyro`** are registered on the Pyrogram/wzgram client handler.
+All commands accept `-h` / `--help` for built-in flag documentation, and the full command menu is auto-registered with Telegram on startup via `set_bot_commands` from `bot/utils/bot_commands.py`. When `CMD_SUFFIX` is configured, append the suffix to every command name. Commands marked **`@pyro`** are registered on the Pyrogram/wzgram client handler.
 
 ### Queue & Encode
 
@@ -402,9 +402,11 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | `/start` | `/help` | Start bot overview and interactive help/commands panel |
 | `/ping` | — | Measure bot response latency |
 | `/status` | — | View CPU, RAM, disk, swap, network, uptime, git commit & Queue Total ETA |
+| `/health` | — | Live container cgroup RAM/vCPU, AIMD, Upload Worker & queue health dashboard |
 | `/disk` | — | Interactive workspace disk usage breakdown & safe temp / idle cleanup |
 | `/quiet` | — | Toggle Quiet Mode & 60s pinned live dashboard (`on`/`off`/`status`/`dashboard on\|off`) |
 | `/window` | — | Schedule daily Cairo-time active encode window (`HH:MM-HH:MM`, `off`, `status`) |
+| `/digest` | — | Schedule daily Cairo-time 24h encode summary digest (`HH:MM`, `now`, `off`, `status`) |
 | `/v` | — | Manage filename versioning tags (`v2`, `v3`, etc.) |
 | `/groupenc` | — | Toggle encoding & thumbnail saving inside groups |
 | `/permit` | — | Grant temporary bot access to user or chat |
@@ -413,6 +415,92 @@ All commands accept `-h` / `--help` for built-in flag documentation. When `CMD_S
 | `/restart` | — | Clean workers and restart bot process safely |
 | `/update` | (`@pyro`) | Pull latest git updates and restart bot |
 | `/nuke` | — | Force-terminate bot, torrents, and temp directories (60s confirm unless `-y` / `--force`) |
+
+### `@BotFather` Command List (Auto-Registered on Startup)
+
+All 79 commands below are automatically registered with Telegram on startup via `set_bot_commands` (sourced from `BOT_COMMANDS` in `bot/utils/bot_commands.py`), so manual `@BotFather` `/setcommands` pasting is no longer needed:
+
+```text
+start - Start bot and open interactive help menu
+help - Show help and command reference
+ping - Check bot latency and responsiveness
+status - Show server CPU, RAM, disk, uptime, and queue ETA
+health - Show live container cgroup, AIMD, and pipeline health
+queue - View, edit, promote, or dry-run the encode queue
+add - Re-add replied media or leech command to queue
+leech - Queue direct HTTP or torrent URL via Aria2
+qbleech - Queue magnet or torrent via qBittorrent
+select - Select files from an active batch preview
+list - List files and indices inside a magnet or torrent
+top - Promote queued job index to run next
+sortq - Sort pending queue by size, duration, name, or series
+move - Move a pending queue item to another slot
+qfilter - Filter large queues with one-tap bulk actions
+qbulk - Run atomic bulk queue edits with 10m undo
+qundo - Revert the last bulk queue edit within 10 minutes
+qexport - Export UTF-8 JSON backup of queue and config
+qimport - Restore JSON queue backup (merge or replace)
+batch - View or live-preview queued batches
+pause - Pause or unpause encoding globally
+cancel - Cancel active encode or download safely
+failed - Inspect, retry, or clear failed encode jobs
+clear - Remove queue index, range, or all with backup
+clean - Stop active encodes and wipe workspace files
+sample - Generate multi-clip highlight sample montage
+sheet - Generate tiled thumbnail contact sheet
+crftest - Benchmark CRF values with projected output sizes
+norm - Normalize audio with EBU R128 2-pass loudnorm
+hardsub - Burn embedded or external SRT/ASS subtitles
+compare - Run SSIM/PSNR/VMAF and 2x2 zoomed visual compare
+trim - Cut a time range or chapter from a video
+split - Split video by minutes or chapters
+tracks - Inspect or toggle streams and auto-track rules
+diff - Show before and after technical diff of an encode
+history - View completed encode ledger, stats, and charts
+download - Download replied file or link to workspace
+upload - Upload local file, folder, or URL to Telegram
+rename - Download, parse or rename, and re-upload video
+mux - Remux or encode replied video with custom flags
+mediainfo - Generate Telegraph MediaInfo report
+forward - Forward replied message to forward channel
+settings - Open interactive live settings panel and JSON sync
+preset - Switch, save, or delete named encoding presets
+autorule - Manage declarative auto-routing rules for media
+capfmt - Configure rich non-eval caption templates
+cleanname - Toggle smart spam and codec filename cleaner
+testcmd - Dry-run validate FFmpeg command on synthetic clip
+spoiler - Toggle Spoiler Privacy Mode across uploads
+wm - Configure optional text or PNG watermark overlay
+get - Show active FFmpeg encoding command
+set - Set custom FFmpeg encoding command
+reset - Reset active FFmpeg command to default
+mget - View active post-encode mux arguments
+mset - Set or reset post-encode mux arguments
+setrename - Configure custom filename rename template
+name - Add anime title replacement rule
+vname - View anime title replacement rules
+delname - Delete an anime title replacement rule
+filter - Set global filename remove and tag filters
+vfilter - View active global filename filters
+delfilter - Delete global filename filters
+parse - Toggle AniList, caption, smart remux, and guards
+showthumb - Display saved thumbnails
+rss - Subscribe, list, edit, fetch, or delete RSS feeds
+anime - Fetch anime metadata from AniList
+airing - Get anime episode airing schedule
+disk - View workspace disk usage and run safe cleanup
+quiet - Toggle Quiet Mode and 60s pinned live dashboard
+window - Schedule daily active encode window
+digest - Schedule or send 24h encode summary digest
+v - Toggle v2, v3, or v4 release tag on filenames
+groupenc - Toggle auto-encoding and thumbnails in groups
+permit - Grant temporary user or chat access
+unpermit - Revoke temporary user or chat access
+logs - Fetch Logs.txt, live error ring, or filtered logs
+restart - Clean workers and restart bot safely
+update - Pull latest git updates and restart bot
+nuke - Force-stop bot, torrents, and temp directories
+```
 
 ## TurboViPlay Configuration Details
 

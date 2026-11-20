@@ -8,6 +8,7 @@ import psutil
 from bot import Button, asyncio, botStartTime, dt, pyro, tele, version_file
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
+from bot.utils.bot_commands import specs_for_category
 from bot.utils.bot_utils import add_temp_user, get_readable_file_size, rm_temp_user, sync_to_async
 from bot.utils.bot_utils import time_formatter as tf
 from bot.utils.callback_protocol import extract_callback_identity, register_nav_panel_owner
@@ -408,6 +409,53 @@ async def temp_auth(event, args, client):
     )
 
 
+_ICOMMANDS_TAB_HEADERS: dict[str, tuple[str, str]] = {
+    "queue": ("🎬 Queue &amp; Encode Commands", "🎬 Queue &amp; Encode"),
+    "media": ("✂️ Media Utility &amp; File Commands", "✂️ Media Tools"),
+    "config": ("⚙️ Presets, Filters &amp; Automation Commands", "⚙️ Presets &amp; Automation"),
+    "admin": ("📡 RSS, Anime &amp; Admin Commands", "📡 RSS &amp; Admin"),
+}
+
+
+def _render_icommands_section(category: str, suffix_escaped: str) -> str:
+    header, _ = _ICOMMANDS_TAB_HEADERS[category]
+    lines = [f"<b>{header}</b>", ""]
+    for spec in specs_for_category(category):
+        alias_part = ""
+        if spec.aliases:
+            alias_tags = ", ".join(
+                f"<code>/{html_escape(alias)}{suffix_escaped}</code>"
+                for alias in spec.aliases
+            )
+            alias_part = f" ({alias_tags})"
+        desc_html = (
+            spec.detail_html
+            if spec.detail_html is not None
+            else html_escape(spec.description)
+        )
+        lines.append(
+            f"• <code>/{html_escape(spec.command)}{suffix_escaped}</code>{alias_part} — {desc_html}"
+        )
+    return "\n".join(lines)
+
+
+def _render_icommands_all(suffix_escaped: str) -> str:
+    blocks = ["<b>📋 All Commands (Categorized)</b>"]
+    for category in ("queue", "media", "config", "admin"):
+        _, short_label = _ICOMMANDS_TAB_HEADERS[category]
+        entries: list[str] = []
+        for spec in specs_for_category(category):
+            item = f"<code>{html_escape(spec.command)}{suffix_escaped}</code>"
+            notes: list[str] = [f"<code>{html_escape(a)}</code>" for a in spec.aliases]
+            if spec.all_note:
+                notes.append(f"<code>{html_escape(spec.all_note)}</code>")
+            if notes:
+                item += f" ({', '.join(notes)})"
+            entries.append(item)
+        blocks.append(f"<b>{short_label}:</b>\n{', '.join(entries)}")
+    return "\n\n".join(blocks)
+
+
 def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, list[list[Any]]]:
     """Render categorized interactive command reference page and 2D tab buttons."""
     s = html_escape(suffix or "")
@@ -420,95 +468,10 @@ def build_icommands_view(tab: str = "queue", suffix: str = "") -> tuple[str, lis
         "Prefixes <code>/</code> and <code>!</code> work on list/download/queue/top.</i>"
     )
 
-    sections = {
-        "queue": (
-            "<b>🎬 Queue &amp; Encode Commands</b>\n\n"
-            f"• <code>/add{s}</code> (<code>/releech{s}</code>) — Re-add replied video/command (supports <code>-pre</code>, <code>-target</code>, <code>-pri</code>, <code>-tonemap</code>, <code>-autocrop</code>, <code>-norm</code>, <code>-hardsub</code>, <code>-spoiler</code>, <code>-wm</code>)\n"
-            f"• <code>/leech{s}</code> (<code>/l{s}</code>) — Queue direct HTTP or torrent URL\n"
-            f"• <code>/qbleech{s}</code> (<code>/ql{s}</code>) — Queue magnet/torrent via qBittorrent\n"
-            f"• <code>/select{s}</code> (<code>/s{s}</code>) — Pick files from active batch preview\n"
-            f"• <code>/list{s}</code> — List files inside a torrent/magnet\n"
-            f"• <code>/queue{s}</code> — View, edit (<code>-e</code>), promote (<code>-f</code>), parse (<code>-p</code>), or dry-run (<code>-dry</code>)\n"
-            f"• <code>/top{s}</code> — Promote queued job index to run next\n"
-            f"• <code>/sortq{s}</code> / <code>/move{s}</code> — Sort (<code>size|dur|name|series</code>) or move pending slots\n"
-            f"• <code>/qfilter{s}</code> / <code>/qbulk{s}</code> / <code>/qundo{s}</code> — Query, bulk-mutate, and 1-step undo large queues\n"
-            f"• <code>/qexport{s}</code> / <code>/qimport{s}</code> — Portable UTF-8 JSON backup &amp; restore (<code>merge|replace</code>)\n"
-            f"• <code>/batch{s}</code> (<code>/gb{s}</code>) — View or live-preview queued batches\n"
-            f"• <code>/pause{s}</code> (<code>/lock{s}</code>) — Pause/unpause bot encoding &amp; timer\n"
-            f"• <code>/cancel{s}</code> (<code>/skip{s}</code>) — Cancel active Stage 2 encode/download (keeps Stage 3 upload safe)\n"
-            f"• <code>/failed{s}</code> — Persistent dead-letter queue (Retry Transient / Clear Permanent)\n"
-            f"• <code>/clear{s}</code> — Remove job index/range or <code>all</code> (auto pre-clear backup; confirms unless <code>-y</code>)\n"
-            f"• <code>/clean{s}</code> (<code>/cancelall{s}</code>) — Stop active encodes &amp; wipe workspace (confirms unless <code>-y</code>)"
-        ),
-        "media": (
-            "<b>✂️ Media Utility &amp; File Commands</b>\n\n"
-            f"• <code>/sample{s}</code> (<code>/highlights{s}</code>, <code>/hl{s}</code>) — Multi-clip highlight montage\n"
-            f"• <code>/sheet{s}</code> — Contact sheet thumbnail grid (<code>4x4</code>, <code>-doc</code>, <code>-auto</code>)\n"
-            f"• <code>/crftest{s}</code> — Multi-point CRF sample benchmark &amp; size projector\n"
-            f"• <code>/norm{s}</code> — EBU R128 2-pass linear audio normalization (fast video copy)\n"
-            f"• <code>/hardsub{s}</code> — Burn embedded (<code>[idx|lang]</code>) or external <code>.srt/.ass</code> subtitles with MKV fonts\n"
-            f"• <code>/compare{s}</code> — 3×4s SSIM/PSNR/VMAF + 2×2 zoomed 1:1 crop visual comparison\n"
-            f"• <code>/trim{s}</code> — Cut time range or <code>-ch</code> chapter (<code>-enc</code> optional)\n"
-            f"• <code>/split{s}</code> — Split video by <code>-m</code> minutes or <code>-ch</code> chapters\n"
-            f"• <code>/tracks{s}</code> — Interactive stream picker, remux, or declarative <code>/tracks rule</code> auto-selector\n"
-            f"• <code>/diff{s}</code> — Show Before → After technical diff of the latest (or Nth recent) encode\n"
-            f"• <code>/history{s}</code> (<code>/estats{s}</code>) — Completed encode ledger, <code>stats [7d|30d|all]</code> &amp; charts\n"
-            f"• <code>/download{s}</code> (<code>/dl{s}</code>) — Download file or link to workspace\n"
-            f"• <code>/upload{s}</code> (<code>/ul{s}</code>) — Upload local file/folder or URL\n"
-            f"• <code>/rename{s}</code> (<code>/rn{s}</code>) — Download, parse/rename &amp; upload\n"
-            f"• <code>/mux{s}</code> — Remux/encode replied video with custom flags\n"
-            f"• <code>/mediainfo{s}</code> (<code>/m{s}</code>) — Generate Telegraph MediaInfo report\n"
-            f"• <code>/forward{s}</code> (<code>/fforward{s}</code>) — Forward replied message to <code>FCHANNEL</code>"
-        ),
-        "config": (
-            "<b>⚙️ Presets, Filters &amp; Automation Commands</b>\n\n"
-            f"• <code>/settings{s}</code> — Interactive v2 Control Panel (Pipeline, Media, Uploads, Guards, Perf) + <code>export</code>/<code>import</code>\n"
-            f"• <code>/preset{s}</code> — Interactive named encoding preset switcher (<code>--check</code>, <code>-pre &lt;name&gt;</code>)\n"
-            f"• <code>/autorule{s}</code> — Declarative auto-router (<code>list|add|del|test</code>: chat/re/size/height/dur → actions)\n"
-            f"• <code>/capfmt{s}</code> — Rich non-eval caption template engine (<code>show|set|reset|test</code>)\n"
-            f"• <code>/cleanname{s}</code> — Toggle smart filename cleaner (<code>on|off</code>: strips spam domains/old codec tags)\n"
-            f"• <code>/testcmd{s}</code> — Dry-run validate an FFmpeg command against a 0.5s synthetic clip\n"
-            f"• <code>/spoiler{s}</code> — Toggle Spoiler Privacy Mode across videos, galleries, sheets &amp; samples (or <code>-spoiler</code>)\n"
-            f"• <code>/wm{s}</code> — Configure optional text/PNG watermark overlay (<code>text|set|pos|opacity|on|off</code>, or <code>-wm</code>)\n"
-            f"• <code>/get{s}</code> / <code>/set{s}</code> / <code>/reset{s}</code> — View, set (<code>--check</code>), or reset active <code>ffmpeg</code> params (<code>-2</code>..<code>-4</code>)\n"
-            f"• <code>/mget{s}</code> / <code>/mset{s}</code> — View, set, or reset (<code>reset</code>) default post-encode mux args\n"
-            f"• <code>/setrename{s}</code> — Set/check/delete custom rename template\n"
-            f"• <code>/name{s}</code> / <code>/vname{s}</code> / <code>/delname{s}</code> — Manage anime name replacement rules\n"
-            f"• <code>/filter{s}</code> / <code>/vfilter{s}</code> / <code>/delfilter{s}</code> — Manage filename &amp; tag filters\n"
-            f"• <code>/parse{s}</code> — Toggle <code>anilist</code>, <code>caption</code>, <code>smart_remux</code>, <code>hw_fallback</code>, <code>bloat_guard</code>\n"
-            f"• <code>/showthumb{s}</code> — Display saved thumbnails (send photo to save)"
-        ),
-        "admin": (
-            "<b>📡 RSS, Anime &amp; Admin Commands</b>\n\n"
-            f"• <code>/rss{s}</code> — Subscribe (<code>-s</code>), list (<code>-l</code>), edit (<code>-e</code>), fetch (<code>-g</code>), delete (<code>-d</code>)\n"
-            f"• <code>/anime{s}</code> — Fetch anime metadata from AniList (<code>-m</code> for MAL ID)\n"
-            f"• <code>/airing{s}</code> — Get anime episode airing schedule\n"
-            f"• <code>/start{s}</code> / <code>/help{s}</code> — Start screen &amp; interactive help menu\n"
-            f"• <code>/ping{s}</code> — Check bot latency &amp; responsiveness\n"
-            f"• <code>/status{s}</code> — Server CPU, RAM, disk, uptime &amp; queue total ETA\n"
-            f"• <code>/health{s}</code> — Live container cgroup RAM/vCPU, AIMD, Upload Worker &amp; queue health card\n"
-            f"• <code>/disk{s}</code> — Workspace disk usage &amp; safe temp/idle cleanup\n"
-            f"• <code>/quiet{s}</code> — Toggle Quiet Mode, 60s pinned dashboard &amp; 25-job milestone digests\n"
-            f"• <code>/window{s}</code> — Schedule daily Cairo-time encode window (<code>HH:MM-HH:MM</code> / <code>off</code>)\n"
-            f"• <code>/digest{s}</code> — Schedule daily Cairo 24h digest (<code>HH:MM</code> / <code>now</code> / <code>off</code>)\n"
-            f"• <code>/v{s}</code> — Toggle <code>v2</code>/<code>v3</code>/<code>v4</code> release tag on filenames\n"
-            f"• <code>/groupenc{s}</code> — Toggle auto-encoding &amp; thumbnails inside groups\n"
-            f"• <code>/permit{s}</code> / <code>/unpermit{s}</code> — Grant/revoke temporary user access\n"
-            f"• <code>/logs{s}</code> — Fetch <code>Logs.txt</code>, live ring (<code>-err</code>), or filter (<code>-t</code>, <code>-e</code>, <code>-g</code>, <code>-s</code>)\n"
-            f"• <code>/restart{s}</code> / <code>/update{s}</code> / <code>/nuke{s}</code> — Restart, git-update, or force-stop bot"
-        ),
-    }
-
     if norm_tab == "all":
-        body = (
-            "<b>📋 All Commands (Categorized)</b>\n\n"
-            f"<b>🎬 Queue &amp; Encode:</b>\n<code>add{s}</code> (<code>releech</code>), <code>leech{s}</code> (<code>l</code>), <code>qbleech{s}</code> (<code>ql</code>), <code>select{s}</code> (<code>s</code>), <code>list{s}</code>, <code>queue{s}</code> (<code>-dry</code>), <code>top{s}</code>, <code>sortq{s}</code>, <code>move{s}</code>, <code>qfilter{s}</code>, <code>qbulk{s}</code>, <code>qundo{s}</code>, <code>qexport{s}</code>, <code>qimport{s}</code>, <code>batch{s}</code> (<code>gb</code>), <code>pause{s}</code> (<code>lock</code>), <code>cancel{s}</code> (<code>skip</code>), <code>failed{s}</code>, <code>clear{s}</code>, <code>clean{s}</code> (<code>cancelall</code>)\n\n"
-            f"<b>✂️ Media Tools:</b>\n<code>sample{s}</code> (<code>highlights</code>, <code>hl</code>), <code>sheet{s}</code>, <code>crftest{s}</code>, <code>norm{s}</code>, <code>hardsub{s}</code>, <code>compare{s}</code>, <code>trim{s}</code>, <code>split{s}</code>, <code>tracks{s}</code>, <code>diff{s}</code>, <code>history{s}</code> (<code>estats</code>), <code>download{s}</code> (<code>dl</code>), <code>upload{s}</code> (<code>ul</code>), <code>rename{s}</code> (<code>rn</code>), <code>mux{s}</code>, <code>mediainfo{s}</code> (<code>m</code>), <code>forward{s}</code> (<code>fforward</code>)\n\n"
-            f"<b>⚙️ Presets &amp; Automation:</b>\n<code>settings{s}</code>, <code>preset{s}</code>, <code>autorule{s}</code>, <code>capfmt{s}</code>, <code>cleanname{s}</code>, <code>testcmd{s}</code>, <code>spoiler{s}</code>, <code>wm{s}</code>, <code>get{s}</code>, <code>set{s}</code>, <code>reset{s}</code>, <code>mget{s}</code>, <code>mset{s}</code> (<code>reset</code>), <code>setrename{s}</code>, <code>name{s}</code>, <code>vname{s}</code>, <code>delname{s}</code>, <code>filter{s}</code>, <code>vfilter{s}</code>, <code>delfilter{s}</code>, <code>parse{s}</code>, <code>showthumb{s}</code>\n\n"
-            f"<b>📡 RSS &amp; Admin:</b>\n<code>rss{s}</code>, <code>anime{s}</code>, <code>airing{s}</code>, <code>start{s}</code>, <code>help{s}</code>, <code>ping{s}</code>, <code>status{s}</code>, <code>health{s}</code>, <code>disk{s}</code>, <code>quiet{s}</code>, <code>window{s}</code>, <code>digest{s}</code>, <code>v{s}</code>, <code>groupenc{s}</code>, <code>permit{s}</code>, <code>unpermit{s}</code>, <code>logs{s}</code>, <code>restart{s}</code>, <code>update{s}</code>, <code>nuke{s}</code>"
-        )
+        body = _render_icommands_all(s)
     else:
-        body = sections[norm_tab]
+        body = _render_icommands_section(norm_tab, s)
 
     def _lbl(key: str, text: str) -> str:
         return f"• {text}" if norm_tab == key else text

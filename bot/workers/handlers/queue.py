@@ -1,9 +1,16 @@
-from typing import Optional
+from collections import OrderedDict
+import copy
+import hashlib
+import os
+import re
+import secrets
+import time
+from typing import Any, Optional
 import weakref
 
 from pyrogram.types import Message
 
-from bot import asyncio, conf, dl_pause, errors, itertools, pyro_errors, queue_lock
+from bot import asyncio, conf, dl_pause, errors, itertools, pyro, pyro_errors, queue_lock
 from bot.config import _bot
 from bot.fun.quips import enquip4
 from bot.utils.ani_utils import qparse
@@ -22,6 +29,7 @@ from bot.utils.bot_utils import (
     get_queue,
     get_v,
     get_var,
+    hbs,
     is_magnet,
     is_url,
     is_video_file,
@@ -35,7 +43,12 @@ from bot.utils.bot_utils import (
     track_background_task,
     video_mimetype,
 )
-from bot.utils.callback_protocol import build_confirm_keyboard, create_confirmation_token
+from bot.utils.callback_protocol import (
+    build_confirm_keyboard,
+    create_confirmation_token,
+    extract_callback_identity,
+    safe_callback_answer,
+)
 from bot.utils.db_utils import save2db
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
@@ -49,10 +62,182 @@ from bot.utils.msg_utils import (
     user_is_owner,
     valid_range,
 )
-from bot.utils.queue_utils import get_queue_msg, q_dup_check, queue_status
+from bot.utils.queue_utils import bump_queue_version, get_queue_msg, q_dup_check, queue_status
 from bot.utils.tg_gate import tg_gate
-from bot.utils.ui_utils import expandable_quote, html_escape
+from bot.utils.ui_utils import expandable_quote, html_escape, ui_button
 from bot.workers.downloaders.dl_helpers import get_leech_name, get_torrent
+
+# O(1) active queue file_unique_id ledger (uid -> queue_id) & Force Enqueue token store
+_active_queue_uids: dict[str, Any] = {}
+_DUP_FORCE_TOKENS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_DUP_FORCE_CAP = 256
+_DUP_FORCE_TTL = 1800.0
+
+_PRIORITY_MAP = {
+    "high": 2,
+    "hi": 2,
+    "h": 2,
+    "2": 2,
+    "normal": 1,
+    "norm": 1,
+    "med": 1,
+    "n": 1,
+    "1": 1,
+    "low": 0,
+    "lo": 0,
+    "l": 0,
+    "0": 0,
+}
+
+
+def sync_active_queue_uids() -> dict[str, Any]:
+    """Rebuild O(1) `_active_queue_uids` from current `_bot.queue` and `_bot.queue_meta`."""
+    _active_queue_uids.clear()
+    q_map = getattr(_bot, "queue", None) or {}
+    meta_map = getattr(_bot, "queue_meta", None) or {}
+    for qid in q_map:
+        meta = meta_map.get(qid)
+        if isinstance(meta, dict):
+            uid = str(meta.get("file_unique_id") or "").strip()
+            if uid:
+                _active_queue_uids[uid] = qid
+    return _active_queue_uids
+
+
+def remove_active_queue_uid(qid: Any, uid: Optional[str] = None) -> None:
+    """Remove `qid` (and optional `uid`) from `_active_queue_uids`."""
+    if uid:
+        u_str = str(uid).strip()
+        if _active_queue_uids.get(u_str) == qid:
+            _active_queue_uids.pop(u_str, None)
+            return
+    for k, v in list(_active_queue_uids.items()):
+        if v == qid:
+            _active_queue_uids.pop(k, None)
+
+
+def _extract_media_unique_id(message: Any) -> Optional[str]:
+    """Return real string `file_unique_id` from Telegram video/document (ignores mock placeholders)."""
+    for attr in ("video", "document"):
+        media = getattr(message, attr, None)
+        if media is None:
+            continue
+        raw = getattr(media, "file_unique_id", None)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
+
+
+def _disambiguate_filename(name: str, unique_id: Optional[str], existing_names: set[str]) -> str:
+    """Auto-disambiguate colliding generic filenames (`video.mp4` -> `video_a1b2.mp4`) for distinct files."""
+    if name not in existing_names:
+        return name
+    stem, ext = os.path.splitext(str(name or "video.mp4"))
+    seed = f"{unique_id or name}:{time.time_ns()}".encode("utf-8", errors="ignore")
+    h4 = hashlib.blake2s(seed, digest_size=2).hexdigest()
+    cand = f"{stem}_{h4}{ext}"
+    counter = 1
+    while cand in existing_names:
+        cand = f"{stem}_{h4}{counter}{ext}"
+        counter += 1
+    return cand
+
+
+def _format_age_short(ts: float) -> str:
+    delta = max(0.0, time.time() - float(ts or 0.0))
+    if delta < 60:
+        return "just now"
+    if delta < 3600:
+        return f"{int(delta // 60)}m ago"
+    if delta < 86400:
+        return f"{int(delta // 3600)}h ago"
+    return f"{int(delta // 86400)}d ago"
+
+
+def _register_dup_force_token(chat_id: Any, msg_id: Any, args: Any, sender_id: Any) -> str:
+    now = time.time()
+    for k in list(_DUP_FORCE_TOKENS.keys()):
+        if (now - float(_DUP_FORCE_TOKENS[k].get("ts", 0.0))) > _DUP_FORCE_TTL:
+            _DUP_FORCE_TOKENS.pop(k, None)
+    tok = secrets.token_hex(4)
+    _DUP_FORCE_TOKENS[tok] = {
+        "chat_id": chat_id,
+        "msg_id": msg_id,
+        "args": args,
+        "sender_id": sender_id,
+        "ts": now,
+    }
+    while len(_DUP_FORCE_TOKENS) > _DUP_FORCE_CAP:
+        _DUP_FORCE_TOKENS.popitem(last=False)
+    return tok
+
+
+def _resolve_priority_flag(flag) -> tuple[int, Optional[str]]:
+    raw = getattr(flag, "pri", None) if flag is not None else None
+    if raw is None or str(raw).strip() == "":
+        return 1, None
+    key = str(raw).strip().lower()
+    if key not in _PRIORITY_MAP:
+        return 1, f"Unknown priority `{raw}`. Use `-pri high`, `-pri normal`, or `-pri low`."
+    return _PRIORITY_MAP[key], None
+
+
+def _get_item_priority(meta_map: dict, qid: Any) -> int:
+    meta = meta_map.get(qid)
+    if isinstance(meta, dict):
+        try:
+            return int(meta.get("priority", 1))
+        except (ValueError, TypeError):
+            return 1
+    return 1
+
+
+def _insert_queue_item_with_priority(
+    queue: dict,
+    qid: Any,
+    entry: list,
+    priority: int,
+    meta_map: dict,
+) -> int:
+    """Insert `(qid, entry)` into `queue` respecting priority lanes (HIGH=2 > NORMAL=1 > LOW=0)
+    without ever displacing index 0 / active job."""
+    if not queue:
+        queue[qid] = entry
+        return 0
+    if priority <= 0:
+        queue[qid] = entry
+        return len(queue) - 1
+
+    items = list(queue.items())
+    active_id = getattr(einfo, "queue_id", None)
+    # Find protected prefix end (at least index 0, plus active_id if located later)
+    start_pending = 1
+    if active_id is not None:
+        for idx, (k, _) in enumerate(items):
+            if k == active_id:
+                start_pending = max(start_pending, idx + 1)
+                break
+
+    # Fast path for NORMAL priority when no LOW items exist in pending tail
+    if priority == 1:
+        has_low = any(_get_item_priority(meta_map, k) < 1 for k, _ in items[start_pending:])
+        if not has_low:
+            queue[qid] = entry
+            return len(queue) - 1
+
+    # Find insertion slot after all pending items with priority >= new item's priority
+    insert_at = start_pending
+    for idx in range(start_pending, len(items)):
+        k = items[idx][0]
+        if _get_item_priority(meta_map, k) >= priority:
+            insert_at = idx + 1
+        else:
+            break
+
+    items.insert(insert_at, (qid, entry))
+    queue.clear()
+    queue.update(items)
+    return insert_at
 
 
 def _resolve_preset_flag_name(flag) -> tuple[Optional[str], Optional[str]]:
@@ -90,6 +275,9 @@ def _attach_queue_meta(
     target_size_label: Optional[str] = None,
     spoiler: Optional[bool] = None,
     watermark: Optional[bool] = None,
+    priority: Optional[int] = None,
+    file_unique_id: Optional[str] = None,
+    height: int = 0,
 ) -> None:
     if qid is None:
         return
@@ -109,6 +297,14 @@ def _attach_queue_meta(
             meta["spoiler"] = bool(spoiler)
         if watermark is not None:
             meta["watermark"] = bool(watermark)
+        if priority is not None and int(priority) != 1:
+            meta["priority"] = int(priority)
+        elif priority == 1 and "priority" in meta:
+            meta.pop("priority", None)
+        if file_unique_id:
+            meta["file_unique_id"] = str(file_unique_id)
+        if height and int(height) > 0:
+            meta["height"] = int(height)
         if meta:
             _bot.queue_meta[qid] = meta
     except Exception:
@@ -359,6 +555,7 @@ async def enleech(event, args: str, client, direct=False):
     target_size_label = None
     spoiler_flag = None
     wm_flag = None
+    priority_val = 1
     mode = "None"
     o_args = None
     queue = get_queue()
@@ -380,6 +577,7 @@ async def enleech(event, args: str, client, direct=False):
             "-v",
             "-pre",
             "-target",
+            "-pri",
             ["-da", "store_false"],
             ["-spoiler", "store_true"],
             ["-wm", "store_true"],
@@ -402,6 +600,9 @@ async def enleech(event, args: str, client, direct=False):
         target_size_bytes, target_size_label, t_err = _resolve_target_size_flag(flag)
         if t_err:
             return await event.reply(t_err)
+        priority_val, pri_err = _resolve_priority_flag(flag)
+        if pri_err:
+            return await event.reply(pri_err)
         if getattr(flag, "spoiler", False):
             spoiler_flag = True
         if getattr(flag, "wm", False):
@@ -458,29 +659,30 @@ async def enleech(event, args: str, client, direct=False):
                         if not already_in_queue:
                             if pause_token is None:
                                 pause_token = acquire_pause_lease(dl_pause)
-                            queue.update(
-                                {
-                                    (chat_id, event2.id): [
-                                        file.name,
-                                        (user_id, None),
-                                        (
-                                            cust_v or get_v(),
-                                            cust_fil or get_f(),
-                                            ("aria2", mode),
-                                            force_name,
-                                            (anilist, uri),
-                                        ),
-                                    ]
-                                }
-                            )
+                            _l_qid = (chat_id, event2.id)
+                            _l_entry = [
+                                file.name,
+                                (user_id, None),
+                                (
+                                    cust_v or get_v(),
+                                    cust_fil or get_f(),
+                                    ("aria2", mode),
+                                    force_name,
+                                    (anilist, uri),
+                                ),
+                            ]
                             _attach_queue_meta(
-                                (chat_id, event2.id),
+                                _l_qid,
                                 size_bytes=int(getattr(file, "size", 0) or 0),
                                 preset=preset_name,
                                 target_size_bytes=target_size_bytes,
                                 target_size_label=target_size_label,
                                 spoiler=spoiler_flag,
                                 watermark=wm_flag,
+                                priority=priority_val,
+                            )
+                            _insert_queue_item_with_priority(
+                                queue, _l_qid, _l_entry, priority_val, _bot.queue_meta
                             )
                             q_len = len(queue)
                     if already_in_queue:
@@ -523,29 +725,30 @@ async def enleech(event, args: str, client, direct=False):
                     already_in_queue = True
                     break
             if not already_in_queue:
-                queue.update(
-                    {
-                        (chat_id, event.id): [
-                            file.name,
-                            (user_id, None),
-                            (
-                                cust_v or get_v(),
-                                cust_fil or get_f(),
-                                ("aria2", mode),
-                                force_name,
-                                (anilist, uri),
-                            ),
-                        ]
-                    }
-                )
+                _l_qid = (chat_id, event.id)
+                _l_entry = [
+                    file.name,
+                    (user_id, None),
+                    (
+                        cust_v or get_v(),
+                        cust_fil or get_f(),
+                        ("aria2", mode),
+                        force_name,
+                        (anilist, uri),
+                    ),
+                ]
                 _attach_queue_meta(
-                    (chat_id, event.id),
+                    _l_qid,
                     size_bytes=int(getattr(file, "size", 0) or 0),
                     preset=preset_name,
                     target_size_bytes=target_size_bytes,
                     target_size_label=target_size_label,
                     spoiler=spoiler_flag,
                     watermark=wm_flag,
+                    priority=priority_val,
+                )
+                _insert_queue_item_with_priority(
+                    queue, _l_qid, _l_entry, priority_val, _bot.queue_meta
                 )
         if already_in_queue:
             return await event.reply(
@@ -1005,7 +1208,7 @@ async def enselect(event, args, client):
         await logger(exc)
 
 
-async def pencode(message, args=None, sender_id=None, flag=None):
+async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: bool = False):
     try:
         if not (message.from_user or sender_id):
             await msg_sleep_delete(message, f"`{enquip4()}`", time=20)
@@ -1029,16 +1232,73 @@ async def pencode(message, args=None, sender_id=None, flag=None):
         xxx = None
         if get_queue() or bot_is_paused():
             xxx = await tg_gate.send_status_message(chat_id, message, "`Adding To Queue`", max_wait=2.0)
-        name = get_filename(message)
+        raw_name = get_filename(message)
+        name = raw_name
+        file_uid = _extract_media_unique_id(message)
         is_duplicate = False
+        dup_card_html = None
+        dup_buttons = None
         queue_pos = -1
+        priority_val = 1
+        qid = (chat_id, message.id)
         async with queue_lock:
             queue = get_queue()
-            for item in queue.values():
-                if name in item:
-                    is_duplicate = True
-                    break
+            meta_map = getattr(_bot, "queue_meta", None)
+            if not isinstance(meta_map, dict):
+                meta_map = {}
+                _bot.queue_meta = meta_map
+
+            # Keep O(1) active file_unique_id index in sync if queue was restored externally
+            if file_uid and not _active_queue_uids and queue:
+                sync_active_queue_uids()
+
+            existing_names = {
+                str(item[0]) for item in queue.values() if isinstance(item, (list, tuple)) and item
+            }
+
+            if not force_dup:
+                if file_uid:
+                    existing_qid = _active_queue_uids.get(file_uid)
+                    if existing_qid is not None and existing_qid not in queue:
+                        _active_queue_uids.pop(file_uid, None)
+                        existing_qid = None
+                    if existing_qid is not None:
+                        q_keys = list(queue.keys())
+                        dup_pos = q_keys.index(existing_qid)
+                        is_duplicate = True
+                        tok = _register_dup_force_token(chat_id, message.id, args, sender_id)
+                        dup_card_html = (
+                            f"<b>♻️ Already Queued</b>\n"
+                            f"<code>{html_escape(raw_name)}</code>\n"
+                            f"• Already in queue at position <b>#{dup_pos}</b>."
+                        )
+                        dup_buttons = [[ui_button("➕ Force Enqueue", data=f"dupf_{tok}", style="primary")]]
+                    else:
+                        from bot.utils.history_utils import lookup_seen_unique_id
+
+                        hist_hit = lookup_seen_unique_id(file_uid)
+                        if hist_hit:
+                            is_duplicate = True
+                            age_str = _format_age_short(hist_hit.get("ts", 0.0))
+                            prev_nm = str(hist_hit.get("name") or raw_name)
+                            tok = _register_dup_force_token(chat_id, message.id, args, sender_id)
+                            dup_card_html = (
+                                f"<b>♻️ Already Encoded</b>\n"
+                                f"<code>{html_escape(raw_name)}</code>\n"
+                                f"• Previously encoded <b>{html_escape(age_str)}</b> as "
+                                f"<code>{html_escape(prev_nm[:80])}</code>."
+                            )
+                            dup_buttons = [[ui_button("➕ Force Enqueue", data=f"dupf_{tok}", style="primary")]]
+                else:
+                    # Legacy fallback when message has no file_unique_id
+                    if name in existing_names:
+                        is_duplicate = True
+
             if not is_duplicate:
+                # Auto-disambiguate colliding generic filenames (e.g. `video.mp4`) for distinct files or forced duplicates
+                if (file_uid or force_dup) and name in existing_names:
+                    name = _disambiguate_filename(name, file_uid, existing_names)
+
                 anilist = True
                 cust_fil = cust_v = str()
                 force_name = None
@@ -1060,6 +1320,7 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                             "-v",
                             "-pre",
                             "-target",
+                            "-pri",
                             ["-spoiler", "store_true"],
                             ["-wm", "store_true"],
                             to_parse=args,
@@ -1089,30 +1350,39 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                         else:
                             await reply_message(message, t_err, quote=True)
                         return False
+                    priority_val, pri_err = _resolve_priority_flag(flag)
+                    if pri_err:
+                        if xxx:
+                            await edit_message(xxx, pri_err, force=True, min_interval=0.0)
+                        else:
+                            await reply_message(message, pri_err, quote=True)
+                        return False
                     if getattr(flag, "spoiler", False):
                         spoiler_flag = True
                     if getattr(flag, "wm", False):
                         wm_flag = True
-                queue.update(
-                    {
-                        (chat_id, message.id): [
-                            name,
-                            (sender_id, None),
-                            (
-                                cust_v or get_v(),
-                                cust_fil or get_f(),
-                                ("tg", "None"),
-                                force_name,
-                                (anilist, uri),
-                            ),
-                        ]
-                    }
-                )
+                # Handle re-enqueueing the same (chat_id, msg_id) cleanly under force_dup
+                if force_dup and qid in queue:
+                    qid = (chat_id, f"{message.id}_{secrets.token_hex(2)}")
+
+                entry_val = [
+                    name,
+                    (sender_id, None),
+                    (
+                        cust_v or get_v(),
+                        cust_fil or get_f(),
+                        ("tg", "None"),
+                        force_name,
+                        (anilist, uri),
+                    ),
+                ]
                 m_obj = getattr(message, "video", None) or getattr(message, "document", None)
                 dur_val = getattr(m_obj, "duration", 0) if m_obj is not None else 0
                 sz_val = getattr(m_obj, "file_size", 0) if m_obj is not None else 0
+                raw_h = getattr(m_obj, "height", 0) if m_obj is not None else 0
+                h_val = int(raw_h) if isinstance(raw_h, int) and not isinstance(raw_h, bool) and raw_h > 0 else 0
                 _attach_queue_meta(
-                    (chat_id, message.id),
+                    qid,
                     size_bytes=int(sz_val or 0),
                     media_seconds=float(dur_val or 0),
                     preset=preset_name,
@@ -1120,13 +1390,39 @@ async def pencode(message, args=None, sender_id=None, flag=None):
                     target_size_label=target_size_label,
                     spoiler=spoiler_flag,
                     watermark=wm_flag,
+                    priority=priority_val,
+                    file_unique_id=file_uid,
+                    height=h_val,
                 )
-                queue_pos = len(queue) - 1
+                queue_pos = _insert_queue_item_with_priority(
+                    queue, qid, entry_val, priority_val, _bot.queue_meta
+                )
+                if file_uid:
+                    _active_queue_uids[file_uid] = qid
 
         if not is_duplicate:
             await save2db()
 
         if is_duplicate:
+            if dup_card_html:
+                if xxx:
+                    await edit_message(
+                        xxx,
+                        dup_card_html,
+                        buttons=dup_buttons,
+                        force=True,
+                        min_interval=0.0,
+                        parse_mode="html",
+                    )
+                else:
+                    await reply_message(
+                        message,
+                        dup_card_html,
+                        buttons=dup_buttons,
+                        quote=True,
+                        parse_mode="html",
+                    )
+                return False
             if xxx:
                 try:
                     await tg_gate.execute(xxx.edit, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", max_retries=1, max_wait=2.0, raise_on_flood=False)
@@ -1140,8 +1436,9 @@ async def pencode(message, args=None, sender_id=None, flag=None):
             return False
 
         if queue_pos > 0 or bot_is_paused():
+            pri_suffix = " (🔺 HIGH)" if priority_val == 2 else (" (🔻 LOW)" if priority_val == 0 else "")
             text = (
-                f"**Added To Queue ⏰, POS:** `{queue_pos}` \n`Please Wait , Encode will start soon`"
+                f"**Added To Queue ⏰, POS:** `{queue_pos}`{pri_suffix} \n`Please Wait , Encode will start soon`"
             )
             if xxx:
                 try:
@@ -1158,6 +1455,61 @@ async def pencode(message, args=None, sender_id=None, flag=None):
     except Exception as exc:
         await logger(exc)
         return False
+
+
+async def dup_force_callback(client, query):
+    """Handle `dupf_<tok>` Force Enqueue button from duplicate-detection cards."""
+    user_id, _, _, data = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+    tok = str(data or "")[len("dupf_"):].strip()
+    entry = _DUP_FORCE_TOKENS.pop(tok, None)
+    if not entry or (time.time() - float(entry.get("ts", 0.0))) > _DUP_FORCE_TTL:
+        await safe_callback_answer(query, "Force-enqueue token expired.", show_alert=True)
+        await edit_message(
+            query,
+            "<b>⏱ Force-enqueue button expired.</b> Re-send the file or use <code>/add</code>.",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+        return
+
+    await safe_callback_answer(query, "Enqueuing duplicate…")
+    try:
+        cli = client or pyro
+        media = await cli.get_messages(entry["chat_id"], entry["msg_id"])
+        if media is None or getattr(media, "empty", False) is True:
+            await edit_message(
+                query,
+                "<b>⚠️ Original media message could not be fetched.</b>",
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+            )
+            return
+        ok = await pencode(media, entry.get("args"), entry.get("sender_id") or user_id, force_dup=True)
+        status_txt = "<b>✅ Force-enqueued into queue.</b>" if ok else "<b>⚠️ Could not enqueue file.</b>"
+        await edit_message(
+            query,
+            status_txt,
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+    except Exception as exc:
+        await logger(exc)
+        await edit_message(
+            query,
+            f"<b>🚨 Force enqueue failed:</b> <code>{html_escape(str(exc))}</code>",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
 
 
 async def add_multi(message, args, sender_id, flag):
@@ -1252,7 +1604,11 @@ async def clearqueue(event, args, client):
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
         for key in keys_to_clean:
-            _bot.queue_meta.pop(key, None)
+            popped_meta = _bot.queue_meta.pop(key, None)
+            remove_active_queue_uid(
+                key,
+                popped_meta.get("file_unique_id") if isinstance(popped_meta, dict) else None,
+            )
             _bot.job_map_overrides.pop(key, None)
             transcode._job_attempts.pop(key, None)
             if isinstance(key, tuple) and len(key) == 2:
@@ -1639,10 +1995,70 @@ async def promote_queue(event, args, client=None):
     await event.reply(f"`Promoted '{promoted_name}' to position {insert_at} (next up).`")
 
 
+def _natural_tokens(text: str) -> tuple:
+    parts = re.split(r"(\d+)", str(text or ""))
+    out = []
+    for p in parts:
+        if not p:
+            continue
+        if p.isdigit():
+            out.append((0, int(p), ""))
+        else:
+            out.append((1, 0, p.casefold()))
+    return tuple(out)
+
+
+def _parse_leading_num(raw: Any, default: float) -> float:
+    if raw is None:
+        return default
+    if isinstance(raw, (list, tuple)) and raw:
+        raw = raw[0]
+    m = re.search(r"(\d+(?:\.\d+)?)", str(raw))
+    if not m:
+        return default
+    try:
+        return float(m.group(1))
+    except (ValueError, TypeError):
+        return default
+
+
+def _series_sort_key(fname: str) -> tuple:
+    """Sort key grouping by series title, season, and numeric episode via anitopy + natural fallback."""
+    raw = str(fname or "")
+    parsed: dict[str, Any] = {}
+    try:
+        import anitopy
+
+        res = anitopy.parse(raw)
+        if isinstance(res, dict):
+            parsed = res
+    except Exception:
+        parsed = {}
+
+    title = str(parsed.get("anime_title") or raw).strip().casefold()
+    season_raw = parsed.get("anime_season")
+    ep_raw = parsed.get("episode_number")
+    if season_raw is None:
+        m_s = re.search(r"\bS(\d{1,2})(?:E\d+|\b)", raw, flags=re.IGNORECASE)
+        if m_s:
+            season_raw = m_s.group(1)
+    if ep_raw is None:
+        m_e = re.search(r"\b(?:E|EP|Episode)[\s._-]*(\d+(?:\.\d+)?)\b", raw, flags=re.IGNORECASE)
+        if m_e:
+            ep_raw = m_e.group(1)
+
+    has_ep = ep_raw is not None
+    season_num = _parse_leading_num(season_raw, 1.0 if has_ep else 0.0)
+    ep_num = _parse_leading_num(ep_raw, 999999.0)
+    return (title, season_num, 0 if has_ep else 1, ep_num, _natural_tokens(raw))
+
+
 def _sort_key_metric(key, val, meta_map: dict, mode: str, descending: bool):
     """Build total-order sort key ensuring missing size/duration metrics always stay at the tail."""
     if mode == "name":
         return str(val[0] or "").casefold()
+    if mode == "series":
+        return _series_sort_key(str(val[0] or ""))
     meta = meta_map.get(key) if isinstance(meta_map.get(key), dict) else {}
     raw_val = meta.get("size_bytes") if mode == "size" else meta.get("media_seconds")
     try:
@@ -1657,7 +2073,8 @@ def _sort_key_metric(key, val, meta_map: dict, mode: str, descending: bool):
 async def sort_queue(event, args, client=None):
     """
     Sort pending queue items without disturbing index 0 or the active job.
-    Usage: `/sortq size|dur|name [asc|desc]`
+    Preserves priority lanes (`HIGH` -> `NORMAL` -> `LOW`).
+    Usage: `/sortq size|dur|name|series [asc|desc]`
     """
     user = event.sender_id
     if not user_is_allowed(user):
@@ -1671,6 +2088,10 @@ async def sort_queue(event, args, client=None):
         "duration": "dur",
         "name": "name",
         "alpha": "name",
+        "series": "series",
+        "anime": "series",
+        "ep": "series",
+        "episode": "series",
     }
     dir_aliases = {"asc": False, "up": False, "desc": True, "rev": True}
 
@@ -1689,8 +2110,8 @@ async def sort_queue(event, args, client=None):
     if not mode or invalid:
         return await reply_message(
             event,
-            "<b>Usage:</b> <code>/sortq size|dur|name [asc|desc]</code>\n"
-            "<i>Sorts pending items while preserving index 0 (active job).</i>",
+            "<b>Usage:</b> <code>/sortq size|dur|name|series [asc|desc]</code>\n"
+            "<i>Sorts pending items per priority lane while preserving index 0 (active job).</i>",
             quote=True,
             parse_mode="html",
         )
@@ -1732,17 +2153,33 @@ async def sort_queue(event, args, client=None):
         meta_map = dict(getattr(_bot, "queue_meta", None) or {})
         old_next_key = items[1][0] if len(items) > 1 else None
 
-        if mode == "name":
-            pending.sort(key=lambda kv: _sort_key_metric(kv[0], kv[1], meta_map, mode, False), reverse=descending)
-        else:
-            pending.sort(key=lambda kv: _sort_key_metric(kv[0], kv[1], meta_map, mode, descending))
+        # Sort independently inside each priority tier so HIGH -> NORMAL -> LOW lanes stay intact
+        tiers: dict[int, list[tuple[Any, Any]]] = {2: [], 1: [], 0: []}
+        for kv in pending:
+            p = _get_item_priority(meta_map, kv[0])
+            tiers.setdefault(p, []).append(kv)
 
-        rebuilt = pinned + pending
+        sorted_pending: list[tuple[Any, Any]] = []
+        for p_tier in sorted(tiers.keys(), reverse=True):
+            bucket = tiers[p_tier]
+            if not bucket:
+                continue
+            if mode in ("name", "series"):
+                bucket.sort(
+                    key=lambda kv: _sort_key_metric(kv[0], kv[1], meta_map, mode, False),
+                    reverse=descending,
+                )
+            else:
+                bucket.sort(key=lambda kv: _sort_key_metric(kv[0], kv[1], meta_map, mode, descending))
+            sorted_pending.extend(bucket)
+
+        rebuilt = pinned + sorted_pending
         queue.clear()
         queue.update(rebuilt)
+        bump_queue_version()
         new_next_key = rebuilt[1][0] if len(rebuilt) > 1 else None
         slot1_changed = old_next_key != new_next_key
-        pending_count = len(pending)
+        pending_count = len(sorted_pending)
         top_preview = [f"{i}. {kv[1][0]}" for i, kv in enumerate(rebuilt[1:6], start=1)]
 
     if slot1_changed and old_next_key is not None:
@@ -1905,3 +2342,493 @@ async def queue_dry_run_preview(event, args=None, client=None):
     )
     footer = "\n<i>Use /name, /filter, or /setrename to tweak naming before encoding starts.</i>"
     return await reply_message(event, header + body + footer, quote=True, parse_mode="html")
+
+
+# ======================================================================
+# P14: /qfilter, /qbulk, and 1-Step /qundo (600+ Item Large-Queue Power Tools)
+# ======================================================================
+
+
+async def _execute_bulk_queue_action(
+    action: str,
+    expr: str,
+    *,
+    action_arg: Optional[str] = None,
+    actor_id: Any = None,
+) -> tuple[bool, str, int]:
+    """Execute an atomic bulk queue mutation under `queue_lock` with 1-step 10m undo + single DB write."""
+    from bot.utils.queue_query import match_queue_items, save_queue_undo_snapshot
+    from bot.workers.auto import transcode
+    from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+    act = str(action or "").strip().lower()
+    if act not in ("top", "bottom", "del", "preset", "target", "pri"):
+        return False, f"Unknown bulk action <code>{html_escape(act)}</code>.", 0
+
+    resolved_preset: Optional[str] = None
+    clear_preset = False
+    if act == "preset":
+        raw_p = str(action_arg or "").strip()
+        if not raw_p:
+            return False, "<b>Usage:</b> <code>/qbulk preset &lt;name|none&gt; &lt;expr&gt;</code>", 0
+        if raw_p.lower() in ("none", "default", "off", "-"):
+            clear_preset = True
+        else:
+            from bot.utils.preset_utils import get_preset
+
+            p_entry = get_preset(raw_p)
+            if not p_entry:
+                return False, f"<b>⚠️ Unknown preset:</b> <code>{html_escape(raw_p)}</code>", 0
+            resolved_preset = p_entry["name"]
+
+    resolved_target_bytes: Optional[int] = None
+    resolved_target_label: Optional[str] = None
+    clear_target = False
+    if act == "target":
+        raw_t = str(action_arg or "").strip()
+        if not raw_t:
+            return False, "<b>Usage:</b> <code>/qbulk target &lt;spec|none&gt; &lt;expr&gt;</code>", 0
+        if raw_t.lower() in ("none", "off", "-"):
+            clear_target = True
+        else:
+            from bot.utils.target_size import parse_target_size_spec
+
+            try:
+                resolved_target_bytes, resolved_target_label = parse_target_size_spec(raw_t)
+            except ValueError as exc:
+                return False, f"<b>⚠️ Invalid target size:</b> <code>{html_escape(str(exc))}</code>", 0
+
+    resolved_pri = 1
+    if act == "pri":
+        raw_pr = str(action_arg or "").strip().lower()
+        if raw_pr not in _PRIORITY_MAP:
+            return False, "<b>Usage:</b> <code>/qbulk pri high|normal|low &lt;expr&gt;</code>", 0
+        resolved_pri = _PRIORITY_MAP[raw_pr]
+
+    deleted_keys: list[Any] = []
+    old_next_key: Any = None
+    slot1_changed = False
+    affected = 0
+
+    async with queue_lock:
+        queue = get_queue()
+        if not queue:
+            return False, "<b>ℹ️ Queue is empty.</b>", 0
+        items = list(queue.items())
+        active_id = getattr(einfo, "queue_id", None)
+        meta_map = getattr(_bot, "queue_meta", None)
+        if not isinstance(meta_map, dict):
+            meta_map = {}
+            _bot.queue_meta = meta_map
+
+        try:
+            matches = match_queue_items(items, meta_map, expr, active_id=active_id, include_active=False)
+        except ValueError as exc:
+            return False, f"<b>⚠️ Invalid filter:</b> <code>{html_escape(str(exc))}</code>", 0
+
+        if actor_id is not None and not user_is_owner(actor_id):
+            matches = [
+                m for m in matches
+                if isinstance(m[2], (list, tuple)) and len(m[2]) > 1 and m[2][1][0] == actor_id
+            ]
+
+        if not matches:
+            return False, f"<b>ℹ️ 0 pending jobs matched</b> <code>{html_escape(expr)}</code>.", 0
+
+        # Save 1-slot 10-minute undo snapshot BEFORE mutating
+        label_str = f"/qbulk {act}" + (f" {action_arg}" if action_arg else "") + f" {expr}"
+        save_queue_undo_snapshot(queue, meta_map, label_str)
+
+        old_next_key = items[1][0] if len(items) > 1 else None
+        matched_keys = {k for _, k, _ in matches}
+        affected = len(matched_keys)
+
+        pinned = [items[0]]
+        pinned_keys = {items[0][0]}
+        if active_id is not None and active_id not in pinned_keys:
+            for k, v in items[1:]:
+                if k == active_id:
+                    pinned.append((k, v))
+                    pinned_keys.add(k)
+                    break
+        pending = [(k, v) for k, v in items if k not in pinned_keys]
+
+        if act == "top":
+            chosen = [kv for kv in pending if kv[0] in matched_keys]
+            rest = [kv for kv in pending if kv[0] not in matched_keys]
+            rebuilt = pinned + chosen + rest
+            queue.clear()
+            queue.update(rebuilt)
+        elif act == "bottom":
+            chosen = [kv for kv in pending if kv[0] in matched_keys]
+            rest = [kv for kv in pending if kv[0] not in matched_keys]
+            rebuilt = pinned + rest + chosen
+            queue.clear()
+            queue.update(rebuilt)
+        elif act == "del":
+            for k in matched_keys:
+                queue.pop(k, None)
+                popped_m = meta_map.pop(k, None)
+                remove_active_queue_uid(
+                    k, popped_m.get("file_unique_id") if isinstance(popped_m, dict) else None
+                )
+                _bot.job_map_overrides.pop(k, None)
+                transcode._job_attempts.pop(k, None)
+                if isinstance(k, tuple) and len(k) == 2:
+                    _bot.job_map_overrides.pop(f"{k[0]}:{k[1]}", None)
+                    _bot.job_map_overrides.pop(str(k), None)
+                    transcode._job_attempts.pop(f"{k[0]}:{k[1]}", None)
+                    transcode._job_attempts.pop(str(k), None)
+                deleted_keys.append(k)
+        elif act == "preset":
+            for k in matched_keys:
+                m = dict(meta_map.get(k) or {})
+                if clear_preset:
+                    m.pop("preset", None)
+                else:
+                    m["preset"] = resolved_preset
+                if m:
+                    meta_map[k] = m
+                else:
+                    meta_map.pop(k, None)
+        elif act == "target":
+            for k in matched_keys:
+                m = dict(meta_map.get(k) or {})
+                if clear_target:
+                    m.pop("target_size_bytes", None)
+                    m.pop("target_size_label", None)
+                else:
+                    m["target_size_bytes"] = int(resolved_target_bytes)
+                    m["target_size_label"] = str(resolved_target_label)
+                if m:
+                    meta_map[k] = m
+                else:
+                    meta_map.pop(k, None)
+        elif act == "pri":
+            for k in matched_keys:
+                m = dict(meta_map.get(k) or {})
+                if resolved_pri == 1:
+                    m.pop("priority", None)
+                else:
+                    m["priority"] = resolved_pri
+                if m:
+                    meta_map[k] = m
+                else:
+                    meta_map.pop(k, None)
+            # Re-order pending items stably by priority lane (HIGH -> NORMAL -> LOW)
+            re_pending = sorted(
+                pending,
+                key=lambda kv: -_get_item_priority(meta_map, kv[0]),
+            )
+            queue.clear()
+            queue.update(pinned + re_pending)
+
+        new_items = list(queue.items())
+        new_next_key = new_items[1][0] if len(new_items) > 1 else None
+        slot1_changed = old_next_key != new_next_key
+        bump_queue_version()
+
+    # Post-lock cleanup & single persisted DB write
+    if deleted_keys:
+        for k in deleted_keys:
+            cancel_prefetch(target_qid=k)
+            try:
+                await clean_batch(key=k)
+            except Exception:
+                pass
+        await save2db()
+        await save2db("batches")
+    else:
+        if slot1_changed and old_next_key is not None:
+            cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
+        await save2db()
+
+    verb_map = {
+        "top": f"⬆️ Promoted <code>{affected}</code> job(s) to top of queue",
+        "bottom": f"⬇️ Moved <code>{affected}</code> job(s) to bottom of queue",
+        "del": f"🗑 Removed <code>{affected}</code> job(s) from queue",
+        "preset": (
+            f"🎛 Reset preset to Default on <code>{affected}</code> job(s)"
+            if clear_preset
+            else f"🎛 Set preset <code>{html_escape(resolved_preset)}</code> on <code>{affected}</code> job(s)"
+        ),
+        "target": (
+            f"🎯 Cleared target size on <code>{affected}</code> job(s)"
+            if clear_target
+            else f"🎯 Set target <code>{html_escape(resolved_target_label)}</code> on <code>{affected}</code> job(s)"
+        ),
+        "pri": f"🚦 Set priority <code>{html_escape(str(action_arg))}</code> on <code>{affected}</code> job(s)",
+    }
+    html = (
+        f"<b>{verb_map[act]}</b>\n"
+        f"• <b>Filter:</b> <code>{html_escape(expr)}</code>\n"
+        f"<i>Use <code>/qundo</code> within 10 minutes to revert this change.</i>"
+    )
+    return True, html, affected
+
+
+async def qfilter_cmd(event, args, client=None):
+    """Filter pending queue items with rich expressions and 1-tap bulk actions (`/qfilter <expr>`)."""
+    from bot.utils.history_utils import compute_speed_averages, estimate_job_seconds
+    from bot.utils.queue_query import match_queue_items, register_qfilter_token
+    from bot.utils.time_utils import _format_stdr
+
+    user = event.sender_id
+    if not user_is_allowed(user):
+        return await try_delete(event)
+
+    expr = str(args or "").strip()
+    if not expr:
+        usage = (
+            "<b>🔎 /qfilter Usage</b>\n"
+            "<code>/qfilter &lt;expr&gt;</code>\n\n"
+            "<b>Supported Clauses (AND-combined):</b>\n"
+            "• <code>keyword</code> — substring match on filename\n"
+            "• <code>re:&lt;regex&gt;</code> — regex match\n"
+            "• <code>preset:&lt;name|none&gt;</code> — match preset\n"
+            "• <code>size&gt;1.5G</code> / <code>size&lt;300M</code> — file size filter\n"
+            "• <code>target:&lt;spec|any|none&gt;</code> — target size filter\n"
+            "• <code>spoiler:on|off</code> — spoiler flag\n"
+            "• <code>pri:high|normal|low</code> — priority lane\n"
+            "• <code>range:50-120</code> — queue index range"
+        )
+        return await reply_message(event, usage, quote=True, parse_mode="html")
+
+    async with queue_lock:
+        items = list(get_queue().items())
+        meta_snap = copy.deepcopy(dict(getattr(_bot, "queue_meta", None) or {}))
+
+    active_id = getattr(einfo, "queue_id", None)
+    try:
+        matches = match_queue_items(items, meta_snap, expr, active_id=active_id, include_active=False)
+    except ValueError as exc:
+        return await reply_message(
+            event,
+            f"<b>⚠️ Invalid filter:</b> <code>{html_escape(str(exc))}</code>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    if not matches:
+        return await reply_message(
+            event,
+            f"<b>🔎 Queue Filter</b>\n• <b>Query:</b> <code>{html_escape(expr)}</code>\n• <b>Matches:</b> <code>0</code> pending jobs.",
+            quote=True,
+            parse_mode="html",
+        )
+
+    precomputed = compute_speed_averages()
+    total_bytes = 0
+    total_eta_s = 0.0
+    preview_lines: list[str] = []
+    for idx, key, entry in matches:
+        m = meta_snap.get(key) if isinstance(meta_snap.get(key), dict) else {}
+        total_bytes += int(m.get("size_bytes") or 0)
+        est_s, _ = estimate_job_seconds(
+            m.get("media_seconds"),
+            preset=m.get("preset"),
+            codec=m.get("codec"),
+            height=m.get("height"),
+            _precomputed=precomputed,
+        )
+        total_eta_s += est_s
+        if len(preview_lines) < 15:
+            fname = str(entry[0])
+            short_fn = fname[:58] + ("…" if len(fname) > 58 else "")
+            tags = []
+            if m.get("priority") == 2:
+                tags.append("🔺HIGH")
+            elif m.get("priority") == 0:
+                tags.append("🔻LOW")
+            if m.get("preset"):
+                tags.append(f"[{m['preset']}]")
+            if m.get("size_bytes"):
+                tags.append(hbs(int(m["size_bytes"])))
+            t_str = f" ({' · '.join(tags)})" if tags else ""
+            preview_lines.append(f"#{idx}. {short_fn}{t_str}")
+
+    if len(matches) > 15:
+        preview_lines.append(f"… and +{len(matches) - 15} more")
+
+    tok = register_qfilter_token(expr, user)
+    sz_txt = hbs(total_bytes) if total_bytes > 0 else "N/A"
+    eta_txt = _format_stdr(int(round(total_eta_s)))
+    html = (
+        f"<b>🔎 Queue Filter Results</b> (<code>{len(matches)}</code> match(es))\n"
+        f"• <b>Query:</b> <code>{html_escape(expr)}</code>\n"
+        f"• <b>Combined Size:</b> <code>{html_escape(sz_txt)}</code> | "
+        f"<b>Est. Time:</b> <code>~{html_escape(eta_txt)}</code>\n\n"
+        + expandable_quote("\n".join(preview_lines))
+    )
+    buttons = [
+        [
+            ui_button(f"⬆️ Promote All ({len(matches)})", data=f"qf_top_{tok}", style="primary"),
+            ui_button(f"🗑 Remove All ({len(matches)})", data=f"qf_del_{tok}", style="danger"),
+        ]
+    ]
+    return await reply_message(event, html, buttons=buttons, quote=True, parse_mode="html")
+
+
+async def qfilter_callback(client, query):
+    """Handle `qf_top_<tok>` and `qf_del_<tok>` inline buttons from `/qfilter`."""
+    from bot.utils.queue_query import resolve_qfilter_token
+
+    user_id, _, _, data = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    raw = str(data or "").strip()
+    parts = raw.split("_", 2)
+    if len(parts) != 3 or parts[1] not in ("top", "del"):
+        return await safe_callback_answer(query, "Unknown qfilter action.", show_alert=True)
+
+    act, tok = parts[1], parts[2]
+    info = resolve_qfilter_token(tok)
+    if not info:
+        await safe_callback_answer(query, "Filter session expired. Re-run /qfilter.", show_alert=True)
+        await edit_message(
+            query,
+            "<b>⏱ Filter action expired.</b> Re-run <code>/qfilter</code>.",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+        return
+
+    ok, html, cnt = await _execute_bulk_queue_action(act, info["expr"], actor_id=user_id)
+    toast = f"{'Promoted' if act == 'top' else 'Removed'} {cnt} job(s)." if ok else "No changes applied."
+    await safe_callback_answer(query, toast, show_alert=not ok)
+    await edit_message(query, html, buttons=[], force=True, min_interval=0.0, parse_mode="html")
+
+
+async def qbulk_cmd(event, args, client=None):
+    """Apply atomic bulk mutations to matching pending queue items (`/qbulk top|bottom|del|preset|target|pri ...`)."""
+    user = event.sender_id
+    if not user_is_allowed(user):
+        return await try_delete(event)
+
+    raw = str(args or "").strip()
+    if not raw:
+        usage = (
+            "<b>⚡ /qbulk Usage</b>\n"
+            "• <code>/qbulk top &lt;expr&gt;</code> — Promote all matches to top\n"
+            "• <code>/qbulk bottom &lt;expr&gt;</code> — Push all matches to bottom\n"
+            "• <code>/qbulk del &lt;expr&gt;</code> — Delete all matching pending jobs\n"
+            "• <code>/qbulk preset &lt;name|none&gt; &lt;expr&gt;</code> — Assign/clear preset\n"
+            "• <code>/qbulk target &lt;spec|none&gt; &lt;expr&gt;</code> — Assign/clear target size\n"
+            "• <code>/qbulk pri &lt;high|normal|low&gt; &lt;expr&gt;</code> — Assign priority lane\n\n"
+            "<i>Never touches active slot #0. Use <code>/qundo</code> within 10m to undo.</i>"
+        )
+        return await reply_message(event, usage, quote=True, parse_mode="html")
+
+    parts = raw.split(maxsplit=1)
+    act = parts[0].strip().lower()
+    rest = parts[1].strip() if len(parts) > 1 else ""
+    action_arg = None
+    expr = rest
+
+    if act in ("preset", "target", "pri"):
+        sub = rest.split(maxsplit=1)
+        if len(sub) < 2:
+            return await reply_message(
+                event,
+                f"<b>Usage:</b> <code>/qbulk {html_escape(act)} &lt;value&gt; &lt;filter_expr&gt;</code>",
+                quote=True,
+                parse_mode="html",
+            )
+        action_arg, expr = sub[0].strip(), sub[1].strip()
+    elif not expr:
+        return await reply_message(
+            event,
+            f"<b>Usage:</b> <code>/qbulk {html_escape(act)} &lt;filter_expr&gt;</code>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    _, html, _ = await _execute_bulk_queue_action(act, expr, action_arg=action_arg, actor_id=user)
+    return await reply_message(event, html, quote=True, parse_mode="html")
+
+
+async def qundo_cmd(event, args, client=None):
+    """Revert the last `/qbulk` (or `/qfilter` bulk) mutation within 10 minutes (`/qundo`)."""
+    from bot.utils.queue_query import pop_queue_undo_snapshot
+    from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+    user = event.sender_id
+    if not user_is_allowed(user):
+        return await try_delete(event)
+    if not user_is_owner(user):
+        return await reply_message(
+            event, "<b>🔒 Only the owner can run /qundo.</b>", quote=True, parse_mode="html"
+        )
+
+    snap = pop_queue_undo_snapshot(max_age_s=600.0)
+    if not snap:
+        return await reply_message(
+            event,
+            "<b>ℹ️ Nothing to undo</b> (no recent bulk queue change within the last 10 minutes).",
+            quote=True,
+            parse_mode="html",
+        )
+
+    old_next_key = None
+    restored_count = 0
+    async with queue_lock:
+        queue = get_queue()
+        cur_items = list(queue.items())
+        old_next_key = cur_items[1][0] if len(cur_items) > 1 else None
+        active_id = getattr(einfo, "queue_id", None)
+
+        # Preserve current active running slot 0 if still present
+        pinned: list[tuple[Any, Any]] = []
+        pinned_keys: set[Any] = set()
+        if cur_items:
+            pinned.append(cur_items[0])
+            pinned_keys.add(cur_items[0][0])
+            if active_id is not None and active_id not in pinned_keys:
+                for k, v in cur_items[1:]:
+                    if k == active_id:
+                        pinned.append((k, v))
+                        pinned_keys.add(k)
+                        break
+
+        snap_items = snap.get("queue_items") or []
+        snap_meta = snap.get("queue_meta") or {}
+        # Drop the original index 0 from snapshot if we already preserved a live active slot
+        snap_pending = [
+            (k, v) for idx, (k, v) in enumerate(snap_items)
+            if (idx > 0 or not pinned) and k not in pinned_keys
+        ]
+        rebuilt = pinned + snap_pending
+        queue.clear()
+        queue.update(rebuilt)
+
+        cur_meta = getattr(_bot, "queue_meta", None)
+        if not isinstance(cur_meta, dict):
+            cur_meta = {}
+            _bot.queue_meta = cur_meta
+        preserved_meta = {k: copy.deepcopy(cur_meta[k]) for k in pinned_keys if k in cur_meta}
+        cur_meta.clear()
+        for k, m in snap_meta.items():
+            if k in queue and k not in pinned_keys:
+                cur_meta[k] = copy.deepcopy(m)
+        cur_meta.update(preserved_meta)
+
+        sync_active_queue_uids()
+        bump_queue_version()
+        restored_count = len(queue)
+
+    if old_next_key is not None:
+        cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
+    await save2db()
+
+    label = str(snap.get("label") or "bulk operation")
+    return await reply_message(
+        event,
+        f"<b>↩️ Queue Undo Complete</b>\n"
+        f"• <b>Reverted:</b> <code>{html_escape(label)}</code>\n"
+        f"• <b>Queue Size:</b> <code>{restored_count}</code> item(s)",
+        quote=True,
+        parse_mode="html",
+    )

@@ -1046,6 +1046,30 @@ async def history_stats_callback(client, query):
 
 
 @wrap_callback_handler
+async def qfilter_actions_callback(client, query):
+    """Handle `qf_*` /qfilter bulk promote/delete callbacks."""
+    from bot.workers.handlers.queue import qfilter_callback
+
+    await qfilter_callback(client, query)
+
+
+@wrap_callback_handler
+async def dup_force_enqueue_callback(client, query):
+    """Handle `dupf_*` Force Enqueue callback on duplicate detection cards."""
+    from bot.workers.handlers.queue import dup_force_callback
+
+    await dup_force_callback(client, query)
+
+
+@wrap_callback_handler
+async def health_panel_callback(client, query):
+    """Handle `hlth_*` live /health dashboard Refresh callback."""
+    from bot.workers.handlers.stuff import health_callback
+
+    await health_callback(client, query)
+
+
+@wrap_callback_handler
 async def noop_callback(client, query):
     user_id, chat_id, msg_id, _ = extract_callback_identity(query)
     LOGS.warning(
@@ -1131,6 +1155,12 @@ def _resolve_callback_handler(data: str):
         return queue_manage_callback
     if data.startswith("hst_"):
         return history_stats_callback
+    if data.startswith("qf_"):
+        return qfilter_actions_callback
+    if data.startswith("dupf_"):
+        return dup_force_enqueue_callback
+    if data.startswith("hlth_"):
+        return health_panel_callback
     if data == "noop":
         return noop_callback
     return None
@@ -1205,6 +1235,9 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(settings_panel_callback, filters=regex(r"^cfg_")), group=0)
     client.add_handler(CallbackQueryHandler(queue_manage_callback, filters=regex(r"^qm_")), group=0)
     client.add_handler(CallbackQueryHandler(history_stats_callback, filters=regex(r"^hst_")), group=0)
+    client.add_handler(CallbackQueryHandler(qfilter_actions_callback, filters=regex(r"^qf_")), group=0)
+    client.add_handler(CallbackQueryHandler(dup_force_enqueue_callback, filters=regex(r"^dupf_")), group=0)
+    client.add_handler(CallbackQueryHandler(health_panel_callback, filters=regex(r"^hlth_")), group=0)
     client.add_handler(CallbackQueryHandler(noop_callback, filters=regex(r"^noop$")), group=0)
     client.add_handler(CallbackQueryHandler(overflow_callback_router, filters=regex(r"^cbo_")), group=0)
 
@@ -1216,16 +1249,16 @@ def get_callback_registry():
     client_name = f"{getattr(type(pyro), '__module__', 'pyrogram')}.{getattr(type(pyro), '__name__', 'Client')} (pyro)"
     return {
         "authoritative_client": client_name,
-        "callback_handlers": 32,
+        "callback_handlers": 35,
         "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume", "stl_"],
         "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
         "upload_handlers": ["cancel_upload"],
         "turn_handlers": ["cancel_turn", "cancel_dl"],
         "navigation_handlers": ["ihelp", "icommands", "icmd_", "beck"],
-        "queue_handlers": ["status", "qpage_", "qm_"],
+        "queue_handlers": ["status", "qpage_", "qm_", "qf_", "dupf_"],
         "batch_handlers": ["preview"],
         "media_tool_handlers": ["crfa_", "crfd", "trk_", "hst_"],
-        "power_handlers": ["dsk_", "fail_", "pre_", "cfg_"],
+        "power_handlers": ["dsk_", "fail_", "pre_", "cfg_", "hlth_"],
         "confirm_handlers": ["cfmy_", "cfmn_"],
         "utility_handlers": ["cbo_", "noop"],
         "fallback_handler": "fallback_callback_handler (group=99)",

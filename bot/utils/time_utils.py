@@ -162,6 +162,93 @@ def format_finish_clock(
     return f"+{days}d {clock}"
 
 
+def _parse_hhmm_pair(val: Any) -> Optional[tuple[int, int]]:
+    raw = str(val or "").strip()
+    if ":" not in raw:
+        return None
+    parts = raw.split(":", 1)
+    if not (parts[0].isdigit() and parts[1].isdigit()):
+        return None
+    h, m = int(parts[0]), int(parts[1])
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        return None
+    return h, m
+
+
+def project_finish_clock_with_window(
+    eta_s: float | int,
+    *,
+    now: Optional[datetime] = None,
+    window_cfg: Optional[dict[str, Any]] = None,
+    tz: Optional[tzinfo] = None,
+) -> str:
+    """Project local finish wall-clock time accounting for recurring `/window` open/closed pauses."""
+    if not isinstance(window_cfg, dict):
+        return format_finish_clock(eta_s, now=now, tz=tz)
+
+    start_hm = _parse_hhmm_pair(window_cfg.get("start"))
+    end_hm = _parse_hhmm_pair(window_cfg.get("end"))
+    if start_hm is None or end_hm is None or start_hm == end_hm:
+        return format_finish_clock(eta_s, now=now, tz=tz)
+
+    tz_obj = tz or get_display_tz()
+    if now is None:
+        cur = datetime.now(tz_obj)
+    elif now.tzinfo is None:
+        cur = now.replace(tzinfo=tz_obj)
+    else:
+        cur = now.astimezone(tz_obj)
+
+    remaining = max(0.0, float(eta_s or 0.0))
+    if remaining <= 0.0:
+        return format_finish_clock(0, now=cur, tz=tz_obj)
+
+    start_min = start_hm[0] * 60 + start_hm[1]
+    end_min = end_hm[0] * 60 + end_hm[1]
+    overnight = start_min > end_min
+
+    # Work in naive local-wall-clock steps converted back via tz_obj to stay clean across midnight
+    sim = cur.replace(tzinfo=None)
+    start_date = cur.date()
+
+    def _next_occurrence(ref_naive: datetime, hm: tuple[int, int], *, strict: bool = False) -> datetime:
+        cand = ref_naive.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+        if cand < ref_naive or (strict and cand <= ref_naive):
+            cand += timedelta(days=1)
+        return cand
+
+    for _ in range(180):
+        cur_min = sim.hour * 60 + sim.minute + (sim.second / 60.0)
+        if not overnight:
+            is_open = start_min <= cur_min < end_min
+        else:
+            is_open = cur_min >= start_min or cur_min < end_min
+
+        if not is_open:
+            sim = _next_occurrence(sim, start_hm, strict=False)
+            continue
+
+        close_dt = _next_occurrence(sim, end_hm, strict=True)
+        avail_s = max(1.0, (close_dt - sim).total_seconds())
+        if remaining <= avail_s:
+            sim = sim + timedelta(seconds=remaining)
+            remaining = 0.0
+            break
+        remaining -= avail_s
+        sim = _next_occurrence(close_dt, start_hm, strict=False)
+
+    if remaining > 0.0:
+        sim = sim + timedelta(seconds=remaining)
+
+    days = (sim.date() - start_date).days
+    clock = sim.strftime("%I:%M %p").lstrip("0")
+    if days <= 0:
+        return clock
+    if days == 1:
+        return f"Tomorrow {clock}"
+    return f"+{days}d {clock}"
+
+
 def _is_finish_clock_enabled(override: Optional[bool] = None) -> bool:
     if override is not None:
         return bool(override)

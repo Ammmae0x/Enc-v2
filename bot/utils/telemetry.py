@@ -1,0 +1,353 @@
+"""Container cgroup v1/v2 resource detection and live /health observability card."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import time
+from typing import Any, Optional
+
+import psutil
+
+from bot import botStartTime
+from bot.config import _bot, conf
+from bot.utils.bot_utils import get_readable_file_size, time_formatter
+from bot.utils.ui_utils import expandable_quote, html_escape, render_progress_bar, ui_button
+
+# Sentinel threshold above which cgroup memory limits represent "unlimited" (~1 PiB)
+_UNLIMITED_MEM_THRESHOLD = 1 << 50
+
+
+def _read_first_line(path: str) -> Optional[str]:
+    try:
+        if not os.path.isfile(path):
+            return None
+        with open(path, "r", encoding="utf-8") as fh:
+            return fh.readline().strip()
+    except OSError:
+        return None
+
+
+def read_container_memory(
+    *,
+    cgroup_v2_dir: str = "/sys/fs/cgroup",
+    cgroup_v1_dir: str = "/sys/fs/cgroup/memory",
+) -> dict[str, Any]:
+    """Read real container memory usage & limit (cgroup v2 -> cgroup v1 -> psutil host fallback)."""
+    vm = psutil.virtual_memory()
+    host_total = max(1, int(getattr(vm, "total", 0) or 1))
+    host_used = max(0, int(getattr(vm, "used", 0) or 0))
+    host_avail = max(0, int(getattr(vm, "available", max(0, host_total - host_used)) or 0))
+
+    # 1. cgroup v2: memory.current & memory.max
+    v2_cur_raw = _read_first_line(os.path.join(cgroup_v2_dir, "memory.current"))
+    v2_max_raw = _read_first_line(os.path.join(cgroup_v2_dir, "memory.max"))
+    if v2_cur_raw is not None and v2_max_raw is not None:
+        try:
+            used_b = max(0, int(v2_cur_raw))
+            if v2_max_raw.lower() == "max":
+                limit_b = host_total
+            else:
+                parsed_lim = int(v2_max_raw)
+                limit_b = parsed_lim if (0 < parsed_lim < _UNLIMITED_MEM_THRESHOLD) else host_total
+            limit_b = max(1, min(limit_b, host_total) if limit_b >= host_total else limit_b)
+            free_b = max(0, limit_b - used_b)
+            pct = min(100.0, max(0.0, (used_b / limit_b) * 100.0))
+            return {
+                "used_bytes": used_b,
+                "limit_bytes": limit_b,
+                "free_bytes": free_b,
+                "pct": round(pct, 1),
+                "source": "cgroup_v2",
+            }
+        except (ValueError, TypeError):
+            pass
+
+    # 2. cgroup v1: memory.usage_in_bytes & memory.limit_in_bytes
+    v1_cur_raw = _read_first_line(os.path.join(cgroup_v1_dir, "memory.usage_in_bytes"))
+    v1_max_raw = _read_first_line(os.path.join(cgroup_v1_dir, "memory.limit_in_bytes"))
+    if v1_cur_raw is not None and v1_max_raw is not None:
+        try:
+            used_b = max(0, int(v1_cur_raw))
+            parsed_lim = int(v1_max_raw)
+            limit_b = parsed_lim if (0 < parsed_lim < _UNLIMITED_MEM_THRESHOLD) else host_total
+            limit_b = max(1, min(limit_b, host_total) if limit_b >= host_total else limit_b)
+            free_b = max(0, limit_b - used_b)
+            pct = min(100.0, max(0.0, (used_b / limit_b) * 100.0))
+            return {
+                "used_bytes": used_b,
+                "limit_bytes": limit_b,
+                "free_bytes": free_b,
+                "pct": round(pct, 1),
+                "source": "cgroup_v1",
+            }
+        except (ValueError, TypeError):
+            pass
+
+    # 3. Host fallback via psutil
+    pct = float(getattr(vm, "percent", round((host_used / host_total) * 100.0, 1)))
+    return {
+        "used_bytes": host_used,
+        "limit_bytes": host_total,
+        "free_bytes": host_avail,
+        "pct": round(pct, 1),
+        "source": "host",
+    }
+
+
+def read_container_vcpus(
+    *,
+    cgroup_v2_dir: str = "/sys/fs/cgroup",
+    cgroup_v1_dir: str = "/sys/fs/cgroup/cpu",
+) -> float:
+    """Read real container vCPU quota (cgroup v2 -> cgroup v1 -> os.cpu_count fallback)."""
+    host_cpus = float(os.cpu_count() or 2)
+
+    # 1. cgroup v2: cpu.max -> "<quota> <period>" or "max <period>"
+    v2_cpu = _read_first_line(os.path.join(cgroup_v2_dir, "cpu.max"))
+    if v2_cpu:
+        parts = v2_cpu.split()
+        if len(parts) >= 2 and parts[0].lower() != "max":
+            try:
+                quota = int(parts[0])
+                period = int(parts[1])
+                if quota > 0 and period > 0:
+                    return max(1.0, round(quota / period, 2))
+            except (ValueError, TypeError):
+                pass
+
+    # 2. cgroup v1: cpu.cfs_quota_us & cpu.cfs_period_us
+    v1_quota = _read_first_line(os.path.join(cgroup_v1_dir, "cpu.cfs_quota_us"))
+    v1_period = _read_first_line(os.path.join(cgroup_v1_dir, "cpu.cfs_period_us"))
+    if v1_quota is not None and v1_period is not None:
+        try:
+            quota = int(v1_quota)
+            period = int(v1_period)
+            if quota > 0 and period > 0:
+                return max(1.0, round(quota / period, 2))
+        except (ValueError, TypeError):
+            pass
+
+    return max(1.0, host_cpus)
+
+
+def collect_health_snapshot() -> dict[str, Any]:
+    """Gather a live point-in-time operational snapshot for `/health` and `/digest`."""
+    mem = read_container_memory()
+    vcpus = read_container_vcpus()
+    try:
+        cpu_pct = float(psutil.cpu_percent(interval=0.0))
+    except Exception:
+        cpu_pct = 0.0
+
+    try:
+        d_tot, d_used, d_free = shutil.disk_usage(".")
+        disk_pct = round((d_used / d_tot) * 100.0, 1) if d_tot > 0 else 0.0
+    except Exception:
+        d_tot, d_used, d_free, disk_pct = 0, 0, 0, 0.0
+
+    # Active FFmpeg encoders
+    active_encoders = []
+    try:
+        from bot.workers.encoders.encode import get_all_active_encoders
+
+        for enc in get_all_active_encoders():
+            st = getattr(enc, "_progress_state", None)
+            fps = getattr(st, "fps", None) if st is not None else None
+            speed = getattr(st, "speed", None) if st is not None else None
+            out_f = getattr(enc, "_output_file", None) or getattr(enc, "_input_file", None) or "encode"
+            active_encoders.append(
+                {
+                    "name": os.path.basename(str(out_f)),
+                    "fps": fps,
+                    "speed": speed,
+                    "paused": bool(getattr(enc, "_is_paused", False)),
+                }
+            )
+    except Exception:
+        pass
+
+    # AIMD & Transfer Throughput
+    media_status: dict[str, Any] = {}
+    try:
+        from bot.utils.tg_gate import tg_media_gate
+
+        media_status = tg_media_gate.get_status()
+    except Exception:
+        media_status = {}
+
+    # PrefetchManager
+    prefetch_ready = 0
+    prefetch_inflight = 0
+    try:
+        from bot.workers.downloaders.dl_helpers import prefetch_manager
+
+        prefetch_ready = len(getattr(prefetch_manager, "_ready", {}) or {})
+        prefetch_inflight = len(getattr(prefetch_manager, "_inflight", {}) or {})
+    except Exception:
+        pass
+
+    # Queue & ETA
+    q_map = getattr(_bot, "queue", None) or {}
+    q_len = len(q_map)
+    q_eta_str = "00:00:00"
+    q_finish_clock = "-"
+    q_approx = False
+    if q_len > 0:
+        try:
+            from bot.utils.queue_utils import estimate_queue_totals
+
+            qt = estimate_queue_totals(q_map)
+            q_eta_str = qt.get("eta_str", "00:00:00")
+            q_finish_clock = qt.get("finish_clock", "-")
+            q_approx = bool(qt.get("approx", False))
+        except Exception:
+            pass
+
+    # Error ring count
+    err_ring_count = 0
+    try:
+        from bot.utils.log_utils import get_recent_error_logs
+
+        err_ring_count = len(get_recent_error_logs(limit=100))
+    except Exception:
+        pass
+
+    # DB & Window & Failed
+    db_mode = "MongoDB" if getattr(conf, "DATABASE_URL", None) else "Local Pickle"
+    win_cfg = getattr(_bot, "encode_window", None)
+    failed_count = len(getattr(_bot, "failed_jobs", []) or [])
+
+    return {
+        "uptime_s": max(0.0, time.time() - botStartTime),
+        "memory": mem,
+        "vcpus": vcpus,
+        "cpu_pct": round(cpu_pct, 1),
+        "disk": {
+            "total_bytes": d_tot,
+            "used_bytes": d_used,
+            "free_bytes": d_free,
+            "pct": disk_pct,
+        },
+        "active_encoders": active_encoders,
+        "media": media_status,
+        "prefetch": {"ready": prefetch_ready, "inflight": prefetch_inflight},
+        "queue": {
+            "count": q_len,
+            "pending": max(0, q_len - 1),
+            "eta_str": q_eta_str,
+            "finish_clock": q_finish_clock,
+            "approx": q_approx,
+        },
+        "failed_count": failed_count,
+        "error_ring_count": err_ring_count,
+        "db_mode": db_mode,
+        "window": dict(win_cfg) if isinstance(win_cfg, dict) else None,
+        "paused": bool(getattr(_bot, "paused", None)),
+    }
+
+
+def render_health_card() -> tuple[str, list[list[Any]]]:
+    """Build compact HTML `/health` operational dashboard and Refresh button."""
+    snap = collect_health_snapshot()
+    mem = snap["memory"]
+    disk = snap["disk"]
+    media = snap["media"] or {}
+    t_stats = media.get("transport_stats") or {}
+    tp = media.get("throughput") or {}
+    q = snap["queue"]
+
+    ram_bar = render_progress_bar(mem["pct"], width=8)
+    disk_bar = render_progress_bar(disk["pct"], width=8)
+    cpu_bar = render_progress_bar(snap["cpu_pct"], width=8)
+
+    ram_used = get_readable_file_size(mem["used_bytes"]) or "0 B"
+    ram_lim = get_readable_file_size(mem["limit_bytes"]) or "0 B"
+    disk_free = get_readable_file_size(disk["free_bytes"]) or "0 B"
+    disk_tot = get_readable_file_size(disk["total_bytes"]) or "0 B"
+    uptime_txt = time_formatter(snap["uptime_s"]) or "0s"
+
+    vcpus = snap["vcpus"]
+    vcpu_str = f"{int(vcpus)}" if float(vcpus).is_integer() else f"{vcpus:.1f}"
+
+    eff_conc = media.get("effective_getfile_concurrency", "-")
+    max_conc = media.get("getfile_concurrency", "-")
+    dyn_iv = media.get("dynamic_getfile_interval", 0.0)
+    fw_cnt = t_stats.get("floodwaits", 0)
+    dc_cnt = t_stats.get("disconnects", 0)
+    dl_mbps = tp.get("rolling_dl_mbps", 0.0)
+    ul_mbps = tp.get("rolling_ul_mbps", 0.0)
+
+    lines = [
+        "<b>🩺 Live Bot Health &amp; Telemetry</b>",
+        "",
+        "<pre><code>"
+        f"CPU  {cpu_bar} {snap['cpu_pct']:5.1f}% ({vcpu_str} vCPU)\n"
+        f"RAM  {ram_bar} {mem['pct']:5.1f}% ({ram_used}/{ram_lim}) [{mem['source']}]\n"
+        f"DISK {disk_bar} {disk['pct']:5.1f}% ({disk_free} free / {disk_tot})"
+        "</code></pre>",
+        f"• <b>⏱ Uptime:</b> <code>{html_escape(uptime_txt)}</code> | <b>🗄 DB:</b> <code>{html_escape(snap['db_mode'])}</code>",
+    ]
+
+    # Active FFmpeg
+    encs = snap["active_encoders"]
+    if encs:
+        enc_parts = []
+        for e in encs[:2]:
+            st_lbl = "⏸ Paused" if e["paused"] else "⚡ Active"
+            fps_s = f"{e['fps']:.1f} fps" if isinstance(e.get("fps"), (int, float)) and e["fps"] > 0 else "…"
+            spd_s = f"{e['speed']}x" if e.get("speed") else ""
+            perf = " · ".join(x for x in (fps_s, spd_s) if x)
+            enc_parts.append(f"{st_lbl} {e['name'][:34]} ({perf})")
+        lines.append(f"• <b>🎬 FFmpeg:</b> <code>{html_escape('; '.join(enc_parts))}</code>")
+    else:
+        state_txt = "⏸ Paused" if snap["paused"] else "💤 Idle"
+        lines.append(f"• <b>🎬 FFmpeg:</b> <code>{state_txt}</code>")
+
+    # AIMD & Media Plane
+    lines.append(
+        f"• <b>📡 GetFile AIMD:</b> <code>{eff_conc}/{max_conc}</code> conc | "
+        f"<code>{float(dyn_iv or 0.0):.3f}s</code> iv | "
+        f"FW: <code>{fw_cnt}</code> | DC: <code>{dc_cnt}</code>"
+    )
+    lines.append(
+        f"• <b>🚀 Throughput (10-job avg):</b> ↓ <code>{float(dl_mbps):.2f} MB/s</code> | "
+        f"↑ <code>{float(ul_mbps):.2f} MB/s</code>"
+    )
+
+    # Queue & Prefetch & Window & Failures
+    q_pref = "~" if q["approx"] else ""
+    q_txt = (
+        f"{q['count']} jobs (ETA {q_pref}{q['eta_str']} → {q['finish_clock']})"
+        if q["count"] > 0
+        else "Empty"
+    )
+    pf = snap["prefetch"]
+    pf_txt = f"{pf['ready']} ready / {pf['inflight']} dl"
+    lines.append(f"• <b>📋 Queue:</b> <code>{html_escape(q_txt)}</code> | <b>Prefetch:</b> <code>{pf_txt}</code>")
+
+    win = snap["window"]
+    if win:
+        w_state = "🟢 Open" if win.get("active") else "🌙 Closed"
+        w_txt = f"{win.get('start', '?')}–{win.get('end', '?')} ({w_state})"
+    else:
+        w_txt = "24/7 (Off)"
+    lines.append(
+        f"• <b>🕒 Window:</b> <code>{html_escape(w_txt)}</code> | "
+        f"<b>🚨 Failed:</b> <code>{snap['failed_count']}</code> | "
+        f"<b>⚠️ Warn/Err Ring:</b> <code>{snap['error_ring_count']}</code>"
+    )
+
+    per_dc = media.get("per_dc") or {}
+    if per_dc:
+        dc_lines = []
+        for dc_id, st in sorted(per_dc.items()):
+            dc_lines.append(
+                f"DC {dc_id}: conc={st.get('effective_concurrency', '?')}, "
+                f"iv={st.get('dynamic_interval', 0.0):.3f}s, "
+                f"chunks={st.get('chunks', 0)}, fw={st.get('floodwaits', 0)}, dc={st.get('disconnects', 0)}"
+            )
+        lines.append(expandable_quote("\n".join(dc_lines)))
+
+    buttons = [[ui_button("🔄 Refresh Health", data="hlth_ref", style="primary")]]
+    return "\n".join(lines), buttons

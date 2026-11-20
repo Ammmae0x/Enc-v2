@@ -102,6 +102,11 @@ def _parse_logs_command(args: str) -> tuple[str, int, str]:
     low = first.lower()
     if low in ("-s", "--summary"):
         return "summary", 0, ""
+    if low in ("-err", "--err-ring", "--ring"):
+        count = 20
+        if len(tokens) > 1 and tokens[1].isdigit():
+            count = max(1, min(100, int(tokens[1])))
+        return "err_ring", count, ""
     if low in ("-e", "--errors", "--err"):
         count = 40
         if len(tokens) > 1 and tokens[1].isdigit():
@@ -209,6 +214,12 @@ async def getlogs(event, args, client):
             lines.append(expandable_quote("\n".join(recent)))
         return await reply_message(event, "\n".join(lines), quote=True, parse_mode="html")
 
+    if mode == "err_ring":
+        from bot.utils.log_utils import format_error_ring_html
+
+        card_html = format_error_ring_html(limit=count)
+        return await reply_message(event, card_html, quote=True, parse_mode="html")
+
     if mode == "errors":
         text, total_matches = await sync_to_async(
             read_filtered_log_lines,
@@ -239,7 +250,8 @@ async def getlogs(event, args, client):
         "<b>📄 /logs Usage</b>\n"
         "• <code>/logs</code> — Upload full log file\n"
         "• <code>/logs -t [N]</code> — Last N lines (default 30)\n"
-        "• <code>/logs -e [N]</code> — Warnings, errors &amp; tracebacks (default 40)\n"
+        "• <code>/logs -err [N]</code> — Live 100-entry WARNING/ERROR ring card (default 20)\n"
+        "• <code>/logs -e [N]</code> — File warnings, errors &amp; tracebacks (default 40)\n"
         "• <code>/logs -g &lt;query&gt;</code> — Filter matching lines\n"
         "• <code>/logs -s</code> — Log summary &amp; recent issues"
     )

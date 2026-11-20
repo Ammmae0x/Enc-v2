@@ -1445,8 +1445,33 @@ def _format_failed_ts(ts: Any) -> str:
         return "-"
 
 
-async def _requeue_failed_jobs() -> tuple[int, int, int]:
+_FAIL_CAT_ICONS = {
+    "TRANSIENT_NET": "🌐",
+    "OOM": "🧠",
+    "STALL": "⏱",
+    "CODEC_CONFIG": "⚙️",
+    "CORRUPT_MEDIA": "💥",
+    "UPLOAD_REJECTED": "🚫",
+}
+
+
+def _failed_item_category(item: dict[str, Any]) -> tuple[str, bool]:
+    cat = str(item.get("category") or "").strip().upper()
+    if cat and "is_transient" in item:
+        return cat, bool(item.get("is_transient"))
+    from bot.workers.auto.transcode import classify_failure_category
+
+    return classify_failure_category(
+        str(item.get("reason") or ""),
+        str(item.get("err_type") or ""),
+    )
+
+
+async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, int, int]:
     """Re-insert retryable failed job snapshots back into `_bot.queue` and save DB."""
+    from bot.workers.auto.transcode import persist_failed_jobs
+    from bot.workers.handlers.queue import sync_active_queue_uids
+
     requeued = 0
     already = 0
     unretryable = 0
@@ -1459,6 +1484,10 @@ async def _requeue_failed_jobs() -> tuple[int, int, int]:
 
         remaining = []
         for item in failed_list:
+            _, is_trans = _failed_item_category(item)
+            if only_transient and not is_trans:
+                remaining.append(item)
+                continue
             qid = item.get("queue_id")
             entry = item.get("job_entry")
             if qid is not None and isinstance(entry, (list, tuple)) and len(entry) >= 3:
@@ -1475,37 +1504,78 @@ async def _requeue_failed_jobs() -> tuple[int, int, int]:
                 unretryable += 1
                 remaining.append(item)
         failed_list[:] = remaining
+        sync_active_queue_uids()
 
     if requeued > 0:
         await save2db()
+        persist_failed_jobs()
 
     return requeued, already, unretryable
 
 
+def _clear_failed_jobs(*, only_permanent: bool = False) -> int:
+    """Clear all or only permanent failed job records and persist."""
+    from bot.workers.auto.transcode import persist_failed_jobs
+
+    fl = getattr(_bot, "failed_jobs", None)
+    if not isinstance(fl, list) or not fl:
+        return 0
+    if not only_permanent:
+        cleared = len(fl)
+        fl.clear()
+    else:
+        kept = []
+        cleared = 0
+        for item in fl:
+            _, is_trans = _failed_item_category(item)
+            if is_trans:
+                kept.append(item)
+            else:
+                cleared += 1
+        fl[:] = kept
+    if cleared > 0:
+        persist_failed_jobs()
+    return cleared
+
+
 def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
-    """Format recorded failed jobs in HTML with Retry All / Clear actions."""
+    """Format recorded failed jobs in HTML with category tags and smart Retry/Clear actions."""
     jobs = list(getattr(_bot, "failed_jobs", []) or [])
     total = len(jobs)
-    has_retryable = any(
-        item.get("queue_id") is not None
-        and isinstance(item.get("job_entry"), (list, tuple))
-        and len(item.get("job_entry")) >= 3
-        for item in jobs
-    )
+    retryable_all = 0
+    retryable_trans = 0
+    permanent_cnt = 0
+    for item in jobs:
+        _, is_trans = _failed_item_category(item)
+        is_ret = (
+            item.get("queue_id") is not None
+            and isinstance(item.get("job_entry"), (list, tuple))
+            and len(item.get("job_entry")) >= 3
+        )
+        if is_ret:
+            retryable_all += 1
+            if is_trans:
+                retryable_trans += 1
+        if not is_trans:
+            permanent_cnt += 1
 
-    lines = [f"<b>🚨 Failed Jobs</b> (<code>{total}</code> recorded)"]
+    lines = [
+        f"<b>🚨 Failed Jobs</b> (<code>{total}</code> recorded · "
+        f"transient: <code>{retryable_trans}</code> · permanent: <code>{permanent_cnt}</code>)"
+    ]
     if not jobs:
-        lines.append("\n<i>No failed jobs recorded in this session.</i>")
+        lines.append("\n<i>No failed jobs recorded.</i>")
     else:
         shown = list(reversed(jobs[-10:]))
         budget = 3500 - (len(note) + 8 if note else 0)
-        used_plain = len(f"🚨 Failed Jobs ({total} recorded)") + 64
+        used_plain = len(f"🚨 Failed Jobs ({total} recorded)") + 96
         entry_blocks: list[list[str]] = []
         for idx, item in enumerate(shown, 1):
             raw_name = str(item.get("name") or "unknown").strip() or "unknown"
             if len(raw_name) > 72:
                 raw_name = raw_name[:71] + "…"
-            raw_type = str(item.get("err_type") or "ERROR").strip() or "ERROR"
+            cat, is_trans = _failed_item_category(item)
+            cat_icon = _FAIL_CAT_ICONS.get(cat, "⚠️")
             raw_ts = _format_failed_ts(item.get("timestamp"))
             retry_tag = "🔁 Retryable" if isinstance(item.get("job_entry"), (list, tuple)) else "⚠️ No snapshot"
             raw_reason = str(item.get("reason") or "Unknown error").strip() or "Unknown error"
@@ -1514,7 +1584,7 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
 
             entry_plain = (
                 len(f"{idx}. {raw_name}")
-                + len(f"   • {raw_type} | {retry_tag} | {raw_ts}")
+                + len(f"   • {cat_icon} {cat} | {retry_tag} | {raw_ts}")
                 + len(raw_reason)
                 + 4
             )
@@ -1525,7 +1595,7 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
                 [
                     (
                         f"<b>{idx}.</b> <code>{html_escape(raw_name)}</code>\n"
-                        f"   • <code>{html_escape(raw_type)}</code> | {retry_tag} | <code>{html_escape(raw_ts)}</code>"
+                        f"   • {cat_icon} <code>{html_escape(cat)}</code> | {retry_tag} | <code>{html_escape(raw_ts)}</code>"
                     ),
                     expandable_quote(raw_reason),
                 ]
@@ -1540,15 +1610,27 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
     if note:
         lines.extend(["", f"<i>{note}</i>"])
 
-    action_row = []
-    if has_retryable:
-        action_row.append(ui_button("🔁 Retry All", data="fail_all", style="success"))
-    if jobs:
-        action_row.append(ui_button("🧹 Clear All", data="fail_clr", style="danger"))
-
     buttons: list[list[Any]] = []
-    if action_row:
-        buttons.append(action_row)
+    retry_row = []
+    if retryable_trans > 0:
+        retry_row.append(
+            ui_button(f"🔁 Retry Transient ({retryable_trans})", data="fail_retry_trans", style="success")
+        )
+    if retryable_all > 0:
+        retry_row.append(ui_button("🔁 Retry All", data="fail_all", style="primary"))
+    if retry_row:
+        buttons.append(retry_row)
+
+    clear_row = []
+    if permanent_cnt > 0:
+        clear_row.append(
+            ui_button(f"🗑 Clear Permanent ({permanent_cnt})", data="fail_clr_perm", style="danger")
+        )
+    if jobs:
+        clear_row.append(ui_button("🧹 Clear All", data="fail_clr", style="danger"))
+    if clear_row:
+        buttons.append(clear_row)
+
     buttons.append(
         [
             ui_button("🔄 Refresh", data="fail_list", style="default"),
@@ -1559,24 +1641,25 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
 
 
 async def failed_cmd(event, args, client):
-    """Inspect, retry, or clear failed encode jobs (`/failed [retry|clear]`)."""
+    """Inspect, retry, or clear failed encode jobs (`/failed [retry [transient]|clear [permanent]]`)."""
     sender_id = _get_sender_id(event)
     if not user_is_allowed(sender_id):
         return await try_delete(event)
 
-    sub = (args or "").strip().casefold()
+    tokens = [t.strip().casefold() for t in str(args or "").split() if t.strip()]
+    sub = tokens[0] if tokens else ""
+    sub2 = tokens[1] if len(tokens) > 1 else ""
     if sub in ("clear", "reset"):
         if not user_is_owner(sender_id):
             return await reply_message(
                 event, "<b>🔒 Only the owner can clear failed jobs.</b>", quote=True, parse_mode="html"
             )
-        fl = getattr(_bot, "failed_jobs", None)
-        cleared = len(fl) if isinstance(fl, list) else 0
-        if isinstance(fl, list):
-            fl.clear()
+        only_perm = sub2 in ("perm", "permanent")
+        cleared = _clear_failed_jobs(only_permanent=only_perm)
+        scope_lbl = "permanent " if only_perm else ""
         return await reply_message(
             event,
-            f"<b>🧹 Cleared <code>{cleared}</code> recorded failed job(s).</b>",
+            f"<b>🧹 Cleared <code>{cleared}</code> {scope_lbl}failed job(s).</b>",
             quote=True,
             parse_mode="html",
         )
@@ -1587,9 +1670,11 @@ async def failed_cmd(event, args, client):
             return await reply_message(
                 event, "<b>🔒 Only the owner can retry failed jobs.</b>", quote=True, parse_mode="html"
             )
-        requeued, already, unretryable = await _requeue_failed_jobs()
+        only_trans = sub2 in ("trans", "transient")
+        requeued, already, unretryable = await _requeue_failed_jobs(only_transient=only_trans)
+        scope_lbl = "transient " if only_trans else ""
         note = (
-            f"🔁 Re-queued <code>{requeued}</code> job(s)"
+            f"🔁 Re-queued <code>{requeued}</code> {scope_lbl}job(s)"
             f" (already queued: <code>{already}</code>, no snapshot: <code>{unretryable}</code>)."
         )
 
@@ -1611,28 +1696,29 @@ async def failed_callback(client, query):
         return
 
     note = None
-    if data == "fail_all":
+    if data in ("fail_all", "fail_retry_trans"):
         if not user_is_owner(user_id):
             return await safe_callback_answer(
                 query, "Only the owner can retry failed jobs!", show_alert=True
             )
-        requeued, already, unretryable = await _requeue_failed_jobs()
+        only_trans = data == "fail_retry_trans"
+        requeued, already, unretryable = await _requeue_failed_jobs(only_transient=only_trans)
+        scope_lbl = "transient " if only_trans else ""
         note = (
-            f"🔁 Re-queued <code>{requeued}</code> job(s)"
+            f"🔁 Re-queued <code>{requeued}</code> {scope_lbl}job(s)"
             f" (already queued: <code>{already}</code>, no snapshot: <code>{unretryable}</code>)."
         )
-        await safe_callback_answer(query, f"Re-queued {requeued} job(s).")
-    elif data == "fail_clr":
+        await safe_callback_answer(query, f"Re-queued {requeued} {scope_lbl}job(s).")
+    elif data in ("fail_clr", "fail_clr_perm"):
         if not user_is_owner(user_id):
             return await safe_callback_answer(
                 query, "Only the owner can clear failed jobs!", show_alert=True
             )
-        fl = getattr(_bot, "failed_jobs", None)
-        cleared = len(fl) if isinstance(fl, list) else 0
-        if isinstance(fl, list):
-            fl.clear()
-        note = f"🧹 Cleared <code>{cleared}</code> failed job record(s)."
-        await safe_callback_answer(query, f"Cleared {cleared} record(s).")
+        only_perm = data == "fail_clr_perm"
+        cleared = _clear_failed_jobs(only_permanent=only_perm)
+        scope_lbl = "permanent " if only_perm else ""
+        note = f"🧹 Cleared <code>{cleared}</code> {scope_lbl}failed job record(s)."
+        await safe_callback_answer(query, f"Cleared {cleared} {scope_lbl}record(s).")
     elif data == "fail_list":
         await safe_callback_answer(query, "Failed jobs refreshed.")
     else:

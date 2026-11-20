@@ -75,6 +75,9 @@ from .workers.handlers.queue import (
     move_queue,
     pencode,
     promote_queue,
+    qbulk_cmd,
+    qfilter_cmd,
+    qundo_cmd,
     sort_queue,
 )
 from .workers.handlers.rebut import (
@@ -105,6 +108,7 @@ from .workers.handlers.media_tools import (
 from .workers.handlers.stuff import beck
 from .workers.handlers.stuff import help as help_
 from .workers.handlers.stuff import (
+    health_cmd,
     icommands,
     ihelp,
     start,
@@ -177,6 +181,11 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["status"])))
 async def _(e):
     await event_handler(e, status)
+
+
+@tele.on(events.NewMessage(pattern=command(["health"])))
+async def _(e):
+    await event_handler(e, health_cmd)
 
 
 ####### POWER CMDS #######
@@ -490,6 +499,21 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["move"], ["/", "!"])))
 async def _(e):
     await event_handler(e, move_queue)
+
+
+@tele.on(events.NewMessage(pattern=command(["qfilter"], ["/", "!"])))
+async def _(e):
+    await event_handler(e, qfilter_cmd)
+
+
+@tele.on(events.NewMessage(pattern=command(["qbulk"], ["/", "!"])))
+async def _(e):
+    await event_handler(e, qbulk_cmd)
+
+
+@tele.on(events.NewMessage(pattern=command(["qundo"], ["/", "!"])))
+async def _(e):
+    await event_handler(e, qundo_cmd)
 
 
 @tele.on(events.NewMessage(pattern=command(["batch", "gb"])))

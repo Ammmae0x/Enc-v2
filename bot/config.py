@@ -334,6 +334,7 @@ class Config:
             self.QUIET_MODE = config("QUIET_MODE", default=False, cast=bool)
             self.QUIET_DASHBOARD = config("QUIET_DASHBOARD", default=True, cast=bool)
             self.AUTO_SPLIT_2GB = config("AUTO_SPLIT_2GB", default=True, cast=bool)
+            self.AUTO_CGROUP_TUNE = config("AUTO_CGROUP_TUNE", default=True, cast=bool)
             self.BLOAT_GUARD = config("BLOAT_GUARD", default=False, cast=bool)
             try:
                 self.MAX_OUTPUT_RATIO = max(

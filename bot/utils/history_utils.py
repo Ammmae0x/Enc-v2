@@ -13,7 +13,32 @@ from bot.utils.db_utils import save2db2
 from bot.utils.ui_utils import expandable_quote, html_escape
 
 MAX_HISTORY_RECORDS = 200
+MAX_SEEN_UNIQUE_IDS = 5000
+MAX_SPEED_EWMA_KEYS = 128
+_SPEED_EWMA_ALPHA = 0.25
 _history_lock: tuple[Any, asyncio.Lock] | None = None
+
+
+def res_bucket_for_height(height: Any) -> str:
+    """Map video pixel height into coarse resolution buckets for per-codec EWMA ETA."""
+    try:
+        h = int(height or 0)
+    except (ValueError, TypeError):
+        return "any"
+    if h <= 0:
+        return "any"
+    if h <= 540:
+        return "480p"
+    if h <= 820:
+        return "720p"
+    if h <= 1200:
+        return "1080p"
+    return "4k"
+
+
+def make_speed_ewma_key(preset: str = "", codec: str = "", height: Any = None) -> str:
+    label = str(preset or codec or "default").strip().lower() or "default"
+    return f"{label}:{res_bucket_for_height(height)}"
 
 
 def _get_history_lock() -> asyncio.Lock:
@@ -54,6 +79,26 @@ def ensure_history_dict() -> dict[str, Any]:
         hist["records"] = [r for r in raw_records if isinstance(r, dict)]
     else:
         hist["records"] = []
+    raw_ewma = hist.get("speed_ewma")
+    if isinstance(raw_ewma, dict):
+        cleaned_ewma = {}
+        for k, v in raw_ewma.items():
+            try:
+                fv = float(v)
+                if fv > 0.0:
+                    cleaned_ewma[str(k)] = fv
+            except (ValueError, TypeError):
+                continue
+        hist["speed_ewma"] = cleaned_ewma
+    else:
+        hist["speed_ewma"] = {}
+    raw_uids = hist.get("seen_unique_ids")
+    if isinstance(raw_uids, dict):
+        hist["seen_unique_ids"] = {
+            str(k): v for k, v in raw_uids.items() if k and isinstance(v, dict)
+        }
+    else:
+        hist["seen_unique_ids"] = {}
     return hist
 
 
@@ -70,6 +115,8 @@ async def record_encode_history(
     media_seconds: float = 0.0,
     dl_seconds: float = 0.0,
     up_seconds: float = 0.0,
+    height: int = 0,
+    file_unique_id: str = "",
 ) -> None:
     """Append a completed encode record to the cumulative ledger and persist."""
     in_b = max(0, int(input_bytes or 0))
@@ -78,6 +125,8 @@ async def record_encode_history(
     m_s = max(0.0, float(media_seconds or 0.0))
     dl_s = max(0.0, float(dl_seconds or 0.0))
     up_s = max(0.0, float(up_seconds or 0.0))
+    h_px = _coerce_nonneg_int(height)
+    uid_str = str(file_unique_id or "").strip()
     saved_pct = ((in_b - out_b) / in_b) * 100.0 if in_b > 0 else 0.0
 
     async with _get_history_lock():
@@ -86,6 +135,7 @@ async def record_encode_history(
         hist["total_input_bytes"] = _coerce_nonneg_int(hist.get("total_input_bytes")) + in_b
         hist["total_output_bytes"] = _coerce_nonneg_int(hist.get("total_output_bytes")) + out_b
         hist["total_elapsed_s"] = _coerce_nonneg_float(hist.get("total_elapsed_s")) + dur_s
+        now_ts = time.time()
         hist["records"].append(
             {
                 "name": str(name or "output"),
@@ -98,18 +148,92 @@ async def record_encode_history(
                 "up_seconds": round(up_s, 2),
                 "codec": str(codec or ""),
                 "preset": str(preset or ""),
+                "height": h_px,
                 "remuxed": bool(remuxed),
                 "fallback": bool(fallback),
-                "timestamp": time.time(),
+                "timestamp": now_ts,
             }
         )
         if len(hist["records"]) > MAX_HISTORY_RECORDS:
             hist["records"] = hist["records"][-MAX_HISTORY_RECORDS:]
+
+        # Update per-codec/preset/resolution EWMA real-time-factor (encode_s / media_s)
+        if m_s > 5.0 and dur_s > 0.5 and not remuxed:
+            sample_rtf = max(0.01, min(50.0, dur_s / m_s))
+            ewma = hist["speed_ewma"]
+            label = str(preset or codec or "default").strip().lower() or "default"
+            keys_to_update = [f"{label}:{res_bucket_for_height(h_px)}"]
+            if res_bucket_for_height(h_px) != "any":
+                keys_to_update.append(f"{label}:any")
+            for ek in keys_to_update:
+                prev_v = ewma.get(ek)
+                if isinstance(prev_v, (int, float)) and prev_v > 0.0:
+                    new_v = (_SPEED_EWMA_ALPHA * sample_rtf) + ((1.0 - _SPEED_EWMA_ALPHA) * float(prev_v))
+                else:
+                    new_v = sample_rtf
+                # Refresh recency order
+                ewma.pop(ek, None)
+                ewma[ek] = round(new_v, 4)
+            while len(ewma) > MAX_SPEED_EWMA_KEYS:
+                oldest_k = next(iter(ewma))
+                ewma.pop(oldest_k, None)
+
+        # Record Telegram file_unique_id in bounded 5,000-entry O(1) dedup ledger
+        if uid_str:
+            seen_map = hist["seen_unique_ids"]
+            seen_map.pop(uid_str, None)
+            seen_map[uid_str] = {
+                "name": str(name or "output"),
+                "ts": now_ts,
+                "size": in_b,
+            }
+            while len(seen_map) > MAX_SEEN_UNIQUE_IDS:
+                oldest_uid = next(iter(seen_map))
+                seen_map.pop(oldest_uid, None)
+
         snapshot = copy.deepcopy(hist)
         try:
             await save2db2(snapshot, "history")
         except Exception as exc:
             LOGS.warning("[history_utils] Failed to persist encode history: %s", exc)
+
+
+def lookup_seen_unique_id(file_unique_id: str) -> dict[str, Any] | None:
+    """O(1) lookup of a previously encoded Telegram `file_unique_id`."""
+    uid = str(file_unique_id or "").strip()
+    if not uid:
+        return None
+    hist = ensure_history_dict()
+    entry = hist["seen_unique_ids"].get(uid)
+    return dict(entry) if isinstance(entry, dict) else None
+
+
+def lookup_speed_ewma_rtf(
+    *,
+    preset: str | None = None,
+    codec: str | None = None,
+    height: Any = None,
+) -> float | None:
+    """Look up the best matching EWMA real-time-factor (encode_s / media_s)."""
+    hist = ensure_history_dict()
+    ewma = hist.get("speed_ewma") or {}
+    if not ewma:
+        return None
+    bucket = res_bucket_for_height(height)
+    candidates: list[str] = []
+    p_lbl = str(preset or "").strip().lower()
+    c_lbl = str(codec or "").strip().lower()
+    for lbl in (p_lbl, c_lbl, "default"):
+        if not lbl:
+            continue
+        if bucket != "any":
+            candidates.append(f"{lbl}:{bucket}")
+        candidates.append(f"{lbl}:any")
+    for key in candidates:
+        val = ewma.get(key)
+        if isinstance(val, (int, float)) and val > 0.0:
+            return float(val)
+    return None
 
 
 def _hbs0(val: Any) -> str:
@@ -147,16 +271,23 @@ def compute_speed_averages() -> tuple[float | None, float, float | None]:
 def estimate_job_seconds(
     media_seconds: float | None = None,
     *,
+    preset: str | None = None,
+    codec: str | None = None,
+    height: Any = None,
     _precomputed: tuple[float | None, float, float | None] | None = None,
 ) -> tuple[float, bool]:
     """Estimate total processing time (encode + dl/up overhead) for a queued job.
 
+    Prefers per-codec/preset/resolution EWMA speed when available, falling back to global averages.
     Returns `(estimated_seconds, is_approx)`.
     """
     avg_rtf, avg_overhead, avg_job = (
         _precomputed if _precomputed is not None else compute_speed_averages()
     )
     if media_seconds is not None and media_seconds > 0:
+        ewma_rtf = lookup_speed_ewma_rtf(preset=preset, codec=codec, height=height)
+        if ewma_rtf is not None:
+            return max(10.0, (float(media_seconds) * ewma_rtf) + avg_overhead), False
         if avg_rtf is not None:
             return max(10.0, (float(media_seconds) * avg_rtf) + avg_overhead), False
         return max(15.0, (float(media_seconds) * 0.85) + avg_overhead), True
@@ -175,6 +306,8 @@ async def clear_encode_history() -> None:
             "total_output_bytes": 0,
             "total_elapsed_s": 0.0,
             "records": [],
+            "speed_ewma": {},
+            "seen_unique_ids": {},
         }
         snapshot = copy.deepcopy(_bot.encode_history)
         try:

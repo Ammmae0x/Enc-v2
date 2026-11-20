@@ -147,6 +147,44 @@ async def status(event, args, client):
     await reply_message(event, text_html, quote=True, parse_mode="html", disable_preview=True)
 
 
+async def health_cmd(event, args, client):
+    """Live container health, cgroup RAM/vCPU, AIMD metrics, throughput & queue dashboard (`/health`)."""
+    if not user_is_allowed(event.sender_id):
+        return await event.delete()
+    from bot.utils.telemetry import render_health_card
+
+    text_html, buttons = render_health_card()
+    await reply_message(
+        event,
+        text_html,
+        buttons=buttons,
+        quote=True,
+        parse_mode="html",
+        disable_preview=True,
+    )
+
+
+async def health_callback(client, query):
+    """Handle `hlth_*` live `/health` Refresh button."""
+    from bot.utils.callback_protocol import safe_callback_answer
+    from bot.utils.telemetry import render_health_card
+
+    user_id, _, _, _ = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+    text_html, buttons = render_health_card()
+    await safe_callback_answer(query, "Health refreshed.")
+    await edit_message(
+        query,
+        text_html,
+        buttons=buttons,
+        force=True,
+        min_interval=0.0,
+        parse_mode="html",
+        disable_preview=True,
+    )
+
+
 def _start_buttons() -> list[list[Any]]:
     return [
         [ui_button("📚 Help & Commands", data="ihelp", style="primary")],

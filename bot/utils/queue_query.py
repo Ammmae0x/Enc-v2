@@ -1,0 +1,298 @@
+"""Filter expression parser, matcher, and 1-step undo store for /qfilter, /qbulk, /qundo."""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+import copy
+import re
+import secrets
+import shlex
+import time
+from typing import Any, Optional
+
+_SIZE_RE = re.compile(
+    r"^size\s*(>=|<=|>|<|=)\s*(\d+(?:\.\d+)?)\s*([kmgt]?i?b?)?$",
+    re.IGNORECASE,
+)
+_RANGE_RE = re.compile(r"^(\d+)\s*-\s*(\d+)$")
+
+_UNIT_MULT = {
+    "": 1,
+    "b": 1,
+    "k": 1024,
+    "kb": 1024,
+    "kib": 1024,
+    "m": 1024**2,
+    "mb": 1024**2,
+    "mib": 1024**2,
+    "g": 1024**3,
+    "gb": 1024**3,
+    "gib": 1024**3,
+    "t": 1024**4,
+    "tb": 1024**4,
+    "tib": 1024**4,
+}
+
+_PRI_NAMES = {
+    "high": 2,
+    "hi": 2,
+    "h": 2,
+    "2": 2,
+    "normal": 1,
+    "norm": 1,
+    "med": 1,
+    "n": 1,
+    "1": 1,
+    "low": 0,
+    "lo": 0,
+    "l": 0,
+    "0": 0,
+}
+
+_UNDO_SNAPSHOT: Optional[dict[str, Any]] = None
+_QFILTER_TOKENS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_QFILTER_TOKEN_CAP = 128
+_QFILTER_TOKEN_TTL = 1800.0
+
+
+def parse_size_bytes(raw_num: str, unit: str = "") -> int:
+    val = float(raw_num)
+    if val < 0:
+        raise ValueError("Size threshold cannot be negative.")
+    u = str(unit or "").strip().lower()
+    mult = _UNIT_MULT.get(u)
+    if mult is None:
+        raise ValueError(f"Unknown size unit '{unit}'. Use B, K/M/G/T.")
+    return int(round(val * mult))
+
+
+def parse_queue_filter(expr: str) -> list[dict[str, Any]]:
+    """Parse `/qfilter` / `/qbulk` query expression into AND-combined filter clauses."""
+    raw = str(expr or "").strip()
+    if not raw:
+        raise ValueError("Filter expression cannot be empty.")
+    try:
+        tokens = shlex.split(raw)
+    except ValueError:
+        tokens = raw.split()
+    if not tokens:
+        raise ValueError("Filter expression cannot be empty.")
+
+    clauses: list[dict[str, Any]] = []
+    for tok in tokens:
+        low = tok.lower()
+
+        if low.startswith("re:"):
+            pat_str = tok[3:]
+            if not pat_str:
+                raise ValueError("Regex clause `re:` requires a pattern.")
+            try:
+                compiled = re.compile(pat_str, re.IGNORECASE)
+            except re.error as exc:
+                raise ValueError(f"Invalid regex `{pat_str}`: {exc}") from exc
+            clauses.append({"kind": "regex", "pattern": compiled, "raw": tok})
+            continue
+
+        if low.startswith("preset:") or low.startswith("pre:"):
+            val = tok.split(":", 1)[1].strip().lower()
+            clauses.append({"kind": "preset", "value": val, "raw": tok})
+            continue
+
+        if low.startswith("target:"):
+            val = tok.split(":", 1)[1].strip().lower()
+            clauses.append({"kind": "target", "value": val, "raw": tok})
+            continue
+
+        if low.startswith("spoiler:"):
+            val = tok.split(":", 1)[1].strip().lower()
+            if val in ("on", "true", "1", "yes"):
+                clauses.append({"kind": "spoiler", "value": True, "raw": tok})
+            elif val in ("off", "false", "0", "no"):
+                clauses.append({"kind": "spoiler", "value": False, "raw": tok})
+            else:
+                raise ValueError(f"Invalid spoiler value '{val}'. Use spoiler:on or spoiler:off.")
+            continue
+
+        if low.startswith("pri:") or low.startswith("priority:"):
+            val = tok.split(":", 1)[1].strip().lower()
+            if val not in _PRI_NAMES:
+                raise ValueError(f"Invalid priority '{val}'. Use pri:high, pri:normal, or pri:low.")
+            clauses.append({"kind": "priority", "value": _PRI_NAMES[val], "raw": tok})
+            continue
+
+        if low.startswith("range:"):
+            rng_raw = tok.split(":", 1)[1].strip()
+            m_rng = _RANGE_RE.match(rng_raw)
+            if not m_rng:
+                raise ValueError(f"Invalid range '{rng_raw}'. Use range:start-end (e.g. range:50-120).")
+            lo_i, hi_i = int(m_rng.group(1)), int(m_rng.group(2))
+            if hi_i < lo_i:
+                lo_i, hi_i = hi_i, lo_i
+            clauses.append({"kind": "range", "start": lo_i, "end": hi_i, "raw": tok})
+            continue
+
+        m_sz = _SIZE_RE.match(tok)
+        if m_sz:
+            op = m_sz.group(1)
+            threshold = parse_size_bytes(m_sz.group(2), m_sz.group(3) or "")
+            clauses.append({"kind": "size", "op": op, "bytes": threshold, "raw": tok})
+            continue
+
+        clauses.append({"kind": "text", "value": tok.casefold(), "raw": tok})
+
+    return clauses
+
+
+def _item_matches_clause(
+    idx: int,
+    name: str,
+    meta: dict[str, Any],
+    clause: dict[str, Any],
+) -> bool:
+    kind = clause["kind"]
+    if kind == "text":
+        return clause["value"] in str(name or "").casefold()
+    if kind == "regex":
+        return bool(clause["pattern"].search(str(name or "")))
+    if kind == "preset":
+        cur = str(meta.get("preset") or "").strip().lower()
+        want = clause["value"]
+        if want in ("none", "default", "-"):
+            return not cur
+        if want in ("any", "*"):
+            return bool(cur)
+        return cur == want
+    if kind == "target":
+        cur = str(meta.get("target_size_label") or "").strip().lower()
+        want = clause["value"]
+        if want in ("none", "off", "-"):
+            return not cur
+        if want in ("any", "*"):
+            return bool(cur)
+        return want in cur
+    if kind == "spoiler":
+        return bool(meta.get("spoiler", False)) is bool(clause["value"])
+    if kind == "priority":
+        try:
+            cur_pri = int(meta.get("priority", 1))
+        except (ValueError, TypeError):
+            cur_pri = 1
+        return cur_pri == int(clause["value"])
+    if kind == "range":
+        return int(clause["start"]) <= idx <= int(clause["end"])
+    if kind == "size":
+        try:
+            sz = int(meta.get("size_bytes") or 0)
+        except (ValueError, TypeError):
+            sz = 0
+        if sz <= 0:
+            return False
+        op = clause["op"]
+        thr = int(clause["bytes"])
+        if op == ">":
+            return sz > thr
+        if op == ">=":
+            return sz >= thr
+        if op == "<":
+            return sz < thr
+        if op == "<=":
+            return sz <= thr
+        return sz == thr
+    return False
+
+
+def match_queue_items(
+    items: list[tuple[Any, Any]],
+    meta_map: Optional[dict[Any, Any]],
+    expr: str,
+    *,
+    active_id: Any = None,
+    include_active: bool = False,
+) -> list[tuple[int, Any, Any]]:
+    """Return `[(queue_index, key, entry), ...]` matching all clauses in `expr`."""
+    clauses = parse_queue_filter(expr)
+    m_map = meta_map if isinstance(meta_map, dict) else {}
+    matched: list[tuple[int, Any, Any]] = []
+    for idx, (key, entry) in enumerate(items):
+        if not include_active:
+            if idx == 0 or (active_id is not None and key == active_id):
+                continue
+        fname = str(entry[0]) if isinstance(entry, (list, tuple)) and entry else ""
+        meta = m_map.get(key) if isinstance(m_map.get(key), dict) else {}
+        if all(_item_matches_clause(idx, fname, meta, c) for c in clauses):
+            matched.append((idx, key, entry))
+    return matched
+
+
+def save_queue_undo_snapshot(
+    queue: dict[Any, Any],
+    queue_meta: dict[Any, Any],
+    label: str,
+    *,
+    now: Optional[float] = None,
+) -> dict[str, Any]:
+    """Store a single 10-minute undo snapshot before a destructive/bulk queue mutation."""
+    global _UNDO_SNAPSHOT
+    ts = time.time() if now is None else float(now)
+    snap = {
+        "ts": ts,
+        "label": str(label or "bulk operation"),
+        "queue_items": copy.deepcopy(list((queue or {}).items())),
+        "queue_meta": copy.deepcopy(dict(queue_meta or {})),
+    }
+    _UNDO_SNAPSHOT = snap
+    return snap
+
+
+def peek_queue_undo_snapshot(
+    *,
+    max_age_s: float = 600.0,
+    now: Optional[float] = None,
+) -> Optional[dict[str, Any]]:
+    """Return current undo snapshot if present and within `max_age_s`, else None."""
+    if _UNDO_SNAPSHOT is None:
+        return None
+    ref = time.time() if now is None else float(now)
+    if (ref - float(_UNDO_SNAPSHOT.get("ts", 0.0))) > float(max_age_s):
+        return None
+    return _UNDO_SNAPSHOT
+
+
+def pop_queue_undo_snapshot(
+    *,
+    max_age_s: float = 600.0,
+    now: Optional[float] = None,
+) -> Optional[dict[str, Any]]:
+    """Pop and return the undo snapshot if valid and unexpired, else None."""
+    global _UNDO_SNAPSHOT
+    snap = peek_queue_undo_snapshot(max_age_s=max_age_s, now=now)
+    _UNDO_SNAPSHOT = None
+    return snap
+
+
+def clear_queue_undo_snapshot() -> None:
+    global _UNDO_SNAPSHOT
+    _UNDO_SNAPSHOT = None
+
+
+def register_qfilter_token(expr: str, user_id: Any) -> str:
+    """Register compact token for `/qfilter` inline Promote/Remove buttons."""
+    now = time.time()
+    for k in list(_QFILTER_TOKENS.keys()):
+        if (now - float(_QFILTER_TOKENS[k].get("ts", 0.0))) > _QFILTER_TOKEN_TTL:
+            _QFILTER_TOKENS.pop(k, None)
+    tok = secrets.token_hex(4)
+    _QFILTER_TOKENS[tok] = {"expr": str(expr), "user_id": user_id, "ts": now}
+    while len(_QFILTER_TOKENS) > _QFILTER_TOKEN_CAP:
+        _QFILTER_TOKENS.popitem(last=False)
+    return tok
+
+
+def resolve_qfilter_token(tok: str) -> Optional[dict[str, Any]]:
+    entry = _QFILTER_TOKENS.get(str(tok or "").strip())
+    if not entry:
+        return None
+    if (time.time() - float(entry.get("ts", 0.0))) > _QFILTER_TOKEN_TTL:
+        _QFILTER_TOKENS.pop(str(tok or "").strip(), None)
+        return None
+    return dict(entry)

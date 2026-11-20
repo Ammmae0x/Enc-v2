@@ -882,6 +882,113 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     return " ".join(shlex.quote(t) for t in rewritten), True, note
 
 
+def _merge_colon_params(existing: str, defaults: list[tuple[str, str]]) -> tuple[str, list[str]]:
+    """Merge `key=val` defaults into a colon-separated codec params string without overriding user keys."""
+    parts = [p.strip() for p in str(existing or "").split(":") if p.strip()]
+    present_keys = {p.split("=", 1)[0].strip().lower() for p in parts if "=" in p}
+    added: list[str] = []
+    for k, v in defaults:
+        if k.lower() not in present_keys:
+            parts.append(f"{k}={v}")
+            added.append(f"{k}={v}")
+    return ":".join(parts), added
+
+
+def apply_cgroup_tune(
+    cmd: Any,
+    *,
+    src_width: int = 0,
+    src_height: int = 0,
+    cgroup_mem_bytes: Optional[int] = None,
+    cgroup_vcpus: Optional[float] = None,
+) -> tuple[Any, Optional[str]]:
+    """Proactively bound FFmpeg/x265/SVT-AV1 thread & pool counts to real container cgroup quotas.
+
+    Never overwrites explicit user `-threads` or explicit codec param keys (`pools=`, `frame-threads=`, `lp=`).
+    """
+    if not cmd:
+        return cmd, None
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and any(op in str(cmd) for op in ("|", ";", "&&", "||")):
+        return cmd, None
+
+    tokens = _cmd_tokens(cmd)
+    if not tokens or _find_ffmpeg_token_index(tokens) is None:
+        return cmd, None
+
+    target_vcodec = ""
+    seen_threads = False
+    x265_idx: Optional[int] = None
+    svt_idx: Optional[int] = None
+    for idx, tok in enumerate(tokens):
+        low = tok.lower()
+        if low in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
+            target_vcodec = tokens[idx + 1].lower()
+        elif low == "-threads" and idx + 1 < len(tokens):
+            seen_threads = True
+        elif low == "-x265-params" and idx + 1 < len(tokens):
+            x265_idx = idx
+        elif low == "-svtav1-params" and idx + 1 < len(tokens):
+            svt_idx = idx
+
+    if target_vcodec == "copy":
+        return cmd, None
+
+    if cgroup_vcpus is None or cgroup_mem_bytes is None:
+        from bot.utils.telemetry import read_container_memory, read_container_vcpus
+
+        if cgroup_vcpus is None:
+            cgroup_vcpus = read_container_vcpus()
+        if cgroup_mem_bytes is None:
+            cgroup_mem_bytes = int(read_container_memory().get("limit_bytes") or 0)
+
+    vcpus = max(1, int(round(float(cgroup_vcpus or 1.0))))
+    mem_b = max(0, int(cgroup_mem_bytes or 0))
+    low_ram_or_4k = (0 < mem_b <= (4 * (1024**3))) or int(src_height or 0) >= 2160 or int(src_width or 0) >= 3840
+
+    rewritten = list(tokens)
+    notes: list[str] = []
+    inject: list[str] = []
+
+    if not seen_threads:
+        inject.extend(["-threads", str(vcpus)])
+        notes.append(f"threads={vcpus}")
+
+    if "x265" in target_vcodec and low_ram_or_4k:
+        x265_defaults = [("pools", str(vcpus)), ("frame-threads", "2")]
+        if x265_idx is not None and x265_idx + 1 < len(rewritten):
+            merged, added = _merge_colon_params(rewritten[x265_idx + 1], x265_defaults)
+            if added:
+                rewritten[x265_idx + 1] = merged
+                notes.append(f"x265:{':'.join(added)}")
+        else:
+            inject.extend(["-x265-params", f"pools={vcpus}:frame-threads=2"])
+            notes.append(f"x265:pools={vcpus}:frame-threads=2")
+
+    if "svtav1" in target_vcodec:
+        svt_defaults = [("lp", str(vcpus))]
+        if svt_idx is not None and svt_idx + 1 < len(rewritten):
+            merged, added = _merge_colon_params(rewritten[svt_idx + 1], svt_defaults)
+            if added:
+                rewritten[svt_idx + 1] = merged
+                notes.append(f"svtav1:{':'.join(added)}")
+        else:
+            inject.extend(["-svtav1-params", f"lp={vcpus}"])
+            notes.append(f"svtav1:lp={vcpus}")
+
+    if not notes:
+        return cmd, None
+
+    if inject:
+        out_pos = _find_ffmpeg_output_pos(rewritten)
+        rewritten = rewritten[:out_pos] + inject + rewritten[out_pos:]
+
+    note_str = ", ".join(notes)
+    if is_list:
+        return rewritten, note_str
+    return " ".join(shlex.quote(t) for t in rewritten), note_str
+
+
 # Registry for active Encoder instances by enc_id / log_enc_id
 _ACTIVE_ENCODERS: Dict[str, "Encoder"] = {}
 

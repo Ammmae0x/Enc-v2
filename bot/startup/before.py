@@ -182,6 +182,7 @@ if conf.DATABASE_URL:
     load_db(filterdb, "window", ".window.txt")
     load_db(filterdb, "settings", ".settings.json")
     load_db(filterdb, "watermark", ".watermark.json")
+    load_db(filterdb, "failed_jobs", ".failed_jobs.json")
     try:
         from bot.utils.watermark_utils import restore_watermark_image_if_needed
 
@@ -201,6 +202,15 @@ else:
     queuedb = ffmpegdb = filterdb = rssdb = userdb = None
 
     load_local_db()
+
+try:
+    from bot.workers.auto.transcode import load_failed_jobs_from_disk
+
+    _restored_fj = load_failed_jobs_from_disk()
+    if _restored_fj:
+        LOGS.info(f"[failed_jobs] Restored {_restored_fj} persistent failed job(s) on boot.")
+except Exception as _fj_exc:
+    LOGS.debug(f"[failed_jobs] Boot restore skipped: {_fj_exc}")
 
 try:
     from bot.utils.journal_utils import prune_orphaned_checkpoints

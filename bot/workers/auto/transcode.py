@@ -1,4 +1,5 @@
 import copy
+import json
 import os
 from os.path import split as path_split
 from os.path import splitext as split_ext
@@ -20,6 +21,7 @@ from bot.utils.batch_utils import (
     get_downloadable_batch,
     mark_file_as_done,
 )
+from bot.utils.bot_utils import atomic_write_text
 from bot.utils.bot_utils import enc_canceller as e_cancel
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.bot_utils import encode_job as ejob
@@ -34,7 +36,7 @@ from bot.utils.bot_utils import (
     u_cancelled,
 )
 from bot.utils.bot_utils import time_formatter as tf
-from bot.utils.db_utils import save2db
+from bot.utils.db_utils import save2db, schedule_mongo_mirror
 from bot.utils.history_utils import record_encode_history
 from bot.utils.log_utils import logger
 from bot.utils.preset_utils import resolve_job_preset_command
@@ -48,6 +50,7 @@ from bot.utils.track_utils import (
 from bot.workers.encoders.encode import (
     Encoder as encoder,
     _classify_stderr,
+    apply_cgroup_tune,
     build_low_memory_command,
     detect_already_encoded_duplicate,
     detect_hw_encoder_failure,
@@ -681,16 +684,220 @@ def skip(queue_id, force=False):
             queue.pop(str(queue_id), None)
     except Exception:
         pass
+    popped_uid = None
     try:
         meta_map = getattr(_bot, "queue_meta", None)
         if isinstance(meta_map, dict):
-            meta_map.pop(queue_id, None)
+            popped_meta = meta_map.pop(queue_id, None)
+            if isinstance(popped_meta, dict):
+                popped_uid = popped_meta.get("file_unique_id")
+    except Exception:
+        pass
+    try:
+        from bot.workers.handlers.queue import remove_active_queue_uid
+
+        remove_active_queue_uid(queue_id, popped_uid)
     except Exception:
         pass
     _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
 
 
-_MAX_FAILED_JOBS = 50
+_MAX_FAILED_JOBS = 200
+FAILED_JOBS_FILE = ".failed_jobs.json"
+
+
+def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, bool]:
+    """Classify a failed job into `(category, is_transient)` for smart `/failed` retry/cleanup."""
+    et = str(err_type or "").strip().upper()
+    low = str(reason or "").strip().lower()
+
+    if et == "STALL" or any(k in low for k in ("stall", "watchdog", "hung", "no progress")):
+        return "STALL", True
+    if et == "OOM" or any(
+        k in low
+        for k in (
+            "oom",
+            "out of memory",
+            "cannot allocate memory",
+            "sigkill",
+            "exit code -9",
+            "code -9",
+            "code 137",
+            "killed",
+        )
+    ):
+        return "OOM", True
+    if et in ("INPUT_INVALID", "OUTPUT_INVALID", "DECODER_ERROR", "BLOAT_GUARD") or any(
+        k in low
+        for k in (
+            "moov atom not found",
+            "invalid data found",
+            "corrupt",
+            "duration 0",
+            "output validation failed",
+            "input validation failed",
+            "bloat",
+            "truncated",
+        )
+    ):
+        return "CORRUPT_MEDIA", False
+    if any(
+        k in low
+        for k in (
+            "file too large",
+            "413",
+            "file_parts_invalid",
+            "media_invalid",
+            "chat_write_forbidden",
+            "upload rejected",
+            "entity_too_large",
+            "400 bad request",
+        )
+    ):
+        return "UPLOAD_REJECTED", False
+    if et in ("ENCODER_ERROR", "FILTER_ERROR", "MUX_ERROR") or any(
+        k in low
+        for k in (
+            "unknown encoder",
+            "encoder not found",
+            "unrecognized option",
+            "invalid argument",
+            "filtergraph",
+            "invalid filter",
+            "option not found",
+            "pixel format",
+            "could not find tag",
+        )
+    ):
+        return "CODEC_CONFIG", False
+    if et in ("DOWNLOAD", "UPLOAD", "TRANSIENT_NET") or any(
+        k in low
+        for k in (
+            "timeout",
+            "timed out",
+            "floodwait",
+            "connection reset",
+            "broken pipe",
+            "temporarily",
+            "network",
+            "disconnect",
+            "502",
+            "503",
+            "504",
+            "rate limit",
+        )
+    ):
+        return "TRANSIENT_NET", True
+    return "CODEC_CONFIG", False
+
+
+def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
+    qid = item.get("queue_id")
+    qid_is_tuple = isinstance(qid, tuple)
+    qid_val = list(qid) if qid_is_tuple else qid
+
+    entry = item.get("job_entry")
+    ser_entry = None
+    if isinstance(entry, (list, tuple)) and len(entry) >= 3:
+        try:
+            # JSON-safe deep conversion of tuple/list nested job_entry
+            ser_entry = json.loads(json.dumps(entry, default=str))
+        except Exception:
+            ser_entry = None
+
+    qmeta = item.get("queue_meta")
+    ser_meta = None
+    if isinstance(qmeta, dict):
+        try:
+            ser_meta = json.loads(json.dumps(qmeta, default=str))
+        except Exception:
+            ser_meta = None
+
+    return {
+        "queue_id": qid_val,
+        "queue_id_is_tuple": qid_is_tuple,
+        "name": str(item.get("name") or "unknown"),
+        "reason": str(item.get("reason") or "Unknown failure")[:240],
+        "err_type": str(item.get("err_type") or "ERROR"),
+        "category": str(item.get("category") or "CODEC_CONFIG"),
+        "is_transient": bool(item.get("is_transient", False)),
+        "timestamp": float(item.get("timestamp") or time.time()),
+        "job_entry": ser_entry,
+        "queue_meta": ser_meta,
+    }
+
+
+def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
+    qid = raw.get("queue_id")
+    if raw.get("queue_id_is_tuple") and isinstance(qid, list):
+        qid = tuple(qid)
+    entry = raw.get("job_entry")
+    restored_entry = None
+    if isinstance(entry, list) and len(entry) >= 3:
+        u_msg = tuple(entry[1]) if isinstance(entry[1], list) else entry[1]
+        vfm = entry[2]
+        if isinstance(vfm, list) and len(vfm) >= 5:
+            m_val = tuple(vfm[2]) if isinstance(vfm[2], list) else vfm[2]
+            au_val = tuple(vfm[4]) if isinstance(vfm[4], list) else vfm[4]
+            vfm = (vfm[0], vfm[1], m_val, vfm[3], au_val)
+        restored_entry = [entry[0], u_msg, vfm]
+
+    reason = str(raw.get("reason") or "Unknown failure")[:240]
+    err_type = str(raw.get("err_type") or "ERROR")
+    cat = str(raw.get("category") or "").strip().upper()
+    if not cat or "is_transient" not in raw:
+        cat, is_trans = classify_failure_category(reason, err_type)
+    else:
+        is_trans = bool(raw.get("is_transient"))
+
+    return {
+        "queue_id": qid,
+        "name": str(raw.get("name") or "unknown"),
+        "reason": reason,
+        "err_type": err_type,
+        "category": cat,
+        "is_transient": is_trans,
+        "timestamp": float(raw.get("timestamp") or time.time()),
+        "job_entry": restored_entry,
+        "queue_meta": raw.get("queue_meta") if isinstance(raw.get("queue_meta"), dict) else None,
+    }
+
+
+def persist_failed_jobs(*, path: str | None = None) -> None:
+    """Persist `_bot.failed_jobs` atomically to disk and mirror to MongoDB `filterdb['failed_jobs']`."""
+    try:
+        target_path = FAILED_JOBS_FILE if path is None else path
+        failed_list = getattr(_bot, "failed_jobs", None)
+        if not isinstance(failed_list, list):
+            failed_list = []
+        payload = [_serialize_failed_job_record(item) for item in failed_list[-_MAX_FAILED_JOBS:] if isinstance(item, dict)]
+        serialized = json.dumps(payload, ensure_ascii=False)
+        atomic_write_text(target_path, serialized + "\n")
+        if path is None or target_path == FAILED_JOBS_FILE:
+            schedule_mongo_mirror(serialized, "failed_jobs")
+    except Exception as exc:
+        LOGS.debug(f"[failed_jobs] Persist failed (non-fatal): {exc}")
+
+
+def load_failed_jobs_from_disk(path: str | None = None) -> int:
+    """Restore persistent failed jobs from `.failed_jobs.json` into `_bot.failed_jobs`."""
+    target_path = FAILED_JOBS_FILE if path is None else path
+    if not target_path or not os.path.isfile(target_path):
+        return 0
+    try:
+        with open(target_path, "r", encoding="utf-8") as fh:
+            raw_text = fh.read().strip()
+        if not raw_text:
+            return 0
+        parsed = json.loads(raw_text)
+        if not isinstance(parsed, list):
+            return 0
+        restored = [_deserialize_failed_job_record(r) for r in parsed[-_MAX_FAILED_JOBS:] if isinstance(r, dict)]
+        _bot.failed_jobs = restored
+        return len(restored)
+    except Exception as exc:
+        LOGS.warning(f"[failed_jobs] Failed to load {target_path}: {exc}")
+        return 0
 
 
 def _record_failed_job(
@@ -701,7 +908,7 @@ def _record_failed_job(
     job_val: Any = None,
     err_type: str = "ERROR",
 ) -> None:
-    """Record a failed job entry in `_bot.failed_jobs` for `/failed` inspection and retry."""
+    """Record a categorized failed job entry in `_bot.failed_jobs` and persist to disk/Mongo."""
     failed_list = getattr(_bot, "failed_jobs", None)
     if not isinstance(failed_list, list):
         failed_list = []
@@ -726,12 +933,15 @@ def _record_failed_job(
     except Exception:
         meta_snap = None
 
+    cat, is_trans = classify_failure_category(str(reason or ""), str(err_type or "ERROR"))
     failed_list.append(
         {
             "queue_id": queue_id,
             "name": str(name or "unknown"),
             "reason": str(reason or "Unknown failure")[:240],
             "err_type": str(err_type or "ERROR"),
+            "category": cat,
+            "is_transient": is_trans,
             "timestamp": time.time(),
             "job_entry": snapshot,
             "queue_meta": meta_snap,
@@ -739,6 +949,7 @@ def _record_failed_job(
     )
     if len(failed_list) > _MAX_FAILED_JOBS:
         del failed_list[: len(failed_list) - _MAX_FAILED_JOBS]
+    persist_failed_jobs()
 
 
 async def _wait_if_paused_for_encode(status_msg: Any = None) -> None:
@@ -1674,6 +1885,7 @@ async def thing():
         smart_remux_note = ""
         hw_fallback_used = False
         watermark_note = None
+        _src_meta = None
         _qmeta_job = (_bot.queue_meta or {}).get(queue_id) if queue_id is not None else None
         _job_spoiler = bool(
             (isinstance(_qmeta_job, dict) and _qmeta_job.get("spoiler"))
@@ -1740,6 +1952,7 @@ async def thing():
             except Exception as _wm_exc:
                 LOGS.warning(f"[watermark] Skipped due to error: {_wm_exc}")
 
+            _src_meta = None
             if not watermark_note and getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False)):
                 try:
                     _src_meta = await probe_media_details(dl)
@@ -1748,6 +1961,18 @@ async def thing():
                         LOGS.info(f"[thing] SMART REMUX active for {dl}: {smart_remux_note}")
                 except Exception as _sr_exc:
                     LOGS.warning(f"[thing] Smart remux preflight skipped: {_sr_exc}")
+
+            if not smart_remuxed and getattr(conf, "AUTO_CGROUP_TUNE", True):
+                try:
+                    if _src_meta is None:
+                        _src_meta = await probe_media_details(dl)
+                    _sw = int((_src_meta or {}).get("width") or 0)
+                    _sh = int((_src_meta or {}).get("height") or 0)
+                    cmd, _cg_note = apply_cgroup_tune(cmd, src_width=_sw, src_height=_sh)
+                    if _cg_note:
+                        LOGS.info(f"[cgroup_tune] Applied proactive bounds: {_cg_note}")
+                except Exception as _cg_exc:
+                    LOGS.debug(f"[cgroup_tune] Skipped (non-fatal): {_cg_exc}")
 
             await _wait_if_paused_for_encode(msg_p or op)
 
@@ -2335,6 +2560,12 @@ async def thing():
             detail_notes.append("🧠 Fallback: Low-Memory OOM Retry")
 
         try:
+            _rec_height = int(
+                (_src_meta or {}).get("height")
+                or ((_qmeta_job or {}).get("height") if isinstance(_qmeta_job, dict) else 0)
+                or 0
+            )
+            _rec_uid = str((_qmeta_job or {}).get("file_unique_id") or "") if isinstance(_qmeta_job, dict) else ""
             await record_encode_history(
                 name=path_split(out)[1] if out else name,
                 input_bytes=org_s,
@@ -2347,6 +2578,8 @@ async def thing():
                 media_seconds=float(input_duration or 0.0),
                 dl_seconds=max(0.0, edt - sdt),
                 up_seconds=max(0.0, eut - sut),
+                height=_rec_height,
+                file_unique_id=_rec_uid,
             )
         except Exception as _hist_exc:
             LOGS.warning(f"[thing] Failed to record encode history: {_hist_exc}")

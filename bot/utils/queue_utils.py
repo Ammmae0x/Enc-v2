@@ -12,7 +12,7 @@ from .history_utils import compute_speed_averages, estimate_job_seconds
 from .log_utils import logger
 from .msg_utils import user_is_allowed
 from .tg_gate import tg_gate
-from .time_utils import _format_stdr, format_finish_clock
+from .time_utils import _format_stdr, format_finish_clock, project_finish_clock_with_window
 from .ui_utils import html_escape, ui_button
 
 STATUS_START = 1
@@ -134,16 +134,24 @@ def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
             if rem_s is not None and rem_s >= 0:
                 total_s += float(rem_s)
                 continue
-        est_s, is_approx = estimate_job_seconds(media_s, _precomputed=precomputed)
+        est_s, is_approx = estimate_job_seconds(
+            media_s,
+            preset=meta.get("preset"),
+            codec=meta.get("codec"),
+            height=meta.get("height"),
+            _precomputed=precomputed,
+        )
         total_s += est_s
         if is_approx:
             any_approx = True
 
     total_int = max(0, int(round(total_s)))
+    win_cfg = getattr(_bot, "encode_window", None)
+    finish_clk = project_finish_clock_with_window(total_int, window_cfg=win_cfg)
     return {
         "total_eta_s": total_int,
         "eta_str": _format_stdr(total_int),
-        "finish_clock": format_finish_clock(total_int),
+        "finish_clock": finish_clk,
         "approx": any_approx,
         "job_count": len(keys),
     }
@@ -253,6 +261,7 @@ async def get_queue_msg(page: Optional[int] = None):
         max_body_chars = 3850 - len(header) - len(footer)
 
         body = ""
+        meta_map_q = getattr(_bot, "queue_meta", None) or {}
         for (chat_id, msg_id), file, _no in zip(
             [k for k, _ in page_pairs],
             [v for _, v in page_pairs],
@@ -273,7 +282,16 @@ async def get_queue_msg(page: Optional[int] = None):
             else:
                 fil_str = str(fil)
 
+            q_key = (chat_id, msg_id)
+            q_meta = meta_map_q.get(q_key) if isinstance(meta_map_q.get(q_key), dict) else {}
             badges = []
+            q_pri = q_meta.get("priority", 1)
+            if q_pri == 2:
+                badges.append("🔺 HIGH")
+            elif q_pri == 0:
+                badges.append("🔻 LOW")
+            if q_meta.get("preset"):
+                badges.append(f"[{q_meta['preset']}]")
             if mode[1].lower() == "batch.":
                 badges.append("[Batch]")
             if rname:
@@ -433,6 +451,10 @@ def render_queue_manager_page(
         short_fn = fname[:52] + ("…" if len(fname) > 52 else "")
         meta = meta_map.get(key) if isinstance(meta_map.get(key), dict) else {}
         tags = []
+        if meta.get("priority") == 2:
+            tags.append("🔺HIGH")
+        elif meta.get("priority") == 0:
+            tags.append("🔻LOW")
         if meta.get("preset"):
             tags.append(f"[{meta['preset']}]")
         if meta.get("target_size_label"):
@@ -484,11 +506,13 @@ def render_queue_item_actions(
     sz = hbs(int(meta["size_bytes"])) if meta.get("size_bytes") else "-"
     dur = _format_stdr(int(meta["media_seconds"])) if meta.get("media_seconds") else "-"
     tgt = meta.get("target_size_label") or "-"
+    pri_val = meta.get("priority", 1)
+    pri_lbl = "🔺 HIGH" if pri_val == 2 else ("🔻 LOW" if pri_val == 0 else "Normal")
 
     html = (
         f"<b>🎛 Managing Job <code>#{idx}</code></b>\n"
         f"<code>{html_escape(fname[:120])}</code>\n\n"
-        f"• <b>Preset:</b> <code>{html_escape(pre)}</code>\n"
+        f"• <b>Preset:</b> <code>{html_escape(pre)}</code> | <b>Priority:</b> <code>{pri_lbl}</code>\n"
         f"• <b>Size / Duration:</b> <code>{html_escape(sz)}</code> | <code>{html_escape(dur)}</code>\n"
         f"• <b>Target Size:</b> <code>{html_escape(tgt)}</code>"
     )
@@ -746,6 +770,12 @@ async def handle_queue_manage_callback(client, query):
                 bump_queue_version()
             snap = list(_bot.queue.items())
         if removed_key is not None:
+            try:
+                from bot.workers.handlers.queue import remove_active_queue_uid
+
+                remove_active_queue_uid(removed_key)
+            except Exception:
+                pass
             cancel_prefetch(target_qid=removed_key)
             try:
                 await clean_batch(key=removed_key)

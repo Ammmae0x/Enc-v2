@@ -109,8 +109,9 @@ async def test_rem04_report_encode_status_pyro_doc_and_log_reply_text():
             exe_prefix="testpfx",
         )
 
-    assert msg_2_delete.reply_document.await_count == 1
-    doc_path = msg_2_delete.reply_document.await_args.kwargs["document"]
+    assert msg.reply_document.await_count == 1
+    assert msg_2_delete.reply_document.await_count == 0
+    doc_path = msg.reply_document.await_args.kwargs["document"]
     assert "testpfx_" in doc_path
     # Temp error file must be removed after delivery
     assert not os.path.exists(doc_path)

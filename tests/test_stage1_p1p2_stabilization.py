@@ -462,6 +462,10 @@ async def test_p2_2_rss_handlers_escape_html_tokens():
 async def test_p2_3_low_disk_paused_resets_after_recovery():
     enc = Encoder("1:1", SimpleNamespace(id=123), event=MagicMock(), log=None, duration=100.0)
     enc.process = SimpleNamespace(pid=99999, returncode=None)
+    enc._start_time = time.time() - 10
+    enc._last_disk_check_mono = -100.0
+    enc._last_disk_alert_mono = -100.0
+    enc._check_stall = MagicMock(return_value=False)
     enc._signal_process_tree = MagicMock(return_value=True)
     enc.refresh_progress_card = AsyncMock()
     enc._format_progress_messages = MagicMock(return_value=("card", None))
@@ -513,6 +517,6 @@ async def test_p2_3_low_disk_paused_resets_after_recovery():
         patch("bot.workers.encoders.encode.asyncio.sleep", side_effect=_sleep_step),
         patch("bot.workers.encoders.encode.time.monotonic", side_effect=_fake_mono),
     ):
-        await enc._progress_updater()
+        await enc._watchdog()
 
     assert len(pause_calls) == 2

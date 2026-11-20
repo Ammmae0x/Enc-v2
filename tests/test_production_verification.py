@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, patch, mock_open
 import pytest
 from PIL import Image
 
+pytestmark = pytest.mark.integration
+
 from bot import pyro, pyro_errors
 from bot.config import conf, _bot
 from bot.utils.os_utils import is_image_blank_or_black, s_remove

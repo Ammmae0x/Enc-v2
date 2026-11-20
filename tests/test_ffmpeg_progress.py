@@ -388,6 +388,7 @@ def test_encoder_registry_and_summary():
 # 7. REAL RUNTIME FFmpeg VALIDATION (When FFmpeg binary is available)
 # ============================================================================
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 async def test_real_ffmpeg_execution_with_progress():
     import shutil
@@ -421,6 +422,7 @@ async def test_real_ffmpeg_execution_with_progress():
     assert "Completed" in edits[-1]
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 async def test_stats_callback_uses_real_ffmpeg_progress():
     from bot.workers.handlers.e_callbacks import stats
@@ -474,6 +476,7 @@ async def test_stats_callback_uses_real_ffmpeg_progress():
     unregister_encoder("chat1:msg1")
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 async def test_real_ffmpeg_long_running_multi_tick_updates():
     """Verify end-to-end that a real long-running FFmpeg process produces
@@ -834,6 +837,7 @@ async def test_encoder_stderr_progress_fallback_when_stdout_starved():
     await encoder.await_completion()
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 async def test_real_ffmpeg_with_stderr_progress_fallback():
     """Validates real FFmpeg execution with stdout diverted, ensuring stderr parser

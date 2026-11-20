@@ -267,7 +267,7 @@ async def test_promote_queue_reordering_auth_and_prefetch_cancellation():
              patch("bot.workers.downloaders.dl_helpers.cancel_prefetch", return_value=True) as m_cp:
             await queue_handler.listqueue(ev_f, "-f 3", None, deletable=True)
         assert list(_bot.queue.keys()) == [k0, k3, k1, k2]
-        m_cp.assert_called_once_with(force=False)
+        m_cp.assert_called_once_with(force=False, preserve_ready=True)
         m_save.assert_awaited_once()
         assert "fourth.mkv" in ev_f.reply.await_args.args[0]
 
@@ -277,7 +277,7 @@ async def test_promote_queue_reordering_auth_and_prefetch_cancellation():
              patch("bot.workers.downloaders.dl_helpers.cancel_prefetch") as m_cp2:
             await queue_handler.promote_queue(ev_top, "2", None)
         assert list(_bot.queue.keys()) == [k0, k1, k3, k2]
-        m_cp2.assert_called_once_with(force=False)
+        m_cp2.assert_called_once_with(force=False, preserve_ready=True)
 
         # 5. Bypassed URI at index 0, active job at index 1 -> promoting index 3 places it at index 2 (after active k1)
         einfo.queue_id = k1

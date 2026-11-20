@@ -5,6 +5,7 @@ Explicit safety tests for file handle lifecycle, deterministic closure, fresh ha
 import asyncio
 import os
 import tempfile
+import aiofiles
 import aiohttp
 import pytest
 import pytest_asyncio
@@ -14,6 +15,29 @@ from unittest.mock import patch, AsyncMock, MagicMock
 
 from bot.config import conf
 from bot.workers.uploaders.turbo import upload_to_turbo_direct
+
+
+def _make_tracking_aiofiles_open(handles: list):
+    real_aio_open = aiofiles.open
+
+    class _TrackedAsyncFile:
+        def __init__(self, *args, **kwargs):
+            self._ctx = real_aio_open(*args, **kwargs)
+            self._fh = None
+            self.closed = False
+
+        async def __aenter__(self):
+            self._fh = await self._ctx.__aenter__()
+            handles.append(self)
+            return self._fh
+
+        async def __aexit__(self, exc_type, exc, tb):
+            try:
+                return await self._ctx.__aexit__(exc_type, exc, tb)
+            finally:
+                self.closed = bool(getattr(self._fh, "closed", True))
+
+    return lambda *a, **kw: _TrackedAsyncFile(*a, **kw)
 
 
 @pytest.fixture
@@ -70,15 +94,9 @@ async def test_turbo_file_closed_on_success(start_server, temp_sample_file):
     base_url = await start_server(app)
 
     closed_handles = []
-    original_open = open
-
-    def tracking_open(*args, **kwargs):
-        fh = original_open(*args, **kwargs)
-        closed_handles.append(fh)
-        return fh
 
     with patch.object(conf, "TURBO_API_KEY", "key"), \
-         patch("builtins.open", side_effect=tracking_open):
+         patch("bot.workers.uploaders.turbo.aiofiles.open", side_effect=_make_tracking_aiofiles_open(closed_handles)):
 
         res = await upload_to_turbo_direct(
             filepath=temp_sample_file,
@@ -107,15 +125,9 @@ async def test_turbo_file_closed_on_4xx(start_server, temp_sample_file):
     base_url = await start_server(app)
 
     closed_handles = []
-    original_open = open
-
-    def tracking_open(*args, **kwargs):
-        fh = original_open(*args, **kwargs)
-        closed_handles.append(fh)
-        return fh
 
     with patch.object(conf, "TURBO_API_KEY", "key"), \
-         patch("builtins.open", side_effect=tracking_open):
+         patch("bot.workers.uploaders.turbo.aiofiles.open", side_effect=_make_tracking_aiofiles_open(closed_handles)):
 
         res = await upload_to_turbo_direct(
             filepath=temp_sample_file,
@@ -144,15 +156,9 @@ async def test_turbo_file_closed_on_timeout(start_server, temp_sample_file):
     base_url = await start_server(app)
 
     closed_handles = []
-    original_open = open
-
-    def tracking_open(*args, **kwargs):
-        fh = original_open(*args, **kwargs)
-        closed_handles.append(fh)
-        return fh
 
     with patch.object(conf, "TURBO_API_KEY", "key"), \
-         patch("builtins.open", side_effect=tracking_open), \
+         patch("bot.workers.uploaders.turbo.aiofiles.open", side_effect=_make_tracking_aiofiles_open(closed_handles)), \
          patch("bot.workers.uploaders.turbo._MAX_RETRIES", 1):
 
         res = await upload_to_turbo_direct(
@@ -190,15 +196,9 @@ async def test_turbo_fresh_file_handle_per_retry(start_server, temp_sample_file)
     base_url = await start_server(app)
 
     opened_handles = []
-    original_open = open
-
-    def tracking_open(*args, **kwargs):
-        fh = original_open(*args, **kwargs)
-        opened_handles.append(fh)
-        return fh
 
     with patch.object(conf, "TURBO_API_KEY", "key"), \
-         patch("builtins.open", side_effect=tracking_open), \
+         patch("bot.workers.uploaders.turbo.aiofiles.open", side_effect=_make_tracking_aiofiles_open(opened_handles)), \
          patch("asyncio.sleep", new_callable=AsyncMock):
 
         res = await upload_to_turbo_direct(
@@ -208,7 +208,7 @@ async def test_turbo_fresh_file_handle_per_retry(start_server, temp_sample_file)
 
         assert res.success is True
         assert attempts == 2
-        # Exactly 2 fresh file handles opened (one for attempt 1, one for attempt 2)
+        # Exactly 2 fresh aiofiles handles opened (one for attempt 1, one for attempt 2)
         assert len(opened_handles) == 2
         assert opened_handles[0] != opened_handles[1]
         # Both file handles are deterministically closed

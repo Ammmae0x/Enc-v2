@@ -511,7 +511,7 @@ async def test_all_menus_and_layer229_buttons_serialize_without_noop(caplog):
         r"pres.*|stats[012].*|epause.*|eresume.*|skip.*|jskip.*|"
         r"trk_[tmsqx]_.*|"
         r"crfa_\d+|crfd|"
-        r"status (?:prev|next|🙆)|"
+        r"qpage_\d+|qm_(?:open|p)_\d+|status (?:prev|next|🙆)|"
         r"preview (?:prev|next|parse|done|cancel)|"
         r"cancel_download|dl_info|more [01]|back|"
         r"cbo_[0-9a-f_]+"
@@ -629,7 +629,7 @@ async def test_all_menus_and_layer229_buttons_serialize_without_noop(caplog):
             with patch.object(tg_gate, "get_cached_user", AsyncMock(return_value=SimpleNamespace(first_name="Owner"))):
                 _qmsg, qbtns = await queue_utils.get_queue_msg()
             _, q_cbs = await _assert_matrix_serializes("queue_paginated", qbtns)
-            assert q_cbs == ["status prev", "status 🙆", "status next"]
+            assert q_cbs == ["qpage_2", "qpage_1", "qpage_2", "qpage_1", "qm_open_1"]
         finally:
             _bot.queue.clear()
             _bot.queue.update(orig_queue)

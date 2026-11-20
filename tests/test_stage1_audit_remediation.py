@@ -873,6 +873,7 @@ async def test_t14_window_disk_overlap_and_cli_settings_watermark_persistence(tm
             patch.object(media_tools, "reply_message", AsyncMock()),
             patch.object(manage, "user_is_owner", return_value=True),
             patch.object(manage, "reply_message", AsyncMock()),
+            patch.object(manage, "msg_sleep_delete", AsyncMock()),
         ):
             await media_tools.quiet_cmd(ev, "on", None)
             await media_tools.sample_cmd(ev, "-auto on", None)

@@ -312,23 +312,32 @@ async def test_coordinator_aborts_turbo_on_telegram_cancel_and_terminal_edits(tm
     finally:
         _bot.u_cancel.clear()
 
-    # 2. coordinator skips turbo after Telegram upload cancelled
+    # 2. coordinator launches TG + Turbo concurrently and cancels Turbo on Telegram cancellation
     f_out = tmp_path / "out.mkv"
     f_out.write_bytes(b"DATA")
-    turbo_mock = AsyncMock()
+    turbo_cancelled = False
+
+    async def _slow_turbo(*_a, **_kw):
+        nonlocal turbo_cancelled
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            turbo_cancelled = True
+            raise
+
     tg_cancel = coordinator.UploadResult(
         destination="telegram", success=False, state="CANCELLED", error="Upload was cancelled", retryable=False
     )
     with patch.object(conf, "UPLOAD_TARGETS", "telegram,turbo"), \
          patch("bot.workers.uploaders.coordinator._upload_telegram", AsyncMock(return_value=tg_cancel)), \
-         patch("bot.workers.uploaders.coordinator._upload_turbo", turbo_mock):
+         patch("bot.workers.uploaders.coordinator._upload_turbo", side_effect=_slow_turbo):
         stage = await coordinator.upload_to_all(
             filepath=str(f_out), chat_id=-100, reply_msg=None, thumb=None,
             caption="cap", message=None, sender_id=123456789, _id="-100:55",
         )
     assert stage.telegram.state == "CANCELLED"
     assert stage.turbo.state == "CANCELLED"
-    turbo_mock.assert_not_called()
+    assert turbo_cancelled is True
 
     # 3. Terminal report_failed_download forces immediate edit and clears buttons
     dl_err = SimpleNamespace(is_cancelled=False, canceller=None, download_error="disk full")

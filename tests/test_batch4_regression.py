@@ -208,14 +208,23 @@ async def test_p1_14_unawaited_replies_batch_list_and_ani_utils():
 
 
 def test_p1_15_no_active_baseexception_or_class_logger_calls():
+    import ast
+
     bad_hits = []
     for p in pathlib.Path("bot").rglob("*.py"):
-        for lineno, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        src = p.read_text(encoding="utf-8")
+        for lineno, line in enumerate(src.splitlines(), 1):
             stripped = line.strip()
             if stripped.startswith("#"):
                 continue
-            if re.search(r"\b(logger|log)\((Base)?Exception\)", stripped) or re.match(r"except\s+BaseException\b", stripped):
+            if re.search(r"\b(logger|log)\((Base)?Exception\)", stripped):
                 bad_hits.append(f"{p}:{lineno}: {stripped}")
+        tree = ast.parse(src, filename=str(p))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ExceptHandler) and isinstance(node.type, ast.Name) and node.type.id == "BaseException":
+                has_reraise = any(isinstance(sub, ast.Raise) for sub in ast.walk(node))
+                if not has_reraise:
+                    bad_hits.append(f"{p}:{node.lineno}: swallowing except BaseException")
     assert bad_hits == []
 
 

@@ -86,7 +86,7 @@ def test_hdr_tonemap_auto_modes_and_filter_complex():
     assert note_fc is not None
     fc_val = out_fc[out_fc.index("-filter_complex") + 1]
     assert fc_val.startswith("[0:v]zscale=t=linear:npl=100")
-    assert "[vpre];[vpre][1:v]overlay=10:10[vout]" in fc_val
+    assert "[vpre1];[vpre1][1:v]overlay=10:10[vout]" in fc_val
 
 
 # ======================================================================
@@ -216,7 +216,7 @@ async def test_declarative_tracks_rule_policy_and_command(tmp_path):
         # Video 0 + Audio 2 (jpn) + Audio 3 (eng, commentary #1 dropped, spa #4 excluded) + Sub 5 (ass, PGS #6 dropped on mp4, fre #7 excluded)
         assert "-map" in args_mp4
         mapped = [args_mp4[i + 1] for i in range(len(args_mp4) - 1) if args_mp4[i] == "-map"]
-        assert mapped == ["0:0", "0:2", "0:3", "0:5"]
+        assert mapped == ["0:v:0", "0:2", "0:3", "0:5"]
         assert "-disposition:a:0" in args_mp4
         assert "2A(jpn,eng)" in note_mp4
 
@@ -229,7 +229,7 @@ async def test_declarative_tracks_rule_policy_and_command(tmp_path):
         }
         args_und, _ = build_map_from_track_policy(und_profile, policy, out_ext=".mkv")
         mapped_und = [args_und[i + 1] for i in range(len(args_und) - 1) if args_und[i] == "-map"]
-        assert mapped_und == ["0:0", "0:1"]
+        assert mapped_und == ["0:v:0", "0:1"]
 
         # CLI `/tracks rule ...` parses & persists cleanly
         ev = _make_owner_event()

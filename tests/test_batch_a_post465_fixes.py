@@ -430,16 +430,25 @@ async def test_p2_3_and_p2_4_eviction_cleanup_and_bloat_multipass(tmp_path):
         in_f.write_bytes(b"X" * 1000)
         out_f.write_bytes(b"Y" * 995)
 
+        _bot.paused.clear()
         _bot.queue.clear()
         _bot.queue[(9, 9)] = ["mp.mkv", (123456789, MagicMock(id=9, media=True, empty=False)), ("v1", "norm", ("tg", "None"), None, (False, None))]
         dl_obj = MagicMock(path=str(in_f), is_cancelled=False, download_error=None, dl_info=False, start=AsyncMock(return_value=str(in_f)), un_register=MagicMock(), clean_download=AsyncMock())
+
+        sleep_calls = 0
+
+        async def _bounded_sleep(*_a, **_kw):
+            nonlocal sleep_calls
+            sleep_calls += 1
+            if sleep_calls > 50:
+                raise RuntimeError("Infinite sleep spin detected")
 
         with patch("bot.utils.bot_utils.ffmpeg_file2", str(ff2)):
             transcode.ejob.reset(force=True)
             assert transcode.ejob.jobs() == 2
             with ExitStack() as stack:
                 for p in (
-                    patch.object(transcode.asyncio, "sleep", AsyncMock()),
+                    patch.object(transcode.asyncio, "sleep", side_effect=_bounded_sleep),
                     patch.object(transcode, "get_disk_guard_status", return_value={"ok": True, "free_gb": 50.0}),
                     patch.object(transcode.tg_gate, "get_cached_user", AsyncMock(return_value=SimpleNamespace(first_name="Owner"))),
                     patch.object(transcode.tg_gate, "send_status_message", AsyncMock(return_value=None)),

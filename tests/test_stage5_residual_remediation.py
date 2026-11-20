@@ -712,7 +712,9 @@ async def test_res06_multipass_retry_cancel_exhaust_and_isolation(tmp_path, monk
             return enc
 
         with contextlib.ExitStack() as stack:
-            for p in _run_patches(_make_dl3, _cancel_enc, [ok_upload], q3):
+            for p in _run_patches(_make_dl3, _cancel_enc, [ok_upload], q3) + [
+                patch("bot.utils.journal_utils.load_valid_checkpoint", return_value=None)
+            ]:
                 stack.enter_context(p)
             with pytest.raises(asyncio.CancelledError):
                 await transcode.thing()

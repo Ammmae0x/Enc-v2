@@ -443,7 +443,7 @@ def configure_daily_digest(spec: str, *, persist: bool = True) -> dict[str, Any]
     if persist:
         from bot.workers.handlers.settings import update_runtime_setting
 
-        update_runtime_setting("digest_time", hhmm, persist=True)
+        update_runtime_setting("digest_time", hhmm, persist=True, sync_runtime=False)
     return {"enabled": True, "time_24h": hhmm, "time_12h": format_window_12h((h, m)), "timezone": str(tz)}
 
 
@@ -458,7 +458,7 @@ def disable_daily_digest(*, persist: bool = True) -> bool:
     if persist:
         from bot.workers.handlers.settings import update_runtime_setting
 
-        update_runtime_setting("digest_time", "", persist=True)
+        update_runtime_setting("digest_time", "", persist=True, sync_runtime=False)
     return had
 
 

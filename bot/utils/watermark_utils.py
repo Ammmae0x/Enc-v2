@@ -256,6 +256,12 @@ def apply_watermark_to_ffmpeg_cmd(
                     rewired = True
                 elif nxt_map == "0":
                     has_map_all = True
+        if not rewired:
+            for i, tok in enumerate(out_cmd):
+                if tok == "-map" and i + 1 < len(out_cmd) and str(out_cmd[i + 1]) == "0:0":
+                    out_cmd[i + 1] = "[vout]"
+                    rewired = True
+                    break
         insert_pos = max(first_i + 4, _find_ffmpeg_output_pos(out_cmd))
         if not rewired:
             map_inject = ["-map", "-0:v", "-map", "[vout]"] if has_map_all else ["-map", "[vout]"]

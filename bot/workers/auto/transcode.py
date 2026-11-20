@@ -1664,6 +1664,15 @@ async def thing():
                 _ckpt_uploaded_targets = {
                     str(t).lower() for t in (_ckpt.get("uploaded_targets") or []) if t
                 }
+                _prev_dl = getattr(ejob, "prev_dl_client", None)
+                if _prev_dl is not None:
+                    download = _prev_dl
+                    try:
+                        _prev_p = getattr(_prev_dl, "path", None)
+                        if _prev_p and os.path.abspath(str(_prev_p)) == os.path.abspath(str(dl)):
+                            using_cached_self = True
+                    except OSError:
+                        pass
                 einfo.cached_dl = True
                 download_ready = True
                 sdt = time.time()
@@ -1882,7 +1891,8 @@ async def thing():
             )
         if ejob.jobs() > 1:
             await cache_dl(cached=True, active_queue_id=queue_id)
-            ejob.prev_dl_client = download
+            if download is not None:
+                ejob.prev_dl_client = download
             self_cached = True
         elif len(queue) > 1 and conf.CACHE_DL and not einfo.batch:
             await cache_dl(active_queue_id=queue_id)
@@ -2093,7 +2103,7 @@ async def thing():
                 except Exception as _sr_exc:
                     LOGS.warning(f"[thing] Smart remux preflight skipped: {_sr_exc}")
 
-            if not smart_remuxed and getattr(conf, "AUTO_CGROUP_TUNE", True):
+            if not smart_remuxed and getattr(_bot, "auto_cgroup_tune", getattr(conf, "AUTO_CGROUP_TUNE", True)):
                 try:
                     if _src_meta is None:
                         _src_meta = await probe_media_details(dl)
@@ -2827,7 +2837,12 @@ async def thing():
                     )
                     from bot.workers.uploaders.upload import Uploader as _SampleUploader
 
-                    _meta = _out_profile or await asyncio.wait_for(
+                    _valid_out_profile = (
+                        _out_profile
+                        if isinstance(_out_profile, dict) and float(_out_profile.get("duration") or 0.0) > 0.0
+                        else None
+                    )
+                    _meta = _valid_out_profile or await asyncio.wait_for(
                         probe_media_details(out, timeout=20.0), timeout=25.0
                     )
                     _dur = _meta.get("duration") if isinstance(_meta, dict) else None
@@ -2909,13 +2924,18 @@ async def thing():
 
                     _sheet_opts = SheetOptions(rows=4, cols=4, as_doc=False)
                     _sheet_dir = safe_join_under("temp", f"sheet_{uuid.uuid4().hex[:10]}")
+                    _valid_sheet_meta = (
+                        _out_profile
+                        if isinstance(_out_profile, dict) and float(_out_profile.get("duration") or 0.0) > 0.0
+                        else None
+                    )
                     _sheet_path, _smeta = await asyncio.wait_for(
                         generate_contact_sheet(
                             out,
                             _sheet_dir,
                             _sheet_opts,
                             display_name=fname,
-                            prefetched_meta=_out_profile,
+                            prefetched_meta=_valid_sheet_meta,
                             prefetched_frames=_shared_pool_frames or None,
                         ),
                         timeout=120.0,
@@ -3036,7 +3056,19 @@ async def thing():
 
         # Build compact Before -> After /diff using already-probed MediaProfile dicts (zero extra ffprobe!)
         try:
+            from bot.utils.media_profile import probe_media_profile
             from bot.utils.ui_utils import format_encode_diff
+
+            if _out_profile is None and out and file_exists(out):
+                try:
+                    _out_profile = await asyncio.wait_for(probe_media_profile(out, timeout=15.0), timeout=20.0)
+                except Exception:
+                    _out_profile = None
+            if _src_meta is None and dl and file_exists(dl):
+                try:
+                    _src_meta = await asyncio.wait_for(probe_media_profile(dl, timeout=15.0), timeout=20.0)
+                except Exception:
+                    _src_meta = None
 
             _diff_fname = path_split(out)[1] if out else name
             _diff_mode_notes = " · ".join(
@@ -3180,11 +3212,16 @@ async def thing():
             keep_job_map = True
             keep_ejob_state = True
             keep_cached_download = bool(
-                download
-                and download_ready
+                download_ready
                 and dl
                 and file_exists(dl)
-                and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
+                and (
+                    (
+                        download is not None
+                        and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
+                    )
+                    or resumed_stage is not None
+                )
             )
             if keep_cached_download:
                 await cache_dl(cached=True, active_queue_id=queue_id)
@@ -3235,6 +3272,8 @@ async def thing():
                 s_remove(thumb2)
             if _id:
                 e_cancel().pop(_id, None)
+            if queue_id is not None:
+                clear_self_cache(target_qid=queue_id)
         except Exception:
             pass
         raise

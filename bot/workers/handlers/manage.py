@@ -212,10 +212,12 @@ async def clean_all_qb():
 
 
 async def _execute_clean_queue() -> str:
+    from bot.utils.queue_query import clear_queue_undo_snapshot
     from bot.workers.auto import transcode
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
     cancel_prefetch(force=True)
+    clear_queue_undo_snapshot()
     count = len(get_queue())
     get_bqueue().clear()
     get_queue().clear()
@@ -228,10 +230,12 @@ async def _execute_clean_queue() -> str:
 
 
 async def _execute_clean_all() -> str:
+    from bot.utils.queue_query import clear_queue_undo_snapshot
     from bot.workers.auto import transcode
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
     cancel_prefetch(force=True)
+    clear_queue_undo_snapshot()
     q_count = len(get_queue())
     get_bqueue().clear()
     get_queue().clear()

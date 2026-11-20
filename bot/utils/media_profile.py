@@ -12,7 +12,7 @@ from typing import Any, Optional
 from bot import LOGS
 
 _CACHE_MAX = 64
-_PROFILE_CACHE: "OrderedDict[tuple[str, int, int], dict[str, Any]]" = OrderedDict()
+_PROFILE_CACHE: "OrderedDict[tuple[str, int, int, int], dict[str, Any]]" = OrderedDict()
 
 
 def _parse_pos_float(val: Any) -> float:
@@ -41,10 +41,10 @@ def _parse_duration_any(val: Any) -> float:
     return 0.0
 
 
-def _cache_key(path: str) -> Optional[tuple[str, int, int]]:
+def _cache_key(path: str, probe_tag: int = 0) -> Optional[tuple[str, int, int, int]]:
     try:
         st = os.stat(path)
-        return (os.path.realpath(path), int(st.st_size), int(st.st_mtime_ns))
+        return (os.path.realpath(path), int(st.st_size), int(st.st_mtime_ns), int(probe_tag))
     except OSError:
         return None
 
@@ -287,12 +287,16 @@ async def probe_media_profile(
     if not path or not Path(path).is_file():
         return parse_ffprobe_payload({}, str(path or ""))
 
-    key = _cache_key(path) if use_cache else None
+    from bot.utils import os_utils as _os_utils
+
+    _enshell = getattr(_os_utils, "enshell", None)
+    _probe_tag = 0 if getattr(_enshell, "__module__", None) == _os_utils.__name__ else id(_enshell)
+    key = _cache_key(path, _probe_tag) if use_cache else None
     if key is not None and key in _PROFILE_CACHE:
         _PROFILE_CACHE.move_to_end(key)
         return _PROFILE_CACHE[key]
 
-    from bot.utils.os_utils import enshell
+    enshell = _enshell
 
     cmd = [
         "ffprobe",

@@ -1404,7 +1404,11 @@ async def disk_callback(client, query):
                 "Cannot clean downloads/encode while an encode is running! Use Clean Safe Temp instead.",
                 show_alert=True,
             )
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch, prefetch_manager
+
+        cancel_prefetch(force=True)
         removed, reclaimed = await sync_to_async(clean_inactive_workspace_dirs)
+        prefetch_manager.prune_missing()
         note = f"🗑️ Cleaned <code>{removed}</code> idle workspace item(s), reclaimed <code>{hbs(reclaimed)}</code>."
         await safe_callback_answer(query, f"Reclaimed {hbs(reclaimed)} ({removed} items).")
     elif data == "dsk_ref":
@@ -1573,6 +1577,8 @@ async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, in
         if not isinstance(failed_list, list) or not failed_list:
             return 0, 0, 0
 
+        from bot.workers.handlers.queue import _insert_queue_item_with_priority
+
         remaining = []
         for item in failed_list:
             _, is_trans = _failed_item_category(item)
@@ -1586,10 +1592,18 @@ async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, in
                     already += 1
                     remaining.append(item)
                 else:
-                    queue[qid] = [entry[0], entry[1], copy.deepcopy(entry[2])]
                     qmeta = item.get("queue_meta")
+                    pri_val = 1
                     if isinstance(qmeta, dict) and qmeta:
                         _bot.queue_meta[qid] = copy.deepcopy(qmeta)
+                        pri_val = int(qmeta.get("priority", 1) or 1)
+                    _insert_queue_item_with_priority(
+                        queue,
+                        qid,
+                        [entry[0], entry[1], copy.deepcopy(entry[2])],
+                        pri_val,
+                        _bot.queue_meta,
+                    )
                     requeued += 1
             else:
                 unretryable += 1

@@ -470,36 +470,10 @@ def _parse_vf_for_smart_remux(vf_str: str, src_w: int, src_h: int) -> tuple[bool
     if ";" in raw or "[" in raw or "]" in raw:
         return False, None
 
-    # Split top-level commas (outside parentheses/quotes)
-    parts: list[str] = []
-    cur: list[str] = []
-    depth = 0
-    quote: Optional[str] = None
-    for ch in raw:
-        if quote:
-            cur.append(ch)
-            if ch == quote:
-                quote = None
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-            cur.append(ch)
-        elif ch == "(":
-            depth += 1
-            cur.append(ch)
-        elif ch == ")":
-            depth = max(0, depth - 1)
-            cur.append(ch)
-        elif ch == "," and depth == 0:
-            seg = "".join(cur).strip()
-            if seg:
-                parts.append(seg)
-            cur = []
-        else:
-            cur.append(ch)
-    tail = "".join(cur).strip()
-    if tail:
-        parts.append(tail)
+    # Split top-level commas (outside parentheses/quotes/escapes)
+    from bot.utils.video_filters import _split_top_level_commas
+
+    parts = _split_top_level_commas(raw)
 
     target_h_bound: Optional[int] = None
     for part in parts:

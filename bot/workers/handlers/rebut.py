@@ -102,12 +102,12 @@ def _parse_logs_command(args: str) -> tuple[str, int, str]:
     low = first.lower()
     if low in ("-s", "--summary"):
         return "summary", 0, ""
-    if low in ("-err", "--err-ring", "--ring"):
+    if low in ("-err", "--err", "--err-ring", "--ring"):
         count = 20
         if len(tokens) > 1 and tokens[1].isdigit():
             count = max(1, min(100, int(tokens[1])))
         return "err_ring", count, ""
-    if low in ("-e", "--errors", "--err"):
+    if low in ("-e", "--errors"):
         count = 40
         if len(tokens) > 1 and tokens[1].isdigit():
             count = max(1, min(300, int(tokens[1])))

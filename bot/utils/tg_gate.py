@@ -861,7 +861,9 @@ class TelegramMediaGate:
         else:
             to_shrink = -diff
             cur_val = getattr(sem, "_value", 0)
-            drain = min(to_shrink, max(0, cur_val))
+            waiters = getattr(sem, "_waiters", None) or ()
+            has_waiters = any(not w.cancelled() for w in waiters)
+            drain = min(to_shrink, max(0, cur_val)) if not has_waiters else 0
             if drain > 0:
                 sem._value = cur_val - drain
             setattr(self, debt_attr, debt + (to_shrink - drain))
@@ -1463,13 +1465,20 @@ class TelegramMediaGate:
         mbps = size_mb / max(elapsed_s, 0.001)
         fw = max(0, self._getfile_floodwait_count - int(snap.get("floodwaits", 0)))
         dc = max(0, self._getfile_disconnect_count - int(snap.get("disconnects", 0)))
-        eff_c = self._effective_getfile_concurrency
-        eff_iv = self._dynamic_interval
+        eff_c, eff_iv = self._aggregate_aimd_state()
         LOGS.info(
             f"[TelegramMedia] Download complete: {name} "
             f"({size_mb:.1f} MB in {elapsed_s:.1f}s, {mbps:.2f} MB/s | "
             f"floodwaits={fw}, disconnects={dc}, eff_conc={eff_c}, eff_interval={eff_iv:.3f}s)"
         )
+
+    def _aggregate_aimd_state(self) -> tuple[int, float]:
+        """Compute effective aggregate AIMD concurrency (min) and interval (max) across active DCs."""
+        if self._dc_states:
+            eff_c = min(int(st["effective_concurrency"]) for st in self._dc_states.values())
+            eff_iv = max(float(st["dynamic_interval"]) for st in self._dc_states.values())
+            return eff_c, eff_iv
+        return self._effective_getfile_concurrency, self._dynamic_interval
 
     def log_upload_complete(
         self,
@@ -1515,6 +1524,7 @@ class TelegramMediaGate:
         }
 
     def get_transport_stats(self) -> Dict[str, Any]:
+        eff_c, eff_iv = self._aggregate_aimd_state()
         return {
             "chunks": self._getfile_chunks_count,
             "floodwaits": self._getfile_floodwait_count,
@@ -1523,8 +1533,8 @@ class TelegramMediaGate:
             "total_wait_seconds": round(self._getfile_total_wait_seconds, 2),
             "max_wait_seconds": round(self._getfile_max_wait_seconds, 2),
             "connection_resets": self._connection_reset_events,
-            "effective_getfile_concurrency": self._effective_getfile_concurrency,
-            "dynamic_getfile_interval": round(self._dynamic_interval, 4),
+            "effective_getfile_concurrency": eff_c,
+            "dynamic_getfile_interval": round(eff_iv, 4),
             "clean_streak": self._clean_streak,
             "per_dc": self.get_per_dc_stats(),
             "throughput": self.throughput.snapshot(),
@@ -1543,16 +1553,17 @@ class TelegramMediaGate:
         self.throughput.clear()
 
     def get_status(self) -> Dict[str, Any]:
+        eff_c, eff_iv = self._aggregate_aimd_state()
         return {
             "download_concurrency": self._dl_concurrency,
             "active_downloads": max(0, self._dl_concurrency - self._dl_semaphore._value),
             "upload_concurrency": self._ul_concurrency,
             "active_uploads": max(0, self._ul_concurrency - self._ul_semaphore._value),
             "getfile_concurrency": self._getfile_concurrency,
-            "effective_getfile_concurrency": self._effective_getfile_concurrency,
+            "effective_getfile_concurrency": eff_c,
             "active_getfile": self._getfile_in_flight,
             "getfile_min_interval": self._getfile_min_interval,
-            "dynamic_getfile_interval": round(self._dynamic_interval, 4),
+            "dynamic_getfile_interval": round(eff_iv, 4),
             "getfile_adaptive": self._getfile_adaptive,
             "getfile_max_interval": self._getfile_max_interval,
             "getfile_recovery_streak": self._getfile_recovery_streak,

@@ -162,9 +162,14 @@ async def record_encode_history(
             sample_rtf = max(0.01, min(50.0, dur_s / m_s))
             ewma = hist["speed_ewma"]
             label = str(preset or codec or "default").strip().lower() or "default"
-            keys_to_update = [f"{label}:{res_bucket_for_height(h_px)}"]
-            if res_bucket_for_height(h_px) != "any":
+            bucket = res_bucket_for_height(h_px)
+            keys_to_update = [f"{label}:{bucket}"]
+            if bucket != "any":
                 keys_to_update.append(f"{label}:any")
+            if not preset and label != "default":
+                keys_to_update.append(f"default:{bucket}")
+                if bucket != "any":
+                    keys_to_update.append("default:any")
             for ek in keys_to_update:
                 prev_v = ewma.get(ek)
                 if isinstance(prev_v, (int, float)) and prev_v > 0.0:

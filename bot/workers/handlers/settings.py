@@ -23,6 +23,7 @@ _DISK_STEPS = (0.0, 1.0, 2.0, 5.0, 10.0)
 _NICE_STEPS = (0, 5, 10, 15)
 _COOLDOWN_STEPS = (0.0, 10.0, 30.0, 60.0)
 _GF_CONC_STEPS = (1, 2, 3, 4)
+_PF_MAX_STEPS = (1, 2, 3, 4, 5)
 _HDR_MODE_STEPS = ("auto", "hable", "mobius", "preserve", "off")
 _UPLOAD_TARGET_STEPS = (
     ["telegram"],
@@ -44,6 +45,7 @@ _BOOL_KEYS: dict[str, tuple[str, str, str]] = {
     "uav": ("upload_as_video", "Upload as Video", "UAV"),
     "aimd": ("getfile_adaptive", "GetFile AIMD Adaptive", "TELEGRAM_GETFILE_ADAPTIVE"),
     "autocrop": ("auto_crop", "Auto-Crop Black Bars", "AUTO_CROP"),
+    "cgtune": ("auto_cgroup_tune", "Auto Cgroup Tune", "AUTO_CGROUP_TUNE"),
 }
 
 ALLOWLISTED_SETTING_KEYS = frozenset({
@@ -60,6 +62,7 @@ ALLOWLISTED_SETTING_KEYS = frozenset({
     "disk_min_free_gb",
     "upload_targets",
     "cache_dl",
+    "cache_dl_max_items",
     "upload_as_video",
     "ffmpeg_nice",
     "inter_job_cooldown_sec",
@@ -67,6 +70,7 @@ ALLOWLISTED_SETTING_KEYS = frozenset({
     "getfile_adaptive",
     "hdr_mode",
     "auto_crop",
+    "auto_cgroup_tune",
     "track_policy",
     "digest_time",
 })
@@ -101,6 +105,7 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         "disk_min_free_gb": float(getattr(_bot, "disk_min_free_gb", getattr(conf, "DISK_MIN_FREE_GB", 2.0))),
         "upload_targets": list(getattr(conf, "UPLOAD_TARGETS", ["telegram"]) or ["telegram"]),
         "cache_dl": bool(getattr(conf, "CACHE_DL", False)),
+        "cache_dl_max_items": max(1, min(5, int(getattr(_bot, "cache_dl_max_items", getattr(conf, "CACHE_DL_MAX_ITEMS", 2)) or 2))),
         "upload_as_video": bool(getattr(conf, "UAV", False)),
         "ffmpeg_nice": int(getattr(_bot, "ffmpeg_nice", getattr(conf, "FFMPEG_NICE", 10))),
         "inter_job_cooldown_sec": float(
@@ -110,6 +115,7 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         "getfile_adaptive": gf_adapt,
         "hdr_mode": normalize_hdr_mode(getattr(_bot, "hdr_mode", getattr(conf, "HDR_MODE", "auto"))),
         "auto_crop": bool(getattr(_bot, "auto_crop", getattr(conf, "AUTO_CROP", False))),
+        "auto_cgroup_tune": bool(getattr(_bot, "auto_cgroup_tune", getattr(conf, "AUTO_CGROUP_TUNE", True))),
         "track_policy": get_track_policy(),
         "digest_time": str(getattr(_bot, "digest_time", getattr(conf, "DAILY_DIGEST_TIME", "")) or "").strip(),
     }
@@ -121,6 +127,7 @@ def update_runtime_setting(
     *,
     persist: bool = True,
     settings_path: Optional[str] = None,
+    sync_runtime: bool = True,
 ) -> Any:
     """Centralized, validated live runtime setting mutator shared by `/settings` and CLI commands."""
     k = str(key or "").strip()
@@ -141,6 +148,10 @@ def update_runtime_setting(
     ):
         applied = bool(value)
         setattr(_bot, k, applied)
+    elif k == "auto_cgroup_tune":
+        applied = bool(value)
+        _bot.auto_cgroup_tune = applied
+        conf.AUTO_CGROUP_TUNE = applied
     elif k == "spoiler_mode":
         applied = bool(value)
         _bot.spoiler_mode = applied
@@ -148,6 +159,10 @@ def update_runtime_setting(
     elif k == "cache_dl":
         applied = bool(value)
         conf.CACHE_DL = applied
+    elif k == "cache_dl_max_items":
+        applied = max(1, min(5, int(value)))
+        _bot.cache_dl_max_items = applied
+        conf.CACHE_DL_MAX_ITEMS = applied
     elif k == "upload_as_video":
         applied = bool(value)
         conf.UAV = applied
@@ -218,13 +233,27 @@ def update_runtime_setting(
         else:
             applied = ""
         _bot.digest_time = applied
+        if sync_runtime:
+            try:
+                from bot.workers.auto.schedule import configure_daily_digest, disable_daily_digest
+
+                if applied:
+                    configure_daily_digest(applied, persist=False)
+                else:
+                    disable_daily_digest(persist=False)
+            except Exception as exc:
+                LOGS.debug(f"[settings] Live digest_time sync skipped: {exc}")
 
     if persist:
         save_settings_store(path=settings_path)
     return applied
 
 
-def apply_settings_dict(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
+def apply_settings_dict(
+    raw: dict[str, Any],
+    *,
+    sync_runtime: bool = True,
+) -> tuple[list[str], list[str]]:
     """Apply allowlisted settings from `raw` onto live `_bot` / `conf` state.
 
     Returns `(applied_keys, ignored_keys)`.
@@ -238,7 +267,7 @@ def apply_settings_dict(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
             ignored.append(str(k))
             continue
         try:
-            update_runtime_setting(k, v, persist=False)
+            update_runtime_setting(k, v, persist=False, sync_runtime=sync_runtime)
             applied.append(k)
         except Exception:
             ignored.append(str(k))
@@ -270,7 +299,7 @@ def init_settings_on_startup(path: Optional[str] = None) -> dict[str, Any]:
             with open(store, "r", encoding="utf-8") as fh:
                 raw = json.load(fh)
             if isinstance(raw, dict):
-                apply_settings_dict(raw)
+                apply_settings_dict(raw, sync_runtime=False)
                 LOGS.info(f"[settings] Loaded live runtime settings from {store}")
         except Exception as exc:
             LOGS.warning(f"[settings] Failed to load {store}: {exc}")
@@ -376,13 +405,15 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
         cd_v = snap["inter_job_cooldown_sec"]
         cd_lbl = "0s" if cd_v <= 0 else f"{int(round(cd_v))}s"
         gf_c = snap["getfile_concurrency"]
+        pf_m = snap["cache_dl_max_items"]
         hdr_m = snap["hdr_mode"]
         html = (
             "<b>⚡ Live Control Panel — Performance &amp; Video Intelligence</b>\n\n"
-            f"• <b>CACHE_DL Prefetch:</b> <code>{_badge(snap['cache_dl'])}</code> | "
+            f"• <b>CACHE_DL Prefetch:</b> <code>{_badge(snap['cache_dl'])}</code> (Max: <code>{pf_m}</code>) | "
             f"<b>Upload as Video:</b> <code>{_badge(snap['upload_as_video'])}</code>\n"
             f"• <b>FFmpeg Nice:</b> <code>{nice_v}</code> | "
-            f"<b>Inter-Job Cooldown:</b> <code>{cd_lbl}</code>\n"
+            f"<b>Inter-Job Cooldown:</b> <code>{cd_lbl}</code> | "
+            f"<b>Cgroup Tune:</b> <code>{_badge(snap['auto_cgroup_tune'])}</code>\n"
             f"• <b>GetFile Conc:</b> <code>{gf_c}</code> | "
             f"<b>AIMD Adaptive:</b> <code>{_badge(snap['getfile_adaptive'])}</code>\n"
             f"• <b>HDR→SDR Mode:</b> <code>{html_escape(hdr_m)}</code> | "
@@ -400,6 +431,10 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
         buttons.append([
             ui_button(f"GetFile: {gf_c} ↻", data="cfg_stp_gfconc_perf", style="primary"),
             ui_button(f"AIMD: {'ON' if snap['getfile_adaptive'] else 'OFF'}", data="cfg_tog_aimd_perf", style="success" if snap["getfile_adaptive"] else "default"),
+        ])
+        buttons.append([
+            ui_button(f"Cgroup Tune: {'ON' if snap['auto_cgroup_tune'] else 'OFF'}", data="cfg_tog_cgtune_perf", style="success" if snap["auto_cgroup_tune"] else "default"),
+            ui_button(f"Prefetch Max: {pf_m} ↻", data="cfg_stp_pfmax_perf", style="primary"),
         ])
         buttons.append([
             ui_button(f"HDR: {hdr_m} ↻", data="cfg_stp_hdr_perf", style="primary"),
@@ -624,6 +659,16 @@ def handle_settings_callback_action(
             update_runtime_setting("hdr_mode", nxt, persist=True, settings_path=settings_path)
             html, btns = render_settings_panel(tab)
             return f"HDR Mode: {nxt}", html, btns
+
+        if key == "pfmax":
+            cur = int(snap["cache_dl_max_items"])
+            try:
+                nxt = _PF_MAX_STEPS[(_PF_MAX_STEPS.index(cur) + 1) % len(_PF_MAX_STEPS)]
+            except ValueError:
+                nxt = 2
+            update_runtime_setting("cache_dl_max_items", nxt, persist=True, settings_path=settings_path)
+            html, btns = render_settings_panel(tab)
+            return f"Prefetch Max Items: {nxt}", html, btns
 
     return "Unknown setting action.", None, None
 

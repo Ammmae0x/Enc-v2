@@ -21,13 +21,25 @@ def _split_top_level_commas(expr: str) -> list[str]:
     cur: list[str] = []
     depth = 0
     quote: Optional[str] = None
+    escaped = False
     for ch in str(expr or ""):
         if quote:
             cur.append(ch)
-            if ch == quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
                 quote = None
             continue
-        if ch in ("'", '"'):
+        if escaped:
+            cur.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            cur.append(ch)
+            escaped = True
+        elif ch in ("'", '"'):
             quote = ch
             cur.append(ch)
         elif ch == "(":
@@ -327,13 +339,14 @@ async def _probe_crop_at_timestamp(filepath: str, ts_sec: float, timeout: float 
         return parse_cropdetect_stderr(stderr_b.decode("utf-8", errors="replace"))
     except Exception as exc:
         LOGS.debug(f"[autocrop] Probe at {ts_sec:.1f}s failed: {exc}")
+        return None
+    finally:
         if proc is not None and proc.returncode is None:
             try:
                 proc.kill()
                 await proc.wait()
             except Exception:
                 pass
-        return None
 
 
 async def detect_consensus_crop(

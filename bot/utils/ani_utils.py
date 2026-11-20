@@ -143,6 +143,7 @@ query ($id: Int, $mediaId: Int, $notYetAired: Boolean) {
 
 _ANI_CACHE_MAX = 1000
 _ANI_CACHE_TTL_S = 6.0 * 3600.0  # 6-hour TTL
+_ANI_NEG_TTL_S = 300.0  # 5-minute negative TTL for genuine HTTP 200 misses
 _ANI_CACHE: "OrderedDict[tuple[str, str], tuple[float, object]]" = OrderedDict()
 _ANI_CACHE_HITS = 0
 _ANI_CACHE_MISSES = 0
@@ -195,9 +196,11 @@ async def get_ani_info(title=None, query=anime_query, var=None):
                 out_val = None
             if out_val is not None:
                 _ANI_CACHE[cache_key] = (now + _ANI_CACHE_TTL_S, copy.deepcopy(out_val))
-                _ANI_CACHE.move_to_end(cache_key)
-                while len(_ANI_CACHE) > _ANI_CACHE_MAX:
-                    _ANI_CACHE.popitem(last=False)
+            else:
+                _ANI_CACHE[cache_key] = (now + _ANI_NEG_TTL_S, None)
+            _ANI_CACHE.move_to_end(cache_key)
+            while len(_ANI_CACHE) > _ANI_CACHE_MAX:
+                _ANI_CACHE.popitem(last=False)
             return out_val
     except Exception:
         return None

@@ -612,7 +612,9 @@ def build_map_from_track_policy(
                 break
 
     args: list[str] = []
-    for s in chosen_v + chosen_a + chosen_s:
+    for s in chosen_v:
+        args.extend(["-map", f"0:v:{int(s.get('rel_index', 0))}"])
+    for s in chosen_a + chosen_s:
         args.extend(["-map", f"0:{int(s['index'])}"])
 
     if def_a and chosen_a and normalize_lang_code(chosen_a[0].get("lang")) == def_a:

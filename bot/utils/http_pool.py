@@ -7,6 +7,7 @@ from typing import Optional
 
 import aiohttp
 
+_DEFAULT_TIMEOUT = aiohttp.ClientTimeout(total=60, connect=15, sock_read=30)
 _session: Optional[aiohttp.ClientSession] = None
 _session_loop: Optional[asyncio.AbstractEventLoop] = None
 
@@ -18,20 +19,21 @@ async def get_http_session() -> aiohttp.ClientSession:
     if _session is not None and not _session.closed and _session_loop is loop:
         return _session
 
-    if _session is not None and not _session.closed:
-        try:
-            await _session.close()
-        except Exception:
-            pass
-
+    old_sess, old_loop = _session, _session_loop
     connector = aiohttp.TCPConnector(
         limit=16,
         ttl_dns_cache=300,
         keepalive_timeout=60,
     )
-    _session = aiohttp.ClientSession(connector=connector)
+    new_sess = aiohttp.ClientSession(connector=connector, timeout=_DEFAULT_TIMEOUT)
+    _session = new_sess
     _session_loop = loop
-    return _session
+    if old_sess is not None and not old_sess.closed and old_loop is loop:
+        try:
+            await old_sess.close()
+        except Exception:
+            pass
+    return new_sess
 
 
 async def close_http_session() -> None:

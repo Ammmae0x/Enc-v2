@@ -154,7 +154,10 @@ def collect_health_snapshot() -> dict[str, Any]:
         for enc in get_all_active_encoders():
             st = getattr(enc, "_progress_state", None)
             fps = getattr(st, "fps", None) if st is not None else None
-            speed = getattr(st, "speed", None) if st is not None else None
+            speed = getattr(st, "speed_factor", None) if st is not None else None
+            if speed is None and st is not None:
+                raw_spd = getattr(st, "speed_str", None)
+                speed = str(raw_spd).strip() if raw_spd else None
             out_f = getattr(enc, "_output_file", None) or getattr(enc, "_input_file", None) or "encode"
             active_encoders.append(
                 {
@@ -182,8 +185,9 @@ def collect_health_snapshot() -> dict[str, Any]:
     try:
         from bot.workers.downloaders.dl_helpers import prefetch_manager
 
-        prefetch_ready = len(getattr(prefetch_manager, "_ready", {}) or {})
-        prefetch_inflight = len(getattr(prefetch_manager, "_inflight", {}) or {})
+        pm_st = prefetch_manager.get_status()
+        prefetch_ready = int(pm_st.get("ready_count", 0))
+        prefetch_inflight = int(pm_st.get("in_flight_count", 0))
     except Exception:
         pass
 
@@ -296,7 +300,14 @@ def render_health_card() -> tuple[str, list[list[Any]]]:
         for e in encs[:2]:
             st_lbl = "⏸ Paused" if e["paused"] else "⚡ Active"
             fps_s = f"{e['fps']:.1f} fps" if isinstance(e.get("fps"), (int, float)) and e["fps"] > 0 else "…"
-            spd_s = f"{e['speed']}x" if e.get("speed") else ""
+            raw_spd = e.get("speed")
+            if isinstance(raw_spd, (int, float)) and raw_spd > 0:
+                spd_s = f"{float(raw_spd):.2f}x"
+            elif raw_spd:
+                s_txt = str(raw_spd).strip()
+                spd_s = s_txt if s_txt.lower().endswith("x") else f"{s_txt}x"
+            else:
+                spd_s = ""
             perf = " · ".join(x for x in (fps_s, spd_s) if x)
             enc_parts.append(f"{st_lbl} {e['name'][:34]} ({perf})")
         lines.append(f"• <b>🎬 FFmpeg:</b> <code>{html_escape('; '.join(enc_parts))}</code>")
@@ -310,6 +321,13 @@ def render_health_card() -> tuple[str, list[list[Any]]]:
         f"<code>{float(dyn_iv or 0.0):.3f}s</code> iv | "
         f"FW: <code>{fw_cnt}</code> | DC: <code>{dc_cnt}</code>"
     )
+    per_dc = media.get("per_dc") or {}
+    if len(per_dc) > 1:
+        dc_summary = " · ".join(
+            f"DC{dc_id}: {st.get('effective_concurrency', '?')}/{max_conc} {st.get('dynamic_interval', 0.0):.2f}s"
+            for dc_id, st in sorted(per_dc.items())
+        )
+        lines.append(f"• <b>🌐 Active DCs:</b> <code>{html_escape(dc_summary)}</code>")
     lines.append(
         f"• <b>🚀 Throughput (10-job avg):</b> ↓ <code>{float(dl_mbps):.2f} MB/s</code> | "
         f"↑ <code>{float(ul_mbps):.2f} MB/s</code>"

@@ -571,6 +571,8 @@ async def enleech(event, args: str, client, direct=False):
     preset_name = None
     target_size_bytes = None
     target_size_label = None
+    tonemap_flag = None
+    autocrop_flag = None
     spoiler_flag = None
     wm_flag = None
     priority_val = 1
@@ -596,7 +598,9 @@ async def enleech(event, args: str, client, direct=False):
             "-pre",
             "-target",
             "-pri",
+            "-tonemap",
             ["-da", "store_false"],
+            ["-autocrop", "store_true"],
             ["-spoiler", "store_true"],
             ["-wm", "store_true"],
             to_parse=args,
@@ -621,6 +625,11 @@ async def enleech(event, args: str, client, direct=False):
         priority_val, pri_err = _resolve_priority_flag(flag)
         if pri_err:
             return await event.reply(pri_err)
+        tonemap_flag, tm_err = _resolve_tonemap_flag(flag)
+        if tm_err:
+            return await event.reply(tm_err)
+        if getattr(flag, "autocrop", False):
+            autocrop_flag = True
         if getattr(flag, "spoiler", False):
             spoiler_flag = True
         if getattr(flag, "wm", False):
@@ -698,11 +707,12 @@ async def enleech(event, args: str, client, direct=False):
                                 spoiler=spoiler_flag,
                                 watermark=wm_flag,
                                 priority=priority_val,
+                                tonemap=tonemap_flag,
+                                autocrop=autocrop_flag,
                             )
-                            _insert_queue_item_with_priority(
+                            l_pos = _insert_queue_item_with_priority(
                                 queue, _l_qid, _l_entry, priority_val, _bot.queue_meta
                             )
-                            q_len = len(queue)
                     if already_in_queue:
                         await event2.reply(
                             "**THIS LINK HAS ALREADY BEEN ADDED TO QUEUE**",
@@ -712,7 +722,7 @@ async def enleech(event, args: str, client, direct=False):
                     await save2db()
 
                     msg = await event2.reply(
-                        f"**Link added to queue ⏰, POS:** `{q_len - 1}`\n`Please Wait , Encode will start soon`",
+                        f"**Link added to queue ⏰, POS:** `{l_pos}`\n`Please Wait , Encode will start soon`",
                     )
                     await asyncio.sleep(5)
                 if len(queue) > 1 and msg:
@@ -764,8 +774,10 @@ async def enleech(event, args: str, client, direct=False):
                     spoiler=spoiler_flag,
                     watermark=wm_flag,
                     priority=priority_val,
+                    tonemap=tonemap_flag,
+                    autocrop=autocrop_flag,
                 )
-                _insert_queue_item_with_priority(
+                l_pos = _insert_queue_item_with_priority(
                     queue, _l_qid, _l_entry, priority_val, _bot.queue_meta
                 )
         if already_in_queue:
@@ -775,7 +787,7 @@ async def enleech(event, args: str, client, direct=False):
         await save2db()
         if len(queue) > 1 or bot_is_paused():
             msg = await event.reply(
-                f"**Torrent added To Queue ⏰, POS:** `{len(queue)-1}`\n`Please Wait , Encode will start soon`"
+                f"**Torrent added To Queue ⏰, POS:** `{l_pos}`\n`Please Wait , Encode will start soon`"
             )
             if len(queue) > 1:
                 track_background_task(
@@ -831,8 +843,11 @@ async def enleech2(event, args: str, client, direct=False):
     preset_name = None
     target_size_bytes = None
     target_size_label = None
+    tonemap_flag = None
+    autocrop_flag = None
     spoiler_flag = None
     wm_flag = None
+    priority_val = 1
     queue = get_queue()
     invalid_msg = "`Invalid torrent/direct link`"
     mode = "None"
@@ -855,9 +870,12 @@ async def enleech2(event, args: str, client, direct=False):
             "-v",
             "-pre",
             "-target",
+            "-pri",
+            "-tonemap",
             ["-b", "store_true"],
             ["-da", "store_false"],
             ["-y", "store_true"],
+            ["-autocrop", "store_true"],
             ["-spoiler", "store_true"],
             ["-wm", "store_true"],
             to_parse=args,
@@ -879,6 +897,14 @@ async def enleech2(event, args: str, client, direct=False):
         target_size_bytes, target_size_label, t_err = _resolve_target_size_flag(flag)
         if t_err:
             return await event.reply(t_err)
+        priority_val, pri_err = _resolve_priority_flag(flag)
+        if pri_err:
+            return await event.reply(pri_err)
+        tonemap_flag, tm_err = _resolve_tonemap_flag(flag)
+        if tm_err:
+            return await event.reply(tm_err)
+        if getattr(flag, "autocrop", False):
+            autocrop_flag = True
         if getattr(flag, "spoiler", False):
             spoiler_flag = True
         if getattr(flag, "wm", False):
@@ -989,34 +1015,36 @@ async def enleech2(event, args: str, client, direct=False):
                     async with queue_lock:
                         if pause_token is None:
                             pause_token = acquire_pause_lease(dl_pause)
-                        queue.update(
-                            {
-                                (chat_id, event2.id): [
-                                    file.name,
-                                    (user_id, None),
-                                    (
-                                        cust_v or get_v(),
-                                        cust_fil or get_f(),
-                                        ("qbit", mode),
-                                        force_name,
-                                        (anilist, uri),
-                                    ),
-                                ]
-                            }
-                        )
+                        _ql_qid = (chat_id, event2.id)
+                        _ql_entry = [
+                            file.name,
+                            (user_id, None),
+                            (
+                                cust_v or get_v(),
+                                cust_fil or get_f(),
+                                ("qbit", mode),
+                                force_name,
+                                (anilist, uri),
+                            ),
+                        ]
                         _attach_queue_meta(
-                            (chat_id, event2.id),
+                            _ql_qid,
                             preset=preset_name,
                             target_size_bytes=target_size_bytes,
                             target_size_label=target_size_label,
                             spoiler=spoiler_flag,
                             watermark=wm_flag,
+                            priority=priority_val,
+                            tonemap=tonemap_flag,
+                            autocrop=autocrop_flag,
                         )
-                        q_len = len(queue)
+                        ql_pos = _insert_queue_item_with_priority(
+                            queue, _ql_qid, _ql_entry, priority_val, _bot.queue_meta
+                        )
                     await save2db()
 
                     msg = await event2.reply(
-                        f"**Link added to queue ⏰, POS:** `{q_len - 1}`\n`Please Wait , Encode will start soon`",
+                        f"**Link added to queue ⏰, POS:** `{ql_pos}`\n`Please Wait , Encode will start soon`",
                     )
                     await asyncio.sleep(5)
                 if len(queue) > 1 and msg:
@@ -1080,33 +1108,36 @@ async def enleech2(event, args: str, client, direct=False):
             if not result:
                 return await or_event.delete()
         async with queue_lock:
-            queue.update(
-                {
-                    (chat_id, event.id): [
-                        file.name,
-                        (user_id, None),
-                        (
-                            cust_v or get_v(),
-                            cust_fil or get_f(),
-                            ("qbit", mode),
-                            force_name,
-                            (anilist, uri),
-                        ),
-                    ]
-                }
-            )
+            _ql_qid = (chat_id, event.id)
+            _ql_entry = [
+                file.name,
+                (user_id, None),
+                (
+                    cust_v or get_v(),
+                    cust_fil or get_f(),
+                    ("qbit", mode),
+                    force_name,
+                    (anilist, uri),
+                ),
+            ]
             _attach_queue_meta(
-                (chat_id, event.id),
+                _ql_qid,
                 preset=preset_name,
                 target_size_bytes=target_size_bytes,
                 target_size_label=target_size_label,
                 spoiler=spoiler_flag,
                 watermark=wm_flag,
+                priority=priority_val,
+                tonemap=tonemap_flag,
+                autocrop=autocrop_flag,
+            )
+            ql_pos = _insert_queue_item_with_priority(
+                queue, _ql_qid, _ql_entry, priority_val, _bot.queue_meta
             )
         await save2db()
         if len(queue) > 1 or bot_is_paused():
             msg = await event.reply(
-                f"**Torrent added To Queue ⏰, POS:** `{len(queue)-1}`\n`Please Wait , Encode will start soon`"
+                f"**Torrent added To Queue ⏰, POS:** `{ql_pos}`\n`Please Wait , Encode will start soon`"
             )
             if len(queue) > 1:
                 track_background_task(

@@ -954,4 +954,3 @@ async def sync_to_async(func, *args, wait=True, **kwargs):
     loop = asyncio.get_event_loop()
     future = loop.run_in_executor(THREADPOOL, pfunc)
     return await future if wait else future
-

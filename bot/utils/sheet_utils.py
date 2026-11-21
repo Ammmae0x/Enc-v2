@@ -25,7 +25,7 @@ from bot.utils.screenshot_utils import (
     generate_screenshots,
 )
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
-from bot.utils.ui_utils import html_escape
+from bot.utils.ui_utils import clamp_telegram_caption, html_escape, utf16_len
 
 try:
     from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -371,7 +371,7 @@ async def generate_contact_sheet(
 
 
 def format_sheet_caption(filename: str, opts: SheetOptions, meta: dict[str, Any]) -> str:
-    """Build concise HTML caption accompanying uploaded contact sheets (clamped <= 1024 chars)."""
+    """Build concise HTML caption accompanying uploaded contact sheets (clamped <= 1024 UTF-16 units)."""
     res = (
         f"{int(meta.get('width') or 0)}x{int(meta.get('height') or 0)}"
         if meta.get("width") and meta.get("height")
@@ -380,17 +380,31 @@ def format_sheet_caption(filename: str, opts: SheetOptions, meta: dict[str, Any]
     codec = (meta.get("vcodec") or "video").upper()
     dur = format_hms(float(meta.get("duration") or 0.0))
     size_str = hbs(int(meta.get("size_bytes") or 0)) if meta.get("size_bytes") else "-"
-    fname_clean = str(filename or "video")
-    if len(fname_clean) > 240:
-        fname_clean = fname_clean[:239] + "…"
-    cap = (
-        f"<b>🖼 Contact Sheet ({opts.rows}x{opts.cols})</b>\n"
-        f"<code>{html_escape(fname_clean)}</code>\n"
+    header = f"<b>🖼 Contact Sheet ({opts.rows}x{opts.cols})</b>\n<code>"
+    footer = (
+        f"</code>\n"
         f"• <code>{html_escape(res)}</code> | <code>{html_escape(codec)}</code> | "
         f"<code>{html_escape(size_str)}</code> | <code>{html_escape(dur)}</code>"
     )
-    if len(cap) > 1024:
-        cap = cap[:1020].rstrip() + "…"
+    budget = max(0, 1024 - utf16_len(header) - utf16_len(footer))
+    fname_clean = str(filename or "video")
+    escaped_name = html_escape(fname_clean)
+    if len(fname_clean) > 240 or utf16_len(escaped_name) > budget:
+        max_raw = min(len(fname_clean), 239)
+        lo, hi = 0, max_raw
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            cand = html_escape(fname_clean[:mid].rstrip() + "…")
+            if utf16_len(cand) <= budget:
+                lo = mid
+            else:
+                hi = mid - 1
+        escaped_name = html_escape((fname_clean[:lo].rstrip() + "…") if lo > 0 else "…")
+        if utf16_len(escaped_name) > budget:
+            escaped_name = ""
+    cap = f"{header}{escaped_name}{footer}"
+    if utf16_len(cap) > 1024:
+        return clamp_telegram_caption(cap, 1024, parse_mode="html") or ""
     return cap
 
 

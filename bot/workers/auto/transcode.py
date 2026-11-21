@@ -2369,7 +2369,6 @@ async def thing():
             p_file=param_file,
             **_parse_extra,
         )
-        file_name = _resolve_effective_parse_name(file_name, nani, direct_override=n)
         out = safe_join_under(_dir, file_name)
         if upload_pipeline.is_active:
             await upload_pipeline.wait_if_path_conflicts(out, dl)
@@ -2505,6 +2504,25 @@ async def thing():
                 _job_preset_name = _pp_pre_name
                 _parse_extra = {"cmd_override": _pp_pre_cmd}
                 _tpl_hash = make_template_hash(nani)
+                _pp_parse_src_name = _resolve_effective_parse_name(name, nani, direct_override=n)
+                _new_file_name, metadata_name = await parse(
+                    _pp_parse_src_name,
+                    d_fname,
+                    d_ext,
+                    anilist=ani,
+                    v=v,
+                    folder=d_folder,
+                    _filter=f,
+                    direct=n,
+                    p_file=param_file,
+                    **_parse_extra,
+                )
+                if _new_file_name and _new_file_name != file_name:
+                    file_name = _new_file_name
+                    out = safe_join_under(_dir, file_name)
+                    einfo.current = file_name
+                    if upload_pipeline.is_active:
+                        await upload_pipeline.wait_if_path_conflicts(out, dl)
                 ffmpeg_tmpl, _ep_meta, _file_meta = await another(
                     nani, title, epi, sn, metadata_name, dl, keep_placeholders=True
                 )
@@ -2522,14 +2540,6 @@ async def thing():
                         resumed_stage = "DOWNLOADED"
                         resumed_out_path = None
                         _ckpt_uploaded_targets = set()
-                if bool(getattr(_bot, "clean_filename_enabled", False)) and not n:
-                    _reclean = _resolve_effective_parse_name(file_name, nani, direct_override=n)
-                    if _reclean != file_name:
-                        file_name = _reclean
-                        out = safe_join_under(_dir, file_name)
-                        einfo.current = file_name
-                        if upload_pipeline.is_active:
-                            await upload_pipeline.wait_if_path_conflicts(out, dl)
 
         _per_job_spoiler = _qmeta_job.get("spoiler") if isinstance(_qmeta_job, dict) else None
         _job_spoiler = bool(
@@ -2964,7 +2974,6 @@ async def thing():
                 p_file=param_file,
                 **_parse_extra,
             )
-            file_name = _resolve_effective_parse_name(file_name, nani, direct_override=n)
             out = safe_join_under(_dir, file_name)
             _safe_mux_out = _disambiguate_protected_out_path(
                 out, queue_id=queue_id, upload_pipeline=upload_pipeline
@@ -3206,6 +3215,11 @@ async def thing():
             smart_remuxed=bool(smart_remuxed),
             return_out_profile=True,
         )
+        _cap_parse_mode = None
+        if _cap_tmpl:
+            from bot.utils.caption_template import template_uses_html
+
+            _cap_parse_mode = "html" if template_uses_html(_cap_tmpl) else "disabled"
 
         # --- Stage 3 Overlapped Producer-Consumer Pipeline Handoff (opt-in, single-pass) ---
         if (
@@ -3281,6 +3295,7 @@ async def thing():
                 caption=pcap,
                 caption_template=_cap_tmpl,
                 caption_context=_cap_ctx,
+                caption_parse_mode=_cap_parse_mode,
                 spoiler=bool(_job_spoiler),
                 src_meta=_src_meta if isinstance(_src_meta, dict) else None,
                 sminfo=ejob.sminfo,
@@ -3413,9 +3428,11 @@ async def thing():
             _up_extra["has_spoiler"] = True
         if _ckpt_uploaded_targets:
             _up_extra["skip_targets"] = set(_ckpt_uploaded_targets)
-        if _cap_tmpl and "{part_tag}" in _cap_tmpl and _cap_ctx:
+        if _cap_tmpl and _re.search(r"\{\??part_tag\}", _cap_tmpl, _re.IGNORECASE) and _cap_ctx:
             _up_extra["caption_template"] = _cap_tmpl
             _up_extra["caption_context"] = _cap_ctx
+        if _cap_parse_mode is not None:
+            _up_extra["caption_parse_mode"] = _cap_parse_mode
         _up_extra["on_target_done"] = _on_upload_target_done
 
         upload_stage = await upload_to_all(

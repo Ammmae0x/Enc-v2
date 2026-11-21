@@ -791,6 +791,14 @@ async def handle_queue_manage_callback(client, query):
                 snap = items
             else:
                 meta = dict((_bot.queue_meta or {}).get(key) or {})
+                explicit = [
+                    str(x).strip().lower()
+                    for x in (meta.get("explicit_fields") or [])
+                    if str(x).strip()
+                ]
+                if "preset" not in explicit:
+                    explicit.append("preset")
+                meta["explicit_fields"] = explicit
                 if chosen == "-":
                     meta.pop("preset", None)
                     toast = f"Job #{idx} preset reset to Default"

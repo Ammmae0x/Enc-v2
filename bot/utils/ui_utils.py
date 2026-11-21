@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import html
 import math
+import re
 from typing import Any, Iterable, Optional
 
 _VALID_STYLES = frozenset({"default", "primary", "danger", "success"})
 MAX_COPY_TEXT_LEN = 256
+
+_TG_HTML_TAG_RE = re.compile(
+    r"</?(?:b|strong|i|em|u|ins|s|strike|del|code|pre|blockquote|tg-spoiler|tg-emoji|span|a)(?:\s+[^<>]*)?/?>",
+    re.IGNORECASE,
+)
+_HTML_TOKEN_RE = re.compile(
+    r"</?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?/?>|&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);"
+)
+_VOID_HTML_TAGS = frozenset({"br", "hr", "img", "wbr"})
 
 
 def html_escape(value: Any) -> str:
@@ -174,20 +184,150 @@ def build_copy_buttons(
     return [[btn]] if btn is not None else None
 
 
-def clamp_telegram_caption(text: Optional[str], max_utf16: int = 1024) -> Optional[str]:
+def utf16_len(text: Optional[str]) -> int:
+    """Return exact UTF-16 code unit length (astral emojis count as 2 units)."""
+    if not text:
+        return 0
+    return len(str(text).encode("utf-16-le")) // 2
+
+
+def contains_telegram_html(text: Optional[str]) -> bool:
+    """Return True when `text` contains Telegram HTML formatting tags."""
+    return bool(_TG_HTML_TAG_RE.search(str(text or "")))
+
+
+def _is_html_parse_mode(parse_mode: Optional[Any]) -> Optional[bool]:
+    if parse_mode is None:
+        return None
+    if isinstance(parse_mode, str):
+        low = parse_mode.strip().lower()
+    elif hasattr(parse_mode, "name"):
+        low = str(parse_mode.name).strip().lower()
+    else:
+        return None
+    if low == "html":
+        return True
+    if low in ("disabled", "none", "markdown", "md", "default"):
+        return False
+    return None
+
+
+def clamp_html_utf16(text: Optional[str], max_utf16: int = 1024) -> str:
+    """Clamp HTML text to ``max_utf16`` UTF-16 units without breaking tags, entities, or surrogates."""
+    s = str(text or "")
+    limit = max(0, int(max_utf16))
+    if limit == 0:
+        return ""
+    if utf16_len(s) <= limit:
+        return s
+    if limit == 1:
+        return "…"
+
+    open_stack: list[str] = []
+    running_utf16 = 0
+    best_pos: Optional[int] = None
+    best_stack: list[str] = []
+    stopped = False
+
+    def _consume_plain(start: int, end: int) -> bool:
+        nonlocal running_utf16, best_pos, best_stack
+        closing_u16 = sum(len(t) + 3 for t in open_stack)
+        for idx in range(start, end):
+            ch_u16 = 2 if ord(s[idx]) > 0xFFFF else 1
+            if running_utf16 + ch_u16 + 1 + closing_u16 > limit:
+                return False
+            running_utf16 += ch_u16
+            best_pos = idx + 1
+            best_stack = list(open_stack)
+        return True
+
+    pos = 0
+    for m in _HTML_TOKEN_RE.finditer(s):
+        if m.start() > pos and not _consume_plain(pos, m.start()):
+            stopped = True
+            break
+        tok = m.group(0)
+        tok_u16 = utf16_len(tok)
+        if tok.startswith("&"):
+            closing_u16 = sum(len(t) + 3 for t in open_stack)
+            if running_utf16 + tok_u16 + 1 + closing_u16 > limit:
+                stopped = True
+                break
+            running_utf16 += tok_u16
+            best_pos = m.end()
+            best_stack = list(open_stack)
+        elif tok.startswith("</"):
+            tag_name = tok[2:].split(None, 1)[0].rstrip("/>").lower()
+            new_stack = list(open_stack)
+            for k in range(len(new_stack) - 1, -1, -1):
+                if new_stack[k] == tag_name:
+                    del new_stack[k:]
+                    break
+            closing_u16 = sum(len(t) + 3 for t in new_stack)
+            if running_utf16 + tok_u16 + 1 + closing_u16 > limit:
+                stopped = True
+                break
+            open_stack = new_stack
+            running_utf16 += tok_u16
+            best_pos = m.end()
+            best_stack = list(open_stack)
+        else:
+            tag_name = tok[1:].split(None, 1)[0].rstrip("/>").lower()
+            if tok.endswith("/>") or tag_name in _VOID_HTML_TAGS:
+                closing_u16 = sum(len(t) + 3 for t in open_stack)
+                if running_utf16 + tok_u16 + 1 + closing_u16 > limit:
+                    stopped = True
+                    break
+                running_utf16 += tok_u16
+                best_pos = m.end()
+                best_stack = list(open_stack)
+            else:
+                new_stack = open_stack + [tag_name]
+                closing_u16 = sum(len(t) + 3 for t in new_stack)
+                if running_utf16 + tok_u16 + 1 + closing_u16 > limit:
+                    stopped = True
+                    break
+                open_stack = new_stack
+                running_utf16 += tok_u16
+        pos = m.end()
+
+    if not stopped and pos < len(s):
+        _consume_plain(pos, len(s))
+
+    if best_pos is None:
+        return "…"
+
+    prefix = s[:best_pos].rstrip()
+    closing = "".join(f"</{t}>" for t in reversed(best_stack))
+    return f"{prefix}…{closing}"
+
+
+def clamp_telegram_caption(
+    text: Optional[str],
+    max_utf16: int = 1024,
+    *,
+    parse_mode: Optional[Any] = None,
+) -> Optional[str]:
     """Clamp a Telegram media caption to ``max_utf16`` UTF-16 code units."""
     if text is None:
         return None
     s = str(text)
-    if len(s.encode("utf-16-le")) // 2 <= max_utf16:
+    limit = max(0, int(max_utf16))
+    if limit == 0:
+        return ""
+    if utf16_len(s) <= limit:
         return s
-    if max_utf16 <= 1:
-        return "…"[:max_utf16]
-    target = max_utf16 - 1  # reserve 1 UTF-16 unit for ellipsis
+    if limit <= 1:
+        return "…"[:limit]
+    explicit_html = _is_html_parse_mode(parse_mode)
+    use_html = explicit_html if explicit_html is not None else contains_telegram_html(s)
+    if use_html:
+        return clamp_html_utf16(s, limit)
+    target = limit - 1  # reserve 1 UTF-16 unit for ellipsis
     lo, hi = 0, len(s)
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        if len(s[:mid].encode("utf-16-le")) // 2 <= target:
+        if utf16_len(s[:mid]) <= target:
             lo = mid
         else:
             hi = mid - 1

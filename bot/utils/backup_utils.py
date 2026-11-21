@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import copy
 from datetime import datetime, timezone
 import json
@@ -17,7 +18,7 @@ from bot.utils.ui_utils import html_escape
 
 BACKUP_SCHEMA_NAME = "enc_v2_backup"
 BACKUP_SCHEMA_VERSION = 1
-PRE_CLEAR_BACKUP_DIR = os.path.join("temp", "backups")
+PRE_CLEAR_BACKUP_DIR = ".backups"
 AUTORULES_FILE = ".autorules.json"
 MAX_PRE_CLEAR_BACKUPS = 10
 
@@ -121,6 +122,122 @@ def _restore_queue_entry(raw_entry: Any) -> Optional[list[Any]]:
     return [name, u_msg, vf_tup]
 
 
+def sanitize_queue_snapshot(queue: Optional[dict[Any, Any]] = None) -> dict[Any, Any]:
+    """Snapshot a queue mapping into `(name, (uid, None), v_f)` entries without deep-copying live Message handles."""
+    src = get_queue() if queue is None else queue
+    out: dict[Any, Any] = {}
+    for qid, val in list((src or {}).items()):
+        restored = _restore_queue_entry(val)
+        if restored is not None:
+            out[qid] = restored
+    return out
+
+
+def _sanitize_batch_entry(val: Any) -> Optional[dict[str, Any]]:
+    """Serialize a `_bot.batch_queue` value `[qinfo, selection]` into JSON-safe dict."""
+    if not isinstance(val, (list, tuple)) or len(val) < 2:
+        return None
+    qinfo, sel_raw = val[0], val[1]
+    if not isinstance(sel_raw, dict):
+        return None
+
+    if isinstance(qinfo, dict):
+        flist_raw = qinfo.get("file_list")
+        name_raw = qinfo.get("name")
+        hash_raw = qinfo.get("hash")
+        count_raw = qinfo.get("count")
+    else:
+        flist_raw = getattr(qinfo, "file_list", None)
+        name_raw = getattr(qinfo, "name", None)
+        hash_raw = getattr(qinfo, "hash", None)
+        count_raw = getattr(qinfo, "count", None)
+
+    if not isinstance(flist_raw, (list, tuple)):
+        return None
+    file_list = [str(x) for x in flist_raw]
+    if isinstance(count_raw, int) and not isinstance(count_raw, bool) and count_raw >= 0:
+        count_val = int(count_raw)
+    else:
+        count_val = len(file_list)
+
+    clean_sel: dict[str, Optional[int]] = {}
+    for sk, sv in sel_raw.items():
+        if isinstance(sk, bool):
+            continue
+        if isinstance(sk, int):
+            ik = sk
+        elif isinstance(sk, str) and sk.lstrip("-").isdigit():
+            ik = int(sk)
+        else:
+            continue
+        if sv is None:
+            clean_sel[str(ik)] = None
+        elif isinstance(sv, int) and not isinstance(sv, bool):
+            clean_sel[str(ik)] = int(sv)
+        elif isinstance(sv, str) and sv.lstrip("-").isdigit():
+            clean_sel[str(ik)] = int(sv)
+
+    return {
+        "file_list": file_list,
+        "name": str(name_raw) if name_raw is not None else None,
+        "hash": str(hash_raw) if hash_raw is not None else None,
+        "count": count_val,
+        "selection": clean_sel,
+    }
+
+
+def _decode_batch_record(item: Any) -> Optional[tuple[Any, dict[str, Any]]]:
+    """Validate and decode a JSON `batch_queue` record; return `(qid, normalized_dict)` or `None`."""
+    if not isinstance(item, dict) or item.get("queue_id") is None:
+        return None
+    qid_ok, qid = _decode_and_validate_qid(
+        item.get("queue_id"), bool(item.get("queue_id_is_tuple", False))
+    )
+    if not qid_ok:
+        return None
+
+    flist_raw = item.get("file_list")
+    sel_raw = item.get("selection")
+    if not isinstance(flist_raw, list) or not isinstance(sel_raw, dict):
+        return None
+    file_list = [str(x) for x in flist_raw]
+
+    count_raw = item.get("count")
+    if isinstance(count_raw, int) and not isinstance(count_raw, bool) and count_raw >= 0:
+        count_val = int(count_raw)
+    else:
+        count_val = len(file_list)
+
+    selection: dict[int, Optional[int]] = {}
+    for sk, sv in sel_raw.items():
+        if isinstance(sk, bool):
+            continue
+        if isinstance(sk, int):
+            ik = sk
+        elif isinstance(sk, str) and sk.lstrip("-").isdigit():
+            ik = int(sk)
+        else:
+            continue
+        if ik < 0 or (file_list and ik >= len(file_list)):
+            continue
+        if sv is None:
+            selection[ik] = None
+        elif isinstance(sv, int) and not isinstance(sv, bool):
+            selection[ik] = int(sv)
+        elif isinstance(sv, str) and sv.lstrip("-").isdigit():
+            selection[ik] = int(sv)
+
+    name_raw = item.get("name")
+    hash_raw = item.get("hash")
+    return qid, {
+        "file_list": file_list,
+        "name": str(name_raw) if name_raw is not None else None,
+        "hash": str(hash_raw) if hash_raw is not None else None,
+        "count": count_val,
+        "selection": selection,
+    }
+
+
 def _load_autorules_raw(path: Optional[str] = None) -> list[dict[str, Any]]:
     """Read autorules via Stage 2 `autorule_utils` if installed, else from `.autorules.json`."""
     try:
@@ -157,7 +274,12 @@ def _load_autorules_raw(path: Optional[str] = None) -> list[dict[str, Any]]:
     return []
 
 
-def _save_autorules_raw(rules: list[dict[str, Any]], path: Optional[str] = None) -> int:
+def _save_autorules_raw(
+    rules: list[dict[str, Any]],
+    path: Optional[str] = None,
+    *,
+    persist_db: bool = True,
+) -> int:
     """Persist autorules via Stage 2 `autorule_utils` if available, else `.autorules.json`."""
     clean_rules = [_json_safe(r) for r in (rules or []) if isinstance(r, dict)]
     try:
@@ -166,12 +288,20 @@ def _save_autorules_raw(rules: list[dict[str, Any]], path: Optional[str] = None)
         fn = getattr(autorule_utils, "save_autorules", None)
         if callable(fn):
             try:
-                saved = fn(clean_rules, path=path) if path is not None else fn(clean_rules)
+                saved = (
+                    fn(clean_rules, path=path, mirror=persist_db)
+                    if path is not None
+                    else fn(clean_rules, mirror=persist_db)
+                )
                 return len(saved) if isinstance(saved, list) else len(clean_rules)
             except TypeError:
-                if path is None:
-                    saved = fn(clean_rules)
+                try:
+                    saved = fn(clean_rules, path=path) if path is not None else fn(clean_rules)
                     return len(saved) if isinstance(saved, list) else len(clean_rules)
+                except TypeError:
+                    if path is None:
+                        saved = fn(clean_rules)
+                        return len(saved) if isinstance(saved, list) else len(clean_rules)
     except ImportError:
         pass
     except Exception as exc:
@@ -180,7 +310,7 @@ def _save_autorules_raw(rules: list[dict[str, Any]], path: Optional[str] = None)
     target = AUTORULES_FILE if path is None else path
     serialized = json.dumps(clean_rules, indent=2, ensure_ascii=False) + "\n"
     atomic_write_text(target, serialized)
-    if path is None or target == AUTORULES_FILE:
+    if persist_db and (path is None or target == AUTORULES_FILE):
         try:
             from bot.utils.db_utils import schedule_mongo_mirror
 
@@ -219,6 +349,7 @@ def build_backup_payload(
     *,
     queue: Optional[dict[Any, Any]] = None,
     queue_meta: Optional[dict[Any, Any]] = None,
+    batch_queue: Optional[dict[Any, Any]] = None,
     failed_jobs: Optional[list[dict[str, Any]]] = None,
     presets_path: Optional[str] = None,
     autorules_path: Optional[str] = None,
@@ -229,11 +360,12 @@ def build_backup_payload(
 
     q_src = get_queue() if queue is None else queue
     qm_src = (getattr(_bot, "queue_meta", None) or {}) if queue_meta is None else queue_meta
+    bq_src = (getattr(_bot, "batch_queue", None) or {}) if batch_queue is None else batch_queue
     fj_src = (getattr(_bot, "failed_jobs", None) or []) if failed_jobs is None else failed_jobs
     settings_snap = snapshot_runtime_settings() if settings_dict is None else dict(settings_dict)
 
     q_items: list[dict[str, Any]] = []
-    for qid, val in (q_src or {}).items():
+    for qid, val in list((q_src or {}).items()):
         san_entry = _sanitize_queue_entry(val)
         if san_entry is None:
             continue
@@ -247,7 +379,7 @@ def build_backup_payload(
         )
 
     qm_items: list[dict[str, Any]] = []
-    for qid, meta in (qm_src or {}).items():
+    for qid, meta in list((qm_src or {}).items()):
         if not isinstance(meta, dict) or not meta:
             continue
         enc_qid, is_tup = _encode_qid(qid)
@@ -259,6 +391,20 @@ def build_backup_payload(
             }
         )
 
+    bq_items: list[dict[str, Any]] = []
+    for qid, bval in list((bq_src or {}).items()):
+        san_batch = _sanitize_batch_entry(bval)
+        if san_batch is None:
+            continue
+        enc_qid, is_tup = _encode_qid(qid)
+        bq_items.append(
+            {
+                "queue_id": enc_qid,
+                "queue_id_is_tuple": is_tup,
+                **san_batch,
+            }
+        )
+
     now_ts = time.time()
     return {
         "schema": BACKUP_SCHEMA_NAME,
@@ -267,6 +413,7 @@ def build_backup_payload(
         "exported_ts": round(now_ts, 3),
         "queue": q_items,
         "queue_meta": qm_items,
+        "batch_queue": bq_items,
         "failed_jobs": _sanitize_failed_jobs(list(fj_src)),
         "presets": _load_presets_raw(path=presets_path),
         "autorules": _load_autorules_raw(path=autorules_path),
@@ -293,6 +440,41 @@ def write_backup_file(
     return path, data
 
 
+def list_pre_clear_backups(backup_dir: Optional[str] = None) -> list[str]:
+    """Return available pre-clear snapshot paths sorted newest-first."""
+    target_dir = PRE_CLEAR_BACKUP_DIR if backup_dir is None else backup_dir
+    if not target_dir or not os.path.isdir(target_dir):
+        return []
+    try:
+        candidates = [
+            os.path.join(target_dir, fn)
+            for fn in os.listdir(target_dir)
+            if fn.startswith("pre_clear_") and fn.endswith(".json") and os.path.isfile(os.path.join(target_dir, fn))
+        ]
+        candidates.sort(
+            key=lambda p: (os.path.getmtime(p), os.path.basename(p)),
+            reverse=True,
+        )
+        return candidates
+    except OSError:
+        return []
+
+
+def get_latest_pre_clear_backup(
+    backup_dir: Optional[str] = None,
+) -> Optional[tuple[str, dict[str, Any]]]:
+    """Load and return `(path, payload_dict)` for the newest valid pre-clear snapshot, or `None`."""
+    for path in list_pre_clear_backups(backup_dir=backup_dir):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                return path, data
+        except Exception as exc:
+            LOGS.debug(f"[backup] Skipping unreadable pre-clear snapshot {path}: {exc}")
+    return None
+
+
 def save_pre_clear_backup(
     *,
     backup_dir: Optional[str] = None,
@@ -310,15 +492,7 @@ def save_pre_clear_backup(
     # Bound disk usage by keeping only the newest `max_keep` pre-clear snapshots
     try:
         keep = max(1, int(max_keep or MAX_PRE_CLEAR_BACKUPS))
-        existing = sorted(
-            (
-                os.path.join(target_dir, fn)
-                for fn in os.listdir(target_dir)
-                if fn.startswith("pre_clear_") and fn.endswith(".json")
-            ),
-            key=lambda p: os.path.getmtime(p),
-            reverse=True,
-        )
+        existing = list_pre_clear_backups(backup_dir=target_dir)
         for stale in existing[keep:]:
             try:
                 os.remove(stale)
@@ -354,7 +528,7 @@ def validate_backup_payload(
             None,
         )
 
-    known_sections = ("queue", "queue_meta", "failed_jobs", "presets", "autorules", "settings")
+    known_sections = ("queue", "queue_meta", "batch_queue", "failed_jobs", "presets", "autorules", "settings")
     if not any(sec in raw for sec in known_sections):
         return False, "Backup contains none of the recognized sections (queue, presets, autorules, settings).", None
 
@@ -408,10 +582,32 @@ def validate_backup_payload(
         for idx, item in enumerate(raw_fj):
             if not isinstance(item, dict):
                 return False, f"Invalid failed_jobs entry at index {idx}.", None
+            raw_fqid = item.get("queue_id")
+            decoded_fqid = None
+            if raw_fqid is not None:
+                qid_ok, decoded_fqid = _decode_and_validate_qid(
+                    raw_fqid, bool(item.get("queue_id_is_tuple", False))
+                )
+                if not qid_ok:
+                    return False, f"Invalid/unhashable queue_id in failed_jobs at index {idx}.", None
             des = _deserialize_failed_job_record(item)
+            if raw_fqid is not None:
+                des["queue_id"] = decoded_fqid
             if isinstance(des.get("job_entry"), list) and len(des["job_entry"]) >= 3:
                 des["job_entry"] = _restore_queue_entry(des["job_entry"])
             norm_failed.append(des)
+
+    # 3b. Validate & normalize batch_queue (skipping malformed entries safely)
+    raw_bq = raw.get("batch_queue")
+    norm_batches: Optional[list[tuple[Any, dict[str, Any]]]] = None
+    if raw_bq is not None:
+        if not isinstance(raw_bq, list):
+            return False, "'batch_queue' must be a list.", None
+        norm_batches = []
+        for item in raw_bq:
+            decoded_batch = _decode_batch_record(item)
+            if decoded_batch is not None:
+                norm_batches.append(decoded_batch)
 
     # 4. Validate presets
     raw_pre = raw.get("presets")
@@ -453,6 +649,7 @@ def validate_backup_payload(
         "version": ver,
         "queue": norm_queue,
         "queue_meta": meta_by_qid,
+        "batch_queue": norm_batches,
         "failed_jobs": norm_failed if raw_fj is not None else None,
         "presets": norm_presets,
         "autorules": norm_autorules,
@@ -465,6 +662,7 @@ def _restore_presets(
     *,
     mode: str,
     presets_path: Optional[str] = None,
+    persist_db: bool = True,
 ) -> int:
     from bot.utils.preset_utils import (
         _presets_lock,
@@ -500,7 +698,10 @@ def _restore_presets(
             for k, v in valid_incoming.items():
                 custom[k] = v
                 deleted_builtins.discard(k)
-        _write_raw_store(custom, deleted_builtins, path=presets_path)
+        try:
+            _write_raw_store(custom, deleted_builtins, path=presets_path, mirror=persist_db)
+        except TypeError:
+            _write_raw_store(custom, deleted_builtins, path=presets_path)
     return len(valid_incoming)
 
 
@@ -521,6 +722,7 @@ def _restore_autorules(
     *,
     mode: str,
     autorules_path: Optional[str] = None,
+    persist_db: bool = True,
 ) -> int:
     norm_fn = None
     try:
@@ -540,7 +742,7 @@ def _restore_autorules(
             validated_incoming.append(r)
 
     if mode == "replace":
-        return _save_autorules_raw(validated_incoming, path=autorules_path)
+        return _save_autorules_raw(validated_incoming, path=autorules_path, persist_db=persist_db)
     existing = _load_autorules_raw(path=autorules_path)
     seen = {_autorule_semantic_key(r) for r in existing if isinstance(r, dict)}
     added = 0
@@ -550,8 +752,27 @@ def _restore_autorules(
             existing.append(rule)
             seen.add(sig)
             added += 1
-    _save_autorules_raw(existing, path=autorules_path)
+    _save_autorules_raw(existing, path=autorules_path, persist_db=persist_db)
     return added
+
+
+@contextmanager
+def _suppress_mongo_mirror():
+    """Temporarily disable `db_utils.schedule_mongo_mirror` during `persist_db=False` restores."""
+    try:
+        from bot.utils import db_utils
+    except Exception:
+        yield
+        return
+    orig = getattr(db_utils, "schedule_mongo_mirror", None)
+    if orig is None:
+        yield
+        return
+    db_utils.schedule_mongo_mirror = lambda *_a, **_kw: None
+    try:
+        yield
+    finally:
+        db_utils.schedule_mongo_mirror = orig
 
 
 async def restore_backup_payload(
@@ -586,6 +807,8 @@ async def restore_backup_payload(
     queue_skipped_qid = 0
     queue_skipped_uid = 0
     queue_total = 0
+    batches_restored = 0
+    batches_pruned = 0
     failed_restored = 0
     preserved_active = False
     preserved_in_flight = 0
@@ -604,17 +827,48 @@ async def restore_backup_payload(
         if not isinstance(meta_map, dict):
             meta_map = {}
             _bot.queue_meta = meta_map
+        bqueue = getattr(_bot, "batch_queue", None)
+        if not isinstance(bqueue, dict):
+            bqueue = {}
+            _bot.batch_queue = bqueue
 
         active_id = getattr(einfo, "queue_id", None)
         if eff_mode == "replace":
+            old_queue_keys = list(queue.keys())
             protected_qids: list[Any] = []
             if active_id is not None and active_id in queue:
                 protected_qids.append(active_id)
                 preserved_active = True
-            for qk in list(queue.keys()):
+            for qk in old_queue_keys:
                 if qk in in_flight_qids and qk not in protected_qids:
                     protected_qids.append(qk)
                     preserved_in_flight += 1
+
+            protected_all = set(protected_qids) | set(in_flight_qids)
+            if active_id is not None and active_id in queue:
+                protected_all.add(active_id)
+            protected_override_keys = set(protected_all)
+            for pk in list(protected_all):
+                if isinstance(pk, tuple) and len(pk) == 2:
+                    protected_override_keys.add(f"{pk[0]}:{pk[1]}")
+                    protected_override_keys.add(str(pk))
+
+            try:
+                from bot.workers.downloaders.dl_helpers import cancel_prefetch, prefetch_manager
+
+                if not protected_all:
+                    cancel_prefetch(force=True)
+                else:
+                    stale_prefetches = (
+                        set(old_queue_keys)
+                        | set(getattr(prefetch_manager, "ready", {}).keys())
+                        | set(getattr(prefetch_manager, "in_flight", {}).keys())
+                    )
+                    for pqid in stale_prefetches:
+                        if pqid not in protected_all:
+                            cancel_prefetch(target_qid=pqid)
+            except Exception:
+                pass
 
             protected_entries = [
                 (
@@ -631,6 +885,24 @@ async def restore_backup_payload(
                 if p_meta is not None:
                     meta_map[pk] = p_meta
 
+            for bk in [k for k in list(bqueue.keys()) if k not in protected_override_keys]:
+                bqueue.pop(bk, None)
+                batches_pruned += 1
+
+            overrides = getattr(_bot, "job_map_overrides", None)
+            if isinstance(overrides, dict):
+                for ok in [k for k in list(overrides.keys()) if k not in protected_override_keys]:
+                    overrides.pop(ok, None)
+            try:
+                from bot.workers.auto import transcode as _tc_mod
+
+                attempts = getattr(_tc_mod, "_job_attempts", None)
+                if isinstance(attempts, dict):
+                    for ak in [k for k in list(attempts.keys()) if k not in protected_override_keys]:
+                        attempts.pop(ak, None)
+            except Exception:
+                pass
+
         # Build deduplication indexes across existing queue_id and file_unique_id
         seen_qids: set[Any] = set(queue.keys())
         seen_uids: set[str] = set()
@@ -641,13 +913,24 @@ async def restore_backup_payload(
                 if uid:
                     seen_uids.add(uid)
 
+        skipped_uid_qids: set[Any] = set()
         for qid, entry, meta in (bundle.get("queue") or []):
             if qid in seen_qids:
                 queue_skipped_qid += 1
                 continue
             uid = str((meta or {}).get("file_unique_id") or "").strip() if isinstance(meta, dict) else ""
-            if uid and uid in seen_uids:
+            is_force_dup = bool(
+                (isinstance(meta, dict) and meta.get("force_dup"))
+                or (
+                    isinstance(qid, tuple)
+                    and len(qid) == 2
+                    and isinstance(qid[1], str)
+                    and "_" in qid[1]
+                )
+            )
+            if uid and uid in seen_uids and not is_force_dup:
                 queue_skipped_uid += 1
+                skipped_uid_qids.add(qid)
                 continue
             queue[qid] = copy.deepcopy(entry)
             if isinstance(meta, dict) and meta:
@@ -656,6 +939,28 @@ async def restore_backup_payload(
             if uid:
                 seen_uids.add(uid)
             queue_added += 1
+
+        # Restore batch_queue entries (skipping malformed or UID-dedup-rejected entries)
+        inc_batches = bundle.get("batch_queue")
+        if inc_batches:
+            from bot.utils.bot_utils import Qbit_c
+
+            for bqid, brec in inc_batches:
+                if bqid in skipped_uid_qids or bqid in bqueue:
+                    continue
+                if not isinstance(brec, dict):
+                    continue
+                flist = brec.get("file_list")
+                sel = brec.get("selection")
+                if not isinstance(flist, list) or not isinstance(sel, dict):
+                    continue
+                raw_cnt = brec.get("count")
+                cnt_val = int(raw_cnt) if isinstance(raw_cnt, int) and not isinstance(raw_cnt, bool) else len(flist)
+                qinfo = Qbit_c(count=cnt_val, flist=list(flist))
+                qinfo.name = brec.get("name")
+                qinfo.hash = brec.get("hash")
+                bqueue[bqid] = [qinfo, dict(sel)]
+                batches_restored += 1
 
         sync_active_queue_uids()
         bump_queue_version()
@@ -686,26 +991,37 @@ async def restore_backup_payload(
 
     # Non-queue config stores (presets, autorules, settings)
     presets_restored = 0
-    if bundle.get("presets") is not None:
-        presets_restored = _restore_presets(
-            bundle["presets"], mode=eff_mode, presets_path=presets_path
-        )
-
     autorules_restored = 0
-    if bundle.get("autorules") is not None:
-        autorules_restored = _restore_autorules(
-            bundle["autorules"], mode=eff_mode, autorules_path=autorules_path
-        )
-
     settings_applied: list[str] = []
     settings_ignored: list[str] = []
-    if bundle.get("settings") is not None:
-        settings_applied, settings_ignored = apply_settings_dict(bundle["settings"])
-        if settings_applied:
-            save_settings_store(path=settings_path)
+
+    def _apply_config_stores() -> None:
+        nonlocal presets_restored, autorules_restored, settings_applied, settings_ignored
+        if bundle.get("presets") is not None:
+            presets_restored = _restore_presets(
+                bundle["presets"], mode=eff_mode, presets_path=presets_path, persist_db=persist_db
+            )
+
+        if bundle.get("autorules") is not None:
+            autorules_restored = _restore_autorules(
+                bundle["autorules"], mode=eff_mode, autorules_path=autorules_path, persist_db=persist_db
+            )
+
+        if bundle.get("settings") is not None:
+            settings_applied, settings_ignored = apply_settings_dict(bundle["settings"])
+            if settings_applied:
+                save_settings_store(path=settings_path)
+
+    if persist_db:
+        _apply_config_stores()
+    else:
+        with _suppress_mongo_mirror():
+            _apply_config_stores()
 
     if persist_db:
         await save2db()
+        if batches_restored > 0 or batches_pruned > 0:
+            await save2db("batches")
         if bundle.get("failed_jobs") is not None:
             persist_failed_jobs()
 
@@ -715,6 +1031,7 @@ async def restore_backup_payload(
         "queue_skipped_qid": queue_skipped_qid,
         "queue_skipped_uid": queue_skipped_uid,
         "queue_total": queue_total,
+        "batches_restored": batches_restored,
         "preserved_active": preserved_active,
         "preserved_in_flight": preserved_in_flight,
         "failed_jobs_restored": failed_restored,

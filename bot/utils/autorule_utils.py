@@ -253,8 +253,8 @@ def parse_autorule_spec(spec: str) -> dict[str, Any]:
                 raise ValueError("`chat:` matcher requires a numeric chat ID.")
             continue
 
-        if low.startswith("re:") or low.startswith("re=") or low.startswith("regex:") or low.startswith("regex="):
-            sep_idx = tok.find(":") if ":" in tok[:6] else tok.find("=")
+        if low.startswith(("re:", "re=", "regex:", "regex=")):
+            sep_idx = 2 if low.startswith(("re:", "re=")) else 5
             pattern = tok[sep_idx + 1 :]
             if not pattern:
                 raise ValueError("`re:` matcher requires a non-empty regular expression.")
@@ -568,8 +568,13 @@ def load_autorules(path: Optional[str] = None) -> list[dict[str, Any]]:
     return rules
 
 
-def save_autorules(rules: list[dict[str, Any]], path: Optional[str] = None) -> list[dict[str, Any]]:
-    """Atomically save ordered autorules to disk and mirror to MongoDB (`filterdb['autorules']`)."""
+def save_autorules(
+    rules: list[dict[str, Any]],
+    path: Optional[str] = None,
+    *,
+    mirror: bool = True,
+) -> list[dict[str, Any]]:
+    """Atomically save ordered autorules to disk and optionally mirror to MongoDB (`filterdb['autorules']`)."""
     store_path = AUTORULES_FILE if path is None else path
     cleaned: list[dict[str, Any]] = []
     for item in rules or []:
@@ -581,7 +586,7 @@ def save_autorules(rules: list[dict[str, Any]], path: Optional[str] = None) -> l
     serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     with _autorules_lock:
         atomic_write_text(store_path, serialized)
-    if path is None or store_path == AUTORULES_FILE:
+    if mirror and (path is None or store_path == AUTORULES_FILE):
         try:
             from bot.utils.db_utils import schedule_mongo_mirror
 

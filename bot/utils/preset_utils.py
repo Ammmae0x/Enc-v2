@@ -142,6 +142,8 @@ def _write_raw_store(
     custom: dict[str, dict[str, Any]],
     deleted_builtins: set[str],
     path: Optional[str] = None,
+    *,
+    mirror: bool = True,
 ) -> None:
     store_path = PRESETS_FILE if path is None else path
     payload = {
@@ -150,7 +152,7 @@ def _write_raw_store(
     }
     serialized = json.dumps(payload, indent=2, sort_keys=True) + "\n"
     atomic_write_text(store_path, serialized)
-    if path is None or store_path == PRESETS_FILE:
+    if mirror and (path is None or store_path == PRESETS_FILE):
         try:
             from bot.utils.db_utils import schedule_mongo_mirror
 

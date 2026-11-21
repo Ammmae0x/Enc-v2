@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import html
 import os
 import re
 from typing import Any, Optional
 
 from bot.utils.bot_utils import hbs, time_formatter
+from bot.utils.ui_utils import (
+    clamp_html_utf16,
+    clamp_telegram_caption,
+    contains_telegram_html as template_uses_html,
+    utf16_len,
+)
 
 MAX_CAPTION_UTF16 = 1020
 
@@ -77,37 +84,29 @@ class TemplateSyntaxError(ValueError):
     """Raised when a caption template has unbalanced or malformed conditional blocks."""
 
 
+def template_has_part_tag(template: Optional[str]) -> bool:
+    """Return True when `template` references `{part_tag}` or `{?part_tag}` (case-insensitive)."""
+    return bool(re.search(r"\{\??part_tag\}", str(template or ""), re.IGNORECASE))
+
+
 # ======================================================================
 # UTF-16 Clamping (Telegram Caption Limit <= 1020 UTF-16 code units)
 # ======================================================================
 
 
-def utf16_len(text: Optional[str]) -> int:
-    """Return exact UTF-16 code unit length (astral emojis count as 2 units)."""
-    if not text:
-        return 0
-    return len(str(text).encode("utf-16-le")) // 2
-
-
-def clamp_caption_utf16(text: Optional[str], max_utf16: int = MAX_CAPTION_UTF16) -> str:
+def clamp_caption_utf16(
+    text: Optional[str],
+    max_utf16: int = MAX_CAPTION_UTF16,
+    *,
+    html_mode: bool = False,
+) -> str:
     """Cleanly clamp `text` to at most `max_utf16` UTF-16 code units without splitting surrogates."""
-    s = str(text or "")
-    limit = max(0, int(max_utf16))
-    if limit == 0:
-        return ""
-    if utf16_len(s) <= limit:
-        return s
-    if limit == 1:
-        return "…"
-    target = limit - 1  # reserve 1 UTF-16 code unit for ellipsis
-    lo, hi = 0, len(s)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if utf16_len(s[:mid]) <= target:
-            lo = mid
-        else:
-            hi = mid - 1
-    return s[:lo].rstrip() + "…"
+    res = clamp_telegram_caption(
+        str(text or ""),
+        max_utf16,
+        parse_mode="html" if html_mode else "disabled",
+    )
+    return "" if res is None else res
 
 
 # ======================================================================
@@ -235,6 +234,9 @@ def _cleanup_line_omissions(line: str) -> Optional[str]:
         # Adjacent separators immediately followed by omission before space/end
         s = re.sub(r"\s*[|·]\s*\x00+(?=\s|$)", "", s)
         s = re.sub(r"(?:^|\s)\x00+\s*[|·]\s*", " ", s)
+        # Bracket/paren-anchored omissions: `[\x00 | HEVC]` -> `[HEVC]`, `[1080p | \x00]` -> `[1080p]`
+        s = re.sub(r"([\[(])[ \t]*\x00+(?:[ \t]*[|·/,\-–—:]+[ \t]*|[ \t]+)?", r"\1", s)
+        s = re.sub(r"(?:[ \t]*[|·/,\-–—:]+[ \t]*|[ \t]+)?\x00+[ \t]*([\]\)])", r"\1", s)
 
     # Strip remaining sentinels
     s = s.replace(_OMIT_SENTINEL, "")
@@ -251,12 +253,14 @@ def render_caption_template(
     context: Optional[dict[str, Any]] = None,
     *,
     max_utf16: int = MAX_CAPTION_UTF16,
+    html_mode: Optional[bool] = None,
 ) -> str:
     """Safely render a caption template with conditional blocks, separator cleanup, and UTF-16 clamping."""
     raw_tmpl = str(template or "")
     if not raw_tmpl.strip():
         return ""
 
+    is_html = template_uses_html(raw_tmpl) if html_mode is None else bool(html_mode)
     norm_ctx: dict[str, str] = {}
     if isinstance(context, dict):
         for key in SUPPORTED_TOKENS:
@@ -264,7 +268,8 @@ def render_caption_template(
             if val is None:
                 norm_ctx[key] = ""
             else:
-                norm_ctx[key] = str(val).strip()
+                sval = str(val).strip()
+                norm_ctx[key] = html.escape(sval, quote=True) if (is_html and sval) else sval
 
     nodes, _ = _parse_template_ast(raw_tmpl, strict=False)
     evaluated = _eval_nodes(nodes, norm_ctx)
@@ -278,7 +283,7 @@ def render_caption_template(
     joined = "\n".join(cleaned_lines)
     # Collapse 3+ consecutive newlines down to 2 and trim leading/trailing blank lines
     joined = re.sub(r"\n{3,}", "\n\n", joined).strip("\n").strip()
-    return clamp_caption_utf16(joined, max_utf16=max_utf16)
+    return clamp_caption_utf16(joined, max_utf16=max_utf16, html_mode=is_html)
 
 
 # ======================================================================
@@ -293,7 +298,7 @@ _MEDIA_EXTS = frozenset({
 # Unambiguous web TLDs safe for bare (no `www.`/`http://`) domain stripping.
 # Excludes English/media words like hd, tv, live, movies, watch, stream, me, us, to, in, pro, top, fun, co.
 _STRICT_WEB_TLDS = (
-    r"com|net|org|xyz|info|biz|site|online|club|vip|cc|ws|su|ru|pw|gg|io"
+    r"com|net|org|xyz|biz|cc|ws|su|ru|pw|gg|io"
 )
 
 # Bracketed or parenthesized URLs/domains/handles anywhere

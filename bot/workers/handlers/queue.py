@@ -498,6 +498,7 @@ def _attach_queue_meta(
     source_chat_id: Optional[int] = None,
     forward_from_chat_id: Optional[int] = None,
     explicit_fields: Optional[set[str] | list[str] | tuple[str, ...]] = None,
+    force_dup: Optional[bool] = None,
 ) -> None:
     if qid is None:
         return
@@ -543,6 +544,8 @@ def _attach_queue_meta(
             meta["forward_from_chat_id"] = int(forward_from_chat_id)
         if explicit_fields:
             meta["explicit_fields"] = sorted({str(x).strip().lower() for x in explicit_fields if x})
+        if force_dup:
+            meta["force_dup"] = True
         if meta:
             _bot.queue_meta[qid] = meta
     except Exception:
@@ -1781,8 +1784,10 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                     if getattr(flag, "wm", False):
                         wm_flag = True
                 # Handle re-enqueueing the same (chat_id, msg_id) cleanly under force_dup
+                is_forced_dup = bool(force_dup)
                 if force_dup and qid in queue:
                     qid = (chat_id, f"{message.id}_{secrets.token_hex(2)}")
+                    is_forced_dup = True
 
                 entry_val = [
                     name,
@@ -1846,6 +1851,7 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                     source_chat_id=chat_id,
                     forward_from_chat_id=fwd_chat_id,
                     explicit_fields=explicit_ar_fields,
+                    force_dup=is_forced_dup,
                 )
                 queue_pos = _insert_queue_item_with_priority(
                     queue, qid, entry_val, priority_val, _bot.queue_meta
@@ -2089,7 +2095,9 @@ async def clearqueue(event, args, client):
                 for key, val in queue.items()
             )
             if has_clearable:
-                pre_clear_q_snap = copy.deepcopy(queue)
+                from bot.utils.backup_utils import sanitize_queue_snapshot
+
+                pre_clear_q_snap = sanitize_queue_snapshot(queue)
                 pre_clear_qm_snap = copy.deepcopy(getattr(_bot, "queue_meta", None) or {})
         if pre_clear_q_snap is not None:
             try:
@@ -2121,7 +2129,7 @@ async def clearqueue(event, args, client):
         await save2db()
         await save2db("batches")
         if not cleared_lines:
-            return "<b>ℹ️ Nothing was cleared</b> (only active or unowned jobs remained).", 0
+            return "<b>ℹ️ Nothing was cleared</b> (only active or unowned jobs remained).", 0, False
         summary = f"<b>🧹 Cleared <code>{len(cleared_lines)}</code> job(s) from queue:</b>\n"
         if len(cleared_lines) > 5:
             shown: list[str] = []
@@ -2144,10 +2152,12 @@ async def clearqueue(event, args, client):
             )
         if pre_clear_backup_path:
             summary += (
-                f"\n<i>💾 Pre-clear backup saved: <code>{html_escape(os.path.basename(pre_clear_backup_path))}</code></i>"
+                f"\n<i>💾 Pre-clear backup saved: <code>{html_escape(os.path.basename(pre_clear_backup_path))}</code> "
+                f"(restore with <code>/qimport last</code>)</i>"
             )
-        return summary, len(cleared_lines)
+        return summary, len(cleared_lines), bool(pre_clear_backup_path)
 
+    keep_msg = False
     raw_tokens = str(args or "").split()
     force_confirm = any(t.lower() in ("-y", "--yes", "--force") for t in raw_tokens)
     clean_args = " ".join(t for t in raw_tokens if t.lower() not in ("-y", "--yes", "--force")).strip()
@@ -2242,7 +2252,7 @@ async def clearqueue(event, args, client):
                 )
 
             async def _on_clear_all(query, _entry):
-                res_html, _ = await _execute_clear_all(user)
+                res_html, _, _ = await _execute_clear_all(user)
                 await edit_message(query, res_html, buttons=[], force=True, min_interval=0.0, parse_mode="html")
 
             token = create_confirmation_token("clear_all", user, extract_chat_id(event), on_confirm=_on_clear_all)
@@ -2254,10 +2264,11 @@ async def clearqueue(event, args, client):
                 parse_mode="html",
             )
 
-        res_html, cleared_cnt = await _execute_clear_all(user)
+        res_html, cleared_cnt, backup_saved = await _execute_clear_all(user)
         if not cleared_cnt:
             return await reply_message(event, res_html, quote=True, parse_mode="html")
         msg = await reply_message(event, res_html, quote=True, parse_mode="html")
+        keep_msg = backup_saved
     elif not args.isdigit():
         return await event.reply(
             "`Pass a number/range/all for an item/items on queue to be removed.`"
@@ -2267,7 +2278,7 @@ async def clearqueue(event, args, client):
     await save2db("batches")
     await asyncio.sleep(7)
     await try_delete(event)
-    if msg:
+    if msg and not keep_msg:
         await try_delete(msg)
     return
 
@@ -2954,6 +2965,11 @@ async def _execute_bulk_queue_action(
                     pinned_keys.add(k)
         pending = [(k, v) for k, v in items if k not in pinned_keys]
 
+        def _mark_bulk_explicit_field(m: dict[str, Any], field: str) -> None:
+            exp = {str(x).strip().lower() for x in (m.get("explicit_fields") or ()) if x}
+            exp.add(field)
+            m["explicit_fields"] = sorted(exp)
+
         if act == "top":
             chosen = [kv for kv in pending if kv[0] in matched_keys]
             rest = [kv for kv in pending if kv[0] not in matched_keys]
@@ -2988,10 +3004,8 @@ async def _execute_bulk_queue_action(
                     m.pop("preset", None)
                 else:
                     m["preset"] = resolved_preset
-                if m:
-                    meta_map[k] = m
-                else:
-                    meta_map.pop(k, None)
+                _mark_bulk_explicit_field(m, "preset")
+                meta_map[k] = m
         elif act == "target":
             for k in matched_keys:
                 m = dict(meta_map.get(k) or {})
@@ -3001,10 +3015,8 @@ async def _execute_bulk_queue_action(
                 else:
                     m["target_size_bytes"] = int(resolved_target_bytes)
                     m["target_size_label"] = str(resolved_target_label)
-                if m:
-                    meta_map[k] = m
-                else:
-                    meta_map.pop(k, None)
+                _mark_bulk_explicit_field(m, "target")
+                meta_map[k] = m
         elif act == "pri":
             for k in matched_keys:
                 m = dict(meta_map.get(k) or {})
@@ -3012,10 +3024,8 @@ async def _execute_bulk_queue_action(
                     m.pop("priority", None)
                 else:
                     m["priority"] = resolved_pri
-                if m:
-                    meta_map[k] = m
-                else:
-                    meta_map.pop(k, None)
+                _mark_bulk_explicit_field(m, "pri")
+                meta_map[k] = m
             # Re-order pending items stably by priority lane (HIGH -> NORMAL -> LOW)
             re_pending = sorted(
                 pending,
@@ -3524,11 +3534,17 @@ _MAX_QIMPORT_BYTES = 25 * 1024 * 1024
 
 
 async def qimport_cmd(event, args, client=None):
-    """Restore queue & config from a replied `/qexport` JSON document (`/qimport [merge|replace]`)."""
+    """Restore queue & config from a replied `/qexport` JSON document or pre-clear snapshot (`/qimport [merge|replace|last|list]`)."""
+    from datetime import datetime as _dt, timezone as _tz
     import json as _json
     import shutil as _shutil
     import uuid as _uuid
-    from bot.utils.backup_utils import format_backup_restore_html, validate_backup_payload
+    from bot.utils.backup_utils import (
+        format_backup_restore_html,
+        get_latest_pre_clear_backup,
+        list_pre_clear_backups,
+        validate_backup_payload,
+    )
     from bot.utils.db_utils import import_portable_backup
 
     user = event.sender_id
@@ -3536,11 +3552,74 @@ async def qimport_cmd(event, args, client=None):
         return await try_delete(event)
 
     tokens = [t.strip().lower() for t in str(args or "").split() if t.strip()]
+    if tokens and tokens[0] in ("list", "backups") and len(tokens) == 1:
+        snaps = list_pre_clear_backups()
+        if not snaps:
+            return await reply_message(
+                event,
+                "<b>ℹ️ No pre-clear backup snapshots found.</b>",
+                quote=True,
+                parse_mode="html",
+            )
+        lines = ["<b>💾 Available Pre-Clear Snapshots (newest first):</b>"]
+        for idx, sp in enumerate(snaps, start=1):
+            bn = os.path.basename(sp)
+            q_cnt_str = "?"
+            try:
+                with open(sp, "r", encoding="utf-8") as fh:
+                    snap_obj = _json.load(fh)
+                if isinstance(snap_obj, dict) and isinstance(snap_obj.get("queue"), list):
+                    q_cnt_str = str(len(snap_obj["queue"]))
+            except Exception:
+                pass
+            try:
+                mt = _dt.fromtimestamp(os.path.getmtime(sp), tz=_tz.utc).strftime("%Y-%m-%d %H:%M UTC")
+            except OSError:
+                mt = "unknown"
+            lines.append(
+                f"{idx}. <code>{html_escape(bn)}</code> — <code>{q_cnt_str}</code> job(s) (<i>{mt}</i>)"
+            )
+        lines.append("\n<i>Restore newest with <code>/qimport last [merge|replace]</code>.</i>")
+        return await reply_message(event, "\n".join(lines), quote=True, parse_mode="html")
+
+    if "last" in tokens:
+        other_tokens = [t for t in tokens if t != "last"]
+        if len(other_tokens) > 1 or (other_tokens and other_tokens[0] not in ("merge", "replace")):
+            return await reply_message(
+                event,
+                "<b>Usage:</b> <code>/qimport last [merge|replace]</code> or <code>/qimport list</code>.",
+                quote=True,
+                parse_mode="html",
+            )
+        mode = other_tokens[0] if other_tokens else "merge"
+        latest = get_latest_pre_clear_backup()
+        if latest is None:
+            return await reply_message(
+                event,
+                "<b>ℹ️ No valid pre-clear backup snapshots found.</b>",
+                quote=True,
+                parse_mode="html",
+            )
+        snap_path, parsed = latest
+        ok, val_err, _ = validate_backup_payload(parsed)
+        if not ok:
+            return await reply_message(
+                event,
+                f"<b>⚠️ Snapshot validation failed:</b> <code>{html_escape(str(val_err))}</code>",
+                quote=True,
+                parse_mode="html",
+            )
+        summary = await import_portable_backup(parsed, mode=mode)
+        report = format_backup_restore_html(summary) + (
+            f"\n• <b>Snapshot:</b> <code>{html_escape(os.path.basename(snap_path))}</code>"
+        )
+        return await reply_message(event, report, quote=True, parse_mode="html")
+
     mode = tokens[0] if tokens else "merge"
-    if mode not in ("merge", "replace"):
+    if len(tokens) > 1 or mode not in ("merge", "replace"):
         return await reply_message(
             event,
-            "<b>Usage:</b> Reply to an exported JSON backup with <code>/qimport merge</code> or <code>/qimport replace</code>.",
+            "<b>Usage:</b> Reply to an exported JSON backup with <code>/qimport merge</code> or <code>/qimport replace</code>, or run <code>/qimport last [merge|replace]</code> / <code>/qimport list</code>.",
             quote=True,
             parse_mode="html",
         )
@@ -3548,7 +3627,7 @@ async def qimport_cmd(event, args, client=None):
     if not getattr(event, "is_reply", False):
         return await reply_message(
             event,
-            "<b>⚠️ Reply to a <code>/qexport</code> JSON document</b> with <code>/qimport [merge|replace]</code>.",
+            "<b>⚠️ Reply to a <code>/qexport</code> JSON document</b> with <code>/qimport [merge|replace]</code>, or run <code>/qimport last [merge|replace]</code> / <code>/qimport list</code>.",
             quote=True,
             parse_mode="html",
         )
@@ -3571,7 +3650,7 @@ async def qimport_cmd(event, args, client=None):
 
         doc = getattr(pyro_rep, "document", None) if pyro_rep is not None else getattr(rep_ev, "document", None)
         if doc is not None:
-            fsize = int(getattr(doc, "file_size", 0) or 0)
+            fsize = int(getattr(doc, "file_size", None) or getattr(doc, "size", 0) or 0)
             if fsize > _MAX_QIMPORT_BYTES:
                 return await reply_message(
                     event,

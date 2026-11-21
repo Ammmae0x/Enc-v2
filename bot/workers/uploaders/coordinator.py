@@ -16,6 +16,7 @@ Guarantees:
 import asyncio
 import inspect
 import os
+import re
 import shutil
 import uuid
 from dataclasses import dataclass, field
@@ -115,6 +116,7 @@ async def upload_to_all(
     targets: Optional[list[str] | tuple[str, ...]] = None,
     caption_template: Optional[str] = None,
     caption_context: Optional[Mapping[str, Any]] = None,
+    caption_parse_mode: Optional[Any] = None,
     cancel_token: Optional[str] = None,
 ) -> UploadStageResult:
     """
@@ -187,6 +189,7 @@ async def upload_to_all(
                     has_spoiler=has_spoiler,
                     caption_template=caption_template,
                     caption_context=caption_context,
+                    caption_parse_mode=caption_parse_mode,
                 )
             )
             turbo_task = asyncio.create_task(_upload_turbo(filepath, title, eff_cancel_id))
@@ -241,6 +244,7 @@ async def upload_to_all(
             has_spoiler=has_spoiler,
             caption_template=caption_template,
             caption_context=caption_context,
+            caption_parse_mode=caption_parse_mode,
         )
         await _notify_done("telegram", stage.telegram)
     elif want_turbo:
@@ -276,6 +280,7 @@ async def _upload_telegram(
     has_spoiler: Optional[bool] = None,
     caption_template: Optional[str] = None,
     caption_context: Optional[Mapping[str, Any]] = None,
+    caption_parse_mode: Optional[Any] = None,
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
     split_dir = None
@@ -285,6 +290,13 @@ async def _upload_telegram(
             TG_BOT_SPLIT_THRESHOLD_BYTES,
             split_file_for_telegram_limit,
         )
+        from bot.utils.ui_utils import _is_html_parse_mode
+
+        _up_base_kw: dict[str, Any] = {}
+        if has_spoiler is not None:
+            _up_base_kw["has_spoiler"] = has_spoiler
+        if caption_parse_mode is not None:
+            _up_base_kw["parse_mode"] = caption_parse_mode
 
         auto_split = bool(getattr(_bot, "auto_split_2gb", getattr(conf, "AUTO_SPLIT_2GB", True)))
         fsize = os.path.getsize(filepath) if (filepath and os.path.isfile(filepath)) else 0
@@ -298,28 +310,40 @@ async def _upload_telegram(
             uploaded_msgs: list[Any] = []
             prev_up = None
             total_parts = len(parts)
+            has_part_tag = bool(
+                caption_template and re.search(r"\{\??part_tag\}", caption_template, re.IGNORECASE)
+            )
+            html_override = _is_html_parse_mode(caption_parse_mode)
             for idx, part_path in enumerate(parts, start=1):
                 part_tag_lbl = f"[Part {idx}/{total_parts}]"
-                if caption_template and caption_context and "{part_tag}" in caption_template:
+                if has_part_tag and caption_context:
                     from bot.utils.caption_template import render_caption_template
 
                     part_ctx = dict(caption_context)
                     part_ctx["part_tag"] = part_tag_lbl
-                    part_cap = render_caption_template(caption_template, part_ctx)
+                    part_cap = render_caption_template(
+                        caption_template,
+                        part_ctx,
+                        html_mode=html_override,
+                    )
                 else:
                     part_suffix = f"\n{part_tag_lbl}"
                     max_base = max(0, 1024 - (len(part_suffix.encode("utf-16-le")) // 2))
-                    base_cap = clamp_telegram_caption(caption or "", max_base) or ""
+                    base_cap = (
+                        clamp_telegram_caption(
+                            caption or "", max_base, parse_mode=caption_parse_mode
+                        )
+                        or ""
+                    )
                     part_cap = f"{base_cap}{part_suffix}".strip()
                 upload = TelegramUploader(sender_id, _id)
                 upload.part_label = f"Part {idx}/{total_parts}"
-                _up_kw = {"has_spoiler": has_spoiler} if has_spoiler is not None else {}
                 part_reply_target = (
                     prev_up
                     if (prev_up is not None and (hasattr(prev_up, "reply_video") or hasattr(prev_up, "reply_document")))
                     else message
                 )
-                up = await upload.start(chat_id, part_path, reply_msg, thumb, part_cap, part_reply_target, **_up_kw)
+                up = await upload.start(chat_id, part_path, reply_msg, thumb, part_cap, part_reply_target, **_up_base_kw)
                 if upload.is_cancelled:
                     return UploadResult(
                         destination="telegram",
@@ -353,8 +377,7 @@ async def _upload_telegram(
             )
 
         upload = TelegramUploader(sender_id, _id)
-        _up_kw = {"has_spoiler": has_spoiler} if has_spoiler is not None else {}
-        up = await upload.start(chat_id, filepath, reply_msg, thumb, caption, message, **_up_kw)
+        up = await upload.start(chat_id, filepath, reply_msg, thumb, caption, message, **_up_base_kw)
         if upload.is_cancelled:
             return UploadResult(
                 destination="telegram",

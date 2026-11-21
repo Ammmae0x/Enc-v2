@@ -10,7 +10,7 @@ from bot.utils.bot_utils import code, decode, hbs, time_formatter
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import convert_buttons_to_pyrogram, edit_message, edit_progress_message
 from bot.utils.os_utils import file_exists, get_video_metadata, get_video_thumbnail, prepare_thumbnail, s_remove
-from bot.utils.tg_gate import tg_gate
+from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import clamp_telegram_caption, render_transfer_card, ui_button
 
@@ -75,10 +75,16 @@ class Uploader:
         force_video: bool = False,
         has_spoiler: bool | None = None,
         part_label: str | None = None,
+        parse_mode=None,
     ):
         try:
             eff_part_label = part_label or self.part_label
-            caption = clamp_telegram_caption(caption, 1024)
+            caption = clamp_telegram_caption(caption, 1024, parse_mode=parse_mode)
+            parse_kw = (
+                {"parse_mode": normalize_parse_mode(parse_mode, is_pyrogram=True)}
+                if parse_mode is not None
+                else {}
+            )
             if not thum or not (thum and file_exists(thum)):
                 if not file_exists(thumb):
                     thum = None
@@ -106,6 +112,7 @@ class Uploader:
                     attempt=attempt,
                     has_spoiler=spoiler_flag,
                     part_label=eff_part_label,
+                    parse_mode=parse_mode,
                 )
                 return s
 
@@ -143,6 +150,7 @@ class Uploader:
                                         u_start,
                                         fm,
                                     ),
+                                    **parse_kw,
                                 )
                             else:
                                 reply_kw = _extract_reply_params(reply)
@@ -160,6 +168,7 @@ class Uploader:
                                         fm,
                                     ),
                                     **reply_kw,
+                                    **parse_kw,
                                 )
                         decode(self.id, pop=True)
                         try:
@@ -190,6 +199,7 @@ class Uploader:
                                             u_start,
                                             fm,
                                         ),
+                                        **parse_kw,
                                     )
                                 decode(self.id, pop=True)
                                 return s
@@ -253,9 +263,15 @@ class Uploader:
         attempt=1,
         has_spoiler: bool | None = None,
         part_label: str | None = None,
+        parse_mode=None,
     ):
         eff_part_label = part_label or self.part_label
-        caption = clamp_telegram_caption(caption, 1024)
+        caption = clamp_telegram_caption(caption, 1024, parse_mode=parse_mode)
+        parse_kw = (
+            {"parse_mode": normalize_parse_mode(parse_mode, is_pyrogram=True)}
+            if parse_mode is not None
+            else {}
+        )
         spoiler_flag = (
             bool(has_spoiler)
             if has_spoiler is not None
@@ -301,6 +317,7 @@ class Uploader:
                                     u_start,
                                     fm,
                                 ),
+                                **parse_kw,
                             )
                         else:
                             reply_kw = _extract_reply_params(reply)
@@ -323,6 +340,7 @@ class Uploader:
                                     fm,
                                 ),
                                 **reply_kw,
+                                **parse_kw,
                             )
                     decode(self.id, pop=True)
                     try:
@@ -358,6 +376,7 @@ class Uploader:
                                         u_start,
                                         fm,
                                     ),
+                                    **parse_kw,
                                 )
                             decode(self.id, pop=True)
                             try:

@@ -17,6 +17,7 @@ import copy
 from dataclasses import dataclass, field
 import os
 from os.path import split as path_split
+import re
 import shutil
 import time
 from types import MappingProxyType
@@ -176,6 +177,7 @@ class UploadJobContext:
     caption: str = ""
     caption_template: str = ""
     caption_context: Optional[Mapping[str, Any]] = None
+    caption_parse_mode: Optional[str] = None
     spoiler: bool = False
     src_meta: Optional[Mapping[str, Any]] = None
     sminfo: Optional[str] = None
@@ -742,9 +744,11 @@ class UploadPipelineManager:
                 up_extra["has_spoiler"] = True
             if uploaded_targets:
                 up_extra["skip_targets"] = set(uploaded_targets)
-            if ctx.caption_template and "{part_tag}" in ctx.caption_template and ctx.caption_context:
+            if ctx.caption_template and re.search(r"\{\??part_tag\}", ctx.caption_template, re.IGNORECASE) and ctx.caption_context:
                 up_extra["caption_template"] = ctx.caption_template
                 up_extra["caption_context"] = ctx.caption_context
+            if ctx.caption_parse_mode is not None:
+                up_extra["caption_parse_mode"] = ctx.caption_parse_mode
             if ctx.cancel_token and ctx.cancel_token != ctx.enc_id:
                 up_extra["cancel_token"] = ctx.cancel_token
 

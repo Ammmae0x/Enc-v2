@@ -203,7 +203,20 @@ async def qclean():
         dirs = ["downloads", "downloads2", "encode", "mux", "minfo", "temp"]
         for dirname in dirs:
             try:
-                shutil.rmtree(dirname, ignore_errors=True)
+                if dirname == "temp" and os.path.isdir(dirname):
+                    with os.scandir(dirname) as it:
+                        for entry in it:
+                            if entry.name in ("backups", "pytest-tmp"):
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                shutil.rmtree(entry.path, ignore_errors=True)
+                            else:
+                                try:
+                                    os.remove(entry.path)
+                                except OSError:
+                                    pass
+                else:
+                    shutil.rmtree(dirname, ignore_errors=True)
                 os.makedirs(dirname, exist_ok=True)
             except Exception as e:
                 log(e=f"qclean: Failed to clean {dirname}: {e}")
@@ -499,7 +512,7 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
         try:
             with os.scandir("temp") as it:
                 for entry in it:
-                    if entry.name == "pytest-tmp":
+                    if entry.name in ("pytest-tmp", "backups"):
                         continue
                     try:
                         st = entry.stat(follow_symlinks=False)

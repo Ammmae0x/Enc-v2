@@ -440,6 +440,7 @@ def configure_daily_digest(spec: str, *, persist: bool = True) -> dict[str, Any]
     _ensure_window_scheduler_started()
     hhmm = f"{h:02d}:{m:02d}"
     _bot.digest_time = hhmm
+    _bot.digest_disabled = False
     if persist:
         from bot.workers.handlers.settings import update_runtime_setting
 
@@ -456,9 +457,10 @@ def disable_daily_digest(*, persist: bool = True) -> bool:
         pass
     _bot.digest_time = ""
     if persist:
+        _bot.digest_disabled = True
         from bot.workers.handlers.settings import update_runtime_setting
 
-        update_runtime_setting("digest_time", "", persist=True, sync_runtime=False)
+        update_runtime_setting("digest_time", "off", persist=True, sync_runtime=False)
     return had
 
 
@@ -475,7 +477,12 @@ def get_daily_digest_status() -> dict[str, Any]:
 
 
 def init_daily_digest_on_startup() -> None:
-    spec = str(getattr(_bot, "digest_time", "") or getattr(conf, "DAILY_DIGEST_TIME", "") or "").strip()
+    raw_bot = str(getattr(_bot, "digest_time", "") or "").strip()
+    if raw_bot.lower() in ("off", "none"):
+        return
+    if not raw_bot and getattr(_bot, "digest_disabled", False):
+        return
+    spec = raw_bot or str(getattr(conf, "DAILY_DIGEST_TIME", "") or "").strip()
     if not spec or spec.lower() in ("off", "none"):
         return
     try:

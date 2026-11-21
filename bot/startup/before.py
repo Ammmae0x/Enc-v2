@@ -5,7 +5,12 @@ from pymongo import MongoClient
 from bot import *
 from bot.config import _bot, conf
 from bot.utils.bot_utils import create_api_token
-from bot.utils.local_db_utils import load_local_db
+from bot.utils.local_db_utils import (
+    OVERRIDE_STORES,
+    is_deleted_override_sentinel,
+    load_local_db,
+    restore_thumb_from_payload,
+)
 from bot.utils.os_utils import file_exists
 from bot.utils.persistence_compat import (
     normalize_batch_queue_dict,
@@ -15,6 +20,7 @@ from bot.utils.persistence_compat import (
 )
 
 patch_str_compat()
+_UNSET = object()
 
 LOGS.info("=" * 30)
 LOGS.info(f"Python version: {sys.version.split()[0]}")
@@ -35,14 +41,36 @@ if os.path.isdir("/tgenc"):
 LOGS.info("=" * 30)
 
 if conf.THUMB:
-    subprocess.run(["wget", conf.THUMB, "-O", "thumb.jpg"], shell=False)
+    try:
+        res = subprocess.run(
+            ["wget", conf.THUMB, "-O", "thumb.jpg"],
+            shell=False,
+            timeout=20,
+            check=False,
+        )
+        if res.returncode != 0:
+            LOGS.warning(f"[before] wget conf.THUMB exited with {res.returncode}")
+    except subprocess.TimeoutExpired:
+        LOGS.warning("[before] Timed out downloading conf.THUMB after 20s")
+    except Exception as exc:
+        LOGS.warning(f"[before] Failed downloading conf.THUMB: {exc}")
 
 if conf.CUSTOM_RENAME:
     _bot.custom_rename = conf.CUSTOM_RENAME
 
 if conf.DL_STUFF:
     for link in conf.DL_STUFF.split(","):
-        subprocess.run(["wget", link.strip()], shell=False)
+        url = link.strip()
+        if not url:
+            continue
+        try:
+            res = subprocess.run(["wget", url], shell=False, timeout=20, check=False)
+            if res.returncode != 0:
+                LOGS.warning(f"[before] wget DL_STUFF ({url}) exited with {res.returncode}")
+        except subprocess.TimeoutExpired:
+            LOGS.warning(f"[before] Timed out downloading DL_STUFF ({url}) after 20s")
+        except Exception as exc:
+            LOGS.warning(f"[before] Failed downloading DL_STUFF ({url}): {exc}")
 
 if conf.NO_TEMP_PM:
     _bot.temp_only_in_group = True
@@ -114,7 +142,22 @@ def load_db(_db, _key, var, var_type=None):
     if not raw:
         return
 
-    out = safe_pickle_loads(raw)
+    out = safe_pickle_loads(raw, default=_UNSET)
+    if out is _UNSET:
+        LOGS.warning(f"[load_db] No valid data restored for key {_key}")
+        return
+
+    if is_deleted_override_sentinel(out) or (out is None and _key in OVERRIDE_STORES):
+        if var_type == "cust_r" or _key == "cus_rename":
+            _bot.custom_rename = None
+        elif isinstance(var, str) and var and file_exists(var):
+            try:
+                os.remove(var)
+            except OSError as exc:
+                LOGS.warning(f"[load_db] Failed removing deleted override file {var}: {exc}")
+        LOGS.info(f"[load_db] Applied deletion sentinel for {_key}.")
+        return
+
     if out is None:
         LOGS.warning(f"[load_db] No valid data restored for key {_key}")
         return
@@ -146,6 +189,10 @@ def load_db(_db, _key, var, var_type=None):
             _bot.custom_rename = out.strip()
         else:
             _bot.custom_rename = str(out).strip()
+    elif var_type == "thumb":
+        target = str(var or thumb)
+        if restore_thumb_from_payload(out, target):
+            LOGS.info(f"[load_db] Restored custom thumbnail to {target}.")
     else:
         try:
             if isinstance(out, str):
@@ -184,6 +231,7 @@ if conf.DATABASE_URL:
     load_db(filterdb, "watermark", ".watermark.json")
     load_db(filterdb, "failed_jobs", ".failed_jobs.json")
     load_db(filterdb, "autorules", ".autorules.json")
+    load_db(filterdb, "thumb", thumb, "thumb")
     try:
         from bot.utils.watermark_utils import restore_watermark_image_if_needed
 

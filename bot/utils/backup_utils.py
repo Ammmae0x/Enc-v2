@@ -590,15 +590,15 @@ async def restore_backup_payload(
     preserved_active = False
     preserved_in_flight = 0
 
-    in_flight_qids: set[Any] = set()
-    try:
-        from bot.workers.auto.pipeline import upload_pipeline
-
-        in_flight_qids = set(upload_pipeline.in_flight_qids)
-    except Exception:
-        in_flight_qids = set()
-
     async with queue_lock:
+        in_flight_qids: set[Any] = set()
+        try:
+            from bot.workers.auto.pipeline import upload_pipeline
+
+            in_flight_qids = set(upload_pipeline.in_flight_qids)
+        except Exception:
+            in_flight_qids = set()
+
         queue = get_queue()
         meta_map = getattr(_bot, "queue_meta", None)
         if not isinstance(meta_map, dict):

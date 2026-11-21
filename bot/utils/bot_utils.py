@@ -624,10 +624,10 @@ def create_api_token(retries=10):
         try:
             tgp_client.create_api_token("Mediainfo")
             break
-        except (requests.exceptions.ConnectionError, ConnectionError) as e:
+        except (requests.exceptions.RequestException, ValueError, KeyError, ConnectionError) as e:
             retries -= 1
             if not retries:
-                LOGS.info(telgrph_tkn_err_msg)
+                LOGS.warning(f"{telgrph_tkn_err_msg} ({e})")
                 break
             time.sleep(1)
     return retries

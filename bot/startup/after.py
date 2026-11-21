@@ -23,6 +23,36 @@ from bot.utils.tg_gate import tg_gate
 from .before import entime, version_file
 
 _terminating = False
+_queue_worker_task: asyncio.Task | None = None
+
+
+def _find_queue_worker_tasks() -> list[asyncio.Task]:
+    """Return active queue worker tasks (`something()`) to cancel immediately on shutdown."""
+    tasks: list[asyncio.Task] = []
+    seen: set[int] = set()
+    try:
+        current = asyncio.current_task()
+    except RuntimeError:
+        current = None
+
+    candidates: list[asyncio.Task] = []
+    if _queue_worker_task is not None:
+        candidates.append(_queue_worker_task)
+    try:
+        from bot.utils.bot_utils import _BACKGROUND_TASKS
+
+        for t in list(_BACKGROUND_TASKS):
+            if isinstance(t, asyncio.Task) and t.get_name() == "queue_worker":
+                candidates.append(t)
+    except Exception:
+        pass
+
+    for t in candidates:
+        if t is None or t is current or t.done() or id(t) in seen:
+            continue
+        seen.add(id(t))
+        tasks.append(t)
+    return tasks
 
 
 async def onrestart():
@@ -112,11 +142,21 @@ async def on_termination(exit_process: bool = True):
     except Exception:
         upload_pipeline = None
 
-    # Phase 1 (<=2.8s): stop active Stage 2 encoders (2.5s grace) & Stage 3 upload worker in parallel
-    # while preserving any unfinished Stage 3 ENCODED checkpoint in .job_journal.json + _bot.queue
+    # Phase 1 (<=2.8s): cancel queue worker & stop active Stage 2 encoders (2.5s grace) + Stage 3 upload worker
+    # in parallel while preserving any unfinished checkpoints in .job_journal.json + _bot.queue
     try:
+        queue_tasks = _find_queue_worker_tasks()
+        for qt in queue_tasks:
+            qt.cancel()
+
+        async def _await_queue_tasks():
+            if queue_tasks:
+                await asyncio.gather(*queue_tasks, return_exceptions=True)
+
         async def _stop_stage2_and_stage3():
             coros = [kill_all_active_encoders(grace_timeout=2.5)]
+            if queue_tasks:
+                coros.append(_await_queue_tasks())
             if upload_pipeline is not None:
                 coros.append(upload_pipeline.shutdown(timeout=1.0, preserve_checkpoints=True))
             await asyncio.gather(*coros, return_exceptions=True)
@@ -138,20 +178,23 @@ async def on_termination(exit_process: bool = True):
             except Exception as exc:
                 LOGS.warning(f"[shutdown] Error stopping {sched_name}: {exc}")
 
-        # Phase 2 (<=2.0s): flush persistent queue, batches, and settings store
+        # Phase 2 (<=2.0s): flush persistent queue, batches, settings store, and pending MongoDB mirrors
         async def _flush_state():
-            from bot.utils.db_utils import save2db
+            import bot.utils.db_utils as _db_utils
             from bot.workers.handlers.settings import save_settings_store
 
             try:
                 save_settings_store()
             except Exception as exc:
                 LOGS.warning(f"[shutdown] Error saving settings store: {exc}")
-            await asyncio.gather(
-                save2db("queue"),
-                save2db("batches"),
-                return_exceptions=True,
-            )
+            coros = [
+                _db_utils.save2db("queue"),
+                _db_utils.save2db("batches"),
+            ]
+            flush_mirrors = getattr(_db_utils, "flush_mongo_mirrors", None)
+            if callable(flush_mirrors):
+                coros.append(flush_mirrors(timeout=1.5))
+            await asyncio.gather(*coros, return_exceptions=True)
 
         try:
             await asyncio.wait_for(_flush_state(), timeout=2.0)
@@ -242,36 +285,48 @@ async def on_termination(exit_process: bool = True):
 
 
 async def something():
-    while True:
-        if getattr(_bot, "shutting_down", False):
-            break
+    global _queue_worker_task
+    try:
+        _queue_worker_task = asyncio.current_task()
+    except RuntimeError:
+        pass
+    try:
+        while True:
+            if getattr(_bot, "shutting_down", False):
+                break
+            try:
+                from bot.utils.tg_gate import tg_gate
+                rem = max(tg_gate.get_flood_wait_remaining(), tg_gate.get_flood_wait_remaining(method="send"))
+                if rem > 0:
+                    await asyncio.sleep(min(rem, 15.0))
+                    continue
+
+                from bot.workers.auto.pipeline import upload_pipeline
+                from bot.workers.auto.transcode import get_next_processable_job
+
+                async with queue_lock:
+                    q_id, _ = get_next_processable_job(_bot.queue)
+                if not q_id:
+                    # If queue has items ONLY in Stage 3 upload, sleep briefly (2s) so
+                    # we stay responsive to newly queued jobs or retryable upload retries.
+                    if upload_pipeline.is_active:
+                        sleep_time = 2
+                    else:
+                        sleep_time = 30 if _bot.queue else 2
+                    await asyncio.sleep(sleep_time)
+                    continue
+                await thing()
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                LOGS.error(f"[something] Worker error in queue loop: {e}", exc_info=True)
+                await asyncio.sleep(5)
+    finally:
         try:
-            from bot.utils.tg_gate import tg_gate
-            rem = max(tg_gate.get_flood_wait_remaining(), tg_gate.get_flood_wait_remaining(method="send"))
-            if rem > 0:
-                await asyncio.sleep(min(rem, 15.0))
-                continue
-
-            from bot.workers.auto.pipeline import upload_pipeline
-            from bot.workers.auto.transcode import get_next_processable_job
-
-            async with queue_lock:
-                q_id, _ = get_next_processable_job(_bot.queue)
-            if not q_id:
-                # If queue has items ONLY in Stage 3 upload, sleep briefly (2s) so
-                # we stay responsive to newly queued jobs or retryable upload retries.
-                if upload_pipeline.is_active:
-                    sleep_time = 2
-                else:
-                    sleep_time = 30 if _bot.queue else 2
-                await asyncio.sleep(sleep_time)
-                continue
-            await thing()
-        except asyncio.CancelledError:
-            break
-        except Exception as e:
-            LOGS.error(f"[something] Worker error in queue loop: {e}", exc_info=True)
-            await asyncio.sleep(5)
+            if _queue_worker_task is asyncio.current_task():
+                _queue_worker_task = None
+        except RuntimeError:
+            pass
 
 
 async def register_bot_commands(
@@ -343,7 +398,8 @@ async def on_startup():
         await entime.start()
         ejob.reset(force=True)
         await asyncio.sleep(30)
-        track_background_task(something(), name="queue_worker")
+        global _queue_worker_task
+        _queue_worker_task = track_background_task(something(), name="queue_worker")
     except Exception as exc:
         await logger(exc)
     _bot.started = True

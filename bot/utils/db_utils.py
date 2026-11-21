@@ -1,10 +1,13 @@
+import base64
 import copy
+import os
+import pickle
+import time
 from typing import Any
 from pymongo.errors import ServerSelectionTimeoutError
 
-from bot import asyncio, batch_lock, bot_id, queue_lock, rss_dict_lock
+from bot import LOGS, asyncio, batch_lock, bot_id, queue_lock, rss_dict_lock
 from bot.config import _bot, conf
-import pickle
 from .persistence_compat import patch_str_compat
 
 patch_str_compat()
@@ -12,7 +15,14 @@ patch_str_compat()
 from bot.startup.before import ffmpegdb, filterdb, queuedb, rssdb, userdb
 
 from .bot_utils import list_to_str, sync_to_async
-from .local_db_utils import save2db_lcl, save2db_lcl2
+from .local_db_utils import (
+    DELETED_OVERRIDE_SENTINEL,
+    OVERRIDE_STORES,
+    _MAX_MIRROR_THUMB_BYTES,
+    is_deleted_override_sentinel,
+    save2db_lcl,
+    save2db_lcl2,
+)
 
 # i suck at using database -_-'
 # But hey if it works don't touch it
@@ -26,6 +36,8 @@ database = conf.DATABASE_URL
 _db_write_locks: dict[str, tuple[Any, Any]] = {}
 _db_write_seq: dict[str, int] = {}
 _db_written_seq: dict[str, int] = {}
+_pending_write_data: dict[str, tuple[int, Any]] = {}
+_PENDING_MIRRORS: set[Any] = set()
 
 
 def _get_db_write_lock(store: str):
@@ -85,41 +97,53 @@ async def save2db(db="queue", retries=3):
         _db_written_seq[store] = target_seq
 
 
-async def save2db2(data: dict | str = False, db: str = None):
+async def save2db2(data: dict | str | None = False, db: str = None):
     store = "t_users" if data is False else str(db or "default")
-    _next_write_seq(store)
+    my_seq = _next_write_seq(store)
+    if data is False:
+        pending_data = False
+    elif data is None and db in OVERRIDE_STORES:
+        pending_data = dict(DELETED_OVERRIDE_SENTINEL)
+    elif isinstance(data, dict) and db != "rss":
+        pending_data = copy.deepcopy(data)
+    else:
+        pending_data = data
+    _pending_write_data[store] = (my_seq, pending_data)
+
     async with _get_db_write_lock(store):
-        target_seq = _db_write_seq.get(store, 0)
-        if _db_written_seq.get(store, 0) >= target_seq:
+        latest_seq, latest_data = _pending_write_data.get(store, (my_seq, pending_data))
+        if _db_written_seq.get(store, 0) >= latest_seq:
             return
-        if data is False:
+        if latest_data is False:
             snap = list(_bot.temp_users)
             if not database:
                 await sync_to_async(save2db_lcl2, db, snap)
-                _db_written_seq[store] = target_seq
+                _db_written_seq[store] = latest_seq
                 return
             tusers = list_to_str(snap)
             serialized = pickle.dumps(tusers)
             _update = {"t_users": serialized}
             await sync_to_async(userdb.update_one, _filter, {"$set": _update}, upsert=True)
-            _db_written_seq[store] = target_seq
+            _db_written_seq[store] = latest_seq
             return
 
         if db == "rss":
             async with rss_dict_lock:
-                if data is _bot.rss_dict or not isinstance(data, dict):
+                if latest_data is _bot.rss_dict or not isinstance(latest_data, dict):
                     snap = copy.deepcopy(_bot.rss_dict)
                 else:
-                    snap = copy.deepcopy(data)
-        elif isinstance(data, dict):
-            snap = copy.deepcopy(data)
+                    snap = copy.deepcopy(latest_data)
+        elif latest_data is None and db in OVERRIDE_STORES:
+            snap = dict(DELETED_OVERRIDE_SENTINEL)
+        elif isinstance(latest_data, dict):
+            snap = copy.deepcopy(latest_data)
         else:
-            snap = data
+            snap = latest_data
 
         if not database:
             if db in ("rss", "cus_rename", "history"):
                 await sync_to_async(save2db_lcl2, db, snap)
-            _db_written_seq[store] = target_seq
+            _db_written_seq[store] = latest_seq
             return
 
         p_data = pickle.dumps(snap)
@@ -128,22 +152,22 @@ async def save2db2(data: dict | str = False, db: str = None):
             await sync_to_async(
                 ffmpegdb.update_one, _filter, {"$set": _update}, upsert=True
             )
-            _db_written_seq[store] = target_seq
+            _db_written_seq[store] = latest_seq
             return
-        if db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings", "watermark", "failed_jobs", "autorules"):
+        if db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings", "watermark", "failed_jobs", "autorules", "thumb"):
             await sync_to_async(
                 filterdb.update_one, _filter, {"$set": _update}, upsert=True
             )
-            _db_written_seq[store] = target_seq
+            _db_written_seq[store] = latest_seq
             return
         if db == "rss":
             await sync_to_async(rssdb.update_one, _filter, {"$set": _update}, upsert=True)
-            _db_written_seq[store] = target_seq
+            _db_written_seq[store] = latest_seq
             return
 
 
-def schedule_mongo_mirror(data: dict | str, db: str) -> None:
-    """Fire-and-forget mirror of local config files (presets/window/settings) to MongoDB when configured."""
+def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
+    """Fire-and-forget mirror of local config files (presets/window/settings/thumb) to MongoDB when configured."""
     if not database:
         return
     try:
@@ -154,10 +178,83 @@ def schedule_mongo_mirror(data: dict | str, db: str) -> None:
     async def _run():
         try:
             await save2db2(data, db)
-        except Exception:
-            pass
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGS.warning(f"[db_utils] Mongo mirror failed for '{db}': {exc}")
 
-    loop.create_task(_run())
+    task = loop.create_task(_run(), name=f"mongo_mirror:{db}")
+    _PENDING_MIRRORS.add(task)
+    task.add_done_callback(_PENDING_MIRRORS.discard)
+
+
+async def flush_mongo_mirrors(timeout: float = 1.5) -> None:
+    """Await all pending `schedule_mongo_mirror()` tasks on the running loop up to `timeout` seconds."""
+    if not _PENDING_MIRRORS:
+        return
+    try:
+        cur_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while True:
+        pending = [
+            t
+            for t in list(_PENDING_MIRRORS)
+            if not t.done() and getattr(t, "get_loop", lambda: None)() is cur_loop
+        ]
+        if not pending:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            LOGS.warning(
+                f"[db_utils] Timed out waiting for {len(pending)} Mongo mirror task(s) on flush."
+            )
+            break
+        done, not_done = await asyncio.wait(pending, timeout=remaining)
+        for task in done:
+            if not task.cancelled():
+                exc = task.exception()
+                if exc is not None:
+                    LOGS.warning(f"[db_utils] Mongo mirror task failed during flush: {exc}")
+        if not_done:
+            LOGS.warning(
+                f"[db_utils] Timed out waiting for {len(not_done)} Mongo mirror task(s) on flush."
+            )
+            break
+
+
+def save_thumb_store(thumb_path: str = "thumb.jpg") -> bool:
+    """Mirror custom `thumb.jpg` (<= 512 KiB) as base64 payload to `filterdb['thumb']`."""
+    if not thumb_path or not os.path.isfile(thumb_path):
+        return False
+    try:
+        size = os.path.getsize(thumb_path)
+    except OSError:
+        return False
+    if size <= 0 or size > _MAX_MIRROR_THUMB_BYTES:
+        if size > _MAX_MIRROR_THUMB_BYTES:
+            LOGS.warning(
+                f"[thumb] Skipping Mongo mirror: {thumb_path} ({size} bytes) exceeds {_MAX_MIRROR_THUMB_BYTES} bytes."
+            )
+        return False
+    try:
+        with open(thumb_path, "rb") as fh:
+            raw = fh.read()
+        if not raw or len(raw) > _MAX_MIRROR_THUMB_BYTES:
+            return False
+        payload = {"image_b64": base64.b64encode(raw).decode("ascii")}
+        schedule_mongo_mirror(payload, "thumb")
+        return True
+    except Exception as exc:
+        LOGS.warning(f"[thumb] Failed mirroring {thumb_path}: {exc}")
+        return False
+
+
+def delete_thumb_store() -> None:
+    """Persist explicit deletion sentinel for custom `thumb.jpg` in `filterdb['thumb']`."""
+    schedule_mongo_mirror(dict(DELETED_OVERRIDE_SENTINEL), "thumb")
 
 
 async def export_portable_backup() -> dict[str, Any]:

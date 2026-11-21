@@ -1475,8 +1475,19 @@ async def execute_encode_with_fallback(
     final_cmd = cmd
     encode, stdout, stderr = await _run_attempt(final_cmd, "Encoder")
 
+    if getattr(_bot, "shutting_down", False):
+        try:
+            setattr(encode, "_oom_fallback_used", False)
+        except Exception:
+            pass
+        return encode, stdout, stderr, final_cmd, False
+
     stall_retries = 0
-    while getattr(encode, "_stall_action", None) == "retry" and stall_retries < 2:
+    while (
+        getattr(encode, "_stall_action", None) == "retry"
+        and stall_retries < 2
+        and not getattr(_bot, "shutting_down", False)
+    ):
         stall_retries += 1
         LOGS.warning(f"[thing] Retrying stalled encode attempt {stall_retries}/2 for {dl}")
         s_remove(out)
@@ -1498,6 +1509,13 @@ async def execute_encode_with_fallback(
                 except Exception:
                     pass
         encode, stdout, stderr = await _run_attempt(final_cmd, "Stall-retry encoder")
+
+    if getattr(_bot, "shutting_down", False):
+        try:
+            setattr(encode, "_oom_fallback_used", False)
+        except Exception:
+            pass
+        return encode, stdout, stderr, final_cmd, False
 
     if getattr(encode, "_stall_action", None) == "retry" and stall_retries >= 2:
         LOGS.error(f"[thing] Stall retry limit reached (2/2) for {dl}; failing current encode.")
@@ -1527,6 +1545,7 @@ async def execute_encode_with_fallback(
         and encode.process.returncode != 0
         and not encode.is_cancelled
         and not _watchdog_killed
+        and not getattr(_bot, "shutting_down", False)
         and getattr(_bot, "hw_sw_fallback", getattr(conf, "HW_SW_FALLBACK", True))
     ):
         stderr_text = (
@@ -1565,6 +1584,13 @@ async def execute_encode_with_fallback(
                 final_cmd = sw_cmd
                 encode, stdout, stderr = await _run_attempt(sw_cmd, "Fallback encoder")
 
+    if getattr(_bot, "shutting_down", False):
+        try:
+            setattr(encode, "_oom_fallback_used", False)
+        except Exception:
+            pass
+        return encode, stdout, stderr, final_cmd, hw_fallback_used
+
     oom_fallback_used = False
     _watchdog_killed = (
         getattr(encode, "_killed_by_watchdog", False) is True
@@ -1575,6 +1601,7 @@ async def execute_encode_with_fallback(
         and encode.process.returncode != 0
         and not encode.is_cancelled
         and not _watchdog_killed
+        and not getattr(_bot, "shutting_down", False)
     ):
         stderr_text = (
             encode.get_stderr_text()
@@ -2483,6 +2510,16 @@ async def thing():
                 stime=_set,
             )
             exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else exe_prefix
+            if getattr(_bot, "shutting_down", False):
+                LOGS.info(
+                    f"[thing] Shutdown in progress after encode; preserving job {queue_id}, source, and checkpoint."
+                )
+                if not encode.process or encode.process.returncode != 0:
+                    s_remove(out)
+                keep_cached_download = True
+                keep_journal_ckpt = True
+                keep_job_map = True
+                return
             if msg_t or op:
                 await report_encode_status(
                     encode.process,
@@ -2630,6 +2667,15 @@ async def thing():
             except Exception as _mux_cb_err:
                 LOGS.debug(f"[thing] Muxing callback UI error (non-fatal): {_mux_cb_err}")
             stderr = (await encode.await_completion())[1]
+            if getattr(_bot, "shutting_down", False):
+                LOGS.info(
+                    f"[thing] Shutdown in progress during mux; preserving job {queue_id}, encoded output, and checkpoint."
+                )
+                s_remove(_out)
+                keep_cached_download = True
+                keep_journal_ckpt = True
+                keep_job_map = True
+                return
             if msg_t or op:
                 await report_encode_status(
                     encode.process,
@@ -3817,6 +3863,10 @@ async def thing():
         )
         keep_journal_ckpt = _has_ckpt
         keep_cached_download = _has_ckpt
+        if getattr(_bot, "shutting_down", False):
+            keep_job_map = True
+            if not keep_cached_download and download_ready and dl and file_exists(dl):
+                keep_cached_download = True
         if dump_task and not dump_task.done():
             dump_task.cancel()
         if forward_task and not forward_task.done():
@@ -4036,21 +4086,27 @@ async def thing():
             clear_job_map_override(queue_id)
         if not keep_ejob_state:
             ejob.reset(force=True)
-        if not handed_off_to_pipeline and _is_quiet_mode() and queue_id is not None:
+        if (
+            not handed_off_to_pipeline
+            and _is_quiet_mode()
+            and queue_id is not None
+            and not getattr(_bot, "shutting_down", False)
+        ):
             _digest_chat = queue_id[0] if isinstance(queue_id, tuple) and queue_id else None
             if _digest_chat is not None:
                 if get_queue():
                     await _maybe_send_quiet_milestone_digest(_digest_chat)
                 else:
                     await _maybe_send_quiet_digest(_digest_chat)
-        _base_sleep = 5.0 if tg_gate.is_flooded() else (0.0 if handed_off_to_pipeline else 1.0)
-        _cooldown_s = float(
-            getattr(_bot, "inter_job_cooldown_sec", getattr(conf, "INTER_JOB_COOLDOWN_SEC", 0.0)) or 0.0
-        )
-        if _cooldown_s > _base_sleep and (download_ready or encode is not None) and bool(get_queue()):
-            LOGS.info(f"[thing] Polite inter-job cooldown: sleeping {_cooldown_s:.0f}s before next queued job…")
-            await asyncio.sleep(_cooldown_s)
-        elif _base_sleep > 0:
-            await asyncio.sleep(_base_sleep)
-        else:
-            await asyncio.sleep(0)
+        if not getattr(_bot, "shutting_down", False):
+            _base_sleep = 5.0 if tg_gate.is_flooded() else (0.0 if handed_off_to_pipeline else 1.0)
+            _cooldown_s = float(
+                getattr(_bot, "inter_job_cooldown_sec", getattr(conf, "INTER_JOB_COOLDOWN_SEC", 0.0)) or 0.0
+            )
+            if _cooldown_s > _base_sleep and (download_ready or encode is not None) and bool(get_queue()):
+                LOGS.info(f"[thing] Polite inter-job cooldown: sleeping {_cooldown_s:.0f}s before next queued job…")
+                await asyncio.sleep(_cooldown_s)
+            elif _base_sleep > 0:
+                await asyncio.sleep(_base_sleep)
+            else:
+                await asyncio.sleep(0)

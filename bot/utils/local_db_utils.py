@@ -1,3 +1,4 @@
+import base64
 import os
 import pickle
 import threading
@@ -13,8 +14,70 @@ from .persistence_compat import (
     safe_pickle_load,
 )
 
+DELETED_OVERRIDE_SENTINEL: dict[str, bool] = {"__enc_deleted__": True}
+OVERRIDE_STORES = frozenset({
+    "cus_rename",
+    "ffmpeg",
+    "ffmpeg2",
+    "ffmpeg3",
+    "ffmpeg4",
+    "mux_args",
+    "filter",
+    "autoname",
+    "thumb",
+})
+_MAX_MIRROR_THUMB_BYTES = 512 * 1024
+_UNSET = object()
+
 _local_db_lock = threading.Lock()
 _local_db_file_locks: dict[str, threading.Lock] = {}
+
+
+def is_deleted_override_sentinel(value) -> bool:
+    """Return True when `value` is the explicit persistent deletion sentinel."""
+    return isinstance(value, dict) and value.get("__enc_deleted__") is True
+
+
+def restore_thumb_from_payload(payload, thumb_path: str = "thumb.jpg") -> bool:
+    """Atomically restore `thumb.jpg` from a mirrored base64 dict/string/bytes payload (<= 512 KiB)."""
+    if not thumb_path or is_deleted_override_sentinel(payload) or payload is None:
+        return False
+    raw_bytes = None
+    try:
+        if isinstance(payload, dict):
+            b64 = payload.get("image_b64")
+            if isinstance(b64, str) and b64.strip():
+                raw_bytes = base64.b64decode(b64.strip().encode("ascii"), validate=True)
+        elif isinstance(payload, str) and payload.strip():
+            raw_bytes = base64.b64decode(payload.strip().encode("ascii"), validate=True)
+        elif isinstance(payload, (bytes, bytearray, memoryview)):
+            raw_bytes = bytes(payload)
+    except Exception as exc:
+        LOGS.warning(f"[thumb] Invalid mirrored thumbnail payload: {exc}")
+        return False
+    if not raw_bytes or len(raw_bytes) > _MAX_MIRROR_THUMB_BYTES:
+        return False
+
+    tmp_path = f"{thumb_path}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        parent = os.path.dirname(thumb_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with _get_file_lock(thumb_path):
+            with open(tmp_path, "wb") as fh:
+                fh.write(raw_bytes)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, thumb_path)
+        return True
+    except Exception as exc:
+        LOGS.warning(f"[thumb] Failed restoring {thumb_path}: {exc}")
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        return False
 
 
 def _get_file_lock(filepath: str) -> threading.Lock:
@@ -104,8 +167,12 @@ def load_local_db():
     if file_exists(local_cdb):
         try:
             with open(local_cdb, "rb") as file:
-                local_format = safe_pickle_load(file)
-            if local_format is not None:
+                local_format = safe_pickle_load(file, default=_UNSET)
+            if local_format is _UNSET:
+                pass
+            elif is_deleted_override_sentinel(local_format) or local_format is None:
+                _bot.custom_rename = None
+            else:
                 _bot.custom_rename = (
                     str(local_format).strip()
                     if not isinstance(local_format, str)
@@ -149,7 +216,12 @@ def save2db_lcl2(db, data=None):
     elif db == "rss":
         _atomic_pickle_dump(data if data is not None else dict(_bot.rss_dict), local_rdb)
     elif db == "cus_rename":
-        val = data if data is not None else _bot.custom_rename
+        if is_deleted_override_sentinel(data):
+            val = dict(DELETED_OVERRIDE_SENTINEL)
+        elif data is None and _bot.custom_rename is None:
+            val = dict(DELETED_OVERRIDE_SENTINEL)
+        else:
+            val = data if data is not None else _bot.custom_rename
         _atomic_pickle_dump(val, local_cdb)
     elif db == "history":
         _atomic_pickle_dump(data if data is not None else dict(_bot.encode_history), local_hdb)

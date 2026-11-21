@@ -55,6 +55,7 @@ ALLOWLISTED_SETTING_KEYS = frozenset({
     "smart_remux",
     "hw_sw_fallback",
     "auto_sample",
+    "auto_sample_min_duration",
     "auto_sheet",
     "spoiler_mode",
     "auto_split_2gb",
@@ -77,11 +78,33 @@ ALLOWLISTED_SETTING_KEYS = frozenset({
     "clean_filename_enabled",
     "track_policy",
     "digest_time",
+    "use_anilist",
+    "use_caption",
+    "version2",
 })
+
+
+def _sync_marker_file(marker_path: str, enabled: bool) -> None:
+    if not marker_path:
+        return
+    if enabled:
+        if os.path.isfile(marker_path):
+            try:
+                os.remove(marker_path)
+            except OSError:
+                pass
+    else:
+        if not os.path.isfile(marker_path):
+            try:
+                with open(marker_path, "a", encoding="utf-8"):
+                    pass
+            except OSError:
+                pass
 
 
 def snapshot_runtime_settings() -> dict[str, Any]:
     """Capture current mutable runtime settings into a JSON-serializable dict."""
+    import bot as _bot_mod
     from bot.utils.track_utils import get_track_policy
     from bot.utils.video_filters import normalize_hdr_mode
 
@@ -95,12 +118,30 @@ def snapshot_runtime_settings() -> dict[str, Any]:
     except Exception:
         pass
 
+    _raw_min_dur = getattr(_bot, "auto_sample_min_duration", None)
+    auto_sample_min_dur = (
+        max(0, min(86400, int(_raw_min_dur)))
+        if _raw_min_dur is not None and not isinstance(_raw_min_dur, bool)
+        else None
+    )
+
+    _dt_raw = str(getattr(_bot, "digest_time", "") or "").strip()
+    if not _dt_raw and getattr(_bot, "digest_disabled", False):
+        _dt_raw = "off"
+    elif not _dt_raw:
+        _dt_raw = str(getattr(conf, "DAILY_DIGEST_TIME", "") or "").strip()
+
+    parse_marker = getattr(_bot_mod, "parse_file", "NO_PARSE")
+    caption_marker = getattr(_bot_mod, "caption_file", "NO_CAPTION")
+    v2_list = [str(x).strip() for x in (getattr(_bot, "version2", None) or []) if str(x).strip()][:1]
+
     return {
         "quiet_mode": bool(getattr(_bot, "quiet_mode", getattr(conf, "QUIET_MODE", False))),
         "quiet_dashboard": bool(getattr(_bot, "quiet_dashboard", getattr(conf, "QUIET_DASHBOARD", True))),
         "smart_remux": bool(getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False))),
         "hw_sw_fallback": bool(getattr(_bot, "hw_sw_fallback", getattr(conf, "HW_SW_FALLBACK", True))),
         "auto_sample": bool(getattr(_bot, "auto_sample", getattr(conf, "AUTO_SAMPLE", False))),
+        "auto_sample_min_duration": auto_sample_min_dur,
         "auto_sheet": bool(getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False))),
         "spoiler_mode": bool(getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False))),
         "auto_split_2gb": bool(getattr(_bot, "auto_split_2gb", getattr(conf, "AUTO_SPLIT_2GB", True))),
@@ -124,7 +165,10 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         "caption_template": str(getattr(_bot, "caption_template", "") or ""),
         "clean_filename_enabled": bool(getattr(_bot, "clean_filename_enabled", False)),
         "track_policy": get_track_policy(),
-        "digest_time": str(getattr(_bot, "digest_time", getattr(conf, "DAILY_DIGEST_TIME", "")) or "").strip(),
+        "digest_time": _dt_raw,
+        "use_anilist": not os.path.isfile(parse_marker),
+        "use_caption": not os.path.isfile(caption_marker),
+        "version2": v2_list,
     }
 
 
@@ -245,6 +289,49 @@ def update_runtime_setting(
         from bot.utils.track_utils import set_track_policy
 
         applied = set_track_policy(value if isinstance(value, dict) else {})
+    elif k == "auto_sample_min_duration":
+        if isinstance(value, bool):
+            raise ValueError("auto_sample_min_duration must be an integer or null.")
+        if value is None or (isinstance(value, str) and not value.strip()):
+            applied = None
+        else:
+            parsed_min = int(value)
+            applied = None if parsed_min < 0 else max(0, min(86400, parsed_min))
+        _bot.auto_sample_min_duration = applied
+    elif k == "use_anilist":
+        import bot as _bot_mod
+
+        applied = bool(value)
+        _bot.use_anilist = applied
+        _sync_marker_file(getattr(_bot_mod, "parse_file", "NO_PARSE"), applied)
+    elif k == "use_caption":
+        import bot as _bot_mod
+
+        applied = bool(value)
+        _bot.use_caption = applied
+        _sync_marker_file(getattr(_bot_mod, "caption_file", "NO_CAPTION"), applied)
+    elif k == "version2":
+        tag = ""
+        if value is None:
+            tag = ""
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                s_item = str(item or "").strip()
+                if s_item and s_item.lower() not in ("off", "none", "disable"):
+                    tag = s_item
+                    break
+        else:
+            s_val = str(value).strip()
+            if s_val and s_val.lower() not in ("off", "none", "disable"):
+                tag = s_val
+        cur_v2 = getattr(_bot, "version2", None)
+        if not isinstance(cur_v2, list):
+            cur_v2 = []
+            _bot.version2 = cur_v2
+        cur_v2.clear()
+        if tag:
+            cur_v2.append(tag)
+        applied = list(cur_v2)
     elif k == "digest_time":
         raw_dt = str(value or "").strip()
         if raw_dt and raw_dt.lower() not in ("off", "none"):
@@ -252,14 +339,21 @@ def update_runtime_setting(
 
             h, m = parse_digest_time(raw_dt)
             applied = f"{h:02d}:{m:02d}"
+            _bot.digest_time = applied
+            _bot.digest_disabled = False
+        elif raw_dt.lower() in ("off", "none"):
+            applied = "off"
+            _bot.digest_time = ""
+            _bot.digest_disabled = True
         else:
             applied = ""
-        _bot.digest_time = applied
+            _bot.digest_time = ""
+            _bot.digest_disabled = False
         if sync_runtime:
             try:
                 from bot.workers.auto.schedule import configure_daily_digest, disable_daily_digest
 
-                if applied:
+                if applied and applied.lower() not in ("off", "none"):
                     configure_daily_digest(applied, persist=False)
                 else:
                     disable_daily_digest(persist=False)
@@ -520,12 +614,25 @@ async def settings_cmd(event, args, client=None):
         try:
             parsed = json.loads(json_text)
         except json.JSONDecodeError as exc:
-            return await reply_message(
-                event,
-                f"<b>⚠️ Invalid JSON:</b> <code>{html_escape(str(exc))}</code>",
-                quote=True,
-                parse_mode="html",
-            )
+            lbrace = json_text.find("{")
+            rbrace = json_text.rfind("}")
+            if lbrace != -1 and rbrace > lbrace:
+                try:
+                    parsed = json.loads(json_text[lbrace : rbrace + 1])
+                except json.JSONDecodeError as exc2:
+                    return await reply_message(
+                        event,
+                        f"<b>⚠️ Invalid JSON:</b> <code>{html_escape(str(exc2))}</code>",
+                        quote=True,
+                        parse_mode="html",
+                    )
+            else:
+                return await reply_message(
+                    event,
+                    f"<b>⚠️ Invalid JSON:</b> <code>{html_escape(str(exc))}</code>",
+                    quote=True,
+                    parse_mode="html",
+                )
         if not isinstance(parsed, dict):
             return await reply_message(
                 event,

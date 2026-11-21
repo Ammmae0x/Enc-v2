@@ -6,6 +6,7 @@ import os
 from feedparser import parse as feedparse
 
 from bot import (
+    LOGS,
     caption_file,
     dl_pause,
     ffmpeg_file,
@@ -211,39 +212,102 @@ async def clean_all_qb():
         )
 
 
-async def _execute_clean_queue() -> str:
-    from bot.utils.queue_query import clear_queue_undo_snapshot
-    from bot.workers.auto import transcode
-    from bot.workers.downloaders.dl_helpers import cancel_prefetch
+def _persist_runtime_setting(key: str, value) -> None:
+    """Persist a runtime setting when `key` is allowlisted."""
+    try:
+        from bot.workers.handlers.settings import ALLOWLISTED_SETTING_KEYS, update_runtime_setting
 
-    cancel_prefetch(force=True)
+        if key in ALLOWLISTED_SETTING_KEYS:
+            update_runtime_setting(key, value)
+    except Exception as exc:
+        LOGS.debug(f"[manage] Settings persistence skipped for {key}: {exc}")
+
+
+async def _execute_clean_queue() -> str:
+    from bot import queue_lock
+    from bot.utils.bot_utils import encode_info as einfo
+    from bot.utils.queue_query import clear_queue_undo_snapshot
+    from bot.utils.queue_utils import bump_queue_version
+    from bot.workers.auto import transcode
+    from bot.workers.auto.pipeline import upload_pipeline
+    from bot.workers.downloaders.dl_helpers import cancel_prefetch
+    from bot.workers.handlers.queue import sync_active_queue_uids
+
     clear_queue_undo_snapshot()
-    count = len(get_queue())
-    get_bqueue().clear()
-    get_queue().clear()
-    _bot.queue_meta.clear()
-    _bot.job_map_overrides.clear()
-    transcode._job_attempts.clear()
+    async with queue_lock:
+        queue = get_queue()
+        protected_qids: set = set(upload_pipeline.in_flight_qids or ())
+        active_id = getattr(einfo, "queue_id", None)
+        if active_id is not None and active_id in queue:
+            protected_qids.add(active_id)
+
+        if not protected_qids:
+            cancel_prefetch(force=True)
+        else:
+            for qid in list(queue.keys()):
+                if qid not in protected_qids:
+                    cancel_prefetch(target_qid=qid)
+
+        removed_keys = [k for k in list(queue.keys()) if k not in protected_qids]
+        count = len(removed_keys)
+        for k in removed_keys:
+            queue.pop(k, None)
+
+        bqueue = get_bqueue()
+        if not protected_qids:
+            bqueue.clear()
+        else:
+            for bk in [k for k in list(bqueue.keys()) if k not in protected_qids]:
+                bqueue.pop(bk, None)
+
+        for mk in [k for k in list(_bot.queue_meta.keys()) if k not in protected_qids]:
+            _bot.queue_meta.pop(mk, None)
+
+        protected_override_keys = set(protected_qids)
+        for pk in protected_qids:
+            if isinstance(pk, tuple) and len(pk) == 2:
+                protected_override_keys.add(f"{pk[0]}:{pk[1]}")
+                protected_override_keys.add(str(pk))
+
+        for ok in [k for k in list(_bot.job_map_overrides.keys()) if k not in protected_override_keys]:
+            _bot.job_map_overrides.pop(ok, None)
+        for ak in [k for k in list(transcode._job_attempts.keys()) if k not in protected_override_keys]:
+            transcode._job_attempts.pop(ak, None)
+
+        sync_active_queue_uids()
+        bump_queue_version()
+
     await save2db()
     await save2db("batches")
+    if protected_qids:
+        return (
+            f"<b>🧹 Cleared pending queued items</b> (<code>{count}</code> removed, "
+            f"<code>{len(protected_qids)}</code> active/in-flight preserved)."
+        )
     return f"<b>🧹 Cleared ALL queued items</b> (<code>{count}</code> removed)."
 
 
 async def _execute_clean_all() -> str:
+    from bot import queue_lock
     from bot.utils.queue_query import clear_queue_undo_snapshot
+    from bot.utils.queue_utils import bump_queue_version
     from bot.workers.auto import transcode
     from bot.workers.auto.pipeline import upload_pipeline
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
+    from bot.workers.handlers.queue import sync_active_queue_uids
 
     await upload_pipeline.cancel_all(timeout=1.0)
     cancel_prefetch(force=True)
     clear_queue_undo_snapshot()
-    q_count = len(get_queue())
-    get_bqueue().clear()
-    get_queue().clear()
-    _bot.queue_meta.clear()
-    _bot.job_map_overrides.clear()
-    transcode._job_attempts.clear()
+    async with queue_lock:
+        q_count = len(get_queue())
+        get_bqueue().clear()
+        get_queue().clear()
+        _bot.queue_meta.clear()
+        _bot.job_map_overrides.clear()
+        transcode._job_attempts.clear()
+        sync_active_queue_uids()
+        bump_queue_version()
     await save2db()
     await save2db("batches")
     await qclean()
@@ -725,12 +789,14 @@ async def version2(event, args, client):
         if version2:
             tag = version2[0]
             version2.clear()
+            _persist_runtime_setting("version2", [])
             return await event.reply(f"**Removed V{tag} tag Successfully!**")
         else:
             return await event.reply("__No tag found__")
     if args.isdigit():
         version2.clear()
         version2.append(args)
+        _persist_runtime_setting("version2", [args])
         return await event.reply(f"**Added v{args} tag successfully!**")
     else:
         return await event.reply(f"Unknown argument: `{args}`")
@@ -833,6 +899,7 @@ async def discap(event, args, client):
                 reply = "**Successfully enabled parsing caption as filename**"
             else:
                 reply = "__Parsing captions as filename is already enabled__"
+            _persist_runtime_setting("use_caption", True)
         elif arg2.casefold() in ("off", "disable"):
             if file_exists(caption_file):
                 reply = "__Parsing captions as filename is already disabled__"
@@ -840,6 +907,7 @@ async def discap(event, args, client):
                 with open(caption_file, "w") as file:
                     pass
                 reply = "**Successfully disabled parse by caption**"
+            _persist_runtime_setting("use_caption", False)
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
         await msg_sleep_delete(event, reply, time=20, del_rep=True)
@@ -851,6 +919,7 @@ async def discap(event, args, client):
                 reply = "**Successfully enabled anilist parsing & auto-thumbnail**"
             else:
                 reply = "__Anilist has already been enabled__"
+            _persist_runtime_setting("use_anilist", True)
         elif arg2.casefold() in ("off", "disable"):
             if file_exists(parse_file):
                 reply = "__Anilist is already disabled__"
@@ -858,6 +927,7 @@ async def discap(event, args, client):
                 with open(parse_file, "w") as file:
                     pass
                 reply = "**Successfully disabled anilist parsing & auto-thumbnail**"
+            _persist_runtime_setting("use_anilist", False)
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
         await msg_sleep_delete(event, reply, time=20, del_rep=True)
@@ -1113,6 +1183,14 @@ async def save_thumb(event, args, client):
         return await msg_sleep_delete(event, rply, time=20)
     s_remove(thumb)
     await event.client.download_media(event.media, file=thumb)
+    try:
+        import bot.utils.db_utils as _db_utils
+
+        save_thumb_fn = getattr(_db_utils, "save_thumb_store", None)
+        if callable(save_thumb_fn):
+            save_thumb_fn(thumb)
+    except Exception as _th_exc:
+        LOGS.debug(f"[thumb] Mongo mirror skipped: {_th_exc}")
     await event.reply("**Thumbnail Saved Successfully.**")
 
 

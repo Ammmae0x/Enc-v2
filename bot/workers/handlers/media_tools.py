@@ -302,22 +302,22 @@ async def sample_cmd(event, args, client):
     if opts.auto_action is not None:
         if not user_is_owner(sender_id):
             return await reply_message(event, "`Only the owner can toggle auto-sample.`")
-        from bot.workers.handlers.settings import save_settings_store
+        from bot.workers.handlers.settings import update_runtime_setting
 
         if opts.auto_action == "min":
             if opts.auto_min_duration == -1:
-                _bot.auto_sample_min_duration = None
-                save_settings_store()
+                update_runtime_setting("auto_sample_min_duration", None)
                 eff_min = get_effective_auto_sample_min_duration()
                 return await reply_message(
                     event,
                     f"**Auto-Sample minimum duration reset to default:** `{eff_min}s`",
                 )
-            _bot.auto_sample_min_duration = int(opts.auto_min_duration)
-            save_settings_store()
+            saved_min = update_runtime_setting(
+                "auto_sample_min_duration", int(opts.auto_min_duration)
+            )
             return await reply_message(
                 event,
-                f"**Auto-Sample minimum duration set to:** `{_bot.auto_sample_min_duration}s`",
+                f"**Auto-Sample minimum duration set to:** `{saved_min}s`",
             )
         if opts.auto_action == "status":
             cur = getattr(_bot, "auto_sample", conf.AUTO_SAMPLE)

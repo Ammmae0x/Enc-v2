@@ -211,11 +211,25 @@ async def qclean():
         log(e=f"qclean: Unexpected error: {e}")
 
 
+async def _graceful_restart_drain() -> None:
+    """Drain active jobs/mirrors/DB and clean only inactive workspace dirs before `os.execl`."""
+    try:
+        from bot.startup.after import on_termination
+
+        await on_termination(exit_process=False)
+    except Exception as exc:
+        log(e=f"_graceful_restart_drain: Graceful shutdown failed: {exc}")
+    try:
+        clean_inactive_workspace_dirs(preserve_journal=True)
+    except Exception as exc:
+        log(e=f"_graceful_restart_drain: Workspace cleanup failed: {exc}")
+
+
 async def updater(msg=None):
     try:
         with open(version_file, "r") as file:
             ver = file.read()
-        await qclean()
+        await _graceful_restart_drain()
         Path("update").touch()
         bashrun([sys.executable, "update.py"])
         with open(version_file, "r") as file:
@@ -1093,7 +1107,7 @@ def x_or_66():
 
 
 async def re_x(i, msg):
-    await qclean()
+    await _graceful_restart_drain()
     os.execl(sys.executable, sys.executable, "-m", "bot", i, msg)
 
 

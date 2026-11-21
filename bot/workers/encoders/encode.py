@@ -1094,6 +1094,12 @@ async def kill_all_active_encoders(grace_timeout: float = 10.0):
     active = list(set(_ACTIVE_ENCODERS.values()))
     if not active:
         return 0
+    if getattr(_bot, "shutting_down", False):
+        for enc in active:
+            try:
+                enc._shutdown_aborted = True
+            except Exception:
+                pass
     await asyncio.gather(*(enc._force_kill(grace_timeout=grace_timeout) for enc in active), return_exceptions=True)
     _ACTIVE_ENCODERS.clear()
     return len(active)
@@ -1495,6 +1501,7 @@ class Encoder:
         self._input_bytes: int = 0
         self._attempt_nonce: str = uuid.uuid4().hex[:4]
         self._killed_by_watchdog: bool = False
+        self._shutdown_aborted: bool = False
         self._low_disk_paused: bool = False
         self._last_disk_check_mono: float = time.monotonic()
         self._last_disk_alert_mono: float = 0.0
@@ -1539,6 +1546,8 @@ class Encoder:
 
     @property
     def is_cancelled(self) -> bool:
+        if getattr(self, "_shutdown_aborted", False):
+            return True
         if self.enc_id and enc_canceller().get(self.enc_id):
             return True
         if self.log_enc_id and enc_canceller().get(self.log_enc_id):
@@ -2103,6 +2112,8 @@ class Encoder:
 
         Resumes suspended processes first so SIGTERM/SIGKILL never leaves stopped orphans.
         """
+        if getattr(_bot, "shutting_down", False):
+            self._shutdown_aborted = True
         if not self.process:
             return
         grace = max(0.5, float(grace_timeout or 10.0))
@@ -2681,7 +2692,8 @@ class Encoder:
         except asyncio.CancelledError:
             LOGS.warning(f"[Encoder] await_completion cancelled; killing FFmpeg process enc_id={self.enc_id}")
             try:
-                await self._force_kill()
+                grace = 2.5 if getattr(_bot, "shutting_down", False) else 10.0
+                await self._force_kill(grace_timeout=grace)
             except Exception:
                 pass
             raise

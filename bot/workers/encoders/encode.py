@@ -1,9 +1,11 @@
 import asyncio
+import math
 import os
 import re
 import shlex
 import shutil
 import signal
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -81,8 +83,16 @@ def _extract_stderr_tail(stderr_bytes, max_bytes=_MAX_STDERR_BYTES):
     return result
 
 
-def _classify_stderr(stderr_text):
-    """Classify FFmpeg failure based on stderr keywords.
+def _classify_stderr(
+    stderr_text,
+    returncode: Optional[int] = None,
+    *,
+    is_cancelled: bool = False,
+    killed_by_watchdog: bool = False,
+    stall_action: Optional[str] = None,
+    shutting_down: bool = False,
+):
+    """Classify FFmpeg failure based on exit status and stderr keywords.
     Returns a tuple (error_type, detail_line).
 
     Classification is conservative: keywords that appear in normal FFmpeg
@@ -90,6 +100,48 @@ def _classify_stderr(stderr_text):
     are NOT used as classifiers.  Only keywords that are unambiguously
     associated with a specific failure mode are matched.
     """
+    if is_cancelled:
+        detail = (
+            f"Process cancelled (exit code {returncode})"
+            if returncode is not None
+            else "Process cancelled"
+        )
+        return ("CANCELLED", detail)
+
+    if killed_by_watchdog or stall_action in ("retry", "skip"):
+        detail = (
+            f"Killed by watchdog/stall handler (exit code {returncode})"
+            if returncode is not None
+            else "Killed by watchdog/stall handler"
+        )
+        return ("STALL", detail)
+
+    if shutting_down:
+        detail = (
+            f"Aborted during shutdown (exit code {returncode})"
+            if returncode is not None
+            else "Aborted during shutdown"
+        )
+        return ("SHUTDOWN", detail)
+
+    if (
+        (isinstance(returncode, int) and not isinstance(returncode, bool) and returncode in (-9, 137))
+        or any(marker in str(stderr_text or "").lower() for marker in _STRONG_OOM_STDERR_MARKERS)
+    ):
+        oom_detail = ""
+        for line in reversed(str(stderr_text or "").splitlines()):
+            ll = line.lower().strip()
+            if any(marker in ll for marker in _OOM_STDERR_MARKERS):
+                oom_detail = line.strip()
+                break
+        if not oom_detail:
+            oom_detail = (
+                f"Process killed with exit code {returncode} (SIGKILL / OOM killer)"
+                if returncode is not None
+                else "Out of memory (OOM killer)"
+            )
+        return ("OOM_KILLED", oom_detail)
+
     if not stderr_text:
         return ("UNKNOWN", "No FFmpeg output captured")
 
@@ -825,20 +877,25 @@ def maybe_prepare_smart_remux(
     return " ".join(shlex.quote(t) for t in rewritten), True, note
 
 
-_OOM_STDERR_MARKERS = (
-    "killed",
+_STRONG_OOM_STDERR_MARKERS = (
     "cannot allocate memory",
     "out of memory",
     "std::bad_alloc",
     "memory allocation failed",
     "oom-killer",
+    "oom killer",
     "failed to allocate",
+)
+
+_OOM_STDERR_MARKERS = (
+    "killed",
+    *_STRONG_OOM_STDERR_MARKERS,
 )
 
 
 def detect_oom_failure(returncode: Optional[int], stderr_text: str) -> bool:
     """Return True when FFmpeg was terminated by SIGKILL/OOM (`-9`/`137` or OOM stderr)."""
-    if returncode in (-9, 137):
+    if isinstance(returncode, int) and not isinstance(returncode, bool) and returncode in (-9, 137):
         return True
     low = str(stderr_text or "").lower()
     return any(marker in low for marker in _OOM_STDERR_MARKERS)
@@ -1168,7 +1225,12 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
             continue
         if low == "-threads" and nxt is not None:
             seen_threads = True
-            rewritten.extend([tok, "2"])
+            try:
+                cur_t = int(nxt)
+                new_t = str(cur_t) if 1 <= cur_t <= 2 else "2"
+            except ValueError:
+                new_t = "2"
+            rewritten.extend([tok, new_t])
             i += 2
             continue
         if low in ("-filter_threads", "-filter_complex_threads") and nxt is not None:
@@ -1243,6 +1305,30 @@ def _merge_colon_params(existing: str, defaults: list[tuple[str, str]]) -> tuple
     return ":".join(parts), added
 
 
+def _cap_colon_param_ints(existing: str, caps: dict[str, int]) -> tuple[str, list[str]]:
+    """Cap integer `key=val` entries in a colon-separated param string to `<= cap` (replacing `<= 0` too)."""
+    parts = [p.strip() for p in str(existing or "").split(":") if p.strip()]
+    changed: list[str] = []
+    out_parts: list[str] = []
+    for p in parts:
+        if "=" in p:
+            k, v = p.split("=", 1)
+            k_low = k.strip().lower()
+            if k_low in caps:
+                try:
+                    iv = int(v.strip())
+                    cap_v = caps[k_low]
+                    if iv <= 0 or iv > cap_v:
+                        new_pair = f"{k.strip()}={cap_v}"
+                        out_parts.append(new_pair)
+                        changed.append(new_pair)
+                        continue
+                except ValueError:
+                    pass
+        out_parts.append(p)
+    return ":".join(out_parts), changed
+
+
 def apply_cgroup_tune(
     cmd: Any,
     *,
@@ -1253,7 +1339,8 @@ def apply_cgroup_tune(
 ) -> tuple[Any, Optional[str]]:
     """Proactively bound FFmpeg/x265/SVT-AV1 thread & pool counts to real container cgroup quotas.
 
-    Never overwrites explicit user `-threads` or explicit codec param keys (`pools=`, `frame-threads=`, `lp=`).
+    Preserves smaller explicit user `-threads` / codec param values (`1 <= val <= vcpus`),
+    while capping missing, `0` (auto), or oversized values so container CPU quota is never exceeded.
     """
     if not cmd:
         return cmd, None
@@ -1272,7 +1359,7 @@ def apply_cgroup_tune(
             last_in_end = idx + 2
 
     target_vcodec = ""
-    seen_threads = False
+    thread_val_indices: list[int] = []
     x265_idx: Optional[int] = None
     svt_idx: Optional[int] = None
     for idx, tok in enumerate(tokens):
@@ -1280,7 +1367,7 @@ def apply_cgroup_tune(
         if idx >= last_in_end and low in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
             target_vcodec = tokens[idx + 1].lower()
         elif low == "-threads" and idx + 1 < len(tokens):
-            seen_threads = True
+            thread_val_indices.append(idx + 1)
         elif low == "-x265-params" and idx + 1 < len(tokens):
             x265_idx = idx
         elif low == "-svtav1-params" and idx + 1 < len(tokens):
@@ -1297,7 +1384,7 @@ def apply_cgroup_tune(
         if cgroup_mem_bytes is None:
             cgroup_mem_bytes = int(read_container_memory().get("limit_bytes") or 0)
 
-    vcpus = max(1, int(round(float(cgroup_vcpus or 1.0))))
+    vcpus = max(1, int(math.floor(float(cgroup_vcpus or 1.0))))
     mem_b = max(0, int(cgroup_mem_bytes or 0))
     low_ram_or_4k = (0 < mem_b <= (4 * (1024**3))) or int(src_height or 0) >= 2160 or int(src_width or 0) >= 3840
 
@@ -1305,24 +1392,45 @@ def apply_cgroup_tune(
     notes: list[str] = []
     inject: list[str] = []
 
-    if not seen_threads:
+    if not thread_val_indices:
         inject.extend(["-threads", str(vcpus)])
         notes.append(f"threads={vcpus}")
+    else:
+        for t_idx in thread_val_indices:
+            try:
+                cur_threads = int(rewritten[t_idx])
+                if cur_threads <= 0 or cur_threads > vcpus:
+                    rewritten[t_idx] = str(vcpus)
+                    if f"threads={vcpus}" not in notes:
+                        notes.append(f"threads={vcpus}")
+            except ValueError:
+                pass
 
-    if "x265" in target_vcodec and low_ram_or_4k:
-        x265_defaults = [("pools", str(vcpus)), ("frame-threads", "2")]
+    if "x265" in target_vcodec:
+        frame_threads = min(2, vcpus)
         if x265_idx is not None and x265_idx + 1 < len(rewritten):
-            merged, added = _merge_colon_params(rewritten[x265_idx + 1], x265_defaults)
-            if added:
-                rewritten[x265_idx + 1] = merged
-                notes.append(f"x265:{':'.join(added)}")
-        else:
-            inject.extend(["-x265-params", f"pools={vcpus}:frame-threads=2"])
-            notes.append(f"x265:pools={vcpus}:frame-threads=2")
+            cur_x265 = rewritten[x265_idx + 1]
+            capped_x265, capped_parts = _cap_colon_param_ints(cur_x265, {"pools": vcpus})
+            if capped_parts:
+                rewritten[x265_idx + 1] = capped_x265
+                notes.append(f"x265:{':'.join(capped_parts)}")
+            if low_ram_or_4k:
+                x265_defaults = [("pools", str(vcpus)), ("frame-threads", str(frame_threads))]
+                merged, added = _merge_colon_params(rewritten[x265_idx + 1], x265_defaults)
+                if added:
+                    rewritten[x265_idx + 1] = merged
+                    notes.append(f"x265:{':'.join(added)}")
+        elif low_ram_or_4k:
+            inject.extend(["-x265-params", f"pools={vcpus}:frame-threads={frame_threads}"])
+            notes.append(f"x265:pools={vcpus}:frame-threads={frame_threads}")
 
     if "svtav1" in target_vcodec:
         svt_defaults = [("lp", str(vcpus))]
         if svt_idx is not None and svt_idx + 1 < len(rewritten):
+            capped_svt, capped_parts = _cap_colon_param_ints(rewritten[svt_idx + 1], {"lp": vcpus})
+            if capped_parts:
+                rewritten[svt_idx + 1] = capped_svt
+                notes.append(f"svtav1:{':'.join(capped_parts)}")
             merged, added = _merge_colon_params(rewritten[svt_idx + 1], svt_defaults)
             if added:
                 rewritten[svt_idx + 1] = merged
@@ -1706,7 +1814,7 @@ def _resolve_ffmpeg_nice(nice_level: Optional[int] = None) -> int:
     raw = (
         nice_level
         if nice_level is not None
-        else getattr(_bot, "ffmpeg_nice", getattr(conf, "FFMPEG_NICE", 10))
+        else getattr(_bot, "ffmpeg_nice", getattr(conf, "FFMPEG_NICE", 15))
     )
     try:
         val = int(raw or 0)
@@ -1753,6 +1861,46 @@ def apply_ffmpeg_nice_command(
     if not shutil.which("nice"):
         return raw
     return f"nice -n {level} {raw}"
+
+
+def apply_ffmpeg_ionice_args(args: List[str]) -> List[str]:
+    """Prefix argv with `ionice -c 2 -n 7` on Linux/POSIX so FFmpeg yields disk I/O politely.
+
+    No-op on Windows/macOS, when `ionice` is unavailable on PATH, or when `ionice`
+    already appears in the leading wrapper chain.
+    """
+    out = [str(a) for a in args]
+    if not out or os.name == "nt" or sys.platform == "darwin":
+        return out
+    ff_idx = _find_ffmpeg_token_index(out)
+    prefix_end = ff_idx if ff_idx is not None else len(out)
+    for tok in out[:prefix_end]:
+        if os.path.basename(tok.replace("\\", "/")).lower() == "ionice":
+            return out
+    if not shutil.which("ionice"):
+        return out
+    return ["ionice", "-c", "2", "-n", "7", *out]
+
+
+def apply_ffmpeg_ionice_command(cmd: str) -> str:
+    """Prefix shell-string FFmpeg command with `ionice -c 2 -n 7` on Linux/POSIX when available."""
+    raw = str(cmd or "").strip()
+    if not raw or os.name == "nt" or sys.platform == "darwin":
+        return raw
+    try:
+        toks = shlex.split(raw, posix=True)
+    except ValueError:
+        toks = raw.split()
+    ff_idx = _find_ffmpeg_token_index(toks)
+    prefix_end = ff_idx if ff_idx is not None else len(toks)
+    for tok in toks[:prefix_end]:
+        if os.path.basename(tok.replace("\\", "/")).lower() == "ionice":
+            return raw
+    if re.match(r"^(?:/usr/bin/|/bin/)?ionice\b", raw):
+        return raw
+    if not shutil.which("ionice"):
+        return raw
+    return f"ionice -c 2 -n 7 {raw}"
 
 
 class Encoder:
@@ -1887,7 +2035,7 @@ class Encoder:
         if isinstance(cmd, (list, tuple)):
             actual_args = prepare_ffmpeg_args(cmd)
             progress_injected = "-progress" in actual_args
-            exec_args = apply_ffmpeg_nice_args(actual_args)
+            exec_args = apply_ffmpeg_ionice_args(apply_ffmpeg_nice_args(actual_args))
             LOGS.debug(f"[Encoder] START raw_cmd: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
             LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(exec_args)} progress_injected={progress_injected}")
             process = await asyncio.create_subprocess_exec(
@@ -1900,7 +2048,7 @@ class Encoder:
         else:
             actual_cmd = prepare_ffmpeg_command(cmd)
             progress_injected = "-progress" in actual_cmd
-            exec_cmd = apply_ffmpeg_nice_command(actual_cmd)
+            exec_cmd = apply_ffmpeg_ionice_command(apply_ffmpeg_nice_command(actual_cmd))
             LOGS.debug(f"[Encoder] START raw_cmd: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")
             LOGS.info(f"[Encoder] START: enc_id={self.enc_id} actual_cmd={_sanitize_cmd(exec_cmd)} progress_injected={progress_injected}")
 

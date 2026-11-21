@@ -58,12 +58,22 @@ def test_ffmpeg_nice_windows_vs_posix_and_clamping(monkeypatch):
 
 
 def test_config_ffmpeg_nice_and_cooldown_defaults_and_clamping(monkeypatch):
-    """Config parses and bounds FFMPEG_NICE (0..19, default 10) and INTER_JOB_COOLDOWN_SEC (0..300, default 0)."""
+    """Config parses and bounds FFMPEG_NICE (0..19, default 15) and INTER_JOB_COOLDOWN_SEC (0..300, Railway-aware)."""
     monkeypatch.delenv("FFMPEG_NICE", raising=False)
     monkeypatch.delenv("INTER_JOB_COOLDOWN_SEC", raising=False)
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT", raising=False)
+    monkeypatch.delenv("RAILWAY_PROJECT_ID", raising=False)
+    monkeypatch.delenv("RAILWAY_SERVICE_ID", raising=False)
     c_def = Config()
-    assert c_def.FFMPEG_NICE == 10
+    assert c_def.IS_RAILWAY is False
+    assert c_def.FFMPEG_NICE == 15
     assert c_def.INTER_JOB_COOLDOWN_SEC == 0.0
+
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
+    c_rw = Config()
+    assert c_rw.IS_RAILWAY is True
+    assert c_rw.FFMPEG_NICE == 15
+    assert c_rw.INTER_JOB_COOLDOWN_SEC == 15.0
 
     monkeypatch.setenv("FFMPEG_NICE", "99")
     monkeypatch.setenv("INTER_JOB_COOLDOWN_SEC", "25")

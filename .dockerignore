@@ -10,6 +10,8 @@ tests/
 scripts/
 *.md
 LICENSE
+License
+pytest.ini
 AUDIT_REPORT.md
 IMPLEMENTATION_PLAN.md
 
@@ -34,6 +36,10 @@ Logs.txt
 Logs.txt.*
 *.pkl
 *.bak
+*.tmp
+.backups/
+.autorules.json
+.failed_jobs.json
 .presets.json
 .window.txt
 .settings.json

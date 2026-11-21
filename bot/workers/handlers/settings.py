@@ -21,7 +21,7 @@ VALID_TABS = ("pipeline", "media", "uploads", "guards", "perf")
 _STALL_STEPS = (0, 180, 300, 600, 900)
 _DISK_STEPS = (0.0, 1.0, 2.0, 5.0, 10.0)
 _NICE_STEPS = (0, 5, 10, 15)
-_COOLDOWN_STEPS = (0.0, 10.0, 30.0, 60.0)
+_COOLDOWN_STEPS = (0.0, 10.0, 15.0, 30.0, 60.0)
 _GF_CONC_STEPS = (1, 2, 3, 4)
 _PF_MAX_STEPS = (1, 2, 3, 4, 5)
 _HDR_MODE_STEPS = ("auto", "hable", "mobius", "preserve", "off")
@@ -152,7 +152,7 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         "cache_dl": bool(getattr(conf, "CACHE_DL", False)),
         "cache_dl_max_items": max(1, min(5, int(getattr(_bot, "cache_dl_max_items", getattr(conf, "CACHE_DL_MAX_ITEMS", 2)) or 2))),
         "upload_as_video": bool(getattr(conf, "UAV", False)),
-        "ffmpeg_nice": int(getattr(_bot, "ffmpeg_nice", getattr(conf, "FFMPEG_NICE", 10))),
+        "ffmpeg_nice": int(getattr(_bot, "ffmpeg_nice", getattr(conf, "FFMPEG_NICE", 15))),
         "inter_job_cooldown_sec": float(
             getattr(_bot, "inter_job_cooldown_sec", getattr(conf, "INTER_JOB_COOLDOWN_SEC", 0.0))
         ),
@@ -760,7 +760,7 @@ def handle_settings_callback_action(
             try:
                 nxt = _NICE_STEPS[(_NICE_STEPS.index(cur) + 1) % len(_NICE_STEPS)]
             except ValueError:
-                nxt = 10
+                nxt = 15
             update_runtime_setting("ffmpeg_nice", nxt, persist=True, settings_path=settings_path)
             html, btns = render_settings_panel(tab)
             return f"FFmpeg Nice: {nxt}", html, btns

@@ -1,4 +1,5 @@
 import copy
+import gc
 import hashlib
 import json
 import os
@@ -1084,7 +1085,7 @@ def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, boo
 
     if et == "STALL" or any(k in low for k in ("stall", "watchdog", "hung", "no progress")):
         return "STALL", True
-    if et == "OOM" or any(
+    if et in ("OOM", "OOM_KILLED") or any(
         k in low
         for k in (
             "oom",
@@ -1770,7 +1771,7 @@ async def execute_encode_with_fallback(
     hw_fallback_used = False
     _watchdog_killed = (
         getattr(encode, "_killed_by_watchdog", False) is True
-        or getattr(encode, "_stall_action", None) == "retry"
+        or getattr(encode, "_stall_action", None) in ("retry", "skip")
     )
     if (
         encode.process
@@ -1826,7 +1827,7 @@ async def execute_encode_with_fallback(
     oom_fallback_used = False
     _watchdog_killed = (
         getattr(encode, "_killed_by_watchdog", False) is True
-        or getattr(encode, "_stall_action", None) == "retry"
+        or getattr(encode, "_stall_action", None) in ("retry", "skip")
     )
     if (
         encode.process
@@ -2877,7 +2878,15 @@ async def thing():
             if encode.process.returncode != 0:
                 # Classify the FFmpeg error for diagnostics
                 stderr_text = encode.get_stderr_text() if hasattr(encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
-                err_type, err_detail = _classify_stderr(stderr_text)
+                _stall_act = getattr(encode, "_stall_action", None)
+                err_type, err_detail = _classify_stderr(
+                    stderr_text,
+                    returncode=encode.process.returncode,
+                    is_cancelled=(getattr(encode, "is_cancelled", False) is True),
+                    killed_by_watchdog=(getattr(encode, "_killed_by_watchdog", False) is True),
+                    stall_action=_stall_act if isinstance(_stall_act, str) else None,
+                    shutting_down=bool(getattr(_bot, "shutting_down", False)),
+                )
                 LOGS.error(
                     f"[thing] ENCODE FAILED | rc={encode.process.returncode} | "
                     f"type={err_type} | detail={err_detail} | "
@@ -3037,7 +3046,15 @@ async def thing():
                 )
             if encode.process.returncode != 0:
                 mux_stderr_text = encode.get_stderr_text() if hasattr(encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
-                mux_err_type, mux_err_detail = _classify_stderr(mux_stderr_text)
+                _mux_stall_act = getattr(encode, "_stall_action", None)
+                mux_err_type, mux_err_detail = _classify_stderr(
+                    mux_stderr_text,
+                    returncode=encode.process.returncode,
+                    is_cancelled=(getattr(encode, "is_cancelled", False) is True),
+                    killed_by_watchdog=(getattr(encode, "_killed_by_watchdog", False) is True),
+                    stall_action=_mux_stall_act if isinstance(_mux_stall_act, str) else None,
+                    shutting_down=bool(getattr(_bot, "shutting_down", False)),
+                )
                 LOGS.error(
                     f"[thing] MUX FAILED | rc={encode.process.returncode} | "
                     f"type={mux_err_type} | detail={mux_err_detail} | "
@@ -4500,6 +4517,11 @@ async def thing():
                     await _maybe_send_quiet_milestone_digest(_digest_chat)
                 else:
                     await _maybe_send_quiet_digest(_digest_chat)
+        if queue_id is not None or download_ready or encode is not None:
+            try:
+                gc.collect()
+            except Exception:
+                pass
         if not getattr(_bot, "shutting_down", False):
             _base_sleep = 5.0 if tg_gate.is_flooded() else (0.0 if handed_off_to_pipeline else 1.0)
             _cooldown_s = float(

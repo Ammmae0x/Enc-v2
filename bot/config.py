@@ -17,6 +17,15 @@ import traceback
 from decouple import config
 
 
+def is_railway_environment() -> bool:
+    """Return True when running inside a Railway deployment container."""
+    return bool(
+        (os.environ.get("RAILWAY_ENVIRONMENT") or "").strip()
+        or (os.environ.get("RAILWAY_PROJECT_ID") or "").strip()
+        or (os.environ.get("RAILWAY_SERVICE_ID") or "").strip()
+    )
+
+
 class Config:
     def __init__(self):
         try:
@@ -351,16 +360,18 @@ class Config:
                 self.STALL_TIMEOUT_SEC = max(0, int(config("STALL_TIMEOUT_SEC", default=300)))
             except (ValueError, TypeError):
                 self.STALL_TIMEOUT_SEC = 300
+            self.IS_RAILWAY = is_railway_environment()
+            _default_cooldown = 15.0 if self.IS_RAILWAY else 0.0
             try:
-                self.FFMPEG_NICE = max(0, min(19, int(config("FFMPEG_NICE", default=10))))
+                self.FFMPEG_NICE = max(0, min(19, int(config("FFMPEG_NICE", default=15))))
             except (ValueError, TypeError):
-                self.FFMPEG_NICE = 10
+                self.FFMPEG_NICE = 15
             try:
                 self.INTER_JOB_COOLDOWN_SEC = max(
-                    0.0, min(300.0, float(config("INTER_JOB_COOLDOWN_SEC", default=0.0)))
+                    0.0, min(300.0, float(config("INTER_JOB_COOLDOWN_SEC", default=_default_cooldown)))
                 )
             except (ValueError, TypeError):
-                self.INTER_JOB_COOLDOWN_SEC = 0.0
+                self.INTER_JOB_COOLDOWN_SEC = _default_cooldown
 
             # Validation & Diagnostics
             if "turbo" in self.UPLOAD_TARGETS and not self.TURBO_API_KEY:
@@ -446,6 +457,8 @@ class Runtime_Config:
         self.smart_remux = False
         self.sqs = False
         self.stall_timeout_sec = 300
+        self.ffmpeg_nice = 15
+        self.inter_job_cooldown_sec = 0.0
         self.started = False
         self.temp_only_in_group = False
         self.temp_users = []
@@ -454,6 +467,7 @@ class Runtime_Config:
 
 
 conf = Config()
+IS_RAILWAY = conf.IS_RAILWAY
 _bot = Runtime_Config()
 _bot.auto_sample = getattr(conf, "AUTO_SAMPLE", False)
 _bot.auto_sheet = getattr(conf, "AUTO_SHEET", False)
@@ -467,7 +481,7 @@ _bot.quiet_dashboard = getattr(conf, "QUIET_DASHBOARD", True)
 _bot.bloat_guard = getattr(conf, "BLOAT_GUARD", False)
 _bot.max_output_ratio = getattr(conf, "MAX_OUTPUT_RATIO", 0.98)
 _bot.stall_timeout_sec = getattr(conf, "STALL_TIMEOUT_SEC", 300)
-_bot.ffmpeg_nice = getattr(conf, "FFMPEG_NICE", 10)
+_bot.ffmpeg_nice = getattr(conf, "FFMPEG_NICE", 15)
 _bot.inter_job_cooldown_sec = getattr(conf, "INTER_JOB_COOLDOWN_SEC", 0.0)
 _bot.hdr_mode = getattr(conf, "HDR_MODE", "auto")
 _bot.auto_crop = getattr(conf, "AUTO_CROP", False)

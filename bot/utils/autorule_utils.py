@@ -861,21 +861,26 @@ def apply_autorule_actions_to_meta(
 
 
 def extract_forward_chat_id(message: Any) -> Optional[int]:
-    """Extract `forward_from_chat.id` cleanly across Pyrogram, wzgram, and Telethon messages."""
+    """Extract forwarded source chat ID cleanly across Pyrogram, wzgram, and Telethon messages."""
     if message is None:
         return None
-    # Pyrogram / wzgram: message.forward_from_chat.id
-    ffc = getattr(message, "forward_from_chat", None)
-    if ffc is not None:
-        cid = getattr(ffc, "id", None)
-        if isinstance(cid, int) and not isinstance(cid, bool):
-            return cid
-    # Pyrogram v2.1+ / Bot API 7: message.forward_origin.chat.id / sender_chat.id
+    # Pyrogram v2.1+ / wzgram / Bot API 7: prefer `forward_origin` before deprecated `forward_from_chat`
     forig = getattr(message, "forward_origin", None)
     if forig is not None:
         for attr in ("chat", "sender_chat"):
             obj = getattr(forig, attr, None)
             cid = getattr(obj, "id", None) if obj is not None else None
+            if isinstance(cid, int) and not isinstance(cid, bool):
+                return cid
+    # Fall back to legacy `forward_from_chat` only when it is not a deprecated Pyrogram/wzgram property
+    # wrapping `forward_origin` (which emits a warning on every access).
+    is_deprecated_prop = isinstance(
+        getattr(type(message), "forward_from_chat", None), property
+    ) and hasattr(message, "forward_origin")
+    if not is_deprecated_prop:
+        ffc = getattr(message, "forward_from_chat", None)
+        if ffc is not None:
+            cid = getattr(ffc, "id", None)
             if isinstance(cid, int) and not isinstance(cid, bool):
                 return cid
     # Telethon: message.forward.chat_id or message.fwd_from.from_id

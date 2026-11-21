@@ -547,30 +547,40 @@ def clean_inactive_workspace_dirs(
 ) -> tuple[int, int]:
     """Clean workspace folders (`downloads/`, `encode/`) when no active job is running.
 
-    Preserves files referenced by valid `.job_journal.json` checkpoints when `preserve_journal=True`.
+    Preserves files referenced by valid `.job_journal.json` checkpoints when `preserve_journal=True`,
+    as well as live Stage 3 paths (`upload_pipeline.active_paths()`) and active `downloads/ss_*` dirs.
     """
     protected: set[str] = set()
-    if preserve_journal:
-        try:
-            from bot.config import _bot
-            from bot.utils.journal_utils import get_protected_journal_paths
+    pipeline_active = False
+    try:
+        from bot.utils.queue_utils import get_protected_runtime_paths, is_any_stage_active
 
-            q_keys = list(getattr(_bot, "queue", {}).keys()) if getattr(_bot, "queue", None) else None
-            protected = get_protected_journal_paths(valid_queue_ids=q_keys)
-        except Exception:
-            protected = set()
+        protected = get_protected_runtime_paths(include_journal=preserve_journal)
+        pipeline_active = is_any_stage_active()
+    except Exception:
+        protected = set()
+        pipeline_active = False
 
     removed = 0
     reclaimed = 0
     for folder in dirs:
         if not os.path.isdir(folder):
             continue
+        is_downloads_dir = os.path.basename(os.path.normpath(folder)) == "downloads"
         try:
             with os.scandir(folder) as it:
                 for entry in it:
+                    if (
+                        pipeline_active
+                        and is_downloads_dir
+                        and entry.name.startswith("ss_")
+                        and entry.is_dir(follow_symlinks=False)
+                    ):
+                        continue
                     try:
                         ep = os.path.normcase(os.path.realpath(entry.path))
-                        if ep in protected:
+                        ea = os.path.normcase(os.path.abspath(entry.path))
+                        if ep in protected or ea in protected:
                             continue
                     except OSError:
                         pass

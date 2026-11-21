@@ -2384,6 +2384,10 @@ async def edit_queue(event, args, client):
             if idx >= len(queue):
                 return await event.reply("`Kindly pass a valid queue number.`")
             key = list(queue.keys())[idx]
+            from bot.utils.queue_utils import get_protected_qids, is_any_stage_active
+
+            if key in get_protected_qids(queue) or (idx == 0 and is_any_stage_active()):
+                return await event.reply("`Cannot edit an active or in-flight queue item.`")
             file_name, s_msg, v_f_m = list(queue.values())[idx]
             if not (user_is_owner(user) or user == s_msg[0]):
                 return await event.reply("`This item wasn't added to queue by you.`")
@@ -2913,11 +2917,16 @@ async def _execute_bulk_queue_action(
 
         in_flight_uploads = _get_in_flight_upload_qids()
         try:
-            matches = match_queue_items(items, meta_map, expr, active_id=active_id, include_active=False)
+            matches = match_queue_items(
+                items,
+                meta_map,
+                expr,
+                active_id=active_id,
+                in_flight_qids=in_flight_uploads,
+                include_active=False,
+            )
         except ValueError as exc:
             return False, f"<b>⚠️ Invalid filter:</b> <code>{html_escape(str(exc))}</code>", 0
-        if in_flight_uploads:
-            matches = [m for m in matches if m[1] not in in_flight_uploads]
 
         if actor_id is not None and not user_is_owner(actor_id):
             matches = [
@@ -3091,8 +3100,16 @@ async def qfilter_cmd(event, args, client=None):
         meta_snap = copy.deepcopy(dict(getattr(_bot, "queue_meta", None) or {}))
 
     active_id = getattr(einfo, "queue_id", None)
+    in_flight = _get_in_flight_upload_qids()
     try:
-        matches = match_queue_items(items, meta_snap, expr, active_id=active_id, include_active=False)
+        matches = match_queue_items(
+            items,
+            meta_snap,
+            expr,
+            active_id=active_id,
+            in_flight_qids=in_flight,
+            include_active=False,
+        )
     except ValueError as exc:
         return await reply_message(
             event,
@@ -3244,7 +3261,7 @@ async def qbulk_cmd(event, args, client=None):
 
 async def qundo_cmd(event, args, client=None):
     """Revert the last `/qbulk` (or `/qfilter` bulk) mutation within 10 minutes (`/qundo`)."""
-    from bot.utils.queue_query import pop_queue_undo_snapshot
+    from bot.utils.queue_query import get_completed_qids_since_snapshot, pop_queue_undo_snapshot
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
     user = event.sender_id
@@ -3287,10 +3304,12 @@ async def qundo_cmd(event, args, client=None):
 
         snap_items = snap.get("queue_items") or []
         snap_meta = snap.get("queue_meta") or {}
-        # Drop the original index 0 from snapshot if we already preserved a live active slot
+        completed_since = get_completed_qids_since_snapshot(snap)
+        # Drop the original index 0 from snapshot if we already preserved a live active slot,
+        # and never resurrect jobs that completed/skipped after the snapshot was taken.
         snap_pending = [
             (k, v) for idx, (k, v) in enumerate(snap_items)
-            if (idx > 0 or not pinned) and k not in pinned_keys
+            if (idx > 0 or not pinned) and k not in pinned_keys and k not in completed_since
         ]
         rebuilt = pinned + snap_pending
         queue.clear()

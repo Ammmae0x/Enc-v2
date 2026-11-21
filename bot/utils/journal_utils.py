@@ -164,8 +164,11 @@ def load_valid_checkpoint(
     tpl_ok = (not template_hash) or (not entry.get("template_hash")) or (entry.get("template_hash") == template_hash)
 
     if stage in ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO"):
-        if out_ok and dl_ok and tpl_ok:
-            return dict(entry)
+        if out_ok and tpl_ok:
+            res = dict(entry)
+            if not dl_ok:
+                res["dl_missing"] = True
+            return res
         # If template changed or output missing, gracefully downgrade to DOWNLOADED if dl still valid
         if dl_ok:
             downgraded = dict(entry)

@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 import os
 from os.path import split as path_split
@@ -625,7 +626,8 @@ async def _build_effective_job_caption(
     preset_name: Optional[str],
     nani: str,
     smart_remuxed: bool,
-) -> tuple[str, Optional[dict[str, str]], str]:
+    return_out_profile: bool = False,
+) -> tuple[Any, ...]:
     """Build upload caption via `/capfmt` template when configured, else legacy `custcap()`."""
     cap_tmpl = str(getattr(_bot, "caption_template", "") or "").strip()
     if not cap_tmpl:
@@ -640,6 +642,8 @@ async def _build_effective_job_caption(
             p_file=param_file,
             **parse_extra,
         )
+        if return_out_profile:
+            return pcap, None, "", None
         return pcap, None, ""
 
     from bot.utils.bot_utils import crc32 as _calc_crc32
@@ -687,6 +691,8 @@ async def _build_effective_job_caption(
     )
     _bot.last_caption_context = dict(cap_ctx)
     rendered = render_caption_template(cap_tmpl, cap_ctx)
+    if return_out_profile:
+        return rendered, cap_ctx, cap_tmpl, out_prof
     return rendered, cap_ctx, cap_tmpl
 
 
@@ -901,6 +907,12 @@ def skip(queue_id, force=False, *, touch_ejob: bool = True):
         from bot.workers.handlers.queue import remove_active_queue_uid
 
         remove_active_queue_uid(queue_id, popped_uid)
+    except Exception:
+        pass
+    try:
+        from bot.utils.queue_query import record_completed_qid
+
+        record_completed_qid(queue_id)
     except Exception:
         pass
     _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
@@ -1424,28 +1436,90 @@ async def _prepare_retry_state(
     dl: str | None,
     self_cached: bool,
     using_cached_self: bool,
+    used_prefetch: bool = False,
 ) -> tuple[bool, bool]:
     """Determine whether ejob state & downloaded input should survive a transient retry."""
     if ejob.pending() is None:
         if getattr(ejob, "prev_dl_client", None) is download:
             ejob.prev_dl_client = None
         return False, False
-    reusable_dl = (
-        download is not None
-        and download_ready
+    reusable_dl = bool(
+        download_ready
         and dl
         and file_exists(dl)
-        and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
-        and not getattr(download, "download_error", None)
-        and not getattr(download, "is_cancelled", False)
+        and (
+            (
+                download is not None
+                and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
+                and not getattr(download, "download_error", None)
+                and not getattr(download, "is_cancelled", False)
+            )
+            or used_prefetch
+        )
     )
     if reusable_dl:
-        ejob.prev_dl_client = download
+        if download is not None:
+            ejob.prev_dl_client = download
         await cache_dl(cached=True, active_queue_id=queue_id)
         return True, True
-    if getattr(ejob, "prev_dl_client", None) is download:
+    if download is not None and getattr(ejob, "prev_dl_client", None) is download:
         ejob.prev_dl_client = None
     return True, False
+
+
+def _disambiguate_protected_out_path(
+    out_path: str,
+    *,
+    queue_id: Any,
+    upload_pipeline: Any = None,
+) -> str:
+    """Return a non-colliding output path if `out_path` conflicts with another job's
+    preserved journal checkpoint or an active Stage 3 upload path.
+    """
+    if not out_path:
+        return out_path
+    protected: set[str] = set()
+    try:
+        from bot.utils.journal_utils import get_protected_journal_paths
+
+        other_qids = [k for k in get_queue() if k != queue_id]
+        protected.update(get_protected_journal_paths(valid_queue_ids=other_qids))
+    except Exception:
+        pass
+    if upload_pipeline is not None:
+        try:
+            protected.update(upload_pipeline.active_paths())
+        except Exception:
+            pass
+    if not protected:
+        return out_path
+
+    def _is_protected(path_str: str) -> bool:
+        try:
+            norm_real = os.path.normcase(os.path.realpath(path_str))
+        except OSError:
+            norm_real = ""
+        try:
+            norm_abs = os.path.normcase(os.path.abspath(str(path_str)))
+        except OSError:
+            norm_abs = str(path_str)
+        return (bool(norm_real) and norm_real in protected) or (norm_abs in protected)
+
+    if not _is_protected(out_path):
+        return out_path
+
+    stem, ext = split_ext(out_path)
+    short_hash = hashlib.sha1(f"{queue_id}:{out_path}".encode("utf-8", errors="ignore")).hexdigest()[:6]
+    cand = f"{stem}_{short_hash}{ext}"
+    attempt = 0
+    while _is_protected(cand) or os.path.exists(cand):
+        attempt += 1
+        cand = f"{stem}_{short_hash}_{attempt}{ext}"
+    LOGS.warning(
+        f"[thing] Output path collides with protected checkpoint/active Stage 3 path; "
+        f"disambiguating {out_path} -> {cand}"
+    )
+    return cand
 
 
 async def execute_encode_with_fallback(
@@ -1828,7 +1902,10 @@ async def thing():
             target_m_id = extract_message_id(msg_p, fallback=source_msg_id)
         else:
             target_c_id = extract_chat_id(message, fallback=chat_id)
-            target_m_id = extract_message_id(message, fallback=source_msg_id)
+            if isinstance(msg_id, str) and msg_id.strip():
+                target_m_id = msg_id.strip()
+            else:
+                target_m_id = extract_message_id(message, fallback=source_msg_id)
 
         # If chat ID or message ID genuinely cannot be resolved, fail the job once with clear diagnostic
         if target_c_id is None or target_m_id is None:
@@ -1919,15 +1996,25 @@ async def thing():
                     if m[1].split()[0].lower() == "select.":
                         einfo.select = int(m[1].split()[1])
 
-            if _ckpt and _ckpt.get("dl_path") and file_exists(_ckpt["dl_path"]):
-                dl = _ckpt["dl_path"]
+            _POST_ENC_RESUME_STAGES = ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
+            _ckpt_stage = str((_ckpt or {}).get("stage") or "").upper()
+            _ckpt_has_dl = bool(_ckpt and _ckpt.get("dl_path") and file_exists(_ckpt["dl_path"]))
+            _ckpt_has_out = bool(
+                _ckpt
+                and _ckpt_stage in _POST_ENC_RESUME_STAGES
+                and _ckpt.get("out_path")
+                and file_exists(_ckpt["out_path"])
+            )
+            if _ckpt and (_ckpt_has_dl or _ckpt_has_out):
+                if _ckpt.get("dl_path"):
+                    dl = _ckpt["dl_path"]
                 resumed_stage = _ckpt.get("stage")
                 resumed_out_path = _ckpt.get("out_path")
                 _ckpt_uploaded_targets = {
                     str(t).lower() for t in (_ckpt.get("uploaded_targets") or []) if t
                 }
                 _prev_dl = getattr(ejob, "prev_dl_client", None)
-                if _prev_dl is not None:
+                if _prev_dl is not None and _ckpt_has_dl:
                     download = _prev_dl
                     try:
                         _prev_p = getattr(_prev_dl, "path", None)
@@ -1939,7 +2026,8 @@ async def thing():
                 download_ready = True
                 sdt = time.time()
                 LOGS.info(
-                    f"[journal] Resuming queue_id={queue_id} from {resumed_stage} checkpoint (dl={dl})"
+                    f"[journal] Resuming queue_id={queue_id} from {resumed_stage} checkpoint "
+                    f"(dl={dl}, dl_present={_ckpt_has_dl})"
                 )
                 if msg_p:
                     try:
@@ -2170,8 +2258,17 @@ async def thing():
         einfo.current = file_name
         einfo._current = name
 
-        # Validate input file before expensive encode
-        is_valid, val_err = await validate_input_file(dl)
+        _resumed_post_encode_no_dl = bool(
+            resumed_stage in _POST_ENC_STAGES
+            and resumed_out_path
+            and file_exists(resumed_out_path)
+            and (not dl or not file_exists(dl))
+        )
+        if _resumed_post_encode_no_dl:
+            is_valid, val_err = True, None
+        else:
+            # Validate input file before expensive encode
+            is_valid, val_err = await validate_input_file(dl)
         if not is_valid:
             LOGS.error(f"[thing] Input validation failed: {val_err}")
             try:
@@ -2210,7 +2307,10 @@ async def thing():
             return
 
         # Capture input duration for output validation later
-        input_duration = await get_file_duration(dl)
+        if _resumed_post_encode_no_dl:
+            input_duration = 0.0
+        else:
+            input_duration = await get_file_duration(dl)
         _dup_info = detect_already_encoded_duplicate(
             name,
             size_of(dl) if file_exists(dl) else 0,
@@ -2318,6 +2418,14 @@ async def thing():
                     target_size_note = f"🎯 {_ts_note}"
                 except Exception as _ts_exc:
                     LOGS.warning(f"[target_size] Probe failed (falling back to template CRF): {_ts_exc}")
+
+            _safe_out = _disambiguate_protected_out_path(
+                out, queue_id=queue_id, upload_pipeline=upload_pipeline
+            )
+            if _safe_out != out:
+                out = _safe_out
+                file_name = path_split(out)[1]
+                einfo.current = file_name
 
             cmd = _build_ffmpeg_exec(ffmpeg_tmpl, dl, out, ep_info=_ep_meta, metadata=_file_meta)
             map_override = peek_effective_job_map(queue_id)
@@ -2642,6 +2750,13 @@ async def thing():
             )
             file_name = _resolve_effective_parse_name(file_name, nani, direct_override=n)
             out = safe_join_under(_dir, file_name)
+            _safe_mux_out = _disambiguate_protected_out_path(
+                out, queue_id=queue_id, upload_pipeline=upload_pipeline
+            )
+            if _safe_mux_out != out:
+                out = _safe_mux_out
+                file_name = path_split(out)[1]
+                einfo.current = file_name
             smt = time.time()
             mux_tmpl, _mux_ep, _mux_meta = await another(
                 mux_args, title, epi, sn, metadata_name, o_out, keep_placeholders=True
@@ -2827,11 +2942,17 @@ async def thing():
                     keep_job_map = True
                     keep_ejob_state = True
                     keep_cached_download = bool(
-                        download
-                        and download_ready
+                        download_ready
                         and dl
                         and file_exists(dl)
-                        and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
+                        and (
+                            (
+                                download is not None
+                                and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
+                            )
+                            or used_prefetch
+                            or resumed_stage is not None
+                        )
                     )
                     if keep_cached_download:
                         await cache_dl(cached=True, active_queue_id=queue_id)
@@ -2845,9 +2966,9 @@ async def thing():
 
         sut = time.time()
         fname = path_split(out)[1]
-        _cap_in_bytes = size_of(dl) if (dl and file_exists(dl)) else 0
+        _cap_in_bytes = size_of(dl) if (dl and file_exists(dl)) else int((_ckpt or {}).get("dl_size") or 0)
         _cap_out_bytes = size_of(out) if (out and file_exists(out)) else 0
-        pcap, _cap_ctx, _cap_tmpl = await _build_effective_job_caption(
+        pcap, _cap_ctx, _cap_tmpl, _cap_out_profile = await _build_effective_job_caption(
             name=name,
             fname=fname,
             out=out,
@@ -2867,6 +2988,7 @@ async def thing():
             preset_name=_job_preset_name,
             nani=nani,
             smart_remuxed=bool(smart_remuxed),
+            return_out_profile=True,
         )
 
         # --- Stage 3 Overlapped Producer-Consumer Pipeline Handoff (opt-in, single-pass) ---
@@ -2903,7 +3025,7 @@ async def thing():
             _pipe_log_enc_id = (
                 f"{_op_cid_p}:{_op_mid_p}" if (_op_cid_p is not None and _op_mid_p is not None) else None
             )
-            _org_sz_snap = size_of(dl) if (dl and file_exists(dl)) else 0
+            _org_sz_snap = size_of(dl) if (dl and file_exists(dl)) else int((_ckpt or {}).get("dl_size") or 0)
             _out_sz_snap = size_of(out) if (out and file_exists(out)) else 0
             _rec_h_snap = int(
                 (_src_meta or {}).get("height")
@@ -2991,6 +3113,7 @@ async def thing():
                 dup_info=_dup_info if isinstance(_dup_info, dict) else None,
                 rec_height=_rec_h_snap,
                 rec_uid=_rec_uid_snap,
+                out_profile=_cap_out_profile if isinstance(_cap_out_profile, dict) else None,
             )
 
             if msg_p and upload_pipeline.is_active:
@@ -3186,8 +3309,16 @@ async def thing():
                     pass
                 keep_job_map = True
                 keep_ejob_state, keep_cached_download = await _prepare_retry_state(
-                    queue_id, download, download_ready, dl, self_cached, using_cached_self
+                    queue_id,
+                    download,
+                    download_ready,
+                    dl,
+                    self_cached,
+                    using_cached_self,
+                    used_prefetch=used_prefetch,
                 )
+                if keep_journal_ckpt:
+                    keep_cached_download = True
                 await save2db()
                 await save2db("batches")
                 return
@@ -3253,10 +3384,10 @@ async def thing():
                     except Exception:
                         pass
 
-        org_s = size_of(dl)
-        out_s = size_of(out)
-        pe = 100 - ((out_s / org_s) * 100)
-        per = str(f"{pe:.2f}") + "%"
+        org_s = size_of(dl) if (dl and file_exists(dl)) else int((_ckpt or {}).get("dl_size") or 0)
+        out_s = size_of(out) if (out and file_exists(out)) else 0
+        pe = (100 - ((out_s / org_s) * 100)) if org_s > 0 else 0.0
+        per = f"{pe:.2f}%"
         mux_msg = f"Muxed in {mtime}\n" if mux_args else ""
         oom_fallback_used = bool(getattr(encode, "_oom_fallback_used", False))
         detail_notes: list[str] = []
@@ -3321,8 +3452,13 @@ async def thing():
         _record_quiet_job_outcome(ok=True, saved_bytes=max(0, org_s - out_s))
 
         text = str()
-        _out_profile = None
-        mi = ejob.sminfo = await info(dl) if not ejob.sminfo else ejob.sminfo
+        _out_profile = dict(_cap_out_profile) if isinstance(_cap_out_profile, dict) else None
+        if ejob.sminfo:
+            mi = ejob.sminfo
+        elif dl and file_exists(dl):
+            mi = ejob.sminfo = await info(dl)
+        else:
+            mi = None
         forward_task = None
         if up:
             try:
@@ -3578,12 +3714,13 @@ async def thing():
             if file_exists(out) and not quiet_mode:
                 want_sample = bool(getattr(_bot, "auto_sample", conf.AUTO_SAMPLE))
                 want_sheet = bool(getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False)))
-                try:
-                    from bot.utils.media_profile import probe_media_profile
+                if _out_profile is None:
+                    try:
+                        from bot.utils.media_profile import probe_media_profile
 
-                    _out_profile = await asyncio.wait_for(probe_media_profile(out, timeout=20.0), timeout=25.0)
-                except Exception:
-                    _out_profile = None
+                        _out_profile = await asyncio.wait_for(probe_media_profile(out, timeout=20.0), timeout=25.0)
+                    except Exception:
+                        _out_profile = None
                 try:
                     if want_sheet:
                         # Extract 16 clean raw frames ONCE and share between Gallery (10 stamped) & Sheet (16)!
@@ -3716,12 +3853,14 @@ async def thing():
         except Exception as _diff_exc:
             LOGS.debug(f"[diff] Diff card generation skipped: {_diff_exc}")
 
-        stats_html = (
-            f"<b>✅ Encode Complete</b>\n"
-            f"<code>{html_escape(path_split(out)[1] if out else name)}</code>\n\n"
-            f"<b>📦 Original:</b> <code>{html_escape(hbs(org_s))}</code> → "
-            f"<b>Encoded:</b> <code>{html_escape(hbs(out_s))}</code> (<code>{html_escape(per)}</code> saved)\n"
-            f"{expandable_quote(phase_lines)}"
+        from bot.workers.auto.pipeline import build_encode_stats_html
+
+        stats_html = build_encode_stats_html(
+            path_split(out)[1] if out else name,
+            org_s,
+            out_s,
+            per,
+            phase_lines,
         )
 
         _mi_parts = []
@@ -3823,6 +3962,7 @@ async def thing():
                         download is not None
                         and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
                     )
+                    or used_prefetch
                     or resumed_stage is not None
                 )
             )
@@ -3968,7 +4108,13 @@ async def thing():
                         pass
                 keep_job_map = True
                 keep_ejob_state, keep_cached_download = await _prepare_retry_state(
-                    _q_id, download, download_ready, dl, self_cached, using_cached_self
+                    _q_id,
+                    download,
+                    download_ready,
+                    dl,
+                    self_cached,
+                    using_cached_self,
+                    used_prefetch=used_prefetch,
                 )
                 try:
                     if _e_id:
@@ -4050,6 +4196,8 @@ async def thing():
             except (asyncio.CancelledError, Exception):
                 pass
         einfo.reset()
+        if keep_journal_ckpt:
+            keep_cached_download = True
         if not keep_cached_download:
             if download:
                 if conf.COMP_MODE and not download_unregistered:

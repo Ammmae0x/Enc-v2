@@ -8,7 +8,7 @@ import re
 import secrets
 import shlex
 import time
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 _SIZE_RE = re.compile(
     r"^size\s*(>=|<=|>|<|=)\s*(\d+(?:\.\d+)?)\s*([kmgt]?i?b?)?$",
@@ -53,6 +53,9 @@ _UNDO_SNAPSHOT: Optional[dict[str, Any]] = None
 _QFILTER_TOKENS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
 _QFILTER_TOKEN_CAP = 128
 _QFILTER_TOKEN_TTL = 1800.0
+_COMPLETED_QIDS: "OrderedDict[Any, int]" = OrderedDict()
+_COMPLETED_QID_CAP = 2048
+_LEDGER_SEQ: int = 0
 
 
 def parse_size_bytes(raw_num: str, unit: str = "") -> int:
@@ -207,21 +210,43 @@ def match_queue_items(
     expr: str,
     *,
     active_id: Any = None,
+    in_flight_qids: Optional[Iterable[Any]] = None,
     include_active: bool = False,
 ) -> list[tuple[int, Any, Any]]:
     """Return `[(queue_index, key, entry), ...]` matching all clauses in `expr`."""
     clauses = parse_queue_filter(expr)
     m_map = meta_map if isinstance(meta_map, dict) else {}
+    in_flight_set = set(in_flight_qids) if in_flight_qids else set()
     matched: list[tuple[int, Any, Any]] = []
     for idx, (key, entry) in enumerate(items):
         if not include_active:
-            if idx == 0 or (active_id is not None and key == active_id):
+            if idx == 0 or (active_id is not None and key == active_id) or key in in_flight_set:
                 continue
         fname = str(entry[0]) if isinstance(entry, (list, tuple)) and entry else ""
         meta = m_map.get(key) if isinstance(m_map.get(key), dict) else {}
         if all(_item_matches_clause(idx, fname, meta, c) for c in clauses):
             matched.append((idx, key, entry))
     return matched
+
+
+def record_completed_qid(qid: Any) -> None:
+    """Record a completed/skipped queue ID in the bounded monotonic completion ledger."""
+    global _LEDGER_SEQ
+    if qid is None:
+        return
+    _LEDGER_SEQ += 1
+    _COMPLETED_QIDS[qid] = _LEDGER_SEQ
+    _COMPLETED_QIDS.move_to_end(qid)
+    while len(_COMPLETED_QIDS) > _COMPLETED_QID_CAP:
+        _COMPLETED_QIDS.popitem(last=False)
+
+
+def get_completed_qids_since_snapshot(snap: Optional[dict[str, Any]]) -> set[Any]:
+    """Return queue IDs completed/skipped strictly after `snap` was recorded."""
+    if not isinstance(snap, dict):
+        return set()
+    snap_seq = int(snap.get("seq") or 0)
+    return {k for k, done_seq in _COMPLETED_QIDS.items() if done_seq > snap_seq}
 
 
 def save_queue_undo_snapshot(
@@ -232,10 +257,12 @@ def save_queue_undo_snapshot(
     now: Optional[float] = None,
 ) -> dict[str, Any]:
     """Store a single 10-minute undo snapshot before a destructive/bulk queue mutation."""
-    global _UNDO_SNAPSHOT
+    global _UNDO_SNAPSHOT, _LEDGER_SEQ
     ts = time.time() if now is None else float(now)
+    _LEDGER_SEQ += 1
     snap = {
         "ts": ts,
+        "seq": _LEDGER_SEQ,
         "label": str(label or "bulk operation"),
         "queue_items": copy.deepcopy(list((queue or {}).items())),
         "queue_meta": copy.deepcopy(dict(queue_meta or {})),
@@ -273,6 +300,7 @@ def pop_queue_undo_snapshot(
 def clear_queue_undo_snapshot() -> None:
     global _UNDO_SNAPSHOT
     _UNDO_SNAPSHOT = None
+    _COMPLETED_QIDS.clear()
 
 
 def register_qfilter_token(expr: str, user_id: Any) -> str:

@@ -1295,10 +1295,10 @@ async def handle_history_stats_callback(client, query):
 
 
 def _has_active_encode() -> bool:
-    """Return True when an encode job is actively executing."""
-    from bot.workers.encoders.encode import get_all_active_encoders
+    """Return True when a Stage 2 encode or Stage 3 upload job is actively executing."""
+    from bot.utils.queue_utils import is_any_stage_active
 
-    return bool(getattr(ejob, "busy", False) or get_all_active_encoders())
+    return is_any_stage_active()
 
 
 def _build_disk_view(note: str | None = None) -> tuple[str, list[list[Any]]]:

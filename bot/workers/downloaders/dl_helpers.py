@@ -32,6 +32,8 @@ _cache_stage_path: str | None = None
 _cache_target_qid = None
 _self_cached_qid = None
 _cache_run_token: str | None = None
+_last_dl_heartbeat_seq: int = 0
+_prefetch_heartbeats: dict[object, int] = {}
 _last_progress_edit: float = 0.0
 _progress_editing: bool = False
 _last_message_edits: dict = {}
@@ -427,6 +429,37 @@ def clear_self_cache(target_qid=None) -> None:
             _bot.cached = False
 
 
+def record_download_heartbeat(target_qid=None, stage_path: str | None = None) -> int:
+    """Update monotonic download progress heartbeat for stall detection when .temp is pre-truncated."""
+    global _last_dl_heartbeat_seq
+    _last_dl_heartbeat_seq += 1
+    seq = _last_dl_heartbeat_seq
+    if target_qid is not None:
+        _prefetch_heartbeats[target_qid] = seq
+    if stage_path:
+        _prefetch_heartbeats[stage_path] = seq
+    return seq
+
+
+def get_download_heartbeat(target_qid=None, stage_path: str | None = None) -> int:
+    """Return latest monotonic download heartbeat sequence for the given prefetch or global download."""
+    specific = 0
+    found_specific = False
+    if target_qid is not None and target_qid in _prefetch_heartbeats:
+        specific = max(specific, _prefetch_heartbeats[target_qid])
+        found_specific = True
+    if stage_path and stage_path in _prefetch_heartbeats:
+        specific = max(specific, _prefetch_heartbeats[stage_path])
+        found_specific = True
+    if found_specific:
+        return specific
+    return _last_dl_heartbeat_seq
+
+
+async def _prefetch_progress_cb(current, total, target_qid=None, stage_path=None):
+    record_download_heartbeat(target_qid=target_qid, stage_path=stage_path)
+
+
 async def download2(dl, file, message=None, e=None, target_qid=None, *, stage_as_ready: bool = False):
     global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token
     run_token = uuid.uuid4().hex
@@ -438,6 +471,7 @@ async def download2(dl, file, message=None, e=None, target_qid=None, *, stage_as
         stage_path = dl
     try:
         async def _run_download(my_token: str, my_stage: str, my_ready: str):
+            global _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token
             max_attempts = 2
             curr_attempt = 1
             try:
@@ -453,10 +487,13 @@ async def download2(dl, file, message=None, e=None, target_qid=None, *, stage_as
                             try:
                                 dl_t0 = time.monotonic()
                                 dl_snap = tg_gate.media_gate.snapshot_aimd_counters()
+                                record_download_heartbeat(target_qid=target_qid, stage_path=my_stage)
                                 if not message:
                                     res = await pyro.download_media(
                                         message=file,
                                         file_name=my_stage,
+                                        progress=_prefetch_progress_cb,
+                                        progress_args=(target_qid, my_stage),
                                     )
                                 else:
                                     ttt = time.time()
@@ -539,6 +576,14 @@ async def download2(dl, file, message=None, e=None, target_qid=None, *, stage_as
                 if target_qid is not None:
                     prefetch_manager.in_flight.pop(target_qid, None)
                     prefetch_manager.stage_paths.pop(target_qid, None)
+                    _prefetch_heartbeats.pop(target_qid, None)
+                if my_stage:
+                    _prefetch_heartbeats.pop(my_stage, None)
+                if _cache_run_token == my_token:
+                    _cache_target_qid = None
+                    _cache_dl_path = None
+                    _cache_stage_path = None
+                    _cache_run_token = None
 
         _cache_target_qid = target_qid
         _cache_dl_path = dl
@@ -684,8 +729,14 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
         has_ready = bool(
             active_queue_id is not None and prefetch_manager.has_ready(active_queue_id)
         )
+        running_prefetch = _cache_task is not None and not _cache_task.done()
+        legacy_target_cached = bool(
+            _bot.cached
+            and not prefetch_manager.ready
+            and _self_cached_qid is None
+        )
         has_prefetch = bool(
-            ((_cache_task is not None and not _cache_task.done()) or _bot.cached)
+            (running_prefetch or legacy_target_cached)
             and (active_queue_id is None or _cache_target_qid == active_queue_id)
         )
         return bool(has_self or has_ready or has_prefetch)
@@ -791,6 +842,7 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
 
 async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
     global _last_progress_edit, _progress_editing
+    record_download_heartbeat(_cache_target_qid, _cache_stage_path)
     if not message or tg_gate.is_flooded():
         return
     now = time.time()
@@ -863,8 +915,20 @@ async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
                         max_retries=1,
                         priority=tg_gate.PRIORITY_P3_PROGRESS if current != total else tg_gate.PRIORITY_P1_IMPORTANT,
                     )
-            except pyro_errors.FloodWait as e:
-                await tg_gate.record_flood_wait(e.value)
+            except (pyro_errors.FloodWait, getattr(pyro_errors, "FloodPremiumWait", pyro_errors.FloodWait)) as e:
+                wait_val = float(getattr(e, "value", 1) or 1)
+                msg_chat = getattr(getattr(message, "chat", None), "id", None)
+                if not isinstance(msg_chat, int):
+                    raw_cid = getattr(message, "chat_id", None)
+                    msg_chat = raw_cid if isinstance(raw_cid, int) else None
+                raw_mid = getattr(message, "id", None)
+                msg_mid = raw_mid if isinstance(raw_mid, int) else None
+                await tg_gate.record_flood_wait(
+                    wait_val,
+                    method="edit",
+                    chat_id=msg_chat,
+                    msg_id=msg_mid,
+                )
             except Exception:
                 pass
         finally:

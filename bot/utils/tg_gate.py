@@ -83,14 +83,33 @@ def _categorize_method(func: Any, method_name: Optional[str] = None) -> str:
     name = str(method_name or "").lower()
     if name in ("edit", "media_group", "send", "delete", "callback", "global", "media"):
         return name
+    if "send_media_group" in name:
+        return "media_group"
     # Media plane operations must never be gated by control-plane locks
-    if any(k in name for k in ["download_media", "upload_media", "upload_file", "reply_video", "reply_document", "save_file", "get_file"]):
+    if any(
+        k in name
+        for k in [
+            "download_media",
+            "upload_media",
+            "upload_file",
+            "reply_video",
+            "reply_document",
+            "reply_photo",
+            "reply_audio",
+            "send_document",
+            "send_video",
+            "send_file",
+            "send_photo",
+            "send_audio",
+            "send_media",
+            "save_file",
+            "get_file",
+        ]
+    ):
         return "media"
     if any(k in name for k in ["edit_text", "edit_caption", "edit_reply_markup", "edit_message", "edit"]):
         return "edit"
-    if "send_media_group" in name:
-        return "media_group"
-    if any(k in name for k in ["send_message", "send_file", "send_document", "send_video", "send_audio", "send_photo", "send", "reply", "respond", "forward", "copy"]):
+    if any(k in name for k in ["send_message", "send", "reply", "respond", "forward", "copy"]):
         return "send"
     if any(k in name for k in ["delete", "delete_messages"]):
         return "delete"
@@ -824,38 +843,95 @@ class TelegramMediaGate:
         self._interceptor_installed = False
         self._active_dl_max_waits: list[list[float]] = []
         self._registered_clients: list[Any] = []
+        self._client_getfile_caps: Dict[int, int] = {}
+        self._client_getfile_sems: Dict[int, Any] = {}
+        self._client_getfile_debts: Dict[int, int] = {}
 
         self._setup_transport_log_listener()
+
+    def _install_client_sem_debt_hook(self, client: Any, sem: Any) -> None:
+        cli_id = id(client)
+        prev_sem = self._client_getfile_sems.get(cli_id)
+        if prev_sem is not sem:
+            cur_val = getattr(sem, "_value", None)
+            self._client_getfile_sems[cli_id] = sem
+            self._client_getfile_caps[cli_id] = max(1, int(cur_val)) if isinstance(cur_val, int) else max(1, self._getfile_concurrency)
+            self._client_getfile_debts.setdefault(cli_id, 0)
+        if not getattr(sem, "_tg_gate_debt_wrapped", False) and callable(getattr(sem, "release", None)):
+            orig_release = sem.release
+            debts = self._client_getfile_debts
+
+            def _debt_aware_release():
+                debt = debts.get(cli_id, 0)
+                if debt > 0:
+                    debts[cli_id] = debt - 1
+                    return None
+                return orig_release()
+
+            try:
+                sem.release = _debt_aware_release
+                sem._tg_gate_debt_wrapped = True
+            except Exception:
+                pass
 
     def register_client(self, client: Any) -> None:
         """Register a Pyrogram/wzgram Client so live configure() updates its get_file_semaphore."""
         if client is not None and client not in self._registered_clients:
             self._registered_clients.append(client)
+            sem = getattr(client, "get_file_semaphore", None)
+            if sem is not None and isinstance(getattr(sem, "_value", None), int):
+                self._install_client_sem_debt_hook(client, sem)
 
     def _sync_client_getfile_semaphores(self, new_gf: int) -> None:
+        target_cap = max(1, int(new_gf))
         for cli in list(self._registered_clients):
             try:
                 sem = getattr(cli, "get_file_semaphore", None)
                 if sem is None:
                     continue
                 cur_val = getattr(sem, "_value", None)
-                if isinstance(cur_val, int):
-                    # Update cleanly only when semaphore is idle or raising cap
-                    if not getattr(sem, "_waiters", None):
-                        cli.get_file_semaphore = asyncio.Semaphore(new_gf)
+                if not isinstance(cur_val, int):
+                    continue
+                self._install_client_sem_debt_hook(cli, sem)
+                cli_id = id(cli)
+                cur_cap = self._client_getfile_caps.get(cli_id, max(1, cur_val))
+                diff = target_cap - cur_cap
+                if diff != 0:
+                    self._adjust_semaphore(
+                        sem,
+                        diff,
+                        "_client_getfile_unused_debt",
+                        debt_map=self._client_getfile_debts,
+                        debt_key=cli_id,
+                    )
+                    self._client_getfile_caps[cli_id] = target_cap
             except Exception:
                 pass
 
-    def _adjust_semaphore(self, sem: asyncio.Semaphore, diff: int, debt_attr: str):
+    def _adjust_semaphore(
+        self,
+        sem: asyncio.Semaphore,
+        diff: int,
+        debt_attr: str,
+        *,
+        debt_map: Optional[Dict[Any, int]] = None,
+        debt_key: Any = None,
+    ):
         """Safely resize a live semaphore without replacing it underneath waiters."""
         if diff == 0:
             return
-        debt = getattr(self, debt_attr, 0)
+        if debt_map is not None:
+            debt = int(debt_map.get(debt_key, 0) or 0)
+        else:
+            debt = getattr(self, debt_attr, 0)
         if diff > 0:
             cancel = min(debt, diff)
             debt -= cancel
             diff -= cancel
-            setattr(self, debt_attr, debt)
+            if debt_map is not None:
+                debt_map[debt_key] = debt
+            else:
+                setattr(self, debt_attr, debt)
             for _ in range(diff):
                 sem.release()
         else:
@@ -866,7 +942,11 @@ class TelegramMediaGate:
             drain = min(to_shrink, max(0, cur_val)) if not has_waiters else 0
             if drain > 0:
                 sem._value = cur_val - drain
-            setattr(self, debt_attr, debt + (to_shrink - drain))
+            new_debt = debt + (to_shrink - drain)
+            if debt_map is not None:
+                debt_map[debt_key] = new_debt
+            else:
+                setattr(self, debt_attr, new_debt)
 
     @asynccontextmanager
     async def _acquire_with_debt(self, sem: asyncio.Semaphore, debt_attr: str):
@@ -933,6 +1013,7 @@ class TelegramMediaGate:
             diff = new_dl - self._dl_concurrency
             self._dl_concurrency = new_dl
             self._adjust_semaphore(self._dl_semaphore, diff, "_dl_release_debt")
+            self._sync_client_getfile_semaphores(max(self._dl_concurrency, self._getfile_concurrency))
         if upload_concurrency is not None:
             new_ul = max(1, min(10, int(upload_concurrency)))
             diff = new_ul - self._ul_concurrency
@@ -948,7 +1029,7 @@ class TelegramMediaGate:
                 if st["effective_concurrency"] == old_gf or st["effective_concurrency"] > new_gf:
                     st["effective_concurrency"] = new_gf
             self._sync_getfile_permit_event()
-            self._sync_client_getfile_semaphores(new_gf)
+            self._sync_client_getfile_semaphores(max(self._dl_concurrency, new_gf))
         if getfile_min_interval is not None:
             old_base = self._getfile_min_interval
             new_base = max(0.0, min(2.0, float(getfile_min_interval)))
@@ -2643,14 +2724,66 @@ class TelegramGate:
                 raw = getattr(func, "_mock_name", None) or str(func or "")
             method_name = str(raw)
         cat = _categorize_method(func, method_name)
+        has_media_payload = any(
+            kwargs.get(k) is not None
+            for k in (
+                "file",
+                "document",
+                "video",
+                "photo",
+                "media",
+                "audio",
+                "animation",
+                "voice",
+                "video_note",
+                "sticker",
+            )
+        )
+        if cat == "send" and has_media_payload:
+            cat = "media"
 
         # Media plane transfers: route through bounded media semaphores (never gated by control pacer)
         if cat == "media":
             method_lower = (method_name or getattr(func, "__name__", "")).lower()
             if any(k in method_lower for k in ["download", "get_file"]):
                 return await self.media_gate.execute_download(func, *args, **kwargs)
-            elif any(k in method_lower for k in ["upload", "reply_video", "reply_document", "save_file"]):
-                return await self.media_gate.execute_upload(func, *args, **kwargs)
+            is_upload = has_media_payload or any(
+                k in method_lower
+                for k in [
+                    "upload",
+                    "reply_video",
+                    "reply_document",
+                    "reply_photo",
+                    "reply_audio",
+                    "send_document",
+                    "send_video",
+                    "send_file",
+                    "send_photo",
+                    "send_audio",
+                    "send_media",
+                    "save_file",
+                ]
+            )
+            if is_upload:
+                max_attempts = max(1, int(max_retries))
+                rpc_attempt = 0
+                while rpc_attempt < max_attempts:
+                    rpc_attempt += 1
+                    try:
+                        return await self.media_gate.execute_upload(func, *args, **kwargs)
+                    except Exception as e:
+                        if _is_floodwait_error(e):
+                            wait_sec = _extract_floodwait_seconds(e)
+                            await self.record_flood_wait(wait_sec, method="media", chat_id=chat_id, msg_id=msg_id)
+                            if not raise_on_flood:
+                                return None
+                            if (max_wait is not None and wait_sec > max_wait) or wait_sec > self._max_flood_sleep:
+                                raise
+                            if rpc_attempt < max_attempts:
+                                await asyncio.sleep(min(wait_sec, self._max_flood_sleep))
+                                continue
+                        raise
+                return None
             else:
                 pfunc = partial(func, *args, **kwargs)
                 return await pfunc()
@@ -2757,9 +2890,18 @@ class TelegramGate:
 
             if rpc_exc is not None:
                 e = rpc_exc
-                # 1. Pyrogram / wzgram FloodWait
-                if pyro_errors and isinstance(e, pyro_errors.FloodWait):
-                    wait_sec = float(e.value)
+                # 1. Pyrogram / wzgram FloodWait & FloodPremiumWait
+                pyro_flood_types = tuple(
+                    c
+                    for c in (
+                        getattr(pyro_errors, "FloodWait", None) if pyro_errors else None,
+                        getattr(pyro_errors, "FloodPremiumWait", None) if pyro_errors else None,
+                    )
+                    if c is not None
+                )
+                if pyro_flood_types and isinstance(e, pyro_flood_types):
+                    raw_wait = getattr(e, "value", None)
+                    wait_sec = float(raw_wait if raw_wait is not None else _extract_floodwait_seconds(e))
                     await self.record_flood_wait(wait_sec, method=method_name, chat_id=chat_id, msg_id=msg_id)
                     if not raise_on_flood:
                         return None

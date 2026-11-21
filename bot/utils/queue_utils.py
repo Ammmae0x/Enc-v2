@@ -1,6 +1,7 @@
 from collections import OrderedDict
 import hashlib
-from typing import Any, Optional
+import os
+from typing import Any, Iterable, Optional
 
 from telethon import events
 
@@ -75,6 +76,93 @@ def _in_flight_upload_qids() -> frozenset[Any]:
         return upload_pipeline.in_flight_qids
     except Exception:
         return frozenset()
+
+
+def is_any_stage_active() -> bool:
+    """Return True when Stage 2 (`ejob.busy` / active encoder) or Stage 3 (`upload_pipeline.is_active`) is running."""
+    try:
+        from bot.utils.bot_utils import encode_job as ejob
+
+        if getattr(ejob, "busy", False):
+            return True
+    except Exception:
+        pass
+    try:
+        from bot.workers.encoders.encode import get_all_active_encoders
+
+        if get_all_active_encoders():
+            return True
+    except Exception:
+        pass
+    try:
+        from bot.workers.auto.pipeline import upload_pipeline
+
+        if upload_pipeline.is_active:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def get_protected_qids(
+    queue: Optional[dict[Any, Any]] = None,
+    *,
+    include_slot_zero: bool = False,
+) -> set[Any]:
+    """Return queue IDs currently owned by Stage 2 (`einfo.queue_id`) or Stage 3 (`upload_pipeline.in_flight_qids`).
+
+    Also includes slot 0 of `queue` when `include_slot_zero=True` or `is_any_stage_active()` is True.
+    """
+    protected: set[Any] = set()
+    try:
+        from bot.utils.bot_utils import encode_info as einfo
+
+        active_id = getattr(einfo, "queue_id", None)
+        if active_id is not None:
+            protected.add(active_id)
+    except Exception:
+        pass
+    protected.update(_in_flight_upload_qids())
+    q_map = queue if queue is not None else getattr(_bot, "queue", None)
+    if isinstance(q_map, dict) and q_map:
+        if include_slot_zero or is_any_stage_active():
+            protected.add(next(iter(q_map.keys())))
+    return protected
+
+
+def get_protected_runtime_paths(
+    valid_queue_ids: Optional[Iterable[Any]] = None,
+    *,
+    include_journal: bool = True,
+) -> set[str]:
+    """Return normalized paths protected by active Stage 3 (`upload_pipeline.active_paths()`)
+    and valid `.job_journal.json` checkpoints (`get_protected_journal_paths()`).
+    """
+    protected: set[str] = set()
+    if include_journal:
+        try:
+            from bot.utils.journal_utils import get_protected_journal_paths
+
+            if valid_queue_ids is None:
+                q_map = getattr(_bot, "queue", None)
+                valid_queue_ids = list(q_map.keys()) if isinstance(q_map, dict) and q_map else None
+            protected.update(get_protected_journal_paths(valid_queue_ids=valid_queue_ids))
+        except Exception:
+            pass
+    try:
+        from bot.workers.auto.pipeline import upload_pipeline
+
+        for p in upload_pipeline.active_paths():
+            if not p:
+                continue
+            protected.add(p)
+            try:
+                protected.add(os.path.normcase(os.path.realpath(p)))
+            except OSError:
+                pass
+    except Exception:
+        pass
+    return protected
 
 
 def resolve_qm_token(

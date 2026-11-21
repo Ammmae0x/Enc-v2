@@ -638,16 +638,33 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                     return True
         return False
 
-    def _stage_file_size(stage_p: Optional[str]) -> int:
+    def _stage_file_stat(stage_p: Optional[str]) -> tuple[int, int]:
         if not stage_p:
-            return -1
+            return -1, -1
         for cand in (f"{stage_p}.temp", stage_p):
             try:
+                st = os.stat(cand)
                 if os.path.isfile(cand):
-                    return os.path.getsize(cand)
+                    mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000))
+                    return int(st.st_size), int(mtime_ns)
             except OSError:
                 continue
-        return -1
+        return -1, -1
+
+    def _getfile_chunks_snapshot() -> int:
+        try:
+            return int(getattr(tg_gate.media_gate, "_getfile_chunks_count", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _dl_heartbeat_snapshot(qid, stage_p: Optional[str]) -> float:
+        hb_fn = getattr(dl_helpers, "get_download_heartbeat", None)
+        if callable(hb_fn):
+            try:
+                return float(hb_fn(target_qid=qid, stage_path=stage_p) or 0.0)
+            except Exception:
+                return 0.0
+        return 0.0
 
     async def _safe_status_edit(target, text: str) -> None:
         if not target:
@@ -690,6 +707,9 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
             prog_msg = f"{enmoji()} Waiting for download to complete"
             false_prog = "..."
             last_size = -1
+            last_mtime_ns = -1
+            last_chunks = _getfile_chunks_snapshot()
+            last_hb = _dl_heartbeat_snapshot(eff_qid, stage_path)
             stale_checks = 0
             wait_start = time.monotonic()
             startup_grace = 30.0
@@ -699,15 +719,24 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                 if _try_promote_ready(eff_qid):
                     break
 
-                curr_size = _stage_file_size(stage_path)
+                curr_size, curr_mtime_ns = _stage_file_stat(stage_path)
+                curr_chunks = _getfile_chunks_snapshot()
+                curr_hb = _dl_heartbeat_snapshot(eff_qid, stage_path)
                 elapsed = time.monotonic() - wait_start
+                # wzgram pre-truncates .temp to full file_size at t=0s; treat advancing
+                # mtime, GetFile chunk counters, or download progress heartbeats as live progress.
+                made_progress = curr_chunks > last_chunks or curr_hb > last_hb
                 if curr_size >= 0:
-                    if curr_size == last_size:
-                        stale_checks += 1
-                    else:
-                        stale_checks = 0
-                        last_size = curr_size
-                elif elapsed >= startup_grace:
+                    if last_size < 0 or curr_size != last_size or curr_mtime_ns != last_mtime_ns:
+                        made_progress = True
+                    last_size = curr_size
+                    last_mtime_ns = curr_mtime_ns
+                last_chunks = curr_chunks
+                last_hb = curr_hb
+
+                if made_progress:
+                    stale_checks = 0
+                elif curr_size >= 0 or elapsed >= startup_grace:
                     stale_checks += 1
 
                 if stale_checks >= 8 or elapsed > max_wait_seconds:
@@ -752,6 +781,9 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
             prog_msg = f"{enmoji()} Waiting for download to complete"
             false_prog = "..."
             last_size = -1
+            last_mtime_ns = -1
+            last_chunks = _getfile_chunks_snapshot()
+            last_hb = _dl_heartbeat_snapshot(eff_qid, str(dl_check2))
             stale_checks = 0
             wait_start = time.monotonic()
             max_wait_seconds = 3600.0
@@ -769,14 +801,26 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                     return False
 
                 try:
-                    curr_size = dl_check2.stat().st_size
+                    st = dl_check2.stat()
+                    curr_size = int(st.st_size)
+                    curr_mtime_ns = int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000)))
                 except OSError:
                     curr_size = -1
-                if curr_size == last_size:
-                    stale_checks += 1
-                else:
-                    stale_checks = 0
+                    curr_mtime_ns = -1
+                curr_chunks = _getfile_chunks_snapshot()
+                curr_hb = _dl_heartbeat_snapshot(eff_qid, str(dl_check2))
+                made_progress = curr_chunks > last_chunks or curr_hb > last_hb
+                if curr_size >= 0:
+                    if last_size < 0 or curr_size != last_size or curr_mtime_ns != last_mtime_ns:
+                        made_progress = True
                     last_size = curr_size
+                    last_mtime_ns = curr_mtime_ns
+                last_chunks = curr_chunks
+                last_hb = curr_hb
+                if made_progress:
+                    stale_checks = 0
+                else:
+                    stale_checks += 1
 
                 if stale_checks >= 8 or (time.monotonic() - wait_start) > max_wait_seconds:
                     if _dl_is_ready():
@@ -1363,15 +1407,37 @@ async def report_encode_status(
             if is_pyro_target:
                 async with tg_gate.media_upload_slot():
                     return await target.reply_document(document=file_path)
-            return await tg_gate.execute(
-                target.reply,
-                file=file_path,
-                force_document=True,
-                max_retries=1,
-                max_wait=5.0,
-                raise_on_flood=False,
-                priority=tg_gate.PRIORITY_NORMAL,
+            flood_excs = tuple(
+                c
+                for c in (
+                    errors.FloodWaitError,
+                    pyro_errors.FloodWait,
+                    getattr(pyro_errors, "FloodPremiumWait", None),
+                )
+                if c is not None
             )
+            max_attempts = 2
+            attempt = 0
+            while attempt < max_attempts:
+                attempt += 1
+                try:
+                    async with tg_gate.media_upload_slot():
+                        return await target.reply(file=file_path, force_document=True)
+                except flood_excs as fw_err:
+                    wait_s = getattr(fw_err, "seconds", None)
+                    if wait_s is None:
+                        wait_s = getattr(fw_err, "value", 0)
+                    wait_val = float(wait_s or 0)
+                    await tg_gate.record_flood_wait(
+                        wait_val,
+                        method="media",
+                        chat_id=extract_chat_id(target),
+                        msg_id=extract_message_id(target),
+                    )
+                    if wait_val > 5.0 or attempt >= max_attempts:
+                        return None
+                    await asyncio.sleep(wait_val + 1.0)
+            return None
 
         inline_err_html = None
         try:

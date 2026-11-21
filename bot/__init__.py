@@ -233,7 +233,9 @@ try:
     if hasattr(pyro, "save_file_semaphore") and pyro.save_file_semaphore is not None:
         pyro.save_file_semaphore = asyncio.Semaphore(conf.MAX_CONCURRENT_TRANSMISSIONS)
     if hasattr(pyro, "get_file_semaphore") and pyro.get_file_semaphore is not None:
-        pyro.get_file_semaphore = asyncio.Semaphore(conf.TELEGRAM_GETFILE_CONCURRENCY)
+        pyro.get_file_semaphore = asyncio.Semaphore(
+            max(conf.TELEGRAM_DOWNLOAD_CONCURRENCY, conf.TELEGRAM_GETFILE_CONCURRENCY)
+        )
 
     from bot.utils.tg_gate import tg_media_gate
     tg_media_gate.register_client(pyro)

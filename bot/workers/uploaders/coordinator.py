@@ -115,6 +115,7 @@ async def upload_to_all(
     targets: Optional[list[str] | tuple[str, ...]] = None,
     caption_template: Optional[str] = None,
     caption_context: Optional[Mapping[str, Any]] = None,
+    cancel_token: Optional[str] = None,
 ) -> UploadStageResult:
     """
     Upload the validated final local output to all configured destinations directly.
@@ -122,6 +123,7 @@ async def upload_to_all(
     targets = list(targets) if targets is not None else conf.UPLOAD_TARGETS
     stage = UploadStageResult()
     skip_set = {str(t).lower() for t in (skip_targets or ())}
+    eff_cancel_id = cancel_token or _id
 
     async def _notify_done(dest: str, res: Optional[UploadResult]):
         if on_target_done is None or res is None or not res.success:
@@ -156,7 +158,7 @@ async def upload_to_all(
     if want_tg and want_turbo:
         from bot.utils.bot_utils import enc_canceller, u_cancelled
 
-        if _id and (enc_canceller().get(_id) or _id in u_cancelled()):
+        if eff_cancel_id and (enc_canceller().get(eff_cancel_id) or eff_cancel_id in u_cancelled()):
             stage.telegram = UploadResult(
                 destination="telegram",
                 success=False,
@@ -181,13 +183,13 @@ async def upload_to_all(
                     caption,
                     message,
                     sender_id,
-                    _id,
+                    eff_cancel_id,
                     has_spoiler=has_spoiler,
                     caption_template=caption_template,
                     caption_context=caption_context,
                 )
             )
-            turbo_task = asyncio.create_task(_upload_turbo(filepath, title, _id))
+            turbo_task = asyncio.create_task(_upload_turbo(filepath, title, eff_cancel_id))
             try:
                 done, pending = await asyncio.wait(
                     {tg_task, turbo_task}, return_when=asyncio.FIRST_COMPLETED
@@ -235,7 +237,7 @@ async def upload_to_all(
             caption,
             message,
             sender_id,
-            _id,
+            eff_cancel_id,
             has_spoiler=has_spoiler,
             caption_template=caption_template,
             caption_context=caption_context,
@@ -244,7 +246,7 @@ async def upload_to_all(
     elif want_turbo:
         from bot.utils.bot_utils import enc_canceller, u_cancelled
 
-        flag_cancelled = bool(_id and (enc_canceller().get(_id) or _id in u_cancelled()))
+        flag_cancelled = bool(eff_cancel_id and (enc_canceller().get(eff_cancel_id) or eff_cancel_id in u_cancelled()))
         if flag_cancelled:
             LOGS.info("[coordinator] Skipping TurboViPlay upload because upload was cancelled.")
             stage.turbo = UploadResult(
@@ -255,7 +257,7 @@ async def upload_to_all(
                 retryable=False,
             )
         else:
-            stage.turbo = await _upload_turbo(filepath, title, _id)
+            stage.turbo = await _upload_turbo(filepath, title, eff_cancel_id)
             await _notify_done("turbo", stage.turbo)
 
     LOGS.info(f"[coordinator] Finished direct uploads | status={stage.overall_status}")

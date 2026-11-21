@@ -154,14 +154,15 @@ LOGS.info(f"@{me.username} is ready!")
 
 
 def command(commands: list, prefixes: list = ["/"]):
-    while len(commands) < len(prefixes):
-        commands.append(commands[-1])
-    pattern = ""
-    for command, prefix in itertools.zip_longest(commands, prefixes, fillvalue="/"):
-        if cmd_suffix:
-            command += cmd_suffix
-        pattern += rf"{prefix}{command}(?:@{me.username})?(?!\S)|"
-    return pattern.rstrip("|")
+    unique_prefixes = list(dict.fromkeys(prefixes or ["/"]))
+    parts = []
+    for cmd in commands:
+        effective = f"{cmd}{cmd_suffix}" if cmd_suffix else cmd
+        for prefix in unique_prefixes:
+            parts.append(
+                rf"{re.escape(prefix)}{re.escape(effective)}(?:@{me.username})?(?!\S)"
+            )
+    return "|".join(parts)
 
 
 ####### GENERAL CMDS ########
@@ -350,17 +351,17 @@ async def _(e):
     await event_handler(e, getminfo, pyro)
 
 
-@tele.on(events.NewMessage(pattern=command(["download", "dl"], ["/", "!", "/"])))
+@tele.on(events.NewMessage(pattern=command(["download", "dl"], ["/", "!"])))
 async def _(e):
     await event_handler(e, en_download, pyro)
 
 
-@tele.on(events.NewMessage(pattern=command(["upload", "ul"], ["/", "!", "/"])))
+@tele.on(events.NewMessage(pattern=command(["upload", "ul"], ["/", "!"])))
 async def _(e):
     await event_handler(e, en_upload, pyro, require_args=True)
 
 
-@tele.on(events.NewMessage(pattern=command(["rename", "rn"], ["/", "!", "/"])))
+@tele.on(events.NewMessage(pattern=command(["rename", "rn"], ["/", "!"])))
 async def _(e):
     await event_handler(e, en_rename, pyro)
 

@@ -51,6 +51,80 @@ def is_pipeline_overlap_enabled() -> bool:
     return bool(getattr(conf, "PIPELINE_OVERLAP", False))
 
 
+def _utf16_len(text: str) -> int:
+    return len((text or "").encode("utf-16-le")) // 2
+
+
+def build_encode_stats_html(
+    display_name: str,
+    org_s: int,
+    out_s: int,
+    per: str,
+    phase_lines: list[str],
+    *,
+    max_utf16: int = 4096,
+) -> str:
+    """Build `✅ Encode Complete` HTML report, trimming `phase_lines` so UTF-16 length <= 4096."""
+    safe_name = str(display_name or "output")
+    header = (
+        f"<b>✅ Encode Complete</b>\n"
+        f"<code>{html_escape(safe_name)}</code>\n\n"
+        f"<b>📦 Original:</b> <code>{html_escape(hbs(org_s))}</code> → "
+        f"<b>Encoded:</b> <code>{html_escape(hbs(out_s))}</code> (<code>{html_escape(per)}</code> saved)\n"
+    )
+    if _utf16_len(header) > max_utf16 - 64 and len(safe_name) > 80:
+        lo, hi = 1, len(safe_name)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            cand_hdr = (
+                f"<b>✅ Encode Complete</b>\n"
+                f"<code>{html_escape(safe_name[:mid] + '…')}</code>\n\n"
+                f"<b>📦 Original:</b> <code>{html_escape(hbs(org_s))}</code> → "
+                f"<b>Encoded:</b> <code>{html_escape(hbs(out_s))}</code> (<code>{html_escape(per)}</code> saved)\n"
+            )
+            if _utf16_len(cand_hdr) <= max_utf16 - 256:
+                lo = mid
+            else:
+                hi = mid - 1
+        header = (
+            f"<b>✅ Encode Complete</b>\n"
+            f"<code>{html_escape(safe_name[:lo] + '…')}</code>\n\n"
+            f"<b>📦 Original:</b> <code>{html_escape(hbs(org_s))}</code> → "
+            f"<b>Encoded:</b> <code>{html_escape(hbs(out_s))}</code> (<code>{html_escape(per)}</code> saved)\n"
+        )
+
+    lines = [str(x) for x in (phase_lines or ()) if x is not None and str(x) != ""]
+    candidate = f"{header}{expandable_quote(lines)}"
+    if _utf16_len(candidate) <= max_utf16:
+        return candidate
+
+    trimmed_lines = list(lines)
+    while len(trimmed_lines) > 1:
+        trimmed_lines.pop()
+        cand = f"{header}{expandable_quote(trimmed_lines + ['… (truncated)'])}"
+        if _utf16_len(cand) <= max_utf16:
+            return cand
+
+    raw_body = "\n".join(lines).strip()
+    if not raw_body:
+        return header[:max_utf16]
+    lo, hi = 0, len(raw_body)
+    best = header
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        suffix = "…" if mid < len(raw_body) else ""
+        snippet = (raw_body[:mid].rstrip() + suffix) if mid > 0 else "…"
+        cand = f"{header}{expandable_quote(snippet)}"
+        if _utf16_len(cand) <= max_utf16:
+            best = cand
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    if _utf16_len(best) <= max_utf16:
+        return best
+    return header if _utf16_len(header) <= max_utf16 else ""
+
+
 def _freeze_job_val(job_val: Any) -> Any:
     """Create a deep-copied, message-handle-free snapshot of a queue entry for failed-job recording."""
     if not isinstance(job_val, (list, tuple)) or len(job_val) < 3:
@@ -150,13 +224,19 @@ class UploadJobContext:
     dup_info: Optional[Mapping[str, Any]] = None
     rec_height: int = 0
     rec_uid: str = ""
+    out_profile: Optional[Mapping[str, Any]] = None
+    cancel_token: Optional[str] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "meta", _freeze_mapping(self.meta) or MappingProxyType({}))
         object.__setattr__(self, "src_meta", _freeze_mapping(self.src_meta))
         object.__setattr__(self, "caption_context", _freeze_mapping(self.caption_context))
         object.__setattr__(self, "dup_info", _freeze_mapping(self.dup_info))
+        object.__setattr__(self, "out_profile", _freeze_mapping(self.out_profile))
         object.__setattr__(self, "job_val", _freeze_job_val(self.job_val))
+        if self.cancel_token is None:
+            tok = f"s3:{self.enc_id}:{uuid.uuid4().hex[:6]}" if self.msg_p is None else self.enc_id
+            object.__setattr__(self, "cancel_token", tok)
         object.__setattr__(
             self,
             "upload_targets",
@@ -560,10 +640,14 @@ class UploadPipelineManager:
 
     @staticmethod
     def _cleanup_cancel_markers(ctx: UploadJobContext) -> None:
-        if ctx.enc_id:
-            e_cancel().pop(ctx.enc_id, None)
-            while ctx.enc_id in u_cancelled():
-                u_cancelled().remove(ctx.enc_id)
+        tokens = []
+        for tok in (ctx.enc_id, ctx.cancel_token):
+            if tok and tok not in tokens:
+                tokens.append(tok)
+        for tok in tokens:
+            e_cancel().pop(tok, None)
+            while tok in u_cancelled():
+                u_cancelled().remove(tok)
         if ctx.log_enc_id:
             e_cancel().pop(ctx.log_enc_id, None)
 
@@ -661,6 +745,8 @@ class UploadPipelineManager:
             if ctx.caption_template and "{part_tag}" in ctx.caption_template and ctx.caption_context:
                 up_extra["caption_template"] = ctx.caption_template
                 up_extra["caption_context"] = ctx.caption_context
+            if ctx.cancel_token and ctx.cancel_token != ctx.enc_id:
+                up_extra["cancel_token"] = ctx.cancel_token
 
             upload_stage = await _tc.upload_to_all(
                 filepath=ctx.out,
@@ -918,7 +1004,7 @@ class UploadPipelineManager:
 
             _tc._record_quiet_job_outcome(ok=True, saved_bytes=max(0, org_s - out_s))
 
-            out_profile = None
+            out_profile = dict(ctx.out_profile) if ctx.out_profile is not None else None
             mi = ctx.sminfo
             if not mi and ctx.dl_to_clean and file_exists(ctx.dl_to_clean):
                 try:
@@ -1154,12 +1240,13 @@ class UploadPipelineManager:
                 if file_exists(ctx.out) and not ctx.quiet_mode:
                     want_sample = bool(getattr(_bot, "auto_sample", conf.AUTO_SAMPLE))
                     want_sheet = bool(getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False)))
-                    try:
-                        from bot.utils.media_profile import probe_media_profile
+                    if out_profile is None:
+                        try:
+                            from bot.utils.media_profile import probe_media_profile
 
-                        out_profile = await asyncio.wait_for(probe_media_profile(ctx.out, timeout=20.0), timeout=25.0)
-                    except Exception:
-                        out_profile = None
+                            out_profile = await asyncio.wait_for(probe_media_profile(ctx.out, timeout=20.0), timeout=25.0)
+                        except Exception:
+                            out_profile = None
                     try:
                         if want_sheet:
                             try:
@@ -1248,7 +1335,7 @@ class UploadPipelineManager:
                             probe_media_profile(ctx.out, timeout=15.0), timeout=20.0
                         )
                     except Exception:
-                        out_profile = None
+                        out_profile = dict(ctx.out_profile) if ctx.out_profile is not None else None
                 src_meta_dict = dict(ctx.src_meta) if ctx.src_meta is not None else None
                 if src_meta_dict is None and ctx.dl_to_clean and file_exists(ctx.dl_to_clean):
                     try:
@@ -1302,12 +1389,12 @@ class UploadPipelineManager:
             except Exception as diff_exc:
                 LOGS.debug(f"[pipeline] Diff card generation skipped: {diff_exc}")
 
-            stats_html = (
-                f"<b>✅ Encode Complete</b>\n"
-                f"<code>{html_escape(path_split(ctx.out)[1] if ctx.out else ctx.name)}</code>\n\n"
-                f"<b>📦 Original:</b> <code>{html_escape(hbs(org_s))}</code> → "
-                f"<b>Encoded:</b> <code>{html_escape(hbs(out_s))}</code> (<code>{html_escape(per)}</code> saved)\n"
-                f"{expandable_quote(phase_lines)}"
+            stats_html = build_encode_stats_html(
+                path_split(ctx.out)[1] if ctx.out else ctx.name,
+                org_s,
+                out_s,
+                per,
+                phase_lines,
             )
 
             mi_parts = []

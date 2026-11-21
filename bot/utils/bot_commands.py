@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import re
 from typing import Optional, Sequence
 
+_log = logging.getLogger(__name__)
 TELEGRAM_MAX_BOT_COMMANDS = 100
 BOT_COMMAND_RE = re.compile(r"^[a-z0-9_]{1,32}$")
+_CMD_SUFFIX_CHARS_RE = re.compile(r"^[a-z0-9_]+$")
 BOT_DESCRIPTION_MAX_LEN = 256
 
 
@@ -567,12 +570,29 @@ def build_bot_commands(
     """Return validated `(command, description)` pairs, applying `suffix` when valid."""
     raw = BOT_COMMANDS if commands is None else commands
     clean_suffix = (suffix or "").strip()
+    suffix_chars_ok = bool(clean_suffix and _CMD_SUFFIX_CHARS_RE.fullmatch(clean_suffix))
+    if clean_suffix and not suffix_chars_ok:
+        _log.warning(
+            "[BotCommands] Ignoring invalid CMD_SUFFIX %r (must match [a-z0-9_]+); registering unsuffixed commands.",
+            clean_suffix,
+        )
     pairs: list[tuple[str, str]] = []
+    skipped_overlong: list[str] = []
     for cmd, desc in raw:
-        effective = f"{cmd}{clean_suffix}" if clean_suffix else cmd
+        if not clean_suffix or not suffix_chars_ok:
+            pairs.append((cmd, desc))
+            continue
+        effective = f"{cmd}{clean_suffix}"
         if not BOT_COMMAND_RE.fullmatch(effective):
-            effective = cmd
+            skipped_overlong.append(effective)
+            continue
         pairs.append((effective, desc))
+    if skipped_overlong:
+        _log.warning(
+            "[BotCommands] Skipped %d suffixed command(s) exceeding Telegram's 32-char limit: %s",
+            len(skipped_overlong),
+            ", ".join(skipped_overlong[:5]),
+        )
     return validate_bot_commands(pairs)
 
 

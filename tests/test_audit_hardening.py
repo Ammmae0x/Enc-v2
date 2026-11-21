@@ -145,7 +145,7 @@ async def test_download_progress_for_aria2_gated_and_no_recursion():
 
     assert result is mock_download
     mock_gate_exec.assert_called_once()
-    mock_record_fw.assert_called_once_with(3)
+    mock_record_fw.assert_called_once_with(3, method="edit", chat_id=None, msg_id=None)
     # Cached parse_dl should be set
     assert downloader._cached_dl_info == "Parsed Info"
 
@@ -179,7 +179,7 @@ async def test_download_progress_for_qbit_gated_and_no_recursion():
 
     assert result is mock_tor_info
     mock_gate_exec.assert_called_once()
-    mock_record_fw.assert_called_once_with(2)
+    mock_record_fw.assert_called_once_with(2, method="edit", chat_id=None, msg_id=None)
     assert downloader._cached_dl_info == "Qbit Info"
 
 
@@ -878,6 +878,3 @@ async def test_uploader_start_document_no_recurring_chat_action():
     assert uploader.upload_error is None
     message.reply_document.assert_called_once()
     mock_tele_action.assert_not_called()
-
-
-

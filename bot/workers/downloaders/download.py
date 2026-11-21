@@ -630,11 +630,16 @@ class Downloader:
                     )
                     if res:
                         self.message = res
-                except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
+                except (pyro_errors.FloodWait, getattr(pyro_errors, "FloodPremiumWait", pyro_errors.FloodWait), errors.FloodWaitError) as e:
                     wait_s = getattr(e, "value", None)
                     if wait_s is None:
                         wait_s = getattr(e, "seconds", 0)
-                    await tg_gate.record_flood_wait(float(wait_s))
+                    await tg_gate.record_flood_wait(
+                        float(wait_s),
+                        method="edit",
+                        chat_id=extract_chat_id(message),
+                        msg_id=extract_message_id(message),
+                    )
                 except Exception:
                     pass
             finally:
@@ -762,8 +767,13 @@ class Downloader:
         except pyro_errors.BadRequest:
             pass
 
-        except pyro_errors.FloodWait as e:
-            await tg_gate.record_flood_wait(e.value)
+        except (pyro_errors.FloodWait, getattr(pyro_errors, "FloodPremiumWait", pyro_errors.FloodWait)) as e:
+            await tg_gate.record_flood_wait(
+                e.value,
+                method="edit",
+                chat_id=extract_chat_id(message),
+                msg_id=extract_message_id(message),
+            )
             await asyncio.sleep(e.value + 1)
 
         except Exception as e:
@@ -878,8 +888,13 @@ class Downloader:
         except pyro_errors.BadRequest:
             pass
 
-        except pyro_errors.FloodWait as e:
-            await tg_gate.record_flood_wait(e.value)
+        except (pyro_errors.FloodWait, getattr(pyro_errors, "FloodPremiumWait", pyro_errors.FloodWait)) as e:
+            await tg_gate.record_flood_wait(
+                e.value,
+                method="edit",
+                chat_id=extract_chat_id(self.message),
+                msg_id=extract_message_id(self.message),
+            )
             await asyncio.sleep(e.value + 1)
 
         except Exception as e:

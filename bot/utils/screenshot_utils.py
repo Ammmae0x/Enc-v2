@@ -193,6 +193,14 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: Optional
         return False
 
 
+def _remove_file_quiet(path: str) -> None:
+    try:
+        if path and os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
 async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
     """
     Execute a single fast FFmpeg frame extraction at timestamp `ts`.
@@ -215,6 +223,7 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         str(out_jpg),
         "-y",
     ]
+    proc: Optional[asyncio.subprocess.Process] = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *args,
@@ -223,12 +232,23 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         )
         try:
             _, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=15.0)
-        except asyncio.TimeoutError:
+        except asyncio.CancelledError:
             try:
-                proc.kill()
-                await proc.wait()
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
             except Exception:
                 pass
+            _remove_file_quiet(out_jpg)
+            raise
+        except asyncio.TimeoutError:
+            try:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+            except Exception:
+                pass
+            _remove_file_quiet(out_jpg)
             LOGS.error(f"[screenshot_utils] FFmpeg process timed out at {ts:.3f}s")
             return False
 
@@ -238,18 +258,32 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
                     f"[screenshot_utils] FFmpeg error at {ts:.3f}s: "
                     f"{stderr_bytes.decode('utf-8', errors='replace').strip()}"
                 )
+            _remove_file_quiet(out_jpg)
             return False
 
         if await sync_to_async(is_image_blank_or_black, out_jpg):
             LOGS.info(f"[screenshot_utils] Frame at {ts:.3f}s is blank/black. Rejecting for replacement.")
-            try:
-                os.remove(out_jpg)
-            except OSError:
-                pass
+            _remove_file_quiet(out_jpg)
             return False
 
         return True
+    except asyncio.CancelledError:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+        _remove_file_quiet(out_jpg)
+        raise
     except Exception as exc:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+        _remove_file_quiet(out_jpg)
         LOGS.error(f"[screenshot_utils] FFmpeg process error at {ts}s: {exc}")
         return False
 

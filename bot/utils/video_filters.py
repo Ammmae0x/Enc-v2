@@ -14,6 +14,34 @@ VALID_HDR_MODES = ("auto", "hable", "mobius", "preserve", "off")
 _HDR_TRANSFERS = frozenset({"smpte2084", "arib-std-b67", "pq", "hlg"})
 _EIGHT_BIT_PIX_FMTS = frozenset({"yuv420p", "yuv422p", "yuv444p", "yuvj420p", "nv12", "nv21", "rgb24", "bgr24"})
 _CROPDETECT_RE = re.compile(r"\bcrop=(\d+):(\d+):(\d+):(\d+)\b")
+_FC_VIDEO_IN_PAD_RE = re.compile(r"\[0:(?:v(?::0)?|0)\]", re.IGNORECASE)
+_UNKNOWN_COLOR_VALS = frozenset({"", "unknown", "unspecified", "reserved", "none", "n/a", "na"})
+_PIN_ALIASES = {
+    "bt2020": "bt2020",
+    "bt709": "bt709",
+    "smpte170m": "smpte170m",
+    "smpte240m": "smpte240m",
+    "smpte431": "smpte431",
+    "smpte432": "smpte432",
+}
+_MIN_ALIASES = {
+    "bt2020nc": "bt2020nc",
+    "bt2020_ncl": "bt2020nc",
+    "bt2020c": "bt2020c",
+    "bt2020_cl": "bt2020c",
+    "bt709": "bt709",
+    "smpte170m": "smpte170m",
+    "smpte240m": "smpte240m",
+}
+_TIN_ALIASES = {
+    "smpte2084": "smpte2084",
+    "pq": "smpte2084",
+    "arib-std-b67": "arib-std-b67",
+    "hlg": "arib-std-b67",
+    "bt2020-10": "bt2020-10",
+    "bt2020-12": "bt2020-12",
+    "bt709": "bt709",
+}
 
 
 def _split_top_level_commas(expr: str) -> list[str]:
@@ -71,14 +99,29 @@ def _insert_into_vf_chain(vf_str: str, filter_expr: str, *, before_scale: bool =
             if low.startswith(("scale=", "scale:", "scale_")) or low == "scale":
                 parts.insert(idx, filter_expr)
                 return ",".join(parts)
+        # Preserve canonical `crop -> tonemap` ordering when no scale filter is present
+        if str(filter_expr).strip().lower().startswith("zscale="):
+            last_crop = -1
+            for idx, seg in enumerate(parts):
+                if seg.strip().lower().startswith(("crop=", "crop:")):
+                    last_crop = idx
+            if last_crop >= 0:
+                parts.insert(last_crop + 1, filter_expr)
+                return ",".join(parts)
         parts.insert(0, filter_expr)
         return ",".join(parts)
     parts.append(filter_expr)
     return ",".join(parts)
 
 
-def _insert_into_filter_complex(fc_str: str, filter_expr: str) -> str:
-    """Safely prepend `filter_expr` onto the primary `[0:v]` video input inside `-filter_complex`."""
+def _insert_into_filter_complex(fc_str: str, filter_expr: str, *, before_scale: bool = False) -> str:
+    """Safely splice `filter_expr` into `-filter_complex`.
+
+    - `before_scale=True`: prepends onto the primary `[0:v]` / `[0:v:0]` / `[0:0]` input pad.
+    - `before_scale=False`: inserts right before `[vbase]` / `[vout]` / `[vsub]` output pads
+      so post-crop/scale filters (such as `subtitles=` or `drawtext=`) are not clipped,
+      falling back to the primary `[0:v]`/`[0:v:0]`/`[0:0]` input pad when absent.
+    """
     raw = str(fc_str or "").strip()
     n = 1
     while f"[vpre{n}]" in raw:
@@ -86,12 +129,22 @@ def _insert_into_filter_complex(fc_str: str, filter_expr: str) -> str:
     pad = f"[vpre{n}]"
     if not raw:
         return f"[0:v]{filter_expr}{pad}"
-    # If `[0:v]` appears at the start of a chain (e.g. `[0:v][1:v]overlay=...` or `[0:v]scale=...`),
-    # route `[0:v]` through `filter_expr` into a unique `[vpreN]` pad and rewrite the first `[0:v]`.
-    if "[0:v]" in raw:
-        updated = raw.replace("[0:v]", pad, 1)
-        return f"[0:v]{filter_expr}{pad};{updated}"
-    return f"{filter_expr},{raw}"
+
+    if not before_scale:
+        for out_pad in ("[vbase]", "[vout]", "[vsub]"):
+            idx = raw.find(out_pad)
+            if idx > 0:
+                return f"{raw[:idx]}{pad};{pad}{filter_expr}{out_pad}{raw[idx + len(out_pad):]}"
+
+    m = _FC_VIDEO_IN_PAD_RE.search(raw)
+    if m:
+        matched_pad = m.group(0)
+        updated = raw[:m.start()] + pad + raw[m.end():]
+        return f"{matched_pad}{filter_expr}{pad};{updated}"
+
+    if not raw.startswith("["):
+        return f"{filter_expr},{raw}"
+    return raw
 
 
 def inject_vf_filter(cmd: Any, filter_expr: str, *, before_scale: bool = False) -> Any:
@@ -100,11 +153,16 @@ def inject_vf_filter(cmd: Any, filter_expr: str, *, before_scale: bool = False) 
     if not cmd or not expr:
         return cmd
 
-    is_list = isinstance(cmd, (list, tuple))
-    if not is_list and any(op in str(cmd) for op in ("|", ";", "&&", "||")):
-        return cmd
+    from bot.workers.encoders.encode import (
+        _cmd_tokens,
+        _find_ffmpeg_output_pos,
+        _find_ffmpeg_token_index,
+        _has_unquoted_shell_ops,
+    )
 
-    from bot.workers.encoders.encode import _cmd_tokens, _find_ffmpeg_output_pos, _find_ffmpeg_token_index
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd
 
     tokens = _cmd_tokens(cmd)
     if not tokens or _find_ffmpeg_token_index(tokens) is None:
@@ -123,7 +181,9 @@ def inject_vf_filter(cmd: Any, filter_expr: str, *, before_scale: bool = False) 
     if vf_idx is not None:
         rewritten[vf_idx + 1] = _insert_into_vf_chain(rewritten[vf_idx + 1], expr, before_scale=before_scale)
     elif fc_idx is not None:
-        rewritten[fc_idx + 1] = _insert_into_filter_complex(rewritten[fc_idx + 1], expr)
+        rewritten[fc_idx + 1] = _insert_into_filter_complex(
+            rewritten[fc_idx + 1], expr, before_scale=before_scale
+        )
     else:
         out_pos = _find_ffmpeg_output_pos(rewritten)
         rewritten = rewritten[:out_pos] + ["-vf", expr] + rewritten[out_pos:]
@@ -167,18 +227,27 @@ def _detect_cmd_video_target(cmd: Any) -> tuple[str, str, str]:
     from bot.workers.encoders.encode import _cmd_tokens
 
     tokens = _cmd_tokens(cmd)
+    last_in_end = 0
+    for idx, tok in enumerate(tokens):
+        if tok.lower() == "-i" and idx + 1 < len(tokens):
+            last_in_end = idx + 2
+
     vcodec = ""
+    global_codec = ""
     pix_fmt = ""
     filters: list[str] = []
     for idx, tok in enumerate(tokens):
         low = tok.lower()
-        if low in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
-            vcodec = tokens[idx + 1].strip().lower()
-        elif low == "-pix_fmt" and idx + 1 < len(tokens):
+        if idx >= last_in_end:
+            if low in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
+                vcodec = tokens[idx + 1].strip().lower()
+            elif low in ("-c", "-codec") and idx + 1 < len(tokens):
+                global_codec = tokens[idx + 1].strip().lower()
+        if low == "-pix_fmt" and idx + 1 < len(tokens):
             pix_fmt = tokens[idx + 1].strip().lower()
-        elif low in ("-vf", "-filter:v", "-filter_complex") and idx + 1 < len(tokens):
+        elif low in ("-vf", "-filter:v", "-filter_complex", "-lavfi") and idx + 1 < len(tokens):
             filters.append(tokens[idx + 1].lower())
-    return vcodec, pix_fmt, " ".join(filters)
+    return (vcodec or global_codec), pix_fmt, " ".join(filters)
 
 
 def is_8bit_target_cmd(cmd: Any) -> bool:
@@ -196,10 +265,36 @@ def is_8bit_target_cmd(cmd: Any) -> bool:
     return vcodec in ("libx264", "h264", "mpeg4") or vcodec.startswith("h264_")
 
 
-def build_hdr_tonemap_filter(algo: str = "hable") -> str:
+def _resolve_hdr_zscale_input_params(src_profile: Optional[dict[str, Any]]) -> str:
+    """Return explicit `:pin=...:min=...:tin=...` zscale input overrides when VUI tags are missing/unknown."""
+    if not isinstance(src_profile, dict):
+        return ""
+    raw_pin = str(src_profile.get("color_primaries") or "").strip().lower()
+    raw_min = str(src_profile.get("color_space") or "").strip().lower()
+    raw_tin = str(src_profile.get("color_transfer") or "").strip().lower()
+
+    def _safe_val(raw: str, aliases: dict[str, str], default: str) -> str:
+        if raw in _UNKNOWN_COLOR_VALS:
+            return default
+        if raw in aliases:
+            return aliases[raw]
+        return raw if re.fullmatch(r"[a-z0-9_-]+", raw) else default
+
+    pin_val = _safe_val(raw_pin, _PIN_ALIASES, "bt2020")
+    min_val = _safe_val(raw_min, _MIN_ALIASES, "bt2020nc")
+    tin_val = _safe_val(raw_tin, _TIN_ALIASES, "smpte2084")
+    return f":pin={pin_val}:min={min_val}:tin={tin_val}:p={pin_val}:m={min_val}"
+
+
+def build_hdr_tonemap_filter(
+    algo: str = "hable",
+    *,
+    src_profile: Optional[dict[str, Any]] = None,
+) -> str:
     alg = "mobius" if str(algo or "").strip().lower() == "mobius" else "hable"
+    in_params = _resolve_hdr_zscale_input_params(src_profile)
     return (
-        f"zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+        f"zscale=t=linear:npl=100{in_params},format=gbrpf32le,zscale=p=bt709,"
         f"tonemap={alg}:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
     )
 
@@ -228,7 +323,7 @@ def maybe_apply_hdr_tonemap(
     else:
         algo = "mobius" if mode == "mobius" else "hable"
 
-    flt = build_hdr_tonemap_filter(algo)
+    flt = build_hdr_tonemap_filter(algo, src_profile=src_profile)
     new_cmd = inject_vf_filter(cmd, flt, before_scale=True)
     trc = str((src_profile or {}).get("color_transfer") or "hdr").upper()
     return new_cmd, f"HDR({trc})→SDR ({algo})"

@@ -105,34 +105,85 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
     except ValueError:
         tokens = cleaned.split()
 
-    if "-an" in tokens:
+    if any(t.lower() == "-an" for t in tokens):
         return 0
 
     audio_streams = list(meta.get("audio_streams") or [])
     n_src_audio = max(1, len(audio_streams))
 
-    # Determine how many audio tracks the template maps
+    abs_to_rel_audio: dict[int, int] = {}
+    for rel_i, st in enumerate(audio_streams):
+        if isinstance(st, dict) and st.get("index") is not None:
+            try:
+                abs_to_rel_audio[int(st["index"])] = rel_i
+            except (TypeError, ValueError):
+                pass
+    if not abs_to_rel_audio and isinstance(meta.get("streams"), list):
+        rel_cnt = 0
+        for st in meta["streams"]:
+            if isinstance(st, dict) and str(st.get("codec_type") or "").lower() == "audio":
+                if st.get("index") is not None:
+                    try:
+                        abs_to_rel_audio[int(st["index"])] = rel_cnt
+                    except (TypeError, ValueError):
+                        pass
+                rel_cnt += 1
+
+    # Determine which audio tracks the template maps (supports 0, 0:a, 0:a:<rel>, 0:<abs>, and negative -0:...)
     mapped_audio_indices: list[int] = []
+    excluded_audio_indices: set[int] = set()
     saw_map = False
     map_all_audio = False
     for i, tok in enumerate(tokens):
-        if tok.lower() == "-map" and i + 1 < len(tokens):
-            saw_map = True
-            spec = tokens[i + 1].rstrip("?")
-            if spec in ("0", "0:a"):
+        low = tok.lower()
+        spec_raw: Optional[str] = None
+        if low == "-map" and i + 1 < len(tokens):
+            spec_raw = tokens[i + 1]
+        elif low.startswith("-map="):
+            spec_raw = tok.split("=", 1)[1]
+        if spec_raw is None:
+            continue
+
+        saw_map = True
+        spec = spec_raw.strip().rstrip("?")
+        is_neg = spec.startswith("-")
+        if is_neg:
+            spec = spec[1:]
+
+        if spec in ("0", "0:a"):
+            if is_neg:
+                map_all_audio = False
+                mapped_audio_indices.clear()
+            else:
                 map_all_audio = True
-            elif spec.startswith("0:a:"):
-                try:
-                    idx_a = int(spec.split(":")[2])
-                    if 0 <= idx_a < n_src_audio:
+        elif spec.startswith("0:a:"):
+            try:
+                idx_a = int(spec.split(":")[2])
+                if 0 <= idx_a < n_src_audio:
+                    if is_neg:
+                        excluded_audio_indices.add(idx_a)
+                    elif idx_a not in mapped_audio_indices:
                         mapped_audio_indices.append(idx_a)
-                except (ValueError, IndexError):
-                    pass
+            except (ValueError, IndexError):
+                pass
+        else:
+            m_abs = re.fullmatch(r"0:(\d+)", spec)
+            if m_abs:
+                abs_idx = int(m_abs.group(1))
+                if abs_idx in abs_to_rel_audio:
+                    rel_a = abs_to_rel_audio[abs_idx]
+                    if is_neg:
+                        excluded_audio_indices.add(rel_a)
+                    elif rel_a not in mapped_audio_indices:
+                        mapped_audio_indices.append(rel_a)
+
     if map_all_audio or not saw_map:
-        mapped_audio_indices = list(range(n_src_audio))
-    elif not mapped_audio_indices:
-        # Explicit -map flags with no audio mapped -> 0 audio bytes
-        return 0
+        mapped_audio_indices = [idx for idx in range(n_src_audio) if idx not in excluded_audio_indices]
+    else:
+        mapped_audio_indices = [idx for idx in mapped_audio_indices if idx not in excluded_audio_indices]
+        if not mapped_audio_indices:
+            # Explicit -map flags with no audio mapped -> 0 audio bytes
+            return 0
 
     global_abps = 0.0
     per_stream_abps: dict[int, float] = {}
@@ -268,7 +319,9 @@ async def estimate_crf_for_target_size(
 
     audio_bytes = _estimate_audio_bytes(ffmpeg_template, duration, profile)
     container_overhead = int(target_bytes * 0.02)
-    video_budget = max(int(target_bytes * 0.35), int(target_bytes - audio_bytes - container_overhead))
+    raw_video_budget = int(target_bytes - audio_bytes - container_overhead)
+    audio_exceeds_budget = raw_video_budget <= 0
+    video_budget = max(1, raw_video_budget)
 
     settings = extract_base_encoder_settings(ffmpeg_template)
     if str(settings.get("vcodec") or "").lower() == "copy":
@@ -303,10 +356,21 @@ async def estimate_crf_for_target_size(
         chosen_crf, est_video = compute_secant_crf(
             crf1, full_v1, crf2, full_v2, video_budget, min_crf=min_crf, max_crf=max_crf
         )
+        warn_suffix = ""
+        if audio_exceeds_budget:
+            chosen_crf = round(max_crf, 1)
+            LOGS.warning(
+                "[target_size] Audio + overhead (%s) exceeds target (%s); clamping to max CRF %g",
+                hbs(audio_bytes + container_overhead),
+                hbs(target_bytes),
+                chosen_crf,
+            )
+            warn_suffix = "; ⚠️ audio exceeds target budget (clamped to max CRF)"
         est_total = int(est_video + audio_bytes + container_overhead)
         note = (
             f"Target {hbs(target_bytes)} → CRF {chosen_crf:g} "
             f"(est. {hbs(est_total)}; probes CRF {int(crf1)}={hbs(full_v1)}, CRF {int(crf2)}={hbs(full_v2)})"
+            f"{warn_suffix}"
         )
         LOGS.info(f"[target_size] {note}")
         return chosen_crf, est_total, note

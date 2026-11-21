@@ -313,59 +313,76 @@ def build_remux_selected_argv(src: str, out_path: str, map_args: list[str]) -> l
     return argv
 
 
+def _strip_existing_map_and_disp(
+    tokens: list[str],
+    *,
+    strip_disp_a: bool = False,
+    strip_disp_s: bool = False,
+) -> list[str]:
+    cleaned: list[str] = []
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        low = tok.lower()
+        if low == "-map" and i + 1 < n:
+            i += 2
+            continue
+        if low.startswith("-map="):
+            i += 1
+            continue
+        if strip_disp_a and (low == "-disposition:a" or low.startswith("-disposition:a:")) and i + 1 < n:
+            i += 2
+            continue
+        if strip_disp_s and (low == "-disposition:s" or low.startswith("-disposition:s:")) and i + 1 < n:
+            i += 2
+            continue
+        cleaned.append(tok)
+        i += 1
+    return cleaned
+
+
+def _insert_map_tokens(cleaned: list[str], map_args: list[str]) -> list[str]:
+    from bot.workers.encoders.encode import _find_ffmpeg_output_pos, _find_ffmpeg_token_index
+
+    if _find_ffmpeg_token_index(cleaned) is not None:
+        out_pos = _find_ffmpeg_output_pos(cleaned)
+    else:
+        out_pos = len(cleaned) - 1
+        if out_pos > 0 and cleaned[out_pos] in ("-y", "-n"):
+            out_pos -= 1
+    if out_pos <= 0:
+        return [*cleaned, *map_args]
+    return [*cleaned[:out_pos], *map_args, *cleaned[out_pos:]]
+
+
 def apply_map_override(cmd: Any, map_args: list[str]) -> Any:
     """Replace existing `-map <spec>` pairs in `cmd` with user-chosen `map_args` cleanly."""
     if not map_args:
         return cmd
 
+    strip_disp_a = any(str(t).lower().startswith("-disposition:a") for t in map_args)
+    strip_disp_s = any(str(t).lower().startswith("-disposition:s") for t in map_args)
+
     if isinstance(cmd, (list, tuple)):
         tokens = [str(x) for x in cmd]
-        cleaned: list[str] = []
-        i = 0
-        out_pos = None
-        while i < len(tokens):
-            tok = tokens[i]
-            if tok == "-map" and i + 1 < len(tokens):
-                i += 2
-                continue
-            if tok.startswith("-map="):
-                i += 1
-                continue
-            cleaned.append(tok)
-            i += 1
-        # Insert explicit -map args right before the final output argument (or before trailing -y)
-        out_pos = len(cleaned) - 1
-        if out_pos > 0 and cleaned[out_pos] in ("-y", "-n"):
-            out_pos -= 1
-        if out_pos <= 0:
-            return [*cleaned, *map_args]
-        return [*cleaned[:out_pos], *map_args, *cleaned[out_pos:]]
+        cleaned = _strip_existing_map_and_disp(
+            tokens, strip_disp_a=strip_disp_a, strip_disp_s=strip_disp_s
+        )
+        return _insert_map_tokens(cleaned, map_args)
 
     # String shell command path: tokenize via shlex instead of fragile substring search
-    from bot.workers.encoders.encode import sanitize_ffmpeg_template
+    from bot.workers.encoders.encode import _has_unquoted_shell_ops, sanitize_ffmpeg_template
 
     cmd_str = sanitize_ffmpeg_template(cmd)
+    if _has_unquoted_shell_ops(cmd_str):
+        return cmd
     try:
         tokens = shlex.split(cmd_str, posix=True)
-        cleaned: list[str] = []
-        i = 0
-        while i < len(tokens):
-            tok = tokens[i]
-            if tok == "-map" and i + 1 < len(tokens):
-                i += 2
-                continue
-            if tok.startswith("-map="):
-                i += 1
-                continue
-            cleaned.append(tok)
-            i += 1
-        out_pos = len(cleaned) - 1
-        if out_pos > 0 and cleaned[out_pos] in ("-y", "-n"):
-            out_pos -= 1
-        if out_pos <= 0:
-            res_tokens = [*cleaned, *map_args]
-        else:
-            res_tokens = [*cleaned[:out_pos], *map_args, *cleaned[out_pos:]]
+        cleaned = _strip_existing_map_and_disp(
+            tokens, strip_disp_a=strip_disp_a, strip_disp_s=strip_disp_s
+        )
+        res_tokens = _insert_map_tokens(cleaned, map_args)
         return " ".join(shlex.quote(t) if t != "{}" else '"{}"' for t in res_tokens)
     except ValueError:
         stripped = re.sub(r"(?:^|\s)-map(?:\s+\S+|=\S+)", "", cmd_str).strip()
@@ -444,6 +461,23 @@ _BITMAP_SUB_CODECS = frozenset({
     "xsub",
 })
 
+_MP4_INCOMPAT_TEXT_SUB_CODECS = frozenset({
+    "ass",
+    "ssa",
+    "subrip",
+    "srt",
+    "webvtt",
+    "vtt",
+    "text",
+    "sami",
+    "realtext",
+    "microdvd",
+    "mpl2",
+    "jacosub",
+    "subviewer",
+    "subviewer1",
+})
+
 _COMMENTARY_KEYWORDS = ("commentary", "director", "cast", "audio description", "descriptive")
 
 
@@ -519,11 +553,33 @@ def _is_commentary_stream(st: dict[str, Any]) -> bool:
     return any(kw in title for kw in _COMMENTARY_KEYWORDS)
 
 
+def _detect_cmd_sub_codec(cmd: Any) -> str:
+    if not cmd:
+        return ""
+    from bot.workers.encoders.encode import _cmd_tokens
+
+    tokens = _cmd_tokens(cmd)
+    global_c = ""
+    sub_c = ""
+    for i, tok in enumerate(tokens):
+        low = tok.lower()
+        nxt = tokens[i + 1].strip().lower() if i + 1 < len(tokens) else ""
+        if not nxt:
+            continue
+        if low in ("-c:s", "-codec:s", "-scodec") or low.startswith(("-c:s:", "-codec:s:")):
+            sub_c = nxt
+        elif low in ("-c", "-codec"):
+            global_c = nxt
+    return sub_c or global_c
+
+
 def build_map_from_track_policy(
     profile: Optional[dict[str, Any]],
     policy: Optional[dict[str, Any]] = None,
     *,
     out_ext: str = ".mkv",
+    sub_codec: Optional[str] = None,
+    cmd: Any = None,
 ) -> tuple[list[str], str]:
     """Compute FFmpeg `-map` (+ optional `-disposition`) args from declarative TrackPolicy.
 
@@ -582,11 +638,18 @@ def build_map_from_track_policy(
     # 3. Subtitle filtering
     chosen_s = list(s_streams)
     is_mp4_like = str(out_ext or "").lower() in (".mp4", ".m4v", ".mov")
-    if pol["drop_pgs_on_mp4"] and is_mp4_like:
-        chosen_s = [
-            s for s in chosen_s
-            if str(s.get("codec") or "").lower() not in _BITMAP_SUB_CODECS
-        ]
+    if is_mp4_like:
+        if pol["drop_pgs_on_mp4"]:
+            chosen_s = [
+                s for s in chosen_s
+                if str(s.get("codec") or "").lower() not in _BITMAP_SUB_CODECS
+            ]
+        eff_sub_codec = (sub_codec or "").strip().lower() or _detect_cmd_sub_codec(cmd)
+        if eff_sub_codec not in ("mov_text", "tx3g"):
+            chosen_s = [
+                s for s in chosen_s
+                if str(s.get("codec") or "").lower() not in _MP4_INCOMPAT_TEXT_SUB_CODECS
+            ]
 
     s_langs = pol["sub_langs"]
     if s_langs and chosen_s:
@@ -612,9 +675,7 @@ def build_map_from_track_policy(
                 break
 
     args: list[str] = []
-    for s in chosen_v:
-        args.extend(["-map", f"0:v:{int(s.get('rel_index', 0))}"])
-    for s in chosen_a + chosen_s:
+    for s in chosen_v + chosen_a + chosen_s:
         args.extend(["-map", f"0:{int(s['index'])}"])
 
     if def_a and chosen_a and normalize_lang_code(chosen_a[0].get("lang")) == def_a:

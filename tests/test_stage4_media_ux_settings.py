@@ -213,12 +213,20 @@ async def test_declarative_tracks_rule_policy_and_command(tmp_path):
             "default_sub_lang": "eng",
         }
         args_mp4, note_mp4 = build_map_from_track_policy(profile, policy, out_ext=".mp4")
-        # Video 0 + Audio 2 (jpn) + Audio 3 (eng, commentary #1 dropped, spa #4 excluded) + Sub 5 (ass, PGS #6 dropped on mp4, fre #7 excluded)
+        # Video 0 (absolute 0:0) + Audio 2 (jpn) + Audio 3 (eng, commentary #1 dropped, spa #4 excluded);
+        # Sub 5 (ass) and PGS #6 are both dropped on .mp4 unless mov_text/tx3g is configured.
         assert "-map" in args_mp4
         mapped = [args_mp4[i + 1] for i in range(len(args_mp4) - 1) if args_mp4[i] == "-map"]
-        assert mapped == ["0:v:0", "0:2", "0:3", "0:5"]
+        assert mapped == ["0:0", "0:2", "0:3"]
         assert "-disposition:a:0" in args_mp4
         assert "2A(jpn,eng)" in note_mp4
+
+        # When mov_text is configured for .mp4, compatible text sub #5 (ass) is kept
+        args_mp4_mov, _ = build_map_from_track_policy(
+            profile, policy, out_ext=".mp4", sub_codec="mov_text"
+        )
+        mapped_mov = [args_mp4_mov[i + 1] for i in range(len(args_mp4_mov) - 1) if args_mp4_mov[i] == "-map"]
+        assert mapped_mov == ["0:0", "0:2", "0:3", "0:5"]
 
         # Safe fallback on `und`-only file: never silently drops all audio!
         und_profile = {
@@ -229,7 +237,7 @@ async def test_declarative_tracks_rule_policy_and_command(tmp_path):
         }
         args_und, _ = build_map_from_track_policy(und_profile, policy, out_ext=".mkv")
         mapped_und = [args_und[i + 1] for i in range(len(args_und) - 1) if args_und[i] == "-map"]
-        assert mapped_und == ["0:v:0", "0:1"]
+        assert mapped_und == ["0:0", "0:1"]
 
         # CLI `/tracks rule ...` parses & persists cleanly
         ev = _make_owner_event()

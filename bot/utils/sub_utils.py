@@ -13,6 +13,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import time
@@ -63,6 +64,75 @@ def _canon_lang(code: Optional[str]) -> str:
         return _LANG_CANONICAL[low]
     base = low.split("-", 1)[0].split("_", 1)[0]
     return _LANG_CANONICAL.get(base, base)
+
+
+def _stage_utf8_subtitle_file(src_path: str, dst_path: str) -> None:
+    """Copy `src_path` to `dst_path`, normalizing non-UTF-8 encodings (UTF-16, CP1256, etc.) to UTF-8."""
+    raw = Path(src_path).read_bytes()
+    decoded: Optional[str] = None
+
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        try:
+            decoded = raw.decode("utf-32")
+        except UnicodeDecodeError:
+            decoded = None
+    elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            decoded = raw.decode("utf-16")
+        except UnicodeDecodeError:
+            decoded = None
+    elif raw.startswith(b"\xef\xbb\xbf"):
+        try:
+            decoded = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            decoded = None
+    else:
+        try:
+            raw.decode("utf-8")
+            if os.path.abspath(src_path) != os.path.abspath(dst_path):
+                shutil.copy2(src_path, dst_path)
+            return
+        except UnicodeDecodeError:
+            decoded = None
+
+    if decoded is None:
+        try:
+            from charset_normalizer import from_bytes
+
+            _iso = [
+                "utf_8", "utf_16", "utf_16_le", "utf_16_be",
+                "cp1256", "cp1252", "cp1251", "iso8859_6",
+                "shift_jis", "gbk", "euc_kr",
+            ]
+            best = from_bytes(raw, cp_isolation=_iso).best()
+            if best is not None:
+                cand_txt = str(best)
+                if best.encoding == "cp1251" and any(
+                    any(c.islower() for c in w) and any(c.isupper() for c in w[1:])
+                    for w in cand_txt.split()
+                    if len(w) >= 2
+                ):
+                    try:
+                        cand_txt = raw.decode("cp1256")
+                    except UnicodeDecodeError:
+                        pass
+                decoded = cand_txt
+        except Exception:
+            decoded = None
+
+    if decoded is None:
+        for enc in ("cp1256", "cp1252", "iso-8859-6", "latin-1"):
+            try:
+                decoded = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+
+    if decoded is None:
+        decoded = raw.decode("utf-8", errors="replace")
+
+    with open(dst_path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(decoded)
 
 
 def is_external_subtitle_file(filename: Optional[str]) -> bool:
@@ -339,12 +409,32 @@ async def extract_subtitle_and_fonts(
         raise RuntimeError(
             f"Failed to extract subtitle track s:{rel_idx} ({codec}): {(err_txt or '').strip()[-240:]}"
         )
+    try:
+        _stage_utf8_subtitle_file(sub_out, sub_out)
+    except Exception:
+        pass
     return sub_out, fonts_dir
 
 
-def strip_subtitle_maps_and_codecs(tokens: list[str]) -> list[str]:
-    """Remove redundant `-map 0:s*` and `-c:s`/`-codec:s`/`-scodec` tokens from FFmpeg argv."""
+def _parse_abs_stream_idx(spec: str) -> Optional[int]:
+    m = re.fullmatch(r"0:(\d+)\??", str(spec or "").strip().lower())
+    return int(m.group(1)) if m else None
+
+
+def strip_subtitle_maps_and_codecs(
+    tokens: list[str],
+    *,
+    subtitle_stream_indices: Optional[Any] = None,
+) -> list[str]:
+    """Remove redundant `-map 0:s*` / `-map 0:<sub_idx>` and `-c:s`/`-codec:s`/`-scodec` tokens."""
     from bot.workers.encoders.encode import _find_ffmpeg_output_pos
+
+    sub_idx_set: set[int] = set()
+    for val in (subtitle_stream_indices or ()):
+        try:
+            sub_idx_set.add(int(val))
+        except (TypeError, ValueError):
+            pass
 
     cleaned: list[str] = []
     has_sn = False
@@ -363,8 +453,9 @@ def strip_subtitle_maps_and_codecs(tokens: list[str]) -> list[str]:
 
         if low == "-map" and nxt is not None:
             spec = nxt.strip().lower()
-            # Drop positive subtitle stream maps like 0:s, 0:s?, 0:s:0, 0:s:0?
-            if spec.startswith("0:s") or spec.startswith("0:s:"):
+            abs_idx = _parse_abs_stream_idx(spec)
+            # Drop positive subtitle stream maps like 0:s, 0:s?, 0:s:0, or probed 0:<sub_idx>
+            if spec.startswith("0:s") or spec.startswith("0:s:") or (abs_idx is not None and abs_idx in sub_idx_set):
                 i += 2
                 continue
             if spec in ("0", "0?"):
@@ -375,7 +466,8 @@ def strip_subtitle_maps_and_codecs(tokens: list[str]) -> list[str]:
 
         if low.startswith("-map="):
             spec = low.split("=", 1)[1].strip()
-            if spec.startswith("0:s"):
+            abs_idx = _parse_abs_stream_idx(spec)
+            if spec.startswith("0:s") or (abs_idx is not None and abs_idx in sub_idx_set):
                 i += 1
                 continue
             if spec in ("0", "0?"):
@@ -407,9 +499,21 @@ def build_text_sub_filter(sub_path: str, fonts_dir: Optional[str] = None) -> str
     return f"subtitles={esc_sub}"
 
 
-def _inject_bitmap_sub_overlay(tokens: list[str], sub_rel_idx: int) -> list[str]:
+def _inject_bitmap_sub_overlay(
+    tokens: list[str],
+    sub_rel_idx: int,
+    *,
+    video_stream_indices: Optional[Any] = None,
+) -> Optional[list[str]]:
     """Inject PGS/DVD bitmap subtitle `overlay` into `-filter_complex` and rewire video map."""
     from bot.workers.encoders.encode import _find_ffmpeg_output_pos
+
+    vid_idx_set: set[int] = set()
+    for val in (video_stream_indices or ()):
+        try:
+            vid_idx_set.add(int(val))
+        except (TypeError, ValueError):
+            pass
 
     out_cmd = list(tokens)
     vf_idx: Optional[int] = None
@@ -422,40 +526,39 @@ def _inject_bitmap_sub_overlay(tokens: list[str], sub_rel_idx: int) -> list[str]
             fc_idx = idx
 
     sub_pad = f"[0:s:{int(sub_rel_idx)}]"
+    scale_overlay_suffix = (
+        "scale2ref=w=main_w:h=main_h:force_original_aspect_ratio=decrease[hsub][vref];"
+        "[vref][hsub]overlay=(W-w)/2:(H-h)/2:eof_action=pass:format=auto"
+    )
     if fc_idx is not None:
         raw_fc = out_cmd[fc_idx + 1].strip()
         if "[vout]" in raw_fc:
-            out_cmd[fc_idx + 1] = (
-                f"{raw_fc};{sub_pad}[vout]scale2ref[hsub][vref];"
-                f"[vref][hsub]overlay=eof_action=pass[vsub]"
-            )
+            out_cmd[fc_idx + 1] = f"{raw_fc};{sub_pad}[vout]{scale_overlay_suffix}[vsub]"
             for idx, tok in enumerate(out_cmd):
-                if tok == "-map" and idx + 1 < len(out_cmd) and out_cmd[idx + 1] == "[vout]":
+                if tok.lower() == "-map" and idx + 1 < len(out_cmd) and out_cmd[idx + 1] == "[vout]":
                     out_cmd[idx + 1] = "[vsub]"
             return out_cmd
-        # Existing custom filter_complex without [vout]: append onto [0:v] safely
+
+        # Existing custom filter_complex without [vout]: match [0:v], [0:v:0], [0:0], or probed [0:<vid_idx>]
         n = 1
         while f"[vsub{n}]" in raw_fc:
             n += 1
         vsub = f"[vsub{n}]"
-        if "[0:v]" in raw_fc:
-            updated = raw_fc.replace("[0:v]", vsub, 1)
-            out_cmd[fc_idx + 1] = (
-                f"{sub_pad}[0:v]scale2ref[hsub][vref];"
-                f"[vref][hsub]overlay=eof_action=pass{vsub};{updated}"
-            )
+        extra_pads = "".join(f"|{v}" for v in sorted(vid_idx_set) if v != 0)
+        pad_re = re.compile(rf"\[0:(?:v(?::0)?|0{extra_pads})\]", re.IGNORECASE)
+        m = pad_re.search(raw_fc)
+        if m:
+            matched_pad = m.group(0)
+            updated = raw_fc[:m.start()] + vsub + raw_fc[m.end():]
+            out_cmd[fc_idx + 1] = f"{sub_pad}{matched_pad}{scale_overlay_suffix}{vsub};{updated}"
             return out_cmd
+
         if not raw_fc.startswith("["):
-            out_cmd[fc_idx + 1] = (
-                f"{sub_pad}[0:v]scale2ref[hsub][vref];"
-                f"[vref][hsub]overlay=eof_action=pass{vsub};{vsub}{raw_fc}"
-            )
+            out_cmd[fc_idx + 1] = f"{sub_pad}[0:v]{scale_overlay_suffix}{vsub};{vsub}{raw_fc}"
             return out_cmd
-        out_cmd[fc_idx + 1] = (
-            f"{sub_pad}[0:v]scale2ref[hsub][vref];"
-            f"[vref][hsub]overlay=eof_action=pass[vsub];{raw_fc}"
-        )
-        return out_cmd
+
+        # No matched input or output video pad in labeled -filter_complex -> abort rather than creating unconnected [vsub]
+        return None
 
     existing_vf = ""
     if vf_idx is not None:
@@ -463,28 +566,26 @@ def _inject_bitmap_sub_overlay(tokens: list[str], sub_rel_idx: int) -> list[str]
         del out_cmd[vf_idx : vf_idx + 2]
 
     if existing_vf:
-        fc = (
-            f"[0:v]{existing_vf}[vbase];"
-            f"{sub_pad}[vbase]scale2ref[hsub][vref];"
-            f"[vref][hsub]overlay=eof_action=pass[vsub]"
-        )
+        fc = f"[0:v]{existing_vf}[vbase];{sub_pad}[vbase]{scale_overlay_suffix}[vsub]"
     else:
-        fc = (
-            f"{sub_pad}[0:v]scale2ref[hsub][vref];"
-            f"[vref][hsub]overlay=eof_action=pass[vsub]"
-        )
+        fc = f"{sub_pad}[0:v]{scale_overlay_suffix}[vsub]"
 
     rewired = False
     has_map_all = False
     has_any_map = False
     for idx, tok in enumerate(out_cmd):
-        if tok == "-map" and idx + 1 < len(out_cmd):
+        if tok.lower() == "-map" and idx + 1 < len(out_cmd):
             has_any_map = True
             spec = str(out_cmd[idx + 1]).strip()
-            if spec.lower().startswith("0:v") or spec == "0:0":
+            low_spec = spec.lower().rstrip("?")
+            if low_spec.startswith("-"):
+                continue
+            abs_idx = _parse_abs_stream_idx(spec)
+            is_video_abs = abs_idx is not None and (abs_idx == 0 or abs_idx in vid_idx_set)
+            if low_spec == "0:v" or low_spec.startswith("0:v:") or is_video_abs:
                 out_cmd[idx + 1] = "[vsub]"
                 rewired = True
-            elif spec in ("0", "0?"):
+            elif low_spec == "0":
                 has_map_all = True
 
     out_pos = _find_ffmpeg_output_pos(out_cmd)
@@ -506,37 +607,50 @@ def inject_hardsub_into_ffmpeg_cmd(
     sub_path: Optional[str] = None,
     fonts_dir: Optional[str] = None,
     bitmap_sub_rel_idx: Optional[int] = None,
+    video_stream_indices: Optional[Any] = None,
+    subtitle_stream_indices: Optional[Any] = None,
 ) -> tuple[Any, Optional[str]]:
     """Inject text `subtitles=...:fontsdir=...` or bitmap `overlay` burn-in and strip `-map 0:s`."""
     if not cmd or (not sub_path and bitmap_sub_rel_idx is None):
         return cmd, None
 
-    is_list = isinstance(cmd, (list, tuple))
-    if not is_list and any(op in str(cmd) for op in ("|", ";", "&&", "||")):
-        return cmd, None
+    from bot.utils.video_filters import _detect_cmd_video_target
+    from bot.workers.encoders.encode import _cmd_tokens, _find_ffmpeg_token_index, _has_unquoted_shell_ops
 
-    from bot.workers.encoders.encode import _cmd_tokens, _find_ffmpeg_token_index
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd, None
 
     tokens = _cmd_tokens(cmd)
     if not tokens or _find_ffmpeg_token_index(tokens) is None:
         return cmd, None
 
     # Cannot burn subtitles into a stream-copied video track
-    for idx, tok in enumerate(tokens):
-        if tok.lower() in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
-            if tokens[idx + 1].strip().lower() == "copy":
-                return cmd, None
+    if _detect_cmd_video_target(tokens)[0] == "copy":
+        return cmd, None
 
     if bitmap_sub_rel_idx is not None:
-        rewritten = _inject_bitmap_sub_overlay(tokens, int(bitmap_sub_rel_idx))
-        rewritten = strip_subtitle_maps_and_codecs(rewritten)
+        rewritten = _inject_bitmap_sub_overlay(
+            tokens,
+            int(bitmap_sub_rel_idx),
+            video_stream_indices=video_stream_indices,
+        )
+        if rewritten is None:
+            return cmd, None
+        rewritten = strip_subtitle_maps_and_codecs(
+            rewritten,
+            subtitle_stream_indices=subtitle_stream_indices,
+        )
         note = f"Hardsub bitmap overlay (s:{int(bitmap_sub_rel_idx)})"
     else:
         from bot.utils.video_filters import inject_vf_filter
 
         flt = build_text_sub_filter(str(sub_path), fonts_dir=fonts_dir)
         rewritten = inject_vf_filter(tokens, flt, before_scale=False)
-        rewritten = strip_subtitle_maps_and_codecs(list(rewritten))
+        rewritten = strip_subtitle_maps_and_codecs(
+            list(rewritten),
+            subtitle_stream_indices=subtitle_stream_indices,
+        )
         note = f"Hardsub ({os.path.basename(str(sub_path))})"
 
     if is_list:
@@ -670,10 +784,10 @@ async def run_standalone_hardsub(
         if external_sub_path:
             if not os.path.isfile(external_sub_path):
                 raise FileNotFoundError(f"External subtitle file not found: {external_sub_path}")
-            # Copy into sub_tmp with a clean ASCII filename to avoid exotic path edge cases
+            # Copy into sub_tmp as UTF-8 with a clean ASCII filename to avoid encoding/path edge cases
             ext_sub_ext = Path(external_sub_path).suffix.lower() or ".srt"
             sub_path = os.path.join(sub_tmp, f"external_sub{ext_sub_ext}")
-            shutil.copy2(external_sub_path, sub_path)
+            _stage_utf8_subtitle_file(external_sub_path, sub_path)
             await dump_mkv_font_attachments(video_path, fonts_dir)
             sub_meta = {
                 "source": "external",
@@ -704,6 +818,12 @@ async def run_standalone_hardsub(
             sub_meta = dict(chosen)
             sub_meta["source"] = "embedded"
 
+        _vid_streams = (meta.get("video_streams") if isinstance(meta, dict) else None) or []
+        _sub_streams = (meta.get("subtitle_streams") if isinstance(meta, dict) else None) or []
+        _vid_indices = [int(s["index"]) for s in _vid_streams if isinstance(s, dict) and s.get("index") is not None]
+        _sub_indices = [int(s["index"]) for s in _sub_streams if isinstance(s, dict) and s.get("index") is not None]
+        _primary_v_map = f"0:{_vid_indices[0]}" if _vid_indices else "0:v:0"
+
         base_argv: list[str] = [
             "ffmpeg",
             "-hide_banner",
@@ -713,7 +833,7 @@ async def run_standalone_hardsub(
             "-i",
             str(video_path),
             "-map",
-            "0:v:0",
+            _primary_v_map,
             "-map",
             "0:a?",
             "-c:v",
@@ -731,11 +851,17 @@ async def run_standalone_hardsub(
             base_argv.extend(["-movflags", "+faststart"])
         base_argv.append(out_path)
 
+        from bot.utils.video_filters import maybe_apply_hdr_tonemap
+
+        base_argv, _ = maybe_apply_hdr_tonemap(base_argv, meta if isinstance(meta, dict) else None, hdr_mode="auto")
+
         final_argv, applied_note = inject_hardsub_into_ffmpeg_cmd(
             base_argv,
             sub_path=sub_path,
             fonts_dir=fonts_dir,
             bitmap_sub_rel_idx=bitmap_idx,
+            video_stream_indices=_vid_indices or None,
+            subtitle_stream_indices=_sub_indices or None,
         )
         final_argv = apply_ffmpeg_nice_args(list(final_argv))
 

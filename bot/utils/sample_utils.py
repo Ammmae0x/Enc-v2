@@ -965,13 +965,14 @@ def parse_crftest_args(args_str: Optional[str]) -> tuple[list[int], int, float, 
 
 def _sanitize_crftest_vf(vf_raw: str) -> str:
     """Clean HW upload stages and external subtitle burn-in filters from a template -vf string."""
+    from bot.utils.video_filters import _split_top_level_commas
     from bot.workers.encoders.encode import _clean_hw_vf_string
 
     cleaned = _clean_hw_vf_string(vf_raw)
     if not cleaned:
         return ""
     kept: list[str] = []
-    for part in cleaned.split(","):
+    for part in _split_top_level_commas(cleaned):
         p = part.strip()
         if not p:
             continue
@@ -1055,7 +1056,7 @@ def build_crf_updated_template(template: str, new_crf: float | int) -> str:
     `math.ceil()` for integer-only encoders so target-size encodes err safely *under* target.
     Strips conflicting `-b:v` rate-control flags when overriding with CRF.
     """
-    from bot.workers.encoders.encode import sanitize_ffmpeg_template
+    from bot.workers.encoders.encode import _find_ffmpeg_output_pos, _find_ffmpeg_token_index, sanitize_ffmpeg_template
 
     src = sanitize_ffmpeg_template(template)
     if not src:
@@ -1070,8 +1071,20 @@ def build_crf_updated_template(template: str, new_crf: float | int) -> str:
     else:
         crf_str = str(int(math.ceil(crf_f)))
 
-    # Strip conflicting -b:v <rate> if present
-    src_no_bv = re.sub(r"(?:^|\s)-b:v(?::\d+)?\s+\S+", "", src, flags=re.IGNORECASE).strip()
+    # Preserve `-b:v 0` when NVENC CQ / VBR mode (`-cq` or `-rc vbr`) is active; strip other `-b:v` rates
+    keep_nvenc_zero_bv = (
+        re.search(r"(?:^|\s)-cq(?::v)?(?:\s|$)", low_src) is not None
+        or ("_nvenc" in low_src and re.search(r"(?:^|\s)-rc(?::v)?\s+vbr\b", low_src) is not None)
+    )
+    if keep_nvenc_zero_bv:
+        src_no_bv = re.sub(
+            r"(?:^|\s)-b:v(?::\d+)?\s+(?!0(?:\s|$))\S+",
+            "",
+            src,
+            flags=re.IGNORECASE,
+        ).strip()
+    else:
+        src_no_bv = re.sub(r"(?:^|\s)-b:v(?::\d+)?\s+\S+", "", src, flags=re.IGNORECASE).strip()
     if src_no_bv:
         src = src_no_bv
 
@@ -1081,13 +1094,25 @@ def build_crf_updated_template(template: str, new_crf: float | int) -> str:
 
     try:
         tokens = shlex.split(src, posix=True)
+        ff_idx = _find_ffmpeg_token_index(tokens)
+        scan_start = (ff_idx + 1) if ff_idx is not None else 0
+        last_in_end = scan_start
+        for idx in range(scan_start, len(tokens)):
+            if str(tokens[idx]).lower() == "-i" and idx + 1 < len(tokens):
+                last_in_end = idx + 2
+
         out_tokens = []
         inserted = False
         i = 0
         while i < len(tokens):
             tok = tokens[i]
             out_tokens.append(tok)
-            if tok in ("-c:v", "-codec:v", "-vcodec") and i + 1 < len(tokens) and not inserted:
+            if (
+                i >= last_in_end
+                and tok.lower() in ("-c:v", "-codec:v", "-vcodec")
+                and i + 1 < len(tokens)
+                and not inserted
+            ):
                 out_tokens.append(tokens[i + 1])
                 codec_low = tokens[i + 1].lower()
                 if "_nvenc" in codec_low:
@@ -1102,8 +1127,8 @@ def build_crf_updated_template(template: str, new_crf: float | int) -> str:
                 continue
             i += 1
         if not inserted:
-            out_tokens.insert(max(1, len(out_tokens) - 1), "-crf")
-            out_tokens.insert(max(2, len(out_tokens) - 1), crf_str)
+            ins_pos = _find_ffmpeg_output_pos(out_tokens)
+            out_tokens[ins_pos:ins_pos] = ["-crf", crf_str]
         return " ".join(shlex.quote(t) if t != "{}" else '"{}"' for t in out_tokens)
     except ValueError:
         return f"{src} -crf {crf_str}"

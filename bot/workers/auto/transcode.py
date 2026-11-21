@@ -696,6 +696,161 @@ async def _build_effective_job_caption(
     return rendered, cap_ctx, cap_tmpl
 
 
+def _extract_map_kept_stream_indices(
+    map_args: list[str],
+    src_meta: Optional[dict[str, Any]],
+) -> tuple[Optional[list[int]], Optional[list[int]]]:
+    """Resolve ordered kept source stream indices for audio and subtitle from `map_args`."""
+    if not map_args or not isinstance(src_meta, dict):
+        return None, None
+    src_a = [s for s in (src_meta.get("audio_streams") or []) if isinstance(s, dict) and s.get("index") is not None]
+    src_s = [s for s in (src_meta.get("subtitle_streams") or []) if isinstance(s, dict) and s.get("index") is not None]
+    a_by_abs = {int(s["index"]): int(s["index"]) for s in src_a}
+    s_by_abs = {int(s["index"]): int(s["index"]) for s in src_s}
+
+    kept_a: list[int] = []
+    kept_s: list[int] = []
+    saw_map = False
+    i = 0
+    while i < len(map_args):
+        tok = str(map_args[i])
+        spec: Optional[str] = None
+        if tok == "-map" and i + 1 < len(map_args):
+            spec = str(map_args[i + 1]).strip().lower()
+            i += 2
+        elif tok.startswith("-map="):
+            spec = tok.split("=", 1)[1].strip().lower()
+            i += 1
+        else:
+            i += 1
+            continue
+
+        saw_map = True
+        if spec.startswith("-"):
+            continue
+        clean = spec.rstrip("?")
+        if clean == "0":
+            kept_a.extend(int(s["index"]) for s in src_a)
+            kept_s.extend(int(s["index"]) for s in src_s)
+        elif clean == "0:a":
+            kept_a.extend(int(s["index"]) for s in src_a)
+        elif clean == "0:s":
+            kept_s.extend(int(s["index"]) for s in src_s)
+        elif clean.startswith("0:a:") and clean[4:].isdigit():
+            rel = int(clean[4:])
+            if 0 <= rel < len(src_a):
+                kept_a.append(int(src_a[rel]["index"]))
+        elif clean.startswith("0:s:") and clean[4:].isdigit():
+            rel = int(clean[4:])
+            if 0 <= rel < len(src_s):
+                kept_s.append(int(src_s[rel]["index"]))
+        elif clean.startswith("0:") and clean[2:].isdigit():
+            abs_i = int(clean[2:])
+            if abs_i in a_by_abs:
+                kept_a.append(abs_i)
+            elif abs_i in s_by_abs:
+                kept_s.append(abs_i)
+
+    if not saw_map:
+        return None, None
+    return kept_a, kept_s
+
+
+def _reconcile_track_dispositions_for_map(
+    cmd: Any,
+    map_args: list[str],
+    src_meta: Optional[dict[str, Any]],
+) -> Any:
+    """Remap or clear stale `-disposition:a*`/`-disposition:s*` indices after `/tracks` subsetting."""
+    if not cmd or not map_args:
+        return cmd
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_syntax(str(cmd)):
+        return cmd
+
+    from bot.workers.encoders.encode import _cmd_tokens
+
+    tokens = _cmd_tokens(cmd)
+    if not tokens:
+        return cmd
+
+    has_disp = any(str(t).lower().startswith(("-disposition:a", "-disposition:s")) for t in tokens)
+    if not has_disp:
+        return cmd
+
+    has_map_disp_a = any(str(t).lower().startswith("-disposition:a") for t in map_args)
+    has_map_disp_s = any(str(t).lower().startswith("-disposition:s") for t in map_args)
+    kept_a, kept_s = _extract_map_kept_stream_indices(map_args, src_meta)
+
+    src_a = [s for s in ((src_meta or {}).get("audio_streams") or []) if isinstance(s, dict) and s.get("index") is not None]
+    src_s = [s for s in ((src_meta or {}).get("subtitle_streams") or []) if isinstance(s, dict) and s.get("index") is not None]
+
+    def _remap_kind(kind: str, has_map_disp: bool, src_list: list[dict[str, Any]], kept: Optional[list[int]], tok_list: list[str]) -> list[str]:
+        prefix = f"-disposition:{kind}"
+        prefix_idx = f"-disposition:{kind}:"
+        out_toks: list[str] = []
+        kept_default = False
+        idx = 0
+        while idx < len(tok_list):
+            tok = tok_list[idx]
+            low = str(tok).lower()
+            nxt = tok_list[idx + 1] if idx + 1 < len(tok_list) else None
+            if low == prefix and nxt is not None:
+                if has_map_disp or (kept is not None and len(kept) == 0):
+                    idx += 2
+                    continue
+                out_toks.extend([tok, nxt])
+                idx += 2
+                continue
+            if low.startswith(prefix_idx) and nxt is not None:
+                if has_map_disp or (kept is not None and len(kept) == 0):
+                    idx += 2
+                    continue
+                suffix = low[len(prefix_idx):]
+                if suffix.isdigit() and kept is not None:
+                    old_rel = int(suffix)
+                    if 0 <= old_rel < len(src_list):
+                        orig_abs = int(src_list[old_rel]["index"])
+                        if orig_abs in kept:
+                            new_rel = kept.index(orig_abs)
+                            out_toks.extend([f"{prefix_idx}{new_rel}", nxt])
+                            if str(nxt).strip().lower() == "default":
+                                kept_default = True
+                        idx += 2
+                        continue
+                    # Out-of-range index against source -> drop stale disposition
+                    idx += 2
+                    continue
+                out_toks.extend([tok, nxt])
+                idx += 2
+                continue
+            out_toks.append(tok)
+            idx += 1
+
+        # If a reset `-disposition:<kind> 0` survived while its target default was dropped, drop orphan reset
+        if not has_map_disp and kept and not kept_default:
+            cleaned_toks: list[str] = []
+            j = 0
+            while j < len(out_toks):
+                t = out_toks[j]
+                n_t = out_toks[j + 1] if j + 1 < len(out_toks) else None
+                if str(t).lower() == prefix and n_t == "0":
+                    j += 2
+                    continue
+                cleaned_toks.append(t)
+                j += 1
+            return cleaned_toks
+        return out_toks
+
+    rewritten = _remap_kind("a", has_map_disp_a, src_a, kept_a, tokens)
+    rewritten = _remap_kind("s", has_map_disp_s, src_s, kept_s, rewritten)
+    if rewritten == tokens:
+        return cmd
+    if is_list:
+        return rewritten
+    return " ".join(shlex.quote(t) if t != "{}" else '"{}"' for t in rewritten)
+
+
 def _build_ffmpeg_exec(
     template: str,
     src: str,
@@ -2389,6 +2544,34 @@ async def thing():
             etime = "0s (Resumed)"
             LOGS.info(f"[journal] Skipping encode; using checkpointed output: {out}")
         else:
+            _safe_out = _disambiguate_protected_out_path(
+                out, queue_id=queue_id, upload_pipeline=upload_pipeline
+            )
+            if _safe_out != out:
+                out = _safe_out
+                file_name = path_split(out)[1]
+                einfo.current = file_name
+
+            # Resolve /tracks or /tracks rule BEFORE -target CRF probing so audio budget is exact
+            _resolved_map_args = peek_effective_job_map(queue_id)
+            if not _resolved_map_args:
+                try:
+                    from bot.utils.track_utils import build_map_from_track_policy, get_track_policy
+
+                    _tpol = get_track_policy()
+                    if _tpol.get("enabled"):
+                        if _src_meta is None:
+                            _src_meta = await probe_media_details(dl)
+                        _pol_args, _pol_note = build_map_from_track_policy(
+                            _src_meta, _tpol, out_ext=split_ext(out)[-1], cmd=ffmpeg_tmpl or nani
+                        )
+                        if _pol_args:
+                            _resolved_map_args = _pol_args
+                            track_policy_note = _pol_note
+                            LOGS.info(f"[tracks_rule] Applied declarative policy: {_pol_note}")
+                except Exception as _tp_exc:
+                    LOGS.debug(f"[tracks_rule] Skipped (non-fatal): {_tp_exc}")
+
             # Optional E-05 Smart Target-Size 2-point CRF probe
             _qmeta_cur = _qmeta_job
             _target_sz = _qmeta_cur.get("target_size_bytes") if isinstance(_qmeta_cur, dict) else None
@@ -2408,8 +2591,14 @@ async def thing():
                             )
                         except Exception:
                             pass
+                    _ts_template = (
+                        apply_map_override(nani, _resolved_map_args)
+                        if _resolved_map_args
+                        else nani
+                    )
+                    _ts_kwargs = {"meta": _src_meta} if _src_meta is not None else {}
                     _chosen_crf, _est_b, _ts_note = await estimate_crf_for_target_size(
-                        dl, nani, int(_target_sz), input_duration, "temp"
+                        dl, _ts_template, int(_target_sz), input_duration, "temp", **_ts_kwargs
                     )
                     nani = build_crf_updated_template(nani, _chosen_crf)
                     ffmpeg_tmpl, _ep_meta, _file_meta = await another(
@@ -2419,36 +2608,20 @@ async def thing():
                 except Exception as _ts_exc:
                     LOGS.warning(f"[target_size] Probe failed (falling back to template CRF): {_ts_exc}")
 
-            _safe_out = _disambiguate_protected_out_path(
-                out, queue_id=queue_id, upload_pipeline=upload_pipeline
-            )
-            if _safe_out != out:
-                out = _safe_out
-                file_name = path_split(out)[1]
-                einfo.current = file_name
-
             cmd = _build_ffmpeg_exec(ffmpeg_tmpl, dl, out, ep_info=_ep_meta, metadata=_file_meta)
-            map_override = peek_effective_job_map(queue_id)
-            if map_override:
-                cmd = apply_map_override(cmd, map_override)
-            else:
-                try:
-                    from bot.utils.track_utils import build_map_from_track_policy, get_track_policy
+            if _resolved_map_args:
+                if (
+                    any(str(t).lower().startswith(("-disposition:a", "-disposition:s")) for t in (cmd if isinstance(cmd, (list, tuple)) else str(cmd).split()))
+                    and _src_meta is None
+                ):
+                    try:
+                        _src_meta = await probe_media_details(dl)
+                    except Exception:
+                        pass
+                cmd = _reconcile_track_dispositions_for_map(cmd, _resolved_map_args, _src_meta)
+                cmd = apply_map_override(cmd, _resolved_map_args)
 
-                    _tpol = get_track_policy()
-                    if _tpol.get("enabled"):
-                        if _src_meta is None:
-                            _src_meta = await probe_media_details(dl)
-                        _pol_args, _pol_note = build_map_from_track_policy(
-                            _src_meta, _tpol, out_ext=split_ext(out)[-1]
-                        )
-                        if _pol_args:
-                            cmd = apply_map_override(cmd, _pol_args)
-                            track_policy_note = _pol_note
-                            LOGS.info(f"[tracks_rule] Applied declarative policy: {_pol_note}")
-                except Exception as _tp_exc:
-                    LOGS.debug(f"[tracks_rule] Skipped (non-fatal): {_tp_exc}")
-
+            # Canonical filter order: crop -> tonemap -> scale -> text hardsub -> image watermark -> bitmap hardsub
             # Optional P8 Multi-point consensus `-autocrop` (global or per-job `-autocrop`)
             try:
                 _per_job_crop = _qmeta_cur.get("autocrop") if isinstance(_qmeta_cur, dict) else None
@@ -2457,17 +2630,24 @@ async def thing():
                     or (_per_job_crop is None and getattr(_bot, "auto_crop", getattr(conf, "AUTO_CROP", False)))
                 )
                 if _want_crop:
-                    from bot.utils.video_filters import detect_consensus_crop, inject_vf_filter
+                    from bot.utils.video_filters import (
+                        _detect_cmd_video_target,
+                        detect_consensus_crop,
+                        inject_vf_filter,
+                    )
 
-                    if _src_meta is None:
-                        _src_meta = await probe_media_details(dl)
-                    _cw = int((_src_meta or {}).get("width") or 0)
-                    _ch = int((_src_meta or {}).get("height") or 0)
-                    _crop_flt = await detect_consensus_crop(dl, float(input_duration or 0.0), width=_cw, height=_ch)
-                    if _crop_flt:
-                        cmd = inject_vf_filter(cmd, _crop_flt, before_scale=True)
-                        autocrop_note = _crop_flt
-                        LOGS.info(f"[autocrop] Applied consensus crop: {_crop_flt}")
+                    if _detect_cmd_video_target(cmd)[0] == "copy":
+                        LOGS.info("[autocrop] Skipping consensus crop because video stream uses stream-copy.")
+                    else:
+                        if _src_meta is None:
+                            _src_meta = await probe_media_details(dl)
+                        _cw = int((_src_meta or {}).get("width") or 0)
+                        _ch = int((_src_meta or {}).get("height") or 0)
+                        _crop_flt = await detect_consensus_crop(dl, float(input_duration or 0.0), width=_cw, height=_ch)
+                        if _crop_flt:
+                            cmd = inject_vf_filter(cmd, _crop_flt, before_scale=True)
+                            autocrop_note = _crop_flt
+                            LOGS.info(f"[autocrop] Applied consensus crop: {_crop_flt}")
             except Exception as _ac_exc:
                 LOGS.debug(f"[autocrop] Skipped (non-fatal): {_ac_exc}")
 
@@ -2488,7 +2668,53 @@ async def thing():
             except Exception as _hdr_exc:
                 LOGS.debug(f"[hdr_tonemap] Skipped (non-fatal): {_hdr_exc}")
 
-            # Optional E-16 Watermark overlay (applied after autocrop & tonemap so scaling aligns cleanly)
+            # Optional P12 per-job subtitle burn-in (`-hardsub [idx|lang]`):
+            # Text hardsub runs BEFORE watermark (so `subtitles=` stays inside `-vf` after crop/scale before image watermark wraps `-filter_complex`).
+            # Bitmap hardsub runs AFTER watermark (so overlay chains cleanly onto `[vout]` if image watermark is active).
+            _hs_chosen_sub = None
+            _hs_sub_p = None
+            _hs_fonts_d = None
+            _hs_vid_indices = None
+            _hs_sub_indices = None
+            try:
+                _hs_sel = _qmeta_cur.get("hardsub") if isinstance(_qmeta_cur, dict) else None
+                if _hs_sel:
+                    from bot.utils.sub_utils import (
+                        extract_subtitle_and_fonts,
+                        inject_hardsub_into_ffmpeg_cmd,
+                        select_subtitle_stream,
+                    )
+
+                    if _src_meta is None:
+                        _src_meta = await probe_media_details(dl)
+                    _vid_streams = (_src_meta or {}).get("video_streams") or []
+                    _sub_streams = (_src_meta or {}).get("subtitle_streams") or []
+                    _hs_vid_indices = [
+                        int(s["index"]) for s in _vid_streams if isinstance(s, dict) and s.get("index") is not None
+                    ] or None
+                    _hs_sub_indices = [
+                        int(s["index"]) for s in _sub_streams if isinstance(s, dict) and s.get("index") is not None
+                    ] or None
+                    _hs_chosen_sub = select_subtitle_stream(_sub_streams, None if _hs_sel is True else str(_hs_sel))
+                    if _hs_chosen_sub is not None:
+                        _hardsub_tmp_dir = safe_join_under("temp", f"hs_job_{uuid.uuid4().hex[:8]}")
+                        _hs_sub_p, _hs_fonts_d = await extract_subtitle_and_fonts(dl, _hs_chosen_sub, _hardsub_tmp_dir)
+                        if not _hs_chosen_sub.get("is_bitmap"):
+                            cmd, hardsub_note = inject_hardsub_into_ffmpeg_cmd(
+                                cmd,
+                                sub_path=_hs_sub_p,
+                                fonts_dir=_hs_fonts_d,
+                                video_stream_indices=_hs_vid_indices,
+                                subtitle_stream_indices=_hs_sub_indices,
+                            )
+                            if hardsub_note:
+                                LOGS.info(f"[hardsub] Applied {hardsub_note} to {dl}")
+                    else:
+                        LOGS.warning(f"[hardsub] No matching subtitle track ({_hs_sel!r}) in {dl}; skipping.")
+            except Exception as _hs_exc:
+                LOGS.warning(f"[hardsub] Skipped due to error: {_hs_exc}")
+
+            # Optional E-16 Watermark overlay (applied after autocrop, tonemap & text hardsub so scaling aligns cleanly)
             _wm_requested = False
             try:
                 from bot.utils.watermark_utils import (
@@ -2507,37 +2733,20 @@ async def thing():
             except Exception as _wm_exc:
                 LOGS.warning(f"[watermark] Skipped due to error: {_wm_exc}")
 
-            # Optional P12 per-job subtitle burn-in (`-hardsub [idx|lang]`)
-            try:
-                _hs_sel = _qmeta_cur.get("hardsub") if isinstance(_qmeta_cur, dict) else None
-                if _hs_sel:
-                    from bot.utils.sub_utils import (
-                        extract_subtitle_and_fonts,
-                        inject_hardsub_into_ffmpeg_cmd,
-                        select_subtitle_stream,
-                    )
+            if _hs_chosen_sub is not None and _hs_chosen_sub.get("is_bitmap"):
+                try:
+                    from bot.utils.sub_utils import inject_hardsub_into_ffmpeg_cmd
 
-                    if _src_meta is None:
-                        _src_meta = await probe_media_details(dl)
-                    _sub_streams = (_src_meta or {}).get("subtitle_streams") or []
-                    _chosen_sub = select_subtitle_stream(_sub_streams, None if _hs_sel is True else str(_hs_sel))
-                    if _chosen_sub is not None:
-                        _hardsub_tmp_dir = safe_join_under("temp", f"hs_job_{uuid.uuid4().hex[:8]}")
-                        _sub_p, _fonts_d = await extract_subtitle_and_fonts(dl, _chosen_sub, _hardsub_tmp_dir)
-                        cmd, hardsub_note = inject_hardsub_into_ffmpeg_cmd(
-                            cmd,
-                            sub_path=_sub_p,
-                            fonts_dir=_fonts_d,
-                            bitmap_sub_rel_idx=(
-                                int(_chosen_sub["sub_rel_index"]) if _chosen_sub.get("is_bitmap") else None
-                            ),
-                        )
-                        if hardsub_note:
-                            LOGS.info(f"[hardsub] Applied {hardsub_note} to {dl}")
-                    else:
-                        LOGS.warning(f"[hardsub] No matching subtitle track ({_hs_sel!r}) in {dl}; skipping.")
-            except Exception as _hs_exc:
-                LOGS.warning(f"[hardsub] Skipped due to error: {_hs_exc}")
+                    cmd, hardsub_note = inject_hardsub_into_ffmpeg_cmd(
+                        cmd,
+                        bitmap_sub_rel_idx=int(_hs_chosen_sub["sub_rel_index"]),
+                        video_stream_indices=_hs_vid_indices,
+                        subtitle_stream_indices=_hs_sub_indices,
+                    )
+                    if hardsub_note:
+                        LOGS.info(f"[hardsub] Applied {hardsub_note} to {dl}")
+                except Exception as _hs_bmp_exc:
+                    LOGS.warning(f"[hardsub] Bitmap overlay skipped due to error: {_hs_bmp_exc}")
 
             # Optional P10 per-job EBU R128 2-pass audio loudness normalization (`-norm`)
             try:
@@ -2560,6 +2769,11 @@ async def thing():
                             and (not _a_state["is_copy"] or bool(_norm_cfg.get("force_reencode_audio")))
                         )
                         if _can_norm:
+                            _ln_audio_indices = [
+                                int(s["index"])
+                                for s in ((_src_meta or {}).get("audio_streams") or [])
+                                if isinstance(s, dict) and s.get("index") is not None
+                            ] or None
                             _ln_stats = await analyze_loudness(dl)
                             if _ln_stats:
                                 cmd, loudnorm_note = apply_loudnorm_to_ffmpeg_cmd(
@@ -2568,6 +2782,7 @@ async def thing():
                                     force_reencode_audio=bool(_norm_cfg.get("force_reencode_audio")),
                                     fallback_codec=str(_norm_cfg.get("codec") or "aac"),
                                     fallback_bitrate=str(_norm_cfg.get("bitrate") or "192k"),
+                                    audio_stream_indices=_ln_audio_indices,
                                 )
                                 if loudnorm_note:
                                     LOGS.info(f"[loudnorm] Applied {loudnorm_note} to {dl}")
@@ -2575,7 +2790,8 @@ async def thing():
                 LOGS.warning(f"[loudnorm] Skipped due to error: {_ln_exc}")
 
             if (
-                not watermark_note
+                not target_size_note
+                and not watermark_note
                 and not autocrop_note
                 and not hdr_note
                 and not hardsub_note
@@ -3466,6 +3682,12 @@ async def thing():
 
                 _up_mid = getattr(up, "id", None)
                 if isinstance(_up_mid, int) and not isinstance(_up_mid, bool):
+                    _raw_src_uri = getattr(einfo, "uri", None)
+                    _http_src_uri = (
+                        str(_raw_src_uri)
+                        if _raw_src_uri and str(_raw_src_uri).lower().startswith(("http://", "https://"))
+                        else None
+                    )
                     record_compare_pair(
                         extract_chat_id(msg_t, fallback=chat_id),
                         _up_mid,
@@ -3474,6 +3696,7 @@ async def thing():
                         src_path=dl if (dl and file_exists(dl)) else None,
                         src_name=name,
                         enc_name=fname,
+                        src_uri=_http_src_uri,
                     )
             except Exception:
                 pass

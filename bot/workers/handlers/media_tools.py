@@ -2543,8 +2543,16 @@ async def compare_cmd(event, args, client):
         auto_src = lookup_compare_source(chat_id, rep_mid)
         if auto_src is not None:
             cached_p = auto_src.get("src_path")
+            cached_uri = auto_src.get("src_uri")
             if cached_p and os.path.isfile(cached_p):
                 src_spec = ("path", cached_p, auto_src.get("src_name") or os.path.basename(cached_p))
+            elif cached_uri and is_http_url(str(cached_uri)):
+                uri_str = str(cached_uri)
+                src_spec = (
+                    "url",
+                    uri_str,
+                    auto_src.get("src_name") or os.path.basename(uri_str.split("?")[0]) or "source.mkv",
+                )
             elif auto_src.get("src_chat_id") and auto_src.get("src_msg_id"):
                 src_msg = await _resolve_pyro_message(pyro_client, auto_src["src_chat_id"], auto_src["src_msg_id"])
                 if src_msg is not None:

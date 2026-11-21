@@ -287,28 +287,197 @@ _VIDEO_ENC_STRIP_PAIR_FLAGS = frozenset({
 }) | _HW_STRIP_PAIR_FLAGS
 
 
+def _split_top_level_colons(body: str) -> list[str]:
+    """Split filter option string on top-level ':' outside quotes and parentheses."""
+    opts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    quote: Optional[str] = None
+    escaped = False
+    for ch in str(body or ""):
+        if quote:
+            buf.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            buf.append(ch)
+            escaped = True
+        elif ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+        elif ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == ":" and depth == 0:
+            opts.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    if buf:
+        opts.append("".join(buf).strip())
+    return opts
+
+
+def _split_top_level_semicolons(expr: str) -> list[str]:
+    """Split `-filter_complex` string on top-level ';' outside quotes and parentheses."""
+    chains: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    quote: Optional[str] = None
+    escaped = False
+    for ch in str(expr or ""):
+        if quote:
+            buf.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            buf.append(ch)
+            escaped = True
+        elif ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+        elif ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == ";" and depth == 0:
+            seg = "".join(buf).strip()
+            if seg:
+                chains.append(seg)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        chains.append(tail)
+    return chains
+
+
+def _has_unquoted_shell_ops(cmd_str: str) -> bool:
+    """Return True if `cmd_str` contains unquoted shell pipeline/redirection operators."""
+    text = str(cmd_str or "")
+    quote: Optional[str] = None
+    escaped = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote:
+            if quote == "'" and ch == "'":
+                quote = None
+            elif quote == '"':
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    quote = None
+            i += 1
+            continue
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if ch == "\\":
+            escaped = True
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if ch in ("|", ";", ">"):
+            return True
+        if text[i : i + 2] in ("&&", "||"):
+            return True
+        i += 1
+    if quote is not None:
+        return any(op in text for op in ("|", ";", "&&", "||", ">"))
+    return False
+
+
 def _clean_hw_vf_string(vf_str: str) -> str:
-    """Remove HW upload/format stages and simplify scale_vaapi/scale_cuda filters."""
-    parts = [p.strip() for p in str(vf_str).split(",") if p.strip()]
+    """Remove HW upload/format stages and simplify scale_vaapi/scale_cuda/scale_qsv filters."""
+    from bot.utils.video_filters import _split_top_level_commas
+
+    parts = [p.strip() for p in _split_top_level_commas(str(vf_str or "")) if p.strip()]
     kept = []
     for part in parts:
         low = part.lower()
-        if low.startswith("hwupload") or low in ("format=vaapi", "format=nv12", "format=qsv", "format=cuda"):
+        if (
+            low.startswith(("hwupload", "hwdownload"))
+            or low in ("format=vaapi", "format=nv12", "format=qsv", "format=cuda")
+        ):
             continue
         m_scale = re.match(r"^scale_(?:vaapi|cuda|qsv)=(.+)$", part, flags=re.IGNORECASE)
         if m_scale:
-            opts = [o.strip() for o in m_scale.group(1).split(":") if o.strip()]
+            opts = [o.strip() for o in _split_top_level_colons(m_scale.group(1)) if o.strip()]
             w_val = h_val = None
+            pos_idx = 0
             for o in opts:
-                if o.startswith("w="):
-                    w_val = o.split("=", 1)[1]
-                elif o.startswith("h="):
-                    h_val = o.split("=", 1)[1]
+                if "=" in o:
+                    k, v = o.split("=", 1)
+                    kl = k.strip().lower()
+                    if kl in ("w", "width"):
+                        w_val = v.strip()
+                    elif kl in ("h", "height"):
+                        h_val = v.strip()
+                else:
+                    if pos_idx == 0:
+                        w_val = o
+                    elif pos_idx == 1:
+                        h_val = o
+                    pos_idx += 1
             if w_val or h_val:
                 kept.append(f"scale={w_val or '-2'}:{h_val or '-2'}")
             continue
         kept.append(part)
     return ",".join(kept)
+
+
+def _clean_hw_filter_complex_string(fc_str: str) -> str:
+    """Clean HW upload/download and scale_* filters inside a `-filter_complex` graph."""
+    chains = _split_top_level_semicolons(fc_str)
+    if not chains:
+        return _clean_hw_vf_string(fc_str)
+    out_chains: list[str] = []
+    for chain in chains:
+        m_lead = re.match(r"^((?:\[[^\]]+\])+)", chain)
+        lead = m_lead.group(1) if m_lead else ""
+        rest = chain[len(lead):]
+        m_trail = re.search(r"((?:\[[^\]]+\])+)$", rest)
+        trail = m_trail.group(1) if m_trail else ""
+        body = rest[: len(rest) - len(trail)] if trail else rest
+        cleaned_body = _clean_hw_vf_string(body)
+        if not cleaned_body:
+            if lead and trail:
+                out_chains.append(f"{lead}null{trail}")
+            continue
+        out_chains.append(f"{lead}{cleaned_body}{trail}")
+    return ";".join(out_chains)
 
 
 def _cmd_tokens(cmd: Any) -> list[str]:
@@ -380,6 +549,8 @@ def rewrite_hw_to_sw_command(cmd: Any) -> tuple[Any, Optional[tuple[str, str]]]:
     Returns `(rewritten_cmd, (hw_codec, sw_codec))` or `(cmd, None)` if no HW codec found.
     """
     is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd, None
     tokens = _cmd_tokens(cmd)
     hw_codec = _detect_target_hw_codec(tokens)
     if not hw_codec:
@@ -420,6 +591,12 @@ def rewrite_hw_to_sw_command(cmd: Any) -> tuple[Any, Optional[tuple[str, str]]]:
             cleaned_vf = _clean_hw_vf_string(nxt)
             if cleaned_vf:
                 rewritten.extend([tok, cleaned_vf])
+            i += 2
+            continue
+        if low in ("-filter_complex", "-lavfi") and nxt is not None:
+            cleaned_fc = _clean_hw_filter_complex_string(nxt)
+            if cleaned_fc:
+                rewritten.extend([tok, cleaned_fc])
             i += 2
             continue
 
@@ -481,33 +658,7 @@ def _parse_vf_for_smart_remux(vf_str: str, src_w: int, src_h: int) -> tuple[bool
         if not m:
             return False, None  # Non-scale filter (crop, watermark, tonemap, etc.) requires encode
         body = m.group(1).strip()
-        # Split top-level ':' inside scale=...
-        opts: list[str] = []
-        buf: list[str] = []
-        d2 = 0
-        q2: Optional[str] = None
-        for ch in body:
-            if q2:
-                buf.append(ch)
-                if ch == q2:
-                    q2 = None
-                continue
-            if ch in ("'", '"'):
-                q2 = ch
-                buf.append(ch)
-            elif ch == "(":
-                d2 += 1
-                buf.append(ch)
-            elif ch == ")":
-                d2 = max(0, d2 - 1)
-                buf.append(ch)
-            elif ch == ":" and d2 == 0:
-                opts.append("".join(buf).strip())
-                buf = []
-            else:
-                buf.append(ch)
-        if buf:
-            opts.append("".join(buf).strip())
+        opts = _split_top_level_colons(body)
 
         w_expr = h_expr = None
         pos_idx = 0
@@ -568,13 +719,30 @@ def maybe_prepare_smart_remux(
 ) -> tuple[Any, bool, str]:
     """Smart Remux v2: swap to `-c:v copy` when codec matches, bitrate/height are within ceiling,
     and no active visual transform (crop/watermark/tonemap/scale-down) is required."""
-    if not src_meta:
+    if not src_meta or not cmd:
         return cmd, False, ""
 
     is_list = isinstance(cmd, (list, tuple))
-    tokens = _cmd_tokens(cmd)
-    if any(t.lower() in ("-filter_complex", "-s", "-r", "-aspect") for t in tokens):
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
         return cmd, False, ""
+
+    tokens = _cmd_tokens(cmd)
+    if not tokens:
+        return cmd, False, ""
+    for t in tokens:
+        tl = t.lower()
+        if (
+            tl in ("-filter_complex", "-lavfi", "-filter_complex_script", "-s", "-r", "-aspect")
+            or tl.startswith(("-filter_script", "-vf:", "-filter:v:"))
+        ):
+            return cmd, False, ""
+
+    ff_idx = _find_ffmpeg_token_index(tokens)
+    scan_start = (ff_idx + 1) if ff_idx is not None else 0
+    last_in_end = scan_start
+    for idx in range(scan_start, len(tokens)):
+        if str(tokens[idx]).lower() == "-i" and idx + 1 < len(tokens):
+            last_in_end = idx + 2
 
     src_w = int(src_meta.get("width") or 0)
     src_h = int(src_meta.get("height") or 0)
@@ -583,7 +751,8 @@ def maybe_prepare_smart_remux(
 
     scale_target_h: Optional[int] = None
     strip_vf = False
-    for idx, tok in enumerate(tokens):
+    for idx in range(last_in_end, len(tokens)):
+        tok = tokens[idx]
         if tok.lower() in ("-vf", "-filter:v") and idx + 1 < len(tokens):
             is_noop, scale_h = _parse_vf_for_smart_remux(tokens[idx + 1], src_w, src_h)
             if not is_noop:
@@ -593,7 +762,8 @@ def maybe_prepare_smart_remux(
                 scale_target_h = scale_h if scale_target_h is None else min(scale_target_h, scale_h)
 
     target_codec = None
-    for idx, tok in enumerate(tokens):
+    for idx in range(last_in_end, len(tokens)):
+        tok = tokens[idx]
         if tok.lower() in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
             target_codec = tokens[idx + 1]
             break
@@ -630,16 +800,17 @@ def maybe_prepare_smart_remux(
         tok = tokens[i]
         low = tok.lower()
         nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        if low in ("-c:v", "-codec:v", "-vcodec") and nxt is not None:
-            rewritten.extend([tok, "copy"])
-            i += 2
-            continue
-        if strip_vf and low in ("-vf", "-filter:v"):
-            i += 2 if nxt is not None else 1
-            continue
-        if low in _VIDEO_ENC_STRIP_PAIR_FLAGS:
-            i += 2 if nxt is not None else 1
-            continue
+        if i >= last_in_end:
+            if low in ("-c:v", "-codec:v", "-vcodec") and nxt is not None:
+                rewritten.extend([tok, "copy"])
+                i += 2
+                continue
+            if strip_vf and low in ("-vf", "-filter:v"):
+                i += 2 if nxt is not None else 1
+                continue
+            if low in _VIDEO_ENC_STRIP_PAIR_FLAGS:
+                i += 2 if nxt is not None else 1
+                continue
         rewritten.append(tok)
         i += 1
 
@@ -725,28 +896,97 @@ def evaluate_output_bloat(
     return bool(ratio >= threshold), ratio
 
 
+_FFMPEG_STANDALONE_FLAGS = frozenset({
+    "-y", "-n", "-nostats", "-stats", "-hide_banner", "-nostdin", "-stdin",
+    "-an", "-sn", "-dn", "-vn", "-mn",
+    "-re", "-shortest", "-copyts", "-start_at_zero", "-copytb",
+    "-bitexact", "-noautorotate", "-autorotate", "-accurate_seek", "-noaccurate_seek",
+    "-fix_sub_duration", "-ignore_unknown", "-copy_unknown",
+    "-benchmark", "-benchmark_all", "-report", "-dump", "-hex", "-xerror",
+    "-intra", "-sameq", "-same_quant", "-deinterlace", "-psnr", "-vstats", "-qphist",
+    "-fastfirstpass",
+})
+
+_FFMPEG_VALUE_FLAGS = frozenset({
+    "-i", "-f", "-c", "-codec", "-vcodec", "-acodec", "-scodec", "-dcodec",
+    "-map", "-map_metadata", "-map_chapters", "-map_channel",
+    "-vf", "-af", "-lavfi", "-filter_complex", "-filter_complex_script", "-filter_script",
+    "-ss", "-t", "-to", "-sseof", "-itsoffset", "-itsscale",
+    "-crf", "-cq", "-qp", "-global_quality", "-q", "-qscale",
+    "-b", "-ab", "-vb", "-maxrate", "-minrate", "-bufsize", "-bitrate",
+    "-preset", "-tune", "-profile", "-level", "-pix_fmt",
+    "-threads", "-filter_threads", "-filter_complex_threads",
+    "-x264-params", "-x265-params", "-svtav1-params", "-aom-params", "-vpx-params",
+    "-movflags", "-metadata", "-disposition", "-tag", "-vtag", "-atag", "-stag",
+    "-aspect", "-s", "-r", "-ar", "-ac", "-channel_layout", "-channels",
+    "-g", "-keyint_min", "-sc_threshold", "-bf", "-b_strategy", "-refs",
+    "-rc", "-rc-lookahead", "-lookahead", "-aq-mode", "-aq-strength",
+    "-spatial-aq", "-temporal-aq", "-b_ref_mode", "-low_power",
+    "-hwaccel", "-hwaccel_device", "-hwaccel_output_format",
+    "-vaapi_device", "-init_hw_device", "-filter_hw_device",
+    "-color_primaries", "-color_trc", "-colorspace", "-color_range", "-chroma_sample_location",
+    "-pass", "-passlogfile", "-fs", "-max_muxing_queue_size",
+    "-muxdelay", "-muxpreload", "-avoid_negative_ts", "-fflags", "-flags",
+    "-err_detect", "-strict", "-vsync", "-fps_mode", "-async",
+    "-vframes", "-aframes", "-dframes", "-frames",
+    "-progress", "-loglevel", "-v", "-stream_loop", "-analyzeduration", "-probesize",
+    "-thread_queue_size", "-rtbufsize", "-reconnect", "-reconnect_streamed", "-reconnect_delay_max",
+    "-sws_flags", "-program", "-streamid", "-target", "-shortest_buf_duration",
+    "-enc_time_base", "-muxrate", "-preload", "-max_interleave_delta", "-bsf",
+    "-slang", "-alang", "-vlang", "-vpre", "-apre", "-spre", "-fpre", "-pre",
+})
+
+_FFMPEG_VALUE_FLAG_PREFIXES = (
+    "-c:", "-codec:", "-b:", "-q:", "-qscale:", "-filter:", "-filter_script:",
+    "-vf:", "-af:", "-frames:", "-metadata:", "-disposition:", "-tag:",
+    "-preset:", "-profile:", "-level:", "-tune:", "-bufsize:", "-maxrate:", "-minrate:",
+    "-rc:", "-bsf:", "-f:", "-streamid:", "-itsscale:", "-pass:", "-passlogfile:",
+)
+
+
 def _find_ffmpeg_output_pos(tokens: list[str]) -> int:
-    """Return insertion index right before FFmpeg's output path token."""
-    standalone = frozenset({
-        "-y", "-n", "-nostats", "-hide_banner", "-an", "-sn", "-dn", "-vn",
-        "-fix_sub_duration", "-ignore_unknown", "-copy_unknown",
-    })
-    last_in_idx = -1
-    for idx, tok in enumerate(tokens):
-        if tok.lower() == "-i" and idx + 1 < len(tokens):
-            last_in_idx = idx + 1
-    candidate = len(tokens)
-    for idx in range(len(tokens) - 1, max(0, last_in_idx), -1):
-        tok = tokens[idx]
+    """Return insertion index right before FFmpeg's output path token via forward option-pairing scan."""
+    n = len(tokens)
+    if n == 0:
+        return 0
+    ff_idx = _find_ffmpeg_token_index(tokens)
+    start = (ff_idx + 1) if ff_idx is not None else 0
+
+    last_in_end = start
+    for idx in range(start, n):
+        if str(tokens[idx]).lower() == "-i" and idx + 1 < n:
+            last_in_end = idx + 2
+
+    i = start
+    while i < n:
+        tok = str(tokens[i])
         low = tok.lower()
-        if low in standalone or low.startswith("-"):
+        if tok == "--":
+            return i + 1 if i + 1 < n else n
+        if not tok.startswith("-") or tok == "-":
+            if i >= last_in_end:
+                return i
+            i += 1
             continue
-        prev = tokens[idx - 1].lower() if idx > 0 else ""
-        if prev.startswith("-") and prev not in standalone:
+        if low in _FFMPEG_STANDALONE_FLAGS:
+            i += 1
             continue
-        candidate = idx
-        break
-    return candidate
+        if low in _FFMPEG_VALUE_FLAGS or low.startswith(_FFMPEG_VALUE_FLAG_PREFIXES):
+            i += 2 if i + 1 < n else 1
+            continue
+        if "=" in tok:
+            i += 1
+            continue
+        nxt = str(tokens[i + 1]) if i + 1 < n else None
+        if nxt is None or (nxt.startswith("-") and nxt != "-"):
+            i += 1
+            continue
+        if all(str(tokens[k]).lower() in _FFMPEG_STANDALONE_FLAGS for k in range(i + 2, n)):
+            i += 1
+            continue
+        i += 2
+
+    return n
 
 
 def _collapse_unquoted_newlines(text: str) -> str:
@@ -823,16 +1063,77 @@ def sanitize_ffmpeg_template(raw: Any) -> str:
     return text.strip()
 
 
+_FFMPEG_WRAPPERS = frozenset({"env", "nice", "ionice", "chrt", "taskset", "nohup", "stdbuf"})
+_FFMPEG_WRAPPER_FLAGS_WITH_VAL: dict[str, frozenset[str]] = {
+    "env": frozenset({"-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-a", "--argv0"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "ionice": frozenset({"-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"}),
+    "chrt": frozenset({"-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline", "-p", "--pid"}),
+    "stdbuf": frozenset({"-i", "--input", "-o", "--output", "-e", "--error"}),
+}
+
+
 def _find_ffmpeg_token_index(tokens: list[str]) -> Optional[int]:
-    """Locate the ffmpeg executable index even when prefixed by wrappers (nice, ionice, taskset, env, nohup, chrt)."""
-    wrappers = frozenset({"nice", "ionice", "taskset", "env", "nohup", "chrt", "stdbuf"})
-    for idx, tok in enumerate(tokens):
-        base = str(tok).replace("\\", "/").rsplit("/", 1)[-1].lower()
+    """Locate the ffmpeg executable index even when prefixed by wrappers (nice, ionice, taskset, env, nohup, chrt, stdbuf)."""
+    n = len(tokens)
+    i = 0
+    while i < n:
+        tok = str(tokens[i])
+        base = tok.replace("\\", "/").rsplit("/", 1)[-1].lower()
         if base in ("ffmpeg", "ffmpeg.exe"):
-            if idx == 0 or not str(tokens[idx - 1]).startswith("-"):
-                return idx
-        elif idx == 0 and base not in wrappers and "=" not in str(tok):
+            return i
+        if base not in _FFMPEG_WRAPPERS:
+            if "=" in tok and not tok.startswith("-"):
+                i += 1
+                continue
             return None
+
+        i += 1
+        if base == "nohup":
+            if i < n and str(tokens[i]) == "--":
+                i += 1
+            continue
+
+        if base == "taskset":
+            saw_mask_flag = False
+            while i < n:
+                t = str(tokens[i])
+                if t == "--":
+                    i += 1
+                    break
+                if t.startswith("--cpu-list="):
+                    saw_mask_flag = True
+                    i += 1
+                    continue
+                if t.startswith("-"):
+                    i += 1
+                    continue
+                break
+            if not saw_mask_flag and i < n:
+                nxt_base = str(tokens[i]).replace("\\", "/").rsplit("/", 1)[-1].lower()
+                if nxt_base not in ("ffmpeg", "ffmpeg.exe") and nxt_base not in _FFMPEG_WRAPPERS:
+                    i += 1
+            continue
+
+        val_flags = _FFMPEG_WRAPPER_FLAGS_WITH_VAL.get(base, frozenset())
+        while i < n:
+            t = str(tokens[i])
+            if t == "--":
+                i += 1
+                break
+            if t in val_flags:
+                i += 2
+                continue
+            if t.startswith("-"):
+                i += 1
+                continue
+            if base == "env" and "=" in t:
+                i += 1
+                continue
+            break
+        if base == "chrt" and i < n and re.fullmatch(r"-?\d+", str(tokens[i])):
+            i += 1
+
     return None
 
 
@@ -841,6 +1142,8 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     if not cmd:
         return cmd, False, ""
     is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd, False, ""
     tokens = _cmd_tokens(cmd)
     if not tokens:
         return cmd, False, ""
@@ -883,12 +1186,25 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
             continue
         if low == "-x265-params" and nxt is not None:
             has_x265_params = True
-            parts = [
-                p for p in nxt.split(":")
-                if p and not p.lower().startswith(("pools=", "frame-threads=", "rc-lookahead="))
-            ]
-            parts.extend(["pools=1", "frame-threads=1", "rc-lookahead=10"])
-            rewritten.extend([tok, ":".join(parts)])
+            cur_map = {
+                p.split("=", 1)[0].strip().lower(): p.split("=", 1)[1].strip()
+                for p in nxt.split(":")
+                if "=" in p
+            }
+            if (
+                cur_map.get("pools") == "1"
+                and cur_map.get("frame-threads") == "1"
+                and cur_map.get("rc-lookahead") == "10"
+            ):
+                new_params = nxt
+            else:
+                parts = [
+                    p for p in nxt.split(":")
+                    if p and not p.lower().startswith(("pools=", "frame-threads=", "rc-lookahead="))
+                ]
+                parts.extend(["pools=1", "frame-threads=1", "rc-lookahead=10"])
+                new_params = ":".join(parts)
+            rewritten.extend([tok, new_params])
             i += 2
             continue
         rewritten.append(tok)
@@ -905,6 +1221,9 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     if inject:
         out_pos = _find_ffmpeg_output_pos(rewritten)
         rewritten = rewritten[:out_pos] + inject + rewritten[out_pos:]
+
+    if rewritten == tokens:
+        return cmd, False, ""
 
     note = "threads=2, filter_threads=1"
     if is_list:
@@ -939,12 +1258,18 @@ def apply_cgroup_tune(
     if not cmd:
         return cmd, None
     is_list = isinstance(cmd, (list, tuple))
-    if not is_list and any(op in str(cmd) for op in ("|", ";", "&&", "||")):
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
         return cmd, None
 
     tokens = _cmd_tokens(cmd)
-    if not tokens or _find_ffmpeg_token_index(tokens) is None:
+    ff_idx = _find_ffmpeg_token_index(tokens)
+    if not tokens or ff_idx is None:
         return cmd, None
+
+    last_in_end = ff_idx + 1
+    for idx in range(ff_idx + 1, len(tokens)):
+        if str(tokens[idx]).lower() == "-i" and idx + 1 < len(tokens):
+            last_in_end = idx + 2
 
     target_vcodec = ""
     seen_threads = False
@@ -952,7 +1277,7 @@ def apply_cgroup_tune(
     svt_idx: Optional[int] = None
     for idx, tok in enumerate(tokens):
         low = tok.lower()
-        if low in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
+        if idx >= last_in_end and low in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
             target_vcodec = tokens[idx + 1].lower()
         elif low == "-threads" and idx + 1 < len(tokens):
             seen_threads = True

@@ -64,6 +64,7 @@ def record_compare_pair(
     src_path: Optional[str] = None,
     src_name: Optional[str] = None,
     enc_name: Optional[str] = None,
+    src_uri: Optional[str] = None,
 ) -> None:
     """Record `(chat_id, encoded_msg_id) -> source reference` for one-reply auto `/compare`."""
     if not chat_id or not encoded_msg_id:
@@ -73,6 +74,7 @@ def record_compare_pair(
         "src_chat_id": src_chat_id,
         "src_msg_id": src_msg_id,
         "src_path": str(src_path) if src_path else None,
+        "src_uri": str(src_uri) if src_uri else None,
         "src_name": str(src_name or ""),
         "enc_name": str(enc_name or ""),
         "ts": time.time(),
@@ -223,6 +225,37 @@ def compute_compare_timestamps(
     return windows
 
 
+def _default_libvmaf_threads() -> int:
+    try:
+        from bot.utils.telemetry import read_container_vcpus
+
+        vcpus = max(1, int(round(float(read_container_vcpus()))))
+    except Exception:
+        vcpus = max(1, int(os.cpu_count() or 2))
+    return max(1, min(4, vcpus))
+
+
+def _is_permanent_libvmaf_error(stderr_text: str) -> bool:
+    low = str(stderr_text or "").lower()
+    if "no such filter" in low and "vmaf" in low:
+        return True
+    if "libvmaf" in low or "vmaf" in low:
+        return any(
+            kw in low
+            for kw in (
+                "error initializing",
+                "failed to",
+                "could not open",
+                "cannot open",
+                "model",
+                "not found",
+                "invalid argument",
+                "no such",
+            )
+        )
+    return False
+
+
 def build_metrics_filtergraph(
     *,
     src_width: int,
@@ -230,25 +263,58 @@ def build_metrics_filtergraph(
     enc_width: int,
     enc_height: int,
     use_vmaf: bool = False,
+    vmaf_threads: Optional[int] = None,
+    src_meta: Optional[dict[str, Any]] = None,
+    enc_meta: Optional[dict[str, Any]] = None,
 ) -> str:
     """Build single-pass aligned FFmpeg filtergraph computing SSIM + PSNR (+ optional libvmaf)."""
-    need_scale = (
-        src_width > 0
-        and src_height > 0
-        and (enc_width != src_width or enc_height != src_height)
-    )
-    scale_prefix = f"scale={int(src_width)}:{int(src_height)}:flags=bicubic," if need_scale else ""
+    src_crop_prefix = ""
+    enc_scale_prefix = ""
+    if src_width > 0 and src_height > 0 and enc_width > 0 and enc_height > 0:
+        src_ar = src_width / float(src_height)
+        enc_ar = enc_width / float(enc_height)
+        ar_diff = abs(src_ar - enc_ar) / max(src_ar, enc_ar)
+        if ar_diff > 0.03:
+            # Aspect ratio diverged (e.g. -autocrop removed letterbox/pillarbox bars):
+            # center-crop source to match encoded AR instead of stretching encoded frames.
+            if enc_ar > src_ar:
+                target_w = int(src_width)
+                target_h = max(2, min(int(src_height), (int(round(src_width / enc_ar)) // 2) * 2))
+                crop_x = 0
+                crop_y = max(0, ((int(src_height) - target_h) // 4) * 2)
+            else:
+                target_h = int(src_height)
+                target_w = max(2, min(int(src_width), (int(round(src_height * enc_ar)) // 2) * 2))
+                crop_x = max(0, ((int(src_width) - target_w) // 4) * 2)
+                crop_y = 0
+            src_crop_prefix = f"crop={target_w}:{target_h}:{crop_x}:{crop_y},"
+            if enc_width != target_w or enc_height != target_h:
+                enc_scale_prefix = f"scale={target_w}:{target_h}:flags=bicubic,"
+        elif enc_width != src_width or enc_height != src_height:
+            enc_scale_prefix = f"scale={int(src_width)}:{int(src_height)}:flags=bicubic,"
+    elif src_width > 0 and src_height > 0 and (enc_width != src_width or enc_height != src_height):
+        enc_scale_prefix = f"scale={int(src_width)}:{int(src_height)}:flags=bicubic,"
+
+    src_fmt_chain = f"{src_crop_prefix}format=yuv420p,"
+    if src_meta:
+        from bot.utils.video_filters import build_hdr_tonemap_filter, is_hdr_profile
+
+        if is_hdr_profile(src_meta) and not is_hdr_profile(enc_meta):
+            tm_flt = build_hdr_tonemap_filter("hable", src_profile=src_meta)
+            src_fmt_chain = f"{src_crop_prefix}{tm_flt},"
+
     if use_vmaf:
+        eff_threads = _default_libvmaf_threads() if vmaf_threads is None else max(1, min(4, int(vmaf_threads)))
         return (
-            f"[0:v]{scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=3[e0][e1][e2];"
-            f"[1:v]format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=3[s0][s1][s2];"
+            f"[0:v]{enc_scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=3[e0][e1][e2];"
+            f"[1:v]{src_fmt_chain}settb=AVTB,setpts=PTS-STARTPTS,split=3[s0][s1][s2];"
             f"[e0][s0]ssim[out_ssim];"
             f"[e1][s1]psnr,nullsink;"
-            f"[e2][s2]libvmaf,nullsink"
+            f"[e2][s2]libvmaf=n_threads={eff_threads},nullsink"
         )
     return (
-        f"[0:v]{scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[e0][e1];"
-        f"[1:v]format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[s0][s1];"
+        f"[0:v]{enc_scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[e0][e1];"
+        f"[1:v]{src_fmt_chain}settb=AVTB,setpts=PTS-STARTPTS,split=2[s0][s1];"
         f"[e0][s0]ssim[out_ssim];"
         f"[e1][s1]psnr,nullsink"
     )
@@ -265,6 +331,9 @@ def build_metrics_argv(
     enc_width: int,
     enc_height: int,
     use_vmaf: bool = False,
+    vmaf_threads: Optional[int] = None,
+    src_meta: Optional[dict[str, Any]] = None,
+    enc_meta: Optional[dict[str, Any]] = None,
 ) -> list[str]:
     """Build FFmpeg argv comparing aligned 4s clip from `enc_path` against `src_path`."""
     fc = build_metrics_filtergraph(
@@ -273,6 +342,9 @@ def build_metrics_argv(
         enc_width=enc_width,
         enc_height=enc_height,
         use_vmaf=use_vmaf,
+        vmaf_threads=vmaf_threads,
+        src_meta=src_meta,
+        enc_meta=enc_meta,
     )
     argv: list[str] = ["ffmpeg", "-hide_banner", "-nostats"]
     if is_http_url(enc_path):
@@ -290,6 +362,7 @@ async def _extract_single_frame_png(
     ts_sec: float,
     out_png: str,
     *,
+    vf: Optional[str] = None,
     timeout: float = 45.0,
 ) -> bool:
     """Extract one accurate lossless PNG frame at `ts_sec`."""
@@ -301,8 +374,10 @@ async def _extract_single_frame_png(
         "-i", str(video_path),
         "-frames:v", "1",
         "-an", "-sn", "-dn",
-        out_png,
     ])
+    if vf:
+        argv.extend(["-vf", vf])
+    argv.append(out_png)
     rc, _, _ = await run_subprocess_exec(argv, timeout=timeout)
     return rc == 0 and os.path.isfile(out_png) and os.path.getsize(out_png) > 0
 
@@ -311,7 +386,11 @@ def _load_compare_font(size: int):
     if ImageFont is None:
         return None
     for candidate in (
+        "/usr/share/fonts/google-noto-sans-arabic-fonts/NotoSansArabic-Bold.ttf",
+        "/usr/share/fonts/google-noto-sans-arabic-fonts/NotoSansArabic-Regular.ttf",
         "/usr/share/fonts/google-noto/NotoSansArabic-Bold.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
         "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
         "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -482,6 +561,7 @@ def render_compare_png(
             enc_im = None
             src_rgb = None
             enc_rgb = None
+            src_aligned = None
             enc_aligned = None
             src_crop = None
             enc_crop = None
@@ -494,6 +574,28 @@ def render_compare_png(
                 enc_rgb = enc_im.convert("RGB")
 
                 sw, sh = src_rgb.size
+                ew, eh = enc_rgb.size
+                if sw > 0 and sh > 0 and ew > 0 and eh > 0:
+                    s_ar = sw / float(sh)
+                    e_ar = ew / float(eh)
+                    if abs(s_ar - e_ar) / max(s_ar, e_ar) > 0.03:
+                        if e_ar > s_ar:
+                            cw_ar = sw
+                            ch_ar = max(2, min(sh, (int(round(sw / e_ar)) // 2) * 2))
+                            ax0 = 0
+                            ay0 = max(0, (sh - ch_ar) // 2)
+                        else:
+                            ch_ar = sh
+                            cw_ar = max(2, min(sw, (int(round(sh * e_ar)) // 2) * 2))
+                            ax0 = max(0, (sw - cw_ar) // 2)
+                            ay0 = 0
+                        src_aligned = src_rgb.crop((ax0, ay0, ax0 + cw_ar, ay0 + ch_ar))
+                    else:
+                        src_aligned = src_rgb
+                else:
+                    src_aligned = src_rgb
+
+                sw, sh = src_aligned.size
                 if enc_rgb.size != (sw, sh):
                     enc_aligned = enc_rgb.resize((sw, sh), resample=bicubic_resample)
                 else:
@@ -509,7 +611,7 @@ def render_compare_png(
                     y0 = max(0, (sh - ch) // 2)
                 box = (x0, y0, x0 + cw, y0 + ch)
 
-                src_crop = src_rgb.crop(box)
+                src_crop = src_aligned.crop(box)
                 enc_crop = enc_aligned.crop(box)
                 src_zoom = src_crop.resize((tile_w, tile_h), resample=nearest_resample)
                 enc_zoom = enc_crop.resize((tile_w, tile_h), resample=nearest_resample)
@@ -541,6 +643,8 @@ def render_compare_png(
                 for img_obj in (src_zoom, enc_zoom, src_crop, enc_crop):
                     if img_obj is not None:
                         img_obj.close()
+                if src_aligned is not None and src_aligned is not src_rgb:
+                    src_aligned.close()
                 if enc_aligned is not None and enc_aligned is not enc_rgb:
                     enc_aligned.close()
                 for img_obj in (src_rgb, enc_rgb, src_im, enc_im):
@@ -616,6 +720,12 @@ async def run_quality_comparison(
         enc_w = int(enc_meta.get("width") or 0)
         enc_h = int(enc_meta.get("height") or 0)
 
+        from bot.utils.video_filters import build_hdr_tonemap_filter, is_hdr_profile
+
+        src_frame_vf: Optional[str] = None
+        if is_hdr_profile(src_meta) and not is_hdr_profile(enc_meta):
+            src_frame_vf = build_hdr_tonemap_filter("hable", src_profile=src_meta)
+
         clip_results: list[dict[str, Any]] = []
         frame_pairs: list[tuple[float, int, str, str]] = []
 
@@ -638,6 +748,8 @@ async def run_quality_comparison(
                     enc_width=enc_w,
                     enc_height=enc_h,
                     use_vmaf=use_vmaf,
+                    src_meta=src_meta,
+                    enc_meta=enc_meta,
                 )
                 rc, _, stderr_txt = await run_subprocess_exec(
                     apply_ffmpeg_nice_args(argv),
@@ -648,6 +760,7 @@ async def run_quality_comparison(
                 # If libvmaf failed (e.g. missing model file), gracefully retry clip with SSIM + PSNR only
                 if use_vmaf and (rc != 0 or parse_ssim_stderr(stderr_txt) is None):
                     LOGS.debug(f"[compare] libvmaf pass failed (rc={rc}); falling back to SSIM+PSNR.")
+                    vmaf_err_txt = stderr_txt
                     use_vmaf = False
                     fb_argv = build_metrics_argv(
                         src_path,
@@ -659,12 +772,19 @@ async def run_quality_comparison(
                         enc_width=enc_w,
                         enc_height=enc_h,
                         use_vmaf=False,
+                        src_meta=src_meta,
+                        enc_meta=enc_meta,
                     )
                     rc, _, stderr_txt = await run_subprocess_exec(
                         apply_ffmpeg_nice_args(fb_argv),
                         timeout=timeout_per_clip,
                         max_stderr=131_072,
                     )
+                    if _is_permanent_libvmaf_error(vmaf_err_txt) or (
+                        rc == 0 and parse_ssim_stderr(stderr_txt) is not None
+                    ):
+                        global _LIBVMAF_AVAILABLE
+                        _LIBVMAF_AVAILABLE = False
 
                 if rc != 0:
                     raise RuntimeError(
@@ -689,7 +809,7 @@ async def run_quality_comparison(
                 mid_ts = start_s + (dur_s * 0.5)
                 src_png = os.path.join(clips_dir, f"src_{idx}.png")
                 enc_png = os.path.join(clips_dir, f"enc_{idx}.png")
-                ok_s = await _extract_single_frame_png(src_path, mid_ts, src_png)
+                ok_s = await _extract_single_frame_png(src_path, mid_ts, src_png, vf=src_frame_vf)
                 ok_e = await _extract_single_frame_png(enc_path, mid_ts, enc_png)
                 if ok_s and ok_e:
                     frame_pairs.append((mid_ts, pct, src_png, enc_png))

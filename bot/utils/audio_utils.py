@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from bot import LOGS
 from bot.utils.bot_utils import hbs
@@ -169,6 +169,7 @@ def build_loudnorm_filter(
     target_tp: Optional[float] = None,
     target_lra: Optional[float] = None,
     linear: bool = True,
+    sample_rate: Optional[int] = 48000,
 ) -> str:
     """Construct the Pass-2 linear `loudnorm` FFmpeg audio filter expression."""
     if not isinstance(stats, dict):
@@ -186,12 +187,15 @@ def build_loudnorm_filter(
     tp = float(target_tp if target_tp is not None else stats.get("target_tp", DEFAULT_TARGET_TP))
     lra = float(target_lra if target_lra is not None else stats.get("target_lra", DEFAULT_TARGET_LRA))
     lin = "true" if linear else "false"
-    return (
+    expr = (
         f"loudnorm=I={ti:g}:TP={tp:g}:LRA={lra:g}:"
         f"measured_I={mi:.2f}:measured_TP={mtp:.2f}:"
         f"measured_LRA={mlra:.2f}:measured_thresh={mth:.2f}:"
         f"offset={off:.2f}:linear={lin}:print_format=summary"
     )
+    if sample_rate and int(sample_rate) > 0:
+        expr = f"{expr},aresample={int(sample_rate)}"
+    return expr
 
 
 async def analyze_loudness(
@@ -200,7 +204,8 @@ async def analyze_loudness(
     target_i: float = DEFAULT_TARGET_I,
     target_tp: float = DEFAULT_TARGET_TP,
     target_lra: float = DEFAULT_TARGET_LRA,
-    audio_stream: Optional[int] = None,
+    audio_stream: Optional[int | str] = None,
+    stream_spec: Optional[str] = None,
     timeout: float = 240.0,
 ) -> Optional[dict[str, Any]]:
     """Run FFmpeg EBU R128 Pass-1 analysis (`loudnorm=...:print_format=json`) on `src_path`."""
@@ -214,8 +219,15 @@ async def analyze_loudness(
     if is_http_url(src_path):
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
     argv.extend(["-i", str(src_path), "-vn", "-sn", "-dn"])
-    if audio_stream is not None:
-        argv.extend(["-map", f"0:a:{int(audio_stream)}"])
+    if stream_spec is not None and str(stream_spec).strip():
+        spec = str(stream_spec).strip().rstrip("?")
+        argv.extend(["-map", spec if spec.startswith("0:") else f"0:{spec}"])
+    elif audio_stream is not None:
+        if isinstance(audio_stream, str) and ":" in audio_stream:
+            spec = audio_stream.strip().rstrip("?")
+            argv.extend(["-map", spec if spec.startswith("0:") else f"0:{spec}"])
+        else:
+            argv.extend(["-map", f"0:a:{int(audio_stream)}"])
     argv.extend(["-af", flt, "-f", "null", "-"])
     argv = apply_ffmpeg_nice_args(argv)
 
@@ -251,11 +263,14 @@ def _detect_audio_cmd_state(tokens: list[str]) -> dict[str, Any]:
     global_codec_idx: Optional[int] = None
     filter_texts: list[str] = []
 
+    has_ar = False
     for idx, tok in enumerate(tokens):
         low = tok.lower()
         nxt = tokens[idx + 1] if idx + 1 < len(tokens) else None
         if low == "-an":
             has_an = True
+        elif low == "-ar" and nxt is not None:
+            has_ar = True
         elif (low in ("-c:a", "-codec:a", "-acodec") or low.startswith(("-c:a:", "-codec:a:"))) and nxt is not None:
             val = nxt.strip().lower()
             acodec = val
@@ -285,6 +300,7 @@ def _detect_audio_cmd_state(tokens: list[str]) -> dict[str, Any]:
         "is_copy": is_copy,
         "has_an": has_an,
         "has_ac": has_ac,
+        "has_ar": has_ar,
         "has_ba": has_ba,
         "af_idx": af_idx,
         "fc_idx": fc_idx,
@@ -295,30 +311,86 @@ def _detect_audio_cmd_state(tokens: list[str]) -> dict[str, Any]:
     }
 
 
-def _insert_into_audio_filter_complex(fc_str: str, filter_expr: str) -> str:
+_VIDEO_ONLY_FC_MARKERS = (
+    "scale", "crop", "overlay", "zscale", "subtitles=", "ass=", "drawtext",
+    "hwupload", "hwdownload", "format=yuv", "format=nv12", "format=rgb", "format=rgba", "palette",
+)
+
+
+def _find_audio_fc_pad(
+    fc_str: str,
+    *,
+    audio_stream_indices: Optional[Iterable[int]] = None,
+) -> Optional[str]:
+    """Return the first audio input pad label in `-filter_complex` (e.g. `[0:a]`, `[0:a:0]`, `[0:1]`)."""
+    raw = str(fc_str or "")
+    m_aud = re.search(r"\[0:a(?::\d+)?\??\]", raw, flags=re.IGNORECASE)
+    if m_aud:
+        return m_aud.group(0)
+
+    if audio_stream_indices is not None:
+        idx_set = {int(i) for i in audio_stream_indices}
+        for m_num in re.finditer(r"\[0:(\d+)\??\]", raw):
+            if int(m_num.group(1)) in idx_set:
+                return m_num.group(0)
+        return None
+
+    has_video_pad = bool(re.search(r"\[0:v(?::\d+)?\??\]", raw, flags=re.IGNORECASE))
+    for chain in raw.split(";"):
+        m_num = re.search(r"\[0:(\d+)\??\]", chain)
+        if not m_num:
+            continue
+        idx = int(m_num.group(1))
+        if idx == 0 and not has_video_pad:
+            continue
+        chain_low = chain.lower()
+        if any(mk in chain_low for mk in _VIDEO_ONLY_FC_MARKERS) and not any(
+            ak in chain_low for ak in ("aresample", "loudnorm", "volume", "amerge", "amix", "pan=", "atempo", "dynaudnorm", "acompressor", "anull")
+        ):
+            continue
+        return m_num.group(0)
+    return None
+
+
+def _insert_into_audio_filter_complex(
+    fc_str: str,
+    filter_expr: str,
+    *,
+    audio_stream_indices: Optional[Iterable[int]] = None,
+) -> str:
     raw = str(fc_str or "").strip()
+    target = _find_audio_fc_pad(raw, audio_stream_indices=audio_stream_indices)
+    if not target:
+        return raw
     n = 1
     while f"[apre{n}]" in raw:
         n += 1
     pad = f"[apre{n}]"
-    for target in ("[0:a:0]", "[0:a]"):
-        if target in raw:
-            updated = raw.replace(target, pad, 1)
-            return f"{target}{filter_expr}{pad};{updated}"
-    return raw
+    updated = raw.replace(target, pad, 1)
+    return f"{target}{filter_expr}{pad};{updated}"
 
 
-def inject_af_filter(cmd: Any, filter_expr: str) -> Any:
+def inject_af_filter(
+    cmd: Any,
+    filter_expr: str,
+    *,
+    audio_stream_indices: Optional[Iterable[int]] = None,
+) -> Any:
     """Inject an audio filter expression into `-af` (or audio `-filter_complex`) cleanly."""
     expr = str(filter_expr or "").strip()
     if not cmd or not expr:
         return cmd
 
-    is_list = isinstance(cmd, (list, tuple))
-    if not is_list and any(op in str(cmd) for op in ("|", ";", "&&", "||")):
-        return cmd
+    from bot.workers.encoders.encode import (
+        _cmd_tokens,
+        _find_ffmpeg_output_pos,
+        _find_ffmpeg_token_index,
+        _has_unquoted_shell_ops,
+    )
 
-    from bot.workers.encoders.encode import _cmd_tokens, _find_ffmpeg_output_pos, _find_ffmpeg_token_index
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd
 
     tokens = _cmd_tokens(cmd)
     if not tokens or _find_ffmpeg_token_index(tokens) is None:
@@ -332,8 +404,12 @@ def inject_af_filter(cmd: Any, filter_expr: str) -> Any:
     if af_idx is not None:
         cur_af = rewritten[af_idx + 1].strip()
         rewritten[af_idx + 1] = f"{cur_af},{expr}" if cur_af else expr
-    elif fc_idx is not None and any(tag in rewritten[fc_idx + 1] for tag in ("[0:a]", "[0:a:0]")):
-        rewritten[fc_idx + 1] = _insert_into_audio_filter_complex(rewritten[fc_idx + 1], expr)
+    elif fc_idx is not None and _find_audio_fc_pad(
+        rewritten[fc_idx + 1], audio_stream_indices=audio_stream_indices
+    ):
+        rewritten[fc_idx + 1] = _insert_into_audio_filter_complex(
+            rewritten[fc_idx + 1], expr, audio_stream_indices=audio_stream_indices
+        )
     else:
         out_pos = _find_ffmpeg_output_pos(rewritten)
         rewritten = rewritten[:out_pos] + ["-af", expr] + rewritten[out_pos:]
@@ -353,6 +429,7 @@ def apply_loudnorm_to_ffmpeg_cmd(
     target_i: Optional[float] = None,
     target_tp: Optional[float] = None,
     target_lra: Optional[float] = None,
+    audio_stream_indices: Optional[Iterable[int]] = None,
 ) -> tuple[Any, Optional[str]]:
     """Inject 2-pass linear `loudnorm` into `cmd` if compatible with audio codec settings.
 
@@ -363,11 +440,16 @@ def apply_loudnorm_to_ffmpeg_cmd(
     if not cmd or not isinstance(stats, dict):
         return cmd, None
 
-    is_list = isinstance(cmd, (list, tuple))
-    if not is_list and any(op in str(cmd) for op in ("|", ";", "&&", "||")):
-        return cmd, None
+    from bot.workers.encoders.encode import (
+        _cmd_tokens,
+        _find_ffmpeg_output_pos,
+        _find_ffmpeg_token_index,
+        _has_unquoted_shell_ops,
+    )
 
-    from bot.workers.encoders.encode import _cmd_tokens, _find_ffmpeg_output_pos, _find_ffmpeg_token_index
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd, None
 
     tokens = _cmd_tokens(cmd)
     if not tokens or _find_ffmpeg_token_index(tokens) is None:
@@ -384,6 +466,7 @@ def apply_loudnorm_to_ffmpeg_cmd(
             target_tp=target_tp,
             target_lra=target_lra,
             linear=True,
+            sample_rate=None if state["has_ar"] else 48000,
         )
     except ValueError:
         return cmd, None
@@ -416,7 +499,9 @@ def apply_loudnorm_to_ffmpeg_cmd(
             rewritten[out_pos:out_pos] = ["-c:a", eff_codec, *extras]
         codec_note = f" → {eff_codec} 2ch"
 
-    final_tokens = inject_af_filter(rewritten, ln_filter)
+    final_tokens = inject_af_filter(
+        rewritten, ln_filter, audio_stream_indices=audio_stream_indices
+    )
     ti = float(target_i if target_i is not None else stats.get("target_i", DEFAULT_TARGET_I))
     note = f"R128 {stats['input_i']:.1f}→{ti:g} LUFS{codec_note}"
     if is_list:

@@ -140,7 +140,7 @@ def _escape_drawtext(text: str) -> str:
         .replace("\n", " ")
         .replace("\\", "\\\\")
         .replace(":", "\\:")
-        .replace("'", "\\'")
+        .replace("'", "'\\''")
         .replace("%", "\\%")
         .replace(",", "\\,")
         .replace(";", "\\;")
@@ -149,13 +149,27 @@ def _escape_drawtext(text: str) -> str:
     )
 
 
-def _find_font_file() -> Optional[str]:
-    for cand in (
-        "fonts/Imprima_Love.ttf",
-        "fonts/evolve.otf",
+def _find_font_file(text: str = "") -> Optional[str]:
+    has_arabic = any(
+        "\u0600" <= ch <= "\u06ff" or "\u0750" <= ch <= "\u077f" or "\u08a0" <= ch <= "\u08ff"
+        for ch in str(text or "")
+    )
+    arabic_cands = (
+        "/usr/share/fonts/google-noto-sans-arabic-fonts/NotoSansArabic-Bold.ttf",
+        "/usr/share/fonts/google-noto-sans-arabic-fonts/NotoSansArabic-Regular.ttf",
+        "/usr/share/fonts/google-noto/NotoSansArabic-Bold.ttf",
+    )
+    latin_cands = (
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
         "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    ):
+        "fonts/Imprima_Love.ttf",
+        "fonts/evolve.otf",
+    )
+    cands = (arabic_cands + latin_cands) if has_arabic else (latin_cands + arabic_cands)
+    for cand in cands:
         if os.path.isfile(cand):
             return cand
     return None
@@ -183,9 +197,10 @@ def apply_watermark_to_ffmpeg_cmd(
         return cmd, None
 
     # Do not apply video filter if video stream is set to stream-copy
-    for i, tok in enumerate(cmd):
-        if tok in ("-c:v", "-codec:v", "-vcodec") and i + 1 < len(cmd) and str(cmd[i + 1]).lower() == "copy":
-            return cmd, None
+    from bot.utils.video_filters import _detect_cmd_video_target
+
+    if _detect_cmd_video_target(cmd)[0] == "copy":
+        return cmd, None
 
     pos = cfg.get("position") if cfg.get("position") in VALID_POSITIONS else "bottom-right"
     opacity = max(0.1, min(1.0, float(cfg.get("opacity", 0.45))))
@@ -195,7 +210,7 @@ def apply_watermark_to_ffmpeg_cmd(
     # Locate existing -vf / -filter:v if present
     vf_idx = None
     for i, tok in enumerate(out_cmd):
-        if tok in ("-vf", "-filter:v") and i + 1 < len(out_cmd):
+        if str(tok).lower() in ("-vf", "-filter:v") and i + 1 < len(out_cmd):
             vf_idx = i
             break
 
@@ -203,10 +218,13 @@ def apply_watermark_to_ffmpeg_cmd(
         img_p = str(cfg.get("image_path") or "")
         if not img_p or not os.path.isfile(img_p):
             return cmd, None
+        # If command already has -filter_complex, skip to avoid breaking custom graphs
+        if any(str(t).lower() in ("-filter_complex", "-lavfi") for t in out_cmd):
+            return cmd, None
         # Insert second input right after the first `-i <src>` pair
         first_i = None
         for i, tok in enumerate(out_cmd):
-            if tok == "-i" and i + 1 < len(out_cmd):
+            if str(tok).lower() == "-i" and i + 1 < len(out_cmd):
                 first_i = i
                 break
         if first_i is None:
@@ -221,10 +239,6 @@ def apply_watermark_to_ffmpeg_cmd(
 
         out_cmd.insert(first_i + 2, "-i")
         out_cmd.insert(first_i + 3, img_p)
-
-        # If command already has -filter_complex, skip to avoid breaking custom graphs
-        if any(t in ("-filter_complex", "-lavfi") for t in out_cmd):
-            return cmd, None
 
         scale_frac = max(0.05, min(0.40, float(cfg.get("scale_pct", 14)) / 100.0))
         coords = _OVERLAY_COORDS[pos]
@@ -243,45 +257,55 @@ def apply_watermark_to_ffmpeg_cmd(
                 f"[vref][wm]overlay={coords}[vout]"
             )
 
-        # Rewire any `-map 0:v` / `-map 0:v:0` to `[vout]`, or add `-map [vout]`
+        # Rewire any `-map 0:v` / `-map 0:v:0` / `-map 0:0` to `[vout]`, or add `-map [vout]`
         from bot.workers.encoders.encode import _find_ffmpeg_output_pos
 
         rewired = False
         has_map_all = False
+        has_any_map = False
         for i, tok in enumerate(out_cmd):
-            if tok == "-map" and i + 1 < len(out_cmd):
-                nxt_map = str(out_cmd[i + 1])
-                if nxt_map.startswith("0:v"):
+            if str(tok).lower() == "-map" and i + 1 < len(out_cmd):
+                has_any_map = True
+                nxt_map = str(out_cmd[i + 1]).strip()
+                low_map = nxt_map.lower().rstrip("?")
+                if low_map.startswith("-"):
+                    continue
+                if low_map == "0:v" or low_map.startswith("0:v:") or low_map == "0:0":
                     out_cmd[i + 1] = "[vout]"
                     rewired = True
-                elif nxt_map == "0":
+                elif low_map == "0":
                     has_map_all = True
-        if not rewired:
-            for i, tok in enumerate(out_cmd):
-                if tok == "-map" and i + 1 < len(out_cmd) and str(out_cmd[i + 1]) == "0:0":
-                    out_cmd[i + 1] = "[vout]"
-                    rewired = True
-                    break
         insert_pos = max(first_i + 4, _find_ffmpeg_output_pos(out_cmd))
         if not rewired:
-            map_inject = ["-map", "-0:v", "-map", "[vout]"] if has_map_all else ["-map", "[vout]"]
+            if has_map_all:
+                map_inject = ["-map", "-0:v", "-map", "[vout]"]
+            elif not has_any_map:
+                map_inject = ["-map", "[vout]", "-map", "0:a?", "-map", "0:s?"]
+            else:
+                map_inject = ["-map", "[vout]"]
             out_cmd[insert_pos:insert_pos] = map_inject
         out_cmd.insert(first_i + 4, "-filter_complex")
         out_cmd.insert(first_i + 5, fc)
         return out_cmd, f"Image ({pos}, {int(round(opacity * 100))}%)"
 
     # Text watermark via drawtext
-    txt = _escape_drawtext(str(cfg.get("text") or "").strip())
+    raw_txt = str(cfg.get("text") or "").strip()
+    txt = _escape_drawtext(raw_txt)
     if not txt:
         return cmd, None
     dx, dy = _DRAWTEXT_COORDS[pos]
-    font_p = _find_font_file()
+    font_p = _find_font_file(raw_txt)
     font_part = f"fontfile='{_escape_drawtext(font_p)}':" if font_p else ""
     dt_filter = (
         f"drawtext={font_part}text='{txt}':x={dx}:y={dy}:"
         f"fontsize=max(18\\,h/34):fontcolor=white@{opacity:.2f}:"
         f"shadowcolor=black@{min(0.85, opacity + 0.25):.2f}:shadowx=2:shadowy=2"
     )
+    if any(str(t).lower() in ("-filter_complex", "-lavfi") for t in out_cmd):
+        from bot.utils.video_filters import inject_vf_filter
+
+        spliced = inject_vf_filter(out_cmd, dt_filter, before_scale=False)
+        return list(spliced), f"Text '{cfg.get('text')}' ({pos})"
     if vf_idx is not None:
         out_cmd[vf_idx + 1] = f"{out_cmd[vf_idx + 1]},{dt_filter}"
     else:

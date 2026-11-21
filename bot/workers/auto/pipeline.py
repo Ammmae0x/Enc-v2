@@ -290,6 +290,7 @@ class UploadPipelineManager:
         self._queued_ctxs: list[UploadJobContext] = []
         self._in_flight_qids: set[Any] = set()
         self._shutting_down: bool = False
+        self._preserve_checkpoints_on_cancel: bool = True
         self._custom_processor: Optional[Callable[[UploadJobContext], Awaitable[Any]]] = None
 
     def _ensure_loop(self) -> None:
@@ -399,7 +400,8 @@ class UploadPipelineManager:
     async def enqueue(self, ctx: UploadJobContext) -> None:
         """Enqueue an immutable `UploadJobContext`, applying `maxsize=1` backpressure."""
         if self._shutting_down or getattr(_bot, "shutting_down", False):
-            self._ensure_checkpoint_preserved(ctx)
+            if self._preserve_checkpoints_on_cancel:
+                self._ensure_checkpoint_preserved(ctx)
             raise PipelineShuttingDownError("UploadPipelineManager is shutting down; refusing new enqueue.")
         self._ensure_loop()
         self._ensure_worker_started()
@@ -419,7 +421,8 @@ class UploadPipelineManager:
                         my_queue.task_done()
                     except asyncio.QueueEmpty:
                         break
-                self._ensure_checkpoint_preserved(ctx)
+                if self._preserve_checkpoints_on_cancel:
+                    self._ensure_checkpoint_preserved(ctx)
                 raise PipelineShuttingDownError(
                     "UploadPipelineManager shut down while enqueueing; preserving checkpoint."
                 )
@@ -472,7 +475,9 @@ class UploadPipelineManager:
             if min_free_gb is not None
             else float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
         )
-        needed_gb = max(0.0, threshold_base) + max(0.0, float(extra_gb))
+        if threshold_base <= 0:
+            return False
+        needed_gb = threshold_base + max(0.0, float(extra_gb))
         _status_fn = disk_status_fn or get_disk_guard_status
         try:
             d_guard = _status_fn(path=path, min_free_gb=threshold_base)
@@ -522,6 +527,7 @@ class UploadPipelineManager:
     async def shutdown(self, *, timeout: float = 1.0, preserve_checkpoints: bool = True) -> None:
         """Gracefully stop Stage 3 on SIGTERM, preserving unfinished ENCODED checkpoints & queue entries."""
         self._shutting_down = True
+        self._preserve_checkpoints_on_cancel = bool(preserve_checkpoints)
         unfinished: list[UploadJobContext] = []
         if self._active_ctx is not None:
             unfinished.append(self._active_ctx)
@@ -579,6 +585,7 @@ class UploadPipelineManager:
         """Abort active & queued Stage 3 uploads (used by full `/clean -y` workspace wipe)."""
         await self.shutdown(timeout=timeout, preserve_checkpoints=False)
         self._shutting_down = False
+        self._preserve_checkpoints_on_cancel = True
 
     def reset(self) -> None:
         """Synchronously reset pipeline state (primarily for test isolation)."""
@@ -593,6 +600,7 @@ class UploadPipelineManager:
         self._queued_ctxs.clear()
         self._in_flight_qids.clear()
         self._shutting_down = False
+        self._preserve_checkpoints_on_cancel = True
         self._custom_processor = None
         self._queue = None
         self._idle_event = None
@@ -664,9 +672,13 @@ class UploadPipelineManager:
                 LOGS.debug(f"[pipeline] dl_client.clean_download warning: {exc}")
         elif ctx.dl_to_clean:
             _tc.s_remove(ctx.dl_to_clean, f"{ctx.dl_to_clean}.temp")
-        if ctx.queue_id is not None and (ctx.used_prefetch or ctx.resumed_stage):
+        if ctx.queue_id is not None:
+            if ctx.used_prefetch or ctx.resumed_stage:
+                try:
+                    cancel_prefetch(target_qid=ctx.queue_id)
+                except Exception:
+                    pass
             try:
-                cancel_prefetch(target_qid=ctx.queue_id)
                 clear_self_cache(target_qid=ctx.queue_id)
             except Exception:
                 pass
@@ -1499,16 +1511,24 @@ class UploadPipelineManager:
         except asyncio.CancelledError:
             # SIGTERM / shutdown cancellation: preserve out, dl_to_clean, _bot.queue entry,
             # and .job_journal.json ENCODED checkpoint so the job resumes directly at upload on reboot!
-            preserve_for_retry = True
+            # When cancel_all() (preserve_checkpoints=False) cancels Stage 3, skip checkpoint writes.
+            preserve_for_retry = bool(self._preserve_checkpoints_on_cancel)
             cancelled_by_shutdown = True
-            LOGS.info(
-                f"[pipeline] Stage 3 cancelled for queue_id={ctx.queue_id}; "
-                f"preserving ENCODED checkpoint and output for resume."
-            )
+            if self._preserve_checkpoints_on_cancel:
+                LOGS.info(
+                    f"[pipeline] Stage 3 cancelled for queue_id={ctx.queue_id}; "
+                    f"preserving ENCODED checkpoint and output for resume."
+                )
+            else:
+                LOGS.info(
+                    f"[pipeline] Stage 3 cancelled for queue_id={ctx.queue_id} (cleanup/abort); "
+                    f"skipping checkpoint preservation."
+                )
             if forward_task and not forward_task.done():
                 forward_task.cancel()
             _tc.s_remove(ctx.thumb_path)
-            self._ensure_checkpoint_preserved(ctx)
+            if self._preserve_checkpoints_on_cancel:
+                self._ensure_checkpoint_preserved(ctx)
             raise
 
         except Exception as exc:

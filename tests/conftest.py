@@ -2,10 +2,15 @@
 Pytest configuration and fixtures.
 """
 
+import asyncio
+import logging
 import os
+import sys
+import aiohttp
 import pytest
 import pytest_asyncio
 from aiohttp import web
+from yarl import URL
 
 # Ensure required environment variables for bot config exist during tests
 os.environ.setdefault("BOT_TOKEN", "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11")
@@ -20,6 +25,43 @@ os.environ.setdefault("TELEGRAM_DOWNLOAD_CONCURRENCY", "2")
 os.environ.setdefault("TELEGRAM_UPLOAD_CONCURRENCY", "2")
 os.environ.setdefault("TELEGRAM_GETFILE_CONCURRENCY", "4")
 os.environ.setdefault("TELEGRAM_GETFILE_MIN_INTERVAL", "0.0")
+
+# Prevent bot/__init__.py's logging.basicConfig(handlers=[RotatingFileHandler(...)])
+# from leaking an unattached/unclosed Logs.txt FileHandler when pytest has already
+# attached its own root logging handlers before importing `bot`.
+if "bot" not in sys.modules:
+    _root_logger = logging.getLogger()
+    _saved_root_handlers = list(_root_logger.handlers)
+    _root_logger.handlers.clear()
+    try:
+        import bot as _bot_pkg  # noqa: F401
+    finally:
+        for _h in list(_root_logger.handlers):
+            if isinstance(_h, logging.FileHandler):
+                _root_logger.removeHandler(_h)
+                try:
+                    _h.close()
+                except Exception:
+                    pass
+        for _h in _saved_root_handlers:
+            if _h not in _root_logger.handlers:
+                _root_logger.addHandler(_h)
+
+
+_ORIG_AIOHTTP_REQUEST = aiohttp.ClientSession._request
+_LOCAL_TEST_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Close any FileHandlers (e.g. Logs.txt RotatingFileHandler) left on root logger."""
+    root_logger = logging.getLogger()
+    for handler in list(root_logger.handlers):
+        if isinstance(handler, logging.FileHandler):
+            root_logger.removeHandler(handler)
+            try:
+                handler.close()
+            except Exception:
+                pass
 
 
 @pytest.fixture(autouse=True)
@@ -38,12 +80,26 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         preset_utils,
         queue_query,
         sub_utils,
+        track_utils,
         watermark_utils,
     )
     from bot.utils.tg_gate import tg_media_gate
     from bot.workers.auto import pipeline, schedule, transcode
     from bot.workers.downloaders import dl_helpers
     from bot.workers.handlers import settings
+
+    async def _guarded_aiohttp_request(self, method, str_or_url, *args, **kwargs):
+        try:
+            host = (URL(str(str_or_url)).host or "").lower()
+        except Exception:
+            host = ""
+        if host and host not in _LOCAL_TEST_HOSTS:
+            raise aiohttp.ClientConnectionError(
+                f"Blocked outbound HTTP request to {host!r} during offline unit test"
+            )
+        return await _ORIG_AIOHTTP_REQUEST(self, method, str_or_url, *args, **kwargs)
+
+    monkeypatch.setattr(aiohttp.ClientSession, "_request", _guarded_aiohttp_request)
 
     orig_cache_max = conf.CACHE_DL_MAX_ITEMS
     orig_cgtune = conf.AUTO_CGROUP_TUNE
@@ -104,6 +160,15 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         tg_media_gate.reset()
         queue_query.clear_queue_undo_snapshot()
         ani_utils.clear_ani_cache()
+        track_utils._TRACK_SESSIONS.clear()
+        track_utils._SESSION_SEQ = 0
+        reaper = getattr(track_utils, "_REAPER_TASK", None)
+        if reaper is not None and not reaper.done():
+            try:
+                reaper.cancel()
+            except Exception:
+                pass
+        track_utils._REAPER_TASK = None
         dl_helpers.prefetch_manager.ready.clear()
         dl_helpers.prefetch_manager.in_flight.clear()
         dl_helpers.prefetch_manager.stage_paths.clear()
@@ -114,8 +179,14 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         dl_helpers._self_cached_qid = None
         sess = getattr(http_pool, "_session", None)
         if sess is not None and not getattr(sess, "closed", True):
+            conn = getattr(sess, "_connector", None)
+            if conn is not None and not getattr(conn, "closed", True):
+                try:
+                    conn._close()
+                except Exception:
+                    pass
             try:
-                sess._connector = None  # prevent cross-loop close errors after loop teardown
+                sess._connector = None
             except Exception:
                 pass
         http_pool._session = None
@@ -127,12 +198,28 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def reset_tg_gate():
-    """Ensure TelegramGate singleton state does not leak across tests."""
+async def reset_tg_gate(_isolate_global_bot_state):
+    """Ensure TelegramGate, http_pool, and track_utils async resources close cleanly inside the loop."""
+    from bot.utils import http_pool, track_utils
     from bot.utils.tg_gate import tg_gate
+
     tg_gate.reset()
     yield
     tg_gate.reset()
+    track_utils._TRACK_SESSIONS.clear()
+    track_utils._SESSION_SEQ = 0
+    reaper = getattr(track_utils, "_REAPER_TASK", None)
+    if reaper is not None and not reaper.done():
+        reaper.cancel()
+        try:
+            await reaper
+        except (asyncio.CancelledError, Exception):
+            pass
+    track_utils._REAPER_TASK = None
+    had_session = getattr(http_pool, "_session", None) is not None
+    await http_pool.close_http_session()
+    if had_session:
+        await asyncio.sleep(0)
 
 
 @pytest_asyncio.fixture

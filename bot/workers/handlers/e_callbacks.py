@@ -454,7 +454,12 @@ async def _toggle_encode_pause(client, query, pause_action: bool):
         return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
 
     prefix = "epause" if pause_action else "eresume"
-    token = data[len(prefix):].strip() if data.startswith(prefix) else ""
+    is_force = False
+    if not pause_action and data.startswith("eresume_force_"):
+        is_force = True
+        token = data[len("eresume_force_"):].strip()
+    else:
+        token = data[len(prefix):].strip() if data.startswith(prefix) else ""
     _, _, enc = _resolve_encoder_job(chat_id, msg_id, token=token)
 
     if enc is None or getattr(enc, "process", None) is None or enc.process.returncode is not None:
@@ -465,9 +470,39 @@ async def _toggle_encode_pause(client, query, pause_action: bool):
         msg_txt = "⏸ FFmpeg paused." if toggled else "Could not pause FFmpeg."
         should_refresh = toggled
     else:
+        win_closed = False
+        try:
+            from bot.workers.auto.schedule import is_encode_window_closed
+
+            win_closed = is_encode_window_closed()
+        except Exception:
+            win_closed = False
+
+        overridden = False
+        if win_closed and getattr(enc, "_is_paused", False):
+            now_m = time.monotonic()
+            confirm_until = float(getattr(enc, "_window_resume_confirm_until", 0.0) or 0.0)
+            if not is_force and now_m > confirm_until:
+                enc._window_resume_confirm_until = now_m + 30.0
+                cfg = getattr(_bot, "encode_window", None)
+                if isinstance(cfg, dict) and cfg.get("start") and cfg.get("end"):
+                    win_lbl = f"{cfg.get('start')}–{cfg.get('end')}"
+                else:
+                    win_lbl = "outside active hours"
+                return await safe_callback_answer(
+                    query,
+                    f"⏸ Encode window is CLOSED ({win_lbl}). Tap ▶️ Resume again within 30s to override and resume anyway (or use /window off).",
+                    show_alert=True,
+                )
+            overridden = True
+
         toggled = enc.resume()
         if toggled:
-            msg_txt = "▶️ FFmpeg resumed."
+            if overridden:
+                enc._window_override = True
+                msg_txt = "▶️ FFmpeg resumed (window override active)."
+            else:
+                msg_txt = "▶️ FFmpeg resumed."
         elif getattr(enc, "_is_paused", False):
             msg_txt = "Could not resume FFmpeg."
         else:

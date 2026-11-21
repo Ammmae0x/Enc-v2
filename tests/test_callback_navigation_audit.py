@@ -533,4 +533,3 @@ async def test_icommands_tabs_length_cleanliness_and_main_command_wiring():
     assert 'command(["ping"])' in main_src
     for new_cmd in ('"sample"', '"crftest"', '"trim"', '"split"', '"tracks"', '"history"'):
         assert new_cmd in main_src
-

@@ -1584,6 +1584,9 @@ def get_next_processable_job(queue, *, exclude_qids=None):
     return None, None
 
 
+_prev_pass_dl_paths: dict[Any, str] = {}
+
+
 async def _prepare_retry_state(
     queue_id,
     download,
@@ -2006,7 +2009,7 @@ async def thing():
         )
 
         min_free_gb = float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
-        if upload_pipeline.is_active:
+        if min_free_gb > 0 and upload_pipeline.is_active:
             await upload_pipeline.ensure_disk_headroom(
                 extra_gb=1.5,
                 min_free_gb=min_free_gb,
@@ -2164,10 +2167,14 @@ async def thing():
                 if _ckpt.get("dl_path"):
                     dl = _ckpt["dl_path"]
                 resumed_stage = _ckpt.get("stage")
-                resumed_out_path = _ckpt.get("out_path")
-                _ckpt_uploaded_targets = {
-                    str(t).lower() for t in (_ckpt.get("uploaded_targets") or []) if t
-                }
+                resumed_out_path = (
+                    _ckpt.get("out_path") if _ckpt_stage in _POST_ENC_RESUME_STAGES else None
+                )
+                _ckpt_uploaded_targets = (
+                    {str(t).lower() for t in (_ckpt.get("uploaded_targets") or []) if t}
+                    if _ckpt_stage in _POST_ENC_RESUME_STAGES
+                    else set()
+                )
                 _prev_dl = getattr(ejob, "prev_dl_client", None)
                 if _prev_dl is not None and _ckpt_has_dl:
                     download = _prev_dl
@@ -2271,7 +2278,8 @@ async def thing():
                     pass
             sdt = time.time()
             download = ejob.prev_dl_client
-            dl = download.path if download else dl
+            _prev_dl_p = _prev_pass_dl_paths.pop(queue_id, None) if queue_id is not None else None
+            dl = download.path if download else (_prev_dl_p or dl)
             using_cached_self = bool(download is not None and dl and getattr(download, "path", None) == dl)
             used_prefetch = download is None
             rslt = await get_cached(
@@ -2322,7 +2330,7 @@ async def thing():
             return
         edt = time.time()
         dtime = tf(edt - sdt)
-        if not resumed_stage and dl and file_exists(dl):
+        if (not resumed_stage or resumed_stage == "DOWNLOADED") and dl and file_exists(dl):
             try:
                 record_checkpoint(queue_id, "DOWNLOADED", pass_index=_pass_idx, dl_path=dl)
             except Exception:
@@ -4207,8 +4215,12 @@ async def thing():
                 )
             )
             if keep_cached_download:
+                if queue_id is not None and dl:
+                    _prev_pass_dl_paths[queue_id] = dl
                 await cache_dl(cached=True, active_queue_id=queue_id)
         else:
+            if queue_id is not None:
+                _prev_pass_dl_paths.pop(queue_id, None)
             keep_ejob_state = False
             keep_cached_download = False
         mark_file_as_done(einfo.select, queue_id)
@@ -4473,6 +4485,8 @@ async def thing():
         if not keep_job_map and queue_id is not None:
             clear_job_map_override(queue_id)
         if not keep_ejob_state:
+            if queue_id is not None:
+                _prev_pass_dl_paths.pop(queue_id, None)
             ejob.reset(force=True)
         if (
             not handed_off_to_pipeline

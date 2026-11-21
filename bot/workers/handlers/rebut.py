@@ -1102,11 +1102,32 @@ async def en_upload(event, args, client):
                         while True and _id not in u_cancelled():
                             try:
                                 cap = f"`{name}`"
-                                ul = await chain_msg.reply(
+                                ul = await tg_gate.execute(
+                                    chain_msg.reply,
                                     f"**Uploading:-**\n`{name}`\n"
                                     f"**from 📁:**\n `{path}`\n`({t}/{i})`…",
+                                    max_retries=1,
+                                    raise_on_flood=True,
                                 )
-                                u_id = f"{ul.chat.id}:{ul.id}"
+                                if ul is None:
+                                    retry_attempts += 1
+                                    if retry_attempts >= max_folder_up_retries:
+                                        arg.s or await reply_message(
+                                            event,
+                                            f"Uploading of `{name}` stopped after {retry_attempts} throttled attempts.",
+                                            quote=True,
+                                        )
+                                        t = t + 1
+                                        break
+                                    await asyncio.sleep(1.5)
+                                    continue
+                                u_cid = extract_chat_id(ul, fallback=getattr(event, "chat_id", None))
+                                u_mid = extract_message_id(ul)
+                                u_id = (
+                                    f"{u_cid}:{u_mid}"
+                                    if (u_cid is not None and u_mid is not None)
+                                    else f"{event.chat_id}:{event.id}"
+                                )
                                 await asyncio.sleep(1.5)
                                 upload = uploader(_id=u_id)
                                 upload.force_up_as_files = True
@@ -1121,7 +1142,15 @@ async def en_upload(event, args, client):
                                 chain_msg = d_msg if d_msg else chain_msg
                                 if not upload.is_cancelled:
                                     if d_msg:
-                                        await ul.delete()
+                                        if ul is not None:
+                                            try:
+                                                await tg_gate.execute(
+                                                    ul.delete,
+                                                    max_retries=1,
+                                                    raise_on_flood=False,
+                                                )
+                                            except Exception:
+                                                pass
                                         _no = _no + 1
                                     else:
                                         arg.s or await edit_message(
@@ -1168,10 +1197,12 @@ async def en_upload(event, args, client):
                                 return await event.reply(u_can_msg)
                             return None
                     await asyncio.sleep(1.5)
-                    f_jump = arg.s or await reply_message(
-                        f_jump,
-                        f"`All files in`:\n'`{path}`'\n`have been uploaded successfully. {enmoji()}`",
-                    )
+                    if not arg.s:
+                        _fj = await reply_message(
+                            f_jump,
+                            f"`All files in`:\n'`{path}`'\n`have been uploaded successfully. {enmoji()}`",
+                        )
+                        f_jump = _fj or f_jump
                     await asyncio.sleep(1)
             finally:
                 decode(_id, pop=True)

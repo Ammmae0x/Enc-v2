@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -18,7 +19,13 @@ from bot.utils.ui_utils import html_escape
 from bot.utils.video_filters import VALID_HDR_MODES
 
 AUTORULES_FILE = ".autorules.json"
-_autorules_lock = threading.Lock()
+_autorules_lock = threading.RLock()
+
+
+@functools.lru_cache(maxsize=256)
+def _compile_autorule_regex(pattern: str) -> re.Pattern[str]:
+    """Compile and cache case-insensitive autorule regex patterns."""
+    return re.compile(pattern, re.IGNORECASE)
 
 VALID_OPS = (">=", "<=", "==", ">", "<")
 
@@ -261,7 +268,7 @@ def parse_autorule_spec(spec: str) -> dict[str, Any]:
             if len(pattern) > 256:
                 raise ValueError("Regex pattern exceeds 256 characters.")
             try:
-                re.compile(pattern, re.IGNORECASE)
+                _compile_autorule_regex(pattern)
             except re.error as exc:
                 raise ValueError(f"Invalid regex {pattern!r}: {exc}") from exc
             matchers.setdefault("re", []).append(pattern)
@@ -432,7 +439,7 @@ def _normalize_loaded_rule(entry: Any) -> Optional[dict[str, Any]]:
                 for pat in raw_m["re"]:
                     if not isinstance(pat, str) or not pat or len(pat) > 256:
                         return None
-                    re.compile(pat, re.IGNORECASE)
+                    _compile_autorule_regex(pat)
                     pats.append(pat)
                 if pats:
                     norm_m["re"] = pats
@@ -599,28 +606,31 @@ def save_autorules(
 def add_autorule(spec: str, *, path: Optional[str] = None) -> tuple[int, dict[str, Any]]:
     """Parse, validate, append a new ordered rule, persist, and return `(1_based_idx, rule)`."""
     rule = parse_autorule_spec(spec)
-    rules = load_autorules(path=path)
-    rules.append(rule)
-    saved = save_autorules(rules, path=path)
+    with _autorules_lock:
+        rules = load_autorules(path=path)
+        rules.append(rule)
+        saved = save_autorules(rules, path=path)
     return len(saved), saved[-1]
 
 
 def delete_autorule(index_1based: int, *, path: Optional[str] = None) -> dict[str, Any]:
     """Delete rule at 1-based index `index_1based`, persist, and return the removed rule."""
-    rules = load_autorules(path=path)
     idx = int(index_1based)
-    if idx < 1 or idx > len(rules):
-        raise IndexError(f"Rule index {idx} out of range (1..{len(rules)}).")
-    removed = rules.pop(idx - 1)
-    save_autorules(rules, path=path)
+    with _autorules_lock:
+        rules = load_autorules(path=path)
+        if idx < 1 or idx > len(rules):
+            raise IndexError(f"Rule index {idx} out of range (1..{len(rules)}).")
+        removed = rules.pop(idx - 1)
+        save_autorules(rules, path=path)
     return removed
 
 
 def clear_autorules(*, path: Optional[str] = None) -> int:
     """Remove all autorules and persist. Returns count of removed rules."""
-    rules = load_autorules(path=path)
-    count = len(rules)
-    save_autorules([], path=path)
+    with _autorules_lock:
+        rules = load_autorules(path=path)
+        count = len(rules)
+        save_autorules([], path=path)
     return count
 
 
@@ -660,7 +670,7 @@ def _matches_enqueue_conditions(matchers: dict[str, Any], ctx: dict[str, Any]) -
             return False
         for pat in regexes:
             try:
-                if not re.search(str(pat), fname, re.IGNORECASE):
+                if not _compile_autorule_regex(str(pat)).search(fname):
                     return False
             except re.error:
                 return False

@@ -11,6 +11,7 @@ from .os_utils import file_exists
 from .persistence_compat import (
     normalize_batch_queue_dict,
     normalize_queue_dict,
+    normalize_queue_meta_dict,
     safe_pickle_load,
 )
 
@@ -135,7 +136,8 @@ def load_local_db():
             with open(local_qmdb, "rb") as file:
                 local_qmeta = safe_pickle_load(file)
             if isinstance(local_qmeta, dict):
-                _bot.queue_meta.update(local_qmeta)
+                norm_qmeta = normalize_queue_meta_dict(local_qmeta)
+                _bot.queue_meta.update(norm_qmeta)
         except Exception as e:
             LOGS.error(f"[local_db] Corrupted or unreadable {local_qmdb}: {e}")
 

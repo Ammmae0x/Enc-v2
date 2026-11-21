@@ -634,7 +634,7 @@ class RingThroughputTracker:
         rec = {
             "name": str(name or "file"),
             "bytes": sz,
-            "elapsed_s": round(el, 2),
+            "elapsed_s": round(el, 4),
             "mbps": round(mbps, 2),
             "ts": time.time(),
         }
@@ -648,7 +648,7 @@ class RingThroughputTracker:
         rec = {
             "name": str(name or "file"),
             "bytes": sz,
-            "elapsed_s": round(el, 2),
+            "elapsed_s": round(el, 4),
             "mbps": round(mbps, 2),
             "ts": time.time(),
         }

@@ -8,9 +8,12 @@ from functools import partial
 from pathlib import Path
 from re import match as re_match
 
+import aiohttp
 import anitopy
 import requests
 from aiohttp import ClientSession, ClientTimeout
+from aiohttp.helpers import get_env_proxy_for_url
+from yarl import URL
 
 from bot import (
     LOGS,
@@ -612,10 +615,27 @@ def get_readable_file_size(size_in_bytes: int) -> str:
 
 
 async def get_html(link, timeout: float = 30.0):
+    target_url = replace_proxy(link)
     req_timeout = ClientTimeout(total=timeout, connect=min(10.0, timeout))
-    async with ClientSession(trust_env=True, timeout=req_timeout) as session:
-        async with session.get(replace_proxy(link)) as res:
-            return await res.text()
+    if ClientSession is not aiohttp.ClientSession:
+        async with ClientSession(trust_env=True, timeout=req_timeout) as session:
+            async with session.get(target_url) as res:
+                return await res.text()
+
+    from bot.utils.http_pool import get_http_session
+
+    session = await get_http_session()
+    req_kwargs = {"timeout": req_timeout}
+    if not getattr(session, "trust_env", False):
+        try:
+            proxy_url, proxy_auth = get_env_proxy_for_url(URL(target_url))
+            req_kwargs["proxy"] = proxy_url
+            if proxy_auth is not None:
+                req_kwargs["proxy_auth"] = proxy_auth
+        except (LookupError, Exception):
+            pass
+    async with session.get(target_url, **req_kwargs) as res:
+        return await res.text()
 
 
 def create_api_token(retries=10):

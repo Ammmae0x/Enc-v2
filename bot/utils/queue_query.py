@@ -277,10 +277,12 @@ def peek_queue_undo_snapshot(
     now: Optional[float] = None,
 ) -> Optional[dict[str, Any]]:
     """Return current undo snapshot if present and within `max_age_s`, else None."""
+    global _UNDO_SNAPSHOT
     if _UNDO_SNAPSHOT is None:
         return None
     ref = time.time() if now is None else float(now)
     if (ref - float(_UNDO_SNAPSHOT.get("ts", 0.0))) > float(max_age_s):
+        _UNDO_SNAPSHOT = None
         return None
     return _UNDO_SNAPSHOT
 

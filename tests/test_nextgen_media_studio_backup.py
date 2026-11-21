@@ -861,7 +861,8 @@ def test_dockerfile_fonts_and_docs_and_icommands_sync():
     from bot.workers.handlers.stuff import build_icommands_view
 
     # 1. Dockerfile includes Fedora Arabic & Liberation fonts + fc-cache -f and zero chmod 777
-    df_text = open("Dockerfile", "r", encoding="utf-8").read()
+    with open("Dockerfile", "r", encoding="utf-8") as fh:
+        df_text = fh.read()
     for token in ("dejavu-sans-fonts", "fontconfig", "liberation-sans-fonts", "google-noto-sans-arabic-fonts", "fc-cache -f"):
         assert token in df_text
     assert "chmod 777" not in df_text
@@ -883,16 +884,19 @@ def test_dockerfile_fonts_and_docs_and_icommands_sync():
         assert cmd in combined_tabs, f"Missing {cmd} in icommands()"
 
     # 4. .env.sample and README.md document PIPELINE_OVERLAP and all new commands
-    env_text = open(".env.sample", "r", encoding="utf-8").read()
+    with open(".env.sample", "r", encoding="utf-8") as fh:
+        env_text = fh.read()
     assert "PIPELINE_OVERLAP=" in env_text
 
-    readme_text = open("README.md", "r", encoding="utf-8").read()
+    with open("README.md", "r", encoding="utf-8") as fh:
+        readme_text = fh.read()
     assert "PIPELINE_OVERLAP" in readme_text
     for cmd in new_cmds:
         assert cmd in readme_text, f"Missing {cmd} in README.md"
 
     # 5. bot/__main__.py wires all Stage 3 commands
-    main_text = open(os.path.join("bot", "__main__.py"), "r", encoding="utf-8").read()
+    with open(os.path.join("bot", "__main__.py"), "r", encoding="utf-8") as fh:
+        main_text = fh.read()
     for handler_sym in ("norm_cmd", "hardsub_cmd", "compare_cmd", "qexport_cmd", "qimport_cmd"):
         assert handler_sym in main_text
 
@@ -1019,7 +1023,8 @@ async def test_clear_all_auto_saves_pre_clear_backup(tmp_path, monkeypatch):
     assert len(_bot.queue) == 0
     bk_files = [f for f in os.listdir(backup_utils.PRE_CLEAR_BACKUP_DIR) if f.startswith("pre_clear_") and f.endswith(".json")]
     assert len(bk_files) == 1
-    saved = json.loads(open(os.path.join(backup_utils.PRE_CLEAR_BACKUP_DIR, bk_files[0]), "r", encoding="utf-8").read())
+    with open(os.path.join(backup_utils.PRE_CLEAR_BACKUP_DIR, bk_files[0]), "r", encoding="utf-8") as fh:
+        saved = json.loads(fh.read())
     assert saved["version"] == 1
     assert len(saved["queue"]) == 2
 
@@ -1027,6 +1032,7 @@ async def test_clear_all_auto_saves_pre_clear_backup(tmp_path, monkeypatch):
 async def test_qexport_and_qimport_commands_end_to_end(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
+    monkeypatch.chdir(tmp_path)
     _bot.queue[(-500, 1)] = ["مسلسل_01.mkv", (123456789, MagicMock()), ("", "", ("tg", "None"), None, (True, None))]
     _bot.queue_meta[(-500, 1)] = {"file_unique_id": "UID_EXP1", "size_bytes": 5000}
 
@@ -1034,7 +1040,8 @@ async def test_qexport_and_qimport_commands_end_to_end(tmp_path, monkeypatch):
 
     class _FakePyro:
         async def send_document(self, chat_id, document, **kwargs):
-            exported_bytes["content"] = open(document, "r", encoding="utf-8").read()
+            with open(document, "r", encoding="utf-8") as fh:
+                exported_bytes["content"] = fh.read()
             exported_bytes["caption"] = kwargs.get("caption", "")
             return SimpleNamespace(id=501)
 
@@ -1084,6 +1091,7 @@ async def test_media_tools_norm_hardsub_and_compare_handlers(tmp_path, monkeypat
     from types import SimpleNamespace
     from bot.workers.handlers import media_tools
 
+    monkeypatch.chdir(tmp_path)
     fake_src = tmp_path / "src.mkv"
     fake_enc = tmp_path / "enc.mkv"
     fake_srt = tmp_path / "arabic.srt"
@@ -1123,10 +1131,17 @@ async def test_media_tools_norm_hardsub_and_compare_handlers(tmp_path, monkeypat
     # 2. /hardsub external .srt staging -> video burn-in
     stage_doc = SimpleNamespace(id=30, document=SimpleNamespace(file_name="arabic.srt"))
     monkeypatch.setattr(media_tools, "_resolve_pyro_message", AsyncMock(return_value=stage_doc))
+
+    async def _fake_download_doc(cli, msg, dst):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "w", encoding="utf-8") as fh:
+            fh.write("1\n00:00:00,000 --> 00:00:01,000\nHi\n")
+        return dst
+
     monkeypatch.setattr(
         media_tools,
         "_download_pyro_doc_to_path",
-        AsyncMock(side_effect=lambda cli, msg, dst: (open(dst, "w", encoding="utf-8").write("1\n00:00:00,000 --> 00:00:01,000\nHi\n"), dst)[1]),
+        AsyncMock(side_effect=_fake_download_doc),
     )
     ev_stage = SimpleNamespace(
         sender_id=123456789,

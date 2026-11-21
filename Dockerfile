@@ -1,5 +1,5 @@
 # Base Image
-FROM fedora:40
+FROM fedora:42
 
 # 1. Runtime workspace & clean non-TTY environment
 ENV TZ=Africa/Cairo \
@@ -16,12 +16,11 @@ RUN dnf -qq -y update && \
         curl \
         dejavu-sans-fonts \
         fontconfig \
-        gcc \
         google-noto-sans-arabic-fonts \
         liberation-sans-fonts \
         mediainfo \
         procps-ng \
-        python3-devel \
+        python3 \
         python3-pip \
         tar \
         wget \
@@ -38,10 +37,15 @@ RUN arch=$(arch | sed s/aarch64/arm64/ | sed s/x86_64/64/) && \
     cp /tmp/ffmpeg-master-latest-linux${arch}-gpl/bin/* /usr/local/bin/ && \
     rm -rf /tmp/ffmpeg.tar.xz /tmp/ffmpeg-master-latest-linux${arch}-gpl*
 
-# 4. Install Python dependencies (layer-cached cleanly before copying app code)
+# 4. Install Python dependencies (layer-cached cleanly before copying app code; strip build toolchain in-layer)
 COPY requirements.txt .
-RUN python3 -m pip install --no-cache-dir --upgrade pip setuptools && \
-    python3 -m pip install --no-cache-dir -r requirements.txt
+RUN dnf -qq -y install gcc python3-devel && \
+    python3 -m pip install --no-cache-dir --upgrade pip setuptools && \
+    python3 -m pip install --no-cache-dir -r requirements.txt && \
+    dnf -qq -y remove gcc python3-devel && \
+    dnf -qq -y autoremove && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf
 
 # 5. Copy application source (filtered by .dockerignore)
 COPY . .

@@ -52,4 +52,3 @@ async def test_get_video_metadata_integration():
         assert dur == 100
         assert w == 1280
         assert h == 720
-

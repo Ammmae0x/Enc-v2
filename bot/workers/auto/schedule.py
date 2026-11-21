@@ -95,6 +95,20 @@ def _schedule_card_refresh(enc: Any) -> None:
             loop.create_task(coro)
 
 
+def is_encode_window_closed(*, now: Optional[datetime] = None) -> bool:
+    """Return True when an encode window is configured and currently CLOSED."""
+    cfg = getattr(_bot, "encode_window", None)
+    if not isinstance(cfg, dict):
+        return False
+    spec = f"{cfg.get('start', '')}-{cfg.get('end', '')}"
+    try:
+        start_hm, end_hm = parse_window_spec(spec)
+    except ValueError:
+        return not bool(cfg.get("active", True))
+    tz = get_display_tz()
+    return not is_within_window(now or datetime.now(tz), start_hm, end_hm)
+
+
 def apply_window_state(*, active: bool) -> dict[str, Any]:
     """Pause/resume queue & active encoders according to window openness."""
     global _window_pause_token
@@ -106,6 +120,8 @@ def apply_window_state(*, active: bool) -> dict[str, Any]:
             release_pause_lease_now(_window_pause_token)
             _window_pause_token = None
         for enc in get_all_active_encoders():
+            enc._window_override = False
+            enc._window_resume_confirm_until = 0.0
             if getattr(enc, "_paused_by_window", False) is True and getattr(enc, "_paused_by_disk", False) is not True:
                 if enc.resume():
                     enc._paused_by_window = False
@@ -115,6 +131,8 @@ def apply_window_state(*, active: bool) -> dict[str, Any]:
         if not _window_pause_token or not has_active_pause_lease(WINDOW_PAUSE_STATUS):
             _window_pause_token = acquire_pause_lease(WINDOW_PAUSE_STATUS)
         for enc in get_all_active_encoders():
+            if getattr(enc, "_window_override", False) is True:
+                continue
             if getattr(enc, "_is_paused", False):
                 # Record window ownership if already paused by disk guard so disk-resume cannot escape closed window
                 if getattr(enc, "_paused_by_disk", False) is True:
@@ -152,7 +170,8 @@ def reconcile_encode_window(*, now: Optional[datetime] = None) -> Optional[dict[
         from bot.workers.encoders.encode import get_all_active_encoders
 
         has_unpaused_encoder = any(
-            not getattr(enc, "_is_paused", False) for enc in get_all_active_encoders()
+            not getattr(enc, "_is_paused", False) and getattr(enc, "_window_override", False) is not True
+            for enc in get_all_active_encoders()
         )
     if expected_open != cur_active or (
         not expected_open and (not has_active_pause_lease(WINDOW_PAUSE_STATUS) or has_unpaused_encoder)

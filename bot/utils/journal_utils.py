@@ -95,8 +95,13 @@ def record_checkpoint(
     with _journal_lock:
         data = _read_journal(path)
         entry = dict(data.get(key) or {})
+        prev_pass = entry.get("pass_index")
+        norm_stage = str(stage).upper()
+        if (prev_pass is not None and int(prev_pass) != int(pass_index)) or norm_stage == "DOWNLOADED":
+            for stale_k in ("out_path", "out_size", "out_mtime_ns", "uploaded_targets"):
+                entry.pop(stale_k, None)
         entry["queue_id"] = key
-        entry["stage"] = str(stage).upper()
+        entry["stage"] = norm_stage
         entry["pass_index"] = int(pass_index)
         if template_hash:
             entry["template_hash"] = str(template_hash)
@@ -155,13 +160,24 @@ def load_valid_checkpoint(
         entry = _read_journal(path).get(key)
     if not isinstance(entry, dict):
         return None
-    if int(entry.get("pass_index", 0)) != int(pass_index):
-        return None
 
     stage = str(entry.get("stage") or "").upper()
     dl_ok = _matches_stat(entry, "dl")
     out_ok = _matches_stat(entry, "out")
     tpl_ok = (not template_hash) or (not entry.get("template_hash")) or (entry.get("template_hash") == template_hash)
+
+    def _downgrade_downloaded() -> dict[str, Any]:
+        downgraded = dict(entry)
+        downgraded["stage"] = "DOWNLOADED"
+        downgraded["pass_index"] = int(pass_index)
+        for stale_k in ("out_path", "out_size", "out_mtime_ns", "uploaded_targets", "dl_missing"):
+            downgraded.pop(stale_k, None)
+        return downgraded
+
+    if int(entry.get("pass_index", 0)) != int(pass_index):
+        if dl_ok and stage in ("DOWNLOADED", "ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO"):
+            return _downgrade_downloaded()
+        return None
 
     if stage in ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO"):
         if out_ok and tpl_ok:
@@ -171,9 +187,7 @@ def load_valid_checkpoint(
             return res
         # If template changed or output missing, gracefully downgrade to DOWNLOADED if dl still valid
         if dl_ok:
-            downgraded = dict(entry)
-            downgraded["stage"] = "DOWNLOADED"
-            return downgraded
+            return _downgrade_downloaded()
         return None
 
     if stage == "DOWNLOADED" and dl_ok:

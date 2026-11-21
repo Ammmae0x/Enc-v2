@@ -2799,6 +2799,7 @@ async def queue_dry_run_preview(event, args=None, client=None):
     from bot.utils.preset_utils import get_preset
 
     active_id = getattr(einfo, "queue_id", None)
+    in_flight = _get_in_flight_upload_qids()
     lines: list[str] = []
     budget = 0
     for idx, (key, entry) in enumerate(items[:25]):
@@ -2826,8 +2827,16 @@ async def queue_dry_run_preview(event, args=None, client=None):
             except Exception:
                 parsed_name = str(orig_name)
         pre_tag = f" [{pre}]" if pre else ""
-        is_active = (active_id is not None and key == active_id) or (active_id is None and idx == 0)
-        prefix_tag = "(Active) " if is_active else ""
+        is_uploading = key in in_flight
+        is_active = (not is_uploading) and (
+            (active_id is not None and key == active_id) or (active_id is None and idx == 0)
+        )
+        if is_active:
+            prefix_tag = "(Active) "
+        elif is_uploading:
+            prefix_tag = "(Uploading) "
+        else:
+            prefix_tag = ""
         short_orig = str(orig_name)[:65] + ("…" if len(str(orig_name)) > 65 else "")
         short_out = str(parsed_name)[:65] + ("…" if len(str(parsed_name)) > 65 else "")
         row_txt = f"{idx}. {prefix_tag}{short_orig} → {short_out}{pre_tag}"

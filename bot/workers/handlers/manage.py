@@ -2,6 +2,7 @@ import asyncio
 import copy
 import itertools
 import os
+import sys
 
 from feedparser import parse as feedparse
 
@@ -99,14 +100,39 @@ def _strip_confirm_force_flag(args: str | None) -> tuple[bool, str]:
 async def _execute_nuke_action(reply_fn) -> None:
     if not _bot.docker_deployed:
         await reply_fn("<b>☢️ Nuked:</b> <code>Exited.</code>")
+    else:
+        rst = await reply_fn("<b>☢️ Trying To Nuke…</b>")
+        await asyncio.sleep(1)
+        if rst is not None:
+            await edit_message(
+                rst,
+                "<b>☢️ Nuked!</b>",
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+            )
+
+    try:
         await clean_all_qb()
-        await qclean()
-        return exit(1)
-    rst = await reply_fn("<b>☢️ Trying To Nuke…</b>")
-    await asyncio.sleep(1)
-    await edit_message(rst, "<b>☢️ Nuked!</b>", buttons=[], force=True, min_interval=0.0, parse_mode="html")
-    await clean_all_qb()
-    x_or_66()
+    except Exception as exc:
+        LOGS.debug(f"[nuke] qBittorrent cleanup skipped: {exc}")
+
+    try:
+        from bot.startup.after import on_termination
+
+        await on_termination(exit_process=False)
+    except Exception as exc:
+        LOGS.warning(f"[nuke] Graceful termination flush warning: {exc}")
+
+    try:
+        from bot.utils.os_utils import clean_inactive_workspace_dirs
+
+        clean_inactive_workspace_dirs()
+    except Exception as exc:
+        LOGS.warning(f"[nuke] Workspace cleanup warning: {exc}")
+
+    sys.exit(0)
 
 
 async def nuke(event, args, client):

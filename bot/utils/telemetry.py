@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 import time
 from typing import Any, Optional
 
@@ -16,6 +17,8 @@ from bot.utils.ui_utils import expandable_quote, html_escape, render_progress_ba
 
 # Sentinel threshold above which cgroup memory limits represent "unlimited" (~1 PiB)
 _UNLIMITED_MEM_THRESHOLD = 1 << 50
+_cpu_sample_lock = threading.Lock()
+_prev_cpu_samples: dict[tuple[str, str], tuple[int, float]] = {}
 
 
 def _read_first_line(path: str) -> Optional[str]:
@@ -131,14 +134,94 @@ def read_container_vcpus(
     return max(1.0, host_cpus)
 
 
+def _read_cgroup_cpu_usage_usec(
+    *,
+    cgroup_v2_dir: str = "/sys/fs/cgroup",
+    cgroup_v1_dir: str = "/sys/fs/cgroup/cpuacct",
+) -> Optional[int]:
+    """Read cumulative container CPU usage in microseconds (cgroup v2 `cpu.stat` or v1 `cpuacct.usage`)."""
+    v2_stat = os.path.join(cgroup_v2_dir, "cpu.stat")
+    try:
+        if os.path.isfile(v2_stat):
+            with open(v2_stat, "r", encoding="utf-8") as fh:
+                for line in fh:
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[0] == "usage_usec":
+                        return max(0, int(parts[1]))
+    except (OSError, ValueError, TypeError):
+        pass
+
+    v1_candidates = [os.path.join(cgroup_v1_dir, "cpuacct.usage")]
+    if cgroup_v1_dir == "/sys/fs/cgroup/cpuacct":
+        v1_candidates.append("/sys/fs/cgroup/cpu,cpuacct/cpuacct.usage")
+    for v1_path in v1_candidates:
+        raw = _read_first_line(v1_path)
+        if raw is not None:
+            try:
+                return max(0, int(raw) // 1000)
+            except (ValueError, TypeError):
+                pass
+    return None
+
+
+def read_container_cpu_percent(
+    vcpus: Optional[float] = None,
+    *,
+    cgroup_v2_dir: str = "/sys/fs/cgroup",
+    cgroup_v1_dir: str = "/sys/fs/cgroup/cpuacct",
+) -> float:
+    """Sample container cgroup CPU% (`usage_usec` delta vs monotonic clock & vCPU quota), with primed psutil fallback."""
+    eff_vcpus = float(vcpus) if vcpus is not None else read_container_vcpus(cgroup_v2_dir=cgroup_v2_dir)
+    usage_usec = _read_cgroup_cpu_usage_usec(cgroup_v2_dir=cgroup_v2_dir, cgroup_v1_dir=cgroup_v1_dir)
+    if usage_usec is not None:
+        now = time.monotonic()
+        key = (cgroup_v2_dir, cgroup_v1_dir)
+        with _cpu_sample_lock:
+            prev = _prev_cpu_samples.get(key)
+            _prev_cpu_samples[key] = (usage_usec, now)
+        if prev is not None:
+            prev_usec, prev_ts = prev
+            dt = now - prev_ts
+            if dt >= 0.001 and usage_usec >= prev_usec:
+                pct = ((usage_usec - prev_usec) / (dt * 1_000_000.0 * max(1.0, eff_vcpus))) * 100.0
+                return round(min(100.0, max(0.0, pct)), 1)
+            if usage_usec < prev_usec:
+                return 0.0
+        if cgroup_v2_dir != "/sys/fs/cgroup":
+            return 0.0
+
+    try:
+        return round(min(100.0, max(0.0, float(psutil.cpu_percent(interval=None)))), 1)
+    except Exception:
+        return 0.0
+
+
+def _prime_cpu_counters() -> None:
+    """Prime psutil and default cgroup CPU baselines at import time so first `/health` has a real delta."""
+    try:
+        psutil.cpu_percent(interval=None)
+    except Exception:
+        pass
+    try:
+        usage_usec = _read_cgroup_cpu_usage_usec()
+        if usage_usec is not None:
+            with _cpu_sample_lock:
+                _prev_cpu_samples[("/sys/fs/cgroup", "/sys/fs/cgroup/cpuacct")] = (
+                    usage_usec,
+                    time.monotonic(),
+                )
+    except Exception:
+        pass
+
+
+_prime_cpu_counters()
+
+
 def collect_health_snapshot() -> dict[str, Any]:
     """Gather a live point-in-time operational snapshot for `/health` and `/digest`."""
     mem = read_container_memory()
     vcpus = read_container_vcpus()
-    try:
-        cpu_pct = float(psutil.cpu_percent(interval=0.0))
-    except Exception:
-        cpu_pct = 0.0
+    cpu_pct = read_container_cpu_percent(vcpus)
 
     try:
         d_tot, d_used, d_free = shutil.disk_usage(".")
@@ -207,8 +290,9 @@ def collect_health_snapshot() -> dict[str, Any]:
     except Exception:
         pass
 
-    # Queue & ETA
-    q_map = getattr(_bot, "queue", None) or {}
+    # Queue & ETA (snapshot safely before reading in worker threads)
+    q_raw = getattr(_bot, "queue", None)
+    q_map = (q_raw.copy() if hasattr(q_raw, "copy") else dict(q_raw)) if q_raw else {}
     q_len = len(q_map)
     q_eta_str = "00:00:00"
     q_finish_clock = "-"
@@ -236,7 +320,8 @@ def collect_health_snapshot() -> dict[str, Any]:
     # DB & Window & Failed
     db_mode = "MongoDB" if getattr(conf, "DATABASE_URL", None) else "Local Pickle"
     win_cfg = getattr(_bot, "encode_window", None)
-    failed_count = len(getattr(_bot, "failed_jobs", []) or [])
+    failed_raw = getattr(_bot, "failed_jobs", None)
+    failed_count = len(list(failed_raw) if failed_raw else ())
 
     return {
         "uptime_s": max(0.0, time.time() - botStartTime),
@@ -263,7 +348,7 @@ def collect_health_snapshot() -> dict[str, Any]:
         "failed_count": failed_count,
         "error_ring_count": err_ring_count,
         "db_mode": db_mode,
-        "window": dict(win_cfg) if isinstance(win_cfg, dict) else None,
+        "window": (win_cfg.copy() if hasattr(win_cfg, "copy") else dict(win_cfg)) if isinstance(win_cfg, dict) else None,
         "paused": bool(getattr(_bot, "paused", None)),
     }
 

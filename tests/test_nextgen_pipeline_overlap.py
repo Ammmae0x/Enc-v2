@@ -544,10 +544,18 @@ async def test_cancel_and_skip_isolate_stage2_from_stage3_and_upload_cancel_butt
         assert q1 not in _bot.queue
 
     # Part B: Upload cancel inline button (`cancel_upload`) cancels Stage 3 Uploader cleanly
+    # while leaving an active Stage 2 FFmpeg encoder untouched in _ACTIVE_ENCODERS.
     stage3_uploader = SimpleNamespace(sender=123456789, is_cancelled=False, canceller=None)
     code(stage3_uploader, index="-1001:401")
     fake_proc2 = MagicMock(pid=88888, returncode=None)
     fake_proc2.kill = MagicMock()
+    stage2_enc2 = SimpleNamespace(
+        enc_id="-1001:402",
+        log_enc_id=None,
+        process=fake_proc2,
+        _is_paused=False,
+    )
+    enc_mod.register_encoder("-1001:402", stage2_enc2)
     query = SimpleNamespace(
         id="cq_up_cancel",
         from_user=SimpleNamespace(id=123456789),
@@ -560,8 +568,11 @@ async def test_cancel_and_skip_isolate_stage2_from_stage3_and_upload_cancel_butt
             await e_callbacks.upload_button_callback(None, query)
         assert stage3_uploader.is_cancelled is True
         assert "-1001:401" in u_cancelled()
+        assert enc_mod.get_active_encoder("-1001:402") is stage2_enc2
+        assert not enc_canceller().get("-1001:402")
         assert not fake_proc2.kill.called
     finally:
+        enc_mod.unregister_encoder("-1001:402")
         decode("-1001:401", pop=True)
         while "-1001:401" in u_cancelled():
             u_cancelled().remove("-1001:401")

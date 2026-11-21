@@ -154,7 +154,7 @@ async def health_cmd(event, args, client):
         return await event.delete()
     from bot.utils.telemetry import render_health_card
 
-    text_html, buttons = render_health_card()
+    text_html, buttons = await sync_to_async(render_health_card)
     await reply_message(
         event,
         text_html,
@@ -173,7 +173,7 @@ async def health_callback(client, query):
     user_id, _, _, _ = extract_callback_identity(query)
     if not user_is_allowed(user_id):
         return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
-    text_html, buttons = render_health_card()
+    text_html, buttons = await sync_to_async(render_health_card)
     await safe_callback_answer(query, "Health refreshed.")
     await edit_message(
         query,

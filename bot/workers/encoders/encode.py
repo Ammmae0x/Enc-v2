@@ -1817,6 +1817,8 @@ class Encoder:
         self._is_paused: bool = False
         self._paused_by_window: bool = False
         self._paused_by_disk: bool = False
+        self._window_override: bool = False
+        self._window_resume_confirm_until: float = 0.0
         self._paused_total_s: float = 0.0
         self._pause_started_at: Optional[float] = None
         self._last_signal_process_missing: bool = False
@@ -2107,6 +2109,8 @@ class Encoder:
         self._is_paused = True
         self._paused_by_window = False
         self._paused_by_disk = False
+        self._window_override = False
+        self._window_resume_confirm_until = 0.0
         self._pause_started_at = time.monotonic()
         self._init_buttons(self.compact_id)
         LOGS.info(f"[Encoder] PAUSED process pid={getattr(self.process, 'pid', None)} enc_id={self.enc_id}")
@@ -2131,6 +2135,7 @@ class Encoder:
         self._paused_by_window = False
         self._paused_by_disk = False
         self._low_disk_paused = False
+        self._window_resume_confirm_until = 0.0
         self._init_buttons(self.compact_id)
         LOGS.info(f"[Encoder] RESUMED process pid={getattr(self.process, 'pid', None)} enc_id={self.enc_id} resumed={resumed}")
         return True
@@ -2352,7 +2357,7 @@ class Encoder:
         try:
             from bot.utils.os_utils import get_disk_guard_status
 
-            critical_gb = min(1.0, max(0.25, min_free_cfg * 0.5))
+            critical_gb = max(0.25, min_free_cfg * 0.5)
             d_stat = await sync_to_async(get_disk_guard_status, min_free_gb=critical_gb)
             if d_stat["ok"]:
                 self._low_disk_paused = False

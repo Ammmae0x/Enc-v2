@@ -267,4 +267,3 @@ async def test_dumpdl_failed_upload_never_reports_success():
         edit_text = mock_reply.edit.call_args[0][0]
         assert "dump failed" in edit_text
         assert "dumped successfully" not in edit_text
-

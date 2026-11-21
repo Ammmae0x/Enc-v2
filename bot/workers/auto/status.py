@@ -31,10 +31,13 @@ async def batch_status_preview(msg, v, f):
     return msg
 
 
-async def queue_status_preview(start, msg, queue, skip_key=None):
+async def queue_status_preview(start, msg, queue, skip_key=None, skip_keys=None):
     msg += "    **CURRRENT ITEMS ON QUEUE:**\n" f"{lvbar}\n"
+    excluded = set(skip_keys or ())
     if skip_key is not None and skip_key in queue:
-        keys = [k for k in queue.keys() if k != skip_key] if start else list(queue.keys())
+        excluded.add(skip_key)
+    if excluded:
+        keys = [k for k in queue.keys() if k not in excluded]
     else:
         keys = list(queue.keys())[start:]
     for key, i in zip(keys, itertools.count(start=1)):
@@ -53,6 +56,15 @@ async def queue_status_preview(start, msg, queue, skip_key=None):
     return msg
 
 
+def _in_flight_upload_qids() -> frozenset:
+    try:
+        from bot.workers.auto.pipeline import upload_pipeline
+
+        return upload_pipeline.in_flight_qids
+    except Exception:
+        return frozenset()
+
+
 async def encodestat():
     async with queue_lock:
         queue_snap = dict(_bot.queue)
@@ -68,19 +80,34 @@ async def encodestat():
         if file_name := encode_info.current:
             i = 1
             msg += f"```{s}\n{file_name}```\n\n"
-        key = encode_info.queue_id if encode_info.queue_id in queue_snap else list(queue_snap.keys())[0]
+        in_flight = _in_flight_upload_qids()
+        uploading_count = sum(1 for k in queue_snap if k in in_flight)
+        if uploading_count > 0:
+            msg += f"**Uploading (Stage 3):** `{uploading_count}` item(s)\n\n"
+        active_id = encode_info.queue_id if encode_info.queue_id in queue_snap else None
+        key = active_id if active_id is not None else next(
+            (k for k in queue_snap if k not in in_flight),
+            list(queue_snap.keys())[0],
+        )
+        skip_keys = set(in_flight)
+        if active_id is not None:
+            skip_keys.add(active_id)
+        elif i:
+            skip_keys.add(key)
         out = queue_snap.get(key)
         v, f, m, n, au = out[2]
-        if m[1].lower() == "batch.":
+        if m[1].lower() == "batch." and key not in in_flight:
             msg = await batch_status_preview(msg, v, f)
             single = False
+            pending_count = sum(1 for k in queue_snap if k != key and k not in in_flight)
         else:
-            msg = await queue_status_preview(i, msg, queue_snap, skip_key=key)
-        if len(queue_snap) == 1 and single and encode_info.current:
+            msg = await queue_status_preview(i, msg, queue_snap, skip_key=key if i else None, skip_keys=skip_keys)
+            pending_count = sum(1 for k in queue_snap if k not in skip_keys)
+        if pending_count == 0 and single and (encode_info.current or uploading_count > 0):
             loc = await sync_to_async(enquotes)
             msg += f"Nothing Here; While you wait:\n\n{loc}"
-        elif not single and (r := (len(queue_snap) - 1)):
-            msg += f"\n__(+{r} more item(s) on queue.)__ \n"
+        elif not single and pending_count > 0:
+            msg += f"\n__(+{pending_count} more item(s) on queue.)__ \n"
     except Exception as exc:
         await logger(exc)
     me = await tg_gate.get_cached_me(tele)

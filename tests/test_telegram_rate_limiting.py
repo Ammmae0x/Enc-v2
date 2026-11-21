@@ -385,4 +385,3 @@ async def test_telegram_operations_resume_normally_after_cooldown_expires():
     res = await gate.execute(mock_call)
     assert res == "recovered"
     assert mock_call.call_count == 1
-

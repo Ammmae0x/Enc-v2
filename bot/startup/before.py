@@ -15,6 +15,7 @@ from bot.utils.os_utils import file_exists
 from bot.utils.persistence_compat import (
     normalize_batch_queue_dict,
     normalize_queue_dict,
+    normalize_queue_meta_dict,
     patch_str_compat,
     safe_pickle_loads,
 )
@@ -34,7 +35,18 @@ if file_exists(version_file):
 LOGS.info(f"Branch: {_bot.repo_branch or 'Unknown!'}")
 LOGS.info(vmsg)
 
-if os.path.isdir("/tgenc"):
+def _detect_container_or_railway() -> bool:
+    """Detect Docker/Railway container runtime across legacy and PaaS environments."""
+    return bool(
+        os.path.exists("/.dockerenv")
+        or os.environ.get("RAILWAY_ENVIRONMENT")
+        or os.environ.get("RAILWAY_PROJECT_ID")
+        or os.path.isdir("/bot")
+        or os.path.isdir("/tgenc")
+    )
+
+
+if _detect_container_or_railway():
     _bot.docker_deployed = True
     LOGS.info("Docker: Yes")
 
@@ -179,6 +191,8 @@ def load_db(_db, _key, var, var_type=None):
     elif var_type == "dict":
         if _key == "queue":
             out = normalize_queue_dict(out)
+        elif _key == "queue_meta":
+            out = normalize_queue_meta_dict(out)
         elif _key == "batches":
             out = normalize_batch_queue_dict(out)
         if isinstance(out, dict):

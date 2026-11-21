@@ -137,11 +137,6 @@ else:
 release_name = f"[{release_name.strip()}]" if release_name else str()
 release_name_b = f"[{release_name_b.strip()}]" if release_name_b else str()
 
-
-if os.path.exists(log_file_name):
-    with open(log_file_name, "r+") as f_d:
-        f_d.truncate(0)
-
 _raw_log_level = str(getattr(conf, "LOG_LEVEL", "INFO") or "INFO").strip().upper()
 _resolved_log_level = getattr(logging, _raw_log_level, logging.INFO)
 if not isinstance(_resolved_log_level, int):
@@ -237,7 +232,15 @@ try:
             max(conf.TELEGRAM_DOWNLOAD_CONCURRENCY, conf.TELEGRAM_GETFILE_CONCURRENCY)
         )
 
-    from bot.utils.tg_gate import tg_media_gate
+    from bot.utils.tg_gate import tg_gate, tg_media_gate
+    tg_gate.configure(
+        min_interval=conf.TELEGRAM_CONTROL_MIN_INTERVAL,
+        jitter=conf.TELEGRAM_CONTROL_JITTER,
+        burst_limit=conf.TELEGRAM_CONTROL_BURST_LIMIT,
+        edit_min_interval=conf.TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL,
+        progress_min_interval=conf.TELEGRAM_PROGRESS_MIN_INTERVAL,
+        min_percent_diff=conf.PROGRESS_MIN_PERCENT_DIFF,
+    )
     tg_media_gate.register_client(pyro)
     tg_media_gate.configure(
         download_concurrency=conf.TELEGRAM_DOWNLOAD_CONCURRENCY,

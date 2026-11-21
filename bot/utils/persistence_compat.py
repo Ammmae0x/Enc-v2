@@ -302,5 +302,54 @@ def normalize_batch_queue_dict(batch_dict):
     return normalized
 
 
+def _normalize_qid_key(key):
+    """Normalize a queue/queue_meta key to `(int(cid), int(mid))` or `(int(cid), str_mid)`."""
+    if isinstance(key, str) and " " in key:
+        p = key.split(maxsplit=1)
+        try:
+            cid = int(p[0])
+        except ValueError:
+            cid = p[0]
+        try:
+            mid = int(p[1])
+        except ValueError:
+            mid = p[1]
+        return (cid, mid)
+    if isinstance(key, (list, tuple)) and len(key) == 2:
+        try:
+            cid = int(key[0])
+        except (ValueError, TypeError):
+            cid = key[0]
+        try:
+            mid = int(key[1])
+        except (ValueError, TypeError):
+            mid = str(key[1]) if key[1] is not None else key[1]
+        return (cid, mid)
+    return key
+
+
+def normalize_queue_meta_dict(meta_dict):
+    """Normalize `queue_meta` keys from legacy `"cid mid"` / 2-list forms to canonical tuples."""
+    if not isinstance(meta_dict, dict):
+        return {}
+
+    normalized = {}
+    for k, v in meta_dict.items():
+        try:
+            norm_k = _normalize_qid_key(k)
+            val = dict(v) if isinstance(v, dict) else v
+            if norm_k in normalized and isinstance(normalized[norm_k], dict) and isinstance(val, dict):
+                if isinstance(k, tuple):
+                    merged = dict(normalized[norm_k])
+                    merged.update(val)
+                    normalized[norm_k] = merged
+            else:
+                normalized[norm_k] = val
+        except Exception as e:
+            LOGS.warning(f"[persistence_compat] Quarantined invalid queue_meta item {k}: {e}")
+
+    return normalized
+
+
 # Proactively run patch on module import
 patch_str_compat()

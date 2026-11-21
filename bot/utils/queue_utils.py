@@ -228,10 +228,15 @@ def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
                 enc = actives[0]
 
     precomputed = compute_speed_averages()
+    in_flight = _in_flight_upload_qids()
     total_s = 0.0
     any_approx = False
+    counted_jobs = 0
 
     for idx, k in enumerate(keys):
+        if k in in_flight and k != active_key:
+            continue
+        counted_jobs += 1
         meta = meta_map.get(k) if isinstance(meta_map.get(k), dict) else {}
         media_s = meta.get("media_seconds")
         if k == active_key and idx == 0 and enc is not None:
@@ -263,7 +268,7 @@ def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
         "eta_str": _format_stdr(total_int),
         "finish_clock": finish_clk,
         "approx": any_approx,
-        "job_count": len(keys),
+        "job_count": counted_jobs,
     }
 
 
@@ -323,22 +328,26 @@ async def get_queue_msg(page: Optional[int] = None):
     try:
         async with queue_lock:
             queue_items = list(_bot.queue.items())
+            in_flight = _in_flight_upload_qids()
+            uploading_count = sum(1 for k, _ in queue_items if k in in_flight)
+            pending_items = _pending_queue_snapshot(items=queue_items)
             i = len(queue_items)
-            total_pending = max(0, i - 1)
+            total_pending = len(pending_items)
             pages = max(1, (total_pending + STATUS_LIMIT - 1) // STATUS_LIMIT)
             if page is not None:
                 cur_page = max(1, min(pages, int(page)))
             else:
                 cur_page = max(1, min(pages, int(PAGE_NO)))
-            start_idx = ((cur_page - 1) * STATUS_LIMIT) + 1
+            slice_start = (cur_page - 1) * STATUS_LIMIT
+            start_idx = slice_start + 1
             globals()["PAGES"] = pages
             globals()["PAGE_NO"] = cur_page
             globals()["STATUS_START"] = start_idx
-            page_pairs = queue_items[start_idx : STATUS_LIMIT + start_idx]
+            page_pairs = pending_items[slice_start : STATUS_LIMIT + slice_start]
             queue_snap = dict(queue_items)
 
         user_ids = set()
-        for _, file in page_pairs:
+        for _, _, file in page_pairs:
             _, u_msg, _ = file
             user_id, _ = u_msg
             user_id = (
@@ -360,8 +369,14 @@ async def get_queue_msg(page: Optional[int] = None):
 
         q_totals = estimate_queue_totals(queue_snap)
         prefix_approx = "~" if q_totals["approx"] else ""
+        upload_line = (
+            f"<b>📤 Uploading (Stage 3):</b> <code>{uploading_count}</code>\n"
+            if uploading_count > 0
+            else ""
+        )
         header = (
             f"<b>📋 Encoding Queue</b> (<code>{total_pending}</code> pending)\n"
+            f"{upload_line}"
             f"<b>⏳ Queue ETA:</b> <code>{prefix_approx}{html_escape(q_totals['eta_str'])}</code> "
             f"(All finish ~<code>{html_escape(q_totals['finish_clock'])}</code>)\n\n"
         )
@@ -372,11 +387,7 @@ async def get_queue_msg(page: Optional[int] = None):
 
         body = ""
         meta_map_q = getattr(_bot, "queue_meta", None) or {}
-        for (chat_id, msg_id), file, _no in zip(
-            [k for k, _ in page_pairs],
-            [v for _, v in page_pairs],
-            itertools.count(start_idx),
-        ):
+        for _no, (chat_id, msg_id), file in page_pairs:
             file_name, u_msg, ver_fil = file
             user_id, message = u_msg
             user_id = (
@@ -488,7 +499,7 @@ async def turn_page(event):
 
             global STATUS_START, PAGE_NO, PAGES
             async with queue_lock:
-                total_pending = max(0, len(_bot.queue) - 1)
+                total_pending = len(_pending_queue_snapshot())
                 PAGES = max(1, (total_pending + STATUS_LIMIT - 1) // STATUS_LIMIT)
                 if data == "next":
                     PAGE_NO = 1 if PAGE_NO >= PAGES else PAGE_NO + 1

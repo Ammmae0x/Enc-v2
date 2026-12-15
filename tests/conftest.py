@@ -104,6 +104,7 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
     orig_cache_max = conf.CACHE_DL_MAX_ITEMS
     orig_cgtune = conf.AUTO_CGROUP_TUNE
     orig_pipeline_overlap = conf.PIPELINE_OVERLAP
+    orig_larger_output_policy = getattr(conf, "LARGER_OUTPUT_POLICY", "warn")
 
     for attr in ("local_qdb", "local_qdb2", "local_qmdb", "local_rdb", "local_udb", "local_hdb", "local_cdb", "local_tdb"):
         orig = getattr(local_db_utils, attr, None)
@@ -141,9 +142,11 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         _bot.caption_template = ""
         _bot.clean_filename_enabled = False
         _bot.last_caption_context = None
+        _bot.larger_output_policy = "warn"
         conf.CACHE_DL_MAX_ITEMS = orig_cache_max
         conf.AUTO_CGROUP_TUNE = orig_cgtune
         conf.PIPELINE_OVERLAP = orig_pipeline_overlap
+        conf.LARGER_OUTPUT_POLICY = orig_larger_output_policy
         for dyn_attr in ("cache_dl_max_items", "auto_cgroup_tune", "pipeline_overlap"):
             if hasattr(_bot, dyn_attr):
                 delattr(_bot, dyn_attr)

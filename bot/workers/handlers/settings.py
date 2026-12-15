@@ -25,6 +25,8 @@ _COOLDOWN_STEPS = (0.0, 10.0, 15.0, 30.0, 60.0)
 _GF_CONC_STEPS = (1, 2, 3, 4)
 _PF_MAX_STEPS = (1, 2, 3, 4, 5)
 _HDR_MODE_STEPS = ("auto", "hable", "mobius", "preserve", "off")
+_LARGER_OUTPUT_STEPS = ("warn", "upload_original", "off")
+VALID_LARGER_OUTPUT_POLICIES = _LARGER_OUTPUT_STEPS
 _UPLOAD_TARGET_STEPS = (
     ["telegram"],
     ["turbo"],
@@ -60,6 +62,7 @@ ALLOWLISTED_SETTING_KEYS = frozenset({
     "spoiler_mode",
     "auto_split_2gb",
     "bloat_guard",
+    "larger_output_policy",
     "stall_timeout_sec",
     "disk_min_free_gb",
     "upload_targets",
@@ -82,6 +85,15 @@ ALLOWLISTED_SETTING_KEYS = frozenset({
     "use_caption",
     "version2",
 })
+
+
+def normalize_larger_output_policy(value: Any) -> str:
+    low = str(value or "warn").strip().lower()
+    if low in ("upload_original", "original", "keep_original"):
+        return "upload_original"
+    if low in ("off", "none", "false", "0", "disable", "disabled"):
+        return "off"
+    return "warn"
 
 
 def _sync_marker_file(marker_path: str, enabled: bool) -> None:
@@ -146,6 +158,9 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         "spoiler_mode": bool(getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False))),
         "auto_split_2gb": bool(getattr(_bot, "auto_split_2gb", getattr(conf, "AUTO_SPLIT_2GB", True))),
         "bloat_guard": bool(getattr(_bot, "bloat_guard", getattr(conf, "BLOAT_GUARD", False))),
+        "larger_output_policy": normalize_larger_output_policy(
+            getattr(_bot, "larger_output_policy", getattr(conf, "LARGER_OUTPUT_POLICY", "warn"))
+        ),
         "stall_timeout_sec": int(getattr(_bot, "stall_timeout_sec", getattr(conf, "STALL_TIMEOUT_SEC", 300))),
         "disk_min_free_gb": float(getattr(_bot, "disk_min_free_gb", getattr(conf, "DISK_MIN_FREE_GB", 2.0))),
         "upload_targets": list(getattr(conf, "UPLOAD_TARGETS", ["telegram"]) or ["telegram"]),
@@ -272,6 +287,10 @@ def update_runtime_setting(
         applied = normalize_hdr_mode(value)
         _bot.hdr_mode = applied
         conf.HDR_MODE = applied
+    elif k == "larger_output_policy":
+        applied = normalize_larger_output_policy(value)
+        _bot.larger_output_policy = applied
+        conf.LARGER_OUTPUT_POLICY = applied
     elif k == "upload_targets":
         if not isinstance(value, (list, tuple)):
             raise ValueError("upload_targets must be a list of destinations.")
@@ -502,15 +521,19 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
         stall_lbl = "OFF" if stall_s <= 0 else f"{stall_s // 60}m"
         disk_gb = snap["disk_min_free_gb"]
         disk_lbl = "OFF" if disk_gb <= 0 else f"{disk_gb:g} GB"
+        lop = snap["larger_output_policy"]
+        lop_lbl = {"warn": "Warn", "upload_original": "Upload Original", "off": "OFF"}.get(lop, "Warn")
         html = (
             "<b>🛡 Live Control Panel — Safety Guards</b>\n\n"
             f"• <b>Size-Bloat Guard:</b> <code>{_badge(snap['bloat_guard'])}</code>\n"
+            f"• <b>Larger Output Policy:</b> <code>{html_escape(lop_lbl)}</code>\n"
             f"• <b>Stall Watchdog Timeout:</b> <code>{stall_lbl}</code>\n"
             f"• <b>Disk Min Free Guard:</b> <code>{disk_lbl}</code>\n\n"
             "<i>Tap stepper pills to cycle thresholds immediately.</i>"
         )
         buttons.append([
             ui_button(f"Bloat Guard: {'ON' if snap['bloat_guard'] else 'OFF'}", data="cfg_tog_bloat_guards", style="success" if snap["bloat_guard"] else "default"),
+            ui_button(f"Larger Out: {lop_lbl} ↻", data="cfg_stp_largerout_guards", style="primary" if lop != "off" else "default"),
         ])
         buttons.append([
             ui_button(f"Stall: {stall_lbl} ↻", data="cfg_stp_stall_guards", style="primary"),
@@ -796,6 +819,17 @@ def handle_settings_callback_action(
             update_runtime_setting("hdr_mode", nxt, persist=True, settings_path=settings_path)
             html, btns = render_settings_panel(tab)
             return f"HDR Mode: {nxt}", html, btns
+
+        if key == "largerout":
+            cur = normalize_larger_output_policy(snap.get("larger_output_policy"))
+            try:
+                nxt = _LARGER_OUTPUT_STEPS[(_LARGER_OUTPUT_STEPS.index(cur) + 1) % len(_LARGER_OUTPUT_STEPS)]
+            except ValueError:
+                nxt = "warn"
+            update_runtime_setting("larger_output_policy", nxt, persist=True, settings_path=settings_path)
+            html, btns = render_settings_panel(tab)
+            lbl = {"warn": "Warn", "upload_original": "Upload Original", "off": "OFF"}.get(nxt, nxt)
+            return f"Larger output policy: {lbl}", html, btns
 
         if key == "pfmax":
             cur = int(snap["cache_dl_max_items"])

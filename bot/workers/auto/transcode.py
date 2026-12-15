@@ -48,7 +48,6 @@ from bot.utils.track_utils import (
     apply_map_override,
     clear_job_map_override,
     peek_effective_job_map,
-    pop_effective_job_map,
 )
 from bot.workers.encoders.encode import (
     Encoder as encoder,
@@ -86,13 +85,70 @@ from bot.utils.os_utils import (
     validate_output_file,
 )
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
-from bot.utils.ui_utils import expandable_quote, html_escape, ui_button
+from bot.utils.ui_utils import clamp_telegram_caption, html_escape, ui_button
 from bot.workers.downloaders.dl_helpers import cache_dl, cancel_prefetch, clear_self_cache
 from bot.workers.downloaders.download import Downloader as downloader
 from bot.workers.uploaders.dump import dumpdl
-from bot.workers.uploaders.coordinator import upload_to_all, UploadStageResult
+from bot.workers.uploaders.coordinator import upload_to_all
 
 thumb2 = "thumb2.jpg"
+
+
+def evaluate_larger_output_policy(
+    in_bytes: int,
+    out_bytes: int,
+    *,
+    policy: str = "warn",
+    dl_path: Optional[str] = None,
+    out_path: Optional[str] = None,
+    max_upload_bytes: int = 2000 * 1024 * 1024,
+) -> dict[str, Any]:
+    """Evaluate G2 negative-savings guard when encoded `out_bytes >= in_bytes > 0`."""
+    in_b = int(in_bytes or 0)
+    out_b = int(out_bytes or 0)
+    if in_b <= 0 or out_b < in_b:
+        return {
+            "triggered": False,
+            "action": "none",
+            "delta_pct": 0.0,
+            "note": None,
+            "use_original": False,
+        }
+
+    from bot.workers.handlers.settings import normalize_larger_output_policy
+
+    delta_pct = ((out_b - in_b) / float(in_b)) * 100.0
+    pol = normalize_larger_output_policy(policy)
+    LOGS.warning(
+        f"[size_guard] Output >= input (in={hbs(in_b)}, out={hbs(out_b)}, delta=+{delta_pct:.1f}%, policy={pol})"
+    )
+    if pol == "off":
+        return {
+            "triggered": True,
+            "action": "off",
+            "delta_pct": delta_pct,
+            "note": None,
+            "use_original": False,
+        }
+    if pol == "upload_original":
+        if dl_path and file_exists(dl_path) and in_b <= int(max_upload_bytes or 0):
+            return {
+                "triggered": True,
+                "action": "upload_original",
+                "delta_pct": delta_pct,
+                "note": f"♻️ Kept original (encoded file was +{delta_pct:.1f}% larger)",
+                "use_original": True,
+            }
+        LOGS.warning(
+            "[size_guard] Cannot upload_original (source missing or exceeds limit); falling back to warn."
+        )
+    return {
+        "triggered": True,
+        "action": "warn",
+        "delta_pct": delta_pct,
+        "note": f"⚠️ Output larger than source (+{delta_pct:.1f}%)",
+        "use_original": False,
+    }
 
 
 def _shell_safe_meta(value: str) -> str:
@@ -2135,7 +2191,6 @@ async def thing():
         _pass_idx = _compute_pass_index(ejob)
         try:
             from bot.utils.journal_utils import (
-                clear_checkpoint,
                 load_valid_checkpoint,
                 make_template_hash,
                 record_checkpoint,
@@ -2492,6 +2547,10 @@ async def thing():
         hw_fallback_used = False
         watermark_note = None
         hdr_note = None
+        vfr_guard_note = None
+        container_guard_note = None
+        size_guard_note = None
+        kept_original_path = False
         autocrop_note = None
         hardsub_note = None
         loudnorm_note = None
@@ -2825,6 +2884,16 @@ async def thing():
                 except Exception as _sr_exc:
                     LOGS.warning(f"[thing] Smart remux preflight skipped: {_sr_exc}")
 
+            if not smart_remuxed:
+                try:
+                    from bot.utils.video_filters import apply_vfr_oom_guard
+
+                    if _src_meta is None:
+                        _src_meta = await probe_media_details(dl)
+                    cmd, vfr_guard_note = apply_vfr_oom_guard(cmd, _src_meta)
+                except Exception as _vfr_exc:
+                    LOGS.debug(f"[vfr_guard] Skipped (non-fatal): {_vfr_exc}")
+
             if not smart_remuxed and getattr(_bot, "auto_cgroup_tune", getattr(conf, "AUTO_CGROUP_TUNE", True)):
                 try:
                     if _src_meta is None:
@@ -2836,6 +2905,22 @@ async def thing():
                         LOGS.info(f"[cgroup_tune] Applied proactive bounds: {_cg_note}")
                 except Exception as _cg_exc:
                     LOGS.debug(f"[cgroup_tune] Skipped (non-fatal): {_cg_exc}")
+
+            try:
+                from bot.utils.video_filters import _replace_ffmpeg_output_path, ensure_compatible_output_container
+
+                cmd, _guarded_out, container_guard_note = ensure_compatible_output_container(cmd, out)
+                if _guarded_out and _guarded_out != out:
+                    _dis_out = _disambiguate_protected_out_path(
+                        _guarded_out, queue_id=queue_id, upload_pipeline=upload_pipeline
+                    )
+                    if _dis_out != _guarded_out:
+                        cmd = _replace_ffmpeg_output_path(cmd, _guarded_out, _dis_out)
+                    out = _dis_out
+                    file_name = path_split(out)[1]
+                    einfo.current = file_name
+            except Exception as _cg_cnt_exc:
+                LOGS.debug(f"[container_guard] Skipped (non-fatal): {_cg_cnt_exc}")
 
             await _wait_if_paused_for_encode(msg_p or op)
 
@@ -3215,6 +3300,24 @@ async def thing():
                 return
 
         sut = time.time()
+        _sg_in_b = size_of(dl) if (dl and file_exists(dl)) else int((_ckpt or {}).get("dl_size") or 0)
+        _sg_out_b = size_of(out) if (out and file_exists(out)) else 0
+        _sg_pol = getattr(_bot, "larger_output_policy", getattr(conf, "LARGER_OUTPUT_POLICY", "warn"))
+        _sg_res = evaluate_larger_output_policy(
+            _sg_in_b,
+            _sg_out_b,
+            policy=_sg_pol,
+            dl_path=dl,
+            out_path=out,
+        )
+        size_guard_note = _sg_res.get("note")
+        if _sg_res.get("use_original") and dl and file_exists(dl):
+            if out and os.path.abspath(out) != os.path.abspath(dl):
+                s_remove(out)
+            out = dl
+            file_name = path_split(out)[1]
+            kept_original_path = True
+
         fname = path_split(out)[1]
         _cap_in_bytes = size_of(dl) if (dl and file_exists(dl)) else int((_ckpt or {}).get("dl_size") or 0)
         _cap_out_bytes = size_of(out) if (out and file_exists(out)) else 0
@@ -3245,6 +3348,13 @@ async def thing():
             from bot.utils.caption_template import template_uses_html
 
             _cap_parse_mode = "html" if template_uses_html(_cap_tmpl) else "disabled"
+        if size_guard_note and pcap is not None:
+            _sg_line = (
+                f"\n<i>{html_escape(size_guard_note)}</i>"
+                if _cap_parse_mode == "html"
+                else f"\n{size_guard_note}"
+            )
+            pcap = clamp_telegram_caption(f"{pcap}{_sg_line}", 1024, parse_mode=_cap_parse_mode)
 
         # --- Stage 3 Overlapped Producer-Consumer Pipeline Handoff (opt-in, single-pass) ---
         if (
@@ -3363,6 +3473,9 @@ async def thing():
                 target_size_note=target_size_note,
                 watermark_note=watermark_note,
                 hdr_note=hdr_note,
+                vfr_guard_note=vfr_guard_note,
+                container_guard_note=container_guard_note,
+                size_guard_note=size_guard_note,
                 autocrop_note=autocrop_note,
                 hardsub_note=hardsub_note,
                 loudnorm_note=loudnorm_note,
@@ -3513,7 +3626,9 @@ async def thing():
             mark_file_as_done(einfo.select, queue_id)
             await save2db()
             await save2db("batches")
-            s_remove(thumb2, out)
+            s_remove(thumb2)
+            if not kept_original_path:
+                s_remove(out)
             return
 
         # Get the Telegram message object(s) for subsequent operations (copy, forward, reply)
@@ -3586,7 +3701,9 @@ async def thing():
                 await save2db()
                 await save2db("batches")
                 return
-            s_remove(thumb2, out)
+            s_remove(thumb2)
+            if not kept_original_path:
+                s_remove(out)
             LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
             _record_failed_job(
                 queue_id,
@@ -3663,6 +3780,12 @@ async def thing():
             detail_notes.append(f"💧 Watermark: {watermark_note}")
         if hdr_note:
             detail_notes.append(f"🌈 Tonemap: {hdr_note}")
+        if vfr_guard_note:
+            detail_notes.append(f"🎞 VFR Guard: {vfr_guard_note}")
+        if container_guard_note:
+            detail_notes.append(f"📦 Container Guard: {container_guard_note}")
+        if size_guard_note:
+            detail_notes.append(size_guard_note)
         if autocrop_note:
             detail_notes.append(f"✂️ Auto-Crop: {autocrop_note}")
         if hardsub_note:
@@ -3715,7 +3838,6 @@ async def thing():
 
         _record_quiet_job_outcome(ok=True, saved_bytes=max(0, org_s - out_s))
 
-        text = str()
         _out_profile = dict(_cap_out_profile) if isinstance(_cap_out_profile, dict) else None
         if ejob.sminfo:
             mi = ejob.sminfo
@@ -4251,7 +4373,8 @@ async def thing():
         await save2db("batches")
         try:
             s_remove(thumb2)
-            s_remove(out)
+            if not (kept_original_path and keep_cached_download):
+                s_remove(out)
         except Exception as _cln_exc:
             LOGS.debug(f"[thing] Post-complete cleanup warning: {_cln_exc}")
 

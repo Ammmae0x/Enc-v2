@@ -5,7 +5,7 @@ from typing import Any
 
 import psutil
 
-from bot import Button, asyncio, botStartTime, dt, pyro, tele, version_file
+from bot import asyncio, botStartTime, dt, pyro, tele, version_file
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
 from bot.utils.bot_commands import specs_for_category

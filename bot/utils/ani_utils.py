@@ -273,12 +273,12 @@ async def get_cus_tag(fn, rg, caption=False):
         for check, out, out1 in _filter_cache["file_filter_parsed"]:
             out_val = out1 if caption else out
             if check.startswith("^"):
-                if not check.lstrip("^") in fn:
+                if check.lstrip("^") not in fn:
                     continue
                 if out_val.casefold() == "disable":
                     break
             else:
-                if not check.casefold() in fn_casefold:
+                if check.casefold() not in fn_casefold:
                     continue
             if out_val.casefold() == "disable":
                 continue
@@ -1077,7 +1077,7 @@ async def simplecap(
             caption += f" {codec}"
         if sor:
             caption += f" [{sor}]"
-        if a_con and not a_con.casefold() in ("dual", "multi", "tbd", "tri"):
+        if a_con and a_con.casefold() not in ("dual", "multi", "tbd", "tri"):
             caption += f" [{a_con}]"
         if cap_info:
             cap_info = _safe_format_template(cap_info, locals())

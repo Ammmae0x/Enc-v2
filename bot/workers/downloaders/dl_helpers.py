@@ -6,7 +6,7 @@ import uuid
 
 from pyrogram import errors as pyro_errors
 
-from bot import LOGS, asyncio, math, os, pyro, qb_lock, qbClient, queue_lock, time
+from bot import LOGS, asyncio, os, pyro, qb_lock, qbClient, queue_lock, time
 from bot.config import _bot, conf
 from bot.utils.bot_utils import (
     Qbit_c,

@@ -14,7 +14,6 @@
 # <https://github.com/Nubuki-all/Enc/blob/main/License> .
 
 import inspect
-import itertools
 
 from pyrogram import filters
 
@@ -24,12 +23,7 @@ from .utils.bot_utils import track_background_task
 from .utils.msg_utils import event_handler
 from .workers.handlers.e_callbacks import (
     dispatch_telethon_callback,
-    dl_stat,
-    pres,
     register_authoritative_callback_handlers,
-    skip,
-    skip_jobs,
-    stats,
 )
 from .workers.handlers.manage import (
     allowgroupenc,
@@ -76,7 +70,6 @@ from .workers.handlers.queue import (
     enqueue_pencode_message,
     listqueue,
     move_queue,
-    pencode,
     promote_queue,
     qbulk_cmd,
     qexport_cmd,
@@ -115,12 +108,9 @@ from .workers.handlers.media_tools import (
     trim_cmd,
     window_cmd,
 )
-from .workers.handlers.stuff import beck
 from .workers.handlers.stuff import help as help_
 from .workers.handlers.stuff import (
     health_cmd,
-    icommands,
-    ihelp,
     start,
     status,
     temp_auth,

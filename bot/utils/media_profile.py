@@ -88,6 +88,7 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
     color_transfer: Optional[str] = None
     bit_depth: int = 0
     r_frame_rate: Optional[str] = None
+    avg_frame_rate: Optional[str] = None
     fps: float = 0.0
     vbitrate_bps: float = 0.0
     video_streams: list[dict[str, Any]] = []
@@ -170,6 +171,7 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
         color_transfer = primary_video.get("color_transfer")
         bit_depth = _infer_bit_depth(primary_video)
         r_frame_rate = primary_video.get("r_frame_rate") or primary_video.get("avg_frame_rate")
+        avg_frame_rate = primary_video.get("avg_frame_rate")
         fps = _parse_fps_fraction(primary_video.get("avg_frame_rate")) or _parse_fps_fraction(
             primary_video.get("r_frame_rate")
         )
@@ -258,6 +260,7 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
         "color_space": color_space,
         "color_transfer": color_transfer,
         "r_frame_rate": r_frame_rate,
+        "avg_frame_rate": avg_frame_rate,
         "fps": float(fps),
         "vbitrate_bps": float(vbitrate_bps),
         "has_video": bool(video_streams),

@@ -9,15 +9,6 @@ from pathlib import Path
 
 import psutil
 
-try:
-    from wzgram import filters
-    from wzgram.handlers import CallbackQueryHandler
-    from wzgram.types import CallbackQuery
-except ImportError:
-    from pyrogram import filters
-    from pyrogram.handlers import CallbackQueryHandler
-    from pyrogram.types import CallbackQuery
-
 from bot import LOGS, asyncio, botStartTime, pyro, time
 from bot.config import _bot
 from bot.utils.ani_utils import qparse
@@ -202,7 +193,7 @@ def wrap_callback_handler(handler_func, handler_name=None):
             res = await handler_func(actual_client, actual_query, *extra_args, **kwargs)
             LOGS.debug(f"[CALLBACK COMPLETED] data={data} result={res if res is not None else 'ok'}")
             return res
-        except Exception as exc:
+        except Exception:
             import traceback
             tb = traceback.format_exc()
             LOGS.error(

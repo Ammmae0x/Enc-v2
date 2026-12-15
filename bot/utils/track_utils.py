@@ -10,7 +10,7 @@ import time
 from collections import OrderedDict
 from typing import Any, Optional
 
-from bot import Button, LOGS
+from bot import LOGS
 from bot.config import _bot
 from bot.utils.sample_utils import is_http_url
 

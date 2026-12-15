@@ -215,6 +215,9 @@ class UploadJobContext:
     target_size_note: Optional[str] = None
     watermark_note: Optional[str] = None
     hdr_note: Optional[str] = None
+    vfr_guard_note: Optional[str] = None
+    container_guard_note: Optional[str] = None
+    size_guard_note: Optional[str] = None
     autocrop_note: Optional[str] = None
     hardsub_note: Optional[str] = None
     loudnorm_note: Optional[str] = None
@@ -986,6 +989,12 @@ class UploadPipelineManager:
                 detail_notes.append(f"💧 Watermark: {ctx.watermark_note}")
             if ctx.hdr_note:
                 detail_notes.append(f"🌈 Tonemap: {ctx.hdr_note}")
+            if ctx.vfr_guard_note:
+                detail_notes.append(f"🎞 VFR Guard: {ctx.vfr_guard_note}")
+            if ctx.container_guard_note:
+                detail_notes.append(f"📦 Container Guard: {ctx.container_guard_note}")
+            if ctx.size_guard_note:
+                detail_notes.append(ctx.size_guard_note)
             if ctx.autocrop_note:
                 detail_notes.append(f"✂️ Auto-Crop: {ctx.autocrop_note}")
             if ctx.hardsub_note:

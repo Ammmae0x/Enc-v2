@@ -20,7 +20,6 @@ from .local_db_utils import (
     OVERRIDE_STORES,
     _MAX_MIRROR_THUMB_BYTES,
     clear_local_thumb_deleted,
-    is_deleted_override_sentinel,
     save2db_lcl,
     save2db_lcl2,
 )

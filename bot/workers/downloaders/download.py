@@ -1,20 +1,14 @@
 import asyncio
-import functools
-import inspect
 import json
-import math
 import os
-from io import BytesIO
-from pathlib import Path
-import shutil
 import time
 
 from pyrogram import errors as pyro_errors
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot import LOGS, errors, pyro, tele
+from bot import LOGS, errors, pyro
 from bot.config import _bot, conf
-from bot.fun.emojis import enhearts, enmoji, enmoji2
+from bot.fun.emojis import enmoji2
 from bot.utils.bot_utils import (
     code,
     decode,
@@ -590,7 +584,6 @@ class Downloader:
     async def progress_for_pyrogram(self, current, total, app, ud_type, message, start):
         if not message or tg_gate.is_flooded():
             return
-        fin_str = enhearts()
         now = time.time()
         diff = now - start
         if self.is_cancelled:
@@ -709,10 +702,8 @@ class Downloader:
             total = download.total_length
             current = download.completed_length
             speed = download.download_speed
-            time_to_completion = ""
             now = time.time()
             diff = now - start
-            fin_str = enhearts()
 
             if conf.ADL_TIMEOUT and (diff >= conf.ADL_TIMEOUT):
                 download = None

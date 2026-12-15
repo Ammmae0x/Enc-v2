@@ -17,7 +17,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from functools import partial
-from typing import Any, Callable, Dict, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, Optional, Set, Tuple
 
 try:
     from pyrogram import errors as pyro_errors

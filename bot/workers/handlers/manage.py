@@ -76,11 +76,10 @@ from bot.utils.os_utils import (
     re_x,
     s_remove,
     updater,
-    x_or_66,
 )
 from bot.utils.rss_utils import schedule_rss, scheduler
 from bot.utils.tg_gate import tg_gate
-from bot.utils.ui_utils import build_copy_buttons, expandable_quote, html_escape, ui_button
+from bot.utils.ui_utils import build_copy_buttons, expandable_quote, html_escape
 from bot.workers.downloaders.dl_helpers import get_qbclient
 
 
@@ -453,7 +452,7 @@ async def allowgroupenc(event, args, client):
         if groupenc:
             return await event.reply("**Already turned on**")
         groupenc.append(1)
-        yo = await event.reply(
+        await event.reply(
             "**Group Encoding Turned on Successfully**\n__Persists till bot restarts!__"
         )
 
@@ -930,7 +929,7 @@ async def discap(event, args, client):
             if file_exists(caption_file):
                 reply = "__Parsing captions as filename is already disabled__"
             else:
-                with open(caption_file, "w") as file:
+                with open(caption_file, "w"):
                     pass
                 reply = "**Successfully disabled parse by caption**"
             _persist_runtime_setting("use_caption", False)
@@ -950,7 +949,7 @@ async def discap(event, args, client):
             if file_exists(parse_file):
                 reply = "__Anilist is already disabled__"
             else:
-                with open(parse_file, "w") as file:
+                with open(parse_file, "w"):
                     pass
                 reply = "**Successfully disabled anilist parsing & auto-thumbnail**"
             _persist_runtime_setting("use_anilist", False)

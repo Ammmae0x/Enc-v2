@@ -1,7 +1,6 @@
 import asyncio
 import os
 import uuid
-from functools import partial
 from typing import Any, Optional
 
 import pyrogram
@@ -13,7 +12,7 @@ from bot.fun.quips import enquip3
 from bot.fun.quotes import enquotes
 from bot.others.exceptions import ArgumentParserError
 
-from .bot_utils import get_pause_status, gfn, is_url, sync_to_async, track_background_task
+from .bot_utils import get_pause_status, is_url, sync_to_async, track_background_task
 from .log_utils import log, logger
 from .os_utils import s_remove
 from .tg_gate import _extract_inner_message, _is_callback_query, tg_gate

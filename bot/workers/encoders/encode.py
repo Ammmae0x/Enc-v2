@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import psutil
 
-from bot import Button, LOGS, pyro
+from bot import LOGS, pyro
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
 from bot.utils.bot_utils import code, decode, enc_canceller, hbs, stdr, sync_to_async

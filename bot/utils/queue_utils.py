@@ -3,9 +3,7 @@ import hashlib
 import os
 from typing import Any, Iterable, Optional
 
-from telethon import events
-
-from bot import asyncio, Button, conf, itertools, pyro, queue_lock, re, tele
+from bot import asyncio, conf, pyro, queue_lock
 from bot.config import _bot
 
 from .callback_protocol import extract_callback_identity, safe_callback_answer

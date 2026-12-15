@@ -9,7 +9,6 @@ from typing import Any, Optional
 
 from bot.utils.bot_utils import hbs, time_formatter
 from bot.utils.ui_utils import (
-    clamp_html_utf16,
     clamp_telegram_caption,
     contains_telegram_html as template_uses_html,
     utf16_len,

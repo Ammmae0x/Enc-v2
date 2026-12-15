@@ -1,8 +1,6 @@
 import copy
 
-from telethon import events
-
-from bot import Button, asyncio, batch_lock, conf, errors, itertools, os, pyro_errors, queue_lock, re, tele
+from bot import Button, asyncio, batch_lock, conf, errors, itertools, os, pyro_errors, queue_lock
 from bot.config import _bot
 
 from .ani_utils import qparse

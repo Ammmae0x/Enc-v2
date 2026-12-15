@@ -19,49 +19,49 @@ if sys.platform != "win32":
       uvloop.install()
     except Exception:
         pass
-import argparse
-import asyncio
-import glob
-import importlib
-import inspect
-import io
-import itertools
-import json
+import argparse  # noqa: F401
+import asyncio  # noqa: F401
+import glob  # noqa: F401
+import importlib  # noqa: F401
+import inspect  # noqa: F401
+import io  # noqa: F401
+import itertools  # noqa: F401
+import json  # noqa: F401
 import logging
-import math
+import math  # noqa: F401
 import os
-import random
-import re
-import shlex
-import shutil
-import signal
-import subprocess
-import sys
-import time
-from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime as dt
-from logging import DEBUG, INFO, basicConfig, getLogger, warning
+import random  # noqa: F401
+import re  # noqa: F401
+import shlex  # noqa: F401
+import shutil  # noqa: F401
+import signal  # noqa: F401
+import subprocess  # noqa: F401
+import sys  # noqa: F401
+import time  # noqa: F401
+from concurrent.futures import ProcessPoolExecutor  # noqa: F401
+from datetime import datetime as dt  # noqa: F401
+from logging import DEBUG, INFO, basicConfig, getLogger, warning  # noqa: F401
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
+from pathlib import Path  # noqa: F401
 
-import aiohttp
+import aiohttp  # noqa: F401
 from html_telegraph_poster import TelegraphPoster
-from html_telegraph_poster import errors as telegraph_errors
+from html_telegraph_poster import errors as telegraph_errors  # noqa: F401
 try:
-    from wzgram import Client, filters
-    from wzgram import errors as pyro_errors
-    from wzgram import utils as pyro_utils
-    from wzgram.handlers import CallbackQueryHandler
-    from wzgram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram import Client, filters  # noqa: F401
+    from wzgram import errors as pyro_errors  # noqa: F401
+    from wzgram import utils as pyro_utils  # noqa: F401
+    from wzgram.handlers import CallbackQueryHandler  # noqa: F401
+    from wzgram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup  # noqa: F401
 except ImportError:
-    from pyrogram import Client, filters
-    from pyrogram import errors as pyro_errors
-    from pyrogram import utils as pyro_utils
-    from pyrogram.handlers import CallbackQueryHandler
-    from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
-from telethon import Button, TelegramClient, errors, events, functions, types
-from telethon.sessions import StringSession
-from telethon.utils import pack_bot_file_id
+    from pyrogram import Client, filters  # noqa: F401
+    from pyrogram import errors as pyro_errors  # noqa: F401
+    from pyrogram import utils as pyro_utils  # noqa: F401
+    from pyrogram.handlers import CallbackQueryHandler  # noqa: F401
+    from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup  # noqa: F401
+from telethon import Button, TelegramClient, errors, events, functions, types  # noqa: F401
+from telethon.sessions import StringSession  # noqa: F401
+from telethon.utils import pack_bot_file_id  # noqa: F401
 
 try:
     import aria2p

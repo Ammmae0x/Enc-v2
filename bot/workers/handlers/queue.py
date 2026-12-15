@@ -8,9 +8,7 @@ import time
 from typing import Any, Optional
 import weakref
 
-from pyrogram.types import Message
-
-from bot import asyncio, conf, dl_pause, errors, itertools, pyro, pyro_errors, queue_lock
+from bot import asyncio, dl_pause, errors, itertools, pyro, pyro_errors, queue_lock
 from bot.config import _bot
 from bot.fun.quips import enquip4
 from bot.utils.ani_utils import qparse
@@ -23,7 +21,6 @@ from bot.utils.bot_utils import (
     get_bqueue,
     get_f,
     get_filename,
-    get_pause_status,
     get_preview,
     get_previewer,
     get_queue,
@@ -33,10 +30,8 @@ from bot.utils.bot_utils import (
     is_magnet,
     is_url,
     is_video_file,
-    pause,
     release_pause_lease,
     release_pause_lease_now,
-    rm_pause,
     sdict,
     split_text,
     string_escape,
@@ -811,7 +806,6 @@ async def enleech(event, args: str, client, direct=False):
         "`uhm you need to reply to or send command alongside a uri/direct link`"
     )
     no_dl_spt_msg = "`File to download is…\neither not a video\nor is a batch torrent which is currently not supported.`"
-    ukn_err_msg = "`An unknown error occurred, might an internal issue with aria2.\nCheck logs for more info`"
     if args:
         o_args = args
         args, norm_flag, hardsub_flag, studio_err = _extract_studio_job_flags(args)

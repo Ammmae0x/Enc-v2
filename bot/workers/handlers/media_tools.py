@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from bot import Button, ffmpeg_file, pyro, queue_lock, tele
+from bot import ffmpeg_file, pyro, queue_lock, tele
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
 from bot.utils.bot_utils import (

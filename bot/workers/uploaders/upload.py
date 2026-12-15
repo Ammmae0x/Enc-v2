@@ -5,11 +5,10 @@ import os
 import uuid
 from bot import *
 from bot.config import _bot, conf
-from bot.fun.emojis import enhearts, enmoji, enmoji2
 from bot.utils.bot_utils import code, decode, hbs, time_formatter
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import convert_buttons_to_pyrogram, edit_message, edit_progress_message
-from bot.utils.os_utils import file_exists, get_video_metadata, get_video_thumbnail, prepare_thumbnail, s_remove
+from bot.utils.os_utils import file_exists, get_video_metadata, prepare_thumbnail, s_remove
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import clamp_telegram_caption, render_transfer_card, ui_button
@@ -433,7 +432,6 @@ class Uploader:
     ):
         if not message or tg_gate.is_flooded():
             return
-        fin_str = enhearts()
         now = time.time()
         diff = now - start
         if self.is_cancelled:

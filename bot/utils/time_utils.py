@@ -7,7 +7,7 @@ import math
 from datetime import datetime, timedelta, timezone, tzinfo
 from functools import lru_cache
 from typing import Any, Optional
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 _LOGS = logging.getLogger(__name__)
 DEFAULT_DISPLAY_TIMEZONE = "Africa/Cairo"

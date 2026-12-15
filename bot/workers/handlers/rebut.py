@@ -56,7 +56,6 @@ from bot.utils.os_utils import (
     pos_in_stm,
     read_filtered_log_lines,
     read_last_n_lines,
-    read_n_to_last_line,
     s_remove,
     safe_join_under,
     safe_resolve_under,
@@ -1042,7 +1041,7 @@ async def en_upload(event, args, client):
             )
             d_id = f"{dl.chat.id}:{dl.id}"
             download = downloader(_id=d_id, uri=args, folder=folder, qbit=qb)
-            downloaded = await download.start(None, None, True, dl, select=select)
+            await download.start(None, None, True, dl, select=select)
             if download.is_cancelled or download.download_error:
                 return await report_failed_download(
                     download, dl, download.file_name, event.sender_id

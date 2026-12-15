@@ -471,6 +471,229 @@ async def detect_consensus_crop(
 
 
 # ======================================================================
+# G1 / G3: Corrupt VFR OOM Guard & Output Container Compatibility Guard
+# ======================================================================
+
+INCOMPATIBLE_OPUS_SUB_EXTS = frozenset({".mov", ".avi", ".flv", ".wmv", ".3gp"})
+
+
+def _parse_fps_value(raw: Any) -> float:
+    """Parse an ffprobe FPS fraction string (e.g. '90000/7', '24000/1001') or float into float."""
+    if raw is None or isinstance(raw, bool):
+        return 0.0
+    if isinstance(raw, (int, float)):
+        v = float(raw)
+        return v if v > 0.0 else 0.0
+    txt = str(raw).strip()
+    if not txt or txt in ("0/0", "N/A", "na", "none"):
+        return 0.0
+    if "/" in txt:
+        num_s, den_s = txt.split("/", 1)
+        try:
+            num, den = float(num_s), float(den_s)
+            if den > 0.0 and num > 0.0:
+                return num / den
+        except (TypeError, ValueError):
+            return 0.0
+        return 0.0
+    try:
+        val = float(txt)
+        return val if val > 0.0 else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def detect_corrupt_vfr_fps(probe_info: Optional[dict[str, Any]]) -> tuple[bool, float, float]:
+    """Detect corrupt VFR headers or absurd timebase frame rates (>120fps or r_fps/avg_fps >= 4x).
+
+    Returns `(triggered, r_fps, avg_fps)`.
+    """
+    if not isinstance(probe_info, dict):
+        return False, 0.0, 0.0
+
+    primary_v: Optional[dict[str, Any]] = None
+    for coll_key in ("video_streams", "streams"):
+        coll = probe_info.get(coll_key)
+        if isinstance(coll, list):
+            for st in coll:
+                if not isinstance(st, dict):
+                    continue
+                if coll_key == "streams" and str(st.get("codec_type") or "").lower() != "video":
+                    continue
+                disp = st.get("disposition") if isinstance(st.get("disposition"), dict) else {}
+                if disp.get("attached_pic") == 1:
+                    continue
+                primary_v = st
+                break
+        if primary_v is not None:
+            break
+
+    if primary_v is not None:
+        r_fps = _parse_fps_value(primary_v.get("r_frame_rate"))
+        avg_fps = _parse_fps_value(primary_v.get("avg_frame_rate"))
+    else:
+        r_fps = _parse_fps_value(probe_info.get("r_frame_rate"))
+        if "avg_frame_rate" in probe_info and probe_info.get("avg_frame_rate") is not None:
+            avg_fps = _parse_fps_value(probe_info.get("avg_frame_rate"))
+        else:
+            avg_fps = _parse_fps_value(probe_info.get("fps"))
+
+    if avg_fps <= 0.0 and r_fps <= 120.0:
+        # Missing/zero avg_frame_rate with normal <=120 r_frame_rate (e.g. still/clean stream)
+        return False, r_fps, avg_fps
+
+    triggered = (
+        r_fps > 120.0
+        or avg_fps > 120.0
+        or (r_fps > 60.0 and avg_fps > 0.0 and (r_fps / max(avg_fps, 0.1)) >= 4.0)
+    )
+    return bool(triggered), r_fps, avg_fps
+
+
+def apply_vfr_oom_guard(cmd: Any, probe_info: Optional[dict[str, Any]]) -> tuple[Any, Optional[str]]:
+    """Inject `-fps_mode vfr` (and safe `fps=fps=60` cap when avg_fps is missing/>120) for corrupt VFR clips."""
+    if not cmd:
+        return cmd, None
+    triggered, r_fps, avg_fps = detect_corrupt_vfr_fps(probe_info)
+    if not triggered:
+        return cmd, None
+
+    from bot.workers.encoders.encode import (
+        _cmd_tokens,
+        _find_ffmpeg_output_pos,
+        _find_ffmpeg_token_index,
+        _has_unquoted_shell_ops,
+    )
+
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd, None
+
+    tokens = _cmd_tokens(cmd)
+    ff_idx = _find_ffmpeg_token_index(tokens)
+    if not tokens or ff_idx is None:
+        return cmd, None
+
+    vcodec, _, existing_flt = _detect_cmd_video_target(cmd)
+    if vcodec == "copy":
+        return cmd, None
+
+    for tok in tokens[ff_idx + 1:]:
+        low = str(tok).lower()
+        if low in ("-fps_mode", "-vsync", "-r") or low.startswith(("-fps_mode:", "-r:", "-fps_mode=", "-vsync=", "-r=")):
+            return cmd, None
+
+    working_cmd = list(tokens) if is_list else cmd
+    capped = False
+    if (avg_fps <= 0.0 or avg_fps > 120.0) and "fps=" not in existing_flt:
+        working_cmd = inject_vf_filter(working_cmd, "fps=fps=60", before_scale=True)
+        capped = True
+
+    rewritten = _cmd_tokens(working_cmd)
+    out_pos = _find_ffmpeg_output_pos(rewritten)
+    rewritten = rewritten[:out_pos] + ["-fps_mode", "vfr"] + rewritten[out_pos:]
+
+    mode_detail = "fps_mode=vfr + fps=60" if capped else "fps_mode=vfr"
+    LOGS.warning(
+        f"[vfr_guard] Detected anomalous FPS (r_fps={r_fps:.3f}, avg_fps={avg_fps:.3f}); "
+        f"applied VFR OOM guard ({mode_detail})"
+    )
+    out_cmd = rewritten if is_list else " ".join(shlex.quote(t) for t in rewritten)
+    note = f"VFR guard ({r_fps:.1f}fps→vfr{' + 60fps cap' if capped else ''})"
+    return out_cmd, note
+
+
+def _replace_ffmpeg_output_path(cmd: Any, old_out: str, new_out: str) -> Any:
+    """Replace the FFmpeg output file path token cleanly, preserving flags such as `-y`."""
+    if not cmd or not new_out or old_out == new_out:
+        return cmd
+
+    from bot.workers.encoders.encode import (
+        _cmd_tokens,
+        _find_ffmpeg_output_pos,
+        _has_unquoted_shell_ops,
+    )
+
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return str(cmd).replace(old_out, new_out, 1)
+
+    tokens = list(_cmd_tokens(cmd))
+    if not tokens:
+        return cmd
+
+    out_pos = _find_ffmpeg_output_pos(tokens)
+    replaced = False
+    if 0 <= out_pos < len(tokens):
+        cur = str(tokens[out_pos])
+        if cur == old_out or os.path.normpath(cur) == os.path.normpath(old_out) or (
+            old_out and os.path.splitext(cur)[1].lower() == os.path.splitext(old_out)[1].lower()
+        ):
+            tokens[out_pos] = new_out
+            replaced = True
+    if not replaced:
+        for idx in range(len(tokens) - 1, -1, -1):
+            cur = str(tokens[idx])
+            if cur == old_out or os.path.normpath(cur) == os.path.normpath(old_out):
+                tokens[idx] = new_out
+                replaced = True
+                break
+
+    if not replaced:
+        return cmd
+    return tokens if is_list else " ".join(shlex.quote(t) for t in tokens)
+
+
+def ensure_compatible_output_container(cmd: Any, out_path: str) -> tuple[Any, str, Optional[str]]:
+    """Switch incompatible containers (.mov/.avi/.flv/.wmv/.3gp) to .mkv when encoding libopus or copying subs."""
+    if not cmd or not out_path:
+        return cmd, out_path, None
+
+    stem, raw_ext = os.path.splitext(str(out_path))
+    ext_low = raw_ext.lower()
+    if ext_low not in INCOMPATIBLE_OPUS_SUB_EXTS:
+        return cmd, out_path, None
+
+    from bot.workers.encoders.encode import _cmd_tokens
+
+    tokens = _cmd_tokens(cmd)
+    if not tokens:
+        return cmd, out_path, None
+
+    last_in_end = 0
+    for idx, tok in enumerate(tokens):
+        if str(tok).lower() == "-i" and idx + 1 < len(tokens):
+            last_in_end = idx + 2
+
+    scan = tokens[last_in_end:] if last_in_end < len(tokens) else tokens
+    uses_libopus = False
+    uses_sub_copy = False
+    for idx, tok in enumerate(scan):
+        low = str(tok).strip().lower()
+        nxt = str(scan[idx + 1]).strip().lower() if idx + 1 < len(scan) else ""
+        if low in ("libopus", "opus") and idx > 0 and str(scan[idx - 1]).lower().startswith(("-c:a", "-codec:a", "-acodec")):
+            uses_libopus = True
+        if (low in ("-c:a", "-codec:a", "-acodec") or low.startswith(("-c:a:", "-codec:a:"))) and nxt in ("libopus", "opus"):
+            uses_libopus = True
+        elif any(low.startswith(p) and low.split("=", 1)[-1] in ("libopus", "opus") for p in ("-c:a=", "-codec:a=", "-acodec=")):
+            uses_libopus = True
+        if (low in ("-c:s", "-codec:s", "-scodec") or low.startswith(("-c:s:", "-codec:s:"))) and nxt == "copy":
+            uses_sub_copy = True
+        elif any(low.startswith(p) and low.split("=", 1)[-1] == "copy" for p in ("-c:s=", "-codec:s=", "-scodec=")):
+            uses_sub_copy = True
+
+    if not uses_libopus and not uses_sub_copy:
+        return cmd, out_path, None
+
+    new_out = f"{stem}.mkv"
+    new_cmd = _replace_ffmpeg_output_path(cmd, out_path, new_out)
+    LOGS.warning(
+        f"[container_guard] Switched incompatible container {ext_low} -> .mkv for libopus/subtitle safety"
+    )
+    return new_cmd, new_out, f"{ext_low}→.mkv"
+
+
+# ======================================================================
 # P12: Subtitle Burn-In Re-exports (`sub_utils`)
 # ======================================================================
 

@@ -1,4 +1,3 @@
-import copy
 from bot import asyncio, batch_lock, itertools, pyro, queue_lock, tele
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji

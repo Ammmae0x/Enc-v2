@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Optional
+from typing import Optional
 
 from bot.config import _bot
 from bot.utils.autorule_utils import (

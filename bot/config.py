@@ -349,6 +349,8 @@ class Config:
             self.AUTO_CROP = config("AUTO_CROP", default=False, cast=bool)
             self.DAILY_DIGEST_TIME = str(config("DAILY_DIGEST_TIME", default="", cast=str) or "").strip()
             self.BLOAT_GUARD = config("BLOAT_GUARD", default=False, cast=bool)
+            _raw_lop = str(config("LARGER_OUTPUT_POLICY", default="warn", cast=str) or "warn").strip().lower()
+            self.LARGER_OUTPUT_POLICY = _raw_lop if _raw_lop in ("warn", "upload_original", "off") else "warn"
             try:
                 self.MAX_OUTPUT_RATIO = max(
                     0.5, min(2.0, float(config("MAX_OUTPUT_RATIO", default=0.98)))
@@ -392,6 +394,7 @@ class Runtime_Config:
         self.auto_sheet = False
         self.auto_split_2gb = True
         self.bloat_guard = False
+        self.larger_output_policy = "warn"
         self.batch_ing = []
         self.batch_queue = {}
         self.cached = False
@@ -479,6 +482,7 @@ _bot.smart_remux = getattr(conf, "SMART_REMUX_IF_MATCH", False)
 _bot.quiet_mode = getattr(conf, "QUIET_MODE", False)
 _bot.quiet_dashboard = getattr(conf, "QUIET_DASHBOARD", True)
 _bot.bloat_guard = getattr(conf, "BLOAT_GUARD", False)
+_bot.larger_output_policy = getattr(conf, "LARGER_OUTPUT_POLICY", "warn")
 _bot.max_output_ratio = getattr(conf, "MAX_OUTPUT_RATIO", 0.98)
 _bot.stall_timeout_sec = getattr(conf, "STALL_TIMEOUT_SEC", 300)
 _bot.ffmpeg_nice = getattr(conf, "FFMPEG_NICE", 15)

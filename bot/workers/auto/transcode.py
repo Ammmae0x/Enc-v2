@@ -73,6 +73,7 @@ from bot.utils.msg_utils import (
     report_failed_download,
 )
 from bot.utils.os_utils import (
+    check_disk_guard_fast,
     file_exists,
     get_disk_guard_status,
     get_file_duration,
@@ -174,9 +175,12 @@ def _compute_another_subs(title, epi, sea, metadata):
 async def another(text, title, epi, sea, metadata, dl, *, keep_placeholders: bool = False):
     a_auto_disp = "-disposition:a auto"
     s_auto_disp = "-disposition:s auto"
-    _stm_result = await pos_in_stm(dl)
-    a_pos_in_stm = _stm_result[0] if _stm_result else None
-    s_pos_in_stm = _stm_result[1] if _stm_result else None
+    a_pos_in_stm = None
+    s_pos_in_stm = None
+    if a_auto_disp in text or s_auto_disp in text:
+        _stm_result = await pos_in_stm(dl)
+        a_pos_in_stm = _stm_result[0] if _stm_result else None
+        s_pos_in_stm = _stm_result[1] if _stm_result else None
 
     ep_info, meta_val = _compute_another_subs(title, epi, sea, metadata)
 
@@ -2076,7 +2080,7 @@ async def thing():
         # Pre-download disk-space guard (keeps job safely queued & pauses bot cleanly)
         if min_free_gb > 0:
             try:
-                d_guard = get_disk_guard_status(min_free_gb=min_free_gb)
+                d_guard = await check_disk_guard_fast(get_disk_guard_status, min_free_gb=min_free_gb)
                 if not d_guard["ok"]:
                     LOGS.critical(
                         f"[thing] Disk-Space Guard triggered: free={d_guard['free_gb']:.2f} GB < "
@@ -2263,7 +2267,7 @@ async def thing():
                     raise (AlreadyDl)
 
                 sdt = time.time()
-                if msg_p:
+                if msg_p and (einfo.uri or einfo.qbit):
                     try:
                         await tg_gate.safe_edit_message(
                             msg_p,
@@ -3839,14 +3843,22 @@ async def thing():
         _record_quiet_job_outcome(ok=True, saved_bytes=max(0, org_s - out_s))
 
         _out_profile = dict(_cap_out_profile) if isinstance(_cap_out_profile, dict) else None
-        if ejob.sminfo:
-            mi = ejob.sminfo
-        elif dl and file_exists(dl):
-            mi = ejob.sminfo = await info(dl)
-        else:
-            mi = None
+        mi = ejob.sminfo
+        _need_mi = bool(up) and (not quiet_mode or bool(conf.FCHANNEL))
+        _want_dl_mi = bool(_need_mi and not mi and dl and file_exists(dl))
+        _mi_fetched = bool(mi)
         forward_task = None
         if up:
+            async def _fetch_dl_mi():
+                nonlocal mi, _mi_fetched
+                if _mi_fetched or not (dl and file_exists(dl)):
+                    return
+                _mi_fetched = True
+                try:
+                    mi = ejob.sminfo = await info(dl)
+                except Exception:
+                    mi = None
+
             try:
                 from bot.utils.compare_utils import record_compare_pair
 
@@ -3885,7 +3897,7 @@ async def thing():
                         generate_screenshots,
                         overlay_timestamp_badge,
                     )
-                    from bot.workers.uploaders.gallery import upload_screenshot_gallery
+                    from bot.workers.uploaders.gallery import copy_gallery_to_log, upload_screenshot_gallery
 
                     if _shared_pool_frames:
                         # Reuse 10 evenly spaced raw frames from the shared 16-frame pool (zero extra FFmpeg!)
@@ -3935,17 +3947,7 @@ async def thing():
                             has_spoiler=_job_spoiler,
                         )
                         if gallery_res and log_channel and op:
-                            try:
-                                for g_msg in gallery_res:
-                                    if hasattr(g_msg, "copy"):
-                                        await tg_gate.execute(
-                                            g_msg.copy,
-                                            chat_id=log_channel,
-                                            priority=tg_gate.PRIORITY_NORMAL,
-                                            max_retries=2,
-                                        )
-                            except Exception:
-                                pass
+                            await copy_gallery_to_log(gallery_res, log_channel, source_chat_id=target_chat)
                 except Exception as e:
                     LOGS.error(f"[thing] Screenshot gallery stage failed: {e}")
                 finally:
@@ -4143,6 +4145,8 @@ async def thing():
                         post_tasks.append(_run_auto_sample())
                     if want_sheet:
                         post_tasks.append(_run_auto_sheet())
+                    if _want_dl_mi and not _mi_fetched:
+                        post_tasks.append(_fetch_dl_mi())
                     if len(post_tasks) == 1:
                         await post_tasks[0]
                     else:
@@ -4150,6 +4154,9 @@ async def thing():
                 finally:
                     if _shared_pool_dir:
                         s_remove(_shared_pool_dir, folders=True)
+
+            if _want_dl_mi and not _mi_fetched:
+                await _fetch_dl_mi()
 
             forward_task = track_background_task(
                 forward_(

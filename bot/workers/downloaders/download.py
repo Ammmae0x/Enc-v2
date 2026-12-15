@@ -1,3 +1,4 @@
+import aiofiles
 import asyncio
 import json
 import os
@@ -599,10 +600,10 @@ class Downloader:
                 status = "downloads" + "/status.json"
                 if os.path.exists(status):
                     try:
-                        with open(status, "r+") as f:
-                            statusMsg = json.load(f)
-                            if not statusMsg["running"]:
-                                app.stop_transmission()
+                        async with aiofiles.open(status, mode="r") as f:
+                            statusMsg = json.loads(await f.read())
+                        if not statusMsg["running"]:
+                            app.stop_transmission()
                     except Exception:
                         pass
                 elapsed_time = time_formatter(diff)

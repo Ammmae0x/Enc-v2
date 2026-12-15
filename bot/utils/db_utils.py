@@ -57,6 +57,11 @@ def _next_write_seq(store: str) -> int:
     return nxt
 
 
+def _pickle_fields(raw_fields: dict) -> dict[str, bytes]:
+    """Serialize MongoDB payload values off the asyncio event loop."""
+    return {k: pickle.dumps(v) for k, v in raw_fields.items()}
+
+
 async def save2db(db="queue", retries=3):
     store = "batches" if db == "batches" else "queue"
     if store != "batches":
@@ -78,10 +83,10 @@ async def save2db(db="queue", retries=3):
             res = await sync_to_async(save2db_lcl, db, snap, meta_snap)
             _db_written_seq[store] = target_seq
             return res
-        data = pickle.dumps(snap)
-        _update = {db: data}
+        _raw_update = {db: snap}
         if meta_snap is not None:
-            _update["queue_meta"] = pickle.dumps(meta_snap)
+            _raw_update["queue_meta"] = meta_snap
+        _update = await asyncio.to_thread(_pickle_fields, _raw_update)
         rem = retries
         while rem:
             try:
@@ -121,8 +126,7 @@ async def save2db2(data: dict | str | None = False, db: str = None):
                 _db_written_seq[store] = latest_seq
                 return
             tusers = list_to_str(snap)
-            serialized = pickle.dumps(tusers)
-            _update = {"t_users": serialized}
+            _update = await asyncio.to_thread(_pickle_fields, {"t_users": tusers})
             await sync_to_async(userdb.update_one, _filter, {"$set": _update}, upsert=True)
             _db_written_seq[store] = latest_seq
             return
@@ -146,8 +150,7 @@ async def save2db2(data: dict | str | None = False, db: str = None):
             _db_written_seq[store] = latest_seq
             return
 
-        p_data = pickle.dumps(snap)
-        _update = {db: p_data}
+        _update = await asyncio.to_thread(_pickle_fields, {db: snap})
         if db in ("ffmpeg", "mux_args", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
             await sync_to_async(
                 ffmpegdb.update_one, _filter, {"$set": _update}, upsert=True

@@ -130,10 +130,17 @@ class Uploader:
                     final_thumb = thum
                 while curr_attempt <= max_retries:
                     try:
-                        try:
-                            await edit_message(reply, upload_header)
-                        except Exception:
-                            pass
+                        if reply:
+                            try:
+                                await edit_message(
+                                    reply,
+                                    upload_header,
+                                    priority=tg_gate.PRIORITY_LOW,
+                                    max_wait=0.0,
+                                    raise_on_flood=False,
+                                )
+                            except Exception:
+                                pass
                         self.time = u_start = time.time()
                         async with tg_gate.media_upload_slot():
                             if message is not None and hasattr(message, "reply_document"):
@@ -292,10 +299,17 @@ class Uploader:
                 final_thumb = thum
             while curr_attempt <= max_retries:
                 try:
-                    try:
-                        await edit_message(reply, upload_header)
-                    except Exception:
-                        pass
+                    if reply:
+                        try:
+                            await edit_message(
+                                reply,
+                                upload_header,
+                                priority=tg_gate.PRIORITY_LOW,
+                                max_wait=0.0,
+                                raise_on_flood=False,
+                            )
+                        except Exception:
+                            pass
                     self.time = u_start = time.time()
                     async with tg_gate.media_upload_slot():
                         if message is not None and hasattr(message, "reply_video"):

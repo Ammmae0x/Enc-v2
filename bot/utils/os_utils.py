@@ -449,7 +449,12 @@ def _dir_size_bytes(path: str) -> int:
     return total
 
 
-def get_disk_guard_status(path: str = ".", min_free_gb: float | None = None) -> dict:
+def get_disk_guard_status(
+    path: str = ".",
+    min_free_gb: float | None = None,
+    *,
+    include_folders: bool = True,
+) -> dict:
     """Return disk space metrics, folder breakdown, and DISK_MIN_FREE_GB guard status."""
     from bot.config import conf
 
@@ -462,10 +467,14 @@ def get_disk_guard_status(path: str = ".", min_free_gb: float | None = None) -> 
         else float(getattr(conf, "DISK_MIN_FREE_GB", 2.0))
     )
     used_pct = (used_b / total_b * 100.0) if total_b > 0 else 0.0
-    folders = {
-        name: _dir_size_bytes(name)
-        for name in ("downloads", "encode", "temp", "thumbs")
-    }
+    folders = (
+        {
+            name: _dir_size_bytes(name)
+            for name in ("downloads", "encode", "temp", "thumbs")
+        }
+        if include_folders
+        else {}
+    )
     return {
         "path": target,
         "total_bytes": total_b,
@@ -477,6 +486,27 @@ def get_disk_guard_status(path: str = ".", min_free_gb: float | None = None) -> 
         "ok": (threshold_gb <= 0.0) or (free_gb >= threshold_gb),
         "folders": folders,
     }
+
+
+_REAL_GET_DISK_GUARD_STATUS = get_disk_guard_status
+
+
+async def check_disk_guard_fast(
+    status_fn=None,
+    *,
+    path: str = ".",
+    min_free_gb: float | None = None,
+) -> dict:
+    """Run disk guard check off the event loop without recursive folder walks when using the real guard."""
+    fn = get_disk_guard_status if status_fn is None else status_fn
+    if fn is _REAL_GET_DISK_GUARD_STATUS:
+        return await sync_to_async(
+            fn, path=path, min_free_gb=min_free_gb, include_folders=False
+        )
+    kwargs = {"min_free_gb": min_free_gb}
+    if path != ".":
+        kwargs["path"] = path
+    return await sync_to_async(fn, **kwargs)
 
 
 def _remove_fs_entry(entry, stat_obj=None) -> tuple[bool, int]:
@@ -881,6 +911,38 @@ def _shell_quote_arg(value: str) -> str:
     return shlex.quote(s) if os.name != "nt" else subprocess.list2cmdline([s])
 
 
+def _helper_ffmpeg_threads() -> int:
+    """Return conservative cgroup-aware thread count for auxiliary FFmpeg thumbnail/extraction runs."""
+    import math
+
+    active = 0
+    try:
+        from bot.workers.encoders.encode import _ACTIVE_ENCODERS
+
+        active = len(_ACTIVE_ENCODERS)
+    except Exception:
+        active = 0
+    if active > 0:
+        return 1
+    try:
+        from bot.utils.telemetry import read_container_vcpus
+
+        vcpus = max(1, int(math.floor(float(read_container_vcpus() or 2.0))))
+    except Exception:
+        vcpus = max(1, (cpu_count() or 2) // 2)
+    return min(2, vcpus)
+
+
+def _wrap_helper_ffmpeg_priority(argv: list[str]) -> list[str]:
+    """Prefix auxiliary FFmpeg argv with nice/ionice on POSIX when available."""
+    try:
+        from bot.workers.encoders.encode import apply_ffmpeg_ionice_args, apply_ffmpeg_nice_args
+
+        return apply_ffmpeg_ionice_args(apply_ffmpeg_nice_args(list(argv)))
+    except Exception:
+        return list(argv)
+
+
 async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
     """
     Extract a representative video frame using FFmpeg, scaled to fit within
@@ -900,14 +962,14 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
         # Scale filter: fits within 320x320 box preserving aspect ratio, even dimensions
         scale_filter = "thumbnail=30,scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
         fallback_scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
-        threads = max(1, (cpu_count() or 2) // 2)
+        threads = _helper_ffmpeg_threads()
 
         candidates = get_candidate_thumbnail_timestamps(dur)
         extracted_any = False
 
         for ts in candidates:
             # Fast input seek (-ss before -i) + 30-frame representative thumbnail selection
-            await enshell([
+            await enshell(_wrap_helper_ffmpeg_priority([
                 "ffmpeg",
                 "-hide_banner",
                 "-loglevel",
@@ -926,7 +988,7 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
                 str(threads),
                 str(output),
                 "-y",
-            ])
+            ]))
 
             if file_exists(output):
                 extracted_any = True
@@ -944,7 +1006,7 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
 
         # Fallback: simple midpoint seek without thumbnail filter
         fallback_ts = dur // 2 if dur > 0 else 0
-        await enshell([
+        await enshell(_wrap_helper_ffmpeg_priority([
             "ffmpeg",
             "-hide_banner",
             "-loglevel",
@@ -963,7 +1025,7 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
             str(threads),
             str(output),
             "-y",
-        ])
+        ]))
 
         if not file_exists(output):
             return None

@@ -118,3 +118,47 @@ async def upload_screenshot_gallery(
 
     finally:
         cleanup_screenshots(sorted_items, owned_dir=screenshot_dir)
+
+
+async def copy_gallery_to_log(gallery_res, log_channel, source_chat_id=None) -> bool:
+    """Copy a sent gallery album to log_channel using a single copy_media_group RPC when possible."""
+    if not gallery_res or not log_channel:
+        return False
+
+    if len(gallery_res) > 1 and hasattr(pyro, "copy_media_group"):
+        first_msg = gallery_res[0]
+        first_id = getattr(first_msg, "id", None)
+        from_cid = getattr(getattr(first_msg, "chat", None), "id", None) or source_chat_id
+        if (
+            isinstance(first_id, int)
+            and not isinstance(first_id, bool)
+            and isinstance(from_cid, int)
+            and not isinstance(from_cid, bool)
+        ):
+            try:
+                await tg_gate.execute(
+                    pyro.copy_media_group,
+                    log_channel,
+                    from_chat_id=from_cid,
+                    message_id=first_id,
+                    priority=tg_gate.PRIORITY_NORMAL,
+                    max_retries=2,
+                )
+                return True
+            except Exception as exc:
+                LOGS.debug(f"[gallery] copy_media_group fallback to single copies: {exc}")
+
+    copied_any = False
+    for g_msg in gallery_res:
+        if hasattr(g_msg, "copy"):
+            try:
+                await tg_gate.execute(
+                    g_msg.copy,
+                    log_channel,
+                    priority=tg_gate.PRIORITY_NORMAL,
+                    max_retries=2,
+                )
+                copied_any = True
+            except Exception:
+                pass
+    return copied_any

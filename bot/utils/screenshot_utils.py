@@ -201,13 +201,46 @@ def _remove_file_quiet(path: str) -> None:
         pass
 
 
+def _helper_screenshot_threads_and_conc() -> tuple[int, int]:
+    """Return (ffmpeg_threads, max_concurrent_frames) scaled to cgroup vCPUs and active encode load."""
+    import math
+
+    active = 0
+    try:
+        from bot.workers.encoders.encode import _ACTIVE_ENCODERS
+
+        active = len(_ACTIVE_ENCODERS)
+    except Exception:
+        active = 0
+    if active > 0:
+        return 1, 2
+    try:
+        from bot.utils.telemetry import read_container_vcpus
+
+        vcpus = max(1, int(math.floor(float(read_container_vcpus() or 2.0))))
+    except Exception:
+        vcpus = 2
+    return min(2, vcpus), min(4, max(2, vcpus))
+
+
+def _wrap_screenshot_ffmpeg_priority(argv: list[str]) -> list[str]:
+    """Prefix helper FFmpeg command with nice/ionice on POSIX."""
+    try:
+        from bot.workers.encoders.encode import apply_ffmpeg_ionice_args, apply_ffmpeg_nice_args
+
+        return apply_ffmpeg_ionice_args(apply_ffmpeg_nice_args(list(argv)))
+    except Exception:
+        return list(argv)
+
+
 async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
     """
     Execute a single fast FFmpeg frame extraction at timestamp `ts`.
     Uses subprocess_exec with explicit args to prevent shell injection,
     enforces a 15-second timeout, and rejects blank/black frames.
     """
-    args = [
+    eff_threads = _helper_screenshot_threads_and_conc()[0]
+    args = _wrap_screenshot_ffmpeg_priority([
         "ffmpeg",
         "-hide_banner",
         "-loglevel",
@@ -220,9 +253,11 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         "1",
         "-q:v",
         "2",
+        "-threads",
+        str(max(1, int(eff_threads))),
         str(out_jpg),
         "-y",
-    ]
+    ])
     proc: Optional[asyncio.subprocess.Process] = None
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -447,7 +482,8 @@ async def generate_screenshots(
     replacement_offsets = [0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 0.25, -0.25, 2.0, -2.0]
     file_counter = len(target_timestamps)
     completed = False
-    extract_sem = asyncio.Semaphore(4)
+    _, max_conc = _helper_screenshot_threads_and_conc()
+    extract_sem = asyncio.Semaphore(max_conc)
 
     try:
         # Phase 1: bounded parallel primary frame extraction (3-4x faster on 10-16 frames)

@@ -1,3 +1,4 @@
+import asyncio
 from collections import OrderedDict
 import copy
 import difflib
@@ -309,10 +310,12 @@ async def get_cus_tag(fn, rg, caption=False):
     return file_tag.strip() if not final_output else final_output
 
 
-async def get_file_tag(_infile, caption=False, audio_only=False):
+async def get_file_tag(_infile, caption=False, audio_only=False, *, stream_info=None):
     out = None
     audio_count = 0
-    _ainfo, _sinfo = await get_stream_info(_infile)
+    _ainfo, _sinfo = (
+        stream_info if stream_info is not None else await get_stream_info(_infile)
+    )
     if not caption:
         if _ainfo:
             if len(_ainfo.split("|")) > 3:
@@ -652,11 +655,20 @@ async def parse(
             # log(Exception)
             te = None
 
-        a_con = await get_file_tag(_infile)
+        if getattr(get_file_tag, "__module__", None) == __name__:
+            _st_info = await get_stream_info(_infile)
+            a_con = await get_file_tag(_infile, stream_info=_st_info)
+        else:
+            _st_info = None
+            a_con = await get_file_tag(_infile)
         a_con = await get_cus_tag(name, rg) if not a_con else a_con
         a_con = con if not a_con else a_con
         if not a_con:
-            if (a_con := await get_file_tag(_infile, audio_only=True)) == "?":
+            if _st_info is not None:
+                a_con = await get_file_tag(_infile, audio_only=True, stream_info=_st_info)
+            else:
+                a_con = await get_file_tag(_infile, audio_only=True)
+            if a_con == "?":
                 a_con = None
         a_con = fil2 if (fil2 and fil2.casefold() != "auto") or fil2 is None else a_con
 
@@ -911,8 +923,7 @@ async def custcap(
         title = await auto_rename(title, or_title, ar, caption=True)
         crc32s, mi = None, None
         if file_exists(out):
-            crc32s = await crc32(out)
-            mi = await info(out)
+            crc32s, mi = await asyncio.gather(crc32(out), info(out))
 
         caption = f"**{ccd} Title:** `{title}`\n"
         if epi:
@@ -1003,17 +1014,32 @@ async def simplecap(
         codec = await get_codec(p_file, cmd_override=cmd_override)
         codec = ccodec or codec
         cap_info = await get_cus_tag(name, rg, True)
-        cap_info = await get_file_tag(out, True) if not cap_info else cap_info
+        _out_st_info = None
+        if not cap_info or getattr(get_file_tag, "__module__", None) == __name__:
+            if getattr(get_file_tag, "__module__", None) == __name__:
+                _out_st_info = await get_stream_info(out)
+        if not cap_info:
+            if _out_st_info is not None:
+                cap_info = await get_file_tag(out, True, stream_info=_out_st_info)
+            else:
+                cap_info = await get_file_tag(out, True)
 
         auto = cap_info
         cap_info = (
             fil3 if (fil3 and fil3.casefold() != "auto") or fil3 is None else cap_info
         )
         cap_info = cust_type if cust_type else cap_info
-        a_con = await get_file_tag(out)
+        if _out_st_info is not None:
+            a_con = await get_file_tag(out, stream_info=_out_st_info)
+        else:
+            a_con = await get_file_tag(out)
         a_con = await get_cus_tag(name, rg) if not a_con else a_con
         if not a_con:
-            if (a_con := await get_file_tag(out, audio_only=True)) == "?":
+            if _out_st_info is not None:
+                a_con = await get_file_tag(out, audio_only=True, stream_info=_out_st_info)
+            else:
+                a_con = await get_file_tag(out, audio_only=True)
+            if a_con == "?":
                 a_con = None
         a_con = (
             fil2 if (fil2 and fil2.casefold() != "auto") or fil2 is None else a_con
@@ -1053,8 +1079,7 @@ async def simplecap(
         title = await auto_rename(title, or_title, ar, caption=True)
         crc32s, mi = None, None
         if file_exists(out):
-            crc32s = await crc32(out)
-            mi = await info(out)
+            crc32s, mi = await asyncio.gather(crc32(out), info(out))
         caption = str()
         caption += release_name_b
         caption += " "

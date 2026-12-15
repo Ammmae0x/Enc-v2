@@ -93,6 +93,37 @@ def _active_encode_count() -> int:
         return 0
 
 
+def _sample_ffmpeg_threads() -> int:
+    """Return cgroup-aware FFmpeg thread count for sample/montage extraction."""
+    if _active_encode_count() > 0:
+        return 1
+    try:
+        from bot.utils.telemetry import read_container_vcpus
+
+        vcpus = max(1, int(math.floor(float(read_container_vcpus() or 2.0))))
+    except Exception:
+        vcpus = 2
+    return min(4, vcpus)
+
+
+def _wrap_sample_ffmpeg_priority(argv: list[str]) -> list[str]:
+    """Prefix sample FFmpeg argv with nice/ionice on POSIX."""
+    try:
+        from bot.workers.encoders.encode import apply_ffmpeg_ionice_args, apply_ffmpeg_nice_args
+
+        return apply_ffmpeg_ionice_args(apply_ffmpeg_nice_args(list(argv)))
+    except Exception:
+        return list(argv)
+
+
+def _move_or_copy(src: str, dst: str) -> None:
+    """Use zero-copy atomic rename inside work_dir when possible, falling back to shutil.copy2."""
+    try:
+        os.replace(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
 def _subprocess_kwargs() -> dict[str, Any]:
     return {"start_new_session": True} if os.name != "nt" else {}
 
@@ -764,7 +795,7 @@ async def generate_sample_montage(
 
         has_audio = bool(meta["has_audio"])
         src_height = int(meta["height"] or 720)
-        threads = 2 if _active_encode_count() > 0 else None
+        threads = _sample_ffmpeg_threads()
 
         allow_drawtext = bool(opts.stamp and opts.font_path and os.path.isfile(opts.font_path) and not opts.fast)
         drawtext_fallback_used = bool(opts.stamp and not opts.fast and not allow_drawtext)
@@ -787,7 +818,7 @@ async def generate_sample_montage(
                 allow_drawtext=allow_drawtext,
                 threads=threads,
             )
-            rc, _, err_txt = await run_subprocess_exec(argv, timeout=180.0)
+            rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(argv), timeout=180.0)
             if (rc != 0 or not os.path.isfile(seg_path) or os.path.getsize(seg_path) == 0) and allow_drawtext and is_drawtext_error(err_txt):
                 LOGS.warning("[sample_utils] drawtext failed at runtime; retrying segment without overlay: %s", err_txt.strip())
                 allow_drawtext = False
@@ -803,7 +834,7 @@ async def generate_sample_montage(
                     allow_drawtext=False,
                     threads=threads,
                 )
-                rc, _, err_txt = await run_subprocess_exec(argv_retry, timeout=180.0)
+                rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(argv_retry), timeout=180.0)
 
             if rc != 0 or not os.path.isfile(seg_path) or os.path.getsize(seg_path) == 0:
                 raise RuntimeError(f"Sample segment {idx + 1} failed: {err_txt.strip() or f'exit {rc}'}")
@@ -815,7 +846,7 @@ async def generate_sample_montage(
 
         if not opts.fast:
             if len(seg_paths) == 1:
-                shutil.copy2(seg_paths[0], out_path)
+                _move_or_copy(seg_paths[0], out_path)
                 return out_path, segments, drawtext_fallback_used
 
             list_file = os.path.join(work_dir, "concat.txt")
@@ -828,7 +859,7 @@ async def generate_sample_montage(
             if on_status:
                 await on_status("🎞 Stitching highlight clips into streaming MP4…")
             concat_argv = build_concat_args(list_file, out_path)
-            rc, _, err_txt = await run_subprocess_exec(concat_argv, timeout=180.0)
+            rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(concat_argv), timeout=180.0)
             if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
                 raise RuntimeError(f"Sample concat failed: {err_txt.strip() or f'exit {rc}'}")
             return out_path, segments, drawtext_fallback_used
@@ -861,7 +892,7 @@ async def generate_sample_montage(
                 rc, _, _ = await run_subprocess_exec(remux_aac, timeout=120.0)
                 if rc == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
                     return out_path, segments, drawtext_fallback_used
-            shutil.copy2(seg_paths[0], out_mkv)
+            _move_or_copy(seg_paths[0], out_mkv)
             return out_mkv, segments, drawtext_fallback_used
 
         list_file = os.path.join(work_dir, "concat.txt")

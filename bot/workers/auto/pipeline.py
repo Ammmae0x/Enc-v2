@@ -34,7 +34,7 @@ from bot.utils.bot_utils import (
     track_background_task,
     u_cancelled,
 )
-from bot.utils.os_utils import file_exists, get_disk_guard_status, s_remove, safe_join_under
+from bot.utils.os_utils import check_disk_guard_fast, file_exists, get_disk_guard_status, s_remove, safe_join_under
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.ui_utils import expandable_quote, html_escape
 
@@ -484,7 +484,7 @@ class UploadPipelineManager:
         needed_gb = threshold_base + max(0.0, float(extra_gb))
         _status_fn = disk_status_fn or get_disk_guard_status
         try:
-            d_guard = _status_fn(path=path, min_free_gb=threshold_base)
+            d_guard = await check_disk_guard_fast(_status_fn, path=path, min_free_gb=threshold_base)
             free_gb = float(d_guard.get("free_gb", 0.0))
         except Exception as exc:
             LOGS.warning(f"[pipeline] Disk headroom check failed (continuing): {exc}")
@@ -1043,13 +1043,22 @@ class UploadPipelineManager:
 
             out_profile = dict(ctx.out_profile) if ctx.out_profile is not None else None
             mi = ctx.sminfo
-            if not mi and ctx.dl_to_clean and file_exists(ctx.dl_to_clean):
-                try:
-                    mi = await _tc.info(ctx.dl_to_clean)
-                except Exception:
-                    mi = None
+            eff_fc = conf.FCHANNEL if ctx.fchannel is None else ctx.fchannel
+            need_mi = bool(up) and (not ctx.quiet_mode or bool(eff_fc))
+            want_dl_mi = bool(need_mi and not mi and ctx.dl_to_clean and file_exists(ctx.dl_to_clean))
+            mi_fetched = bool(mi)
 
             if up:
+                async def _fetch_dl_mi() -> None:
+                    nonlocal mi, mi_fetched
+                    if mi_fetched or not (ctx.dl_to_clean and file_exists(ctx.dl_to_clean)):
+                        return
+                    mi_fetched = True
+                    try:
+                        mi = await _tc.info(ctx.dl_to_clean)
+                    except Exception:
+                        mi = None
+
                 shared_pool_dir = None
                 shared_pool_frames: list[tuple[float, str]] = []
 
@@ -1063,7 +1072,7 @@ class UploadPipelineManager:
                             generate_screenshots,
                             overlay_timestamp_badge,
                         )
-                        from bot.workers.uploaders.gallery import upload_screenshot_gallery
+                        from bot.workers.uploaders.gallery import copy_gallery_to_log, upload_screenshot_gallery
 
                         if shared_pool_frames:
                             n_pool = len(shared_pool_frames)
@@ -1111,17 +1120,7 @@ class UploadPipelineManager:
                                 has_spoiler=ctx.spoiler,
                             )
                             if gallery_res and ctx.log_channel and ctx.op:
-                                try:
-                                    for g_msg in gallery_res:
-                                        if hasattr(g_msg, "copy"):
-                                            await tg_gate.execute(
-                                                g_msg.copy,
-                                                chat_id=ctx.log_channel,
-                                                priority=tg_gate.PRIORITY_NORMAL,
-                                                max_retries=2,
-                                            )
-                                except Exception:
-                                    pass
+                                await copy_gallery_to_log(gallery_res, ctx.log_channel, source_chat_id=ctx.target_chat_id)
                     except Exception as exc:
                         LOGS.error(f"[pipeline] Screenshot gallery stage failed: {exc}")
                     finally:
@@ -1312,6 +1311,8 @@ class UploadPipelineManager:
                             post_tasks.append(_run_auto_sample())
                         if want_sheet:
                             post_tasks.append(_run_auto_sheet())
+                        if want_dl_mi and not mi_fetched:
+                            post_tasks.append(_fetch_dl_mi())
                         if len(post_tasks) == 1:
                             await post_tasks[0]
                         else:
@@ -1319,6 +1320,9 @@ class UploadPipelineManager:
                     finally:
                         if shared_pool_dir:
                             _tc.s_remove(shared_pool_dir, folders=True)
+
+                if want_dl_mi and not mi_fetched:
+                    await _fetch_dl_mi()
 
                 forward_task = track_background_task(
                     _tc.forward_(

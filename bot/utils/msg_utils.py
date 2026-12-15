@@ -1547,7 +1547,6 @@ async def report_encode_status(
                 priority=tg_gate.PRIORITY_P1_IMPORTANT,
                 parse_mode="html",
             )
-            await asyncio.sleep(2)
         if log_msg:
             await edit_message(
                 log_msg,
@@ -1558,7 +1557,6 @@ async def report_encode_status(
                 priority=tg_gate.PRIORITY_P1_IMPORTANT,
                 parse_mode="html",
             )
-    await asyncio.sleep(2)
 
 
 async def report_failed_download(download, msg, file, user=None):

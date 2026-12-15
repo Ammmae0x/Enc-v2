@@ -1360,6 +1360,10 @@ def apply_cgroup_tune(
 
     target_vcodec = ""
     thread_val_indices: list[int] = []
+    filter_thread_val_indices: list[int] = []
+    filter_complex_thread_val_indices: list[int] = []
+    has_vf = False
+    has_fc = False
     x265_idx: Optional[int] = None
     svt_idx: Optional[int] = None
     for idx, tok in enumerate(tokens):
@@ -1368,6 +1372,14 @@ def apply_cgroup_tune(
             target_vcodec = tokens[idx + 1].lower()
         elif low == "-threads" and idx + 1 < len(tokens):
             thread_val_indices.append(idx + 1)
+        elif low == "-filter_threads" and idx + 1 < len(tokens):
+            filter_thread_val_indices.append(idx + 1)
+        elif low == "-filter_complex_threads" and idx + 1 < len(tokens):
+            filter_complex_thread_val_indices.append(idx + 1)
+        elif low in ("-vf", "-filter:v"):
+            has_vf = True
+        elif low in ("-filter_complex", "-lavfi"):
+            has_fc = True
         elif low == "-x265-params" and idx + 1 < len(tokens):
             x265_idx = idx
         elif low == "-svtav1-params" and idx + 1 < len(tokens):
@@ -1406,6 +1418,35 @@ def apply_cgroup_tune(
             except ValueError:
                 pass
 
+    flt_t = min(2, vcpus)
+    if filter_thread_val_indices:
+        for ft_idx in filter_thread_val_indices:
+            try:
+                cur_ft = int(rewritten[ft_idx])
+                if cur_ft <= 0 or cur_ft > vcpus:
+                    rewritten[ft_idx] = str(vcpus)
+                    if f"filter_threads={vcpus}" not in notes:
+                        notes.append(f"filter_threads={vcpus}")
+            except ValueError:
+                pass
+    elif has_vf:
+        inject.extend(["-filter_threads", str(flt_t)])
+        notes.append(f"filter_threads={flt_t}")
+
+    if filter_complex_thread_val_indices:
+        for fct_idx in filter_complex_thread_val_indices:
+            try:
+                cur_fct = int(rewritten[fct_idx])
+                if cur_fct <= 0 or cur_fct > vcpus:
+                    rewritten[fct_idx] = str(vcpus)
+                    if f"filter_complex_threads={vcpus}" not in notes:
+                        notes.append(f"filter_complex_threads={vcpus}")
+            except ValueError:
+                pass
+    elif has_fc:
+        inject.extend(["-filter_complex_threads", str(flt_t)])
+        notes.append(f"filter_complex_threads={flt_t}")
+
     if "x265" in target_vcodec:
         frame_threads = min(2, vcpus)
         if x265_idx is not None and x265_idx + 1 < len(rewritten):
@@ -1414,15 +1455,20 @@ def apply_cgroup_tune(
             if capped_parts:
                 rewritten[x265_idx + 1] = capped_x265
                 notes.append(f"x265:{':'.join(capped_parts)}")
+            x265_defaults = [("pools", str(vcpus))]
             if low_ram_or_4k:
-                x265_defaults = [("pools", str(vcpus)), ("frame-threads", str(frame_threads))]
-                merged, added = _merge_colon_params(rewritten[x265_idx + 1], x265_defaults)
-                if added:
-                    rewritten[x265_idx + 1] = merged
-                    notes.append(f"x265:{':'.join(added)}")
-        elif low_ram_or_4k:
-            inject.extend(["-x265-params", f"pools={vcpus}:frame-threads={frame_threads}"])
-            notes.append(f"x265:pools={vcpus}:frame-threads={frame_threads}")
+                x265_defaults.append(("frame-threads", str(frame_threads)))
+            merged, added = _merge_colon_params(rewritten[x265_idx + 1], x265_defaults)
+            if added:
+                rewritten[x265_idx + 1] = merged
+                notes.append(f"x265:{':'.join(added)}")
+        else:
+            if low_ram_or_4k:
+                inject.extend(["-x265-params", f"pools={vcpus}:frame-threads={frame_threads}"])
+                notes.append(f"x265:pools={vcpus}:frame-threads={frame_threads}")
+            else:
+                inject.extend(["-x265-params", f"pools={vcpus}"])
+                notes.append(f"x265:pools={vcpus}")
 
     if "svtav1" in target_vcodec:
         svt_defaults = [("lp", str(vcpus))]
@@ -2503,10 +2549,10 @@ class Encoder:
             return False
         self._last_disk_check_mono = now
         try:
-            from bot.utils.os_utils import get_disk_guard_status
+            from bot.utils.os_utils import check_disk_guard_fast, get_disk_guard_status
 
             critical_gb = max(0.25, min_free_cfg * 0.5)
-            d_stat = await sync_to_async(get_disk_guard_status, min_free_gb=critical_gb)
+            d_stat = await check_disk_guard_fast(get_disk_guard_status, min_free_gb=critical_gb)
             if d_stat["ok"]:
                 self._low_disk_paused = False
                 return False
@@ -2898,6 +2944,7 @@ class Encoder:
                     event_text != self._last_event_text
                     or event_btn_sig != self._last_event_buttons_sig
                 )
+                event_edited_this_tick = False
                 if self.event and not event_failed and event_changed:
                     try:
                         LOGS.debug("[Encoder] TELEGRAM PROGRESS EDIT START")
@@ -2917,6 +2964,7 @@ class Encoder:
                             self._last_event_text = event_text
                             self._last_event_buttons_sig = event_btn_sig
                             self._last_event_edit_time = now
+                            event_edited_this_tick = True
                         else:
                             LOGS.debug("[Encoder] TELEGRAM PROGRESS EDIT SKIPPED/THROTTLED")
                     except Exception as e:
@@ -2931,6 +2979,10 @@ class Encoder:
                     or log_btn_sig != self._last_log_buttons_sig
                 )
                 if self.log_msg and not log_failed and log_changed:
+                    if event_edited_this_tick:
+                        await asyncio.sleep(2.1)
+                        if not self.process or self.process.returncode is not None:
+                            break
                     try:
                         LOGS.debug("[Encoder] TELEGRAM LOG PROGRESS EDIT START")
                         res = await tg_gate.safe_edit_message(

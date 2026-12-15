@@ -1,3 +1,4 @@
+import aiofiles
 from collections import OrderedDict
 import hashlib
 import json
@@ -869,10 +870,10 @@ async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
             status = "downloads" + "/status.json"
             if os.path.exists(status):
                 try:
-                    with open(status, "r+") as f:
-                        statusMsg = json.load(f)
-                        if not statusMsg.get("running", True):
-                            bot.stop_transmission()
+                    async with aiofiles.open(status, mode="r") as f:
+                        statusMsg = json.loads(await f.read())
+                    if not statusMsg.get("running", True):
+                        bot.stop_transmission()
                 except Exception:
                     pass
             speed = current / diff if diff > 0 else 0

@@ -964,7 +964,7 @@ async def tracks_callback(client, query):
         return await safe_callback_answer(query, "Only the requester or owner can edit this session.", show_alert=True)
 
     if action == "x":
-        popped = pop_track_session(token, cleanup_dir=True)
+        popped = pop_track_session(token, cleanup_dir=False)
         await cleanup_track_session_async(popped, cleanup_dir=True)
         await safe_callback_answer(query, "Closed.")
         try:
@@ -1002,7 +1002,7 @@ async def tracks_callback(client, query):
 
     if action == "s":
         set_pending_next_map(map_args)
-        popped = pop_track_session(token, cleanup_dir=True)
+        popped = pop_track_session(token, cleanup_dir=False)
         await cleanup_track_session_async(popped, cleanup_dir=True)
         await safe_callback_answer(query, "✅ Saved track map for next encode!", show_alert=True)
         await edit_message(
@@ -1040,7 +1040,7 @@ async def tracks_callback(client, query):
                         show_alert=True,
                     )
                     return
-                popped = pop_track_session(token, cleanup_dir=True)
+                popped = pop_track_session(token, cleanup_dir=False)
                 await cleanup_track_session_async(popped, cleanup_dir=True)
                 await safe_callback_answer(query, "✅ Queued encode with selected tracks!", show_alert=True)
                 await edit_message(
@@ -1058,7 +1058,7 @@ async def tracks_callback(client, query):
                 return await safe_callback_answer(query, f"Failed to queue: {exc}", show_alert=True)
 
         set_pending_next_map(map_args)
-        popped = pop_track_session(token, cleanup_dir=True)
+        popped = pop_track_session(token, cleanup_dir=False)
         await cleanup_track_session_async(popped, cleanup_dir=True)
         await safe_callback_answer(query, "Map saved for your next /l job!", show_alert=True)
         await edit_message(
@@ -2241,6 +2241,7 @@ async def norm_cmd(event, args, client):
             cap,
             reply_target,
             force_video=True,
+            parse_mode="html",
         )
         if not up.is_cancelled:
             if sent:
@@ -2358,7 +2359,16 @@ async def hardsub_cmd(event, args, client):
             cap = format_hardsub_caption_html(os.path.basename(out_path), sub_meta, opts, out_size=out_sz)
             u_id = f"{extract_chat_id(status_msg)}:{getattr(status_msg, 'id', 0)}"
             up = uploader(sender_id or 0, u_id)
-            sent = await up.start(extract_chat_id(event), out_path, status_msg, None, cap, reply_target, force_video=True)
+            sent = await up.start(
+                extract_chat_id(event),
+                out_path,
+                status_msg,
+                None,
+                cap,
+                reply_target,
+                force_video=True,
+                parse_mode="html",
+            )
             if not up.is_cancelled and sent:
                 await try_delete(status_msg)
             elif not up.is_cancelled:
@@ -2391,13 +2401,6 @@ async def hardsub_cmd(event, args, client):
         except ValueError:
             pass
 
-    # If no explicit embedded selector was given, check for a staged external subtitle from this user
-    if ext_sub_path is None and opts.selector is None:
-        staged = pop_pending_hardsub_file(sender_id, chat_id)
-        if staged:
-            ext_sub_path = staged["path"]
-            ext_sub_owned_dir = staged.get("dir")
-
     work_dir = os.path.join("temp", f"hardsub_{uuid.uuid4().hex[:10]}")
     download_obj = None
     status_msg = await reply_message(event, f"{enmoji()} `Preparing subtitle burn-in…`")
@@ -2407,6 +2410,13 @@ async def hardsub_cmd(event, args, client):
         )
         if not src:
             return
+
+        # Pop any staged external subtitle only after source acquisition succeeds so failures do not discard it.
+        if ext_sub_path is None and opts.selector is None:
+            staged = pop_pending_hardsub_file(sender_id, chat_id)
+            if staged:
+                ext_sub_path = staged["path"]
+                ext_sub_owned_dir = staged.get("dir")
 
         async def _status_cb(text: str):
             await edit_message(status_msg, f"📝 `{text}`")
@@ -2432,6 +2442,7 @@ async def hardsub_cmd(event, args, client):
             cap,
             reply_target,
             force_video=True,
+            parse_mode="html",
         )
         if not up.is_cancelled:
             if sent:
@@ -2457,6 +2468,31 @@ async def hardsub_cmd(event, args, client):
         shutil.rmtree(work_dir, ignore_errors=True)
         if ext_sub_owned_dir:
             shutil.rmtree(ext_sub_owned_dir, ignore_errors=True)
+
+
+def _msg_to_compare_spec(msg_obj: Any, fallback_name: str = "source.mkv") -> Any:
+    """Validate a resolved Telegram message for `/compare`, returning `('msg'|'url', ...)` or `None`."""
+    if msg_obj is None:
+        return None
+    if getattr(msg_obj, "video", None):
+        return ("msg", msg_obj, fallback_name or get_filename(msg_obj) or "source.mkv")
+    doc = getattr(msg_obj, "document", None)
+    if doc is not None:
+        mime = getattr(doc, "mime_type", "") or ""
+        fname = getattr(doc, "file_name", "") or ""
+        if (
+            not mime
+            or mime in video_mimetype
+            or fname.lower().endswith((".mkv", ".mp4", ".webm", ".mov", ".avi", ".ts", ".m4v"))
+        ):
+            return ("msg", msg_obj, fallback_name or get_filename(msg_obj) or "source.mkv")
+        return None
+    txt = getattr(msg_obj, "text", None) or getattr(msg_obj, "caption", None) or ""
+    if isinstance(txt, str) and txt.strip():
+        for tok in txt.strip().split():
+            if is_http_url(tok):
+                return ("url", tok, fallback_name or os.path.basename(tok.split("?")[0]) or "source.mkv")
+    return None
 
 
 async def _download_compare_media(
@@ -2534,7 +2570,7 @@ async def compare_cmd(event, args, client):
     # Case 2: Replied message + 1 explicit argument (arg = source, reply = encoded)
     elif pyro_rep is not None and len(tokens) == 1:
         src_spec = _resolve_token_spec(tokens[0])
-        enc_spec = ("msg", pyro_rep, get_filename(pyro_rep) or "encoded.mkv")
+        enc_spec = _msg_to_compare_spec(pyro_rep, get_filename(pyro_rep) or "encoded.mkv")
     # Case 3: Replied message only -> auto-compare against recorded/cached source, or 2-step pin
     elif pyro_rep is not None:
         if not getattr(pyro_rep, "video", None) and not getattr(pyro_rep, "document", None):
@@ -2556,7 +2592,9 @@ async def compare_cmd(event, args, client):
             elif auto_src.get("src_chat_id") and auto_src.get("src_msg_id"):
                 src_msg = await _resolve_pyro_message(pyro_client, auto_src["src_chat_id"], auto_src["src_msg_id"])
                 if src_msg is not None:
-                    src_spec = ("msg", src_msg, auto_src.get("src_name") or get_filename(src_msg) or "source.mkv")
+                    src_spec = _msg_to_compare_spec(
+                        src_msg, auto_src.get("src_name") or get_filename(src_msg) or "source.mkv"
+                    )
             enc_spec = ("msg", pyro_rep, auto_src.get("enc_name") or get_filename(pyro_rep) or "encoded.mkv")
 
         if src_spec is None:
@@ -2567,7 +2605,9 @@ async def compare_cmd(event, args, client):
                 else:
                     p_msg = await _resolve_pyro_message(pyro_client, pending["chat_id"], pending["msg_id"])
                     if p_msg is not None:
-                        src_spec = ("msg", p_msg, pending.get("display_name") or get_filename(p_msg) or "source.mkv")
+                        src_spec = _msg_to_compare_spec(
+                            p_msg, pending.get("display_name") or get_filename(p_msg) or "source.mkv"
+                        )
                 enc_spec = ("msg", pyro_rep, get_filename(pyro_rep) or "encoded.mkv")
             else:
                 disp = get_filename(pyro_rep) or "source.mkv"
@@ -2612,6 +2652,18 @@ async def compare_cmd(event, args, client):
                 if msg_obj is None:
                     await edit_message(status_msg, f"`Could not fetch message #{val} for {label}.`", force=True, min_interval=0.0)
                     return None, None
+                resolved_spec = _msg_to_compare_spec(msg_obj, f"{label}.mkv")
+                if resolved_spec is None:
+                    await edit_message(
+                        status_msg,
+                        f"`Message #{val} for {label} has no downloadable video/document or HTTP URL.`",
+                        force=True,
+                        min_interval=0.0,
+                    )
+                    return None, None
+                if resolved_spec[0] == "url":
+                    return str(resolved_spec[1]), str(resolved_spec[2])
+                msg_obj = resolved_spec[1]
             path_out, name_out, dl_o = await _download_compare_media(
                 msg_obj, sender_id, chat_id, status_msg, os.path.join(work_dir, label), label
             )

@@ -395,6 +395,39 @@ class Downloader:
                 self.un_register(force=True)
                 raise
 
+            except (ConnectionError, OSError, asyncio.TimeoutError) as err:
+                if self.is_cancelled:
+                    LOGS.info(
+                        f"[download] Download cancelled during transient {type(err).__name__} | "
+                        f"file={os.path.basename(str(dl or self.path or ''))}"
+                    )
+                    await self.clean_download()
+                    self.un_register()
+                    return None
+                if curr_attempt < max_attempts:
+                    backoff = min(2.0 * curr_attempt, 6.0)
+                    LOGS.warning(
+                        f"[download] Transient {type(err).__name__} during download: {err} "
+                        f"| attempt={curr_attempt}/{max_attempts} | retrying in {backoff:.1f}s"
+                    )
+                    await self.clean_download()
+                    await asyncio.sleep(backoff)
+                    if self.is_cancelled:
+                        await self.clean_download()
+                        self.un_register()
+                        return None
+                    curr_attempt += 1
+                    continue
+                self.download_error = self.download_error or f"{type(err).__name__}: {err}"
+                LOGS.error(
+                    f"[download] Transient download error exhausted after "
+                    f"{curr_attempt}/{max_attempts} attempts: {type(err).__name__}: {err}"
+                )
+                await self.clean_download()
+                self.un_register()
+                await logger(err)
+                return None
+
             except Exception as err:
                 self.download_error = self.download_error or str(err) or "Download error"
                 LOGS.error(f"[download] Unexpected download error: {type(err).__name__}: {err}")

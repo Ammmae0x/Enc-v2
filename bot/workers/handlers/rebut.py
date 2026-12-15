@@ -261,12 +261,21 @@ async def getlogs(event, args, client):
 async def getthumb(event, args, client):
     """Dumps all available thumbnails"""
     if not user_is_allowed(event.sender_id):
-        return await event.delete()
+        return await try_delete(event)
     thumb2 = "thumb2.jpg"
     thumbs = []
     for thum in (thumb, thumb2, thumb3):
         if file_exists(thum):
             thumbs.append(thum)
+
+    if not thumbs:
+        return await reply_message(
+            event,
+            "<b>ℹ️ No thumbnails saved.</b>\n"
+            "Send any photo to set a custom thumbnail, or use <code>/delthumb</code> to clear it.",
+            quote=True,
+            parse_mode="html",
+        )
 
     for thum, no in zip(thumbs, itertools.count(1)):
         cap = f"**Your Current Thumbnail. #{no}**"

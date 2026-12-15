@@ -105,7 +105,7 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
     orig_cgtune = conf.AUTO_CGROUP_TUNE
     orig_pipeline_overlap = conf.PIPELINE_OVERLAP
 
-    for attr in ("local_qdb", "local_qdb2", "local_qmdb", "local_rdb", "local_udb", "local_hdb", "local_cdb"):
+    for attr in ("local_qdb", "local_qdb2", "local_qmdb", "local_rdb", "local_udb", "local_hdb", "local_cdb", "local_tdb"):
         orig = getattr(local_db_utils, attr, None)
         if isinstance(orig, str) and orig:
             monkeypatch.setattr(local_db_utils, attr, str(tmp_path / os.path.basename(orig)))
@@ -199,12 +199,25 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
 
 @pytest_asyncio.fixture(autouse=True)
 async def reset_tg_gate(_isolate_global_bot_state):
-    """Ensure TelegramGate, http_pool, and track_utils async resources close cleanly inside the loop."""
+    """Ensure TelegramGate, upload_pipeline, http_pool, and track_utils async resources close cleanly inside the loop."""
     from bot.utils import http_pool, track_utils
     from bot.utils.tg_gate import tg_gate
+    from bot.workers.auto import pipeline as auto_pipeline
 
     tg_gate.reset()
     yield
+    worker_task = getattr(auto_pipeline.upload_pipeline, "_worker_task", None)
+    if worker_task is not None and not worker_task.done():
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        if running_loop is not None and getattr(worker_task, "get_loop", lambda: None)() is running_loop:
+            try:
+                await auto_pipeline.upload_pipeline.shutdown(timeout=0.5, preserve_checkpoints=False)
+            except Exception:
+                pass
+    auto_pipeline.upload_pipeline.reset()
     tg_gate.reset()
     track_utils._TRACK_SESSIONS.clear()
     track_utils._SESSION_SEQ = 0

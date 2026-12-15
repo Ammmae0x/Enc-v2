@@ -3307,6 +3307,12 @@ async def thing():
                 dl_client=download,
                 used_prefetch=bool(used_prefetch),
                 thumb_path=isolated_thumb,
+                src_uri=(
+                    str(getattr(einfo, "uri", None))
+                    if getattr(einfo, "uri", None)
+                    and str(getattr(einfo, "uri", None)).lower().startswith(("http://", "https://"))
+                    else None
+                ),
                 org_size=int(_org_sz_snap or 0),
                 out_size=int(_out_sz_snap or 0),
                 meta=_qmeta_job if isinstance(_qmeta_job, dict) else {},

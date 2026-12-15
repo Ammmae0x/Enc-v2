@@ -6,10 +6,13 @@ from bot import *
 from bot.config import _bot, conf
 from bot.utils.bot_utils import create_api_token
 from bot.utils.local_db_utils import (
+    DELETED_OVERRIDE_SENTINEL,
     OVERRIDE_STORES,
     is_deleted_override_sentinel,
+    is_local_thumb_deleted,
     load_local_db,
     restore_thumb_from_payload,
+    save2db_lcl2,
 )
 from bot.utils.os_utils import file_exists
 from bot.utils.persistence_compat import (
@@ -52,20 +55,43 @@ if _detect_container_or_railway():
 
 LOGS.info("=" * 30)
 
-if conf.THUMB:
+def download_env_thumb_if_needed(
+    thumb_url: str | None = None,
+    thumb_path: str | None = None,
+    sentinel_path: str | None = None,
+) -> bool:
+    """Download `conf.THUMB` on startup unless deleted via sentinel or replaced locally."""
+    url = (conf.THUMB if thumb_url is None else thumb_url) or ""
+    target = thumb if thumb_path is None else thumb_path
+    if not url or not target:
+        return False
+    if is_local_thumb_deleted(sentinel_path):
+        if file_exists(target):
+            try:
+                os.remove(target)
+            except OSError as exc:
+                LOGS.warning(f"[before] Failed removing deleted thumbnail {target}: {exc}")
+        LOGS.info("[before] Skipping conf.THUMB download due to deletion sentinel.")
+        return False
+    if file_exists(target):
+        return False
     try:
         res = subprocess.run(
-            ["wget", conf.THUMB, "-O", "thumb.jpg"],
+            ["wget", url, "-O", target],
             shell=False,
             timeout=20,
             check=False,
         )
         if res.returncode != 0:
             LOGS.warning(f"[before] wget conf.THUMB exited with {res.returncode}")
+            return False
+        return file_exists(target)
     except subprocess.TimeoutExpired:
         LOGS.warning("[before] Timed out downloading conf.THUMB after 20s")
+        return False
     except Exception as exc:
         LOGS.warning(f"[before] Failed downloading conf.THUMB: {exc}")
+        return False
 
 if conf.CUSTOM_RENAME:
     _bot.custom_rename = conf.CUSTOM_RENAME
@@ -162,11 +188,17 @@ def load_db(_db, _key, var, var_type=None):
     if is_deleted_override_sentinel(out) or (out is None and _key in OVERRIDE_STORES):
         if var_type == "cust_r" or _key == "cus_rename":
             _bot.custom_rename = None
-        elif isinstance(var, str) and var and file_exists(var):
-            try:
-                os.remove(var)
-            except OSError as exc:
-                LOGS.warning(f"[load_db] Failed removing deleted override file {var}: {exc}")
+        else:
+            if _key == "thumb" or var_type == "thumb":
+                try:
+                    save2db_lcl2("thumb", dict(DELETED_OVERRIDE_SENTINEL))
+                except Exception as exc:
+                    LOGS.warning(f"[load_db] Failed syncing local thumb deletion sentinel: {exc}")
+            if isinstance(var, str) and var and file_exists(var):
+                try:
+                    os.remove(var)
+                except OSError as exc:
+                    LOGS.warning(f"[load_db] Failed removing deleted override file {var}: {exc}")
         LOGS.info(f"[load_db] Applied deletion sentinel for {_key}.")
         return
 
@@ -265,6 +297,8 @@ else:
     queuedb = ffmpegdb = filterdb = rssdb = userdb = None
 
     load_local_db()
+
+download_env_thumb_if_needed()
 
 try:
     from bot.workers.auto.transcode import load_failed_jobs_from_disk

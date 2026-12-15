@@ -1200,6 +1200,11 @@ async def save_thumb(event, args, client):
         return
     if not event.photo:
         return
+    raw_caption = getattr(event, "raw_text", None)
+    if not isinstance(raw_caption, str):
+        raw_caption = getattr(event, "text", None)
+    if isinstance(raw_caption, str) and raw_caption.lstrip().startswith(("/", "!")):
+        return
     if not event.is_private and not get_var("groupenc"):
         rply = (
             "`Ignoring…`\nTurn on encoding videos in groups with "
@@ -1218,6 +1223,40 @@ async def save_thumb(event, args, client):
     except Exception as _th_exc:
         LOGS.debug(f"[thumb] Mongo mirror skipped: {_th_exc}")
     await event.reply("**Thumbnail Saved Successfully.**")
+
+
+async def del_thumb(event, args, client):
+    """Delete custom default thumbnail and persist deletion across restarts."""
+    if not user_is_owner(event.sender_id):
+        return await try_delete(event)
+    had_thumb = bool(thumb and file_exists(thumb))
+    s_remove(thumb)
+    persisted = False
+    try:
+        import bot.utils.db_utils as _db_utils
+
+        del_thumb_fn = getattr(_db_utils, "delete_thumb_store", None)
+        if callable(del_thumb_fn):
+            del_thumb_fn()
+            persisted = True
+    except Exception as _th_exc:
+        LOGS.debug(f"[thumb] Deletion store sync skipped: {_th_exc}")
+    if had_thumb:
+        msg = (
+            "<b>🗑 Custom thumbnail deleted.</b>\n"
+            "<i>Persisted across restarts. Send any photo to set a new thumbnail.</i>"
+            if persisted
+            else "<b>🗑 Custom thumbnail deleted.</b>\n"
+            "<i>Send any photo to set a new thumbnail.</i>"
+        )
+    else:
+        msg = (
+            "<b>ℹ️ No custom thumbnail was saved.</b>\n"
+            "<i>Cleared any leftover thumbnail state across restarts. Send any photo to set one.</i>"
+            if persisted
+            else "<b>ℹ️ No custom thumbnail was saved.</b>\n<i>Send any photo to set one.</i>"
+        )
+    return await reply_message(event, msg, quote=True, parse_mode="html")
 
 
 async def pause(event, args, client):
@@ -2082,15 +2121,22 @@ async def watermark_cmd(event, args, client=None):
         return await reply_message(event, "<b>💧 Watermark:</b> <code>🔴 OFF</code>", quote=True, parse_mode="html")
 
     if sub in ("clear", "reset", "del", "delete"):
+        old_img = str(cfg.get("image_path") or "").strip()
         cfg["enabled"] = False
         cfg["text"] = ""
         cfg["mode"] = "text"
+        cfg["image_path"] = WATERMARK_IMG_PATH
         save_watermark_config(cfg)
-        if os.path.isfile(WATERMARK_IMG_PATH):
-            try:
-                os.remove(WATERMARK_IMG_PATH)
-            except OSError:
-                pass
+        fonts_dir = os.path.dirname(os.path.abspath(WATERMARK_IMG_PATH))
+        candidates = {WATERMARK_IMG_PATH}
+        if old_img and os.path.dirname(os.path.abspath(old_img)) == fonts_dir:
+            candidates.add(old_img)
+        for img_p in candidates:
+            if img_p and os.path.isfile(img_p):
+                try:
+                    os.remove(img_p)
+                except OSError:
+                    pass
         return await reply_message(event, "<b>🗑 Watermark cleared and disabled.</b>", quote=True, parse_mode="html")
 
     if sub == "text":

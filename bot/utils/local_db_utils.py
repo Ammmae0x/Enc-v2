@@ -4,7 +4,7 @@ import pickle
 import threading
 import uuid
 
-from bot import LOGS, _bot, local_cdb, local_hdb, local_qdb, local_qdb2, local_qmdb, local_rdb, local_udb
+from bot import LOGS, _bot, local_cdb, local_hdb, local_qdb, local_qdb2, local_qmdb, local_rdb, local_tdb, local_udb, thumb
 
 from .bot_utils import list_to_str
 from .os_utils import file_exists
@@ -39,6 +39,33 @@ def is_deleted_override_sentinel(value) -> bool:
     return isinstance(value, dict) and value.get("__enc_deleted__") is True
 
 
+def is_local_thumb_deleted(path: str | None = None) -> bool:
+    """Return True when local persistence recorded an explicit thumbnail deletion sentinel."""
+    target = local_tdb if path is None else path
+    if not target or not file_exists(target):
+        return False
+    try:
+        with open(target, "rb") as file:
+            val = safe_pickle_load(file, default=_UNSET)
+        return is_deleted_override_sentinel(val) or val is None
+    except Exception as exc:
+        LOGS.error(f"[local_db] Corrupted or unreadable {target}: {exc}")
+        return False
+
+
+def clear_local_thumb_deleted(path: str | None = None) -> None:
+    """Remove local thumbnail deletion sentinel marker when a custom thumbnail is saved/restored."""
+    target = local_tdb if path is None else path
+    if not target:
+        return
+    with _get_file_lock(target):
+        if os.path.exists(target):
+            try:
+                os.remove(target)
+            except OSError as exc:
+                LOGS.warning(f"[local_db] Failed clearing {target}: {exc}")
+
+
 def restore_thumb_from_payload(payload, thumb_path: str = "thumb.jpg") -> bool:
     """Atomically restore `thumb.jpg` from a mirrored base64 dict/string/bytes payload (<= 512 KiB)."""
     if not thumb_path or is_deleted_override_sentinel(payload) or payload is None:
@@ -70,6 +97,7 @@ def restore_thumb_from_payload(payload, thumb_path: str = "thumb.jpg") -> bool:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_path, thumb_path)
+        clear_local_thumb_deleted()
         return True
     except Exception as exc:
         LOGS.warning(f"[thumb] Failed restoring {thumb_path}: {exc}")
@@ -192,6 +220,13 @@ def load_local_db():
         except Exception as e:
             LOGS.error(f"[local_db] Corrupted or unreadable {local_hdb}: {e}")
 
+    if is_local_thumb_deleted():
+        if isinstance(thumb, str) and thumb and file_exists(thumb):
+            try:
+                os.remove(thumb)
+            except OSError as e:
+                LOGS.warning(f"[local_db] Failed removing deleted thumb {thumb}: {e}")
+
 
 def save2db_lcl(db=None, data=None, meta_data=None):
     if db is None:
@@ -227,3 +262,8 @@ def save2db_lcl2(db, data=None):
         _atomic_pickle_dump(val, local_cdb)
     elif db == "history":
         _atomic_pickle_dump(data if data is not None else dict(_bot.encode_history), local_hdb)
+    elif db == "thumb":
+        if is_deleted_override_sentinel(data) or data is None:
+            _atomic_pickle_dump(dict(DELETED_OVERRIDE_SENTINEL), local_tdb)
+        else:
+            clear_local_thumb_deleted()

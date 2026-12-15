@@ -1,6 +1,9 @@
 from collections import OrderedDict
 import copy
+import difflib
 import json
+import os
+import re
 import string
 import time as _time
 from datetime import datetime
@@ -476,6 +479,100 @@ def conconvert(iso2_codes):
     return iso3_codes
 
 
+_FALLBACK_STRIP_EXTS = frozenset({
+    ".mov", ".mp4", ".mkv", ".avi", ".flv", ".webm", ".wmv", ".m4v",
+    ".ts", ".m2ts", ".mts", ".mpg", ".mpeg", ".vob", ".ogv", ".3gp",
+    ".rmvb", ".divx", ".asf", ".f4v", ".ogm", ".dat", ".mxf",
+})
+_UUID_OR_HEX_RE = re.compile(
+    r"^(?:[0-9a-f]{8}[-\s_]?[0-9a-f]{4}[-\s_]?[0-9a-f]{4}[-\s_]?[0-9a-f]{4}[-\s_]?[0-9a-f]{12}|[0-9a-f\s_-]{8,})$",
+    re.IGNORECASE,
+)
+_ANILIST_STOPWORDS = frozenset({
+    "the", "a", "an", "of", "in", "on", "to", "for", "and",
+    "no", "wa", "ga", "wo", "de", "ni",
+})
+
+
+def _norm_anitopy_field(value, *, join_sep: str | None = " ") -> str | None:
+    """Normalize an anitopy field (str or list/tuple) into a clean string or None."""
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple)):
+        items = [str(x).strip() for x in value if x is not None and str(x).strip()]
+        if not items:
+            return None
+        if join_sep is None:
+            return items[0]
+        return join_sep.join(items)
+    cleaned = str(value).strip()
+    return cleaned or None
+
+
+def _normalize_season(value) -> str | None:
+    sn = _norm_anitopy_field(value, join_sep=None)
+    if sn and sn.isdigit() and sn.startswith("0"):
+        sn = str(int(sn))
+    if sn == "1":
+        return None
+    return sn
+
+
+def _normalize_title_for_match(text: str) -> str:
+    raw = re.sub(r"[^\w]+|_", " ", str(text or "").casefold(), flags=re.UNICODE)
+    return " ".join(raw.split())
+
+
+def _is_valid_anilist_match(query_title: str, media: dict, threshold: float = 0.60) -> bool:
+    """Reject unrelated AniList hits caused by non-anime or UUID/random filenames."""
+    if not query_title or not isinstance(media, dict):
+        return False
+    titles = media.get("title")
+    if not isinstance(titles, dict):
+        return False
+
+    q_norm = _normalize_title_for_match(query_title)
+    q_no_yr = re.sub(r"\s+(?:19|20)\d{2}$", "", q_norm).strip() or q_norm
+    if not q_no_yr or _UUID_OR_HEX_RE.match(q_no_yr):
+        return False
+    if sum(1 for ch in q_no_yr if ch.isalpha()) < 2:
+        return False
+
+    q_compact = q_no_yr.replace(" ", "")
+    q_tokens = q_no_yr.split()
+    q_set = set(q_tokens)
+
+    for key in ("english", "romaji", "native"):
+        cand_raw = titles.get(key)
+        if not cand_raw or not isinstance(cand_raw, str):
+            continue
+        c_norm = _normalize_title_for_match(cand_raw)
+        if not c_norm:
+            continue
+        c_compact = c_norm.replace(" ", "")
+        ratio = difflib.SequenceMatcher(None, q_no_yr, c_norm).ratio()
+        compact_ratio = difflib.SequenceMatcher(None, q_compact, c_compact).ratio()
+        if max(ratio, compact_ratio) >= threshold:
+            return True
+
+        c_tokens = c_norm.split()
+        c_set = set(c_tokens)
+        if all(t in c_set for t in q_tokens) and any(t not in _ANILIST_STOPWORDS for t in q_tokens):
+            if (len(q_tokens) >= 2 and len(q_compact) >= 4) or (
+                len(q_tokens) == 1 and len(q_tokens[0]) >= 5 and q_tokens[0] not in _ANILIST_STOPWORDS
+            ):
+                return True
+        if (
+            len(c_tokens) >= 2
+            and len(c_compact) >= 6
+            and all(t in q_set for t in c_tokens)
+            and (len(c_tokens) / max(1, len(q_tokens))) >= 0.4
+        ):
+            return True
+
+    return False
+
+
 async def parse(
     name,
     _file=None,
@@ -500,31 +597,26 @@ async def parse(
         ## Get info ##
         parsed = anitopy.parse(name)
         # title
-        title = parsed.get("anime_title")
+        title = _norm_anitopy_field(parsed.get("anime_title"))
         # original title without the effects of filter
-        or_title = _parsed.get("anime_title")
+        or_title = _norm_anitopy_field(_parsed.get("anime_title"))
         # episode number
-        epi = parsed.get("episode_number")
+        epi = _norm_anitopy_field(parsed.get("episode_number"), join_sep="-")
         # season number
-        sn = parsed.get("anime_season")
-        if isinstance(sn, list):
-            sn = sn[0]
-        if sn and sn.startswith("0"):
-            sn = str(int(sn))
-        if sn == "1":
-            sn = None
+        sn = _normalize_season(parsed.get("anime_season"))
         # release group
-        rg = parsed.get("release_group")
+        rg = _norm_anitopy_field(parsed.get("release_group"))
         # release information
-        ri = f'[{parsed.get("release_information")}]'
+        ri_raw = _norm_anitopy_field(parsed.get("release_information"))
+        ri = f"[{ri_raw}]"
         # year
-        yr = parsed.get("anime_year")
+        yr = _norm_anitopy_field(parsed.get("anime_year"), join_sep=None)
         # episode title
-        et = parsed.get("episode_title")
+        et = _norm_anitopy_field(parsed.get("episode_title"))
         not_allowed = "END", "MULTi", "WEB", "WEB-DL", "DDP5.1", "DDP2.0", "AAC2"
         et = None if (et and any(nall in et for nall in not_allowed)) else et
         # source
-        sor = parsed.get("source")
+        sor = _norm_anitopy_field(parsed.get("source"))
 
         if title is None:
             raise Exception("Parsing Failed")
@@ -541,7 +633,12 @@ async def parse(
             if file_exists(parse_file) or not anilist:
                 raise Exception("Anilist parsing Turned off")
             json = await get_ani_info(title)
-            if not json or not isinstance(json, dict) or not isinstance(json.get("title"), dict):
+            if (
+                not json
+                or not isinstance(json, dict)
+                or not isinstance(json.get("title"), dict)
+                or not _is_valid_anilist_match(title, json)
+            ):
                 raise Exception("No AniList match")
             ani_title = json["title"].get("english") or json["title"].get("romaji")
             if ani_title:
@@ -615,8 +712,19 @@ async def parse(
         file_name += ".mkv"
     except Exception as _exc:
         await logger(_exc)
-        base_file = _sanitize_parsed_name(_file or name or f"file{_ext}")
-        file_name = base_file.replace(f"{_ext}", f" {conf.C_LINK}{_ext}")
+        base_file = _sanitize_parsed_name(_file or name or "file.mkv")
+        stem, raw_ext = os.path.splitext(base_file)
+        raw_ext_low = raw_ext.lower()
+        if raw_ext_low and (
+            raw_ext_low in _FALLBACK_STRIP_EXTS
+            or raw_ext_low == str(_ext or ".mkv").lower()
+            or re.fullmatch(r"\.[a-z][a-z0-9]{1,4}", raw_ext_low)
+        ):
+            stem_clean = stem.strip() or "file"
+        else:
+            stem_clean = base_file.strip() or "file"
+        suffix = f" {conf.C_LINK}.mkv" if conf.C_LINK else ".mkv"
+        file_name = f"{stem_clean}{suffix}"
         file_name2 = file_name
     file_name = _sanitize_parsed_name(file_name)
     file_name2 = _sanitize_parsed_name(file_name2)
@@ -630,19 +738,13 @@ async def dynamicthumb(name, thum="thumb2.jpg", anilist=True, _filter=None):
         ## Get info ##
         parsed = anitopy.parse(name)
         # title
-        title = parsed.get("anime_title")
+        title = _norm_anitopy_field(parsed.get("anime_title"))
         # episode number
-        epi = parsed.get("episode_number")
+        epi = _norm_anitopy_field(parsed.get("episode_number"), join_sep="-")
         # season number
-        sn = parsed.get("anime_season")
-        if isinstance(sn, list):
-            sn = sn[0]
-        if sn and sn.startswith("0"):
-            sn = str(int(sn))
-        if sn == "1":
-            sn = None
+        sn = _normalize_season(parsed.get("anime_season"))
         # release group
-        rg = parsed.get("release_group")
+        rg = _norm_anitopy_field(parsed.get("release_group"))
 
         ar = txt_to_str(rename_file)
         tparse, title_ = await auto_rename(title, title, ar, general=True)
@@ -651,28 +753,46 @@ async def dynamicthumb(name, thum="thumb2.jpg", anilist=True, _filter=None):
 
         if file_exists(parse_file) or not anilist:
             raise Exception("Parsing turned off")
+        t_title = title
+        matched_ani = False
         try:
             json = await get_ani_info(title)
-            if json and isinstance(json, dict) and isinstance(json.get("title"), dict):
+            if (
+                json
+                and isinstance(json, dict)
+                and isinstance(json.get("title"), dict)
+                and _is_valid_anilist_match(title, json)
+            ):
                 t_title = json["title"].get("english") or json["title"].get("romaji") or title
-            else:
-                t_title = title
+                matched_ani = True
         except Exception:
-            t_title = title
+            pass
+        if not matched_ani:
+            return title, epi, sn, rg
         s_title = t_title
         if sn:
             s_title += " " + sn
         link = None
         try:
             json = await get_ani_info(s_title)
-            if json and isinstance(json, dict) and isinstance(json.get("coverImage"), dict):
+            if (
+                json
+                and isinstance(json, dict)
+                and isinstance(json.get("coverImage"), dict)
+                and (_is_valid_anilist_match(title, json) or _is_valid_anilist_match(t_title, json))
+            ):
                 link = json.get("coverImage").get("extraLarge")
         except Exception:
             pass
         if not link:
             try:
                 json = await get_ani_info(title)
-                if json and isinstance(json, dict) and isinstance(json.get("coverImage"), dict):
+                if (
+                    json
+                    and isinstance(json, dict)
+                    and isinstance(json.get("coverImage"), dict)
+                    and _is_valid_anilist_match(title, json)
+                ):
                     link = json.get("coverImage").get("extraLarge")
             except Exception:
                 pass
@@ -723,30 +843,24 @@ async def custcap(
         ## Get info ##
         parsed = anitopy.parse(name)
         # title
-        title = parsed.get("anime_title")
+        title = _norm_anitopy_field(parsed.get("anime_title"))
         # episode number
-        epi = parsed.get("episode_number")
+        epi = _norm_anitopy_field(parsed.get("episode_number"), join_sep="-")
         # season number
-        sn = parsed.get("anime_season")
-        if isinstance(sn, list):
-            sn = sn[0]
-        if sn and sn.startswith("0"):
-            sn = str(int(sn))
-        if sn == "1":
-            sn = None
+        sn = _normalize_season(parsed.get("anime_season"))
         # release group
-        rg = parsed.get("release_group")
+        rg = _norm_anitopy_field(parsed.get("release_group"))
         # release information
-        ri = parsed.get("release_information")
-        ri = f"[{ri}]" if ri else ri
+        ri_raw = _norm_anitopy_field(parsed.get("release_information"))
+        ri = f"[{ri_raw}]" if ri_raw else ri_raw
         # year
-        yr = parsed.get("anime_year")
+        yr = _norm_anitopy_field(parsed.get("anime_year"), join_sep=None)
         # episode title
-        et = parsed.get("episode_title")
+        et = _norm_anitopy_field(parsed.get("episode_title"))
         not_allowed = "END", "MULTi", "WEB", "WEB-DL", "DDP5.1", "DDP2.0", "AAC2"
         et = None if (et and any(nall in et for nall in not_allowed)) else et
         # source
-        sor = parsed.get("source")
+        sor = _norm_anitopy_field(parsed.get("source"))
 
         if title is None:
             raise Exception("Parsing Failed")
@@ -769,14 +883,23 @@ async def custcap(
             if file_exists(parse_file) or not anilist:
                 raise Exception("Parsing turned off")
             json = await get_ani_info(title)
-            if not json or not isinstance(json, dict) or not isinstance(json.get("title"), dict):
+            if (
+                not json
+                or not isinstance(json, dict)
+                or not isinstance(json.get("title"), dict)
+                or not _is_valid_anilist_match(title, json)
+            ):
                 raise Exception("No AniList match")
             ani_title = json["title"].get("english") or json["title"].get("romaji")
             if ani_title:
                 title = ani_title
             if sn:
                 json_s = await get_ani_info(f"{title} {sn}")
-                if json_s and isinstance(json_s, dict):
+                if (
+                    json_s
+                    and isinstance(json_s, dict)
+                    and (_is_valid_anilist_match(or_title, json_s) or _is_valid_anilist_match(title, json_s))
+                ):
                     json = json_s
             te = str(json.get("episodes")) if json and json.get("episodes") is not None else None
             te = "0" + str(te) if epi and epi.startswith("0") and te else te
@@ -853,30 +976,24 @@ async def simplecap(
         ## Get info ##
         parsed = anitopy.parse(name)
         # title
-        title = parsed.get("anime_title")
+        title = _norm_anitopy_field(parsed.get("anime_title"))
         # episode number
-        epi = parsed.get("episode_number")
+        epi = _norm_anitopy_field(parsed.get("episode_number"), join_sep="-")
         # season number
-        sn = parsed.get("anime_season")
-        if isinstance(sn, list):
-            sn = sn[0]
-        if sn and sn.startswith("0"):
-            sn = str(int(sn))
-        if sn == "1":
-            sn = None
+        sn = _normalize_season(parsed.get("anime_season"))
         # release group
-        rg = parsed.get("release_group")
+        rg = _norm_anitopy_field(parsed.get("release_group"))
         # release information
-        ri = parsed.get("release_information")
-        ri = f"[{ri}]" if ri else ri
+        ri_raw = _norm_anitopy_field(parsed.get("release_information"))
+        ri = f"[{ri_raw}]" if ri_raw else ri_raw
         # year
-        yr = parsed.get("anime_year")
+        yr = _norm_anitopy_field(parsed.get("anime_year"), join_sep=None)
         # episode title
-        et = parsed.get("episode_title")
+        et = _norm_anitopy_field(parsed.get("episode_title"))
         not_allowed = "END", "MULTi", "WEB", "WEB-DL", "DDP5.1", "DDP2.0", "AAC2"
         et = None if (et and any(nall in et for nall in not_allowed)) else et
         # source
-        sor = parsed.get("source")
+        sor = _norm_anitopy_field(parsed.get("source"))
 
         if title is None:
             raise Exception("Parsing Failed")
@@ -907,14 +1024,23 @@ async def simplecap(
             if file_exists(parse_file) or not anilist:
                 raise Exception("Parsing turned off")
             json = await get_ani_info(title)
-            if not json or not isinstance(json, dict) or not isinstance(json.get("title"), dict):
+            if (
+                not json
+                or not isinstance(json, dict)
+                or not isinstance(json.get("title"), dict)
+                or not _is_valid_anilist_match(title, json)
+            ):
                 raise Exception("No AniList match")
             ani_title = json["title"].get("english") or json["title"].get("romaji")
             if ani_title:
                 title = ani_title
             if sn:
                 json_s = await get_ani_info(f"{title} {sn}")
-                if json_s and isinstance(json_s, dict):
+                if (
+                    json_s
+                    and isinstance(json_s, dict)
+                    and (_is_valid_anilist_match(or_title, json_s) or _is_valid_anilist_match(title, json_s))
+                ):
                     json = json_s
             te = str(json.get("episodes")) if json and json.get("episodes") is not None else None
             te = "0" + str(te) if epi and epi.startswith("0") and te else te
@@ -986,9 +1112,11 @@ async def qparse(name, ver=None, fil=None, rdir=None, ani=True, cmd_override=Non
 async def qparse_t(name, ver=None, fil=None):
     parsed_name = await qparse(name, ver, fil)
     res = anitopy.parse(parsed_name)
-    title = res.get("anime_title") or parsed_name or str(name or "")
+    title = _norm_anitopy_field(res.get("anime_title")) or parsed_name or str(name or "")
+    yr_part = _norm_anitopy_field(res.get("anime_year"), join_sep=None)
+    sn_part = _norm_anitopy_field(res.get("anime_season"), join_sep=None)
     return title + str().join(
-        f" {x}" if x else str() for x in [res.get("anime_year"), res.get("anime_season")]
+        f" {x}" if x else str() for x in (yr_part, sn_part)
     )
 
 
@@ -1017,24 +1145,18 @@ async def f_post(
         name = direct or name
         parsed = anitopy.parse(name)
         # title
-        title = parsed.get("anime_title")
+        title = _norm_anitopy_field(parsed.get("anime_title"))
         # episode number
-        epi = parsed.get("episode_number")
+        epi = _norm_anitopy_field(parsed.get("episode_number"), join_sep="-")
         if epi and not evt:
             if epi in ("1", "01", "001"):
                 epi = None
             else:
                 return None, None
         # season number
-        sn = parsed.get("anime_season")
+        sn = _normalize_season(parsed.get("anime_season"))
         # release group
-        rg = parsed.get("release_group")
-        if isinstance(sn, list):
-            sn = sn[0]
-        if sn and sn.startswith("0"):
-            sn = str(int(sn))
-        if sn == "1":
-            sn = None
+        rg = _norm_anitopy_field(parsed.get("release_group"))
 
         ar = txt_to_str(rename_file)
         tparse, title_ = await auto_rename(title, title, ar, general=True)
@@ -1047,7 +1169,12 @@ async def f_post(
             if file_exists(parse_file) or not anilist or direct:
                 raise Exception("Parsing turned off")
             json = await get_ani_info(title)
-            if not json or not isinstance(json, dict) or not isinstance(json.get("title"), dict):
+            if (
+                not json
+                or not isinstance(json, dict)
+                or not isinstance(json.get("title"), dict)
+                or not _is_valid_anilist_match(title, json)
+            ):
                 raise Exception("No AniList match")
             if sn:
                 s_title = title + " " + sn

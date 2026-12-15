@@ -181,103 +181,109 @@ def render_contact_sheet(
     canvas_h = banner_h + rows * tile_h + (rows + 1) * pad
 
     canvas = Image.new("RGBA", (canvas_w, canvas_h), (18, 20, 26, 255))
-    draw = ImageDraw.Draw(canvas)
-    badge_overlay = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-    badge_draw = ImageDraw.Draw(badge_overlay)
+    badge_overlay = None
+    composited = None
+    try:
+        draw = ImageDraw.Draw(canvas)
+        badge_overlay = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        badge_draw = ImageDraw.Draw(badge_overlay)
 
-    # Top metadata banner
-    draw.rectangle([0, 0, canvas_w, banner_h], fill=(26, 29, 38, 255))
-    draw.line([(0, banner_h - 1), (canvas_w, banner_h - 1)], fill=(48, 54, 72, 255), width=2)
+        # Top metadata banner
+        draw.rectangle([0, 0, canvas_w, banner_h], fill=(26, 29, 38, 255))
+        draw.line([(0, banner_h - 1), (canvas_w, banner_h - 1)], fill=(48, 54, 72, 255), width=2)
 
-    title_font = _load_sheet_font(22)
-    meta_font = _load_sheet_font(15)
-    badge_font = _load_sheet_font(max(13, min(20, int(tile_h * 0.085))))
+        title_font = _load_sheet_font(22)
+        meta_font = _load_sheet_font(15)
+        badge_font = _load_sheet_font(max(13, min(20, int(tile_h * 0.085))))
 
-    disp_name = str(filename or "video").strip()
-    max_title_chars = max(36, int(canvas_w / 14))
-    if len(disp_name) > max_title_chars:
-        disp_name = disp_name[: max_title_chars - 1] + "…"
-    draw.text((pad + 4, 14), disp_name, font=title_font, fill=(242, 245, 250, 255))
+        disp_name = str(filename or "video").strip()
+        max_title_chars = max(36, int(canvas_w / 14))
+        if len(disp_name) > max_title_chars:
+            disp_name = disp_name[: max_title_chars - 1] + "…"
+        draw.text((pad + 4, 14), disp_name, font=title_font, fill=(242, 245, 250, 255))
 
-    meta_parts = []
-    if width > 0 and height > 0:
-        meta_parts.append(f"{width}x{height}")
-    elif src_w > 0 and src_h > 0:
-        meta_parts.append(f"{src_w}x{src_h}")
-    if vcodec or acodec:
-        codec_str = " / ".join(p.upper() for p in (vcodec, acodec) if p)
-        if codec_str:
-            meta_parts.append(codec_str)
-    if bitrate_bps and bitrate_bps > 0:
-        meta_parts.append(f"{int(round(bitrate_bps / 1000.0))} kbps")
-    if file_size and file_size > 0:
-        meta_parts.append(hbs(int(file_size)))
-    if duration and duration > 0:
-        meta_parts.append(format_hms(duration))
-    meta_parts.append(f"Grid {rows}x{cols}")
+        meta_parts = []
+        if width > 0 and height > 0:
+            meta_parts.append(f"{width}x{height}")
+        elif src_w > 0 and src_h > 0:
+            meta_parts.append(f"{src_w}x{src_h}")
+        if vcodec or acodec:
+            codec_str = " / ".join(p.upper() for p in (vcodec, acodec) if p)
+            if codec_str:
+                meta_parts.append(codec_str)
+        if bitrate_bps and bitrate_bps > 0:
+            meta_parts.append(f"{int(round(bitrate_bps / 1000.0))} kbps")
+        if file_size and file_size > 0:
+            meta_parts.append(hbs(int(file_size)))
+        if duration and duration > 0:
+            meta_parts.append(format_hms(duration))
+        meta_parts.append(f"Grid {rows}x{cols}")
 
-    meta_line = "  |  ".join(meta_parts)
-    draw.text((pad + 4, 48), meta_line, font=meta_font, fill=(166, 178, 200, 255))
+        meta_line = "  |  ".join(meta_parts)
+        draw.text((pad + 4, 48), meta_line, font=meta_font, fill=(166, 178, 200, 255))
 
-    # Render each tile with timestamp pill
-    for idx in range(rows * cols):
-        r = idx // cols
-        c = idx % cols
-        x0 = pad + c * (tile_w + pad)
-        y0 = banner_h + pad + r * (tile_h + pad)
-        draw.rectangle([x0 - 1, y0 - 1, x0 + tile_w + 1, y0 + tile_h + 1], outline=(42, 47, 62, 255), width=1)
+        # Render each tile with timestamp pill
+        for idx in range(rows * cols):
+            r = idx // cols
+            c = idx % cols
+            x0 = pad + c * (tile_w + pad)
+            y0 = banner_h + pad + r * (tile_h + pad)
+            draw.rectangle([x0 - 1, y0 - 1, x0 + tile_w + 1, y0 + tile_h + 1], outline=(42, 47, 62, 255), width=1)
 
-        if idx >= len(valid_items):
-            draw.rectangle([x0, y0, x0 + tile_w, y0 + tile_h], fill=(12, 13, 18, 255))
-            continue
+            if idx >= len(valid_items):
+                draw.rectangle([x0, y0, x0 + tile_w, y0 + tile_h], fill=(12, 13, 18, 255))
+                continue
 
-        ts, img_path = valid_items[idx]
-        with Image.open(img_path) as im:
-            work_im = ImageOps.exif_transpose(im) if ImageOps else im
-            rgba_im = work_im.convert("RGBA")
-            fitted = None
-            cell_bg = None
+            ts, img_path = valid_items[idx]
+            with Image.open(img_path) as im:
+                work_im = ImageOps.exif_transpose(im) if ImageOps else im
+                rgba_im = work_im.convert("RGBA")
+                fitted = None
+                cell_bg = None
+                try:
+                    if ImageOps:
+                        fitted = ImageOps.contain(rgba_im, (tile_w, tile_h))
+                    else:
+                        rgba_im.thumbnail((tile_w, tile_h))
+                        fitted = rgba_im
+                    cell_bg = Image.new("RGBA", (tile_w, tile_h), (10, 11, 15, 255))
+                    off_x = (tile_w - fitted.width) // 2
+                    off_y = (tile_h - fitted.height) // 2
+                    cell_bg.paste(fitted, (off_x, off_y))
+                    canvas.paste(cell_bg, (x0, y0))
+                finally:
+                    if cell_bg is not None:
+                        cell_bg.close()
+                    if fitted is not None and fitted is not rgba_im:
+                        fitted.close()
+                    rgba_im.close()
+                    if work_im is not im:
+                        work_im.close()
+
+            badge = format_timestamp(ts, duration or max(t for t, _ in valid_items))
             try:
-                if ImageOps:
-                    fitted = ImageOps.contain(rgba_im, (tile_w, tile_h))
-                else:
-                    rgba_im.thumbnail((tile_w, tile_h))
-                    fitted = rgba_im
-                cell_bg = Image.new("RGBA", (tile_w, tile_h), (10, 11, 15, 255))
-                off_x = (tile_w - fitted.width) // 2
-                off_y = (tile_h - fitted.height) // 2
-                cell_bg.paste(fitted, (off_x, off_y))
-                canvas.paste(cell_bg, (x0, y0))
-            finally:
-                if cell_bg is not None:
-                    cell_bg.close()
-                if fitted is not None and fitted is not rgba_im:
-                    fitted.close()
-                rgba_im.close()
-                if work_im is not im:
-                    work_im.close()
+                bbox = draw.textbbox((0, 0), badge, font=badge_font)
+                tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+            except Exception:
+                tw, th = int(len(badge) * 9), 14
+            bx_pad, by_pad, bm = 7, 4, 8
+            px2 = x0 + tile_w - bm
+            py2 = y0 + tile_h - bm
+            px1 = px2 - tw - bx_pad * 2
+            py1 = py2 - th - by_pad * 2
+            badge_draw.rounded_rectangle([px1, py1, px2, py2], radius=5, fill=(0, 0, 0, 195))
+            badge_draw.text((px1 + bx_pad, py1 + by_pad), badge, font=badge_font, fill=(255, 255, 255, 248))
 
-        badge = format_timestamp(ts, duration or max(t for t, _ in valid_items))
-        try:
-            bbox = draw.textbbox((0, 0), badge, font=badge_font)
-            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        except Exception:
-            tw, th = int(len(badge) * 9), 14
-        bx_pad, by_pad, bm = 7, 4, 8
-        px2 = x0 + tile_w - bm
-        py2 = y0 + tile_h - bm
-        px1 = px2 - tw - bx_pad * 2
-        py1 = py2 - th - by_pad * 2
-        badge_draw.rounded_rectangle([px1, py1, px2, py2], radius=5, fill=(0, 0, 0, 195))
-        badge_draw.text((px1 + bx_pad, py1 + by_pad), badge, font=badge_font, fill=(255, 255, 255, 248))
-
-    composited = Image.alpha_composite(canvas, badge_overlay)
-    canvas.close()
-    badge_overlay.close()
+        composited = Image.alpha_composite(canvas, badge_overlay)
+        final_img = composited.convert("RGB")
+    finally:
+        if composited is not None:
+            composited.close()
+        if badge_overlay is not None:
+            badge_overlay.close()
+        canvas.close()
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
     tmp_out = f"{out_path}.{uuid.uuid4().hex[:8]}.tmp"
-    final_img = composited.convert("RGB")
-    composited.close()
     try:
         if as_png:
             final_img.save(tmp_out, "PNG", optimize=True)

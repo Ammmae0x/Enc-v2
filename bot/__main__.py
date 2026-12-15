@@ -39,6 +39,7 @@ from .workers.handlers.manage import (
     clean,
     custom_rename,
     del_auto_rename,
+    del_thumb,
     discap,
     fc_forward,
 )
@@ -186,6 +187,11 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["showthumb"])))
 async def _(e):
     await event_handler(e, getthumb)
+
+
+@tele.on(events.NewMessage(pattern=command(["delthumb"])))
+async def _(e):
+    await event_handler(e, del_thumb)
 
 
 @tele.on(events.NewMessage(pattern=command(["status"])))

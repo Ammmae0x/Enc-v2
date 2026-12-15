@@ -710,6 +710,7 @@ class TelegramMediaGate:
         getfile_adaptive: Optional[bool] = None,
         getfile_max_interval: Optional[float] = None,
         getfile_recovery_streak: Optional[int] = None,
+        getfile_idle_decay_seconds: Optional[float] = None,
     ):
         if download_concurrency is None:
             env_dl = os.environ.get("TELEGRAM_DOWNLOAD_CONCURRENCY")
@@ -790,6 +791,18 @@ class TelegramMediaGate:
         else:
             self._getfile_recovery_streak = int(getfile_recovery_streak)
 
+        if getfile_idle_decay_seconds is None:
+            env_gfdecay = os.environ.get("TELEGRAM_GETFILE_IDLE_DECAY_SECONDS")
+            if env_gfdecay is not None:
+                try:
+                    self._getfile_idle_decay_seconds = float(env_gfdecay)
+                except (ValueError, TypeError):
+                    self._getfile_idle_decay_seconds = 300.0
+            else:
+                self._getfile_idle_decay_seconds = 300.0
+        else:
+            self._getfile_idle_decay_seconds = float(getfile_idle_decay_seconds)
+
         self._dl_concurrency = max(1, min(10, self._dl_concurrency))
         self._ul_concurrency = max(1, min(10, self._ul_concurrency))
         self._getfile_concurrency = max(1, min(8, self._getfile_concurrency))
@@ -798,6 +811,7 @@ class TelegramMediaGate:
             self._getfile_min_interval, min(10.0, self._getfile_max_interval)
         )
         self._getfile_recovery_streak = max(1, min(500, self._getfile_recovery_streak))
+        self._getfile_idle_decay_seconds = max(0.0, min(86400.0, self._getfile_idle_decay_seconds))
 
         self._dl_semaphore = asyncio.Semaphore(self._dl_concurrency)
         self._ul_semaphore = asyncio.Semaphore(self._ul_concurrency)
@@ -965,6 +979,7 @@ class TelegramMediaGate:
         dc = int(dc_id or 0)
         st = self._dc_states.get(dc)
         if st is None:
+            now = time.monotonic()
             st = {
                 "dc_id": dc,
                 "cooldown_until": 0.0,
@@ -973,6 +988,8 @@ class TelegramMediaGate:
                 "clean_streak": 0,
                 "interval_healthy_ready": False,
                 "last_dispatch": None,
+                "last_error_ts": 0.0,
+                "last_activity_ts": now,
                 "in_flight": 0,
                 "permit_event": asyncio.Event(),
                 "lock": asyncio.Lock(),
@@ -983,6 +1000,62 @@ class TelegramMediaGate:
             st["permit_event"].set()
             self._dc_states[dc] = st
         return st
+
+    def _maybe_decay_dc_state(self, st: Dict[str, Any], now: Optional[float] = None) -> bool:
+        """Reset an idle DC's AIMD backoff once `self._getfile_idle_decay_seconds` have passed error-free."""
+        if not self._getfile_adaptive or self._getfile_idle_decay_seconds <= 0.0:
+            return False
+        old_conc = int(st.get("effective_concurrency", self._getfile_concurrency))
+        old_iv = float(st.get("dynamic_interval", self._getfile_min_interval))
+        is_penalized = (
+            old_conc < self._getfile_concurrency
+            or old_iv > (self._getfile_min_interval + 1e-6)
+            or int(st.get("clean_streak", 0)) > 0
+            or bool(st.get("interval_healthy_ready"))
+        )
+        if not is_penalized:
+            return False
+
+        cur = time.monotonic() if now is None else float(now)
+        if cur < float(st.get("cooldown_until") or 0.0):
+            return False
+        ref_ts = float(st.get("last_error_ts") or 0.0)
+        if ref_ts <= 0.0:
+            ref_ts = float(st.get("last_activity_ts") or 0.0)
+        if ref_ts <= 0.0 or (cur - ref_ts) < self._getfile_idle_decay_seconds:
+            return False
+
+        st["effective_concurrency"] = self._getfile_concurrency
+        st["dynamic_interval"] = self._getfile_min_interval
+        st["clean_streak"] = 0
+        st["interval_healthy_ready"] = False
+        dc = int(st.get("dc_id", 0) or 0)
+        if dc == 0:
+            self._effective_getfile_concurrency = self._getfile_concurrency
+            self._dynamic_interval = self._getfile_min_interval
+            self._clean_streak = 0
+            self._interval_healthy_ready = False
+        if old_conc != self._getfile_concurrency or abs(old_iv - self._getfile_min_interval) >= 1e-6:
+            dc_tag = f" dc={dc}" if dc else ""
+            LOGS.info(
+                f"[TelegramMediaGate] GetFile AIMD idle reset (idle={cur - ref_ts:.1f}s{dc_tag}): "
+                f"eff_conc={old_conc}->{self._getfile_concurrency}, "
+                f"interval={old_iv:.3f}s->{self._getfile_min_interval:.3f}s"
+            )
+        return True
+
+    def _decay_idle_dc_states(self, now: Optional[float] = None) -> bool:
+        """Apply idle decay across all tracked DC states and resync permit events if any changed."""
+        if not self._dc_states:
+            return False
+        cur = time.monotonic() if now is None else float(now)
+        decayed = False
+        for st in self._dc_states.values():
+            if self._maybe_decay_dc_state(st, now=cur):
+                decayed = True
+        if decayed:
+            self._sync_getfile_permit_event()
+        return decayed
 
     def _sync_getfile_permit_event(self, dc_id: Optional[int] = None):
         if self._getfile_in_flight < self._effective_getfile_concurrency and self._getfile_in_flight < self._getfile_concurrency:
@@ -1006,6 +1079,7 @@ class TelegramMediaGate:
         getfile_adaptive: Optional[bool] = None,
         getfile_max_interval: Optional[float] = None,
         getfile_recovery_streak: Optional[int] = None,
+        getfile_idle_decay_seconds: Optional[float] = None,
     ):
         """Dynamically reconfigures media download, upload, and GetFile AIMD parameters."""
         if download_concurrency is not None:
@@ -1061,6 +1135,8 @@ class TelegramMediaGate:
                     st["dynamic_interval"] = self._getfile_max_interval
         if getfile_recovery_streak is not None:
             self._getfile_recovery_streak = max(1, min(500, int(getfile_recovery_streak)))
+        if getfile_idle_decay_seconds is not None:
+            self._getfile_idle_decay_seconds = max(0.0, min(86400.0, float(getfile_idle_decay_seconds)))
 
     def has_foreground_download(self) -> bool:
         return self._active_fg_downloads > 0 or self._waiting_fg_downloads > 0
@@ -1233,6 +1309,9 @@ class TelegramMediaGate:
         """
         dc = int(dc_id or 0)
         st = self._get_dc_state(dc)
+        if self._maybe_decay_dc_state(st):
+            self._sync_getfile_permit_event(dc)
+        st["last_activity_ts"] = time.monotonic()
         holding_permit = False
         try:
             while True:
@@ -1323,6 +1402,7 @@ class TelegramMediaGate:
 
             self._getfile_chunks_count += 1
             st["chunks"] += 1
+            st["last_activity_ts"] = time.monotonic()
             yield
         finally:
             if holding_permit:
@@ -1338,6 +1418,8 @@ class TelegramMediaGate:
         now = time.monotonic()
         self._getfile_floodwait_count += 1
         st["floodwaits"] += 1
+        st["last_error_ts"] = now
+        st["last_activity_ts"] = now
         self._last_intercepted_fw_mono = now
         self.record_transport_wait(wait_sec)
 
@@ -1389,6 +1471,8 @@ class TelegramMediaGate:
         now = time.monotonic()
         self._getfile_disconnect_count += 1
         st["disconnects"] += 1
+        st["last_error_ts"] = now
+        st["last_activity_ts"] = now
         if (now - self._last_log_reset_mono) >= 0.25:
             self._connection_reset_events += 1
 
@@ -1441,6 +1525,7 @@ class TelegramMediaGate:
 
         dc = int(dc_id or 0)
         st = self._get_dc_state(dc)
+        st["last_activity_ts"] = time.monotonic()
         if dc == 0:
             st["clean_streak"] = self._clean_streak + 1
             self._clean_streak = st["clean_streak"]
@@ -1523,12 +1608,14 @@ class TelegramMediaGate:
             return await pfunc()
 
     def snapshot_aimd_counters(self) -> Dict[str, Any]:
+        eff_c, eff_iv = self._aggregate_aimd_state()
         return {
             "floodwaits": self._getfile_floodwait_count,
             "disconnects": self._getfile_disconnect_count,
             "chunks": self._getfile_chunks_count,
-            "eff_conc": self._effective_getfile_concurrency,
-            "eff_interval": self._dynamic_interval,
+            "eff_conc": eff_c,
+            "eff_interval": eff_iv,
+            "dc_chunks": {dc: int(st.get("chunks", 0)) for dc, st in self._dc_states.items()},
         }
 
     def log_download_complete(
@@ -1546,18 +1633,40 @@ class TelegramMediaGate:
         mbps = size_mb / max(elapsed_s, 0.001)
         fw = max(0, self._getfile_floodwait_count - int(snap.get("floodwaits", 0)))
         dc = max(0, self._getfile_disconnect_count - int(snap.get("disconnects", 0)))
-        eff_c, eff_iv = self._aggregate_aimd_state()
+        start_dc_chunks = snap.get("dc_chunks") or {}
+        active_dcs = [
+            dc_k
+            for dc_k, st in self._dc_states.items()
+            if int(st.get("chunks", 0)) > int(start_dc_chunks.get(dc_k, 0))
+        ]
+        eff_c, eff_iv = self._aggregate_aimd_state(dc_ids=active_dcs or None)
         LOGS.info(
             f"[TelegramMedia] Download complete: {name} "
             f"({size_mb:.1f} MB in {elapsed_s:.1f}s, {mbps:.2f} MB/s | "
             f"floodwaits={fw}, disconnects={dc}, eff_conc={eff_c}, eff_interval={eff_iv:.3f}s)"
         )
 
-    def _aggregate_aimd_state(self) -> tuple[int, float]:
+    def _aggregate_aimd_state(self, dc_ids: Optional[Any] = None) -> tuple[int, float]:
         """Compute effective aggregate AIMD concurrency (min) and interval (max) across active DCs."""
+        now = time.monotonic()
+        self._decay_idle_dc_states(now=now)
+        if dc_ids:
+            selected = [self._dc_states[int(d)] for d in dc_ids if int(d) in self._dc_states]
+            if selected:
+                eff_c = min(int(st["effective_concurrency"]) for st in selected)
+                eff_iv = max(float(st["dynamic_interval"]) for st in selected)
+                return eff_c, eff_iv
         if self._dc_states:
-            eff_c = min(int(st["effective_concurrency"]) for st in self._dc_states.values())
-            eff_iv = max(float(st["dynamic_interval"]) for st in self._dc_states.values())
+            recent = [
+                st
+                for st in self._dc_states.values()
+                if st["in_flight"] > 0
+                or self._getfile_idle_decay_seconds <= 0.0
+                or (now - float(st.get("last_activity_ts") or 0.0)) < self._getfile_idle_decay_seconds
+            ]
+            pool = recent or list(self._dc_states.values())
+            eff_c = min(int(st["effective_concurrency"]) for st in pool)
+            eff_iv = max(float(st["dynamic_interval"]) for st in pool)
             return eff_c, eff_iv
         return self._effective_getfile_concurrency, self._dynamic_interval
 
@@ -1591,6 +1700,7 @@ class TelegramMediaGate:
 
     def get_per_dc_stats(self) -> Dict[int, Dict[str, Any]]:
         now = time.monotonic()
+        self._decay_idle_dc_states(now=now)
         return {
             dc: {
                 "effective_concurrency": st["effective_concurrency"],

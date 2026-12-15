@@ -391,6 +391,7 @@ All commands accept `-h` / `--help` for built-in flag documentation, and the ful
 | `/delfilter` | — | Delete global filter configuration |
 | `/parse` | — | Toggle `anilist`, `caption`, `smart_remux`, `hw_fallback`, or `bloat_guard` (`on`/`off`/status) |
 | `/showthumb` | — | View saved custom/dynamic/temp thumbnails (send photo in PM or groupenc chat to save) |
+| `/delthumb` | — | Delete the saved custom thumbnail and persist deletion across restarts |
 
 ### RSS, Anime & System Admin
 
@@ -418,7 +419,7 @@ All commands accept `-h` / `--help` for built-in flag documentation, and the ful
 
 ### `@BotFather` Command List (Auto-Registered on Startup)
 
-All 79 commands below are automatically registered with Telegram on startup via `set_bot_commands` (sourced from `BOT_COMMANDS` in `bot/utils/bot_commands.py`), so manual `@BotFather` `/setcommands` pasting is no longer needed:
+All 80 commands below are automatically registered with Telegram on startup via `set_bot_commands` (sourced from `BOT_COMMANDS` in `bot/utils/bot_commands.py`), so manual `@BotFather` `/setcommands` pasting is no longer needed:
 
 ```text
 start - Start bot and open interactive help menu
@@ -485,6 +486,7 @@ vfilter - View active global filename filters
 delfilter - Delete global filename filters
 parse - Toggle AniList, caption, smart remux, and guards
 showthumb - Display saved thumbnails
+delthumb - Delete saved custom thumbnail
 rss - Subscribe, list, edit, fetch, or delete RSS feeds
 anime - Fetch anime metadata from AniList
 airing - Get anime episode airing schedule

@@ -436,6 +436,12 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "config",
         detail_html="Display saved thumbnails (send photo to save)",
     ),
+    CommandSpec(
+        "delthumb",
+        "Delete saved custom thumbnail",
+        "config",
+        detail_html="Delete custom thumbnail and persist deletion",
+    ),
     # ---- RSS, Anime & System Admin ----
     CommandSpec(
         "rss",

@@ -19,6 +19,7 @@ from .local_db_utils import (
     DELETED_OVERRIDE_SENTINEL,
     OVERRIDE_STORES,
     _MAX_MIRROR_THUMB_BYTES,
+    clear_local_thumb_deleted,
     is_deleted_override_sentinel,
     save2db_lcl,
     save2db_lcl2,
@@ -141,7 +142,7 @@ async def save2db2(data: dict | str | None = False, db: str = None):
             snap = latest_data
 
         if not database:
-            if db in ("rss", "cus_rename", "history"):
+            if db in ("rss", "cus_rename", "history", "thumb"):
                 await sync_to_async(save2db_lcl2, db, snap)
             _db_written_seq[store] = latest_seq
             return
@@ -233,11 +234,13 @@ def save_thumb_store(thumb_path: str = "thumb.jpg") -> bool:
         size = os.path.getsize(thumb_path)
     except OSError:
         return False
-    if size <= 0 or size > _MAX_MIRROR_THUMB_BYTES:
-        if size > _MAX_MIRROR_THUMB_BYTES:
-            LOGS.warning(
-                f"[thumb] Skipping Mongo mirror: {thumb_path} ({size} bytes) exceeds {_MAX_MIRROR_THUMB_BYTES} bytes."
-            )
+    if size <= 0:
+        return False
+    clear_local_thumb_deleted()
+    if size > _MAX_MIRROR_THUMB_BYTES:
+        LOGS.warning(
+            f"[thumb] Skipping Mongo mirror: {thumb_path} ({size} bytes) exceeds {_MAX_MIRROR_THUMB_BYTES} bytes."
+        )
         return False
     try:
         with open(thumb_path, "rb") as fh:
@@ -253,7 +256,11 @@ def save_thumb_store(thumb_path: str = "thumb.jpg") -> bool:
 
 
 def delete_thumb_store() -> None:
-    """Persist explicit deletion sentinel for custom `thumb.jpg` in `filterdb['thumb']`."""
+    """Persist explicit deletion sentinel for custom `thumb.jpg` locally and in `filterdb['thumb']`."""
+    try:
+        save2db_lcl2("thumb", dict(DELETED_OVERRIDE_SENTINEL))
+    except Exception as exc:
+        LOGS.warning(f"[thumb] Failed persisting local thumb deletion sentinel: {exc}")
     schedule_mongo_mirror(dict(DELETED_OVERRIDE_SENTINEL), "thumb")
 
 

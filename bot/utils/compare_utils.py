@@ -22,7 +22,7 @@ from bot.utils.sample_utils import (
     probe_media_details,
     run_subprocess_exec,
 )
-from bot.utils.ui_utils import html_escape
+from bot.utils.ui_utils import clamp_telegram_caption, html_escape, utf16_len
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -911,6 +911,6 @@ def format_compare_caption_html(result: dict[str, Any]) -> str:
 
     for limit, inc_clips in ((90, True), (90, False), (60, False), (36, False), (20, False)):
         cap = _assemble(limit, inc_clips)
-        if len(cap) <= 1020:
+        if utf16_len(cap) <= 1020:
             return cap
-    return _assemble(12, False)
+    return clamp_telegram_caption(_assemble(12, False), 1020)

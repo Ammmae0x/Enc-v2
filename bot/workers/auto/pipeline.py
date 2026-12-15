@@ -163,6 +163,7 @@ class UploadJobContext:
     dl_client: Any = None
     used_prefetch: bool = False
     thumb_path: Optional[str] = None
+    src_uri: Optional[str] = None
     org_size: int = 0
     out_size: int = 0
     meta: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
@@ -645,8 +646,13 @@ class UploadPipelineManager:
         except asyncio.CancelledError:
             raise
         finally:
-            if self._worker_task is asyncio.current_task():
-                self._worker_task = None
+            if asyncio is not None:
+                try:
+                    cur_task = asyncio.current_task()
+                except (RuntimeError, AttributeError):
+                    cur_task = None
+                if cur_task is not None and self._worker_task is cur_task:
+                    self._worker_task = None
 
     @staticmethod
     def _cleanup_cancel_markers(ctx: UploadJobContext) -> None:
@@ -831,6 +837,11 @@ class UploadPipelineManager:
                         else None
                     )
                     if isinstance(_up_mid, int) and not isinstance(_up_mid, bool):
+                        _http_src_uri = (
+                            str(ctx.src_uri)
+                            if ctx.src_uri and str(ctx.src_uri).lower().startswith(("http://", "https://"))
+                            else None
+                        )
                         record_compare_pair(
                             ctx.target_chat_id or ctx.chat_id,
                             _up_mid,
@@ -839,6 +850,7 @@ class UploadPipelineManager:
                             src_path=ctx.dl_to_clean if (ctx.dl_to_clean and file_exists(ctx.dl_to_clean)) else None,
                             src_name=ctx.name,
                             enc_name=ctx.fname,
+                            src_uri=_http_src_uri,
                         )
                 except Exception:
                     pass

@@ -4,19 +4,25 @@ on:
   push:
     tags:
       - '*'
+
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@master
-    - name: Archive Release
-      uses: thedoctor0/zip-release@main
-      with:
-        type: 'tar'
-        filename: 'release.tar'
-        exclusions: '*.git* .github'
-    - name: Upload Release
-      uses: ncipollo/release-action@v1
-      with:
-        artifacts: "release.tar"
-        token: ${{ secrets.TOKEN }}
+      - uses: actions/checkout@v4
+
+      - name: Archive Release
+        uses: thedoctor0/zip-release@0.7.6
+        with:
+          type: 'tar'
+          filename: 'release.tar'
+          exclusions: '*.git* .github'
+
+      - name: Upload Release
+        uses: ncipollo/release-action@v1
+        with:
+          artifacts: 'release.tar'
+          token: ${{ secrets.GITHUB_TOKEN }}

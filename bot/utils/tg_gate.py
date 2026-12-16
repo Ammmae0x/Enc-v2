@@ -875,6 +875,7 @@ class TelegramMediaGate:
         self._ul_release_debt = 0
 
         # Foreground vs. background prefetch coordination
+        self._active_downloads = 0
         self._active_fg_downloads = 0
         self._waiting_fg_downloads = 0
         self._fg_idle_event = asyncio.Event()
@@ -1255,9 +1256,11 @@ class TelegramMediaGate:
                     initial_resets = self._connection_reset_events
                     slot_max_wait = [0.0]
                     self._active_dl_max_waits.append(slot_max_wait)
+                    self._active_downloads += 1
                     try:
                         yield
                     finally:
+                        self._active_downloads = max(0, self._active_downloads - 1)
                         self._active_prefetch_entries.discard(entry)
                         try:
                             self._active_dl_max_waits.remove(slot_max_wait)
@@ -1300,10 +1303,12 @@ class TelegramMediaGate:
                 initial_wait_sec = self._getfile_total_wait_seconds
                 initial_resets = self._connection_reset_events
                 slot_max_wait = [0.0]
+                self._active_downloads += 1
                 self._active_dl_max_waits.append(slot_max_wait)
                 try:
                     yield
                 finally:
+                    self._active_downloads = max(0, self._active_downloads - 1)
                     self._active_fg_downloads = max(0, self._active_fg_downloads - 1)
                     if self._active_fg_downloads == 0 and self._waiting_fg_downloads == 0:
                         self._fg_idle_event.set()
@@ -1640,12 +1645,23 @@ class TelegramMediaGate:
                 f"interval={old_iv:.3f}s->{new_iv:.3f}s"
             )
 
+    @staticmethod
+    def _refresh_session_last_used(sess: Any, now: Optional[float] = None) -> None:
+        if sess is not None and hasattr(sess, "last_used"):
+            try:
+                sess.last_used = time.monotonic() if now is None else now
+            except Exception:
+                pass
+
     async def _execute_getfile_rpc(
         self, func: Callable, *args: Any, dc_id: int = 0, **kwargs: Any
     ) -> Any:
         """Execute a single upload.GetFile wire RPC inside the per-DC AIMD slot."""
         dc = int(dc_id or 0)
+        sess_obj = args[0] if args else None
+        self._refresh_session_last_used(sess_obj)
         async with self.getfile_slot(dc_id=dc):
+            self._refresh_session_last_used(sess_obj)
             try:
                 res = await func(*args, **kwargs)
             except Exception as exc:
@@ -1829,6 +1845,7 @@ class TelegramMediaGate:
         self._ul_semaphore = asyncio.Semaphore(self._ul_concurrency)
         self._dl_release_debt = 0
         self._ul_release_debt = 0
+        self._active_downloads = 0
         self._active_fg_downloads = 0
         self._waiting_fg_downloads = 0
         self._fg_idle_event = asyncio.Event()
@@ -1886,6 +1903,7 @@ class TelegramMediaGate:
 
                 async def _intercepted_send(self_sess, data, *args, _orig=orig_send, **kwargs):
                     target_send = getattr(type(self_sess), "_unpatched_send", _orig)
+                    gate_ref._refresh_session_last_used(self_sess)
                     if not _in_getfile_gate.get() and _is_getfile_query(data):
                         token = _in_getfile_gate.set(True)
                         sess_dc = int(getattr(self_sess, "dc_id", 0) or 0)
@@ -1905,6 +1923,7 @@ class TelegramMediaGate:
 
                 async def _intercepted_invoke(self_sess, query, *args, _orig=orig_invoke, **kwargs):
                     target_invoke = getattr(type(self_sess), "_unpatched_invoke", _orig)
+                    gate_ref._refresh_session_last_used(self_sess)
                     # When Session.send is patched on this class, each wire attempt is gated
                     # at Session.send so Session._invoke retries see updated AIMD cooldown/limits.
                     if hasattr(type(self_sess), "_unpatched_send"):
@@ -1922,11 +1941,65 @@ class TelegramMediaGate:
 
                 session_cls.invoke = _intercepted_invoke
 
+        clients_to_patch = []
+        for mod_name in ("pyrogram.client", "pyrogram", "wzgram.client", "wzgram"):
+            try:
+                mod_obj = __import__(mod_name, fromlist=["Client"])
+                c_cls = getattr(mod_obj, "Client", None)
+                if c_cls is not None and c_cls not in clients_to_patch:
+                    clients_to_patch.append(c_cls)
+            except (ImportError, AttributeError):
+                pass
+
+        for client_cls in clients_to_patch:
+            if callable(getattr(client_cls, "reap_media_sessions", None)) and not hasattr(
+                client_cls, "_unpatched_reap_media_sessions"
+            ):
+                orig_reap = client_cls.reap_media_sessions
+                client_cls._unpatched_reap_media_sessions = orig_reap
+
+                async def _intercepted_reap_media_sessions(
+                    self_client, *args, _orig=orig_reap, **kwargs
+                ):
+                    target_reap = getattr(type(self_client), "_unpatched_reap_media_sessions", _orig)
+                    now_mono = time.monotonic()
+                    demand = getattr(self_client, "_media_pool_demand", None)
+                    pools = getattr(self_client, "media_session_pools", None)
+                    media_sessions = getattr(self_client, "media_sessions", None)
+
+                    if isinstance(demand, dict):
+                        for dc_id, dc_demand in list(demand.items()):
+                            try:
+                                active_cnt = int(dc_demand or 0)
+                            except (TypeError, ValueError):
+                                active_cnt = 0
+                            if active_cnt <= 0:
+                                continue
+                            if isinstance(pools, dict):
+                                for sess in pools.get(dc_id) or ():
+                                    gate_ref._refresh_session_last_used(sess, now_mono)
+                            if isinstance(media_sessions, dict):
+                                ms = media_sessions.get(dc_id)
+                                if isinstance(ms, (list, tuple, set)):
+                                    for sess in ms:
+                                        gate_ref._refresh_session_last_used(sess, now_mono)
+                                else:
+                                    gate_ref._refresh_session_last_used(ms, now_mono)
+
+                    if getattr(gate_ref, "_active_downloads", 0) > 0 and isinstance(pools, dict):
+                        for sess_seq in list(pools.values()):
+                            for sess in sess_seq or ():
+                                gate_ref._refresh_session_last_used(sess, now_mono)
+
+                    return await target_reap(self_client, *args, **kwargs)
+
+                client_cls.reap_media_sessions = _intercepted_reap_media_sessions
+
         self._interceptor_installed = True
         LOGS.info("[TelegramMediaGate] Session AIMD interceptor installed for upload.GetFile")
 
     def uninstall_session_interceptor(self):
-        """Restores the original Session.send and Session.invoke methods."""
+        """Restores original Session.send, Session.invoke, and Client.reap_media_sessions methods."""
         sessions_to_unpatch = []
         try:
             import pyrogram.session.session as pyro_sess
@@ -1948,6 +2021,21 @@ class TelegramMediaGate:
             if hasattr(session_cls, "_unpatched_invoke"):
                 session_cls.invoke = session_cls._unpatched_invoke
                 delattr(session_cls, "_unpatched_invoke")
+
+        clients_to_unpatch = []
+        for mod_name in ("pyrogram.client", "pyrogram", "wzgram.client", "wzgram"):
+            try:
+                mod_obj = __import__(mod_name, fromlist=["Client"])
+                c_cls = getattr(mod_obj, "Client", None)
+                if c_cls is not None and c_cls not in clients_to_unpatch:
+                    clients_to_unpatch.append(c_cls)
+            except (ImportError, AttributeError):
+                pass
+
+        for client_cls in clients_to_unpatch:
+            if hasattr(client_cls, "_unpatched_reap_media_sessions"):
+                client_cls.reap_media_sessions = client_cls._unpatched_reap_media_sessions
+                delattr(client_cls, "_unpatched_reap_media_sessions")
 
         self._interceptor_installed = False
 

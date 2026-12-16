@@ -652,14 +652,19 @@ def _replace_ffmpeg_output_path(cmd: Any, old_out: str, new_out: str) -> Any:
     return tokens if is_list else " ".join(shlex.quote(t) for t in tokens)
 
 
-def ensure_compatible_output_container(cmd: Any, out_path: str) -> tuple[Any, str, Optional[str]]:
-    """Switch incompatible containers (.mov/.avi/.flv/.wmv/.3gp) to .mkv when encoding libopus or copying subs."""
+def ensure_compatible_output_container(
+    cmd: Any,
+    out_path: str,
+    *,
+    src_meta: Optional[dict[str, Any]] = None,
+) -> tuple[Any, str, Optional[str]]:
+    """Switch incompatible containers (.mov/.avi/.flv/.wmv/.3gp, or .mp4 w/ copied opus) to .mkv."""
     if not cmd or not out_path:
         return cmd, out_path, None
 
     stem, raw_ext = os.path.splitext(str(out_path))
     ext_low = raw_ext.lower()
-    if ext_low not in INCOMPATIBLE_OPUS_SUB_EXTS:
+    if ext_low not in INCOMPATIBLE_OPUS_SUB_EXTS and ext_low != ".mp4":
         return cmd, out_path, None
 
     from bot.workers.encoders.encode import _cmd_tokens
@@ -676,6 +681,9 @@ def ensure_compatible_output_container(cmd: Any, out_path: str) -> tuple[Any, st
     scan = tokens[last_in_end:] if last_in_end < len(tokens) else tokens
     uses_libopus = False
     uses_sub_copy = False
+    global_acodec_copy = False
+    per_acodec_overrides: dict[int, str] = {}
+
     for idx, tok in enumerate(scan):
         low = str(tok).strip().lower()
         nxt = str(scan[idx + 1]).strip().lower() if idx + 1 < len(scan) else ""
@@ -685,12 +693,43 @@ def ensure_compatible_output_container(cmd: Any, out_path: str) -> tuple[Any, st
             uses_libopus = True
         elif any(low.startswith(p) and low.split("=", 1)[-1] in ("libopus", "opus") for p in ("-c:a=", "-codec:a=", "-acodec=")):
             uses_libopus = True
+
+        if low in ("-c:a", "-codec:a", "-acodec") and nxt:
+            global_acodec_copy = nxt == "copy"
+        elif low in ("-c", "-codec") and nxt == "copy":
+            global_acodec_copy = True
+        elif (low.startswith("-c:a:") or low.startswith("-codec:a:")) and nxt:
+            try:
+                per_acodec_overrides[int(low.rsplit(":", 1)[-1])] = nxt
+            except ValueError:
+                pass
+        elif any(low.startswith(p) and low.split("=", 1)[-1] == "copy" for p in ("-c:a=", "-codec:a=", "-acodec=")):
+            global_acodec_copy = True
+
         if (low in ("-c:s", "-codec:s", "-scodec") or low.startswith(("-c:s:", "-codec:s:"))) and nxt == "copy":
             uses_sub_copy = True
         elif any(low.startswith(p) and low.split("=", 1)[-1] == "copy" for p in ("-c:s=", "-codec:s=", "-scodec=")):
             uses_sub_copy = True
 
-    if not uses_libopus and not uses_sub_copy:
+    uses_opus_copy = False
+    if isinstance(src_meta, dict) and (global_acodec_copy or any(v == "copy" for v in per_acodec_overrides.values())):
+        from bot.utils.audio_utils import _norm_audio_codec_name, _resolve_mapped_audio_streams
+
+        mapped = _resolve_mapped_audio_streams(tokens, src_meta)
+        for rel_i, st in enumerate(mapped):
+            src_c = _norm_audio_codec_name(st.get("codec") or st.get("codec_name") or "")
+            if src_c != "opus":
+                continue
+            eff_c = per_acodec_overrides.get(rel_i)
+            if eff_c == "copy" or (eff_c is None and global_acodec_copy):
+                uses_opus_copy = True
+                break
+
+    incompatible = (
+        (ext_low in INCOMPATIBLE_OPUS_SUB_EXTS and (uses_libopus or uses_sub_copy or uses_opus_copy))
+        or (ext_low == ".mp4" and uses_opus_copy)
+    )
+    if not incompatible:
         return cmd, out_path, None
 
     new_out = f"{stem}.mkv"

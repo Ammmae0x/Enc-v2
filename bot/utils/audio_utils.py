@@ -66,12 +66,31 @@ def _parse_finite_float(val: Any) -> Optional[float]:
     return num
 
 
+def _parse_norm_target_lufs(raw: Any) -> Optional[float]:
+    """Parse numeric LUFS target (e.g. `-14`, `-16.0`, `-14lufs`) in [-36.0, -5.0]."""
+    if isinstance(raw, bool):
+        return None
+    s = str(raw or "").strip().lower()
+    if s.endswith("lufs"):
+        s = s[:-4].strip()
+    elif s.endswith("db"):
+        s = s[:-2].strip()
+    if not s or not s.startswith("-"):
+        return None
+    val = _parse_finite_float(s)
+    if val is None or val < -36.0 or val > -5.0:
+        return None
+    return round(val, 2)
+
+
 def parse_norm_flag(value: Any) -> Optional[dict[str, Any]]:
     """Normalize per-job `-norm` metadata/flag value into a config dict or None.
 
     - `True` / `"on"` / `"auto"`: enable 2-pass loudnorm, skipping when `-c:a copy`.
     - `"aac"` / `"opus"` / `"libopus"` / `"force"`: enable 2-pass loudnorm and
       force stereo AAC/Opus re-encode if template specifies `-c:a copy`.
+    - Numeric target LUFS in `[-36, -5]` (e.g. `"-14"`, `"-16lufs"`): enable
+      2-pass loudnorm targeting that integrated loudness (`target_i`).
     - `False` / `None` / `"off"`: disabled.
     """
     if value is None or value is False:
@@ -83,12 +102,17 @@ def parse_norm_flag(value: Any) -> Optional[dict[str, Any]]:
             return None
         codec_key = str(value.get("codec") or "aac").strip().lower()
         codec_name, def_br = _CODEC_ALIASES.get(codec_key, ("aac", "192k"))
-        return {
+        out: dict[str, Any] = {
             "enabled": True,
             "force_reencode_audio": bool(value.get("force_reencode_audio", False)),
             "codec": codec_name,
             "bitrate": str(value.get("bitrate") or def_br or "192k"),
         }
+        if value.get("target_i") is not None:
+            ti = _parse_finite_float(value.get("target_i"))
+            if ti is not None and -36.0 <= ti <= -5.0:
+                out["target_i"] = round(ti, 2)
+        return out
     key = str(value).strip().lower()
     if not key or key in ("0", "false", "off", "no", "none"):
         return None
@@ -100,8 +124,17 @@ def parse_norm_flag(value: Any) -> Optional[dict[str, Any]]:
             "codec": codec or "aac",
             "bitrate": br or "192k",
         }
+    target_i = _parse_norm_target_lufs(key)
+    if target_i is not None:
+        return {
+            "enabled": True,
+            "force_reencode_audio": False,
+            "codec": "aac",
+            "bitrate": "192k",
+            "target_i": target_i,
+        }
     raise ValueError(
-        f"Invalid -norm mode {value!r}. Use -norm, -norm aac, or -norm opus."
+        f"Invalid -norm mode {value!r}. Use -norm, -norm aac, -norm opus, or LUFS target (-14)."
     )
 
 
@@ -738,3 +771,334 @@ def format_loudness_report_html(
         f"(linear 2-pass)\n"
         f"• <b>Audio:</b> <code>{html_escape(codec_lbl)}</code> | <b>Video:</b> <code>Copy</code>{sz_bit}"
     )
+
+
+# ======================================================================
+# Smart Audio Passthrough & Multi-Channel Surround Policy (`smart_audio`)
+# ======================================================================
+
+VALID_SMART_AUDIO_POLICIES = ("off", "copy_compact", "copy_and_surround")
+_COMPACT_AUDIO_CODECS = frozenset({"opus", "libopus", "aac", "mp4a"})
+_COMPACT_AUDIO_MAX_BPS = 144_000
+_OPUS_FAMILY_CODECS = frozenset({"libopus", "opus"})
+
+
+def normalize_smart_audio_policy(value: Any) -> str:
+    """Normalize `smart_audio_policy` setting into `off`, `copy_compact`, or `copy_and_surround`."""
+    if value is None or value is False:
+        return "off"
+    if value is True:
+        return "copy_and_surround"
+    low = str(value).strip().lower()
+    if low in ("", "0", "false", "off", "no", "none"):
+        return "off"
+    if low in ("copy_compact", "copy", "compact", "passthrough", "smart"):
+        return "copy_compact"
+    if low in ("copy_and_surround", "surround", "on", "1", "true", "full", "all"):
+        return "copy_and_surround"
+    return "off"
+
+
+def parse_smart_audio_flag(value: Any) -> Optional[str]:
+    """Strictly parse per-job `-sa` CLI flag (`off`, `copy`, `surround`)."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "copy_and_surround" if value else "off"
+    low = str(value).strip().lower()
+    if not low:
+        return None
+    if low in ("off", "0", "false", "no", "none"):
+        return "off"
+    if low in ("copy", "compact", "copy_compact", "passthrough"):
+        return "copy_compact"
+    if low in ("surround", "copy_and_surround", "on", "full"):
+        return "copy_and_surround"
+    raise ValueError(
+        f"Invalid -sa mode {value!r}. Use -sa off, -sa copy, or -sa surround."
+    )
+
+
+def _norm_audio_codec_name(raw: Any) -> str:
+    low = str(raw or "").strip().lower()
+    if low in ("libopus", "opus"):
+        return "opus"
+    if low in ("mp4a", "aac"):
+        return "aac"
+    return low
+
+
+def _extract_audio_stream_bps(stream: dict[str, Any]) -> float:
+    """Extract stream bitrate in bps from `bit_rate` or container `tags['BPS*']`."""
+    for key in ("bit_rate", "bitrate_bps"):
+        v = _parse_finite_float(stream.get(key))
+        if v is not None and v > 0:
+            return v
+    tags = stream.get("tags")
+    if isinstance(tags, dict):
+        for tk, tv in tags.items():
+            if str(tk or "").strip().upper() == "BPS" or str(tk or "").strip().upper().startswith("BPS-"):
+                v = _parse_finite_float(tv)
+                if v is not None and v > 0:
+                    return v
+    return 0.0
+
+
+def _resolve_mapped_audio_streams(
+    tokens: list[str],
+    profile: Optional[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Determine which input audio streams are mapped into the output in order."""
+    if not isinstance(profile, dict):
+        return []
+    raw_streams = profile.get("audio_streams") or profile.get("audio_tracks") or []
+    streams = [s for s in raw_streams if isinstance(s, dict)]
+    if not streams:
+        return []
+
+    by_abs: dict[int, dict[str, Any]] = {}
+    for pos, st in enumerate(streams):
+        abs_i = st.get("index")
+        if abs_i is not None and not isinstance(abs_i, bool):
+            try:
+                by_abs[int(abs_i)] = st
+                continue
+            except (TypeError, ValueError):
+                pass
+        by_abs[pos] = st
+
+    map_specs: list[str] = []
+    for idx, tok in enumerate(tokens):
+        low = str(tok).strip().lower()
+        if low == "-map" and idx + 1 < len(tokens):
+            map_specs.append(str(tokens[idx + 1]).strip())
+
+    if not map_specs:
+        return streams[:1]
+
+    selected: list[dict[str, Any]] = []
+    for spec in map_specs:
+        clean = spec.rstrip("?").strip()
+        low = clean.lower()
+        if low.startswith("-0:a"):
+            selected.clear()
+            continue
+        if low == "0" or low == "0:a":
+            selected.extend(streams)
+            continue
+        m_rel = re.fullmatch(r"0:a:(\d+)", low)
+        if m_rel:
+            r_idx = int(m_rel.group(1))
+            if 0 <= r_idx < len(streams):
+                selected.append(streams[r_idx])
+            continue
+        m_abs = re.fullmatch(r"0:(\d+)", low)
+        if m_abs:
+            a_idx = int(m_abs.group(1))
+            if a_idx in by_abs:
+                selected.append(by_abs[a_idx])
+    return selected
+
+
+def apply_smart_audio_policy(
+    cmd: Any,
+    profile: Optional[dict[str, Any]],
+    policy: str = "off",
+    *,
+    norm_active: bool = False,
+) -> tuple[Any, Optional[str]]:
+    """Rewrite mapped audio streams before encode (`~0 MB` RAM) according to `smart_audio_policy`.
+
+    - `copy_compact`: stream-copy compact stereo `opus`/`aac` tracks (`<= 144 kbps`) when
+      normalization and audio filters are inactive.
+    - `copy_and_surround`: also handles multi-channel (`channels > 2`) tracks by keeping
+      explicit stereo `-ac:a:<rel> 2` downmix when template targets stereo, or injecting
+      `-b:a:<rel> 224k` (and `-mapping_family:a:<rel> 1` for Opus) when surround is kept.
+    """
+    eff_policy = normalize_smart_audio_policy(policy)
+    if eff_policy == "off" or norm_active or not cmd or not isinstance(profile, dict):
+        return cmd, None
+
+    from bot.workers.encoders.encode import (
+        _cmd_tokens,
+        _find_ffmpeg_output_pos,
+        _find_ffmpeg_token_index,
+        _has_unquoted_shell_ops,
+    )
+
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd, None
+
+    tokens = list(_cmd_tokens(cmd))
+    ff_idx = _find_ffmpeg_token_index(tokens)
+    if not tokens or ff_idx is None:
+        return cmd, None
+
+    state = _detect_audio_cmd_state(tokens)
+    if state["has_an"] or state["af_idx"] is not None:
+        return cmd, None
+
+    audio_streams = profile.get("audio_streams") or profile.get("audio_tracks") or []
+    aud_abs_indices = [
+        int(st["index"])
+        for st in audio_streams
+        if isinstance(st, dict) and st.get("index") is not None and not isinstance(st.get("index"), bool)
+    ]
+    if state["fc_idx"] is not None and state["fc_idx"] + 1 < len(tokens):
+        fc_val = str(tokens[state["fc_idx"] + 1])
+        if _find_audio_fc_pad(fc_val, audio_stream_indices=aud_abs_indices) is not None:
+            return cmd, None
+
+    mapped = _resolve_mapped_audio_streams(tokens, profile)
+    if not mapped:
+        return cmd, None
+
+    # Parse per-stream & global audio flags already on `tokens`
+    global_acodec = ""
+    global_ac_val: Optional[int] = None
+    global_mapping_family = False
+    per_codec: dict[int, str] = {}
+    per_ba: set[int] = set()
+    per_ac: dict[int, int] = {}
+    per_mf: set[int] = set()
+
+    for idx in range(ff_idx + 1, len(tokens)):
+        low = str(tokens[idx]).strip().lower()
+        nxt = str(tokens[idx + 1]).strip().lower() if idx + 1 < len(tokens) else ""
+        if low in ("-c:a", "-codec:a", "-acodec") and nxt:
+            global_acodec = nxt
+        elif low in ("-c", "-codec") and nxt and not global_acodec:
+            global_acodec = nxt
+        elif (low.startswith("-c:a:") or low.startswith("-codec:a:")) and nxt:
+            try:
+                per_codec[int(low.rsplit(":", 1)[-1])] = nxt
+            except ValueError:
+                pass
+        elif low == "-ac" and nxt:
+            try:
+                global_ac_val = int(nxt)
+            except ValueError:
+                pass
+        elif low.startswith("-ac:a:") and nxt:
+            try:
+                per_ac[int(low.rsplit(":", 1)[-1])] = int(nxt)
+            except ValueError:
+                pass
+        elif low.startswith("-b:a:") and nxt:
+            try:
+                per_ba.add(int(low.rsplit(":", 1)[-1]))
+            except ValueError:
+                pass
+        elif low == "-mapping_family" and nxt:
+            global_mapping_family = True
+        elif low.startswith("-mapping_family:a:") and nxt:
+            try:
+                per_mf.add(int(low.rsplit(":", 1)[-1]))
+            except ValueError:
+                pass
+
+    copied_rel: list[int] = []
+    downmix_rel: list[int] = []
+    surround_rel: list[tuple[int, bool]] = []  # (rel_idx, needs_opus_mf)
+
+    for rel_i, st in enumerate(mapped):
+        eff_out_codec = (per_codec.get(rel_i) or global_acodec or "").lower()
+        if eff_out_codec == "copy":
+            continue
+
+        src_codec = _norm_audio_codec_name(st.get("codec") or st.get("codec_name") or "")
+        try:
+            channels = int(st.get("channels") or 0)
+        except (TypeError, ValueError):
+            channels = 0
+        bps = _extract_audio_stream_bps(st)
+
+        if (
+            rel_i not in per_codec
+            and src_codec in _COMPACT_AUDIO_CODECS
+            and 1 <= channels <= 2
+            and 0 < bps <= _COMPACT_AUDIO_MAX_BPS
+        ):
+            copied_rel.append(rel_i)
+            continue
+
+        if eff_policy == "copy_and_surround" and channels > 2:
+            target_ac = per_ac.get(rel_i, global_ac_val)
+            if target_ac is not None and target_ac <= 2:
+                if rel_i not in per_ac:
+                    downmix_rel.append(rel_i)
+            else:
+                needs_mf = (
+                    eff_out_codec in _OPUS_FAMILY_CODECS
+                    and not global_mapping_family
+                    and rel_i not in per_mf
+                )
+                if rel_i not in per_ba or needs_mf:
+                    surround_rel.append((rel_i, needs_mf))
+
+    if not copied_rel and not downmix_rel and not surround_rel:
+        return cmd, None
+
+    all_mapped_copied = (
+        len(copied_rel) == len(mapped)
+        and not downmix_rel
+        and not surround_rel
+        and not per_codec
+    )
+
+    out_pos = _find_ffmpeg_output_pos(tokens)
+    note_parts: list[str] = []
+
+    if all_mapped_copied:
+        # Cleanly rewrite global audio options -> `-c:a copy` so no dangling `-b:a`/`-ac` remain
+        rebuilt: list[str] = []
+        replaced_ca = False
+        idx = 0
+        while idx < len(tokens):
+            low = str(tokens[idx]).strip().lower()
+            has_next = idx + 1 < len(tokens)
+            if idx < out_pos and low in ("-c:a", "-codec:a", "-acodec") and has_next:
+                if not replaced_ca:
+                    rebuilt.extend([tokens[idx], "copy"])
+                    replaced_ca = True
+                idx += 2
+                continue
+            if idx < out_pos and low in ("-b:a", "-ab", "-ac", "-ar", "-mapping_family") and has_next:
+                idx += 2
+                continue
+            if idx == out_pos and not replaced_ca:
+                rebuilt.extend(["-c:a", "copy"])
+                replaced_ca = True
+            rebuilt.append(tokens[idx])
+            idx += 1
+        if not replaced_ca:
+            rebuilt.extend(["-c:a", "copy"])
+        tokens = rebuilt
+        codecs_lbl = "+".join(
+            sorted({_norm_audio_codec_name(s.get("codec") or s.get("codec_name") or "") for s in mapped})
+        )
+        note_parts.append(f"copy({codecs_lbl or 'compact'})")
+    else:
+        inject_args: list[str] = []
+        for rel_i in copied_rel:
+            inject_args.extend([f"-c:a:{rel_i}", "copy"])
+        for rel_i in downmix_rel:
+            inject_args.extend([f"-ac:a:{rel_i}", "2"])
+        for rel_i, needs_mf in surround_rel:
+            if rel_i not in per_ba:
+                inject_args.extend([f"-b:a:{rel_i}", "224k"])
+            if needs_mf:
+                inject_args.extend([f"-mapping_family:a:{rel_i}", "1"])
+        tokens = tokens[:out_pos] + inject_args + tokens[out_pos:]
+        if copied_rel:
+            note_parts.append(f"copy:{','.join(str(i) for i in copied_rel)}")
+        if downmix_rel:
+            note_parts.append(f"downmix2ch:{','.join(str(i) for i in downmix_rel)}")
+        if surround_rel:
+            note_parts.append(f"surround224k:{','.join(str(i) for i, _ in surround_rel)}")
+
+    summary = ", ".join(note_parts)
+    LOGS.info(f"[smart_audio] ({eff_policy}) applied: {summary}")
+    out_cmd = tokens if is_list else " ".join(shlex.quote(str(t)) for t in tokens)
+    return out_cmd, f"Audio: {summary}"

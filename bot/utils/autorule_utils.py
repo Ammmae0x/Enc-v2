@@ -12,11 +12,13 @@ import time
 from typing import Any, Iterable, Optional
 
 from bot import LOGS
+from bot.utils.audio_utils import parse_norm_flag
 from bot.utils.bot_utils import atomic_write_text, hbs
 from bot.utils.preset_utils import normalize_preset_name
+from bot.utils.sub_utils import _canon_lang
 from bot.utils.target_size import parse_target_size_spec
 from bot.utils.ui_utils import html_escape
-from bot.utils.video_filters import VALID_HDR_MODES
+from bot.utils.video_filters import VALID_HDR_MODES, is_hdr_profile
 
 AUTORULES_FILE = ".autorules.json"
 _autorules_lock = threading.RLock()
@@ -73,6 +75,57 @@ _DUR_PART_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours|m|min|mins|mi
 _SIZE_MATCHER_RE = re.compile(r"^size\s*(>=|<=|==|=|>|<)\s*(.+)$", re.IGNORECASE)
 _HEIGHT_MATCHER_RE = re.compile(r"^height\s*(>=|<=|==|=|>|<)\s*(\d+)\s*p?$", re.IGNORECASE)
 _DUR_MATCHER_RE = re.compile(r"^(?:dur|duration)\s*(>=|<=|==|=|>|<)\s*(.+)$", re.IGNORECASE)
+_KBPS_MATCHER_RE = re.compile(r"^(?:kbps|bitrate)\s*(>=|<=|==|=|>|<)\s*(\d+(?:\.\d+)?)\s*(?:kbps|k)?$", re.IGNORECASE)
+_FPS_MATCHER_RE = re.compile(r"^fps\s*(>=|<=|==|=|>|<)\s*(\d+(?:\.\d+)?)\s*(?:fps)?$", re.IGNORECASE)
+_CHANNELS_MATCHER_RE = re.compile(r"^(?:channels|ch)\s*(>=|<=|==|=|>|<)\s*(\d+)$", re.IGNORECASE)
+_CODEC_TOKEN_RE = re.compile(r"^[a-z0-9_+-]{1,24}$")
+_LANG_TOKEN_RE = re.compile(r"^[a-z]{2,12}$")
+
+_CODEC_ALIASES: dict[str, str] = {
+    "h265": "hevc",
+    "x265": "hevc",
+    "hev1": "hevc",
+    "hvc1": "hevc",
+    "hevc": "hevc",
+    "h264": "h264",
+    "x264": "h264",
+    "avc": "h264",
+    "avc1": "h264",
+    "av01": "av1",
+    "libsvtav1": "av1",
+    "svtav1": "av1",
+    "libaom-av1": "av1",
+    "av1": "av1",
+    "vp09": "vp9",
+    "libvpx-vp9": "vp9",
+    "vp9": "vp9",
+    "libopus": "opus",
+    "opus": "opus",
+    "mp4a": "aac",
+    "libfdk_aac": "aac",
+    "aac": "aac",
+    "libmp3lame": "mp3",
+    "mp3": "mp3",
+    "libvorbis": "vorbis",
+    "vorbis": "vorbis",
+}
+
+
+def _norm_codec_token(raw: Any) -> str:
+    low = str(raw or "").strip().lower()
+    if not low:
+        return ""
+    return _CODEC_ALIASES.get(low, low)
+
+
+def _norm_lang_token(raw: Any) -> str:
+    return _canon_lang(str(raw or "").strip())
+
+
+def _fmt_clean_num(val: float) -> str:
+    if abs(val - round(val)) < 1e-9:
+        return str(int(round(val)))
+    return f"{val:.3f}".rstrip("0").rstrip(".")
 
 
 def parse_size_bytes(spec: Any) -> int:
@@ -299,9 +352,76 @@ def parse_autorule_spec(spec: str) -> dict[str, Any]:
             matchers.setdefault("dur", []).append({"op": op, "seconds": dur_s, "raw": raw_dur})
             continue
 
+        m_k = _KBPS_MATCHER_RE.match(tok)
+        if m_k:
+            op = _norm_op(m_k.group(1))
+            raw_k = m_k.group(2).strip()
+            k_val = float(raw_k)
+            if not math.isfinite(k_val) or k_val <= 0:
+                raise ValueError(f"Bitrate kbps must be positive in `{tok}`.")
+            matchers.setdefault("kbps", []).append({"op": op, "value": k_val, "raw": _fmt_clean_num(k_val)})
+            continue
+
+        m_fps = _FPS_MATCHER_RE.match(tok)
+        if m_fps:
+            op = _norm_op(m_fps.group(1))
+            raw_f = m_fps.group(2).strip()
+            f_val = float(raw_f)
+            if not math.isfinite(f_val) or f_val <= 0:
+                raise ValueError(f"FPS must be positive in `{tok}`.")
+            matchers.setdefault("fps", []).append({"op": op, "value": f_val, "raw": _fmt_clean_num(f_val)})
+            continue
+
+        m_ch = _CHANNELS_MATCHER_RE.match(tok)
+        if m_ch:
+            op = _norm_op(m_ch.group(1))
+            c_val = int(m_ch.group(2))
+            if c_val < 0 or c_val > 64:
+                raise ValueError(f"Channels out of range in `{tok}`.")
+            matchers.setdefault("channels", []).append({"op": op, "value": c_val, "raw": str(c_val)})
+            continue
+
+        if low.startswith(("vcodec:", "vcodec=", "acodec:", "acodec=")):
+            key_nm = "vcodec" if low.startswith("v") else "acodec"
+            raw_list = tok[7:].strip()
+            if not raw_list:
+                raise ValueError(f"`{key_nm}:` matcher requires at least one codec.")
+            vals = matchers.setdefault(key_nm, [])
+            for part in raw_list.split(","):
+                c = _norm_codec_token(part)
+                if not c or not _CODEC_TOKEN_RE.fullmatch(c):
+                    raise ValueError(f"Invalid codec {part!r} in `{tok}`.")
+                if c not in vals:
+                    vals.append(c)
+            if not vals:
+                raise ValueError(f"`{key_nm}:` matcher requires at least one codec.")
+            continue
+
+        if low.startswith(("hdr:", "hdr=")):
+            raw_hdr = tok[4:].strip()
+            matchers["hdr"] = _parse_bool_action(raw_hdr, "hdr")
+            continue
+
+        if low.startswith(("alang:", "alang=", "slang:", "slang=")):
+            key_nm = "alang" if low.startswith("a") else "slang"
+            raw_list = tok[6:].strip()
+            if not raw_list:
+                raise ValueError(f"`{key_nm}:` matcher requires at least one language code.")
+            vals = matchers.setdefault(key_nm, [])
+            for part in raw_list.split(","):
+                lg = _norm_lang_token(part)
+                if not lg or not _LANG_TOKEN_RE.fullmatch(lg):
+                    raise ValueError(f"Invalid language code {part!r} in `{tok}`.")
+                if lg not in vals:
+                    vals.append(lg)
+            if not vals:
+                raise ValueError(f"`{key_nm}:` matcher requires at least one language code.")
+            continue
+
         raise ValueError(
             f"Unknown or malformed matcher {tok!r}. Supported: chat:<id>, re:<regex>, "
-            "size>2.5G, height>=1080, dur>60m (or `*`)."
+            "size>2.5G, height>=1080, dur>60m, vcodec:hevc, acodec:opus, kbps>4500, "
+            "hdr:true, fps>50, channels>2, alang:jpn, slang:ara (or `*`)."
         )
 
     actions: dict[str, Any] = {}
@@ -335,9 +455,48 @@ def parse_autorule_spec(spec: str) -> dict[str, Any]:
                     f"Invalid tonemap mode {v!r}. Choose one of: {', '.join(VALID_HDR_MODES)}."
                 )
             actions["tonemap"] = v_low
+        elif k == "norm":
+            v_low = v.lower()
+            if v_low in ("0", "false", "off", "no", "none"):
+                actions["norm"] = False
+            elif v_low in ("1", "true", "on", "auto", "yes"):
+                actions["norm"] = True
+            else:
+                parsed_n = parse_norm_flag(v)
+                if parsed_n is None:
+                    actions["norm"] = False
+                elif parsed_n.get("target_i") is not None:
+                    actions["norm"] = _fmt_clean_num(float(parsed_n["target_i"]))
+                else:
+                    actions["norm"] = v_low
+        elif k == "hardsub":
+            v_low = v.lower()
+            if v_low in ("false", "off", "no", "none"):
+                actions["hardsub"] = False
+            elif len(v) > 32 or any(ch.isspace() for ch in v):
+                raise ValueError(f"Invalid hardsub selector {v!r}.")
+            else:
+                actions["hardsub"] = v_low if v.isalpha() else v
+        elif k in ("wm", "watermark"):
+            actions["wm"] = _parse_bool_action(v, "wm")
+        elif k in ("fchannel", "fwd"):
+            v_low = v.lower()
+            if v_low in ("0", "false", "off", "no", "none"):
+                actions["fchannel"] = 0
+            else:
+                try:
+                    actions["fchannel"] = int(v)
+                except ValueError as exc:
+                    raise ValueError(f"Invalid fchannel chat ID {v!r}.") from exc
+        elif k == "skip":
+            v_low = v.lower()
+            if v_low not in ("compact", "copy"):
+                raise ValueError(f"Invalid skip mode {v!r}. Use `compact` or `copy`.")
+            actions["skip"] = v_low
         else:
             raise ValueError(
-                f"Unknown action {k!r}. Supported: preset, target, spoiler, pri, autocrop, tonemap."
+                f"Unknown action {k!r}. Supported: preset, target, spoiler, pri, autocrop, "
+                "tonemap, norm, hardsub, wm, fchannel, skip."
             )
 
     if not actions:
@@ -375,31 +534,90 @@ def format_rule_summary(rule: dict[str, Any]) -> str:
     for cond in matchers.get("dur") or []:
         raw_lbl = cond.get("raw") or f"{int(cond.get('seconds', 0))}s"
         m_parts.append(f"dur{cond['op']}{raw_lbl}")
+    for key_nm in ("vcodec", "acodec", "alang", "slang"):
+        vals = matchers.get(key_nm) or []
+        if vals:
+            m_parts.append(f"{key_nm}:" + ",".join(str(v) for v in vals))
+    for cond in matchers.get("kbps") or []:
+        raw_lbl = cond.get("raw") or _fmt_clean_num(float(cond.get("value", 0)))
+        m_parts.append(f"kbps{cond['op']}{raw_lbl}")
+    if "hdr" in matchers and isinstance(matchers.get("hdr"), bool):
+        m_parts.append(f"hdr:{'true' if matchers['hdr'] else 'false'}")
+    for cond in matchers.get("fps") or []:
+        raw_lbl = cond.get("raw") or _fmt_clean_num(float(cond.get("value", 0)))
+        m_parts.append(f"fps{cond['op']}{raw_lbl}")
+    for cond in matchers.get("channels") or []:
+        m_parts.append(f"channels{cond['op']}{cond['value']}")
 
     if not m_parts:
         m_parts.append("*")
 
     a_parts: list[str] = []
-    for k in ("preset", "target", "spoiler", "pri", "autocrop", "tonemap"):
+    for k in (
+        "preset",
+        "target",
+        "spoiler",
+        "pri",
+        "autocrop",
+        "tonemap",
+        "norm",
+        "hardsub",
+        "wm",
+        "fchannel",
+        "skip",
+    ):
         if k not in actions:
             continue
         v = actions[k]
-        if k in ("spoiler", "autocrop"):
+        if isinstance(v, bool):
             a_parts.append(f"{k}={'on' if v else 'off'}")
+        elif k == "fchannel" and int(v) == 0:
+            a_parts.append("fchannel=off")
         else:
             a_parts.append(f"{k}={v}")
 
     return f"{' '.join(m_parts)} -> {' '.join(a_parts)}"
 
 
+_PROBE_MATCHER_KEYS = (
+    "height",
+    "dur",
+    "vcodec",
+    "acodec",
+    "kbps",
+    "hdr",
+    "fps",
+    "channels",
+    "alang",
+    "slang",
+)
+
+
 def rule_has_probe_matchers(rule: dict[str, Any]) -> bool:
-    """Return True if rule depends on post-probe ffprobe fields (`height` or `dur`)."""
+    """Return True if rule depends on post-probe ffprobe fields."""
     matchers = rule.get("matchers") if isinstance(rule.get("matchers"), dict) else {}
-    return bool((matchers.get("height") or []) or (matchers.get("dur") or []))
+    return any(
+        (matchers.get(k) is not None and matchers.get(k) != [])
+        for k in _PROBE_MATCHER_KEYS
+    )
 
 
-_VALID_MATCHER_KEYS = frozenset({"chat", "re", "size", "height", "dur"})
-_VALID_ACTION_KEYS = frozenset({"preset", "target", "spoiler", "pri", "autocrop", "tonemap"})
+_VALID_MATCHER_KEYS = frozenset({"chat", "re", "size", *_PROBE_MATCHER_KEYS})
+_VALID_ACTION_KEYS = frozenset(
+    {
+        "preset",
+        "target",
+        "spoiler",
+        "pri",
+        "autocrop",
+        "tonemap",
+        "norm",
+        "hardsub",
+        "wm",
+        "fchannel",
+        "skip",
+    }
+)
 
 
 def _normalize_loaded_rule(entry: Any) -> Optional[dict[str, Any]]:
@@ -501,6 +719,78 @@ def _normalize_loaded_rule(entry: Any) -> Optional[dict[str, Any]]:
                 if d_conds:
                     norm_m["dur"] = d_conds
 
+            for c_key in ("vcodec", "acodec"):
+                if c_key in raw_m and raw_m[c_key] is not None:
+                    if not isinstance(raw_m[c_key], list):
+                        return None
+                    clist: list[str] = []
+                    for cv in raw_m[c_key]:
+                        cn = _norm_codec_token(cv)
+                        if not cn or not _CODEC_TOKEN_RE.fullmatch(cn):
+                            return None
+                        if cn not in clist:
+                            clist.append(cn)
+                    if clist:
+                        norm_m[c_key] = clist
+
+            for f_key in ("kbps", "fps"):
+                if f_key in raw_m and raw_m[f_key] is not None:
+                    if not isinstance(raw_m[f_key], list):
+                        return None
+                    f_conds: list[dict[str, Any]] = []
+                    for c in raw_m[f_key]:
+                        if not isinstance(c, dict):
+                            return None
+                        op = _norm_op(str(c.get("op") or ""))
+                        fval = c.get("value")
+                        if (
+                            op not in VALID_OPS
+                            or isinstance(fval, bool)
+                            or not isinstance(fval, (int, float))
+                            or not math.isfinite(fval)
+                            or fval <= 0
+                        ):
+                            return None
+                        f_conds.append(
+                            {"op": op, "value": float(fval), "raw": str(c.get("raw") or _fmt_clean_num(float(fval)))}
+                        )
+                    if f_conds:
+                        norm_m[f_key] = f_conds
+
+            if "hdr" in raw_m and raw_m["hdr"] is not None:
+                if not isinstance(raw_m["hdr"], bool):
+                    return None
+                norm_m["hdr"] = raw_m["hdr"]
+
+            if "channels" in raw_m and raw_m["channels"] is not None:
+                if not isinstance(raw_m["channels"], list):
+                    return None
+                c_conds: list[dict[str, Any]] = []
+                for c in raw_m["channels"]:
+                    if not isinstance(c, dict):
+                        return None
+                    op = _norm_op(str(c.get("op") or ""))
+                    cval = c.get("value")
+                    if op not in VALID_OPS or isinstance(cval, bool) or not isinstance(cval, int) or cval < 0 or cval > 64:
+                        return None
+                    c_conds.append({"op": op, "value": cval, "raw": str(c.get("raw") if c.get("raw") is not None else cval)})
+                if c_conds:
+                    norm_m["channels"] = c_conds
+
+            for l_key in ("alang", "slang"):
+                if l_key in raw_m and raw_m[l_key] is not None:
+                    if not isinstance(raw_m[l_key], list):
+                        return None
+                    llist: list[str] = []
+                    for lv in raw_m[l_key]:
+                        ln = _norm_lang_token(lv)
+                        if not ln or not _LANG_TOKEN_RE.fullmatch(ln):
+                            return None
+                        if ln not in llist:
+                            llist.append(ln)
+                    if llist:
+                        norm_m[l_key] = llist
+
             norm_a: dict[str, Any] = {}
             for ak, av in raw_a.items():
                 if ak not in _VALID_ACTION_KEYS:
@@ -511,7 +801,7 @@ def _normalize_loaded_rule(entry: Any) -> Optional[dict[str, Any]]:
                     av_s = str(av or "").strip()
                     parse_target_size_spec(av_s)
                     norm_a["target"] = "tg2g" if av_s.lower() in ("tg2g", "tg", "telegram", "2g_tg") else av_s
-                elif ak in ("spoiler", "autocrop"):
+                elif ak in ("spoiler", "autocrop", "wm"):
                     if not isinstance(av, bool):
                         return None
                     norm_a[ak] = av
@@ -525,6 +815,37 @@ def _normalize_loaded_rule(entry: Any) -> Optional[dict[str, Any]]:
                     if t_low not in VALID_HDR_MODES:
                         return None
                     norm_a["tonemap"] = t_low
+                elif ak == "norm":
+                    if isinstance(av, bool):
+                        norm_a["norm"] = av
+                    else:
+                        n_s = str(av or "").strip().lower()
+                        parsed_n = parse_norm_flag(n_s)
+                        if parsed_n is None:
+                            norm_a["norm"] = False
+                        elif parsed_n.get("target_i") is not None:
+                            norm_a["norm"] = _fmt_clean_num(float(parsed_n["target_i"]))
+                        else:
+                            norm_a["norm"] = n_s
+                elif ak == "hardsub":
+                    if av is False:
+                        norm_a["hardsub"] = False
+                    elif isinstance(av, bool):
+                        return None
+                    else:
+                        h_s = str(av or "").strip()
+                        if not h_s or len(h_s) > 32 or any(ch.isspace() for ch in h_s):
+                            return None
+                        norm_a["hardsub"] = h_s.lower() if h_s.isalpha() else h_s
+                elif ak == "fchannel":
+                    if isinstance(av, bool):
+                        return None
+                    norm_a["fchannel"] = int(av)
+                elif ak == "skip":
+                    sk_low = str(av or "").strip().lower()
+                    if sk_low not in ("compact", "copy"):
+                        return None
+                    norm_a["skip"] = sk_low
 
             if not norm_a:
                 return None
@@ -691,11 +1012,90 @@ def _matches_enqueue_conditions(matchers: dict[str, Any], ctx: dict[str, Any]) -
     return True
 
 
-def _matches_probe_conditions(matchers: dict[str, Any], ctx: dict[str, Any]) -> tuple[bool, bool]:
-    """Evaluate `height` and `dur` matchers.
+def extract_profile_autorule_fields(profile: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """Extract normalized post-probe matcher context fields from a cached `MediaProfile` dict."""
+    if not isinstance(profile, dict):
+        return {}
+    audio_streams = profile.get("audio_streams") or profile.get("audio_tracks") or []
+    sub_streams = profile.get("subtitle_streams") or profile.get("subtitle_tracks") or []
 
-    Returns `(matched, missing_probe_data)`.
+    vcodec = _norm_codec_token(profile.get("vcodec") or "")
+    if not vcodec:
+        v_streams = profile.get("video_streams") or []
+        if isinstance(v_streams, list) and v_streams and isinstance(v_streams[0], dict):
+            vcodec = _norm_codec_token(v_streams[0].get("codec_name") or v_streams[0].get("codec") or "")
+
+    acodecs: list[str] = []
+    channels_list: list[int] = []
+    alangs: list[str] = []
+    for ast in audio_streams:
+        if not isinstance(ast, dict):
+            continue
+        cn = _norm_codec_token(ast.get("codec") or ast.get("codec_name") or "")
+        if cn and cn not in acodecs:
+            acodecs.append(cn)
+        ch = ast.get("channels")
+        if ch is not None and not isinstance(ch, bool):
+            try:
+                channels_list.append(int(ch))
+            except (TypeError, ValueError):
+                pass
+        a_tags = ast.get("tags") if isinstance(ast.get("tags"), dict) else {}
+        raw_alang = ast.get("language") or a_tags.get("language") or a_tags.get("LANGUAGE")
+        lg = _norm_lang_token(raw_alang)
+        if lg and lg not in alangs:
+            alangs.append(lg)
+
+    slangs: list[str] = []
+    for sst in sub_streams:
+        if not isinstance(sst, dict):
+            continue
+        s_tags = sst.get("tags") if isinstance(sst.get("tags"), dict) else {}
+        raw_slang = sst.get("language") or s_tags.get("language") or s_tags.get("LANGUAGE")
+        lg = _norm_lang_token(raw_slang)
+        if lg and lg not in slangs:
+            slangs.append(lg)
+
+    raw_bps = profile.get("bitrate_bps") or profile.get("vbitrate_bps") or 0
+    try:
+        kbps = round(float(raw_bps) / 1000.0, 3) if float(raw_bps) > 0 else 0.0
+    except (TypeError, ValueError):
+        kbps = 0.0
+
+    try:
+        fps_val = float(profile.get("fps") or 0.0)
+    except (TypeError, ValueError):
+        fps_val = 0.0
+
+    fields: dict[str, Any] = {
+        "probed": True,
+        "vcodec": vcodec,
+        "acodecs": acodecs,
+        "kbps": kbps,
+        "hdr": bool(is_hdr_profile(profile)),
+        "fps": fps_val,
+        "channels_list": channels_list,
+        "alangs": alangs,
+        "slangs": slangs,
+    }
+    if int(profile.get("height") or 0) > 0:
+        fields["height"] = int(profile["height"])
+    if float(profile.get("duration") or 0.0) > 0:
+        fields["duration"] = float(profile["duration"])
+    if int(profile.get("size_bytes") or 0) > 0:
+        fields["size_bytes"] = int(profile["size_bytes"])
+    return fields
+
+
+def _matches_probe_conditions(matchers: dict[str, Any], ctx: dict[str, Any]) -> tuple[bool, list[str]]:
+    """Evaluate post-probe matchers against `ctx`.
+
+    Returns `(matched, missing_fields)` where `missing_fields` lists probe keys
+    needed by the rule that are absent from `ctx`.
     """
+    missing: list[str] = []
+    probed = bool(ctx.get("probed"))
+
     h_conds = matchers.get("height") or []
     if h_conds:
         raw_h = ctx.get("height")
@@ -704,10 +1104,11 @@ def _matches_probe_conditions(matchers: dict[str, Any], ctx: dict[str, Any]) -> 
         except (TypeError, ValueError):
             h = 0
         if h <= 0:
-            return False, True
-        for cond in h_conds:
-            if not _compare_num(float(h), str(cond["op"]), float(cond["value"])):
-                return False, False
+            missing.append("height")
+        else:
+            for cond in h_conds:
+                if not _compare_num(float(h), str(cond["op"]), float(cond["value"])):
+                    return False, []
 
     d_conds = matchers.get("dur") or []
     if d_conds:
@@ -717,12 +1118,124 @@ def _matches_probe_conditions(matchers: dict[str, Any], ctx: dict[str, Any]) -> 
         except (TypeError, ValueError):
             dur = 0.0
         if dur <= 0.0:
-            return False, True
-        for cond in d_conds:
-            if not _compare_num(dur, str(cond["op"]), float(cond["seconds"])):
-                return False, False
+            missing.append("dur")
+        else:
+            for cond in d_conds:
+                if not _compare_num(dur, str(cond["op"]), float(cond["seconds"])):
+                    return False, []
 
-    return True, False
+    vc_wanted = matchers.get("vcodec") or []
+    if vc_wanted:
+        raw_vc = _norm_codec_token(ctx.get("vcodec") or "")
+        if not raw_vc:
+            if not probed:
+                missing.append("vcodec")
+            else:
+                return False, []
+        elif raw_vc not in vc_wanted:
+            return False, []
+
+    ac_wanted = matchers.get("acodec") or []
+    if ac_wanted:
+        raw_acs = ctx.get("acodecs")
+        if raw_acs is None and ctx.get("acodec"):
+            raw_acs = [ctx.get("acodec")]
+        if raw_acs is None:
+            if not probed:
+                missing.append("acodec")
+            else:
+                return False, []
+        else:
+            norm_acs = {_norm_codec_token(c) for c in raw_acs if c}
+            if not any(c in norm_acs for c in ac_wanted):
+                return False, []
+
+    k_conds = matchers.get("kbps") or []
+    if k_conds:
+        raw_kbps = ctx.get("kbps")
+        if raw_kbps is None and ctx.get("bitrate_bps"):
+            try:
+                raw_kbps = float(ctx["bitrate_bps"]) / 1000.0
+            except (TypeError, ValueError):
+                raw_kbps = None
+        try:
+            kbps = float(raw_kbps) if (raw_kbps is not None and not isinstance(raw_kbps, bool)) else 0.0
+        except (TypeError, ValueError):
+            kbps = 0.0
+        if kbps <= 0.0:
+            missing.append("kbps")
+        else:
+            for cond in k_conds:
+                if not _compare_num(kbps, str(cond["op"]), float(cond["value"])):
+                    return False, []
+
+    if "hdr" in matchers and isinstance(matchers.get("hdr"), bool):
+        raw_hdr = ctx.get("hdr")
+        if raw_hdr is None or not isinstance(raw_hdr, bool):
+            missing.append("hdr")
+        elif bool(raw_hdr) is not matchers["hdr"]:
+            return False, []
+
+    fps_conds = matchers.get("fps") or []
+    if fps_conds:
+        raw_fps = ctx.get("fps")
+        try:
+            fps = float(raw_fps) if (raw_fps is not None and not isinstance(raw_fps, bool)) else 0.0
+        except (TypeError, ValueError):
+            fps = 0.0
+        if fps <= 0.0:
+            missing.append("fps")
+        else:
+            for cond in fps_conds:
+                if not _compare_num(fps, str(cond["op"]), float(cond["value"])):
+                    return False, []
+
+    ch_conds = matchers.get("channels") or []
+    if ch_conds:
+        raw_chs = ctx.get("channels_list")
+        if raw_chs is None and ctx.get("channels") is not None:
+            raw_chs = [ctx.get("channels")]
+        if raw_chs is None:
+            missing.append("channels")
+        else:
+            ch_vals: list[int] = []
+            for item in raw_chs:
+                if item is not None and not isinstance(item, bool):
+                    try:
+                        ch_vals.append(int(item))
+                    except (TypeError, ValueError):
+                        pass
+            if not ch_vals and not probed:
+                missing.append("channels")
+            else:
+                max_ch = max(ch_vals) if ch_vals else 0
+                for cond in ch_conds:
+                    if not _compare_num(float(max_ch), str(cond["op"]), float(cond["value"])):
+                        return False, []
+
+    al_wanted = matchers.get("alang") or []
+    if al_wanted:
+        raw_al = ctx.get("alangs")
+        if raw_al is None:
+            missing.append("alang")
+        else:
+            norm_al = {_norm_lang_token(l) for l in raw_al if l}
+            if not any(l in norm_al for l in al_wanted):
+                return False, []
+
+    sl_wanted = matchers.get("slang") or []
+    if sl_wanted:
+        raw_sl = ctx.get("slangs")
+        if raw_sl is None:
+            missing.append("slang")
+        else:
+            norm_sl = {_norm_lang_token(l) for l in raw_sl if l}
+            if not any(l in norm_sl for l in sl_wanted):
+                return False, []
+
+    if missing:
+        return False, missing
+    return True, []
 
 
 def evaluate_autorules(
@@ -770,14 +1283,15 @@ def evaluate_autorules(
 
         has_probe = rule_has_probe_matchers(rule)
         if norm_stage == "enqueue" and has_probe:
-            pending_probe_rules.append({"index": idx_1, "rule": rule})
+            pending_fields = [k for k in _PROBE_MATCHER_KEYS if matchers.get(k) is not None and matchers.get(k) != []]
+            pending_probe_rules.append({"index": idx_1, "rule": rule, "missing_fields": pending_fields})
             continue
 
         if has_probe:
-            probe_ok, missing_probe = _matches_probe_conditions(matchers, context)
+            probe_ok, missing_fields = _matches_probe_conditions(matchers, context)
             if not probe_ok:
-                if missing_probe:
-                    pending_probe_rules.append({"index": idx_1, "rule": rule})
+                if missing_fields:
+                    pending_probe_rules.append({"index": idx_1, "rule": rule, "missing_fields": missing_fields})
                 continue
 
         applied_here: dict[str, Any] = {}
@@ -856,6 +1370,36 @@ def apply_autorule_actions_to_meta(
     if "tonemap" in actions and "tonemap" not in explicit_set:
         meta["tonemap"] = str(actions["tonemap"]).lower()
         applied["tonemap"] = meta["tonemap"]
+
+    if "norm" in actions and "norm" not in explicit_set:
+        n_val = actions["norm"]
+        if n_val is False:
+            meta["norm"] = False
+            applied["norm"] = False
+        else:
+            meta["norm"] = n_val
+            applied["norm"] = n_val
+
+    if "hardsub" in actions and "hardsub" not in explicit_set:
+        hs_val = actions["hardsub"]
+        if hs_val is False:
+            meta["hardsub"] = False
+            applied["hardsub"] = False
+        else:
+            meta["hardsub"] = str(hs_val)
+            applied["hardsub"] = meta["hardsub"]
+
+    if "wm" in actions and "wm" not in explicit_set:
+        meta["watermark"] = bool(actions["wm"])
+        applied["wm"] = meta["watermark"]
+
+    if "fchannel" in actions and "fchannel" not in explicit_set:
+        meta["fchannel"] = int(actions["fchannel"])
+        applied["fchannel"] = meta["fchannel"]
+
+    if "skip" in actions and "skip" not in explicit_set:
+        meta["skip"] = str(actions["skip"]).lower()
+        applied["skip"] = meta["skip"]
 
     return applied
 
@@ -1043,6 +1587,8 @@ def format_autorule_test_html(ctx: dict[str, Any], eval_res: dict[str, Any]) -> 
         lines.append(f"<b>⏳ Deferred Until Post-Probe ({len(pending)}):</b>")
         for p in pending:
             r_raw = p["rule"].get("raw") or format_rule_summary(p["rule"])
-            lines.append(f"• <b>#{p['index']}:</b> <code>{html_escape(r_raw)}</code>")
+            m_fields = p.get("missing_fields") or []
+            note_txt = f"deferred until probe: {', '.join(str(f) for f in m_fields)}" if m_fields else "deferred until probe"
+            lines.append(f"• <b>#{p['index']}:</b> <code>{html_escape(r_raw)}</code> <i>({html_escape(note_txt)})</i>")
 
     return "\n".join(lines)

@@ -52,8 +52,12 @@ async def autorule_cmd(event, args, client=None):
       `/autorule clear` — remove all rules
       `/autorule test` — reply to a video/file to preview matched rules & actions
 
-    Matchers (AND-combined): `chat:<id>`, `re:<regex>`, `size>2.5G`, `size<500M`, `height>=1080`, `dur>60m` (or `*`)
-    Actions: `preset=<name>`, `target=<spec>`, `spoiler=on|off`, `pri=high|low|normal`, `autocrop=on|off`, `tonemap=auto|hable|mobius|preserve|off`
+    Matchers (AND-combined): `chat:<id>`, `re:<regex>`, `size>2.5G`, `height>=1080`, `dur>60m`,
+      `vcodec:hevc,av1`, `acodec:opus,aac`, `kbps>4500`, `hdr:true|false`, `fps>50`,
+      `channels>2`, `alang:jpn,eng`, `slang:ara` (or `*`)
+    Actions: `preset=<name>`, `target=<spec>`, `spoiler=on|off`, `pri=high|low|normal`,
+      `autocrop=on|off`, `tonemap=auto|hable|mobius|preserve|off`, `norm=on|off|-14|aac`,
+      `hardsub=<lang|idx|off>`, `wm=on|off`, `fchannel=<chat_id|off>`, `skip=compact|copy`
     """
     sender_id = getattr(event, "sender_id", None)
     if not user_is_allowed(sender_id):

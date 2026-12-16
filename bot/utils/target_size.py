@@ -15,6 +15,7 @@ from bot import LOGS
 from bot.utils.bot_utils import hbs
 from bot.utils.media_profile import probe_media_profile
 from bot.utils.sample_utils import (
+    build_crf_updated_template,
     extract_base_encoder_settings,
     run_subprocess_exec,
 )
@@ -265,6 +266,8 @@ async def _run_probe_slices(
     timeout_per_slice: float = 25.0,
 ) -> int:
     """Encode distributed short slices at `crf_val` and return total video bytes."""
+    from bot.workers.encoders.encode import apply_ffmpeg_nice_args
+
     total_bytes = 0
     for idx, (st_s, dur_s) in enumerate(slices):
         out_p = os.path.join(work_dir, f"probe_{tag}_{idx}.mkv")
@@ -290,6 +293,7 @@ async def _run_probe_slices(
             str(int(round(crf_val))),
             out_p,
         ]
+        argv = apply_ffmpeg_nice_args(argv)
         rc, _, err = await run_subprocess_exec(argv, timeout=timeout_per_slice)
         if rc != 0 or not os.path.isfile(out_p):
             raise RuntimeError(f"CRF probe slice {idx} failed (rc={rc}): {err[-180:]}")
@@ -376,3 +380,224 @@ async def estimate_crf_for_target_size(
         return chosen_crf, est_total, note
     finally:
         shutil.rmtree(probe_dir, ignore_errors=True)
+
+
+# ======================================================================
+# Pre-Encode Complexity Pre-Check & Adaptive CRF Nudge (`-acrf`)
+# ======================================================================
+
+VALID_ADAPTIVE_CRF_MODES = ("off", "nudge", "nudge_or_skip")
+_ACRF_MIN_DURATION_S = 180.0
+_ACRF_SKIP_RATIO_FLOOR = 1.12
+_ACRF_RC_FLAGS = frozenset({"-crf", "-cq", "-qp", "-global_quality", "-crf:v", "-cq:v", "-qp:v", "-global_quality:v"})
+
+
+def normalize_adaptive_crf_mode(value: Any) -> str:
+    """Normalize `adaptive_crf_mode` setting into `off`, `nudge`, or `nudge_or_skip`."""
+    if value is None or value is False:
+        return "off"
+    if value is True:
+        return "nudge"
+    low = str(value).strip().lower()
+    if low in ("", "0", "false", "off", "no", "none"):
+        return "off"
+    if low in ("nudge", "on", "1", "true"):
+        return "nudge"
+    if low in ("nudge_or_skip", "skip", "auto", "both"):
+        return "nudge_or_skip"
+    return "off"
+
+
+def parse_adaptive_crf_flag(value: Any) -> Optional[str]:
+    """Strictly parse per-job `-acrf` CLI flag (`on`, `nudge`, `skip`, `off`)."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "nudge" if value else "off"
+    low = str(value).strip().lower()
+    if not low:
+        return None
+    if low in ("off", "0", "false", "no", "none"):
+        return "off"
+    if low in ("on", "1", "true", "nudge"):
+        return "nudge"
+    if low in ("skip", "nudge_or_skip", "auto", "both"):
+        return "nudge_or_skip"
+    raise ValueError(
+        f"Invalid -acrf mode {value!r}. Use -acrf on, -acrf nudge, -acrf skip, or -acrf off."
+    )
+
+
+def _extract_numeric_crf(cmd: Any) -> Optional[tuple[str, float]]:
+    """Return `(rc_flag, float_value)` when command/template has an explicit numeric CRF-style value."""
+    from bot.workers.encoders.encode import _cmd_tokens
+
+    tokens = _cmd_tokens(cmd)
+    for idx, tok in enumerate(tokens):
+        low = str(tok).strip().lower()
+        if low in _ACRF_RC_FLAGS and idx + 1 < len(tokens):
+            try:
+                val = float(str(tokens[idx + 1]).strip())
+                if math.isfinite(val) and 0.0 <= val <= 63.0:
+                    return str(tok), val
+            except ValueError:
+                return None
+    return None
+
+
+def _max_crf_ceiling_for_codec(vcodec: str) -> float:
+    low = str(vcodec or "").lower()
+    if "svtav1" in low or "libaom" in low or "av1" in low:
+        return 42.0
+    if "264" in low or "avc" in low:
+        return 36.0
+    return 34.0
+
+
+def replace_crf_in_command(cmd: Any, new_crf: float | int) -> Any:
+    """Update numeric CRF/CQ/QP value in either a command string or argv token list."""
+    if not cmd:
+        return cmd
+    if isinstance(cmd, (list, tuple)):
+        tokens = [str(t) for t in cmd]
+        joined_low = " ".join(tokens).lower()
+        supports_fractional = ("libx264" in joined_low or "libx265" in joined_low) and not any(
+            hw in joined_low for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
+        )
+        crf_f = float(new_crf)
+        if supports_fractional and abs(crf_f - round(crf_f)) > 1e-6:
+            crf_str = f"{round(crf_f, 1):g}"
+        else:
+            crf_str = str(int(math.ceil(crf_f)))
+        for idx, tok in enumerate(tokens):
+            if str(tok).strip().lower() in _ACRF_RC_FLAGS and idx + 1 < len(tokens):
+                tokens[idx + 1] = crf_str
+                return tokens
+        return tokens
+    return build_crf_updated_template(str(cmd), new_crf)
+
+
+async def evaluate_adaptive_crf(
+    src_path: str,
+    ffmpeg_cmd: Any,
+    input_bytes: int,
+    duration: float,
+    work_dir: str,
+    *,
+    mode: str = "off",
+    max_output_ratio: float = 0.98,
+    larger_output_policy: str = "warn",
+    meta: Optional[dict[str, Any]] = None,
+    target_bytes: Optional[int] = None,
+    max_crf_delta: float = 2.5,
+    timeout_s: float = 60.0,
+) -> dict[str, Any]:
+    """Run a low-RAM sequential 3x2s pre-check to nudge CRF up or skip predictable output bloat."""
+    eff_mode = normalize_adaptive_crf_mode(mode)
+    if eff_mode == "off":
+        return {"action": "noop"}
+    if target_bytes and int(target_bytes) > 0:
+        return {"action": "noop"}
+    if duration < _ACRF_MIN_DURATION_S or int(input_bytes or 0) <= 0:
+        return {"action": "noop"}
+
+    tmpl_str = (
+        " ".join(shlex.quote(str(t)) for t in ffmpeg_cmd)
+        if isinstance(ffmpeg_cmd, (list, tuple))
+        else str(ffmpeg_cmd or "")
+    )
+    if not tmpl_str.strip():
+        return {"action": "noop"}
+
+    crf_info = _extract_numeric_crf(ffmpeg_cmd)
+    if crf_info is None:
+        return {"action": "noop"}
+    _, cur_crf = crf_info
+
+    settings = extract_base_encoder_settings(tmpl_str)
+    vcodec = str(settings.get("vcodec") or "").lower()
+    if not vcodec or vcodec == "copy":
+        return {"action": "noop"}
+
+    ceiling = _max_crf_ceiling_for_codec(vcodec)
+    enc_args, rc_flag = _build_probe_video_args(settings)
+    if "-threads" not in [str(x).lower() for x in enc_args]:
+        enc_args.extend(["-threads", "2"])
+
+    profile = meta or await probe_media_profile(src_path)
+    audio_bytes = _estimate_audio_bytes(tmpl_str, duration, profile)
+
+    slices = [
+        (duration * 0.20, 2.0),
+        (duration * 0.50, 2.0),
+        (duration * 0.80, 2.0),
+    ]
+    sampled_s = sum(d for _, d in slices)
+    scale_factor = max(1.0, duration / max(0.5, sampled_s))
+
+    probe_dir = os.path.join(work_dir, f"acrf_{uuid.uuid4().hex[:8]}")
+    os.makedirs(probe_dir, exist_ok=True)
+    try:
+        slice_video_bytes = await asyncio.wait_for(
+            _run_probe_slices(src_path, enc_args, rc_flag, slices, cur_crf, probe_dir, "acrf"),
+            timeout=timeout_s,
+        )
+    finally:
+        shutil.rmtree(probe_dir, ignore_errors=True)
+
+    est_video_bytes = int(round(slice_video_bytes * scale_factor))
+    container_overhead = int(round((est_video_bytes + audio_bytes) * 0.02))
+    est_total_bytes = est_video_bytes + audio_bytes + container_overhead
+    projected_ratio = est_total_bytes / float(input_bytes)
+
+    eff_lop = str(larger_output_policy or "warn").strip().lower()
+    if eff_mode == "nudge_or_skip" and projected_ratio >= _ACRF_SKIP_RATIO_FLOOR and eff_lop == "upload_original":
+        pct_over = int(round((projected_ratio - 1.0) * 100))
+        note = f"⚡ Pre-check skipped encode (projected +{pct_over}% larger); kept original"
+        LOGS.info(
+            f"[acrf] Projected ratio={projected_ratio:.2f}x >= {_ACRF_SKIP_RATIO_FLOOR:.2f}x "
+            "(policy=upload_original); short-circuiting to original"
+        )
+        return {
+            "action": "skip_original",
+            "old_crf": cur_crf,
+            "new_crf": None,
+            "projected_ratio": round(projected_ratio, 3),
+            "est_total_bytes": est_total_bytes,
+            "note": note,
+        }
+
+    eff_max_ratio = max(0.5, min(2.0, float(max_output_ratio or 0.98)))
+    if projected_ratio > eff_max_ratio and cur_crf < ceiling:
+        raw_delta = 6.0 * math.log2(projected_ratio / eff_max_ratio)
+        capped_delta = min(float(max_crf_delta), max(0.5, round(raw_delta * 2.0) / 2.0))
+        new_crf = min(ceiling, round(cur_crf + capped_delta, 1))
+        if abs(new_crf - round(new_crf)) < 1e-6:
+            new_crf = float(int(round(new_crf)))
+        supports_fractional = ("libx264" in vcodec or "libx265" in vcodec) and not any(
+            hw in vcodec for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
+        )
+        if not supports_fractional:
+            new_crf = float(int(min(ceiling, math.ceil(cur_crf + capped_delta))))
+        if new_crf > cur_crf:
+            LOGS.info(
+                f"[acrf] Projected ratio={projected_ratio:.2f}x > {eff_max_ratio:.2f}x; "
+                f"nudged CRF {cur_crf:g} -> {new_crf:g}"
+            )
+            return {
+                "action": "nudge",
+                "old_crf": cur_crf,
+                "new_crf": new_crf,
+                "projected_ratio": round(projected_ratio, 3),
+                "est_total_bytes": est_total_bytes,
+                "note": f"Adaptive CRF {cur_crf:g}→{new_crf:g} (est {projected_ratio:.2f}x)",
+            }
+
+    return {
+        "action": "noop",
+        "old_crf": cur_crf,
+        "new_crf": cur_crf,
+        "projected_ratio": round(projected_ratio, 3),
+        "est_total_bytes": est_total_bytes,
+        "note": None,
+    }

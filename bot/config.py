@@ -357,6 +357,14 @@ class Config:
                 )
             except (ValueError, TypeError):
                 self.MAX_OUTPUT_RATIO = 0.98
+            _raw_sa = str(config("SMART_AUDIO_POLICY", default="off", cast=str) or "off").strip().lower()
+            self.SMART_AUDIO_POLICY = (
+                _raw_sa if _raw_sa in ("off", "copy_compact", "copy_and_surround") else "off"
+            )
+            _raw_acrf = str(config("ADAPTIVE_CRF_MODE", default="off", cast=str) or "off").strip().lower()
+            self.ADAPTIVE_CRF_MODE = (
+                _raw_acrf if _raw_acrf in ("off", "nudge", "nudge_or_skip") else "off"
+            )
             self.ENCODE_WINDOW = str(config("ENCODE_WINDOW", default="") or "").strip()
             try:
                 self.STALL_TIMEOUT_SEC = max(0, int(config("STALL_TIMEOUT_SEC", default=300)))
@@ -395,6 +403,8 @@ class Runtime_Config:
         self.auto_split_2gb = True
         self.bloat_guard = False
         self.larger_output_policy = "warn"
+        self.smart_audio_policy = "off"
+        self.adaptive_crf_mode = "off"
         self.batch_ing = []
         self.batch_queue = {}
         self.cached = False

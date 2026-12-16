@@ -221,6 +221,8 @@ class UploadJobContext:
     autocrop_note: Optional[str] = None
     hardsub_note: Optional[str] = None
     loudnorm_note: Optional[str] = None
+    smart_audio_note: Optional[str] = None
+    acrf_note: Optional[str] = None
     track_policy_note: Optional[str] = None
     autorule_note: Optional[str] = None
     smart_remuxed: bool = False
@@ -1010,6 +1012,10 @@ class UploadPipelineManager:
                 detail_notes.append(f"📝 Hardsub: {ctx.hardsub_note}")
             if ctx.loudnorm_note:
                 detail_notes.append(f"🔊 Loudness: {ctx.loudnorm_note}")
+            if ctx.smart_audio_note:
+                detail_notes.append(f"🎵 {ctx.smart_audio_note}")
+            if ctx.acrf_note:
+                detail_notes.append(f"🎯 {ctx.acrf_note}")
             if ctx.track_policy_note:
                 detail_notes.append(f"🎛 Tracks Rule: {ctx.track_policy_note}")
             if ctx.autorule_note:
@@ -1030,12 +1036,17 @@ class UploadPipelineManager:
                 detail_notes.append("🧠 Fallback: Low-Memory OOM Retry")
 
             try:
+                _kept_orig = bool(
+                    ctx.out
+                    and ctx.dl_to_clean
+                    and os.path.abspath(ctx.out) == os.path.abspath(ctx.dl_to_clean)
+                )
                 await _tc.record_encode_history(
                     name=path_split(ctx.out)[1] if ctx.out else ctx.name,
                     input_bytes=org_s,
                     output_bytes=out_s,
                     elapsed_s=ctx.encode_s,
-                    codec=_tc._extract_target_codec(ctx.nani, remuxed=ctx.smart_remuxed),
+                    codec=("copy" if _kept_orig else _tc._extract_target_codec(ctx.nani, remuxed=ctx.smart_remuxed)),
                     preset=ctx.job_preset_name or "",
                     remuxed=ctx.smart_remuxed,
                     fallback=bool(ctx.hw_fallback_used or ctx.oom_fallback_used),

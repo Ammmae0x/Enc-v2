@@ -619,6 +619,7 @@ async def _evaluate_post_probe_autorules(
         from bot.utils.autorule_utils import (
             apply_autorule_actions_to_meta,
             evaluate_autorules,
+            extract_profile_autorule_fields,
             load_autorules,
             rule_has_probe_matchers,
         )
@@ -642,6 +643,14 @@ async def _evaluate_post_probe_autorules(
             "height": height_val,
             "duration": dur_val,
         }
+        if isinstance(src_meta, dict):
+            ar_ctx.update(extract_profile_autorule_fields(src_meta))
+            if height_val:
+                ar_ctx["height"] = height_val
+            if dur_val:
+                ar_ctx["duration"] = dur_val
+            if size_val:
+                ar_ctx["size_bytes"] = size_val
         explicit_fields = set(qmeta_dict.get("explicit_fields") or ())
         ev = evaluate_autorules(ar_ctx, rules=rules, stage="post_probe", explicit_fields=explicit_fields)
         actions = ev.get("actions") or {}
@@ -2610,8 +2619,11 @@ async def thing():
         autocrop_note = None
         hardsub_note = None
         loudnorm_note = None
+        smart_audio_note = None
+        acrf_note = None
         track_policy_note = None
         autorule_note = None
+        _skip_encode = False
         _src_meta = None
         _ar_applied, autorule_note, _src_meta, _qmeta_job = await _evaluate_post_probe_autorules(
             queue_id,
@@ -2677,6 +2689,16 @@ async def thing():
             if _per_job_spoiler is not None
             else getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False))
         )
+        _job_fchannel = (
+            _qmeta_job.get("fchannel")
+            if isinstance(_qmeta_job, dict) and _qmeta_job.get("fchannel") is not None
+            else None
+        )
+        _ar_skip_mode = (
+            str(_qmeta_job.get("skip") or "").strip().lower()
+            if isinstance(_qmeta_job, dict) and _qmeta_job.get("skip")
+            else ""
+        )
 
         if resumed_stage in _POST_ENC_STAGES and resumed_out_path and file_exists(resumed_out_path):
             out = resumed_out_path
@@ -2687,6 +2709,29 @@ async def thing():
             eet = _set
             etime = "0s (Resumed)"
             LOGS.info(f"[journal] Skipping encode; using checkpointed output: {out}")
+        elif _ar_skip_mode in ("compact", "copy") and dl and file_exists(dl):
+            _skip_encode = True
+            out = dl
+            file_name = path_split(out)[1]
+            einfo.current = file_name
+            kept_original_path = True
+            eet = _set
+            etime = "0s (Skipped)"
+            size_guard_note = f"⚡ Skipped encode (autorule skip={_ar_skip_mode}); kept original"
+            LOGS.info(f"[autorule] Bypassing encode (skip={_ar_skip_mode}) for {dl}")
+            try:
+                record_checkpoint(
+                    queue_id,
+                    "ENCODED",
+                    pass_index=_pass_idx,
+                    dl_path=dl,
+                    out_path=out,
+                    template_hash=_tpl_hash,
+                    batch_select=einfo.select,
+                    source_name=name,
+                )
+            except Exception:
+                pass
         else:
             _safe_out = _disambiguate_protected_out_path(
                 out, queue_id=queue_id, upload_pipeline=upload_pipeline
@@ -2913,16 +2958,20 @@ async def thing():
                             and (not _a_state["is_copy"] or bool(_norm_cfg.get("force_reencode_audio")))
                         )
                         if _can_norm:
+                            from bot.utils.audio_utils import DEFAULT_TARGET_I
+
+                            _ln_target_i = float(_norm_cfg.get("target_i") or DEFAULT_TARGET_I)
                             _ln_audio_indices = [
                                 int(s["index"])
                                 for s in ((_src_meta or {}).get("audio_streams") or [])
                                 if isinstance(s, dict) and s.get("index") is not None
                             ] or None
-                            _ln_stats = await analyze_loudness(dl)
+                            _ln_stats = await analyze_loudness(dl, target_i=_ln_target_i)
                             if _ln_stats:
                                 cmd, loudnorm_note = apply_loudnorm_to_ffmpeg_cmd(
                                     cmd,
                                     _ln_stats,
+                                    target_i=_ln_target_i,
                                     force_reencode_audio=bool(_norm_cfg.get("force_reencode_audio")),
                                     fallback_codec=str(_norm_cfg.get("codec") or "aac"),
                                     fallback_bitrate=str(_norm_cfg.get("bitrate") or "192k"),
@@ -2972,10 +3021,34 @@ async def thing():
                 except Exception as _cg_exc:
                     LOGS.debug(f"[cgroup_tune] Skipped (non-fatal): {_cg_exc}")
 
+            if not smart_remuxed:
+                try:
+                    from bot.utils.audio_utils import apply_smart_audio_policy, normalize_smart_audio_policy
+
+                    _sa_raw = _qmeta_cur.get("smart_audio") if isinstance(_qmeta_cur, dict) else None
+                    _sa_pol = normalize_smart_audio_policy(
+                        _sa_raw
+                        if _sa_raw is not None
+                        else getattr(_bot, "smart_audio_policy", getattr(conf, "SMART_AUDIO_POLICY", "off"))
+                    )
+                    if _sa_pol != "off":
+                        if _src_meta is None:
+                            _src_meta = await probe_media_details(dl)
+                        cmd, smart_audio_note = apply_smart_audio_policy(
+                            cmd,
+                            _src_meta,
+                            policy=_sa_pol,
+                            norm_active=bool(loudnorm_note),
+                        )
+                except Exception as _sa_exc:
+                    LOGS.debug(f"[smart_audio] Skipped (non-fatal): {_sa_exc}")
+
             try:
                 from bot.utils.video_filters import _replace_ffmpeg_output_path, ensure_compatible_output_container
 
-                cmd, _guarded_out, container_guard_note = ensure_compatible_output_container(cmd, out)
+                cmd, _guarded_out, container_guard_note = ensure_compatible_output_container(
+                    cmd, out, src_meta=_src_meta
+                )
                 if _guarded_out and _guarded_out != out:
                     _dis_out = _disambiguate_protected_out_path(
                         _guarded_out, queue_id=queue_id, upload_pipeline=upload_pipeline
@@ -2988,158 +3061,225 @@ async def thing():
             except Exception as _cg_cnt_exc:
                 LOGS.debug(f"[container_guard] Skipped (non-fatal): {_cg_cnt_exc}")
 
-            await _wait_if_paused_for_encode(msg_p or op)
+            if not smart_remuxed and not (_target_sz and int(_target_sz) > 0):
+                try:
+                    from bot.utils.target_size import (
+                        evaluate_adaptive_crf,
+                        normalize_adaptive_crf_mode,
+                        replace_crf_in_command,
+                    )
 
-            exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
-            encode, stdout, stderr, cmd, hw_fallback_used = await execute_encode_with_fallback(
-                cmd=cmd,
-                dl=dl,
-                out=out,
-                enc_id=_id,
-                sender=sender,
-                sender_id=sender_id,
-                msg_t=msg_t,
-                op=op,
-                input_duration=input_duration,
-                stime=_set,
-            )
-            exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else exe_prefix
-            if getattr(_bot, "shutting_down", False):
-                LOGS.info(
-                    f"[thing] Shutdown in progress after encode; preserving job {queue_id}, source, and checkpoint."
+                    _acrf_raw = _qmeta_cur.get("adaptive_crf") if isinstance(_qmeta_cur, dict) else None
+                    _acrf_mode = normalize_adaptive_crf_mode(
+                        _acrf_raw
+                        if _acrf_raw is not None
+                        else getattr(_bot, "adaptive_crf_mode", getattr(conf, "ADAPTIVE_CRF_MODE", "off"))
+                    )
+                    if _acrf_mode != "off":
+                        if _src_meta is None:
+                            _src_meta = await probe_media_details(dl)
+                        _acrf_in_b = size_of(dl) if (dl and file_exists(dl)) else int((_ckpt or {}).get("dl_size") or 0)
+                        _acrf_max_ratio = float(
+                            getattr(_bot, "max_output_ratio", getattr(conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98
+                        )
+                        _acrf_lop = getattr(
+                            _bot, "larger_output_policy", getattr(conf, "LARGER_OUTPUT_POLICY", "warn")
+                        )
+                        _acrf_res = await evaluate_adaptive_crf(
+                            dl,
+                            cmd,
+                            _acrf_in_b,
+                            float(input_duration or 0.0),
+                            "temp",
+                            mode=_acrf_mode,
+                            max_output_ratio=_acrf_max_ratio,
+                            larger_output_policy=str(_acrf_lop),
+                            meta=_src_meta,
+                            target_bytes=_target_sz,
+                        )
+                        if _acrf_res.get("action") == "skip_original" and dl and file_exists(dl):
+                            _skip_encode = True
+                            out = dl
+                            file_name = path_split(out)[1]
+                            einfo.current = file_name
+                            kept_original_path = True
+                            eet = _set
+                            etime = "0s (Pre-Check Skip)"
+                            acrf_note = _acrf_res.get("note")
+                            size_guard_note = acrf_note
+                            try:
+                                record_checkpoint(
+                                    queue_id,
+                                    "ENCODED",
+                                    pass_index=_pass_idx,
+                                    dl_path=dl,
+                                    out_path=out,
+                                    template_hash=_tpl_hash,
+                                    batch_select=einfo.select,
+                                    source_name=name,
+                                )
+                            except Exception:
+                                pass
+                        elif _acrf_res.get("action") == "nudge" and _acrf_res.get("new_crf") is not None:
+                            cmd = replace_crf_in_command(cmd, _acrf_res["new_crf"])
+                            nani = replace_crf_in_command(nani, _acrf_res["new_crf"])
+                            acrf_note = _acrf_res.get("note")
+                except Exception as _acrf_exc:
+                    LOGS.debug(f"[acrf] Pre-check skipped (non-fatal): {_acrf_exc}")
+
+            if not _skip_encode:
+                await _wait_if_paused_for_encode(msg_p or op)
+
+                exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
+                encode, stdout, stderr, cmd, hw_fallback_used = await execute_encode_with_fallback(
+                    cmd=cmd,
+                    dl=dl,
+                    out=out,
+                    enc_id=_id,
+                    sender=sender,
+                    sender_id=sender_id,
+                    msg_t=msg_t,
+                    op=op,
+                    input_duration=input_duration,
+                    stime=_set,
                 )
-                if encode.process and encode.process.returncode == 0 and out and file_exists(out):
-                    _sd_valid, _ = await validate_output_file(out, dl, input_duration)
-                    if _sd_valid:
-                        try:
-                            record_checkpoint(
-                                queue_id,
-                                "ENCODED",
-                                pass_index=_pass_idx,
-                                dl_path=dl,
-                                out_path=out,
-                                template_hash=_tpl_hash,
-                                batch_select=einfo.select,
-                                source_name=name,
-                            )
-                        except Exception:
-                            pass
+                exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else exe_prefix
+                if getattr(_bot, "shutting_down", False):
+                    LOGS.info(
+                        f"[thing] Shutdown in progress after encode; preserving job {queue_id}, source, and checkpoint."
+                    )
+                    if encode.process and encode.process.returncode == 0 and out and file_exists(out):
+                        _sd_valid, _ = await validate_output_file(out, dl, input_duration)
+                        if _sd_valid:
+                            try:
+                                record_checkpoint(
+                                    queue_id,
+                                    "ENCODED",
+                                    pass_index=_pass_idx,
+                                    dl_path=dl,
+                                    out_path=out,
+                                    template_hash=_tpl_hash,
+                                    batch_select=einfo.select,
+                                    source_name=name,
+                                )
+                            except Exception:
+                                pass
+                        else:
+                            s_remove(out)
                     else:
                         s_remove(out)
-                else:
+                    keep_cached_download = True
+                    keep_journal_ckpt = True
+                    keep_job_map = True
+                    return
+                if msg_t or op:
+                    await report_encode_status(
+                        encode.process,
+                        _id,
+                        stderr,
+                        msg_t,
+                        sender_id,
+                        out,
+                        log_msg=op,
+                        stdout=stdout,
+                        exe_prefix=exe_prefix,
+                    )
+                if encode.process.returncode != 0:
+                    # Classify the FFmpeg error for diagnostics
+                    stderr_text = encode.get_stderr_text() if hasattr(encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
+                    _stall_act = getattr(encode, "_stall_action", None)
+                    err_type, err_detail = _classify_stderr(
+                        stderr_text,
+                        returncode=encode.process.returncode,
+                        is_cancelled=(getattr(encode, "is_cancelled", False) is True),
+                        killed_by_watchdog=(getattr(encode, "_killed_by_watchdog", False) is True),
+                        stall_action=_stall_act if isinstance(_stall_act, str) else None,
+                        shutting_down=bool(getattr(_bot, "shutting_down", False)),
+                    )
+                    LOGS.error(
+                        f"[thing] ENCODE FAILED | rc={encode.process.returncode} | "
+                        f"type={err_type} | detail={err_detail} | "
+                        f"input={dl} | output={out} | cmd_prefix={exe_prefix}"
+                    )
                     s_remove(out)
-                keep_cached_download = True
-                keep_journal_ckpt = True
-                keep_job_map = True
-                return
-            if msg_t or op:
-                await report_encode_status(
-                    encode.process,
-                    _id,
-                    stderr,
-                    msg_t,
-                    sender_id,
-                    out,
-                    log_msg=op,
-                    stdout=stdout,
-                    exe_prefix=exe_prefix,
-                )
-            if encode.process.returncode != 0:
-                # Classify the FFmpeg error for diagnostics
-                stderr_text = encode.get_stderr_text() if hasattr(encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
-                _stall_act = getattr(encode, "_stall_action", None)
-                err_type, err_detail = _classify_stderr(
-                    stderr_text,
-                    returncode=encode.process.returncode,
-                    is_cancelled=(getattr(encode, "is_cancelled", False) is True),
-                    killed_by_watchdog=(getattr(encode, "_killed_by_watchdog", False) is True),
-                    stall_action=_stall_act if isinstance(_stall_act, str) else None,
-                    shutting_down=bool(getattr(_bot, "shutting_down", False)),
-                )
-                LOGS.error(
-                    f"[thing] ENCODE FAILED | rc={encode.process.returncode} | "
-                    f"type={err_type} | detail={err_detail} | "
-                    f"input={dl} | output={out} | cmd_prefix={exe_prefix}"
-                )
-                s_remove(out)
-                if not encode.is_cancelled:
+                    if not encode.is_cancelled:
+                        _record_failed_job(
+                            queue_id,
+                            name,
+                            err_detail or f"FFmpeg exited with code {encode.process.returncode}",
+                            job_val=job_val,
+                            err_type=err_type or "ENCODE",
+                        )
+                        _record_quiet_job_outcome(ok=False)
+                    skip(queue_id, force=True)
+                    mark_file_as_done(einfo.select, queue_id)
+                    e_cancel().pop(_id) if e_cancel().get(_id) else None
+                    await save2db()
+                    await save2db("batches")
+                    return
+                eet = time.time()
+                etime = tf(eet - _set)
+
+                # Validate output file before proceeding to mux/upload
+                out_valid, out_err = await validate_output_file(out, dl, input_duration)
+                if not out_valid:
+                    LOGS.error(f"[thing] Output validation failed: {out_err}")
+                    stderr_summary = encode.get_stderr_text()[-500:] if hasattr(encode, 'get_stderr_text') else ''
+                    if stderr_summary:
+                        LOGS.error(f"[thing] FFmpeg stderr tail: {stderr_summary}")
+                    try:
+                        if op:
+                            await edit_message(
+                                op,
+                                f"`Output validation failed: {out_err}`",
+                                buttons=[],
+                                force=True,
+                                min_interval=0.0,
+                                priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                            )
+                        if msg_p:
+                            await edit_message(
+                                msg_p,
+                                f"`Output validation failed: {out_err}`",
+                                buttons=[],
+                                force=True,
+                                min_interval=0.0,
+                                priority=tg_gate.PRIORITY_P1_IMPORTANT,
+                            )
+                    except Exception:
+                        pass
+                    s_remove(out)
                     _record_failed_job(
                         queue_id,
                         name,
-                        err_detail or f"FFmpeg exited with code {encode.process.returncode}",
+                        out_err or "Output validation failed",
                         job_val=job_val,
-                        err_type=err_type or "ENCODE",
+                        err_type="OUTPUT_INVALID",
                     )
                     _record_quiet_job_outcome(ok=False)
-                skip(queue_id, force=True)
-                mark_file_as_done(einfo.select, queue_id)
-                e_cancel().pop(_id) if e_cancel().get(_id) else None
-                await save2db()
-                await save2db("batches")
-                return
-            eet = time.time()
-            etime = tf(eet - _set)
+                    skip(queue_id, force=True)
+                    mark_file_as_done(einfo.select, queue_id)
+                    await save2db()
+                    await save2db("batches")
+                    return
 
-            # Validate output file before proceeding to mux/upload
-            out_valid, out_err = await validate_output_file(out, dl, input_duration)
-            if not out_valid:
-                LOGS.error(f"[thing] Output validation failed: {out_err}")
-                stderr_summary = encode.get_stderr_text()[-500:] if hasattr(encode, 'get_stderr_text') else ''
-                if stderr_summary:
-                    LOGS.error(f"[thing] FFmpeg stderr tail: {stderr_summary}")
                 try:
-                    if op:
-                        await edit_message(
-                            op,
-                            f"`Output validation failed: {out_err}`",
-                            buttons=[],
-                            force=True,
-                            min_interval=0.0,
-                            priority=tg_gate.PRIORITY_P1_IMPORTANT,
-                        )
-                    if msg_p:
-                        await edit_message(
-                            msg_p,
-                            f"`Output validation failed: {out_err}`",
-                            buttons=[],
-                            force=True,
-                            min_interval=0.0,
-                            priority=tg_gate.PRIORITY_P1_IMPORTANT,
-                        )
+                    record_checkpoint(
+                        queue_id,
+                        "ENCODED",
+                        pass_index=_pass_idx,
+                        dl_path=dl,
+                        out_path=out,
+                        template_hash=_tpl_hash,
+                        batch_select=einfo.select,
+                        source_name=name,
+                    )
                 except Exception:
                     pass
-                s_remove(out)
-                _record_failed_job(
-                    queue_id,
-                    name,
-                    out_err or "Output validation failed",
-                    job_val=job_val,
-                    err_type="OUTPUT_INVALID",
-                )
-                _record_quiet_job_outcome(ok=False)
-                skip(queue_id, force=True)
-                mark_file_as_done(einfo.select, queue_id)
-                await save2db()
-                await save2db("batches")
-                return
-
-            try:
-                record_checkpoint(
-                    queue_id,
-                    "ENCODED",
-                    pass_index=_pass_idx,
-                    dl_path=dl,
-                    out_path=out,
-                    template_hash=_tpl_hash,
-                    batch_select=einfo.select,
-                    source_name=name,
-                )
-            except Exception:
-                pass
 
         _POST_MUX_STAGES = ("MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
         _raw_mux_args = ""
-        if file_exists(mux_file) and resumed_stage not in _POST_MUX_STAGES:
+        if not _skip_encode and file_exists(mux_file) and resumed_stage not in _POST_MUX_STAGES:
             try:
                 with open(mux_file, "r", encoding="utf-8", errors="replace") as file:
                     _raw_mux_args = file.read().rstrip("\n").rstrip()
@@ -3400,7 +3540,8 @@ async def thing():
         _sg_in_b = size_of(dl) if (dl and file_exists(dl)) else int((_ckpt or {}).get("dl_size") or 0)
         _sg_out_b = size_of(out) if (out and file_exists(out)) else 0
         if kept_original_path and dl and os.path.abspath(out) == os.path.abspath(dl):
-            size_guard_note = "♻️ Kept original (resumed)"
+            if not size_guard_note:
+                size_guard_note = "♻️ Kept original (resumed)"
         else:
             _sg_pol = getattr(_bot, "larger_output_policy", getattr(conf, "LARGER_OUTPUT_POLICY", "warn"))
             _sg_res = evaluate_larger_output_policy(
@@ -3575,7 +3716,7 @@ async def thing():
                 ckpt_uploaded_targets=frozenset(_ckpt_uploaded_targets),
                 upload_targets=tuple(getattr(conf, "UPLOAD_TARGETS", ["telegram"]) or ["telegram"]),
                 log_channel=log_channel,
-                fchannel=conf.FCHANNEL,
+                fchannel=_job_fchannel if _job_fchannel is not None else conf.FCHANNEL,
                 fbanner=bool(conf.FBANNER),
                 fsticker=conf.FSTICKER,
                 fcodec=conf.FCODEC,
@@ -3597,6 +3738,8 @@ async def thing():
                 autocrop_note=autocrop_note,
                 hardsub_note=hardsub_note,
                 loudnorm_note=loudnorm_note,
+                smart_audio_note=smart_audio_note,
+                acrf_note=acrf_note,
                 track_policy_note=track_policy_note,
                 autorule_note=autorule_note,
                 smart_remuxed=bool(smart_remuxed),
@@ -3912,6 +4055,10 @@ async def thing():
             detail_notes.append(f"📝 Hardsub: {hardsub_note}")
         if loudnorm_note:
             detail_notes.append(f"🔊 Loudness: {loudnorm_note}")
+        if smart_audio_note:
+            detail_notes.append(f"🎵 {smart_audio_note}")
+        if acrf_note:
+            detail_notes.append(f"🎯 {acrf_note}")
         if track_policy_note:
             detail_notes.append(f"🎛 Tracks Rule: {track_policy_note}")
         if autorule_note:
@@ -3943,7 +4090,7 @@ async def thing():
                 input_bytes=org_s,
                 output_bytes=out_s,
                 elapsed_s=max(0.0, eet - _set),
-                codec=_extract_target_codec(nani, remuxed=smart_remuxed),
+                codec=("copy" if kept_original_path else _extract_target_codec(nani, remuxed=smart_remuxed)),
                 preset=_job_preset_name or "",
                 remuxed=smart_remuxed,
                 fallback=bool(hw_fallback_used or oom_fallback_used),
@@ -3960,7 +4107,8 @@ async def thing():
 
         _out_profile = dict(_cap_out_profile) if isinstance(_cap_out_profile, dict) else None
         mi = ejob.sminfo
-        _need_mi = bool(up) and (not quiet_mode or bool(conf.FCHANNEL))
+        _eff_fc_seq = conf.FCHANNEL if _job_fchannel is None else _job_fchannel
+        _need_mi = bool(up) and (not quiet_mode or bool(_eff_fc_seq))
         _want_dl_mi = bool(_need_mi and not mi and dl and file_exists(dl))
         _mi_fetched = bool(mi)
         forward_task = None
@@ -4285,6 +4433,7 @@ async def thing():
                     n,
                     param_file,
                     queue_id=queue_id,
+                    fchannel=_job_fchannel,
                 ),
                 name=f"forward:{queue_id}",
             )

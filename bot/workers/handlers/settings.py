@@ -10,9 +10,11 @@ from typing import Any, Optional
 
 from bot import LOGS
 from bot.config import _bot, conf
+from bot.utils.audio_utils import normalize_smart_audio_policy
 from bot.utils.bot_utils import atomic_write_text
 from bot.utils.callback_protocol import extract_callback_identity, safe_callback_answer
 from bot.utils.msg_utils import edit_message, reply_message, try_delete, user_is_owner
+from bot.utils.target_size import normalize_adaptive_crf_mode
 from bot.utils.ui_utils import html_escape, ui_button
 
 SETTINGS_FILE = ".settings.json"
@@ -28,6 +30,8 @@ _PF_MAX_STEPS = (1, 2, 3, 4, 5)
 _HDR_MODE_STEPS = ("auto", "hable", "mobius", "preserve", "off")
 _LARGER_OUTPUT_STEPS = ("warn", "upload_original", "off")
 VALID_LARGER_OUTPUT_POLICIES = _LARGER_OUTPUT_STEPS
+_SMART_AUDIO_STEPS = ("off", "copy_compact", "copy_and_surround")
+_ADAPTIVE_CRF_STEPS = ("off", "nudge", "nudge_or_skip")
 _UPLOAD_TARGET_STEPS = (
     ["telegram"],
     ["turbo"],
@@ -65,6 +69,8 @@ ALLOWLISTED_SETTING_KEYS = frozenset({
     "bloat_guard",
     "max_output_ratio",
     "larger_output_policy",
+    "smart_audio_policy",
+    "adaptive_crf_mode",
     "stall_timeout_sec",
     "disk_min_free_gb",
     "upload_targets",
@@ -165,6 +171,12 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         ),
         "larger_output_policy": normalize_larger_output_policy(
             getattr(_bot, "larger_output_policy", getattr(conf, "LARGER_OUTPUT_POLICY", "warn"))
+        ),
+        "smart_audio_policy": normalize_smart_audio_policy(
+            getattr(_bot, "smart_audio_policy", getattr(conf, "SMART_AUDIO_POLICY", "off"))
+        ),
+        "adaptive_crf_mode": normalize_adaptive_crf_mode(
+            getattr(_bot, "adaptive_crf_mode", getattr(conf, "ADAPTIVE_CRF_MODE", "off"))
         ),
         "stall_timeout_sec": int(getattr(_bot, "stall_timeout_sec", getattr(conf, "STALL_TIMEOUT_SEC", 300))),
         "disk_min_free_gb": float(getattr(_bot, "disk_min_free_gb", getattr(conf, "DISK_MIN_FREE_GB", 2.0))),
@@ -296,6 +308,14 @@ def update_runtime_setting(
         applied = normalize_larger_output_policy(value)
         _bot.larger_output_policy = applied
         conf.LARGER_OUTPUT_POLICY = applied
+    elif k == "smart_audio_policy":
+        applied = normalize_smart_audio_policy(value)
+        _bot.smart_audio_policy = applied
+        conf.SMART_AUDIO_POLICY = applied
+    elif k == "adaptive_crf_mode":
+        applied = normalize_adaptive_crf_mode(value)
+        _bot.adaptive_crf_mode = applied
+        conf.ADAPTIVE_CRF_MODE = applied
     elif k == "max_output_ratio":
         if isinstance(value, bool):
             raise ValueError("max_output_ratio must be a finite number between 0.5 and 2.0.")
@@ -504,12 +524,15 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
             ui_button(f"Watermark: {'ON' if wm_on else 'OFF'}", data="cfg_tog_wm_pipeline", style="success" if wm_on else "default"),
         ])
     elif active_tab == "media":
+        sa = snap["smart_audio_policy"]
+        sa_lbl = {"off": "OFF", "copy_compact": "Copy Compact", "copy_and_surround": "Copy+Surround"}.get(sa, "OFF")
         html = (
             "<b>🎬 Live Control Panel — Media &amp; Previews</b>\n\n"
             f"• <b>Auto-Sample Highlights:</b> <code>{_badge(snap['auto_sample'])}</code>\n"
             f"• <b>Auto Contact Sheet (4x4):</b> <code>{_badge(snap['auto_sheet'])}</code>\n"
-            f"• <b>Spoiler Privacy Mode:</b> <code>{_badge(snap['spoiler_mode'])}</code>\n\n"
-            "<i>Spoiler Mode blurs videos, screenshot galleries, sheets (photo), and samples.</i>"
+            f"• <b>Spoiler Privacy Mode:</b> <code>{_badge(snap['spoiler_mode'])}</code>\n"
+            f"• <b>Smart Audio Policy:</b> <code>{html_escape(sa_lbl)}</code>\n\n"
+            "<i>Spoiler Mode blurs videos/galleries; Smart Audio copies compact Opus/AAC tracks (~0 MB RAM).</i>"
         )
         buttons.append([
             ui_button(f"Auto-Sample: {'ON' if snap['auto_sample'] else 'OFF'}", data="cfg_tog_sample_media", style="success" if snap["auto_sample"] else "default"),
@@ -517,6 +540,7 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
         ])
         buttons.append([
             ui_button(f"Spoiler Mode: {'ON' if snap['spoiler_mode'] else 'OFF'}", data="cfg_tog_spoiler_media", style="success" if snap["spoiler_mode"] else "default"),
+            ui_button(f"Smart Audio: {sa_lbl} ↻", data="cfg_stp_smartaudio_media", style="primary" if sa != "off" else "default"),
         ])
     elif active_tab == "uploads":
         tgt_str = " + ".join(t.title() for t in snap["upload_targets"])
@@ -537,10 +561,13 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
         disk_lbl = "OFF" if disk_gb <= 0 else f"{disk_gb:g} GB"
         lop = snap["larger_output_policy"]
         lop_lbl = {"warn": "Warn", "upload_original": "Upload Original", "off": "OFF"}.get(lop, "Warn")
+        acrf = snap["adaptive_crf_mode"]
+        acrf_lbl = {"off": "OFF", "nudge": "Nudge", "nudge_or_skip": "Nudge/Skip"}.get(acrf, "OFF")
         html = (
             "<b>🛡 Live Control Panel — Safety Guards</b>\n\n"
             f"• <b>Size-Bloat Guard:</b> <code>{_badge(snap['bloat_guard'])}</code>\n"
             f"• <b>Larger Output Policy:</b> <code>{html_escape(lop_lbl)}</code>\n"
+            f"• <b>Adaptive CRF Pre-Check:</b> <code>{html_escape(acrf_lbl)}</code>\n"
             f"• <b>Stall Watchdog Timeout:</b> <code>{stall_lbl}</code>\n"
             f"• <b>Disk Min Free Guard:</b> <code>{disk_lbl}</code>\n\n"
             "<i>Tap stepper pills to cycle thresholds immediately.</i>"
@@ -550,7 +577,10 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
             ui_button(f"Larger Out: {lop_lbl} ↻", data="cfg_stp_largerout_guards", style="primary" if lop != "off" else "default"),
         ])
         buttons.append([
+            ui_button(f"Adaptive CRF: {acrf_lbl} ↻", data="cfg_stp_acrf_guards", style="primary" if acrf != "off" else "default"),
             ui_button(f"Stall: {stall_lbl} ↻", data="cfg_stp_stall_guards", style="primary"),
+        ])
+        buttons.append([
             ui_button(f"Disk: {disk_lbl} ↻", data="cfg_stp_disk_guards", style="primary"),
         ])
     else:
@@ -844,6 +874,28 @@ def handle_settings_callback_action(
             html, btns = render_settings_panel(tab)
             lbl = {"warn": "Warn", "upload_original": "Upload Original", "off": "OFF"}.get(nxt, nxt)
             return f"Larger output policy: {lbl}", html, btns
+
+        if key == "smartaudio":
+            cur = normalize_smart_audio_policy(snap.get("smart_audio_policy"))
+            try:
+                nxt = _SMART_AUDIO_STEPS[(_SMART_AUDIO_STEPS.index(cur) + 1) % len(_SMART_AUDIO_STEPS)]
+            except ValueError:
+                nxt = "off"
+            update_runtime_setting("smart_audio_policy", nxt, persist=True, settings_path=settings_path)
+            html, btns = render_settings_panel(tab)
+            lbl = {"off": "OFF", "copy_compact": "Copy Compact", "copy_and_surround": "Copy+Surround"}.get(nxt, nxt)
+            return f"Smart audio policy: {lbl}", html, btns
+
+        if key == "acrf":
+            cur = normalize_adaptive_crf_mode(snap.get("adaptive_crf_mode"))
+            try:
+                nxt = _ADAPTIVE_CRF_STEPS[(_ADAPTIVE_CRF_STEPS.index(cur) + 1) % len(_ADAPTIVE_CRF_STEPS)]
+            except ValueError:
+                nxt = "off"
+            update_runtime_setting("adaptive_crf_mode", nxt, persist=True, settings_path=settings_path)
+            html, btns = render_settings_panel(tab)
+            lbl = {"off": "OFF", "nudge": "Nudge", "nudge_or_skip": "Nudge/Skip"}.get(nxt, nxt)
+            return f"Adaptive CRF mode: {lbl}", html, btns
 
         if key == "pfmax":
             cur = int(snap["cache_dl_max_items"])

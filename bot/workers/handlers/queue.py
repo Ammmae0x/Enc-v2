@@ -289,6 +289,93 @@ def _resolve_tonemap_flag(flag) -> tuple[Optional[str], Optional[str]]:
 
 
 _NORM_INLINE_VALUES = frozenset({"auto", "on", "off", "true", "false", "yes", "no", "aac", "opus", "libopus", "stereo", "force"})
+_ACRF_INLINE_VALUES = frozenset({"on", "off", "true", "false", "1", "0", "nudge", "skip", "nudge_or_skip", "auto", "both"})
+
+
+def _extract_preencode_intel_flags(
+    raw_args: Optional[str],
+) -> tuple[str, Optional[str], Optional[str], Optional[str]]:
+    """Extract per-job `-sa [off|copy|surround]` and `-acrf [on|nudge|skip|off]` flags cleanly.
+
+    Returns `(remaining_args_str, sa_flag_or_None, acrf_flag_or_None, err_msg_or_None)`.
+    """
+    import shlex as _shlex
+
+    raw = str(raw_args or "").strip()
+    if not raw:
+        return "", None, None, None
+    try:
+        tokens = _shlex.split(raw)
+    except ValueError:
+        tokens = raw.split()
+
+    sa_val: Optional[str] = None
+    acrf_val: Optional[str] = None
+    kept: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+
+        if low == "-sa" or low.startswith("-sa="):
+            from bot.utils.audio_utils import parse_smart_audio_flag
+
+            if "=" in tok:
+                val_str = tok.split("=", 1)[1].strip()
+                try:
+                    sa_val = parse_smart_audio_flag(val_str)
+                except ValueError as exc:
+                    return raw, None, None, f"`{exc}`"
+                if sa_val is None:
+                    return raw, None, None, "`-sa requires off, copy, or surround.`"
+                i += 1
+                continue
+            if nxt is not None and not is_url(nxt) and not is_magnet(nxt) and not nxt.startswith("-"):
+                try:
+                    sa_val = parse_smart_audio_flag(nxt)
+                except ValueError as exc:
+                    return raw, None, None, f"`{exc}`"
+                i += 2
+                continue
+            return raw, None, None, "`-sa requires off, copy, or surround.`"
+
+        if low == "-acrf" or low.startswith("-acrf="):
+            from bot.utils.target_size import parse_adaptive_crf_flag
+
+            if "=" in tok:
+                val_str = tok.split("=", 1)[1].strip()
+                try:
+                    acrf_val = parse_adaptive_crf_flag(val_str)
+                except ValueError as exc:
+                    return raw, None, None, f"`{exc}`"
+                if acrf_val is None:
+                    return raw, None, None, "`-acrf requires on, nudge, skip, or off.`"
+                i += 1
+                continue
+            if nxt is not None and nxt.strip().lower() in _ACRF_INLINE_VALUES:
+                try:
+                    acrf_val = parse_adaptive_crf_flag(nxt)
+                except ValueError as exc:
+                    return raw, None, None, f"`{exc}`"
+                i += 2
+                continue
+            acrf_val = "nudge"
+            i += 1
+            continue
+
+        kept.append(tok)
+        i += 1
+
+    def _quote_for_line_split(tok: str) -> str:
+        if not tok:
+            return '""'
+        if any(ch.isspace() for ch in tok):
+            return f'"{tok}"'
+        return tok
+
+    remaining = " ".join(_quote_for_line_split(t) for t in kept)
+    return remaining, sa_val, acrf_val, None
 
 
 def _extract_studio_job_flags(raw_args: Optional[str]) -> tuple[str, Any, Optional[str], Optional[str]]:
@@ -327,7 +414,13 @@ def _extract_studio_job_flags(raw_args: Optional[str]) -> tuple[str, Any, Option
                 norm_val = val_str.lower() if parsed else None
                 i += 1
                 continue
-            if nxt is not None and nxt.strip().lower() in _NORM_INLINE_VALUES:
+            if nxt is not None and (
+                nxt.strip().lower() in _NORM_INLINE_VALUES
+                or (
+                    nxt.strip().startswith("-")
+                    and nxt.strip()[1:].rstrip("lufsdbf").replace(".", "", 1).isdigit()
+                )
+            ):
                 val_str = nxt.strip().lower()
                 try:
                     parsed = parse_norm_flag(val_str)
@@ -373,25 +466,35 @@ def _extract_studio_job_flags(raw_args: Optional[str]) -> tuple[str, Any, Option
     return remaining, norm_val, hardsub_val, None
 
 
-def _extract_explicit_autorule_fields(flag: Any) -> set[str]:
+def _extract_explicit_autorule_fields(
+    flag: Any,
+    *,
+    norm: Any = None,
+    hardsub: Any = None,
+) -> set[str]:
     """Return the set of autorule action fields explicitly specified via CLI flags."""
     explicit: set[str] = set()
-    if flag is None:
-        return explicit
-    if getattr(flag, "pre", None):
-        explicit.add("preset")
-    if getattr(flag, "target", None):
-        explicit.add("target")
-    if getattr(flag, "spoiler", False):
-        explicit.add("spoiler")
-    raw_pri = getattr(flag, "pri", None)
-    if raw_pri is not None and str(raw_pri).strip() != "":
-        explicit.add("pri")
-    if getattr(flag, "autocrop", False):
-        explicit.add("autocrop")
-    raw_tm = getattr(flag, "tonemap", None)
-    if raw_tm is not None and str(raw_tm).strip() != "":
-        explicit.add("tonemap")
+    if flag is not None:
+        if getattr(flag, "pre", None):
+            explicit.add("preset")
+        if getattr(flag, "target", None):
+            explicit.add("target")
+        if getattr(flag, "spoiler", False):
+            explicit.add("spoiler")
+        raw_pri = getattr(flag, "pri", None)
+        if raw_pri is not None and str(raw_pri).strip() != "":
+            explicit.add("pri")
+        if getattr(flag, "autocrop", False):
+            explicit.add("autocrop")
+        raw_tm = getattr(flag, "tonemap", None)
+        if raw_tm is not None and str(raw_tm).strip() != "":
+            explicit.add("tonemap")
+        if getattr(flag, "wm", False):
+            explicit.add("wm")
+    if norm is not None:
+        explicit.add("norm")
+    if hardsub is not None:
+        explicit.add("hardsub")
     return explicit
 
 
@@ -502,6 +605,11 @@ def _attach_queue_meta(
     autocrop: Optional[bool] = None,
     norm: Any = None,
     hardsub: Optional[str] = None,
+    smart_audio: Optional[str] = None,
+    adaptive_crf: Optional[str] = None,
+    fchannel: Optional[int] = None,
+    skip: Optional[str] = None,
+    autorule_actions: Optional[dict[str, Any]] = None,
     source_chat_id: Optional[int] = None,
     forward_from_chat_id: Optional[int] = None,
     explicit_fields: Optional[set[str] | list[str] | tuple[str, ...]] = None,
@@ -541,6 +649,26 @@ def _attach_queue_meta(
             meta["norm"] = norm if isinstance(norm, (bool, str)) else True
         if hardsub:
             meta["hardsub"] = str(hardsub).strip()
+        if smart_audio is not None:
+            meta["smart_audio"] = str(smart_audio).strip().lower()
+        if adaptive_crf is not None:
+            meta["adaptive_crf"] = str(adaptive_crf).strip().lower()
+        if fchannel is not None and not isinstance(fchannel, bool):
+            meta["fchannel"] = int(fchannel)
+        if skip is not None:
+            meta["skip"] = str(skip).strip().lower()
+        if isinstance(autorule_actions, dict) and autorule_actions:
+            exp_set = {str(x).strip().lower() for x in (explicit_fields or ()) if x}
+            if "norm" in autorule_actions and "norm" not in exp_set:
+                meta["norm"] = autorule_actions["norm"]
+            if "hardsub" in autorule_actions and "hardsub" not in exp_set:
+                meta["hardsub"] = autorule_actions["hardsub"]
+            if "wm" in autorule_actions and "wm" not in exp_set:
+                meta["watermark"] = bool(autorule_actions["wm"])
+            if "fchannel" in autorule_actions and "fchannel" not in exp_set:
+                meta["fchannel"] = int(autorule_actions["fchannel"])
+            if "skip" in autorule_actions and "skip" not in exp_set:
+                meta["skip"] = str(autorule_actions["skip"]).strip().lower()
         if source_chat_id is not None and isinstance(source_chat_id, int) and not isinstance(source_chat_id, bool):
             meta["source_chat_id"] = int(source_chat_id)
         if (
@@ -805,6 +933,8 @@ async def enleech(event, args: str, client, direct=False):
     autocrop_flag = None
     norm_flag = None
     hardsub_flag = None
+    sa_flag = None
+    acrf_flag = None
     spoiler_flag = None
     wm_flag = None
     priority_val = 1
@@ -823,6 +953,9 @@ async def enleech(event, args: str, client, direct=False):
         args, norm_flag, hardsub_flag, studio_err = _extract_studio_job_flags(args)
         if studio_err:
             return await event.reply(studio_err)
+        args, sa_flag, acrf_flag, intel_err = _extract_preencode_intel_flags(args)
+        if intel_err:
+            return await event.reply(intel_err)
         flag, args = get_args(
             "-f",
             "-rm",
@@ -869,7 +1002,9 @@ async def enleech(event, args: str, client, direct=False):
             spoiler_flag = True
         if getattr(flag, "wm", False):
             wm_flag = True
-        explicit_ar_fields = _extract_explicit_autorule_fields(flag)
+        explicit_ar_fields = _extract_explicit_autorule_fields(
+            flag, norm=norm_flag, hardsub=hardsub_flag
+        )
     if getattr(event.reply_to, "forum_topic", None):
         topic_id = (
             top if (top := event.reply_to.reply_to_top_id) else event.reply_to_msg_id
@@ -943,7 +1078,7 @@ async def enleech(event, args: str, client, direct=False):
                                 _eff_pri,
                                 _eff_tm,
                                 _eff_ac,
-                                _,
+                                _ar_actions,
                             ) = _apply_enqueue_autorules(
                                 chat_id=chat_id,
                                 filename=file.name,
@@ -970,6 +1105,9 @@ async def enleech(event, args: str, client, direct=False):
                                 autocrop=_eff_ac,
                                 norm=norm_flag,
                                 hardsub=hardsub_flag,
+                                smart_audio=sa_flag,
+                                adaptive_crf=acrf_flag,
+                                autorule_actions=_ar_actions,
                                 source_chat_id=chat_id,
                                 explicit_fields=explicit_ar_fields,
                             )
@@ -1037,7 +1175,7 @@ async def enleech(event, args: str, client, direct=False):
                     _eff_pri,
                     _eff_tm,
                     _eff_ac,
-                    _,
+                    _ar_actions,
                 ) = _apply_enqueue_autorules(
                     chat_id=chat_id,
                     filename=file.name,
@@ -1064,6 +1202,9 @@ async def enleech(event, args: str, client, direct=False):
                     autocrop=_eff_ac,
                     norm=norm_flag,
                     hardsub=hardsub_flag,
+                    smart_audio=sa_flag,
+                    adaptive_crf=acrf_flag,
+                    autorule_actions=_ar_actions,
                     source_chat_id=chat_id,
                     explicit_fields=explicit_ar_fields,
                 )
@@ -1137,6 +1278,8 @@ async def enleech2(event, args: str, client, direct=False):
     autocrop_flag = None
     norm_flag = None
     hardsub_flag = None
+    sa_flag = None
+    acrf_flag = None
     spoiler_flag = None
     wm_flag = None
     priority_val = 1
@@ -1155,6 +1298,9 @@ async def enleech2(event, args: str, client, direct=False):
         args, norm_flag, hardsub_flag, studio_err = _extract_studio_job_flags(args)
         if studio_err:
             return await event.reply(studio_err)
+        args, sa_flag, acrf_flag, intel_err = _extract_preencode_intel_flags(args)
+        if intel_err:
+            return await event.reply(intel_err)
         flag, args = get_args(
             "-d",
             "-f",
@@ -1205,7 +1351,9 @@ async def enleech2(event, args: str, client, direct=False):
             spoiler_flag = True
         if getattr(flag, "wm", False):
             wm_flag = True
-        explicit_ar_fields = _extract_explicit_autorule_fields(flag)
+        explicit_ar_fields = _extract_explicit_autorule_fields(
+            flag, norm=norm_flag, hardsub=hardsub_flag
+        )
         if flag.s and not flag.s.isdigit():
             return await event.reply("`Value for '-s' arg has to be digit.`")
     if getattr(event.reply_to, "forum_topic", None):
@@ -1334,7 +1482,7 @@ async def enleech2(event, args: str, client, direct=False):
                             _eff_pri,
                             _eff_tm,
                             _eff_ac,
-                            _,
+                            _ar_actions,
                         ) = _apply_enqueue_autorules(
                             chat_id=chat_id,
                             filename=file.name,
@@ -1360,6 +1508,9 @@ async def enleech2(event, args: str, client, direct=False):
                             autocrop=_eff_ac,
                             norm=norm_flag,
                             hardsub=hardsub_flag,
+                            smart_audio=sa_flag,
+                            adaptive_crf=acrf_flag,
+                            autorule_actions=_ar_actions,
                             source_chat_id=chat_id,
                             explicit_fields=explicit_ar_fields,
                         )
@@ -1453,7 +1604,7 @@ async def enleech2(event, args: str, client, direct=False):
                 _eff_pri,
                 _eff_tm,
                 _eff_ac,
-                _,
+                _ar_actions,
             ) = _apply_enqueue_autorules(
                 chat_id=chat_id,
                 filename=file.name,
@@ -1479,6 +1630,9 @@ async def enleech2(event, args: str, client, direct=False):
                 autocrop=_eff_ac,
                 norm=norm_flag,
                 hardsub=hardsub_flag,
+                smart_audio=sa_flag,
+                adaptive_crf=acrf_flag,
+                autorule_actions=_ar_actions,
                 source_chat_id=chat_id,
                 explicit_fields=explicit_ar_fields,
             )
@@ -1654,6 +1808,8 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
         autocrop_flag = None
         norm_flag = None
         hardsub_flag = None
+        sa_flag = None
+        acrf_flag = None
         uri = None
         if args:
             if not flag:
@@ -1663,6 +1819,13 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                         await edit_message(xxx, studio_err, force=True, min_interval=0.0)
                     else:
                         await reply_message(message, studio_err, quote=True)
+                    return False
+                args, sa_flag, acrf_flag, intel_err = _extract_preencode_intel_flags(args)
+                if intel_err:
+                    if xxx:
+                        await edit_message(xxx, intel_err, force=True, min_interval=0.0)
+                    else:
+                        await reply_message(message, intel_err, quote=True)
                     return False
                 flag, args = get_args(
                     ["-da", "store_false"],
@@ -1685,11 +1848,15 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                 try:
                     setattr(flag, "_norm_flag", norm_flag)
                     setattr(flag, "_hardsub_flag", hardsub_flag)
+                    setattr(flag, "_sa_flag", sa_flag)
+                    setattr(flag, "_acrf_flag", acrf_flag)
                 except Exception:
                     pass
             else:
                 norm_flag = getattr(flag, "_norm_flag", None)
                 hardsub_flag = getattr(flag, "_hardsub_flag", None)
+                sa_flag = getattr(flag, "_sa_flag", None)
+                acrf_flag = getattr(flag, "_acrf_flag", None)
             if flag.rm or flag.tc or flag.tf:
                 cust_fil = flag.rm or "disabled__"
                 cust_fil += str().join(
@@ -1814,7 +1981,9 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                 sz_val = getattr(m_obj, "file_size", 0) if m_obj is not None else 0
                 raw_h = getattr(m_obj, "height", 0) if m_obj is not None else 0
                 h_val = int(raw_h) if isinstance(raw_h, int) and not isinstance(raw_h, bool) and raw_h > 0 else 0
-                explicit_ar_fields = _extract_explicit_autorule_fields(flag)
+                explicit_ar_fields = _extract_explicit_autorule_fields(
+                    flag, norm=norm_flag, hardsub=hardsub_flag
+                )
                 from bot.utils.autorule_utils import extract_forward_chat_id
 
                 fwd_chat_id = extract_forward_chat_id(message)
@@ -1826,7 +1995,7 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                     priority_val,
                     tonemap_flag,
                     autocrop_flag,
-                    _,
+                    _ar_actions,
                 ) = _apply_enqueue_autorules(
                     chat_id=chat_id,
                     filename=raw_name,
@@ -1857,6 +2026,9 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                     autocrop=autocrop_flag,
                     norm=norm_flag,
                     hardsub=hardsub_flag,
+                    smart_audio=sa_flag,
+                    adaptive_crf=acrf_flag,
+                    autorule_actions=_ar_actions,
                     source_chat_id=chat_id,
                     forward_from_chat_id=fwd_chat_id,
                     explicit_fields=explicit_ar_fields,

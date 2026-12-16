@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
 import json
 import logging
@@ -18,6 +17,26 @@ from bot.utils.bot_commands import COMMAND_SPECS
 from bot.utils.time_utils import get_display_tz
 from bot.workers.auto import transcode
 from bot.workers.handlers import e_callbacks, media_tools, settings as settings_handler
+
+
+def _extract_cb_data(btn) -> str:
+    """Extract callback string across Telethon <1.46, Telethon 1.46+ KeyboardInlineButton, Pyrogram/wzgram, and dict mocks."""
+    raw = None
+    if isinstance(btn, dict):
+        raw = btn.get("callback_data") if btn.get("callback_data") is not None else btn.get("data")
+    else:
+        raw = getattr(btn, "callback_data", None)
+        if raw is None:
+            raw = getattr(btn, "data", None)
+        if raw is None:
+            inner = getattr(btn, "button", None)
+            if inner is not None:
+                raw = getattr(inner, "data", None)
+    if raw is None:
+        return ""
+    if isinstance(raw, (bytes, bytearray)):
+        return raw.decode("utf-8")
+    return str(raw)
 
 
 # ======================================================================
@@ -154,8 +173,7 @@ class TestMissionCompleteRecap:
         cb_datas = []
         for row in tele_btns:
             for b in row:
-                d = getattr(b, "data", b"")
-                cb_datas.append(d.decode("utf-8") if isinstance(d, (bytes, bytearray)) else str(d))
+                cb_datas.append(_extract_cb_data(b))
                 assert len(cb_datas[-1].encode("utf-8")) <= 64
         assert "hst_chart_all" in cb_datas
         assert "fail_all" in cb_datas
@@ -214,11 +232,7 @@ class TestHistoryLifetimeRecords:
         assert "small_clean.mkv" in html
         assert "huge_movie.mkv" in html
         assert "62.5 fps" in html
-        def _btn_cb(btn):
-            raw_cb = btn.get("data") if isinstance(btn, dict) else getattr(btn, "callback_data", getattr(btn, "data", b""))
-            return raw_cb.decode("utf-8") if isinstance(raw_cb, (bytes, bytearray)) else str(raw_cb)
-
-        assert any(_btn_cb(b) == "hst_rec" for row in buttons for b in row)
+        assert any(_extract_cb_data(b) == "hst_rec" for row in buttons for b in row)
         assert e_callbacks._resolve_callback_handler("hst_rec") is e_callbacks.history_stats_callback
         assert e_callbacks._resolve_callback_handler("hst_main") is e_callbacks.history_stats_callback
 

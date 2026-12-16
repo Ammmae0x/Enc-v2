@@ -18,6 +18,26 @@ from bot.workers.handlers import e_callbacks, media_tools, settings
 from bot.workers.uploaders.upload import _resolve_upload_thumb
 
 
+def _extract_cb_data(btn) -> str:
+    """Extract callback string across Telethon <1.46, Telethon 1.46+ KeyboardInlineButton, Pyrogram/wzgram, and dict mocks."""
+    raw = None
+    if isinstance(btn, dict):
+        raw = btn.get("callback_data") if btn.get("callback_data") is not None else btn.get("data")
+    else:
+        raw = getattr(btn, "callback_data", None)
+        if raw is None:
+            raw = getattr(btn, "data", None)
+        if raw is None:
+            inner = getattr(btn, "button", None)
+            if inner is not None:
+                raw = getattr(inner, "data", None)
+    if raw is None:
+        return ""
+    if isinstance(raw, (bytes, bytearray)):
+        return raw.decode("utf-8")
+    return str(raw)
+
+
 # ---------------------------------------------------------------------------
 # Feature #1: Smart Best-Frame Auto-Thumbnail Picker
 # ---------------------------------------------------------------------------
@@ -272,8 +292,7 @@ async def test_crftest_est_command_and_one_tap_queue_callback():
 
     assert len(edited_calls) == 1
     buttons = edited_calls[0]["kwargs"]["buttons"]
-    cb_data = [b.data if hasattr(b, "data") else b["data"] for row in buttons for b in row]
-    cb_strings = [d.decode() if isinstance(d, bytes) else str(d) for d in cb_data]
+    cb_strings = [_extract_cb_data(b) for row in buttons for b in row]
     assert all(len(s.encode("utf-8")) <= 64 for s in cb_strings)
     fast_cb = next(s for s in cb_strings if s.endswith("_fast"))
     assert e_callbacks._resolve_callback_handler(fast_cb) is not None
@@ -397,7 +416,7 @@ def test_batch_b_settings_persistence_roundtrip(tmp_path):
 
     # Media tab displays both toggles and callbacks flip & persist
     html, buttons = settings.render_settings_panel("media")
-    cb_list = [b.data.decode() if isinstance(b.data, bytes) else str(b.data) for row in buttons for b in row]
+    cb_list = [_extract_cb_data(b) for row in buttons for b in row]
     assert "cfg_tog_sthumb_media" in cb_list
     assert "cfg_tog_cleanmeta_media" in cb_list
     assert "Smart Best-Frame Thumb" in html

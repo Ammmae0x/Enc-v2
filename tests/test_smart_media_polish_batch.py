@@ -20,17 +20,16 @@ from bot.workers.uploaders.upload import _resolve_upload_thumb
 
 def _extract_cb_data(btn) -> str:
     """Extract callback string across Telethon <1.46, Telethon 1.46+ KeyboardInlineButton, Pyrogram/wzgram, and dict mocks."""
-    raw = None
     if isinstance(btn, dict):
-        raw = btn.get("callback_data") if btn.get("callback_data") is not None else btn.get("data")
+        raw = btn.get("data") if btn.get("data") is not None else btn.get("callback_data")
     else:
         raw = getattr(btn, "callback_data", None)
         if raw is None:
             raw = getattr(btn, "data", None)
         if raw is None:
-            inner = getattr(btn, "button", None)
-            if inner is not None:
-                raw = getattr(inner, "data", None)
+            raw = getattr(getattr(btn, "type", None), "data", None)
+        if raw is None:
+            raw = getattr(getattr(btn, "button", None), "data", None)
     if raw is None:
         return ""
     if isinstance(raw, (bytes, bytearray)):

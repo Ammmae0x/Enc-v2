@@ -21,7 +21,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional, Set
 
-from bot import LOGS
+from bot import LOGS, pyro_errors
 from bot.config import _bot, conf
 from bot.utils.ui_utils import clamp_telegram_caption
 from bot.workers.uploaders.turbo import (
@@ -362,7 +362,7 @@ async def _upload_telegram(
                         message=uploaded_msgs[0] if uploaded_msgs else None,
                         messages=uploaded_msgs,
                         error=_err,
-                        retryable=True,
+                        retryable=bool(getattr(upload, "upload_retryable", True)),
                     )
                 uploaded_msgs.append(up)
                 prev_up = up
@@ -393,7 +393,7 @@ async def _upload_telegram(
                 success=False,
                 state="FAILED",
                 error=_err,
-                retryable=True,
+                retryable=bool(getattr(upload, "upload_retryable", True)),
             )
         return UploadResult(
             destination="telegram",
@@ -411,7 +411,7 @@ async def _upload_telegram(
             success=False,
             state="FAILED",
             error=_err_str,
-            retryable=True,
+            retryable=not isinstance(exc, pyro_errors.BadRequest),
         )
     finally:
         if split_dir and os.path.isdir(split_dir):

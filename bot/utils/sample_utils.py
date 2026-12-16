@@ -24,14 +24,18 @@ DEFAULT_SAMPLE_FONT = "fonts/Imprima_Love.ttf"
 
 # Dedicated concurrency guard so /sample & /crftest never stall behind queued encodes
 # and never overload CPU concurrently.
-_MEDIA_TOOL_SEMAPHORE: Optional[asyncio.Semaphore] = None
+_MEDIA_TOOL_SEMAPHORE: Optional[tuple[Optional[asyncio.AbstractEventLoop], asyncio.Semaphore]] = None
 
 
 def get_media_tool_semaphore() -> asyncio.Semaphore:
     global _MEDIA_TOOL_SEMAPHORE
-    if _MEDIA_TOOL_SEMAPHORE is None:
-        _MEDIA_TOOL_SEMAPHORE = asyncio.Semaphore(1)
-    return _MEDIA_TOOL_SEMAPHORE
+    try:
+        cur_loop: Optional[asyncio.AbstractEventLoop] = asyncio.get_running_loop()
+    except RuntimeError:
+        cur_loop = None
+    if _MEDIA_TOOL_SEMAPHORE is None or _MEDIA_TOOL_SEMAPHORE[0] is not cur_loop:
+        _MEDIA_TOOL_SEMAPHORE = (cur_loop, asyncio.Semaphore(1))
+    return _MEDIA_TOOL_SEMAPHORE[1]
 
 
 def is_http_url(value: Any) -> bool:

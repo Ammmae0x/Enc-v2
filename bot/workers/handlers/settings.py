@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 from typing import Any, Optional
@@ -159,6 +160,9 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         "spoiler_mode": bool(getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False))),
         "auto_split_2gb": bool(getattr(_bot, "auto_split_2gb", getattr(conf, "AUTO_SPLIT_2GB", True))),
         "bloat_guard": bool(getattr(_bot, "bloat_guard", getattr(conf, "BLOAT_GUARD", False))),
+        "max_output_ratio": float(
+            getattr(_bot, "max_output_ratio", getattr(conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98
+        ),
         "larger_output_policy": normalize_larger_output_policy(
             getattr(_bot, "larger_output_policy", getattr(conf, "LARGER_OUTPUT_POLICY", "warn"))
         ),
@@ -292,6 +296,15 @@ def update_runtime_setting(
         applied = normalize_larger_output_policy(value)
         _bot.larger_output_policy = applied
         conf.LARGER_OUTPUT_POLICY = applied
+    elif k == "max_output_ratio":
+        if isinstance(value, bool):
+            raise ValueError("max_output_ratio must be a finite number between 0.5 and 2.0.")
+        fval = float(value)
+        if not math.isfinite(fval):
+            raise ValueError("max_output_ratio must be a finite number between 0.5 and 2.0.")
+        applied = round(max(0.5, min(2.0, fval)), 4)
+        _bot.max_output_ratio = applied
+        conf.MAX_OUTPUT_RATIO = applied
     elif k == "upload_targets":
         if not isinstance(value, (list, tuple)):
             raise ValueError("upload_targets must be a list of destinations.")

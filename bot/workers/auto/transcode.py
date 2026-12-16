@@ -2680,6 +2680,10 @@ async def thing():
 
         if resumed_stage in _POST_ENC_STAGES and resumed_out_path and file_exists(resumed_out_path):
             out = resumed_out_path
+            file_name = path_split(out)[1]
+            einfo.current = file_name
+            if dl and os.path.abspath(out) == os.path.abspath(dl):
+                kept_original_path = True
             eet = _set
             etime = "0s (Resumed)"
             LOGS.info(f"[journal] Skipping encode; using checkpointed output: {out}")
@@ -3321,7 +3325,9 @@ async def thing():
             except Exception:
                 pass
 
-        if getattr(_bot, "bloat_guard", getattr(conf, "BLOAT_GUARD", False)):
+        if getattr(_bot, "bloat_guard", getattr(conf, "BLOAT_GUARD", False)) and not (
+            kept_original_path and dl and os.path.abspath(out) == os.path.abspath(dl)
+        ):
             _in_b = size_of(dl) if file_exists(dl) else 0
             _out_b = size_of(out) if file_exists(out) else 0
             _max_ratio = float(
@@ -3353,7 +3359,8 @@ async def thing():
                             )
                         except Exception:
                             pass
-                s_remove(out)
+                if not kept_original_path and not (dl and os.path.abspath(out) == os.path.abspath(dl)):
+                    s_remove(out)
                 _record_failed_job(
                     queue_id,
                     name,
@@ -3392,39 +3399,42 @@ async def thing():
         sut = time.time()
         _sg_in_b = size_of(dl) if (dl and file_exists(dl)) else int((_ckpt or {}).get("dl_size") or 0)
         _sg_out_b = size_of(out) if (out and file_exists(out)) else 0
-        _sg_pol = getattr(_bot, "larger_output_policy", getattr(conf, "LARGER_OUTPUT_POLICY", "warn"))
-        _sg_res = evaluate_larger_output_policy(
-            _sg_in_b,
-            _sg_out_b,
-            policy=_sg_pol,
-            dl_path=dl,
-            out_path=out,
-        )
-        size_guard_note = _sg_res.get("note")
-        if _sg_res.get("use_original") and dl and file_exists(dl):
-            if out and os.path.abspath(out) != os.path.abspath(dl):
-                s_remove(out)
-            out = dl
-            file_name = path_split(out)[1]
-            kept_original_path = True
-            _kept_stage = (
-                resumed_stage
-                if resumed_stage in _POST_MUX_STAGES
-                else ("MUXED" if mux_args is not None else "ENCODED")
+        if kept_original_path and dl and os.path.abspath(out) == os.path.abspath(dl):
+            size_guard_note = "♻️ Kept original (resumed)"
+        else:
+            _sg_pol = getattr(_bot, "larger_output_policy", getattr(conf, "LARGER_OUTPUT_POLICY", "warn"))
+            _sg_res = evaluate_larger_output_policy(
+                _sg_in_b,
+                _sg_out_b,
+                policy=_sg_pol,
+                dl_path=dl,
+                out_path=out,
             )
-            try:
-                record_checkpoint(
-                    queue_id,
-                    _kept_stage,
-                    pass_index=_pass_idx,
-                    dl_path=dl,
-                    out_path=out,
-                    template_hash=_tpl_hash,
-                    batch_select=einfo.select,
-                    source_name=name,
+            size_guard_note = _sg_res.get("note")
+            if _sg_res.get("use_original") and dl and file_exists(dl):
+                if out and os.path.abspath(out) != os.path.abspath(dl):
+                    s_remove(out)
+                out = dl
+                file_name = path_split(out)[1]
+                kept_original_path = True
+                _kept_stage = (
+                    resumed_stage
+                    if resumed_stage in _POST_MUX_STAGES
+                    else ("MUXED" if mux_args is not None else "ENCODED")
                 )
-            except Exception:
-                pass
+                try:
+                    record_checkpoint(
+                        queue_id,
+                        _kept_stage,
+                        pass_index=_pass_idx,
+                        dl_path=dl,
+                        out_path=out,
+                        template_hash=_tpl_hash,
+                        batch_select=einfo.select,
+                        source_name=name,
+                    )
+                except Exception:
+                    pass
 
         fname = path_split(out)[1]
         _cap_in_bytes = size_of(dl) if (dl and file_exists(dl)) else int((_ckpt or {}).get("dl_size") or 0)
@@ -3737,7 +3747,7 @@ async def thing():
             await save2db()
             await save2db("batches")
             s_remove(thumb2)
-            if not kept_original_path:
+            if not kept_original_path and not (dl and os.path.abspath(out) == os.path.abspath(dl)):
                 s_remove(out)
             return
 
@@ -3812,7 +3822,7 @@ async def thing():
                 await save2db("batches")
                 return
             s_remove(thumb2)
-            if not kept_original_path:
+            if not kept_original_path and not (dl and os.path.abspath(out) == os.path.abspath(dl)):
                 s_remove(out)
             LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
             _record_failed_job(
@@ -4507,7 +4517,8 @@ async def thing():
         await save2db("batches")
         try:
             s_remove(thumb2)
-            if not (kept_original_path and keep_cached_download):
+            _out_is_dl = bool(kept_original_path or (dl and out and os.path.abspath(out) == os.path.abspath(dl)))
+            if not (_out_is_dl and keep_cached_download):
                 s_remove(out)
         except Exception as _cln_exc:
             LOGS.debug(f"[thing] Post-complete cleanup warning: {_cln_exc}")

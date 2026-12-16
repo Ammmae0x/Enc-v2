@@ -78,7 +78,48 @@ from bot.utils.persistence_compat import patch_str_compat
 
 patch_str_compat()
 
-batch_lock = asyncio.Lock()
+class _LoopBoundLock:
+    """Event-loop-safe asyncio.Lock proxy that re-binds cleanly when the running loop changes."""
+
+    __slots__ = ("_loop", "_lock")
+
+    def __init__(self):
+        self._loop = None
+        self._lock = None
+
+    def _get(self) -> asyncio.Lock:
+        try:
+            cur_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            cur_loop = None
+        if self._lock is None or (cur_loop is not None and self._loop is not cur_loop):
+            self._loop = cur_loop
+            self._lock = asyncio.Lock()
+        return self._lock
+
+    async def __aenter__(self) -> bool:
+        return await self._get().acquire()
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        self._get().release()
+
+    async def acquire(self) -> bool:
+        return await self._get().acquire()
+
+    def release(self) -> None:
+        self._get().release()
+
+    def locked(self) -> bool:
+        try:
+            cur_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            cur_loop = None
+        if self._lock is None or (cur_loop is not None and self._loop is not cur_loop):
+            return False
+        return self._lock.locked()
+
+
+batch_lock = _LoopBoundLock()
 bot_id = conf.BOT_TOKEN.split(":", 1)[0]
 botStartTime = time.time()
 caption_file = "NO_CAPTION"
@@ -99,10 +140,10 @@ local_tdb = ".thumb_override.pkl"
 local_udb = ".t_users.pkl"
 log_file_name = "Logs.txt"
 parse_file = "NO_PARSE"
-qb_lock = asyncio.Lock()
-queue_lock = asyncio.Lock()
+qb_lock = _LoopBoundLock()
+queue_lock = _LoopBoundLock()
 rename_file = "filters/Auto-rename.txt"
-rss_dict_lock = asyncio.Lock()
+rss_dict_lock = _LoopBoundLock()
 thumb = "thumb.jpg"
 version_file = "version.txt"
 

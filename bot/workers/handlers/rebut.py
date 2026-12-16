@@ -303,6 +303,8 @@ async def en_download(event, args, client):
         return await event.delete()
     if not event.is_reply:
         return await event.reply("`Reply to a file or link to download it`")
+    e = None
+    d_id = None
     try:
         _dir = None
         loc = None
@@ -352,7 +354,13 @@ async def en_download(event, args, client):
             else:
                 f_loc_checked = None
         except ValueError as path_err:
-            return await edit_message(e, f"`Invalid path rejected: {path_err}`")
+            return await edit_message(
+                e,
+                f"`Invalid path rejected: {path_err}`",
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+            )
         await try_delete(event)
         d_id = f"{e.chat.id}:{e.id}"
         download = downloader(_id=d_id, uri=link, folder=_dir)
@@ -362,13 +370,30 @@ async def en_download(event, args, client):
                 download, e, download.file_name, event.sender_id
             )
         f_loc = f_loc_checked if not link else safe_join_under(_dir, download.file_name)
-        await edit_message(e, f"__Saved to__ `{f_loc}` __successfully!__")
+        await edit_message(
+            e,
+            f"__Saved to__ `{f_loc}` __successfully!__",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+        )
     except Exception as _exc:
         await logger(_exc)
         try:
-            await edit_message(e, f"`❌ Download failed: {str(_exc).replace('`', '')[:300]}`")
+            if e:
+                await edit_message(
+                    e,
+                    f"`❌ Download failed: {str(_exc).replace('`', '')[:300]}`",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                )
         except Exception:
             pass
+    finally:
+        if d_id:
+            while d_id in u_cancelled():
+                u_cancelled().remove(d_id)
 
 
 async def getminfo(event, args, client):
@@ -383,6 +408,8 @@ async def getminfo(event, args, client):
         return await event.delete()
     if not event.is_reply:
         return await event.reply("`Reply to a file or link to get the media info`")
+    e = None
+    d_id = None
     try:
         _dir = f"minfo/{event.chat_id}:{event.id}/"
         download = None
@@ -430,20 +457,54 @@ async def getminfo(event, args, client):
             )
         f_loc = download.path or ((_dir + download.file_name) if download.file_name else None)
         if not f_loc:
-            return await edit_message(e, "__Download did not produce a valid file path.__")
+            return await edit_message(
+                e,
+                "__Download did not produce a valid file path.__",
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+            )
         disp_fn = download.file_name or os.path.basename(f_loc)
-        await edit_message(e, f"__Generating media info for__ `{f_loc}` __…__")
+        await edit_message(
+            e,
+            f"__Generating media info for__ `{f_loc}` __…__",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+        )
         m_info = await info(f_loc, full)
         if not m_info:
-            return await edit_message(e, f"__Generating media info for__ `{f_loc}` __failed!__")
-        await edit_message(e, f"Mediainfo for: **[{disp_fn}]({m_info})**")
+            return await edit_message(
+                e,
+                f"__Generating media info for__ `{f_loc}` __failed!__",
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+            )
+        await edit_message(
+            e,
+            f"Mediainfo for: **[{disp_fn}]({m_info})**",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+        )
     except Exception as _exc:
         await logger(_exc)
         try:
-            await edit_message(e, f"`❌ MediaInfo failed: {str(_exc).replace('`', '')[:300]}`")
+            if e:
+                await edit_message(
+                    e,
+                    f"`❌ MediaInfo failed: {str(_exc).replace('`', '')[:300]}`",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                )
         except Exception:
             pass
     finally:
+        if d_id:
+            while d_id in u_cancelled():
+                u_cancelled().remove(d_id)
         if download and downloaded:
             await download.clean_download()
         if _dir and os.path.isdir(_dir):
@@ -475,6 +536,7 @@ async def en_rename(event, args, client):
         return await event.delete()
     if not event.is_reply:
         return await event.reply("`Reply to a file to rename it`")
+    d_id = None
     try:
         download = None
         downloaded = None
@@ -555,7 +617,13 @@ async def en_rename(event, args, client):
             return await report_failed_download(download, e, __out, user)
         loc = safe_join_under(work_folder, loc)
         loc_cleanup = loc
-        await edit_message(e, f"Downloading to `{loc}` completed.")
+        await edit_message(
+            e,
+            f"Downloading to `{loc}` completed.",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+        )
         __pout, __pout1 = await parse(
             __loc,
             __out,
@@ -569,7 +637,13 @@ async def en_rename(event, args, client):
         )
         if not __pout == __out:
             await asyncio.sleep(3)
-            await edit_message(e, f"Renaming:\n`{__out}`\n >>>\n`{__pout}`…")
+            await edit_message(
+                e,
+                f"Renaming:\n`{__out}`\n >>>\n`{__pout}`…",
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+            )
             ploc = safe_join_under(work_folder, __pout)
             await sync_to_async(shutil.copy2, loc, ploc)
             s_remove(loc)
@@ -596,15 +670,40 @@ async def en_rename(event, args, client):
         up = await upload.start(event.chat_id, loc, e, thumb_file, cap, message)
         if not upload.is_cancelled:
             if up:
-                await edit_message(e, f"`{__out}` __uploaded successfully.__")
+                await edit_message(
+                    e,
+                    f"`{__out}` __uploaded successfully.__",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                )
             else:
-                await edit_message(e, f"`{__out}` __upload failed: {upload.upload_error or 'unknown error'}__")
+                await edit_message(
+                    e,
+                    f"`{__out}` __upload failed: {upload.upload_error or 'unknown error'}__",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                )
         else:
-            await edit_message(e, f"__Upload of__ `{__out}` was cancelled.__")
+            await edit_message(
+                e,
+                f"__Upload of__ `{__out}` was cancelled.__",
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+            )
     except Exception as exc:
         await logger(exc)
         try:
-            await edit_message(e, f"`❌ Rename failed: {str(exc).replace('`', '')[:300]}`")
+            if "e" in locals() and e:
+                await edit_message(
+                    e,
+                    f"`❌ Rename failed: {str(exc).replace('`', '')[:300]}`",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                )
         except Exception:
             pass
     finally:
@@ -803,17 +902,35 @@ async def en_mux(event, args, client):
             await download.clean_download()
             return await report_failed_download(download, e, name, user)
         dl = download.path
-        await edit_message(e, f"Download to `{dl}` completed.")
+        await edit_message(
+            e,
+            f"Download to `{dl}` completed.",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+        )
         if input_2:
             await asyncio.sleep(3)
-            await edit_message(e, f"{enmoji()} `Downloading second input to {input_2}…`")
+            await edit_message(
+                e,
+                f"{enmoji()} `Downloading second input to {input_2}…`",
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+            )
             await asyncio.sleep(5)
             download2 = downloader(_id=d_id, uri=link2, folder=work_folder)
             downloaded2 = await download2.start(name_2, 0, message_2, e)
             if download2.is_cancelled or download2.download_error:
                 await download2.clean_download()
                 return await report_failed_download(download2, e, name_2, user)
-            await edit_message(e, f"Download to `{input_2}` completed.")
+            await edit_message(
+                e,
+                f"Download to `{input_2}` completed.",
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+            )
 
         await try_delete(e)
         e = await event.reply("`…`")
@@ -822,7 +939,13 @@ async def en_mux(event, args, client):
         try:
             parsed_args = shlex.split(args)
         except ValueError as arg_err:
-            return await edit_message(e, f"`Invalid ffmpeg parameters: {arg_err}`")
+            return await edit_message(
+                e,
+                f"`Invalid ffmpeg parameters: {arg_err}`",
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+            )
         await asyncio.sleep(3)
         text = "**Currently Muxing:**\n└`{}`\n\n`using provided parameters…`"
         cmd = ["ffmpeg", "-i", dl]
@@ -959,11 +1082,29 @@ async def en_mux(event, args, client):
         up = await upload.start(event.chat_id, loc, e, thumb3, cap, message)
         if not upload.is_cancelled:
             if up:
-                await edit_message(e, f"`{__out}` __uploaded successfully.__")
+                await edit_message(
+                    e,
+                    f"`{__out}` __uploaded successfully.__",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                )
             else:
-                await edit_message(e, f"`{__out}` __upload failed: {upload.upload_error or 'unknown error'}__")
+                await edit_message(
+                    e,
+                    f"`{__out}` __upload failed: {upload.upload_error or 'unknown error'}__",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                )
         else:
-            await edit_message(e, f"__Upload of__ `{__out}` __was cancelled.__")
+            await edit_message(
+                e,
+                f"__Upload of__ `{__out}` __was cancelled.__",
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+            )
         if flags and up:
             if flag.c:
                 await try_delete(event)
@@ -983,7 +1124,13 @@ async def en_mux(event, args, client):
         await logger(exc)
         try:
             if "e" in locals() and e:
-                await edit_message(e, f"`❌ Mux failed: {str(exc).replace('`', '')[:300]}`")
+                await edit_message(
+                    e,
+                    f"`❌ Mux failed: {str(exc).replace('`', '')[:300]}`",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                )
         except Exception:
             pass
     finally:
@@ -1035,6 +1182,8 @@ async def en_upload(event, args, client):
     """
     if not user_is_owner(event.sender_id):
         return await event.delete()
+    d_id = None
+    u_id = None
     try:
         download = None
         ext = None
@@ -1195,6 +1344,8 @@ async def en_upload(event, args, client):
                                     cap,
                                     chain_msg,
                                 )
+                                while u_id in u_cancelled():
+                                    u_cancelled().remove(u_id)
                                 chain_msg = d_msg if d_msg else chain_msg
                                 if not upload.is_cancelled:
                                     if d_msg:
@@ -1212,11 +1363,17 @@ async def en_upload(event, args, client):
                                         arg.s or await edit_message(
                                             ul,
                                             f"Uploading of `{name}` failed: {upload.upload_error or 'unknown error'}",
+                                            buttons=[],
+                                            force=True,
+                                            min_interval=0.0,
                                         )
                                 else:
                                     arg.s or await edit_message(
                                         ul,
                                         f"Uploading of `{name}` was cancelled.",
+                                        buttons=[],
+                                        force=True,
+                                        min_interval=0.0,
                                     )
                                     chain_msg = ul
                                 t = t + 1
@@ -1281,11 +1438,21 @@ async def en_upload(event, args, client):
             if ext:
                 fname = check_ext(cap, ext=ext, override=True)
                 await asyncio.sleep(3)
-                await edit_message(r, f"Renaming:\n`{cap}`\n >>>\n`{fname}`…")
+                await edit_message(
+                    r,
+                    f"Renaming:\n`{cap}`\n >>>\n`{fname}`…",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                )
                 out = safe_join_under(folder, fname)
                 if file_exists(out):
                     return await edit_message(
-                        r, f"`{out}` already exists;\nWill not overwrite!"
+                        r,
+                        f"`{out}` already exists;\nWill not overwrite!",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
                     )
                 os.makedirs(os.path.dirname(out) or folder, exist_ok=True)
                 await sync_to_async(shutil.copy2, file, out)
@@ -1297,16 +1464,34 @@ async def en_upload(event, args, client):
             if not upload.is_cancelled:
                 if up:
                     (
-                        await edit_message(r, f"`{cap} uploaded successfully.`")
+                        await edit_message(
+                            r,
+                            f"`{cap} uploaded successfully.`",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                        )
                         if not arg.s
                         else await r.delete()
                     )
                 else:
                     _no = 0
-                    await edit_message(r, f"`Uploading of {cap} failed: {upload.upload_error or 'unknown error'}`")
+                    await edit_message(
+                        r,
+                        f"`Uploading of {cap} failed: {upload.upload_error or 'unknown error'}`",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                    )
             else:
                 _no = 0
-                await edit_message(r, f"`Uploading of {cap} has been cancelled.`")
+                await edit_message(
+                    r,
+                    f"`Uploading of {cap} has been cancelled.`",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                )
         if uri:
             await asyncio.sleep(5)
             arg.s or await reply_message(
@@ -1317,6 +1502,10 @@ async def en_upload(event, args, client):
         await logger(e)
         await reply_message(event, str(e), quote=True)
     finally:
+        for _tok in (d_id, u_id):
+            if _tok:
+                while _tok in u_cancelled():
+                    u_cancelled().remove(_tok)
         if download:
             await download.clean_download()
         s_remove(folder, folders=True)

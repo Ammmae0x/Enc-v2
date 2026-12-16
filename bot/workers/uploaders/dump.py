@@ -4,8 +4,8 @@ import shutil
 from os.path import split as path_split
 
 from bot import LOGS, Path, pyro, pyro_errors
-from bot.config import conf
-from bot.utils.bot_utils import sync_to_async
+from bot.config import _bot, conf
+from bot.utils.bot_utils import sync_to_async, u_cancelled
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import edit_message, pyro_unquoted_send
 from bot.utils.os_utils import parse_dl, s_remove, safe_join_under
@@ -21,6 +21,9 @@ async def dumpdl(dl, name, thum, user, message):
     dump_header_msg = None
     dump_ = conf.DUMP_CHANNEL or None
     sticker = conf.FSTICKER or h_sticker
+    u_id = None
+    dump_succeeded = False
+    was_cancelled = False
     try:
         await sync_to_async(shutil.copy2, dl, dmp)
         _dmp = Path(dmp)
@@ -59,15 +62,34 @@ async def dumpdl(dl, name, thum, user, message):
             f_reply = reply
             if not upload.is_cancelled:
                 if dp is not None:
-                    res = await edit_message(reply, f"{fname} __dumped successfully.__")
+                    dump_succeeded = True
+                    res = await edit_message(
+                        reply,
+                        f"{fname} __dumped successfully.__",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                    )
                     if res:
                         f_reply = res
                 else:
-                    res = await edit_message(reply, f"{fname} __dump failed: {upload.upload_error or 'unknown error'}__")
+                    res = await edit_message(
+                        reply,
+                        f"{fname} __dump failed: {upload.upload_error or 'unknown error'}__",
+                        buttons=[],
+                        force=True,
+                        min_interval=0.0,
+                    )
                     if res:
                         f_reply = res
             else:
-                res = await edit_message(reply, f"`Dumping of {fname} was cancelled.`")
+                res = await edit_message(
+                    reply,
+                    f"`Dumping of {fname} was cancelled.`",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                )
                 if res:
                     f_reply = res
         if conf.LOG_CHANNEL and f_reply:
@@ -91,6 +113,9 @@ async def dumpdl(dl, name, thum, user, message):
                     )
                 except Exception:
                     pass
+    except asyncio.CancelledError:
+        was_cancelled = True
+        raise
     except pyro_errors.FloodWait as e:
         await tg_gate.record_flood_wait(e.value, method="reply_document")
         LOGS.warning(f"[dumpdl] FloodWait during dump: {e.value}s")
@@ -100,8 +125,17 @@ async def dumpdl(dl, name, thum, user, message):
         await logger(exc)
     finally:
         s_remove(dmp)
-        await asyncio.sleep(5)
-        if dump_ and dump_header_msg:
+        if u_id:
+            while u_id in u_cancelled():
+                u_cancelled().remove(u_id)
+        if (
+            dump_succeeded
+            and dump_
+            and dump_header_msg
+            and not was_cancelled
+            and not getattr(_bot, "shutting_down", False)
+        ):
+            await asyncio.sleep(5)
             try:
                 await pyro_unquoted_send(
                     dump_header_msg,

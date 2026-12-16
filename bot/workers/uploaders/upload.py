@@ -56,6 +56,7 @@ class Uploader:
         self._last_progress_edit = 0.0
         self._progress_editing = False
         self.upload_error = None
+        self.upload_retryable = True
         self.unfin_str = conf.UN_FINISHED_PROGRESS_STR
         self.part_label = None
 
@@ -77,6 +78,8 @@ class Uploader:
         parse_mode=None,
     ):
         try:
+            self.upload_error = None
+            self.upload_retryable = True
             eff_part_label = part_label or self.part_label
             caption = clamp_telegram_caption(caption, 1024, parse_mode=parse_mode)
             parse_kw = (
@@ -211,7 +214,12 @@ class Uploader:
                                 return s
                             except Exception as fallback_exc:
                                 exc = fallback_exc
-                        self.upload_error = f"Telegram BadRequest: {exc}"
+                        self.upload_retryable = not isinstance(exc, pyro_errors.BadRequest)
+                        self.upload_error = (
+                            f"Telegram BadRequest: {exc}"
+                            if isinstance(exc, pyro_errors.BadRequest)
+                            else (str(exc) or type(exc).__name__)
+                        )
                         LOGS.error(f"[uploader] Telegram upload rejected with BadRequest: {exc}")
                         decode(self.id, pop=True)
                         return None
@@ -219,6 +227,7 @@ class Uploader:
                     except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
                         if self.is_cancelled:
                             self.upload_error = "Upload was cancelled"
+                            self.upload_retryable = False
                             decode(self.id, pop=True)
                             return None
                         wait_val = getattr(e, "value", None)
@@ -235,6 +244,7 @@ class Uploader:
                             await asyncio.sleep(sleep_time)
                             if self.is_cancelled:
                                 self.upload_error = "Upload was cancelled"
+                                self.upload_retryable = False
                                 decode(self.id, pop=True)
                                 return None
                             curr_attempt += 1
@@ -254,6 +264,7 @@ class Uploader:
         except asyncio.CancelledError:
             self.upload_error = "Upload was cancelled"
             self.is_cancelled = True
+            self.upload_retryable = False
             raise
         except Exception as exc:
             self.upload_error = str(exc) or type(exc).__name__
@@ -407,13 +418,19 @@ class Uploader:
                             return s
                         except Exception as fallback_exc:
                             exc = fallback_exc
-                    self.upload_error = f"Telegram BadRequest: {exc}"
+                    self.upload_retryable = not isinstance(exc, pyro_errors.BadRequest)
+                    self.upload_error = (
+                        f"Telegram BadRequest: {exc}"
+                        if isinstance(exc, pyro_errors.BadRequest)
+                        else (str(exc) or type(exc).__name__)
+                    )
                     LOGS.error(f"[uploader] Telegram video upload rejected with BadRequest: {exc}")
                     decode(self.id, pop=True)
                     return None
                 except (pyro_errors.FloodWait, errors.FloodWaitError) as e:
                     if self.is_cancelled:
                         self.upload_error = "Upload was cancelled"
+                        self.upload_retryable = False
                         decode(self.id, pop=True)
                         return None
                     wait_val = getattr(e, "value", None)
@@ -430,6 +447,7 @@ class Uploader:
                         await asyncio.sleep(sleep_time)
                         if self.is_cancelled:
                             self.upload_error = "Upload was cancelled"
+                            self.upload_retryable = False
                             decode(self.id, pop=True)
                             return None
                         curr_attempt += 1
@@ -440,6 +458,7 @@ class Uploader:
                 except asyncio.CancelledError:
                     self.upload_error = "Upload was cancelled"
                     self.is_cancelled = True
+                    self.upload_retryable = False
                     raise
                 except Exception as exc:
                     self.upload_error = str(exc) or type(exc).__name__

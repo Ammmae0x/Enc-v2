@@ -3,7 +3,7 @@ import hashlib
 import os
 from typing import Any, Iterable, Optional
 
-from bot import asyncio, conf, pyro, queue_lock
+from bot import _LoopBoundLock, asyncio, conf, pyro, queue_lock
 from bot.config import _bot
 
 from .callback_protocol import extract_callback_identity, safe_callback_answer
@@ -18,7 +18,7 @@ STATUS_START = 1
 PAGES = 1
 PAGE_NO = 1
 STATUS_LIMIT = 10
-_queue_status_lock = asyncio.Lock()
+_queue_status_lock = _LoopBoundLock()
 
 # Immutable compact token registry for Queue Manager callbacks (<= 64 bytes, immune to index shift)
 _QM_KEY_TO_TOK: "OrderedDict[Any, str]" = OrderedDict()

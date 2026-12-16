@@ -185,7 +185,8 @@ def test_watermark_image_no_map_and_text_fc_apostrophe(tmp_path):
     assert "-vf" not in out_txt
     fc_txt = out_txt[out_txt.index("-filter_complex") + 1]
     assert "drawtext=" in fc_txt
-    assert "'\\''" in fc_txt
+    assert "O\u2019Neill\u2019s Clip" in fc_txt
+    assert "expansion=none" in fc_txt
     assert fc_txt.endswith("[vout]")
 
 

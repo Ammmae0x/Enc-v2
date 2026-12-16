@@ -233,6 +233,11 @@ def _wrap_screenshot_ffmpeg_priority(argv: list[str]) -> list[str]:
         return list(argv)
 
 
+def _is_http_url(path: str) -> bool:
+    low = str(path or "").strip().lower()
+    return low.startswith("http://") or low.startswith("https://")
+
+
 async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
     """
     Execute a single fast FFmpeg frame extraction at timestamp `ts`.
@@ -240,11 +245,15 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
     enforces a 15-second timeout, and rejects blank/black frames.
     """
     eff_threads = _helper_screenshot_threads_and_conc()[0]
-    args = _wrap_screenshot_ffmpeg_priority([
+    raw_args = [
         "ffmpeg",
         "-hide_banner",
         "-loglevel",
         "error",
+    ]
+    if _is_http_url(video_path):
+        raw_args.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+    raw_args.extend([
         "-ss",
         f"{ts:.3f}",
         "-i",
@@ -258,6 +267,7 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         str(out_jpg),
         "-y",
     ])
+    args = _wrap_screenshot_ffmpeg_priority(raw_args)
     proc: Optional[asyncio.subprocess.Process] = None
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -428,6 +438,7 @@ async def generate_screenshots(
     work_dir: Optional[str] = None,
     *,
     overlay_timestamps: bool = True,
+    duration: Optional[float] = None,
 ) -> List[Tuple[float, str]]:
     """
     Extract screenshots from the final video file with guaranteed bounded fallback
@@ -441,13 +452,16 @@ async def generate_screenshots(
     4. Overlays atomic visual timestamp badges.
     5. Returns chronologically sorted [(timestamp, filepath)].
     """
-    if not os.path.exists(video_path):
+    is_remote = _is_http_url(video_path)
+    if not is_remote and not os.path.exists(video_path):
         LOGS.error(f"[screenshot_utils] Video file does not exist: {video_path}")
         return []
 
-    dur, _, _ = await get_video_metadata(video_path)
+    dur = float(duration) if (duration is not None and float(duration) > 0) else 0.0
     if not dur or dur <= 0:
-        dur = await get_stream_duration(video_path)
+        dur, _, _ = await get_video_metadata(video_path)
+        if not dur or dur <= 0:
+            dur = await get_stream_duration(video_path)
 
     if not dur or dur <= 0:
         LOGS.warning(f"[screenshot_utils] Unable to determine video duration for {video_path}")

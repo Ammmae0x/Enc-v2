@@ -203,13 +203,23 @@ async def record_encode_history(
             LOGS.warning("[history_utils] Failed to persist encode history: %s", exc)
 
 
+def _get_history_mapping_fast(field: str) -> dict[str, Any]:
+    """O(1) read accessor for nested history dicts without rebuilding all 5,000+ entries."""
+    hist = getattr(_bot, "encode_history", None)
+    if isinstance(hist, dict):
+        sub = hist.get(field)
+        if isinstance(sub, dict):
+            return sub
+    return ensure_history_dict()[field]
+
+
 def lookup_seen_unique_id(file_unique_id: str) -> dict[str, Any] | None:
     """O(1) lookup of a previously encoded Telegram `file_unique_id`."""
     uid = str(file_unique_id or "").strip()
     if not uid:
         return None
-    hist = ensure_history_dict()
-    entry = hist["seen_unique_ids"].get(uid)
+    seen = _get_history_mapping_fast("seen_unique_ids")
+    entry = seen.get(uid)
     return dict(entry) if isinstance(entry, dict) else None
 
 
@@ -219,9 +229,8 @@ def lookup_speed_ewma_rtf(
     codec: str | None = None,
     height: Any = None,
 ) -> float | None:
-    """Look up the best matching EWMA real-time-factor (encode_s / media_s)."""
-    hist = ensure_history_dict()
-    ewma = hist.get("speed_ewma") or {}
+    """Look up the best matching EWMA real-time-factor (encode_s / media_s) in O(1)."""
+    ewma = _get_history_mapping_fast("speed_ewma")
     if not ewma:
         return None
     bucket = res_bucket_for_height(height)

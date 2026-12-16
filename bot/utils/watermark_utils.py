@@ -140,8 +140,7 @@ def _escape_drawtext(text: str) -> str:
         .replace("\n", " ")
         .replace("\\", "\\\\")
         .replace(":", "\\:")
-        .replace("'", "'\\''")
-        .replace("%", "\\%")
+        .replace("'", "\u2019")
         .replace(",", "\\,")
         .replace(";", "\\;")
         .replace("[", "\\[")
@@ -242,7 +241,7 @@ def apply_watermark_to_ffmpeg_cmd(
 
         scale_frac = max(0.05, min(0.40, float(cfg.get("scale_pct", 14)) / 100.0))
         coords = _OVERLAY_COORDS[pos]
-        v_in = "[0:v]"
+        v_in = "[0:V:0]"
         if existing_vf:
             fc = (
                 f"{v_in}{existing_vf}[vbase];"
@@ -252,14 +251,23 @@ def apply_watermark_to_ffmpeg_cmd(
             )
         else:
             fc = (
-                f"[1:v][0:v]scale2ref=w=main_w*{scale_frac:.2f}:h=-1[wmr][vref];"
+                f"[1:v]{v_in}scale2ref=w=main_w*{scale_frac:.2f}:h=-1[wmr][vref];"
                 f"[wmr]format=rgba,colorchannelmixer=aa={opacity:.2f}[wm];"
                 f"[vref][wm]overlay={coords}[vout]"
             )
 
-        # Rewire any `-map 0:v` / `-map 0:v:0` / `-map 0:0` to `[vout]`, or add `-map [vout]`
+        # Rewire any `-map 0:v` / `-map 0:v:0` (or `-map 0:0` only when no explicit video map exists)
         from bot.workers.encoders.encode import _find_ffmpeg_output_pos
 
+        has_explicit_v_map = any(
+            str(out_cmd[i]).lower() == "-map"
+            and i + 1 < len(out_cmd)
+            and (
+                str(out_cmd[i + 1]).strip().lower().rstrip("?") == "0:v"
+                or str(out_cmd[i + 1]).strip().lower().rstrip("?").startswith("0:v:")
+            )
+            for i in range(len(out_cmd))
+        )
         rewired = False
         has_map_all = False
         has_any_map = False
@@ -270,7 +278,11 @@ def apply_watermark_to_ffmpeg_cmd(
                 low_map = nxt_map.lower().rstrip("?")
                 if low_map.startswith("-"):
                     continue
-                if low_map == "0:v" or low_map.startswith("0:v:") or low_map == "0:0":
+                if (
+                    low_map == "0:v"
+                    or low_map.startswith("0:v:")
+                    or (low_map == "0:0" and not has_explicit_v_map)
+                ):
                     out_cmd[i + 1] = "[vout]"
                     rewired = True
                 elif low_map == "0":
@@ -297,7 +309,7 @@ def apply_watermark_to_ffmpeg_cmd(
     font_p = _find_font_file(raw_txt)
     font_part = f"fontfile='{_escape_drawtext(font_p)}':" if font_p else ""
     dt_filter = (
-        f"drawtext={font_part}text='{txt}':x={dx}:y={dy}:"
+        f"drawtext={font_part}text='{txt}':expansion=none:x={dx}:y={dy}:"
         f"fontsize=max(18\\,h/34):fontcolor=white@{opacity:.2f}:"
         f"shadowcolor=black@{min(0.85, opacity + 0.25):.2f}:shadowx=2:shadowy=2"
     )

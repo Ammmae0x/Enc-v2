@@ -897,7 +897,7 @@ async def generate_sample_montage(
 
         list_file = os.path.join(work_dir, "concat.txt")
         lines = [
-            f"file '{os.path.abspath(sp).replace(chr(39), chr(92) + chr(39) + chr(39))}'"
+            f"file '{os.path.abspath(sp).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'"
             for sp in seg_paths
         ]
         Path(list_file).write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -1659,8 +1659,8 @@ async def split_file_for_telegram_limit(
     ffmpeg_stem = stem.replace("%", "%%")
     pattern = os.path.join(work_dir, f"{ffmpeg_stem} [Part %02d]{ext}")
 
-    # Explicit safe stream mapping avoids data/attached_pic/unsupported track crashes
-    map_args = ["-map", "0:v", "-map", "0:a?", "-map", "0:s?"]
+    # Explicit safe stream mapping: `0:V` excludes attached_pic cover-art streams that crash segment muxer
+    map_args = ["-map", "0:V", "-map", "0:a?", "-map", "0:s?"]
     if ext_low == ".mkv":
         map_args.extend(["-map", "0:t?"])
 

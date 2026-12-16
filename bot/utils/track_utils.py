@@ -498,7 +498,12 @@ def normalize_lang_code(code: Any) -> str:
     raw = str(code or "").strip().lower()
     if not raw:
         return ""
-    return _LANG_ALIASES.get(raw, raw[:3])
+    if raw in _LANG_ALIASES:
+        return _LANG_ALIASES[raw]
+    primary = re.split(r"[-_]", raw, maxsplit=1)[0].strip()
+    if primary in _LANG_ALIASES:
+        return _LANG_ALIASES[primary]
+    return (primary or raw)[:3]
 
 
 def normalize_track_policy(raw: Any) -> dict[str, Any]:

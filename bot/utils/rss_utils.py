@@ -72,21 +72,25 @@ async def rss_monitor():
                             log(e="Due to spam prevention, RSS feed has been reset.")
                             feed_list = []
                         break
+                    if not url:
+                        feed_count += 1
+                        continue
+                    title_low = str(item_title or "").lower()
                     parse = True
                     for flist in data.get("inf") or []:
-                        if all(x not in item_title.lower() for x in flist):
+                        if all(str(x).lower() not in title_low for x in flist):
                             parse = False
                             break
                     if parse:
                         for flist in data.get("exf") or []:
-                            if any(x in item_title.lower() for x in flist):
+                            if any(str(x).lower() in title_low for x in flist):
                                 parse = False
                                 break
                     if not parse:
                         feed_count += 1
                         continue
                     cmd = data["command"].split(maxsplit=1)
-                    cmd.insert(1, url)
+                    cmd.insert(1, str(url))
                     feed_msg = " ".join(cmd)
                     if not feed_msg.startswith("/"):
                         feed_msg = f"/{feed_msg}"

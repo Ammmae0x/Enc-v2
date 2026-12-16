@@ -2,6 +2,7 @@ import asyncio
 import copy
 import itertools
 import os
+import re
 import sys
 
 from feedparser import parse as feedparse
@@ -818,11 +819,12 @@ async def version2(event, args, client):
             return await event.reply(f"**Removed V{tag} tag Successfully!**")
         else:
             return await event.reply("__No tag found__")
-    if args.isdigit():
+    cleaned_ver = args.strip()
+    if re.fullmatch(r"\d+(?:\.\d+)?", cleaned_ver):
         version2.clear()
-        version2.append(args)
-        _persist_runtime_setting("version2", [args])
-        return await event.reply(f"**Added v{args} tag successfully!**")
+        version2.append(cleaned_ver)
+        _persist_runtime_setting("version2", [cleaned_ver])
+        return await event.reply(f"**Added v{cleaned_ver} tag successfully!**")
     else:
         return await event.reply(f"Unknown argument: `{args}`")
 
@@ -1000,19 +1002,23 @@ async def auto_rename(event, args, client):
     try:
         if "|" not in args:
             return await event.reply(fail_msg)
-        with open(rename_file, "r") as file:
-            r_file = file.read().strip().rstrip("\n")
-        rslt = args.split("|")
-        for __check in r_file.split("\n"):
+        r_file = ""
+        if file_exists(rename_file):
+            with open(rename_file, "r") as file:
+                r_file = file.read().strip().rstrip("\n")
+        rslt = args.split("|", 1)
+        existing_lines = [ln for ln in r_file.split("\n") if ln.strip()] if r_file else []
+        for __check in existing_lines:
             if __check.split("|")[0].casefold() == rslt[0].casefold():
                 return await event.reply(
                     "__Already added.__\n" "To edit, remove and add again."
                 )
+        os.makedirs(os.path.dirname(rename_file) or ".", exist_ok=True)
+        new_content = (r_file + "\n" + str(args)) if r_file else str(args)
         with open(rename_file, "w") as file:
-            file.write(r_file + "\n" + str(args))
-        n_no = len(r_file.split("\n"))
-        with open(rename_file, "r") as file:
-            r_file = file.read().strip()
+            file.write(new_content)
+        n_no = len(existing_lines)
+        r_file = new_content.strip()
         await save2db2(r_file, "autoname")
         await event.reply(
             f"**NO:** `{n_no}`\n\n"
@@ -1072,15 +1078,19 @@ async def del_auto_rename(event, args, client):
         if "|" not in args:
             if not args.isdigit():
                 return await event.reply(fail_msg)
+        if not file_exists(rename_file):
+            return await event.reply("__No name filters found.__")
         with open(rename_file, "r") as file:
             r_file = file.read().strip()
+        if not r_file:
+            return await event.reply("__No name filters found.__")
         if args.isdigit():
             dat = r_file.split("\n")
             if ((args := int(args)) + 1) > len(dat):
                 return await event.reply(
                     "__Not found check /vname and pass appropriate number__"
                 )
-            rslt = dat[args].split("|")
+            rslt = dat[args].split("|", 1)
             dat.pop(args)
             r_file = list_to_str(dat, "\n")
         else:
@@ -1089,14 +1099,16 @@ async def del_auto_rename(event, args, client):
                 return await event.reply("__Not found check with__ /vname")
             dat.remove(args)
             r_file = list_to_str(dat, "\n")
-            rslt = args.split("|")
+            rslt = args.split("|", 1)
 
         with open(rename_file, "w") as file:
             file.write(str(r_file))
         await save2db2(r_file, "autoname")
+        lhs = rslt[0] if len(rslt) >= 1 else ""
+        rhs = rslt[1] if len(rslt) >= 2 else ""
         return await event.reply(
-            f"**Will no longer check for: **`{rslt[0]}`\n"
-            f"**and replace with: ** `{rslt[1]}`"
+            f"**Will no longer check for: **`{lhs}`\n"
+            f"**and replace with: ** `{rhs}`"
         )
     except Exception as _exc:
         await logger(_exc)
@@ -1161,7 +1173,7 @@ async def vfilter(event, args, client):
     try:
         if not file_exists(filter_file):
             return await event.reply("`❌ No Filters Found!`")
-        with open("filter.txt", "r") as file:
+        with open(filter_file, "r") as file:
             fil = file.read().strip("\n").split("\n")
         fil1, fil2, fil3 = (fil + ["N/A", "N/A", "N/A"])[:3]
         await reply_message(
@@ -1382,13 +1394,21 @@ async def rss_handler(event, args, client):
             event, del_rss, client, True, default_args=args, use_default_args=True
         )
     elif arg.e:
-        await event_handler(event, rss_editor, client, True, default_args=args)
+        await event_handler(
+            event, rss_editor, client, True, default_args=args, use_default_args=True
+        )
     elif arg.g:
-        await event_handler(event, rss_get, client, True, default_args=args)
+        await event_handler(
+            event, rss_get, client, True, default_args=args, use_default_args=True
+        )
     elif arg.l:
-        await event_handler(event, rss_list, client, default_args=args)
+        await event_handler(
+            event, rss_list, client, default_args=args, use_default_args=True
+        )
     elif arg.s:
-        await event_handler(event, rss_sub, client, True, default_args=args)
+        await event_handler(
+            event, rss_sub, client, True, default_args=args, use_default_args=True
+        )
 
 
 async def rss_list(event, args, client):
@@ -1472,7 +1492,7 @@ async def rss_get(event, args, client):
         )
         pre_event = imsg
         html = await get_html(data["link"])
-        rss_d = feedparse(html)
+        rss_d = await sync_to_async(feedparse, html)
         item_info = ""
         for item_num in range(count):
             try:
@@ -1691,6 +1711,7 @@ async def rss_sub(event, args, client):
         ["--nodirect", "store_true"],
         ["-p", "store_true"],
         ["-r", "store_true"],
+        ["-s", "store_true"],
         to_parse=args,
         get_unknown=True,
     )
@@ -1758,7 +1779,7 @@ async def rss_sub(event, args, client):
     msg = str()
     try:
         html = await get_html(feed_link)
-        rss_d = feedparse(html)
+        rss_d = await sync_to_async(feedparse, html)
         last_title = rss_d.entries[0]["title"]
         msg += "<b>Subscribed!</b>"
         msg += (

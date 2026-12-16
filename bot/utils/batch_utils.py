@@ -124,14 +124,17 @@ async def preview_actions(event):
         global STATUS_START, PAGE_NO, PARSE_STATUS
         async with batch_lock:
             if data == "next":
-                if PAGE_NO == PAGES:
+                if PAGES <= 1 or PAGE_NO >= PAGES:
                     STATUS_START = 0
                     PAGE_NO = 1
                 else:
                     STATUS_START += STATUS_LIMIT
                     PAGE_NO += 1
             elif data == "prev":
-                if PAGE_NO == 1:
+                if PAGES <= 1:
+                    STATUS_START = 0
+                    PAGE_NO = 1
+                elif PAGE_NO <= 1:
                     STATUS_START = STATUS_LIMIT * (PAGES - 1)
                     PAGE_NO = PAGES
                 else:
@@ -159,10 +162,16 @@ async def batch_preview(
         await event.reply("`Cannot edit two batches simultaneously.`")
         return
     user = user or event.sender_id
-    _bot.batch_ing.append(user) if not select_all else None
+    acquired_batch_ing = False
+    if not select_all:
+        _bot.batch_ing.append(user)
+        acquired_batch_ing = True
+        global STATUS_START, PAGE_NO
+        STATUS_START = 0
+        PAGE_NO = 1
     event2 = await event.reply("…")
-    preview_queue = get_preview()
-    preview_list = get_preview(list=True)
+    preview_queue = {} if select_all else get_preview()
+    preview_list = [] if select_all else get_preview(list=True)
     result = None
     try:
         preview_list.extend(torrent.file_list)
@@ -215,15 +224,22 @@ async def batch_preview(
                 break
 
         pre_queue = copy.deepcopy(preview_queue)
-        batch_queue = get_bqueue()
-        batch_queue.update({(chat_id, e_id): [torrent, pre_queue]})
+        async with batch_lock:
+            batch_queue = get_bqueue()
+            batch_queue.update({(chat_id, e_id): [torrent, pre_queue]})
         result = 1
         await save2db("batches")
     except Exception as _exc:
         await logger(_exc)
     finally:
-        preview_list.clear()
-        preview_queue.clear()
+        if not select_all:
+            preview_list.clear()
+            preview_queue.clear()
+            if acquired_batch_ing:
+                try:
+                    _bot.batch_ing.remove(user)
+                except ValueError:
+                    pass
         try:
             await event2.delete()
         except Exception:

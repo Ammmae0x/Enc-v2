@@ -439,7 +439,9 @@ async def getminfo(event, args, client):
         if download and downloaded:
             await download.clean_download()
         if _dir and os.path.isdir(_dir):
-            shutil.rmtree(_dir, ignore_errors=True)
+            from bot.utils.os_utils import async_rmtree
+
+            await async_rmtree(_dir)
 
 
 async def en_rename(event, args, client):
@@ -648,6 +650,7 @@ async def en_mux(event, args, client):
         default_sub = None
         download = download2 = None
         downloaded = downloaded2 = None
+        e_id = None
         flags = None
         forced_file = None
         input_2 = None
@@ -961,6 +964,10 @@ async def en_mux(event, args, client):
             s_remove(t_file)
         if loc:
             s_remove(loc)
+        if e_id:
+            from bot.config import _bot
+
+            _bot.e_cancel.pop(e_id, None)
         s_remove(thumb3)
 
 

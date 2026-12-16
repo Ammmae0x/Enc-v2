@@ -1596,9 +1596,14 @@ class TelegramMediaGate:
         healthy_threshold = max(base * 1.5, base + 0.05)
 
         if new_iv > base:
-            decayed = round(new_iv * 0.85, 4)
-            if decayed <= base + 0.001:
-                decayed = base
+            if new_iv <= 0.08 and base < 0.08:
+                decayed = min(round(new_iv * 0.85, 4), round(new_iv - 0.015, 4))
+                if decayed <= base + 0.005:
+                    decayed = base
+            else:
+                decayed = round(new_iv * 0.85, 4)
+                if decayed <= base + 0.001:
+                    decayed = base
             new_iv = max(base, decayed)
 
         ready_flag = self._interval_healthy_ready if dc == 0 else st["interval_healthy_ready"]

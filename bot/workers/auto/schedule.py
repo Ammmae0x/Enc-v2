@@ -424,7 +424,9 @@ async def send_daily_digest() -> bool:
             target_chat = int(str(conf.OWNER).split()[0])
         except Exception:
             return False
-    html = build_daily_digest_html()
+    from bot.utils.bot_utils import sync_to_async
+
+    html = await sync_to_async(build_daily_digest_html)
     try:
         await tg_gate.execute(
             tele.send_message,

@@ -324,7 +324,7 @@ async def test_t5_auto_split_percent_escape_recursion_cap_and_multipart_forward(
         )
     assert len(parts) == 2
     assert "100%%_Movie [Part %02d].mkv" in seen_argvs[0][-1]
-    assert "-map" in seen_argvs[0] and "0:v" in seen_argvs[0] and "0:t?" in seen_argvs[0]
+    assert "-map" in seen_argvs[0] and "0:V" in seen_argvs[0] and "0:t?" in seen_argvs[0]
 
     src_mp4 = tmp_path / "clip.mp4"
     src_mp4.write_bytes(b"X" * 5000)

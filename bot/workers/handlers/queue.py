@@ -149,16 +149,21 @@ def _format_age_short(ts: float) -> str:
     return f"{int(delta // 86400)}d ago"
 
 
-def _register_dup_force_token(chat_id: Any, msg_id: Any, args: Any, sender_id: Any) -> str:
+def _register_dup_force_token(
+    chat_id: Any, msg_id: Any, args: Any, sender_id: Any, flag: Any = None
+) -> str:
     now = time.time()
     for k in list(_DUP_FORCE_TOKENS.keys()):
         if (now - float(_DUP_FORCE_TOKENS[k].get("ts", 0.0))) > _DUP_FORCE_TTL:
             _DUP_FORCE_TOKENS.pop(k, None)
+    # Strip multi-video numeric countdown so Force Enqueue only re-queues this single message
+    safe_args = None if (args is not None and str(args).strip().isdigit()) else args
     tok = secrets.token_hex(4)
     _DUP_FORCE_TOKENS[tok] = {
         "chat_id": chat_id,
         "msg_id": msg_id,
-        "args": args,
+        "args": safe_args,
+        "flag": flag,
         "sender_id": sender_id,
         "ts": now,
     }
@@ -357,7 +362,14 @@ def _extract_studio_job_flags(raw_args: Optional[str]) -> tuple[str, Any, Option
         kept.append(tok)
         i += 1
 
-    remaining = " ".join(_shlex.quote(t) for t in kept)
+    def _quote_for_line_split(tok: str) -> str:
+        if not tok:
+            return '""'
+        if any(ch.isspace() for ch in tok):
+            return f'"{tok}"'
+        return tok
+
+    remaining = " ".join(_quote_for_line_split(t) for t in kept)
     return remaining, norm_val, hardsub_val, None
 
 
@@ -1242,10 +1254,12 @@ async def enleech2(event, args: str, client, direct=False):
                         await event2.reply(file.error)
                         await asyncio.sleep(10)
                         continue
+                    item_mode = "None"
+                    item_force_name = force_name
                     if (flag.b and flag.y) and file.count > 1:
                         file.name = flag.d or file.name
-                        mode = "Batch."
-                        force_name = None
+                        item_mode = "Batch."
+                        item_force_name = None
                     elif (flag.s and flag.y) and file.count > 1:
                         if (ind := int(flag.s)) > (file.count - 1):
                             await event2.reply(
@@ -1258,13 +1272,13 @@ async def enleech2(event, args: str, client, direct=False):
                             await event2.reply("'-s': " + no_fl_spt_msg)
                             await asyncio.sleep(5)
                             continue
-                        mode = f"Select. {flag.s}"
+                        item_mode = f"Select. {flag.s}"
                         file.name = flag.d or (file.file_list[ind].split("/"))[-1]
-                    if file.count > 1 and not (flag.b and flag.y):
+                    elif file.count > 1:
                         await event2.reply(no_bt_spt_msg)
                         await asyncio.sleep(3)
                         continue
-                    if not is_video_file(file.name):
+                    elif not is_video_file(file.name):
                         await event2.reply(no_fl_spt_msg)
                         await asyncio.sleep(5)
                         continue
@@ -1307,8 +1321,8 @@ async def enleech2(event, args: str, client, direct=False):
                             (
                                 cust_v or get_v(),
                                 cust_fil or get_f(),
-                                ("qbit", mode),
-                                force_name,
+                                ("qbit", item_mode),
+                                item_force_name,
                                 (anilist, uri),
                             ),
                         ]
@@ -1652,7 +1666,7 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                         q_keys = list(queue.keys())
                         dup_pos = q_keys.index(existing_qid)
                         is_duplicate = True
-                        tok = _register_dup_force_token(chat_id, message.id, args, sender_id)
+                        tok = _register_dup_force_token(chat_id, message.id, args, sender_id, flag=flag)
                         dup_card_html = (
                             f"<b>♻️ Already Queued</b>\n"
                             f"<code>{html_escape(raw_name)}</code>\n"
@@ -1667,7 +1681,7 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                             is_duplicate = True
                             age_str = _format_age_short(hist_hit.get("ts", 0.0))
                             prev_nm = str(hist_hit.get("name") or raw_name)
-                            tok = _register_dup_force_token(chat_id, message.id, args, sender_id)
+                            tok = _register_dup_force_token(chat_id, message.id, args, sender_id, flag=flag)
                             dup_card_html = (
                                 f"<b>♻️ Already Encoded</b>\n"
                                 f"<code>{html_escape(raw_name)}</code>\n"
@@ -1850,7 +1864,7 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                 queue_pos = _insert_queue_item_with_priority(
                     queue, qid, entry_val, priority_val, _bot.queue_meta
                 )
-                if file_uid:
+                if file_uid and file_uid not in _active_queue_uids:
                     _active_queue_uids[file_uid] = qid
 
         if not is_duplicate:
@@ -1875,17 +1889,17 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                         quote=True,
                         parse_mode="html",
                     )
-                return False
-            if xxx:
+            elif xxx:
                 try:
                     await tg_gate.execute(xxx.edit, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", max_retries=1, max_wait=2.0, raise_on_flood=False)
                 except Exception:
                     pass
-                return False
-            try:
-                await tg_gate.execute(message.reply, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", max_retries=1, max_wait=2.0, raise_on_flood=False)
-            except Exception:
-                pass
+            else:
+                try:
+                    await tg_gate.execute(message.reply, "**THIS FILE HAS ALREADY BEEN ADDED TO QUEUE**", max_retries=1, max_wait=2.0, raise_on_flood=False)
+                except Exception:
+                    pass
+            await add_multi(message, args, sender_id, flag)
             return False
 
         if queue_pos > 0 or bot_is_paused():
@@ -1943,7 +1957,13 @@ async def dup_force_callback(client, query):
                 parse_mode="html",
             )
             return
-        ok = await pencode(media, entry.get("args"), entry.get("sender_id") or user_id, force_dup=True)
+        ok = await pencode(
+            media,
+            entry.get("args"),
+            entry.get("sender_id") or user_id,
+            flag=entry.get("flag"),
+            force_dup=True,
+        )
         status_txt = "<b>✅ Force-enqueued into queue.</b>" if ok else "<b>⚠️ Could not enqueue file.</b>"
         await edit_message(
             query,
@@ -2416,6 +2436,7 @@ async def edit_queue(event, args, client):
                     ]
                 }
             )
+            bump_queue_version()
         await save2db()
         await save2db("batches")
         await event.reply("`Edited queued item successfully.`")
@@ -2481,6 +2502,7 @@ async def promote_queue(event, args, client=None):
         items.insert(insert_at, moved_item)
         queue.clear()
         queue.update(items)
+        bump_queue_version()
         promoted_name = moved_item[1][0]
         pos1_changed = old_next_key != target_key
 
@@ -2648,7 +2670,9 @@ async def sort_queue(event, args, client=None):
                 parse_mode="html",
             )
         meta_map = dict(getattr(_bot, "queue_meta", None) or {})
-        old_next_key = items[1][0] if len(items) > 1 else None
+        from bot.utils.queue_utils import get_first_pending_slot
+
+        _, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
 
         # Sort independently inside each priority tier so HIGH -> NORMAL -> LOW lanes stay intact
         tiers: dict[int, list[tuple[Any, Any]]] = {2: [], 1: [], 0: []}
@@ -2674,10 +2698,10 @@ async def sort_queue(event, args, client=None):
         queue.clear()
         queue.update(rebuilt)
         bump_queue_version()
-        new_next_key = rebuilt[1][0] if len(rebuilt) > 1 else None
+        _, new_next_key = get_first_pending_slot(rebuilt, include_slot_zero=True)
         slot1_changed = old_next_key != new_next_key
         pending_count = len(sorted_pending)
-        top_preview = [f"{i}. {kv[1][0]}" for i, kv in enumerate(rebuilt[1:6], start=1)]
+        top_preview = [f"{i}. {kv[1][0]}" for i, kv in enumerate(sorted_pending[:5], start=1)]
 
     if slot1_changed and old_next_key is not None:
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
@@ -2752,12 +2776,15 @@ async def move_queue(event, args, client=None):
                 parse_mode="html",
             )
 
-        old_next_key = items[1][0] if len(items) > 1 else None
+        from bot.utils.queue_utils import get_first_pending_slot
+
+        _, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
         moved_item = items.pop(src_idx)
         items.insert(dst_idx, moved_item)
         queue.clear()
         queue.update(items)
-        new_next_key = items[1][0] if len(items) > 1 else None
+        bump_queue_version()
+        _, new_next_key = get_first_pending_slot(items, include_slot_zero=True)
         slot1_changed = old_next_key != new_next_key
         moved_name = moved_item[1][0]
 
@@ -2955,7 +2982,9 @@ async def _execute_bulk_queue_action(
         label_str = f"/qbulk {act}" + (f" {action_arg}" if action_arg else "") + f" {expr}"
         save_queue_undo_snapshot(queue, meta_map, label_str)
 
-        old_next_key = items[1][0] if len(items) > 1 else None
+        from bot.utils.queue_utils import get_first_pending_slot
+
+        _, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
         matched_keys = {k for _, k, _ in matches}
         affected = len(matched_keys)
 
@@ -3038,7 +3067,7 @@ async def _execute_bulk_queue_action(
             queue.update(pinned + re_pending)
 
         new_items = list(queue.items())
-        new_next_key = new_items[1][0] if len(new_items) > 1 else None
+        _, new_next_key = get_first_pending_slot(new_items, include_slot_zero=True)
         slot1_changed = old_next_key != new_next_key
         bump_queue_version()
 
@@ -3299,7 +3328,9 @@ async def qundo_cmd(event, args, client=None):
     async with queue_lock:
         queue = get_queue()
         cur_items = list(queue.items())
-        old_next_key = cur_items[1][0] if len(cur_items) > 1 else None
+        from bot.utils.queue_utils import get_first_pending_slot
+
+        _, old_next_key = get_first_pending_slot(cur_items, include_slot_zero=True)
         active_id = getattr(einfo, "queue_id", None)
 
         # Preserve current active running slot 0 and any Stage 2 / Stage 3 active job
@@ -3317,6 +3348,7 @@ async def qundo_cmd(event, args, client=None):
 
         snap_items = snap.get("queue_items") or []
         snap_meta = snap.get("queue_meta") or {}
+        snap_all_keys = {k for k, _ in snap_items}
         completed_since = get_completed_qids_since_snapshot(snap)
         # Drop the original index 0 from snapshot if we already preserved a live active slot,
         # and never resurrect jobs that completed/skipped after the snapshot was taken.
@@ -3324,7 +3356,13 @@ async def qundo_cmd(event, args, client=None):
             (k, v) for idx, (k, v) in enumerate(snap_items)
             if (idx > 0 or not pinned) and k not in pinned_keys and k not in completed_since
         ]
-        rebuilt = pinned + snap_pending
+        # Preserve any brand-new pending jobs enqueued AFTER the undo snapshot was captured
+        new_since_snap = [
+            (k, v) for k, v in cur_items
+            if k not in pinned_keys and k not in snap_all_keys
+        ]
+        new_since_keys = {k for k, _ in new_since_snap}
+        rebuilt = pinned + snap_pending + new_since_snap
         queue.clear()
         queue.update(rebuilt)
 
@@ -3332,10 +3370,11 @@ async def qundo_cmd(event, args, client=None):
         if not isinstance(cur_meta, dict):
             cur_meta = {}
             _bot.queue_meta = cur_meta
-        preserved_meta = {k: copy.deepcopy(cur_meta[k]) for k in pinned_keys if k in cur_meta}
+        keep_live_meta_keys = pinned_keys | new_since_keys
+        preserved_meta = {k: copy.deepcopy(cur_meta[k]) for k in keep_live_meta_keys if k in cur_meta}
         cur_meta.clear()
         for k, m in snap_meta.items():
-            if k in queue and k not in pinned_keys:
+            if k in queue and k not in keep_live_meta_keys:
                 cur_meta[k] = copy.deepcopy(m)
         cur_meta.update(preserved_meta)
 
@@ -3470,7 +3509,6 @@ async def cancel_active_encode_cmd(event, args=None, client=None):
 
 async def qexport_cmd(event, args, client=None):
     """Export queue, queue_meta, failed_jobs, presets, autorules & settings as versioned UTF-8 JSON (`/qexport`)."""
-    import shutil as _shutil
     import uuid as _uuid
     from datetime import datetime as _dt, timezone as _tz
     from bot.utils.backup_utils import format_backup_export_caption, write_backup_file
@@ -3530,7 +3568,9 @@ async def qexport_cmd(event, args, client=None):
             parse_mode="html",
         )
     finally:
-        _shutil.rmtree(work_dir, ignore_errors=True)
+        from bot.utils.os_utils import async_rmtree
+
+        await async_rmtree(work_dir)
 
 
 _MAX_QIMPORT_BYTES = 25 * 1024 * 1024
@@ -3540,7 +3580,6 @@ async def qimport_cmd(event, args, client=None):
     """Restore queue & config from a replied `/qexport` JSON document or pre-clear snapshot (`/qimport [merge|replace|last|list]`)."""
     from datetime import datetime as _dt, timezone as _tz
     import json as _json
-    import shutil as _shutil
     import uuid as _uuid
     from bot.utils.backup_utils import (
         format_backup_restore_html,
@@ -3742,4 +3781,6 @@ async def qimport_cmd(event, args, client=None):
             parse_mode="html",
         )
     finally:
-        _shutil.rmtree(work_dir, ignore_errors=True)
+        from bot.utils.os_utils import async_rmtree
+
+        await async_rmtree(work_dir)

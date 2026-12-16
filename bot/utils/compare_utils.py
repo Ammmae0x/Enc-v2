@@ -7,7 +7,6 @@ import math
 import os
 from pathlib import Path
 import re
-import shutil
 import time
 import uuid
 from typing import Any, Callable, Optional
@@ -369,16 +368,19 @@ async def _extract_single_frame_png(
     argv: list[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
     if is_http_url(video_path):
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+    from .os_utils import _helper_ffmpeg_threads, _wrap_helper_ffmpeg_priority
+
     argv.extend([
         "-ss", f"{max(0.0, float(ts_sec)):.3f}",
         "-i", str(video_path),
         "-frames:v", "1",
+        "-threads", str(_helper_ffmpeg_threads()),
         "-an", "-sn", "-dn",
     ])
     if vf:
         argv.extend(["-vf", vf])
     argv.append(out_png)
-    rc, _, _ = await run_subprocess_exec(argv, timeout=timeout)
+    rc, _, _ = await run_subprocess_exec(_wrap_helper_ffmpeg_priority(argv), timeout=timeout)
     return rc == 0 and os.path.isfile(out_png) and os.path.getsize(out_png) > 0
 
 
@@ -805,14 +807,28 @@ async def run_quality_comparison(
                     }
                 )
 
-                # Extract aligned midpoint frame PNGs for visual 2x2 crop rendering
-                mid_ts = start_s + (dur_s * 0.5)
-                src_png = os.path.join(clips_dir, f"src_{idx}.png")
-                enc_png = os.path.join(clips_dir, f"enc_{idx}.png")
-                ok_s = await _extract_single_frame_png(src_path, mid_ts, src_png, vf=src_frame_vf)
-                ok_e = await _extract_single_frame_png(enc_path, mid_ts, enc_png)
+                # Extract aligned midpoint frame PNGs only for visual grid endpoints
+                # (render_compare_png displays at most 2 frames: first & last; middle is only
+                # extracted as a fallback if one endpoint fails).
+                if idx == 1 or idx == len(windows):
+                    mid_ts = start_s + (dur_s * 0.5)
+                    src_png = os.path.join(clips_dir, f"src_{idx}.png")
+                    enc_png = os.path.join(clips_dir, f"enc_{idx}.png")
+                    ok_s = await _extract_single_frame_png(src_path, mid_ts, src_png, vf=src_frame_vf)
+                    ok_e = await _extract_single_frame_png(enc_path, mid_ts, enc_png)
+                    if ok_s and ok_e:
+                        frame_pairs.append((mid_ts, pct, src_png, enc_png))
+
+            if len(frame_pairs) < 2 and len(windows) >= 3:
+                fb_start, fb_dur, fb_pct = windows[1]
+                fb_mid = fb_start + (fb_dur * 0.5)
+                src_png = os.path.join(clips_dir, "src_2.png")
+                enc_png = os.path.join(clips_dir, "enc_2.png")
+                ok_s = await _extract_single_frame_png(src_path, fb_mid, src_png, vf=src_frame_vf)
+                ok_e = await _extract_single_frame_png(enc_path, fb_mid, enc_png)
                 if ok_s and ok_e:
-                    frame_pairs.append((mid_ts, pct, src_png, enc_png))
+                    frame_pairs.append((fb_mid, fb_pct, src_png, enc_png))
+                    frame_pairs.sort(key=lambda item: item[0])
 
         ssim_vals = [c["ssim"] for c in clip_results if c["ssim"] is not None]
         psnr_vals = [c["psnr"] for c in clip_results if c["psnr"] is not None]
@@ -859,7 +875,9 @@ async def run_quality_comparison(
             "enc_name": disp_enc,
         }
     finally:
-        shutil.rmtree(clips_dir, ignore_errors=True)
+        from .os_utils import async_rmtree
+
+        await async_rmtree(clips_dir)
 
 
 def format_compare_caption_html(result: dict[str, Any]) -> str:
@@ -913,4 +931,4 @@ def format_compare_caption_html(result: dict[str, Any]) -> str:
         cap = _assemble(limit, inc_clips)
         if utf16_len(cap) <= 1020:
             return cap
-    return clamp_telegram_caption(_assemble(12, False), 1020)
+    return clamp_telegram_caption(_assemble(12, False), 1020, parse_mode="html")

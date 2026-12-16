@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import os
-import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +44,7 @@ from bot.utils.msg_utils import (
 )
 from bot.utils.os_utils import (
     _dir_size_bytes,
+    async_rmtree,
     clean_inactive_workspace_dirs,
     cleanup_safe_temp_files,
     file_exists,
@@ -351,7 +352,8 @@ async def sample_cmd(event, args, client):
             return
 
         async def _status_cb(text: str):
-            await edit_message(status_msg, f"`{text}`")
+            raw_t = str(text or "")
+            await edit_message(status_msg, raw_t if "`" in raw_t else f"`{raw_t}`")
 
         out_path, segments, fallback_used = await generate_sample_montage(
             src,
@@ -405,7 +407,7 @@ async def sample_cmd(event, args, client):
                 await download_obj.clean_download()
             except Exception:
                 pass
-        shutil.rmtree(work_dir, ignore_errors=True)
+        await async_rmtree(work_dir)
 
 
 async def crftest_cmd(event, args, client):
@@ -490,7 +492,7 @@ async def crftest_cmd(event, args, client):
                 await download_obj.clean_download()
             except Exception:
                 pass
-        shutil.rmtree(work_dir, ignore_errors=True)
+        await async_rmtree(work_dir)
 
 
 async def apply_crftest_callback(client, query):
@@ -667,7 +669,7 @@ async def trim_cmd(event, args, client):
                 await download_obj.clean_download()
             except Exception:
                 pass
-        shutil.rmtree(work_dir, ignore_errors=True)
+        await async_rmtree(work_dir)
 
 
 async def split_cmd(event, args, client):
@@ -783,7 +785,7 @@ async def split_cmd(event, args, client):
                 await download_obj.clean_download()
             except Exception:
                 pass
-        shutil.rmtree(work_dir, ignore_errors=True)
+        await async_rmtree(work_dir)
 
 
 async def _handle_tracks_rule_subcmd(event, tokens: list[str]) -> Any:
@@ -807,15 +809,19 @@ async def _handle_tracks_rule_subcmd(event, tokens: list[str]) -> Any:
         )
 
     updated = dict(pol)
+    explicit_enabled: Optional[bool] = None
     errors_list: list[str] = []
     for tok in tokens:
         low = tok.strip().lower()
         if low in ("on", "enable", "enabled"):
             updated["enabled"] = True
+            explicit_enabled = True
         elif low in ("off", "disable", "disabled"):
             updated["enabled"] = False
+            explicit_enabled = False
         elif low == "reset":
             updated = default_track_policy()
+            explicit_enabled = False
         elif "=" in tok:
             k_raw, v_raw = tok.split("=", 1)
             k = k_raw.strip().lower()
@@ -823,10 +829,12 @@ async def _handle_tracks_rule_subcmd(event, tokens: list[str]) -> Any:
             v_low = v.lower()
             if k in ("audio", "audio_langs", "a"):
                 updated["audio_langs"] = [] if v_low in ("all", "any", "*") else v
-                updated["enabled"] = True
+                if explicit_enabled is None:
+                    updated["enabled"] = True
             elif k in ("sub", "subs", "sub_langs", "s"):
                 updated["sub_langs"] = [] if v_low in ("all", "any", "*") else v
-                updated["enabled"] = True
+                if explicit_enabled is None:
+                    updated["enabled"] = True
             elif k in ("max_audio", "max_audio_tracks"):
                 try:
                     updated["max_audio_tracks"] = max(0, int(v))
@@ -854,6 +862,8 @@ async def _handle_tracks_rule_subcmd(event, tokens: list[str]) -> Any:
             parse_mode="html",
         )
 
+    if explicit_enabled is not None:
+        updated["enabled"] = explicit_enabled
     saved_pol = update_runtime_setting("track_policy", normalize_track_policy(updated), persist=True)
     return await reply_message(
         event,
@@ -940,7 +950,7 @@ async def tracks_cmd(event, args, client):
                     await download_obj.clean_download()
                 except Exception:
                     pass
-            shutil.rmtree(work_dir, ignore_errors=True)
+            await async_rmtree(work_dir)
 
 
 async def tracks_callback(client, query):
@@ -1152,7 +1162,7 @@ async def tracks_callback(client, query):
             )
         finally:
             await cleanup_track_session_async(sess, cleanup_dir=False)
-            shutil.rmtree(work_dir, ignore_errors=True)
+            await async_rmtree(work_dir)
         return
 
     await safe_callback_answer(query, "Unknown track command.", show_alert=True)
@@ -1199,17 +1209,14 @@ async def history_cmd(event, args, client):
         chart_dir = safe_join_under("temp", f"hchart_{uuid.uuid4().hex[:8]}")
         chart_path = os.path.join(chart_dir, f"history_chart_{win}.png")
         try:
-            from bot.utils.tg_gate import normalize_parse_mode
-
             await sync_to_async(render_history_chart, chart_path, win)
             chat_id = extract_chat_id(event)
-            async with tg_gate.media_upload_slot():
-                await pyro.send_photo(
-                    chat_id=chat_id,
-                    photo=chart_path,
-                    caption=f"<b>📊 Encode Compression Chart ({win.upper()})</b>",
-                    parse_mode=normalize_parse_mode("html", is_pyrogram=True),
-                )
+            await _send_chart_photo(
+                chat_id,
+                chart_path,
+                f"<b>📊 Encode Compression Chart ({win.upper()})</b>",
+                source_msg=event,
+            )
         except ValueError as exc:
             return await reply_message(event, f"<b>ℹ️ {html_escape(str(exc))}</b>", quote=True, parse_mode="html")
         except Exception as exc:
@@ -1221,7 +1228,7 @@ async def history_cmd(event, args, client):
                 parse_mode="html",
             )
         finally:
-            shutil.rmtree(chart_dir, ignore_errors=True)
+            await async_rmtree(chart_dir)
         return
 
     report = format_history_report(limit=10)
@@ -1234,6 +1241,49 @@ async def history_cmd(event, args, client):
         parse_mode="html",
         disable_preview=True,
     )
+
+
+async def _send_chart_photo(
+    chat_id: Any,
+    chart_path: str,
+    caption: str,
+    *,
+    source_msg: Any = None,
+) -> None:
+    """Send a chart PNG with iterative FloodWait retry and topic/thread context preservation."""
+    from pyrogram import errors as _pyro_errors
+    from bot.utils.msg_utils import _extract_pyro_context_kwargs
+    from bot.utils.tg_gate import normalize_parse_mode
+
+    extra_kw: dict[str, Any] = {}
+    if source_msg is not None:
+        inner = getattr(source_msg, "message", None) or source_msg
+        _extract_pyro_context_kwargs(inner, extra_kw)
+    flood_types = (_pyro_errors.FloodWait,)
+    fpw = getattr(_pyro_errors, "FloodPremiumWait", None)
+    if fpw is not None:
+        flood_types = (_pyro_errors.FloodWait, fpw)
+
+    curr_attempt = 1
+    max_retries = 3
+    while curr_attempt <= max_retries:
+        try:
+            async with tg_gate.media_upload_slot():
+                await pyro.send_photo(
+                    chat_id=chat_id,
+                    photo=chart_path,
+                    caption=caption,
+                    parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                    **extra_kw,
+                )
+            return
+        except flood_types as fw:
+            wait_val = float(getattr(fw, "value", 5) or 5)
+            await tg_gate.record_flood_wait(wait_val, method="send_photo")
+            if wait_val > 60.0 or curr_attempt >= max_retries:
+                raise
+            await asyncio.sleep(wait_val + 1.0)
+            curr_attempt += 1
 
 
 async def handle_history_stats_callback(client, query):
@@ -1267,13 +1317,12 @@ async def handle_history_stats_callback(client, query):
         chart_path = os.path.join(chart_dir, f"history_chart_{win}.png")
         try:
             await sync_to_async(render_history_chart, chart_path, win)
-            async with tg_gate.media_upload_slot():
-                await pyro.send_photo(
-                    chat_id=chat_id,
-                    photo=chart_path,
-                    caption=f"<b>📊 Encode Compression Chart ({win.upper()})</b>",
-                    parse_mode=normalize_parse_mode("html", is_pyrogram=True),
-                )
+            await _send_chart_photo(
+                chat_id,
+                chart_path,
+                f"<b>📊 Encode Compression Chart ({win.upper()})</b>",
+                source_msg=query,
+            )
         except Exception as exc:
             await logger(exc)
             try:
@@ -1288,7 +1337,7 @@ async def handle_history_stats_callback(client, query):
             except Exception:
                 pass
         finally:
-            shutil.rmtree(chart_dir, ignore_errors=True)
+            await async_rmtree(chart_dir)
         return
 
     await safe_callback_answer(query, "Unknown analytics action.")
@@ -1335,17 +1384,17 @@ def _build_disk_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
     lines = [
         "<b>💾 Workspace Disk Monitor</b>",
         f"<blockquote><code>{bar}</code> <b>{used_pct:.1f}% used</b></blockquote>",
-        f"• <b>Used:</b> <code>{hbs(used_b)}</code> / <code>{hbs(total_b)}</code>",
-        f"• <b>Free:</b> <code>{hbs(free_b)}</code> (<code>{free_gb:.2f} GB</code>)",
+        f"• <b>Used:</b> <code>{hbs(used_b) or '0 B'}</code> / <code>{hbs(total_b) or '0 B'}</code>",
+        f"• <b>Free:</b> <code>{hbs(free_b) or '0 B'}</code> (<code>{free_gb:.2f} GB</code>)",
         f"• <b>Guard:</b> {guard_badge}",
         f"• <b>Pipeline:</b> {active_flag}",
         "",
         "<b>📁 Workspace Folders:</b>",
-        f"• <code>downloads/</code>: <code>{hbs(folders.get('downloads', 0))}</code>",
+        f"• <code>downloads/</code>: <code>{hbs(folders.get('downloads', 0)) or '0 B'}</code>",
         f"• <code>Prefetch Staging</code> (<code>downloads/.prefetch/</code>): <code>{hbs(pf_bytes) or '0 B'}</code> (<code>{pf_ready} ready / {pf_dl} dl</code>)",
-        f"• <code>encode/</code>: <code>{hbs(folders.get('encode', 0))}</code>",
-        f"• <code>temp/</code>: <code>{hbs(folders.get('temp', 0))}</code>",
-        f"• <code>thumbs/</code>: <code>{hbs(folders.get('thumbs', 0))}</code>",
+        f"• <code>encode/</code>: <code>{hbs(folders.get('encode', 0)) or '0 B'}</code>",
+        f"• <code>temp/</code>: <code>{hbs(folders.get('temp', 0)) or '0 B'}</code>",
+        f"• <code>thumbs/</code>: <code>{hbs(folders.get('thumbs', 0)) or '0 B'}</code>",
     ]
     if note:
         lines.extend(["", f"<i>{note}</i>"])
@@ -1391,8 +1440,9 @@ async def disk_callback(client, query):
             return await safe_callback_answer(query, "Only the owner can clean temp files!", show_alert=True)
         max_age = 60.0 if _has_active_encode() else 0.0
         removed, reclaimed = await sync_to_async(cleanup_safe_temp_files, max_age)
-        note = f"🧹 Cleaned <code>{removed}</code> temp item(s), reclaimed <code>{hbs(reclaimed)}</code>."
-        await safe_callback_answer(query, f"Cleaned {removed} temp item(s) ({hbs(reclaimed)}).")
+        reclaimed_str = hbs(reclaimed) or "0 B"
+        note = f"🧹 Cleaned <code>{removed}</code> temp item(s), reclaimed <code>{reclaimed_str}</code>."
+        await safe_callback_answer(query, f"Cleaned {removed} temp item(s) ({reclaimed_str}).")
     elif data == "dsk_dl":
         if not user_is_owner(user_id):
             return await safe_callback_answer(
@@ -1409,8 +1459,9 @@ async def disk_callback(client, query):
         cancel_prefetch(force=True)
         removed, reclaimed = await sync_to_async(clean_inactive_workspace_dirs)
         prefetch_manager.prune_missing()
-        note = f"🗑️ Cleaned <code>{removed}</code> idle workspace item(s), reclaimed <code>{hbs(reclaimed)}</code>."
-        await safe_callback_answer(query, f"Reclaimed {hbs(reclaimed)} ({removed} items).")
+        reclaimed_str = hbs(reclaimed) or "0 B"
+        note = f"🗑️ Cleaned <code>{removed}</code> idle workspace item(s), reclaimed <code>{reclaimed_str}</code>."
+        await safe_callback_answer(query, f"Reclaimed {reclaimed_str} ({removed} items).")
     elif data == "dsk_ref":
         await safe_callback_answer(query, "Disk monitor refreshed.")
     else:
@@ -1438,7 +1489,7 @@ def _render_quiet_status(prefix: str | None = None) -> str:
             "<b>🔕 Quiet Mode Configuration</b>",
             f"• <b>Quiet Mode:</b> <code>{'ON' if q_on else 'OFF'}</code>",
             f"• <b>Pinned Dashboard:</b> <code>{'ON' if d_on else 'OFF'}</code> (<code>{dash_msg}</code>)",
-            f"• <b>Session Outcomes:</b> <code>{ok_cnt}</code> OK | <code>{fail_cnt}</code> Failed | Saved <code>{hbs(saved_b)}</code>",
+            f"• <b>Session Outcomes:</b> <code>{ok_cnt}</code> OK | <code>{fail_cnt}</code> Failed | Saved <code>{hbs(saved_b) or '0 B'}</code>",
             "",
             "<i>Usage: <code>/quiet on</code> | <code>/quiet off</code> | <code>/quiet dashboard on|off</code></i>",
         ]
@@ -1610,6 +1661,10 @@ async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, in
                 remaining.append(item)
         failed_list[:] = remaining
         sync_active_queue_uids()
+        if requeued > 0:
+            from bot.utils.queue_utils import bump_queue_version
+
+            bump_queue_version()
 
     if requeued > 0:
         await save2db()
@@ -1996,7 +2051,7 @@ async def sheet_cmd(event, args, client):
                 await download_obj.clean_download()
             except Exception:
                 pass
-        shutil.rmtree(work_dir, ignore_errors=True)
+        await async_rmtree(work_dir)
 
 
 async def diff_cmd(event, args, client=None):
@@ -2066,7 +2121,7 @@ async def digest_cmd(event, args, client=None):
         return await reply_message(event, msg, quote=True, parse_mode="html")
 
     if low == "now":
-        html = build_daily_digest_html()
+        html = await sync_to_async(build_daily_digest_html)
         return await reply_message(event, html, quote=True, parse_mode="html", disable_preview=True)
 
     if low in ("off", "disable", "none", "stop"):
@@ -2264,7 +2319,7 @@ async def norm_cmd(event, args, client):
                 await download_obj.clean_download()
             except Exception:
                 pass
-        shutil.rmtree(work_dir, ignore_errors=True)
+        await async_rmtree(work_dir)
 
 
 async def hardsub_cmd(event, args, client):
@@ -2313,7 +2368,7 @@ async def hardsub_cmd(event, args, client):
             pyro_client, pyro_rep, os.path.join(sub_stage_dir, safe_sub_name)
         )
         if not saved_sub:
-            shutil.rmtree(sub_stage_dir, ignore_errors=True)
+            await async_rmtree(sub_stage_dir)
             return await reply_message(event, "`Failed to download replied subtitle file.`")
 
         # If no video URL/path was passed alongside, stage it for the next video reply
@@ -2384,8 +2439,8 @@ async def hardsub_cmd(event, args, client):
                     await download_obj.clean_download()
                 except Exception:
                     pass
-            shutil.rmtree(work_dir, ignore_errors=True)
-            shutil.rmtree(sub_stage_dir, ignore_errors=True)
+            await async_rmtree(work_dir)
+            await async_rmtree(sub_stage_dir)
         return
 
     # Check if positional arg is an owner local external subtitle file (when replying to a video)
@@ -2465,9 +2520,9 @@ async def hardsub_cmd(event, args, client):
                 await download_obj.clean_download()
             except Exception:
                 pass
-        shutil.rmtree(work_dir, ignore_errors=True)
+        await async_rmtree(work_dir)
         if ext_sub_owned_dir:
-            shutil.rmtree(ext_sub_owned_dir, ignore_errors=True)
+            await async_rmtree(ext_sub_owned_dir)
 
 
 def _msg_to_compare_spec(msg_obj: Any, fallback_name: str = "source.mkv") -> Any:
@@ -2509,7 +2564,7 @@ async def _download_compare_media(
     safe_name = sanitize_filename(fname)
     dl_obj = downloader(
         sender=sender_id or 0,
-        _id=f"{chat_id}:{getattr(status_msg, 'id', 0)}:{label}",
+        _id=f"{chat_id}:{getattr(status_msg, 'id', 0)}",
         uri=None,
         folder=dest_dir.rstrip("/") + "/",
     )
@@ -2596,6 +2651,14 @@ async def compare_cmd(event, args, client):
                         src_msg, auto_src.get("src_name") or get_filename(src_msg) or "source.mkv"
                     )
             enc_spec = ("msg", pyro_rep, auto_src.get("enc_name") or get_filename(pyro_rep) or "encoded.mkv")
+            if src_spec is None:
+                return await reply_message(
+                    event,
+                    "<b>⚠️ Recorded source video is no longer available</b> (deleted or expired).\n"
+                    "<i>Pass an explicit source instead: <code>/compare &lt;src_msg_id|url|path&gt;</code></i>",
+                    quote=True,
+                    parse_mode="html",
+                )
 
         if src_spec is None:
             pending = pop_pending_compare_source(sender_id, chat_id)
@@ -2725,4 +2788,4 @@ async def compare_cmd(event, args, client):
                 await dl_o.clean_download()
             except Exception:
                 pass
-        shutil.rmtree(work_dir, ignore_errors=True)
+        await async_rmtree(work_dir)

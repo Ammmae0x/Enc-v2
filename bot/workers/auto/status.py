@@ -140,11 +140,18 @@ async def autostat():
         check = Check()
 
         async def _current_sigs():
+            try:
+                from bot.workers.auto.pipeline import upload_pipeline
+
+                in_flight_sig = tuple(sorted(repr(q) for q in upload_pipeline.in_flight_qids))
+            except Exception:
+                in_flight_sig = ()
             async with queue_lock:
                 q_sig = (
                     int(getattr(_bot, "queue_version", 0)),
                     len(_bot.queue),
                     next(iter(_bot.queue), None),
+                    in_flight_sig,
                 )
             async with batch_lock:
                 b_sig = (

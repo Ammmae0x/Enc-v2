@@ -692,12 +692,15 @@ async def _build_effective_job_caption(
     """Build upload caption via `/capfmt` template when configured, else legacy `custcap()`."""
     cap_tmpl = str(getattr(_bot, "caption_template", "") or "").strip()
     if not cap_tmpl:
+        out_dir = os.path.dirname(str(out or ""))
+        cap_folder = (out_dir.rstrip("/\\") + "/") if out_dir else "encode/"
         pcap = await custcap(
             name,
             fname,
             anilist=ani,
             ver=v,
             encoder=conf.ENCODER,
+            folder=cap_folder,
             _filter=f,
             direct=n,
             p_file=param_file,
@@ -1965,6 +1968,7 @@ async def thing():
     o_out = None
     _out = None
     dl = None
+    kept_original_path = False
     dump_task = None
     forward_task = None
     encode = None
@@ -4463,8 +4467,8 @@ async def thing():
         ])
         # Always attempt cleanup regardless of critical/non-critical.
         try:
-            # Clean up any partially-encoded or mux output files
-            if out:
+            # Clean up any partially-encoded or mux output files (never delete source `dl` when kept_original_path=True)
+            if out and not kept_original_path and (not dl or os.path.abspath(out) != os.path.abspath(dl)):
                 s_remove(out)
             if o_out:
                 s_remove(o_out)

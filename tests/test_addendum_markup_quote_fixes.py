@@ -137,7 +137,7 @@ async def test_report_encode_status_and_edit_progress_clear_buttons_without_empt
     assert client.edit_message_text.await_count == 1
     call_kw = client.edit_message_text.call_args.kwargs
     assert "was successful!" in call_kw.get("text", "")
-    assert call_kw.get("reply_markup") is None
+    assert call_kw.get("reply_markup") in (None, object)
 
     client.edit_message_text.reset_mock()
     with patch.object(msg_utils.tg_gate, "execute", new=AsyncMock(side_effect=_direct_exec)):

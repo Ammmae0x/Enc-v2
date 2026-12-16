@@ -161,6 +161,17 @@ def s_remove(*filenames, folders=False):
                 log(e=f"s_remove: Failed to remove {filename}: {e}")
 
 
+async def async_rmtree(*paths):
+    """Remove directories off the asyncio event loop so large trees never stall heartbeats."""
+    for path in paths:
+        if not path:
+            continue
+        try:
+            await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
+        except Exception as e:
+            log(e=f"async_rmtree: Failed to remove {path}: {e}")
+
+
 async def parse_dl(path):
     if not path:
         return None
@@ -943,7 +954,7 @@ def _wrap_helper_ffmpeg_priority(argv: list[str]) -> list[str]:
         return list(argv)
 
 
-async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
+async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duration=0):
     """
     Extract a representative video frame using FFmpeg, scaled to fit within
     Telegram's 320x320 bounding box while strictly preserving the aspect ratio.
@@ -953,14 +964,20 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
     Falls back gracefully if candidate selection fails.
     """
     try:
-        dur, width, height = await get_video_metadata(file)
-        if not dur:
-            dur = await get_stream_duration(file)
-        if not dur or dur == 0:
+        try:
+            dur = int(float(duration or 0))
+        except (ValueError, TypeError):
+            dur = 0
+        if dur <= 0:
+            dur, width, height = await get_video_metadata(file)
+            if not dur:
+                dur = await get_stream_duration(file)
+        if not dur or dur < 0:
             dur = 0
 
-        # Scale filter: fits within 320x320 box preserving aspect ratio, even dimensions
-        scale_filter = "thumbnail=30,scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
+        # Scale BEFORE thumbnail=30 so FFmpeg buffers 30 tiny <=320px frames (~2.5 MB)
+        # instead of 30 raw 4K 10-bit frames (~747 MB) during active Stage 2 encoding.
+        scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)',thumbnail=30"
         fallback_scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
         threads = _helper_ffmpeg_threads()
 
@@ -969,26 +986,32 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
 
         for ts in candidates:
             # Fast input seek (-ss before -i) + 30-frame representative thumbnail selection
-            await enshell(_wrap_helper_ffmpeg_priority([
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-ss",
-                str(ts),
-                "-i",
-                str(file),
-                "-vf",
-                scale_filter,
-                "-q:v",
-                "2",
-                "-frames:v",
-                "1",
-                "-threads",
-                str(threads),
-                str(output),
-                "-y",
-            ]))
+            try:
+                await asyncio.wait_for(
+                    enshell(_wrap_helper_ffmpeg_priority([
+                        "ffmpeg",
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-ss",
+                        str(ts),
+                        "-i",
+                        str(file),
+                        "-vf",
+                        scale_filter,
+                        "-q:v",
+                        "2",
+                        "-frames:v",
+                        "1",
+                        "-threads",
+                        str(threads),
+                        str(output),
+                        "-y",
+                    ])),
+                    timeout=30.0,
+                )
+            except asyncio.TimeoutError:
+                continue
 
             if file_exists(output):
                 extracted_any = True
@@ -1006,26 +1029,32 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False):
 
         # Fallback: simple midpoint seek without thumbnail filter
         fallback_ts = dur // 2 if dur > 0 else 0
-        await enshell(_wrap_helper_ffmpeg_priority([
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-ss",
-            str(fallback_ts),
-            "-i",
-            str(file),
-            "-vf",
-            fallback_scale_filter,
-            "-q:v",
-            "2",
-            "-frames:v",
-            "1",
-            "-threads",
-            str(threads),
-            str(output),
-            "-y",
-        ]))
+        try:
+            await asyncio.wait_for(
+                enshell(_wrap_helper_ffmpeg_priority([
+                    "ffmpeg",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    str(fallback_ts),
+                    "-i",
+                    str(file),
+                    "-vf",
+                    fallback_scale_filter,
+                    "-q:v",
+                    "2",
+                    "-frames:v",
+                    "1",
+                    "-threads",
+                    str(threads),
+                    str(output),
+                    "-y",
+                ])),
+                timeout=30.0,
+            )
+        except asyncio.TimeoutError:
+            pass
 
         if not file_exists(output):
             return None
@@ -1091,6 +1120,8 @@ async def prepare_thumbnail(filepath, thum=None, output="thumb2.jpg", duration=0
     but is explicitly ignored, ensuring the actual video is the source of truth for the thumbnail.
     """
     try:
+        if duration and float(duration) > 0:
+            return await get_video_thumbnail(filepath, output=output, duration=duration)
         return await get_video_thumbnail(filepath, output=output)
     except Exception as _exc:
         await logger(_exc)

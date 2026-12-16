@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -420,8 +421,8 @@ async def validate_ffmpeg_template(
     if ff_idx is None:
         return False, 0.0, f"Dry-run validator supports direct `ffmpeg` templates only (got `{tokens[0]}`)."
 
-    if "{}" not in raw:
-        return False, 0.0, "Template must include `{}` placeholders for input and output files."
+    if raw.count("{}") < 2:
+        return False, 0.0, "Template must include at least two `{}` placeholders for input and output files."
 
     ff_tokens = tokens[ff_idx:]
 
@@ -452,7 +453,10 @@ async def validate_ffmpeg_template(
             "aac",
             test_in,
         ]
-        g_rc, _, g_err = await run_subprocess_exec(gen_argv, timeout=min(8.0, timeout_s))
+        try:
+            g_rc, _, g_err = await run_subprocess_exec(gen_argv, timeout=min(8.0, timeout_s))
+        except asyncio.TimeoutError:
+            return False, round(time.monotonic() - t0, 2), "Synthetic test-input generation timed out."
         if g_rc != 0 or not os.path.isfile(test_in):
             return False, round(time.monotonic() - t0, 2), f"Synthetic test-input generation failed: {g_err.strip()[:220]}"
 
@@ -487,7 +491,11 @@ async def validate_ffmpeg_template(
             replaced.append("-y")
 
         t_run = time.monotonic()
-        rc, _, err_txt = await run_subprocess_exec(replaced, timeout=timeout_s)
+        try:
+            rc, _, err_txt = await run_subprocess_exec(replaced, timeout=timeout_s)
+        except asyncio.TimeoutError:
+            elapsed = round(time.monotonic() - t_run, 2)
+            return False, elapsed, f"Dry-run timed out after {elapsed:.1f}s (template too slow or hung)."
         elapsed = round(time.monotonic() - t_run, 2)
         if rc == 0 and os.path.isfile(test_out) and os.path.getsize(test_out) > 0:
             summary = summarize_preset_command(raw)

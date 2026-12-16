@@ -62,6 +62,7 @@ ALLOWLISTED_SETTING_KEYS = frozenset({
     "spoiler_mode",
     "auto_split_2gb",
     "bloat_guard",
+    "max_output_ratio",
     "larger_output_policy",
     "stall_timeout_sec",
     "disk_min_free_gb",

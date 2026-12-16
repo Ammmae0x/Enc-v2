@@ -54,8 +54,8 @@ async def upload_screenshot_gallery(
     for idx, (ts, img_path) in enumerate(sorted_items):
         if not img_path or not os.path.exists(img_path) or os.path.getsize(img_path) == 0:
             continue
-        # Caption only on the first photo to present a single clean album caption
-        caption = first_caption if idx == 0 else None
+        # Caption only on the first valid photo to present a single clean album caption
+        caption = first_caption if not media_group else None
         if has_spoiler:
             try:
                 media_group.append(InputMediaPhoto(media=img_path, caption=caption, has_spoiler=True))

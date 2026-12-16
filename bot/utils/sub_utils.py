@@ -565,10 +565,11 @@ def _inject_bitmap_sub_overlay(
         existing_vf = str(out_cmd[vf_idx + 1]).strip()
         del out_cmd[vf_idx : vf_idx + 2]
 
+    v_pad = f"[0:{min(vid_idx_set)}]" if vid_idx_set else "[0:V:0]"
     if existing_vf:
-        fc = f"[0:v]{existing_vf}[vbase];{sub_pad}[vbase]{scale_overlay_suffix}[vsub]"
+        fc = f"{v_pad}{existing_vf}[vbase];{sub_pad}[vbase]{scale_overlay_suffix}[vsub]"
     else:
-        fc = f"{sub_pad}[0:v]{scale_overlay_suffix}[vsub]"
+        fc = f"{sub_pad}{v_pad}{scale_overlay_suffix}[vsub]"
 
     rewired = False
     has_map_all = False
@@ -581,7 +582,9 @@ def _inject_bitmap_sub_overlay(
             if low_spec.startswith("-"):
                 continue
             abs_idx = _parse_abs_stream_idx(spec)
-            is_video_abs = abs_idx is not None and (abs_idx == 0 or abs_idx in vid_idx_set)
+            is_video_abs = abs_idx is not None and (
+                (abs_idx in vid_idx_set) if vid_idx_set else (abs_idx == 0)
+            )
             if low_spec == "0:v" or low_spec.startswith("0:v:") or is_video_abs:
                 out_cmd[idx + 1] = "[vsub]"
                 rewired = True

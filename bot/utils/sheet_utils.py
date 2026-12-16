@@ -7,7 +7,6 @@ from dataclasses import dataclass
 import os
 import re
 import shlex
-import shutil
 import uuid
 from pathlib import Path
 from typing import Any, Optional
@@ -180,17 +179,13 @@ def render_contact_sheet(
     canvas_w = cols * tile_w + (cols + 1) * pad
     canvas_h = banner_h + rows * tile_h + (rows + 1) * pad
 
-    canvas = Image.new("RGBA", (canvas_w, canvas_h), (18, 20, 26, 255))
-    badge_overlay = None
-    composited = None
+    canvas = Image.new("RGB", (canvas_w, canvas_h), (18, 20, 26))
     try:
         draw = ImageDraw.Draw(canvas)
-        badge_overlay = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-        badge_draw = ImageDraw.Draw(badge_overlay)
 
         # Top metadata banner
-        draw.rectangle([0, 0, canvas_w, banner_h], fill=(26, 29, 38, 255))
-        draw.line([(0, banner_h - 1), (canvas_w, banner_h - 1)], fill=(48, 54, 72, 255), width=2)
+        draw.rectangle([0, 0, canvas_w, banner_h], fill=(26, 29, 38))
+        draw.line([(0, banner_h - 1), (canvas_w, banner_h - 1)], fill=(48, 54, 72), width=2)
 
         title_font = _load_sheet_font(22)
         meta_font = _load_sheet_font(15)
@@ -200,7 +195,7 @@ def render_contact_sheet(
         max_title_chars = max(36, int(canvas_w / 14))
         if len(disp_name) > max_title_chars:
             disp_name = disp_name[: max_title_chars - 1] + "…"
-        draw.text((pad + 4, 14), disp_name, font=title_font, fill=(242, 245, 250, 255))
+        draw.text((pad + 4, 14), disp_name, font=title_font, fill=(242, 245, 250))
 
         meta_parts = []
         if width > 0 and height > 0:
@@ -220,43 +215,47 @@ def render_contact_sheet(
         meta_parts.append(f"Grid {rows}x{cols}")
 
         meta_line = "  |  ".join(meta_parts)
-        draw.text((pad + 4, 48), meta_line, font=meta_font, fill=(166, 178, 200, 255))
+        draw.text((pad + 4, 48), meta_line, font=meta_font, fill=(166, 178, 200))
 
-        # Render each tile with timestamp pill
+        # Render each tile in RGB (avoiding full-res RGBA conversions and full-canvas overlays)
         for idx in range(rows * cols):
             r = idx // cols
             c = idx % cols
             x0 = pad + c * (tile_w + pad)
             y0 = banner_h + pad + r * (tile_h + pad)
-            draw.rectangle([x0 - 1, y0 - 1, x0 + tile_w + 1, y0 + tile_h + 1], outline=(42, 47, 62, 255), width=1)
+            draw.rectangle([x0 - 1, y0 - 1, x0 + tile_w + 1, y0 + tile_h + 1], outline=(42, 47, 62), width=1)
 
             if idx >= len(valid_items):
-                draw.rectangle([x0, y0, x0 + tile_w, y0 + tile_h], fill=(12, 13, 18, 255))
+                draw.rectangle([x0, y0, x0 + tile_w, y0 + tile_h], fill=(12, 13, 18))
                 continue
 
             ts, img_path = valid_items[idx]
             with Image.open(img_path) as im:
                 work_im = ImageOps.exif_transpose(im) if ImageOps else im
-                rgba_im = work_im.convert("RGBA")
+                rgb_im = work_im if work_im.mode == "RGB" else work_im.convert("RGB")
                 fitted = None
                 cell_bg = None
                 try:
                     if ImageOps:
-                        fitted = ImageOps.contain(rgba_im, (tile_w, tile_h))
+                        fitted = ImageOps.contain(rgb_im, (tile_w, tile_h))
                     else:
-                        rgba_im.thumbnail((tile_w, tile_h))
-                        fitted = rgba_im
-                    cell_bg = Image.new("RGBA", (tile_w, tile_h), (10, 11, 15, 255))
-                    off_x = (tile_w - fitted.width) // 2
-                    off_y = (tile_h - fitted.height) // 2
-                    cell_bg.paste(fitted, (off_x, off_y))
-                    canvas.paste(cell_bg, (x0, y0))
+                        fitted = rgb_im.copy()
+                        fitted.thumbnail((tile_w, tile_h))
+                    if fitted.width == tile_w and fitted.height == tile_h:
+                        canvas.paste(fitted, (x0, y0))
+                    else:
+                        cell_bg = Image.new("RGB", (tile_w, tile_h), (10, 11, 15))
+                        off_x = (tile_w - fitted.width) // 2
+                        off_y = (tile_h - fitted.height) // 2
+                        cell_bg.paste(fitted, (off_x, off_y))
+                        canvas.paste(cell_bg, (x0, y0))
                 finally:
                     if cell_bg is not None:
                         cell_bg.close()
-                    if fitted is not None and fitted is not rgba_im:
+                    if fitted is not None and fitted is not rgb_im:
                         fitted.close()
-                    rgba_im.close()
+                    if rgb_im is not work_im:
+                        rgb_im.close()
                     if work_im is not im:
                         work_im.close()
 
@@ -267,46 +266,57 @@ def render_contact_sheet(
             except Exception:
                 tw, th = int(len(badge) * 9), 14
             bx_pad, by_pad, bm = 7, 4, 8
-            px2 = x0 + tile_w - bm
-            py2 = y0 + tile_h - bm
-            px1 = px2 - tw - bx_pad * 2
-            py1 = py2 - th - by_pad * 2
-            badge_draw.rounded_rectangle([px1, py1, px2, py2], radius=5, fill=(0, 0, 0, 195))
-            badge_draw.text((px1 + bx_pad, py1 + by_pad), badge, font=badge_font, fill=(255, 255, 255, 248))
-
-        composited = Image.alpha_composite(canvas, badge_overlay)
-        final_img = composited.convert("RGB")
-    finally:
-        if composited is not None:
-            composited.close()
-        if badge_overlay is not None:
-            badge_overlay.close()
-        canvas.close()
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
-    tmp_out = f"{out_path}.{uuid.uuid4().hex[:8]}.tmp"
-    try:
-        if as_png:
-            final_img.save(tmp_out, "PNG", optimize=True)
-        else:
-            final_img.save(tmp_out, "JPEG", quality=90, optimize=True)
-            if os.path.getsize(tmp_out) > _TG_PHOTO_MAX_BYTES:
-                final_img.save(tmp_out, "JPEG", quality=80, optimize=True)
-            if os.path.getsize(tmp_out) > _TG_PHOTO_MAX_BYTES:
-                scaled = final_img.resize(
-                    (max(320, int(final_img.width * 0.8)), max(240, int(final_img.height * 0.8)))
-                )
+            px2 = min(canvas_w, x0 + tile_w - bm)
+            py2 = min(canvas_h, y0 + tile_h - bm)
+            px1 = max(x0, px2 - tw - bx_pad * 2)
+            py1 = max(y0, py2 - th - by_pad * 2)
+            bw, bh = px2 - px1, py2 - py1
+            if bw > 2 and bh > 2:
+                crop_rgba = canvas.crop((px1, py1, px2, py2)).convert("RGBA")
+                pill_layer = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+                blended_pill = None
+                blended_rgb = None
                 try:
-                    scaled.save(tmp_out, "JPEG", quality=80, optimize=True)
+                    pdraw = ImageDraw.Draw(pill_layer)
+                    pdraw.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=5, fill=(0, 0, 0, 195))
+                    pdraw.text((bx_pad, by_pad), badge, font=badge_font, fill=(255, 255, 255, 248))
+                    blended_pill = Image.alpha_composite(crop_rgba, pill_layer)
+                    blended_rgb = blended_pill.convert("RGB")
+                    canvas.paste(blended_rgb, (px1, py1))
                 finally:
-                    scaled.close()
-        os.replace(tmp_out, out_path)
+                    if blended_rgb is not None:
+                        blended_rgb.close()
+                    if blended_pill is not None:
+                        blended_pill.close()
+                    pill_layer.close()
+                    crop_rgba.close()
+
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
+        tmp_out = f"{out_path}.{uuid.uuid4().hex[:8]}.tmp"
+        try:
+            if as_png:
+                canvas.save(tmp_out, "PNG", optimize=True)
+            else:
+                canvas.save(tmp_out, "JPEG", quality=90, optimize=True)
+                if os.path.getsize(tmp_out) > _TG_PHOTO_MAX_BYTES:
+                    canvas.save(tmp_out, "JPEG", quality=80, optimize=True)
+                if os.path.getsize(tmp_out) > _TG_PHOTO_MAX_BYTES:
+                    scaled = canvas.resize(
+                        (max(320, int(canvas.width * 0.8)), max(240, int(canvas.height * 0.8)))
+                    )
+                    try:
+                        scaled.save(tmp_out, "JPEG", quality=80, optimize=True)
+                    finally:
+                        scaled.close()
+            os.replace(tmp_out, out_path)
+        finally:
+            if os.path.exists(tmp_out):
+                try:
+                    os.remove(tmp_out)
+                except OSError:
+                    pass
     finally:
-        final_img.close()
-        if os.path.exists(tmp_out):
-            try:
-                os.remove(tmp_out)
-            except OSError:
-                pass
+        canvas.close()
     return out_path
 
 
@@ -346,6 +356,7 @@ async def generate_contact_sheet(
                     count=total_slots,
                     work_dir=frames_dir,
                     overlay_timestamps=False,
+                    duration=duration,
                 )
         if not frame_items:
             raise RuntimeError("Failed to extract frames for contact sheet.")
@@ -373,7 +384,9 @@ async def generate_contact_sheet(
         if own_frames:
             if frame_items:
                 cleanup_screenshots(frame_items, owned_dir=frames_dir)
-            shutil.rmtree(frames_dir, ignore_errors=True)
+            from .os_utils import async_rmtree
+
+            await async_rmtree(frames_dir)
 
 
 def format_sheet_caption(filename: str, opts: SheetOptions, meta: dict[str, Any]) -> str:

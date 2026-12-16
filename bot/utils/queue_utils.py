@@ -128,6 +128,21 @@ def get_protected_qids(
     return protected
 
 
+def get_first_pending_slot(
+    items: list[tuple[Any, Any]],
+    *,
+    include_slot_zero: bool = True,
+) -> tuple[Optional[int], Optional[Any]]:
+    """Return `(index, key)` of the first non-protected pending item in `items` (Stage 3 overlap-safe)."""
+    if not items:
+        return None, None
+    protected = get_protected_qids(dict(items), include_slot_zero=include_slot_zero)
+    for idx, (k, _) in enumerate(items):
+        if k not in protected:
+            return idx, k
+    return None, None
+
+
 def get_protected_runtime_paths(
     valid_queue_ids: Optional[Iterable[Any]] = None,
     *,
@@ -495,6 +510,9 @@ async def turn_page(event):
             else:
                 data = raw_str.replace("status", "").strip()
 
+            if data not in ("next", "prev", "refresh"):
+                return await safe_callback_answer(event, "📄 Page indicator")
+
             global STATUS_START, PAGE_NO, PAGES
             async with queue_lock:
                 total_pending = len(_pending_queue_snapshot())
@@ -849,9 +867,8 @@ async def handle_queue_manage_callback(client, query):
                 stale = True
                 snap = items
             else:
-                dst = 1 if (len(items) > 1 and items[1][0] != active_id) else 2
-                if dst < len(items) and idx != dst:
-                    old_next_key = items[1][0] if len(items) > 1 else None
+                dst, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
+                if dst is not None and dst < len(items) and idx != dst:
                     item = items.pop(idx)
                     items.insert(dst, item)
                     _bot.queue.clear()
@@ -895,6 +912,8 @@ async def handle_queue_manage_callback(client, query):
                 _bot.queue.pop(removed_key, None)
                 _bot.queue_meta.pop(removed_key, None)
                 _bot.job_map_overrides.pop(removed_key, None)
+                if isinstance(removed_key, tuple) and len(removed_key) == 2:
+                    _bot.job_map_overrides.pop(f"{removed_key[0]}:{removed_key[1]}", None)
                 bump_queue_version()
             snap = list(_bot.queue.items())
         if removed_key is not None:
@@ -913,6 +932,8 @@ async def handle_queue_manage_callback(client, query):
                 from bot.workers.auto import transcode as _tc
 
                 _tc._job_attempts.pop(removed_key, None)
+                if isinstance(removed_key, tuple) and len(removed_key) == 2:
+                    _tc._job_attempts.pop(f"{removed_key[0]}:{removed_key[1]}", None)
             except Exception:
                 pass
             await save2db()

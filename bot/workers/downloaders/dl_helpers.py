@@ -461,7 +461,17 @@ async def _prefetch_progress_cb(current, total, target_qid=None, stage_path=None
     record_download_heartbeat(target_qid=target_qid, stage_path=stage_path)
 
 
-async def download2(dl, file, message=None, e=None, target_qid=None, *, stage_as_ready: bool = False):
+async def download2(
+    dl,
+    file,
+    message=None,
+    e=None,
+    target_qid=None,
+    *,
+    stage_as_ready: bool = False,
+    cascade_active_qid=None,
+    cascade_est_out: int = 0,
+):
     global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token
     run_token = uuid.uuid4().hex
     stage_path = _prefetch_stage_path(dl, target_qid, run_token)
@@ -472,9 +482,10 @@ async def download2(dl, file, message=None, e=None, target_qid=None, *, stage_as
         stage_path = dl
     try:
         async def _run_download(my_token: str, my_stage: str, my_ready: str):
-            global _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token
+            global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token
             max_attempts = 2
             curr_attempt = 1
+            should_cascade = False
             try:
                 res = None
                 dl_t0 = time.monotonic()
@@ -543,6 +554,10 @@ async def download2(dl, file, message=None, e=None, target_qid=None, *, stage_as
                     fsize = os.path.getsize(final_path)
                     if stage_as_ready and target_qid is not None:
                         prefetch_manager.register_ready(target_qid, final_path, dl, fsize)
+                        should_cascade = (
+                            bool(getattr(conf, "CACHE_DL", False))
+                            and len(prefetch_manager.ready) < prefetch_manager.max_items()
+                        )
                     tg_gate.media_gate.log_download_complete(
                         os.path.basename(dl),
                         fsize,
@@ -581,10 +596,25 @@ async def download2(dl, file, message=None, e=None, target_qid=None, *, stage_as
                 if my_stage:
                     _prefetch_heartbeats.pop(my_stage, None)
                 if _cache_run_token == my_token:
+                    _cache_task = None
                     _cache_target_qid = None
                     _cache_dl_path = None
                     _cache_stage_path = None
                     _cache_run_token = None
+                if (
+                    should_cascade
+                    and not getattr(_bot, "shutting_down", False)
+                    and bool(getattr(conf, "CACHE_DL", False))
+                    and len(prefetch_manager.ready) < prefetch_manager.max_items()
+                ):
+                    async def _cascade_next_prefetch():
+                        await asyncio.sleep(0)
+                        await cache_dl(
+                            active_queue_id=cascade_active_qid,
+                            active_est_output_bytes=cascade_est_out,
+                        )
+
+                    track_background_task(_cascade_next_prefetch(), name="prefetch:cascade")
 
         _cache_target_qid = target_qid
         _cache_dl_path = dl
@@ -834,7 +864,14 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
             return
         if not prefetch_manager.ready:
             _bot.cached = False
-        await download2(dl, file, target_qid=target_pair[0], stage_as_ready=True)
+        await download2(
+            dl,
+            file,
+            target_qid=target_pair[0],
+            stage_as_ready=True,
+            cascade_active_qid=active_id,
+            cascade_est_out=active_est_output_bytes,
+        )
     except Exception as exc:
         await logger(exc)
         if not prefetch_manager.ready:

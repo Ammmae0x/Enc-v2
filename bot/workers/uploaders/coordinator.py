@@ -17,7 +17,6 @@ import asyncio
 import inspect
 import os
 import re
-import shutil
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional, Set
@@ -416,7 +415,9 @@ async def _upload_telegram(
         )
     finally:
         if split_dir and os.path.isdir(split_dir):
-            shutil.rmtree(split_dir, ignore_errors=True)
+            from bot.utils.os_utils import async_rmtree
+
+            await async_rmtree(split_dir)
 
 
 async def _upload_turbo(

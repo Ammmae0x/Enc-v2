@@ -278,12 +278,6 @@ if conf.DATABASE_URL:
     load_db(filterdb, "failed_jobs", ".failed_jobs.json")
     load_db(filterdb, "autorules", ".autorules.json")
     load_db(filterdb, "thumb", thumb, "thumb")
-    try:
-        from bot.utils.watermark_utils import restore_watermark_image_if_needed
-
-        restore_watermark_image_if_needed()
-    except Exception as _wm_rest_exc:
-        LOGS.debug(f"[watermark] Boot image restore skipped: {_wm_rest_exc}")
     other_ff = [
         ("ffmpeg2", ffmpeg_file2),
         ("ffmpeg3", ffmpeg_file3),
@@ -297,6 +291,13 @@ else:
     queuedb = ffmpegdb = filterdb = rssdb = userdb = None
 
     load_local_db()
+
+try:
+    from bot.utils.watermark_utils import restore_watermark_image_if_needed
+
+    restore_watermark_image_if_needed()
+except Exception as _wm_rest_exc:
+    LOGS.debug(f"[watermark] Boot image restore skipped: {_wm_rest_exc}")
 
 download_env_thumb_if_needed()
 

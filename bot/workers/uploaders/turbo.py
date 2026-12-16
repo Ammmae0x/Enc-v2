@@ -175,6 +175,10 @@ async def get_turbo_upload_server(
         return None
 
 
+class _TurboUploadCancelled(Exception):
+    """Internal control-flow signal for user-cancelled TurboViPlay chunk streaming."""
+
+
 async def upload_to_turbo_direct(
     filepath: str,
     title: Optional[str] = None,
@@ -286,7 +290,7 @@ async def upload_to_turbo_direct(
                 async def _iter_file_chunks(chunk_size: int = _CHUNK_SIZE):
                     while True:
                         if _is_cancelled():
-                            raise asyncio.CancelledError("Turbo upload cancelled")
+                            raise _TurboUploadCancelled("Turbo upload cancelled")
                         chunk = await af.read(chunk_size)
                         if not chunk:
                             break
@@ -389,6 +393,14 @@ async def upload_to_turbo_direct(
                                 raw_response=body if isinstance(body, dict) else None,
                             )
 
+        except _TurboUploadCancelled:
+            LOGS.info(f"[turbo] Direct upload cancelled for {filepath}")
+            return TurboUploadResult(
+                success=False,
+                state="CANCELLED",
+                error="Upload was cancelled",
+                retryable=False,
+            )
         except asyncio.CancelledError:
             LOGS.info(f"[turbo] Direct upload cancelled for {filepath}")
             raise

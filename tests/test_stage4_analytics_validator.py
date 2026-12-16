@@ -12,7 +12,7 @@ import pytest
 
 from bot import pyro
 from bot.config import _bot, conf
-from bot.utils import history_utils, preset_utils, sample_utils
+from bot.utils import history_utils, preset_utils, sample_utils, ui_utils
 from bot.workers.handlers import e_callbacks, manage, media_tools
 
 
@@ -77,7 +77,7 @@ def test_e22_history_analytics_timeframes_breakdown_and_chart(tmp_path):
         html, btns = history_utils.format_history_stats_report("all", now_ts=now)
         assert "Encode Analytics" in html
         assert "svtav1" in html and "anime10" in html
-        cb_all = [b.data for row in btns for b in row]
+        cb_all = [ui_utils.get_button_data(b) for row in btns for b in row]
         assert b"hst_w_7d" in cb_all and b"hst_chart_all" in cb_all
 
         # Render dark-theme PNG chart via Pillow

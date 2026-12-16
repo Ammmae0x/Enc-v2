@@ -31,6 +31,7 @@ from bot.utils.callback_protocol import (
 )
 from bot.utils.msg_utils import extract_chat_id, extract_message_id
 from bot.utils.tg_gate import tg_gate
+from bot.utils.ui_utils import get_button_data
 from bot.workers.handlers import e_callbacks
 
 
@@ -223,7 +224,7 @@ async def test_rapid_help_commands_back_back_telethon_real_event():
         cmd_kwargs = clients[1][1].edit_message.await_args.kwargs
         assert isinstance(cmd_kwargs["buttons"], list)
         assert isinstance(cmd_kwargs["buttons"][0], list)
-        assert [b.data for row in cmd_kwargs["buttons"] for b in row] == [
+        assert [get_button_data(b) for row in cmd_kwargs["buttons"] for b in row] == [
             b"icmd_queue",
             b"icmd_media",
             b"icmd_config",
@@ -502,7 +503,7 @@ async def test_icommands_tabs_length_cleanliness_and_main_command_wiring():
         low = text.lower()
         for ghost in ("bash_suffix", "eval_suffix", "peval_suffix", "/mreset"):
             assert ghost not in low
-        assert buttons[-1][-1].data == b"ihelp"
+        assert get_button_data(buttons[-1][-1]) == b"ihelp"
 
     all_text, _ = build_icommands_view(tab="all", suffix="")
     assert all_text.count("groupenc") == 1

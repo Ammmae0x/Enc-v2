@@ -13,6 +13,7 @@ import pytest
 from bot import pyro
 from bot.config import _bot, conf
 from bot.utils import sheet_utils
+from bot.utils.ui_utils import get_button_data
 from bot.utils.bot_utils import enc_canceller, encode_info as einfo
 from bot.workers.auto import transcode
 from bot.workers.encoders.encode import Encoder, register_encoder, unregister_encoder
@@ -63,7 +64,7 @@ async def test_stall_watchdog_detection_snooze_retry_and_skip(tmp_path):
         await enc._notify_stall()
     assert len(sent_calls) == 1
     btns = sent_calls[0][1]["buttons"]
-    cb_list = [b.data for row in btns for b in row]
+    cb_list = [get_button_data(b) for row in btns for b in row]
     assert cb_list == [
         f"stl_r_{enc.compact_id}:{enc._attempt_nonce}".encode(),
         f"stl_s_{enc.compact_id}:{enc._attempt_nonce}".encode(),

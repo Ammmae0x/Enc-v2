@@ -3321,6 +3321,22 @@ async def thing():
             out = dl
             file_name = path_split(out)[1]
             kept_original_path = True
+            _kept_stage = (
+                resumed_stage
+                if resumed_stage in _POST_MUX_STAGES
+                else ("MUXED" if mux_args is not None else "ENCODED")
+            )
+            try:
+                record_checkpoint(
+                    queue_id,
+                    _kept_stage,
+                    pass_index=_pass_idx,
+                    dl_path=dl,
+                    out_path=out,
+                    template_hash=_tpl_hash,
+                )
+            except Exception:
+                pass
 
         fname = path_split(out)[1]
         _cap_in_bytes = size_of(dl) if (dl and file_exists(dl)) else int((_ckpt or {}).get("dl_size") or 0)

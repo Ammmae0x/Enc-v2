@@ -118,6 +118,134 @@ def _normalize_style(style: Optional[str]) -> Optional[str]:
     raise ValueError(f"Unsupported button style: {style!r}")
 
 
+def _iter_button_layers(btn: Any):
+    """Yield outer button, wrapped `.button` layers, and Telethon 1.46+ `.type` objects."""
+    if btn is None:
+        return
+    layers = []
+    seen = set()
+    cur = btn
+    while cur is not None and id(cur) not in seen and len(layers) < 5:
+        seen.add(id(cur))
+        layers.append(cur)
+        cur = getattr(cur, "button", None)
+    for obj in list(layers):
+        btn_type = getattr(obj, "type", None)
+        if btn_type is not None and id(btn_type) not in seen:
+            seen.add(id(btn_type))
+            layers.append(btn_type)
+    for obj in layers:
+        yield obj
+
+
+def get_button_text(btn: Any) -> str:
+    """Return a button's display label across Telethon <1.46, 1.46+, and Pyrogram."""
+    for src in _iter_button_layers(btn):
+        val = getattr(src, "text", None)
+        if val is not None:
+            return str(val)
+    return ""
+
+
+def get_button_data(btn: Any) -> Any:
+    """Return raw callback data (`bytes` or `str`) across Telethon <1.46, 1.46+, and Pyrogram."""
+    for src in _iter_button_layers(btn):
+        for attr in ("data", "callback_data"):
+            val = getattr(src, attr, None)
+            if val is not None and val != b"" and val != "":
+                return val
+    return None
+
+
+def get_button_data_str(btn: Any) -> str:
+    """Return decoded UTF-8 callback data string for a button, or `""`."""
+    val = get_button_data(btn)
+    if val is None:
+        return ""
+    if isinstance(val, (bytes, bytearray, memoryview)):
+        return bytes(val).decode("utf-8", errors="replace")
+    return str(val)
+
+
+def get_button_copy_text(btn: Any) -> Optional[str]:
+    """Return copy-to-clipboard text across Telethon <1.46, 1.46+, and Pyrogram."""
+    for src in _iter_button_layers(btn):
+        val = getattr(src, "copy_text", None)
+        if val is not None:
+            inner = getattr(val, "text", getattr(val, "copy_text", val))
+            if inner is not None and inner != "":
+                return str(inner)
+    return None
+
+
+def get_button_url(btn: Any) -> Optional[str]:
+    """Return button URL across Telethon <1.46, 1.46+, and Pyrogram."""
+    for src in _iter_button_layers(btn):
+        val = getattr(src, "url", None)
+        if val is not None and val != "":
+            return str(val)
+    return None
+
+
+def build_telethon_copy_button(
+    text: str,
+    copy_text: str,
+    *,
+    style: Optional[str] = None,
+    icon: Optional[int] = None,
+) -> Any:
+    """Build a Telethon copy button across both Telethon 1.46+ and <1.46 schemas."""
+    copy_str = str(copy_text)
+    if not copy_str or len(copy_str) > MAX_COPY_TEXT_LEN:
+        return None
+
+    from telethon import Button
+    from telethon.tl import types as tl_types
+
+    norm_style = _normalize_style(style) if isinstance(style, str) else None
+    icon_id = int(icon) if icon is not None else None
+    get_style = getattr(Button, "_get_style", None)
+    if style is not None and not isinstance(style, str) and icon_id is None:
+        style_obj = style
+    else:
+        style_obj = (
+            get_style(norm_style, icon_id)
+            if (callable(get_style) and (norm_style is not None or icon_id is not None))
+            else None
+        )
+
+    inline_cls = getattr(tl_types, "KeyboardInlineButton", None)
+    copy_type_cls = getattr(tl_types, "InlineButtonTypeCopy", None)
+    if inline_cls is not None and copy_type_cls is not None:
+        try:
+            type_obj = copy_type_cls(copy_text=copy_str)
+            if style_obj is not None:
+                return inline_cls(text=str(text), type=type_obj, style=style_obj)
+            return inline_cls(text=str(text), type=type_obj)
+        except TypeError:
+            try:
+                return inline_cls(text=str(text), type=copy_type_cls(copy_text=copy_str))
+            except Exception:
+                return None
+        except Exception:
+            return None
+
+    copy_cls = getattr(tl_types, "KeyboardButtonCopy", None)
+    if copy_cls is None:
+        return None
+    try:
+        if style_obj is not None:
+            return copy_cls(text=str(text), copy_text=copy_str, style=style_obj)
+        return copy_cls(text=str(text), copy_text=copy_str)
+    except TypeError:
+        try:
+            return copy_cls(text=str(text), copy_text=copy_str)
+        except Exception:
+            return None
+    except Exception:
+        return None
+
+
 def ui_button(
     text: str,
     *,
@@ -133,33 +261,17 @@ def ui_button(
     `convert_buttons_to_pyrogram()` / `convert_buttons_to_telethon()`.
     """
     from telethon import Button
-    from telethon.tl import types as tl_types
 
     norm_style = _normalize_style(style)
     icon_id = int(icon) if icon is not None else None
 
     if copy_text is not None:
-        copy_str = str(copy_text)
-        if not copy_str or len(copy_str) > MAX_COPY_TEXT_LEN:
-            return None
-        copy_cls = getattr(tl_types, "KeyboardButtonCopy", None)
-        if copy_cls is None:
-            return None
-        get_style = getattr(Button, "_get_style", None)
-        style_obj = (
-            get_style(norm_style, icon_id)
-            if (callable(get_style) and (norm_style is not None or icon_id is not None))
-            else None
+        return build_telethon_copy_button(
+            str(text),
+            str(copy_text),
+            style=norm_style,
+            icon=icon_id,
         )
-        try:
-            if style_obj is not None:
-                return copy_cls(text=str(text), copy_text=copy_str, style=style_obj)
-            return copy_cls(text=str(text), copy_text=copy_str)
-        except TypeError:
-            try:
-                return copy_cls(text=str(text), copy_text=copy_str)
-            except Exception:
-                return None
 
     if url is not None:
         try:

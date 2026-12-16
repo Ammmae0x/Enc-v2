@@ -104,9 +104,13 @@ def test_ui_button_and_cross_client_style_and_copy_adapters():
     assert _has_pyrogram_buttons([[btn_copy]]) is False
 
     tele_rows = convert_buttons_to_telethon(pyro_markup)
-    assert isinstance(tele_rows[1][0], tl_types.KeyboardButtonCopy)
-    assert tele_rows[1][0].copy_text == "show_01.mkv"
-    assert tele_rows[1][0].style.bg_success is True
+    copy_btn = tele_rows[1][0]
+    if hasattr(tl_types, "KeyboardInlineButton") and isinstance(copy_btn, tl_types.KeyboardInlineButton):
+        assert isinstance(copy_btn.type, tl_types.InlineButtonTypeCopy)
+    else:
+        assert isinstance(copy_btn, tl_types.KeyboardButtonCopy)
+    assert ui_utils.get_button_copy_text(copy_btn) == "show_01.mkv"
+    assert copy_btn.style.bg_success is True
     assert tele_rows[0][0].style.bg_primary is True
     assert tele_rows[0][0].style.icon == 531234567
 

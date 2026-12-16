@@ -13,6 +13,7 @@ from pyrogram.parser import Parser
 from bot.config import _bot
 from bot.utils.bot_utils import code, decode, encode_info as einfo
 from bot.utils.callback_protocol import SAFE_CALLBACK_BYTES, register_job_token
+from bot.utils.ui_utils import get_button_data_str
 from bot.workers.encoders.encode import (
     _MAX_RUNTIME_S,
     Encoder,
@@ -42,8 +43,7 @@ async def test_encoder_pause_resume_eta_watchdog_and_force_kill():
         out = []
         for row in rows:
             for b in row:
-                d = getattr(b, "data", b"")
-                d_str = d.decode("utf-8") if isinstance(d, bytes) else str(d)
+                d_str = get_button_data_str(b)
                 assert len(d_str.encode("utf-8")) <= SAFE_CALLBACK_BYTES
                 out.append(d_str)
         return out

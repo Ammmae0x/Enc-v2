@@ -616,7 +616,11 @@ def _replace_ffmpeg_output_path(cmd: Any, old_out: str, new_out: str) -> Any:
 
     is_list = isinstance(cmd, (list, tuple))
     if not is_list and _has_unquoted_shell_ops(str(cmd)):
-        return str(cmd).replace(old_out, new_out, 1)
+        cmd_str = str(cmd)
+        head, sep, tail = cmd_str.rpartition(old_out)
+        if sep:
+            return f"{head}{new_out}{tail}"
+        return cmd_str
 
     tokens = list(_cmd_tokens(cmd))
     if not tokens:

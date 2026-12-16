@@ -8,7 +8,7 @@ import pytest
 
 from bot import local_hdb
 from bot.config import _bot, conf
-from bot.utils import history_utils, local_db_utils, track_utils
+from bot.utils import history_utils, local_db_utils, track_utils, ui_utils
 from bot.workers.auto.transcode import execute_encode_with_fallback
 from bot.workers.encoders.encode import (
     FFmpegProgressState,
@@ -60,7 +60,7 @@ def test_tracks_picker_map_override_and_callback_sizes():
     kb = track_utils.build_tracks_keyboard(tok, track_utils.get_track_session(tok))
     for row in kb:
         for btn in row:
-            d = btn.data.decode("utf-8") if isinstance(btn.data, bytes) else str(btn.data)
+            d = ui_utils.get_button_data_str(btn)
             assert len(d.encode("utf-8")) <= 48
 
     # Apply map override cleanly onto list argv & string shell cmd

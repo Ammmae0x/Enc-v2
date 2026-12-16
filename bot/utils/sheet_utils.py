@@ -427,7 +427,10 @@ async def upload_contact_sheet(
     try:
         from wzgram.types import ReplyParameters
     except ImportError:
-        from pyrogram.types import ReplyParameters
+        try:
+            from pyrogram.types import ReplyParameters
+        except ImportError:
+            ReplyParameters = None
 
     send_as_doc = as_doc or (os.path.getsize(sheet_path) > _TG_PHOTO_MAX_BYTES)
     if not send_as_doc and Image is not None:
@@ -444,9 +447,13 @@ async def upload_contact_sheet(
         except Exception:
             pass
     reply_params = None
+    use_reply_id = None
     mid = getattr(reply_to_msg, "id", None)
     if isinstance(mid, int) and not isinstance(mid, bool) and mid < 2_147_483_647:
-        reply_params = ReplyParameters(message_id=mid)
+        if ReplyParameters is not None:
+            reply_params = ReplyParameters(message_id=mid)
+        else:
+            use_reply_id = mid
 
     thread_id = getattr(reply_to_msg, "message_thread_id", None) if reply_to_msg is not None else None
     common_kw: dict[str, Any] = {
@@ -455,6 +462,8 @@ async def upload_contact_sheet(
     }
     if reply_params is not None:
         common_kw["reply_parameters"] = reply_params
+    elif use_reply_id is not None:
+        common_kw["reply_to_message_id"] = use_reply_id
     if isinstance(thread_id, int) and not isinstance(thread_id, bool):
         common_kw["message_thread_id"] = thread_id
 

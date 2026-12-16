@@ -195,7 +195,7 @@ async def test_nuke_clean_clear_all_confirmations_and_force_bypass():
             await queue_handler.clearqueue(ev, "all", None)
             assert (1, 2) in _bot.queue
             prompt_btns = m_rep.await_args.kwargs["buttons"]
-            cb_data = prompt_btns[0][0].data.decode()
+            cb_data = ui_utils.get_button_data_str(prompt_btns[0][0])
             assert cb_data.startswith("cfmy_")
 
         # Clicking confirm from wrong user does not clear
@@ -248,7 +248,7 @@ async def test_nuke_clean_clear_all_confirmations_and_force_bypass():
         ):
             await manage.nuke(ev, "", None)
             assert "Confirm Bot Nuke" in m_rep_nuke.await_args.args[1]
-            assert m_rep_nuke.await_args.kwargs["buttons"][0][0].data.startswith(b"cfmy_")
+            assert ui_utils.get_button_data_str(m_rep_nuke.await_args.kwargs["buttons"][0][0]).startswith("cfmy_")
     finally:
         _bot.queue.clear()
         _bot.queue.update(orig_q)

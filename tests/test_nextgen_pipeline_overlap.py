@@ -16,6 +16,7 @@ import pytest
 from bot.config import _bot, conf
 from bot.startup import after as after_mod
 from bot.utils import journal_utils, telemetry
+from bot.utils.ui_utils import get_button_data_str, get_button_text
 from bot.utils.bot_utils import code, decode, enc_canceller, encode_info as einfo, encode_job as ejob, u_cancelled
 from bot.workers.auto import pipeline as pipeline_mod
 from bot.workers.auto import transcode
@@ -30,14 +31,11 @@ from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
 
 def _btn_data(btn) -> str:
-    raw = getattr(btn, "data", None) or getattr(btn, "callback_data", None) or ""
-    if isinstance(raw, bytes):
-        return raw.decode("utf-8", errors="replace")
-    return str(raw)
+    return get_button_data_str(btn)
 
 
 def _btn_text(btn) -> str:
-    return str(getattr(btn, "text", "") or "")
+    return get_button_text(btn)
 
 
 def _make_queue_entry(name: str, sender_id: int = 123456789):

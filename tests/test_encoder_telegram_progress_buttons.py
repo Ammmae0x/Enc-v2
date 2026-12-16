@@ -19,6 +19,7 @@ from bot.utils.callback_protocol import (
     validate_callback_data,
 )
 from bot.utils.msg_utils import convert_buttons_to_pyrogram
+from bot.utils.ui_utils import get_button_data_str
 from bot.workers.encoders.encode import Encoder, FFmpegProgressState
 
 
@@ -92,8 +93,7 @@ def test_c_every_encoder_callback_is_compact_and_valid():
     # Test event buttons
     for row in enc._event_buttons:
         for btn in row:
-            raw_data = getattr(btn, "data", getattr(btn, "callback_data", b""))
-            data_str = raw_data.decode("utf-8") if isinstance(raw_data, bytes) else str(raw_data)
+            data_str = get_button_data_str(btn)
             assert len(data_str.encode("utf-8")) > 0, "Button callback_data must never be empty"
             assert (
                 len(data_str.encode("utf-8")) <= SAFE_CALLBACK_BYTES
@@ -102,8 +102,7 @@ def test_c_every_encoder_callback_is_compact_and_valid():
     # Test log buttons
     for row in enc._log_buttons:
         for btn in row:
-            raw_data = getattr(btn, "data", getattr(btn, "callback_data", b""))
-            data_str = raw_data.decode("utf-8") if isinstance(raw_data, bytes) else str(raw_data)
+            data_str = get_button_data_str(btn)
             assert len(data_str.encode("utf-8")) > 0
             assert len(data_str.encode("utf-8")) <= SAFE_CALLBACK_BYTES
 

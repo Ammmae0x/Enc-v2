@@ -10,6 +10,7 @@ FFmpeg, or MTProto media transfers.
 import asyncio
 from collections import deque
 import contextvars
+import inspect
 import logging
 import os
 import random
@@ -42,6 +43,54 @@ PRIORITY_P2_NORMAL = 2     # Standard informational messages, queue listings
 PRIORITY_PROGRESS = 3
 PRIORITY_P3_PROGRESS = 3   # Periodic progress edits, background status updates
 PRIORITY_LOW = 3           # Backward compatibility alias for P3
+
+
+def _maybe_inject_chat_id_kwarg(
+    func: Any,
+    args: Tuple[Any, ...],
+    kwargs: Dict[str, Any],
+    chat_id: Optional[int],
+) -> Dict[str, Any]:
+    """Forward `chat_id` into `kwargs` only when `func` accepts it safely.
+
+    `TelegramGate.execute()` uses `chat_id=` for scoping/pacing metadata, which
+    would otherwise swallow `func(..., chat_id=...)` calls (`Message.copy`,
+    `Client.send_photo`, etc.). Inspecting the callable signature preserves both
+    callers passing `chat_id` to `func` and callers/mocks with 0-arg or
+    Telethon signatures where `chat_id` is not an accepted parameter.
+    """
+    if chat_id is None or func is None or "chat_id" in kwargs:
+        return kwargs
+    try:
+        sig = inspect.signature(func)
+    except (ValueError, TypeError):
+        return kwargs
+
+    param = sig.parameters.get("chat_id")
+    if param is None:
+        return kwargs
+
+    if param.kind == inspect.Parameter.KEYWORD_ONLY:
+        out = dict(kwargs)
+        out["chat_id"] = chat_id
+        return out
+
+    if param.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD:
+        positional_index = 0
+        for name, p in sig.parameters.items():
+            if name == "chat_id":
+                break
+            if p.kind in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            ):
+                positional_index += 1
+        if len(args) <= positional_index:
+            out = dict(kwargs)
+            out["chat_id"] = chat_id
+            return out
+
+    return kwargs
 
 
 def _extract_percentage(text: Optional[str]) -> Optional[float]:
@@ -2851,6 +2900,7 @@ class TelegramGate:
         )
         if cat == "send" and has_media_payload:
             cat = "media"
+        kwargs = _maybe_inject_chat_id_kwarg(func, args, kwargs, chat_id)
 
         # Media plane transfers: route through bounded media semaphores (never gated by control pacer)
         if cat == "media":
@@ -3066,9 +3116,6 @@ class TelegramGate:
         Protects against FloodWait and rate-limits concurrent album uploads without
         occupying or blocking the small control-plane semaphore slots.
         """
-        call_kwargs = dict(kwargs)
-        if chat_id is not None and not args:
-            call_kwargs["chat_id"] = chat_id
         return await self.execute(
             func,
             *args,
@@ -3079,7 +3126,7 @@ class TelegramGate:
             semaphore=self._media_group_semaphore,
             priority=priority,
             method="media_group",
-            **call_kwargs,
+            **kwargs,
         )
 
     async def safe_edit_message(

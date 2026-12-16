@@ -11,6 +11,7 @@ import pytest
 
 from bot.config import _bot, conf
 from bot.utils import bot_utils, history_utils, msg_utils, os_utils, sample_utils, track_utils
+from bot.utils.ui_utils import get_button_url
 
 
 # ---------------------------------------------------------------------------
@@ -523,7 +524,7 @@ async def test_uploader_none_message_and_cross_client_handlers(tmp_path):
     ])
     kb_tele = msg_utils.convert_buttons_to_telethon(kb_pyro)
     assert kb_tele and len(kb_tele[0]) == 4
-    assert getattr(kb_tele[0][2], "url", "") == "tg://user?id=42"
+    assert get_button_url(kb_tele[0][2]) == "tg://user?id=42"
 
     # 7. rss_monitor never mutates allow_rss_spam on failed/skipped feed
     orig_rss = dict(_bot.rss_dict)

@@ -12,6 +12,7 @@ import pytest
 
 from bot.config import _bot, conf
 from bot.utils import media_profile, video_filters
+from bot.utils.ui_utils import get_button_data_str
 from bot.workers.auto import transcode as transcode_mod
 from bot.workers.handlers import settings as settings_mod
 from bot.workers.uploaders import coordinator as coord_mod
@@ -159,8 +160,8 @@ def test_g2_settings_panel_cycle_and_persistence_roundtrip(tmp_path, monkeypatch
 
         html, btns = settings_mod.render_settings_panel("guards")
         assert "Larger Output Policy" in html
-        flat_cb = [b.data for row in btns for b in row]
-        assert "cfg_stp_largerout_guards" in flat_cb or b"cfg_stp_largerout_guards" in flat_cb
+        flat_cb = [get_button_data_str(b) for row in btns for b in row]
+        assert "cfg_stp_largerout_guards" in flat_cb
 
         # Cycle: warn -> upload_original -> off -> warn
         t1, _, _ = settings_mod.handle_settings_callback_action("cfg_stp_largerout_guards", settings_path=sfile)

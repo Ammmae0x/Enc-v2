@@ -49,6 +49,7 @@ from bot.workers.uploaders.upload import Uploader
 
 def test_a0_1_copy_buttons_safe_when_telethon_lacks_keyboard_button_copy(monkeypatch):
     monkeypatch.delattr(telethon_tl_types, "KeyboardButtonCopy", raising=False)
+    monkeypatch.delattr(telethon_tl_types, "InlineButtonTypeCopy", raising=False)
     assert ui_utils.ui_button("📋 Copy Command", copy_text="ffmpeg -i {} {}") is None
     assert ui_utils.build_copy_buttons("📋 Copy Command", "ffmpeg -i {} {}") is None
 
@@ -167,10 +168,7 @@ async def test_t2_queue_manager_shift_safe_tokens_and_stateless_pagination():
 
         html, btns = queue_utils.render_queue_manager_page(1)
         tok_5 = queue_utils.register_qm_key((1, 5))
-        flat_cbs = [
-            getattr(b, "data", b"").decode() if isinstance(getattr(b, "data", None), bytes) else str(getattr(b, "data", ""))
-            for row in btns for b in row
-        ]
+        flat_cbs = [ui_utils.get_button_data_str(b) for row in btns for b in row]
         assert any(f"qm_sel_{tok_5}_1" == cb for cb in flat_cbs)
 
         # Pop index 0 (shifting all subsequent indices!)
@@ -216,10 +214,7 @@ async def test_t2_queue_manager_shift_safe_tokens_and_stateless_pagination():
         with patch.object(queue_utils.tg_gate, "get_cached_user", AsyncMock(return_value=SimpleNamespace(first_name="Owner"))):
             q_html, q_btns = await queue_utils.get_queue_msg(page=1)
         assert len(q_html) < 3900
-        q_cbs = [
-            getattr(b, "data", b"").decode() if isinstance(getattr(b, "data", None), bytes) else str(getattr(b, "data", ""))
-            for row in (q_btns or []) for b in row
-        ]
+        q_cbs = [ui_utils.get_button_data_str(b) for row in (q_btns or []) for b in row]
         assert any(cb.startswith("qpage_2") for cb in q_cbs)
 
         ev_page = SimpleNamespace(sender_id=123456789, chat_id=1, message_id=99, data=b"qpage_2")

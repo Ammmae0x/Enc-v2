@@ -1039,21 +1039,16 @@ def convert_buttons_to_telethon(buttons: Any) -> Any:
                 if not copy_txt or len(copy_txt) > MAX_COPY_TEXT_LEN:
                     continue
                 try:
-                    from telethon.tl import types as tl_types
+                    from bot.utils.ui_utils import build_telethon_copy_button
 
-                    copy_cls = getattr(tl_types, "KeyboardButtonCopy", None)
-                    if copy_cls is None:
-                        continue
-                    get_style = getattr(Button, "_get_style", None)
-                    style_obj = (
-                        get_style(style, tele_icon)
-                        if (callable(get_style) and (style is not None or tele_icon is not None))
-                        else None
+                    btn_obj = build_telethon_copy_button(
+                        text_val,
+                        copy_txt,
+                        style=style,
+                        icon=tele_icon,
                     )
-                    if style_obj is not None:
-                        t_row.append(copy_cls(text=text_val, copy_text=copy_txt, style=style_obj))
-                    else:
-                        t_row.append(copy_cls(text=text_val, copy_text=copy_txt))
+                    if btn_obj is not None:
+                        t_row.append(btn_obj)
                 except Exception:
                     continue
             elif kind == "user_id" and val is not None:

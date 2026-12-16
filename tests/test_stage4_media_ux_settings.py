@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from bot.config import _bot, conf
+from bot.utils.ui_utils import get_button_data_str
 
 
 def _make_owner_event(msg_id: int = 1):
@@ -25,12 +26,7 @@ def _make_owner_event(msg_id: int = 1):
 
 
 def _btn_data(btn) -> str:
-    raw = getattr(btn, "callback_data", None)
-    if raw is None:
-        raw = getattr(btn, "data", b"")
-    if isinstance(raw, bytes):
-        return raw.decode("utf-8", errors="replace")
-    return str(raw or "")
+    return get_button_data_str(btn)
 
 
 # ======================================================================

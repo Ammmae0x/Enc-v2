@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from bot.config import _bot, conf
+from bot.utils.ui_utils import get_button_data_str
 
 
 def _make_queue_entry(name: str, user_id: int = 12345):
@@ -50,12 +51,7 @@ def _make_query(data: str, user_id: int | None = None, chat_id: int = 12345, msg
 
 
 def _btn_data(btn) -> str:
-    raw = getattr(btn, "callback_data", None)
-    if raw is None:
-        raw = getattr(btn, "data", b"")
-    if isinstance(raw, bytes):
-        return raw.decode("utf-8", errors="replace")
-    return str(raw or "")
+    return get_button_data_str(btn)
 
 
 def _make_media_msg(

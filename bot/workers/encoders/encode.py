@@ -1552,7 +1552,7 @@ def _buttons_signature(buttons: Any) -> Optional[Tuple[Tuple[Tuple[str, str], ..
             for src in (btn, inner, btn_type):
                 if src is None:
                     continue
-                for attr in ("callback_data", "data", "url"):
+                for attr in ("callback_data", "data", "url", "copy_text"):
                     val = getattr(src, attr, None)
                     if val is not None and val != b"" and val != "":
                         raw = val

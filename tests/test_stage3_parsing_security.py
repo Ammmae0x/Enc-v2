@@ -13,7 +13,7 @@ from bot.utils.bot_utils import code, decode
 from bot.utils.os_utils import safe_join_under, safe_resolve_under, sanitize_filename
 from bot.workers.auto import transcode
 from bot.workers.downloaders.download import Downloader
-from bot.workers.encoders.encode import Encoder, prepare_ffmpeg_args
+from bot.workers.encoders.encode import Encoder, _find_ffmpeg_token_index, prepare_ffmpeg_args, unregister_encoder
 from bot.workers.handlers import e_callbacks, rebut
 
 
@@ -167,14 +167,19 @@ async def test_rem08_transcode_builds_exec_argv_blocking_shell_injection():
     mock_proc.stderr.read.return_value = b""
 
     enc = Encoder("cwe78_test")
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)) as mock_exec, \
-         patch("asyncio.create_subprocess_shell", AsyncMock()) as mock_shell:
-        await enc.start(argv)
+    try:
+        with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)) as mock_exec, \
+             patch("asyncio.create_subprocess_shell", AsyncMock()) as mock_shell:
+            await enc.start(argv)
+    finally:
+        unregister_encoder("cwe78_test")
 
     mock_shell.assert_not_called()
     mock_exec.assert_called_once()
     called_args = list(mock_exec.call_args[0])
-    assert called_args[:5] == ["ffmpeg", "-progress", "pipe:1", "-nostats", "-i"]
+    ff_idx = _find_ffmpeg_token_index(called_args)
+    assert ff_idx >= 0
+    assert called_args[ff_idx : ff_idx + 5] == ["ffmpeg", "-progress", "pipe:1", "-nostats", "-i"]
     assert evil_src in called_args
     assert evil_dst in called_args
 

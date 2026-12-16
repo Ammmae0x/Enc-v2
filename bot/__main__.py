@@ -612,3 +612,12 @@ with tele:
         tele.loop.run_forever()
     except (KeyboardInterrupt, SystemExit):
         LOGS.info("Bot shutdown requested.")
+    except RuntimeError as exc:
+        from bot.startup import after as _after_mod
+        if "Event loop stopped before Future completed" in str(exc) and (
+            getattr(_after_mod, "_terminating", False)
+            or getattr(getattr(_after_mod, "_bot", None), "shutting_down", False)
+        ):
+            LOGS.info("Bot shutdown requested during startup wait.")
+        else:
+            raise

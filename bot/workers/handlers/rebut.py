@@ -365,6 +365,10 @@ async def en_download(event, args, client):
         await edit_message(e, f"__Saved to__ `{f_loc}` __successfully!__")
     except Exception as _exc:
         await logger(_exc)
+        try:
+            await edit_message(e, f"`❌ Download failed: {str(_exc).replace('`', '')[:300]}`")
+        except Exception:
+            pass
 
 
 async def getminfo(event, args, client):
@@ -435,6 +439,10 @@ async def getminfo(event, args, client):
         await edit_message(e, f"Mediainfo for: **[{disp_fn}]({m_info})**")
     except Exception as _exc:
         await logger(_exc)
+        try:
+            await edit_message(e, f"`❌ MediaInfo failed: {str(_exc).replace('`', '')[:300]}`")
+        except Exception:
+            pass
     finally:
         if download and downloaded:
             await download.clean_download()
@@ -595,12 +603,19 @@ async def en_rename(event, args, client):
             await edit_message(e, f"__Upload of__ `{__out}` was cancelled.__")
     except Exception as exc:
         await logger(exc)
+        try:
+            await edit_message(e, f"`❌ Rename failed: {str(exc).replace('`', '')[:300]}`")
+        except Exception:
+            pass
     finally:
         if turn(turn_id):
             try:
                 turn().remove(turn_id)
             except ValueError:
                 pass
+        if "d_id" in locals() and d_id:
+            while d_id in u_cancelled():
+                u_cancelled().remove(d_id)
         if loc_cleanup:
             s_remove(loc_cleanup)
         if thumb_cleanup:
@@ -818,9 +833,18 @@ async def en_mux(event, args, client):
         e_id = f"{e.chat_id}:{e.id}"
         stime = time.time()
         encode = encoder(e_id, event=event)
+        entered_wait = False
         await encode.start(cmd)
-        await encode.callback(dl, t_file, e, user, text, stime)
-        stderr = (await encode.await_completion())[1]
+        try:
+            await encode.callback(dl, t_file, e, user, text, stime)
+            entered_wait = True
+            stderr = (await encode.await_completion())[1]
+        finally:
+            if not entered_wait:
+                try:
+                    await encode.abort_unawaited()
+                except Exception:
+                    pass
         await report_encode_status(
             encode.process, e_id, stderr, e, user, t_file, _is="Muxing"
         )
@@ -898,8 +922,17 @@ async def en_mux(event, args, client):
             "-y",
         ]
         encode = encoder(e_id, event=event)
+        entered_wait = False
         await encode.start(cmd)
-        stderr = (await encode.await_completion())[1]
+        try:
+            entered_wait = True
+            stderr = (await encode.await_completion())[1]
+        finally:
+            if not entered_wait:
+                try:
+                    await encode.abort_unawaited()
+                except Exception:
+                    pass
         await report_encode_status(
             encode.process, e_id, stderr, e, user, loc, _is="Editing metadata"
         )
@@ -948,6 +981,11 @@ async def en_mux(event, args, client):
         s_remove(t_file, loc)
     except Exception as exc:
         await logger(exc)
+        try:
+            if "e" in locals() and e:
+                await edit_message(e, f"`❌ Mux failed: {str(exc).replace('`', '')[:300]}`")
+        except Exception:
+            pass
     finally:
         if turn(turn_id):
             try:
@@ -968,6 +1006,9 @@ async def en_mux(event, args, client):
             from bot.config import _bot
 
             _bot.e_cancel.pop(e_id, None)
+        if "u_id" in locals() and u_id:
+            while u_id in u_cancelled():
+                u_cancelled().remove(u_id)
         s_remove(thumb3)
 
 
@@ -1278,7 +1319,7 @@ async def en_upload(event, args, client):
     finally:
         if download:
             await download.clean_download()
-            s_remove(folder, folders=True)
+        s_remove(folder, folders=True)
 
 
 async def en_list(event, args, client):

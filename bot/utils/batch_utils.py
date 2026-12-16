@@ -123,6 +123,10 @@ async def preview_actions(event):
 
         global STATUS_START, PAGE_NO, PARSE_STATUS
         async with batch_lock:
+            if not get_preview(list=True) and not _bot.batch_ing:
+                return await safe_callback_answer(
+                    event, "Batch preview expired or finished.", show_alert=True
+                )
             if data == "next":
                 if PAGES <= 1 or PAGE_NO >= PAGES:
                     STATUS_START = 0
@@ -153,6 +157,7 @@ async def preview_actions(event):
 
     except Exception as _exc:
         await logger(_exc)
+        await safe_callback_answer(event, "Error updating batch preview.", show_alert=True)
 
 
 async def batch_preview(

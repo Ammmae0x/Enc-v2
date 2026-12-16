@@ -1,10 +1,11 @@
 import subprocess
+import uuid
 
 from pymongo import MongoClient
 
 from bot import *
 from bot.config import _bot, conf
-from bot.utils.bot_utils import create_api_token
+from bot.utils.bot_utils import atomic_write_text, create_api_token, safe_read_text
 from bot.utils.local_db_utils import (
     DELETED_OVERRIDE_SENTINEL,
     OVERRIDE_STORES,
@@ -31,8 +32,7 @@ LOGS.info(f"Python version: {sys.version.split()[0]}")
 
 vmsg = f"Warning: {version_file} is missing!"
 if file_exists(version_file):
-    with open(version_file, "r") as file:
-        ver = file.read().strip()
+    ver = safe_read_text(version_file, "Unknown", strip=True) or "Unknown"
     vmsg = f"Bot version: {ver}"
 
 LOGS.info(f"Branch: {_bot.repo_branch or 'Unknown!'}")
@@ -73,18 +73,22 @@ def download_env_thumb_if_needed(
                 LOGS.warning(f"[before] Failed removing deleted thumbnail {target}: {exc}")
         LOGS.info("[before] Skipping conf.THUMB download due to deletion sentinel.")
         return False
-    if file_exists(target):
+    if file_exists(target) and os.path.getsize(target) > 0:
         return False
+    parent = os.path.dirname(os.path.abspath(target)) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmp_target = os.path.join(parent, f".{os.path.basename(target)}.{uuid.uuid4().hex[:8]}.tmp")
     try:
         res = subprocess.run(
-            ["wget", url, "-O", target],
+            ["wget", url, "-O", tmp_target],
             shell=False,
             timeout=20,
             check=False,
         )
-        if res.returncode != 0:
+        if res.returncode != 0 or not os.path.isfile(tmp_target) or os.path.getsize(tmp_target) <= 0:
             LOGS.warning(f"[before] wget conf.THUMB exited with {res.returncode}")
             return False
+        os.replace(tmp_target, target)
         return file_exists(target)
     except subprocess.TimeoutExpired:
         LOGS.warning("[before] Timed out downloading conf.THUMB after 20s")
@@ -92,6 +96,12 @@ def download_env_thumb_if_needed(
     except Exception as exc:
         LOGS.warning(f"[before] Failed downloading conf.THUMB: {exc}")
         return False
+    finally:
+        if os.path.exists(tmp_target):
+            try:
+                os.remove(tmp_target)
+            except OSError:
+                pass
 
 if conf.CUSTOM_RENAME:
     _bot.custom_rename = conf.CUSTOM_RENAME
@@ -131,14 +141,12 @@ ff_files = {
     mux_file: conf.MUX_ARGS,
 }
 
-if not file_exists(ffmpeg_file):
-    with open(ffmpeg_file, "w") as file:
-        file.write(str(conf.FFMPEG) + "\n")
+if not file_exists(ffmpeg_file) or os.path.getsize(ffmpeg_file) == 0:
+    atomic_write_text(ffmpeg_file, str(conf.FFMPEG) + "\n")
 
 for f_path, value in ff_files.items():
-    if not file_exists(f_path) and value:
-        with open(f_path, "w") as file:
-            file.write(value + "\n")
+    if (not file_exists(f_path) or os.path.getsize(f_path) == 0) and value:
+        atomic_write_text(f_path, str(value) + "\n")
 
 if not conf.USE_ANILIST:
     Path("NO_PARSE").touch()
@@ -242,11 +250,9 @@ def load_db(_db, _key, var, var_type=None):
     else:
         try:
             if isinstance(out, str):
-                with open(var, "w", encoding="utf-8") as file:
-                    file.write(out + "\n")
+                atomic_write_text(var, out + "\n")
             elif out is not None:
-                with open(var, "w", encoding="utf-8") as file:
-                    file.write(str(out) + "\n")
+                atomic_write_text(var, str(out) + "\n")
         except Exception as e:
             LOGS.error(f"[load_db] Failed to write file {var} for key {_key}: {e}")
 

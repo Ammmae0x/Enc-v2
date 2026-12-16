@@ -405,9 +405,13 @@ def compute_consensus_crop(
 
 
 async def _probe_crop_at_timestamp(filepath: str, ts_sec: float, timeout: float = 15.0) -> Optional[tuple[int, int, int, int]]:
-    argv = [
+    from bot.utils.os_utils import _helper_ffmpeg_threads, _wrap_helper_ffmpeg_priority
+
+    argv = _wrap_helper_ffmpeg_priority([
         "ffmpeg",
         "-hide_banner",
+        "-threads",
+        str(_helper_ffmpeg_threads()),
         "-ss",
         f"{max(0.0, float(ts_sec)):.2f}",
         "-i",
@@ -422,7 +426,7 @@ async def _probe_crop_at_timestamp(filepath: str, ts_sec: float, timeout: float 
         "-f",
         "null",
         "-",
-    ]
+    ])
     proc = None
     try:
         proc = await asyncio.create_subprocess_exec(

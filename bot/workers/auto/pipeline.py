@@ -513,7 +513,12 @@ class UploadPipelineManager:
         try:
             from bot.utils.journal_utils import load_valid_checkpoint, record_checkpoint
 
-            existing = load_valid_checkpoint(ctx.queue_id, pass_index=ctx.pass_idx)
+            existing = load_valid_checkpoint(
+                ctx.queue_id,
+                pass_index=ctx.pass_idx,
+                batch_select=ctx.select,
+                source_name=ctx.name,
+            )
             if existing and str(existing.get("stage") or "").upper() in _POST_ENCODE_STAGES:
                 return
             if ctx.out and file_exists(ctx.out):
@@ -524,6 +529,8 @@ class UploadPipelineManager:
                     dl_path=ctx.dl_to_clean,
                     out_path=ctx.out,
                     template_hash=ctx.template_hash or None,
+                    batch_select=ctx.select,
+                    source_name=ctx.name,
                 )
         except Exception as exc:
             LOGS.warning(f"[pipeline] Failed preserving checkpoint for {ctx.queue_id}: {exc}")
@@ -753,6 +760,8 @@ class UploadPipelineManager:
                         out_path=ctx.out,
                         template_hash=ctx.template_hash or None,
                         uploaded_target=dest_low,
+                        batch_select=ctx.select,
+                        source_name=ctx.name,
                     )
                 except Exception:
                     pass
@@ -1524,6 +1533,11 @@ class UploadPipelineManager:
             async with queue_lock:
                 _tc._job_attempts.pop(ctx.queue_id, None)
                 _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
+            if ctx.queue_id is not None:
+                try:
+                    clear_checkpoint(ctx.queue_id)
+                except Exception:
+                    pass
             _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
             await _tc.save2db()
             await _tc.save2db("batches")
@@ -1536,10 +1550,12 @@ class UploadPipelineManager:
         except asyncio.CancelledError:
             # SIGTERM / shutdown cancellation: preserve out, dl_to_clean, _bot.queue entry,
             # and .job_journal.json ENCODED checkpoint so the job resumes directly at upload on reboot!
-            # When cancel_all() (preserve_checkpoints=False) cancels Stage 3, skip checkpoint writes.
-            preserve_for_retry = bool(self._preserve_checkpoints_on_cancel)
+            # When cancel_all() (preserve_checkpoints=False) or a job already popped from queue
+            # is cancelled during final cleanup, skip checkpoint preservation.
+            _still_queued = ctx.queue_id is not None and ctx.queue_id in _tc.get_queue()
+            preserve_for_retry = bool(self._preserve_checkpoints_on_cancel) and _still_queued
             cancelled_by_shutdown = True
-            if self._preserve_checkpoints_on_cancel:
+            if preserve_for_retry:
                 LOGS.info(
                     f"[pipeline] Stage 3 cancelled for queue_id={ctx.queue_id}; "
                     f"preserving ENCODED checkpoint and output for resume."
@@ -1552,7 +1568,7 @@ class UploadPipelineManager:
             if forward_task and not forward_task.done():
                 forward_task.cancel()
             _tc.s_remove(ctx.thumb_path)
-            if self._preserve_checkpoints_on_cancel:
+            if preserve_for_retry:
                 self._ensure_checkpoint_preserved(ctx)
             raise
 
@@ -1608,6 +1624,10 @@ class UploadPipelineManager:
 
             self._cleanup_cancel_markers(ctx)
             if not preserve_for_retry:
+                try:
+                    _tc.s_remove(ctx.thumb_path, ctx.out)
+                except Exception:
+                    pass
                 await self._cleanup_download_source(ctx, _tc)
                 if ctx.queue_id is not None:
                     try:

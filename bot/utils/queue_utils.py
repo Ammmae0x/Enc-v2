@@ -285,15 +285,30 @@ def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
     }
 
 
+def _extract_status_msg_ids(event):
+    from bot.utils.msg_utils import extract_chat_id, extract_message_id
+
+    try:
+        cid = event.chat_id
+    except AttributeError:
+        cid = extract_chat_id(event)
+    mid = getattr(event, "id", None)
+    if mid is None:
+        mid = extract_message_id(event)
+    return cid, mid
+
+
 async def q_dup_check(event):
     try:
         async with _queue_status_lock:
             if _bot.queue_status:
+                cid, mid = _extract_status_msg_ids(event)
+                _q_id = f"{cid} {mid}"
                 check = True
                 for q_id in list(_bot.queue_status):
-                    _q_id = str(event.chat_id) + " " + str(event.id)
                     if q_id == _q_id:
                         check = False
+                        break
             else:
                 check = True
     except Exception as exc:
@@ -304,12 +319,17 @@ async def q_dup_check(event):
 
 async def queue_status(event):
     try:
+        cid, mid = _extract_status_msg_ids(event)
         msg_ids_to_delete = []
         q_ids_to_remove = []
         async with _queue_status_lock:
             for q_id in list(_bot.queue_status):
-                _chat_id, _msg_id = q_id.split()
-                if event.chat_id == int(_chat_id):
+                parts = str(q_id).split()
+                if len(parts) != 2:
+                    q_ids_to_remove.append(q_id)
+                    continue
+                _chat_id, _msg_id = parts
+                if cid == int(_chat_id):
                     msg_ids_to_delete.append(int(_msg_id))
                     q_ids_to_remove.append(q_id)
             for q_id in q_ids_to_remove:
@@ -317,13 +337,15 @@ async def queue_status(event):
                     _bot.queue_status.remove(q_id)
                 except ValueError:
                     pass
-            _bot.queue_status.append(str(event.chat_id) + " " + str(event.id))
+            _bot.queue_status.append(f"{cid} {mid}")
+            while len(_bot.queue_status) > 256:
+                _bot.queue_status.pop(0)
 
-        if msg_ids_to_delete:
+        if msg_ids_to_delete and cid is not None:
             try:
                 await tg_gate.execute(
                     pyro.delete_messages,
-                    event.chat_id,
+                    cid,
                     msg_ids_to_delete,
                     max_retries=1,
                     raise_on_flood=False,
@@ -525,8 +547,8 @@ async def turn_page(event):
                 target_page = PAGE_NO
             toast = f"{data}…"
 
-        q_msg, q_btns = await get_queue_msg(page=target_page)
         await safe_callback_answer(event, toast)
+        q_msg, q_btns = await get_queue_msg(page=target_page)
         await edit_message(
             event,
             q_msg or "<b>📋 Queue is empty.</b>",
@@ -539,6 +561,7 @@ async def turn_page(event):
 
     except Exception as _exc:
         await logger(_exc)
+        await safe_callback_answer(event, "Failed to update queue view.", show_alert=True)
 
 
 # ======================================================================

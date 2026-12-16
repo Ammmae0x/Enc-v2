@@ -4,6 +4,8 @@ import itertools
 import os
 import re
 import sys
+import uuid
+from typing import Optional
 
 from feedparser import parse as feedparse
 
@@ -35,6 +37,7 @@ from bot.utils.bot_utils import (
     get_var,
     has_active_pause_lease,
     list_to_str,
+    safe_read_text,
     split_text,
     string_escape,
     sync_to_async,
@@ -217,6 +220,10 @@ async def update2(client, message):
         await updater(reply)
     except Exception as _exc:
         await logger(_exc)
+        try:
+            await reply_message(message, f"`❌ Update failed: {str(_exc).replace('`', '')[:300]}`", quote=True)
+        except Exception:
+            pass
 
 
 async def clean_all_aria2():
@@ -557,8 +564,9 @@ async def get_mux_args(event, args, client):
         return await try_delete(event)
     if not file_exists(mux_file):
         return await avoid_flood(event.reply, "__mux_args not set.__")
-    with open(mux_file, "r") as file:
-        m = file.read().rstrip("\n").rstrip()
+    m = (safe_read_text(mux_file, "") or "").rstrip("\n").rstrip()
+    if not m:
+        return await avoid_flood(event.reply, "__mux_args not set.__")
 
     await reply_message(
         event,
@@ -686,8 +694,11 @@ async def check(event, args, client):
             "**Encoding params not found, use /set to set encoding params.**"
         )
 
-    with open(file, "r") as ffile:
-        ffmpeg = ffile.read().rstrip()
+    ffmpeg = (safe_read_text(file, "") or "").rstrip()
+    if not ffmpeg:
+        return await event.reply(
+            "**Encoding params not found, use /set to set encoding params.**"
+        )
 
     slot = args[1:] if args else ""
     await reply_message(
@@ -1004,8 +1015,7 @@ async def auto_rename(event, args, client):
             return await event.reply(fail_msg)
         r_file = ""
         if file_exists(rename_file):
-            with open(rename_file, "r") as file:
-                r_file = file.read().strip().rstrip("\n")
+            r_file = (safe_read_text(rename_file, "", strip=True) or "").rstrip("\n")
         rslt = args.split("|", 1)
         existing_lines = [ln for ln in r_file.split("\n") if ln.strip()] if r_file else []
         for __check in existing_lines:
@@ -1015,8 +1025,7 @@ async def auto_rename(event, args, client):
                 )
         os.makedirs(os.path.dirname(rename_file) or ".", exist_ok=True)
         new_content = (r_file + "\n" + str(args)) if r_file else str(args)
-        with open(rename_file, "w") as file:
-            file.write(new_content)
+        atomic_write_text(rename_file, new_content)
         n_no = len(existing_lines)
         r_file = new_content.strip()
         await save2db2(r_file, "autoname")
@@ -1036,8 +1045,7 @@ async def v_auto_rename(event, args, client):
         return await try_delete(event)
     if not file_exists(rename_file):
         return await reply_message(event, "<b>🏷 Name Filters:</b> <i>Nothing configured yet.</i>", quote=True, parse_mode="html")
-    with open(rename_file, "r") as file:
-        r_file = file.read().rstrip()
+    r_file = (safe_read_text(rename_file, "") or "").rstrip()
     if not r_file:
         return await reply_message(event, "<b>🏷 Name Filters:</b> <i>Nothing configured yet.</i>", quote=True, parse_mode="html")
     lines = [f"{idx}. {line}" for idx, line in enumerate(r_file.split("\n")) if line.strip()]
@@ -1080,8 +1088,7 @@ async def del_auto_rename(event, args, client):
                 return await event.reply(fail_msg)
         if not file_exists(rename_file):
             return await event.reply("__No name filters found.__")
-        with open(rename_file, "r") as file:
-            r_file = file.read().strip()
+        r_file = safe_read_text(rename_file, "", strip=True) or ""
         if not r_file:
             return await event.reply("__No name filters found.__")
         if args.isdigit():
@@ -1101,8 +1108,7 @@ async def del_auto_rename(event, args, client):
             r_file = list_to_str(dat, "\n")
             rslt = args.split("|", 1)
 
-        with open(rename_file, "w") as file:
-            file.write(str(r_file))
+        atomic_write_text(rename_file, str(r_file))
         await save2db2(r_file, "autoname")
         lhs = rslt[0] if len(rslt) >= 1 else ""
         rhs = rslt[1] if len(rslt) >= 2 else ""
@@ -1155,8 +1161,7 @@ async def filter(event, args, client):
         t = arg.tf or "auto"
         c = arg.tc or "auto"
         temp = string_escape(arg.f) or f"{f}\n{t}\n{c}"
-        with open(filter_file, "w") as file:
-            file.write(temp)
+        atomic_write_text(filter_file, temp)
         await save2db2(temp, "filter")
         await event.reply("**Changed filters Successfully!**.")
         await asyncio.sleep(2)
@@ -1173,8 +1178,10 @@ async def vfilter(event, args, client):
     try:
         if not file_exists(filter_file):
             return await event.reply("`❌ No Filters Found!`")
-        with open(filter_file, "r") as file:
-            fil = file.read().strip("\n").split("\n")
+        raw_fil = safe_read_text(filter_file, None)
+        if raw_fil is None:
+            return await event.reply("`❌ No Filters Found!`")
+        fil = raw_fil.strip("\n").split("\n")
         fil1, fil2, fil3 = (fil + ["N/A", "N/A", "N/A"])[:3]
         await reply_message(
             event,
@@ -1203,6 +1210,31 @@ async def rmfilter(event, args, client):
         await event.reply("`Filters Deleted!`")
     except Exception as _exc:
         await logger(_exc)
+        try:
+            await event.reply("Error Occurred")
+        except Exception:
+            pass
+
+
+async def _atomic_download_replace(download_fn, dest_path: str) -> Optional[str]:
+    """Download media into a sibling temp file, verify non-empty, and atomically replace `dest_path`."""
+    parent = os.path.dirname(os.path.abspath(dest_path)) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = os.path.join(parent, f".{os.path.basename(dest_path)}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        res = await download_fn(tmp_path)
+        actual = str(res) if isinstance(res, str) and os.path.isfile(res) else tmp_path
+        if not os.path.isfile(actual) or os.path.getsize(actual) <= 0:
+            return None
+        if os.path.abspath(actual) != os.path.abspath(dest_path):
+            os.replace(actual, dest_path)
+        return dest_path
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 async def save_thumb(event, args, client):
@@ -1223,8 +1255,12 @@ async def save_thumb(event, args, client):
             "__This message shall self-destruct in 20 seconds.__"
         )
         return await msg_sleep_delete(event, rply, time=20)
-    s_remove(thumb)
-    await event.client.download_media(event.media, file=thumb)
+    saved_path = await _atomic_download_replace(
+        lambda p: event.client.download_media(event.media, file=p),
+        thumb,
+    )
+    if not saved_path:
+        return await event.reply("**Failed to download thumbnail.**")
     try:
         import bot.utils.db_utils as _db_utils
 
@@ -1333,6 +1369,10 @@ async def pause(event, args, client):
             entime.new_timer(args, l_msg)
     except Exception as _exc:
         await logger(_exc)
+        try:
+            await event.reply("Error Occurred")
+        except Exception:
+            pass
 
 
 async def fc_forward(msg, args, client):
@@ -1361,6 +1401,10 @@ async def fc_forward(msg, args, client):
             await try_delete(rep)
     except Exception as _exc:
         await logger(_exc)
+        try:
+            await msg.reply(f"`❌ Forward failed: {str(_exc).replace('`', '')[:300]}`")
+        except Exception:
+            pass
 
 
 async def rss_handler(event, args, client):
@@ -1559,10 +1603,14 @@ async def rss_editor(event, args, client):
     )
     if not args:
         return await event.reply(f"Please pass the title of the rss item to edit")
+    rss_missing = False
     async with rss_dict_lock:
         if not _bot.rss_dict.get(args):
-            return await event.reply(f"Could not find rss with title - {args}.")
-        data = copy.deepcopy(_bot.rss_dict[args])
+            rss_missing = True
+        else:
+            data = copy.deepcopy(_bot.rss_dict[args])
+    if rss_missing:
+        return await event.reply(f"Could not find rss with title - {args}.")
     if not (
         arg.c
         or arg.l
@@ -1635,11 +1683,15 @@ async def rss_editor(event, args, client):
         elif not scheduler.running:
             schedule_rss()
             scheduler.start()
+    rss_missing_after = False
     async with rss_dict_lock:
         if args not in _bot.rss_dict:
-            return await event.reply(f"Could not find rss with title - {args}.")
-        _bot.rss_dict[args].update(data)
-        rss_snapshot = copy.deepcopy(_bot.rss_dict)
+            rss_missing_after = True
+        else:
+            _bot.rss_dict[args].update(data)
+            rss_snapshot = copy.deepcopy(_bot.rss_dict)
+    if rss_missing_after:
+        return await event.reply(f"Could not find rss with title - {args}.")
     await save2db2(rss_snapshot, "rss")
     await event.reply(
         f"Edited rss configurations for rss feed with title - `{args}` successfully!"
@@ -1659,11 +1711,15 @@ async def del_rss(event, args, client):
     """
     if not user_is_owner(event.sender_id):
         return
+    rss_missing = False
     async with rss_dict_lock:
         if not _bot.rss_dict.get(args):
-            return await event.reply(f"'{args}' not found in list of subscribed rss feeds!")
-        _bot.rss_dict.pop(args, None)
-        rss_snapshot = copy.deepcopy(_bot.rss_dict)
+            rss_missing = True
+        else:
+            _bot.rss_dict.pop(args, None)
+            rss_snapshot = copy.deepcopy(_bot.rss_dict)
+    if rss_missing:
+        return await event.reply(f"'{args}' not found in list of subscribed rss feeds!")
     msg = f"Succesfully removed '{args}' from subscribed feeds!"
     await save2db2(rss_snapshot, "rss")
     await event.reply(msg)
@@ -1799,24 +1855,28 @@ async def rss_sub(event, args, client):
         msg += f"\n<b>Filters:-</b>\ninf: <code>{html_escape(arg.inf)}</code>\nexf: <code>{html_escape(arg.exf)}</code>"
         is_paused = bool(arg.p and not arg.r)
         msg += f"\n<b>Paused:- </b><code>{is_paused}</code>"
+        rss_dup = False
         async with rss_dict_lock:
             if _bot.rss_dict.get(title):
-                return await avoid_flood(
-                    event.reply,
-                    f"This title **{title}** has already been subscribed!. **Please choose another title!**",
-                )
-            _bot.rss_dict[title] = {
-                "link": feed_link,
-                "last_feed": last_link,
-                "last_title": last_title,
-                "chat": chat,
-                "command": arg.c,
-                "direct": arg.direct,
-                "inf": inf_lists,
-                "exf": exf_lists,
-                "paused": is_paused,
-            }
-            rss_snapshot = copy.deepcopy(_bot.rss_dict)
+                rss_dup = True
+            else:
+                _bot.rss_dict[title] = {
+                    "link": feed_link,
+                    "last_feed": last_link,
+                    "last_title": last_title,
+                    "chat": chat,
+                    "command": arg.c,
+                    "direct": arg.direct,
+                    "inf": inf_lists,
+                    "exf": exf_lists,
+                    "paused": is_paused,
+                }
+                rss_snapshot = copy.deepcopy(_bot.rss_dict)
+        if rss_dup:
+            return await avoid_flood(
+                event.reply,
+                f"This title **{title}** has already been subscribed!. **Please choose another title!**",
+            )
         await logger(
             e="Rss Feed Added:"
             f"\nby:- {event.sender_id}"
@@ -2223,11 +2283,13 @@ async def watermark_cmd(event, args, client=None):
         rep = await event.get_reply_message()
         if not rep:
             return await reply_message(event, "<b>⚠️ Replied message not found.</b>", quote=True, parse_mode="html")
-        os.makedirs(os.path.dirname(WATERMARK_IMG_PATH) or "fonts", exist_ok=True)
         dl_res = None
         try:
             if hasattr(rep, "download_media"):
-                dl_res = await rep.download_media(file=WATERMARK_IMG_PATH)
+                dl_res = await _atomic_download_replace(
+                    lambda p: rep.download_media(file=p),
+                    WATERMARK_IMG_PATH,
+                )
         except Exception as exc:
             return await reply_message(
                 event,

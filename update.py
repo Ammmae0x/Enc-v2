@@ -1,5 +1,6 @@
 import os
 import traceback
+import uuid
 
 from decouple import config
 from pathlib import Path
@@ -26,8 +27,22 @@ def varsgetter(files):
 
 def varssaver(evars, files):
     if evars:
-        with open(files, "w", encoding="utf-8") as file:
-            file.write(str(evars) + "\n")
+        target = Path(files)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.parent / f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as file:
+                file.write(str(evars) + "\n")
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(tmp, target)
+        except Exception:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+            raise
 
 
 def update() -> bool:

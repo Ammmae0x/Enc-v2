@@ -1760,13 +1760,23 @@ async def execute_encode_with_fallback(
     """Run encode stage with stall-retry, HW->SW startup fallback, and OOM retry."""
     async def _run_attempt(attempt_cmd, label: str = "Encoder"):
         enc_obj = encoder(enc_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
+        entered_wait = False
         await enc_obj.start(attempt_cmd)
         try:
-            await enc_obj.callback(dl, out, msg_t, sender_id, stime=stime)
-        except Exception as e:
-            LOGS.warning(f"[thing] {label} callback UI error (non-fatal): {e}")
-        out_b, err_b = await enc_obj.await_completion()
-        return enc_obj, out_b, err_b
+            try:
+                await enc_obj.callback(dl, out, msg_t, sender_id, stime=stime)
+            except Exception as e:
+                LOGS.warning(f"[thing] {label} callback UI error (non-fatal): {e}")
+            entered_wait = True
+            out_b, err_b = await enc_obj.await_completion()
+            return enc_obj, out_b, err_b
+        finally:
+            if not entered_wait:
+                try:
+                    grace = 1.2 if getattr(_bot, "shutting_down", False) else 10.0
+                    await enc_obj.abort_unawaited(grace_timeout=grace)
+                except Exception:
+                    pass
 
     final_cmd = cmd
     encode, stdout, stderr = await _run_attempt(final_cmd, "Encoder")
@@ -2196,16 +2206,41 @@ async def thing():
             except Exception:
                 op = None
 
-        _pass_idx = _compute_pass_index(ejob)
         try:
             from bot.utils.journal_utils import (
+                clear_checkpoint as _clear_ckpt_early,
+                get_completed_passes,
                 load_valid_checkpoint,
                 make_template_hash,
                 record_checkpoint,
             )
 
-            _ckpt = load_valid_checkpoint(queue_id, pass_index=_pass_idx)
+            _completed_passes = get_completed_passes(
+                queue_id,
+                batch_select=einfo.select,
+                source_name=name,
+            )
+            if _completed_passes:
+                while param_file and _compute_pass_index(ejob) in _completed_passes:
+                    ejob.done()
+                    param_file = ejob.pending()
+                if not param_file:
+                    LOGS.info(f"[thing] All passes already completed in journal for queue_id={queue_id}; finalizing.")
+                    skip(queue_id, force=True)
+                    _clear_ckpt_early(queue_id)
+                    mark_file_as_done(einfo.select, queue_id)
+                    await save2db()
+                    await save2db("batches")
+                    return
+            _pass_idx = _compute_pass_index(ejob)
+            _ckpt = load_valid_checkpoint(
+                queue_id,
+                pass_index=_pass_idx,
+                batch_select=einfo.select,
+                source_name=name,
+            )
         except Exception:
+            _pass_idx = _compute_pass_index(ejob)
             _ckpt = None
 
         try:
@@ -2396,7 +2431,14 @@ async def thing():
         dtime = tf(edt - sdt)
         if (not resumed_stage or resumed_stage == "DOWNLOADED") and dl and file_exists(dl):
             try:
-                record_checkpoint(queue_id, "DOWNLOADED", pass_index=_pass_idx, dl_path=dl)
+                record_checkpoint(
+                    queue_id,
+                    "DOWNLOADED",
+                    pass_index=_pass_idx,
+                    dl_path=dl,
+                    batch_select=einfo.select,
+                    source_name=name,
+                )
             except Exception:
                 pass
 
@@ -2412,7 +2454,13 @@ async def thing():
         _tpl_hash = make_template_hash(nani)
         _POST_ENC_STAGES = ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
         if resumed_stage in _POST_ENC_STAGES:
-            _recheck = load_valid_checkpoint(queue_id, pass_index=_pass_idx, template_hash=_tpl_hash)
+            _recheck = load_valid_checkpoint(
+                queue_id,
+                pass_index=_pass_idx,
+                template_hash=_tpl_hash,
+                batch_select=einfo.select,
+                source_name=name,
+            )
             if _recheck and _recheck.get("stage") in _POST_ENC_STAGES and _recheck.get("out_path") and file_exists(_recheck["out_path"]):
                 resumed_stage = _recheck["stage"]
                 resumed_out_path = _recheck["out_path"]
@@ -2603,7 +2651,13 @@ async def thing():
                     nani, title, epi, sn, metadata_name, dl, keep_placeholders=True
                 )
                 if resumed_stage in _POST_ENC_STAGES:
-                    _recheck = load_valid_checkpoint(queue_id, pass_index=_pass_idx, template_hash=_tpl_hash)
+                    _recheck = load_valid_checkpoint(
+                        queue_id,
+                        pass_index=_pass_idx,
+                        template_hash=_tpl_hash,
+                        batch_select=einfo.select,
+                        source_name=name,
+                    )
                     if (
                         _recheck
                         and _recheck.get("stage") in _POST_ENC_STAGES
@@ -2950,7 +3004,25 @@ async def thing():
                 LOGS.info(
                     f"[thing] Shutdown in progress after encode; preserving job {queue_id}, source, and checkpoint."
                 )
-                if not encode.process or encode.process.returncode != 0:
+                if encode.process and encode.process.returncode == 0 and out and file_exists(out):
+                    _sd_valid, _ = await validate_output_file(out, dl, input_duration)
+                    if _sd_valid:
+                        try:
+                            record_checkpoint(
+                                queue_id,
+                                "ENCODED",
+                                pass_index=_pass_idx,
+                                dl_path=dl,
+                                out_path=out,
+                                template_hash=_tpl_hash,
+                                batch_select=einfo.select,
+                                source_name=name,
+                            )
+                        except Exception:
+                            pass
+                    else:
+                        s_remove(out)
+                else:
                     s_remove(out)
                 keep_cached_download = True
                 keep_journal_ckpt = True
@@ -3055,19 +3127,27 @@ async def thing():
                     dl_path=dl,
                     out_path=out,
                     template_hash=_tpl_hash,
+                    batch_select=einfo.select,
+                    source_name=name,
                 )
             except Exception:
                 pass
 
         _POST_MUX_STAGES = ("MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
+        _raw_mux_args = ""
         if file_exists(mux_file) and resumed_stage not in _POST_MUX_STAGES:
+            try:
+                with open(mux_file, "r", encoding="utf-8", errors="replace") as file:
+                    _raw_mux_args = file.read().rstrip("\n").rstrip()
+            except OSError:
+                _raw_mux_args = ""
+        if _raw_mux_args and resumed_stage not in _POST_MUX_STAGES:
             await asyncio.sleep(1)
         await _wait_if_paused_for_encode(msg_p or op)
 
         mux_args = None
-        if file_exists(mux_file) and resumed_stage not in _POST_MUX_STAGES:
-            with open(mux_file, "r") as file:
-                mux_args = file.read().rstrip("\n").rstrip()
+        if _raw_mux_args and resumed_stage not in _POST_MUX_STAGES:
+            mux_args = _raw_mux_args
             o_out = out
             o_fold, o_fname = path_split(out)
             o_ext = split_ext(o_fname)[-1]
@@ -3235,6 +3315,8 @@ async def thing():
                     dl_path=dl,
                     out_path=out,
                     template_hash=_tpl_hash,
+                    batch_select=einfo.select,
+                    source_name=name,
                 )
             except Exception:
                 pass
@@ -3338,6 +3420,8 @@ async def thing():
                     dl_path=dl,
                     out_path=out,
                     template_hash=_tpl_hash,
+                    batch_select=einfo.select,
+                    source_name=name,
                 )
             except Exception:
                 pass
@@ -3587,6 +3671,8 @@ async def thing():
                     out_path=out,
                     template_hash=_tpl_hash,
                     uploaded_target=_dest_low,
+                    batch_select=einfo.select,
+                    source_name=name,
                 )
             except Exception:
                 pass
@@ -4390,12 +4476,33 @@ async def thing():
                 if queue_id is not None and dl:
                     _prev_pass_dl_paths[queue_id] = dl
                 await cache_dl(cached=True, active_queue_id=queue_id)
+            if queue_id is not None:
+                try:
+                    record_checkpoint(
+                        queue_id,
+                        "DOWNLOADED" if (keep_cached_download and dl and file_exists(dl)) else "PASS_DONE",
+                        pass_index=_pass_idx + 1,
+                        dl_path=dl if (keep_cached_download and dl and file_exists(dl)) else None,
+                        batch_select=einfo.select,
+                        source_name=name,
+                        completed_passes=[_pass_idx],
+                    )
+                    keep_journal_ckpt = True
+                except Exception:
+                    pass
         else:
             if queue_id is not None:
                 _prev_pass_dl_paths.pop(queue_id, None)
+                try:
+                    from bot.utils.journal_utils import clear_checkpoint as _clr_ckpt_done
+
+                    _clr_ckpt_done(queue_id)
+                except Exception:
+                    pass
             keep_ejob_state = False
             keep_cached_download = False
-        mark_file_as_done(einfo.select, queue_id)
+            keep_journal_ckpt = False
+            mark_file_as_done(einfo.select, queue_id)
         await save2db()
         await save2db("batches")
         try:
@@ -4408,19 +4515,25 @@ async def thing():
     except asyncio.CancelledError:
         LOGS.info(f"[thing] Transcode task cancelled for queue_id={queue_id}")
         keep_ejob_state = False
+        _still_queued = queue_id is not None and (queue_id in get_queue() or queue_id in get_bqueue())
         _ckpt_c = None
-        if queue_id is not None:
+        if queue_id is not None and _still_queued:
             try:
                 from bot.utils.journal_utils import load_valid_checkpoint as _lvc
 
-                _ckpt_c = _lvc(queue_id, pass_index=_pass_idx)
+                _ckpt_c = _lvc(
+                    queue_id,
+                    pass_index=_pass_idx,
+                    batch_select=einfo.select,
+                    source_name=name,
+                )
             except Exception:
                 _ckpt_c = None
-        _has_ckpt = _ckpt_c is not None
+        _has_ckpt = _still_queued and _ckpt_c is not None
         _valid_ckpt_out = (
             os.path.abspath(_ckpt_c["out_path"])
             if (
-                _ckpt_c
+                _has_ckpt
                 and _ckpt_c.get("stage") in ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
                 and _ckpt_c.get("out_path")
             )
@@ -4428,7 +4541,7 @@ async def thing():
         )
         keep_journal_ckpt = _has_ckpt
         keep_cached_download = _has_ckpt
-        if getattr(_bot, "shutting_down", False):
+        if getattr(_bot, "shutting_down", False) and _still_queued:
             keep_job_map = True
             if not keep_cached_download and download_ready and dl and file_exists(dl):
                 keep_cached_download = True

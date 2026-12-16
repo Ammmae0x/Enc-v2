@@ -62,8 +62,11 @@ async def onrestart():
         elif sys.argv[1].startswith("update"):
             s = sys.argv[1].split()[1]
             if s == "True":
-                with open(version_file, "r") as file:
-                    v = file.read()
+                try:
+                    with open(version_file, "r", encoding="utf-8", errors="replace") as file:
+                        v = file.read().strip() or "Unknown"
+                except Exception:
+                    v = "Unknown"
                 msg = f"**Updated to >>>** `{v}`"
             else:
                 msg = "**No major update found!**\n" f"`Bot restarted! {enmoji()}`"
@@ -154,7 +157,7 @@ async def on_termination(exit_process: bool = True):
                 await asyncio.gather(*queue_tasks, return_exceptions=True)
 
         async def _stop_stage2_and_stage3():
-            coros = [kill_all_active_encoders(grace_timeout=2.5)]
+            coros = [kill_all_active_encoders(grace_timeout=1.2)]
             if queue_tasks:
                 coros.append(_await_queue_tasks())
             if upload_pipeline is not None:

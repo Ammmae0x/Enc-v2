@@ -2167,25 +2167,27 @@ class TelegramProgressPublisher:
                     return None
 
         if action == "final":
-            res = await self.gate.safe_edit_message(
-                message,
-                text,
-                buttons=buttons,
-                min_interval=0.0,
-                force=True,
-                priority=min(priority, PRIORITY_P1_IMPORTANT) if is_final else priority,
-                **kwargs,
-            )
-            async with key_lock:
-                if st["seq"] == my_seq:
-                    st["last_publish_time"] = time.monotonic()
-                    st["last_text"] = text
-                    st["last_percent"] = percentage
-            if is_final:
-                async with self._lock:
-                    if self._states.get(key) is st and not st.get("delayed_task"):
-                        self._states.pop(key, None)
-            return res
+            try:
+                res = await self.gate.safe_edit_message(
+                    message,
+                    text,
+                    buttons=buttons,
+                    min_interval=0.0,
+                    force=True,
+                    priority=min(priority, PRIORITY_P1_IMPORTANT) if is_final else priority,
+                    **kwargs,
+                )
+                async with key_lock:
+                    if st["seq"] == my_seq:
+                        st["last_publish_time"] = time.monotonic()
+                        st["last_text"] = text
+                        st["last_percent"] = percentage
+                return res
+            finally:
+                if is_final:
+                    async with self._lock:
+                        if self._states.get(key) is st and not st.get("delayed_task"):
+                            self._states.pop(key, None)
 
         # Immediate non-final publish
         res = None
@@ -2262,6 +2264,7 @@ class TelegramProgressPublisher:
         now = time.monotonic()
         self._cancelled_keys[str_key] = now
         self._cancelled_keys[key] = now
+        self._evict_stale_states_locked()
 
     def cancel_message(self, message: Any):
         key = self._get_key(message)
@@ -2722,9 +2725,12 @@ class TelegramGate:
                 if target > self._flood_wait_until:
                     self._flood_wait_until = target
 
-            # Bound cache size
+            # Bound cache size (prune expired, then evict oldest if still above cap)
             if len(self._message_flood_until) > self._max_cache_size:
                 self._message_flood_until = {k: v for k, v in self._message_flood_until.items() if v > mono_now}
+                while len(self._message_flood_until) > self._max_cache_size:
+                    oldest_k = min(self._message_flood_until, key=self._message_flood_until.get)
+                    self._message_flood_until.pop(oldest_k, None)
 
             if mono_now - self._last_flood_log_time >= 5.0:
                 self._last_flood_log_time = mono_now

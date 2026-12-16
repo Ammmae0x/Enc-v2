@@ -16,7 +16,7 @@ from .bot_utils import get_pause_status, is_url, sync_to_async, track_background
 from .log_utils import log, logger
 from .os_utils import s_remove
 from .tg_gate import _extract_inner_message, _is_callback_query, tg_gate
-from .ui_utils import MAX_COPY_TEXT_LEN
+from .ui_utils import MAX_COPY_TEXT_LEN, ui_button
 
 def _to_valid_id(val):
     """
@@ -491,8 +491,9 @@ def convert_buttons_to_pyrogram(buttons: Any) -> Any:
 
 
 def _write_file(path, content):
-    with open(path, "w") as f:
-        f.write(content)
+    from bot.utils.bot_utils import atomic_write_text
+
+    atomic_write_text(path, content)
 
 
 def _is_valid_user_token(user: str | int) -> bool:
@@ -542,18 +543,28 @@ def turn(turn_id: str = None):
 
 
 async def wait_for_turn(turn_id: str, msg):
-    cancel_button = InlineKeyboardButton(
-        text=f"Cancel", callback_data=f"cancel_turn {turn_id}"
-    )
-    reply_markup = InlineKeyboardMarkup([[cancel_button]])
-    await tg_gate.execute(
-        msg.edit_reply_markup,
-        reply_markup=reply_markup,
-        max_retries=1,
-        max_wait=5.0,
-        raise_on_flood=False,
-        priority=tg_gate.PRIORITY_NORMAL,
-    )
+    from bot.utils.callback_protocol import validate_callback_data
+
+    cb_data = validate_callback_data(f"cancel_turn {turn_id}")
+    cancel_btn = ui_button("Cancel", data=cb_data, style="danger")
+    reply_markup = convert_buttons_to_pyrogram([[cancel_btn]])
+    if hasattr(msg, "edit_reply_markup"):
+        await tg_gate.execute(
+            msg.edit_reply_markup,
+            reply_markup=reply_markup,
+            max_retries=1,
+            max_wait=5.0,
+            raise_on_flood=False,
+            priority=tg_gate.PRIORITY_NORMAL,
+        )
+    else:
+        await edit_message(
+            msg,
+            getattr(msg, "text", None) or "`Waiting till previous process gets completed.`",
+            buttons=[[cancel_btn]],
+            force=True,
+            min_interval=0.0,
+        )
     while turn(turn_id):
         await asyncio.sleep(5)
         if _bot.r_queue and _bot.r_queue[0] == turn_id:
@@ -565,9 +576,11 @@ def waiting_for_turn():
     return turn() and len(turn()) > 1
 
 
-async def clean_old_message(e, pyro=None):
-    from bot.utils.callback_protocol import safe_callback_answer
-    await safe_callback_answer(e, "⛔ Old button. Removing…", show_alert=False)
+async def clean_old_message(e, pyro=None, *, answer: bool = True):
+    if answer:
+        from bot.utils.callback_protocol import safe_callback_answer
+
+        await safe_callback_answer(e, "⛔ Old button. Removing…", show_alert=False)
 
     async def _async_delete():
         await asyncio.sleep(2)

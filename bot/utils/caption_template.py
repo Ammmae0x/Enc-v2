@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from bot.utils.bot_utils import hbs, time_formatter
 from bot.utils.ui_utils import (
+    _TG_HTML_TAG_RE,
     clamp_telegram_caption,
     contains_telegram_html as template_uses_html,
     utf16_len,
@@ -171,8 +172,38 @@ def _parse_template_ast(template: str, *, strict: bool = True) -> tuple[list[Any
     return stack[0][1], unknown_tokens
 
 
+def _validate_telegram_html(raw: str) -> Optional[str]:
+    """Validate balanced Telegram HTML tags and stray '<' characters when HTML mode applies."""
+    if not template_uses_html(raw):
+        return None
+    cleaned = re.sub(r"\{[^{}]*\}", "", raw)
+    stack: list[str] = []
+    pos = 0
+    for m in _TG_HTML_TAG_RE.finditer(cleaned):
+        between = cleaned[pos : m.start()]
+        if "<" in between:
+            return "Unescaped '<' in HTML template (use &lt; for literal '<')."
+        tok = m.group(0)
+        if tok.startswith("</"):
+            tag = tok[2:].split(None, 1)[0].rstrip("/>").lower()
+            if not stack:
+                return f"Unexpected closing HTML tag </{tag}> with no matching opening tag."
+            if stack[-1] != tag:
+                return f"Mismatched HTML tag </{tag}> (expected </{stack[-1]}>)."
+            stack.pop()
+        elif not tok.endswith("/>"):
+            tag = tok[1:].split(None, 1)[0].rstrip("/>").lower()
+            stack.append(tag)
+        pos = m.end()
+    if "<" in cleaned[pos:]:
+        return "Unescaped '<' in HTML template (use &lt; for literal '<')."
+    if stack:
+        return f"Unclosed HTML tag(s): {', '.join(f'<{t}>' for t in reversed(stack))}."
+    return None
+
+
 def validate_caption_template(template: str) -> tuple[bool, list[str], Optional[str]]:
-    """Validate caption template syntax and token names.
+    """Validate caption template syntax, HTML tag balance, and token names.
 
     Returns `(is_valid, unknown_tokens, error_message_or_None)`.
     """
@@ -183,9 +214,12 @@ def validate_caption_template(template: str) -> tuple[bool, list[str], Optional[
         return False, [], "Template is too long (maximum 2048 UTF-16 units)."
     try:
         _, unknown = _parse_template_ast(raw, strict=True)
-        return True, unknown, None
     except TemplateSyntaxError as exc:
         return False, [], str(exc)
+    html_err = _validate_telegram_html(raw)
+    if html_err:
+        return False, unknown, html_err
+    return True, unknown, None
 
 
 def _eval_nodes(nodes: list[Any], ctx: dict[str, str]) -> str:

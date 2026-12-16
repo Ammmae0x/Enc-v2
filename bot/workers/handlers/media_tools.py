@@ -1123,8 +1123,15 @@ async def tracks_callback(client, query):
                 else None
             )
 
+            selected_streams = [st for st in (sess.get("streams") or []) if st.get("selected")]
+            has_video = (
+                any(str(st.get("codec_type") or "").lower() == "video" for st in selected_streams)
+                if selected_streams
+                else any(":v" in str(m).lower() or str(m).strip() == "0" for m in map_args)
+            )
             u_id = f"{chat_id}:{msg_id}"
             up = uploader(user_id or 0, u_id)
+            up.force_up_as_files = not has_video
             cap = f"🎛 **Remuxed Selected Tracks** — `{out_name}`\n`{' '.join(map_args)}`"
             sent = await up.start(
                 chat_id,
@@ -1133,7 +1140,7 @@ async def tracks_callback(client, query):
                 None,
                 cap,
                 reply_target,
-                force_video=True,
+                force_video=has_video,
             )
             if sent:
                 if up_msg:
@@ -2391,8 +2398,9 @@ async def hardsub_cmd(event, args, client):
         # User supplied both a replied subtitle AND a positional video URL/path: burn immediately!
         work_dir = os.path.join("temp", f"hardsub_{uuid.uuid4().hex[:10]}")
         download_obj = None
-        status_msg = await reply_message(event, f"{enmoji()} `Preparing external subtitle burn-in…`")
+        status_msg = None
         try:
+            status_msg = await reply_message(event, f"{enmoji()} `Preparing external subtitle burn-in…`")
             src, disp_name, download_obj, reply_target = await _acquire_media_source(
                 event, pos, client, work_dir, status_msg
             )
@@ -2432,7 +2440,8 @@ async def hardsub_cmd(event, args, client):
                 await edit_message(status_msg, "`Hardsub upload cancelled.`", force=True, min_interval=0.0)
         except Exception as exc:
             await logger(exc)
-            await edit_message(status_msg, f"`Hardsub failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
+            if status_msg:
+                await edit_message(status_msg, f"`Hardsub failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
         finally:
             if download_obj:
                 try:

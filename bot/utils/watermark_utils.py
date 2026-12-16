@@ -9,7 +9,7 @@ import threading
 from typing import Any, Optional
 
 from bot import LOGS
-from bot.utils.bot_utils import atomic_write_text
+from bot.utils.bot_utils import atomic_write_bytes, atomic_write_text
 
 WATERMARK_FILE = ".watermark.json"
 WATERMARK_IMG_PATH = os.path.join("fonts", "watermark.png")
@@ -86,10 +86,7 @@ def restore_watermark_image_if_needed(path: Optional[str] = None) -> bool:
         if not raw_bytes or len(raw_bytes) > _MAX_MIRROR_IMG_BYTES:
             return False
         os.makedirs(os.path.dirname(target) or "fonts", exist_ok=True)
-        tmp = f"{target}.tmp"
-        with open(tmp, "wb") as fh:
-            fh.write(raw_bytes)
-        os.replace(tmp, target)
+        atomic_write_bytes(target, raw_bytes)
         return True
     except Exception as exc:
         LOGS.warning(f"[watermark] Failed restoring watermark image: {exc}")

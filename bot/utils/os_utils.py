@@ -251,13 +251,13 @@ async def _graceful_restart_drain() -> None:
 
 async def updater(msg=None):
     try:
-        with open(version_file, "r") as file:
-            ver = file.read()
+        from bot.utils.bot_utils import safe_read_text
+
+        ver = safe_read_text(version_file, "Unknown") or "Unknown"
         await _graceful_restart_drain()
         Path("update").touch()
         bashrun([sys.executable, "update.py"])
-        with open(version_file, "r") as file:
-            ver2 = file.read()
+        ver2 = safe_read_text(version_file, "Unknown") or "Unknown"
 
         if ver != ver2:
             vmsg = True

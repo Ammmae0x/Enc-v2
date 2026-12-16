@@ -75,6 +75,25 @@ def _write_journal(data: dict[str, dict[str, Any]], path: Optional[str] = None) 
     atomic_write_text(store, json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
+def _identity_mismatches(
+    entry: dict[str, Any],
+    *,
+    batch_select: Optional[int] = None,
+    source_name: Optional[str] = None,
+) -> bool:
+    entry_sel = entry.get("batch_select")
+    if batch_select is not None and entry_sel is not None:
+        try:
+            if int(entry_sel) != int(batch_select):
+                return True
+        except (TypeError, ValueError):
+            return True
+    entry_src = entry.get("source_name")
+    if source_name and entry_src and str(entry_src) != str(source_name):
+        return True
+    return False
+
+
 def record_checkpoint(
     queue_id: Any,
     stage: str,
@@ -84,6 +103,9 @@ def record_checkpoint(
     out_path: Optional[str] = None,
     template_hash: Optional[str] = None,
     uploaded_target: Optional[str] = None,
+    batch_select: Optional[int] = None,
+    source_name: Optional[str] = None,
+    completed_passes: Optional[Iterable[int]] = None,
     extra: Optional[dict[str, Any]] = None,
     path: Optional[str] = None,
 ) -> dict[str, Any]:
@@ -95,6 +117,8 @@ def record_checkpoint(
     with _journal_lock:
         data = _read_journal(path)
         entry = dict(data.get(key) or {})
+        if _identity_mismatches(entry, batch_select=batch_select, source_name=source_name):
+            entry = {}
         prev_pass = entry.get("pass_index")
         norm_stage = str(stage).upper()
         if (prev_pass is not None and int(prev_pass) != int(pass_index)) or norm_stage == "DOWNLOADED":
@@ -103,6 +127,26 @@ def record_checkpoint(
         entry["queue_id"] = key
         entry["stage"] = norm_stage
         entry["pass_index"] = int(pass_index)
+        if batch_select is not None:
+            entry["batch_select"] = int(batch_select)
+        if source_name:
+            entry["source_name"] = str(source_name)
+        if completed_passes is not None:
+            prev_cp = entry.get("completed_passes")
+            merged: set[int] = set()
+            for item in (prev_cp if isinstance(prev_cp, list) else []):
+                try:
+                    merged.add(int(item))
+                except (TypeError, ValueError):
+                    pass
+            for item in completed_passes:
+                try:
+                    val = int(item)
+                    if val >= 0:
+                        merged.add(val)
+                except (TypeError, ValueError):
+                    pass
+            entry["completed_passes"] = sorted(merged)
         if template_hash:
             entry["template_hash"] = str(template_hash)
         if dl_path:
@@ -150,6 +194,8 @@ def load_valid_checkpoint(
     *,
     pass_index: int = 0,
     template_hash: Optional[str] = None,
+    batch_select: Optional[int] = None,
+    source_name: Optional[str] = None,
     path: Optional[str] = None,
 ) -> Optional[dict[str, Any]]:
     """Return validated checkpoint for `queue_id` if referenced files still exist untouched."""
@@ -159,6 +205,8 @@ def load_valid_checkpoint(
     with _journal_lock:
         entry = _read_journal(path).get(key)
     if not isinstance(entry, dict):
+        return None
+    if _identity_mismatches(entry, batch_select=batch_select, source_name=source_name):
         return None
 
     stage = str(entry.get("stage") or "").upper()
@@ -175,7 +223,7 @@ def load_valid_checkpoint(
         return downgraded
 
     if int(entry.get("pass_index", 0)) != int(pass_index):
-        if dl_ok and stage in ("DOWNLOADED", "ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO"):
+        if dl_ok and stage in ("DOWNLOADED", "PASS_DONE", "ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO"):
             return _downgrade_downloaded()
         return None
 
@@ -193,6 +241,37 @@ def load_valid_checkpoint(
     if stage == "DOWNLOADED" and dl_ok:
         return dict(entry)
     return None
+
+
+def get_completed_passes(
+    queue_id: Any,
+    *,
+    batch_select: Optional[int] = None,
+    source_name: Optional[str] = None,
+    path: Optional[str] = None,
+) -> list[int]:
+    """Return persisted completed 0-based pass indices matching this job/batch-item."""
+    key = serialize_queue_id(queue_id)
+    if not key:
+        return []
+    with _journal_lock:
+        entry = _read_journal(path).get(key)
+    if not isinstance(entry, dict):
+        return []
+    if _identity_mismatches(entry, batch_select=batch_select, source_name=source_name):
+        return []
+    raw_cp = entry.get("completed_passes")
+    if not isinstance(raw_cp, list):
+        return []
+    out: list[int] = []
+    for item in raw_cp:
+        try:
+            idx = int(item)
+            if idx >= 0 and idx not in out:
+                out.append(idx)
+        except (TypeError, ValueError):
+            pass
+    return sorted(out)
 
 
 def clear_checkpoint(queue_id: Any, *, path: Optional[str] = None) -> bool:

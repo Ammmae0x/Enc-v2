@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from re import match as re_match
+from typing import Any, Optional
 
 import aiohttp
 import anitopy
@@ -60,9 +61,7 @@ def enc_canceller():
 def get_f():
     if not Path(filter_file).is_file():
         return
-    with open(filter_file, "r") as file:
-        _f = file.read().strip()
-    return _f
+    return safe_read_text(filter_file, None, strip=True)
 
 
 def get_bqueue():
@@ -271,9 +270,9 @@ class Encode_job:
     class Jobs:
         def __init__(self):
             self.f1 = True
-            self.f2 = Path(ffmpeg_file2).is_file()
-            self.f3 = Path(ffmpeg_file3).is_file()
-            self.f4 = Path(ffmpeg_file4).is_file()
+            self.f2 = _has_nonempty_file(ffmpeg_file2)
+            self.f3 = _has_nonempty_file(ffmpeg_file3)
+            self.f4 = _has_nonempty_file(ffmpeg_file4)
 
     def jobs(self, list=False):
         job = []
@@ -343,12 +342,9 @@ class Encode_job:
         """Capture immutable in-memory snapshots of all pending FFmpeg config files."""
         snapshots = {}
         for path in self.get_pending():
-            try:
-                if Path(path).is_file():
-                    with open(path, "r") as f:
-                        snapshots[path] = f.read().rstrip()
-            except Exception as exc:
-                LOGS.warning(f"[Encode_job] Could not snapshot {path}: {exc}")
+            content = safe_read_text(path, None)
+            if content is not None:
+                snapshots[path] = content.rstrip()
         self.snapshots = snapshots
         return snapshots
 
@@ -356,8 +352,8 @@ class Encode_job:
         """Return immutable pass snapshot if captured, else read from disk."""
         if hasattr(self, "snapshots") and param_file in self.snapshots:
             return self.snapshots[param_file]
-        with open(param_file, "r") as file:
-            return file.read().rstrip()
+        val = safe_read_text(param_file, "")
+        return (val or "").rstrip()
 
     def reset(self, force=False):
         if not force and self.busy:
@@ -371,14 +367,33 @@ class Encode_job:
         self.snapshots = {}
 
 
-def atomic_write_text(filepath: str, content: str) -> None:
-    """Atomically write text file using a temp file in the same directory and os.replace()."""
+def _has_nonempty_file(filepath: str) -> bool:
+    try:
+        return Path(filepath).is_file() and os.path.getsize(filepath) > 0
+    except OSError:
+        return False
+
+
+def safe_read_text(filepath: str, default: Optional[str] = "", *, strip: bool = False) -> Optional[str]:
+    """Read UTF-8 text file safely, returning `default` if missing or unreadable."""
+    if not filepath:
+        return default
+    try:
+        with open(filepath, "r", encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        return text.strip() if strip else text
+    except (OSError, UnicodeError, ValueError):
+        return default
+
+
+def _atomic_write_impl(filepath: str, mode: str, payload: Any, encoding: Optional[str]) -> None:
     parent = os.path.dirname(os.path.abspath(filepath)) or "."
     os.makedirs(parent, exist_ok=True)
-    tmp_path = os.path.join(parent, f".{os.path.basename(filepath)}.{uuid.uuid4().hex[:8]}.tmp")
+    tmp_path = os.path.join(parent, f".{os.path.basename(filepath)}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    kwargs = {"encoding": encoding} if encoding is not None else {}
     try:
-        with open(tmp_path, "w", encoding="utf-8") as fh:
-            fh.write(content)
+        with open(tmp_path, mode, **kwargs) as fh:
+            fh.write(payload)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp_path, filepath)
@@ -389,6 +404,16 @@ def atomic_write_text(filepath: str, content: str) -> None:
             except OSError:
                 pass
         raise
+
+
+def atomic_write_text(filepath: str, content: str) -> None:
+    """Atomically write text file using a temp file in the same directory and os.replace()."""
+    _atomic_write_impl(filepath, "w", content, "utf-8")
+
+
+def atomic_write_bytes(filepath: str, content: bytes) -> None:
+    """Atomically write binary file using a temp file in the same directory and os.replace()."""
+    _atomic_write_impl(filepath, "wb", content, None)
 
 
 encode_job = Encode_job()
@@ -463,8 +488,10 @@ def replace_proxy(url):
     file = "replace_proxy.txt"
     if not (url and Path(file).is_file()):
         return url
-    with open(file, "r") as file:
-        rep_proxies = file.read().splitlines()
+    raw = safe_read_text(file, None)
+    if raw is None:
+        return url
+    rep_proxies = raw.splitlines()
     for rep_proxy in rep_proxies:
         if not (rep_proxy and len(rep_proxy.split()) > 1):
             return url
@@ -526,13 +553,7 @@ def list_to_str(lst: list, sep=" ", start: int = None, md=True):
 
 
 def txt_to_str(txt: str):
-    if Path(txt).is_file():
-        with open(txt, "r") as file:
-            string = file.read().strip()
-            file.close()
-    else:
-        string = None
-    return string
+    return safe_read_text(txt, None, strip=True)
 
 
 def is_audio_file(filename: str):
@@ -944,29 +965,14 @@ async def auto_rename(
 
 async def text_filter():
     """Read three filter (.txt) files and returns the contents"""
-    nft = Path("filters/Namefilter.txt")
-    rft = Path("filters/Releasefilter.txt")
-    rct = Path("filters/Release_caption.txt")
-
-    if nft.is_file():
-        with open(nft, "r") as file:
-            nf = file.read().strip()
-            file.close()
-    else:
-        nf = None
-    if rft.is_file():
-        with open(rft, "r") as file:
-            rf = file.read().strip()
-            file.close()
-    else:
-        rf = None
-    if rct.is_file():
-        with open(rct, "r") as file:
-            rc = file.read().strip()
-            file.close()
-    else:
-        rc = None
-    return nf, rf, rc
+    return tuple(
+        safe_read_text(str(p), None, strip=True)
+        for p in (
+            Path("filters/Namefilter.txt"),
+            Path("filters/Releasefilter.txt"),
+            Path("filters/Release_caption.txt"),
+        )
+    )
 
 
 async def sync_to_async(func, *args, wait=True, **kwargs):

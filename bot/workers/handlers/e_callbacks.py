@@ -317,7 +317,7 @@ async def pres(client, e=None):
             if not user_is_allowed(user_id):
                 return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(e, "Encoding process not found or finished.", show_alert=True)
-            return await clean_old_message(e)
+            return await clean_old_message(e, answer=False)
 
         process, dl, out, user_id_job, stime = req_info
         if not (user_is_allowed(user_id) or _same_user(user_id, user_id_job)):
@@ -381,7 +381,7 @@ async def _skip_impl(client, e=None, skip_jobs=False):
         if not user_is_allowed(user_id):
             return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
         await safe_callback_answer(e, "Job not found or already cancelled.", show_alert=True)
-        return await clean_old_message(e)
+        return await clean_old_message(e, answer=False)
 
     process, dl, en, job_user_id, stime = req_info
     if not (user_is_owner(user_id) or _same_user(user_id, job_user_id)):
@@ -390,8 +390,11 @@ async def _skip_impl(client, e=None, skip_jobs=False):
 
     if not process:
         await safe_callback_answer(e, "Cancelling…", show_alert=False)
-        u_cancelled().append(_id)
-        return await clean_old_message(e)
+        if _id and _id not in u_cancelled():
+            u_cancelled().append(_id)
+            while len(u_cancelled()) > 512:
+                u_cancelled().pop(0)
+        return await clean_old_message(e, answer=False)
 
     ans = "Cancelling encoding and all pending jobs, please wait…" if skip_jobs else "Cancelling encoding please wait…"
     await safe_callback_answer(e, ans, show_alert=False)
@@ -550,7 +553,7 @@ async def stats(client, e=None):
             if not user_is_allowed(user_id):
                 return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(e, "Encoding process not found or finished.", show_alert=True)
-            return await clean_old_message(e)
+            return await clean_old_message(e, answer=False)
 
         if req_info:
             process, dl, out, job_user_id, stime = req_info
@@ -620,7 +623,7 @@ async def dl_stat(client, query):
             if not user_is_allowed(user_id):
                 return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(query, "Download not found or already completed.", show_alert=True)
-            return await clean_old_message(query)
+            return await clean_old_message(query, answer=False)
 
         d = req_info[0]
         if not (user_is_allowed(user_id) or _same_user(user_id, getattr(d, "sender", None))):
@@ -667,7 +670,7 @@ async def download_button_callback(client, callback_query):
             if not user_is_allowed(user_id):
                 return await safe_callback_answer(callback_query, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(callback_query, "Download not found or already completed.", show_alert=True)
-            return await clean_old_message(callback_query)
+            return await clean_old_message(callback_query, answer=False)
 
         d = req_info[0]
         sender_id = getattr(d, "sender", None)
@@ -679,6 +682,7 @@ async def download_button_callback(client, callback_query):
         d.canceller = getattr(callback_query, "from_user", None) or user_id
     except Exception as _exc:
         await logger(_exc)
+        await safe_callback_answer(callback_query, "Error processing callback.", show_alert=True)
 
 
 @wrap_callback_handler
@@ -694,7 +698,7 @@ async def v_info(client, query):
             if not user_is_allowed(user_id):
                 return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(query, "Download not found or already completed.", show_alert=True)
-            return await clean_old_message(query)
+            return await clean_old_message(query, answer=False)
 
         d = req_info[0]
         sender_id = getattr(d, "sender", None)
@@ -705,6 +709,7 @@ async def v_info(client, query):
         d.display_dl_info = True
     except Exception as _exc:
         await logger(_exc)
+        await safe_callback_answer(query, "Error processing callback.", show_alert=True)
 
 
 @wrap_callback_handler
@@ -720,7 +725,7 @@ async def back(client, query):
             if not user_is_allowed(user_id):
                 return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(query, "Download not found or already completed.", show_alert=True)
-            return await clean_old_message(query)
+            return await clean_old_message(query, answer=False)
 
         d = req_info[0]
         sender_id = getattr(d, "sender", None)
@@ -731,6 +736,7 @@ async def back(client, query):
         d.display_dl_info = False
     except Exception as _exc:
         await logger(_exc)
+        await safe_callback_answer(query, "Error processing callback.", show_alert=True)
 
 
 #######! UPLOAD CALLBACK HANDLERS !#######
@@ -749,7 +755,7 @@ async def upload_button_callback(client, callback_query):
             if not user_is_allowed(user_id):
                 return await safe_callback_answer(callback_query, "You're not allowed to do this!", show_alert=True)
             await safe_callback_answer(callback_query, "Upload not found or already completed.", show_alert=True)
-            return await clean_old_message(callback_query)
+            return await clean_old_message(callback_query, answer=False)
 
         d = req_info[0]
         sender_id = getattr(d, "sender", None)
@@ -761,8 +767,11 @@ async def upload_button_callback(client, callback_query):
         d.canceller = user_id
         if _id not in u_cancelled():
             u_cancelled().append(_id)
+            while len(u_cancelled()) > 512:
+                u_cancelled().pop(0)
     except Exception as _exc:
         await logger(_exc)
+        await safe_callback_answer(callback_query, "Error processing callback.", show_alert=True)
 
 
 #######! TURN CALLBACK HANDLERS !#######
@@ -779,7 +788,7 @@ async def cancel_turn_callback(client, query):
 
         if not turn_id or not turn(turn_id):
             await safe_callback_answer(query, "Turn expired or completed.", show_alert=True)
-            return await clean_old_message(query)
+            return await clean_old_message(query, answer=False)
 
         await safe_callback_answer(query, "Cancelling…", show_alert=False)
         try:

@@ -436,18 +436,27 @@ def get_flag(lang_t):
 async def filter_name(name, _filter):
     fil1 = fil2 = fil3 = str()
     try:
-        if _filter:
-            fil = _filter.strip("\n")
-            if len(fil.split("\n")) < 3:
-                raise Exception("Malformed filter!")
-            fil1, fil2, fil3 = fil.split("\n")
+        from bot.utils.bot_utils import safe_read_text
 
+        fil = None
+        if _filter:
+            fil = str(_filter).strip("\n")
         elif file_exists(filter_file):
-            with open(filter_file, "r") as file:
-                fil = file.read().strip("\n")
-            if len(fil.split("\n")) < 3:
-                raise Exception("Malformed filter!")
-            fil1, fil2, fil3 = fil.split("\n")
+            raw_fil = safe_read_text(filter_file, None)
+            if raw_fil is None:
+                return name, fil2, fil3
+            fil = raw_fil.strip("\n")
+
+        if fil is not None:
+            parts = fil.split("\n")
+            if len(parts) < 3:
+                if not fil.strip():
+                    return name, fil2, fil3
+                from bot import LOGS
+
+                LOGS.warning("[filter_name] Malformed filter (<3 lines); padding missing lines with disable.")
+                parts = (parts + ["disable", "disable"])[:3]
+            fil1, fil2, fil3 = parts[:3]
 
         if fil1 and fil1.casefold() != "disable":
             for i in fil1.split("|"):

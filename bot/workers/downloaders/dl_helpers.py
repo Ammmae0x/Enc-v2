@@ -29,6 +29,7 @@ from bot.utils.ui_utils import render_transfer_card
 
 _cache_task: asyncio.Task | None = None
 _cache_dl_path: str | None = None
+_cache_spawning: bool = False
 _cache_stage_path: str | None = None
 _cache_target_qid = None
 _self_cached_qid = None
@@ -644,9 +645,12 @@ async def download2(
 async def get_leech_name(url):
     aria2 = get_aria2()
     dinfo = Qbit_c()
+    download = None
+    downloads = None
     try:
         url = replace_proxy(url)
         downloads = await sync_to_async(aria2.add, url, {"dir": f"{os.getcwd()}/temp"})
+        download = downloads[0] if downloads else None
         c_time = time.time()
         while True:
             download = await sync_to_async(aria2.get_download, downloads[0].gid)
@@ -679,10 +683,18 @@ async def get_leech_name(url):
 
             dinfo.name = download.name
             break
-        await sync_to_async(clean_aria_dl, download)
+    except asyncio.CancelledError:
+        raise
     except Exception as e:
         dinfo.error = e
         await logger(e)
+    finally:
+        target_dl = download or (downloads[0] if downloads else None)
+        if target_dl is not None:
+            try:
+                await sync_to_async(clean_aria_dl, target_dl)
+            except Exception:
+                pass
     return dinfo
 
 
@@ -690,6 +702,8 @@ async def base_get_torrent(url):
     qinfo = Qbit_c()
     tag = "qb_dl" + str(uuid.uuid4())
     url = replace_proxy(url)
+    qb = None
+    q_hash = None
     try:
         qb = await sync_to_async(get_qbclient, True)
         op = await sync_to_async(
@@ -715,6 +729,7 @@ async def base_get_torrent(url):
         else:
             qinfo.error = "This Torrent already added or unsupported/invalid link/file"
             return qinfo
+        q_hash = tor_info[0].hash
         if tor_info[0].state == "metaDL":
             st = time.time()
             while True:
@@ -722,6 +737,7 @@ async def base_get_torrent(url):
                 if not tor_info:
                     qinfo.error = "Torrent disappeared while getting metadata…"
                     return qinfo
+                q_hash = tor_info[0].hash
                 if tor_info[0].state != "metaDL":
                     break
                 elif time.time() - st >= 360:
@@ -732,16 +748,28 @@ async def base_get_torrent(url):
             qinfo.error = "An unknown error occurred."
             return qinfo
         qinfo.hash = tor_info[0].hash
+        q_hash = qinfo.hash
         await sync_to_async(qb.torrents_pause, torrent_hashes=qinfo.hash)
         qinfo.file_list = await get_files_from_torrent(qinfo.hash, tag, qb)
         qinfo.count = len(qinfo.file_list)
         name = (os.path.split(qinfo.file_list[0]))[1] if qinfo.count == 1 else None
         qinfo.name = name or tor_info[0].name
-        await rm_torrent_file(qinfo.hash, qb=qb)
-        await rm_torrent_tag(tag, qb=qb)
+    except asyncio.CancelledError:
+        raise
     except Exception as e:
         qinfo.error = e
         await logger(e)
+    finally:
+        if q_hash and qb is not None:
+            try:
+                await rm_torrent_file(q_hash, qb=qb)
+            except Exception:
+                pass
+        if qb is not None:
+            try:
+                await rm_torrent_tag(tag, qb=qb)
+            except Exception:
+                pass
     return qinfo
 
 
@@ -751,7 +779,7 @@ async def get_torrent(url):
 
 
 async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_est_output_bytes: int = 0):
-    global _self_cached_qid
+    global _self_cached_qid, _cache_spawning
     prefetch_manager.prune_missing()
     if check:
         has_self = bool(
@@ -775,10 +803,11 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
         _self_cached_qid = active_queue_id
         _bot.cached = True
         return
-    if _cache_task is not None and not _cache_task.done():
+    if _cache_spawning or (_cache_task is not None and not _cache_task.done()):
         return
     if len(prefetch_manager.ready) >= prefetch_manager.max_items():
         return
+    _cache_spawning = True
     try:
         active_id = active_queue_id or getattr(einfo, "queue_id", None)
         target_pair = None
@@ -876,6 +905,8 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
         await logger(exc)
         if not prefetch_manager.ready:
             _bot.cached = False
+    finally:
+        _cache_spawning = False
 
 
 async def progress_for_pyrogram(current, total, bot, ud_type, message, start):

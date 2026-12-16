@@ -423,6 +423,13 @@ class Downloader:
                 await logger(err)
                 return None
 
+            except asyncio.CancelledError:
+                self.download_error = "Download was cancelled"
+                self.is_cancelled = True
+                await self.clean_download()
+                self.un_register()
+                raise
+
             except Exception as err:
                 self.download_error = self.download_error or str(err) or "Download error"
                 LOGS.error(f"[download] Unexpected download error: {type(err).__name__}: {err}")
@@ -463,6 +470,13 @@ class Downloader:
             await self.wait()
             self.un_register()
             return download
+
+        except asyncio.CancelledError:
+            self.download_error = "Download was cancelled"
+            self.is_cancelled = True
+            await self.clean_download()
+            self.un_register()
+            raise
 
         except Exception as err:
             self.download_error = self.download_error or str(err) or "Download error"
@@ -574,6 +588,13 @@ class Downloader:
             await self.wait()
             self.un_register()
             return download
+
+        except asyncio.CancelledError:
+            self.download_error = "Download was cancelled"
+            self.is_cancelled = True
+            await self.clean_download()
+            self.un_register()
+            raise
 
         except Exception as err:
             self.download_error = self.download_error or str(err) or "Download error"
@@ -790,7 +811,7 @@ class Downloader:
             await asyncio.sleep(10)
 
         except pyro_errors.BadRequest:
-            pass
+            await asyncio.sleep(10)
 
         except (pyro_errors.FloodWait, getattr(pyro_errors, "FloodPremiumWait", pyro_errors.FloodWait)) as e:
             await tg_gate.record_flood_wait(
@@ -911,7 +932,7 @@ class Downloader:
             await asyncio.sleep(10)
 
         except pyro_errors.BadRequest:
-            pass
+            await asyncio.sleep(10)
 
         except (pyro_errors.FloodWait, getattr(pyro_errors, "FloodPremiumWait", pyro_errors.FloodWait)) as e:
             await tg_gate.record_flood_wait(

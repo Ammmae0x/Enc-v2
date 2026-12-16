@@ -1579,8 +1579,10 @@ async def kill_all_active_encoders(grace_timeout: float = 10.0):
                 enc._shutdown_aborted = True
             except Exception:
                 pass
-    await asyncio.gather(*(enc._force_kill(grace_timeout=grace_timeout) for enc in active), return_exceptions=True)
-    _ACTIVE_ENCODERS.clear()
+    try:
+        await asyncio.gather(*(enc._force_kill(grace_timeout=grace_timeout) for enc in active), return_exceptions=True)
+    finally:
+        _ACTIVE_ENCODERS.clear()
     return len(active)
 
 
@@ -2652,11 +2654,19 @@ class Encoder:
                 os.killpg(pgid, signal.SIGTERM)
                 try:
                     await asyncio.wait_for(self.process.wait(), timeout=grace)
+                except asyncio.CancelledError:
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError, OSError):
+                        pass
+                    raise
                 except (asyncio.TimeoutError, Exception):
                     # Force kill the entire group
                     os.killpg(pgid, signal.SIGKILL)
                     await asyncio.wait_for(self.process.wait(), timeout=2.0)
                 return
+            except asyncio.CancelledError:
+                raise
             except (ProcessLookupError, PermissionError, OSError):
                 # Process already dead, or we can't get pgid —
                 # fall back to direct kill
@@ -2668,9 +2678,17 @@ class Encoder:
                 self.process.terminate()
                 try:
                     await asyncio.wait_for(self.process.wait(), timeout=min(5.0, grace))
+                except asyncio.CancelledError:
+                    try:
+                        self.process.kill()
+                    except (ProcessLookupError, Exception):
+                        pass
+                    raise
                 except (asyncio.TimeoutError, Exception):
                     self.process.kill()
                     await asyncio.wait_for(self.process.wait(), timeout=2.0)
+            except asyncio.CancelledError:
+                raise
             except (ProcessLookupError, Exception):
                 pass
         except ProcessLookupError:
@@ -3166,6 +3184,50 @@ class Encoder:
         except Exception as _exc:
             await logger(_exc)
 
+    async def _cleanup_runtime_state(self):
+        """Cancel helper tasks and release encoder registrations/tokens."""
+        if getattr(self, "_is_paused", False):
+            try:
+                self.resume()
+            except Exception:
+                pass
+        tasks = [
+            t
+            for t in (
+                getattr(self, "_updater_task", None),
+                getattr(self, "_watchdog_task", None),
+                getattr(self, "_stdout_task", None),
+                getattr(self, "_stderr_task", None),
+            )
+            if t and not t.done()
+        ]
+        for task in tasks:
+            task.cancel()
+        try:
+            for task in tasks:
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    pass
+        finally:
+            if getattr(self, "enc_id", None):
+                unregister_encoder(self.enc_id)
+            if getattr(self, "log_enc_id", None):
+                unregister_encoder(self.log_enc_id)
+            if getattr(self, "req_clean", False):
+                decode(self.enc_id, pop=True)
+                if getattr(self, "log_enc_id", None):
+                    decode(self.log_enc_id, pop=True)
+
+    async def abort_unawaited(self, grace_timeout: float = 10.0):
+        """Force-kill and release runtime resources if aborted after start() before await_completion()."""
+        try:
+            await self._force_kill(grace_timeout=grace_timeout)
+        finally:
+            await self._cleanup_runtime_state()
+
     async def await_completion(self):
         """Wait for FFmpeg to complete, with guaranteed cleanup.
 
@@ -3222,7 +3284,7 @@ class Encoder:
         except asyncio.CancelledError:
             LOGS.warning(f"[Encoder] await_completion cancelled; killing FFmpeg process enc_id={self.enc_id}")
             try:
-                grace = 2.5 if getattr(_bot, "shutting_down", False) else 10.0
+                grace = 1.2 if getattr(_bot, "shutting_down", False) else 10.0
                 await self._force_kill(grace_timeout=grace)
             except Exception:
                 pass
@@ -3232,39 +3294,4 @@ class Encoder:
             await self._force_kill()
             return (b'', b'')
         finally:
-            if self._is_paused:
-                self.resume()
-            # Stop progress updater
-            if self._updater_task and not self._updater_task.done():
-                self._updater_task.cancel()
-                try:
-                    await self._updater_task
-                except asyncio.CancelledError:
-                    pass
-
-            # Always cancel watchdog
-            if self._watchdog_task and not self._watchdog_task.done():
-                self._watchdog_task.cancel()
-                try:
-                    await self._watchdog_task
-                except asyncio.CancelledError:
-                    pass
-
-            # Always cancel any remaining reader tasks
-            for task in (self._stdout_task, self._stderr_task):
-                if task and not task.done():
-                    task.cancel()
-                    try:
-                        await task
-                    except asyncio.CancelledError:
-                        pass
-
-            # Unregister from active encoders
-            unregister_encoder(self.enc_id)
-            if self.log_enc_id:
-                unregister_encoder(self.log_enc_id)
-
-            if self.req_clean:
-                decode(self.enc_id, pop=True)
-                if self.log_enc_id:
-                    decode(self.log_enc_id, pop=True)
+            await self._cleanup_runtime_state()

@@ -251,11 +251,16 @@ class Uploader:
                 return None
             finally:
                 s_remove(temp_thumb)
+        except asyncio.CancelledError:
+            self.upload_error = "Upload was cancelled"
+            self.is_cancelled = True
+            raise
         except Exception as exc:
             self.upload_error = str(exc) or type(exc).__name__
-            decode(self.id, pop=True)
             await logger(exc)
             return None
+        finally:
+            decode(self.id, pop=True)
 
     async def upload_video(
         self,
@@ -432,6 +437,10 @@ class Uploader:
                     self.upload_error = f"FloodWait exceeded max retries: {e}"
                     decode(self.id, pop=True)
                     return None
+                except asyncio.CancelledError:
+                    self.upload_error = "Upload was cancelled"
+                    self.is_cancelled = True
+                    raise
                 except Exception as exc:
                     self.upload_error = str(exc) or type(exc).__name__
                     decode(self.id, pop=True)
@@ -440,6 +449,7 @@ class Uploader:
             return None
         finally:
             s_remove(temp_thumb)
+            decode(self.id, pop=True)
 
     async def progress_for_pyrogram(
         self, current, total, app, ud_type, message, start, file_info

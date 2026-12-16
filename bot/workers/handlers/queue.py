@@ -1637,10 +1637,104 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
         file_uid = _extract_media_unique_id(message)
         is_duplicate = False
         dup_card_html = None
+        dup_card_html = None
         dup_buttons = None
         queue_pos = -1
         priority_val = 1
         qid = (chat_id, message.id)
+        anilist = True
+        cust_fil = cust_v = str()
+        force_name = None
+        preset_name = None
+        target_size_bytes = None
+        target_size_label = None
+        spoiler_flag = None
+        wm_flag = None
+        tonemap_flag = None
+        autocrop_flag = None
+        norm_flag = None
+        hardsub_flag = None
+        uri = None
+        if args:
+            if not flag:
+                args, norm_flag, hardsub_flag, studio_err = _extract_studio_job_flags(args)
+                if studio_err:
+                    if xxx:
+                        await edit_message(xxx, studio_err, force=True, min_interval=0.0)
+                    else:
+                        await reply_message(message, studio_err, quote=True)
+                    return False
+                flag, args = get_args(
+                    ["-da", "store_false"],
+                    "-f",
+                    "-rm",
+                    "-n",
+                    "-tc",
+                    "-tf",
+                    "-v",
+                    "-pre",
+                    "-target",
+                    "-pri",
+                    "-tonemap",
+                    ["-autocrop", "store_true"],
+                    ["-spoiler", "store_true"],
+                    ["-wm", "store_true"],
+                    to_parse=args,
+                    get_unknown=True,
+                )
+                try:
+                    setattr(flag, "_norm_flag", norm_flag)
+                    setattr(flag, "_hardsub_flag", hardsub_flag)
+                except Exception:
+                    pass
+            else:
+                norm_flag = getattr(flag, "_norm_flag", None)
+                hardsub_flag = getattr(flag, "_hardsub_flag", None)
+            if flag.rm or flag.tc or flag.tf:
+                cust_fil = flag.rm or "disabled__"
+                cust_fil += str().join(
+                    f"\n{x}" if x else "\nauto" for x in [flag.tf, flag.tc]
+                )
+            else:
+                cust_fil = str_esc(flag.f)
+            anilist = flag.da
+            cust_v = flag.v
+            force_name = flag.n
+            preset_name, pre_err = _resolve_preset_flag_name(flag)
+            if pre_err:
+                if xxx:
+                    await edit_message(xxx, pre_err, force=True, min_interval=0.0)
+                else:
+                    await reply_message(message, pre_err, quote=True)
+                return False
+            target_size_bytes, target_size_label, t_err = _resolve_target_size_flag(flag)
+            if t_err:
+                if xxx:
+                    await edit_message(xxx, t_err, force=True, min_interval=0.0)
+                else:
+                    await reply_message(message, t_err, quote=True)
+                return False
+            priority_val, pri_err = _resolve_priority_flag(flag)
+            if pri_err:
+                if xxx:
+                    await edit_message(xxx, pri_err, force=True, min_interval=0.0)
+                else:
+                    await reply_message(message, pri_err, quote=True)
+                return False
+            tonemap_flag, tm_err = _resolve_tonemap_flag(flag)
+            if tm_err:
+                if xxx:
+                    await edit_message(xxx, tm_err, force=True, min_interval=0.0)
+                else:
+                    await reply_message(message, tm_err, quote=True)
+                return False
+            if getattr(flag, "autocrop", False):
+                autocrop_flag = True
+            if getattr(flag, "spoiler", False):
+                spoiler_flag = True
+            if getattr(flag, "wm", False):
+                wm_flag = True
+
         async with queue_lock:
             queue = get_queue()
             meta_map = getattr(_bot, "queue_meta", None)
@@ -1698,99 +1792,6 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                 # Auto-disambiguate colliding generic filenames (e.g. `video.mp4`) for distinct files or forced duplicates
                 if (file_uid or force_dup) and name in existing_names:
                     name = _disambiguate_filename(name, file_uid, existing_names)
-
-                anilist = True
-                cust_fil = cust_v = str()
-                force_name = None
-                preset_name = None
-                target_size_bytes = None
-                target_size_label = None
-                spoiler_flag = None
-                wm_flag = None
-                tonemap_flag = None
-                autocrop_flag = None
-                norm_flag = None
-                hardsub_flag = None
-                uri = None
-                if args:
-                    if not flag:
-                        args, norm_flag, hardsub_flag, studio_err = _extract_studio_job_flags(args)
-                        if studio_err:
-                            if xxx:
-                                await edit_message(xxx, studio_err, force=True, min_interval=0.0)
-                            else:
-                                await reply_message(message, studio_err, quote=True)
-                            return False
-                        flag, args = get_args(
-                            ["-da", "store_false"],
-                            "-f",
-                            "-rm",
-                            "-n",
-                            "-tc",
-                            "-tf",
-                            "-v",
-                            "-pre",
-                            "-target",
-                            "-pri",
-                            "-tonemap",
-                            ["-autocrop", "store_true"],
-                            ["-spoiler", "store_true"],
-                            ["-wm", "store_true"],
-                            to_parse=args,
-                            get_unknown=True,
-                        )
-                        try:
-                            setattr(flag, "_norm_flag", norm_flag)
-                            setattr(flag, "_hardsub_flag", hardsub_flag)
-                        except Exception:
-                            pass
-                    else:
-                        norm_flag = getattr(flag, "_norm_flag", None)
-                        hardsub_flag = getattr(flag, "_hardsub_flag", None)
-                    if flag.rm or flag.tc or flag.tf:
-                        cust_fil = flag.rm or "disabled__"
-                        cust_fil += str().join(
-                            f"\n{x}" if x else "\nauto" for x in [flag.tf, flag.tc]
-                        )
-                    else:
-                        cust_fil = str_esc(flag.f)
-                    anilist = flag.da
-                    cust_v = flag.v
-                    force_name = flag.n
-                    preset_name, pre_err = _resolve_preset_flag_name(flag)
-                    if pre_err:
-                        if xxx:
-                            await edit_message(xxx, pre_err, force=True, min_interval=0.0)
-                        else:
-                            await reply_message(message, pre_err, quote=True)
-                        return False
-                    target_size_bytes, target_size_label, t_err = _resolve_target_size_flag(flag)
-                    if t_err:
-                        if xxx:
-                            await edit_message(xxx, t_err, force=True, min_interval=0.0)
-                        else:
-                            await reply_message(message, t_err, quote=True)
-                        return False
-                    priority_val, pri_err = _resolve_priority_flag(flag)
-                    if pri_err:
-                        if xxx:
-                            await edit_message(xxx, pri_err, force=True, min_interval=0.0)
-                        else:
-                            await reply_message(message, pri_err, quote=True)
-                        return False
-                    tonemap_flag, tm_err = _resolve_tonemap_flag(flag)
-                    if tm_err:
-                        if xxx:
-                            await edit_message(xxx, tm_err, force=True, min_interval=0.0)
-                        else:
-                            await reply_message(message, tm_err, quote=True)
-                        return False
-                    if getattr(flag, "autocrop", False):
-                        autocrop_flag = True
-                    if getattr(flag, "spoiler", False):
-                        spoiler_flag = True
-                    if getattr(flag, "wm", False):
-                        wm_flag = True
                 # Handle re-enqueueing the same (chat_id, msg_id) cleanly under force_dup
                 is_forced_dup = bool(force_dup)
                 if force_dup and qid in queue:
@@ -2137,7 +2138,7 @@ async def clearqueue(event, args, client):
                 cleared_lines.append(f"{idx_n}. {val[0]}")
                 queue.pop(key, None)
                 cleared_keys.append(key)
-        _cleanup_cleared_job_state(cleared_keys)
+            _cleanup_cleared_job_state(cleared_keys)
         for key in cleared_keys:
             await clean_batch(key=key)
         await save2db()
@@ -2185,22 +2186,25 @@ async def clearqueue(event, args, client):
         return await event.reply("`No Queued items.`")
     if args.isdigit():
         i = int(args)
+        err_msg = None
+        key = None
+        q_values = None
         async with queue_lock:
             if i < 0 or i >= len(queue):
-                return await event.reply("Enter a valid queue number")
-            key = list(queue.keys())[i]
-            q_values = list(queue.values())[i]
-            adder = q_values[1]
-            if _is_active_protected(queue, key):
-                return await event.reply(
-                    "`Cannot clear the currently executing job.`"
-                )
-            if not user_is_owner(user) and user != adder[0]:
-                return await event.reply(
-                    "You didn't add this to queue so you can't remove it!"
-                )
-            queue.pop(key, None)
-        _cleanup_cleared_job_state([key])
+                err_msg = "Enter a valid queue number"
+            else:
+                key = list(queue.keys())[i]
+                q_values = list(queue.values())[i]
+                adder = q_values[1]
+                if _is_active_protected(queue, key):
+                    err_msg = "`Cannot clear the currently executing job.`"
+                elif not user_is_owner(user) and user != adder[0]:
+                    err_msg = "You didn't add this to queue so you can't remove it!"
+                else:
+                    queue.pop(key, None)
+                    _cleanup_cleared_job_state([key])
+        if err_msg:
+            return await event.reply(err_msg)
         await clean_batch(key=key)
         await event.reply(f"`{q_values[0]}` has been removed from queue")
         await save2db()
@@ -2212,24 +2216,28 @@ async def clearqueue(event, args, client):
         cleared_items: list[str] = []
         cleared_keys = []
         skipped_active = False
+        range_err = None
         async with queue_lock:
             keys_list = list(queue.keys())
             if x < 0 or y < x or x >= len(keys_list) or y >= len(keys_list):
-                return await event.reply("Given range is more than total items on queue ")
-            for key, i in zip(keys_list[x : y + 1], itertools.count(start=1)):
-                val = queue.get(key)
-                if not val:
-                    continue
-                if _is_active_protected(queue, key):
-                    skipped_active = True
-                    continue
-                adder = val[1][0]
-                if not user_is_owner(user) and user != adder:
-                    continue
-                cleared_items.append("{0}. `{1}`\n".format(i, val[0]))
-                queue.pop(key, None)
-                cleared_keys.append(key)
-        _cleanup_cleared_job_state(cleared_keys)
+                range_err = "Given range is more than total items on queue "
+            else:
+                for key, i in zip(keys_list[x : y + 1], itertools.count(start=1)):
+                    val = queue.get(key)
+                    if not val:
+                        continue
+                    if _is_active_protected(queue, key):
+                        skipped_active = True
+                        continue
+                    adder = val[1][0]
+                    if not user_is_owner(user) and user != adder:
+                        continue
+                    cleared_items.append("{0}. `{1}`\n".format(i, val[0]))
+                    queue.pop(key, None)
+                    cleared_keys.append(key)
+                _cleanup_cleared_job_state(cleared_keys)
+        if range_err:
+            return await event.reply(range_err)
         for key in cleared_keys:
             await clean_batch(key=key)
         if not cleared_items:

@@ -118,6 +118,13 @@ def _normalize_text(text: Optional[str]) -> str:
 # it is immediately skipped (or raised) to prevent freezing event loops or tasks for hours.
 MAX_FLOOD_SLEEP = 30.0
 
+# FloodWait Storm Auto-Quiet Cushion (#19):
+# >= 5 control-plane FloodWaits within 600s activates a 900s low-chatter cushion (>= 60s progress edit cadence)
+FLOOD_STORM_THRESHOLD = 5
+FLOOD_STORM_WINDOW_S = 600.0
+FLOOD_STORM_CUSHION_S = 900.0
+FLOOD_STORM_EDIT_MIN_INTERVAL = 60.0
+
 # Memory bounds for entity and message tracking caches
 MAX_CACHE_SIZE = 500
 
@@ -2445,6 +2452,10 @@ class TelegramGate:
         self._method_flood_until: Dict[str, float] = {}
         self._message_flood_until: Dict[Tuple[int, int], float] = {}
         self._flood_lock = asyncio.Lock()
+        self._flood_storm_timestamps: deque = deque(maxlen=32)
+        self._flood_storm_until = 0.0
+        self._flood_storm_logged_active = False
+        self._storm_activations = 0
 
         # 4. Entity and message caches
         self._user_cache: Dict[int, Tuple[float, Any]] = {}
@@ -2584,6 +2595,7 @@ class TelegramGate:
     def get_health_status(self) -> Dict[str, Any]:
         """Returns runtime health metrics for monitoring and liveness checks."""
         now = time.monotonic()
+        storm = self.get_flood_storm_status(now=now)
         return {
             "global_flood_wait_remaining": max(0.0, self._flood_wait_until - now),
             "edit_flood_wait_remaining": max(0.0, self._method_flood_until.get("edit", 0.0) - now),
@@ -2593,7 +2605,33 @@ class TelegramGate:
             "edit_min_interval": self._edit_min_interval,
             "progress_min_interval": self._progress_min_interval,
             "min_percent_diff": self._min_percent_diff,
+            "flood_storm": storm,
             "stats": dict(self._stats),
+        }
+
+    def is_flood_storm_active(self, *, now: Optional[float] = None) -> bool:
+        """Return True while the 15-minute low-chatter FloodWait storm cushion is active."""
+        cur = time.monotonic() if now is None else float(now)
+        if self._flood_storm_until > cur:
+            return True
+        if self._flood_storm_logged_active:
+            self._flood_storm_logged_active = False
+            LOGS.info(
+                "[tg_gate] FloodWait storm 15m low-chatter cushion expired; resuming normal edit cadence"
+            )
+        return False
+
+    def get_flood_storm_status(self, *, now: Optional[float] = None) -> Dict[str, Any]:
+        """Return diagnostic summary of the rolling FloodWait storm cushion."""
+        cur = time.monotonic() if now is None else float(now)
+        active = self.is_flood_storm_active(now=cur)
+        cutoff = cur - FLOOD_STORM_WINDOW_S
+        recent_cnt = sum(1 for ts in self._flood_storm_timestamps if ts >= cutoff)
+        return {
+            "active": active,
+            "remaining_s": max(0.0, self._flood_storm_until - cur) if active else 0.0,
+            "recent_events": recent_cnt,
+            "activations": int(self._storm_activations),
         }
 
     def reset(self):
@@ -2601,6 +2639,10 @@ class TelegramGate:
         self._flood_wait_until = 0.0
         self._method_flood_until.clear()
         self._message_flood_until.clear()
+        self._flood_storm_timestamps.clear()
+        self._flood_storm_until = 0.0
+        self._flood_storm_logged_active = False
+        self._storm_activations = 0
         self._user_cache.clear()
         self._me_cache.clear()
         self._message_states.clear()
@@ -2694,6 +2736,30 @@ class TelegramGate:
                         f"[TelegramPacer] adaptive backoff increased to {self._current_interval:.1f}s "
                         f"(flood_count={self._flood_count}, previous={old_interval:.1f}s)"
                     )
+
+            # Rolling FloodWait Storm detection (#19): >= 5 events in 600s -> 900s low-chatter cushion
+            self._flood_storm_timestamps.append(mono_now)
+            storm_cutoff = mono_now - FLOOD_STORM_WINDOW_S
+            while self._flood_storm_timestamps and self._flood_storm_timestamps[0] < storm_cutoff:
+                self._flood_storm_timestamps.popleft()
+            if len(self._flood_storm_timestamps) >= FLOOD_STORM_THRESHOLD:
+                was_active = self.is_flood_storm_active(now=mono_now)
+                self._flood_storm_until = max(self._flood_storm_until, mono_now + FLOOD_STORM_CUSHION_S)
+                if not was_active:
+                    self._flood_storm_logged_active = True
+                    self._storm_activations += 1
+                    LOGS.warning(
+                        f"[tg_gate] FloodWait storm detected ({len(self._flood_storm_timestamps)} events "
+                        f"in {int(FLOOD_STORM_WINDOW_S)}s); entering 15m low-chatter cushion"
+                    )
+                    try:
+                        from bot.config import _bot
+
+                        rs = getattr(_bot, "run_session", None)
+                        if isinstance(rs, dict):
+                            rs["storm_events_count"] = int(rs.get("storm_events_count") or 0) + 1
+                    except Exception:
+                        pass
 
         # Cooldown duration with safety jitter margin:
         safety_jitter = (seconds * 0.1) if seconds < 1.0 else max(0.5, min(seconds * 0.1, 2.0))
@@ -3171,6 +3237,8 @@ class TelegramGate:
 
         is_cb = _is_callback_query(message)
         effective_min_interval = min_interval if min_interval is not None else (0.0 if is_cb else self._edit_min_interval)
+        if not force and not is_cb and self.is_flood_storm_active():
+            effective_min_interval = max(effective_min_interval, FLOOD_STORM_EDIT_MIN_INTERVAL)
 
         if key:
             if key not in self._message_states:

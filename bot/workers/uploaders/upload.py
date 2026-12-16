@@ -31,6 +31,26 @@ def _is_reply_id_invalid_error(exc: Exception) -> bool:
     )
 
 
+async def _resolve_upload_thumb(filepath: str, thum, temp_thumb: str, *, duration: float = 0):
+    """Respect custom thumb.jpg override when smart_thumb is active, else prepare video thumb."""
+    if bool(getattr(_bot, "smart_thumb", getattr(conf, "SMART_THUMB", False))):
+        try:
+            from bot.utils.local_db_utils import is_local_thumb_deleted
+
+            if file_exists("thumb.jpg") and not is_local_thumb_deleted():
+                return "thumb.jpg"
+        except Exception:
+            pass
+    final_thumb = (
+        await prepare_thumbnail(filepath, duration=duration, output=temp_thumb)
+        if duration and float(duration) > 0
+        else await prepare_thumbnail(filepath, output=temp_thumb)
+    )
+    if not final_thumb and thum and file_exists(thum):
+        return thum
+    return final_thumb
+
+
 def _extract_reply_params(reply_obj):
     reply_mid = (
         getattr(reply_obj, "id", None)
@@ -128,9 +148,7 @@ class Uploader:
                 else f"**{conf.CAP_DECO} Uploading…**"
             )
             try:
-                final_thumb = await prepare_thumbnail(filepath, output=temp_thumb)
-                if not final_thumb and thum and file_exists(thum):
-                    final_thumb = thum
+                final_thumb = await _resolve_upload_thumb(filepath, thum, temp_thumb)
                 while curr_attempt <= max_retries:
                     try:
                         if reply:
@@ -310,9 +328,7 @@ class Uploader:
         )
         try:
             dur, width, height = await get_video_metadata(filepath)
-            final_thumb = await prepare_thumbnail(filepath, duration=dur, output=temp_thumb)
-            if not final_thumb and thum and file_exists(thum):
-                final_thumb = thum
+            final_thumb = await _resolve_upload_thumb(filepath, thum, temp_thumb, duration=dur)
             while curr_attempt <= max_retries:
                 try:
                     if reply:

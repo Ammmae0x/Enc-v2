@@ -32,6 +32,8 @@ _LARGER_OUTPUT_STEPS = ("warn", "upload_original", "off")
 VALID_LARGER_OUTPUT_POLICIES = _LARGER_OUTPUT_STEPS
 _SMART_AUDIO_STEPS = ("off", "copy_compact", "copy_and_surround")
 _ADAPTIVE_CRF_STEPS = ("off", "nudge", "nudge_or_skip")
+_NIGHT_PRESET_STEPS = ("", "hevc720_10bit", "anime10", "hevc720_fast")
+_NIGHT_WINDOW_STEPS = ("01:00-08:00", "00:00-06:00", "23:00-07:00", "02:00-09:00")
 _UPLOAD_TARGET_STEPS = (
     ["telegram"],
     ["turbo"],
@@ -46,6 +48,8 @@ _BOOL_KEYS: dict[str, tuple[str, str, str]] = {
     "sample": ("auto_sample", "Auto-Sample Highlights", "AUTO_SAMPLE"),
     "sheet": ("auto_sheet", "Auto Contact Sheet", "AUTO_SHEET"),
     "spoiler": ("spoiler_mode", "Spoiler Privacy Mode", "UVS"),
+    "sthumb": ("smart_thumb", "Smart Best-Frame Thumb", "SMART_THUMB"),
+    "cleanmeta": ("clean_metadata", "Clean Metadata Scrubber", "CLEAN_METADATA"),
     "split2g": ("auto_split_2gb", "Auto-Split >1.95 GiB", "AUTO_SPLIT_2GB"),
     "bloat": ("bloat_guard", "Size-Bloat Guard", "BLOAT_GUARD"),
     "cachedl": ("cache_dl", "CACHE_DL Prefetch", "CACHE_DL"),
@@ -65,12 +69,16 @@ ALLOWLISTED_SETTING_KEYS = frozenset({
     "auto_sample_min_duration",
     "auto_sheet",
     "spoiler_mode",
+    "smart_thumb",
+    "clean_metadata",
     "auto_split_2gb",
     "bloat_guard",
     "max_output_ratio",
     "larger_output_policy",
     "smart_audio_policy",
     "adaptive_crf_mode",
+    "night_preset_name",
+    "night_window",
     "stall_timeout_sec",
     "disk_min_free_gb",
     "upload_targets",
@@ -122,6 +130,25 @@ def _sync_marker_file(marker_path: str, enabled: bool) -> None:
                 pass
 
 
+def normalize_night_preset_name(value: Any) -> str:
+    raw = str(value or "").strip().lower()
+    if raw in ("", "off", "none", "false", "0"):
+        return ""
+    from bot.utils.preset_utils import normalize_preset_name
+
+    return normalize_preset_name(raw)
+
+
+def normalize_night_window(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return "01:00-08:00"
+    from bot.workers.auto.schedule import format_window_hm, parse_window_spec
+
+    start_hm, end_hm = parse_window_spec(raw)
+    return f"{format_window_hm(start_hm)}-{format_window_hm(end_hm)}"
+
+
 def snapshot_runtime_settings() -> dict[str, Any]:
     """Capture current mutable runtime settings into a JSON-serializable dict."""
     import bot as _bot_mod
@@ -164,6 +191,8 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         "auto_sample_min_duration": auto_sample_min_dur,
         "auto_sheet": bool(getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False))),
         "spoiler_mode": bool(getattr(_bot, "spoiler_mode", getattr(conf, "UVS", False))),
+        "smart_thumb": bool(getattr(_bot, "smart_thumb", getattr(conf, "SMART_THUMB", False))),
+        "clean_metadata": bool(getattr(_bot, "clean_metadata", getattr(conf, "CLEAN_METADATA", False))),
         "auto_split_2gb": bool(getattr(_bot, "auto_split_2gb", getattr(conf, "AUTO_SPLIT_2GB", True))),
         "bloat_guard": bool(getattr(_bot, "bloat_guard", getattr(conf, "BLOAT_GUARD", False))),
         "max_output_ratio": float(
@@ -178,6 +207,12 @@ def snapshot_runtime_settings() -> dict[str, Any]:
         "adaptive_crf_mode": normalize_adaptive_crf_mode(
             getattr(_bot, "adaptive_crf_mode", getattr(conf, "ADAPTIVE_CRF_MODE", "off"))
         ),
+        "night_preset_name": str(
+            getattr(_bot, "night_preset_name", getattr(conf, "NIGHT_PRESET_NAME", "")) or ""
+        ).strip().lower(),
+        "night_window": str(
+            getattr(_bot, "night_window", getattr(conf, "NIGHT_WINDOW", "01:00-08:00")) or "01:00-08:00"
+        ).strip(),
         "stall_timeout_sec": int(getattr(_bot, "stall_timeout_sec", getattr(conf, "STALL_TIMEOUT_SEC", 300))),
         "disk_min_free_gb": float(getattr(_bot, "disk_min_free_gb", getattr(conf, "DISK_MIN_FREE_GB", 2.0))),
         "upload_targets": list(getattr(conf, "UPLOAD_TARGETS", ["telegram"]) or ["telegram"]),
@@ -254,6 +289,14 @@ def update_runtime_setting(
         applied = bool(value)
         _bot.spoiler_mode = applied
         conf.UVS = applied
+    elif k == "smart_thumb":
+        applied = bool(value)
+        _bot.smart_thumb = applied
+        conf.SMART_THUMB = applied
+    elif k == "clean_metadata":
+        applied = bool(value)
+        _bot.clean_metadata = applied
+        conf.CLEAN_METADATA = applied
     elif k == "cache_dl":
         applied = bool(value)
         conf.CACHE_DL = applied
@@ -316,6 +359,14 @@ def update_runtime_setting(
         applied = normalize_adaptive_crf_mode(value)
         _bot.adaptive_crf_mode = applied
         conf.ADAPTIVE_CRF_MODE = applied
+    elif k == "night_preset_name":
+        applied = normalize_night_preset_name(value)
+        _bot.night_preset_name = applied
+        conf.NIGHT_PRESET_NAME = applied
+    elif k == "night_window":
+        applied = normalize_night_window(value)
+        _bot.night_window = applied
+        conf.NIGHT_WINDOW = applied
     elif k == "max_output_ratio":
         if isinstance(value, bool):
             raise ValueError("max_output_ratio must be a finite number between 0.5 and 2.0.")
@@ -507,12 +558,17 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
 
         wm_cfg = load_watermark_config()
         wm_on = bool(wm_cfg.get("enabled", False))
+        night_pre = snap.get("night_preset_name") or ""
+        night_win = snap.get("night_window") or "01:00-08:00"
+        night_lbl = night_pre if night_pre else "OFF"
         html = (
             "<b>⚙️ Live Control Panel — Pipeline</b>\n\n"
             f"• <b>Quiet Mode:</b> <code>{_badge(snap['quiet_mode'])}</code>\n"
             f"• <b>Smart Remux:</b> <code>{_badge(snap['smart_remux'])}</code>\n"
             f"• <b>HW→SW Fallback:</b> <code>{_badge(snap['hw_sw_fallback'])}</code>\n"
-            f"• <b>Watermark (/wm):</b> <code>{_badge(wm_on)}</code>\n\n"
+            f"• <b>Watermark (/wm):</b> <code>{_badge(wm_on)}</code>\n"
+            f"• <b>Night Preset:</b> <code>{html_escape(night_lbl)}</code> "
+            f"(<code>{html_escape(night_win)}</code>)\n\n"
             "<i>Tap any control below to apply live — saved across restarts.</i>"
         )
         buttons.append([
@@ -523,6 +579,10 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
             ui_button(f"HW Fallback: {'ON' if snap['hw_sw_fallback'] else 'OFF'}", data="cfg_tog_hwfb_pipeline", style="success" if snap["hw_sw_fallback"] else "default"),
             ui_button(f"Watermark: {'ON' if wm_on else 'OFF'}", data="cfg_tog_wm_pipeline", style="success" if wm_on else "default"),
         ])
+        buttons.append([
+            ui_button(f"Night Preset: {night_lbl} ↻", data="cfg_stp_nightpre_pipeline", style="primary" if night_pre else "default"),
+            ui_button(f"Night Win: {night_win} ↻", data="cfg_stp_nightwin_pipeline", style="primary" if night_pre else "default"),
+        ])
     elif active_tab == "media":
         sa = snap["smart_audio_policy"]
         sa_lbl = {"off": "OFF", "copy_compact": "Copy Compact", "copy_and_surround": "Copy+Surround"}.get(sa, "OFF")
@@ -531,8 +591,10 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
             f"• <b>Auto-Sample Highlights:</b> <code>{_badge(snap['auto_sample'])}</code>\n"
             f"• <b>Auto Contact Sheet (4x4):</b> <code>{_badge(snap['auto_sheet'])}</code>\n"
             f"• <b>Spoiler Privacy Mode:</b> <code>{_badge(snap['spoiler_mode'])}</code>\n"
+            f"• <b>Smart Best-Frame Thumb:</b> <code>{_badge(snap['smart_thumb'])}</code>\n"
+            f"• <b>Clean Metadata Scrubber:</b> <code>{_badge(snap['clean_metadata'])}</code>\n"
             f"• <b>Smart Audio Policy:</b> <code>{html_escape(sa_lbl)}</code>\n\n"
-            "<i>Spoiler Mode blurs videos/galleries; Smart Audio copies compact Opus/AAC tracks (~0 MB RAM).</i>"
+            "<i>Smart Thumb picks the sharpest frame (&lt;5 MB RAM); Clean Meta keeps chapters &amp; langs.</i>"
         )
         buttons.append([
             ui_button(f"Auto-Sample: {'ON' if snap['auto_sample'] else 'OFF'}", data="cfg_tog_sample_media", style="success" if snap["auto_sample"] else "default"),
@@ -540,6 +602,10 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
         ])
         buttons.append([
             ui_button(f"Spoiler Mode: {'ON' if snap['spoiler_mode'] else 'OFF'}", data="cfg_tog_spoiler_media", style="success" if snap["spoiler_mode"] else "default"),
+            ui_button(f"Smart Thumb: {'ON' if snap['smart_thumb'] else 'OFF'}", data="cfg_tog_sthumb_media", style="success" if snap["smart_thumb"] else "default"),
+        ])
+        buttons.append([
+            ui_button(f"Clean Meta: {'ON' if snap['clean_metadata'] else 'OFF'}", data="cfg_tog_cleanmeta_media", style="success" if snap["clean_metadata"] else "default"),
             ui_button(f"Smart Audio: {sa_lbl} ↻", data="cfg_stp_smartaudio_media", style="primary" if sa != "off" else "default"),
         ])
     elif active_tab == "uploads":
@@ -896,6 +962,26 @@ def handle_settings_callback_action(
             html, btns = render_settings_panel(tab)
             lbl = {"off": "OFF", "nudge": "Nudge", "nudge_or_skip": "Nudge/Skip"}.get(nxt, nxt)
             return f"Adaptive CRF mode: {lbl}", html, btns
+
+        if key == "nightpre":
+            cur = str(snap.get("night_preset_name") or "").strip().lower()
+            try:
+                nxt = _NIGHT_PRESET_STEPS[(_NIGHT_PRESET_STEPS.index(cur) + 1) % len(_NIGHT_PRESET_STEPS)]
+            except ValueError:
+                nxt = ""
+            update_runtime_setting("night_preset_name", nxt, persist=True, settings_path=settings_path)
+            html, btns = render_settings_panel(tab)
+            return f"Night preset: {nxt or 'OFF'}", html, btns
+
+        if key == "nightwin":
+            cur = str(snap.get("night_window") or "01:00-08:00").strip()
+            try:
+                nxt = _NIGHT_WINDOW_STEPS[(_NIGHT_WINDOW_STEPS.index(cur) + 1) % len(_NIGHT_WINDOW_STEPS)]
+            except ValueError:
+                nxt = _NIGHT_WINDOW_STEPS[0]
+            update_runtime_setting("night_window", nxt, persist=True, settings_path=settings_path)
+            html, btns = render_settings_panel(tab)
+            return f"Night window: {nxt}", html, btns
 
         if key == "pfmax":
             cur = int(snap["cache_dl_max_items"])

@@ -38,6 +38,7 @@ SUPPORTED_TOKENS: tuple[str, ...] = (
     "crc32",
     "mediainfo_link",
     "part_tag",
+    "track_badges",
 )
 SUPPORTED_TOKEN_SET: frozenset[str] = frozenset(SUPPORTED_TOKENS)
 
@@ -71,6 +72,7 @@ SAMPLE_CAPTION_CONTEXT: dict[str, str] = {
     "crc32": "9A4F2C1E",
     "mediainfo_link": "https://telegra.ph/MediaInfo-Sample-01",
     "part_tag": "",
+    "track_badges": "🔊 JP, EN | 💬 AR, EN",
 }
 
 _TAG_RE = re.compile(
@@ -577,6 +579,75 @@ def _format_track_langs(tracks: Any) -> str:
     return ", ".join(chosen[:5])
 
 
+_TRACK_BADGE_SHORT: dict[str, str] = {
+    "jpn": "JP",
+    "eng": "EN",
+    "ara": "AR",
+    "spa": "ES",
+    "fre": "FR",
+    "fra": "FR",
+    "ger": "DE",
+    "deu": "DE",
+    "ita": "IT",
+    "por": "PT",
+    "rus": "RU",
+    "kor": "KO",
+    "chi": "ZH",
+    "zho": "ZH",
+    "hin": "HI",
+    "ind": "ID",
+    "tur": "TR",
+    "vie": "VI",
+    "tha": "TH",
+    "pol": "PL",
+    "dut": "NL",
+    "nld": "NL",
+}
+
+
+def format_track_badges(media_profile: Optional[dict[str, Any]]) -> str:
+    """Format compact emoji track language badges (e.g. `🔊 JP, EN | 💬 AR, EN`) from a media profile."""
+    if not isinstance(media_profile, dict):
+        return ""
+    from bot.utils.track_utils import normalize_lang_code
+
+    def _collect_badges(tracks: Any) -> list[str]:
+        if not isinstance(tracks, list) or not tracks:
+            return []
+        badges: list[str] = []
+        for t in tracks:
+            if not isinstance(t, dict):
+                continue
+            raw_lang = t.get("language")
+            if not raw_lang and isinstance(t.get("tags"), dict):
+                raw_lang = t["tags"].get("language")
+            norm = normalize_lang_code(raw_lang)
+            if not norm or norm in ("und", "none"):
+                continue
+            lbl = _TRACK_BADGE_SHORT.get(norm, norm.upper())
+            if lbl not in badges:
+                badges.append(lbl)
+            if len(badges) >= 5:
+                break
+        return badges
+
+    audio_tracks = media_profile.get("audio_tracks")
+    if audio_tracks is None:
+        audio_tracks = media_profile.get("audio_streams")
+    sub_tracks = media_profile.get("subtitle_tracks")
+    if sub_tracks is None:
+        sub_tracks = media_profile.get("subtitle_streams")
+
+    a_badges = _collect_badges(audio_tracks)
+    s_badges = _collect_badges(sub_tracks)
+    parts: list[str] = []
+    if a_badges:
+        parts.append(f"🔊 {', '.join(a_badges)}")
+    if s_badges:
+        parts.append(f"💬 {', '.join(s_badges)}")
+    return " | ".join(parts)
+
+
 def build_caption_context(
     *,
     filename: str = "",
@@ -651,12 +722,17 @@ def build_caption_context(
     else:
         hdr_lbl = ""
 
-    audio_tracks = prof.get("audio_tracks") or []
-    sub_tracks = prof.get("subtitle_tracks") or []
-    first_acodec = audio_tracks[0].get("codec_name") if (audio_tracks and isinstance(audio_tracks[0], dict)) else ""
+    audio_tracks = prof.get("audio_tracks") or prof.get("audio_streams") or []
+    sub_tracks = prof.get("subtitle_tracks") or prof.get("subtitle_streams") or []
+    first_acodec = (
+        (audio_tracks[0].get("codec_name") or audio_tracks[0].get("codec"))
+        if (audio_tracks and isinstance(audio_tracks[0], dict))
+        else ""
+    )
     acodec_lbl = _normalize_acodec_label(first_acodec)
     alang_lbl = _format_track_langs(audio_tracks)
     slang_lbl = _format_track_langs(sub_tracks)
+    track_badges_lbl = format_track_badges(prof)
 
     dur_val = float(prof.get("duration") or (src_profile or {}).get("duration") or 0.0)
     dur_lbl = _format_media_duration(dur_val)
@@ -696,4 +772,5 @@ def build_caption_context(
         "crc32": str(crc32_val or "").strip().upper(),
         "mediainfo_link": str(mediainfo_link or "").strip(),
         "part_tag": str(part_tag or "").strip(),
+        "track_badges": track_badges_lbl,
     }

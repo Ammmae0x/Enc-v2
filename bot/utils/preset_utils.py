@@ -310,6 +310,48 @@ def resolve_job_preset_command(queue_id: Any, path: Optional[str] = None) -> tup
     return str(pre_name), None
 
 
+def resolve_night_preset_override(
+    *,
+    has_explicit_or_autorule_preset: bool = False,
+    now: Optional[Any] = None,
+    path: Optional[str] = None,
+) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Return `(preset_name, command, window_spec)` when inside configured `night_window` (#8).
+
+    Respects explicit per-job `-pre` or autorule preset overrides (`has_explicit_or_autorule_preset=True`).
+    Handles midnight-wrapping windows (e.g. `23:00-07:00`) via `TZ` / `Africa/Cairo`.
+    """
+    if has_explicit_or_autorule_preset:
+        return None, None, None
+    night_pre = str(
+        getattr(_bot, "night_preset_name", getattr(conf, "NIGHT_PRESET_NAME", "")) or ""
+    ).strip().lower()
+    if not night_pre or night_pre in ("off", "none", "false", "0"):
+        return None, None, None
+
+    win_spec = str(
+        getattr(_bot, "night_window", getattr(conf, "NIGHT_WINDOW", "01:00-08:00")) or "01:00-08:00"
+    ).strip() or "01:00-08:00"
+    try:
+        from datetime import datetime
+        from bot.utils.time_utils import get_display_tz
+        from bot.workers.auto.schedule import format_window_hm, is_within_window, parse_window_spec
+
+        start_hm, end_hm = parse_window_spec(win_spec)
+        tz = get_display_tz()
+        ref_dt = now if now is not None else datetime.now(tz)
+        if not is_within_window(ref_dt, start_hm, end_hm):
+            return None, None, None
+        norm_win = f"{format_window_hm(start_hm)}-{format_window_hm(end_hm)}"
+    except Exception:
+        return None, None, None
+
+    entry = get_preset(night_pre, path=path)
+    if entry and entry.get("command"):
+        return entry["name"], str(entry["command"]), norm_win
+    return None, None, None
+
+
 def build_presets_view(
     *,
     selected: Optional[str] = None,

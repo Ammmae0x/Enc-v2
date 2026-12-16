@@ -41,7 +41,7 @@ from bot.utils.bot_utils import time_formatter as tf
 from bot.utils.db_utils import save2db, schedule_mongo_mirror
 from bot.utils.history_utils import record_encode_history
 from bot.utils.log_utils import logger
-from bot.utils.preset_utils import resolve_job_preset_command
+from bot.utils.preset_utils import resolve_job_preset_command, resolve_night_preset_override
 from bot.utils.queue_utils import resolve_source_msg_id
 from bot.utils.sample_utils import probe_media_details
 from bot.utils.track_utils import (
@@ -1432,12 +1432,69 @@ def _ensure_quiet_stats() -> dict[str, Any]:
     return st
 
 
-def _record_quiet_job_outcome(*, ok: bool, saved_bytes: int = 0) -> None:
+def _ensure_run_session() -> dict[str, Any]:
+    rs = getattr(_bot, "run_session", None)
+    if not isinstance(rs, dict):
+        rs = {
+            "started_ts": None,
+            "completed_count": 0,
+            "failed_count": 0,
+            "total_in_bytes": 0,
+            "total_out_bytes": 0,
+            "largest_file": None,
+            "auto_healed_count": 0,
+            "storm_events_count": 0,
+        }
+        _bot.run_session = rs
+    return rs
+
+
+def _reset_run_session() -> None:
+    rs = _ensure_run_session()
+    rs["started_ts"] = None
+    rs["completed_count"] = 0
+    rs["failed_count"] = 0
+    rs["total_in_bytes"] = 0
+    rs["total_out_bytes"] = 0
+    rs["largest_file"] = None
+    rs["auto_healed_count"] = 0
+    rs["storm_events_count"] = 0
+
+
+def _record_quiet_job_outcome(
+    *,
+    ok: bool,
+    saved_bytes: int = 0,
+    name: str = "",
+    input_bytes: int = 0,
+    output_bytes: int = 0,
+    auto_healed: bool = False,
+    chat_id: Any = None,
+) -> None:
+    rs = _ensure_run_session()
+    now_ts = time.time()
+    if rs.get("started_ts") is None:
+        rs["started_ts"] = now_ts
+    in_b = max(0, int(input_bytes or 0))
+    out_b = max(0, int(output_bytes or 0))
+    if ok:
+        rs["completed_count"] = int(rs.get("completed_count") or 0) + 1
+        rs["total_in_bytes"] = int(rs.get("total_in_bytes") or 0) + in_b
+        rs["total_out_bytes"] = int(rs.get("total_out_bytes") or 0) + out_b
+        if in_b > 0:
+            cur_largest = rs.get("largest_file")
+            if not isinstance(cur_largest, dict) or in_b > int(cur_largest.get("bytes") or 0):
+                rs["largest_file"] = {"name": str(name or "output")[:90], "bytes": in_b}
+    else:
+        rs["failed_count"] = int(rs.get("failed_count") or 0) + 1
+    if auto_healed:
+        rs["auto_healed_count"] = int(rs.get("auto_healed_count") or 0) + 1
+
     if not _is_quiet_mode():
         return
     st = _ensure_quiet_stats()
     if st.get("started_at") is None:
-        st["started_at"] = time.time()
+        st["started_at"] = now_ts
     if ok:
         st["ok"] = int(st.get("ok") or 0) + 1
         st["saved_bytes"] = int(st.get("saved_bytes") or 0) + max(0, int(saved_bytes or 0))
@@ -1511,6 +1568,58 @@ async def _update_quiet_dashboard(
         pass
 
 
+def _build_mission_recap_card(
+    *,
+    title: str,
+    ok_cnt: int,
+    fail_cnt: int,
+    started_ts: float,
+    total_in_b: int,
+    total_out_b: int,
+    saved_b: int,
+    largest_file: Optional[dict[str, Any]] = None,
+    auto_healed: int = 0,
+    storm_events: int = 0,
+) -> tuple[str, list[list[Any]]]:
+    elapsed_str = tf(max(0.0, time.time() - started_ts))
+    lines = [
+        f"<b>{html_escape(title)}</b>",
+        "",
+        f"• <b>Completed:</b> <code>{ok_cnt}</code> | <b>Failed:</b> <code>{fail_cnt}</code>",
+        f"• <b>Elapsed Time:</b> <code>{html_escape(elapsed_str)}</code>",
+    ]
+    if total_in_b > 0:
+        net_saved = max(0, total_in_b - total_out_b)
+        pct = (net_saved / total_in_b) * 100.0
+        lines.append(
+            f"• <b>Volume:</b> <code>{html_escape(hbs(total_in_b) or '0 B')} → "
+            f"{html_escape(hbs(total_out_b) or '0 B')}</code> "
+            f"(Saved <code>{html_escape(hbs(net_saved) or '0 B')}</code> · <code>{pct:.1f}%</code>)"
+        )
+    else:
+        lines.append(f"• <b>Net Space Saved:</b> <code>{html_escape(hbs(saved_b) or '0 B')}</code>")
+    if isinstance(largest_file, dict) and int(largest_file.get("bytes") or 0) > 0:
+        lines.append(
+            f"• <b>📦 Largest File:</b> <code>{html_escape(str(largest_file.get('name') or 'file')[:48])}</code> "
+            f"(<code>{html_escape(hbs(int(largest_file['bytes'])) or '0 B')}</code>)"
+        )
+    if auto_healed > 0 or storm_events > 0:
+        lines.append(
+            f"• <b>🛡️ Auto-Healed (OOM):</b> <code>{auto_healed}</code> | "
+            f"<b>⛈ FloodWait Storms:</b> <code>{storm_events}</code>"
+        )
+
+    btns: list[list[Any]] = []
+    row1 = [ui_button("📊 Chart", data="hst_chart_all", style="primary")]
+    if fail_cnt > 0:
+        row1.append(ui_button("🔁 Retry Failed", data="fail_all", style="success"))
+    row1.append(ui_button("🧹 Clean Disk", data="dsk_tmp", style="default"))
+    btns.append(row1)
+    if fail_cnt > 0:
+        btns.append([ui_button("📜 View Failed Jobs", data="fail_list", style="default")])
+    return "\n".join(lines), btns
+
+
 async def _maybe_send_quiet_digest(chat_id: Any) -> None:
     """Send a single Quiet Mode session summary digest once the queue drains empty."""
     if not _is_quiet_mode() or not chat_id:
@@ -1518,20 +1627,28 @@ async def _maybe_send_quiet_digest(chat_id: Any) -> None:
     if get_queue():
         return
     st = _ensure_quiet_stats()
-    ok_cnt = int(st.get("ok") or 0)
-    fail_cnt = int(st.get("failed") or 0)
+    rs = _ensure_run_session()
+    ok_cnt = max(int(st.get("ok") or 0), int(rs.get("completed_count") or 0))
+    fail_cnt = max(int(st.get("failed") or 0), int(rs.get("failed_count") or 0))
     if ok_cnt == 0 and fail_cnt == 0:
         return
 
-    elapsed_str = tf(max(0.0, time.time() - float(st.get("started_at") or time.time())))
-    saved_str = hbs(int(st.get("saved_bytes") or 0))
-    digest_html = (
-        f"<b>📊 Quiet Mode Batch Digest</b>\n\n"
-        f"• <b>Completed:</b> <code>{ok_cnt}</code> | <b>Failed:</b> <code>{fail_cnt}</code>\n"
-        f"• <b>Net Space Saved:</b> <code>{html_escape(saved_str)}</code>\n"
-        f"• <b>Batch Runtime:</b> <code>{html_escape(elapsed_str)}</code>"
+    started_ts = float(st.get("started_at") or rs.get("started_ts") or time.time())
+    in_b = int(rs.get("total_in_bytes") or 0)
+    out_b = int(rs.get("total_out_bytes") or 0)
+    saved_b = int(st.get("saved_bytes") or max(0, in_b - out_b))
+    digest_html, btns = _build_mission_recap_card(
+        title="📊 Quiet Mode Batch Digest — Mission Complete",
+        ok_cnt=ok_cnt,
+        fail_cnt=fail_cnt,
+        started_ts=started_ts,
+        total_in_b=in_b,
+        total_out_b=out_b,
+        saved_b=saved_b,
+        largest_file=rs.get("largest_file"),
+        auto_healed=int(rs.get("auto_healed_count") or 0),
+        storm_events=int(rs.get("storm_events_count") or 0),
     )
-    btns = [[ui_button("📜 View Failed Jobs", data="fail_list", style="primary")]] if fail_cnt > 0 else None
     dash_msg = st.get("dashboard_msg")
     try:
         if dash_msg is not None and hasattr(dash_msg, "unpin"):
@@ -1561,6 +1678,54 @@ async def _maybe_send_quiet_digest(chat_id: Any) -> None:
     st["dashboard_msg"] = None
     st["last_dash_edit"] = 0.0
     st["last_milestone_total"] = 0
+    _reset_run_session()
+
+
+async def _maybe_send_run_recap(chat_id: Any, *, min_jobs: int = 3) -> bool:
+    """Send one Mission Complete recap card after `>= 3` jobs when queue & Stage 3 drain idle (#11)."""
+    if not chat_id or _is_quiet_mode():
+        return False
+    if get_queue():
+        return False
+    rs = _ensure_run_session()
+    ok_cnt = int(rs.get("completed_count") or 0)
+    fail_cnt = int(rs.get("failed_count") or 0)
+    if (ok_cnt + fail_cnt) < max(1, int(min_jobs)):
+        return False
+
+    started_ts = float(rs.get("started_ts") or time.time())
+    in_b = int(rs.get("total_in_bytes") or 0)
+    out_b = int(rs.get("total_out_bytes") or 0)
+    recap_html, btns = _build_mission_recap_card(
+        title="🏁 Mission Complete — Batch Run Recap",
+        ok_cnt=ok_cnt,
+        fail_cnt=fail_cnt,
+        started_ts=started_ts,
+        total_in_b=in_b,
+        total_out_b=out_b,
+        saved_b=max(0, in_b - out_b),
+        largest_file=rs.get("largest_file"),
+        auto_healed=int(rs.get("auto_healed_count") or 0),
+        storm_events=int(rs.get("storm_events_count") or 0),
+    )
+    try:
+        from bot.utils.msg_utils import convert_buttons_to_telethon
+
+        tele_btns = convert_buttons_to_telethon(btns) if btns else None
+        await tg_gate.execute(
+            tele.send_message,
+            chat_id,
+            recap_html,
+            buttons=tele_btns,
+            parse_mode="html",
+            max_retries=1,
+            max_wait=3.0,
+            raise_on_flood=False,
+        )
+    except Exception:
+        pass
+    _reset_run_session()
+    return True
 
 
 QUIET_MILESTONE_INTERVAL = 25
@@ -2460,6 +2625,17 @@ async def thing():
                 nani = _pre_cmd
                 _job_preset_name = _pre_name
                 LOGS.info(f"[thing] Using per-job preset '{_pre_name}' for queue_id={queue_id}")
+            else:
+                _night_pre, _night_cmd, _night_win = resolve_night_preset_override(
+                    has_explicit_or_autorule_preset=bool(_pre_name)
+                )
+                if _night_cmd:
+                    nani = _night_cmd
+                    _pre_cmd = _night_cmd
+                    _job_preset_name = _night_pre
+                    LOGS.info(
+                        f"[night_preset] Active window ({_night_win}); using preset={_night_pre}"
+                    )
         _tpl_hash = make_template_hash(nani)
         _POST_ENC_STAGES = ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
         if resumed_stage in _POST_ENC_STAGES:
@@ -3061,6 +3237,20 @@ async def thing():
             except Exception as _cg_cnt_exc:
                 LOGS.debug(f"[container_guard] Skipped (non-fatal): {_cg_cnt_exc}")
 
+            if getattr(_bot, "clean_metadata", getattr(conf, "CLEAN_METADATA", False)):
+                try:
+                    from bot.utils.caption_template import clean_filename as _clean_meta_fn
+                    from bot.utils.video_filters import apply_clean_metadata_flags
+
+                    if _src_meta is None:
+                        _src_meta = await probe_media_details(dl)
+                    _cm_title = os.path.splitext(_clean_meta_fn(name or file_name or ""))[0].strip()
+                    cmd, _cm_note = apply_clean_metadata_flags(
+                        cmd, clean_title=_cm_title, src_meta=_src_meta
+                    )
+                except Exception as _cm_exc:
+                    LOGS.debug(f"[clean_metadata] Skipped (non-fatal): {_cm_exc}")
+
             if not smart_remuxed and not (_target_sz and int(_target_sz) > 0):
                 try:
                     from bot.utils.target_size import (
@@ -3210,7 +3400,11 @@ async def thing():
                             job_val=job_val,
                             err_type=err_type or "ENCODE",
                         )
-                        _record_quiet_job_outcome(ok=False)
+                        _record_quiet_job_outcome(
+                            ok=False,
+                            auto_healed=bool(getattr(encode, "_oom_fallback_used", False)),
+                            chat_id=chat_id,
+                        )
                     skip(queue_id, force=True)
                     mark_file_as_done(einfo.select, queue_id)
                     e_cancel().pop(_id) if e_cancel().get(_id) else None
@@ -3661,6 +3855,17 @@ async def thing():
                 if isinstance(_qmeta_job, dict)
                 else ""
             )
+            _avg_fps_snap = 0.0
+            try:
+                _p_fps = getattr(getattr(encode, "_progress_state", None), "fps", None)
+                if isinstance(_p_fps, (int, float)) and float(_p_fps) > 0:
+                    _avg_fps_snap = float(_p_fps)
+                elif not smart_remuxed and (eet - _set) > 0.1 and float(input_duration or 0.0) > 0:
+                    _src_fps_v = float((_src_meta or {}).get("fps") or 0.0)
+                    if _src_fps_v > 0:
+                        _avg_fps_snap = (float(input_duration) * _src_fps_v) / max(0.1, eet - _set)
+            except Exception:
+                _avg_fps_snap = 0.0
 
             ctx = UploadJobContext(
                 queue_id=queue_id,
@@ -3749,6 +3954,7 @@ async def thing():
                 dup_info=_dup_info if isinstance(_dup_info, dict) else None,
                 rec_height=_rec_h_snap,
                 rec_uid=_rec_uid_snap,
+                avg_fps=_avg_fps_snap,
                 out_profile=_cap_out_profile if isinstance(_cap_out_profile, dict) else None,
             )
 
@@ -4085,6 +4291,17 @@ async def thing():
                 or 0
             )
             _rec_uid = str((_qmeta_job or {}).get("file_unique_id") or "") if isinstance(_qmeta_job, dict) else ""
+            _seq_avg_fps = 0.0
+            try:
+                _sp_fps = getattr(getattr(encode, "_progress_state", None), "fps", None)
+                if isinstance(_sp_fps, (int, float)) and float(_sp_fps) > 0:
+                    _seq_avg_fps = float(_sp_fps)
+                elif not smart_remuxed and (eet - _set) > 0.1 and float(input_duration or 0.0) > 0:
+                    _seq_src_fps = float((_src_meta or {}).get("fps") or 0.0)
+                    if _seq_src_fps > 0:
+                        _seq_avg_fps = (float(input_duration) * _seq_src_fps) / max(0.1, eet - _set)
+            except Exception:
+                _seq_avg_fps = 0.0
             await record_encode_history(
                 name=path_split(out)[1] if out else name,
                 input_bytes=org_s,
@@ -4099,11 +4316,20 @@ async def thing():
                 up_seconds=max(0.0, eut - sut),
                 height=_rec_height,
                 file_unique_id=_rec_uid,
+                avg_fps=_seq_avg_fps,
             )
         except Exception as _hist_exc:
             LOGS.warning(f"[thing] Failed to record encode history: {_hist_exc}")
 
-        _record_quiet_job_outcome(ok=True, saved_bytes=max(0, org_s - out_s))
+        _record_quiet_job_outcome(
+            ok=True,
+            saved_bytes=max(0, org_s - out_s),
+            name=name,
+            input_bytes=org_s,
+            output_bytes=out_s,
+            auto_healed=bool(oom_fallback_used),
+            chat_id=chat_id,
+        )
 
         _out_profile = dict(_cap_out_profile) if isinstance(_cap_out_profile, dict) else None
         mi = ejob.sminfo
@@ -4784,9 +5010,11 @@ async def thing():
             l_msg = await bc_msg(error)
             entime.pause_indefinitely(l_msg)
         else:
-            # Tier 2: Transient / Unexpected runtime errors vs Permanent failures
+            # Tier 2: Transient / Unexpected runtime errors vs Corrupt/Rejected Poison failures
             attempts = _job_attempts.get(_q_id, 0) + 1
-            if _q_id is not None and attempts < MAX_JOB_RETRIES:
+            _err_cat, _ = classify_failure_category(str(_exc), type(_exc).__name__)
+            _is_poison_exc = _err_cat in ("CORRUPT_MEDIA", "UPLOAD_REJECTED")
+            if _q_id is not None and not _is_poison_exc and attempts < MAX_JOB_RETRIES:
                 _job_attempts[_q_id] = attempts
                 LOGS.warning(
                     f"[thing] Preserving queue job {_q_id} for retry "
@@ -4936,16 +5164,18 @@ async def thing():
             ejob.reset(force=True)
         if (
             not handed_off_to_pipeline
-            and _is_quiet_mode()
             and queue_id is not None
             and not getattr(_bot, "shutting_down", False)
         ):
             _digest_chat = queue_id[0] if isinstance(queue_id, tuple) and queue_id else None
             if _digest_chat is not None:
-                if get_queue():
-                    await _maybe_send_quiet_milestone_digest(_digest_chat)
-                else:
-                    await _maybe_send_quiet_digest(_digest_chat)
+                if _is_quiet_mode():
+                    if get_queue():
+                        await _maybe_send_quiet_milestone_digest(_digest_chat)
+                    elif not upload_pipeline.is_active:
+                        await _maybe_send_quiet_digest(_digest_chat)
+                elif not get_queue() and not upload_pipeline.is_active:
+                    await _maybe_send_run_recap(_digest_chat)
         if queue_id is not None or download_ready or encode is not None:
             try:
                 gc.collect()

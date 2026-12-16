@@ -1401,6 +1401,222 @@ def format_crftest_report(report: dict[str, Any], filename: str) -> str:
     return "\n".join(lines)
 
 
+def parse_crftest_est_args(args_str: Optional[str]) -> tuple[bool, list[str]]:
+    """Return `(is_est_subcommand, remaining_positional_tokens)` for `/crftest est`."""
+    tokens = _tokenize_cli(args_str or "")
+    if not tokens:
+        return False, []
+    if tokens[0].strip().lower() in ("est", "estimate", "whatif", "-est", "--est"):
+        return True, tokens[1:]
+    return False, []
+
+
+async def run_compression_estimator(
+    src: str,
+    work_dir: str,
+    *,
+    active_template: Optional[str] = None,
+    on_status: Optional[Callable[[str], Any]] = None,
+) -> dict[str, Any]:
+    """Run a low-RAM sequential 3x2s multi-profile projection for `/crftest est`."""
+    os.makedirs(work_dir, exist_ok=True)
+    async with get_media_tool_semaphore():
+        meta = await probe_media_details(src)
+        duration = float(meta.get("duration") or 0.0)
+        if duration <= 0:
+            raise ValueError("Could not determine video duration for estimator.")
+
+        source_size = int(meta.get("size_bytes") or 0)
+        if source_size <= 0 and os.path.isfile(src):
+            try:
+                source_size = os.path.getsize(src)
+            except OSError:
+                source_size = 0
+        src_height = int(meta.get("height") or 0)
+
+        from bot.utils.history_utils import estimate_job_seconds
+        from bot.utils.preset_utils import BUILTIN_PRESETS
+        from bot.utils.target_size import (
+            _build_probe_video_args,
+            _estimate_audio_bytes,
+            _extract_numeric_crf,
+            _run_probe_slices,
+        )
+        from bot.workers.encoders.encode import rewrite_hw_to_sw_command
+
+        if duration >= 8.0:
+            slices = [(duration * 0.20, 2.0), (duration * 0.50, 2.0), (duration * 0.80, 2.0)]
+        else:
+            slice_d = max(0.5, min(2.0, duration / 2.0))
+            slices = [(0.0, slice_d)]
+        sampled_s = sum(d for _, d in slices)
+        scale_factor = max(1.0, duration / max(0.5, sampled_s))
+
+        fast_cmd = BUILTIN_PRESETS["hevc720_fast"]["command"]
+        tenbit_cmd = BUILTIN_PRESETS["hevc720_10bit"]["command"]
+
+        specs: list[dict[str, Any]] = [
+            {
+                "key": "fast",
+                "preset_name": "hevc720_fast",
+                "label": "Fast (720p 8-bit)",
+                "template": fast_cmd,
+                "target_h": min(src_height, 720) if src_height > 0 else 720,
+            },
+            {
+                "key": "10bit",
+                "preset_name": "hevc720_10bit",
+                "label": "10-bit (720p HEVC)",
+                "template": tenbit_cmd,
+                "target_h": min(src_height, 720) if src_height > 0 else 720,
+            },
+        ]
+
+        norm_active = " ".join(str(active_template or "").split())
+        is_distinct_active = bool(
+            norm_active
+            and norm_active not in (" ".join(fast_cmd.split()), " ".join(tenbit_cmd.split()))
+            and "copy" not in (extract_base_encoder_settings(norm_active).get("vcodec") or "").lower()
+        )
+        if is_distinct_active:
+            specs.append({
+                "key": "active",
+                "preset_name": None,
+                "label": "Active Template",
+                "template": str(active_template),
+                "target_h": src_height or None,
+            })
+        else:
+            specs.append({
+                "key": "copy",
+                "preset_name": None,
+                "label": "Copy (Original)",
+                "template": "",
+                "is_copy": True,
+                "target_h": src_height or None,
+            })
+
+        results: list[dict[str, Any]] = []
+        probe_dir = os.path.join(work_dir, f"est_{uuid.uuid4().hex[:8]}")
+        os.makedirs(probe_dir, exist_ok=True)
+        try:
+            total_steps = len(specs)
+            for idx, spec in enumerate(specs, start=1):
+                if spec.get("is_copy"):
+                    results.append({
+                        "key": spec["key"],
+                        "label": spec["label"],
+                        "preset_name": None,
+                        "projected_bytes": source_size,
+                        "saved_pct": 0.0 if source_size > 0 else None,
+                        "eta_seconds": 0.0,
+                        "eta_approx": False,
+                        "is_copy": True,
+                    })
+                    continue
+
+                if on_status:
+                    await on_status(f"📊 Estimating `{spec['label']}` (`{idx}/{total_steps}`)…")
+
+                tmpl = str(spec["template"])
+                sw_tmpl, hw_pair = rewrite_hw_to_sw_command(tmpl)
+                tmpl_low = tmpl.lower()
+                if hw_pair and (
+                    hw_pair[0].endswith("_vaapi")
+                    or any(fl in tmpl_low for fl in ("-vaapi_device", "-init_hw_device", "-hwaccel", "-filter_hw_device", "hwupload"))
+                ):
+                    tmpl = sw_tmpl
+
+                settings = extract_base_encoder_settings(tmpl)
+                enc_args, rc_flag = _build_probe_video_args(settings)
+                if "-threads" not in [str(x).lower() for x in enc_args]:
+                    enc_args.extend(["-threads", "2"])
+                crf_info = _extract_numeric_crf(tmpl)
+                crf_val = float(crf_info[1]) if crf_info is not None else 28.0
+
+                audio_bytes = _estimate_audio_bytes(tmpl, duration, meta)
+                slice_video_bytes = await asyncio.wait_for(
+                    _run_probe_slices(
+                        src,
+                        enc_args,
+                        rc_flag,
+                        slices,
+                        crf_val,
+                        probe_dir,
+                        spec["key"],
+                        timeout_per_slice=25.0,
+                    ),
+                    timeout=60.0,
+                )
+                est_video_bytes = int(round(slice_video_bytes * scale_factor))
+                overhead = int(round((est_video_bytes + audio_bytes) * 0.02))
+                proj_total = est_video_bytes + audio_bytes + overhead
+                saved_pct = ((source_size - proj_total) / source_size) * 100.0 if source_size > 0 else None
+                eta_s, eta_approx = estimate_job_seconds(
+                    duration,
+                    preset=spec.get("preset_name"),
+                    codec=settings.get("vcodec"),
+                    height=spec.get("target_h"),
+                )
+                results.append({
+                    "key": spec["key"],
+                    "label": spec["label"],
+                    "preset_name": spec.get("preset_name"),
+                    "projected_bytes": proj_total,
+                    "saved_pct": saved_pct,
+                    "eta_seconds": eta_s,
+                    "eta_approx": eta_approx,
+                    "is_copy": False,
+                })
+        finally:
+            shutil.rmtree(probe_dir, ignore_errors=True)
+
+        return {
+            "source_duration": duration,
+            "source_size": source_size,
+            "slices": slices,
+            "sample_duration": sampled_s,
+            "results": results,
+        }
+
+
+def format_estimator_report(report: dict[str, Any], filename: str) -> str:
+    """Format the 3-profile compression estimator card in concise HTML."""
+    from bot.utils.ui_utils import html_escape
+
+    rows = [
+        f"{'Profile':<19} {'Projected':<10} {'Savings':<9} {'Est Time'}",
+        f"{'-'*19} {'-'*10} {'-'*9} {'-'*9}",
+    ]
+    for item in report.get("results") or []:
+        lbl = str(item.get("label") or item.get("key") or "Profile")[:19]
+        proj_b = int(item.get("projected_bytes") or 0)
+        proj_str = hbs(proj_b) if proj_b > 0 else "N/A"
+        sp = item.get("saved_pct")
+        if sp is None:
+            sav_str = "N/A"
+        elif abs(sp) < 0.05:
+            sav_str = "0.0%"
+        else:
+            sav_str = f"{sp:+.1f}%"
+        eta_s = float(item.get("eta_seconds") or 0.0)
+        eta_str = "0s" if item.get("is_copy") or eta_s <= 0 else f"~{format_hms(eta_s)}"
+        rows.append(f"{lbl:<19} {proj_str:<10} {sav_str:<9} {eta_str}")
+
+    table_txt = "\n".join(rows)
+    src_b = int(report.get("source_size") or 0)
+    lines = [
+        f"<b>📊 What-If Compression Estimator —</b> <code>{html_escape(sanitize_filename(filename))}</code>",
+        f"<b>Source:</b> <code>{html_escape(hbs(src_b) if src_b > 0 else 'Unknown')}</code> | "
+        f"<b>Duration:</b> <code>{html_escape(format_hms(float(report.get('source_duration') or 0.0)))}</code> | "
+        f"<b>Probe:</b> <code>{len(report.get('slices') or [])}×2s</code>",
+        "",
+        f"<pre><code>{html_escape(table_txt)}</code></pre>",
+        "<i>Tap a button below to queue this video with that preset or skip.</i>",
+    ]
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # Feature B#4: /trim and /split Helpers
 # ---------------------------------------------------------------------------

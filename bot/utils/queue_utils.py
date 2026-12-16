@@ -420,8 +420,62 @@ async def get_queue_msg(page: Optional[int] = None):
             footer = f"<b>• Pending Tasks:</b> <code>{total_pending}</code>\n" + footer
         max_body_chars = 3850 - len(header) - len(footer)
 
-        body = ""
+        # Precompute cumulative ETA & wall-clock finish per pending item (#8)
         meta_map_q = getattr(_bot, "queue_meta", None) or {}
+        cum_eta_by_qid: dict[Any, tuple[int, str, bool]] = {}
+        try:
+            from bot.utils.bot_utils import encode_info as einfo
+            from bot.workers.encoders.encode import get_active_encoder, get_all_active_encoders
+
+            _precomp = compute_speed_averages()
+            _win_cfg = getattr(_bot, "encode_window", None)
+            _active_k = getattr(einfo, "queue_id", None)
+            if _active_k not in queue_snap and queue_items:
+                _active_k = queue_items[0][0]
+            _pending_set = {k for _, k, _ in pending_items}
+            _running_s = 0.0
+            if _active_k is not None and _active_k in queue_snap and _active_k not in _pending_set:
+                _enc = get_active_encoder(getattr(einfo, "id", ""))
+                if _enc is None:
+                    _actives = get_all_active_encoders()
+                    if _actives:
+                        _enc = _actives[0]
+                _rem_s = None
+                if _enc is not None:
+                    try:
+                        _proc_s = _enc._progress_state.get_processed_seconds()
+                        _el_s = _enc._get_active_elapsed_seconds()
+                        _rem_s = _enc._compute_eta_seconds(_proc_s, _el_s)
+                    except Exception:
+                        _rem_s = None
+                if _rem_s is not None and _rem_s >= 0:
+                    _running_s += float(_rem_s)
+                else:
+                    _am = meta_map_q.get(_active_k) if isinstance(meta_map_q.get(_active_k), dict) else {}
+                    _a_est, _ = estimate_job_seconds(
+                        _am.get("media_seconds"),
+                        preset=_am.get("preset"),
+                        codec=_am.get("codec"),
+                        height=_am.get("height"),
+                        _precomputed=_precomp,
+                    )
+                    _running_s += _a_est
+            for _, pk, _ in pending_items:
+                pm = meta_map_q.get(pk) if isinstance(meta_map_q.get(pk), dict) else {}
+                p_est, p_appx = estimate_job_seconds(
+                    pm.get("media_seconds"),
+                    preset=pm.get("preset"),
+                    codec=pm.get("codec"),
+                    height=pm.get("height"),
+                    _precomputed=_precomp,
+                )
+                _running_s += p_est
+                p_clk = project_finish_clock_with_window(int(round(_running_s)), window_cfg=_win_cfg)
+                cum_eta_by_qid[pk] = (max(0, int(round(p_est))), p_clk, bool(p_appx))
+        except Exception:
+            cum_eta_by_qid = {}
+
+        body = ""
         for _no, (chat_id, msg_id), file in page_pairs:
             file_name, u_msg, ver_fil = file
             user_id, message = u_msg
@@ -462,11 +516,20 @@ async def get_queue_msg(page: Optional[int] = None):
             if len(disp_fn) > 80:
                 disp_fn = disp_fn[:79] + "…"
             fil_disp = fil_str[:80] + ("…" if len(fil_str) > 80 else "")
+            eta_info = cum_eta_by_qid.get(q_key)
+            eta_suffix = ""
+            if eta_info is not None:
+                e_sec, e_clk, e_appx = eta_info
+                e_pref = "~" if e_appx else ""
+                eta_suffix = (
+                    f" | <b>ETA:</b> <code>{e_pref}{html_escape(_format_stdr(e_sec))}</code> "
+                    f"(<code>~{html_escape(e_clk)}</code>)"
+                )
 
             entry_txt = (
                 f"<b>{_no}.</b> <code>{html_escape(disp_fn)}</code>{badge_txt}\n"
                 f"  ├ <b>Filter:</b> <code>{html_escape(fil_disp)}</code> | <b>Ver:</b> <code>{html_escape(ver)}</code>\n"
-                f"  └ <b>Added by:</b> {user_link}\n\n"
+                f"  └ <b>Added by:</b> {user_link}{eta_suffix}\n\n"
             )
             if len(body) + len(entry_txt) > max_body_chars:
                 body += "<i>… (page truncated to fit Telegram limit)</i>\n"

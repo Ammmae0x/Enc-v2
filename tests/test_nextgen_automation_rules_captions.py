@@ -315,11 +315,11 @@ class TestAutorulePersistenceAndEvaluation:
 
 
 class TestCaptionTemplateEngine:
-    def test_all_20_tokens_render_accurately(self):
+    def test_all_tokens_render_accurately(self):
         ctx = dict(ct.SAMPLE_CAPTION_CONTEXT, part_tag="[Part 1/2]")
         tmpl = "\n".join(f"{tok}={{{tok}}}" for tok in ct.SUPPORTED_TOKENS)
         rendered = ct.render_caption_template(tmpl, ctx)
-        assert len(ct.SUPPORTED_TOKENS) == 20
+        assert len(ct.SUPPORTED_TOKENS) == 21
         for tok in ct.SUPPORTED_TOKENS:
             assert f"{tok}={ctx[tok]}" in rendered
 

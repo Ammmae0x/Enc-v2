@@ -232,6 +232,7 @@ class UploadJobContext:
     dup_info: Optional[Mapping[str, Any]] = None
     rec_height: int = 0
     rec_uid: str = ""
+    avg_fps: float = 0.0
     out_profile: Optional[Mapping[str, Any]] = None
     cancel_token: Optional[str] = None
 
@@ -701,17 +702,20 @@ class UploadPipelineManager:
             except Exception:
                 pass
 
-    @staticmethod
-    async def _maybe_send_quiet_followups(ctx: UploadJobContext, _tc: Any) -> None:
-        if not _tc._is_quiet_mode() or ctx.queue_id is None:
+    async def _maybe_send_quiet_followups(self, ctx: UploadJobContext, _tc: Any) -> None:
+        if ctx.queue_id is None:
             return
         digest_chat = ctx.queue_id[0] if isinstance(ctx.queue_id, tuple) and ctx.queue_id else None
         if digest_chat is None:
             return
-        if _tc.get_queue():
-            await _tc._maybe_send_quiet_milestone_digest(digest_chat)
-        else:
-            await _tc._maybe_send_quiet_digest(digest_chat)
+        q_empty = self._queue is None or self._queue.empty()
+        if _tc._is_quiet_mode():
+            if _tc.get_queue():
+                await _tc._maybe_send_quiet_milestone_digest(digest_chat)
+            elif q_empty:
+                await _tc._maybe_send_quiet_digest(digest_chat)
+        elif not _tc.get_queue() and q_empty:
+            await _tc._maybe_send_run_recap(digest_chat)
 
     async def _process_job(self, ctx: UploadJobContext) -> None:
         """Execute full Stage 3 upload, post-media generation, history, forward, DB persist, and cleanup."""
@@ -1055,11 +1059,20 @@ class UploadPipelineManager:
                     up_seconds=max(0.0, eut - sut),
                     height=ctx.rec_height,
                     file_unique_id=ctx.rec_uid,
+                    avg_fps=float(getattr(ctx, "avg_fps", 0.0) or 0.0),
                 )
             except Exception as hist_exc:
                 LOGS.warning(f"[pipeline] Failed to record encode history: {hist_exc}")
 
-            _tc._record_quiet_job_outcome(ok=True, saved_bytes=max(0, org_s - out_s))
+            _tc._record_quiet_job_outcome(
+                ok=True,
+                saved_bytes=max(0, org_s - out_s),
+                name=ctx.name,
+                input_bytes=org_s,
+                output_bytes=out_s,
+                auto_healed=bool(ctx.oom_fallback_used),
+                chat_id=ctx.chat_id,
+            )
 
             out_profile = dict(ctx.out_profile) if ctx.out_profile is not None else None
             mi = ctx.sminfo

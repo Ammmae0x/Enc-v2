@@ -740,6 +740,114 @@ def ensure_compatible_output_container(
     return new_cmd, new_out, f"{ext_low}→.mkv"
 
 
+def apply_clean_metadata_flags(
+    cmd: Any,
+    clean_title: str = "",
+    *,
+    src_meta: Optional[dict[str, Any]] = None,
+) -> tuple[Any, Optional[str]]:
+    """Strip container spam tags (`-map_metadata -1`) while preserving chapters & stream languages."""
+    if not cmd:
+        return cmd, None
+
+    from bot.workers.encoders.encode import (
+        _cmd_tokens,
+        _find_ffmpeg_output_pos,
+        _has_unquoted_shell_ops,
+    )
+
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd, None
+
+    tokens = list(_cmd_tokens(cmd))
+    if not tokens:
+        return cmd, None
+
+    last_in_end = 0
+    for idx, tok in enumerate(tokens):
+        if str(tok).lower() == "-i" and idx + 1 < len(tokens):
+            last_in_end = idx + 2
+
+    out_pos = _find_ffmpeg_output_pos(tokens)
+    if out_pos < 0 or out_pos < last_in_end:
+        out_pos = len(tokens)
+
+    scan = tokens[last_in_end:out_pos]
+    low_scan = [str(t).strip().lower() for t in scan]
+
+    has_map_meta = any(t == "-map_metadata" or t.startswith("-map_metadata=") for t in low_scan)
+    has_map_chapters = any(t == "-map_chapters" or t.startswith("-map_chapters=") for t in low_scan)
+    has_title_meta = False
+    existing_stream_meta: set[str] = set()
+    for i, t in enumerate(low_scan):
+        nxt = str(scan[i + 1]).strip() if i + 1 < len(scan) else ""
+        if t == "-metadata" and nxt.lower().startswith("title="):
+            has_title_meta = True
+        elif t.startswith("-metadata:s:"):
+            existing_stream_meta.add(t)
+
+    insert_args: list[str] = []
+    if not has_map_meta:
+        insert_args.extend(["-map_metadata", "-1"])
+    if not has_map_chapters:
+        insert_args.extend(["-map_chapters", "0"])
+
+    safe_title = re.sub(r"[\x00-\x1f\x7f]+", " ", str(clean_title or "")).strip()
+    if safe_title and not has_title_meta:
+        insert_args.extend(["-metadata", f"title={safe_title}"])
+
+    # Preserve audio/subtitle stream language tags when stripping container metadata
+    if isinstance(src_meta, dict) and not has_map_meta:
+        from bot.utils.audio_utils import _resolve_mapped_audio_streams
+
+        mapped_audio = _resolve_mapped_audio_streams(tokens[:out_pos], src_meta)
+        for rel_i, st in enumerate(mapped_audio):
+            spec = f"-metadata:s:a:{rel_i}"
+            if spec in existing_stream_meta:
+                continue
+            lang = str(st.get("language") or (st.get("tags") or {}).get("language") or "").strip().lower()
+            if lang and lang != "und":
+                insert_args.extend([spec, f"language={lang}"])
+
+        has_sn = "-sn" in low_scan
+        sub_streams = [
+            s for s in (src_meta.get("subtitle_streams") or [])
+            if isinstance(s, dict)
+        ]
+        if sub_streams and not has_sn:
+            sub_map_specs = [
+                str(scan[i + 1]).strip().lower()
+                for i, t in enumerate(low_scan)
+                if t == "-map" and i + 1 < len(scan)
+            ]
+            if not sub_map_specs:
+                mapped_subs = sub_streams
+            else:
+                has_explicit_s = any(":s" in m for m in sub_map_specs)
+                if has_explicit_s:
+                    mapped_subs = sub_streams
+                else:
+                    by_idx = {str(s.get("index")): s for s in sub_streams if s.get("index") is not None}
+                    mapped_subs = [by_idx[m.split(":")[-1].rstrip("?")] for m in sub_map_specs if m.split(":")[-1].rstrip("?") in by_idx]
+            for rel_i, st in enumerate(mapped_subs):
+                spec = f"-metadata:s:s:{rel_i}"
+                if spec in existing_stream_meta:
+                    continue
+                lang = str(st.get("language") or (st.get("tags") or {}).get("language") or "").strip().lower()
+                if lang and lang != "und":
+                    insert_args.extend([spec, f"language={lang}"])
+
+    if not insert_args:
+        return cmd, None
+
+    rewritten = tokens[:out_pos] + insert_args + tokens[out_pos:]
+    out_cmd = rewritten if is_list else " ".join(shlex.quote(t) for t in rewritten)
+    note = "Clean metadata (chapters & stream langs kept)"
+    LOGS.info(f"[clean_metadata] Injected -map_metadata -1 / -map_chapters 0 (title={safe_title or 'none'})")
+    return out_cmd, note
+
+
 # ======================================================================
 # P12: Subtitle Burn-In Re-exports (`sub_utils`)
 # ======================================================================

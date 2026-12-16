@@ -107,6 +107,10 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
     orig_larger_output_policy = getattr(conf, "LARGER_OUTPUT_POLICY", "warn")
     orig_smart_audio_policy = getattr(conf, "SMART_AUDIO_POLICY", "off")
     orig_adaptive_crf_mode = getattr(conf, "ADAPTIVE_CRF_MODE", "off")
+    orig_night_preset_name = getattr(conf, "NIGHT_PRESET_NAME", "")
+    orig_night_window = getattr(conf, "NIGHT_WINDOW", "01:00-08:00")
+    orig_smart_thumb = getattr(conf, "SMART_THUMB", False)
+    orig_clean_metadata = getattr(conf, "CLEAN_METADATA", False)
 
     for attr in ("local_qdb", "local_qdb2", "local_qmdb", "local_rdb", "local_udb", "local_hdb", "local_cdb", "local_tdb"):
         orig = getattr(local_db_utils, attr, None)
@@ -147,12 +151,21 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         _bot.larger_output_policy = "warn"
         _bot.smart_audio_policy = "off"
         _bot.adaptive_crf_mode = "off"
+        _bot.night_preset_name = ""
+        _bot.night_window = "01:00-08:00"
+        _bot.smart_thumb = False
+        _bot.clean_metadata = False
+        _bot.run_session = None
         conf.CACHE_DL_MAX_ITEMS = orig_cache_max
         conf.AUTO_CGROUP_TUNE = orig_cgtune
         conf.PIPELINE_OVERLAP = orig_pipeline_overlap
         conf.LARGER_OUTPUT_POLICY = orig_larger_output_policy
         conf.SMART_AUDIO_POLICY = orig_smart_audio_policy
         conf.ADAPTIVE_CRF_MODE = orig_adaptive_crf_mode
+        conf.NIGHT_PRESET_NAME = orig_night_preset_name
+        conf.NIGHT_WINDOW = orig_night_window
+        conf.SMART_THUMB = orig_smart_thumb
+        conf.CLEAN_METADATA = orig_clean_metadata
         for dyn_attr in ("cache_dl_max_items", "auto_cgroup_tune", "pipeline_overlap"):
             if hasattr(_bot, dyn_attr):
                 delattr(_bot, dyn_attr)

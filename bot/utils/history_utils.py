@@ -65,6 +65,81 @@ def _coerce_nonneg_float(val: Any) -> float:
         return 0.0
 
 
+def _empty_lifetime_records() -> dict[str, Any]:
+    return {
+        "lifetime_jobs": 0,
+        "lifetime_in_bytes": 0,
+        "lifetime_out_bytes": 0,
+        "lifetime_saved_bytes": 0,
+        "best_savings_pct": None,
+        "best_savings_bytes": None,
+        "fastest_fps": None,
+        "largest_input_bytes": None,
+    }
+
+
+def _update_lifetime_records_for_job(
+    lr: dict[str, Any],
+    *,
+    name: str,
+    in_b: int,
+    out_b: int,
+    saved_pct: float,
+    media_s: float,
+    enc_s: float,
+    avg_fps: float,
+    remuxed: bool,
+    ts: float,
+) -> None:
+    lr["lifetime_jobs"] = _coerce_nonneg_int(lr.get("lifetime_jobs")) + 1
+    lr["lifetime_in_bytes"] = _coerce_nonneg_int(lr.get("lifetime_in_bytes")) + in_b
+    lr["lifetime_out_bytes"] = _coerce_nonneg_int(lr.get("lifetime_out_bytes")) + out_b
+    saved_this = max(0, in_b - out_b)
+    lr["lifetime_saved_bytes"] = _coerce_nonneg_int(lr.get("lifetime_saved_bytes")) + saved_this
+    short_name = str(name or "output")[:120]
+
+    if in_b > 0:
+        cur_pct = lr.get("best_savings_pct")
+        if not isinstance(cur_pct, dict) or saved_pct > float(cur_pct.get("value", -9999.0)):
+            lr["best_savings_pct"] = {
+                "value": round(saved_pct, 2),
+                "name": short_name,
+                "in_bytes": in_b,
+                "out_bytes": out_b,
+                "ts": ts,
+            }
+
+        cur_largest = lr.get("largest_input_bytes")
+        if not isinstance(cur_largest, dict) or in_b > _coerce_nonneg_int(cur_largest.get("value")):
+            lr["largest_input_bytes"] = {
+                "value": in_b,
+                "name": short_name,
+                "out_bytes": out_b,
+                "ts": ts,
+            }
+
+    if saved_this > 0:
+        cur_sb = lr.get("best_savings_bytes")
+        if not isinstance(cur_sb, dict) or saved_this > _coerce_nonneg_int(cur_sb.get("value")):
+            lr["best_savings_bytes"] = {
+                "value": saved_this,
+                "name": short_name,
+                "pct": round(saved_pct, 2),
+                "ts": ts,
+            }
+
+    fps_val = _coerce_nonneg_float(avg_fps)
+    if fps_val > 0.0 and not remuxed:
+        cur_fps = lr.get("fastest_fps")
+        if not isinstance(cur_fps, dict) or fps_val > _coerce_nonneg_float(cur_fps.get("value")):
+            lr["fastest_fps"] = {
+                "value": round(fps_val, 2),
+                "name": short_name,
+                "speed_x": round(media_s / enc_s, 2) if (media_s > 0.0 and enc_s > 0.0) else 0.0,
+                "ts": ts,
+            }
+
+
 def ensure_history_dict() -> dict[str, Any]:
     hist = getattr(_bot, "encode_history", None)
     if not isinstance(hist, dict):
@@ -99,6 +174,36 @@ def ensure_history_dict() -> dict[str, Any]:
         }
     else:
         hist["seen_unique_ids"] = {}
+
+    raw_lr = hist.get("lifetime_records")
+    lr = _empty_lifetime_records()
+    if isinstance(raw_lr, dict):
+        for k in ("lifetime_jobs", "lifetime_in_bytes", "lifetime_out_bytes", "lifetime_saved_bytes"):
+            lr[k] = _coerce_nonneg_int(raw_lr.get(k))
+        for k in ("best_savings_pct", "best_savings_bytes", "fastest_fps", "largest_input_bytes"):
+            if isinstance(raw_lr.get(k), dict):
+                lr[k] = dict(raw_lr[k])
+    elif hist["total_jobs"] > 0 or hist["records"]:
+        # One-time backfill from existing history aggregates + records
+        lr["lifetime_jobs"] = hist["total_jobs"]
+        lr["lifetime_in_bytes"] = hist["total_input_bytes"]
+        lr["lifetime_out_bytes"] = hist["total_output_bytes"]
+        lr["lifetime_saved_bytes"] = max(0, hist["total_input_bytes"] - hist["total_output_bytes"])
+        for rec in hist["records"]:
+            r_in = _coerce_nonneg_int(rec.get("input_bytes"))
+            r_out = _coerce_nonneg_int(rec.get("output_bytes"))
+            r_pct = ((r_in - r_out) / r_in) * 100.0 if r_in > 0 else float(rec.get("saved_pct") or 0.0)
+            r_saved = max(0, r_in - r_out)
+            r_ts = _coerce_nonneg_float(rec.get("timestamp"))
+            r_name = str(rec.get("name") or "output")[:120]
+            if r_in > 0:
+                if not lr["best_savings_pct"] or r_pct > float(lr["best_savings_pct"].get("value", -9999.0)):
+                    lr["best_savings_pct"] = {"value": round(r_pct, 2), "name": r_name, "in_bytes": r_in, "out_bytes": r_out, "ts": r_ts}
+                if not lr["largest_input_bytes"] or r_in > _coerce_nonneg_int(lr["largest_input_bytes"].get("value")):
+                    lr["largest_input_bytes"] = {"value": r_in, "name": r_name, "out_bytes": r_out, "ts": r_ts}
+            if r_saved > 0 and (not lr["best_savings_bytes"] or r_saved > _coerce_nonneg_int(lr["best_savings_bytes"].get("value"))):
+                lr["best_savings_bytes"] = {"value": r_saved, "name": r_name, "pct": round(r_pct, 2), "ts": r_ts}
+    hist["lifetime_records"] = lr
     return hist
 
 
@@ -117,6 +222,7 @@ async def record_encode_history(
     up_seconds: float = 0.0,
     height: int = 0,
     file_unique_id: str = "",
+    avg_fps: float = 0.0,
 ) -> None:
     """Append a completed encode record to the cumulative ledger and persist."""
     in_b = max(0, int(input_bytes or 0))
@@ -156,6 +262,19 @@ async def record_encode_history(
         )
         if len(hist["records"]) > MAX_HISTORY_RECORDS:
             hist["records"] = hist["records"][-MAX_HISTORY_RECORDS:]
+
+        _update_lifetime_records_for_job(
+            hist["lifetime_records"],
+            name=name,
+            in_b=in_b,
+            out_b=out_b,
+            saved_pct=saved_pct,
+            media_s=m_s,
+            enc_s=dur_s,
+            avg_fps=avg_fps,
+            remuxed=bool(remuxed),
+            ts=now_ts,
+        )
 
         # Update per-codec/preset/resolution EWMA real-time-factor (encode_s / media_s)
         if m_s > 5.0 and dur_s > 0.5 and not remuxed:
@@ -322,6 +441,7 @@ async def clear_encode_history() -> None:
             "records": [],
             "speed_ewma": {},
             "seen_unique_ids": {},
+            "lifetime_records": _empty_lifetime_records(),
         }
         snapshot = copy.deepcopy(_bot.encode_history)
         try:
@@ -487,6 +607,7 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
         )
         for k, lbl in (("7d", "7d"), ("30d", "30d"), ("all", "All"))
     ]
+    tab_row.append(ui_button("🏆 Records", data="hst_rec", style="default"))
     buttons: list[list[Any]] = [tab_row]
 
     if st["count"] <= 0:
@@ -529,6 +650,90 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
         lines.append(expandable_quote("\n".join(grp_lines)))
 
     buttons.append([ui_button("📊 Render Compression Chart", data=f"hst_chart_{win}", style="success")])
+    return "\n".join(lines), buttons
+
+
+def _fmt_record_date(ts: Any) -> str:
+    try:
+        t = float(ts or 0.0)
+        if t <= 0.0:
+            return "-"
+        from datetime import datetime
+        from bot.utils.time_utils import get_display_tz
+
+        return datetime.fromtimestamp(t, tz=get_display_tz()).strftime("%Y-%m-%d")
+    except Exception:
+        return "-"
+
+
+def format_history_records_report() -> tuple[str, list[list[Any]]]:
+    """Render HTML Lifetime Hall-of-Fame (`🏆 Records`) panel and navigation buttons."""
+    from bot.utils.ui_utils import ui_button
+
+    hist = ensure_history_dict()
+    lr = hist.get("lifetime_records") or _empty_lifetime_records()
+    nav_row = [
+        ui_button("📜 History", data="hst_main", style="default"),
+        ui_button("📈 Analytics", data="hst_w_all", style="default"),
+        ui_button("• 🏆 Records •", data="hst_rec", style="primary"),
+    ]
+    buttons: list[list[Any]] = [nav_row]
+
+    jobs = _coerce_nonneg_int(lr.get("lifetime_jobs"))
+    if jobs <= 0:
+        html = (
+            "<b>🏆 Lifetime Encode Records</b>\n\n"
+            "<i>No completed encodes recorded yet.</i>"
+        )
+        return html, buttons
+
+    in_b = _coerce_nonneg_int(lr.get("lifetime_in_bytes"))
+    out_b = _coerce_nonneg_int(lr.get("lifetime_out_bytes"))
+    saved_b = _coerce_nonneg_int(lr.get("lifetime_saved_bytes"))
+    saved_pct = (saved_b / in_b) * 100.0 if in_b > 0 else 0.0
+
+    lines = [
+        "<b>🏆 Lifetime Encode Records</b>",
+        f"• <b>Lifetime Jobs:</b> <code>{jobs}</code>",
+        f"• <b>Lifetime Volume:</b> <code>{html_escape(_hbs0(in_b))} → {html_escape(_hbs0(out_b))}</code>",
+        f"• <b>Total Space Saved:</b> <code>{html_escape(_hbs0(saved_b))}</code> (<code>{saved_pct:.1f}%</code>)",
+        "",
+    ]
+
+    best_pct = lr.get("best_savings_pct")
+    if isinstance(best_pct, dict):
+        lines.append(
+            f"• <b>🥇 Best Compression Ratio:</b> <code>{float(best_pct.get('value') or 0.0):.1f}%</code> "
+            f"— <code>{html_escape(str(best_pct.get('name') or 'file')[:36])}</code> "
+            f"<i>({html_escape(_fmt_record_date(best_pct.get('ts')))})</i>"
+        )
+    best_sb = lr.get("best_savings_bytes")
+    if isinstance(best_sb, dict):
+        lines.append(
+            f"• <b>💎 Largest Byte Reduction:</b> <code>{html_escape(_hbs0(best_sb.get('value')))}</code> "
+            f"(<code>{float(best_sb.get('pct') or 0.0):.1f}%</code>) "
+            f"— <code>{html_escape(str(best_sb.get('name') or 'file')[:36])}</code> "
+            f"<i>({html_escape(_fmt_record_date(best_sb.get('ts')))})</i>"
+        )
+    fast = lr.get("fastest_fps")
+    if isinstance(fast, dict):
+        spd_part = f" · {float(fast.get('speed_x') or 0.0):.2f}x" if float(fast.get("speed_x") or 0.0) > 0 else ""
+        lines.append(
+            f"• <b>⚡ Fastest Encode:</b> <code>{float(fast.get('value') or 0.0):.1f} fps{html_escape(spd_part)}</code> "
+            f"— <code>{html_escape(str(fast.get('name') or 'file')[:36])}</code> "
+            f"<i>({html_escape(_fmt_record_date(fast.get('ts')))})</i>"
+        )
+    big = lr.get("largest_input_bytes")
+    if isinstance(big, dict):
+        lines.append(
+            f"• <b>📦 Largest Input File:</b> <code>{html_escape(_hbs0(big.get('value')))}</code> "
+            f"→ <code>{html_escape(_hbs0(big.get('out_bytes')))}</code> "
+            f"— <code>{html_escape(str(big.get('name') or 'file')[:36])}</code> "
+            f"<i>({html_escape(_fmt_record_date(big.get('ts')))})</i>"
+        )
+
+    if list(hist.get("records") or []):
+        buttons.append([ui_button("📊 Render Compression Chart", data="hst_chart_all", style="success")])
     return "\n".join(lines), buttons
 
 

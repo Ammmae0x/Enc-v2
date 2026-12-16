@@ -6,6 +6,7 @@ import asyncio
 import copy
 import os
 import uuid
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -27,6 +28,7 @@ from bot.utils.callback_protocol import extract_callback_identity, safe_callback
 from bot.utils.db_utils import save2db, save2db2
 from bot.utils.history_utils import (
     clear_encode_history,
+    format_history_records_report,
     format_history_report,
     format_history_stats_report,
     normalize_stats_window,
@@ -58,16 +60,19 @@ from bot.utils.sample_utils import (
     build_crf_updated_template,
     compute_split_ranges,
     format_crftest_report,
+    format_estimator_report,
     format_hms,
     generate_sample_montage,
     get_effective_auto_sample_min_duration,
     get_media_tool_semaphore,
     is_http_url,
     parse_crftest_args,
+    parse_crftest_est_args,
     parse_sample_args,
     parse_split_args,
     parse_trim_args,
     probe_media_details,
+    run_compression_estimator,
     run_crftest,
     run_subprocess_exec,
     run_trim_clip,
@@ -410,20 +415,115 @@ async def sample_cmd(event, args, client):
         await async_rmtree(work_dir)
 
 
+_ESTIMATOR_SESSIONS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_MAX_ESTIMATOR_SESSIONS = 32
+
+
+def _register_estimator_session(
+    chat_id: Any,
+    msg_id: Any,
+    user_id: Any,
+    name: str,
+    report_html: str = "",
+) -> str:
+    tok = uuid.uuid4().hex[:8]
+    _ESTIMATOR_SESSIONS[tok] = {
+        "chat_id": chat_id,
+        "msg_id": msg_id,
+        "user_id": user_id,
+        "name": str(name or "video"),
+        "report_html": report_html,
+    }
+    _ESTIMATOR_SESSIONS.move_to_end(tok)
+    while len(_ESTIMATOR_SESSIONS) > _MAX_ESTIMATOR_SESSIONS:
+        _ESTIMATOR_SESSIONS.popitem(last=False)
+    return tok
+
+
 async def crftest_cmd(event, args, client):
     """
     Test multiple CRF values on multi-point sample clips and project full file size.
     Flags / Arguments:
       [24,27,30] or -c 24,27,30   CRFs to benchmark (default 24,27,30)
+      est [url|path]              What-If Compression Estimator (Fast vs 10-bit vs Active/Copy)
       -n <points>                 Sample points across video (default 3)
       -d <sec>                    Duration per point (default 5s -> 3x5s = 15s)
       -pre <preset>               Override encoder preset temporarily
     Usage:
-      Reply to a video or pass a direct URL: /crftest 24,27,30
+      Reply to a video or pass a direct URL: /crftest 24,27,30  or  /crftest est
     """
     sender_id = _get_sender_id(event)
     if not user_is_allowed(sender_id):
         return await try_delete(event)
+
+    is_est, est_pos = parse_crftest_est_args(args)
+    if is_est:
+        work_dir = os.path.join("temp", f"crfest_{uuid.uuid4().hex[:10]}")
+        download_obj = None
+        status_msg = await reply_message(event, f"{enmoji()} `Running What-If compression estimator…`")
+        try:
+            src, disp_name, download_obj, reply_target = await _acquire_media_source(
+                event, est_pos, client, work_dir, status_msg
+            )
+            if not src:
+                return
+
+            async def _status_cb(text: str):
+                await edit_message(status_msg, text)
+
+            base_tmpl = _get_active_ffmpeg_template()
+            report = await run_compression_estimator(
+                src,
+                work_dir,
+                active_template=base_tmpl,
+                on_status=_status_cb,
+            )
+            text = format_estimator_report(report, disp_name or "video")
+            tgt_chat_id = extract_chat_id(event)
+            tgt_msg_id = getattr(reply_target, "id", None)
+            if tgt_chat_id and tgt_msg_id:
+                tok = _register_estimator_session(
+                    tgt_chat_id, tgt_msg_id, sender_id, disp_name or "video", text
+                )
+                buttons = [
+                    [
+                        ui_button("▶️ Fast", data=f"crfe_{tok}_fast", style="primary"),
+                        ui_button("▶️ 10-bit", data=f"crfe_{tok}_10bit", style="primary"),
+                    ],
+                    [
+                        ui_button("⏭️ Skip", data=f"crfe_{tok}_skip", style="default"),
+                        ui_button("❌ Close", data="crfd", style="danger"),
+                    ],
+                ]
+            else:
+                buttons = [[ui_button("❌ Close", data="crfd", style="danger")]]
+
+            await edit_message(
+                status_msg,
+                text,
+                buttons=buttons,
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+                disable_preview=True,
+            )
+        except Exception as exc:
+            await logger(exc)
+            await edit_message(
+                status_msg,
+                f"<b>🚨 Estimator failed:</b> <code>{html_escape(str(exc)[:1000])}</code>",
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+            )
+        finally:
+            if download_obj:
+                try:
+                    await download_obj.clean_download()
+                except Exception:
+                    pass
+            await async_rmtree(work_dir)
+        return
 
     try:
         crfs, points, clip_s, preset_ov, pos = parse_crftest_args(args)
@@ -530,6 +630,97 @@ async def dismiss_crftest_callback(client, query):
             await tg_gate.execute(query.delete, max_retries=1, raise_on_flood=False)
     except Exception:
         pass
+
+
+async def estimator_action_callback(client, query):
+    """Handle one-tap queue/skip actions from `/crftest est` inline buttons."""
+    user_id, _, _, data = extract_callback_identity(query)
+    if not user_is_allowed(user_id):
+        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    parts = str(data or "").split("_", 2)
+    if len(parts) != 3 or parts[0] != "crfe":
+        return await safe_callback_answer(query, "Invalid estimator action.", show_alert=True)
+    _, tok, action = parts
+
+    if action == "skip":
+        sess = _ESTIMATOR_SESSIONS.pop(tok, None)
+        await safe_callback_answer(query, "⏭️ Skipped queuing.", show_alert=False)
+        target_msg = getattr(query, "message", None) or query
+        if target_msg is not None:
+            base_html = (sess or {}).get("report_html") or ""
+            msg_html = f"{base_html}\n\n<i>⏭️ Skipped queuing.</i>" if base_html else "<i>⏭️ Skipped queuing.</i>"
+            try:
+                await edit_message(
+                    target_msg,
+                    msg_html,
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                    parse_mode="html",
+                    disable_preview=True,
+                )
+            except Exception:
+                pass
+        return
+
+    preset_map = {"fast": "hevc720_fast", "10bit": "hevc720_10bit"}
+    preset_name = preset_map.get(action)
+    if not preset_name:
+        return await safe_callback_answer(query, "Unknown estimator action.", show_alert=True)
+
+    sess = _ESTIMATOR_SESSIONS.get(tok)
+    if not isinstance(sess, dict):
+        return await safe_callback_answer(
+            query, "Estimator session expired. Run /crftest est again.", show_alert=True
+        )
+
+    chat_id = sess.get("chat_id")
+    msg_id = sess.get("msg_id")
+    media = None
+    if chat_id and msg_id:
+        try:
+            tg_c = client or pyro
+            media = await tg_c.get_messages(chat_id, int(msg_id))
+        except Exception:
+            media = None
+    if media is None or getattr(media, "empty", False) is True:
+        return await safe_callback_answer(
+            query, "Source message unavailable. Reply again and run /crftest est.", show_alert=True
+        )
+
+    if not getattr(media, "file", None) and not getattr(media, "video", None) and not getattr(media, "document", None):
+        return await safe_callback_answer(
+            query, f"Use /addqueue -pre {preset_name} on link messages.", show_alert=True
+        )
+
+    from bot.workers.handlers.queue import pencode
+
+    ok = await pencode(media, f"-pre {preset_name}", user_id or sess.get("user_id"))
+    if ok is False:
+        return await safe_callback_answer(
+            query, f"Could not enqueue with {preset_name}.", show_alert=True
+        )
+
+    _ESTIMATOR_SESSIONS.pop(tok, None)
+    await safe_callback_answer(query, f"✅ Queued with {preset_name}", show_alert=False)
+    target_msg = getattr(query, "message", None) or query
+    if target_msg is not None:
+        base_html = sess.get("report_html") or ""
+        suffix = f"<b>✅ Queued with preset:</b> <code>{html_escape(preset_name)}</code>"
+        msg_html = f"{base_html}\n\n{suffix}" if base_html else suffix
+        try:
+            await edit_message(
+                target_msg,
+                msg_html,
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+                disable_preview=True,
+            )
+        except Exception:
+            pass
 
 
 async def trim_cmd(event, args, client):
@@ -1199,6 +1390,17 @@ async def history_cmd(event, args, client):
         await clear_encode_history()
         return await reply_message(event, "<b>🗑️ Encode history ledger cleared.</b>", quote=True, parse_mode="html")
 
+    if sub in ("records", "rec", "hof"):
+        html, buttons = format_history_records_report()
+        return await reply_message(
+            event,
+            html,
+            buttons=buttons,
+            quote=True,
+            parse_mode="html",
+            disable_preview=True,
+        )
+
     if sub in ("stats", "analytics", "7d", "30d"):
         win = normalize_stats_window(sub if sub in ("7d", "30d") else win_arg)
         html, buttons = format_history_stats_report(window=win)
@@ -1239,7 +1441,10 @@ async def history_cmd(event, args, client):
         return
 
     report = format_history_report(limit=10)
-    buttons = [[ui_button("📈 Analytics & Chart", data="hst_w_all", style="primary")]]
+    buttons = [[
+        ui_button("📈 Analytics & Chart", data="hst_w_all", style="primary"),
+        ui_button("🏆 Records", data="hst_rec", style="success"),
+    ]]
     return await reply_message(
         event,
         report,
@@ -1302,6 +1507,38 @@ async def handle_history_stats_callback(client, query):
         return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
 
     raw = str(data or "").strip()
+    if raw == "hst_main":
+        report = format_history_report(limit=10)
+        buttons = [[
+            ui_button("📈 Analytics & Chart", data="hst_w_all", style="primary"),
+            ui_button("🏆 Records", data="hst_rec", style="success"),
+        ]]
+        await safe_callback_answer(query, "Encode History")
+        await edit_message(
+            query,
+            report,
+            buttons=buttons,
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+            disable_preview=True,
+        )
+        return
+
+    if raw == "hst_rec":
+        html, buttons = format_history_records_report()
+        await safe_callback_answer(query, "Lifetime Records")
+        await edit_message(
+            query,
+            html,
+            buttons=buttons,
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+            disable_preview=True,
+        )
+        return
+
     if raw.startswith("hst_w_"):
         win = normalize_stats_window(raw[len("hst_w_"):])
         html, buttons = format_history_stats_report(window=win)

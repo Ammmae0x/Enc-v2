@@ -880,6 +880,12 @@ async def crftest_dismiss_callback(client, query):
 
 
 @wrap_callback_handler
+async def estimator_callback(client, query):
+    from bot.workers.handlers.media_tools import estimator_action_callback
+    await estimator_action_callback(client, query)
+
+
+@wrap_callback_handler
 async def tracks_picker_callback(client, query):
     from bot.workers.handlers.media_tools import tracks_callback
     await tracks_callback(client, query)
@@ -1176,6 +1182,8 @@ def _resolve_callback_handler(data: str):
         return crftest_apply_callback
     if data == "crfd":
         return crftest_dismiss_callback
+    if data.startswith("crfe_"):
+        return estimator_callback
     if data.startswith("trk_"):
         return tracks_picker_callback
     if data.startswith("dsk_"):
@@ -1266,6 +1274,7 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(preview_actions_callback, filters=regex(r"^preview")), group=0)
     client.add_handler(CallbackQueryHandler(crftest_apply_callback, filters=regex(r"^crfa_")), group=0)
     client.add_handler(CallbackQueryHandler(crftest_dismiss_callback, filters=regex(r"^crfd$")), group=0)
+    client.add_handler(CallbackQueryHandler(estimator_callback, filters=regex(r"^crfe_")), group=0)
     client.add_handler(CallbackQueryHandler(tracks_picker_callback, filters=regex(r"^trk_")), group=0)
     client.add_handler(CallbackQueryHandler(disk_tools_callback, filters=regex(r"^dsk_")), group=0)
     client.add_handler(CallbackQueryHandler(failed_jobs_callback, filters=regex(r"^fail_")), group=0)
@@ -1290,7 +1299,7 @@ def get_callback_registry():
     client_name = f"{getattr(type(pyro), '__module__', 'pyrogram')}.{getattr(type(pyro), '__name__', 'Client')} (pyro)"
     return {
         "authoritative_client": client_name,
-        "callback_handlers": 35,
+        "callback_handlers": 36,
         "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume", "stl_"],
         "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
         "upload_handlers": ["cancel_upload"],
@@ -1298,7 +1307,7 @@ def get_callback_registry():
         "navigation_handlers": ["ihelp", "icommands", "icmd_", "beck"],
         "queue_handlers": ["status", "qpage_", "qm_", "qf_", "dupf_"],
         "batch_handlers": ["preview"],
-        "media_tool_handlers": ["crfa_", "crfd", "trk_", "hst_"],
+        "media_tool_handlers": ["crfa_", "crfd", "crfe_", "trk_", "hst_"],
         "power_handlers": ["dsk_", "fail_", "pre_", "cfg_", "hlth_"],
         "confirm_handlers": ["cfmy_", "cfmn_"],
         "utility_handlers": ["cbo_", "noop"],

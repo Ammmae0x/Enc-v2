@@ -317,11 +317,18 @@ def collect_health_snapshot() -> dict[str, Any]:
     except Exception:
         pass
 
-    # DB & Window & Failed
+    # DB & Window & Failed & FloodWait Storm Cushion
     db_mode = "MongoDB" if getattr(conf, "DATABASE_URL", None) else "Local Pickle"
     win_cfg = getattr(_bot, "encode_window", None)
     failed_raw = getattr(_bot, "failed_jobs", None)
     failed_count = len(list(failed_raw) if failed_raw else ())
+    flood_storm = {"active": False, "remaining_s": 0.0, "recent_events": 0, "activations": 0}
+    try:
+        from bot.utils.tg_gate import tg_gate
+
+        flood_storm = tg_gate.get_flood_storm_status()
+    except Exception:
+        pass
 
     return {
         "uptime_s": max(0.0, time.time() - botStartTime),
@@ -349,6 +356,7 @@ def collect_health_snapshot() -> dict[str, Any]:
         "error_ring_count": err_ring_count,
         "db_mode": db_mode,
         "window": (win_cfg.copy() if hasattr(win_cfg, "copy") else dict(win_cfg)) if isinstance(win_cfg, dict) else None,
+        "flood_storm": flood_storm,
         "paused": bool(getattr(_bot, "paused", None)),
     }
 
@@ -471,6 +479,12 @@ def render_health_card() -> tuple[str, list[list[Any]]]:
         f"<b>🚨 Failed:</b> <code>{snap['failed_count']}</code> | "
         f"<b>⚠️ Warn/Err Ring:</b> <code>{snap['error_ring_count']}</code>"
     )
+    fs = snap.get("flood_storm") or {}
+    if fs.get("active"):
+        rem_m = max(1, int(round(float(fs.get("remaining_s") or 0.0) / 60.0)))
+        lines.append(
+            f"• <b>⛈ FloodWait Cushion:</b> <code>ACTIVE (~{rem_m}m left, ≥60s edits)</code>"
+        )
 
     per_dc = media.get("per_dc") or {}
     if per_dc:

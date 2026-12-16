@@ -349,6 +349,8 @@ class Config:
             self.AUTO_CROP = config("AUTO_CROP", default=False, cast=bool)
             self.DAILY_DIGEST_TIME = str(config("DAILY_DIGEST_TIME", default="", cast=str) or "").strip()
             self.BLOAT_GUARD = config("BLOAT_GUARD", default=False, cast=bool)
+            self.SMART_THUMB = config("SMART_THUMB", default=False, cast=bool)
+            self.CLEAN_METADATA = config("CLEAN_METADATA", default=False, cast=bool)
             _raw_lop = str(config("LARGER_OUTPUT_POLICY", default="warn", cast=str) or "warn").strip().lower()
             self.LARGER_OUTPUT_POLICY = _raw_lop if _raw_lop in ("warn", "upload_original", "off") else "warn"
             try:
@@ -365,6 +367,10 @@ class Config:
             self.ADAPTIVE_CRF_MODE = (
                 _raw_acrf if _raw_acrf in ("off", "nudge", "nudge_or_skip") else "off"
             )
+            self.NIGHT_PRESET_NAME = str(config("NIGHT_PRESET_NAME", default="", cast=str) or "").strip().lower()
+            if self.NIGHT_PRESET_NAME in ("off", "none", "false", "0"):
+                self.NIGHT_PRESET_NAME = ""
+            self.NIGHT_WINDOW = str(config("NIGHT_WINDOW", default="01:00-08:00", cast=str) or "01:00-08:00").strip() or "01:00-08:00"
             self.ENCODE_WINDOW = str(config("ENCODE_WINDOW", default="") or "").strip()
             try:
                 self.STALL_TIMEOUT_SEC = max(0, int(config("STALL_TIMEOUT_SEC", default=300)))
@@ -402,9 +408,14 @@ class Runtime_Config:
         self.auto_sheet = False
         self.auto_split_2gb = True
         self.bloat_guard = False
+        self.smart_thumb = False
+        self.clean_metadata = False
         self.larger_output_policy = "warn"
         self.smart_audio_policy = "off"
         self.adaptive_crf_mode = "off"
+        self.night_preset_name = ""
+        self.night_window = "01:00-08:00"
+        self.run_session = None
         self.batch_ing = []
         self.batch_queue = {}
         self.cached = False

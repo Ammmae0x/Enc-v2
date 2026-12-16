@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections import deque
 from os import cpu_count
 from pathlib import Path
@@ -18,9 +19,10 @@ import psutil
 import pymediainfo
 
 try:
-    from PIL import Image, ImageStat
+    from PIL import Image, ImageFilter, ImageStat
 except ImportError:
     Image = None
+    ImageFilter = None
     ImageStat = None
 
 from bot import ffmpeg_file, signal, version_file
@@ -954,7 +956,163 @@ def _wrap_helper_ffmpeg_priority(argv: list[str]) -> list[str]:
         return list(argv)
 
 
-async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duration=0):
+def _score_thumbnail_frame(img_path: str):
+    """Score an extracted <=320px frame for brightness, contrast, and edge sharpness.
+
+    Returns a float score (higher is sharper/more detailed) or None if the frame
+    is near-black, blown-out white, or completely flat.
+    """
+    if not file_exists(img_path) or Image is None or ImageStat is None:
+        return None
+    gray = None
+    edges = None
+    try:
+        with Image.open(img_path) as img:
+            gray = img.convert("L")
+            stat = ImageStat.Stat(gray)
+            mean_val = float(stat.mean[0])
+            stddev_val = float(stat.stddev[0])
+            extrema = gray.getextrema()  # (min, max)
+            # Reject dark fades / pitch black and blown-out white flashes
+            if mean_val < 18.0 or mean_val > 238.0 or extrema[1] <= 20:
+                return None
+            # Reject flat single-color screens
+            if stddev_val < 4.0 and (extrema[1] - extrema[0] < 18):
+                return None
+            if ImageFilter is not None:
+                edges = gray.filter(ImageFilter.FIND_EDGES)
+                edge_stat = ImageStat.Stat(edges)
+                edge_var = float(edge_stat.var[0])
+                edge_mean = float(edge_stat.mean[0])
+            else:
+                edge_var = stddev_val * stddev_val
+                edge_mean = stddev_val
+            return edge_var + (stddev_val * 4.0) + (edge_mean * 1.5)
+    except Exception:
+        return None
+    finally:
+        for handle in (edges, gray):
+            if handle is not None:
+                try:
+                    handle.close()
+                except Exception:
+                    pass
+
+
+def get_smart_thumbnail_timestamps(duration: float) -> list[float]:
+    """Return 5-6 evenly spaced candidate timestamps across 12%-82% of duration."""
+    if not duration or duration <= 0:
+        return [0.0]
+    dur = float(duration)
+    if dur <= 5.0:
+        return [round(dur * p, 2) for p in (0.20, 0.50, 0.80)]
+    if dur <= 30.0:
+        return [round(dur * p, 2) for p in (0.12, 0.29, 0.46, 0.64, 0.82)]
+    return [round(dur * p, 2) for p in (0.12, 0.26, 0.40, 0.54, 0.68, 0.82)]
+
+
+async def select_best_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duration=0):
+    """Extract 5-6 downscaled frames across 12%-82% of duration and keep the sharpest valid frame.
+
+    Scales to <=320px inside FFmpeg before Pillow scoring (<5 MB RAM) and deletes rejected
+    candidates immediately. Falls back cleanly to legacy get_video_thumbnail() on error.
+    """
+    try:
+        try:
+            dur = int(float(duration or 0))
+        except (ValueError, TypeError):
+            dur = 0
+        if dur <= 0:
+            dur, _, _ = await get_video_metadata(file)
+            if not dur:
+                dur = await get_stream_duration(file)
+        if not dur or dur < 0:
+            dur = 0
+
+        scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
+        threads = min(2, max(1, _helper_ffmpeg_threads()))
+        candidates = get_smart_thumbnail_timestamps(dur)
+
+        out_abs = os.path.abspath(str(output or "thumb2.jpg"))
+        out_dir = os.path.dirname(out_abs)
+        base_tmp = out_dir if out_dir and os.path.isdir(out_dir) else None
+        tmp_dir = tempfile.mkdtemp(prefix="sthumb_", dir=base_tmp)
+
+        best_path = None
+        best_score = None
+        fallback_path = None
+        try:
+            for idx, ts in enumerate(candidates):
+                cand_path = os.path.join(tmp_dir, f"cand_{idx}.jpg")
+                try:
+                    await asyncio.wait_for(
+                        enshell(_wrap_helper_ffmpeg_priority([
+                            "ffmpeg",
+                            "-hide_banner",
+                            "-loglevel",
+                            "error",
+                            "-ss",
+                            str(ts),
+                            "-i",
+                            str(file),
+                            "-vf",
+                            scale_filter,
+                            "-q:v",
+                            "2",
+                            "-frames:v",
+                            "1",
+                            "-threads",
+                            str(threads),
+                            cand_path,
+                            "-y",
+                        ])),
+                        timeout=30.0,
+                    )
+                except asyncio.TimeoutError:
+                    s_remove(cand_path)
+                    continue
+
+                if not file_exists(cand_path):
+                    continue
+
+                score = await sync_to_async(_score_thumbnail_frame, cand_path)
+                if score is not None:
+                    if best_score is None or score > best_score:
+                        if best_path and best_path != cand_path:
+                            s_remove(best_path)
+                        best_path = cand_path
+                        best_score = score
+                        if fallback_path and fallback_path != best_path:
+                            s_remove(fallback_path)
+                            fallback_path = None
+                    else:
+                        s_remove(cand_path)
+                else:
+                    if best_path is None and fallback_path is None:
+                        fallback_path = cand_path
+                    else:
+                        s_remove(cand_path)
+
+            chosen = best_path or fallback_path
+            if chosen and file_exists(chosen):
+                if out_dir:
+                    os.makedirs(out_dir, exist_ok=True)
+                shutil.copyfile(chosen, output)
+                if file_exists(output):
+                    if os.path.getsize(output) > 200 * 1024:
+                        await resize_thumbnail_file(output)
+                    if with_dur:
+                        return (output, dur)
+                    return output
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+    except Exception as exc:
+        await logger(exc)
+
+    return await get_video_thumbnail(file, output=output, with_dur=with_dur, duration=duration, force_legacy=True)
+
+
+async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duration=0, *, force_legacy: bool = False):
     """
     Extract a representative video frame using FFmpeg, scaled to fit within
     Telegram's 320x320 bounding box while strictly preserving the aspect ratio.
@@ -963,6 +1121,16 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duratio
     portions of the video and skipping black, blank, or fade-out frames.
     Falls back gracefully if candidate selection fails.
     """
+    if not force_legacy:
+        try:
+            from bot.config import _bot, conf
+
+            if bool(getattr(_bot, "smart_thumb", getattr(conf, "SMART_THUMB", False))):
+                return await select_best_video_thumbnail(
+                    file, output=output, with_dur=with_dur, duration=duration
+                )
+        except Exception:
+            pass
     try:
         try:
             dur = int(float(duration or 0))

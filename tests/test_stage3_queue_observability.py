@@ -599,4 +599,4 @@ def test_stage3_callbacks_registered():
     assert _resolve_callback_handler("fail_retry_trans") is not None
     assert _resolve_callback_handler("fail_clr_perm") is not None
     reg = get_callback_registry()
-    assert reg["callback_handlers"] == 35
+    assert reg["callback_handlers"] == 36

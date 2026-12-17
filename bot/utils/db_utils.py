@@ -62,7 +62,7 @@ def _pickle_fields(raw_fields: dict) -> dict[str, bytes]:
     return {k: pickle.dumps(v) for k, v in raw_fields.items()}
 
 
-async def save2db(db="queue", retries=3):
+async def save2db(db="queue", retries=3) -> bool:
     store = "batches" if db == "batches" else "queue"
     if store != "batches":
         _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
@@ -70,7 +70,7 @@ async def save2db(db="queue", retries=3):
     async with _get_db_write_lock(store):
         target_seq = _db_write_seq.get(store, 0)
         if _db_written_seq.get(store, 0) >= target_seq:
-            return
+            return True
         if db == "batches":
             async with batch_lock:
                 snap = copy.deepcopy(_bot.batch_queue)
@@ -80,14 +80,15 @@ async def save2db(db="queue", retries=3):
                 snap = copy.deepcopy(_bot.queue)
                 meta_snap = copy.deepcopy(_bot.queue_meta)
         if not database:
-            res = await sync_to_async(save2db_lcl, db, snap, meta_snap)
+            if not await sync_to_async(save2db_lcl, db, snap, meta_snap):
+                return False
             _db_written_seq[store] = target_seq
-            return res
+            return True
         _raw_update = {db: snap}
         if meta_snap is not None:
             _raw_update["queue_meta"] = meta_snap
         _update = await asyncio.to_thread(_pickle_fields, _raw_update)
-        rem = retries
+        rem = max(1, retries)
         while rem:
             try:
                 await sync_to_async(
@@ -100,6 +101,7 @@ async def save2db(db="queue", retries=3):
                     raise e
                 await asyncio.sleep(0.5)
         _db_written_seq[store] = target_seq
+        return True
 
 
 async def save2db2(data: dict | str | None = False, db: str = None):
@@ -122,7 +124,8 @@ async def save2db2(data: dict | str | None = False, db: str = None):
         if latest_data is False:
             snap = list(_bot.temp_users)
             if not database:
-                await sync_to_async(save2db_lcl2, db, snap)
+                if not await sync_to_async(save2db_lcl2, db, snap):
+                    return False
                 _db_written_seq[store] = latest_seq
                 return
             tusers = list_to_str(snap)
@@ -145,8 +148,8 @@ async def save2db2(data: dict | str | None = False, db: str = None):
             snap = latest_data
 
         if not database:
-            if db in ("rss", "cus_rename", "history", "thumb"):
-                await sync_to_async(save2db_lcl2, db, snap)
+            if db in ("rss", "cus_rename", "history", "thumb") and not await sync_to_async(save2db_lcl2, db, snap):
+                return False
             _db_written_seq[store] = latest_seq
             return
 

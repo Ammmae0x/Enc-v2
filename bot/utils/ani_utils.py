@@ -496,6 +496,42 @@ _FALLBACK_STRIP_EXTS = frozenset({
     ".ts", ".m2ts", ".mts", ".mpg", ".mpeg", ".vob", ".ogv", ".3gp",
     ".rmvb", ".divx", ".asf", ".f4v", ".ogm", ".dat", ".mxf",
 })
+_MULTIPART_TOKEN_RE = re.compile(
+    r"(?<![^\W_])(part|cd|disc)[ ._-]*([0-9]{1,4})(?![^\W_])", re.IGNORECASE
+)
+_TRAILING_FILENAME_TAGS_RE = re.compile(r"(?:\s+\[[^\[\]]+\])+$")
+
+
+def _extract_multipart_token(filename: str) -> str | None:
+    """Return the last explicit part marker in the source basename."""
+    basename = str(filename).replace("\\", "/").rsplit("/", 1)[-1]
+    stem, ext = os.path.splitext(basename)
+    parts = list(_MULTIPART_TOKEN_RE.finditer(stem if ext.lower() in _FALLBACK_STRIP_EXTS else basename))
+    if not parts:
+        return None
+    label, digits = parts[-1].groups()
+    if label.lower() == "part":
+        return f"Part {digits.zfill(3)}"
+    return f"{'CD' if label.lower() == 'cd' else 'Disc'} {digits}"
+
+
+def _preserve_multipart_token(filename: str, token: str | None) -> str:
+    if not token:
+        return filename
+    stem, ext = os.path.splitext(filename)
+    if ext.lower() not in _FALLBACK_STRIP_EXTS:
+        stem, ext = filename, ""
+    label, digits = token.split()
+    if any(
+        match.group(1).lower() == label.lower() and int(match.group(2)) == int(digits)
+        for match in _MULTIPART_TOKEN_RE.finditer(stem)
+    ):
+        return filename
+    tags = _TRAILING_FILENAME_TAGS_RE.search(stem)
+    pos = tags.start() if tags else len(stem)
+    return f"{stem[:pos].rstrip()} {token}{stem[pos:]}{ext}".lstrip()
+
+
 _UUID_OR_HEX_RE = re.compile(
     r"^(?:[0-9a-f]{8}[-\s_]?[0-9a-f]{4}[-\s_]?[0-9a-f]{4}[-\s_]?[0-9a-f]{4}[-\s_]?[0-9a-f]{12}|[0-9a-f\s_-]{8,})$",
     re.IGNORECASE,
@@ -599,9 +635,10 @@ async def parse(
     p_file=ffmpeg_file,
     cmd_override=None,
 ):
+    part_token = _extract_multipart_token(name or "") or _extract_multipart_token(_file or "")
     try:
         if direct:
-            safe_direct = _sanitize_parsed_name(direct)
+            safe_direct = _preserve_multipart_token(_sanitize_parsed_name(direct), part_token)
             return safe_direct, safe_direct
         _parsed = anitopy.parse(name)
         name, fil2, fil3 = await filter_name(name, _filter)
@@ -696,7 +733,10 @@ async def parse(
 
         if _bot.custom_rename:
             fn1, fn2 = custom_rename(f_title, sn, epi, a_con, codec)
-            return _sanitize_parsed_name(fn1), _sanitize_parsed_name(fn2)
+            return (
+                _preserve_multipart_token(_sanitize_parsed_name(fn1), part_token),
+                _preserve_multipart_token(_sanitize_parsed_name(fn2), part_token),
+            )
 
         file_name = str()
         file_name += release_name
@@ -747,8 +787,8 @@ async def parse(
         suffix = f" {conf.C_LINK}.mkv" if conf.C_LINK else ".mkv"
         file_name = f"{stem_clean}{suffix}"
         file_name2 = file_name
-    file_name = _sanitize_parsed_name(file_name)
-    file_name2 = _sanitize_parsed_name(file_name2)
+    file_name = _preserve_multipart_token(_sanitize_parsed_name(file_name), part_token)
+    file_name2 = _preserve_multipart_token(_sanitize_parsed_name(file_name2), part_token)
     return file_name, file_name2
 
 

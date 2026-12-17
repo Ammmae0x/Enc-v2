@@ -377,6 +377,25 @@ class UploadPipelineManager:
                     paths.add(norm)
         return frozenset(paths)
 
+    def estimated_split_scratch_bytes(self) -> int:
+        """Estimate additional space for the largest pending Telegram split."""
+        from bot.utils.sample_utils import TG_BOT_SPLIT_THRESHOLD_BYTES
+
+        if not getattr(_bot, "auto_split_2gb", conf.AUTO_SPLIT_2GB):
+            return 0
+        contexts = list(self._queued_ctxs)
+        if self._active_ctx is not None:
+            contexts.append(self._active_ctx)
+        return max(
+            (
+                ctx.out_size for ctx in contexts
+                if "telegram" in ctx.upload_targets
+                and "telegram" not in ctx.ckpt_uploaded_targets
+                and ctx.out_size > TG_BOT_SPLIT_THRESHOLD_BYTES
+            ),
+            default=0,
+        )
+
     def has_path_conflict(self, *paths: Optional[str]) -> bool:
         """Return True if any non-empty candidate path matches an active or queued Stage 3 `dl`/`out` path."""
         if not self.is_active:
@@ -726,7 +745,33 @@ class UploadPipelineManager:
         forward_task: Optional[asyncio.Task] = None
         preserve_for_retry = False
         cancelled_by_shutdown = False
+        retirement_pending = False
         uploaded_targets: set[str] = set(ctx.ckpt_uploaded_targets)
+
+        async def retire_job() -> bool:
+            nonlocal retirement_pending
+            retirement_pending = True
+            async with queue_lock:
+                _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
+            _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
+            try:
+                queue_saved = await _tc.save2db()
+                batches_saved = await _tc.save2db("batches")
+            except Exception:
+                LOGS.critical(
+                    "[pipeline] Queue retirement failed for %s. Retaining checkpoint and artifacts.",
+                    ctx.queue_id,
+                    exc_info=True,
+                )
+                return False
+            if queue_saved is False or batches_saved is False:
+                LOGS.critical(
+                    "[pipeline] Queue retirement incomplete for %s. Retaining checkpoint and artifacts.",
+                    ctx.queue_id,
+                )
+                return False
+            retirement_pending = False
+            return True
 
         try:
             sut = time.time()
@@ -834,12 +879,7 @@ class UploadPipelineManager:
                         min_interval=0.0,
                         priority=tg_gate.PRIORITY_P1_IMPORTANT,
                     )
-                async with queue_lock:
-                    _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
-                _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
-                await _tc.save2db()
-                await _tc.save2db("batches")
-                _tc.s_remove(ctx.thumb_path, ctx.out)
+                await retire_job()
                 return
 
             up = tg_result.message if tg_result and tg_result.success else None
@@ -927,7 +967,6 @@ class UploadPipelineManager:
                     await _tc.save2db("batches")
                     return
 
-                _tc.s_remove(ctx.thumb_path, ctx.out)
                 LOGS.error(f"[pipeline] ALL UPLOADS FAILED | {err_detail}")
                 _tc._record_failed_job(
                     ctx.queue_id,
@@ -958,12 +997,8 @@ class UploadPipelineManager:
                         )
                 except Exception:
                     pass
-                async with queue_lock:
-                    _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
-                _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
-                await _tc.save2db()
-                await _tc.save2db("batches")
-                await self._maybe_send_quiet_followups(ctx, _tc)
+                if await retire_job():
+                    await self._maybe_send_quiet_followups(ctx, _tc)
                 return
 
             if ctx.msg_p:
@@ -1554,30 +1589,17 @@ class UploadPipelineManager:
                 except Exception:
                     pass
 
-            async with queue_lock:
-                _tc._job_attempts.pop(ctx.queue_id, None)
-                _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
-            if ctx.queue_id is not None:
-                try:
-                    clear_checkpoint(ctx.queue_id)
-                except Exception:
-                    pass
-            _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
-            await _tc.save2db()
-            await _tc.save2db("batches")
-            try:
-                _tc.s_remove(ctx.thumb_path, ctx.out)
-            except Exception as cln_exc:
-                LOGS.debug(f"[pipeline] Post-complete cleanup warning: {cln_exc}")
-            await self._maybe_send_quiet_followups(ctx, _tc)
+            if await retire_job():
+                await self._maybe_send_quiet_followups(ctx, _tc)
 
         except asyncio.CancelledError:
             # SIGTERM / shutdown cancellation: preserve out, dl_to_clean, _bot.queue entry,
             # and .job_journal.json ENCODED checkpoint so the job resumes directly at upload on reboot!
-            # When cancel_all() (preserve_checkpoints=False) or a job already popped from queue
-            # is cancelled during final cleanup, skip checkpoint preservation.
+            # A job removed from memory can still exist in the durable queue while saves are pending.
             _still_queued = ctx.queue_id is not None and ctx.queue_id in _tc.get_queue()
-            preserve_for_retry = bool(self._preserve_checkpoints_on_cancel) and _still_queued
+            preserve_for_retry = retirement_pending or (
+                bool(self._preserve_checkpoints_on_cancel) and _still_queued
+            )
             cancelled_by_shutdown = True
             if preserve_for_retry:
                 LOGS.info(
@@ -1592,7 +1614,7 @@ class UploadPipelineManager:
             if forward_task and not forward_task.done():
                 forward_task.cancel()
             _tc.s_remove(ctx.thumb_path)
-            if preserve_for_retry:
+            if preserve_for_retry and _still_queued:
                 self._ensure_checkpoint_preserved(ctx)
             raise
 
@@ -1611,8 +1633,6 @@ class UploadPipelineManager:
                     f"[pipeline] Preserving Stage 3 job {ctx.queue_id} & ENCODED checkpoint after error: {exc}"
                 )
             else:
-                _tc._job_attempts.pop(ctx.queue_id, None)
-                _tc.s_remove(ctx.thumb_path, ctx.out)
                 _tc._record_failed_job(
                     ctx.queue_id,
                     ctx.name,
@@ -1621,11 +1641,7 @@ class UploadPipelineManager:
                     err_type=type(exc).__name__,
                 )
                 _tc._record_quiet_job_outcome(ok=False)
-                async with queue_lock:
-                    _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
-                _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
-                await _tc.save2db()
-                await _tc.save2db("batches")
+                await retire_job()
 
         finally:
             if forward_task is not None:
@@ -1647,7 +1663,7 @@ class UploadPipelineManager:
                         pass
 
             self._cleanup_cancel_markers(ctx)
-            if not preserve_for_retry:
+            if not preserve_for_retry and not retirement_pending:
                 try:
                     _tc.s_remove(ctx.thumb_path, ctx.out)
                 except Exception:

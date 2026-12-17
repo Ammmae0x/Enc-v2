@@ -913,9 +913,6 @@ async def preset_tools_callback(client, query):
 async def stall_watchdog_callback(client, query):
     """Handle `stl_r_`, `stl_s_`, `stl_w_` stalled-encode watchdog actions."""
     user_id, chat_id, msg_id, data = extract_callback_identity(query)
-    if not user_is_allowed(user_id):
-        return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
-
     parts = str(data or "").split("_", 2)
     if len(parts) < 3 or parts[1] not in ("r", "s", "w"):
         return await safe_callback_answer(query, "Unknown watchdog action.", show_alert=True)
@@ -926,7 +923,14 @@ async def stall_watchdog_callback(client, query):
     else:
         tok, req_nonce = tok_raw, None
 
-    _, _, enc = _resolve_encoder_job(chat_id, msg_id, token=tok)
+    _, req_info, enc = _resolve_encoder_job(chat_id, msg_id, token=tok)
+    job_sender_id = getattr(enc, "user_id", None)
+    if job_sender_id is None and req_info:
+        job_sender_id = req_info[3]
+    if not (user_is_owner(user_id) or _same_user(user_id, job_sender_id)):
+        return await safe_callback_answer(
+            query, "Only the owner or job submitter can control this encode.", show_alert=True
+        )
     if enc is None or getattr(enc, "process", None) is None or enc.process.returncode is not None:
         await safe_callback_answer(query, "Encode process already finished.", show_alert=True)
         await edit_message(

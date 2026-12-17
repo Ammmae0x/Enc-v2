@@ -491,7 +491,10 @@ def clean_filename(
     if not s:
         s = re.sub(r"\s{2,}", " ", orig_stem.replace("_", " ")).strip() or "video"
 
-    return f"{s}{ext}" if (keep_ext and ext) else s
+    from bot.utils.ani_utils import _extract_multipart_token, _preserve_multipart_token
+
+    cleaned = f"{s}{ext}" if (keep_ext and ext) else s
+    return _preserve_multipart_token(cleaned, _extract_multipart_token(raw))
 
 
 # ======================================================================

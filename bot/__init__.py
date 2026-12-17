@@ -32,6 +32,8 @@ import math  # noqa: F401
 import os
 
 os.environ.setdefault("WZGRAM_MEDIA_SESSION_IDLE_TIMEOUT", "3600")
+os.environ.setdefault("WZGRAM_UPLOAD_POOL_BOT", "3")
+os.environ.setdefault("WZGRAM_UPLOAD_RATE_BOT", "16")
 import random  # noqa: F401
 import re  # noqa: F401
 import shlex  # noqa: F401

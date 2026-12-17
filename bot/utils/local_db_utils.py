@@ -53,17 +53,19 @@ def is_local_thumb_deleted(path: str | None = None) -> bool:
         return False
 
 
-def clear_local_thumb_deleted(path: str | None = None) -> None:
+def clear_local_thumb_deleted(path: str | None = None) -> bool:
     """Remove local thumbnail deletion sentinel marker when a custom thumbnail is saved/restored."""
     target = local_tdb if path is None else path
     if not target:
-        return
+        return True
     with _get_file_lock(target):
         if os.path.exists(target):
             try:
                 os.remove(target)
             except OSError as exc:
                 LOGS.warning(f"[local_db] Failed clearing {target}: {exc}")
+                return False
+    return True
 
 
 def restore_thumb_from_payload(payload, thumb_path: str = "thumb.jpg") -> bool:
@@ -119,11 +121,11 @@ def _get_file_lock(filepath: str) -> threading.Lock:
         return lock
 
 
-def _atomic_pickle_dump(obj, filepath):
-    payload = pickle.dumps(obj)
+def _atomic_pickle_dump(obj, filepath) -> bool:
     tmp_path = f"{filepath}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
     with _get_file_lock(filepath):
         try:
+            payload = pickle.dumps(obj)
             with open(tmp_path, "wb") as file:
                 file.write(payload)
                 file.flush()
@@ -136,6 +138,8 @@ def _atomic_pickle_dump(obj, filepath):
                     os.remove(tmp_path)
                 except OSError:
                     pass
+            return False
+    return True
 
 
 def load_local_db():
@@ -228,30 +232,36 @@ def load_local_db():
                 LOGS.warning(f"[local_db] Failed removing deleted thumb {thumb}: {e}")
 
 
-def save2db_lcl(db=None, data=None, meta_data=None):
+def save2db_lcl(db=None, data=None, meta_data=None) -> bool:
+    writes = []
     if db is None:
-        _atomic_pickle_dump(dict(_bot.queue), local_qdb)
-        _atomic_pickle_dump(dict(_bot.batch_queue), local_qdb2)
+        writes.append(_atomic_pickle_dump(dict(_bot.queue), local_qdb))
+        writes.append(_atomic_pickle_dump(dict(_bot.batch_queue), local_qdb2))
         meta_to_dump = meta_data if meta_data is not None else dict(_bot.queue_meta)
         if meta_to_dump or file_exists(local_qmdb):
-            _atomic_pickle_dump(meta_to_dump, local_qmdb)
+            writes.append(_atomic_pickle_dump(meta_to_dump, local_qmdb))
     elif db == "batches":
-        _atomic_pickle_dump(data if data is not None else dict(_bot.batch_queue), local_qdb2)
+        writes.append(_atomic_pickle_dump(data if data is not None else dict(_bot.batch_queue), local_qdb2))
     elif db == "queue_meta":
-        _atomic_pickle_dump(data if data is not None else dict(_bot.queue_meta), local_qmdb)
+        writes.append(_atomic_pickle_dump(data if data is not None else dict(_bot.queue_meta), local_qmdb))
     else:
-        _atomic_pickle_dump(data if data is not None else dict(_bot.queue), local_qdb)
+        writes.append(_atomic_pickle_dump(data if data is not None else dict(_bot.queue), local_qdb))
         meta_to_dump = meta_data if meta_data is not None else dict(_bot.queue_meta)
         if meta_to_dump or file_exists(local_qmdb):
-            _atomic_pickle_dump(meta_to_dump, local_qmdb)
+            writes.append(_atomic_pickle_dump(meta_to_dump, local_qmdb))
+    if not all(writes):
+        LOGS.error("[local_db] Persistence write incomplete for %s", db or "queue and batches")
+        return False
+    return True
 
 
-def save2db_lcl2(db, data=None):
+def save2db_lcl2(db, data=None) -> bool:
+    ok = True
     if db is None:
         users = data if data is not None else list(_bot.temp_users)
-        _atomic_pickle_dump(list_to_str(users), local_udb)
+        ok = _atomic_pickle_dump(list_to_str(users), local_udb)
     elif db == "rss":
-        _atomic_pickle_dump(data if data is not None else dict(_bot.rss_dict), local_rdb)
+        ok = _atomic_pickle_dump(data if data is not None else dict(_bot.rss_dict), local_rdb)
     elif db == "cus_rename":
         if is_deleted_override_sentinel(data):
             val = dict(DELETED_OVERRIDE_SENTINEL)
@@ -259,11 +269,14 @@ def save2db_lcl2(db, data=None):
             val = dict(DELETED_OVERRIDE_SENTINEL)
         else:
             val = data if data is not None else _bot.custom_rename
-        _atomic_pickle_dump(val, local_cdb)
+        ok = _atomic_pickle_dump(val, local_cdb)
     elif db == "history":
-        _atomic_pickle_dump(data if data is not None else dict(_bot.encode_history), local_hdb)
+        ok = _atomic_pickle_dump(data if data is not None else dict(_bot.encode_history), local_hdb)
     elif db == "thumb":
         if is_deleted_override_sentinel(data) or data is None:
-            _atomic_pickle_dump(dict(DELETED_OVERRIDE_SENTINEL), local_tdb)
+            ok = _atomic_pickle_dump(dict(DELETED_OVERRIDE_SENTINEL), local_tdb)
         else:
-            clear_local_thumb_deleted()
+            ok = clear_local_thumb_deleted()
+    if not ok:
+        LOGS.error("[local_db] Persistence write incomplete for %s", db or "temporary users")
+    return ok

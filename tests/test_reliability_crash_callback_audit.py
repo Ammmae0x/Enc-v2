@@ -160,7 +160,7 @@ async def test_r1_03_force_kill_sends_sigkill_on_cancelled_error_and_abort_unawa
 
 
 @pytest.mark.asyncio
-async def test_r1_04_pipeline_cancel_after_skip_does_not_preserve_checkpoint(tmp_path):
+async def test_r1_04_pipeline_cancel_after_persist_does_not_preserve_checkpoint(tmp_path):
     from bot.workers.auto import pipeline as pipe_mod, transcode as tc_mod
 
     out_f = tmp_path / "done.mkv"
@@ -185,6 +185,7 @@ async def test_r1_04_pipeline_cancel_after_skip_does_not_preserve_checkpoint(tmp
     )
 
     orig_q = dict(_bot.queue)
+    save = AsyncMock(return_value=True)
     try:
         _bot.queue.clear()
         _bot.queue[qid] = ("src.mkv", (1, None), (None, None, ("tg", "None"), None, (True, None)))
@@ -201,7 +202,8 @@ async def test_r1_04_pipeline_cancel_after_skip_does_not_preserve_checkpoint(tmp
             patch.object(tc_mod, "upload_to_all", side_effect=_upload_all),
             patch("bot.utils.media_profile.probe_media_profile", AsyncMock(return_value={})),
             patch.object(tc_mod, "record_encode_history"),
-            patch.object(tc_mod, "save2db", AsyncMock(side_effect=asyncio.CancelledError())),
+            patch.object(tc_mod, "save2db", save),
+            patch.object(mgr, "_maybe_send_quiet_followups", AsyncMock(side_effect=asyncio.CancelledError())),
             patch.object(tc_mod, "mark_file_as_done"),
             patch("bot.utils.journal_utils.clear_checkpoint") as m_clr,
             patch("bot.utils.track_utils.clear_job_map_override"),
@@ -211,8 +213,9 @@ async def test_r1_04_pipeline_cancel_after_skip_does_not_preserve_checkpoint(tmp
             with pytest.raises(asyncio.CancelledError):
                 await mgr._process_job(ctx)
 
-        # Since skip() already popped qid before save2db() raised CancelledError:
+        # Once both stores are committed, cancelling follow-ups can release the artifacts.
         assert qid not in _bot.queue
+        assert [entry.args for entry in save.await_args_list] == [(), ("batches",)]
         m_preserve.assert_not_called()
         m_clr.assert_called_with(qid)
         m_clean_src.assert_awaited_once()

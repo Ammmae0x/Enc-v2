@@ -2126,6 +2126,16 @@ async def execute_encode_with_fallback(
 
 
 async def thing():
+    from bot.workers.auto.pipeline import (
+        PipelineShuttingDownError,
+        UploadJobContext,
+        is_pipeline_overlap_enabled,
+        isolate_thumb_for_upload,
+        upload_pipeline,
+    )
+
+    post_encode_stages = ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
+    lookup_error = False
     download = None
     download_ready = False
     download_unregistered = False
@@ -2197,10 +2207,13 @@ async def thing():
             ejob.busy = True
         param_file = ejob.pending()
         sender_id, message = u_msg
-        if not message:
-            if source_msg_id is None:
-                message = None
-            else:
+        is_batch = m[1].lower() == "batch."
+        direct_telegram = not einfo.uri and not is_batch and not einfo.qbit
+        can_lookup_source = chat_id is not None and source_msg_id is not None
+        if not message or (
+            direct_telegram and (getattr(message, "empty", False) is True or not getattr(message, "media", None))
+        ):
+            if can_lookup_source:
                 try:
                     message = await tg_gate.execute(
                         pyro.get_messages,
@@ -2211,28 +2224,28 @@ async def thing():
                         raise_on_flood=False,
                     )
                 except Exception:
-                    message = None
+                    lookup_error = True
         else:
             try:
                 message._client = pyro
             except Exception:
                 pass
 
-        # If this is a direct Telegram media job (not URI/torrent and not qbit batch),
-        # verify that the source message exists and contains media.
-        is_batch = (m[1].lower() == "batch.")
-        if not einfo.uri and not is_batch and not einfo.qbit:
-            if not message or getattr(message, "empty", False) is True or not getattr(message, "media", None):
-                LOGS.error(
-                    f"[thing] Source Telegram media message is missing, deleted, or empty | "
-                    f"queue_id={queue_id} | chat_id={chat_id} | msg_id={msg_id}"
-                )
-                skip(queue_id, force=True)
-                mark_file_as_done(einfo.select, queue_id)
-                await save2db()
-                await save2db("batches")
-                await asyncio.sleep(2)
-                return
+        # The gate can return None when it suppresses FloodWait. Telegram returns
+        # a Message with empty=True for a confirmed missing message.
+        if direct_telegram and can_lookup_source and (lookup_error or message is None):
+            lookup_error = True
+            keep_journal_ckpt = keep_job_map = True
+            ejob.reset(force=True)
+            LOGS.warning(
+                "[thing] Transient Telegram lookup failure for queue_id=%s; preserving job in queue",
+                queue_id,
+            )
+            await asyncio.sleep(5)
+            return
+        source_missing = direct_telegram and (
+            getattr(message, "empty", False) is True or not getattr(message, "media", None)
+        )
 
         # Batches shenanigans
         if is_batch:
@@ -2248,37 +2261,100 @@ async def thing():
                 await asyncio.sleep(2)
                 return
 
-        # Stage 3 disk safety check: wait for background upload worker to free space before Stage 2 consumes disk
-        from bot.workers.auto.pipeline import (
-            PipelineShuttingDownError,
-            UploadJobContext,
-            is_pipeline_overlap_enabled,
-            isolate_thumb_for_upload,
-            upload_pipeline,
+        try:
+            from bot.utils.journal_utils import (
+                clear_checkpoint as _clear_ckpt_early,
+                get_completed_passes,
+                load_valid_checkpoint,
+                make_template_hash,
+                record_checkpoint,
+            )
+
+            _completed_passes = get_completed_passes(
+                queue_id,
+                batch_select=einfo.select,
+                source_name=name,
+            )
+            if _completed_passes:
+                while param_file and _compute_pass_index(ejob) in _completed_passes:
+                    ejob.done()
+                    param_file = ejob.pending()
+                if not param_file:
+                    LOGS.info(f"[thing] All passes already completed in journal for queue_id={queue_id}; finalizing.")
+                    skip(queue_id, force=True)
+                    _clear_ckpt_early(queue_id)
+                    mark_file_as_done(einfo.select, queue_id)
+                    await save2db()
+                    await save2db("batches")
+                    return
+            _pass_idx = _compute_pass_index(ejob)
+            _ckpt = load_valid_checkpoint(
+                queue_id,
+                pass_index=_pass_idx,
+                batch_select=einfo.select,
+                source_name=name,
+            )
+        except Exception:
+            _pass_idx = _compute_pass_index(ejob)
+            _ckpt = None
+
+        checkpoint_has_output = bool(
+            _ckpt
+            and _ckpt.get("stage") in post_encode_stages
+            and file_exists(_ckpt.get("out_path"))
         )
+        resume_without_message = source_missing and checkpoint_has_output
+        if source_missing:
+            if not resume_without_message:
+                LOGS.error(
+                    "[thing] Source Telegram media message is missing, deleted, or empty | queue_id=%s",
+                    queue_id,
+                )
+                skip(queue_id, force=True)
+                mark_file_as_done(einfo.select, queue_id)
+                await save2db()
+                await save2db("batches")
+                await asyncio.sleep(2)
+                return
+            message = None
 
         min_free_gb = float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
+        gib = 1024 ** 3
+        incoming_bytes = 0
+        if min_free_gb > 0 and not (_ckpt and (_ckpt.get("dl_path") or checkpoint_has_output)):
+            for media in (getattr(message, "video", None), getattr(message, "document", None)):
+                size = getattr(media, "file_size", None)
+                if type(size) is int and size > 0:
+                    incoming_bytes = size
+                    break
+        # Reserve the input plus modest output headroom. Existing Stage 3 files are
+        # already reflected in free space, so count only future split scratch.
+        required_gb = min_free_gb + (incoming_bytes + min(incoming_bytes // 4, gib)) / gib
         if min_free_gb > 0 and upload_pipeline.is_active:
+            scratch_gb = upload_pipeline.estimated_split_scratch_bytes() / gib
             await upload_pipeline.ensure_disk_headroom(
-                extra_gb=1.5,
-                min_free_gb=min_free_gb,
+                extra_gb=max(1.5, scratch_gb),
+                min_free_gb=required_gb,
                 disk_status_fn=get_disk_guard_status,
             )
+            if incoming_bytes:
+                required_gb += upload_pipeline.estimated_split_scratch_bytes() / gib
 
         # Pre-download disk-space guard (keeps job safely queued & pauses bot cleanly)
         if min_free_gb > 0:
             try:
-                d_guard = await check_disk_guard_fast(get_disk_guard_status, min_free_gb=min_free_gb)
-                if not d_guard["ok"]:
+                d_guard = await check_disk_guard_fast(get_disk_guard_status, min_free_gb=required_gb)
+                if not d_guard["ok"] or d_guard["free_gb"] < required_gb:
                     LOGS.critical(
-                        f"[thing] Disk-Space Guard triggered: free={d_guard['free_gb']:.2f} GB < "
-                        f"min={min_free_gb:.2f} GB. Pausing bot and preserving job {queue_id}."
+                        f"[thing] Disk-Space Guard triggered: free={d_guard['free_gb']:.2f} GiB < "
+                        f"required={required_gb:.2f} GiB. Pausing bot and preserving job {queue_id}."
                     )
-                    keep_ejob_state = False
+                    keep_journal_ckpt = _ckpt is not None
+                    keep_job_map = True
                     alert_html = (
                         f"🚨 <b>Low Disk Space Guard Triggered!</b>\n"
-                        f"Free space: <code>{d_guard['free_gb']:.2f} GB</code> "
-                        f"(minimum required: <code>{min_free_gb:.2f} GB</code>)\n\n"
+                        f"Free space: <code>{d_guard['free_gb']:.2f} GiB</code> "
+                        f"(minimum required: <code>{required_gb:.2f} GiB</code>)\n\n"
                         f"Job <code>{html_escape(name)}</code> was preserved in the queue and bot encoding is paused.\n"
                         f"Use <code>/disk</code> to clean workspace space, then run <code>/pause off</code>."
                     )
@@ -2381,43 +2457,6 @@ async def thing():
                 op = None
 
         try:
-            from bot.utils.journal_utils import (
-                clear_checkpoint as _clear_ckpt_early,
-                get_completed_passes,
-                load_valid_checkpoint,
-                make_template_hash,
-                record_checkpoint,
-            )
-
-            _completed_passes = get_completed_passes(
-                queue_id,
-                batch_select=einfo.select,
-                source_name=name,
-            )
-            if _completed_passes:
-                while param_file and _compute_pass_index(ejob) in _completed_passes:
-                    ejob.done()
-                    param_file = ejob.pending()
-                if not param_file:
-                    LOGS.info(f"[thing] All passes already completed in journal for queue_id={queue_id}; finalizing.")
-                    skip(queue_id, force=True)
-                    _clear_ckpt_early(queue_id)
-                    mark_file_as_done(einfo.select, queue_id)
-                    await save2db()
-                    await save2db("batches")
-                    return
-            _pass_idx = _compute_pass_index(ejob)
-            _ckpt = load_valid_checkpoint(
-                queue_id,
-                pass_index=_pass_idx,
-                batch_select=einfo.select,
-                source_name=name,
-            )
-        except Exception:
-            _pass_idx = _compute_pass_index(ejob)
-            _ckpt = None
-
-        try:
             dl = safe_join_under("downloads", name)
             if upload_pipeline.is_active and dl:
                 await upload_pipeline.wait_if_path_conflicts(dl)
@@ -2427,12 +2466,11 @@ async def thing():
                     if m[1].split()[0].lower() == "select.":
                         einfo.select = int(m[1].split()[1])
 
-            _POST_ENC_RESUME_STAGES = ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
             _ckpt_stage = str((_ckpt or {}).get("stage") or "").upper()
             _ckpt_has_dl = bool(_ckpt and _ckpt.get("dl_path") and file_exists(_ckpt["dl_path"]))
             _ckpt_has_out = bool(
                 _ckpt
-                and _ckpt_stage in _POST_ENC_RESUME_STAGES
+                and _ckpt_stage in post_encode_stages
                 and _ckpt.get("out_path")
                 and file_exists(_ckpt["out_path"])
             )
@@ -2441,11 +2479,11 @@ async def thing():
                     dl = _ckpt["dl_path"]
                 resumed_stage = _ckpt.get("stage")
                 resumed_out_path = (
-                    _ckpt.get("out_path") if _ckpt_stage in _POST_ENC_RESUME_STAGES else None
+                    _ckpt.get("out_path") if _ckpt_stage in post_encode_stages else None
                 )
                 _ckpt_uploaded_targets = (
                     {str(t).lower() for t in (_ckpt.get("uploaded_targets") or []) if t}
-                    if _ckpt_stage in _POST_ENC_RESUME_STAGES
+                    if _ckpt_stage in post_encode_stages
                     else set()
                 )
                 _prev_dl = getattr(ejob, "prev_dl_client", None)
@@ -2637,8 +2675,9 @@ async def thing():
                         f"[night_preset] Active window ({_night_win}); using preset={_night_pre}"
                     )
         _tpl_hash = make_template_hash(nani)
-        _POST_ENC_STAGES = ("ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
-        if resumed_stage in _POST_ENC_STAGES:
+        if resume_without_message:
+            _tpl_hash = _ckpt.get("template_hash") or _tpl_hash
+        elif resumed_stage in post_encode_stages:
             _recheck = load_valid_checkpoint(
                 queue_id,
                 pass_index=_pass_idx,
@@ -2646,7 +2685,7 @@ async def thing():
                 batch_select=einfo.select,
                 source_name=name,
             )
-            if _recheck and _recheck.get("stage") in _POST_ENC_STAGES and _recheck.get("out_path") and file_exists(_recheck["out_path"]):
+            if _recheck and _recheck.get("stage") in post_encode_stages and _recheck.get("out_path") and file_exists(_recheck["out_path"]):
                 resumed_stage = _recheck["stage"]
                 resumed_out_path = _recheck["out_path"]
                 _ckpt_uploaded_targets = {
@@ -2718,7 +2757,7 @@ async def thing():
         einfo._current = name
 
         _resumed_post_encode_no_dl = bool(
-            resumed_stage in _POST_ENC_STAGES
+            resumed_stage in post_encode_stages
             and resumed_out_path
             and file_exists(resumed_out_path)
             and (not dl or not file_exists(dl))
@@ -2809,7 +2848,7 @@ async def thing():
             src_meta=_src_meta,
             input_duration=float(input_duration or 0.0),
         )
-        if _ar_applied and param_file == ffmpeg_file and "preset" in _ar_applied:
+        if not resume_without_message and _ar_applied and param_file == ffmpeg_file and "preset" in _ar_applied:
             _pp_pre_name, _pp_pre_cmd = resolve_job_preset_command(queue_id)
             if _pp_pre_cmd and _pp_pre_cmd != nani:
                 nani = _pp_pre_cmd
@@ -2838,7 +2877,7 @@ async def thing():
                 ffmpeg_tmpl, _ep_meta, _file_meta = await another(
                     nani, title, epi, sn, metadata_name, dl, keep_placeholders=True
                 )
-                if resumed_stage in _POST_ENC_STAGES:
+                if resumed_stage in post_encode_stages:
                     _recheck = load_valid_checkpoint(
                         queue_id,
                         pass_index=_pass_idx,
@@ -2848,7 +2887,7 @@ async def thing():
                     )
                     if (
                         _recheck
-                        and _recheck.get("stage") in _POST_ENC_STAGES
+                        and _recheck.get("stage") in post_encode_stages
                         and _recheck.get("out_path")
                         and file_exists(_recheck["out_path"])
                     ):
@@ -2876,7 +2915,7 @@ async def thing():
             else ""
         )
 
-        if resumed_stage in _POST_ENC_STAGES and resumed_out_path and file_exists(resumed_out_path):
+        if resumed_stage in post_encode_stages and resumed_out_path and file_exists(resumed_out_path):
             out = resumed_out_path
             file_name = path_split(out)[1]
             einfo.current = file_name
@@ -5164,6 +5203,7 @@ async def thing():
             ejob.reset(force=True)
         if (
             not handed_off_to_pipeline
+            and not lookup_error
             and queue_id is not None
             and not getattr(_bot, "shutting_down", False)
         ):

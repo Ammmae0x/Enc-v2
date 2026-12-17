@@ -305,7 +305,7 @@ def clear_queue_undo_snapshot() -> None:
     _COMPLETED_QIDS.clear()
 
 
-def register_qfilter_token(expr: str, user_id: Any) -> str:
+def register_qfilter_token(expr: str, user_id: Any, *, reviewed_ids=None) -> str:
     """Register compact token for `/qfilter` inline Promote/Remove buttons."""
     now = time.time()
     for k in list(_QFILTER_TOKENS.keys()):
@@ -313,16 +313,67 @@ def register_qfilter_token(expr: str, user_id: Any) -> str:
             _QFILTER_TOKENS.pop(k, None)
     tok = secrets.token_hex(4)
     _QFILTER_TOKENS[tok] = {"expr": str(expr), "user_id": user_id, "ts": now}
+    if reviewed_ids is not None:
+        _QFILTER_TOKENS[tok].update(ids=frozenset(reviewed_ids), ttl=600.0)
     while len(_QFILTER_TOKENS) > _QFILTER_TOKEN_CAP:
         _QFILTER_TOKENS.popitem(last=False)
     return tok
 
 
-def resolve_qfilter_token(tok: str) -> Optional[dict[str, Any]]:
+def resolve_qfilter_token(tok: str, *, consume: bool = False) -> Optional[dict[str, Any]]:
     entry = _QFILTER_TOKENS.get(str(tok or "").strip())
     if not entry:
         return None
-    if (time.time() - float(entry.get("ts", 0.0))) > _QFILTER_TOKEN_TTL:
+    if (time.time() - float(entry.get("ts", 0.0))) > entry.get("ttl", _QFILTER_TOKEN_TTL):
         _QFILTER_TOKENS.pop(str(tok or "").strip(), None)
         return None
+    if consume:
+        _QFILTER_TOKENS.pop(tok, None)
     return dict(entry)
+
+
+QUEUE_VIEWS_FILE = ".queue_views.json"
+_VIEW_NAME = re.compile(r"[a-z0-9_-]{1,24}")
+
+
+def list_queue_views() -> dict[str, str]:
+    import json
+    from pathlib import Path
+
+    try:
+        raw = json.loads(Path(QUEUE_VIEWS_FILE).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(raw, dict):
+        raise TypeError("Invalid saved view store")
+    return {k: v for k, v in raw.items() if _VIEW_NAME.fullmatch(k) and isinstance(v, str)}
+
+
+def save_queue_view(name: str, expr: str) -> None:
+    import json
+
+    from bot.utils.bot_utils import atomic_write_text
+
+    if not _VIEW_NAME.fullmatch(name):
+        raise ValueError("Use 1–24 lowercase letters, digits, underscores or hyphens.")
+    if not expr.strip() or len(expr) > 512:
+        raise ValueError("Use a filter of 1–512 characters.")
+    parse_queue_filter(expr)
+    views = list_queue_views()
+    if name not in views and len(views) >= 20:
+        raise ValueError("At most 20 views can be saved.")
+    views[name] = expr
+    atomic_write_text(QUEUE_VIEWS_FILE, json.dumps(views, ensure_ascii=False))
+
+
+def delete_queue_view(name: str) -> bool:
+    import json
+
+    from bot.utils.bot_utils import atomic_write_text
+
+    views = list_queue_views()
+    if name not in views:
+        return False
+    del views[name]
+    atomic_write_text(QUEUE_VIEWS_FILE, json.dumps(views, ensure_ascii=False))
+    return True

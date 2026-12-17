@@ -466,6 +466,14 @@ def render_health_card() -> tuple[str, list[list[Any]]]:
     )
     pf = snap["prefetch"]
     pf_txt = f"{pf['ready']} ready / {pf['inflight']} dl"
+    from bot.workers.auto.transcode import retry_deadlines, retry_eligible_at
+
+    now = time.time()
+    deadlines = retry_deadlines(now=now)
+    deferred = [retry_eligible_at(qid, deadlines) - now for qid in _bot.queue.copy()]
+    waiting = [delay for delay in deferred if delay > 0]
+    if waiting:
+        lines.append(f"• <b>Deferred:</b> {len(waiting)} · Next eligible in {max(1, int(min(waiting)))}s")
     lines.append(f"• <b>📋 Queue:</b> <code>{html_escape(q_txt)}</code> | <b>Prefetch:</b> <code>{pf_txt}</code>")
 
     win = snap["window"]
@@ -499,3 +507,37 @@ def render_health_card() -> tuple[str, list[list[Any]]]:
 
     buttons = [[ui_button("🔄 Refresh Health", data="hlth_ref", style="primary")]]
     return "\n".join(lines), buttons
+
+
+def current_queue_runway(throughput_stats=None, *, now=None) -> dict:
+    from bot.utils.history_utils import compute_queue_runway
+    from bot.utils.tg_gate import tg_gate
+    from bot.workers.auto.transcode import retry_deadlines, retry_eligible_at
+
+    deadlines = retry_deadlines()
+    rows = [
+        dict(_bot.queue_meta.get(qid) or {}, eligible_at=retry_eligible_at(qid, deadlines))
+        for qid, job in _bot.queue.copy().items() if not job[2][4][1]
+    ]
+    if throughput_stats is None:
+        throughput_stats = tg_gate.media_gate.get_status().get("throughput", {})
+    return compute_queue_runway(
+        rows, throughput_stats=throughput_stats, history_entries=_bot.encode_history.get("records", []),
+        window_cfg=getattr(_bot, "encode_window", None), now=now,
+        overlap=bool(getattr(_bot, "pipeline_overlap", conf.PIPELINE_OVERLAP)),
+    )
+
+
+def render_queue_runway() -> str:
+    result = current_queue_runway()
+    window = getattr(_bot, "encode_window", None)
+    hours = html_escape(f"{window['start']}–{window['end']}") if window else "Always open"
+    rows = [
+        f"• {h}h · {result[f'typical_{h}h']} typical / {result[f'pessimistic_{h}h']} pessimistic"
+        for h in (12, 24, 48)
+    ]
+    return "\n".join([
+        "<b>48-hour queue runway</b>", *rows, f"Window · {hours}",
+        f"Limiting stage · {result['bottleneck_stage']} ({result['bottleneck_share_pct']}%)",
+        f"Sample coverage · {result['sample_coverage']}",
+    ])

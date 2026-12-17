@@ -2,6 +2,7 @@ import copy
 import gc
 import hashlib
 import json
+import random
 import os
 from os.path import split as path_split
 from os.path import splitext as split_ext
@@ -1221,6 +1222,8 @@ def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, boo
             "timed out",
             "floodwait",
             "connection reset",
+            "connectionerror",
+            "file_reference_expired",
             "broken pipe",
             "temporarily",
             "network",
@@ -1783,6 +1786,105 @@ async def _maybe_send_quiet_milestone_digest(
         return False
 
 
+_scope_cooldowns: dict[str, float] = {}
+_scope_reentry: dict[str, float] = {}
+
+
+def _retry_record(meta) -> dict:
+    retry = meta.get("retry") if isinstance(meta, dict) else None
+    return retry if isinstance(retry, dict) else {}
+
+
+def _retry_number(value) -> float:
+    return float(value) if type(value) in (int, float) else 0.0
+
+
+def retry_attempts(qid) -> int:
+    retry = _retry_record(_bot.queue_meta.get(qid))
+    attempts = retry.get("attempts")
+    return max(_job_attempts.get(qid, 0), attempts if type(attempts) is int else 0)
+
+
+def retry_deadlines(*, now=None, include_reentry=True) -> dict[str, float]:
+    now = time.time() if now is None else now
+    deadlines = {key: deadline for key, deadline in _scope_cooldowns.copy().items() if deadline + 1800 > now}
+    for meta in _bot.queue_meta.copy().values():
+        retry = _retry_record(meta)
+        scope = retry.get("scope")
+        if isinstance(scope, str) and scope != "job":
+            deadline = _retry_number(retry.get("scope_until", retry.get("eligible_at")))
+            deadlines[scope] = max(deadline, deadlines.get(scope, 0))
+    if include_reentry:
+        for scope, deadline in _scope_reentry.copy().items():
+            if deadline > now:
+                deadlines[scope] = max(deadline, deadlines.get(scope, 0))
+    return deadlines
+
+
+def _job_failure_scopes(qid):
+    meta = _bot.queue_meta.get(qid) or {}
+    scopes = {f"source_chat:{qid[0]}"} if isinstance(qid, tuple) and qid else set()
+    if isinstance(meta, dict) and meta.get("dc_id") is not None:
+        scopes.add(f"dc:{meta['dc_id']}")
+    if isinstance(meta, dict):
+        scopes.update(f"dest:{target}" for target in (meta.get("upload_targets") or ()))
+    scope = _retry_record(meta).get("scope")
+    if isinstance(scope, str) and scope != "job":
+        scopes.add(scope)
+    return scopes
+
+
+def retry_eligible_at(qid, deadlines=None) -> float:
+    if deadlines is None:
+        deadlines = retry_deadlines()
+    own = _retry_number(_retry_record(_bot.queue_meta.get(qid)).get("eligible_at"))
+    return max(own, max((deadlines.get(scope, 0) for scope in _job_failure_scopes(qid)), default=0.0))
+
+
+def get_next_retry_wake_seconds(queue) -> float | None:
+    now = time.time()
+    deadlines = retry_deadlines(now=now)
+    future = [retry_eligible_at(qid, deadlines) - now for qid in queue]
+    return min((delay for delay in future if delay > 0), default=None)
+
+
+def _stagger_retry_scope(qid, *, now=None):
+    now = time.time() if now is None else now
+    deadlines = retry_deadlines(now=now, include_reentry=False)
+    for scope in _job_failure_scopes(qid) & deadlines.keys():
+        if deadlines[scope] <= now < deadlines[scope] + 1800:
+            _scope_reentry[scope] = now + random.uniform(1, 3)
+
+
+def defer_retry(qid, reason: str, *, scope="job", now=None) -> bool:
+    if qid not in get_queue():
+        return False
+    attempts = retry_attempts(qid) + 1
+    if attempts >= MAX_JOB_RETRIES:
+        return False
+    now = time.time() if now is None else now
+    for mapping in (_scope_cooldowns, _scope_reentry):
+        for key, expiry in list(mapping.items()):
+            if expiry + 1800 < now:
+                del mapping[key]
+    deadline = now + min(1800, 60 * 2 ** min(attempts - 1, 4) * random.uniform(.85, 1.15))
+    if scope != "job":
+        deadline = max(deadline, _scope_cooldowns.get(scope, 0))
+        _scope_cooldowns[scope] = deadline
+    _bot.queue_meta.setdefault(qid, {})["retry"] = {
+        "eligible_at": deadline, "scope_until": deadline, "scope": scope,
+        "attempts": attempts, "last_reason": reason[:160],
+    }
+    _job_attempts[qid] = attempts
+    return True
+
+
+def upload_retry_scope(results) -> str:
+    targets = {getattr(r, "destination", None) for r in results if getattr(r, "retryable", False)}
+    targets.discard(None)
+    return f"dest:{targets.pop()}" if len(targets) == 1 else "job"
+
+
 def get_next_processable_job(queue, *, exclude_qids=None):
     """
     Inspects queue items in their existing FIFO order and returns the first
@@ -1804,8 +1906,10 @@ def get_next_processable_job(queue, *, exclude_qids=None):
         excluded.update(upload_pipeline.in_flight_qids)
     except Exception:
         pass
-    for q_id, q_val in list(queue.items()):
-        if q_id in excluded:
+    deadlines = retry_deadlines()
+    now = time.time()
+    for q_id, q_val in queue.items():
+        if q_id in excluded or retry_eligible_at(q_id, deadlines) > now:
             continue
         try:
             # Structure: [name, (sender_id, message), (v, f, m, n, (ani, uri))]
@@ -2186,6 +2290,8 @@ async def thing():
             return
         async with queue_lock:
             job = get_next_processable_job(queue)
+            if job[0] is not None:
+                _stagger_retry_scope(job[0])
         if not job or not job[0]:
             await asyncio.sleep(5)
             return
@@ -2215,13 +2321,12 @@ async def thing():
         ):
             if can_lookup_source:
                 try:
-                    message = await tg_gate.execute(
-                        pyro.get_messages,
-                        chat_id,
-                        source_msg_id,
-                        max_retries=2,
-                        max_wait=5.0,
-                        raise_on_flood=False,
+                    message = await asyncio.wait_for(
+                        tg_gate.execute(
+                            pyro.get_messages, chat_id, source_msg_id, max_retries=2,
+                            max_wait=5.0, raise_on_flood=False,
+                        ),
+                        timeout=15,
                     )
                 except Exception:
                     lookup_error = True
@@ -2241,8 +2346,16 @@ async def thing():
                 "[thing] Transient Telegram lookup failure for queue_id=%s; preserving job in queue",
                 queue_id,
             )
-            await asyncio.sleep(5)
+            reason = "Transient Telegram source lookup failure"
+            if not defer_retry(queue_id, reason, scope=f"source_chat:{chat_id}"):
+                _record_failed_job(queue_id, name, reason, job_val=job_val, err_type="TRANSIENT_NET")
+                skip(queue_id, force=True)
+            await save2db()
             return
+        if direct_telegram and message is not None:
+            dc_id = telegram_media_dc(message)
+            if dc_id is not None:
+                _bot.queue_meta.setdefault(queue_id, {})["dc_id"] = dc_id
         source_missing = direct_telegram and (
             getattr(message, "empty", False) is True or not getattr(message, "media", None)
         )
@@ -2317,6 +2430,39 @@ async def thing():
                 await asyncio.sleep(2)
                 return
             message = None
+
+        _variant_fp = None
+        if getattr(_bot, "reuse_exact_variant", conf.REUSE_EXACT_VARIANT):
+            nani, _job_preset_name, _pre_cmd = _resolve_encode_template(queue_id, param_file)
+            try:
+                _variant_fp = exact_variant_recipe(queue_id, job_val, nani, _job_preset_name, message)
+            except (TypeError, ValueError, OSError):
+                _variant_fp = None
+        if _variant_fp and not _ckpt:
+            from bot import bot_id
+            from bot.utils.history_utils import lookup_exact_variant_receipt
+            from bot.workers.uploaders.coordinator import deliver_cached_variant
+
+            media = getattr(message, "video", None) or getattr(message, "document", None)
+            receipt = lookup_exact_variant_receipt(media.file_unique_id, _variant_fp, bot_id=int(bot_id))
+            if receipt:
+                spoiler = (_bot.queue_meta.get(queue_id) or {}).get("spoiler")
+                if spoiler is None:
+                    spoiler = getattr(_bot, "spoiler_mode", conf.UVS)
+                delivered = await deliver_cached_variant(
+                    message, chat_id, receipt, sender_id=sender_id, spoiler=bool(spoiler),
+                )
+                if delivered:
+                    skip(queue_id, force=True)
+                    mark_file_as_done(einfo.select, queue_id)
+                    saved_queue = await save2db()
+                    saved_batches = await save2db("batches")
+                    if saved_queue is False or saved_batches is False:
+                        LOGS.critical("[thing] Could not persist cached delivery retirement for %s", queue_id)
+                    _bot.reused_variants = getattr(_bot, "reused_variants", 0) + 1
+                    LOGS.info("[thing] Reused variant for %s · avoided %s input bytes and %.1fs encoding",
+                              queue_id, receipt.get("saved_bytes", 0), float(receipt.get("encode_sec") or 0))
+                    return
 
         min_free_gb = float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
         gib = 1024 ** 3
@@ -2552,6 +2698,14 @@ async def thing():
                             pass
                 if not downloaded or download.is_cancelled:
                     if not download.is_cancelled:
+                        reason = getattr(download, "download_error", None) or "Download failed or empty file"
+                        if classify_failure_category(reason)[0] == "TRANSIENT_NET":
+                            dc_id = (_bot.queue_meta.get(queue_id) or {}).get("dc_id")
+                            scope = f"dc:{dc_id}" if dc_id is not None else "job"
+                            if defer_retry(queue_id, reason, scope=scope):
+                                keep_job_map = True
+                                await save2db()
+                                return
                         _record_failed_job(
                             queue_id,
                             name,
@@ -2654,26 +2808,7 @@ async def thing():
             except Exception:
                 pass
 
-        nani = ejob.get_template(param_file)
-        _job_preset_name = None
-        _pre_cmd = None
-        if param_file == ffmpeg_file:
-            _pre_name, _pre_cmd = resolve_job_preset_command(queue_id)
-            if _pre_cmd:
-                nani = _pre_cmd
-                _job_preset_name = _pre_name
-                LOGS.info(f"[thing] Using per-job preset '{_pre_name}' for queue_id={queue_id}")
-            else:
-                _night_pre, _night_cmd, _night_win = resolve_night_preset_override(
-                    has_explicit_or_autorule_preset=bool(_pre_name)
-                )
-                if _night_cmd:
-                    nani = _night_cmd
-                    _pre_cmd = _night_cmd
-                    _job_preset_name = _night_pre
-                    LOGS.info(
-                        f"[night_preset] Active window ({_night_win}); using preset={_night_pre}"
-                    )
+        nani, _job_preset_name, _pre_cmd = _resolve_encode_template(queue_id, param_file)
         _tpl_hash = make_template_hash(nani)
         if resume_without_message:
             _tpl_hash = _ckpt.get("template_hash") or _tpl_hash
@@ -2952,6 +3087,7 @@ async def thing():
                 out, queue_id=queue_id, upload_pipeline=upload_pipeline
             )
             if _safe_out != out:
+                _variant_fp = None
                 out = _safe_out
                 file_name = path_split(out)[1]
                 einfo.current = file_name
@@ -3810,6 +3946,13 @@ async def thing():
                 except Exception:
                     pass
 
+        if (
+            _variant_fp and (_ckpt or kept_original_path or smart_remuxed or hw_fallback_used
+                             or getattr(encode, "_oom_fallback_used", False)
+                             or _variant_fp != exact_variant_recipe(queue_id, job_val, nani, _job_preset_name, message))
+        ):
+            _variant_fp = None
+
         fname = path_split(out)[1]
         _cap_in_bytes = size_of(dl) if (dl and file_exists(dl)) else int((_ckpt or {}).get("dl_size") or 0)
         _cap_out_bytes = size_of(out) if (out and file_exists(out)) else 0
@@ -3907,6 +4050,7 @@ async def thing():
                 _avg_fps_snap = 0.0
 
             ctx = UploadJobContext(
+                variant_fp=_variant_fp,
                 queue_id=queue_id,
                 chat_id=chat_id,
                 target_chat_id=extract_chat_id(msg_t, fallback=chat_id),
@@ -4151,7 +4295,14 @@ async def thing():
         LOGS.info(f"[thing] {upload_stage.summary}")
 
         # If no destination succeeded, check if retryable or fail cleanly
-        if not upload_stage.overall_success:
+        retryable_delivery = any(
+            result is not None and not result.success and getattr(result, "retryable", False)
+            for result in (tg_result, tr_result)
+        )
+        if not upload_stage.overall_success or (
+            retryable_delivery and queue_id in get_queue()
+            and retry_attempts(queue_id) + 1 < MAX_JOB_RETRIES
+        ):
             _errors = []
             if tg_result and not tg_result.success:
                 _errors.append(f"Telegram: {tg_result.error}")
@@ -4164,12 +4315,11 @@ async def thing():
                 bool(_active_results)
                 and any(getattr(r, "retryable", False) for r in _active_results)
                 and queue_id is not None
-                and (_job_attempts.get(queue_id, 0) + 1) < MAX_JOB_RETRIES
+                and defer_retry(queue_id, _err_detail, scope=upload_retry_scope(_active_results))
             )
             if _can_retry_upload:
                 s_remove(thumb2)
                 keep_journal_ckpt = True
-                _job_attempts[queue_id] = _job_attempts.get(queue_id, 0) + 1
                 LOGS.warning(
                     f"[thing] Retryable upload failure (attempt {_job_attempts[queue_id]}/{MAX_JOB_RETRIES}): {_err_detail}"
                 )
@@ -4341,6 +4491,8 @@ async def thing():
                         _seq_avg_fps = (float(input_duration) * _seq_src_fps) / max(0.1, eet - _set)
             except Exception:
                 _seq_avg_fps = 0.0
+            from bot.workers.uploaders.coordinator import make_delivery_receipt
+
             await record_encode_history(
                 name=path_split(out)[1] if out else name,
                 input_bytes=org_s,
@@ -4355,6 +4507,10 @@ async def thing():
                 up_seconds=max(0.0, eut - sut),
                 height=_rec_height,
                 file_unique_id=_rec_uid,
+                delivery_receipt=make_delivery_receipt(
+                    _variant_fp, tg_result, chat_id, saved_bytes=org_s,
+                    encode_sec=max(0.0, eet - _set), caption=pcap, parse_mode=_cap_parse_mode,
+                ),
                 avg_fps=_seq_avg_fps,
             )
         except Exception as _hist_exc:
@@ -4878,6 +5034,7 @@ async def thing():
                     pass
 
         _job_attempts.pop(queue_id, None)
+        (_bot.queue_meta.get(queue_id) or {}).pop("retry", None)
         skip(queue_id)
         remaining_pass = bool(ejob.pending())
         if remaining_pass:
@@ -5050,11 +5207,14 @@ async def thing():
             entime.pause_indefinitely(l_msg)
         else:
             # Tier 2: Transient / Unexpected runtime errors vs Corrupt/Rejected Poison failures
-            attempts = _job_attempts.get(_q_id, 0) + 1
+            attempts = retry_attempts(_q_id) + 1
             _err_cat, _ = classify_failure_category(str(_exc), type(_exc).__name__)
             _is_poison_exc = _err_cat in ("CORRUPT_MEDIA", "UPLOAD_REJECTED")
             if _q_id is not None and not _is_poison_exc and attempts < MAX_JOB_RETRIES:
-                _job_attempts[_q_id] = attempts
+                if _err_cat == "TRANSIENT_NET":
+                    defer_retry(_q_id, type(_exc).__name__)
+                else:
+                    _job_attempts[_q_id] = attempts
                 LOGS.warning(
                     f"[thing] Preserving queue job {_q_id} for retry "
                     f"(attempt {attempts}/{MAX_JOB_RETRIES}) after error ({type(_exc).__name__}): {_exc}"
@@ -5233,3 +5393,105 @@ async def thing():
                 await asyncio.sleep(_base_sleep)
             else:
                 await asyncio.sleep(0)
+
+
+def telegram_media_dc(message) -> int | None:
+    from struct import error as StructError
+
+    from pyrogram.file_id import FileId
+
+    media = getattr(message, "video", None) or getattr(message, "document", None)
+    file_id = getattr(media, "file_id", None)
+    if isinstance(file_id, str):
+        try:
+            return FileId.decode(file_id).dc_id
+        except (ValueError, TypeError, KeyError, IndexError, StructError):
+            pass
+    return None
+
+
+def _resolve_encode_template(qid, param_file):
+    template = ejob.get_template(param_file)
+    if param_file != ffmpeg_file:
+        return template, None, None
+    preset, command = resolve_job_preset_command(qid)
+    if command:
+        return command, preset, command
+    preset, command, _window = resolve_night_preset_override(has_explicit_or_autorule_preset=bool(preset))
+    return (command, preset, command) if command else (template, None, None)
+
+
+def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
+    """Allow the cached path only for a single, deterministic Telegram output."""
+    from bot.utils.autorule_utils import evaluate_autorules
+    from bot.utils.history_utils import compute_recipe_fingerprint
+    from bot.utils.track_utils import get_track_policy
+    from bot.utils.watermark_utils import load_watermark_config
+    from bot.workers.handlers.settings import snapshot_runtime_settings
+
+    if not getattr(_bot, "reuse_exact_variant", conf.REUSE_EXACT_VARIANT):
+        return None
+    media = getattr(message, "video", None) or getattr(message, "document", None)
+    uid = getattr(media, "file_unique_id", None)
+    meta = dict(_bot.queue_meta.get(qid) or {})
+    name, _, options = job
+    direct = options[3]
+    if (
+        not isinstance(uid, str) or not uid or uid != meta.get("file_unique_id")
+        or ejob.jobs() != 1 or bool(options[4][1])
+        or tuple(conf.UPLOAD_TARGETS) != ("telegram",)
+        or not isinstance(template, str) or not template.strip()
+        or _has_unquoted_shell_syntax(template) or file_exists(mux_file)
+        or options[4][0]
+        or peek_effective_job_map(qid, consume_pending=False)
+    ):
+        return None
+    argv = shlex.split(template)
+    if (
+        not argv or os.path.basename(argv[0]) != "ffmpeg" or argv.count("-i") != 1
+        or argv.index("-i") + 1 >= len(argv) or argv[argv.index("-i") + 1] != "{}"
+        or any(option in template for option in ("movie=", "subtitles=", "drawtext=", "-attach", "-filter_complex_script"))
+    ):
+        return None
+    settings = snapshot_runtime_settings()
+    if (
+        get_track_policy().get("enabled") or load_watermark_config().get("enabled")
+        or any(meta.get(k) for k in ("target_size_bytes", "norm", "hardsub", "watermark", "autocrop", "fchannel", "skip"))
+        or any(settings[k] for k in ("auto_crop", "smart_remux", "caption_template", "auto_sample", "auto_sheet"))
+        or (meta.get("smart_audio") or settings["smart_audio_policy"]) != "off"
+        or (meta.get("adaptive_crf") or settings["adaptive_crf_mode"]) != "off"
+        or conf.FCHANNEL
+    ):
+        return None
+    context = dict(meta, filename=name, chat_id=meta.get("source_chat_id", qid[0]),
+                   duration=meta.get("media_seconds"))
+    if evaluate_autorules(context, stage="enqueue", explicit_fields=meta.get("explicit_fields"))["pending_probe_rules"]:
+        return None
+    from bot import filter_file, release_name, release_name_b, rename_file, thumb
+
+    files = {}
+    for path in (filter_file, rename_file, thumb):
+        if file_exists(path):
+            try:
+                with open(path, "rb") as handle:
+                    payload = handle.read(1024 * 1024 + 1)
+                if len(payload) > 1024 * 1024:
+                    return None
+                files[path] = hashlib.sha256(payload).hexdigest()
+            except OSError:
+                return None
+    try:
+        return compute_recipe_fingerprint({
+            "version": 1, "template": template, "preset": preset, "source_name": name,
+            "release_names": [release_name, release_name_b, conf.C_LINK],
+            "filename_stem": split_ext(direct or name)[0], "job_options": options,
+            "rename": getattr(_bot, "custom_rename", None), "assets": files,
+            "media_flags": {key: meta.get(key) for key in ("spoiler", "tonemap", "smart_audio", "adaptive_crf")},
+            "settings": {key: settings[key] for key in (
+                "smart_thumb", "clean_metadata", "clean_filename_enabled", "spoiler_mode",
+                "hdr_mode", "use_caption", "upload_as_video", "larger_output_policy",
+                "bloat_guard", "max_output_ratio", "upload_targets", "auto_split_2gb",
+            )},
+        })
+    except (TypeError, ValueError):
+        return None

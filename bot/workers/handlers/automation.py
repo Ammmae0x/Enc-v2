@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+import secrets
+import time
+from collections import OrderedDict
 from typing import Optional
 
 from bot.config import _bot
@@ -74,6 +77,9 @@ async def autorule_cmd(event, args, client=None):
             parse_mode="html",
             disable_preview=True,
         )
+
+    if sub == "preview":
+        return await _preview_rule(event, sender_id, rest)
 
     if sub == "add":
         if not user_is_owner(sender_id):
@@ -453,3 +459,87 @@ async def cleanname_cmd(event, args, client=None):
         quote=True,
         parse_mode="html",
     )
+
+
+_RULE_PROPOSALS = OrderedDict()
+
+
+async def _preview_rule(event, owner, spec):
+    from bot import queue_lock
+    from bot.utils.autorule_utils import (
+        autorule_revision,
+        extract_profile_autorule_fields,
+        parse_autorule_spec,
+        preview_autorule_impact,
+    )
+    from bot.utils.bot_utils import encode_info
+    from bot.utils.ui_utils import ui_button
+    from bot.workers.auto.pipeline import upload_pipeline
+
+    if not user_is_owner(owner):
+        return await reply_message(event, "Only the owner can preview proposed rules.")
+    try:
+        rule = parse_autorule_spec(spec)
+    except ValueError as exc:
+        return await reply_message(event, html_escape(str(exc)), parse_mode="html")
+    rules = load_autorules()
+    async with queue_lock:
+        rows = []
+        for qid, entry in _bot.queue.items():
+            if qid == encode_info.queue_id or upload_pipeline.is_in_flight(qid):
+                continue
+            row = dict(_bot.queue_meta.get(qid) or {})
+            profile = row.get("probe") or row.get("media_profile")
+            if isinstance(profile, dict):
+                row.update(extract_profile_autorule_fields(profile))
+            row.update(filename=entry[0], chat_id=row.get("source_chat_id", qid[0]),
+                       duration=row.get("duration") or row.get("media_seconds"))
+            rows.append(row)
+    result = preview_autorule_impact([*rules, rule], rules, rows)
+    token = secrets.token_hex(8)
+    _RULE_PROPOSALS[token] = (owner, time.monotonic() + 600, spec, autorule_revision(rules))
+    while len(_RULE_PROPOSALS) > 64:
+        _RULE_PROPOSALS.popitem(last=False)
+    counts = ", ".join(f"{key} {value}" for key, value in result["field_counts"].items())
+    lines = [
+        "<b>Autorule impact preview</b>",
+        (f"Scanned {len(rows)} · Changed {len(result['changed_items'])} · "
+         f"Needs probe {result['needs_probe_count']} · Unchanged {result['unchanged_count']}"),
+        html_escape(counts),
+        "Applying adds the rule. Existing saved queue overrides are preserved.",
+    ]
+    for row in result["samples"]:
+        detail = ", ".join(f"{key} {old} → {new}" for key, (old, new) in row["fields"].items())
+        lines.append(html_escape(f"{row['filename'][:90]} · {detail[:240]}"))
+    return await reply_message(
+        event, "\n".join(lines), parse_mode="html",
+        buttons=[[ui_button("✅ Apply Rule", data=f"ar_apply_{token}"),
+                  ui_button("✖ Cancel", data=f"ar_cancel_{token}")]],
+    )
+
+
+async def autorule_preview_callback(client, query):
+    from bot.utils.autorule_utils import apply_autorule_proposal
+    from bot.utils.callback_protocol import (
+        extract_callback_identity,
+        safe_callback_answer,
+    )
+    from bot.utils.msg_utils import edit_message
+
+    user, _, _, data = extract_callback_identity(query)
+    if not user_is_owner(user):
+        return await safe_callback_answer(query, "Only the owner can apply or cancel rules.", show_alert=True)
+    _, action, token = data.split("_", 2)
+    entry = _RULE_PROPOSALS.get(token)
+    if not entry or entry[0] != user or entry[1] < time.monotonic():
+        return await safe_callback_answer(query, "Proposal expired or belongs to another owner.", show_alert=True)
+    del _RULE_PROPOSALS[token]
+    if action == "apply":
+        try:
+            status = "Rule applied." if apply_autorule_proposal(entry[2], entry[3]) else "Rules changed. Preview again."
+        except (ValueError, OSError):
+            status = "Rule could not be saved. Preview again."
+    else:
+        status = "Proposal cancelled."
+    await safe_callback_answer(query, status)
+    await edit_message(query, status, buttons=[], force=True, min_interval=0)

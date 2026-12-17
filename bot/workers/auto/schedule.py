@@ -410,6 +410,14 @@ def build_daily_digest_html(*, now_ts: Optional[float] = None) -> str:
         f"<b>Free Disk:</b> <code>{html_escape(get_readable_file_size(disk['free_bytes']))}</code>",
         f"• <b>Throughput:</b> ↓ <code>{float(tp.get('rolling_dl_mbps', 0.0)):.2f} MB/s</code> | ↑ <code>{float(tp.get('rolling_ul_mbps', 0.0)):.2f} MB/s</code>",
     ]
+    if q["count"]:
+        from bot.utils.telemetry import current_queue_runway
+
+        runway = current_queue_runway(tp, now=ref_now)
+        lines.append(
+            f"• <b>Runway:</b> 24h {runway['typical_24h']}/{runway['pessimistic_24h']} · "
+            f"48h {runway['typical_48h']}/{runway['pessimistic_48h']} (typical/pessimistic)"
+        )
     return "\n".join(lines)
 
 

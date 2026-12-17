@@ -830,7 +830,13 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
                     (k, val) for k, val in items[1:] if k not in in_flight_uploads
                 ]
             meta_map = getattr(_bot, "queue_meta", None) or {}
+            from bot.workers.auto.transcode import retry_deadlines, retry_eligible_at
+
+            deadlines = retry_deadlines()
+            now = time.time()
             for k, val in candidates:
+                if retry_eligible_at(k, deadlines) > now:
+                    continue
                 if prefetch_manager.has_ready(k) or prefetch_manager.is_in_flight(k):
                     continue
                 try:

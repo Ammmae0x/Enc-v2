@@ -42,6 +42,7 @@ _UPLOAD_TARGET_STEPS = (
 
 _BOOL_KEYS: dict[str, tuple[str, str, str]] = {
     # callback short key -> (canonical setting key, display label, default conf attr)
+    "reusevar": ("reuse_exact_variant", "Exact Telegram Reuse", "REUSE_EXACT_VARIANT"),
     "quiet": ("quiet_mode", "Quiet Mode", "QUIET_MODE"),
     "remux": ("smart_remux", "Smart Remux", "SMART_REMUX_IF_MATCH"),
     "hwfb": ("hw_sw_fallback", "HW→SW Fallback", "HW_SW_FALLBACK"),
@@ -61,6 +62,7 @@ _BOOL_KEYS: dict[str, tuple[str, str, str]] = {
 }
 
 ALLOWLISTED_SETTING_KEYS = frozenset({
+    "reuse_exact_variant",
     "quiet_mode",
     "quiet_dashboard",
     "smart_remux",
@@ -183,6 +185,7 @@ def snapshot_runtime_settings() -> dict[str, Any]:
     v2_list = [str(x).strip() for x in (getattr(_bot, "version2", None) or []) if str(x).strip()][:1]
 
     return {
+        "reuse_exact_variant": bool(getattr(_bot, "reuse_exact_variant", conf.REUSE_EXACT_VARIANT)),
         "quiet_mode": bool(getattr(_bot, "quiet_mode", getattr(conf, "QUIET_MODE", False))),
         "quiet_dashboard": bool(getattr(_bot, "quiet_dashboard", getattr(conf, "QUIET_DASHBOARD", True))),
         "smart_remux": bool(getattr(_bot, "smart_remux", getattr(conf, "SMART_REMUX_IF_MATCH", False))),
@@ -254,6 +257,7 @@ def update_runtime_setting(
 
     applied: Any = value
     if k in (
+        "reuse_exact_variant",
         "quiet_mode",
         "quiet_dashboard",
         "smart_remux",
@@ -605,6 +609,7 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
             ui_button(f"Smart Thumb: {'ON' if snap['smart_thumb'] else 'OFF'}", data="cfg_tog_sthumb_media", style="success" if snap["smart_thumb"] else "default"),
         ])
         buttons.append([
+            ui_button(f"Exact Reuse: {'ON' if snap['reuse_exact_variant'] else 'OFF'}", data="cfg_tog_reusevar_media"),
             ui_button(f"Clean Meta: {'ON' if snap['clean_metadata'] else 'OFF'}", data="cfg_tog_cleanmeta_media", style="success" if snap["clean_metadata"] else "default"),
             ui_button(f"Smart Audio: {sa_lbl} ↻", data="cfg_stp_smartaudio_media", style="primary" if sa != "off" else "default"),
         ])

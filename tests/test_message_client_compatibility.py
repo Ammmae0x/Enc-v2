@@ -273,7 +273,7 @@ async def test_full_thing_pipeline_with_strict_wzgram_message():
 # ============================================================================
 
 @pytest.mark.asyncio
-async def test_queue_behavior_preserves_job_on_transient_error_and_exhausts_retries():
+async def test_queue_behavior_preserves_job_on_transient_error_and_exhausts_retries(monkeypatch):
     """
     Verify explicit three-tier queue policy:
     1. First transient failure: item is PRESERVED in queue for retry (not popped)
@@ -305,6 +305,11 @@ async def test_queue_behavior_preserves_job_on_transient_error_and_exhausts_retr
 
     assert q_key in _bot.queue, "Job was incorrectly dropped on first transient failure!"
     assert _job_attempts.get(q_key) == 1
+    from bot.workers.auto import transcode
+
+    deadline = _bot.queue_meta[q_key]["retry"]["eligible_at"]
+    assert transcode.get_next_processable_job(_bot.queue) == (None, None)
+    monkeypatch.setattr(transcode.time, "time", lambda: deadline + 1)
 
     with patch_transcode_pipeline(status_msg=status_msg):
         with patch("bot.workers.auto.transcode.get_file_duration", side_effect=ConnectionResetError("Transient network drop")):

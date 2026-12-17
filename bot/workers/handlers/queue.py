@@ -2034,6 +2034,11 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                     explicit_fields=explicit_ar_fields,
                     force_dup=is_forced_dup,
                 )
+                from bot.workers.auto.transcode import telegram_media_dc
+
+                dc_id = telegram_media_dc(message)
+                if dc_id is not None:
+                    _bot.queue_meta.setdefault(qid, {})["dc_id"] = dc_id
                 queue_pos = _insert_queue_item_with_priority(
                     queue, qid, entry_val, priority_val, _bot.queue_meta
                 )
@@ -3070,6 +3075,7 @@ async def _execute_bulk_queue_action(
     *,
     action_arg: Optional[str] = None,
     actor_id: Any = None,
+    reviewed_ids: frozenset | None = None,
 ) -> tuple[bool, str, int]:
     """Execute an atomic bulk queue mutation under `queue_lock` with 1-step 10m undo + single DB write."""
     from bot.utils.queue_query import match_queue_items, save_queue_undo_snapshot
@@ -3137,17 +3143,23 @@ async def _execute_bulk_queue_action(
             _bot.queue_meta = meta_map
 
         in_flight_uploads = _get_in_flight_upload_qids()
-        try:
-            matches = match_queue_items(
-                items,
-                meta_map,
-                expr,
-                active_id=active_id,
-                in_flight_qids=in_flight_uploads,
-                include_active=False,
-            )
-        except ValueError as exc:
-            return False, f"<b>⚠️ Invalid filter:</b> <code>{html_escape(str(exc))}</code>", 0
+        if reviewed_ids is not None:
+            matches = [
+                (idx, key, entry) for idx, (key, entry) in enumerate(items)
+                if idx > 0 and key in reviewed_ids and key != active_id and key not in in_flight_uploads
+            ]
+        else:
+            try:
+                matches = match_queue_items(
+                    items,
+                    meta_map,
+                    expr,
+                    active_id=active_id,
+                    in_flight_qids=in_flight_uploads,
+                    include_active=False,
+                )
+            except ValueError as exc:
+                return False, f"<b>⚠️ Invalid filter:</b> <code>{html_escape(str(exc))}</code>", 0
 
         if actor_id is not None and not user_is_owner(actor_id):
             matches = [
@@ -3301,6 +3313,10 @@ async def qfilter_cmd(event, args, client=None):
         return await try_delete(event)
 
     expr = str(args or "").strip()
+    sub, _, rest = expr.partition(" ")
+    if sub in {"save", "views", "delview"}:
+        return await _queue_views_command(event, user, sub, rest.strip())
+
     if not expr:
         usage = (
             "<b>🔎 /qfilter Usage</b>\n"
@@ -3964,3 +3980,82 @@ async def qimport_cmd(event, args, client=None):
         from bot.utils.os_utils import async_rmtree
 
         await async_rmtree(work_dir)
+
+
+def _saved_view_matches(expr):
+    from bot.utils.queue_query import match_queue_items
+
+    return match_queue_items(
+        list(get_queue().items()), _bot.queue_meta, expr,
+        active_id=getattr(einfo, "queue_id", None),
+        in_flight_qids=_get_in_flight_upload_qids(),
+        include_active=False,
+    )
+
+
+async def _queue_views_command(event, user, sub, rest):
+    from bot.utils.queue_query import (
+        delete_queue_view,
+        list_queue_views,
+        save_queue_view,
+    )
+
+    if not user_is_owner(user):
+        return await reply_message(event, "Only the owner can manage saved views.")
+    buttons = []
+    try:
+        if sub == "save":
+            name, _, expr = rest.partition(" ")
+            save_queue_view(name, expr)
+            html = f"Saved <code>{html_escape(name)}</code> ({len(_saved_view_matches(expr))} pending matches)."
+        elif sub == "delview":
+            html = "View deleted." if delete_queue_view(rest) else "View not found."
+        else:
+            buttons = [
+                [ui_button(f"{name} ({len(_saved_view_matches(expr))})", data=f"qv_open_{name}")]
+                for name, expr in list_queue_views().items()
+            ]
+            html = "<b>Saved queue views</b>" if buttons else "No saved queue views."
+    except (ValueError, TypeError, OSError) as exc:
+        html = f"Saved view error · {html_escape(str(exc))}"
+    return await reply_message(event, html, buttons=buttons, parse_mode="html")
+
+
+async def saved_queue_view_callback(client, query):
+    from bot.utils.queue_query import (
+        list_queue_views,
+        register_qfilter_token,
+        resolve_qfilter_token,
+    )
+
+    user, _, _, data = extract_callback_identity(query)
+    if not user_is_owner(user):
+        return await safe_callback_answer(query, "Only the owner can use saved views.", show_alert=True)
+    _, _, tail = data.partition("_")
+    action, _, value = tail.partition("_")
+    buttons = []
+    if action == "open":
+        try:
+            expr = list_queue_views()[value]
+            matches = _saved_view_matches(expr)
+        except (KeyError, OSError, ValueError, TypeError):
+            return await safe_callback_answer(query, "View unavailable.", show_alert=True)
+        token = register_qfilter_token(expr, user, reviewed_ids=[key for _, key, _ in matches])
+        rows = "\n".join(html_escape(str(entry[0])[:70]) for _, _, entry in matches[:20])
+        html = f"<b>{html_escape(value)}</b> · {len(matches)} matches\n<code>{html_escape(expr)}</code>\n{rows}"
+        if matches:
+            buttons = [[ui_button(f"Promote {len(matches)}", data=f"qv_top_{token}"),
+                        ui_button(f"Remove {len(matches)}", data=f"qv_del_{token}")]]
+    elif action in ("top", "del"):
+        info = resolve_qfilter_token(value)
+        if not info or info["user_id"] != user or "ids" not in info:
+            return await safe_callback_answer(query, "View expired. Open it again.", show_alert=True)
+        resolve_qfilter_token(value, consume=True)
+        _, _, applied = await _execute_bulk_queue_action(
+            action, info["expr"], actor_id=user, reviewed_ids=info["ids"],
+        )
+        html = f"Applied to {applied} · Skipped or gone {len(info['ids']) - applied}"
+    else:
+        return await safe_callback_answer(query, "Unknown view action.", show_alert=True)
+    await safe_callback_answer(query, "Queue view updated.")
+    await edit_message(query, html, buttons=buttons, force=True, min_interval=0, parse_mode="html")

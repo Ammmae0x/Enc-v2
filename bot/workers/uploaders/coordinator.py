@@ -457,3 +457,50 @@ async def _upload_turbo(
             error=_err_str,
             retryable=True,
         )
+
+
+def make_delivery_receipt(recipe_fp, result, chat_id, *, saved_bytes, encode_sec, caption="", parse_mode=None):
+    from bot import bot_id
+
+    if not recipe_fp or result is None or not result.success or result.part_count != 1:
+        return None
+    message = result.message
+    media = getattr(message, "video", None) or getattr(message, "document", None)
+    file_id = getattr(media, "file_id", None)
+    msg_id = getattr(message, "id", None)
+    if not isinstance(file_id, str) or not file_id or not isinstance(msg_id, int):
+        return None
+    if getattr(message, "has_protected_content", False):
+        return None
+    return {
+        "recipe_fp": recipe_fp, "tg_chat_id": chat_id, "tg_msg_id": msg_id,
+        "tg_file_id": file_id, "bot_id": bot_id, "is_split": False,
+        "saved_bytes": saved_bytes, "encode_sec": encode_sec, "caption": caption,
+        "parse_mode": parse_mode if isinstance(parse_mode, str) else None,
+    }
+
+
+async def deliver_cached_variant(message, chat_id, receipt, *, sender_id, spoiler, current_caption=None):
+    from bot import bot_id, pyro
+    from bot.utils.msg_utils import extract_chat_id, user_is_allowed
+    from bot.utils.tg_gate import normalize_parse_mode, tg_gate
+
+    if (
+        receipt.get("is_split") is not False or receipt.get("tg_chat_id") != chat_id
+        or str(receipt.get("bot_id")) != str(bot_id)
+        or extract_chat_id(message) != chat_id or not user_is_allowed(sender_id)
+        or not receipt.get("tg_file_id") or getattr(message, "message_thread_id", None)
+        or getattr(message, "has_protected_content", False)
+    ):
+        return None
+    try:
+        parse_mode = receipt.get("parse_mode")
+        kwargs = {"parse_mode": normalize_parse_mode(parse_mode, is_pyrogram=True)} if parse_mode else {}
+        return await tg_gate.execute(
+            pyro.send_cached_media, chat_id, receipt["tg_file_id"],
+            caption=receipt.get("caption", "") if current_caption is None else current_caption,
+            has_spoiler=spoiler, reply_to_message_id=message.id,
+            max_retries=1, max_wait=5, raise_on_flood=False, **kwargs,
+        )
+    except Exception:  # noqa: BLE001 - Cached delivery is an optional fast path.
+        return None

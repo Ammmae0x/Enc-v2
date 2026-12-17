@@ -111,6 +111,7 @@ class Config:
             self.RSS_CHAT = config("RSS_CHAT", default=0, cast=str)
             self.RSS_DELAY = config("RSS_DELAY", default=60, cast=int)
             self.RSS_DIRECT = config("RSS_DIRECT", default=True, cast=bool)
+            self.REUSE_EXACT_VARIANT = config("REUSE_EXACT_VARIANT", default=False, cast=bool)
             self.SMART_REMUX_IF_MATCH = config(
                 "SMART_REMUX_IF_MATCH", default=False, cast=bool
             )

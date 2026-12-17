@@ -155,6 +155,8 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         _bot.night_window = "01:00-08:00"
         _bot.smart_thumb = False
         _bot.clean_metadata = False
+        _bot.reuse_exact_variant = False
+        _bot.reused_variants = 0
         _bot.run_session = None
         conf.CACHE_DL_MAX_ITEMS = orig_cache_max
         conf.AUTO_CGROUP_TUNE = orig_cgtune
@@ -173,6 +175,8 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         compare_utils.reset_compare_state()
         sub_utils.reset_pending_hardsub_files()
         transcode._job_attempts.clear()
+        transcode._scope_cooldowns.clear()
+        transcode._scope_reentry.clear()
         try:
             transcode.ejob.reset(force=True)
         except NotImplementedError:

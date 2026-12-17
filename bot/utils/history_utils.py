@@ -223,6 +223,7 @@ async def record_encode_history(
     height: int = 0,
     file_unique_id: str = "",
     avg_fps: float = 0.0,
+    delivery_receipt: dict | None = None,
 ) -> None:
     """Append a completed encode record to the cumulative ledger and persist."""
     in_b = max(0, int(input_bytes or 0))
@@ -305,12 +306,21 @@ async def record_encode_history(
         # Record Telegram file_unique_id in bounded 5,000-entry O(1) dedup ledger
         if uid_str:
             seen_map = hist["seen_unique_ids"]
-            seen_map.pop(uid_str, None)
+            previous = seen_map.pop(uid_str, {})
+            variants = dict(previous.get("variants") or {})
+            if delivery_receipt and delivery_receipt.get("recipe_fp") and not delivery_receipt.get("is_split"):
+                fp = delivery_receipt["recipe_fp"]
+                variants.pop(fp, None)
+                variants[fp] = dict(delivery_receipt)
+                if len(variants) > 4:
+                    variants.pop(next(iter(variants)))
             seen_map[uid_str] = {
                 "name": str(name or "output"),
                 "ts": now_ts,
                 "size": in_b,
             }
+            if variants:
+                seen_map[uid_str]["variants"] = variants
             while len(seen_map) > MAX_SEEN_UNIQUE_IDS:
                 oldest_uid = next(iter(seen_map))
                 seen_map.pop(oldest_uid, None)
@@ -833,3 +843,122 @@ def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | 
     finally:
         img.close()
     return out_path
+
+
+def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, window_cfg, now=None, overlap=True) -> dict:
+    """Project completions with one lane per stage and a daily encode window."""
+    from datetime import datetime, timedelta
+    from statistics import median
+
+    from bot.workers.auto.schedule import get_display_tz, parse_window_spec
+
+    now = time.time() if now is None else now
+    if isinstance(now, datetime):
+        now = now.timestamp()
+    tz = get_display_tz()
+    window = None
+    if window_cfg and window_cfg.get("start") and window_cfg.get("end"):
+        window = parse_window_spec(f"{window_cfg['start']}-{window_cfg['end']}")
+    openings = []
+    if window:
+        local = datetime.fromtimestamp(now, tz)
+        for delta in range(-1, 5):
+            day = local + timedelta(days=delta)
+            (sh, sm), (eh, em) = window
+            start = day.replace(hour=sh, minute=sm, second=0, microsecond=0)
+            end = day.replace(hour=eh, minute=em, second=0, microsecond=0)
+            if end <= start:
+                end += timedelta(days=1)
+            openings.append((start.timestamp() - now, end.timestamp() - now))
+
+    def encode_finish(start, duration):
+        if not window:
+            return start + duration
+        for opened, closed in openings:
+            start = max(start, opened)
+            available = closed - start
+            if available <= 0:
+                continue
+            if duration <= available:
+                return start + duration
+            duration -= available
+            start = closed
+        return float("inf")
+
+    throughput = throughput_stats or {}
+    counts = []
+    rates = []
+    for recent, count, rolling, fallback in (
+        ("recent_downloads", "dl_samples", "rolling_dl_mbps", 3.0),
+        ("recent_uploads", "ul_samples", "rolling_ul_mbps", 2.0),
+    ):
+        samples = [r["mbps"] for r in throughput.get(recent, ())
+                   if r.get("mbps", 0) > 0 and r.get("ts", now) >= now - 86400]
+        count_value = len(samples) if recent in throughput else throughput.get(count, 0)
+        counts.append(count_value)
+        measured = median(samples) if samples else throughput.get(rolling, 0)
+        rates.append(measured if count_value >= 3 and measured > 0 else fallback)
+    cohort = {}
+    all_rates = []
+    ratios = []
+    for row in history_entries:
+        if row.get("timestamp", now) < now - 7 * 86400:
+            continue
+        media, elapsed = row.get("media_seconds") or 0, row.get("encode_seconds") or 0
+        if media > 0 and elapsed > 0:
+            rate = elapsed / media
+            cohort.setdefault(row.get("preset", ""), []).append(rate)
+            all_rates.append(rate)
+        if row.get("input_bytes", 0) > 0 and row.get("output_bytes", 0) > 0:
+            ratios.append(row["output_bytes"] / row["input_bytes"])
+    typical_rate = median(all_rates) if all_rates else .85
+    ratio = median(ratios) if ratios else .65
+    cohort_rates = {key: median(values) for key, values in cohort.items()}
+    coverage = min(*counts, len(all_rates))
+    result = {"sample_coverage": "high" if coverage >= 8 else "medium" if coverage >= 3 else "low"}
+    jobs = sorted(queue_snapshot, key=lambda job: max(now, job.get("eligible_at") or now))
+    spans = [0.0] * 4
+    for label, factor in (("typical", 1.0), ("pessimistic", 1.4)):
+        dl = enc = ul = 0.0
+        finishes = []
+        for job in jobs:
+            size = max(0, job.get("size_bytes") or 1024**3)
+            duration = max(1, job.get("media_seconds") or 1800)
+            times = [size / (rates[0] * 1024**2),
+                     duration * cohort_rates.get(job.get("preset", ""), typical_rate),
+                     size * ratio / (rates[1] * 1024**2)]
+            dl = max(dl if overlap else ul, (job.get("eligible_at") or now) - now) + factor * times[0]
+            start = max(enc, dl)
+            enc = encode_finish(start, factor * times[1])
+            ul = max(ul, enc) + factor * times[2]
+            if label == "typical":
+                for idx, seconds in enumerate(times):
+                    spans[idx] += seconds
+                spans[3] += max(0, min(enc, 172800) - start - times[1])
+            if ul > 172800:
+                break
+            finishes.append(ul)
+        for hours in (12, 24, 48):
+            result[f"{label}_{hours}h"] = sum(end <= hours * 3600 for end in finishes)
+    index = spans.index(max(spans))
+    result["bottleneck_stage"] = ("download", "encode", "upload", "window")[index]
+    result["bottleneck_share_pct"] = round(100 * spans[index] / sum(spans)) if sum(spans) else 0
+    return result
+
+
+def compute_recipe_fingerprint(recipe: dict) -> str:
+    import hashlib
+    import json
+
+    payload = json.dumps(recipe, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+
+def lookup_exact_variant_receipt(file_unique_id: str, recipe_fp: str, *, bot_id: int | None = None) -> dict | None:
+    entry = _get_history_mapping_fast("seen_unique_ids").get(file_unique_id) or {}
+    receipt = (entry.get("variants") or {}).get(recipe_fp)
+    if not isinstance(receipt, dict) or receipt.get("recipe_fp") != recipe_fp or receipt.get("is_split") is not False:
+        return None
+    if bot_id is not None and str(receipt.get("bot_id")) != str(bot_id):
+        return None
+    return dict(receipt)

@@ -1592,3 +1592,50 @@ def format_autorule_test_html(ctx: dict[str, Any], eval_res: dict[str, Any]) -> 
             lines.append(f"• <b>#{p['index']}:</b> <code>{html_escape(r_raw)}</code> <i>({html_escape(note_txt)})</i>")
 
     return "\n".join(lines)
+
+
+def preview_autorule_impact(proposed_rules: list[dict], current_rules: list[dict], queue_snapshot: list[dict]) -> dict:
+    """Compare cached decisions, keeping unresolved actions separate."""
+    changed = []
+    fields = {}
+    unknown = 0
+    unchanged = 0
+    for row in queue_snapshot:
+        explicit = row.get("explicit_fields") or ()
+        before, after = (
+            evaluate_autorules(row, rules, explicit_fields=explicit)
+            for rules in (current_rules, proposed_rules)
+        )
+        if any(
+            key not in explicit and result["action_sources"].get(key, float("inf")) > pending["index"]
+            for result in (before, after)
+            for pending in result["pending_probe_rules"]
+            for key in pending["rule"]["actions"]
+        ):
+            unknown += 1
+            continue
+        old, new = before["actions"], after["actions"]
+        delta = {k: (old.get(k), new.get(k)) for k in sorted(old.keys() | new.keys()) if old.get(k) != new.get(k)}
+        if not delta:
+            unchanged += 1
+            continue
+        changed.append({"filename": row.get("filename", ""), "fields": delta})
+        for key in delta:
+            fields[key] = fields.get(key, 0) + 1
+    return {"changed_items": changed, "field_counts": fields, "samples": changed[:5],
+            "needs_probe_count": unknown, "unchanged_count": unchanged}
+
+
+def autorule_revision(rules: list[dict]) -> str:
+    import hashlib
+
+    return hashlib.sha256(json.dumps(rules, sort_keys=True).encode()).hexdigest()
+
+
+def apply_autorule_proposal(spec: str, expected_revision: str) -> bool:
+    with _autorules_lock:
+        rules = load_autorules()
+        if autorule_revision(rules) != expected_revision:
+            return False
+        save_autorules([*rules, parse_autorule_spec(spec)])
+        return True

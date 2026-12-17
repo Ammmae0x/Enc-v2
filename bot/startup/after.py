@@ -299,13 +299,17 @@ async def something():
                 break
             try:
                 from bot.utils.tg_gate import tg_gate
-                rem = max(tg_gate.get_flood_wait_remaining(), tg_gate.get_flood_wait_remaining(method="send"))
-                if rem > 0:
-                    await asyncio.sleep(min(rem, 15.0))
+
+                global_wait = tg_gate.get_flood_wait_remaining()
+                if global_wait > 0:
+                    await asyncio.sleep(min(global_wait, 15.0))
                     continue
 
                 from bot.workers.auto.pipeline import upload_pipeline
-                from bot.workers.auto.transcode import get_next_processable_job
+                from bot.workers.auto.transcode import (
+                    get_next_processable_job,
+                    get_next_retry_wake_seconds,
+                )
 
                 async with queue_lock:
                     q_id, _ = get_next_processable_job(_bot.queue)
@@ -316,7 +320,8 @@ async def something():
                         sleep_time = 2
                     else:
                         sleep_time = 30 if _bot.queue else 2
-                    await asyncio.sleep(sleep_time)
+                    wake = get_next_retry_wake_seconds(_bot.queue)
+                    await asyncio.sleep(min(sleep_time, wake) if wake is not None else sleep_time)
                     continue
                 await thing()
             except asyncio.CancelledError:

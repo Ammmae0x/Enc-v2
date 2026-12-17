@@ -236,6 +236,8 @@ class UploadJobContext:
     out_profile: Optional[Mapping[str, Any]] = None
     cancel_token: Optional[str] = None
 
+    variant_fp: str | None = None
+
     def __post_init__(self) -> None:
         object.__setattr__(self, "meta", _freeze_mapping(self.meta) or MappingProxyType({}))
         object.__setattr__(self, "src_meta", _freeze_mapping(self.src_meta))
@@ -919,7 +921,14 @@ class UploadPipelineManager:
             )
             LOGS.info(f"[pipeline] {upload_stage.summary}")
 
-            if not upload_stage.overall_success:
+            retryable_delivery = any(
+                result is not None and not result.success and getattr(result, "retryable", False)
+                for result in (tg_result, tr_result)
+            )
+            if not upload_stage.overall_success or (
+                retryable_delivery and ctx.queue_id in _tc.get_queue()
+                and _tc.retry_attempts(ctx.queue_id) + 1 < _tc.MAX_JOB_RETRIES
+            ):
                 errors = []
                 if tg_result and not tg_result.success:
                     errors.append(f"Telegram: {tg_result.error}")
@@ -931,12 +940,11 @@ class UploadPipelineManager:
                     bool(active_results)
                     and any(getattr(r, "retryable", False) for r in active_results)
                     and ctx.queue_id is not None
-                    and (_tc._job_attempts.get(ctx.queue_id, 0) + 1) < _tc.MAX_JOB_RETRIES
+                    and _tc.defer_retry(ctx.queue_id, err_detail, scope=_tc.upload_retry_scope(active_results))
                 )
                 if can_retry_upload:
                     preserve_for_retry = True
                     _tc.s_remove(ctx.thumb_path)
-                    _tc._job_attempts[ctx.queue_id] = _tc._job_attempts.get(ctx.queue_id, 0) + 1
                     attempt_num = _tc._job_attempts[ctx.queue_id]
                     LOGS.warning(
                         f"[pipeline] Retryable upload failure (attempt {attempt_num}/{_tc.MAX_JOB_RETRIES}): {err_detail}"
@@ -1080,6 +1088,8 @@ class UploadPipelineManager:
                     and ctx.dl_to_clean
                     and os.path.abspath(ctx.out) == os.path.abspath(ctx.dl_to_clean)
                 )
+                from bot.workers.uploaders.coordinator import make_delivery_receipt
+
                 await _tc.record_encode_history(
                     name=path_split(ctx.out)[1] if ctx.out else ctx.name,
                     input_bytes=org_s,
@@ -1094,6 +1104,10 @@ class UploadPipelineManager:
                     up_seconds=max(0.0, eut - sut),
                     height=ctx.rec_height,
                     file_unique_id=ctx.rec_uid,
+                    delivery_receipt=make_delivery_receipt(
+                        ctx.variant_fp, tg_result, ctx.target_chat_id, saved_bytes=org_s,
+                        encode_sec=ctx.encode_s, caption=ctx.caption, parse_mode=ctx.caption_parse_mode,
+                    ),
                     avg_fps=float(getattr(ctx, "avg_fps", 0.0) or 0.0),
                 )
             except Exception as hist_exc:
@@ -1620,15 +1634,11 @@ class UploadPipelineManager:
 
         except Exception as exc:
             await _tc.logger(exc)
-            exc_lower = str(exc).lower()
-            is_flood = any(x in exc_lower for x in ("floodwait", "flood_wait", "flood"))
-            attempts = _tc._job_attempts.get(ctx.queue_id, 0) + 1
-            if ctx.queue_id is not None and (is_flood or attempts < _tc.MAX_JOB_RETRIES):
+            if _tc.defer_retry(ctx.queue_id, type(exc).__name__):
                 preserve_for_retry = True
-                if not is_flood:
-                    _tc._job_attempts[ctx.queue_id] = attempts
                 self._ensure_checkpoint_preserved(ctx)
                 _tc.s_remove(ctx.thumb_path)
+                await _tc.save2db()
                 LOGS.warning(
                     f"[pipeline] Preserving Stage 3 job {ctx.queue_id} & ENCODED checkpoint after error: {exc}"
                 )

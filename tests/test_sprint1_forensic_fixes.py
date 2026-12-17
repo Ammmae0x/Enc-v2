@@ -71,12 +71,13 @@ async def test_transient_lookup_preserves_job_and_checkpoint(source_job, tmp_pat
 
     source_job.assert_awaited_once_with(*QID)
     assert QID in _bot.queue
-    assert _bot.queue_meta[QID] == {"preset": "test"}
+    assert _bot.queue_meta[QID]["preset"] == "test"
+    assert _bot.queue_meta[QID]["retry"]["scope"] == "source_chat:-1001"
     assert journal_utils.load_valid_checkpoint(QID)["stage"] == "DOWNLOADED"
     assert not transcode.ejob.busy
     transcode.skip.assert_not_called()
     transcode.mark_file_as_done.assert_not_called()
-    transcode.save2db.assert_not_awaited()
+    transcode.save2db.assert_awaited_once_with()
     transcode.downloader.assert_not_called()
 
 

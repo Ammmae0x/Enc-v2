@@ -152,8 +152,10 @@ async def health_cmd(event, args, client):
     """Live container health, cgroup RAM/vCPU, AIMD metrics, throughput & queue dashboard (`/health`)."""
     if not user_is_allowed(event.sender_id):
         return await event.delete()
-    from bot.utils.telemetry import render_health_card
+    from bot.utils.telemetry import render_health_card, render_queue_runway
 
+    if str(args or "").strip().lower() == "runway":
+        return await reply_message(event, render_queue_runway(), quote=True, parse_mode="html")
     text_html, buttons = await sync_to_async(render_health_card)
     await reply_message(
         event,

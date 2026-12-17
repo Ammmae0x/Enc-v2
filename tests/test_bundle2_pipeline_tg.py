@@ -348,6 +348,11 @@ async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_re
     ckpt_with_dl = journal_utils.load_valid_checkpoint(q1, pass_index=0)
     assert ckpt_with_dl is not None and ckpt_with_dl["stage"] == "ENCODED"
 
+    retry = _bot.queue_meta[q1]["retry"]
+    assert retry["scope"] == "dest:telegram"
+    assert transcode.get_next_processable_job(_bot.queue) == (None, None)
+    monkeypatch.setattr(transcode.time, "time", lambda: retry["eligible_at"] + 1)
+
     # Now delete dl on disk before resume to verify F8 no-dl resume skips validate_input_file/get_file_duration
     dl_file.unlink()
     ckpt_no_dl = journal_utils.load_valid_checkpoint(q1, pass_index=0)

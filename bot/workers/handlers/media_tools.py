@@ -2060,7 +2060,13 @@ async def failed_cmd(event, args, client):
     if sub in ("quarantine", "replay"):
         if not user_is_owner(sender_id):
             return await try_delete(event)
-        from bot.utils.quarantine_utils import command
+        from bot.utils.quarantine_utils import command, panel
+
+        if sub == "quarantine" and sub2 != "clear":
+            text, buttons = await panel(
+                int(sub2) if sub2.isdecimal() and len(sub2) < 8 else 1
+            )
+            return await reply_message(event, text, buttons=buttons, parse_mode="html")
         return await reply_message(event, html_escape(await command(tokens)), parse_mode="html")
     if sub in ("clear", "reset"):
         if not user_is_owner(sender_id):
@@ -3051,16 +3057,110 @@ async def qplan_cmd(event, args, client=None):
 
     if not user_is_allowed(_get_sender_id(event)):
         return await try_delete(event)
-    raw = (args or "50").strip().casefold()
+    tokens = (args or "").casefold().split()
+    detail = "detail" in tokens
+    if detail:
+        tokens.remove("detail")
+    raw = " ".join(tokens) or "50"
     if raw != "all" and (not raw.isdecimal() or len(raw) > 8 or int(raw) < 1):
-        return await reply_message(event, "Usage: /qplan [positive limit or all]")
+        return await reply_message(
+            event, "Usage: /qplan [positive limit or all] [detail]"
+        )
     async with queue_lock:
         keys = list(get_queue())
         if raw != "all":
             keys = keys[: int(raw)]
-        rows = [dict(_bot.queue_meta.get(k) or {}) for k in keys]
+        rows = [
+            dict(_bot.queue_meta.get(k) or {}, name=get_queue()[k][0]) for k in keys
+        ]
     return await reply_message(
-        event, forecast(rows, (_bot.encode_history or {}).get("records", []))
+        event,
+        html_escape(
+            forecast(rows, (_bot.encode_history or {}).get("records", []), _bot, detail)
+        ),
+        parse_mode="html",
+    )
+
+
+_ab_choices = OrderedDict()
+
+
+def parse_abtest(args):
+    tokens = (args or "").split()
+    options = {}
+    for flag, key, low, high in (("--dur", "duration", 10, 60), ("--at", "at", 5, 90)):
+        if flag in tokens:
+            i = tokens.index(flag)
+            if (
+                i + 1 >= len(tokens)
+                or not tokens[i + 1].isdecimal()
+                or not low <= int(tokens[i + 1]) <= high
+            ):
+                raise ValueError(f"{flag} requires {low}–{high}")
+            options[key] = int(tokens[i + 1])
+            del tokens[i : i + 2]
+    slot = None
+    if len(tokens) > 2 and tokens[-1].lstrip("#").isdecimal():
+        slot = tokens.pop().lstrip("#")
+    if not 2 <= len(tokens) <= 4 or any(p.startswith("--") for p in tokens):
+        raise ValueError(
+            "Usage: /abtest presetA presetB [C] [D] [#slot] [--dur 10-60] [--at 5-90]"
+        )
+    return tokens, slot, options
+
+
+def comparison_buttons(presets):
+    import time
+
+    buttons = []
+    for preset in presets:
+        token = uuid.uuid4().hex[:16]
+        _ab_choices[token] = (time.monotonic() + 600, preset["name"], preset["command"])
+        while len(_ab_choices) > 64:
+            _ab_choices.popitem(last=False)
+        buttons.append(ui_button("Use " + preset["name"], data="flex_ab_" + token))
+    return [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
+
+
+async def flex_callback(client, query):
+    import time
+
+    from bot.utils.preset_utils import activate_preset, get_preset
+    from bot.utils.quarantine_utils import panel_action
+
+    user, _, _, data = extract_callback_identity(query)
+    if not user_is_owner(user):
+        return await safe_callback_answer(query, "Owner only!", show_alert=True)
+    if data.startswith("flex_ab_"):
+        choice = _ab_choices.pop(data.removeprefix("flex_ab_"), None)
+        if not choice or choice[0] < time.monotonic():
+            return await safe_callback_answer(
+                query, "Expired comparison. Run /abtest again.", show_alert=True
+            )
+        _, name, command = choice
+        if name == "current":
+            if _get_active_ffmpeg_template() != command:
+                return await safe_callback_answer(
+                    query,
+                    "Active template changed. Run /abtest again.",
+                    show_alert=True,
+                )
+        else:
+            if (get_preset(name) or {}).get("command") != command:
+                return await safe_callback_answer(
+                    query, "Preset changed. Run /abtest again.", show_alert=True
+                )
+            await activate_preset(name)
+        return await safe_callback_answer(query, f"Active preset · {name}")
+    try:
+        toast, (text, buttons) = await panel_action(data)
+    except (ValueError, KeyError):
+        return await safe_callback_answer(
+            query, "Refresh /failed quarantine", show_alert=True
+        )
+    await safe_callback_answer(query, toast)
+    return await edit_message(
+        query, text, buttons=buttons, force=True, min_interval=0.0, parse_mode="html"
     )
 
 
@@ -3075,16 +3175,21 @@ async def abtest_cmd(event, args, client):
     sender = _get_sender_id(event)
     if not user_is_allowed(sender):
         return await try_delete(event)
-    parts = (args or "").split()
-    if len(parts) not in (2, 3):
-        return await reply_message(event, "Usage: /abtest presetA presetB [queue slot]")
-    presets = [get_preset(p) for p in parts[:2]]
+    try:
+        parts, slot, options = parse_abtest(args)
+    except ValueError as exc:
+        return await reply_message(event, str(exc))
+    presets = [
+        {"name": "current", "command": _get_active_ffmpeg_template()}
+        if p.lower() == "current"
+        else get_preset(p)
+        for p in parts
+    ]
     if not all(presets):
         return await reply_message(event, "Unknown preset. Check /preset.")
-    if len(parts) == 3:
+    if slot is not None:
         if not user_is_owner(sender):
             return await try_delete(event)
-        slot = parts[2].lstrip("#")
         if not slot.isdecimal() or len(slot) > 8 or int(slot) >= len(get_queue()):
             return await reply_message(event, "Unknown queue slot.")
         chat, mid = list(get_queue())[int(slot)]
@@ -3123,9 +3228,12 @@ async def abtest_cmd(event, args, client):
                     return await reply_message(
                         event, "Unable to download comparison source."
                     )
-                result = await compare_presets(dl.path, presets, Path(tmp))
+                result = await compare_presets(dl.path, presets, Path(tmp), **options)
                 return await reply_message(
-                    event, "<pre>" + html_escape(result) + "</pre>", parse_mode="html"
+                    event,
+                    "<pre>" + html_escape(result) + "</pre>",
+                    parse_mode="html",
+                    buttons=comparison_buttons(presets),
                 )
     except TimeoutError:
         return await reply_message(event, "Preset test exceeded five minutes.")

@@ -1,5 +1,6 @@
 """Runtime defaults and validation shared by settings, workers and previews."""
 
+import json
 import re
 from types import MappingProxyType
 
@@ -22,7 +23,30 @@ TOGGLES = [
     "quick_wins_first",
     "day_night_size_split",
 ]
+ENUMS = {
+    "content_classifier_mode": ("off", "detect_only", "auto_tune"),
+    "visual_diff_spoiler": ("nsfw_only", "always", "off"),
+    "visual_diff_delivery": ("dm_only", "log_only", "both"),
+    "sample_crf_profile": ("balanced", "compact", "quality"),
+    "low_bitrate_codecs": ("any", "modern_only", "h264_plus"),
+    "queue_dedup_scope": ("both", "queue_only", "history_only"),
+}
 LIMITS = {
+    "visual_diff_frames": (3, 2, 4),
+    "quality_retry_crf_step": (2, 1, 6),
+    "quality_min_crf": (18, 10, 35),
+    "quality_max_retries": (1, 1, 2),
+    "sample_crf_min_duration": (120, 30, 600),
+    "sample_crf_min_delta": (-2, -4, 0),
+    "sample_crf_max_delta": (3, 0, 6),
+    "edge_trim_max_pct": (15, 1, 40),
+    "sanity_duration_tol_pct": (2.5, 0.5, 15),
+    "sampling_min_free_ram_mb": (128, 64, 1024),
+    "low_bitrate_480p_kbps": (400, 1, 100000),
+    "low_bitrate_4k_kbps": (4000, 1, 100000),
+    "quick_wins_fairness_streak": (3, 1, 20),
+    "queue_dedup_size_tol_pct": (1.0, 0.1, 10),
+    "queue_dedup_dur_tol_sec": (2, 0, 30),
     "smart_fps_max": (60, 1, 240),
     "low_bitrate_720p_kbps": (700, 1, 100000),
     "low_bitrate_1080p_kbps": (1200, 1, 100000),
@@ -38,7 +62,10 @@ DEFAULTS = MappingProxyType(
         "post_encode_sanity_gate": True,
         "audio_lang_filter": "",
         "subtitle_lang_filter": "",
-        "content_classifier_mode": "off",
+        **{k: v[0] for k, v in ENUMS.items()},
+        "visual_diff_hd": False,
+        "classifier_visual_probe": True,
+        "classifier_overrides": {},
     }
 )
 
@@ -49,6 +76,12 @@ def snapshot(state):
 
 def validate(key, value):
     raw = str(value).strip().lower()
+    if key == "classifier_overrides":
+        from bot.utils.content_classifier import validate_overrides
+
+        return validate_overrides(
+            json.loads(value) if isinstance(value, str) else value
+        )
     if key in LIMITS:
         default, lo, hi = LIMITS[key]
         n = type(default)(raw)
@@ -57,8 +90,8 @@ def validate(key, value):
     elif isinstance(DEFAULTS[key], bool):
         if raw in ("on", "true", "1", "off", "false", "0"):
             return raw in ("on", "true", "1")
-    elif key == "content_classifier_mode":
-        if raw in ("off", "detect_only", "auto_tune"):
+    elif key in ENUMS:
+        if raw in ENUMS[key]:
             return raw
     elif isinstance(value, str):
         if raw in ("", "off"):
@@ -67,3 +100,57 @@ def validate(key, value):
         if len(codes) <= 32 and all(re.fullmatch("[a-z]{2,3}", v) for v in codes):
             return ",".join(dict.fromkeys(codes))
     raise ValueError(f"Invalid value for {key}")
+
+
+PROFILES = {
+    "safe_default": {},
+    "railway_balanced": {
+        "smart_fps_cap": True,
+        "auto_rotation_fix": True,
+        "preserve_color_tags": True,
+        "stream_faststart_gop": True,
+        "subtitle_hygiene": True,
+        "queue_dedup_enabled": True,
+        "series_grouping_enabled": True,
+        "content_classifier_mode": "detect_only",
+        "classifier_visual_probe": False,
+    },
+    "max_quality": {
+        "auto_quality_check": True,
+        "auto_quality_retry": True,
+        "auto_deinterlace": True,
+        "preserve_color_tags": True,
+        "auto_rotation_fix": True,
+        "content_classifier_mode": "auto_tune",
+    },
+    "fast_throughput": {
+        "smart_low_bitrate_bypass": True,
+        "quick_wins_first": True,
+        "series_grouping_enabled": True,
+        "smart_fps_cap": True,
+        "stream_faststart_gop": True,
+    },
+}
+CYCLES = {
+    **ENUMS,
+    "smart_fps_max": (30, 60, 120),
+    "quick_wins_max_mb": (100, 150, 300),
+    "day_night_heavy_mb": (512, 1024, 2048),
+    "quality_ssim_threshold": (0.90, 0.93, 0.95),
+}
+for key, (default, lo, hi) in LIMITS.items():
+    step = max(1, abs(default) // 2)
+    CYCLES.setdefault(
+        key, sorted({max(lo, default - step), default, min(hi, default + step)})
+    )
+
+
+def next_value(key, current):
+    if isinstance(DEFAULTS[key], bool):
+        return not current
+    values = CYCLES[key]
+    return (
+        values[(values.index(current) + 1) % len(values)]
+        if current in values
+        else DEFAULTS[key]
+    )

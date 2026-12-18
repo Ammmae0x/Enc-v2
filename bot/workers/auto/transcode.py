@@ -610,6 +610,8 @@ async def _evaluate_post_probe_autorules(
     dl: str,
     src_meta: Any,
     input_duration: float,
+    policies=None,
+    decisions=None,
 ) -> tuple[dict[str, Any], Optional[str], Any, Optional[dict[str, Any]]]:
     """Evaluate post-probe autorules (`height`/`dur`) without overriding explicit CLI flags."""
     qmeta_map = getattr(_bot, "queue_meta", None)
@@ -626,12 +628,49 @@ async def _evaluate_post_probe_autorules(
         )
 
         rules = load_autorules()
-        if not rules or not any(rule_has_probe_matchers(r) for r in rules):
+        from bot.utils import intel_settings
+        from bot.utils.content_classifier import classify, detect
+        from bot.utils.preset_utils import get_preset
+
+        policies = policies or intel_settings.snapshot(_bot)
+        decisions = decisions if decisions is not None else {}
+        overrides = policies.get("classifier_overrides", {})
+        mode = policies["content_classifier_mode"]
+        classify_job = (
+            mode != "off"
+            or overrides
+            or policies["auto_visual_diff"]
+            or any(r["matchers"].get("category") for r in rules)
+        )
+        if not classify_job and not any(rule_has_probe_matchers(r) for r in rules):
             return {}, None, src_meta, (qmeta_dict or qmeta_existing)
 
         if src_meta is None and dl and file_exists(dl):
             src_meta = await probe_media_details(dl)
 
+        if classify_job:
+            if not decisions.get("category"):
+                try:
+                    async with asyncio.timeout(20):
+                        kind, score = await detect(
+                            dl,
+                            name,
+                            src_meta or {},
+                            overrides,
+                            mode != "off"
+                            and policies.get("classifier_visual_probe", True)
+                            and bool((src_meta or {}).get("duration")),
+                        )
+                except (TimeoutError, RuntimeError, ValueError, OSError, KeyError):
+                    kind, score = classify(name, src_meta or {}, overrides=overrides)
+                decisions.update(category=kind, confidence=score)
+            qmeta_dict["category"] = decisions["category"]
+            decisions["explicit_preset"] = "preset" in (
+                qmeta_dict.get("explicit_fields") or ()
+            )
+            if queue_id is not None and isinstance(qmeta_map, dict):
+                qmeta_map[queue_id] = qmeta_dict
+            LOGS.info("Category %s for %s", decisions["category"], name)
         height_val = int((src_meta or {}).get("height") or qmeta_dict.get("height") or 0) or None
         dur_val = float(input_duration or (src_meta or {}).get("duration") or qmeta_dict.get("media_seconds") or 0.0) or None
         size_val = (size_of(dl) if (dl and file_exists(dl)) else 0) or int(qmeta_dict.get("size_bytes") or 0)
@@ -642,6 +681,7 @@ async def _evaluate_post_probe_autorules(
             "filename": name,
             "size_bytes": size_val,
             "height": height_val,
+            "category": decisions.get("category"),
             "duration": dur_val,
         }
         if isinstance(src_meta, dict):
@@ -655,6 +695,15 @@ async def _evaluate_post_probe_autorules(
         explicit_fields = set(qmeta_dict.get("explicit_fields") or ())
         ev = evaluate_autorules(ar_ctx, rules=rules, stage="post_probe", explicit_fields=explicit_fields)
         actions = ev.get("actions") or {}
+        binding = overrides.get(decisions.get("category"), {})
+        if (
+            binding.get("preset")
+            and not qmeta_dict.get("preset")
+            and get_preset(binding["preset"])
+        ):
+            actions.setdefault("preset", binding["preset"])
+        if "auto_spoiler" in binding and qmeta_dict.get("spoiler") is None:
+            actions.setdefault("spoiler", binding["auto_spoiler"])
         if not actions:
             return {}, None, src_meta, (qmeta_dict or qmeta_existing)
 
@@ -2846,9 +2895,27 @@ async def thing():
         policies = intel_settings.snapshot(_bot)
         policy_hash = ""
         if video_intel.enabled(policies) or policies["auto_quality_check"]:
-            policy_hash = json.dumps({k: v for k, v in policies.items()
-                                     if k in video_intel.TRANSFORMS or k.startswith(("content_", "smart_fps_", "low_bitrate_", "subtitle_", "auto_quality_", "quality_"))},
-                                     sort_keys=True)
+            policy_hash = json.dumps(
+                {
+                    k: v
+                    for k, v in policies.items()
+                    if k in video_intel.TRANSFORMS
+                    or k.startswith(
+                        (
+                            "classifier_",
+                            "sample_",
+                            "edge_",
+                            "content_",
+                            "smart_fps_",
+                            "low_bitrate_",
+                            "subtitle_",
+                            "auto_quality_",
+                            "quality_",
+                        )
+                    )
+                },
+                sort_keys=True,
+            )
         _tpl_hash = make_template_hash(nani + policy_hash if policy_hash else nani)
         if resume_without_message:
             _tpl_hash = _ckpt.get("template_hash") or _tpl_hash
@@ -3017,15 +3084,29 @@ async def thing():
         decisions.update(title=name, source_chat=chat_id, source_msg=source_msg_id)
         if (_ckpt or {}).get("decisions", {}).get("quality_retry"):
             decisions["quality_retry"] = True
+            decisions.update(
+                {
+                    k: v
+                    for k, v in _ckpt["decisions"].items()
+                    if k == "quality_attempts" or k.startswith("retry_")
+                }
+            )
         input_duration = decisions.get("expected_duration", input_duration)
         _skip_encode = False
         _src_meta = None
-        _ar_applied, autorule_note, _src_meta, _qmeta_job = await _evaluate_post_probe_autorules(
+        (
+            _ar_applied,
+            autorule_note,
+            _src_meta,
+            _qmeta_job,
+        ) = await _evaluate_post_probe_autorules(
             queue_id,
             chat_id=chat_id,
             name=name,
             dl=dl,
             src_meta=_src_meta,
+            policies=policies,
+            decisions=decisions,
             input_duration=float(input_duration or 0.0),
         )
         if not resume_without_message and _ar_applied and param_file == ffmpeg_file and "preset" in _ar_applied:
@@ -4096,6 +4177,9 @@ async def thing():
 
         if policies["auto_visual_diff"] and not kept_original_path and dl and file_exists(dl):
             try:
+                decisions.update(
+                    preset=_job_preset_name or "", spoiler=bool(_job_spoiler)
+                )
                 await asyncio.wait_for(quality_utils.visual(dl, out, input_duration, decisions, pyro, sender_id, conf, policies), 60)
             except Exception as visual_err:  # noqa: BLE001 - isolate optional analysis from primary upload
                 LOGS.exception("Optional diff failed: %s", visual_err)

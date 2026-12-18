@@ -1924,9 +1924,32 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                 str(item[0]) for item in queue.values() if isinstance(item, (list, tuple)) and item
             }
 
+            scope = (
+                _bot.queue_dedup_scope
+                if getattr(_bot, "queue_dedup_enabled", False)
+                else "both"
+            )
+            if (
+                scope == "history_only"
+                and qid in queue
+                and not force_dup
+                and not is_duplicate
+            ):
+                is_duplicate = True
+                tok = _register_dup_force_token(
+                    chat_id, message.id, args, sender_id, flag=flag
+                )
+                dup_card_html = "This message is already queued."
+                dup_buttons = [
+                    [ui_button("Force Enqueue", data=f"dupf_{tok}", style="primary")]
+                ]
             if not force_dup and not is_duplicate:
                 if file_uid:
-                    existing_qid = _active_queue_uids.get(file_uid)
+                    existing_qid = (
+                        _active_queue_uids.get(file_uid)
+                        if scope != "history_only"
+                        else None
+                    )
                     if existing_qid is not None and existing_qid not in queue:
                         _active_queue_uids.pop(file_uid, None)
                         existing_qid = None
@@ -1944,7 +1967,11 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                     else:
                         from bot.utils.history_utils import lookup_seen_unique_id
 
-                        hist_hit = lookup_seen_unique_id(file_uid)
+                        hist_hit = (
+                            lookup_seen_unique_id(file_uid)
+                            if scope != "queue_only"
+                            else None
+                        )
                         if hist_hit:
                             is_duplicate = True
                             age_str = _format_age_short(hist_hit.get("ts", 0.0))
@@ -1959,7 +1986,7 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                             dup_buttons = [[ui_button("➕ Force Enqueue", data=f"dupf_{tok}", style="primary")]]
                 else:
                     # Legacy fallback when message has no file_unique_id
-                    if name in existing_names:
+                    if scope != "history_only" and name in existing_names:
                         is_duplicate = True
 
             if not force_dup and not is_duplicate and getattr(_bot, "queue_dedup_enabled", False):
@@ -1967,8 +1994,15 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                 from bot.utils.queue_intel import duplicate
 
                 media = getattr(message, "video", None) or getattr(message, "document", None)
-                if duplicate(name, getattr(media, "duration", 0), getattr(media, "file_size", 0),
-                             queue, meta_map, ensure_history_dict()["records"]):
+                if duplicate(
+                    name,
+                    getattr(media, "duration", 0),
+                    getattr(media, "file_size", 0),
+                    queue,
+                    meta_map,
+                    ensure_history_dict()["records"],
+                    _bot,
+                ):
                     is_duplicate = True
                     tok = _register_dup_force_token(chat_id, message.id, args, sender_id, flag=flag)
                     dup_card_html = f"Possible duplicate by title, duration and size: {html_escape(name)}"
@@ -1976,7 +2010,9 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
 
             if not is_duplicate:
                 # Auto-disambiguate colliding generic filenames (e.g. `video.mp4`) for distinct files or forced duplicates
-                if (file_uid or force_dup) and name in existing_names:
+                if (
+                    file_uid or force_dup or scope == "history_only"
+                ) and name in existing_names:
                     name = _disambiguate_filename(name, file_uid, existing_names)
                 # Handle re-enqueueing the same (chat_id, msg_id) cleanly under force_dup
                 is_forced_dup = bool(force_dup)

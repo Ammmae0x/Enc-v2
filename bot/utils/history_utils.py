@@ -980,11 +980,63 @@ def lookup_exact_variant_receipt(file_unique_id: str, recipe_fp: str, *, bot_id:
 
 def search_history(query, owner=False, chat_id=None):
     """Only display links to the originating chat or an owner in a private chat."""
-    terms = query.casefold().split()
-    if not terms:
+    import math
+
+    terms = []
+    filters = {}
+    page = 1
+    for token in query.casefold().split():
+        key, sep, value = token.partition(":")
+        if not sep or key not in (
+            "cat",
+            "preset",
+            "min_saved",
+            "max_ssim",
+            "remux",
+            "page",
+        ):
+            terms.append(token)
+            continue
+        try:
+            if not value:
+                raise ValueError
+            if key == "page":
+                page = int(value)
+                if page < 1:
+                    raise ValueError
+                continue
+            if key in ("min_saved", "max_ssim"):
+                value = float(value.removesuffix("%") if key == "min_saved" else value)
+                if not math.isfinite(value) or (
+                    key == "max_ssim" and not 0 <= value <= 1
+                ):
+                    raise ValueError
+            if key == "remux" and value not in ("yes", "no"):
+                raise ValueError
+            filters[key] = value
+        except ValueError:
+            return f"Invalid history filter {key}"
+    if not terms and not filters:
         return "Usage: /history search &lt;query&gt;"
     lines = []
+    current = 1
     for r in reversed(ensure_history_dict()["records"]):
+        if any(
+            k in filters and str(r.get(field) or "").casefold() != filters[k]
+            for k, field in (("cat", "category"), ("preset", "preset"))
+        ):
+            continue
+        if "remux" in filters and r.get("remuxed") is not (filters["remux"] == "yes"):
+            continue
+        if "min_saved" in filters and not (
+            isinstance(r.get("saved_pct"), (float, int))
+            and r["saved_pct"] >= filters["min_saved"]
+        ):
+            continue
+        if "max_ssim" in filters and not (
+            isinstance(r.get("ssim"), (float, int)) and r["ssim"] <= filters["max_ssim"]
+        ):
+            continue
         hay = " ".join(
             str(r.get(k) or "") for k in ("title", "name", "preset", "category")
         ).casefold()
@@ -997,7 +1049,13 @@ def search_history(query, owner=False, chat_id=None):
                 r.get(key + "_chat") == chat_id or (owner and (chat_id or 0) > 0)
             ):
                 row += " " + html_escape(r[key + "_link"])
-        if sum(map(len, lines)) + len(row) > 3500:
-            break
+        if len(lines) >= 10 or sum(map(len, lines)) + len(row) > 3500:
+            if current == page:
+                lines.append(f"Next · page:{page + 1}")
+                break
+            current += 1
+            lines = []
         lines.append(row)
-    return "\n".join(lines) or "No matching completed jobs."
+    return (
+        "\n".join(lines) if lines and current == page else "No matching completed jobs."
+    )

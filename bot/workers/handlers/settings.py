@@ -16,7 +16,7 @@ from bot.utils.bot_utils import atomic_write_text
 from bot.utils.callback_protocol import extract_callback_identity, safe_callback_answer
 from bot.utils.msg_utils import edit_message, reply_message, try_delete, user_is_owner
 from bot.utils.target_size import normalize_adaptive_crf_mode
-from bot.utils.ui_utils import html_escape, ui_button
+from bot.utils.ui_utils import get_button_data_str, html_escape, ui_button
 
 SETTINGS_FILE = ".settings.json"
 _settings_lock = threading.Lock()
@@ -258,10 +258,29 @@ def update_runtime_setting(
     if k not in ALLOWLISTED_SETTING_KEYS:
         raise ValueError(f"Unsupported setting key: {k}")
 
+    if k not in intel_settings.DEFAULTS and k not in _startup_defaults:
+        _startup_defaults.update(snapshot_runtime_settings())
+    if isinstance(value, str) and k not in intel_settings.DEFAULTS:
+        if isinstance(snapshot_runtime_settings()[k], bool):
+            if value.lower() not in ("true", "false", "1", "0", "on", "off"):
+                raise ValueError("Expected on or off")
+            value = value.lower() in ("true", "1", "on")
+        elif k in ("track_policy", "upload_targets") or (
+            k == "version2" and value.startswith("[")
+        ):
+            value = json.loads(value)
+            if k == "track_policy" and not isinstance(value, dict):
+                raise ValueError("Expected a JSON object")
+        elif k == "auto_sample_min_duration" and value == "null":
+            value = None
     applied: Any = value
     if k in intel_settings.DEFAULTS:
         applied = intel_settings.validate(k, value)
         setattr(_bot, k, applied)
+        if k == "visual_diff_log_channel":
+            _bot.visual_diff_delivery = "both" if applied else "dm_only"
+        elif k == "visual_diff_delivery":
+            _bot.visual_diff_log_channel = applied != "dm_only"
     elif k in (
         "reuse_exact_variant",
         "quiet_mode",
@@ -492,7 +511,7 @@ def apply_settings_dict(
         return [], []
     applied: list[str] = []
     ignored: list[str] = []
-    for k, v in raw.items():
+    for k, v in sorted(raw.items(), key=lambda item: item[0] == "visual_diff_delivery"):
         if k not in ALLOWLISTED_SETTING_KEYS:
             ignored.append(str(k))
             continue
@@ -520,8 +539,13 @@ def save_settings_store(path: Optional[str] = None) -> dict[str, Any]:
     return snap
 
 
+_startup_defaults = {}
+
+
 def init_settings_on_startup(path: Optional[str] = None) -> dict[str, Any]:
     store = SETTINGS_FILE if path is None else path
+    if not _startup_defaults:
+        _startup_defaults.update(snapshot_runtime_settings())
     if not store or not os.path.isfile(store):
         return snapshot_runtime_settings()
     with _settings_lock:
@@ -540,8 +564,112 @@ def _badge(val: bool) -> str:
     return "🟢 ON" if val else "🔴 OFF"
 
 
+def apply_profile(name, path=None):
+    if name not in intel_settings.PROFILES:
+        raise ValueError("Available profiles: " + ", ".join(intel_settings.PROFILES))
+    before = intel_settings.snapshot(_bot)
+    values = dict(intel_settings.DEFAULTS, **intel_settings.PROFILES[name])
+    values.pop("classifier_overrides")
+    try:
+        for key, value in values.items():
+            update_runtime_setting(key, value, persist=False)
+        save_settings_store(path=path)
+    except Exception:
+        for key, value in before.items():
+            setattr(_bot, key, value)
+        raise
+
+
+def intel_nav():
+    return [
+        [
+            ui_button("Intel · Video", data="cfg_i_video_0"),
+            ui_button("Quality", data="cfg_i_quality_0"),
+        ],
+        [
+            ui_button("Intel · Queue", data="cfg_i_queue_0"),
+            ui_button("Quick Profiles", data="cfg_i_profiles_0"),
+        ],
+    ]
+
+
+def intel_group(key):
+    if key.startswith(("queue_", "quick_", "day_night_", "series_", "quarantine_")):
+        return "queue"
+    if key.startswith(
+        (
+            "visual_",
+            "auto_visual_",
+            "quality_",
+            "auto_quality_",
+            "post_",
+            "sanity_",
+            "sampl",
+        )
+    ):
+        return "quality"
+    return "video"
+
+
+def intel_panel(group="video", page=0):
+    buttons = intel_nav()
+    text = f"<b>Intel · {group.title()}</b>\n"
+    if group == "profiles":
+        text += "Applies safe defaults plus the selected profile. Custom categories are retained."
+        buttons.extend(
+            [
+                [ui_button(name.replace("_", " ").title(), data="cfg_profile_" + name)]
+                for name in intel_settings.PROFILES
+            ]
+        )
+    else:
+        keys = [
+            k
+            for k in intel_settings.DEFAULTS
+            if intel_group(k) == group and k != "classifier_overrides"
+        ]
+        pages = (len(keys) + 7) // 8
+        if not 0 <= page < pages:
+            raise ValueError("Invalid settings page")
+        text += f"Page {page + 1}/{pages} · Tap to change or use <code>/settings set KEY VALUE</code>\n"
+        for key in keys[page * 8 : page * 8 + 8]:
+            value = getattr(_bot, key, intel_settings.DEFAULTS[key])
+            label = (
+                _badge(value)
+                if isinstance(value, bool)
+                else str(value if value != "" else "off")
+            )
+            text += f"\n<code>{key}</code> · {html_escape(label)}"
+            if key in intel_settings.CYCLES or isinstance(value, bool):
+                buttons.append(
+                    [
+                        ui_button(
+                            f"{key.replace('_', ' ').title()} · {label}",
+                            data=f"cfg_cycle_{page}_{key}",
+                        )
+                    ]
+                )
+        if pages > 1:
+            buttons.append(
+                [
+                    ui_button(label, data=f"cfg_i_{group}_{n}")
+                    for n, label in ((page - 1, "‹ Prev"), (page + 1, "Next ›"))
+                    if 0 <= n < pages
+                ]
+            )
+    buttons.append(
+        [
+            ui_button("Settings", data="cfg_tab_pipeline"),
+            ui_button("Close", data="cfg_close"),
+        ]
+    )
+    return text, buttons
+
+
 def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
-    """Render 5-tab HTML settings v2 dashboard and compact inline button keyboard."""
+    """Render the live dashboard and its mobile keyboard."""
+    if tab in ("video", "queue", "quality", "profiles", "intel"):
+        return intel_panel("video" if tab == "intel" else tab)
     active_tab = tab if tab in VALID_TABS else "pipeline"
     snap = snapshot_runtime_settings()
 
@@ -709,6 +837,7 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
             ),
         ])
 
+    buttons.extend(intel_nav())
     buttons.append([ui_button("✖️ Close", data="cfg_close", style="danger")])
     return html, buttons
 
@@ -722,21 +851,50 @@ async def settings_cmd(event, args, client=None):
     parts = raw.split(maxsplit=1)
     sub = parts[0].lower() if parts else ""
 
-    if sub == "intel":
-        rows = [f"{k} = {v}" for k,v in intel_settings.snapshot(_bot).items()]
-        return await event.reply("Use /settings set KEY VALUE\n" + "\n".join(rows))
-    if sub == "set":
-        pair = parts[1].split(maxsplit=1) if len(parts)>1 else []
-        if len(pair)!=2 or pair[0] not in intel_settings.DEFAULTS:
-            return await event.reply("See /settings intel for available settings.")
+    if sub in ("intel", "profiles"):
+        group = (
+            parts[1]
+            if len(parts) > 1
+            else ("profiles" if sub == "profiles" else "video")
+        )
+        html, buttons = intel_panel(
+            group if group in ("profiles", "video", "queue", "quality") else "video"
+        )
+        return await reply_message(event, html, buttons=buttons, parse_mode="html")
+    if sub in ("profile", "reset", "set"):
+        pair = parts[1].split(maxsplit=1) if len(parts) > 1 else []
+        key = pair[0] if pair else ""
         try:
-            applied = update_runtime_setting(*pair, persist=True)
-        except ValueError as exc:
+            if sub == "profile" or (sub == "reset" and key == "intel"):
+                name = key if sub == "profile" else "safe_default"
+                apply_profile(name)
+                return await event.reply(f"Applied {name}.")
+            if key not in ALLOWLISTED_SETTING_KEYS or (sub == "set" and len(pair) != 2):
+                raise ValueError("Use /settings set KEY VALUE or /settings reset KEY")
+            value = (
+                pair[1]
+                if sub == "set"
+                else (
+                    intel_settings.DEFAULTS[key]
+                    if key in intel_settings.DEFAULTS
+                    else (_startup_defaults or snapshot_runtime_settings())[key]
+                )
+            )
+            applied = update_runtime_setting(key, value)
+        except (ValueError, TypeError, KeyError) as exc:
             return await event.reply(str(exc))
-        return await event.reply(f"{pair[0]} = {applied}")
+        return await event.reply(f"{key} = {applied}"[:3500])
     if sub == "export":
         snap = snapshot_runtime_settings()
         payload = json.dumps(snap, indent=2, sort_keys=True)
+        if len(html_escape(payload)) > 3800:
+            import io
+
+            with io.BytesIO(payload.encode()) as doc:
+                doc.name = "settings.json"
+                return await event.reply(
+                    "Reply with /settings import to restore.", file=doc
+                )
         return await reply_message(
             event,
             f"<b>📦 Runtime Settings Export</b>\n<pre><code>{html_escape(payload)}</code></pre>\n"
@@ -751,7 +909,14 @@ async def settings_cmd(event, args, client=None):
         if not json_text and getattr(event, "is_reply", False):
             try:
                 rep = await event.get_reply_message()
-                json_text = str(getattr(rep, "raw_text", None) or getattr(rep, "text", None) or "").strip()
+                if getattr(rep, "document", None) and rep.document.size <= 2**21:
+                    json_text = (await rep.download_media(file=bytes)).decode()
+                else:
+                    json_text = str(
+                        getattr(rep, "raw_text", None)
+                        or getattr(rep, "text", None)
+                        or ""
+                    ).strip()
             except Exception:
                 json_text = ""
         # Strip optional markdown code fences
@@ -828,6 +993,31 @@ def handle_settings_callback_action(
     Returns `(toast_text, updated_html_or_None, updated_buttons_or_None)`.
     """
     raw = str(data or "").strip()
+    if raw.startswith(("cfg_i_", "cfg_cycle_", "cfg_profile_")):
+        try:
+            toast = "Settings"
+            if raw.startswith("cfg_profile_"):
+                name = raw.removeprefix("cfg_profile_")
+                apply_profile(name, settings_path)
+                group, page = "profiles", 0
+                toast = f"Applied {name}"
+            elif raw.startswith("cfg_cycle_"):
+                number, key = raw.removeprefix("cfg_cycle_").split("_", 1)
+                group, page = intel_group(key), int(number)
+                _, buttons = intel_panel(group, page)
+                if not any(
+                    raw == get_button_data_str(b) for row in buttons for b in row
+                ):
+                    raise ValueError("Stale button")
+                value = intel_settings.next_value(key, getattr(_bot, key))
+                update_runtime_setting(key, value, settings_path=settings_path)
+                toast = f"{key} = {value}"
+            else:
+                group, number = raw.removeprefix("cfg_i_").split("_", 1)
+                page = int(number)
+            return toast, *intel_panel(group, page)
+        except (KeyError, ValueError, AttributeError):
+            return "Refresh /settings", None, None
     if raw == "cfg_close":
         return "Closed settings panel.", "<b>⚙️ Settings Panel Closed.</b>", []
 

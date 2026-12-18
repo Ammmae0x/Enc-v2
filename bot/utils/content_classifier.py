@@ -11,29 +11,125 @@ from bot.utils.media_sampling import frame
 
 # Each entry supplies a keyword expression, AQ mode and deblock strength.
 RULES = {
-    "nsfw": (r"nsfw|xxx|porn|brazzers|adult video", 2, 0),
-    "anime": (r"anime|subsplease|erai raws|crunchyroll|horriblesubs", 3, 1),
-    "screencast": (r"screencast|screen recording|desktop capture", 1, -1),
-    "gaming": (r"gaming|gameplay|walkthrough|esports|twitch", 2, -1),
-    "sports": (r"sports|football|nba|soccer|premier league|fifa", 2, -1),
-    "lecture": (r"lecture|webinar|course|tutorial|classroom", 1, 0),
-    "music_video": (r"music video|official mv|vevo|official video", 3, 0),
-    "documentary": (r"documentary|national geographic|natgeo|bbc earth", 3, 0),
-    "mobile_vertical": (r"shorts|tiktok|reels", 2, 0),
-    "live_action": (r"live action|feature film|movie|bluray", 3, 0),
+    "nsfw": (
+        r"nsfw|xxx|porn|brazzers|adult video|adult only|onlyfans|pornhub|xvideos|xhamster|bangbros|reality kings|realitykings|naughty america|hentai|18 plus|explicit adult|fansly|digital playground|redtube|erotic film|jav uncensored",
+        2,
+        0,
+    ),
+    "anime": (
+        r"anime|subsplease|erai raws|crunchyroll|horriblesubs|funimation|aniplex|fansub|animepahe|bdrip anime|ghibli|one piece|naruto|shingeki no kyojin|jujutsu kaisen",
+        3,
+        1,
+    ),
+    "screencast": (
+        r"screencast|screen recording|desktop capture|screen capture|screenrecord|obs studio|desktop recording|software demo|screencapture",
+        1,
+        -1,
+    ),
+    "gaming": (
+        r"gaming|gameplay|walkthrough|esports|twitch|playthrough|speedrun|minecraft|fortnite|valorant|counter strike|let s play|xbox|playstation|elden ring|dota 2",
+        2,
+        -1,
+    ),
+    "sports": (
+        r"sports|football|nba|soccer|premier league|fifa|uefa|formula 1|motogp|nfl|mlb|cricket|tennis|olympics|ufc|la liga|bundesliga",
+        2,
+        -1,
+    ),
+    "lecture": (
+        r"lecture|webinar|course|tutorial|classroom|university|udemy|coursera|masterclass|seminar|keynote|lesson|mit opencourseware",
+        1,
+        0,
+    ),
+    "music_video": (
+        r"music video|official mv|vevo|official video|lyric video|official audio|official music|live concert|kpop mv|music clip",
+        3,
+        0,
+    ),
+    "documentary": (
+        r"documentary|national geographic|natgeo|bbc earth|planet earth|docuseries|discovery channel|history channel|wildlife|nature documentary",
+        3,
+        0,
+    ),
+    "mobile_vertical": (
+        r"shorts|tiktok|reels|instagram reel|youtube short|vertical video|portrait video|snapchat",
+        2,
+        0,
+    ),
+    "live_action": (
+        r"live action|feature film|movie|bluray|blu ray|feature length|cinema|hdtv|netflix|prime video|web dl|webdl|web rip",
+        3,
+        0,
+    ),
     "general": ("", 2, 0),
 }
 
 
-def classify(name, p, motion=None, flat=0):
-    tags = p.get("format", {}).get("tags") or {}
-    text = re.sub(
-        r"[^a-z0-9]+", " ", " ".join([name, *map(str, tags.values())]).lower()
-    )
+def normalize(value):
+    return " ".join(re.findall(r"[^\W_]+", value.casefold()))
+
+
+def validate_overrides(data):
+    if not isinstance(data, dict) or len(data) > 48:
+        raise ValueError("Expected up to 48 category definitions")
+    result = {}
+    for name, raw in data.items():
+        if not re.fullmatch("[a-z][a-z0-9_]{0,31}", name) or not isinstance(raw, dict):
+            raise ValueError("Invalid category")
+        row = {}
+        for key, v in raw.items():
+            if (
+                key == "keywords"
+                and isinstance(v, list)
+                and len(v) <= 64
+                and all(
+                    isinstance(x, str) and 0 < len(x) <= 80 and normalize(x) for x in v
+                )
+            ):
+                row[key] = sorted(set(map(normalize, v)))
+            elif (
+                key in ("aq_mode", "crf_delta")
+                and re.fullmatch("-?[0-4]", str(v))
+                and (key != "aq_mode" or int(v) >= 0)
+            ):
+                row[key] = int(v)
+            elif key == "deblock" and re.fullmatch(r"-?[0-6](?:,-?[0-6])?", str(v)):
+                row[key] = str(v)
+            elif key == "auto_spoiler" and str(v).lower() in (
+                "true",
+                "false",
+                "on",
+                "off",
+            ):
+                row[key] = str(v).lower() in ("true", "on")
+            elif (
+                key == "preset"
+                and isinstance(v, str)
+                and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}", v)
+            ):
+                row[key] = v
+            else:
+                raise ValueError(f"Invalid category setting {key}")
+        result[name] = row
+    return result
+
+
+def classify(name, p, motion=None, flat=0, overrides=None):
+    tags = (p.get("format") or {}).get("tags") or {}
+    text = normalize(" ".join([name, *map(str, tags.values())]))
+    if re.search(r"\b(?:" + RULES["nsfw"][0] + r")\b", text):
+        return "nsfw", 0.95
+    overrides = overrides or {}
+    for category in sorted(overrides, key=lambda c: (c != "nsfw", c)):
+        if any(
+            f" {word} " in f" {text} "
+            for word in overrides[category].get("keywords", ())
+        ):
+            return category, 1.0
     for kind, (rule, _, _) in RULES.items():
-        if rule and re.search(r"\b(?:" + rule + r")\b", text):
+        if kind != "nsfw" and rule and re.search(r"\b(?:" + rule + r")\b", text):
             return kind, 0.95
-    if p["height"] > p["width"] > 0:
+    if (p.get("height") or 0) > (p.get("width") or 0) > 0:
         return "mobile_vertical", 0.9
     if motion is not None:
         if motion < 3 and flat > 0.65:
@@ -45,9 +141,9 @@ def classify(name, p, motion=None, flat=0):
     return "general", 0.0
 
 
-async def detect(src, name, p):
-    result = classify(name, p)
-    if result[0] != "general" or not p["duration"]:
+async def detect(src, name, p, overrides=None, visual=True):
+    result = classify(name, p, overrides=overrides)
+    if not visual or result[0] != "general" or not p["duration"]:
         return result
     with tempfile.TemporaryDirectory() as tmp:
         images = [
@@ -75,4 +171,55 @@ async def detect(src, name, p):
             )
             / 3
         )
-        return classify(name, p, motion, flat)
+        return classify(name, p, motion, flat, overrides)
+
+
+def category_command(raw):
+    import json
+    import shlex
+    from copy import deepcopy
+
+    from bot.config import _bot
+    from bot.utils.preset_utils import get_preset
+    from bot.workers.handlers.settings import update_runtime_setting
+
+    parts = shlex.split(raw)
+    op = parts[0].lower() if parts else "list"
+    name = parts[1].casefold() if len(parts) > 1 else ""
+    data = deepcopy(_bot.classifier_overrides)
+    if op == "list":
+        if not name:
+            return (
+                "Categories · "
+                + ", ".join(sorted(set(RULES) | set(data)))
+                + "\nUse /autorule category list NAME to inspect keywords and tuning."
+            )
+        if name not in RULES and name not in data:
+            raise ValueError("Unknown category")
+        expr, aq, db = RULES.get(name, RULES["general"])
+        return f"{name} · {expr}\n" + json.dumps(
+            dict({"aq_mode": aq, "deblock": db}, **data.get(name, {})),
+            ensure_ascii=False,
+        )
+    if op == "add" and len(parts) >= 3:
+        data.setdefault(name, {}).setdefault("keywords", []).append(" ".join(parts[2:]))
+    elif op == "remove" and name in data:
+        if len(parts) == 2:
+            del data[name]
+        else:
+            data[name].get("keywords", []).remove(normalize(" ".join(parts[2:])))
+    elif op == "bind" and len(parts) >= 3 and (name in data or name in RULES):
+        for pair in parts[2:]:
+            key, value = pair.split("=", 1)
+            if value == "reset":
+                data.setdefault(name, {}).pop(key, None)
+                continue
+            if key == "preset" and not get_preset(value):
+                raise ValueError("Unknown preset")
+            data.setdefault(name, {})[key] = value
+    else:
+        raise ValueError(
+            "Use /autorule category list | add NAME WORD | remove NAME [WORD] | bind NAME KEY=VALUE"
+        )
+    update_runtime_setting("classifier_overrides", data)
+    return f"Updated {name}"

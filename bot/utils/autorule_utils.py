@@ -276,6 +276,11 @@ def _norm_op(op: str) -> str:
 
 def parse_autorule_spec(spec: str) -> dict[str, Any]:
     """Parse and strictly validate `<matchers> -> <actions>` into a canonical rule dict."""
+    if (
+        re.fullmatch(r"category[=:][\w,]+\s+\w+=.+", spec or "", re.IGNORECASE)
+        and "->" not in spec
+    ):
+        spec = " -> ".join(spec.split(maxsplit=1))
     left, right = _split_arrow(spec)
     if not left:
         raise ValueError("At least one matcher (or `*` for all) is required before `->`.")
@@ -293,6 +298,12 @@ def parse_autorule_spec(spec: str) -> dict[str, Any]:
     for tok in m_tokens:
         low = tok.lower()
         if low in ("*", "any"):
+            continue
+        if low.startswith(("category:", "category=")):
+            categories = low[9:].split(",")
+            if not all(re.fullmatch("[a-z][a-z0-9_]{0,31}", x) for x in categories):
+                raise ValueError("Invalid category matcher")
+            matchers["category"] = list(dict.fromkeys(categories))
             continue
         if low.startswith("chat:") or low.startswith("chat="):
             raw_ids = tok[5:].strip()
@@ -534,7 +545,7 @@ def format_rule_summary(rule: dict[str, Any]) -> str:
     for cond in matchers.get("dur") or []:
         raw_lbl = cond.get("raw") or f"{int(cond.get('seconds', 0))}s"
         m_parts.append(f"dur{cond['op']}{raw_lbl}")
-    for key_nm in ("vcodec", "acodec", "alang", "slang"):
+    for key_nm in ("category", "vcodec", "acodec", "alang", "slang"):
         vals = matchers.get(key_nm) or []
         if vals:
             m_parts.append(f"{key_nm}:" + ",".join(str(v) for v in vals))
@@ -580,6 +591,7 @@ def format_rule_summary(rule: dict[str, Any]) -> str:
 
 
 _PROBE_MATCHER_KEYS = (
+    "category",
     "height",
     "dur",
     "vcodec",
@@ -638,6 +650,18 @@ def _normalize_loaded_rule(entry: Any) -> Optional[dict[str, Any]]:
                 return None
 
             norm_m: dict[str, Any] = {}
+            if "category" in raw_m:
+                cats = raw_m["category"]
+                if (
+                    not isinstance(cats, list)
+                    or not cats
+                    or not all(
+                        isinstance(x, str) and re.fullmatch("[a-z][a-z0-9_]{0,31}", x)
+                        for x in cats
+                    )
+                ):
+                    return None
+                norm_m["category"] = cats
             if "chat" in raw_m and raw_m["chat"] is not None:
                 if not isinstance(raw_m["chat"], list):
                     return None
@@ -1096,6 +1120,11 @@ def _matches_probe_conditions(matchers: dict[str, Any], ctx: dict[str, Any]) -> 
     missing: list[str] = []
     probed = bool(ctx.get("probed"))
 
+    if matchers.get("category"):
+        if not ctx.get("category"):
+            missing.append("category")
+        elif ctx["category"] not in matchers["category"]:
+            return False, []
     h_conds = matchers.get("height") or []
     if h_conds:
         raw_h = ctx.get("height")
@@ -1265,6 +1294,21 @@ def evaluate_autorules(
     explicit_set = {str(f).strip().lower() for f in (explicit_fields or ()) if f}
     norm_stage = str(stage or "all").strip().lower()
 
+    if (
+        norm_stage != "enqueue"
+        and not context.get("category")
+        and any(r.get("matchers", {}).get("category") for r in rule_list)
+    ):
+        from bot.config import _bot
+        from bot.utils.content_classifier import classify
+
+        kind, _ = classify(
+            context.get("filename") or "",
+            context.get("media_profile") or context.get("probe") or {},
+            overrides=_bot.classifier_overrides,
+        )
+        if kind != "general" or norm_stage == "post_probe":
+            context = dict(context, category=kind)
     resolved_actions: dict[str, Any] = {}
     raw_actions: dict[str, Any] = {}
     action_sources: dict[str, int] = {}

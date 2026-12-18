@@ -79,7 +79,11 @@ TRANSFORMS = (
 
 
 def enabled(s):
-    return any(s[k] for k in TRANSFORMS) or s["content_classifier_mode"] != "off"
+    return (
+        bool(s.get("classifier_overrides"))
+        or any(s[k] for k in TRANSFORMS)
+        or s["content_classifier_mode"] != "off"
+    )
 
 
 def language(code):
@@ -164,11 +168,18 @@ def option(a, *keys):
 
 def low_rate(p, s):
     h = min(p["width"], p["height"])
-    limit = s["low_bitrate_720p_kbps"] if h <= 720 else s["low_bitrate_1080p_kbps"]
+    tier = 480 if h <= 480 else 720 if h <= 720 else 1080 if h <= 1080 else 2160
+    limit = s["low_bitrate_4k_kbps" if tier == 2160 else f"low_bitrate_{tier}p_kbps"]
+    codecs = {"hevc", "av1", "vp9"}
+    if s["low_bitrate_codecs"] != "modern_only":
+        codecs.add("h264")
+    if s["low_bitrate_codecs"] == "any":
+        codecs.add("mpeg4")
     return (
-        0 < h <= 1080
+        0 < h <= 2160
+        and max(p["width"], p["height"]) <= 4096
         and 0 < p["vbitrate_bps"] <= limit * 1000
-        and p["vcodec"] == "h264"
+        and p["vcodec"] in codecs
         and p["pix_fmt"] in ("yuv420p", "yuvj420p")
         and all(x.get("codec_name") == "aac" for x in p["audio_streams"])
     )
@@ -300,16 +311,42 @@ def transform(cmd, out, p, s, info):
         if (
             s["content_classifier_mode"] == "auto_tune"
             and codec == "libx265"
-            and info.get("category", "general") != "general"
+            and (
+                info.get("category", "general") != "general"
+                or "general" in s.get("classifier_overrides", {})
+            )
             and "-x265-params" not in a
             and "-tune" not in a
         ):
-            _, aq, db = RULES[info["category"]]
-            a += ["-x265-params", f"aq-mode={aq}:deblock={db},{db}"]
+            category = info.get("category", "general")
+            profile = s.get("classifier_overrides", {}).get(category, {})
+            _, aq, db = RULES.get(category, RULES["general"])
+            aq = profile.get("aq_mode", aq)
+            db = str(profile.get("deblock", db))
+            if "," not in db:
+                db += "," + db
+            a += ["-x265-params", f"aq-mode={aq}:deblock={db}"]
+        if (
+            s["content_classifier_mode"] == "auto_tune"
+            and not info.get("explicit_preset")
+            and "-pass" not in a
+            and "-b:v" not in a
+        ):
+            delta = (
+                s.get("classifier_overrides", {})
+                .get(info.get("category"), {})
+                .get("crf_delta", 0)
+            )
+            quality = _extract_numeric_crf(a)
+            if delta and quality and quality[0] == "-crf":
+                a = replace_crf_in_command(a, max(0, min(51, quality[1] + delta)))
         if (
             s["smart_low_bitrate_bypass"]
             and low_rate(p, s)
             and ext in MP4 | {".mkv"}
+            and (
+                ext not in {".mov", ".m4v"} or p["vcodec"] in {"h264", "hevc", "mpeg4"}
+            )
             and not filters
             and not any(
                 x in a
@@ -366,10 +403,16 @@ async def prepare(cmd, src, out, name, s, info):
     d = p["duration"]
     if not p["has_video"]:
         return cmd
-    if s["content_classifier_mode"] != "off":
+    if s["content_classifier_mode"] != "off" and "category" not in info:
         try:
             async with asyncio.timeout(20):
-                info["category"], info["confidence"] = await detect(src, name, p)
+                info["category"], info["confidence"] = await detect(
+                    src,
+                    name,
+                    p,
+                    s.get("classifier_overrides"),
+                    s.get("classifier_visual_probe", True),
+                )
         except (OSError, ValueError, RuntimeError, TimeoutError):
             info["category"] = "general"
     if s["auto_deinterlace"] and d:
@@ -384,7 +427,7 @@ async def prepare(cmd, src, out, name, s, info):
         and not any(k in cmd for k in ("-ss", "-t", "-to", "-an"))
     ):
         try:
-            trim = await sampling.edges(src, d)
+            trim = await sampling.edges(src, d, s.get("edge_trim_max_pct", 15))
             if any(trim):
                 info["trim"] = trim
         except (ValueError, RuntimeError, OSError) as e:
@@ -399,7 +442,7 @@ async def prepare(cmd, src, out, name, s, info):
         and "-b:v" not in cmd
     ):
         try:
-            delta = await sampling.crf_delta(cmd, out, d, p["bitrate_bps"])
+            delta = await sampling.crf_delta(cmd, out, d, p["bitrate_bps"], s)
             if delta:
                 ceiling = 63 if any("av1" in arg for arg in cmd) else 51
                 cmd = replace_crf_in_command(cmd, max(0, min(ceiling, crf[1] + delta)))

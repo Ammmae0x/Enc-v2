@@ -255,7 +255,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "media",
         detail_html="Show Before → After technical diff of latest (or Nth recent) encode",
     ),
-    CommandSpec("abtest", "Compare two presets on a short clip", "media"),
+    CommandSpec("abtest", "Compare 2–4 presets on a short clip", "media"),
     CommandSpec(
         "history",
         "View completed encode ledger, stats, and charts",

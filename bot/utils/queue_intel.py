@@ -11,7 +11,10 @@ def clean(name):
     return " ".join(re.findall(r"\w+", Path(name).stem.casefold().replace("_", " ")))
 
 
-def duplicate(name, duration, size, queue, meta, history):
+def duplicate(name, duration, size, queue, meta, history, state=None):
+    scope = getattr(state, "queue_dedup_scope", "both")
+    tolerance = getattr(state, "queue_dedup_size_tol_pct", 1.0) / 100
+    seconds = getattr(state, "queue_dedup_dur_tol_sec", 2)
     if (
         not isinstance(duration, (int, float))
         or not isinstance(size, (int, float))
@@ -25,16 +28,16 @@ def duplicate(name, duration, size, queue, meta, history):
             key
             and d
             and b
-            and abs(duration - d) <= 2
-            and abs(size - b) <= b * 0.01
+            and abs(duration - d) <= seconds
+            and abs(size - b) <= b * tolerance
             and clean(title) == key
         )
 
-    for qid, item in queue.items():
+    for qid, item in queue.items() if scope != "history_only" else ():
         row = meta.get(qid) or {}
         if matches(item[0], row.get("media_seconds"), row.get("size_bytes")):
             return True
-    return any(
+    return scope != "queue_only" and any(
         matches(
             r.get("title") or r["name"], r.get("media_seconds"), r.get("input_bytes")
         )
@@ -44,8 +47,23 @@ def duplicate(name, duration, size, queue, meta, history):
 
 
 def series(name):
-    m = re.match(r"(.+?)\s+(?:s(\d+)\s*e|part|pt|ep|episode)\s*(\d+)\b", clean(name))
-    return (m[1], int(m[2] or 0), int(m[3])) if m else None
+    raw = re.sub(r"\.(mkv|mp4|webm|avi|mov|m4v|ts)$", "", name, flags=re.IGNORECASE)
+    m = re.match(
+        r"(.+?)(?:[\s._-]+(?:s(\d+)[ ._-]*e|part|pt|ep|episode|vol(?:ume)?|cd|disc)[ ._-]*|#|\[|\s+-\s+)(\d{1,4})(?![^\W_])",
+        raw,
+        re.IGNORECASE,
+    )
+    if not m:
+        return None
+    title = " ".join(re.findall(r"[^\W_]+", m[1].casefold()))
+    number = int(m[3])
+    if (
+        not title
+        or number in (480, 720, 1080, 1440, 2160, 4320)
+        or 2020 <= number <= 2029
+    ):
+        return None
+    return title, int(m[2] or 0), number
 
 
 def night(state):
@@ -87,7 +105,8 @@ def choose(items, state, *, claim=False):
             default=0,
         )
     large = [x for x in lane if size(x) > cap]
-    if quick and streak >= 3 and large:
+    fairness = getattr(state, "quick_wins_fairness_streak", 3)
+    if quick and streak >= fairness and large:
         chosen = large[0]
     else:
         if getattr(state, "day_night_size_split", False):
@@ -108,7 +127,7 @@ def choose(items, state, *, claim=False):
                 )
                 meta.setdefault(following[1], {})["continue_series"] = True
     if claim and quick:
-        state.quick_streak = min(3, streak + 1) if size(chosen) <= cap else 0
+        state.quick_streak = min(fairness, streak + 1) if size(chosen) <= cap else 0
         for k, _ in items:
             if isinstance(meta.get(k), dict):
                 meta[k].pop("quick_streak", None)
@@ -146,7 +165,7 @@ def hud(records, daily=None):
     return f"Last 10 speed {speed} · Saved today {saved / 1e9:.2f} GB ({saved * 100 / max(1, total):.1f}%)"
 
 
-def forecast(rows, records):
+def forecast(rows, records, state=None, detail=False):
     if not rows:
         return "Queue is empty."
 
@@ -161,12 +180,26 @@ def forecast(rows, records):
     source_rate = ratio("input_bytes", "media_seconds", 1e6)
     fallback = 0
     total = duration = 0
+    tiers = [0, 0, 0]
+    top = []
+    quick = getattr(state, "quick_wins_max_mb", 150)
+    heavy = getattr(state, "day_night_heavy_mb", 1024)
+    encode = ratio("encode_seconds", "media_seconds", 1)
+    transfer = 1 / ratio("input_bytes", "dl_seconds", 5e6) + ratio(
+        "output_bytes", "input_bytes", 0.5
+    ) / ratio("output_bytes", "up_seconds", 3e6)
     for row in rows:
         size = row.get("size_bytes")
         d = row.get("media_seconds")
         if not size or not d:
             fallback += 1
         size = size or (d or 600) * source_rate
+        mb = size / 1024**2
+        tiers[0 if mb <= quick else 2 if mb >= heavy else 1] += 1
+        if detail:
+            cost = (d or size / source_rate) * encode + size * transfer
+            top.append((cost, mb, str(row.get("name") or "Unknown")[:65]))
+            top = sorted(top, reverse=True)[:5]
         total += size
         duration += d or size / source_rate
     out = total * ratio("output_bytes", "input_bytes", 0.5)
@@ -176,8 +209,26 @@ def forecast(rows, records):
         + out / ratio("output_bytes", "up_seconds", 3e6)
     )
     eta = datetime.now(get_display_tz()) + timedelta(seconds=min(seconds, 1e10))
-    return (
+    text = (
         f"Estimated queue plan · {len(rows)} jobs\nDownload {total / 1e9:.2f} GB · Output {out / 1e9:.2f} GB\n"
         f"Saved {(total - out) / 1e9:.2f} GB · ETA {eta:%Y-%m-%d %H:%M %Z}\n"
         f"Incomplete metadata: {fallback} · {'historical estimates' if records else 'fallback estimates'}"
     )
+
+    text += f"\nQuick ≤{quick} MB · {tiers[0]} | Medium · {tiers[1]} | Heavy ≥{heavy} MB · {tiers[2]}"
+    if state:
+        text += "\n" + " · ".join(
+            f"{label} {'ON' if getattr(state, key, False) else 'OFF'}"
+            for label, key in (
+                ("Quick-Wins", "quick_wins_first"),
+                ("Day/Night Split", "day_night_size_split"),
+                ("Series Grouping", "series_grouping_enabled"),
+            )
+        )
+        text += "\nNight Window " + ("active" if night(state) else "inactive")
+    if top:
+        text += "\nLongest estimates\n" + "\n".join(
+            f"{n}. {name} · {mb:.0f} MB · {cost / 60:.1f} min"
+            for n, (cost, mb, name) in enumerate(top, 1)
+        )
+    return text

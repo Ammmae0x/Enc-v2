@@ -1073,6 +1073,13 @@ async def confirm_no_callback(client, query):
 
 
 @wrap_callback_handler
+async def flex_tools_callback(client, query):
+    from bot.workers.handlers.media_tools import flex_callback
+
+    await flex_callback(client, query)
+
+
+@wrap_callback_handler
 async def settings_panel_callback(client, query):
     """Handle `cfg_*` live /settings control panel callbacks."""
     from bot.workers.handlers.settings import handle_settings_callback
@@ -1216,6 +1223,8 @@ def _resolve_callback_handler(data: str):
         return confirm_yes_callback
     if data.startswith("cfmn_"):
         return confirm_no_callback
+    if data.startswith(("flex_ab_", "flex_q_")):
+        return flex_tools_callback
     if data.startswith("cfg_"):
         return settings_panel_callback
     if data.startswith("qm_"):
@@ -1304,6 +1313,10 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(stall_watchdog_callback, filters=regex(r"^stl_")), group=0)
     client.add_handler(CallbackQueryHandler(confirm_yes_callback, filters=regex(r"^cfmy_")), group=0)
     client.add_handler(CallbackQueryHandler(confirm_no_callback, filters=regex(r"^cfmn_")), group=0)
+    client.add_handler(
+        CallbackQueryHandler(flex_tools_callback, filters=regex(r"^flex_(?:ab|q)_")),
+        group=0,
+    )
     client.add_handler(CallbackQueryHandler(settings_panel_callback, filters=regex(r"^cfg_")), group=0)
     client.add_handler(CallbackQueryHandler(queue_manage_callback, filters=regex(r"^qm_")), group=0)
     client.add_handler(CallbackQueryHandler(history_stats_callback, filters=regex(r"^hst_")), group=0)
@@ -1324,7 +1337,17 @@ def get_callback_registry():
     return {
         "authoritative_client": client_name,
         "callback_handlers": 38,
-        "encoder_handlers": ["pres", "stats0", "stats1", "stats2", "skip", "jskip", "epause", "eresume", "stl_"],
+        "encoder_handlers": [
+            "pres",
+            "stats0",
+            "stats1",
+            "stats2",
+            "skip",
+            "jskip",
+            "epause",
+            "eresume",
+            "stl_",
+        ],
         "download_handlers": ["cancel_download", "dl_info", "back", "more 0", "more 1"],
         "upload_handlers": ["cancel_upload"],
         "turn_handlers": ["cancel_turn", "cancel_dl"],
@@ -1332,7 +1355,7 @@ def get_callback_registry():
         "queue_handlers": ["status", "qpage_", "qm_", "qf_", "qv_", "dupf_"],
         "batch_handlers": ["preview"],
         "media_tool_handlers": ["crfa_", "crfd", "crfe_", "trk_", "hst_"],
-        "power_handlers": ["dsk_", "fail_", "pre_", "cfg_", "hlth_"],
+        "power_handlers": ["dsk_", "fail_", "pre_", "cfg_", "flex_", "hlth_"],
         "confirm_handlers": ["cfmy_", "cfmn_", "ar_apply_", "ar_cancel_"],
         "utility_handlers": ["cbo_", "noop"],
         "fallback_handler": "fallback_callback_handler (group=99)",

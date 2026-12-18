@@ -329,7 +329,7 @@ All commands accept `-h` / `--help` for built-in flag documentation, and the ful
 | `/top` | `!top` | Promote pending queue index `N` to run next (pos 1) |
 | `/sortq` | `!sortq` | Sort pending queue items (`size\|dur\|name\|series [asc\|desc]`), preserving active slot 0 |
 | `/move` | `!move` | Move pending item from slot `a` to slot `b` (`/move 3 1`) |
-| `/qplan [limit or all]` | — | Estimate queue completion, input/output GB and savings. Defaults to 50 jobs. |
+| `/qplan [limit or all] [detail]` | — | Estimate queue completion, input/output GB and savings. Defaults to 50 jobs. Add `detail` for the five longest estimates. |
 | `/qfilter` | `!qfilter` | Filter large queues by filename/regex/preset/size/target/priority/range with 1-tap bulk actions |
 | `/qbulk` | `!qbulk` | Atomic bulk queue mutation (`top\|bottom\|del\|preset\|target\|pri <expr>`) with 10m `/qundo` |
 | `/qundo` | `!qundo` | Revert last `/qbulk` or `/qfilter` bulk change within 10 minutes |
@@ -358,7 +358,7 @@ All commands accept `-h` / `--help` for built-in flag documentation, and the ful
 | `/split` | — | Split video by minutes (`-m 10`) or chapters (`-ch`) and upload sequentially |
 | `/tracks` | — | Interactive stream inspector (`ffprobe`), track toggle buttons, instant remux, per-job `-map` override & `/tracks rule` auto-selector |
 | `/diff` | — | Show Before → After technical diff card for latest (or Nth recent) completed encode |
-| `/abtest A B [slot]` | — | Compare two saved presets on a replied video. Owners can specify a zero-based queue slot. |
+| `/abtest A B [C] [D] [#slot] [--dur 30] [--at 35]` | — | Compare 2–4 presets on a replied video. Use `current` for the active template. Owners can specify a zero-based queue slot. |
 | `/history` | `/estats` | Search with `/history search words`, view the completed encode ledger, `/history stats [7d\|30d\|all]` analytics, `/history chart` Pillow graph, or `clear` |
 | `/download` | `/dl`, `!download`, `!dl` | Download replied file or link to workspace |
 | `/upload` | `/ul`, `!upload`, `!ul` | Upload local file/folder or remote link to Telegram |
@@ -371,13 +371,19 @@ All commands accept `-h` / `--help` for built-in flag documentation, and the ful
 
 Owners can inspect `/settings intel` and change a value with `/settings set KEY VALUE`. The same keys participate in settings export, import and restart restoration. Start with one feature at a time. All optional processing and reordering is off initially.
 
-- **Video.** Enable `smart_fps_cap` to cap rates above `smart_fps_max` (60). Independent switches include `auto_rotation_fix`, `preserve_color_tags`, `stream_faststart_gop`, `auto_deinterlace` and `auto_edge_trim`. Trimming requires coincident black video and silence, a single audio track and at least 60 seconds of material. The total trim cannot exceed 15%.
-- **Compression.** `smart_low_bitrate_bypass` can copy compatible H.264/AAC inputs. The 720p and 1080p limits are `low_bitrate_720p_kbps` (700) and `low_bitrate_1080p_kbps` (1200). `sample_crf_tuner` uses three short encodes for eligible CRF jobs. `content_classifier_mode` accepts `off`, `detect_only` or `auto_tune`. Categories are local estimates. Auto-tune preserves explicit x265 parameters.
+Open **Quick Profiles** in `/settings` or use `/settings profile railway_balanced`. Profiles replace scalar intel settings and preserve custom categories. `safe_default` restores defaults, `railway_balanced` enables metadata-only detection and lightweight video and queue policies, `max_quality` enables quality retries and automatic tuning, and `fast_throughput` favors remuxing and quick jobs. Use `/settings reset KEY` for a single value or `/settings reset intel` for all scalar intel settings.
+
+- **Categories.** Inspect `/autorule category list`. Add a literal keyword with `/autorule category add tutorials "python course"` and bind options with `/autorule category bind tutorials preset=fast720 aq_mode=2 deblock=-1,-1 crf_delta=-1 auto_spoiler=false`. Use `preset=reset` to unbind. Remove a term with `/autorule category remove tutorials "python course"` or omit the term to remove the category override. Preview routing with `/autorule preview category=anime,gaming -> preset=anime10`. Explicit job flags take priority over rules and category bindings. Turning classification off still allows metadata matches for configured rules and spoilers.
+- **Sampling.** Choose `quality`, `balanced` or `compact` for `sample_crf_profile`. Optional probes require `sampling_min_free_ram_mb` (128) free. The duration tolerance for the sanity gate defaults to 2.5%.
+- **Visual privacy.** `visual_diff_delivery` accepts `dm_only`, `log_only` or `both`. Choose `nsfw_only`, `always` or `off` for `visual_diff_spoiler`. Local keywords can miss sensitive media. Use `always` for reliable masking on supported clients. Choose 2–4 rows with `visual_diff_frames` and enable `visual_diff_hd` for 480px panels.
+- **Search.** Combine words and filters, for example `/history search episode cat:anime preset:anime10 min_saved:20 max_ssim:0.95 remux:no page:2`. Use `/failed quarantine` to review failure counts and replay or drop jobs. Clearing all held entries requires confirmation.
+- **Video.** Enable `smart_fps_cap` to cap rates above `smart_fps_max` (60). Independent switches include `auto_rotation_fix`, `preserve_color_tags`, `stream_faststart_gop`, `auto_deinterlace` and `auto_edge_trim`. Trimming requires coincident black video and silence, a single audio track and at least 60 seconds of material. The default total trim limit is 15% (`edge_trim_max_pct`).
+- **Compression.** `smart_low_bitrate_bypass` can copy compatible 4:2:0 video with AAC audio. The defaults for 480p, 720p, 1080p and 4K are 400, 700, 1200 and 4000 kbps. Set `low_bitrate_codecs` to `modern_only` for HEVC/AV1/VP9, `h264_plus` to include H.264, or `any` to also include compatible MPEG-4 Part 2 streams. `sample_crf_tuner` uses three short encodes for eligible CRF jobs. `content_classifier_mode` accepts `off`, `detect_only` or `auto_tune`. Categories are local estimates. Auto-tune preserves explicit x265 parameters.
 - **Tracks.** Try `/settings set audio_lang_filter eng,ara,jpn`. If no language matches, the default or first audio stream survives. Use `off` to clear a filter. Enable `subtitle_hygiene` for container-aware text conversion and MP4 bitmap exclusion. `subtitle_lang_filter` optionally limits languages. Explicit custom mappings and complex filter graphs can prevent automatic changes.
-- **Verification.** `post_encode_sanity_gate` starts on. It checks frames, duration and required audio. `auto_quality_check` measures sampled SSIM and PSNR. Below `quality_ssim_threshold` (0.93), `auto_quality_retry` permits one lower-CRF candidate. `auto_visual_diff` sends a comparison directly to the requester with owner fallback. `visual_diff_log_channel` additionally shares the image with the log channel. Leave this off for private media.
-- **Queue.** `queue_dedup_enabled` adds title, duration and size matching to existing ID checks. Use Force Enqueue for an intentional duplicate. `series_grouping_enabled` orders numbered parts. `quick_wins_first` prefers jobs up to `quick_wins_max_mb` (150) with a three-job fairness limit. `day_night_size_split` uses `day_night_heavy_mb` (1024) and the existing night window. Estimates in `/qplan` assume serial work and use historical rates when available.
+- **Verification.** `post_encode_sanity_gate` starts on. It checks frames, duration and required audio. `auto_quality_check` measures sampled SSIM and PSNR. Below `quality_ssim_threshold` (0.93), `auto_quality_retry` permits one lower CRF, CQ or QP candidate by default. Set `quality_max_retries` to 2 for a second attempt. Each step lowers the value by `quality_retry_crf_step` (2) down to `quality_min_crf` (18). `auto_visual_diff` sends a comparison directly to the requester with owner fallback. `visual_diff_log_channel` additionally shares the image with the log channel. Leave this off for private media.
+- **Queue.** `queue_dedup_enabled` adds title, duration and size matching to existing ID checks. Use Force Enqueue for an intentional duplicate. `series_grouping_enabled` orders numbered parts. `quick_wins_first` prefers jobs up to `quick_wins_max_mb` (150) with a configurable `quick_wins_fairness_streak` (3). `day_night_size_split` uses `day_night_heavy_mb` (1024) and the existing night window. Estimates in `/qplan` assume serial work and use historical rates when available.
 - **Failures.** Permanent failures count across manual replays. The default `quarantine_max_failures` is 3. Owners can use `/failed quarantine [page]`, `/failed replay ID`, `/failed replay all`, `/failed quarantine clear ID` or `/failed quarantine clear all confirm`. Replay preserves the count until success. Keep the workspace on persistent storage or configure MongoDB for redeploys.
-- **Maintenance.** Use `/pause drain` and wait for the owner notification before deploying. `/pause cancel` or `/pause off` releases the drain without clearing unrelated pauses. `/abtest` needs an idle worker and downloads the source into a temporary directory. Both encodes share a five-minute budget including acquisition and measurements.
+- **Maintenance.** Use `/pause drain` and wait for the owner notification before deploying. `/pause cancel` or `/pause off` releases the drain without clearing unrelated pauses. `/abtest` needs an idle worker and downloads the source into a temporary directory. The serial comparisons share a five-minute budget including acquisition and measurements. The winner maximizes SSIM per MB. Owner-only activation buttons expire after ten minutes.
 
 ### Presets, Automation, Naming & Filters
 
@@ -472,7 +478,7 @@ trim - Cut a time range or chapter from a video
 split - Split video by minutes or chapters
 tracks - Inspect or toggle streams and auto-track rules
 diff - Show before and after technical diff of an encode
-abtest - Compare two presets on a short clip
+abtest - Compare 2–4 presets on a short clip
 history - View completed encode ledger, stats, and charts
 download - Download replied file or link to workspace
 upload - Upload local file, folder, or URL to Telegram

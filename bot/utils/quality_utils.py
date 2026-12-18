@@ -1,10 +1,12 @@
 """Post-encode contracts and optional bounded comparisons."""
 
 import asyncio
+import inspect
 import logging
 import math
 import os
 import tempfile
+from html import escape
 from pathlib import Path
 from statistics import mean
 
@@ -16,6 +18,9 @@ LOG = logging.getLogger(__name__)
 
 
 async def sanity(out, expected, need_audio):
+    from bot.config import _bot
+
+    tolerance = getattr(_bot, "sanity_duration_tol_pct", 2.5) / 100
     try:
         if os.stat(out).st_size <= 0:
             return False, "Empty output"
@@ -28,7 +33,7 @@ async def sanity(out, expected, need_audio):
         ):
             return False, "Missing or invalid video stream"
         if p["duration"] <= 0 or (
-            expected > 0 and abs(p["duration"] - expected) > expected * 0.025
+            expected > 0 and abs(p["duration"] - expected) > expected * tolerance
         ):
             return (
                 False,
@@ -117,7 +122,6 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
     LOG.warning("Low SSIM %.4f for %s", info["ssim"], out)
     if (
         not s["auto_quality_retry"]
-        or info.get("quality_retry")
         or not isinstance(cmd, list)
         or out not in cmd
         or "-pass" in cmd
@@ -125,67 +129,161 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
     ):
         return
     crf = _extract_numeric_crf(cmd)
-    if not crf or crf[0] != "-crf" or crf[1] < 2:
+    if (
+        not crf
+        or crf[0] not in ("-crf", "-qp", "-cq")
+        or sum(cmd.count(k) for k in ("-crf", "-qp", "-cq")) != 1
+    ):
         return
-    info["quality_retry"] = True
-    with tempfile.TemporaryDirectory(dir=Path(out).parent) as tmp:
-        candidate = str(Path(tmp) / Path(out).name)
-        args = replace_crf_in_command(cmd, crf[1] - 2)
-        args[args.index(out)] = candidate
-        await execute(args, candidate)
-        if info.get("retry_cancelled"):
-            return
-        valid, _ = await sanity(candidate, d, info.get("need_audio"))
-        if valid:
+    attempts = info.get("quality_attempts", int(bool(info.get("quality_retry"))))
+    for index in range(attempts, s.get("quality_max_retries", 1)):
+        value = max(
+            s.get("quality_min_crf", 18),
+            crf[1] - (index + 1) * s.get("quality_retry_crf_step", 2),
+        )
+        if value >= info.get("retry_last_crf", crf[1]):
+            break
+        info.update(
+            quality_retry=True, quality_attempts=index + 1, retry_last_crf=value
+        )
+        info.setdefault("retry_old_ssim", info["ssim"])
+        info.setdefault("retry_old_crf", crf[1])
+        with tempfile.TemporaryDirectory(dir=Path(out).parent) as tmp:
+            candidate = str(Path(tmp) / Path(out).name)
+            args = replace_crf_in_command(cmd, value)
+            args[args.index(out)] = candidate
+            await execute(args, candidate)
+            if info.get("retry_cancelled"):
+                return
+            valid, _ = await sanity(candidate, d, info.get("need_audio"))
+            if not valid:
+                continue
             new = await metrics(src, candidate, d, offset)
             if new["ssim"] > info["ssim"]:
                 os.replace(candidate, out)
                 invalidate_media_profile(out)
-                info.update(new, crf=crf[1] - 2)
-
-
-async def send_strip(client, requester, owners, channel, path):
-    for recipient in dict.fromkeys([requester, *owners]):
-        try:
-            if int(recipient) > 0:
-                await asyncio.wait_for(client.send_photo(int(recipient), str(path)), 10)
+                LOG.info(
+                    "Quality retry %s %g → %g, SSIM %.4f → %.4f",
+                    crf[0],
+                    crf[1],
+                    value,
+                    info["ssim"],
+                    new["ssim"],
+                )
+                info.update(new, crf=value)
+            info.update(
+                retry_new_ssim=info["ssim"], retry_new_crf=info.get("crf", crf[1])
+            )
+            if info["ssim"] >= s["quality_ssim_threshold"]:
                 break
-        except Exception as exc:
-            LOG.warning("Diff DM failed: %s", exc, exc_info=True)
-    if channel:
-        await asyncio.wait_for(client.send_photo(channel, str(path)), 10)
+
+
+async def send_strip(
+    client, requester, owners, channel, path, *, caption="", spoiler=False, dm=True
+):
+    try:
+        from wzgram.enums import ParseMode
+    except ImportError:
+        from pyrogram.enums import ParseMode
+
+    options = {"caption": caption, "parse_mode": ParseMode.HTML, "has_spoiler": spoiler}
+    params = inspect.signature(client.send_photo).parameters
+    if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        options = {k: v for k, v in options.items() if k in params}
+
+    async def send(recipient):
+        await asyncio.wait_for(client.send_photo(recipient, str(path), **options), 10)
+
+    sent = None
+    if dm:
+        for recipient in dict.fromkeys([requester, *owners]):
+            try:
+                if recipient and int(recipient) > 0:
+                    await send(int(recipient))
+                    sent = int(recipient)
+                    break
+            except Exception as exc:  # noqa: BLE001 - optional Telegram delivery must not abort upload
+                LOG.warning("Diff DM failed: %s", exc)
+    if channel and str(channel) != str(sent):
+        try:
+            await send(channel)
+        except Exception as exc:  # noqa: BLE001 - optional Telegram delivery must not abort upload
+            LOG.warning("Diff log failed: %s", exc)
 
 
 async def visual(src, out, d, info, client, requester, conf, s):
     from PIL import Image, ImageDraw
 
     with tempfile.TemporaryDirectory() as tmp:
-        canvas = Image.new("RGB", (652, 644), "#10151b")
+        width = 480 if s.get("visual_diff_hd") else 320
+        height = width * 9 // 16
+        count = s.get("visual_diff_frames", 3)
+        profiles = []
+        canvas = Image.new(
+            "RGB", ((width + 6) * 2, 68 + (height + 12) * count), "#10151b"
+        )
         draw = ImageDraw.Draw(canvas)
         for col, path in enumerate((src, out)):
             p = await probe_media_profile(path)
-            x = col * 326 + 3
+            profiles.append(p)
+            x = col * (width + 6) + 3
             label = "Source" if not col else "Encoded"
             draw.text(
                 (x, 5),
                 f"{label} {p['width']}x{p['height']}  {p['size_bytes'] / 1e6:.1f} MB  {p['bitrate_bps'] / 1000:.0f} kb/s",
             )
-            for row, f in enumerate((0.15, 0.5, 0.85)):
+            for row in range(count):
+                f = 0.15 + 0.70 * row / (count - 1)
                 t = d * f + (
                     0 if col else info.get("source_offset", info.get("trim", (0, 0))[0])
                 )
-                image = await frame(path, t, Path(tmp) / f"{col}-{row}.png")
-                image.thumbnail((320, 180))
-                canvas.paste(image, (x + (320 - image.width) // 2, 32 + row * 192))
-                draw.text((x, 32 + row * 192), f"{t:.1f}s")
+                image = await frame(path, t, Path(tmp) / f"{col}-{row}.png", width)
+                image.thumbnail((width, height))
+                canvas.paste(
+                    image, (x + (width - image.width) // 2, 32 + row * (height + 12))
+                )
+                draw.text((x, 32 + row * (height + 12)), f"{t:.1f}s")
         savings = 100 * (1 - os.stat(out).st_size / max(1, os.stat(src).st_size))
-        draw.text((5, 615), f"Savings {savings:.1f}%   SSIM {info.get('ssim', '-')}")
+        draw.text(
+            (5, canvas.height - 29),
+            f"Savings {savings:.1f}%   SSIM {info.get('ssim', '-')}",
+        )
         result = Path(tmp) / "comparison.jpg"
         canvas.save(result, quality=82)
+        a, b = profiles
+        category = info.get("category") or "general"
+        preset = info.get("preset") or "current"
+        caption = (
+            f"<b>{escape(str(info.get('title') or Path(src).name)[:150])}</b>\n"
+            f"Preset {escape(str(preset)[:64])} · {escape(category)}\n"
+            f"{a['size_bytes'] / 1e6:.1f} → {b['size_bytes'] / 1e6:.1f} MB ({savings:.1f}% saved)\n"
+            f"Bitrate {(b['bitrate_bps'] - a['bitrate_bps']) / 1000:+.0f} kb/s"
+        )
+        for key in ("ssim", "psnr"):
+            if info.get(key) is not None:
+                caption += f" · {key.upper()} {info[key]}"
+        mode = s.get("visual_diff_spoiler", "nsfw_only")
+        spoiler = bool(
+            info.get("spoiler")
+            or s.get("spoiler_mode")
+            or getattr(conf, "UVS", False)
+            or mode == "always"
+            or (mode == "nsfw_only" and category == "nsfw")
+        )
+        delivery = s.get("visual_diff_delivery", "dm_only")
+        if delivery == "dm_only" and s.get("visual_diff_log_channel"):
+            delivery = "both"
+        channel = getattr(conf, "LOG_CHANNEL", None) if delivery != "dm_only" else None
+        if delivery == "log_only" and not channel:
+            LOG.warning("Visual diff skipped, no log channel configured")
+            return
         await send_strip(
             client,
             requester,
             str(conf.OWNER).split(),
-            conf.LOG_CHANNEL if s["visual_diff_log_channel"] else None,
+            channel,
             result,
+            caption=caption,
+            spoiler=spoiler,
+            dm=delivery != "log_only",
         )

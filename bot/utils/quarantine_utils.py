@@ -3,6 +3,8 @@
 import hashlib
 import json
 import logging
+import secrets
+import time
 from pathlib import Path
 
 from bot.config import _bot
@@ -121,6 +123,118 @@ def success(qid):
             LOG.exception("Could not reset quarantine counter")
 
 
+def error_group(record):
+    text = " ".join(
+        str(record.get(k, "")) for k in ("reason", "category", "err_type")
+    ).lower()
+    for label, markers in (
+        ("OOM", ("oom", "out of memory", "sigkill")),
+        (
+            "Sanity Gate",
+            (
+                "sanity",
+                "duration mismatch",
+                "missing expected audio",
+                "no video frames",
+            ),
+        ),
+        (
+            "Incompatible Stream",
+            ("unsupported", "codec_config", "incompatible", "could not find tag"),
+        ),
+        ("Corrupt", ("corrupt", "invalid data", "moov atom")),
+        ("Storage", ("enospc", "disk full")),
+    ):
+        if any(marker in text for marker in markers):
+            return label
+    return "Other"
+
+
+def held_rows():
+    return {k: v for k, v in _bot.quarantine.items() if v["held"]}
+
+
+_pending_clear = {}
+
+
+def revision(held):
+    digest = hashlib.sha256()
+    for key, row in held.items():
+        digest.update(f"{key}:{row['count']}:{id(row)}".encode())
+    return digest.hexdigest()[:16]
+
+
+async def panel(page=1, confirm=False):
+    from bot.utils.ui_utils import html_escape, ui_button
+
+    held = held_rows()
+    pages = max(1, (len(held) + 7) // 8)
+    page = max(1, min(pages, page))
+    rev = revision(held)
+
+    def button(label, action, target="-", number=page):
+        return ui_button(label, data=f"flex_q_{action}_{target}_{number}_{rev}")
+
+    if confirm:
+        token = secrets.token_hex(6)
+        if len(_pending_clear) >= 32:
+            _pending_clear.pop(next(iter(_pending_clear)))
+        _pending_clear[token] = (rev, time.monotonic() + 60)
+        return f"Drop all {len(held)} quarantined jobs?", [
+            [
+                button("Confirm Clear All", "confirm", token),
+                button("Cancel", "cancel", token),
+            ]
+        ]
+    text = await command(["quarantine", str(page)])
+    buttons = [
+        [button(f"Replay {token}", "replay", token), button("Drop", "drop", token)]
+        for token in list(held)[(page - 1) * 8 : page * 8]
+    ]
+    if pages > 1:
+        buttons.append(
+            [
+                button(label, "page", number=n)
+                for label, n in (("‹ Prev", page - 1), ("Next ›", page + 1))
+                if 1 <= n <= pages
+            ]
+        )
+    if held:
+        buttons.append([button("Replay All", "all"), button("Clear All", "clear")])
+    return html_escape(text), buttons
+
+
+async def panel_action(data):
+    _, _, action, target, number, rev = data.split("_")
+    held = held_rows()
+    if rev != revision(held):
+        return "Queue changed. Refreshed.", await panel()
+    page = int(number)
+    if action in ("confirm", "cancel"):
+        expected, expiry = _pending_clear.pop(target, (None, 0))
+        if action == "cancel":
+            return "Cancelled", await panel(page)
+        if expected != rev or time.monotonic() > expiry:
+            return "Confirmation expired", await panel(page)
+    if action in ("page", "clear"):
+        return "Quarantine", await panel(page, action == "clear")
+    if action in ("drop", "replay") and target in held:
+        tokens = (
+            ["replay", target]
+            if action == "replay"
+            else ["quarantine", "clear", target]
+        )
+    elif action in ("all", "confirm"):
+        tokens = (
+            ["replay", "all"]
+            if action == "all"
+            else ["quarantine", "clear", "all", "confirm"]
+        )
+    else:
+        raise ValueError("Unknown quarantine action")
+    return await command(tokens), await panel(page)
+
+
 async def command(tokens):
     from bot import queue_lock
     from bot.utils.db_utils import save2db
@@ -130,16 +244,20 @@ async def command(tokens):
         sync_active_queue_uids,
     )
 
-    held = {k: v for k, v in _bot.quarantine.items() if v["held"]}
+    held = held_rows()
     if tokens[0] == "quarantine" and tokens[1:2] != ["clear"]:
         page = (
             max(1, int(tokens[1]))
             if len(tokens) > 1 and tokens[1].isdigit() and len(tokens[1]) < 8
             else 1
         )
+        from collections import Counter
+
+        counts = Counter(error_group(row["record"]) for row in held.values())
+        summary = " · ".join(f"{key} {value}" for key, value in counts.items())
         rows = list(held.items())[(page - 1) * 8 : page * 8]
         return "\n".join(
-            [f"Quarantine · {len(held)} jobs · page {page}"]
+            [f"Quarantine · {len(held)} jobs · page {page}", summary]
             + [
                 f"{k} ×{v['count']} {v['record']['name'][:65]} — {v['record']['reason'][:180]}"
                 for k, v in rows

@@ -13,8 +13,14 @@ _SLOT = asyncio.Semaphore(1)
 
 
 async def run(*args, timeout=15, probe=False, required=False):
+    from bot.config import _bot
+
     async with asyncio.timeout(timeout), _SLOT:
-        if not required and read_container_memory()["free_bytes"] < 128 * 1024**2:
+        if (
+            not required
+            and read_container_memory()["free_bytes"]
+            < getattr(_bot, "sampling_min_free_ram_mb", 128) * 1024**2
+        ):
             raise RuntimeError("Insufficient headroom for media sampling")
         base = (
             ["ffprobe", "-v", "error"]
@@ -110,7 +116,7 @@ def edge(log, length, tail):
     )
 
 
-async def edges(src, d):
+async def edges(src, d, max_pct=15):
     if d < 60:
         return 0, 0
     values = []
@@ -131,7 +137,7 @@ async def edges(src, d):
             "-",
         )
         values.append(edge(log, 20, tail))
-    return tuple(values) if sum(values) <= d * 0.15 else (0, 0)
+    return tuple(values) if sum(values) <= d * max_pct / 100 else (0, 0)
 
 
 async def frame(src, t, path, width=320):
@@ -156,8 +162,20 @@ async def frame(src, t, path, width=320):
 
 async def sample(cmd, out, dest, start, length):
     args = list(cmd[cmd.index("-i") : cmd.index(out)])
+    while "-progress" in args:
+        i = args.index("-progress")
+        if i + 1 >= len(args) or args[i + 1].startswith("-"):
+            raise ValueError("Missing progress destination")
+        del args[i : i + 2]
     if args.count("-i") != 1 or any(
-        k in args for k in ("-ss", "-t", "-to", "-pass", "-filter_complex", "-progress")
+        k in args
+        for k in (
+            "-ss",
+            "-t",
+            "-to",
+            "-pass",
+            "-filter_complex",
+        )
     ):
         raise ValueError("Unsupported sample template")
     if "libx265" in args:
@@ -175,28 +193,31 @@ async def sample(cmd, out, dest, start, length):
     return os.stat(dest).st_size * 8 / length
 
 
-async def crf_delta(cmd, out, d, rate):
-    if d < 120 or not rate:
+async def crf_delta(cmd, out, d, rate, settings=None):
+    s = settings or {}
+    if d < s.get("sample_crf_min_duration", 120) or not rate:
         return 0
     with tempfile.TemporaryDirectory() as tmp:
         async with asyncio.timeout(90):
             dest = Path(tmp) / ("sample" + Path(out).suffix)
             rates = [await sample(cmd, out, dest, d * f, 5) for f in (0.15, 0.50, 0.85)]
     ratio = mean(rates) / rate
-    return (
-        3
-        if ratio > 1
-        else 2
-        if ratio > 0.8
-        else -2
-        if ratio < 0.25
-        else -1
-        if ratio < 0.4
-        else 0
-    )
+    low, mid, high, very_high = {
+        "balanced": (0.25, 0.4, 0.8, 1),
+        "quality": (0.35, 0.5, 0.9, 1.1),
+        "compact": (0.15, 0.30, 0.70, 0.90),
+    }[s.get("sample_crf_profile", "balanced")]
+    lower, upper = s.get("sample_crf_min_delta", -2), s.get("sample_crf_max_delta", 3)
+    if ratio < low:
+        return lower
+    if ratio < mid:
+        return max(lower, -1)
+    if ratio > very_high:
+        return upper
+    return min(upper, 2) if ratio > high else 0
 
 
-async def compare_presets(src, presets, tmp):
+async def compare_presets(src, presets, tmp, duration=30, at=35):
     import time
 
     from bot.utils.media_profile import probe_media_profile
@@ -206,11 +227,13 @@ async def compare_presets(src, presets, tmp):
     d = (await probe_media_profile(src, raise_on_error=True))["duration"]
     if d <= 0:
         raise ValueError("Missing video duration")
-    length = min(30, d)
+    if not 2 <= len(presets) <= 4 or not 10 <= duration <= 60 or not 5 <= at <= 90:
+        raise ValueError("Invalid comparison parameters")
+    length = min(duration, d)
     clip = tmp / "reference.mkv"
     await run(
         "-ss",
-        min(0.35 * d, d - length),
+        min(at / 100 * d, d - length),
         "-i",
         src,
         "-t",
@@ -225,16 +248,37 @@ async def compare_presets(src, presets, tmp):
         timeout=30,
     )
     length = min(length, (await probe_media_profile(str(clip)))["duration"])
+    if length <= 0:
+        raise ValueError("Missing clip duration")
     rows = []
+    winners = []
     for i, preset in enumerate(presets):
         out = str(tmp / f"test-{i}.mkv")
-        args = _build_ffmpeg_exec(preset["command"], str(clip), out)
-        if not isinstance(args, list):
-            raise TypeError("Only direct FFmpeg presets are supported")
-        before = time.monotonic()
-        rate = await sample(args, out, out, 0, length)
-        speed = length / max(0.001, time.monotonic() - before)
-        score = await metrics(str(clip), out, length)
+        try:
+            args = _build_ffmpeg_exec(preset["command"], str(clip), out)
+            if not isinstance(args, list):
+                raise TypeError("Only direct FFmpeg presets are supported")
+            before = time.monotonic()
+            rate = await sample(args, out, out, 0, length)
+            speed = length / max(0.001, time.monotonic() - before)
+            score = await metrics(str(clip), out, length)
+            if rate <= 0 or score.get("ssim") is None:
+                raise ValueError("Empty comparison sample")
+        except (TypeError, ValueError, RuntimeError, TimeoutError):
+            rows.append([preset["name"], "sample failed"])
+            continue
+        finally:
+            Path(out).unlink(missing_ok=True)
+        if rate > 0:
+            winners.append(
+                (
+                    score["ssim"] / (rate * length / 8e6),
+                    score["ssim"],
+                    speed,
+                    -i,
+                    preset["name"],
+                )
+            )
         rows.append(
             [
                 preset["name"],
@@ -244,7 +288,10 @@ async def compare_presets(src, presets, tmp):
                 f"{rate * d / 8e6:.1f}",
             ]
         )
-    return "\n".join(
-        f"{label:<10} {a:<15} {b}"
-        for label, a, b in zip(["Preset", "SSIM", "Speed", "kb/s", "Full MB"], *rows)
-    )
+    if not winners:
+        raise ValueError("No successful comparison samples")
+    table = ["Preset · SSIM · Speed · kb/s · Full MB"]
+    table.extend(" · ".join(row) for row in rows)
+    if winners:
+        table.append("🏆 Recommended Winner · " + max(winners)[-1] + " (SSIM/MB)")
+    return "\n".join(table)

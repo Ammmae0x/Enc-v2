@@ -68,6 +68,21 @@ async def autorule_cmd(event, args, client=None):
 
     sub, rest = _split_subcommand(args)
 
+    if sub == "category":
+        if not user_is_owner(sender_id):
+            return await try_delete(event)
+        from bot.utils.content_classifier import category_command
+
+        try:
+            answer = category_command(rest)
+        except (ValueError, KeyError) as exc:
+            answer = str(exc)
+        for start in range(0, len(answer), 3000):
+            await reply_message(
+                event, html_escape(answer[start : start + 3000]), parse_mode="html"
+            )
+        return None
+
     if sub in ("", "list", "ls", "show"):
         rules = load_autorules()
         return await reply_message(
@@ -494,6 +509,20 @@ async def _preview_rule(event, owner, spec):
                 row.update(extract_profile_autorule_fields(profile))
             row.update(filename=entry[0], chat_id=row.get("source_chat_id", qid[0]),
                        duration=row.get("duration") or row.get("media_seconds"))
+            if rule["matchers"].get("category") and not row.get("category"):
+                from bot.utils.content_classifier import classify
+
+                kind, _ = classify(
+                    entry[0], profile or {}, overrides=_bot.classifier_overrides
+                )
+                if kind != "general" or (
+                    profile
+                    and (
+                        _bot.content_classifier_mode == "off"
+                        or not _bot.classifier_visual_probe
+                    )
+                ):
+                    row["category"] = kind
             rows.append(row)
     result = preview_autorule_impact([*rules, rule], rules, rows)
     token = secrets.token_hex(8)
@@ -508,6 +537,13 @@ async def _preview_rule(event, owner, spec):
         html_escape(counts),
         "Applying adds the rule. Existing saved queue overrides are preserved.",
     ]
+    if rule["matchers"].get("category"):
+        known = sum(row.get("category") in rule["matchers"]["category"] for row in rows)
+        pending = sum(not row.get("category") for row in rows)
+        visual = _bot.content_classifier_mode != "off" and _bot.classifier_visual_probe
+        lines.append(
+            f"Metadata/cached category matches {known} · Pending {'visual probe' if visual else 'metadata'} {pending}"
+        )
     for row in result["samples"]:
         detail = ", ".join(f"{key} {old} → {new}" for key, (old, new) in row["fields"].items())
         lines.append(html_escape(f"{row['filename'][:90]} · {detail[:240]}"))

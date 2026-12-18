@@ -9,7 +9,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
-from telethon.client.buttons import ButtonMethods
+
+from bot.utils.msg_utils import convert_buttons_to_pyrogram
 
 try:
     from wzgram import types as wz_types
@@ -49,7 +50,7 @@ def test_p1_1_telethon_empty_buttons_never_emit_reply_keyboard_markup():
             {"parse_mode": "html"},
         )
         assert kw["buttons"] is None
-        assert ButtonMethods.build_reply_markup(kw["buttons"]) is None
+        assert convert_buttons_to_pyrogram(kw["buttons"]) is None
 
 
 @pytest.mark.asyncio

@@ -1935,6 +1935,7 @@ async def preset_cmd(event, args, client):
     Manage named encoding presets and switch active `ffmpeg.txt`.
     Usage:
       /preset                         Show interactive preset switcher panel
+      /preset stats                   Compare retained encoding history
       /preset save <name> <cmd>       Save custom preset (reply or inline args)
       /preset load <name>             Activate preset immediately as default FFmpeg
       /preset del <name>              Remove a saved/built-in preset
@@ -1952,6 +1953,13 @@ async def preset_cmd(event, args, client):
 
     parts = raw.split(maxsplit=2)
     action = parts[0].casefold()
+
+    if action == "stats":
+        from bot.utils.smart_ops import stats_pages
+
+        for page in stats_pages((_bot.encode_history or {}).get("records", [])):
+            await reply_message(event, f"<pre>{html_escape(page)}</pre>", parse_mode="html")
+        return
 
     if action == "save":
         if not user_is_owner(sender_id):

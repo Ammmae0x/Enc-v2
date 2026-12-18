@@ -871,6 +871,12 @@ async def settings_cmd(event, args, client=None):
     parts = raw.split(maxsplit=1)
     sub = parts[0].lower() if parts else ""
 
+    if sub == "web":
+        from bot.web import owner_status
+
+        if not getattr(event, "is_private", False) or event.chat_id != event.sender_id:
+            return await event.reply("Use /settings web in a private chat with the bot.")
+        return await event.reply(owner_status(), parse_mode="html")
     if sub in ("intel", "profiles", "maintenance"):
         group = parts[1] if len(parts) > 1 else (sub if sub != "intel" else "video")
         html, buttons = intel_panel(
@@ -927,7 +933,9 @@ async def settings_cmd(event, args, client=None):
         if not json_text and getattr(event, "is_reply", False):
             try:
                 rep = await event.get_reply_message()
-                if getattr(rep, "document", None) and rep.document.size <= 2**21:
+                document = getattr(rep, "document", None)
+                size = getattr(document, "file_size", None) or getattr(document, "size", None)
+                if document and isinstance(size, int) and size <= 2**21:
                     json_text = (await rep.download_media(file=bytes)).decode()
                 else:
                     json_text = str(

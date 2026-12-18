@@ -13,8 +13,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-from telethon import Button
-from telethon.tl import types as tl_types
 
 from bot.config import _bot, conf
 from bot.utils import (
@@ -26,6 +24,8 @@ from bot.utils import (
     video_filters,
 )
 from bot.utils.bot_utils import encode_info as einfo_mod
+from bot.utils.pyro_compat import Button
+from bot.utils.pyro_compat import types as tl_types
 from bot.utils.tg_gate import TelegramGate
 from bot.workers.auto import transcode as transcode_mod
 from bot.workers.encoders.encode import _buttons_signature

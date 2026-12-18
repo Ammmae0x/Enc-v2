@@ -134,7 +134,12 @@ def extract_client(message: Any, fallback: Any = None) -> Any:
     if message is None:
         return fallback
 
-    # 1. Telethon / explicit property
+    from bot.utils.pyro_compat import PyroEventAdapter
+
+    if isinstance(message, PyroEventAdapter):
+        return message.client.pyro
+
+    # 1. Legacy / explicit property
     client = getattr(message, "client", None)
     if client is not None:
         return client

@@ -16,9 +16,6 @@ from pyrogram.types import Chat as PyroChat
 from pyrogram.types import InlineKeyboardMarkup
 from pyrogram.types import Message as PyroMessage
 from pyrogram.types import User as PyroUser
-from telethon import events
-from telethon.tl.types import PeerChannel, UpdateBotCallbackQuery
-from telethon.utils import get_peer_id
 
 from bot import pyro
 from bot.config import conf
@@ -33,6 +30,7 @@ from bot.utils.msg_utils import extract_chat_id, extract_message_id
 from bot.utils.tg_gate import tg_gate
 from bot.utils.ui_utils import get_button_data
 from bot.workers.handlers import e_callbacks
+from tests.legacy_events import PeerChannel, UpdateBotCallbackQuery, events, get_peer_id
 
 
 @pytest.fixture(autouse=True)

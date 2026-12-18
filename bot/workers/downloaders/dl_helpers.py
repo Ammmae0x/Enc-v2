@@ -26,6 +26,7 @@ from bot.utils.queue_utils import resolve_source_msg_id
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import render_transfer_card
+from bot.web.progress import transfer
 
 _cache_task: asyncio.Task | None = None
 _cache_dl_path: str | None = None
@@ -367,6 +368,24 @@ async def get_files_from_torrent(hash, tag=None, qb=None):
     return file_list
 
 
+async def _wait_prefetch_memory(current):
+    from bot.config import _bot
+    from bot.utils.telemetry import read_container_memory
+    from bot.workers.encoders.encode import get_all_active_encoders
+
+    while current() and not getattr(_bot, "shutting_down", False):
+        limit = getattr(_bot, "prefetch_max_ram_pct", 80)
+        if not limit or not get_all_active_encoders():
+            return True
+        try:
+            if read_container_memory()["pct"] < limit:
+                return True
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            return True
+        await asyncio.sleep(5)
+    return False
+
+
 def _prefetch_stage_path(dl: str, target_qid, run_token: str) -> str:
     """Build an isolated staging path under `<dl_dir>/.prefetch/` that never collides with foreground `.temp`."""
     return PrefetchManager.part_path(dl, target_qid, run_token)
@@ -459,6 +478,7 @@ def get_download_heartbeat(target_qid=None, stage_path: str | None = None) -> in
 
 
 async def _prefetch_progress_cb(current, total, target_qid=None, stage_path=None):
+    transfer("download", _cache_dl_path, current, total)
     record_download_heartbeat(target_qid=target_qid, stage_path=stage_path)
 
 
@@ -495,6 +515,8 @@ async def download2(
                 dl_snap = tg_gate.media_gate.snapshot_aimd_counters()
                 while curr_attempt <= max_attempts:
                     try:
+                        if not await _wait_prefetch_memory(lambda: _cache_run_token == my_token and _cache_target_qid == target_qid):
+                            return
                         async with tg_gate.media_download_slot(
                             is_prefetch=True,
                             cancel_prefetch_cb=lambda qid=target_qid: cancel_prefetch(target_qid=qid, preserve_ready=True),
@@ -918,6 +940,7 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
 
 
 async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
+    transfer("download", _cache_dl_path, current, total, start=start)
     global _last_progress_edit, _progress_editing
     record_download_heartbeat(_cache_target_qid, _cache_stage_path)
     if not message or tg_gate.is_flooded():

@@ -7,7 +7,7 @@ A Telegram bot for automated video encoding with multi-destination upload suppor
 ## Features
 
 - FFmpeg-based video encoding with customizable presets, opt-in 3-stage overlapped upload/encode pipeline (`PIPELINE_OVERLAP`, live `/settings` toggle), automatic HW-to-SW startup fallback, proactive container cgroup thread/memory bounds (`AUTO_CGROUP_TUNE`), automatic Out-of-Memory low-memory retry, Auto HDR10/HLG→SDR tonemapping (`HDR_MODE`, `-tonemap`), 3-point consensus black-bar `-autocrop`, 2-pass EBU R128 loudness normalization (`-norm`), and subtitle burn-in (`-hardsub`) with Arabic/Unicode Fedora font stack (`google-noto-sans-arabic-fonts`, `liberation-sans-fonts`)
-- Zero-touch automation: declarative `/autorule` router (`chat`/`re`/`size`/`height`/`dur` → preset/target/spoiler/pri/autocrop/tonemap), non-eval `/capfmt` rich caption template engine (20 tokens + conditionals), and `/cleanname` smart spam/codec filename cleaner
+- Zero-touch automation: declarative `/autorule` router (`chat`/`re`/`size`/`height`/`dur` → preset/target/spoiler/pri/autocrop/tonemap), non-eval `/capfmt` rich caption template engine (27 tokens + conditionals), and `/cleanname` smart spam/codec filename cleaner
 - Live Telegram HTML progress cards with **12-hour completion clock** (`Ends ~03:05 PM` / `Tomorrow 01:15 AM` in `DISPLAY_TIMEZONE`, `/window`-aware), `<blockquote expandable>` Before→After `/diff` & technical panels, styled action buttons, and native `copy_text` buttons (`/get`, `/mget`, error traces)
 - Safe 60s requester-locked 2-step inline confirmations on destructive commands (`/clean`, `/clear all` with automatic pre-clear JSON backup, `/nuke`, with `-y` / `--force` override)
 - Pro Media Studio utilities: highlight sample montage (`/sample` + adaptive post-encode `AUTO_SAMPLE`), multi-point CRF benchmark (`/crftest`), standalone EBU R128 2-pass `/norm`, embedded & external `.srt`/`.ass` `/hardsub`, 3×4s SSIM/PSNR/VMAF + Pillow 2×2 zoomed 1:1 pixel crop `/compare`, range/chapter `/trim` & `/split`, interactive `/tracks` stream picker + declarative `/tracks rule` auto-selector, `/diff` inspector, and persistent `/history` compression ledger
@@ -185,8 +185,8 @@ Owners can use `/qexport dm` for a private snapshot or `/qexport` for ordinary J
 | `QBIT_PORT2` | int | 9090 | qBittorrent secondary port |
 | `QBIT_DL_TIMEOUT` | int | 0 | qBittorrent download timeout (seconds, 0=unlimited) |
 | `QBIT_TIMEOUT` | int | 20 | qBittorrent connection timeout |
-| `TG_DL_CLIENT` | str | `wzgram` | Telegram download client (`wzgram`/`pyrogram`/`telethon`) |
-| `TG_UL_CLIENT` | str | `wzgram` | Telegram upload client (`wzgram`/`pyrogram`/`telethon`) |
+| `TG_DL_CLIENT` | str | `wzgram` | Legacy setting. Downloads share the wzgram client. |
+| `TG_UL_CLIENT` | str | `wzgram` | Legacy setting. Uploads share the wzgram client. |
 | `MAX_CONCURRENT_TRANSMISSIONS` | int | `2` | Maximum concurrent file transmissions for client MTProto transfers (allowed: 1-16; safe baseline: 1-3) |
 | `TELEGRAM_GETFILE_CONCURRENCY` | int | `2` | Low-level `upload.GetFile` RPC concurrency ceiling (allowed: 1-8; safe limit: 1-2; uploads bypass) |
 | `TELEGRAM_GETFILE_MIN_INTERVAL` | float | `0.08` | Base pacing interval (seconds) between successive `upload.GetFile` RPCs (0.0-2.0) |
@@ -411,9 +411,9 @@ Open **Quick Profiles** in `/settings` or use `/settings profile railway_balance
 | Command | Aliases | Description |
 |---------|---------|-------------|
 | `/settings` | — | Interactive tabbed live Control Panel (Pipeline, Media, Uploads, Guards, Perf — including `Pipeline Overlap`) persisted in `.settings.json` + `export`/`import` |
-| `/preset` | — | Manage named FFmpeg presets (`save [--check]`, `load`, `del`), inline switcher, `-pre <name>` & `-target tg2g\|500M` job flags |
+| `/preset` | — | Manage named FFmpeg presets (`stats`, `save [--check]`, `load`, `del`), inline switcher, `-pre <name>` & `-target tg2g\|500M` job flags |
 | `/autorule` | — | Declarative auto-rule router (`list`, `add <matchers> -> <actions>`, `del <idx>`, `test` on replied video) persisted in `.autorules.json` + MongoDB |
-| `/capfmt` | — | Safe non-eval caption template engine (`show`, `set <template>`, `reset`, `test`) supporting 20 metadata tokens, `{?token}...{/token}` conditionals & UTF-16 clamping |
+| `/capfmt` | — | Safe non-eval caption template engine (`show`, `set <template>`, `reset`, `test`) supporting 27 metadata tokens, `{?token}...{/token}` conditionals & UTF-16 clamping |
 | `/cleanname` | — | Toggle smart filename cleaner (`on\|off`) stripping website spam prefixes, redundant old codec tags, and excessive separators |
 | `/testcmd` | — | Dry-run validate an FFmpeg template/preset against a 0.5s synthetic lavfi clip before saving |
 | `/spoiler` | — | Toggle Spoiler Privacy Mode across videos, galleries, contact sheets (photo) & samples (`on\|off\|status`, or per-job `-spoiler`) |
@@ -692,3 +692,23 @@ python scripts/benchmark_engine.py --live --api-id <ID> --api-hash <HASH> --bot-
 ## License
 
 GNU General Public License v3.0 - See [LICENSE](LICENSE)
+
+### Memory and retry controls
+
+Under `/settings` → Maintenance, `prefetch_max_ram_pct` defaults to 80 (50–95 or 0 to disable). Prefetch waits while an encoder is active and RAM is at or above that percentage. SVT-AV1 gets a capped retry after an OOM. Enable `oom_codec_fallback` to allow a final 10-bit HEVC attempt. Enable `anomaly_alerts_enabled` for owner DMs after three failures or a drop below half the previous ten encodes’ average speed. Each alert type has a 30-minute cooldown.
+
+Use `/preset stats` to compare retained history. Try `-pre hevc720_railway` for low-memory 720p HEVC. Owners can retry failed jobs with +2 CRF, copy mode or the Railway preset for 30 minutes. Quarantined entries remain under `/failed`.
+
+Caption templates also support `{category}`, `{ssim}`, `{psnr}`, `{crf}`, `{fps}` and `{remux}`. Use `{?ssim}SSIM {ssim}{/ssim}` to omit unavailable scores.
+
+### Railway dashboard
+
+Set `WEB_DASHBOARD_ENABLED=true` or configure a strong random `WEB_DASHBOARD_TOKEN`. Explicit `false` disables the server. `WEB_DASHBOARD_PORT` defaults to Railway’s `PORT`, then 8080. Keep public access behind HTTPS. Without a static token, the bot generates one on each start. Retrieve it in a private owner chat with `/settings web`. The credential grants control over the queue, quarantine and operational settings.
+
+Use `/login` to sign in for eight hours. The dashboard is at `/`. The only public status endpoint is `/healthz`. Enable Railway health checks on this route only when the dashboard is enabled. The bot continues running if the port cannot bind.
+
+API clients can send `Authorization: Bearer <token>`. Browser mutations require same-origin JSON requests with `X-Enc-Dashboard: 1`. Queue and quarantine actions use the current list revision and item ID. Refresh after a conflict. The dashboard stores no credentials in local storage.
+
+### Single Telegram client
+
+Commands, inline callbacks and media listeners share the wzgram bot session. Only the `pyro` session is opened. Existing `tele.session` files are ignored. The handler adapter has no independent connection or storage. The 82-command menu, aliases and configured suffix are unchanged.

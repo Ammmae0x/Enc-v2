@@ -825,7 +825,7 @@ async def test_uploader_upload_video_no_recurring_chat_action():
 
     with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock, return_value=(100, 1920, 1080)), \
          patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
-         patch("bot.workers.uploaders.upload.tele.action") as mock_tele_action, \
+         patch("bot.workers.uploaders.upload.tele.action", create=True) as mock_tele_action, \
          patch("bot.workers.uploaders.upload.decode"):
 
         result = await uploader.upload_video(
@@ -856,7 +856,7 @@ async def test_uploader_start_document_no_recurring_chat_action():
     message.reply_document = AsyncMock(return_value=sent_doc)
 
     with patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock, return_value="thumb.jpg"), \
-         patch("bot.workers.uploaders.upload.tele.action") as mock_tele_action, \
+         patch("bot.workers.uploaders.upload.tele.action", create=True) as mock_tele_action, \
          patch("bot.workers.uploaders.upload.file_exists", return_value=True), \
          patch("bot.workers.uploaders.upload.decode"):
 

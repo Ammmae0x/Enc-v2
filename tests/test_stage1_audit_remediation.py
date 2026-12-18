@@ -14,7 +14,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pyrogram.errors import BadRequest, FloodWait
-from telethon.tl import types as telethon_tl_types
 
 from bot.config import _bot, conf
 from bot.startup import after as after_mod
@@ -32,6 +31,7 @@ from bot.utils import (
     watermark_utils,
 )
 from bot.utils import tg_gate as tg_gate_mod
+from bot.utils.pyro_compat import types as telethon_tl_types
 from bot.utils.time_utils import get_display_tz
 from bot.workers.auto import schedule, transcode
 from bot.workers.downloaders import dl_helpers

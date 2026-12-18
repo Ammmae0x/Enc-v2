@@ -1057,7 +1057,7 @@ def test_f36_command_pattern_and_build_bot_commands_overlong_suffix(caplog):
                 assert pat.match(f"{prefix}{c}_enc_extra") is None
 
     # Verify bot/__main__.py handlers no longer pass duplicate "/" in prefixes
-    for node in tree.body:
+    for node in ast.walk(tree):
         if isinstance(node, ast.AsyncFunctionDef):
             for dec in node.decorator_list:
                 for sub in ast.walk(dec):

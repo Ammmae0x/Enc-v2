@@ -13,23 +13,24 @@
 # License can be found in
 # <https://github.com/Nubuki-all/Enc/blob/main/License> .
 
+import asyncio
 import inspect
 
 from pyrogram import filters
 
-from . import LOGS, conf, events, pyro, re, tele
+from . import LOGS, conf, pyro, re
 from .utils.local_db_utils import init_local_db
 
 # Initialize before startup.before reads and prunes queue state.
-if not conf.DATABASE_URL:
+if __name__ == "__main__" and not conf.DATABASE_URL:
     init_local_db()
 
 from .startup.after import on_startup
 from .utils.bot_utils import track_background_task
 from .utils.msg_utils import event_handler
+from .utils.pyro_compat import PyroEventAdapter
 from .workers.handlers.automation import autorule_cmd, capfmt_cmd, cleanname_cmd
 from .workers.handlers.e_callbacks import (
-    dispatch_telethon_callback,
     register_authoritative_callback_handlers,
 )
 from .workers.handlers.manage import (
@@ -125,515 +126,449 @@ from .workers.handlers.stuff import (
 from .workers.handlers.stuff import help as help_
 
 cmd_suffix = conf.CMD_SUFFIX.strip()
-LOGS.info("Starting...")
+me = None
 
 
-######## Connect ########
+async def connect(client):
+    result = client.start()
+    if inspect.isawaitable(result):
+        await result
+    result = client.get_me()
+    return await result if inspect.isawaitable(result) else result
 
 
-try:
-    res = tele.start(bot_token=conf.BOT_TOKEN)
-    if inspect.isawaitable(res):
-        tele.loop.run_until_complete(res)
-    res = pyro.start()
-    if inspect.isawaitable(res):
-        tele.loop.run_until_complete(res)
-except Exception as er:
-    LOGS.critical(f"Fatal error starting Telegram clients: {er}", exc_info=True)
-    raise
-
-
-####### CMD FILTER ########
-res = tele.get_me()
-me = tele.loop.run_until_complete(res) if inspect.isawaitable(res) else res
-
-LOGS.info(f"@{me.username} is ready!")
-
-
-def command(commands: list, prefixes: list = ["/"]):
+def command(commands: list, prefixes=("/",)):
     unique_prefixes = list(dict.fromkeys(prefixes or ["/"]))
     parts = []
     for cmd in commands:
         effective = f"{cmd}{cmd_suffix}" if cmd_suffix else cmd
         for prefix in unique_prefixes:
             parts.append(
-                rf"{re.escape(prefix)}{re.escape(effective)}(?:@{me.username})?(?!\S)"
+                rf"{re.escape(prefix)}{re.escape(effective)}(?:@{re.escape(me.username)})?(?!\S)"
             )
     return "|".join(parts)
 
 
-####### GENERAL CMDS ########
+def register_handlers(pyro, identity):
+    """Install anchored commands, callbacks and independent media listeners."""
+    global me
+    me = identity
 
+    def on_command(pattern):
+        def register(handler):
+            @pyro.on_message(filters.incoming & filters.regex(f"^(?:{pattern})"))
+            async def dispatch(client, message):
+                return await handler(PyroEventAdapter(message, client))
+
+            return dispatch
 
-@tele.on(events.NewMessage(pattern=command(["start"])))
-async def _(e):
-    await event_handler(e, start)
+        return register
+
+    ####### GENERAL CMDS ########
 
+    @on_command(command(["start"]))
+    async def _(e):
+        await event_handler(e, start)
 
-@tele.on(events.NewMessage(pattern=command(["ping"])))
-async def _(e):
-    await event_handler(e, up)
+    @on_command(command(["ping"]))
+    async def _(e):
+        await event_handler(e, up)
 
+    @on_command(command(["help"]))
+    async def _(e):
+        await event_handler(e, help_)
 
-@tele.on(events.NewMessage(pattern=command(["help"])))
-async def _(e):
-    await event_handler(e, help_)
+    @on_command(command(["showthumb"]))
+    async def _(e):
+        await event_handler(e, getthumb)
 
+    @on_command(command(["delthumb"]))
+    async def _(e):
+        await event_handler(e, del_thumb)
 
-@tele.on(events.NewMessage(pattern=command(["showthumb"])))
-async def _(e):
-    await event_handler(e, getthumb)
+    @on_command(command(["status"]))
+    async def _(e):
+        await event_handler(e, status)
 
+    @on_command(command(["health"]))
+    async def _(e):
+        await event_handler(e, health_cmd)
 
-@tele.on(events.NewMessage(pattern=command(["delthumb"])))
-async def _(e):
-    await event_handler(e, del_thumb)
+    ####### POWER CMDS #######
 
+    @on_command(command(["restart"]))
+    async def _(e):
+        track_background_task(
+            event_handler(e, restart), name=f"pyro_restart_{getattr(e, 'id', 'msg')}"
+        )
 
-@tele.on(events.NewMessage(pattern=command(["status"])))
-async def _(e):
-    await event_handler(e, status)
+    @on_command(command(["nuke"]))
+    async def _(e):
+        await event_handler(e, nuke)
 
+    @pyro.on_message(filters.incoming & filters.command([f"update{cmd_suffix}"]))
+    async def _(pyro, message):
+        track_background_task(
+            update2(pyro, message), name=f"pyro_update_{getattr(message, 'id', 'msg')}"
+        )
 
-@tele.on(events.NewMessage(pattern=command(["health"])))
-async def _(e):
-    await event_handler(e, health_cmd)
+    @on_command(command(["clean", "cancelall"]))
+    async def _(e):
+        await event_handler(e, clean)
 
+    @on_command(command(["clear"]))
+    async def _(e):
+        await event_handler(e, clearqueue, require_args=True)
 
-####### POWER CMDS #######
+    @on_command(command(["cancel", "skip"]))
+    async def _(e):
+        await event_handler(e, cancel_active_encode_cmd)
 
+    @on_command(command(["permit"]))
+    async def _(e):
+        await event_handler(e, temp_auth, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["restart"])))
-async def _(e):
-    track_background_task(event_handler(e, restart), name=f"tele_restart_{getattr(e, 'id', 'msg')}")
+    @on_command(command(["unpermit"]))
+    async def _(e):
+        await event_handler(e, temp_unauth, pyro)
 
+    @on_command(command(["groupenc"]))
+    async def _(e):
+        await event_handler(e, allowgroupenc)
 
-@tele.on(events.NewMessage(pattern=command(["nuke"])))
-async def _(e):
-    await event_handler(e, nuke)
+    @on_command(command(["parse"]))
+    async def _(e):
+        await event_handler(e, discap, require_args=True)
 
+    @on_command(command(["v"]))
+    async def _(e):
+        await event_handler(e, version2)
 
-@pyro.on_message(filters.incoming & filters.command([f"update{cmd_suffix}"]))
-async def _(pyro, message):
-    track_background_task(update2(pyro, message), name=f"pyro_update_{getattr(message, 'id', 'msg')}")
+    @on_command(command(["filter"]))
+    async def _(e):
+        await event_handler(e, filter_, require_args=True)
 
+    @on_command(command(["vfilter"]))
+    async def _(e):
+        await event_handler(e, vfilter)
 
-@tele.on(events.NewMessage(pattern=command(["clean", "cancelall"])))
-async def _(e):
-    await event_handler(e, clean)
+    @on_command(command(["delfilter"]))
+    async def _(e):
+        await event_handler(e, rmfilter)
 
+    @on_command(command(["mset"]))
+    async def _(e):
+        await event_handler(e, set_mux_args, require_args=True)
 
-@tele.on(events.NewMessage(pattern=command(["clear"])))
-async def _(e):
-    await event_handler(e, clearqueue, require_args=True)
+    @on_command(command(["mget"]))
+    async def _(e):
+        await event_handler(e, get_mux_args)
 
+    @on_command(command(["get"]))
+    async def _(e):
+        await event_handler(e, check)
 
-@tele.on(events.NewMessage(pattern=command(["cancel", "skip"])))
-async def _(e):
-    await event_handler(e, cancel_active_encode_cmd)
+    @on_command(command(["set"]))
+    async def _(e):
+        await event_handler(e, change, require_args=True)
 
+    @on_command(command(["reset"]))
+    async def _(e):
+        await event_handler(e, reffmpeg)
 
-@tele.on(events.NewMessage(pattern=command(["permit"])))
-async def _(e):
-    await event_handler(e, temp_auth, pyro)
+    @on_command(command(["lock", "pause"]))
+    async def _(e):
+        await event_handler(e, pause)
 
+    @on_command(command(["rss"]))
+    async def _(e):
+        await event_handler(e, rss_handler, require_args=True)
 
-@tele.on(events.NewMessage(pattern=command(["unpermit"])))
-async def _(e):
-    await event_handler(e, temp_unauth, pyro)
+    ######## Authoritative Callbacks #########
 
+    register_authoritative_callback_handlers(pyro)
 
-@tele.on(events.NewMessage(pattern=command(["groupenc"])))
-async def _(e):
-    await event_handler(e, allowgroupenc)
+    ########## Direct ###########
 
+    @on_command(command(["leech", "l"]))
+    async def _(e):
+        await event_handler(e, enleech, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["parse"])))
-async def _(e):
-    await event_handler(e, discap, require_args=True)
+    @on_command(command(["qbleech", "ql"]))
+    async def _(e):
+        await event_handler(e, enleech2, pyro)
 
+    @on_command(command(["list"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, en_list, pyro, require_args=True)
 
-@tele.on(events.NewMessage(pattern=command(["v"])))
-async def _(e):
-    await event_handler(e, version2)
+    @on_command(command(["select", "s"]))
+    async def _(e):
+        await event_handler(e, enselect, pyro, require_args=True)
 
+    @on_command(command(["add", "releech"]))
+    async def _(e):
+        await event_handler(e, addqueue, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["filter"])))
-async def _(e):
-    await event_handler(e, filter_, require_args=True)
+    @on_command(command(["m", "mediainfo"]))
+    async def _(e):
+        await event_handler(e, getminfo, pyro)
 
+    @on_command(command(["download", "dl"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, en_download, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["vfilter"])))
-async def _(e):
-    await event_handler(e, vfilter)
+    @on_command(command(["upload", "ul"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, en_upload, pyro, require_args=True)
 
+    @on_command(command(["rename", "rn"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, en_rename, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["delfilter"])))
-async def _(e):
-    await event_handler(e, rmfilter)
+    @on_command(command(["mux"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, en_mux, pyro, require_args=True)
 
+    @on_command(command(["sample", "highlights", "hl"]))
+    async def _(e):
+        await event_handler(e, sample_cmd, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["mset"])))
-async def _(e):
-    await event_handler(e, set_mux_args, require_args=True)
+    @on_command(command(["crftest"]))
+    async def _(e):
+        await event_handler(e, crftest_cmd, pyro)
 
+    @on_command(command(["trim"]))
+    async def _(e):
+        await event_handler(e, trim_cmd, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["mget"])))
-async def _(e):
-    await event_handler(e, get_mux_args)
+    @on_command(command(["split"]))
+    async def _(e):
+        await event_handler(e, split_cmd, pyro)
 
+    @on_command(command(["tracks"]))
+    async def _(e):
+        await event_handler(e, tracks_cmd, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["get"])))
-async def _(e):
-    await event_handler(e, check)
+    @on_command(command(["diff"]))
+    async def _(e):
+        await event_handler(e, diff_cmd, pyro)
 
+    @on_command(command(["norm"]))
+    async def _(e):
+        await event_handler(e, norm_cmd, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["set"])))
-async def _(e):
-    await event_handler(e, change, require_args=True)
+    @on_command(command(["hardsub"]))
+    async def _(e):
+        await event_handler(e, hardsub_cmd, pyro)
 
+    @on_command(command(["compare"]))
+    async def _(e):
+        await event_handler(e, compare_cmd, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["reset"])))
-async def _(e):
-    await event_handler(e, reffmpeg)
+    @on_command(command(["digest"]))
+    async def _(e):
+        await event_handler(e, digest_cmd, pyro)
 
+    @on_command(command(["abtest"]))
+    async def _(e):
+        await event_handler(e, abtest_cmd, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["lock", "pause"])))
-async def _(e):
-    await event_handler(e, pause)
+    @on_command(command(["history", "estats"]))
+    async def _(e):
+        await event_handler(e, history_cmd, pyro)
 
+    @on_command(command(["disk"]))
+    async def _(e):
+        await event_handler(e, disk_cmd, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["rss"])))
-async def _(e):
-    await event_handler(e, rss_handler, require_args=True)
+    @on_command(command(["quiet"]))
+    async def _(e):
+        await event_handler(e, quiet_cmd, pyro)
 
+    @on_command(command(["failed"]))
+    async def _(e):
+        await event_handler(e, failed_cmd, pyro)
 
-######## Authoritative Callbacks #########
+    @on_command(command(["preset"]))
+    async def _(e):
+        await event_handler(e, preset_cmd, pyro)
 
-register_authoritative_callback_handlers(pyro)
+    @on_command(command(["window"]))
+    async def _(e):
+        await event_handler(e, window_cmd, pyro)
 
+    @on_command(command(["sheet"]))
+    async def _(e):
+        await event_handler(e, sheet_cmd, pyro)
 
-@tele.on(events.callbackquery.CallbackQuery())
-async def _(e):
-    await dispatch_telethon_callback(e)
+    @on_command(command(["settings"]))
+    async def _(e):
+        await event_handler(e, settings_cmd, pyro)
 
+    @on_command(command(["spoiler"]))
+    async def _(e):
+        await event_handler(e, spoiler_cmd, pyro)
 
-########## Direct ###########
+    @on_command(command(["wm"]))
+    async def _(e):
+        await event_handler(e, watermark_cmd, pyro)
 
+    @on_command(command(["testcmd"]))
+    async def _(e):
+        await event_handler(e, testcmd_cmd, pyro)
 
+    @on_command(command(["autorule"]))
+    async def _(e):
+        await event_handler(e, autorule_cmd, pyro)
 
+    @on_command(command(["capfmt"]))
+    async def _(e):
+        await event_handler(e, capfmt_cmd, pyro)
 
-@tele.on(events.NewMessage(pattern=command(["leech", "l"])))
-async def _(e):
-    await event_handler(e, enleech, pyro)
+    @on_command(command(["cleanname"]))
+    async def _(e):
+        await event_handler(e, cleanname_cmd, pyro)
 
-
-@tele.on(events.NewMessage(pattern=command(["qbleech", "ql"])))
-async def _(e):
-    await event_handler(e, enleech2, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["list"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, en_list, pyro, require_args=True)
-
-
-@tele.on(events.NewMessage(pattern=command(["select", "s"])))
-async def _(e):
-    await event_handler(e, enselect, pyro, require_args=True)
-
-
-@tele.on(events.NewMessage(pattern=command(["add", "releech"])))
-async def _(e):
-    await event_handler(e, addqueue, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["m", "mediainfo"])))
-async def _(e):
-    await event_handler(e, getminfo, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["download", "dl"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, en_download, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["upload", "ul"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, en_upload, pyro, require_args=True)
-
-
-@tele.on(events.NewMessage(pattern=command(["rename", "rn"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, en_rename, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["mux"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, en_mux, pyro, require_args=True)
-
-
-@tele.on(events.NewMessage(pattern=command(["sample", "highlights", "hl"])))
-async def _(e):
-    await event_handler(e, sample_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["crftest"])))
-async def _(e):
-    await event_handler(e, crftest_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["trim"])))
-async def _(e):
-    await event_handler(e, trim_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["split"])))
-async def _(e):
-    await event_handler(e, split_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["tracks"])))
-async def _(e):
-    await event_handler(e, tracks_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["diff"])))
-async def _(e):
-    await event_handler(e, diff_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["norm"])))
-async def _(e):
-    await event_handler(e, norm_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["hardsub"])))
-async def _(e):
-    await event_handler(e, hardsub_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["compare"])))
-async def _(e):
-    await event_handler(e, compare_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["digest"])))
-async def _(e):
-    await event_handler(e, digest_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["abtest"])))
-async def _(e):
-    await event_handler(e, abtest_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["history", "estats"])))
-async def _(e):
-    await event_handler(e, history_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["disk"])))
-async def _(e):
-    await event_handler(e, disk_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["quiet"])))
-async def _(e):
-    await event_handler(e, quiet_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["failed"])))
-async def _(e):
-    await event_handler(e, failed_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["preset"])))
-async def _(e):
-    await event_handler(e, preset_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["window"])))
-async def _(e):
-    await event_handler(e, window_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["sheet"])))
-async def _(e):
-    await event_handler(e, sheet_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["settings"])))
-async def _(e):
-    await event_handler(e, settings_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["spoiler"])))
-async def _(e):
-    await event_handler(e, spoiler_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["wm"])))
-async def _(e):
-    await event_handler(e, watermark_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["testcmd"])))
-async def _(e):
-    await event_handler(e, testcmd_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["autorule"])))
-async def _(e):
-    await event_handler(e, autorule_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["capfmt"])))
-async def _(e):
-    await event_handler(e, capfmt_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["cleanname"])))
-async def _(e):
-    await event_handler(e, cleanname_cmd, pyro)
-
-
-
-
-@pyro.on_message(
-    filters.incoming
-    & filters.command([f"fforward{cmd_suffix}", f"forward{cmd_suffix}"])
-)
-async def _(pyro, message):
-    track_background_task(
-        event_handler(message, fc_forward),
-        name=f"pyro_forward_{getattr(message, 'id', 'msg')}",
+    @pyro.on_message(
+        filters.incoming
+        & filters.command([f"fforward{cmd_suffix}", f"forward{cmd_suffix}"])
     )
+    async def _(pyro, message):
+        track_background_task(
+            event_handler(message, fc_forward),
+            name=f"pyro_forward_{getattr(message, 'id', 'msg')}",
+        )
+
+    @on_command(command(["airing"]))
+    async def _(e):
+        await event_handler(e, en_airing, require_args=True)
+
+    @on_command(command(["anime"]))
+    async def _(e):
+        await event_handler(e, en_anime, require_args=True)
+
+    @on_command(command(["setrename"]))
+    async def _(e):
+        await event_handler(e, custom_rename, require_args=True)
+
+    @on_command(command(["name"]))
+    async def _(e):
+        await event_handler(e, auto_rename, require_args=True)
+
+    @on_command(command(["vname"]))
+    async def _(e):
+        await event_handler(e, v_auto_rename)
+
+    @on_command(command(["delname"]))
+    async def _(e):
+        await event_handler(e, del_auto_rename, require_args=True)
+
+    @on_command(command(["queue"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, listqueue)
+
+    @on_command(command(["top"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, promote_queue)
+
+    @on_command(command(["sortq"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, sort_queue)
+
+    @on_command(command(["move"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, move_queue)
+
+    @on_command(command(["qplan"]))
+    async def _(e):
+        await event_handler(e, qplan_cmd, pyro)
+
+    @on_command(command(["qfilter"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, qfilter_cmd)
+
+    @on_command(command(["qbulk"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, qbulk_cmd)
+
+    @on_command(command(["qundo"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, qundo_cmd)
+
+    @on_command(command(["qexport"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, qexport_cmd, pyro)
+
+    @on_command(command(["qimport"], ["/", "!"]))
+    async def _(e):
+        await event_handler(e, qimport_cmd, pyro)
+
+    @on_command(command(["batch", "gb"]))
+    async def _(e):
+        await event_handler(e, edit_batch, pyro)
+
+    ######## DEBUG #########
+
+    @on_command(command(["logs"]))
+    async def _(e):
+        await event_handler(e, getlogs)
+
+    ########## AUTO ###########
+
+    @pyro.on_message(filters.incoming & filters.photo, group=1)
+    async def thumbnail(client, message):
+        await event_handler(
+            PyroEventAdapter(message, client), save_thumb, disable_help=True
+        )
+
+    @pyro.on_message(filters.incoming & (filters.video | filters.document), group=2)
+    async def _(pyro, message):
+        enqueue_pencode_message(message)
 
 
+def main():
+    from .startup import after
 
-
-@tele.on(events.NewMessage(pattern=command(["airing"])))
-async def _(e):
-    await event_handler(e, en_airing, require_args=True)
-
-
-@tele.on(events.NewMessage(pattern=command(["anime"])))
-async def _(e):
-    await event_handler(e, en_anime, require_args=True)
-
-
-@tele.on(events.NewMessage(pattern=command(["setrename"])))
-async def _(e):
-    await event_handler(e, custom_rename, require_args=True)
-
-
-@tele.on(events.NewMessage(pattern=command(["name"])))
-async def _(e):
-    await event_handler(e, auto_rename, require_args=True)
-
-
-@tele.on(events.NewMessage(pattern=command(["vname"])))
-async def _(e):
-    await event_handler(e, v_auto_rename)
-
-
-@tele.on(events.NewMessage(pattern=command(["delname"])))
-async def _(e):
-    await event_handler(e, del_auto_rename, require_args=True)
-
-
-@tele.on(events.NewMessage(pattern=command(["queue"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, listqueue)
-
-
-@tele.on(events.NewMessage(pattern=command(["top"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, promote_queue)
-
-
-@tele.on(events.NewMessage(pattern=command(["sortq"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, sort_queue)
-
-
-@tele.on(events.NewMessage(pattern=command(["move"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, move_queue)
-
-
-@tele.on(events.NewMessage(pattern=command(["qplan"])))
-async def _(e):
-    await event_handler(e, qplan_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["qfilter"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, qfilter_cmd)
-
-
-@tele.on(events.NewMessage(pattern=command(["qbulk"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, qbulk_cmd)
-
-
-@tele.on(events.NewMessage(pattern=command(["qundo"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, qundo_cmd)
-
-
-@tele.on(events.NewMessage(pattern=command(["qexport"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, qexport_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["qimport"], ["/", "!"])))
-async def _(e):
-    await event_handler(e, qimport_cmd, pyro)
-
-
-@tele.on(events.NewMessage(pattern=command(["batch", "gb"])))
-async def _(e):
-    await event_handler(e, edit_batch, pyro)
-
-
-######## DEBUG #########
-
-
-@tele.on(events.NewMessage(pattern=command(["logs"])))
-async def _(e):
-    await event_handler(e, getlogs)
-
-
-########## AUTO ###########
-
-
-@tele.on(events.NewMessage(incoming=True))
-async def _(e):
-    await event_handler(e, save_thumb, disable_help=True)
-
-
-@pyro.on_message(filters.incoming & (filters.video | filters.document))
-async def _(pyro, message):
-    enqueue_pencode_message(message)
-
-
-########### Start ############
-
-LOGS.info(f"{getattr(me, 'first_name', 'Bot')} has started.")
-with tele:
     try:
-        tele.loop.run_until_complete(on_startup())
-        tele.loop.run_forever()
+        import uvloop
+    except ImportError:
+        loop = asyncio.new_event_loop()
+    else:
+        loop = uvloop.new_event_loop()
+    asyncio.set_event_loop(loop)
+    pyro.loop = loop
+    try:
+        try:
+            identity = loop.run_until_complete(connect(pyro))
+        except (OSError, RuntimeError, ValueError):
+            LOGS.exception("Unable to start wzgram")
+            raise
+        register_handlers(pyro, identity)
+        LOGS.info(f"{getattr(me, 'first_name', 'Bot')} has started.")
+        loop.run_until_complete(on_startup())
+        loop.run_forever()
     except (KeyboardInterrupt, SystemExit):
         LOGS.info("Bot shutdown requested.")
     except RuntimeError as exc:
-        from bot.startup import after as _after_mod
-        if "Event loop stopped before Future completed" in str(exc) and (
-            getattr(_after_mod, "_terminating", False)
-            or getattr(getattr(_after_mod, "_bot", None), "shutting_down", False)
+        if (
+            "Event loop stopped before Future completed" not in str(exc)
+            or not after._terminating
         ):
-            LOGS.info("Bot shutdown requested during startup wait.")
-        else:
             raise
+    finally:
+        if pyro.is_connected and not after._terminating:
+            loop.run_until_complete(after.on_termination(exit_process=False))
+        pending = asyncio.all_tasks(loop)
+        for task in pending:
+            task.cancel()
+        if pending:
+            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+        loop.run_until_complete(loop.shutdown_asyncgens())
+        loop.run_until_complete(loop.shutdown_default_executor())
+        loop.close()
+        asyncio.set_event_loop(None)
+
+
+if __name__ == "__main__":
+    main()

@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pyrogram.enums import ButtonStyle, ParseMode
 from pyrogram.parser.parser import Parser
-from telethon.extensions import html as tele_html
 
 from bot.config import _bot, conf
 from bot.utils import (
@@ -23,6 +22,7 @@ from bot.utils.msg_utils import convert_buttons_to_pyrogram, convert_buttons_to_
 from bot.workers.encoders.encode import Encoder
 from bot.workers.handlers import e_callbacks, manage, stuff
 from bot.workers.handlers import queue as queue_handler
+from tests import legacy_events as tele_html
 
 
 async def _assert_valid_cross_client_html(text: str, *, expect_expandable: bool = False):

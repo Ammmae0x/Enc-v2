@@ -18,6 +18,7 @@ from bot.utils.ui_utils import contains_telegram_html as template_uses_html
 MAX_CAPTION_UTF16 = 1020
 
 SUPPORTED_TOKENS: tuple[str, ...] = (
+    "category", "ssim", "psnr", "crf", "fps", "remux",
     "title",
     "clean_name",
     "season",
@@ -52,6 +53,7 @@ DEFAULT_SAMPLE_TEMPLATE = (
 )
 
 SAMPLE_CAPTION_CONTEXT: dict[str, str] = {
+    "category": "Anime", "ssim": "0.962", "psnr": "42.1", "crf": "28", "fps": "23.976", "remux": "Remux",
     "title": "Frieren Beyond Journey's End",
     "clean_name": "Frieren Beyond Journey's End S01E01 1080p HEVC.mkv",
     "season": "01",
@@ -668,8 +670,10 @@ def build_caption_context(
     mediainfo_link: str = "",
     part_tag: str = "",
     target_vcodec: str | None = None,
+    decisions=None,
+    remuxed=False,
 ) -> dict[str, str]:
-    """Build a complete 20-token context dictionary from media probe profiles and job stats."""
+    """Build a complete context dictionary from media probe profiles and job stats."""
     prof = out_profile if isinstance(out_profile, dict) and out_profile else (
         src_profile if isinstance(src_profile, dict) else {}
     )
@@ -776,4 +780,8 @@ def build_caption_context(
         "mediainfo_link": str(mediainfo_link or "").strip(),
         "part_tag": str(part_tag or "").strip(),
         "track_badges": track_badges_lbl,
+        **{key: str((decisions or {}).get(key)) if (decisions or {}).get(key) is not None else ""
+           for key in ("category", "ssim", "psnr", "crf")},
+        "fps": str(prof.get("fps") or (decisions or {}).get("fps") or (src_profile or {}).get("fps") or ""),
+        "remux": "Remux" if remuxed else "",
     }

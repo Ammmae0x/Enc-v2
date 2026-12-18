@@ -1,0 +1,163 @@
+"""Authenticated aiohttp routes and short-lived browser sessions."""
+
+import hmac
+import secrets
+import time
+from collections import OrderedDict
+from pathlib import Path
+
+from aiohttp import web
+
+from . import api
+
+ROOT = Path(__file__).parent
+COOKIE = "enc_session"
+
+
+async def json_body(request):
+    if request.content_type != "application/json":
+        raise web.HTTPUnsupportedMediaType()
+    try:
+        data = await request.json()
+    except (ValueError, UnicodeError, LookupError, RecursionError):
+        raise web.HTTPBadRequest() from None
+    if not isinstance(data, dict):
+        raise web.HTTPBadRequest()
+    return data
+
+
+def create_app(token):
+    if not token:
+        raise ValueError("Missing dashboard credential")
+    secret = token.encode()
+    sessions = OrderedDict()
+    attempts = OrderedDict()
+
+    def matches(value):
+        return isinstance(value, str) and hmac.compare_digest(value.encode(), secret)
+
+    @web.middleware
+    async def security(request, handler):
+        try:
+            auth = request.headers.get("Authorization", "")
+            bearer = auth.startswith("Bearer ") and matches(auth[7:])
+            sid = request.cookies.get(COOKIE, "")
+            public = request.path in {"/healthz", "/login"}
+            if not public and not bearer and sessions.get(sid, 0) <= time.monotonic():
+                raise web.HTTPUnauthorized()
+            if request.method == "POST" and not bearer:
+                origin = request.headers.get("Origin")
+                if origin and origin not in {
+                    f"https://{request.host}",
+                    f"http://{request.host}",
+                }:
+                    raise web.HTTPForbidden()
+                # Custom headers require a successful CORS preflight from foreign origins.
+                if not public and request.headers.get("X-Enc-Dashboard") != "1":
+                    raise web.HTTPForbidden()
+            response = await handler(request)
+        except web.HTTPException as exc:
+            response = web.json_response({"error": exc.reason}, status=exc.status)
+        except (ValueError, TypeError, KeyError, OverflowError):
+            response = web.json_response({"error": "Invalid request"}, status=400)
+        except (RuntimeError, OSError):
+            response = web.json_response({"error": "Operation unavailable"}, status=503)
+        response.headers.update(
+            {
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'self'; style-src 'self' 'sha256-f/lBl9pBcuXEycA1XVAlLa8XB6MfKheP6MGs79pTuUY='; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            }
+        )
+        return response
+
+    async def health(request):
+        return web.json_response({"status": "ok"})
+
+    async def login(request):
+        key = request.remote
+        now = time.monotonic()
+        since, count = attempts.get(key, (now, 0))
+        if now - since >= 60:
+            since, count = now, 0
+        if count >= 5:
+            raise web.HTTPTooManyRequests()
+        attempts[key] = (since, count + 1)
+        if len(attempts) > 1024:
+            attempts.popitem(last=False)
+        form = request.content_type == "application/x-www-form-urlencoded"
+        body = await request.post() if form else await json_body(request)
+        if not matches(body.get("token")):
+            raise web.HTTPUnauthorized()
+        attempts.pop(key, None)
+        sid = secrets.token_urlsafe(32)
+        sessions.pop(request.cookies.get(COOKIE), None)
+        sessions[sid] = now + 28800
+        if len(sessions) > 64:
+            sessions.popitem(last=False)
+        response = (
+            web.Response(status=303, headers={"Location": "/"})
+            if form
+            else web.json_response({"ok": True})
+        )
+        response.set_cookie(
+            COOKIE,
+            sid,
+            httponly=True,
+            samesite="Strict",
+            max_age=28800,
+            secure=request.secure
+            or request.url.host not in ("localhost", "127.0.0.1", "::1"),
+        )
+        return response
+
+    async def logout(request):
+        sessions.pop(request.cookies.get(COOKIE), None)
+        response = web.json_response({"ok": True})
+        response.del_cookie(COOKIE)
+        return response
+
+    async def mutation(request):
+        payload = await json_body(request)
+        return web.json_response(await api.change(request.path, payload))
+
+    async def read(request):
+        return web.json_response(await api.snapshot(request.path, request.query))
+
+    async def clear(app):
+        sessions.clear()
+        attempts.clear()
+
+    app = web.Application(middlewares=[security], client_max_size=32768)
+    app.on_cleanup.append(clear)
+    app.router.add_get("/healthz", health)
+    app.router.add_post("/login", login)
+    app.router.add_post("/logout", logout)
+    for url, filename, mime in [
+        ("/", "index.html", "text/html"),
+        ("/login", "login.html", "text/html"),
+        ("/app.js", "app.js", "application/javascript"),
+        ("/app.css", "app.css", "text/css"),
+    ]:
+        body = (ROOT / filename).read_bytes()
+
+        async def asset(request, content=body, kind=mime):
+            return web.Response(body=content, content_type=kind, charset="utf-8")
+
+        app.router.add_get(url, asset)
+    for name in ("overview", "queue", "history", "presets", "quarantine", "settings"):
+        app.router.add_get("/api/" + name, read)
+    for path in (
+        "queue/pause",
+        "queue/drain",
+        "queue/resume",
+        "queue/promote",
+        "queue/remove",
+        "quarantine/replay",
+        "quarantine/clear",
+        "settings",
+        "settings/profile",
+    ):
+        app.router.add_post("/api/" + path, mutation)
+    return app

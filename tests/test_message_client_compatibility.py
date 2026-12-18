@@ -26,7 +26,7 @@ except ImportError:
     from pyrogram.types import Chat as WzChat
     from pyrogram.types import InlineKeyboardMarkup as WzMarkup
     from pyrogram.types import Message as WzMessage
-from telethon.tl.custom import Button
+from bot.utils.pyro_compat import Button
 
 
 class StrictClientPyrogramMessage:

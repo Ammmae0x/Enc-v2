@@ -1221,6 +1221,35 @@ async def execute_encode_with_fallback(
                     oom_cmd, "OOM-retry encoder"
                 )
 
+            if (
+                getattr(facade._bot, "oom_codec_fallback", False)
+                and encode.process and encode.process.returncode
+                and not encode.is_cancelled and not getattr(facade._bot, "shutting_down", False)
+                and getattr(encode, "_killed_by_watchdog", False) is not True
+                and getattr(encode, "_stall_action", None) not in ("retry", "skip")
+                and facade.detect_oom_failure(encode.process.returncode, encode.get_stderr_text()
+                    if hasattr(encode, "get_stderr_text") else stderr.decode(errors="replace"))
+            ):
+                from bot import pyro_errors
+                from bot.workers.encoders.encode import build_oom_hevc_command
+
+                hevc = build_oom_hevc_command(final_cmd)
+                if hevc:
+                    notice = "SVT-AV1 exhausted memory after capping. Retrying once with 10-bit HEVC (libx265)."
+                    facade.LOGS.warning(notice)
+                    for target in (msg_t, op):
+                        if target:
+                            try:
+                                await facade.tg_gate.safe_edit_message(target, notice, force=True, max_wait=2)
+                            except (OSError, RuntimeError, ValueError, pyro_errors.RPCError) as exc:
+                                facade.LOGS.exception("OOM notice failed: %s", exc)
+                    facade.s_remove(out)
+                    final_cmd = hevc
+                    oom_fallback_used = True
+                    encode, stdout, stderr = await _run_attempt(hevc, "OOM HEVC fallback")
+                    encode.oom_codec_changed = True
+                    facade.LOGS.info("OOM HEVC fallback rc=%s", encode.process.returncode)
+
     try:
         encode._oom_fallback_used = oom_fallback_used
     except Exception:
@@ -1255,7 +1284,13 @@ def _resolve_encode_template(qid, param_file):
     preset, command, _window = facade.resolve_night_preset_override(
         has_explicit_or_autorule_preset=bool(preset)
     )
-    return (command, preset, command) if command else (template, None, None)
+    if command:
+        return command, preset, command
+    from bot.utils.preset_utils import load_presets
+
+    active = next((name for name, row in load_presets().items()
+                   if row["command"].strip() == str(template).strip()), None)
+    return template, active, None
 
 
 def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
@@ -1325,6 +1360,7 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
             meta.get(k)
             for k in (
                 "target_size_bytes",
+                "retry_crf",
                 "norm",
                 "hardsub",
                 "watermark",

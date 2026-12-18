@@ -139,8 +139,10 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
         return
     _terminating = True
     _bot.shutting_down = True
+    from bot.web import stop_dashboard
     from bot.workers.auto import maintenance
 
+    await stop_dashboard()
     maintenance.stop()
 
     try:
@@ -285,7 +287,6 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
             await asyncio.wait_for(
                 asyncio.gather(
                     _stop_client("pyro", pyro),
-                    _stop_client("tele", tele),
                     _close_http_pool(),
                     return_exceptions=True,
                 ),
@@ -436,9 +437,11 @@ async def on_startup():
             LOGS.warning("Could not load quarantine: %s", error)
         init_encode_window_on_startup()
         init_daily_digest_on_startup()
+        from bot.web import start_dashboard
         from bot.workers.auto import maintenance
 
         maintenance.configure(scheduler)
+        await start_dashboard()
         track_background_task(autostat(), name="autostat")
         loop = asyncio.get_running_loop()
         for signame in ("SIGINT", "SIGTERM", "SIGABRT"):

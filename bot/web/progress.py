@@ -1,0 +1,42 @@
+"""Only the latest status for each transfer stage is retained."""
+
+import os
+import time
+
+from bot.config import conf
+
+_samples = {}
+
+
+def transfer(stage, filename, current, total, *, start=None, speed=None):
+    if not conf.WEB_DASHBOARD_ENABLED:
+        return
+    now = time.time()
+    name = os.path.basename(str(filename or "")).removeprefix("File: ")
+    prior = _samples.get(stage)
+    if not start:
+        start = (
+            prior[1]
+            if prior and prior[2]["filename"] == name and prior[3] <= current
+            else now
+        )
+    if speed is None:
+        speed = current / (now - start) if now > start else None
+    _samples[stage] = (
+        now,
+        start,
+        {
+            "filename": name,
+            "progress": round(100 * current / total, 1) if total else None,
+            "speed": f"{speed / 1048576:.2f} MiB/s" if speed else None,
+            "eta": int(max(0, total - current) / speed) if speed and total else None,
+        },
+        current,
+    )
+
+
+def latest(stage):
+    row = _samples.get(stage)
+    if row and time.time() - row[0] < (2 if row[2]["progress"] == 100 else 45):
+        return row[2]
+    return None

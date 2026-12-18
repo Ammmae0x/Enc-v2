@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pyrogram.enums import ParseMode
 from pyrogram.parser.parser import Parser
-from telethon.extensions import html as tele_html
 
 from bot.config import _bot, conf
 from bot.utils import msg_utils, preset_utils
@@ -29,6 +28,7 @@ from bot.workers.encoders.encode import (
 from bot.workers.handlers import e_callbacks, manage, media_tools, stuff
 from bot.workers.handlers import queue as queue_handler
 from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
+from tests import legacy_events as tele_html
 
 
 async def _assert_valid_html(text: str) -> None:

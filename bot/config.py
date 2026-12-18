@@ -13,6 +13,7 @@
 # License can be found in <
 # https://github.com/Nubuki-all/Enc/blob/main/License> .
 import os
+import sys
 import traceback
 
 from decouple import config
@@ -30,6 +31,18 @@ def is_railway_environment() -> bool:
 class Config:
     def __init__(self):
         try:
+            self.WEB_DASHBOARD_TOKEN = config("WEB_DASHBOARD_TOKEN", default="").strip()
+            enabled = config("WEB_DASHBOARD_ENABLED", default="").strip().lower()
+            self.WEB_DASHBOARD_ENABLED = "pytest" not in sys.modules and (
+                enabled == "true" if enabled else bool(self.WEB_DASHBOARD_TOKEN)
+            )
+            web_port = config("WEB_DASHBOARD_PORT", default=os.environ.get("PORT", "8080"))
+            try:
+                self.WEB_DASHBOARD_PORT = int(web_port)
+                if not 1 <= self.WEB_DASHBOARD_PORT <= 65535:
+                    self.WEB_DASHBOARD_PORT = 8080
+            except ValueError:
+                self.WEB_DASHBOARD_PORT = 8080
             self.ADL_TIMEOUT = config("ARIA2_DL_TIMEOUT", default=0, cast=int)
             self.ALWAYS_DEPLOY_LATEST = config(
                 "ALWAYS_DEPLOY_LATEST", default=False, cast=bool

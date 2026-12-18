@@ -700,3 +700,11 @@ Under `/settings` → Maintenance, `prefetch_max_ram_pct` defaults to 80 (50–9
 Use `/preset stats` to compare retained history. Try `-pre hevc720_railway` for low-memory 720p HEVC. Owners can retry failed jobs with +2 CRF, copy mode or the Railway preset for 30 minutes. Quarantined entries remain under `/failed`.
 
 Caption templates also support `{category}`, `{ssim}`, `{psnr}`, `{crf}`, `{fps}` and `{remux}`. Use `{?ssim}SSIM {ssim}{/ssim}` to omit unavailable scores.
+
+### Railway dashboard
+
+Set `WEB_DASHBOARD_ENABLED=true` or configure a strong random `WEB_DASHBOARD_TOKEN`. Explicit `false` disables the server. `WEB_DASHBOARD_PORT` defaults to Railway’s `PORT`, then 8080. Keep public access behind HTTPS. Without a static token, the bot generates one on each start. Retrieve it in a private owner chat with `/settings web`. The credential grants control over the queue, quarantine and operational settings.
+
+Use `/login` to sign in for eight hours. The dashboard is at `/`. The only public status endpoint is `/healthz`. Enable Railway health checks on this route only when the dashboard is enabled. The bot continues running if the port cannot bind.
+
+API clients can send `Authorization: Bearer <token>`. Browser mutations require same-origin JSON requests with `X-Enc-Dashboard: 1`. Queue and quarantine actions use the current list revision and item ID. Refresh after a conflict. The dashboard stores no credentials in local storage.

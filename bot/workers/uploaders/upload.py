@@ -23,6 +23,7 @@ from bot.utils.os_utils import (
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import clamp_telegram_caption, render_transfer_card, ui_button
+from bot.web.progress import transfer
 
 try:
     from wzgram.types import ReplyParameters as _ReplyParameters
@@ -500,6 +501,8 @@ class Uploader:
     async def progress_for_pyrogram(
         self, current, total, app, ud_type, message, start, file_info
     ):
+        filename = file_info[1] if isinstance(file_info, (list, tuple)) and len(file_info) > 1 else None
+        transfer("upload", filename, current, total, start=start)
         if not message or tg_gate.is_flooded():
             return
         now = time.time()

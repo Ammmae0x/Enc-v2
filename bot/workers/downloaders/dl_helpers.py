@@ -26,6 +26,7 @@ from bot.utils.queue_utils import resolve_source_msg_id
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import render_transfer_card
+from bot.web.progress import transfer
 
 _cache_task: asyncio.Task | None = None
 _cache_dl_path: str | None = None
@@ -477,6 +478,7 @@ def get_download_heartbeat(target_qid=None, stage_path: str | None = None) -> in
 
 
 async def _prefetch_progress_cb(current, total, target_qid=None, stage_path=None):
+    transfer("download", _cache_dl_path, current, total)
     record_download_heartbeat(target_qid=target_qid, stage_path=stage_path)
 
 
@@ -938,6 +940,7 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
 
 
 async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
+    transfer("download", _cache_dl_path, current, total, start=start)
     global _last_progress_edit, _progress_editing
     record_download_heartbeat(_cache_target_qid, _cache_stage_path)
     if not message or tg_gate.is_flooded():

@@ -150,6 +150,28 @@ _pencode_queues = weakref.WeakKeyDictionary()
 _pencode_workers = weakref.WeakKeyDictionary()
 
 
+def _cleanup_cleared_job_state(keys_to_clean: list) -> None:
+    from bot.workers.auto import transcode
+    from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+    for key in keys_to_clean:
+        popped_meta = _bot.queue_meta.pop(key, None)
+        remove_active_queue_uid(
+            key,
+            popped_meta.get("file_unique_id") if isinstance(popped_meta, dict) else None,
+        )
+        _bot.job_map_overrides.pop(key, None)
+        transcode._job_attempts.pop(key, None)
+        if isinstance(key, tuple) and len(key) == 2:
+            str_colon = f"{key[0]}:{key[1]}"
+            str_tup = str(key)
+            _bot.job_map_overrides.pop(str_colon, None)
+            _bot.job_map_overrides.pop(str_tup, None)
+            transcode._job_attempts.pop(str_colon, None)
+            transcode._job_attempts.pop(str_tup, None)
+        cancel_prefetch(target_qid=key)
+
+
 async def clearqueue(event, args, client):
     """
     Clears an item or all items from queue
@@ -177,27 +199,6 @@ async def clearqueue(event, args, client):
         if not _bot.paused and q_map:
             return target_key == list(q_map.keys())[0]
         return False
-
-    def _cleanup_cleared_job_state(keys_to_clean: list) -> None:
-        from bot.workers.auto import transcode
-        from bot.workers.downloaders.dl_helpers import cancel_prefetch
-
-        for key in keys_to_clean:
-            popped_meta = _bot.queue_meta.pop(key, None)
-            remove_active_queue_uid(
-                key,
-                popped_meta.get("file_unique_id") if isinstance(popped_meta, dict) else None,
-            )
-            _bot.job_map_overrides.pop(key, None)
-            transcode._job_attempts.pop(key, None)
-            if isinstance(key, tuple) and len(key) == 2:
-                str_colon = f"{key[0]}:{key[1]}"
-                str_tup = str(key)
-                _bot.job_map_overrides.pop(str_colon, None)
-                _bot.job_map_overrides.pop(str_tup, None)
-                transcode._job_attempts.pop(str_colon, None)
-                transcode._job_attempts.pop(str_tup, None)
-            cancel_prefetch(target_qid=key)
 
     async def _execute_clear_all(actor_id: int) -> tuple[str, int]:
         cleared_lines: list[str] = []

@@ -200,8 +200,13 @@ async def send_strip(
     options = {"caption": caption, "parse_mode": ParseMode.HTML}
     if not use_doc:
         options["has_spoiler"] = spoiler
-    params = inspect.signature(sender_fn).parameters
-    if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+    try:
+        params = inspect.signature(sender_fn).parameters
+    except (TypeError, ValueError):
+        params = None
+    if params is not None and not any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    ):
         options = {k: v for k, v in options.items() if k in params}
 
     async def send(recipient):

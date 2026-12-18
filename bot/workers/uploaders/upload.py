@@ -65,7 +65,7 @@ def _callable_accepts_video_cover(fn) -> bool:
     try:
         params = inspect.signature(fn).parameters
     except (TypeError, ValueError):
-        return False
+        return True
     return "video_cover" in params or any(
         p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
     )

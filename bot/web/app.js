@@ -1,138 +1,883 @@
 "use strict";
-const $ = id => document.getElementById(id);
-const el = (tag, text) => {
-  const node = document.createElement(tag);
-  if (text != null) node.textContent = text;
-  return node;
-};
-const button = (label, run, css = "") => {
-  const node = el("button", label);
-  node.className = css;
-  node.onclick = async () => {
-    node.disabled = true;
-    try { await run(); } catch (e) { $("alert").textContent = e.message; }
-    finally { node.disabled = false; }
-  };
-  return node;
-};
-const fmt = (v, suffix="", digits=2) => v == null ? "—" : Number(v).toFixed(digits) + suffix;
-const gb = v => fmt(v / 1e9, " GB");
-const title = text => text.replaceAll("_"," ").replace(/^./, c=>c.toUpperCase());
-let view = "overview", seq = 0, page = 1, search = "", delay = 5000, timer;
-async function request(path, body) {
-  const options = body ? {method:"POST", headers:{"Content-Type":"application/json","X-Enc-Dashboard":"1"}, body:JSON.stringify(body)} : {};
-  const res = await fetch(path,options);
-  if (res.status === 401) { location.replace("/login"); throw Error("Session expired"); }
-  if (!res.ok) throw Error(res.status === 409 ? "This job changed. Refresh and try again." : "Request failed (" + res.status + "). Check the values and try again.");
-  return res.json();
-}
-async function change(path, body={}) {
-  await request("/api/"+path,body);
-  await refresh();
-}
-$("logout").onclick = async () => { await request("/logout",{}); location.replace("/login"); };
-for (const action of ["pause","drain","resume"]) {
-  $("controls").append(button(title(action),()=>change("queue/"+action)));
-}
-function card(label, value, percent, note) {
-  const a = el("article");
-  a.append(el("span",label), el("strong",value));
-  if (percent != null) {
-    const meter = el("progress");
-    meter.setAttribute("aria-label", label);
-    meter.max = 100; meter.value = percent; a.append(meter);
-  }
-  if (note) a.append(el("p",note));
-  return a;
-}
-function overview(d) {
-  const resource = (name,r)=>card(name,fmt(100*r.used_bytes/r.limit_bytes,"%",1),100*r.used_bytes/r.limit_bytes,gb(r.used_bytes)+" / "+gb(r.limit_bytes));
-  $("hud").replaceChildren(resource("Memory",d.memory),resource("Disk",d.disk),
-    card("Queue",String(d.queue_length),null,d.draining?"Draining":d.paused?"Paused":"Running"),
-    card("Saved today",gb(d.daily_saved_bytes)));
-  $("stages").replaceChildren(...["download","encode","upload"].map((key,i)=>{
-    const s=d.stages[key];
-    const label="0"+(i+1)+"  ·  "+title(key);
-    return s ? card(label,fmt(s.progress,"%",1),s.progress,[s.filename,s.speed,s.eta!=null?"ETA "+s.eta+"s":""].filter(Boolean).join(" · ")) : card(label,"Idle");
-  }));
-}
-function table(headers, rows) {
-  const panel=el("div"), t=el("table"), head=el("tr");
-  panel.className="panel";
-  headers.forEach(h=>head.append(el("th",h))); t.append(head);
-  for (const row of rows) {
-    const tr=el("tr");
-    for (const v of row) {
-      const td=el("td");
-      if (Array.isArray(v)) td.append(...v); else td.textContent=v??"—";
-      tr.append(td);
-    }
-    t.append(tr);
-  }
-  panel.append(t);
-  $("content").replaceChildren(rows.length?panel:el("p","No entries to display."));
-}
-function render(d) {
-  $("tools").replaceChildren();
-  if (view==="overview") return overview(d);
-  if (view==="queue" || view==="quarantine") {
-    const q=view==="queue";
-    table(q?["Job","Preset","Actions"]:["Job","Reason","Actions"], d.items.map(item=>{
-      const act=(name,destructive=false)=>button(title(name),async()=>{
-        if (destructive && !confirm(title(name)+" "+item.name+"?")) return;
-        await change(view+"/"+name,{id:item.id,revision:d.revision,confirm:destructive});
-      },destructive?"danger":"");
-      return [item.name,q?item.preset:item.reason+" ×"+item.count,item.active?"Active":q?[act("promote"),act("remove",true)]:[act("replay"),act("clear",true)]];
-    }));
-  } else if (view==="history") {
-    const input=el("input"); input.placeholder="Search name, codec or preset"; input.value=search;
-    const find=()=>{search=input.value;page=1;return refresh();};
-    input.onkeydown=e=>{if(e.key==="Enter")find();};
-    $("tools").append(input,button("Search",find),el("b",d.total+" results"));
-    if(page>1)$("tools").append(button("Previous",()=>{page--;return refresh();}));
-    if(page*50<d.total)$("tools").append(button("Next",()=>{page++;return refresh();}));
-    table(["Job","Preset","Codec","Saved","SSIM","Completed"],d.items.map(r=>[r.name,r.preset,r.codec,fmt(r.saved_pct,"%"),fmt(r.ssim,"",3),new Date(r.timestamp*1000).toLocaleString()]));
-  } else if (view==="presets") {
-    $("tools").append(el("p",d.presets.join(" · ")));
-    table(["Preset","Jobs","Speed","Saved","SSIM","Net GB"],d.items.map(r=>[r.preset,r.jobs,fmt(r.speed,"×"),fmt(r.savings,"%"),fmt(r.ssim,"",3),fmt(r.saved_gb)]));
-  } else {
-    const changes={},panel=el("div"); panel.className="panel";
-    const select=options=>{const s=el("select");for(const v of options)s.add(new Option(title(v),v));return s;};
-    const profile=select(d.profiles);
-    $("tools").append(profile,button("Apply profile",()=>confirm("Apply "+profile.value+" and reset profile settings?")&&change("settings/profile",{profile:profile.value})),
-      button("Save changes",()=>Object.keys(changes).length&&change("settings",changes),"primary"));
-    for (const [key,value] of Object.entries(d.values)) {
-      const label=el("label",title(key)), field=d.choices[key]?select(d.choices[key]):el("input");
-      if(typeof value==="boolean"){field.type="checkbox";field.checked=value;}
-      else {if(typeof value==="number"){field.type="number";field.step="any";}field.value=value;}
-      field.onchange=()=>{changes[key]=field.type==="checkbox"?field.checked:field.value;};
-      label.append(field); panel.append(label);
-    }
-    $("content").replaceChildren(panel);
-  }
-}
-async function refresh() {
-  clearTimeout(timer);
-  const id=++seq;
-  try {
-    const data=await request("/api/"+view+(view==="history"?"?page="+page+"&q="+encodeURIComponent(search):""));
-    if (seq!==id) return;
-    render(data); delay=5000; $("alert").textContent="";
-    $("live").textContent="Updated "+new Date().toLocaleTimeString();
-  } catch(e) {
-    if(seq!==id)return;
-    $("alert").textContent=e.message; $("live").textContent="Offline"; delay=Math.min(delay*2,60000);
-  }
-  if(["overview","queue"].includes(view)&&!document.hidden)timer=setTimeout(refresh,delay);
-}
-for(const key of ["overview","queue","quarantine","history","presets","settings"]){
-  const tab=button(title(key),()=>{
-    view=key; $("overview").hidden=view!=="overview"; $("detail").hidden=view==="overview";
-    $("title").textContent=title(key); $("tools").replaceChildren(); $("content").textContent="Loading…";
-    for(const other of document.querySelectorAll("nav button"))other.setAttribute("aria-current",String(other===tab));
-    return refresh();
+(() => {
+ const NS = "http://www.w3.org/2000/svg";
+ const $ = (id) => document.getElementById(id);
+ // Strict CSP DOM builders (createElement / textContent / createElementNS only)
+ const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = String(text);
+  return n;
+ };
+ const svg = (tag, attrs) => {
+  const n = document.createElementNS(NS, tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+  return n;
+ };
+ const btn = (label, fn, cls = "btn") => {
+  const b = el("button", cls, label);
+  b.type = "button";
+  b.addEventListener("click", async () => {
+   b.disabled = true;
+   try { await fn(); } catch (e) { toast(e.message || "Action failed", "err"); }
+   finally { b.disabled = false; }
   });
-  document.querySelector("nav").append(tab);
-}
-document.addEventListener("visibilitychange",()=>{clearTimeout(timer);if(!document.hidden&&["overview","queue"].includes(view))refresh();});
-document.querySelector("nav button").click();
+  return b;
+ };
+ const makeTable = (headers, rows) => {
+  const panel = el("div", "panel table-wrap");
+  const t = el("table"), th = el("thead"), hr = el("tr"), tb = el("tbody");
+  for (const h of headers) hr.append(el("th", "", h));
+  th.append(hr);
+  for (const r of rows) tb.append(r);
+  t.append(th, tb);
+  panel.append(t);
+  return panel;
+ };
+ const kpiCard = (lbl, val, meta) => {
+  const c = el("article", "card");
+  c.append(el("div", "card-label", lbl), el("div", "kpi-val num", val), el("div", "kpi-meta num", meta));
+  return c;
+ };
+ const ICONS = {
+  overview: "M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z",
+  queue: "M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h10v2H4v-2zm13 0l4 2.5-4 2.5v-5z",
+  presets: "M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M2 14h4m4-6h4m4 8h4",
+  autorules: "M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6m0 0l-3-3m3 3l3-3M6 3L3 6m3-3l3 3",
+  history: "M4 19h16M7 16V9m5 7V5m5 11v-4",
+  quarantine: "M12 3l9 16H3L12 3zm0 6v4m0 3h.01",
+  ops: "M4 5h16v14H4V5zm3 4l3 3-3 3m5 0h5",
+  settings: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm8.9 4a7 7 0 0 0-.1-1.2l2-1.5-2-3.5-2.4 1a7.4 7.4 0 0 0-2-1.2L16 3h-4l-.4 2.6a7.4 7.4 0 0 0-2 1.2l-2.4-1-2 3.5 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.5 2.4-1a7.4 7.4 0 0 0 2 1.2L12 21h4l.4-2.6a7.4 7.4 0 0 0 2-1.2l2.4 1 2-3.5-2-1.5c.1-.4.1-.8.1-1.2z",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+ };
+ const STROKE_ICONS = new Set(["presets", "autorules", "history", "quarantine", "ops", "settings", "more"]);
+ const icon = (name) => {
+  const st = STROKE_ICONS.has(name);
+  const s = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  s.append(svg("path", { d: ICONS[name] || ICONS.overview, fill: st ? "none" : "currentColor", stroke: st ? "currentColor" : "none", "stroke-width": st ? "1.9" : "0", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  return s;
+ };
+ // Formatters
+ const fmtBytes = (b) => {
+  if (b == null || !Number.isFinite(Number(b))) return "—";
+  const neg = b < 0;
+  let v = Math.abs(Number(b)), i = 0;
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+  return (neg ? "-" : "") + v.toFixed(i === 0 ? 0 : v >= 100 ? 1 : 2) + " " + u[i];
+ };
+ const fmtDur = (sec) => {
+  if (sec == null || !Number.isFinite(Number(sec)) || Number(sec) < 0) return "—";
+  const t = Math.round(Number(sec)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  const p = (n) => String(n).padStart(2, "0");
+  return h > 0 ? `${p(h)}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
+ };
+ const fmtTime = (v) => {
+  if (!v) return "—";
+  const d = typeof v === "number" ? new Date(v * 1000) : new Date(v);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+ };
+ const fmtNum = (v, suf = "", dig = 2) => (v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(dig) + suf);
+ const titleCase = (s) => String(s || "").replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+ const tone = (pct) => (pct >= 88 ? "tone-crit" : pct >= 75 ? "tone-warn" : "tone-ok");
+ // Pure SVG Charts & Gauges
+ const svgGauge = (pct) => {
+  const val = Math.max(0, Math.min(100, Number(pct || 0))), r = 24, c = 2 * Math.PI * r;
+  const s = svg("svg", { viewBox: "0 0 64 64", class: "gauge-svg", role: "img", "aria-label": `${val.toFixed(1)}%` });
+  s.append(
+   svg("circle", { cx: 32, cy: 32, r, class: "gauge-track" }),
+   svg("circle", { cx: 32, cy: 32, r, class: "gauge-arc " + tone(val), "stroke-dasharray": c.toFixed(2), "stroke-dashoffset": (c * (1 - val / 100)).toFixed(2) })
+  );
+  const tx = svg("text", { x: 32, y: 32, class: "gauge-txt num" });
+  tx.textContent = Math.round(val) + "%";
+  s.append(tx);
+  return s;
+ };
+ const svgSpark = (vals, cur) => {
+  const s = svg("svg", { viewBox: "0 0 200 34", preserveAspectRatio: "none", class: "spark-svg", "aria-hidden": "true" });
+  const pts = vals.length >= 2 ? vals : [cur || 0, cur || 0];
+  const maxV = Math.max(100, ...pts), minV = Math.min(0, ...pts), span = Math.max(1, maxV - minV);
+  const step = 200 / Math.max(1, pts.length - 1);
+  const coords = pts.map((v, i) => `${(i * step).toFixed(1)},${(31 - ((v - minV) / span) * 27).toFixed(1)}`);
+  const tn = tone(cur || 0);
+  s.append(
+   svg("polygon", { class: "spark-area " + tn, points: `0,33 ${coords.join(" ")} 200,33` }),
+   svg("polyline", { class: "spark-line " + tn, points: coords.join(" ") })
+  );
+  return s;
+ };
+ const svgBar = (pct, active) => {
+  const w = Math.max(0, Math.min(100, Number(pct || 0)));
+  const s = svg("svg", { viewBox: "0 0 100 9", preserveAspectRatio: "none", class: "stage-pbar", role: "progressbar", "aria-valuenow": w, "aria-valuemin": 0, "aria-valuemax": 100 });
+  s.append(
+   svg("rect", { x: 0, y: 0, width: 100, height: 9, rx: 4.5, class: "pbar-bg" }),
+   svg("rect", { x: 0, y: 0, width: w.toFixed(1), height: 9, rx: 4.5, class: active ? "pbar-fill active" : "pbar-fill" })
+  );
+  return s;
+ };
+ const svgDailyChart = (daily) => {
+  const wrap = el("div", "chart-wrap");
+  const rows = Array.isArray(daily) && daily.length ? daily : [];
+  if (!rows.length) { wrap.append(el("div", "empty-state", "No daily compression data yet.")); return wrap; }
+  const W = 560, H = 168, top = 20, bot = 138, plotH = bot - top;
+  const maxGB = Math.max(0.1, ...rows.map((d) => Math.max(0, Number(d.saved_gb || 0))));
+  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart-svg", role: "img", "aria-label": "14-day daily savings in GB" });
+  for (let g = 0; g <= 3; g++) s.append(svg("line", { x1: 8, y1: (top + (plotH * g) / 3).toFixed(1), x2: W - 8, y2: (top + (plotH * g) / 3).toFixed(1), class: "chart-grid" }));
+  const slotW = (W - 20) / rows.length, barW = Math.max(10, slotW - 10);
+  rows.forEach((d, i) => {
+   const gb = Math.max(0, Number(d.saved_gb || 0));
+   const bh = gb > 0 ? Math.max(4, (gb / maxGB) * plotH) : 3;
+   const x = 10 + i * slotW + (slotW - barW) / 2, y = bot - bh;
+   const rect = svg("rect", { x: x.toFixed(1), y: y.toFixed(1), width: barW.toFixed(1), height: bh.toFixed(1), rx: 4, class: gb > 0 ? "chart-bar" : "chart-bar empty" });
+   const tip = svg("title");
+   tip.textContent = `${d.date}: ${gb.toFixed(2)} GB saved (${d.jobs || 0} job${d.jobs === 1 ? "" : "s"})`;
+   rect.append(tip);
+   s.append(rect);
+   if (gb > 0) {
+    const vt = svg("text", { x: (x + barW / 2).toFixed(1), y: (y - 5).toFixed(1), class: "chart-val num" });
+    vt.textContent = gb >= 10 ? gb.toFixed(0) : gb.toFixed(1);
+    s.append(vt);
+   }
+   if (i % 2 === 0 || i === rows.length - 1) {
+    const lt = svg("text", { x: (x + barW / 2).toFixed(1), y: H - 10, class: "chart-lbl num" });
+    lt.textContent = String(d.date || "").slice(5);
+    s.append(lt);
+   }
+  });
+  wrap.append(s);
+  return wrap;
+ };
+ // Toasts & Confirmation Modal
+ const toast = (msg, kind = "info") => {
+  const stack = $("toast-stack"), node = el("div", "toast " + kind);
+  const close = el("button", "toast-close", "×");
+  close.type = "button";
+  close.setAttribute("aria-label", "Dismiss");
+  const rm = () => { if (node.parentNode) node.remove(); };
+  close.addEventListener("click", rm);
+  node.append(el("div", "toast-msg", msg), close);
+  stack.append(node);
+  while (stack.children.length > 4) stack.firstElementChild.remove();
+  setTimeout(rm, kind === "err" ? 6500 : 4200);
+ };
+ let modalRes = null, prevFocus = null;
+ const closeModal = (val) => {
+  $("confirm-modal").hidden = true;
+  if (prevFocus && prevFocus.focus) prevFocus.focus();
+  prevFocus = null;
+  if (modalRes) { const r = modalRes; modalRes = null; r(val); }
+ };
+ const confirmDialog = ({ title, body, confirmText = "Confirm", danger = false }) => {
+  if (modalRes) closeModal(false);
+  prevFocus = document.activeElement;
+  $("modal-title").textContent = title;
+  $("modal-body").textContent = body;
+  const c = $("modal-confirm");
+  c.textContent = confirmText;
+  c.className = danger ? "btn danger" : "btn primary";
+  $("confirm-modal").hidden = false;
+  c.focus();
+  return new Promise((r) => { modalRes = r; });
+ };
+ $("modal-cancel").addEventListener("click", () => closeModal(false));
+ $("modal-confirm").addEventListener("click", () => closeModal(true));
+ $("confirm-modal").addEventListener("click", (e) => { if (e.target === $("confirm-modal")) closeModal(false); });
+ document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+   if (!$("confirm-modal").hidden) closeModal(false);
+   if (!$("more-sheet").hidden) $("more-sheet").hidden = true;
+  }
+ });
+ // Theme
+ const setTheme = (t) => {
+  const v = t === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = v;
+  $("theme-toggle").textContent = v === "light" ? "Dark" : "Light";
+  $("mb-theme-toggle").textContent = v === "light" ? "Dark" : "Light";
+  try { localStorage.setItem("enc_theme", v); } catch (_) {}
+ };
+ let savedTheme = "dark";
+ try { savedTheme = localStorage.getItem("enc_theme") || "dark"; } catch (_) {}
+ setTheme(savedTheme);
+ const flipTheme = () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+ $("theme-toggle").addEventListener("click", flipTheme);
+ $("mb-theme-toggle").addEventListener("click", flipTheme);
+ // Views & Setting Categories
+ const VIEWS = [
+  { id: "overview", label: "Overview", sub: "Live container telemetry & pipeline control", p: 1 },
+  { id: "queue", label: "Queue", sub: "Reorder, assign presets, or clear idle jobs", p: 1 },
+  { id: "presets", label: "Presets", sub: "FFmpeg preset studio & performance benchmarks", p: 0 },
+  { id: "autorules", label: "Autorules", sub: "Declarative matcher-to-action routing rules", p: 0 },
+  { id: "history", label: "Analytics", sub: "Compression metrics, daily trends & encode history", p: 1 },
+  { id: "quarantine", label: "Quarantine", sub: "Held failed jobs ready for replay or cleanup", p: 0 },
+  { id: "ops", label: "Operations", sub: "Error ring logs, portable backups & safe cleanup", p: 0 },
+  { id: "settings", label: "Settings", sub: "Profiles & categorized runtime configuration", p: 1 },
+ ];
+ const GROUPS = [
+  { id: "general", label: "General & Profiles", keys: ["quiet_mode", "content_classifier_mode", "classifier_visual_probe", "anomaly_alerts_enabled", "smart_frame_avoid_black"] },
+  { id: "video", label: "Video & Encoding", keys: ["smart_remux", "bloat_guard", "hw_sw_fallback", "auto_crop", "oom_codec_fallback", "smart_fps_cap", "smart_fps_max", "auto_rotation_fix", "preserve_color_tags", "stream_faststart_gop", "auto_deinterlace", "auto_edge_trim", "edge_trim_max_pct", "smart_low_bitrate_bypass", "low_bitrate_codecs", "low_bitrate_480p_kbps", "low_bitrate_720p_kbps", "low_bitrate_1080p_kbps", "low_bitrate_4k_kbps", "subtitle_hygiene", "audio_lang_filter", "subtitle_lang_filter", "sample_crf_tuner", "sample_crf_profile", "sample_crf_min_duration", "sample_crf_min_delta", "sample_crf_max_delta", "sampling_min_free_ram_mb", "auto_quality_check", "quality_ssim_threshold", "auto_quality_retry", "quality_retry_crf_step", "quality_min_crf", "quality_max_retries", "post_encode_sanity_gate", "sanity_duration_tol_pct"] },
+  { id: "queue", label: "Queue & Automation", keys: ["queue_dedup_enabled", "queue_dedup_scope", "queue_dedup_size_tol_pct", "queue_dedup_dur_tol_sec", "series_grouping_enabled", "quick_wins_first", "quick_wins_max_mb", "quick_wins_fairness_streak", "day_night_size_split", "day_night_heavy_mb", "quarantine_max_failures"] },
+  { id: "notify", label: "Notifications & Diff", keys: ["auto_visual_diff", "visual_diff_delivery", "visual_diff_log_channel", "visual_diff_spoiler", "visual_diff_frames", "visual_diff_hd", "auto_sheet", "auto_sample"] },
+  { id: "maintenance", label: "Maintenance & Backups", keys: ["prefetch_max_ram_pct", "auto_backup_enabled", "auto_backup_interval_hours", "orphan_cleanup_interval_hours"] },
+ ];
+ const S = {
+  view: "overview", seq: 0, timer: null, pollMs: 5000, backoffMs: 5000, ramRing: [],
+  qSearch: "", preEdit: null, preForm: false, opsSearch: "",
+  hist: { page: 1, q: "", preset: "", codec: "", category: "", sort: "newest" },
+  setCat: "general", setSearch: "", pending: {},
+ };
+ try {
+  const sp = Number(localStorage.getItem("enc_poll_ms"));
+  if ([0, 3000, 5000, 15000].includes(sp)) S.pollMs = sp;
+ } catch (_) {}
+ // HTTP Client
+ async function req(path, body) {
+  const opts = body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Enc-Dashboard": "1" }, body: JSON.stringify(body) } : {};
+  const res = await fetch(path, opts);
+  if (res.status === 401) { location.replace("/login"); throw new Error("Session expired"); }
+  let data = null;
+  try { data = await res.json(); } catch (_) {}
+  if (!res.ok) throw new Error((data && data.error) || (res.status === 409 ? "State changed. Refreshed — retry." : `Request failed (${res.status})`));
+  return data;
+ }
+ async function mutate(path, body = {}, msg = null) {
+  const res = await req(path, body);
+  if (msg) toast(msg, "ok");
+  await refresh();
+  return res;
+ }
+ // Chrome & Nav
+ const badges = {};
+ const updateChrome = (ov, offline = false) => {
+  const setP = (p, t, lbl, cls) => { p.className = "status-pill " + cls; t.textContent = lbl; };
+  if (offline) {
+   setP($("sb-state-pill"), $("sb-state-text"), "Offline", "crit");
+   setP($("mb-state-pill"), $("mb-state-text"), "Offline", "crit");
+   $("sb-live").textContent = "Retrying…";
+   return;
+  }
+  if (!ov) return;
+  const lbl = ov.draining ? "Draining" : ov.paused ? "Paused" : "Running";
+  const cls = ov.draining || ov.paused ? "warn" : "ok";
+  setP($("sb-state-pill"), $("sb-state-text"), lbl, cls);
+  setP($("mb-state-pill"), $("mb-state-text"), lbl, cls);
+  $("sb-live").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const ram = Number(ov.memory?.pct || 0);
+  const dsk = Number(ov.disk?.pct ?? (ov.disk?.limit_bytes ? (100 * ov.disk.used_bytes) / ov.disk.limit_bytes : 0));
+  const dFree = ov.disk?.free_bytes ?? Math.max(0, (ov.disk?.limit_bytes || 0) - (ov.disk?.used_bytes || 0));
+  $("mini-ram-txt").textContent = `${ram.toFixed(0)}% · ${fmtBytes(ov.memory?.used_bytes)}`;
+  $("mini-ram-bar").value = ram;
+  $("mini-ram-bar").className = "mini-bar " + tone(ram);
+  $("mini-disk-txt").textContent = `${dsk.toFixed(0)}% · ${fmtBytes(dFree)} free`;
+  $("mini-disk-bar").value = dsk;
+  $("mini-disk-bar").className = "mini-bar " + tone(dsk);
+  $("sheet-meters").replaceChildren(el("span", "num", `RAM ${ram.toFixed(0)}%`), el("span", "num", `Disk ${dsk.toFixed(0)}%`));
+  for (const [id, n, c] of [["queue", ov.queue_length, ""], ["quarantine", ov.quarantine_count, ov.quarantine_count ? "warn" : ""], ["ops", ov.error_ring_count, ov.error_ring_count ? "crit" : ""]]) {
+   if (badges[id]) { badges[id].hidden = !n; badges[id].textContent = String(n || 0); badges[id].className = "nav-badge " + c; }
+  }
+ };
+ const syncNav = () => {
+  const m = VIEWS.find((v) => v.id === S.view) || VIEWS[0];
+  $("view-title").textContent = m.label;
+  $("view-sub").textContent = m.sub;
+  for (const n of document.querySelectorAll("[data-nav]")) n.setAttribute("aria-current", String(n.dataset.nav === S.view));
+  const mb = document.querySelector('[data-nav="__more"]');
+  if (mb) mb.setAttribute("aria-current", String(!m.p));
+ };
+ const go = (id) => { S.view = id; $("more-sheet").hidden = true; syncNav(); refresh(); };
+ (() => {
+  for (const v of VIEWS) {
+   const it = el("button", "nav-item");
+   it.type = "button"; it.dataset.nav = v.id;
+   const b = el("span", "nav-badge"); b.hidden = true; badges[v.id] = b;
+   it.append(icon(v.id), el("span", "", v.label), b);
+   it.addEventListener("click", () => go(v.id));
+   $("sidebar-nav").append(it);
+   if (v.p) {
+    const mb = el("button", "bnav-btn");
+    mb.type = "button"; mb.dataset.nav = v.id;
+    mb.append(icon(v.id), el("span", "", v.label));
+    mb.addEventListener("click", () => go(v.id));
+    $("bottom-nav").append(mb);
+   } else {
+    const sb = el("button", "nav-item");
+    sb.type = "button"; sb.dataset.nav = v.id;
+    sb.append(icon(v.id), el("span", "", v.label));
+    sb.addEventListener("click", () => go(v.id));
+    $("more-nav").append(sb);
+   }
+  }
+  const more = el("button", "bnav-btn");
+  more.type = "button"; more.dataset.nav = "__more";
+  more.append(icon("more"), el("span", "", "More"));
+  more.addEventListener("click", () => { $("more-sheet").hidden = !$("more-sheet").hidden; });
+  $("bottom-nav").append(more);
+  $("more-close").addEventListener("click", () => { $("more-sheet").hidden = true; });
+  $("more-sheet").addEventListener("click", (e) => { if (e.target === $("more-sheet")) $("more-sheet").hidden = true; });
+  const logout = () => req("/logout", {}).then(() => location.replace("/login")).catch((e) => toast(e.message, "err"));
+  $("logout-btn").addEventListener("click", logout);
+  $("mb-logout-btn").addEventListener("click", logout);
+ })();
+ // --- Renderers ---
+ function renderOverview(d) {
+  const ramPct = Number(d.memory?.pct || 0);
+  S.ramRing.push(ramPct);
+  if (S.ramRing.length > 30) S.ramRing.shift();
+  updateChrome(d);
+  const pSel = el("select");
+  pSel.setAttribute("aria-label", "Auto-refresh interval");
+  for (const [v, l] of [[3000, "Auto: 3s"], [5000, "Auto: 5s"], [15000, "Auto: 15s"], [0, "Auto: Off"]]) {
+   const o = new Option(l, String(v)); o.selected = S.pollMs === v; pSel.add(o);
+  }
+  pSel.addEventListener("change", () => {
+   S.pollMs = Number(pSel.value);
+   try { localStorage.setItem("enc_poll_ms", String(S.pollMs)); } catch (_) {}
+   schedulePoll();
+  });
+  $("view-actions").replaceChildren(
+   btn("Pause", () => mutate("/api/queue/pause", {}, "Queue paused"), "btn sm"),
+   btn("Drain", () => mutate("/api/queue/drain", {}, "Draining after active job"), "btn sm warn"),
+   btn("Resume", () => mutate("/api/queue/resume", {}, "Queue resumed"), "btn sm primary"),
+   btn("Refresh", refresh, "btn sm ghost"),
+   pSel
+  );
+  const kpi = el("section", "kpi-grid");
+  const mCard = el("article", "card");
+  const mHead = el("div", "card-label"); mHead.append(el("span", "", "Container Memory"), el("span", "pill", d.memory?.source || "ram"));
+  const mBody = el("div", "kpi-body"), mTxt = el("div");
+  mTxt.append(el("div", "kpi-val num", fmtBytes(d.memory?.used_bytes)), el("div", "kpi-meta num", `of ${fmtBytes(d.memory?.limit_bytes)} · ${fmtBytes(d.memory?.free_bytes)} free`));
+  mBody.append(svgGauge(ramPct), mTxt);
+  mCard.append(mHead, mBody, svgSpark(S.ramRing, ramPct));
+  const dPct = Number(d.disk?.pct ?? (d.disk?.limit_bytes ? (100 * d.disk.used_bytes) / d.disk.limit_bytes : 0));
+  const dFree = d.disk?.free_bytes ?? Math.max(0, (d.disk?.limit_bytes || 0) - (d.disk?.used_bytes || 0));
+  const dCard = el("article", "card");
+  dCard.append(el("div", "card-label", "Disk Space"));
+  const dBody = el("div", "kpi-body"), dTxt = el("div");
+  dTxt.append(el("div", "kpi-val num", fmtBytes(dFree) + " free"), el("div", "kpi-meta num", `${fmtBytes(d.disk?.used_bytes)} / ${fmtBytes(d.disk?.limit_bytes)}`));
+  dBody.append(svgGauge(dPct), dTxt);
+  dCard.append(dBody);
+  const qCard = el("article", "card"), qHead = el("div", "card-label");
+  qHead.append(el("span", "", "Queue"), el("span", "pill " + (d.draining || d.paused ? "warn" : "ok"), d.draining ? "Draining" : d.paused ? "Paused" : "Running"));
+  qCard.append(qHead, el("div", "kpi-val num", `${d.queue_length} job${d.queue_length === 1 ? "" : "s"}`), el("div", "kpi-meta", `Preset: ${d.active_preset?.name || "Custom"}`), el("div", "kpi-meta mono", d.active_preset?.summary || ""));
+  const td = d.today || {}, tCard = el("article", "card"), tHead = el("div", "card-label");
+  tHead.append(el("span", "", "Today's Output"), el("span", "pill info num", `${td.jobs || 0} done`));
+  tCard.append(tHead, el("div", "kpi-val num", fmtBytes(td.saved_bytes ?? d.daily_saved_bytes ?? 0)), el("div", "kpi-meta num", td.avg_savings_pct != null ? `Avg ${td.avg_savings_pct.toFixed(1)}% saved` : "Waiting for completed jobs"));
+  kpi.append(mCard, dCard, qCard, tCard);
+  const strip = el("div", "health-strip");
+  const qJ = el("button", "pill pill-btn " + (d.quarantine_count ? "warn" : "ok"), `Quarantine: ${d.quarantine_count || 0}`);
+  qJ.type = "button"; qJ.addEventListener("click", () => go("quarantine"));
+  const eJ = el("button", "pill pill-btn " + (d.error_ring_count ? "crit" : "ok"), `Error Ring: ${d.error_ring_count || 0}`);
+  eJ.type = "button"; eJ.addEventListener("click", () => go("ops"));
+  strip.append(qJ, eJ, el("span", "pill num spacer", `Uptime ${fmtDur(d.uptime_seconds)}`));
+  const stHead = el("div", "section-head"); stHead.append(el("h2", "", "Active Pipeline"));
+  const stages = el("section", "stage-grid");
+  for (const [k, n, l] of [["download", "01", "Download"], ["encode", "02", "Encode"], ["upload", "03", "Upload"]]) {
+   const s = d.stages?.[k], card = el("article", "card stage-card"), top = el("div", "card-label");
+   top.append(el("span", "", `${n} · ${l}`), el("span", "pill " + (s ? "ok" : ""), s ? (s.progress != null ? `${Number(s.progress).toFixed(1)}%` : "Active") : "Idle"));
+   card.append(top);
+   if (s) {
+    card.append(el("div", "stage-file", s.filename || "Working…"));
+    if (s.preset || s.codec) {
+     const bg = el("div", "stage-badges");
+     if (s.preset) bg.append(el("span", "pill info", s.preset));
+     if (s.codec) bg.append(el("span", "pill mono", s.codec));
+     card.append(bg);
+    }
+    card.append(svgBar(s.progress ?? 100, true));
+    const ft = el("div", "stage-foot num");
+    ft.append(el("span", "", s.speed ? `Speed ${s.speed}` : "Active"), el("span", "", s.eta != null ? `ETA ${fmtDur(s.eta)}` : "ETA —"));
+    card.append(ft);
+   } else {
+    card.append(el("div", "stage-file stage-idle", "No active task"), svgBar(0, false), el("div", "stage-foot", "Waiting for next item"));
+   }
+   stages.append(card);
+  }
+  const chHead = el("div", "section-head"); chHead.append(el("h2", "", "14-Day Compression Savings (GB)"));
+  const chCard = el("section", "card"); chCard.append(svgDailyChart(d.daily));
+  $("view-root").replaceChildren(kpi, strip, stHead, stages, chHead, chCard);
+ }
+ function renderQueue(d) {
+  const items = d.items || [], presets = d.presets || [];
+  const idleN = items.filter((i) => !i.active).length;
+  const clearBtn = btn(`Clear Idle (${idleN})`, async () => {
+   if (!(await confirmDialog({ title: "Clear idle queue?", body: `Remove ${idleN} non-active job(s)? Active jobs remain protected.`, confirmText: "Clear idle", danger: true }))) return;
+   const res = await mutate("/api/queue/clear_idle", { revision: d.revision, confirm: true });
+   toast(`Removed ${res.removed ?? 0} idle job(s)`, "ok");
+  }, "btn sm danger");
+  clearBtn.disabled = !idleN;
+  $("view-actions").replaceChildren(clearBtn);
+  const wasFocused = document.activeElement && document.activeElement.dataset.role === "q-search";
+  const selPos = wasFocused ? document.activeElement.selectionStart : null;
+  const bar = el("div", "toolbar"), search = el("input", "grow");
+  search.type = "search"; search.dataset.role = "q-search"; search.placeholder = "Filter queue by filename, preset, or category…"; search.value = S.qSearch;
+  bar.append(search, el("span", "pill num", `${items.length} total`));
+  const host = el("div");
+  const draw = () => {
+   const q = S.qSearch.trim().toLowerCase();
+   const list = items.filter((i) => !q || `${i.name} ${i.preset || ""} ${i.category || ""}`.toLowerCase().includes(q));
+   if (!list.length) { host.replaceChildren(el("div", "empty-state", items.length ? "No jobs match your filter." : "Queue is empty.")); return; }
+   const firstIdle = items.findIndex((x) => !x.active);
+   const rows = list.map((it) => {
+    const idx = items.indexOf(it), tr = el("tr");
+    tr.append(el("td", "num", `#${it.position ?? idx + 1}`));
+    const nm = el("td", "cell-name"); nm.append(el("div", "", it.name));
+    const sub = el("div", "cell-sub");
+    if (it.size_bytes) sub.append(el("span", "pill num", fmtBytes(it.size_bytes)));
+    if (it.media_seconds) sub.append(el("span", "pill num", fmtDur(it.media_seconds)));
+    if (it.category) sub.append(el("span", "pill info", it.category));
+    if (it.codec) sub.append(el("span", "pill mono", it.codec));
+    if (it.height) sub.append(el("span", "pill num", `${it.height}p`));
+    if (it.target_size_label) sub.append(el("span", "pill warn", `Target ${it.target_size_label}`));
+    if (sub.childElementCount) nm.append(sub);
+    tr.append(nm);
+    const st = el("td"); st.append(el("span", "pill " + (it.active ? "ok" : ""), it.active ? "Active" : "Queued")); tr.append(st);
+    const pre = el("td");
+    if (it.active) pre.append(el("span", "pill", it.preset || "Default"));
+    else {
+     const sel = el("select"); sel.setAttribute("aria-label", `Preset for ${it.name}`);
+     sel.add(new Option("Default", ""));
+     for (const p of presets) sel.add(new Option(p, p));
+     sel.value = it.preset || "";
+     sel.addEventListener("change", () => mutate("/api/queue/preset", { id: it.id, preset: sel.value, revision: d.revision }, sel.value ? `Preset: ${sel.value}` : "Preset cleared").catch((e) => { toast(e.message, "err"); refresh(); }));
+     pre.append(sel);
+    }
+    tr.append(pre);
+    const act = el("td");
+    if (it.active) act.append(el("span", "pill", "Protected"));
+    else {
+     const bx = el("div", "cell-actions");
+     const bTop = btn("Top", () => mutate("/api/queue/promote", { id: it.id, revision: d.revision }, "Promoted to top"), "btn xs");
+     const bUp = btn("↑", () => mutate("/api/queue/move", { id: it.id, direction: "up", revision: d.revision }, "Moved up"), "btn xs");
+     const bDn = btn("↓", () => mutate("/api/queue/move", { id: it.id, direction: "down", revision: d.revision }, "Moved down"), "btn xs");
+     if (idx <= firstIdle) { bTop.disabled = true; bUp.disabled = true; }
+     if (idx >= items.length - 1) bDn.disabled = true;
+     const bRm = btn("Remove", async () => {
+      if (await confirmDialog({ title: "Remove job?", body: `Remove "${it.name}" from queue?`, confirmText: "Remove", danger: true })) {
+       await mutate("/api/queue/remove", { id: it.id, revision: d.revision }, "Job removed");
+      }
+     }, "btn xs danger");
+     bx.append(bTop, bUp, bDn, bRm);
+     act.append(bx);
+    }
+    tr.append(act);
+    return tr;
+   });
+   host.replaceChildren(makeTable(["#", "Job", "Status", "Preset", "Actions"], rows));
+  };
+  search.addEventListener("input", () => { S.qSearch = search.value; draw(); });
+  draw();
+  $("view-root").replaceChildren(bar, host);
+  if (wasFocused) { search.focus(); if (selPos != null) search.setSelectionRange(selPos, selPos); }
+ }
+ function renderPresets(d) {
+  const active = d.active || {}, cat = d.catalog || [];
+  $("view-actions").replaceChildren(
+   btn(S.preForm ? "Hide Editor" : "New Preset", () => { S.preForm = !S.preForm; if (!S.preForm) S.preEdit = null; renderPresets(d); }, "btn sm primary")
+  );
+  const nodes = [];
+  const ac = el("section", "card"), aTop = el("div", "card-label");
+  aTop.append(el("span", "", "Active FFmpeg Configuration"), el("span", "pill ok", active.name || "Custom"));
+  ac.append(aTop, el("div", "kpi-meta mono", active.summary || "(empty)"), el("pre", "cmd-block", active.command || "(none)"));
+  nodes.push(ac);
+  if (S.preForm) {
+   const ed = S.preEdit || { name: "", description: "", command: "" };
+   const fc = el("section", "card spacer-top");
+   fc.append(el("div", "card-label", ed.name ? `Edit Preset · ${ed.name}` : "Create Preset"));
+   const gr = el("div", "form-grid");
+   const nIn = el("input"); nIn.type = "text"; nIn.placeholder = "hevc720_custom"; nIn.value = ed.name || "";
+   const dIn = el("input"); dIn.type = "text"; dIn.placeholder = "Short description"; dIn.value = ed.description || "";
+   const f1 = el("div", "field"); f1.append(el("label", "", "Preset Name ([a-z0-9_-])"), nIn);
+   const f2 = el("div", "field"); f2.append(el("label", "", "Description"), dIn);
+   gr.append(f1, f2);
+   const cIn = el("textarea"); cIn.placeholder = 'ffmpeg -i "{}" -c:v libx265 -preset fast -crf 28 "{}" -y'; cIn.value = ed.command || "";
+   const f3 = el("div", "field"); f3.append(el("label", "", "FFmpeg Command Template (dry-run validated)"), cIn);
+   const fa = el("div", "toolbar");
+   fa.append(
+    btn("Validate & Save", async () => {
+     const res = await req("/api/presets/save", { name: nIn.value.trim(), description: dIn.value.trim(), command: cIn.value.trim() });
+     S.preForm = false; S.preEdit = null;
+     toast(res.validation ? `Saved · ${res.validation}` : "Preset saved", "ok");
+     await refresh();
+    }, "btn primary"),
+    btn("Cancel", () => { S.preForm = false; S.preEdit = null; renderPresets(d); }, "btn ghost")
+   );
+   fc.append(gr, f3, fa);
+   nodes.push(fc);
+  }
+  const hd = el("div", "section-head"); hd.append(el("h2", "", `Presets (${cat.length})`));
+  nodes.push(hd);
+  if (!cat.length) nodes.push(el("div", "empty-state", "No presets configured."));
+  else {
+   const grid = el("section", "card-grid");
+   for (const p of cat) {
+    const card = el("article", "card preset-card" + (p.active ? " is-active" : ""));
+    const top = el("div", "preset-top"), tb = el("div"), bg = el("div", "cell-actions");
+    tb.append(el("strong", "", p.name), el("div", "kpi-meta mono", p.summary));
+    if (p.active) bg.append(el("span", "pill ok", "Active"));
+    bg.append(el("span", "pill", p.custom ? "Custom" : "Built-in"));
+    top.append(tb, bg); card.append(top);
+    if (p.description) card.append(el("div", "kpi-meta", p.description));
+    const m = p.metrics, ms = el("div", "preset-metrics num");
+    for (const [l, v] of [["Jobs", m ? String(m.jobs) : "0"], ["Speed", m ? fmtNum(m.speed, "×", 2) : "—"], ["Savings", m ? fmtNum(m.savings, "%", 1) : "—"], ["SSIM / GB", m ? `${fmtNum(m.ssim, "", 3)} · ${fmtNum(m.saved_gb, "G", 2)}` : "—"]]) {
+     const c = el("div"); c.append(el("span", "", l), el("strong", "", v)); ms.append(c);
+    }
+    card.append(ms);
+    const ft = el("div", "preset-foot");
+    const bAct = btn(p.active ? "Active" : "Activate", () => mutate("/api/presets/activate", { name: p.name }, `Activated ${p.name}`), p.active ? "btn sm" : "btn sm primary");
+    bAct.disabled = p.active;
+    ft.append(
+     bAct,
+     btn("Edit", () => { S.preEdit = { name: p.name, description: p.description || "", command: p.command }; S.preForm = true; renderPresets(d); window.scrollTo({ top: 0, behavior: "smooth" }); }, "btn sm ghost"),
+     btn("Delete", async () => {
+      if (await confirmDialog({ title: `Delete preset "${p.name}"?`, body: "Removes this preset from storage.", confirmText: "Delete", danger: true })) {
+       await mutate("/api/presets/delete", { name: p.name, confirm: true }, `Deleted ${p.name}`);
+      }
+     }, "btn sm danger")
+    );
+    card.append(ft);
+    grid.append(card);
+   }
+   nodes.push(grid);
+  }
+  $("view-root").replaceChildren(...nodes);
+ }
+ function renderAutorules(d) {
+  $("view-actions").replaceChildren(el("span", "pill num", `${d.total || 0} rules`));
+  const ac = el("section", "card");
+  ac.append(el("div", "card-label", "Add Routing Rule"));
+  const bar = el("div", "toolbar spacer-top"), sp = el("input", "grow mono");
+  sp.type = "text"; sp.placeholder = "category=anime -> preset=hevc720_railway";
+  const addB = btn("Add Rule", async () => {
+   if (!sp.value.trim()) { toast("Enter a rule spec first.", "err"); return; }
+   await mutate("/api/autorules/add", { spec: sp.value.trim() }, "Autorule added");
+   sp.value = "";
+  }, "btn primary");
+  sp.addEventListener("keydown", (e) => { if (e.key === "Enter") addB.click(); });
+  bar.append(sp, addB); ac.append(bar);
+  const ref = el("details", "syntax-ref");
+  ref.append(el("summary", "", "Autorule Syntax Reference & Examples"));
+  const sb = el("div", "syntax-body");
+  sb.append(
+   el("div", "", "Format: <matchers> -> <actions>. Post-probe matchers run after ffprobe."),
+   el("div", "mono", "Matchers: *, category:anime, chat:<id>, re:<regex>, size>2G, height>=1080, dur>45m, vcodec:hevc, hdr:true, fps>50, kbps>4500, alang:jpn, slang:ara"),
+   el("div", "mono", "Actions: preset=<name>, target=500M|tg2g, pri=high|normal|low, autocrop=on|off, tonemap=auto|hable|mobius|off, norm=on|off, spoiler=on|off, skip=compact|copy")
+  );
+  const chips = el("div", "chip-row");
+  for (const ex of ["category=anime -> preset=hevc720_railway", "height>=1080 size>2G -> preset=hevc720_10bit pri=low", "hdr:true -> tonemap=hable preset=hevc720_10bit", "re:1080p -> preset=fast720 autocrop=on"]) {
+   const c = el("button", "chip", ex); c.type = "button";
+   c.addEventListener("click", () => { sp.value = ex; sp.focus(); });
+   chips.append(c);
+  }
+  sb.append(chips); ref.append(sb);
+  const items = d.items || [];
+  const list = items.length ? makeTable(["#", "Rule Specification", "Stage", "Actions"], items.map((r) => {
+   const tr = el("tr"), st = el("td"), act = el("td");
+   st.append(el("span", "pill " + (r.needs_probe ? "info" : "ok"), r.needs_probe ? "Post-probe" : "Pre-probe"));
+   act.append(btn("Delete", async () => {
+    if (await confirmDialog({ title: `Delete autorule #${r.index}?`, body: r.summary, confirmText: "Delete", danger: true })) {
+     await mutate("/api/autorules/delete", { index: r.index, confirm: true }, "Autorule deleted");
+    }
+   }, "btn xs danger"));
+   tr.append(el("td", "num", `#${r.index}`), el("td", "cell-name mono", r.summary), st, act);
+   return tr;
+  })) : el("div", "empty-state", "No autorules defined yet.");
+  $("view-root").replaceChildren(ac, ref, list);
+ }
+ function exportCsv(items) {
+  const cols = ["name", "preset", "codec", "category", "input_bytes", "output_bytes", "saved_pct", "ssim", "encode_seconds", "media_seconds", "remuxed", "fallback", "timestamp"];
+  const esc = (v) => { const s = v == null ? "" : String(v); return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
+  const blob = new Blob([[cols.join(","), ...items.map((r) => cols.map((c) => esc(r[c])).join(","))].join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = `enc-v2-history-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`Exported ${items.length} row(s) to CSV`, "ok");
+ }
+ function renderHistory(d) {
+  const sum = d.summary || {}, fac = d.facets || {}, items = d.items || [];
+  const expBtn = btn("Export CSV", () => exportCsv(items), "btn sm");
+  expBtn.disabled = !items.length;
+  $("view-actions").replaceChildren(expBtn);
+  const kpi = el("section", "kpi-grid");
+  kpi.append(
+   kpiCard("Filtered Jobs", String(sum.total_jobs ?? d.total ?? 0), `Remux: ${sum.remux_count || 0} · SW Fallback: ${sum.fallback_count || 0}`),
+   kpiCard("Volume Processed", fmtBytes(sum.total_input_bytes), `Output: ${fmtBytes(sum.total_output_bytes)}`),
+   kpiCard("Net Saved", fmtBytes(sum.total_saved_bytes), sum.avg_savings_pct != null ? `Avg ${sum.avg_savings_pct.toFixed(1)}% reduction` : "—"),
+   kpiCard("Avg SSIM", sum.avg_ssim != null ? Number(sum.avg_ssim).toFixed(4) : "—", "Measured encodes")
+  );
+  const chartCard = el("section", "card");
+  chartCard.append(el("div", "card-label", "14-Day Daily Savings (GB)"), svgDailyChart(d.daily));
+  const bar = el("div", "toolbar spacer-top"), qIn = el("input", "grow");
+  qIn.type = "search"; qIn.placeholder = "Search filename, preset, codec…"; qIn.value = S.hist.q;
+  const mkSel = (lbl, opts, cur, cb) => {
+   const s = el("select"); s.setAttribute("aria-label", lbl); s.add(new Option(lbl, ""));
+   for (const o of opts || []) s.add(new Option(o, o));
+   s.value = cur || "";
+   s.addEventListener("change", () => { cb(s.value); S.hist.page = 1; refresh(); });
+   return s;
+  };
+  const sortS = el("select"); sortS.setAttribute("aria-label", "Sort order");
+  for (const [k, l] of [["newest", "Sort: Newest"], ["saved_pct", "Sort: Saved %"], ["size", "Sort: Input Size"], ["ssim", "Sort: SSIM"]]) {
+   const o = new Option(l, k); o.selected = S.hist.sort === k; sortS.add(o);
+  }
+  sortS.addEventListener("change", () => { S.hist.sort = sortS.value; S.hist.page = 1; refresh(); });
+  const runSearch = () => { S.hist.q = qIn.value; S.hist.page = 1; refresh(); };
+  qIn.addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
+  bar.append(
+   qIn,
+   mkSel("All presets", fac.presets, S.hist.preset, (v) => (S.hist.preset = v)),
+   mkSel("All codecs", fac.codecs, S.hist.codec, (v) => (S.hist.codec = v)),
+   mkSel("All categories", fac.categories, S.hist.category, (v) => (S.hist.category = v)),
+   sortS,
+   btn("Search", runSearch, "btn sm primary")
+  );
+  const tbl = items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r) => {
+   const tr = el("tr"), nm = el("td", "cell-name"), tags = el("div", "cell-sub");
+   nm.append(el("div", "", r.name || "—"));
+   if (r.category) tags.append(el("span", "pill info", r.category));
+   if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));
+   if (r.fallback) tags.append(el("span", "pill warn", "SW Fallback"));
+   if (tags.childElementCount) nm.append(tags);
+   const pc = el("td"); pc.append(el("div", "", r.preset || "default"), el("div", "kpi-meta mono", r.codec || "—"));
+   tr.append(nm, pc, el("td", "num", `${fmtBytes(r.input_bytes)} → ${fmtBytes(r.output_bytes)}`), el("td", "num", fmtNum(r.saved_pct, "%", 1)), el("td", "num", fmtNum(r.ssim, "", 3)), el("td", "num", fmtDur(r.encode_seconds)), el("td", "num", fmtTime(r.timestamp)));
+   return tr;
+  })) : el("div", "empty-state", "No encode history matches the selected filters.");
+  const pages = Math.max(1, Math.ceil((d.total || 0) / 50));
+  const pager = el("div", "pager"), pb = el("div", "cell-actions");
+  const prev = btn("Previous", () => { S.hist.page = Math.max(1, S.hist.page - 1); return refresh(); }, "btn sm");
+  const next = btn("Next", () => { S.hist.page += 1; return refresh(); }, "btn sm");
+  prev.disabled = d.page <= 1; next.disabled = d.page >= pages;
+  pb.append(prev, next);
+  pager.append(el("span", "kpi-meta num", `Page ${d.page} of ${pages} (${d.total || 0} total)`), pb);
+  $("view-root").replaceChildren(kpi, chartCard, bar, tbl, pager);
+ }
+ function renderQuarantine(d) {
+  const items = d.items || [];
+  const rAll = btn(`Replay All (${items.length})`, async () => {
+   if (!(await confirmDialog({ title: "Replay all quarantined jobs?", body: `Requeue all ${items.length} held job(s)?`, confirmText: "Replay All" }))) return;
+   const res = await mutate("/api/quarantine/replay_all", { revision: d.revision, confirm: true });
+   toast(res.message || "Replayed quarantined jobs", "ok");
+  }, "btn sm primary");
+  const cAll = btn("Clear All", async () => {
+   if (!(await confirmDialog({ title: "Clear all quarantined jobs?", body: `Permanently drop all ${items.length} held job(s)?`, confirmText: "Clear All", danger: true }))) return;
+   const res = await mutate("/api/quarantine/clear_all", { revision: d.revision, confirm: true });
+   toast(res.message || "Cleared quarantine", "ok");
+  }, "btn sm danger");
+  rAll.disabled = !items.length; cAll.disabled = !items.length;
+  $("view-actions").replaceChildren(rAll, cAll);
+  if (!items.length) { $("view-root").replaceChildren(el("div", "empty-state", "Quarantine is empty — no permanently held jobs.")); return; }
+  $("view-root").replaceChildren(makeTable(["Job", "Error Group", "Count", "Last Error", "Actions"], items.map((it) => {
+   const tr = el("tr"), nm = el("td", "cell-name"), gp = el("td"), act = el("td"), bx = el("div", "cell-actions");
+   nm.append(el("div", "", it.name));
+   if (it.timestamp) nm.append(el("div", "kpi-meta num", fmtTime(it.timestamp)));
+   const grp = it.error_group || it.reason || "Other";
+   gp.append(el("span", "pill " + (["OOM", "Corrupt", "Storage"].includes(grp) ? "crit" : "warn"), grp));
+   bx.append(
+    btn("Replay", async () => { const res = await mutate("/api/quarantine/replay", { id: it.id, revision: d.revision }); toast(res.message || "Requeued", "ok"); }, "btn xs primary"),
+    btn("Clear", async () => {
+     if (await confirmDialog({ title: "Clear quarantined job?", body: `Drop "${it.name}" from quarantine?`, confirmText: "Clear", danger: true })) {
+      const res = await mutate("/api/quarantine/clear", { id: it.id, revision: d.revision, confirm: true });
+      toast(res.message || "Cleared", "ok");
+     }
+    }, "btn xs danger")
+   );
+   act.append(bx);
+   tr.append(nm, gp, el("td", "num", `×${it.count}`), el("td", "cell-name mono", it.error_message || "—"), act);
+   return tr;
+  })));
+ }
+ async function downloadBackup() {
+  const res = await fetch("/api/backup/download");
+  if (res.status === 401) { location.replace("/login"); return; }
+  if (!res.ok) throw new Error(`Backup download failed (${res.status})`);
+  const m = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+  const fname = m ? m[1] : "enc-v2-backup.json.gz";
+  const url = URL.createObjectURL(await res.blob()), a = document.createElement("a");
+  a.href = url; a.download = fname; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`Downloaded ${fname}`, "ok");
+  await refresh();
+ }
+ function renderOps(d) {
+  $("view-actions").replaceChildren(
+   btn("Download .json.gz Backup", downloadBackup, "btn sm primary"),
+   btn("Run Safe Cleanup", async () => {
+    if (!(await confirmDialog({ title: "Run safe workspace cleanup?", body: "Removes stale orphan files (>1h) from inactive workspace/temp directories. Active jobs and SQLite files are protected.", confirmText: "Run cleanup" }))) return;
+    const res = await mutate("/api/ops/cleanup", {});
+    toast(`Removed ${res.files_removed || 0} file(s), reclaimed ${fmtNum(res.reclaimed_mb, " MB", 2)}`, "ok");
+   }, "btn sm")
+  );
+  const kpi = el("section", "kpi-grid");
+  kpi.append(
+   kpiCard("Bot Uptime", fmtDur(d.uptime_seconds), `DB: ${d.db_mode || "Local"}`),
+   kpiCard("Error Ring", String(d.error_count || 0), `Quarantine held: ${d.quarantine_count || 0}`),
+   kpiCard("Active Preset", d.active_preset?.name || "Custom", d.active_preset?.summary || "—"),
+   kpiCard("Last Backup", d.last_backup_at ? fmtTime(d.last_backup_at) : "None yet", d.last_cleanup_at ? `Cleanup: ${fmtTime(d.last_cleanup_at)}` : "No cleanup run")
+  );
+  const errs = d.errors || [], hd = el("div", "section-head");
+  const clr = btn("Clear Error Ring", async () => {
+   if (await confirmDialog({ title: "Clear error ring?", body: "Clear all in-memory warning/error entries?", confirmText: "Clear", danger: true })) {
+    await mutate("/api/ops/clear_errors", {}, "Error ring cleared");
+   }
+  }, "btn sm danger");
+  clr.disabled = !errs.length;
+  hd.append(el("h2", "", `Recent Warnings & Errors (${errs.length})`), clr);
+  const bar = el("div", "toolbar"), sr = el("input", "grow");
+  sr.type = "search"; sr.placeholder = "Filter logs by level, logger, or message…"; sr.value = S.opsSearch;
+  bar.append(sr);
+  const host = el("div");
+  const draw = () => {
+   const q = S.opsSearch.trim().toLowerCase();
+   const rows = errs.filter((r) => !q || `${r.level} ${r.logger} ${r.message}`.toLowerCase().includes(q));
+   if (!rows.length) { host.replaceChildren(el("div", "empty-state", errs.length ? "No log entries match your filter." : "Clean slate — 0 warnings or errors captured.")); return; }
+   const list = el("div", "log-list");
+   for (const rec of rows) {
+    const row = el("div", "log-row"), meta = el("div", "log-meta");
+    const lv = String(rec.level || "WARNING").toUpperCase();
+    meta.append(el("span", "pill " + (lv === "ERROR" || lv === "CRITICAL" ? "crit" : "warn"), lv), el("span", "mono", rec.logger || "bot"), el("span", "num", fmtTime(rec.ts)));
+    row.append(meta, el("div", "log-msg", rec.message || ""));
+    list.append(row);
+   }
+   host.replaceChildren(list);
+  };
+  sr.addEventListener("input", () => { S.opsSearch = sr.value; draw(); });
+  draw();
+  $("view-root").replaceChildren(kpi, hd, bar, host);
+ }
+ function renderSettings(d) {
+  $("view-actions").replaceChildren();
+  const vals = d.values || {}, choices = d.choices || {}, limits = d.limits || {}, profiles = d.profiles || [], details = d.profile_details || {};
+  const seen = new Set();
+  const groups = GROUPS.map((g) => {
+   const keys = g.keys.filter((k) => Object.prototype.hasOwnProperty.call(vals, k));
+   keys.forEach((k) => seen.add(k));
+   return { ...g, keys };
+  });
+  const extra = Object.keys(vals).filter((k) => !seen.has(k));
+  if (extra.length) groups[0].keys.push(...extra);
+  const tabs = el("div", "subtabs");
+  for (const g of groups) {
+   const dirty = g.keys.some((k) => Object.prototype.hasOwnProperty.call(S.pending, k));
+   const b = el("button", "subtab", `${g.label} (${g.keys.length})${dirty ? " •" : ""}`);
+   b.type = "button"; b.setAttribute("aria-selected", String(S.setCat === g.id));
+   b.addEventListener("click", () => { S.setCat = g.id; renderSettings(d); });
+   tabs.append(b);
+  }
+  const bar = el("div", "toolbar"), sr = el("input", "grow");
+  sr.type = "search"; sr.placeholder = "Filter settings by name…"; sr.value = S.setSearch;
+  bar.append(sr);
+  const profHost = el("div");
+  if (S.setCat === "general" && !S.setSearch.trim()) {
+   const ph = el("div", "section-head"); ph.append(el("h2", "", "Preset Profiles"));
+   const pg = el("div", "profile-grid");
+   for (const nm of profiles) {
+    const card = el("article", "card profile-card"), tags = el("div", "profile-tags");
+    const ent = Object.entries(details[nm] || {});
+    if (!ent.length) tags.append(el("span", "pill", "Resets intelligence toggles to safe defaults"));
+    else {
+     for (const [k, v] of ent.slice(0, 6)) tags.append(el("span", "pill mono", `${k}=${v}`));
+     if (ent.length > 6) tags.append(el("span", "pill", `+${ent.length - 6} more`));
+    }
+    card.append(el("strong", "", titleCase(nm)), tags, btn("Apply Profile", async () => {
+     if (await confirmDialog({ title: `Apply "${titleCase(nm)}"?`, body: "Updates profile-managed settings to this profile's tuned values.", confirmText: "Apply" })) {
+      S.pending = {};
+      await mutate("/api/settings/profile", { profile: nm }, `Applied ${titleCase(nm)}`);
+     }
+    }, "btn sm primary"));
+    pg.append(card);
+   }
+   profHost.append(ph, pg);
+  }
+  const fHost = el("div"), uHost = el("div");
+  const drawUnsaved = () => {
+   const n = Object.keys(S.pending).length;
+   if (!n) { uHost.replaceChildren(); return; }
+   const ub = el("div", "unsaved-bar"), acts = el("div", "cell-actions");
+   acts.append(
+    btn("Discard", () => { S.pending = {}; renderSettings(d); }, "btn sm ghost"),
+    btn("Save Changes", async () => {
+     const payload = { ...S.pending };
+     await req("/api/settings", payload);
+     S.pending = {};
+     toast(`Saved ${Object.keys(payload).length} setting(s)`, "ok");
+     await refresh();
+    }, "btn sm primary")
+   );
+   ub.append(el("strong", "", `${n} unsaved change${n === 1 ? "" : "s"}`), acts);
+   uHost.replaceChildren(ub);
+  };
+  const drawFields = () => {
+   const q = S.setSearch.trim().toLowerCase();
+   const grp = groups.find((g) => g.id === S.setCat) || groups[0];
+   const keys = q ? Object.keys(vals).filter((k) => `${k} ${titleCase(k)}`.toLowerCase().includes(q)) : grp.keys;
+   if (!keys.length) { fHost.replaceChildren(el("div", "empty-state", "No settings match your filter.")); return; }
+   const list = el("div", "setting-list");
+   for (const k of keys) {
+    const orig = vals[k], isD = Object.prototype.hasOwnProperty.call(S.pending, k), cur = isD ? S.pending[k] : orig;
+    const row = el("div", "setting-row" + (isD ? " dirty" : "")), info = el("div", "setting-info"), ctrl = el("div", "setting-ctrl");
+    const lim = limits[k];
+    info.append(el("strong", "", titleCase(k)), el("small", "mono", lim ? `${k} · range ${lim.min}–${lim.max}` : choices[k] ? `${k} · ${choices[k].join(" | ")}` : k));
+    const setV = (nv) => {
+     if (nv === orig) delete S.pending[k]; else S.pending[k] = nv;
+     row.className = "setting-row" + (Object.prototype.hasOwnProperty.call(S.pending, k) ? " dirty" : "");
+     drawUnsaved();
+    };
+    if (choices[k]) {
+     const s = el("select");
+     for (const o of choices[k]) s.add(new Option(titleCase(o), o));
+     s.value = String(cur); s.addEventListener("change", () => setV(s.value)); ctrl.append(s);
+    } else if (typeof orig === "boolean") {
+     const cb = el("input"); cb.type = "checkbox"; cb.checked = Boolean(cur);
+     cb.addEventListener("change", () => setV(cb.checked)); ctrl.append(cb);
+    } else if (typeof orig === "number") {
+     const inp = el("input"); inp.type = "number"; inp.step = "any"; inp.value = String(cur);
+     if (lim) { inp.min = String(k === "prefetch_max_ram_pct" ? 0 : lim.min); inp.max = String(lim.max); }
+     inp.addEventListener("change", () => { const p = Number(inp.value); setV(Number.isFinite(p) ? p : inp.value); });
+     ctrl.append(inp);
+    } else {
+     const inp = el("input"); inp.type = "text"; inp.value = String(cur ?? "");
+     inp.addEventListener("change", () => setV(inp.value)); ctrl.append(inp);
+    }
+    row.append(info, ctrl); list.append(row);
+   }
+   fHost.replaceChildren(list);
+  };
+  sr.addEventListener("input", () => { S.setSearch = sr.value; drawFields(); });
+  drawFields(); drawUnsaved();
+  $("view-root").replaceChildren(tabs, bar, profHost, fHost, uHost);
+ }
+ // Polling & Lifecycle
+ const RENDERERS = { overview: renderOverview, queue: renderQueue, presets: renderPresets, autorules: renderAutorules, history: renderHistory, quarantine: renderQuarantine, ops: renderOps, settings: renderSettings };
+ const endpoint = () => {
+  if (S.view !== "history") return "/api/" + S.view;
+  const p = new URLSearchParams({ page: String(S.hist.page), sort: S.hist.sort });
+  for (const k of ["q", "preset", "codec", "category"]) if (S.hist[k].trim()) p.set(k, S.hist[k].trim());
+  return "/api/history?" + p.toString();
+ };
+ function schedulePoll() {
+  clearTimeout(S.timer); S.timer = null;
+  if (!document.hidden && S.pollMs && (S.view === "overview" || S.view === "queue")) S.timer = setTimeout(refresh, S.backoffMs);
+ }
+ async function refresh() {
+  clearTimeout(S.timer); S.timer = null;
+  const id = ++S.seq, view = S.view;
+  try {
+   const [data, ov] = await Promise.all([req(endpoint()), view === "overview" ? Promise.resolve(null) : req("/api/overview").catch(() => null)]);
+   if (S.seq !== id) return;
+   if (ov) updateChrome(ov);
+   (RENDERERS[view] || renderOverview)(data);
+   S.backoffMs = S.pollMs || 5000;
+  } catch (e) {
+   if (S.seq !== id) return;
+   if (e.message !== "Session expired") { updateChrome(null, true); toast(e.message || "Network error", "err"); }
+   S.backoffMs = Math.min(Math.max(S.backoffMs * 2, 5000), 60000);
+  }
+  schedulePoll();
+ }
+ document.addEventListener("visibilitychange", () => {
+  clearTimeout(S.timer); S.timer = null;
+  if (!document.hidden && (S.view === "overview" || S.view === "queue")) refresh();
+ });
+ syncNav();
+ refresh();
+})();

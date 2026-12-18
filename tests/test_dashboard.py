@@ -1,4 +1,8 @@
+import gzip
+import json
+import logging
 import socket
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -7,7 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from bot import web as dashboard
 from bot.config import _bot, conf
-from bot.utils import db_utils
+from bot.utils import db_utils, log_utils, os_utils, preset_utils
 from bot.web import api
 from bot.web.server import COOKIE, create_app
 from bot.workers.auto import transcode
@@ -306,3 +310,456 @@ async def test_lifecycle(monkeypatch):
         monkeypatch.setattr(conf, "WEB_DASHBOARD_PORT", sock.getsockname()[1])
         await dashboard.start_dashboard()
         assert dashboard._runner is None
+
+
+async def test_queue_move_preset_and_clear_idle(client, monkeypatch):
+    monkeypatch.setattr(api, "save2db", AsyncMock(return_value=True))
+    _bot.queue.update({(1, i): [f"ep{i}.mkv", (1, None), []] for i in range(4)})
+
+    async def qsnap():
+        return await (await client.get("/api/queue", headers=AUTH)).json()
+
+    snap = await qsnap()
+    assert snap["items"][0]["active"] is True
+    assert snap["items"][0]["position"] == 1
+    assert "fast720" in snap["presets"]
+
+    # Protected slot 0 cannot move or change preset
+    assert (
+        await client.post(
+            "/api/queue/move",
+            headers=AUTH,
+            json={"id": snap["items"][0]["id"], "direction": "down", "revision": snap["revision"]},
+        )
+    ).status == 409
+    # Slot 1 cannot move up above protected slot 0
+    assert (
+        await client.post(
+            "/api/queue/move",
+            headers=AUTH,
+            json={"id": snap["items"][1]["id"], "direction": "up", "revision": snap["revision"]},
+        )
+    ).status == 409
+    # Invalid direction returns 400
+    assert (
+        await client.post(
+            "/api/queue/move",
+            headers=AUTH,
+            json={"id": snap["items"][1]["id"], "direction": "sideways", "revision": snap["revision"]},
+        )
+    ).status == 400
+
+    # Move slot 1 down -> swaps (1, 1) and (1, 2)
+    assert (
+        await client.post(
+            "/api/queue/move",
+            headers=AUTH,
+            json={"id": snap["items"][1]["id"], "direction": "down", "revision": snap["revision"]},
+        )
+    ).status == 200
+    assert list(_bot.queue) == [(1, 0), (1, 2), (1, 1), (1, 3)]
+
+    # Stale revision fails with 409
+    assert (
+        await client.post(
+            "/api/queue/preset",
+            headers=AUTH,
+            json={"id": snap["items"][1]["id"], "preset": "fast720", "revision": snap["revision"]},
+        )
+    ).status == 409
+
+    # Assign and clear preset on idle item
+    snap = await qsnap()
+    target_id = snap["items"][1]["id"]
+    assert (
+        await client.post(
+            "/api/queue/preset",
+            headers=AUTH,
+            json={"id": target_id, "preset": "nonexistent_preset", "revision": snap["revision"]},
+        )
+    ).status == 400
+    assert (
+        await client.post(
+            "/api/queue/preset",
+            headers=AUTH,
+            json={"id": target_id, "preset": "fast720", "revision": snap["revision"]},
+        )
+    ).status == 200
+    assert _bot.queue_meta[(1, 2)]["preset"] == "fast720"
+
+    snap = await qsnap()
+    assert (
+        await client.post(
+            "/api/queue/preset",
+            headers=AUTH,
+            json={"id": target_id, "preset": "", "revision": snap["revision"]},
+        )
+    ).status == 200
+    assert "preset" not in (_bot.queue_meta.get((1, 2)) or {})
+
+    # Clear idle queue requires confirm and valid revision, preserves active slot 0
+    snap = await qsnap()
+    assert (
+        await client.post(
+            "/api/queue/clear_idle",
+            headers=AUTH,
+            json={"revision": snap["revision"]},
+        )
+    ).status == 400
+    assert (
+        await client.post(
+            "/api/queue/clear_idle",
+            headers=AUTH,
+            json={"revision": snap["revision"] - 1, "confirm": True},
+        )
+    ).status == 409
+    res = await client.post(
+        "/api/queue/clear_idle",
+        headers=AUTH,
+        json={"revision": snap["revision"], "confirm": True},
+    )
+    assert res.status == 200
+    assert (await res.json())["removed"] == 3
+    assert list(_bot.queue) == [(1, 0)]
+
+
+async def test_autorules_endpoints(client):
+    assert (await client.get("/api/autorules")).status == 401
+    empty = await (await client.get("/api/autorules", headers=AUTH)).json()
+    assert empty["total"] == 0 and empty["items"] == []
+
+    bad = await client.post(
+        "/api/autorules/add",
+        headers=AUTH,
+        json={"spec": "invalid rule with no arrow"},
+    )
+    assert bad.status == 400
+    assert "error" in await bad.json()
+
+    r1 = await client.post(
+        "/api/autorules/add",
+        headers=AUTH,
+        json={"spec": "re:1080p -> preset=fast720"},
+    )
+    assert r1.status == 200
+    assert (await r1.json())["needs_probe"] is False
+
+    r2 = await client.post(
+        "/api/autorules/add",
+        headers=AUTH,
+        json={"spec": "category=anime -> preset=hevc720_railway"},
+    )
+    assert r2.status == 200
+    assert (await r2.json())["needs_probe"] is True
+
+    listing = await (await client.get("/api/autorules", headers=AUTH)).json()
+    assert listing["total"] == 2
+    assert listing["items"][0]["index"] == 1
+    assert listing["items"][1]["needs_probe"] is True
+
+    assert (
+        await client.post("/api/autorules/delete", headers=AUTH, json={"index": 1})
+    ).status == 400
+    assert (
+        await client.post(
+            "/api/autorules/delete",
+            headers=AUTH,
+            json={"index": 99, "confirm": True},
+        )
+    ).status == 404
+    assert (
+        await client.post(
+            "/api/autorules/delete",
+            headers=AUTH,
+            json={"index": 1, "confirm": True},
+        )
+    ).status == 200
+    after = await (await client.get("/api/autorules", headers=AUTH)).json()
+    assert after["total"] == 1 and "anime" in after["items"][0]["summary"]
+
+
+async def test_presets_studio_endpoints(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(preset_utils, "ffmpeg_file", str(tmp_path / "ffmpeg.txt"))
+    monkeypatch.setattr(db_utils, "save2db2", AsyncMock(return_value=True))
+
+    snap = await (await client.get("/api/presets", headers=AUTH)).json()
+    assert "active" in snap and "catalog" in snap
+    assert any(p["name"] == "fast720" for p in snap["catalog"])
+
+    # Activate built-in preset
+    act = await client.post(
+        "/api/presets/activate", headers=AUTH, json={"name": "fast720"}
+    )
+    assert act.status == 200
+    assert (tmp_path / "ffmpeg.txt").is_file()
+    assert (
+        await client.post(
+            "/api/presets/activate", headers=AUTH, json={"name": "does_not_exist"}
+        )
+    ).status == 404
+
+    # Save preset fails when FFmpeg dry-run validation rejects template
+    monkeypatch.setattr(
+        preset_utils,
+        "validate_ffmpeg_template",
+        AsyncMock(return_value=(False, 0.1, "Unknown encoder 'badcodec'")),
+    )
+    bad_save = await client.post(
+        "/api/presets/save",
+        headers=AUTH,
+        json={"name": "my_custom", "command": 'ffmpeg -i "{}" -c:v badcodec "{}"'},
+    )
+    assert bad_save.status == 400
+    assert "badcodec" in (await bad_save.json())["error"]
+
+    # Save preset succeeds when validator passes
+    monkeypatch.setattr(
+        preset_utils,
+        "validate_ffmpeg_template",
+        AsyncMock(return_value=(True, 0.2, "Validated in 0.20s")),
+    )
+    ok_save = await client.post(
+        "/api/presets/save",
+        headers=AUTH,
+        json={
+            "name": "my_custom",
+            "command": 'ffmpeg -i "{}" -c:v libx265 -crf 26 "{}" -y',
+            "description": "Custom HEVC",
+        },
+    )
+    assert ok_save.status == 200
+    updated = await (await client.get("/api/presets", headers=AUTH)).json()
+    assert "my_custom" in updated["presets"]
+
+    # Delete requires confirm=True
+    assert (
+        await client.post(
+            "/api/presets/delete", headers=AUTH, json={"name": "my_custom"}
+        )
+    ).status == 400
+    assert (
+        await client.post(
+            "/api/presets/delete",
+            headers=AUTH,
+            json={"name": "my_custom", "confirm": True},
+        )
+    ).status == 200
+    assert (
+        await client.post(
+            "/api/presets/delete",
+            headers=AUTH,
+            json={"name": "my_custom", "confirm": True},
+        )
+    ).status == 404
+
+
+async def test_history_filters_sorting_and_analytics(client, monkeypatch):
+    now = time.time()
+    records = [
+        {
+            "name": "Anime EP01.mkv",
+            "preset": "hevc720_railway",
+            "codec": "libx265",
+            "category": "anime",
+            "input_bytes": 1_000_000_000,
+            "output_bytes": 400_000_000,
+            "saved_pct": 60.0,
+            "ssim": 0.96,
+            "timestamp": now - 120,
+            "remuxed": False,
+            "fallback": False,
+        },
+        {
+            "name": "Movie 1080p.mkv",
+            "preset": "fast720",
+            "codec": "libx264",
+            "category": "movie",
+            "input_bytes": 3_000_000_000,
+            "output_bytes": 2_100_000_000,
+            "saved_pct": 30.0,
+            "ssim": 0.99,
+            "timestamp": now - 60,
+            "remuxed": True,
+            "fallback": True,
+        },
+    ]
+    monkeypatch.setattr(_bot, "encode_history", {"records": records})
+
+    all_data = await (await client.get("/api/history", headers=AUTH)).json()
+    assert all_data["total"] == 2
+    assert len(all_data["daily"]) == 14
+    assert all_data["daily"][-1]["jobs"] == 2
+    assert all_data["daily"][-1]["saved_gb"] == pytest.approx(1.5, abs=0.01)
+    assert all_data["summary"]["total_jobs"] == 2
+    assert all_data["summary"]["remux_count"] == 1
+    assert all_data["summary"]["fallback_count"] == 1
+    assert all_data["summary"]["avg_ssim"] == pytest.approx(0.975, abs=0.001)
+    assert set(all_data["facets"]["presets"]) == {"fast720", "hevc720_railway"}
+    assert set(all_data["facets"]["codecs"]) == {"libx264", "libx265"}
+    assert set(all_data["facets"]["categories"]) == {"anime", "movie"}
+
+    filtered = await (
+        await client.get(
+            "/api/history?preset=hevc720_railway&codec=libx265&category=anime",
+            headers=AUTH,
+        )
+    ).json()
+    assert filtered["total"] == 1
+    assert filtered["items"][0]["name"] == "Anime EP01.mkv"
+
+    by_saved = await (
+        await client.get("/api/history?sort=saved_pct", headers=AUTH)
+    ).json()
+    assert by_saved["items"][0]["name"] == "Anime EP01.mkv"
+
+    by_size = await (await client.get("/api/history?sort=size", headers=AUTH)).json()
+    assert by_size["items"][0]["name"] == "Movie 1080p.mkv"
+
+    by_ssim = await (await client.get("/api/history?sort=ssim", headers=AUTH)).json()
+    assert by_ssim["items"][0]["name"] == "Movie 1080p.mkv"
+
+
+async def test_quarantine_bulk_actions(client, monkeypatch):
+    monkeypatch.setattr(db_utils, "save2db", AsyncMock(return_value=True))
+    monkeypatch.setattr(_bot, "quarantine_max_failures", 1)
+    for idx in (10, 11):
+        job = [f"bad{idx}.mkv", (2, None), ("v", "f", ("tg", "None"), None, (True, None))]
+        transcode._record_failed_job(
+            (2, idx), f"bad{idx}", "invalid data found when processing input", job_val=job, err_type="INPUT_INVALID"
+        )
+    q = await (await client.get("/api/quarantine", headers=AUTH)).json()
+    assert len(q["items"]) == 2
+    assert q["items"][0]["error_group"] == "Corrupt"
+    assert "invalid data" in q["items"][0]["error_message"]
+    assert "job_entry" not in q["items"][0]
+
+    assert (
+        await client.post(
+            "/api/quarantine/replay_all", headers=AUTH, json={"revision": q["revision"]}
+        )
+    ).status == 400
+    assert (
+        await client.post(
+            "/api/quarantine/replay_all",
+            headers=AUTH,
+            json={"revision": "stale", "confirm": True},
+        )
+    ).status == 409
+    assert (
+        await client.post(
+            "/api/quarantine/replay_all",
+            headers=AUTH,
+            json={"revision": q["revision"], "confirm": True},
+        )
+    ).status == 200
+    assert (2, 10) in _bot.queue and (2, 11) in _bot.queue
+
+    # Re-quarantine one job and test clear_all
+    job = ["bad12.mkv", (2, None), ("v", "f", ("tg", "None"), None, (True, None))]
+    transcode._record_failed_job(
+        (2, 12), "bad12", "corrupt moov atom", job_val=job, err_type="INPUT_INVALID"
+    )
+    q2 = await (await client.get("/api/quarantine", headers=AUTH)).json()
+    assert (
+        await client.post(
+            "/api/quarantine/clear_all",
+            headers=AUTH,
+            json={"revision": q2["revision"], "confirm": True},
+        )
+    ).status == 200
+    q3 = await (await client.get("/api/quarantine", headers=AUTH)).json()
+    assert q3["items"] == []
+
+
+async def test_ops_logs_cleanup_and_backup_download(client, monkeypatch):
+    assert (await client.get("/api/ops")).status == 401
+    assert (await client.get("/api/backup/download")).status == 401
+
+    log_utils.clear_error_ring()
+    logging.getLogger("test.dashboard.ops").warning("Synthetic warning for ring test")
+
+    ops_snap = await (await client.get("/api/ops", headers=AUTH)).json()
+    assert ops_snap["error_count"] >= 1
+    assert any("Synthetic warning" in e["message"] for e in ops_snap["errors"])
+    assert ops_snap["uptime_seconds"] >= 0
+
+    assert (
+        await client.post("/api/ops/clear_errors", headers=AUTH, json={})
+    ).status == 200
+    after_clear = await (await client.get("/api/ops", headers=AUTH)).json()
+    assert after_clear["error_count"] == 0 and after_clear["errors"] == []
+
+    monkeypatch.setattr(
+        os_utils, "clean_inactive_workspace_dirs", lambda **kw: (2, 2 * 1048576)
+    )
+    monkeypatch.setattr(
+        os_utils, "cleanup_safe_temp_files", lambda age=3600.0: (1, 1048576)
+    )
+    clean_res = await client.post("/api/ops/cleanup", headers=AUTH, json={})
+    assert clean_res.status == 200
+    clean_body = await clean_res.json()
+    assert clean_body["files_removed"] == 3
+    assert clean_body["reclaimed_mb"] == pytest.approx(3.0, abs=0.01)
+
+    dl = await client.get("/api/backup/download", headers=AUTH)
+    assert dl.status == 200
+    assert dl.content_type == "application/gzip"
+    disp = dl.headers.get("Content-Disposition", "")
+    assert disp.startswith('attachment; filename="enc-v2-backup-')
+    assert disp.endswith('.json.gz"')
+    raw_bytes = await dl.read()
+    parsed = json.loads(gzip.decompress(raw_bytes).decode("utf-8"))
+    assert parsed["schema"] == "enc_v2_backup"
+    assert "queue" in parsed and "settings" in parsed
+
+
+async def test_csrf_origin_null_rejected_on_new_post_routes(client):
+    login_res = await client.post(
+        "/login",
+        data={"token": SECRET},
+        headers={"Origin": "null"},
+        allow_redirects=False,
+    )
+    assert login_res.status == 303 and COOKIE in login_res.cookies
+
+    for path in (
+        "/api/queue/move",
+        "/api/queue/preset",
+        "/api/queue/clear_idle",
+        "/api/presets/activate",
+        "/api/presets/save",
+        "/api/presets/delete",
+        "/api/autorules/add",
+        "/api/autorules/delete",
+        "/api/quarantine/replay_all",
+        "/api/quarantine/clear_all",
+        "/api/ops/clear_errors",
+        "/api/ops/cleanup",
+    ):
+        r_null = await client.post(
+            path,
+            json={},
+            headers={"Origin": "null", "X-Enc-Dashboard": "1"},
+        )
+        assert r_null.status == 403, f"Expected 403 for Origin: null on {path}"
+        r_no_hdr = await client.post(path, json={})
+        assert r_no_hdr.status == 403, f"Expected 403 for missing X-Enc-Dashboard on {path}"
+
+
+async def test_public_login_assets_and_strict_csp(client):
+    for asset in ("/login", "/login.css", "/login.js"):
+        res = await client.get(asset)
+        assert res.status == 200
+        csp = res.headers.get("Content-Security-Policy", "")
+        assert "default-src 'self'" in csp
+        assert "unsafe-inline" not in csp and "unsafe-eval" not in csp
+    reply = await client.post(
+        "/login",
+        data={"token": SECRET},
+        headers={"Origin": "null", "Accept": "application/json"},
+    )
+    assert reply.status == 200
+    assert await reply.json() == {"ok": True}
+    assert COOKIE in reply.cookies
+
+

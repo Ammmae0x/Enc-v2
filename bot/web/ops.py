@@ -1,0 +1,520 @@
+"""Modular projections and validated operations for presets, autorules, history, quarantine, ops, and backups."""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import math
+import time
+from datetime import UTC, datetime, timedelta
+from statistics import mean
+from typing import Any
+
+from aiohttp import web
+
+from bot import botStartTime
+from bot.config import _bot, conf
+from bot.utils import (
+    autorule_utils,
+    backup_utils,
+    db_utils,
+    log_utils,
+    os_utils,
+    preset_utils,
+    quarantine_utils,
+)
+from bot.utils.queue_intel import daily_totals
+from bot.utils.smart_ops import benchmarks
+from bot.utils.time_utils import get_display_tz
+from bot.workers.auto import maintenance
+
+_last_backup_at: str | None = None
+_last_cleanup_at: str | None = None
+
+
+class APIError(Exception):
+    """Structured API error carrying a UTF-8 safe JSON message and HTTP status."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.message = str(message)
+        self.status = int(status)
+
+
+def _finite_float(val: Any) -> float | None:
+    if isinstance(val, bool) or val is None:
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _nonneg_int(val: Any) -> int:
+    if isinstance(val, bool) or val is None:
+        return 0
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
+
+
+def active_preset_info() -> dict[str, Any]:
+    cmd = preset_utils.get_active_ffmpeg_command().strip()
+    summary = preset_utils.summarize_preset_command(cmd)
+    loaded = preset_utils.load_presets()
+    matched = next(
+        (name for name, entry in loaded.items() if entry["command"].strip() == cmd),
+        None,
+    )
+    return {"name": matched, "command": cmd, "summary": summary}
+
+
+def daily_series(
+    records: list[dict[str, Any]],
+    daily_meta: Any = None,
+    *,
+    days: int = 14,
+) -> list[dict[str, Any]]:
+    """Build an ordered `days`-length daily compression series ending today."""
+    tz = get_display_tz()
+    today = datetime.now(tz).date()
+    buckets: dict[str, dict[str, Any]] = {}
+    for offset in range(days - 1, -1, -1):
+        d_str = (today - timedelta(days=offset)).isoformat()
+        buckets[d_str] = {
+            "date": d_str,
+            "input_bytes": 0,
+            "output_bytes": 0,
+            "saved_bytes": 0,
+            "saved_gb": 0.0,
+            "jobs": 0,
+        }
+
+    for rec in records:
+        ts = _finite_float(rec.get("timestamp"))
+        if not ts or ts <= 0:
+            continue
+        try:
+            d_str = datetime.fromtimestamp(ts, tz=tz).date().isoformat()
+        except (OSError, OverflowError, ValueError):
+            continue
+        bucket = buckets.get(d_str)
+        if bucket is None:
+            continue
+        bucket["input_bytes"] += _nonneg_int(rec.get("input_bytes"))
+        bucket["output_bytes"] += _nonneg_int(rec.get("output_bytes"))
+        bucket["jobs"] += 1
+
+    def _merge_day(d_key: str, entry: dict[str, Any]) -> None:
+        bucket = buckets.get(d_key)
+        if bucket is None:
+            return
+        d_in = _nonneg_int(entry.get("input_bytes"))
+        d_out = _nonneg_int(entry.get("output_bytes"))
+        d_saved = entry.get("saved_bytes")
+        d_jobs = _nonneg_int(entry.get("jobs"))
+        if d_in > bucket["input_bytes"]:
+            bucket["input_bytes"] = d_in
+            bucket["output_bytes"] = d_out
+        elif d_saved is not None and bucket["input_bytes"] == 0:
+            sb = _nonneg_int(d_saved)
+            if sb > 0:
+                bucket["input_bytes"] = sb
+                bucket["output_bytes"] = 0
+        if d_jobs > bucket["jobs"]:
+            bucket["jobs"] = d_jobs
+
+    if isinstance(daily_meta, dict):
+        if "midnight" in daily_meta:
+            mid = _finite_float(daily_meta.get("midnight"))
+            if mid and mid > 0:
+                try:
+                    d_key = datetime.fromtimestamp(mid, tz=tz).date().isoformat()
+                    _merge_day(d_key, daily_meta)
+                except (OSError, OverflowError, ValueError):
+                    pass
+        else:
+            for d_key, entry in daily_meta.items():
+                if isinstance(entry, dict):
+                    _merge_day(str(d_key), entry)
+    elif isinstance(daily_meta, list):
+        for entry in daily_meta:
+            if isinstance(entry, dict) and entry.get("date"):
+                _merge_day(str(entry["date"]), entry)
+
+    result = []
+    for bucket in buckets.values():
+        saved_b = bucket["input_bytes"] - bucket["output_bytes"]
+        bucket["saved_bytes"] = saved_b
+        bucket["saved_gb"] = round(saved_b / 1e9, 3)
+        result.append(bucket)
+    return result
+
+
+def today_summary(records: list[dict[str, Any]], daily_meta: Any = None) -> dict[str, Any]:
+    totals = daily_totals(records, daily_meta)
+    midnight = totals["midnight"]
+    today_recs = [r for r in records if (_finite_float(r.get("timestamp")) or 0) >= midnight]
+    in_b = _nonneg_int(totals.get("input_bytes"))
+    out_b = _nonneg_int(totals.get("output_bytes"))
+    saved_b = in_b - out_b
+    meta_jobs = (
+        _nonneg_int(daily_meta.get("jobs"))
+        if isinstance(daily_meta, dict) and daily_meta.get("midnight") == midnight
+        else 0
+    )
+    jobs = max(len(today_recs), meta_jobs)
+    avg_pct = round(saved_b * 100.0 / in_b, 1) if in_b > 0 else None
+    return {
+        "jobs": jobs,
+        "input_bytes": in_b,
+        "output_bytes": out_b,
+        "saved_bytes": saved_b,
+        "avg_savings_pct": avg_pct,
+    }
+
+
+def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
+    history = _bot.encode_history or {}
+    records = list(history.get("records") or [])
+    term = query.get("q", "").strip().casefold()[:128]
+    f_preset = query.get("preset", "").strip().casefold()[:64]
+    f_codec = query.get("codec", "").strip().casefold()[:64]
+    f_category = query.get("category", "").strip().casefold()[:64]
+    sort_by = query.get("sort", "newest").strip().lower()
+    page = max(1, int(query.get("page", 1)))
+
+    facets = {
+        "presets": sorted({str(r.get("preset") or "").strip() for r in records if str(r.get("preset") or "").strip()}),
+        "codecs": sorted({str(r.get("codec") or "").strip() for r in records if str(r.get("codec") or "").strip()}),
+        "categories": sorted({str(r.get("category") or "").strip() for r in records if str(r.get("category") or "").strip()}),
+    }
+
+    matches = []
+    for r in reversed(records):
+        if term and not any(
+            term in str(r.get(k, "")).casefold()
+            for k in ("name", "preset", "category", "codec")
+        ):
+            continue
+        if f_preset and str(r.get("preset") or "").strip().casefold() != f_preset:
+            continue
+        if f_codec and str(r.get("codec") or "").strip().casefold() != f_codec:
+            continue
+        if f_category and str(r.get("category") or "").strip().casefold() != f_category:
+            continue
+        matches.append(r)
+
+    def _saved_pct(rec: dict[str, Any]) -> float:
+        val = _finite_float(rec.get("saved_pct"))
+        if val is not None:
+            return val
+        in_b = _nonneg_int(rec.get("input_bytes"))
+        out_b = _nonneg_int(rec.get("output_bytes"))
+        return ((in_b - out_b) * 100.0 / in_b) if in_b > 0 else 0.0
+
+    if sort_by == "saved_pct":
+        matches.sort(key=_saved_pct, reverse=True)
+    elif sort_by == "size":
+        matches.sort(key=lambda r: _nonneg_int(r.get("input_bytes")), reverse=True)
+    elif sort_by == "ssim":
+        matches.sort(
+            key=lambda r: (
+                _finite_float(r.get("ssim")) is not None,
+                _finite_float(r.get("ssim")) or -1.0,
+            ),
+            reverse=True,
+        )
+    else:
+        matches.sort(key=lambda r: _finite_float(r.get("timestamp")) or 0.0, reverse=True)
+
+    total_in = sum(_nonneg_int(r.get("input_bytes")) for r in matches)
+    total_out = sum(_nonneg_int(r.get("output_bytes")) for r in matches)
+    total_saved = total_in - total_out
+    pct_vals = [
+        _saved_pct(r)
+        for r in matches
+        if _finite_float(r.get("saved_pct")) is not None or _nonneg_int(r.get("input_bytes")) > 0
+    ]
+    ssim_vals = [v for r in matches if (v := _finite_float(r.get("ssim"))) is not None]
+    summary = {
+        "total_jobs": len(matches),
+        "total_input_gb": round(total_in / 1e9, 3),
+        "total_output_gb": round(total_out / 1e9, 3),
+        "total_saved_gb": round(total_saved / 1e9, 3),
+        "total_input_bytes": total_in,
+        "total_output_bytes": total_out,
+        "total_saved_bytes": total_saved,
+        "avg_savings_pct": round(mean(pct_vals), 1) if pct_vals else None,
+        "avg_ssim": round(mean(ssim_vals), 4) if ssim_vals else None,
+        "remux_count": sum(1 for r in matches if r.get("remuxed")),
+        "fallback_count": sum(1 for r in matches if r.get("fallback")),
+    }
+
+    return {
+        "total": len(matches),
+        "page": page,
+        "items": [
+            {k: r.get(k) for k in history_keys}
+            for r in matches[(page - 1) * 50 : page * 50]
+        ],
+        "summary": summary,
+        "daily": daily_series(records, history.get("daily"), days=14),
+        "facets": facets,
+    }
+
+
+def presets_snapshot(records: list[dict[str, Any]]) -> dict[str, Any]:
+    loaded = preset_utils.load_presets()
+    bench_items = benchmarks(records)
+    bench_by_name = {row["preset"]: row for row in bench_items}
+    active = active_preset_info()
+    active_cmd = active["command"]
+    catalog = [
+        {
+            "name": name,
+            "command": entry["command"],
+            "description": entry.get("description", ""),
+            "summary": entry["summary"],
+            "builtin": bool(entry.get("builtin")),
+            "custom": bool(entry.get("custom")),
+            "active": bool(active_cmd and entry["command"].strip() == active_cmd),
+            "metrics": bench_by_name.get(name),
+        }
+        for name, entry in loaded.items()
+    ]
+    return {
+        "presets": list(loaded),
+        "items": bench_items,
+        "active": active,
+        "catalog": catalog,
+    }
+
+
+async def preset_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
+    if action == "activate":
+        name = data.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise APIError("Preset name is required", 400)
+        try:
+            entry = await preset_utils.activate_preset(name)
+        except KeyError as exc:
+            raise APIError(str(exc), 404) from None
+        return {"ok": True, "preset": entry}
+
+    if action == "save":
+        name = data.get("name")
+        command = data.get("command")
+        description = data.get("description")
+        if description is None:
+            description = ""
+        if (
+            not isinstance(name, str)
+            or not isinstance(command, str)
+            or not isinstance(description, str)
+            or not command.strip()
+        ):
+            raise APIError("Preset name and FFmpeg command are required", 400)
+        try:
+            norm_name = preset_utils.normalize_preset_name(name)
+        except ValueError as exc:
+            raise APIError(str(exc), 400) from None
+        ok, _elapsed, detail = await preset_utils.validate_ffmpeg_template(command)
+        if not ok:
+            raise APIError(detail, 400)
+        try:
+            entry = preset_utils.save_preset(
+                norm_name, command, description=description.strip()
+            )
+        except ValueError as exc:
+            raise APIError(str(exc), 400) from None
+        return {"ok": True, "preset": entry, "validation": detail}
+
+    if action == "delete":
+        if data.get("confirm") is not True:
+            raise APIError("Confirmation required", 400)
+        name = data.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise APIError("Preset name is required", 400)
+        try:
+            norm_name = preset_utils.normalize_preset_name(name)
+        except ValueError as exc:
+            raise APIError(str(exc), 400) from None
+        if not preset_utils.delete_preset(norm_name):
+            raise APIError(f"Preset {norm_name!r} not found", 404)
+        return {"ok": True, "name": norm_name}
+
+    raise web.HTTPNotFound()
+
+
+def autorules_snapshot() -> dict[str, Any]:
+    rules = autorule_utils.load_autorules()
+    return {
+        "total": len(rules),
+        "items": [
+            {
+                "index": idx,
+                "summary": autorule_utils.format_rule_summary(rule),
+                "raw": rule.get("raw") or autorule_utils.format_rule_summary(rule),
+                "matchers": rule.get("matchers") or {},
+                "actions": rule.get("actions") or {},
+                "needs_probe": autorule_utils.rule_has_probe_matchers(rule),
+                "created_at": rule.get("created_at"),
+            }
+            for idx, rule in enumerate(rules, start=1)
+        ],
+    }
+
+
+def autorule_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
+    if action == "add":
+        spec = data.get("spec")
+        if not isinstance(spec, str) or not spec.strip():
+            raise APIError("Rule specification is required", 400)
+        try:
+            idx, rule = autorule_utils.add_autorule(spec)
+        except ValueError as exc:
+            raise APIError(str(exc), 400) from None
+        return {
+            "ok": True,
+            "index": idx,
+            "summary": autorule_utils.format_rule_summary(rule),
+            "needs_probe": autorule_utils.rule_has_probe_matchers(rule),
+        }
+
+    if action == "delete":
+        if data.get("confirm") is not True:
+            raise APIError("Confirmation required", 400)
+        raw_idx = data.get("index")
+        if isinstance(raw_idx, bool) or not isinstance(raw_idx, int) or raw_idx < 1:
+            raise APIError("Valid 1-based rule index is required", 400)
+        try:
+            removed = autorule_utils.delete_autorule(raw_idx)
+        except IndexError as exc:
+            raise APIError(str(exc), 404) from None
+        return {
+            "ok": True,
+            "removed": autorule_utils.format_rule_summary(removed),
+        }
+
+    raise web.HTTPNotFound()
+
+
+def quarantine_snapshot() -> dict[str, Any]:
+    held = quarantine_utils.held_rows()
+    items = []
+    for k, v in held.items():
+        rec = v["record"]
+        grp = quarantine_utils.error_group(rec)
+        items.append(
+            {
+                "id": k,
+                "name": rec["name"],
+                "count": v["count"],
+                "reason": grp,
+                "error_group": grp,
+                "error_message": str(rec.get("reason") or "")[:300],
+                "err_type": rec.get("err_type"),
+                "timestamp": rec.get("timestamp") or rec.get("failed_at"),
+            }
+        )
+    return {"revision": quarantine_utils.revision(held), "items": items}
+
+
+async def quarantine_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
+    held = quarantine_utils.held_rows()
+    rev = quarantine_utils.revision(held)
+    if action in ("replay_all", "clear_all"):
+        if data.get("confirm") is not True:
+            raise web.HTTPBadRequest()
+        if data.get("revision") != rev or not held:
+            raise web.HTTPConflict()
+        args = (
+            ["replay", "all"]
+            if action == "replay_all"
+            else ["quarantine", "clear", "all", "confirm"]
+        )
+        result = await quarantine_utils.command(args)
+        return {"ok": True, "message": result}
+
+    if action not in ("replay", "clear"):
+        raise web.HTTPNotFound()
+
+    target = data.get("id")
+    if data.get("revision") != rev or target not in held:
+        raise web.HTTPConflict()
+    if action == "clear" and data.get("confirm") is not True:
+        raise web.HTTPBadRequest()
+    args = (
+        ["replay", target]
+        if action == "replay"
+        else ["quarantine", "clear", target]
+    )
+    result = await quarantine_utils.command(args)
+    if target in quarantine_utils.held_rows():
+        raise web.HTTPConflict()
+    return {"message": result}
+
+
+def ops_snapshot() -> dict[str, Any]:
+    maint_delivery = maintenance.last_delivery()
+    maint_iso = maint_delivery.isoformat() if maint_delivery is not None else None
+    candidates = [ts for ts in (maint_iso, _last_backup_at) if ts]
+    last_backup = max(candidates) if candidates else None
+    return {
+        "errors": list(reversed(log_utils.get_recent_error_logs(limit=50))),
+        "error_count": len(log_utils.get_recent_error_logs(limit=100)),
+        "quarantine_count": len(quarantine_utils.held_rows()),
+        "uptime_seconds": round(max(0.0, time.time() - botStartTime), 1),
+        "active_preset": active_preset_info(),
+        "last_backup_at": last_backup,
+        "last_cleanup_at": _last_cleanup_at,
+        "db_mode": "MongoDB" if getattr(conf, "DATABASE_URL", None) else "SQLite / Local",
+    }
+
+
+async def ops_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
+    global _last_cleanup_at
+    if action == "clear_errors":
+        log_utils.clear_error_ring()
+        return {"ok": True}
+
+    if action == "cleanup":
+        if maintenance._cleanup_lock.locked():
+            raise APIError("Workspace cleanup is already running", 409)
+        async with maintenance._cleanup_lock:
+            count, size = await asyncio.to_thread(
+                os_utils.clean_inactive_workspace_dirs,
+                preserve_journal=True,
+                min_age=3600,
+            )
+            extra, more = await asyncio.to_thread(
+                os_utils.cleanup_safe_temp_files, 3600.0
+            )
+        total_files = int(count) + int(extra)
+        total_bytes = int(size) + int(more)
+        _last_cleanup_at = datetime.now(UTC).isoformat()
+        return {
+            "ok": True,
+            "files_removed": total_files,
+            "reclaimed_mb": round(total_bytes / 1048576, 2),
+            "reclaimed_bytes": total_bytes,
+        }
+
+    raise web.HTTPNotFound()
+
+
+async def build_gzip_backup() -> tuple[bytes, str]:
+    global _last_backup_at
+    payload = await db_utils.export_portable_backup()
+
+    def _pack(data: dict[str, Any]) -> bytes:
+        raw = backup_utils.serialize_backup_json(data).encode("utf-8")
+        return gzip.compress(raw, compresslevel=5)
+
+    compressed = await asyncio.to_thread(_pack, payload)
+    stamp = datetime.now(UTC)
+    _last_backup_at = stamp.isoformat()
+    return compressed, f"enc-v2-backup-{stamp:%Y%m%d-%H%M%S}.json.gz"

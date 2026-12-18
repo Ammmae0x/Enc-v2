@@ -1,0 +1,20 @@
+:root{color-scheme:dark;--bg:#080d16;--surface:#111927;--surface-2:#162133;--border:#26354d;--ink:#e8eff8;--muted:#93a6c0;--accent:#34d399;--accent-ink:#072219;--danger-bg:rgba(244,63,94,.14);--danger-border:rgba(244,63,94,.45);--danger-ink:#fda4af;--shadow:0 24px 60px rgba(0,0,0,.45);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+:root[data-theme="light"]{color-scheme:light;--bg:#f2f6fb;--surface:#fff;--surface-2:#f6f9fd;--border:#d5e0ee;--ink:#0f172a;--muted:#52637a;--accent:#059669;--accent-ink:#fff;--danger-bg:#fff1f2;--danger-border:#fda4af;--danger-ink:#be123c;--shadow:0 20px 50px rgba(15,23,42,.08)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;background:radial-gradient(circle at top,rgba(52,211,153,.08),transparent 50%),var(--bg);color:var(--ink);display:grid;place-items:center;padding:20px}
+.auth-shell{width:min(420px,100%)}
+.auth-card{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:28px;box-shadow:var(--shadow)}
+.auth-brand{display:flex;align-items:center;gap:14px;margin-bottom:22px}
+.brand-mark{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:22px;background:rgba(52,211,153,.14);color:var(--accent);border:1px solid rgba(52,211,153,.35)}
+h1{margin:0;font-size:22px;letter-spacing:-.02em}
+.subtitle{margin:2px 0 0;color:var(--muted);font-size:13px}
+.auth-error{margin-bottom:16px;padding:11px 13px;border-radius:10px;background:var(--danger-bg);border:1px solid var(--danger-border);color:var(--danger-ink);font-size:13px}
+.field-label{display:block;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px}
+.token-row{display:flex;gap:8px;margin-bottom:16px}
+.token-row input{flex:1;min-width:0;font:inherit;padding:11px 13px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);color:var(--ink)}
+.token-row input:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+.icon-btn{font:inherit;font-size:13px;font-weight:600;padding:0 13px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);color:var(--muted);cursor:pointer}
+.icon-btn:hover,.icon-btn:focus-visible{border-color:var(--accent);color:var(--ink)}
+.submit-btn{width:100%;font:inherit;font-weight:650;padding:12px;border-radius:10px;border:none;background:var(--accent);color:var(--accent-ink);cursor:pointer}
+.submit-btn:disabled{opacity:.6;cursor:default}
+.auth-hint{margin:16px 0 0;font-size:12px;color:var(--muted);text-align:center}

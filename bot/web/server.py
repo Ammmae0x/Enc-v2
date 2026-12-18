@@ -12,6 +12,7 @@ from . import api
 
 ROOT = Path(__file__).parent
 COOKIE = "enc_session"
+PUBLIC_PATHS = frozenset({"/healthz", "/login", "/login.css", "/login.js"})
 
 
 async def json_body(request):
@@ -66,7 +67,7 @@ def create_app(token):
             auth = request.headers.get("Authorization", "")
             bearer = auth.startswith("Bearer ") and matches(auth[7:])
             sid = request.cookies.get(COOKIE, "")
-            public = request.path in {"/healthz", "/login"}
+            public = request.path in PUBLIC_PATHS
             if not public and not bearer and sessions.get(sid, 0) <= time.monotonic():
                 if (
                     request.method == "GET"
@@ -90,6 +91,8 @@ def create_app(token):
                     if not public and request.headers.get("X-Enc-Dashboard") != "1":
                         raise web.HTTPForbidden()
                 response = await handler(request)
+        except api.APIError as exc:
+            response = web.json_response({"error": exc.message}, status=exc.status)
         except web.HTTPException as exc:
             response = web.json_response({"error": exc.reason}, status=exc.status)
         except (ValueError, TypeError, KeyError, OverflowError):
@@ -101,7 +104,7 @@ def create_app(token):
                 "Cache-Control": "no-store",
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "no-referrer",
-                "Content-Security-Policy": "default-src 'self'; style-src 'self' 'sha256-f/lBl9pBcuXEycA1XVAlLa8XB6MfKheP6MGs79pTuUY='; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                "Content-Security-Policy": "default-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             }
         )
         return response
@@ -130,9 +133,10 @@ def create_app(token):
         sessions[sid] = now + 28800
         if len(sessions) > 64:
             sessions.popitem(last=False)
+        wants_json = "application/json" in request.headers.get("Accept", "").lower()
         response = (
             web.Response(status=303, headers={"Location": "/"})
-            if form
+            if (form and not wants_json)
             else web.json_response({"ok": True})
         )
         response.set_cookie(
@@ -159,6 +163,14 @@ def create_app(token):
     async def read(request):
         return web.json_response(await api.snapshot(request.path, request.query))
 
+    async def backup_download(request):
+        data, filename = await api.build_gzip_backup()
+        return web.Response(
+            body=data,
+            content_type="application/gzip",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
     async def clear(app):
         sessions.clear()
         attempts.clear()
@@ -168,9 +180,12 @@ def create_app(token):
     app.router.add_get("/healthz", health)
     app.router.add_post("/login", login)
     app.router.add_post("/logout", logout)
+    app.router.add_get("/api/backup/download", backup_download)
     for url, filename, mime in [
         ("/", "index.html", "text/html"),
         ("/login", "login.html", "text/html"),
+        ("/login.css", "login.css", "text/css"),
+        ("/login.js", "login.js", "application/javascript"),
         ("/app.js", "app.js", "application/javascript"),
         ("/app.css", "app.css", "text/css"),
     ]:
@@ -180,16 +195,37 @@ def create_app(token):
             return web.Response(body=content, content_type=kind, charset="utf-8")
 
         app.router.add_get(url, asset)
-    for name in ("overview", "queue", "history", "presets", "quarantine", "settings"):
+    for name in (
+        "overview",
+        "queue",
+        "history",
+        "presets",
+        "autorules",
+        "quarantine",
+        "ops",
+        "settings",
+    ):
         app.router.add_get("/api/" + name, read)
     for path in (
         "queue/pause",
         "queue/drain",
         "queue/resume",
         "queue/promote",
+        "queue/move",
+        "queue/preset",
         "queue/remove",
+        "queue/clear_idle",
+        "presets/activate",
+        "presets/save",
+        "presets/delete",
+        "autorules/add",
+        "autorules/delete",
         "quarantine/replay",
         "quarantine/clear",
+        "quarantine/replay_all",
+        "quarantine/clear_all",
+        "ops/clear_errors",
+        "ops/cleanup",
         "settings",
         "settings/profile",
     ):

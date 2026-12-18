@@ -1,6 +1,95 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Operations · Enc-v2</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script>
-<header><strong><span>◩</span> Enc-v2</strong><small id="live">Connecting…</small><button id="logout">Sign out</button></header>
-<main><nav aria-label="Operations"></nav><div id="alert" role="status"></div>
-<section id="overview"><div class="row"><h1>Overview</h1><div id="controls"></div></div><div class="grid" id="hud"></div><h2>Pipeline</h2><div class="grid" id="stages"></div></section>
-<section hidden id="detail"><h1 id="title"></h1><div id="tools"></div><div id="content"></div></section></main></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Operations · Enc-v2</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="sb-brand">
+        <span class="brand-mark" aria-hidden="true">◩</span>
+        <div class="sb-title">
+          <strong>Enc-v2</strong>
+          <small>Ops Control Center</small>
+        </div>
+      </div>
+
+      <div class="sb-status">
+        <span class="status-pill" id="sb-state-pill"><span class="dot"></span><span id="sb-state-text">Connecting</span></span>
+        <span class="sb-live" id="sb-live">—</span>
+      </div>
+
+      <nav class="sb-nav" id="sidebar-nav" aria-label="Dashboard sections"></nav>
+
+      <div class="sb-footer">
+        <div class="mini-meters" id="sb-meters">
+          <div class="mini-row"><span>RAM</span><span class="num" id="mini-ram-txt">—</span></div>
+          <progress class="mini-bar" id="mini-ram-bar" max="100" value="0" aria-label="Container RAM usage"></progress>
+          <div class="mini-row"><span>Disk</span><span class="num" id="mini-disk-txt">—</span></div>
+          <progress class="mini-bar" id="mini-disk-bar" max="100" value="0" aria-label="Disk usage"></progress>
+        </div>
+        <div class="sb-actions">
+          <button type="button" class="btn ghost sm" id="theme-toggle" aria-label="Toggle color theme">Light</button>
+          <button type="button" class="btn ghost sm" id="logout-btn">Sign out</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="mobile-bar">
+        <div class="mb-left">
+          <span class="brand-mark sm" aria-hidden="true">◩</span>
+          <strong>Enc-v2</strong>
+          <span class="status-pill compact" id="mb-state-pill"><span class="dot"></span><span id="mb-state-text">…</span></span>
+        </div>
+        <div class="mb-right">
+          <button type="button" class="btn ghost sm" id="mb-theme-toggle" aria-label="Toggle color theme">Theme</button>
+          <button type="button" class="btn ghost sm" id="mb-logout-btn">Out</button>
+        </div>
+      </header>
+
+      <main class="content-area">
+        <div class="view-head">
+          <div>
+            <h1 id="view-title">Overview</h1>
+            <p class="view-sub" id="view-sub">Live container telemetry &amp; pipeline control</p>
+          </div>
+          <div class="view-actions" id="view-actions"></div>
+        </div>
+
+        <div id="view-root"></div>
+      </main>
+    </div>
+  </div>
+
+  <nav class="bottom-nav" id="bottom-nav" aria-label="Mobile navigation"></nav>
+
+  <div class="sheet-backdrop" id="more-sheet" hidden>
+    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="more-sheet-title">
+      <div class="sheet-head">
+        <strong id="more-sheet-title">More sections</strong>
+        <button type="button" class="btn ghost sm" id="more-close">Close</button>
+      </div>
+      <div class="sheet-grid" id="more-nav"></div>
+      <div class="sheet-meters" id="sheet-meters"></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="confirm-modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-body">
+      <h2 id="modal-title">Confirm action</h2>
+      <p id="modal-body"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="modal-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="modal-confirm">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite" aria-atomic="false"></div>
+</body>
+</html>

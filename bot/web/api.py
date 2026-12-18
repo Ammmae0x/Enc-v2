@@ -3,25 +3,43 @@
 import hashlib
 import os
 import shutil
+import time
 
 from aiohttp import web
 
-from bot import queue_lock
+from bot import botStartTime, queue_lock
 from bot.config import _bot, conf
-from bot.utils import intel_settings, quarantine_utils
+from bot.utils import intel_settings, log_utils, preset_utils, quarantine_utils
 from bot.utils.batch_utils import clean_batch
+from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.db_utils import save2db
 from bot.utils.preset_utils import load_presets
 from bot.utils.queue_intel import daily_totals
 from bot.utils.queue_utils import bump_queue_version, get_protected_qids
-from bot.utils.smart_ops import benchmarks
 from bot.utils.telemetry import read_container_memory
 from bot.workers.auto.pipeline import upload_pipeline
 from bot.workers.downloaders.dl_helpers import cancel_prefetch
 from bot.workers.encoders.encode import get_all_active_encoders
 from bot.workers.handlers import queue, settings
 
+from . import ops
+from .ops import APIError, build_gzip_backup
 from .progress import latest
+
+__all__ = [
+    "APIError",
+    "EDITABLE",
+    "EXTRA",
+    "HISTORY_KEYS",
+    "apply_changes",
+    "build_gzip_backup",
+    "change",
+    "current_settings",
+    "identity",
+    "overview",
+    "queue_action",
+    "snapshot",
+]
 
 HISTORY_KEYS = (
     "name",
@@ -52,10 +70,26 @@ EXTRA = {
 EDITABLE = (set(intel_settings.DEFAULTS) - {"classifier_overrides"}) | EXTRA
 
 
+def _encode_stage_meta():
+    active_qid = getattr(einfo, "queue_id", None)
+    meta = (_bot.queue_meta.get(active_qid) or {}) if active_qid is not None else {}
+    active_pre = ops.active_preset_info()
+    preset_name = meta.get("preset") or active_pre["name"]
+    cmd = None
+    if preset_name:
+        entry = preset_utils.get_preset(preset_name)
+        cmd = entry["command"] if entry else None
+    summary = preset_utils.summarize_preset_command(cmd or active_pre["command"])
+    codec = summary.split("|", 1)[0].strip() if summary and summary != "(empty)" else None
+    return preset_name, codec
+
+
 def overview():
     disk = shutil.disk_usage(".")
     history = _bot.encode_history or {}
-    totals = daily_totals(history.get("records", []), history.get("daily"))
+    records = list(history.get("records") or [])
+    daily_meta = history.get("daily")
+    totals = daily_totals(records, daily_meta)
     stages = {
         "download": latest("download"),
         "encode": None,
@@ -68,6 +102,7 @@ def overview():
         state = encoder._progress_state
         elapsed = state.get_processed_seconds()
         duration = encoder._total_duration
+        preset_name, codec = _encode_stage_meta()
         stages["encode"] = {
             "filename": os.path.basename(
                 encoder._output_file or encoder._input_file or "encode"
@@ -79,15 +114,33 @@ def overview():
             "eta": encoder._compute_eta_seconds(
                 elapsed, encoder._get_active_elapsed_seconds()
             ),
+            "preset": preset_name,
+            "codec": codec,
         }
         break
+    disk_pct = round(disk.used * 100.0 / disk.total, 1) if disk.total else 0.0
+    active_pre = ops.active_preset_info()
     return {
         "memory": read_container_memory(),
-        "disk": {"used_bytes": disk.used, "limit_bytes": disk.total},
+        "disk": {
+            "used_bytes": disk.used,
+            "limit_bytes": disk.total,
+            "free_bytes": disk.free,
+            "pct": disk_pct,
+        },
         "paused": bool(_bot.paused),
         "draining": _bot.draining,
         "queue_length": len(_bot.queue),
         "daily_saved_bytes": totals["input_bytes"] - totals["output_bytes"],
+        "today": ops.today_summary(records, daily_meta),
+        "daily": ops.daily_series(records, daily_meta, days=14),
+        "active_preset": {
+            "name": active_pre["name"],
+            "summary": active_pre["summary"],
+        },
+        "quarantine_count": len(quarantine_utils.held_rows()),
+        "error_ring_count": len(log_utils.get_recent_error_logs(limit=100)),
+        "uptime_seconds": round(max(0.0, time.time() - botStartTime), 1),
         "stages": stages,
     }
 
@@ -101,6 +154,26 @@ def current_settings():
     return {key: values[key] for key in sorted(EDITABLE)}
 
 
+def _queue_item_view(position, qid, value, protected):
+    meta = _bot.queue_meta.get(qid)
+    if not isinstance(meta, dict):
+        meta = {}
+    return {
+        "position": position,
+        "id": identity(qid),
+        "name": value[0],
+        "active": qid in protected,
+        "preset": meta.get("preset"),
+        "priority": meta.get("priority", 1),
+        "size_bytes": meta.get("size_bytes"),
+        "media_seconds": meta.get("media_seconds"),
+        "category": meta.get("category"),
+        "target_size_label": meta.get("target_size_label"),
+        "codec": meta.get("vcodec") or meta.get("codec"),
+        "height": meta.get("height"),
+    }
+
+
 async def snapshot(path, query):
     if path == "/api/overview":
         return overview()
@@ -111,58 +184,35 @@ async def snapshot(path, query):
             )
             return {
                 "revision": _bot.queue_version,
+                "presets": list(load_presets()),
                 "items": [
-                    {
-                        "id": identity(k),
-                        "name": v[0],
-                        "active": k in protected,
-                        "preset": (_bot.queue_meta.get(k) or {}).get("preset"),
-                    }
-                    for k, v in _bot.queue.items()
+                    _queue_item_view(idx, k, v, protected)
+                    for idx, (k, v) in enumerate(_bot.queue.items(), start=1)
                 ],
             }
     if path == "/api/quarantine":
-        held = quarantine_utils.held_rows()
-        return {
-            "revision": quarantine_utils.revision(held),
-            "items": [
-                {
-                    "id": k,
-                    "name": v["record"]["name"],
-                    "count": v["count"],
-                    "reason": quarantine_utils.error_group(v["record"]),
-                }
-                for k, v in held.items()
-            ],
-        }
-    records = (_bot.encode_history or {}).get("records", [])
+        return ops.quarantine_snapshot()
     if path == "/api/history":
-        term = query.get("q", "").strip().casefold()[:128]
-        page = max(1, int(query.get("page", 1)))
-        matches = [
-            r
-            for r in reversed(records)
-            if not term
-            or any(
-                term in str(r.get(k, "")).casefold()
-                for k in ("name", "preset", "category", "codec")
-            )
-        ]
-        return {
-            "total": len(matches),
-            "page": page,
-            "items": [
-                {k: r.get(k) for k in HISTORY_KEYS}
-                for r in matches[(page - 1) * 50 : page * 50]
-            ],
-        }
+        return ops.history_snapshot(query, HISTORY_KEYS)
     if path == "/api/presets":
-        return {"presets": list(load_presets()), "items": benchmarks(records)}
+        records = (_bot.encode_history or {}).get("records", [])
+        return ops.presets_snapshot(records)
+    if path == "/api/autorules":
+        return ops.autorules_snapshot()
+    if path == "/api/ops":
+        return ops.ops_snapshot()
     if path == "/api/settings":
         return {
             "values": current_settings(),
             "profiles": list(intel_settings.PROFILES),
+            "profile_details": {
+                k: dict(v) for k, v in intel_settings.PROFILES.items()
+            },
             "choices": intel_settings.ENUMS,
+            "limits": {
+                k: {"default": d, "min": lo, "max": hi}
+                for k, (d, lo, hi) in intel_settings.LIMITS.items()
+            },
         }
     raise web.HTTPNotFound()
 
@@ -170,23 +220,63 @@ async def snapshot(path, query):
 async def queue_action(action, data):
     from bot.startup.before import entime
 
+    if action == "clear_idle":
+        if data.get("confirm") is not True:
+            raise web.HTTPBadRequest()
+        async with queue_lock:
+            jobs = _bot.queue
+            if data.get("revision") != _bot.queue_version:
+                raise web.HTTPConflict()
+            protected = get_protected_qids(jobs, include_slot_zero=not _bot.paused)
+            idle_keys = [k for k in list(jobs) if k not in protected]
+            for k in idle_keys:
+                jobs.pop(k, None)
+            if idle_keys:
+                queue._cleanup_cleared_job_state(idle_keys)
+                bump_queue_version()
+        if idle_keys:
+            for k in idle_keys:
+                await clean_batch(key=k)
+            if not await save2db("batches"):
+                raise web.HTTPServiceUnavailable()
+            if not await save2db():
+                raise web.HTTPServiceUnavailable()
+        return {"ok": True, "removed": len(idle_keys)}
+
+    if action == "move":
+        direction = data.get("direction")
+        if direction not in ("up", "down"):
+            raise APIError("Direction must be 'up' or 'down'", 400)
+    elif action == "preset":
+        raw_preset = data.get("preset")
+        if raw_preset is not None and not isinstance(raw_preset, str):
+            raise APIError("Preset must be a string", 400)
+        wanted = (raw_preset or "").strip()
+        resolved_preset = ""
+        if wanted:
+            available = load_presets()
+            low = wanted.lower()
+            if low not in available:
+                raise APIError(f"Unknown preset {wanted!r}", 400)
+            resolved_preset = low
+
     async with queue_lock:
         if action == "pause":
             entime.pause_indefinitely()
             if 0 not in _bot.paused:
                 _bot.paused.insert(0, 0)
-            return
+            return None
         if action == "drain":
             if "maintenance" not in _bot.paused:
                 _bot.draining = True
                 _bot.drain_owner = int(conf.OWNER.split()[0])
-            return
+            return None
         if action == "resume":
             entime.stop_timer()
             _bot.draining = False
             _bot.drain_owner = None
             _bot.paused[:] = [p for p in _bot.paused if p not in (0, "maintenance")]
-            return
+            return None
         jobs = _bot.queue
         key = next((k for k in jobs if identity(k) == data.get("id")), None)
         protected = get_protected_qids(jobs, include_slot_zero=not _bot.paused)
@@ -207,6 +297,33 @@ async def queue_action(action, data):
             jobs.clear()
             jobs.update(items)
             cancel_prefetch(force=False, preserve_ready=True)
+        elif action == "move":
+            items = list(jobs.items())
+            target = next(i for i, (k, _) in enumerate(items) if k == key)
+            dest = target - 1 if direction == "up" else target + 1
+            min_pos = max(
+                (i + 1 for i, (k, _) in enumerate(items) if k in protected), default=0
+            )
+            if (
+                dest < min_pos
+                or dest < 0
+                or dest >= len(items)
+                or items[dest][0] in protected
+            ):
+                raise web.HTTPConflict()
+            items[target], items[dest] = items[dest], items[target]
+            jobs.clear()
+            jobs.update(items)
+            cancel_prefetch(force=False, preserve_ready=True)
+        elif action == "preset":
+            if resolved_preset:
+                meta = dict(_bot.queue_meta.get(key) or {})
+                meta["preset"] = resolved_preset
+                _bot.queue_meta[key] = meta
+            else:
+                meta = _bot.queue_meta.get(key)
+                if isinstance(meta, dict):
+                    meta.pop("preset", None)
         elif action == "remove":
             jobs.pop(key)
             queue._cleanup_cleared_job_state([key])
@@ -219,6 +336,7 @@ async def queue_action(action, data):
             raise web.HTTPServiceUnavailable()
     if not await save2db():
         raise web.HTTPServiceUnavailable()
+    return None
 
 
 def apply_changes(data):
@@ -246,27 +364,17 @@ async def change(path, data):
         raise web.HTTPServiceUnavailable()
     action = path.rsplit("/", 1)[1]
     if path.startswith("/api/queue/"):
-        await queue_action(action, data)
-    elif path.startswith("/api/quarantine/"):
-        held = quarantine_utils.held_rows()
-        target = data.get("id")
-        if (
-            data.get("revision") != quarantine_utils.revision(held)
-            or target not in held
-        ):
-            raise web.HTTPConflict()
-        if action == "clear" and data.get("confirm") is not True:
-            raise web.HTTPBadRequest()
-        args = (
-            ["replay", target]
-            if action == "replay"
-            else ["quarantine", "clear", target]
-        )
-        result = await quarantine_utils.command(args)
-        if target in quarantine_utils.held_rows():
-            raise web.HTTPConflict()
-        return {"message": result}
-    elif path == "/api/settings/profile":
+        res = await queue_action(action, data)
+        return res if isinstance(res, dict) else {"ok": True}
+    if path.startswith("/api/presets/"):
+        return await ops.preset_action(action, data)
+    if path.startswith("/api/autorules/"):
+        return ops.autorule_action(action, data)
+    if path.startswith("/api/quarantine/"):
+        return await ops.quarantine_action(action, data)
+    if path.startswith("/api/ops/"):
+        return await ops.ops_action(action, data)
+    if path == "/api/settings/profile":
         settings.apply_profile(data["profile"])
     elif path == "/api/settings":
         apply_changes(data)

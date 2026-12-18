@@ -934,6 +934,8 @@ def retry_buttons(item, message):
 
 
 async def retry_notice(item, notices=()):
+    from wzgram.enums import ParseMode
+
     from bot.config import conf
     from bot.utils.msg_utils import convert_buttons_to_pyrogram
 
@@ -953,7 +955,7 @@ async def retry_notice(item, notices=()):
     text = f"Failed · {html_escape(item['name'][:160])}\n{html_escape(item['reason'])}"
     for owner in conf.OWNER.split():
         try:
-            message = await tg_gate.execute(pyro.send_message, int(owner), text, parse_mode="html")
+            message = await tg_gate.execute(pyro.send_message, int(owner), text, parse_mode=ParseMode.HTML)
             if message:
                 await tg_gate.execute(message.edit_reply_markup, convert_buttons_to_pyrogram(retry_buttons(item, message)))
         except (OSError, RuntimeError, ValueError, pyro_errors.RPCError) as exc:
@@ -965,7 +967,7 @@ async def retry_job(user, chat, mid, data):
 
     from bot import queue_lock
     from bot.utils.db_utils import save2db
-    from bot.utils.queue_utils import bump_queue_version
+    from bot.utils.queue_utils import bump_queue_version, get_protected_qids
     from bot.workers.auto.transcode import persist_failed_jobs
     from bot.workers.handlers.queue import (
         _insert_queue_item_with_priority,
@@ -983,7 +985,10 @@ async def retry_job(user, chat, mid, data):
         item = saved[3]
         qid, entry = item["queue_id"], item["job_entry"]
         queue = get_queue()
-        if not entry or qid in queue or not any(i is item for i in _bot.failed_jobs):
+        if (
+            not entry or qid in queue or qid in get_protected_qids(queue)
+            or _bot.shutting_down or not any(i is item for i in _bot.failed_jobs)
+        ):
             return stale
         meta = copy.deepcopy(item.get("queue_meta") or {})
         for key in ("retry", "skip", "retry_crf", "target_size", "target_size_bytes"):
@@ -1006,7 +1011,8 @@ async def retry_job(user, chat, mid, data):
         _retry_tokens.pop(token)
         sync_active_queue_uids()
         bump_queue_version()
-    await save2db()
+    if await save2db() is False:
+        return "Retry queued in memory. Queue save failed."
     persist_failed_jobs()
     return "Retry queued."
 
@@ -1358,8 +1364,7 @@ async def overflow_callback_router(client, query):
 
 async def dispatch_telethon_callback(e):
     """
-    Bridge callback queries received on Telethon to the unified callback dispatcher.
-    Ensures complete coverage regardless of which MTProto connection receives the update.
+    Compatibility entry point for legacy callback-shaped objects.
     """
     data = normalize_callback_data(getattr(e, "data", b""))
     handler = _resolve_callback_handler(data)
@@ -1457,7 +1462,7 @@ def get_callback_registry():
         "queue_handlers": ["status", "qpage_", "qm_", "qf_", "qv_", "dupf_"],
         "batch_handlers": ["preview"],
         "media_tool_handlers": ["crfa_", "crfd", "crfe_", "trk_", "hst_"],
-        "power_handlers": ["dsk_", "fail_", "pre_", "cfg_", "flex_", "hlth_"],
+        "power_handlers": ["dsk_", "fail_", "rjob_", "pre_", "cfg_", "flex_", "hlth_"],
         "confirm_handlers": ["cfmy_", "cfmn_", "ar_apply_", "ar_cancel_"],
         "utility_handlers": ["cbo_", "noop"],
         "fallback_handler": "fallback_callback_handler (group=99)",

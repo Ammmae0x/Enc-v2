@@ -379,8 +379,10 @@ async def safe_callback_answer(
     if not answer_func:
         return False
 
+    from wzgram.types import CallbackQuery
+
     is_telethon = False
-    if not (hasattr(query, "_mock_name") or hasattr(query, "_spec_class")):
+    if not isinstance(query, CallbackQuery) and not (hasattr(query, "_mock_name") or hasattr(query, "_spec_class")):
         mod = getattr(getattr(query, "__class__", None), "__module__", "") or ""
         if "telethon" in mod or hasattr(query, "query") and hasattr(query, "sender_id"):
             is_telethon = True

@@ -185,8 +185,8 @@ Owners can use `/qexport dm` for a private snapshot or `/qexport` for ordinary J
 | `QBIT_PORT2` | int | 9090 | qBittorrent secondary port |
 | `QBIT_DL_TIMEOUT` | int | 0 | qBittorrent download timeout (seconds, 0=unlimited) |
 | `QBIT_TIMEOUT` | int | 20 | qBittorrent connection timeout |
-| `TG_DL_CLIENT` | str | `wzgram` | Telegram download client (`wzgram`/`pyrogram`/`telethon`) |
-| `TG_UL_CLIENT` | str | `wzgram` | Telegram upload client (`wzgram`/`pyrogram`/`telethon`) |
+| `TG_DL_CLIENT` | str | `wzgram` | Legacy setting. Downloads share the wzgram client. |
+| `TG_UL_CLIENT` | str | `wzgram` | Legacy setting. Uploads share the wzgram client. |
 | `MAX_CONCURRENT_TRANSMISSIONS` | int | `2` | Maximum concurrent file transmissions for client MTProto transfers (allowed: 1-16; safe baseline: 1-3) |
 | `TELEGRAM_GETFILE_CONCURRENCY` | int | `2` | Low-level `upload.GetFile` RPC concurrency ceiling (allowed: 1-8; safe limit: 1-2; uploads bypass) |
 | `TELEGRAM_GETFILE_MIN_INTERVAL` | float | `0.08` | Base pacing interval (seconds) between successive `upload.GetFile` RPCs (0.0-2.0) |
@@ -708,3 +708,7 @@ Set `WEB_DASHBOARD_ENABLED=true` or configure a strong random `WEB_DASHBOARD_TOK
 Use `/login` to sign in for eight hours. The dashboard is at `/`. The only public status endpoint is `/healthz`. Enable Railway health checks on this route only when the dashboard is enabled. The bot continues running if the port cannot bind.
 
 API clients can send `Authorization: Bearer <token>`. Browser mutations require same-origin JSON requests with `X-Enc-Dashboard: 1`. Queue and quarantine actions use the current list revision and item ID. Refresh after a conflict. The dashboard stores no credentials in local storage.
+
+### Single Telegram client
+
+Commands, inline callbacks and media listeners share the wzgram bot session. Only the `pyro` session is opened. Existing `tele.session` files are ignored. The handler adapter has no independent connection or storage. The 82-command menu, aliases and configured suffix are unchanged.

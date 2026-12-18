@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pyrogram import errors as pyro_errors
-from telethon import errors as tele_errors
 
 from bot.utils.callback_protocol import (
     _BOOT_EPOCH,
@@ -16,6 +15,7 @@ from bot.utils.callback_protocol import (
     register_job_token,
     validate_callback_data,
 )
+from bot.utils.pyro_compat import errors as tele_errors
 from bot.utils.tg_gate import (
     PRIORITY_CRITICAL,
     PRIORITY_P2_NORMAL,

@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 import pytest
 from pyrogram.enums import ButtonStyle, ParseMode
 from pyrogram.types import InlineKeyboardMarkup
-from telethon import types as tl_types
 
 from bot.utils import os_utils, time_utils, ui_utils
 from bot.utils.msg_utils import (
@@ -18,6 +17,7 @@ from bot.utils.msg_utils import (
     convert_buttons_to_pyrogram,
     convert_buttons_to_telethon,
 )
+from bot.utils.pyro_compat import types as tl_types
 from bot.utils.tg_gate import (
     _has_pyrogram_buttons,
     _prepare_edit_call_kwargs,

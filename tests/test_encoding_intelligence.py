@@ -377,15 +377,15 @@ async def test_goodbye_precedes_disconnect(monkeypatch, send):
         raise asyncio.CancelledError
 
     def disconnect():
-        # Telethon returns a shielded Future when the loop is already running.
+        # Shutdown accepts both shielded futures and direct coroutines.
         return asyncio.shield(disconnect_coro()) if send else disconnect_coro()
 
     monkeypatch.setattr(after, "_terminating", False)
     monkeypatch.setattr(after, "_find_queue_worker_tasks", list)
     monkeypatch.setattr(
-        after, "tele", SimpleNamespace(disconnect=disconnect, send_message=Mock())
+        after, "tele", SimpleNamespace(send_message=Mock())
     )
-    monkeypatch.setattr(after, "pyro", SimpleNamespace(stop=AsyncMock()))
+    monkeypatch.setattr(after, "pyro", SimpleNamespace(stop=disconnect))
     monkeypatch.setattr(after.conf, "LOG_CHANNEL", -1001)
     monkeypatch.setattr(after.tg_gate, "execute", goodbye)
     monkeypatch.setattr(after, "cancel_background_tasks", AsyncMock())

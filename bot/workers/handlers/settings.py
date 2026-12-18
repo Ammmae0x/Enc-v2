@@ -933,7 +933,9 @@ async def settings_cmd(event, args, client=None):
         if not json_text and getattr(event, "is_reply", False):
             try:
                 rep = await event.get_reply_message()
-                if getattr(rep, "document", None) and rep.document.size <= 2**21:
+                document = getattr(rep, "document", None)
+                size = getattr(document, "file_size", None) or getattr(document, "size", None)
+                if document and isinstance(size, int) and size <= 2**21:
                     json_text = (await rep.download_media(file=bytes)).decode()
                 else:
                     json_text = str(

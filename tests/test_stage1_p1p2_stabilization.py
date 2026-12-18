@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pyrogram.enums import ParseMode
 from pyrogram.parser.parser import Parser
-from telethon.extensions import html as tele_html
 
 from bot.config import _bot, conf
 from bot.startup.before import EnTimer
@@ -23,6 +22,7 @@ from bot.workers.downloaders.download import Downloader
 from bot.workers.encoders.encode import Encoder
 from bot.workers.handlers import manage, media_tools
 from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
+from tests import legacy_events as tele_html
 
 
 def _strict_tele_op():

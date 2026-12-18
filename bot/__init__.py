@@ -12,14 +12,6 @@
 #
 # License can be found in <
 # https://github.com/Nubuki-all/Enc/blob/main/License> .
-import sys
-
-if sys.platform != "win32":
-    try:
-      import uvloop
-      uvloop.install()
-    except Exception:
-        pass
 import argparse  # noqa: F401
 import asyncio
 import glob  # noqa: F401
@@ -65,9 +57,7 @@ except ImportError:
     from pyrogram import utils as pyro_utils
     from pyrogram.handlers import CallbackQueryHandler  # noqa: F401
     from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup  # noqa: F401
-from telethon import Button, TelegramClient, errors, events, functions, types  # noqa: F401
-from telethon.sessions import StringSession  # noqa: F401
-from telethon.utils import pack_bot_file_id  # noqa: F401
+from bot.utils.pyro_compat import Button, PyroTeleCompatClient, errors  # noqa: F401
 
 try:
     import aria2p
@@ -204,9 +194,6 @@ logging.basicConfig(
 )
 logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
 no_verbose = [
-    "telethon.client.updates",
-    "telethon.client.users",
-    "telethon.network",
     "pyrogram.session.session",
     "pyrogram.session.auth",
     "pyrogram.connection.connection",
@@ -250,13 +237,6 @@ tgp_client = TelegraphPoster(use_api=True, telegraph_api_url=conf.TELEGRAPH_API)
 
 
 try:
-    tele = TelegramClient(
-        "tele",
-        conf.APP_ID,
-        conf.API_HASH,
-        catch_up=True,
-        flood_sleep_threshold=conf.FS_THRESHOLD,
-    )
     pyro_kwargs = {
         "sleep_threshold": max(30, int(conf.FS_THRESHOLD)),
         "workers": conf.WORKERS,
@@ -272,6 +252,7 @@ try:
         bot_token=conf.BOT_TOKEN,
         **pyro_kwargs,
     )
+    tele = PyroTeleCompatClient(pyro)
     if hasattr(pyro, "max_concurrent_transmissions"):
         pyro.max_concurrent_transmissions = conf.MAX_CONCURRENT_TRANSMISSIONS
     if hasattr(pyro, "save_file_semaphore") and pyro.save_file_semaphore is not None:

@@ -48,7 +48,7 @@ async def test_cancel_background_tasks_excludes_current_task_and_disconnects():
     assert cancelled_sibling is True
     assert sib_task.cancelled() or sib_task.done()
 
-    # on_termination still disconnects pyro & tele even if cancel_background_tasks raises CancelledError
+    # on_termination stops the sole runtime client even if cancel_background_tasks raises CancelledError
     from bot.startup import after
 
     fake_pyro = MagicMock()
@@ -63,7 +63,7 @@ async def test_cancel_background_tasks_excludes_current_task_and_disconnects():
          patch.object(after, "scheduler", SimpleNamespace(running=False)):
         await after.on_termination(exit_process=False)
     fake_pyro.stop.assert_awaited_once()
-    fake_tele.stop.assert_awaited_once()
+    fake_tele.stop.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -574,4 +574,4 @@ def test_enquotes_bounded_and_requirements_pins():
 
     req_txt = Path("requirements.txt").read_text(encoding="utf-8")
     assert "apscheduler>=3.10.4,<4.0" in req_txt
-    assert "telethon>=1.40,<2.0" in req_txt
+    assert "telethon" not in req_txt.lower()

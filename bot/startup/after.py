@@ -287,7 +287,6 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
             await asyncio.wait_for(
                 asyncio.gather(
                     _stop_client("pyro", pyro),
-                    _stop_client("tele", tele),
                     _close_http_pool(),
                     return_exceptions=True,
                 ),

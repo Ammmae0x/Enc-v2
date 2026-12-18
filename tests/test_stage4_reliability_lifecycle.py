@@ -475,7 +475,7 @@ async def test_p1_a10_graceful_termination_and_main_startup_failfast():
     main_src = Path("bot/__main__.py").read_text(encoding="utf-8")
     tree = ast.parse(main_src)
     found_reraise = False
-    for node in tree.body:
+    for node in ast.walk(tree):
         if isinstance(node, ast.Try):
             for handler in node.handlers:
                 if any(isinstance(stmt, ast.Raise) for stmt in handler.body):

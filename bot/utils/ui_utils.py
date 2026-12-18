@@ -200,8 +200,8 @@ def build_telethon_copy_button(
     if not copy_str or len(copy_str) > MAX_COPY_TEXT_LEN:
         return None
 
-    from telethon import Button
-    from telethon.tl import types as tl_types
+    from bot.utils.pyro_compat import Button
+    from bot.utils.pyro_compat import types as tl_types
 
     norm_style = _normalize_style(style) if isinstance(style, str) else None
     icon_id = int(icon) if icon is not None else None
@@ -256,12 +256,12 @@ def ui_button(
     style: str | None = None,
     icon: int | None = None,
 ) -> Any:
-    """Create a Telethon button preserving Layer 227+ style, custom emoji icon, or copy_text.
+    """Create a Telegram button preserving Layer 227+ style, custom emoji icon, or copy_text.
 
-    Returned objects work directly with Telethon AND adapt cleanly through
+    Returned objects use wzgram raw types and adapt through
     `convert_buttons_to_pyrogram()` / `convert_buttons_to_telethon()`.
     """
-    from telethon import Button
+    from bot.utils.pyro_compat import Button
 
     norm_style = _normalize_style(style)
     icon_id = int(icon) if icon is not None else None

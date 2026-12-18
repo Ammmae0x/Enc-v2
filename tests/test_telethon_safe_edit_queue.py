@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from telethon.tl.custom import Button
 
 from bot.config import _bot
+from bot.utils.pyro_compat import Button
 from bot.utils.tg_gate import TelegramGate
 from bot.workers.handlers import queue as queue_handler
 

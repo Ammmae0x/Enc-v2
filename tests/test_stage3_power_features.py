@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pyrogram.enums import ParseMode
 from pyrogram.parser.parser import Parser
-from telethon.extensions import html as tele_html
 
 from bot.config import _bot, conf
 from bot.utils import history_utils, os_utils, queue_utils
@@ -21,6 +20,7 @@ from bot.workers.encoders.encode import (
     detect_oom_failure,
 )
 from bot.workers.handlers import e_callbacks, media_tools
+from tests import legacy_events as tele_html
 
 
 async def _assert_valid_html(text: str, *, expect_expandable: bool = False) -> None:

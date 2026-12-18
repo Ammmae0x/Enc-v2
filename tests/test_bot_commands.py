@@ -37,7 +37,7 @@ def _extract_main_command_groups() -> list[list[str]]:
     src = (REPO_ROOT / "bot" / "__main__.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     groups: list[list[str]] = []
-    for node in tree.body:
+    for node in ast.walk(tree):
         if not isinstance(node, ast.AsyncFunctionDef):
             continue
         for dec in node.decorator_list:

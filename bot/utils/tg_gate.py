@@ -26,10 +26,7 @@ try:
 except ImportError:
     pyro_errors = None
 
-try:
-    from telethon import errors as tele_errors
-except ImportError:
-    tele_errors = None
+from bot.utils.pyro_compat import errors as tele_errors
 
 LOGS = logging.getLogger(__name__)
 
@@ -461,7 +458,7 @@ def _has_pyrogram_buttons(buttons: Any) -> bool:
                 for btn in row:
                     mod = getattr(type(btn), "__module__", "")
                     if isinstance(mod, str):
-                        if "telethon" in mod.lower():
+                        if "telethon" in mod.lower() or ".raw." in mod.lower():
                             continue
                         if "pyrogram" in mod.lower() or "wzgram" in mod.lower():
                             return True

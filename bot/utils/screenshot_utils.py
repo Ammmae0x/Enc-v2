@@ -8,6 +8,7 @@ from bot import LOGS
 from bot.utils.bot_utils import sync_to_async
 from bot.utils.frame_selection import select_frame
 from bot.utils.os_utils import (
+    get_hd_photo_mode,
     get_stream_duration,
     get_video_metadata,
     sanitize_filename,
@@ -103,11 +104,15 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | No
             overlay = None
             final_img = None
             try:
-                # Cap badge compositing input width to 1920px to prevent 4K RGBA RAM spikes
-                if work_img.width > 1920:
-                    scale_h = max(2, int(round(work_img.height * (1920.0 / float(work_img.width)))))
+                photo_mode = get_hd_photo_mode()
+                max_edge = 1280 if photo_mode == "off" else 2560
+                # Cap badge compositing input edge to keep RGBA RAM bounded on Railway
+                if max(work_img.width, work_img.height) > max_edge:
+                    scale = max_edge / float(max(work_img.width, work_img.height))
+                    new_w = max(2, int(round(work_img.width * scale)))
+                    new_h = max(2, int(round(work_img.height * scale)))
                     resampling = getattr(Image, "Resampling", Image).LANCZOS
-                    resized = work_img.resize((1920, scale_h), resampling)
+                    resized = work_img.resize((new_w, new_h), resampling)
                     if work_img is not raw_img:
                         work_img.close()
                     work_img = resized
@@ -166,7 +171,12 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | No
                     final_img = composited.convert("RGB")
                 finally:
                     composited.close()
-                final_img.save(tmp_overlay_path, "JPEG", quality=90, optimize=True)
+                if photo_mode == "off":
+                    final_img.save(tmp_overlay_path, "JPEG", quality=85, optimize=True)
+                else:
+                    final_img.save(
+                        tmp_overlay_path, "JPEG", quality=95, subsampling=0, optimize=True
+                    )
             finally:
                 for _im in (final_img, overlay, rgba_img):
                     if _im is not None:

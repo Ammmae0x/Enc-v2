@@ -458,14 +458,24 @@ async def quarantine_action(action: str, data: dict[str, Any]) -> dict[str, Any]
     return {"message": result}
 
 
+def live_logs_since(since_seq: int = 0, limit: int = 100) -> tuple[list[dict[str, Any]], int]:
+    entries = log_utils.get_recent_live_logs(limit=limit, since_seq=since_seq)
+    seq = log_utils.get_live_log_seq()
+    return entries, seq
+
+
 def ops_snapshot() -> dict[str, Any]:
     maint_delivery = maintenance.last_delivery()
     maint_iso = maint_delivery.isoformat() if maint_delivery is not None else None
     candidates = [ts for ts in (maint_iso, _last_backup_at) if ts]
     last_backup = max(candidates) if candidates else None
+    live_logs = log_utils.get_recent_live_logs(limit=250)
     return {
         "errors": list(reversed(log_utils.get_recent_error_logs(limit=50))),
         "error_count": len(log_utils.get_recent_error_logs(limit=100)),
+        "logs": live_logs,
+        "log_count": len(live_logs),
+        "log_seq": log_utils.get_live_log_seq(),
         "quarantine_count": len(quarantine_utils.held_rows()),
         "uptime_seconds": round(max(0.0, time.time() - botStartTime), 1),
         "active_preset": active_preset_info(),
@@ -479,6 +489,10 @@ async def ops_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
     global _last_cleanup_at
     if action == "clear_errors":
         log_utils.clear_error_ring()
+        return {"ok": True}
+
+    if action == "clear_logs":
+        log_utils.clear_live_log_ring()
         return {"ok": True}
 
     if action == "cleanup":

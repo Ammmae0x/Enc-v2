@@ -1,0 +1,17 @@
+{
+  "name": "Enc-v2 Operations",
+  "short_name": "Enc-v2",
+  "description": "Mobile-first media encoding operations control center",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080d16",
+  "theme_color": "#0e1523",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

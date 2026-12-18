@@ -1,0 +1,722 @@
+"""Telegram handlers for /sample, /crftest, compression estimator callbacks, /trim, and /split."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def _get_active_ffmpeg_template() -> str:
+    from . import media_tools as facade
+    if facade.file_exists(facade.ffmpeg_file):
+        try:
+            with open(facade.ffmpeg_file, "r", encoding="utf-8") as fh:
+                content = fh.read().strip()
+            if content:
+                return content
+        except Exception:
+            pass
+    return str(facade.conf.FFMPEG)
+
+async def sample_cmd(event, args, client):
+    """
+    Generate a multi-timestamp highlight montage reel (default ~60s MP4).
+    Aliases: /sample, /highlights, /hl
+    Flags:
+      -t <sec>        Total target montage duration (default 60)
+      -n <count>      Number of highlight clips (default 6)
+      -c <sec>        Duration per highlight clip (overrides auto split)
+      -trim <a[,b]>   Skip intro/outro % (default 5 -> skips first/last 5%)
+      -q <crf>        Re-encode quality CRF (default 26)
+      -res <height>   Max vertical height (default 720; 0/orig keeps source)
+      -fast           Stream-copy keyframe seek mode (faster, no re-encode)
+      -mute           Strip audio
+      -stamp / -nostamp  Burn HH:MM:SS source badge (default ON)
+      -sync           Align clips around evenly-spaced screenshot timestamps
+      -auto <on|off|status|min <sec>>  Configure post-encode smart auto-highlights (owner)
+    Usage:
+      Reply to a video or pass a direct URL: /sample -t 60 -n 6 -res 720
+    """
+    from . import media_tools as facade
+
+    sender_id = facade._get_sender_id(event)
+    if not facade.user_is_allowed(sender_id):
+        return await facade.try_delete(event)
+
+    try:
+        opts, pos = facade.parse_sample_args(args)
+    except ValueError as err:
+        return await facade.reply_message(event, f"`Invalid argument: {err}`")
+
+    if opts.auto_action is not None:
+        if not facade.user_is_owner(sender_id):
+            return await facade.reply_message(event, "`Only the owner can toggle auto-sample.`")
+        from bot.workers.handlers.settings import update_runtime_setting
+
+        if opts.auto_action == "min":
+            if opts.auto_min_duration == -1:
+                update_runtime_setting("auto_sample_min_duration", None)
+                eff_min = facade.get_effective_auto_sample_min_duration()
+                return await facade.reply_message(
+                    event,
+                    f"**Auto-Sample minimum duration reset to default:** `{eff_min}s`",
+                )
+            saved_min = update_runtime_setting(
+                "auto_sample_min_duration", int(opts.auto_min_duration)
+            )
+            return await facade.reply_message(
+                event,
+                f"**Auto-Sample minimum duration set to:** `{saved_min}s`",
+            )
+        if opts.auto_action == "status":
+            cur = getattr(facade._bot, "auto_sample", facade.conf.AUTO_SAMPLE)
+            eff_min = facade.get_effective_auto_sample_min_duration()
+            src_tag = "runtime" if getattr(facade._bot, "auto_sample_min_duration", None) is not None else "default"
+            return await facade.reply_message(
+                event,
+                f"**Auto-Sample after encode:** `{'ON' if cur else 'OFF'}`\n"
+                f"**Min Duration:** `{eff_min}s` ({src_tag})\n"
+                f"**Default Args:** `{facade.conf.AUTO_SAMPLE_ARGS}`",
+            )
+        enabled = opts.auto_action == "on"
+        from bot.workers.handlers.settings import update_runtime_setting
+
+        update_runtime_setting("auto_sample", enabled)
+        eff_min = facade.get_effective_auto_sample_min_duration()
+        return await facade.reply_message(
+            event,
+            f"**Auto-Sample after encode turned** `{'ON' if enabled else 'OFF'}`.\n"
+            f"**Min Duration:** `{eff_min}s` | **Preset args:** `{facade.conf.AUTO_SAMPLE_ARGS}`",
+        )
+
+    work_dir = facade.os.path.join("temp", f"sample_{facade.uuid.uuid4().hex[:10]}")
+    download_obj = None
+    status_msg = await facade.reply_message(event, f"{facade.enmoji()} `Preparing highlight montage…`")
+    try:
+        src, disp_name, download_obj, reply_target = await facade._acquire_media_source(
+            event, pos, client, work_dir, status_msg
+        )
+        if not src:
+            return
+
+        async def _status_cb(text: str):
+            raw_t = str(text or "")
+            await facade.edit_message(status_msg, raw_t if "`" in raw_t else f"`{raw_t}`")
+
+        out_path, segments, fallback_used = await facade.generate_sample_montage(
+            src,
+            work_dir,
+            opts,
+            output_name=disp_name,
+            on_status=_status_cb,
+        )
+
+        stamps = ", ".join(facade.format_hms(s) for s, _ in segments)
+        mode_note = "Fast Copy" if opts.fast else f"x264 CRF {opts.crf}"
+        fallback_note = "\n_(Timestamp overlay skipped: drawtext/font unavailable)_" if fallback_used else ""
+        from bot.utils.ui_utils import clamp_telegram_caption
+
+        cap = clamp_telegram_caption(
+            f"🎬 **Highlights Reel** — `{facade.sanitize_filename(disp_name or 'video')}`\n"
+            f"⏱ **Clips ({len(segments)}):** `{stamps}`\n"
+            f"⚙️ **Mode:** `{mode_note}`{fallback_note}",
+            1024,
+        )
+
+        u_id = f"{facade.extract_chat_id(status_msg)}:{getattr(status_msg, 'id', 0)}"
+        up = facade.uploader(sender_id or 0, u_id)
+        sent = await up.start(
+            facade.extract_chat_id(event),
+            out_path,
+            status_msg,
+            None,
+            cap,
+            reply_target,
+            force_video=True,
+        )
+        if not up.is_cancelled:
+            if sent:
+                await facade.try_delete(status_msg)
+            else:
+                await facade.edit_message(
+                    status_msg,
+                    f"`Sample upload failed: {up.upload_error or 'unknown error'}`",
+                    force=True,
+                    min_interval=0.0,
+                )
+        else:
+            await facade.edit_message(status_msg, "`Sample upload cancelled.`", force=True, min_interval=0.0)
+    except Exception as exc:
+        await facade.logger(exc)
+        await facade.edit_message(status_msg, f"`Sample failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
+    finally:
+        if download_obj:
+            try:
+                await download_obj.clean_download()
+            except Exception:
+                pass
+        await facade.async_rmtree(work_dir)
+
+def _register_estimator_session(
+    chat_id: Any,
+    msg_id: Any,
+    user_id: Any,
+    name: str,
+    report_html: str = "",
+) -> str:
+    from . import media_tools as facade
+    tok = facade.uuid.uuid4().hex[:8]
+    facade._ESTIMATOR_SESSIONS[tok] = {
+        "chat_id": chat_id,
+        "msg_id": msg_id,
+        "user_id": user_id,
+        "name": str(name or "video"),
+        "report_html": report_html,
+    }
+    facade._ESTIMATOR_SESSIONS.move_to_end(tok)
+    while len(facade._ESTIMATOR_SESSIONS) > facade._MAX_ESTIMATOR_SESSIONS:
+        facade._ESTIMATOR_SESSIONS.popitem(last=False)
+    return tok
+
+async def crftest_cmd(event, args, client):
+    """
+    Test multiple CRF values on multi-point sample clips and project full file size.
+    Flags / Arguments:
+      [24,27,30] or -c 24,27,30   CRFs to benchmark (default 24,27,30)
+      est [url|path]              What-If Compression Estimator (Fast vs 10-bit vs Active/Copy)
+      -n <points>                 Sample points across video (default 3)
+      -d <sec>                    Duration per point (default 5s -> 3x5s = 15s)
+      -pre <preset>               Override encoder preset temporarily
+    Usage:
+      Reply to a video or pass a direct URL: /crftest 24,27,30  or  /crftest est
+    """
+    from . import media_tools as facade
+
+    sender_id = facade._get_sender_id(event)
+    if not facade.user_is_allowed(sender_id):
+        return await facade.try_delete(event)
+
+    is_est, est_pos = facade.parse_crftest_est_args(args)
+    if is_est:
+        work_dir = facade.os.path.join("temp", f"crfest_{facade.uuid.uuid4().hex[:10]}")
+        download_obj = None
+        status_msg = await facade.reply_message(event, f"{facade.enmoji()} `Running What-If compression estimator…`")
+        try:
+            src, disp_name, download_obj, reply_target = await facade._acquire_media_source(
+                event, est_pos, client, work_dir, status_msg
+            )
+            if not src:
+                return
+
+            async def _status_cb(text: str):
+                await facade.edit_message(status_msg, text)
+
+            base_tmpl = facade._get_active_ffmpeg_template()
+            report = await facade.run_compression_estimator(
+                src,
+                work_dir,
+                active_template=base_tmpl,
+                on_status=_status_cb,
+            )
+            text = facade.format_estimator_report(report, disp_name or "video")
+            tgt_chat_id = facade.extract_chat_id(event)
+            tgt_msg_id = getattr(reply_target, "id", None)
+            if tgt_chat_id and tgt_msg_id:
+                tok = facade._register_estimator_session(
+                    tgt_chat_id, tgt_msg_id, sender_id, disp_name or "video", text
+                )
+                buttons = [
+                    [
+                        facade.ui_button("▶️ Fast", data=f"crfe_{tok}_fast", style="primary"),
+                        facade.ui_button("▶️ 10-bit", data=f"crfe_{tok}_10bit", style="primary"),
+                    ],
+                    [
+                        facade.ui_button("⏭️ Skip", data=f"crfe_{tok}_skip", style="default"),
+                        facade.ui_button("❌ Close", data="crfd", style="danger"),
+                    ],
+                ]
+            else:
+                buttons = [[facade.ui_button("❌ Close", data="crfd", style="danger")]]
+
+            await facade.edit_message(
+                status_msg,
+                text,
+                buttons=buttons,
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+                disable_preview=True,
+            )
+        except Exception as exc:
+            await facade.logger(exc)
+            await facade.edit_message(
+                status_msg,
+                f"<b>🚨 Estimator failed:</b> <code>{facade.html_escape(str(exc)[:1000])}</code>",
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+            )
+        finally:
+            if download_obj:
+                try:
+                    await download_obj.clean_download()
+                except Exception:
+                    pass
+            await facade.async_rmtree(work_dir)
+        return
+
+    try:
+        crfs, points, clip_s, preset_ov, pos = facade.parse_crftest_args(args)
+    except ValueError as err:
+        return await facade.reply_message(event, f"`Invalid argument: {err}`")
+
+    work_dir = facade.os.path.join("temp", f"crftest_{facade.uuid.uuid4().hex[:10]}")
+    download_obj = None
+    status_msg = await facade.reply_message(event, f"{facade.enmoji()} `Preparing multi-point CRF test ({','.join(map(str, crfs))})…`")
+    try:
+        src, disp_name, download_obj, _ = await facade._acquire_media_source(
+            event, pos, client, work_dir, status_msg
+        )
+        if not src:
+            return
+
+        async def _status_cb(text: str):
+            await facade.edit_message(status_msg, text)
+
+        base_tmpl = facade._get_active_ffmpeg_template()
+        report = await facade.run_crftest(
+            src,
+            work_dir,
+            crfs,
+            base_tmpl,
+            points=points,
+            clip_s=clip_s,
+            preset_override=preset_ov,
+            on_status=_status_cb,
+        )
+        text = facade.format_crftest_report(report, disp_name or "video")
+
+        buttons = []
+        row = []
+        for entry in report["results"]:
+            crf_val = entry["crf"]
+            row.append(facade.ui_button(f"Apply CRF {crf_val}", data=f"crfa_{crf_val}", style="primary"))
+            if len(row) == 3:
+                buttons.append(row)
+                row = []
+        if row:
+            buttons.append(row)
+        buttons.append([facade.ui_button("❌ Close", data="crfd", style="danger")])
+
+        await facade.edit_message(
+            status_msg,
+            text,
+            buttons=buttons,
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+            disable_preview=True,
+        )
+    except Exception as exc:
+        await facade.logger(exc)
+        await facade.edit_message(
+            status_msg,
+            f"<b>🚨 CRF test failed:</b> <code>{facade.html_escape(str(exc)[:1000])}</code>",
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+    finally:
+        if download_obj:
+            try:
+                await download_obj.clean_download()
+            except Exception:
+                pass
+        await facade.async_rmtree(work_dir)
+
+async def apply_crftest_callback(client, query):
+    """Apply selected CRF value from /crftest buttons into ffmpeg.txt & DB."""
+    from . import media_tools as facade
+
+    user_id, _, _, data = facade.extract_callback_identity(query)
+    if not facade.user_is_owner(user_id):
+        return await facade.safe_callback_answer(query, "Owner only!", show_alert=True)
+
+    raw_val = data.replace("crfa_", "", 1).strip()
+    if not raw_val.isdigit():
+        return await facade.safe_callback_answer(query, "Invalid CRF value.", show_alert=True)
+    crf_val = int(raw_val)
+    if crf_val < 0 or crf_val > 51:
+        return await facade.safe_callback_answer(query, "CRF out of range (0-51).", show_alert=True)
+
+    current_tmpl = facade._get_active_ffmpeg_template()
+    updated = facade.build_crf_updated_template(current_tmpl, crf_val)
+    facade.atomic_write_text(facade.ffmpeg_file, updated + "\n")
+    await facade.save2db2(updated, "ffmpeg")
+    if not facade.ejob.busy:
+        facade.ejob.reset()
+
+    await facade.safe_callback_answer(query, f"✅ Updated FFmpeg preset to CRF {crf_val}", show_alert=True)
+
+async def dismiss_crftest_callback(client, query):
+    from . import media_tools as facade
+    user_id, _, _, _ = facade.extract_callback_identity(query)
+    if not facade.user_is_allowed(user_id):
+        return await facade.safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+    await facade.safe_callback_answer(query)
+    try:
+        if hasattr(query, "message") and query.message is not None:
+            await facade.tg_gate.execute(query.message.delete, max_retries=1, raise_on_flood=False)
+        elif hasattr(query, "delete"):
+            await facade.tg_gate.execute(query.delete, max_retries=1, raise_on_flood=False)
+    except Exception:
+        pass
+
+async def estimator_action_callback(client, query):
+    """Handle one-tap queue/skip actions from `/crftest est` inline buttons."""
+    from . import media_tools as facade
+
+    user_id, _, _, data = facade.extract_callback_identity(query)
+    if not facade.user_is_allowed(user_id):
+        return await facade.safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+
+    parts = str(data or "").split("_", 2)
+    if len(parts) != 3 or parts[0] != "crfe":
+        return await facade.safe_callback_answer(query, "Invalid estimator action.", show_alert=True)
+    _, tok, action = parts
+
+    if action == "skip":
+        sess = facade._ESTIMATOR_SESSIONS.pop(tok, None)
+        await facade.safe_callback_answer(query, "⏭️ Skipped queuing.", show_alert=False)
+        target_msg = getattr(query, "message", None) or query
+        if target_msg is not None:
+            base_html = (sess or {}).get("report_html") or ""
+            msg_html = f"{base_html}\n\n<i>⏭️ Skipped queuing.</i>" if base_html else "<i>⏭️ Skipped queuing.</i>"
+            try:
+                await facade.edit_message(
+                    target_msg,
+                    msg_html,
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                    parse_mode="html",
+                    disable_preview=True,
+                )
+            except Exception:
+                pass
+        return
+
+    preset_map = {"fast": "hevc720_fast", "10bit": "hevc720_10bit"}
+    preset_name = preset_map.get(action)
+    if not preset_name:
+        return await facade.safe_callback_answer(query, "Unknown estimator action.", show_alert=True)
+
+    sess = facade._ESTIMATOR_SESSIONS.get(tok)
+    if not isinstance(sess, dict):
+        return await facade.safe_callback_answer(
+            query, "Estimator session expired. Run /crftest est again.", show_alert=True
+        )
+
+    chat_id = sess.get("chat_id")
+    msg_id = sess.get("msg_id")
+    media = None
+    if chat_id and msg_id:
+        try:
+            tg_c = client or facade.pyro
+            media = await tg_c.get_messages(chat_id, int(msg_id))
+        except Exception:
+            media = None
+    if media is None or getattr(media, "empty", False) is True:
+        return await facade.safe_callback_answer(
+            query, "Source message unavailable. Reply again and run /crftest est.", show_alert=True
+        )
+
+    if not getattr(media, "file", None) and not getattr(media, "video", None) and not getattr(media, "document", None):
+        return await facade.safe_callback_answer(
+            query, f"Use /addqueue -pre {preset_name} on link messages.", show_alert=True
+        )
+
+    from bot.workers.handlers.queue import pencode
+
+    ok = await pencode(media, f"-pre {preset_name}", user_id or sess.get("user_id"))
+    if ok is False:
+        return await facade.safe_callback_answer(
+            query, f"Could not enqueue with {preset_name}.", show_alert=True
+        )
+
+    facade._ESTIMATOR_SESSIONS.pop(tok, None)
+    await facade.safe_callback_answer(query, f"✅ Queued with {preset_name}", show_alert=False)
+    target_msg = getattr(query, "message", None) or query
+    if target_msg is not None:
+        base_html = sess.get("report_html") or ""
+        suffix = f"<b>✅ Queued with preset:</b> <code>{facade.html_escape(preset_name)}</code>"
+        msg_html = f"{base_html}\n\n{suffix}" if base_html else suffix
+        try:
+            await facade.edit_message(
+                target_msg,
+                msg_html,
+                buttons=[],
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+                disable_preview=True,
+            )
+        except Exception:
+            pass
+
+async def trim_cmd(event, args, client):
+    """
+    Cut a time range or chapter cleanly without queueing a full encode.
+    Usage:
+      /trim <start> <end> [-enc] [-q <crf>]   e.g. /trim 01:24 03:50
+      /trim -ch <N> [-enc]                    extract 1-based chapter N
+      /trim -chapters                         list available chapters & times
+    """
+    from . import media_tools as facade
+
+    sender_id = facade._get_sender_id(event)
+    if not facade.user_is_allowed(sender_id):
+        return await facade.try_delete(event)
+
+    try:
+        opts, pos = facade.parse_trim_args(args)
+    except ValueError as err:
+        return await facade.reply_message(event, f"`Invalid argument: {err}`")
+
+    if not opts.list_chapters and opts.chapter is None and (opts.start_s is None or opts.end_s is None):
+        return await facade.reply_message(event, f"`{facade.trim_cmd.__doc__}`")
+
+    work_dir = facade.os.path.join("temp", f"trim_{facade.uuid.uuid4().hex[:10]}")
+    download_obj = None
+    status_msg = await facade.reply_message(event, f"{facade.enmoji()} `Preparing trim…`")
+    try:
+        src, disp_name, download_obj, reply_target = await facade._acquire_media_source(
+            event, pos, client, work_dir, status_msg
+        )
+        if not src:
+            return
+
+        meta = await facade.probe_media_details(src)
+        chapters = meta["chapters"]
+        duration = meta["duration"]
+
+        if opts.list_chapters:
+            if not chapters:
+                return await facade.edit_message(
+                    status_msg,
+                    "<b>ℹ️ No chapters found in this video.</b>",
+                    force=True,
+                    min_interval=0.0,
+                    parse_mode="html",
+                )
+            lines = [f"<b>📑 Chapters ({len(chapters)}) —</b> <code>{facade.html_escape(facade.sanitize_filename(disp_name or 'video'))}</code>\n"]
+            budget = len(lines[0]) + 1
+            shown = 0
+            for ch in chapters[:40]:
+                row = (
+                    f"<code>{ch['index']:>2}.</code> <b>{facade.html_escape(ch['title'])}</b> "
+                    f"(<code>{facade.format_hms(ch['start'])} → {facade.format_hms(ch['end'])}</code>)"
+                )
+                if shown > 0 and budget + len(row) + 1 > 3820:
+                    break
+                lines.append(row)
+                budget += len(row) + 1
+                shown += 1
+            remaining = len(chapters) - shown
+            if remaining > 0:
+                lines.append(f"\n<i>…and {remaining} more chapters.</i>")
+            return await facade.edit_message(
+                status_msg,
+                "\n".join(lines),
+                force=True,
+                min_interval=0.0,
+                parse_mode="html",
+            )
+
+        if opts.chapter is not None:
+            if not chapters or opts.chapter > len(chapters):
+                return await facade.edit_message(
+                    status_msg,
+                    f"`Chapter {opts.chapter} not found (total chapters: {len(chapters)}).`",
+                    force=True,
+                    min_interval=0.0,
+                )
+            ch = chapters[opts.chapter - 1]
+            start_s, end_s = ch["start"], ch["end"]
+            suffix_tag = f"Ch{opts.chapter:02d}"
+        else:
+            start_s, end_s = float(opts.start_s), float(opts.end_s)
+            suffix_tag = f"{facade.format_hms(start_s).replace(':', '')}-{facade.format_hms(end_s).replace(':', '')}"
+
+        if duration > 0:
+            if start_s >= duration:
+                return await facade.edit_message(status_msg, f"`Start time exceeds video duration ({facade.format_hms(duration)}).`", force=True, min_interval=0.0)
+            end_s = min(end_s, duration)
+        if end_s <= start_s:
+            return await facade.edit_message(status_msg, "`End time must be greater than start time.`", force=True, min_interval=0.0)
+
+        src_ext = facade.Path(disp_name or "clip.mp4").suffix or ".mkv"
+        out_ext = ".mp4" if opts.reencode or src_ext.lower() in (".mp4", ".m4v", ".mov") else src_ext
+        stem = facade.Path(facade.sanitize_filename(disp_name or "clip")).stem
+        out_name = f"{stem}_[{suffix_tag}]{out_ext}"
+
+        await facade.edit_message(status_msg, f"✂️ `Trimming {facade.format_hms(start_s)} → {facade.format_hms(end_s)}…`")
+        out_path = await facade.run_trim_clip(
+            src,
+            work_dir,
+            start_s,
+            end_s,
+            out_filename=out_name,
+            reencode=opts.reencode,
+            crf=opts.crf,
+            has_audio=bool(meta["has_audio"]),
+        )
+
+        cap = (
+            f"✂️ **Trimmed Clip** — `{out_name}`\n"
+            f"⏱ **Range:** `{facade.format_hms(start_s)} → {facade.format_hms(end_s)}` (`{'Re-encoded' if opts.reencode else 'Stream Copy'}`)"
+        )
+        u_id = f"{facade.extract_chat_id(status_msg)}:{getattr(status_msg, 'id', 0)}"
+        up = facade.uploader(sender_id or 0, u_id)
+        sent = await up.start(
+            facade.extract_chat_id(event),
+            out_path,
+            status_msg,
+            None,
+            cap,
+            reply_target,
+            force_video=True,
+        )
+        if not up.is_cancelled:
+            if sent:
+                await facade.try_delete(status_msg)
+            else:
+                await facade.edit_message(status_msg, f"`Upload failed: {up.upload_error or 'unknown error'}`", force=True, min_interval=0.0)
+        else:
+            await facade.edit_message(status_msg, "`Trim upload cancelled.`", force=True, min_interval=0.0)
+    except Exception as exc:
+        await facade.logger(exc)
+        await facade.edit_message(status_msg, f"`Trim failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
+    finally:
+        if download_obj:
+            try:
+                await download_obj.clean_download()
+            except Exception:
+                pass
+        await facade.async_rmtree(work_dir)
+
+async def split_cmd(event, args, client):
+    """
+    Split a video by duration (-m <minutes>) or chapters (-ch) and upload parts.
+    Flags:
+      -m <minutes>   Split into equal chunks (default 10m)
+      -ch            Split by embedded MKV/MP4 chapters
+      -enc           Re-encode cuts instead of fast stream-copy
+      -q <crf>       CRF when using -enc (default 23)
+    """
+    from . import media_tools as facade
+
+    sender_id = facade._get_sender_id(event)
+    if not facade.user_is_allowed(sender_id):
+        return await facade.try_delete(event)
+
+    try:
+        opts, pos = facade.parse_split_args(args)
+    except ValueError as err:
+        return await facade.reply_message(event, f"`Invalid argument: {err}`")
+
+    work_dir = facade.os.path.join("temp", f"split_{facade.uuid.uuid4().hex[:10]}")
+    download_obj = None
+    status_msg = await facade.reply_message(event, f"{facade.enmoji()} `Preparing video split…`")
+    try:
+        src, disp_name, download_obj, reply_target = await facade._acquire_media_source(
+            event, pos, client, work_dir, status_msg
+        )
+        if not src:
+            return
+
+        meta = await facade.probe_media_details(src)
+        duration = meta["duration"]
+        if duration <= 0:
+            return await facade.edit_message(status_msg, "`Could not determine video duration.`", force=True, min_interval=0.0)
+
+        if opts.by_chapters:
+            if not meta["chapters"]:
+                return await facade.edit_message(status_msg, "`No chapters found in this video for -ch split.`", force=True, min_interval=0.0)
+            ranges = facade.compute_split_ranges(duration, chapters=meta["chapters"])
+        else:
+            ranges = facade.compute_split_ranges(duration, chunk_seconds=float(opts.minutes or 10.0) * 60.0)
+
+        if not ranges:
+            return await facade.edit_message(status_msg, "`Nothing to split.`", force=True, min_interval=0.0)
+        if len(ranges) > 30:
+            return await facade.edit_message(
+                status_msg,
+                f"`Split produced {len(ranges)} parts (>30 safety limit). Use larger -m duration.`",
+                force=True,
+                min_interval=0.0,
+            )
+
+        src_ext = facade.Path(disp_name or "part.mp4").suffix or ".mkv"
+        out_ext = ".mp4" if opts.reencode or src_ext.lower() in (".mp4", ".m4v", ".mov") else src_ext
+        stem = facade.Path(facade.sanitize_filename(disp_name or "video")).stem
+        total_parts = len(ranges)
+        uploaded_count = 0
+
+        for idx, (st_s, en_s, label) in enumerate(ranges, start=1):
+            part_name = f"{stem}_{label}{out_ext}"
+            await facade.edit_message(
+                status_msg,
+                f"✂️ `Splitting & uploading part {idx}/{total_parts} ({facade.format_hms(st_s)} → {facade.format_hms(en_s)})…`",
+            )
+            part_path = await facade.run_trim_clip(
+                src,
+                work_dir,
+                st_s,
+                en_s,
+                out_filename=part_name,
+                reencode=opts.reencode,
+                crf=opts.crf,
+                has_audio=bool(meta["has_audio"]),
+            )
+            try:
+                cap = (
+                    f"📦 **Part {idx}/{total_parts}** — `{part_name}`\n"
+                    f"⏱ `{facade.format_hms(st_s)} → {facade.format_hms(en_s)}`"
+                )
+                u_id = f"{facade.extract_chat_id(status_msg)}:{getattr(status_msg, 'id', 0)}"
+                up = facade.uploader(sender_id or 0, u_id)
+                sent = await up.start(
+                    facade.extract_chat_id(event),
+                    part_path,
+                    status_msg,
+                    None,
+                    cap,
+                    reply_target,
+                    force_video=True,
+                )
+                if up.is_cancelled:
+                    return await facade.edit_message(status_msg, "`Split upload cancelled.`", force=True, min_interval=0.0)
+                if sent:
+                    uploaded_count += 1
+            finally:
+                try:
+                    facade.os.remove(part_path)
+                except OSError:
+                    pass
+
+        await facade.edit_message(
+            status_msg,
+            f"✅ `Split completed: uploaded {uploaded_count}/{total_parts} parts.`",
+            force=True,
+            min_interval=0.0,
+        )
+    except Exception as exc:
+        await facade.logger(exc)
+        await facade.edit_message(status_msg, f"`Split failed: {str(exc)[:1000]}`", force=True, min_interval=0.0)
+    finally:
+        if download_obj:
+            try:
+                await download_obj.clean_download()
+            except Exception:
+                pass
+        await facade.async_rmtree(work_dir)

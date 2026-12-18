@@ -35,6 +35,10 @@ __pycache__/
 Logs.txt
 Logs.txt.*
 *.pkl
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
 *.bak
 *.tmp
 .backups/

@@ -31,7 +31,9 @@ ENUMS = {
     "sample_crf_profile": ("balanced", "compact", "quality"),
     "low_bitrate_codecs": ("any", "modern_only", "h264_plus"),
     "queue_dedup_scope": ("both", "queue_only", "history_only"),
+    "hd_photo_mode": ("off", "hd", "document"),
 }
+PROFILE_PRESERVED = ("hd_video_cover", "hd_photo_mode")
 MAINTENANCE = (
     "oom_codec_fallback", "prefetch_max_ram_pct", "anomaly_alerts_enabled",
     "auto_backup_enabled",
@@ -75,6 +77,8 @@ DEFAULTS = MappingProxyType(
         "audio_lang_filter": "",
         "subtitle_lang_filter": "",
         **{k: v[0] for k, v in ENUMS.items()},
+        "hd_video_cover": True,
+        "hd_photo_mode": "hd",
         "visual_diff_hd": False,
         "classifier_visual_probe": True,
         "classifier_overrides": {},

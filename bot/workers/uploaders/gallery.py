@@ -2,16 +2,18 @@ import asyncio
 import os
 
 try:
-    from wzgram.types import InputMediaPhoto
+    from wzgram.types import InputMediaDocument, InputMediaPhoto
     from wzgram.types import ReplyParameters as _ReplyParameters
 except ImportError:
-    from pyrogram.types import InputMediaPhoto
+    from pyrogram.types import InputMediaDocument, InputMediaPhoto
     try:
         from pyrogram.types import ReplyParameters as _ReplyParameters
     except ImportError:
         _ReplyParameters = None
 
 from bot import LOGS, pyro, pyro_errors
+from bot.utils.bot_utils import sync_to_async
+from bot.utils.os_utils import get_hd_photo_mode, prepare_hd_photo
 from bot.utils.screenshot_utils import cleanup_screenshots
 from bot.utils.tg_gate import tg_gate
 from bot.utils.ui_utils import clamp_telegram_caption
@@ -48,21 +50,32 @@ async def upload_screenshot_gallery(
     sorted_items = sorted(screenshot_items, key=lambda x: x[0])
 
     # Construct media group
+    photo_mode = get_hd_photo_mode()
     clean_title = (title or "Video Release").replace("`", "")
     first_caption = clamp_telegram_caption(f"📸 Screenshots — `{clean_title}`", 1024)
     media_group = []
     for idx, (ts, img_path) in enumerate(sorted_items):
         if not img_path or not os.path.exists(img_path) or os.path.getsize(img_path) == 0:
             continue
-        # Caption only on the first valid photo to present a single clean album caption
+        # Caption only on the first valid item to present a single clean album caption
         caption = first_caption if not media_group else None
+        if photo_mode == "document":
+            media_group.append(InputMediaDocument(media=img_path, caption=caption))
+            continue
+        prepared_path = img_path
+        try:
+            norm = await sync_to_async(prepare_hd_photo, img_path, img_path, mode=photo_mode)
+            if norm and os.path.exists(norm):
+                prepared_path = norm
+        except Exception:
+            prepared_path = img_path
         if has_spoiler:
             try:
-                media_group.append(InputMediaPhoto(media=img_path, caption=caption, has_spoiler=True))
+                media_group.append(InputMediaPhoto(media=prepared_path, caption=caption, has_spoiler=True))
             except TypeError:
-                media_group.append(InputMediaPhoto(media=img_path, caption=caption))
+                media_group.append(InputMediaPhoto(media=prepared_path, caption=caption))
         else:
-            media_group.append(InputMediaPhoto(media=img_path, caption=caption))
+            media_group.append(InputMediaPhoto(media=prepared_path, caption=caption))
 
     if not media_group:
         LOGS.warning("[gallery] Media group is empty after validation")

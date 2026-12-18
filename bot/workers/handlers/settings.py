@@ -577,8 +577,9 @@ def apply_profile(name, path=None):
     before = intel_settings.snapshot(_bot)
     values = dict(intel_settings.DEFAULTS, **intel_settings.PROFILES[name])
     values.pop("classifier_overrides")
-    for key in intel_settings.MAINTENANCE:
-        values.pop(key)
+    for key in (*intel_settings.MAINTENANCE, *intel_settings.PROFILE_PRESERVED):
+        if key not in intel_settings.PROFILES[name]:
+            values.pop(key, None)
     try:
         for key, value in values.items():
             update_runtime_setting(key, value, persist=False)

@@ -22,7 +22,7 @@ from bot.workers.downloaders.dl_helpers import cancel_prefetch
 from bot.workers.encoders.encode import get_all_active_encoders
 from bot.workers.handlers import queue, settings
 
-from . import ops
+from . import intake, ops
 from .ops import APIError, build_gzip_backup
 from .progress import latest
 
@@ -199,6 +199,8 @@ async def snapshot(path, query):
         return ops.presets_snapshot(records)
     if path == "/api/autorules":
         return ops.autorules_snapshot()
+    if path == "/api/rss":
+        return await intake.rss_snapshot()
     if path == "/api/ops":
         return ops.ops_snapshot()
     if path == "/api/settings":
@@ -219,6 +221,11 @@ async def snapshot(path, query):
 
 async def queue_action(action, data):
     from bot.startup.before import entime
+
+    if action == "enqueue":
+        return await intake.enqueue_direct_url(
+            data, identity_fn=identity, save_fn=save2db
+        )
 
     if action == "clear_idle":
         if data.get("confirm") is not True:
@@ -370,6 +377,8 @@ async def change(path, data):
         return await ops.preset_action(action, data)
     if path.startswith("/api/autorules/"):
         return ops.autorule_action(action, data)
+    if path.startswith("/api/rss/"):
+        return await intake.rss_action(action, data)
     if path.startswith("/api/quarantine/"):
         return await ops.quarantine_action(action, data)
     if path.startswith("/api/ops/"):

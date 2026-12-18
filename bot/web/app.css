@@ -156,10 +156,12 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 .chip{font-family:var(--mono);font-size:11.5px;padding:4px 9px;border-radius:7px;border:1px solid var(--border);background:var(--surface-2);color:var(--ink-2);cursor:pointer}
 .chip:hover{border-color:var(--accent);color:var(--accent)}
 
-.log-list{display:flex;flex-direction:column;gap:8px}
-.log-row{padding:11px 13px;border-radius:var(--radius-sm);background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:5px}
+.log-list{display:flex;flex-direction:column;gap:6px;max-height:460px;overflow-y:auto;padding:10px;border-radius:var(--radius);background:var(--bg-elev);border:1px solid var(--border)}
+.log-row{padding:8px 11px;border-radius:var(--radius-sm);background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:4px}
 .log-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
 .log-msg{font-family:var(--mono);font-size:12px;color:var(--ink);overflow-wrap:anywhere}
+.toggle-lbl{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-2);cursor:pointer;white-space:nowrap}
+.toggle-lbl input{accent-color:var(--accent);width:16px;height:16px}
 
 .subtabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
 .subtab{padding:7px 12px;border-radius:999px;font:inherit;font-size:12.5px;font-weight:600;border:1px solid var(--border);background:var(--surface);color:var(--ink-2);cursor:pointer}
@@ -182,6 +184,7 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 .empty-state{padding:34px 20px;text-align:center;color:var(--muted);background:var(--surface);border:1px dashed var(--border);border-radius:var(--radius)}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;flex-wrap:wrap}
 .spacer-top{margin-top:16px}
+.spacer-bot{margin-bottom:14px}
 
 .modal-backdrop,.sheet-backdrop{position:fixed;inset:0;z-index:60;background:rgba(4,8,15,.72);display:grid;place-items:center;padding:16px}
 .modal-card{width:min(440px,100%);background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--radius);padding:22px;box-shadow:var(--shadow)}

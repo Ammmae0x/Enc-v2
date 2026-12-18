@@ -1,0 +1,226 @@
+"""FFmpeg machine-readable stdout/stderr progress parsers and inline button signature helpers."""
+
+from __future__ import annotations
+
+import re
+import time
+from typing import Any
+
+def _buttons_signature(buttons: Any) -> tuple[tuple[tuple[str, str], ...], ...] | None:
+    """Build an immutable comparison signature for an inline button matrix (supports Layer <=228 & 229+)."""
+    if not buttons:
+        return None
+    rows = getattr(buttons, "inline_keyboard", buttons)
+    if not isinstance(rows, (list, tuple)):
+        return None
+    sig_rows = []
+    for row in rows:
+        if not isinstance(row, (list, tuple)):
+            continue
+        sig_btns = []
+        for btn in row:
+            inner = getattr(btn, "button", None) or btn
+            text_val = getattr(btn, "text", None)
+            if text_val is None:
+                text_val = getattr(inner, "text", None)
+            text = "" if text_val is None else str(text_val)
+            btn_type = getattr(inner, "type", None) or getattr(btn, "type", None)
+            raw = None
+            for src in (btn, inner, btn_type):
+                if src is None:
+                    continue
+                for attr in ("callback_data", "data", "url", "copy_text"):
+                    val = getattr(src, attr, None)
+                    if val is not None and val != b"" and val != "":
+                        raw = val
+                        break
+                if raw is not None:
+                    break
+            if isinstance(raw, (bytes, bytearray, memoryview)):
+                raw_s = bytes(raw).decode("utf-8", errors="replace")
+            else:
+                raw_s = str(raw or "")
+            sig_btns.append((text, raw_s))
+        sig_rows.append(tuple(sig_btns))
+    return tuple(sig_rows)
+
+
+class FFmpegProgressState:
+    """Encapsulates parsed machine-readable progress emitted by FFmpeg."""
+
+    def __init__(self):
+        self.frame: int | None = None
+        self.fps: float | None = None
+        self.total_size: int | None = None
+        self.out_time_us: int | None = None
+        self.out_time_ms: int | None = None
+        self.out_time: str | None = None
+        self.speed_str: str | None = None
+        self.speed_factor: float | None = None
+        self.bitrate: str | None = None
+        self.progress: str | None = None
+        self.raw_fields: dict[str, str] = {}
+        self.last_update_time: float = 0.0
+        self.source: str = "none"
+        self._last_stdout_time: float = 0.0
+        self._last_stderr_time: float = 0.0
+
+    def update(self, key: str, val: str, source: str = "stdout"):
+        key = key.strip()
+        val = val.strip()
+        if not key:
+            return
+
+        now = time.time()
+        # If stdout is actively streaming data within the last 3.0 seconds,
+        # don't let lower-precision stderr updates overwrite stdout data.
+        if source == "stderr" and (now - self._last_stdout_time < 3.0):
+            return
+
+        if source == "stdout":
+            self._last_stdout_time = now
+            self.source = "stdout"
+        elif source == "stderr":
+            self._last_stderr_time = now
+            self.source = "stderr"
+
+        self.raw_fields[key] = val
+        self.last_update_time = now
+
+        if key == "frame":
+            if val.isdigit():
+                self.frame = int(val)
+        elif key == "fps":
+            try:
+                self.fps = float(val) if val != "N/A" else None
+            except ValueError:
+                self.fps = None
+        elif key == "total_size":
+            if val.isdigit():
+                self.total_size = int(val)
+        elif key == "out_time_us":
+            try:
+                self.out_time_us = int(val)
+            except ValueError:
+                pass
+        elif key == "out_time_ms":
+            try:
+                self.out_time_ms = int(val)
+            except ValueError:
+                pass
+        elif key == "out_time":
+            self.out_time = val
+        elif key == "speed":
+            self.speed_str = val if val != "N/A" else "N/A"
+            clean_spd = val.rstrip("xX").strip()
+            try:
+                factor = float(clean_spd)
+                self.speed_factor = factor if factor > 0 else None
+            except ValueError:
+                self.speed_factor = None
+        elif key == "bitrate":
+            self.bitrate = val if val != "N/A" else "N/A"
+        elif key == "progress":
+            self.progress = val
+
+    def get_processed_seconds(self) -> float:
+        """Return processed media time in seconds."""
+        if self.out_time_us is not None:
+            return max(0.0, self.out_time_us / 1_000_000.0)
+        if self.out_time and self.out_time != "N/A":
+            try:
+                parts = self.out_time.split(":")
+                if len(parts) == 3:
+                    h, m, s = float(parts[0]), float(parts[1]), float(parts[2])
+                    return max(0.0, h * 3600.0 + m * 60.0 + s)
+            except (ValueError, IndexError):
+                pass
+        return 0.0
+
+
+class FFmpegProgressParser:
+    """Streaming parser for FFmpeg -progress pipe:1 key=value stream."""
+
+    def __init__(self):
+        self._buffer = ""
+
+    def feed_chunk(self, chunk: bytes, state: FFmpegProgressState) -> list[tuple[str, str]]:
+        if not chunk:
+            return []
+        text = chunk.decode("utf-8", errors="replace")
+        self._buffer += text
+        parsed = []
+        while "\n" in self._buffer:
+            line, self._buffer = self._buffer.split("\n", 1)
+            line = line.strip()
+            if not line or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip()
+            state.update(k, v, source="stdout")
+            parsed.append((k, v))
+        return parsed
+
+    def flush(self, state: FFmpegProgressState) -> list[tuple[str, str]]:
+        line = self._buffer.strip()
+        self._buffer = ""
+        parsed = []
+        if line and "=" in line:
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip()
+            state.update(k, v, source="stdout")
+            parsed.append((k, v))
+        return parsed
+
+
+class StderrProgressParser:
+    """Streaming parser for standard FFmpeg stderr progress lines.
+
+    Acts as a real-time fallback when stdout is redirected, silenced,
+    or starved (e.g. wrapper scripts, subshells, custom commands).
+    """
+
+    def __init__(self):
+        self._buffer = ""
+
+    def feed_chunk(self, chunk: bytes, state: FFmpegProgressState) -> bool:
+        if not chunk:
+            return False
+        text = chunk.decode("utf-8", errors="replace")
+        self._buffer += text
+        lines = re.split(r"[\r\n]+", self._buffer)
+        self._buffer = lines[-1]
+
+        updated = False
+        for line in lines[:-1]:
+            if "frame=" in line and "time=" in line:
+                m_frame = re.search(r"frame=\s*(\d+)", line)
+                m_fps = re.search(r"fps=\s*([\d\.]+)", line)
+                m_time = re.search(r"time=\s*([\d\:\.]+)", line)
+                m_speed = re.search(r"speed=\s*([^\s]+)", line)
+                m_bitrate = re.search(r"bitrate=\s*([^\s]+)", line)
+
+                if m_frame:
+                    state.update("frame", m_frame.group(1), source="stderr")
+                if m_fps:
+                    state.update("fps", m_fps.group(1), source="stderr")
+                if m_time:
+                    t_str = m_time.group(1)
+                    state.update("out_time", t_str, source="stderr")
+                    parts = t_str.split(":")
+                    if len(parts) == 3:
+                        try:
+                            h, m, s = float(parts[0]), float(parts[1]), float(parts[2])
+                            us = int((h * 3600.0 + m * 60.0 + s) * 1_000_000)
+                            state.update("out_time_us", str(us), source="stderr")
+                        except ValueError:
+                            pass
+                if m_speed:
+                    state.update("speed", m_speed.group(1), source="stderr")
+                if m_bitrate:
+                    state.update("bitrate", m_bitrate.group(1), source="stderr")
+                state.update("progress", "continue", source="stderr")
+                updated = True
+        return updated

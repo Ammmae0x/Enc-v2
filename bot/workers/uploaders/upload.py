@@ -1,3 +1,4 @@
+import inspect
 import json
 import os
 import uuid
@@ -5,7 +6,7 @@ import uuid
 import aiofiles
 import aiofiles.os
 
-from bot import *
+from bot import LOGS, asyncio, errors, pyro, pyro_errors, tele, thumb, time  # noqa: F401
 from bot.config import _bot, conf
 from bot.utils.bot_utils import code, decode, hbs, time_formatter
 from bot.utils.log_utils import logger
@@ -17,6 +18,8 @@ from bot.utils.msg_utils import (
 from bot.utils.os_utils import (
     file_exists,
     get_video_metadata,
+    pop_last_thumbnail_timestamp,
+    prepare_hd_video_cover,
     prepare_thumbnail,
     s_remove,
 )
@@ -41,6 +44,52 @@ def _is_reply_id_invalid_error(exc: Exception) -> bool:
         or "REPLY_MESSAGE_NOT_FOUND" in s
         or "REPLY_TO_MESSAGE_ID_INVALID" in s
     )
+
+
+def _is_video_cover_error(exc: Exception) -> bool:
+    s = str(exc or "").upper()
+    return any(
+        tok in s
+        for tok in (
+            "VIDEO_COVER",
+            "COVER",
+            "PHOTO_INVALID",
+            "PHOTO_EXT_INVALID",
+            "PHOTO_CROP",
+            "IMAGE_PROCESS_FAILED",
+        )
+    )
+
+
+def _callable_accepts_video_cover(fn) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return "video_cover" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+
+
+async def _call_send_video(fn, *, video_cover_path=None, **kwargs):
+    if video_cover_path and _callable_accepts_video_cover(fn):
+        try:
+            return await fn(**kwargs, video_cover=video_cover_path)
+        except TypeError as exc:
+            if "video_cover" in str(exc):
+                LOGS.debug(
+                    "[uploader] send_video callable rejected video_cover; retrying without cover."
+                )
+                return await fn(**kwargs)
+            raise
+        except pyro_errors.BadRequest as exc:
+            if _is_video_cover_error(exc):
+                LOGS.warning(
+                    f"[uploader] Telegram rejected video_cover ({exc}); retrying without video_cover."
+                )
+                return await fn(**kwargs)
+            raise
+    return await fn(**kwargs)
 
 
 async def _resolve_upload_thumb(filepath: str, thum, temp_thumb: str, *, duration: float = 0):
@@ -332,6 +381,7 @@ class Uploader:
         max_retries = getattr(self, "max_retries", 3) or 3
         curr_attempt = attempt
         temp_thumb = f"thumb_{uuid.uuid4().hex[:8]}.jpg"
+        temp_cover = f"cover_{uuid.uuid4().hex[:8]}.jpg"
         upload_header = f"🔺 Uploading {eff_part_label}…" if eff_part_label else "🔺Uploading🔺"
         ud_title = (
             f"**{conf.CAP_DECO} Uploading {eff_part_label}…**"
@@ -341,6 +391,25 @@ class Uploader:
         try:
             dur, width, height = await get_video_metadata(filepath)
             final_thumb = await _resolve_upload_thumb(filepath, thum, temp_thumb, duration=dur)
+            thumb_ts = pop_last_thumbnail_timestamp(temp_thumb)
+            hd_cover = None
+            if bool(getattr(_bot, "hd_video_cover", True)):
+                try:
+                    cover_src_thum = (
+                        "thumb.jpg"
+                        if final_thumb == "thumb.jpg"
+                        else (thum if (thum and file_exists(thum)) else None)
+                    )
+                    hd_cover = await prepare_hd_video_cover(
+                        filepath,
+                        thum=cover_src_thum,
+                        output=temp_cover,
+                        duration=dur,
+                        timestamp=thumb_ts,
+                    )
+                except Exception as cover_exc:
+                    LOGS.debug(f"[uploader] HD video cover skipped: {cover_exc}")
+                    hd_cover = None
             while curr_attempt <= max_retries:
                 try:
                     if reply:
@@ -357,7 +426,9 @@ class Uploader:
                     self.time = u_start = time.time()
                     async with tg_gate.media_upload_slot():
                         if message is not None and hasattr(message, "reply_video"):
-                            s = await message.reply_video(
+                            s = await _call_send_video(
+                                message.reply_video,
+                                video_cover_path=hd_cover,
                                 video=filepath,
                                 thumb=final_thumb,
                                 caption=caption,
@@ -378,7 +449,9 @@ class Uploader:
                             )
                         else:
                             reply_kw = _extract_reply_params(reply)
-                            s = await pyro.send_video(
+                            s = await _call_send_video(
+                                pyro.send_video,
+                                video_cover_path=hd_cover,
                                 chat_id=from_user_id,
                                 video=filepath,
                                 thumb=final_thumb,
@@ -415,7 +488,9 @@ class Uploader:
                         )
                         try:
                             async with tg_gate.media_upload_slot():
-                                s = await pyro.send_video(
+                                s = await _call_send_video(
+                                    pyro.send_video,
+                                    video_cover_path=hd_cover,
                                     chat_id=from_user_id,
                                     video=filepath,
                                     thumb=final_thumb,
@@ -495,6 +570,10 @@ class Uploader:
                     return None
             return None
         finally:
+            if hd_cover and hd_cover != thumb and hd_cover != thum:
+                s_remove(hd_cover)
+            elif os.path.exists(temp_cover):
+                s_remove(temp_cover)
             s_remove(temp_thumb)
             decode(self.id, pop=True)
 

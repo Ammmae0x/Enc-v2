@@ -4,6 +4,7 @@ FROM fedora:42
 # 1. Runtime workspace & clean non-TTY environment
 ENV TZ=Africa/Cairo \
     PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
@@ -29,7 +30,7 @@ RUN dnf -qq -y update && \
         xz && \
     fc-cache -f && \
     dnf clean all && \
-    rm -rf /var/cache/dnf
+    rm -rf /var/cache/dnf /var/cache/libdnf5 /var/log/dnf* /tmp/*
 
 # 3. Install static FFmpeg release matching container architecture
 RUN arch=$(arch | sed s/aarch64/arm64/ | sed s/x86_64/64/) && \
@@ -50,7 +51,7 @@ RUN dnf -qq -y install --setopt=install_weak_deps=False gcc python3-devel && \
     dnf -qq -y remove gcc python3-devel && \
     dnf -qq -y autoremove && \
     dnf clean all && \
-    rm -rf /var/cache/dnf
+    rm -rf /var/cache/dnf /var/cache/libdnf5 /var/log/dnf* /root/.cache /tmp/*
 
 # 5. Copy application source (filtered by .dockerignore)
 COPY . .

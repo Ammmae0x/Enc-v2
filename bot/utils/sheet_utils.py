@@ -13,7 +13,12 @@ from typing import Any
 
 from bot import LOGS, pyro, pyro_errors
 from bot.utils.bot_utils import hbs, sync_to_async
-from bot.utils.os_utils import _parse_positive_float, sanitize_filename
+from bot.utils.os_utils import (
+    _parse_positive_float,
+    get_hd_photo_mode,
+    prepare_hd_photo,
+    sanitize_filename,
+)
 from bot.utils.sample_utils import (
     format_hms,
     probe_media_details,
@@ -297,9 +302,17 @@ def render_contact_sheet(
             if as_png:
                 canvas.save(tmp_out, "PNG", optimize=True)
             else:
-                canvas.save(tmp_out, "JPEG", quality=90, optimize=True)
-                if os.path.getsize(tmp_out) > _TG_PHOTO_MAX_BYTES:
-                    canvas.save(tmp_out, "JPEG", quality=80, optimize=True)
+                photo_mode = get_hd_photo_mode()
+                if photo_mode == "off":
+                    canvas.save(tmp_out, "JPEG", quality=85, optimize=True)
+                    if max(canvas.width, canvas.height) > 1280:
+                        prepare_hd_photo(tmp_out, tmp_out, mode="off")
+                else:
+                    canvas.save(tmp_out, "JPEG", quality=95, subsampling=0, optimize=True)
+                    if os.path.getsize(tmp_out) > _TG_PHOTO_MAX_BYTES:
+                        canvas.save(tmp_out, "JPEG", quality=90, subsampling=0, optimize=True)
+                    if os.path.getsize(tmp_out) > _TG_PHOTO_MAX_BYTES:
+                        canvas.save(tmp_out, "JPEG", quality=85, optimize=True)
                 if os.path.getsize(tmp_out) > _TG_PHOTO_MAX_BYTES:
                     scaled = canvas.resize(
                         (max(320, int(canvas.width * 0.8)), max(240, int(canvas.height * 0.8)))
@@ -337,7 +350,8 @@ async def generate_contact_sheet(
         raise ValueError("Could not determine video duration for /sheet.")
 
     base_stem = Path(sanitize_filename(display_name or os.path.basename(video_path) or "video")).stem[:60]
-    ext = ".png" if opts.as_doc else ".jpg"
+    effective_as_doc = opts.as_doc or (get_hd_photo_mode() == "document")
+    ext = ".png" if effective_as_doc else ".jpg"
     out_path = os.path.join(work_dir, f"{base_stem}_sheet_{opts.rows}x{opts.cols}{ext}")
 
     frames_dir = os.path.join(work_dir, f"frames_{uuid.uuid4().hex[:8]}")
@@ -377,7 +391,7 @@ async def generate_contact_sheet(
             acodec=acodec,
             bitrate_bps=_parse_positive_float(meta.get("bitrate_bps")),
             file_size=int(meta.get("size_bytes") or 0),
-            as_png=opts.as_doc,
+            as_png=effective_as_doc,
         )
         return rendered, meta
     finally:
@@ -445,7 +459,8 @@ async def upload_contact_sheet(
         except ImportError:
             ReplyParameters = None
 
-    send_as_doc = as_doc or (os.path.getsize(sheet_path) > _TG_PHOTO_MAX_BYTES)
+    photo_mode = get_hd_photo_mode()
+    send_as_doc = as_doc or (photo_mode == "document") or (os.path.getsize(sheet_path) > _TG_PHOTO_MAX_BYTES)
     if not send_as_doc and Image is not None:
         try:
             def _exceeds_tg_photo_dims(path: str) -> bool:
@@ -459,6 +474,17 @@ async def upload_contact_sheet(
                 send_as_doc = True
         except Exception:
             pass
+    upload_path = sheet_path
+    temp_prepared = None
+    if not send_as_doc:
+        try:
+            norm = await sync_to_async(prepare_hd_photo, sheet_path, mode=photo_mode)
+            if norm and os.path.isfile(norm):
+                upload_path = norm
+                if os.path.abspath(norm) != os.path.abspath(sheet_path):
+                    temp_prepared = norm
+        except Exception:
+            upload_path = sheet_path
     reply_params = None
     use_reply_id = None
     mid = getattr(reply_to_msg, "id", None)
@@ -482,23 +508,30 @@ async def upload_contact_sheet(
 
     curr_attempt = 1
     max_retries = 3
-    while curr_attempt <= max_retries:
-        try:
-            async with tg_gate.media_upload_slot():
-                if send_as_doc:
-                    # Never pass has_spoiler to send_document (Telegram rejects it on documents)
-                    return await pyro.send_document(chat_id=chat_id, document=sheet_path, **common_kw)
-                photo_kw = dict(common_kw)
-                if has_spoiler:
-                    photo_kw["has_spoiler"] = True
-                return await pyro.send_photo(chat_id=chat_id, photo=sheet_path, **photo_kw)
-        except pyro_errors.FloodWait as exc:
-            wait_val = float(getattr(exc, "value", 5) or 5)
-            await tg_gate.record_flood_wait(wait_val, method="send_document" if send_as_doc else "send_photo")
-            if wait_val > 60.0 or curr_attempt >= max_retries:
+    try:
+        while curr_attempt <= max_retries:
+            try:
+                async with tg_gate.media_upload_slot():
+                    if send_as_doc:
+                        # Never pass has_spoiler to send_document (Telegram rejects it on documents)
+                        return await pyro.send_document(chat_id=chat_id, document=upload_path, **common_kw)
+                    photo_kw = dict(common_kw)
+                    if has_spoiler:
+                        photo_kw["has_spoiler"] = True
+                    return await pyro.send_photo(chat_id=chat_id, photo=upload_path, **photo_kw)
+            except pyro_errors.FloodWait as exc:
+                wait_val = float(getattr(exc, "value", 5) or 5)
+                await tg_gate.record_flood_wait(wait_val, method="send_document" if send_as_doc else "send_photo")
+                if wait_val > 60.0 or curr_attempt >= max_retries:
+                    raise
+                await asyncio.sleep(wait_val + 1)
+                curr_attempt += 1
+            except pyro_errors.BadRequest as exc:
+                LOGS.error(f"[sheet_utils] Upload rejected: {exc}")
                 raise
-            await asyncio.sleep(wait_val + 1)
-            curr_attempt += 1
-        except pyro_errors.BadRequest as exc:
-            LOGS.error(f"[sheet_utils] Upload rejected: {exc}")
-            raise
+    finally:
+        if temp_prepared and os.path.exists(temp_prepared):
+            try:
+                os.remove(temp_prepared)
+            except OSError:
+                pass

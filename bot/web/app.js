@@ -44,13 +44,14 @@
   queue: "M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h10v2H4v-2zm13 0l4 2.5-4 2.5v-5z",
   presets: "M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M2 14h4m4-6h4m4 8h4",
   autorules: "M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6m0 0l-3-3m3 3l3-3M6 3L3 6m3-3l3 3",
+  rss: "M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16M5 19a1 1 0 1 0 0 .01",
   history: "M4 19h16M7 16V9m5 7V5m5 11v-4",
   quarantine: "M12 3l9 16H3L12 3zm0 6v4m0 3h.01",
   ops: "M4 5h16v14H4V5zm3 4l3 3-3 3m5 0h5",
   settings: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm8.9 4a7 7 0 0 0-.1-1.2l2-1.5-2-3.5-2.4 1a7.4 7.4 0 0 0-2-1.2L16 3h-4l-.4 2.6a7.4 7.4 0 0 0-2 1.2l-2.4-1-2 3.5 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.5 2.4-1a7.4 7.4 0 0 0 2 1.2L12 21h4l.4-2.6a7.4 7.4 0 0 0 2-1.2l2.4 1 2-3.5-2-1.5c.1-.4.1-.8.1-1.2z",
   more: "M5 12h.01M12 12h.01M19 12h.01",
  };
- const STROKE_ICONS = new Set(["presets", "autorules", "history", "quarantine", "ops", "settings", "more"]);
+ const STROKE_ICONS = new Set(["presets", "autorules", "rss", "history", "quarantine", "ops", "settings", "more"]);
  const icon = (name) => {
   const st = STROKE_ICONS.has(name);
   const s = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
@@ -208,6 +209,7 @@
   { id: "queue", label: "Queue", sub: "Reorder, assign presets, or clear idle jobs", p: 1 },
   { id: "presets", label: "Presets", sub: "FFmpeg preset studio & performance benchmarks", p: 0 },
   { id: "autorules", label: "Autorules", sub: "Declarative matcher-to-action routing rules", p: 0 },
+  { id: "rss", label: "RSS", sub: "Subscribe, filter, pause, or poll RSS feeds", p: 0 },
   { id: "history", label: "Analytics", sub: "Compression metrics, daily trends & encode history", p: 1 },
   { id: "quarantine", label: "Quarantine", sub: "Held failed jobs ready for replay or cleanup", p: 0 },
   { id: "ops", label: "Operations", sub: "Error ring logs, portable backups & safe cleanup", p: 0 },
@@ -215,14 +217,15 @@
  ];
  const GROUPS = [
   { id: "general", label: "General & Profiles", keys: ["quiet_mode", "content_classifier_mode", "classifier_visual_probe", "anomaly_alerts_enabled", "smart_frame_avoid_black"] },
-  { id: "video", label: "Video & Encoding", keys: ["smart_remux", "bloat_guard", "hw_sw_fallback", "auto_crop", "oom_codec_fallback", "smart_fps_cap", "smart_fps_max", "auto_rotation_fix", "preserve_color_tags", "stream_faststart_gop", "auto_deinterlace", "auto_edge_trim", "edge_trim_max_pct", "smart_low_bitrate_bypass", "low_bitrate_codecs", "low_bitrate_480p_kbps", "low_bitrate_720p_kbps", "low_bitrate_1080p_kbps", "low_bitrate_4k_kbps", "subtitle_hygiene", "audio_lang_filter", "subtitle_lang_filter", "sample_crf_tuner", "sample_crf_profile", "sample_crf_min_duration", "sample_crf_min_delta", "sample_crf_max_delta", "sampling_min_free_ram_mb", "auto_quality_check", "quality_ssim_threshold", "auto_quality_retry", "quality_retry_crf_step", "quality_min_crf", "quality_max_retries", "post_encode_sanity_gate", "sanity_duration_tol_pct"] },
+  { id: "video", label: "Video & Encoding", keys: ["hd_video_cover", "hd_photo_mode", "smart_remux", "bloat_guard", "hw_sw_fallback", "auto_crop", "oom_codec_fallback", "smart_fps_cap", "smart_fps_max", "auto_rotation_fix", "preserve_color_tags", "stream_faststart_gop", "auto_deinterlace", "auto_edge_trim", "edge_trim_max_pct", "smart_low_bitrate_bypass", "low_bitrate_codecs", "low_bitrate_480p_kbps", "low_bitrate_720p_kbps", "low_bitrate_1080p_kbps", "low_bitrate_4k_kbps", "subtitle_hygiene", "audio_lang_filter", "subtitle_lang_filter", "sample_crf_tuner", "sample_crf_profile", "sample_crf_min_duration", "sample_crf_min_delta", "sample_crf_max_delta", "sampling_min_free_ram_mb", "auto_quality_check", "quality_ssim_threshold", "auto_quality_retry", "quality_retry_crf_step", "quality_min_crf", "quality_max_retries", "post_encode_sanity_gate", "sanity_duration_tol_pct"] },
   { id: "queue", label: "Queue & Automation", keys: ["queue_dedup_enabled", "queue_dedup_scope", "queue_dedup_size_tol_pct", "queue_dedup_dur_tol_sec", "series_grouping_enabled", "quick_wins_first", "quick_wins_max_mb", "quick_wins_fairness_streak", "day_night_size_split", "day_night_heavy_mb", "quarantine_max_failures"] },
   { id: "notify", label: "Notifications & Diff", keys: ["auto_visual_diff", "visual_diff_delivery", "visual_diff_log_channel", "visual_diff_spoiler", "visual_diff_frames", "visual_diff_hd", "auto_sheet", "auto_sample"] },
   { id: "maintenance", label: "Maintenance & Backups", keys: ["prefetch_max_ram_pct", "auto_backup_enabled", "auto_backup_interval_hours", "orphan_cleanup_interval_hours"] },
  ];
  const S = {
   view: "overview", seq: 0, timer: null, pollMs: 5000, backoffMs: 5000, ramRing: [],
-  qSearch: "", preEdit: null, preForm: false, opsSearch: "",
+  es: null, sseLive: false, sseRetryTimer: null, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
+  qSearch: "", qAddOpen: false, rssAddOpen: false, preEdit: null, preForm: false, opsSearch: "",
   hist: { page: 1, q: "", preset: "", codec: "", category: "", sort: "newest" },
   setCat: "general", setSearch: "", pending: {},
  };
@@ -399,15 +402,48 @@
  function renderQueue(d) {
   const items = d.items || [], presets = d.presets || [];
   const idleN = items.filter((i) => !i.active).length;
+  const addToggle = btn(S.qAddOpen ? "Hide Add Job" : "Add Job", () => { S.qAddOpen = !S.qAddOpen; renderQueue(d); }, "btn sm primary");
   const clearBtn = btn(`Clear Idle (${idleN})`, async () => {
    if (!(await confirmDialog({ title: "Clear idle queue?", body: `Remove ${idleN} non-active job(s)? Active jobs remain protected.`, confirmText: "Clear idle", danger: true }))) return;
    const res = await mutate("/api/queue/clear_idle", { revision: d.revision, confirm: true });
    toast(`Removed ${res.removed ?? 0} idle job(s)`, "ok");
   }, "btn sm danger");
   clearBtn.disabled = !idleN;
-  $("view-actions").replaceChildren(clearBtn);
+  $("view-actions").replaceChildren(addToggle, clearBtn);
   const wasFocused = document.activeElement && document.activeElement.dataset.role === "q-search";
   const selPos = wasFocused ? document.activeElement.selectionStart : null;
+  const nodes = [];
+  if (S.qAddOpen) {
+   const fc = el("section", "card spacer-bot");
+   fc.append(el("div", "card-label", "Enqueue Direct HTTP/HTTPS Media URL"));
+   const uIn = el("input"); uIn.type = "url"; uIn.placeholder = "https://cdn.example.com/media/episode01.mkv";
+   const rIn = el("input"); rIn.type = "text"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)";
+   const pSel = el("select"); pSel.setAttribute("aria-label", "Preset override");
+   pSel.add(new Option("Default active preset", ""));
+   for (const p of presets) pSel.add(new Option(p, p));
+   const f1 = el("div", "field"); f1.append(el("label", "", "Direct Media URL (http/https)"), uIn);
+   const gr = el("div", "form-grid");
+   const f2 = el("div", "field"); f2.append(el("label", "", "Preset (optional)"), pSel);
+   const f3 = el("div", "field"); f3.append(el("label", "", "Rename (optional)"), rIn);
+   gr.append(f2, f3);
+   const fa = el("div", "toolbar");
+   fa.append(
+    btn("Enqueue URL", async () => {
+     const url = uIn.value.trim();
+     if (!url) { toast("Enter an HTTP/HTTPS URL first.", "err"); return; }
+     const payload = { url };
+     if (pSel.value) payload.preset = pSel.value;
+     if (rIn.value.trim()) payload.rename = rIn.value.trim();
+     const res = await req("/api/queue/enqueue", payload);
+     S.qAddOpen = false;
+     toast(`Queued ${res.name || "direct URL"}`, "ok");
+     await refresh();
+    }, "btn primary"),
+    btn("Cancel", () => { S.qAddOpen = false; renderQueue(d); }, "btn ghost")
+   );
+   fc.append(f1, gr, fa);
+   nodes.push(fc);
+  }
   const bar = el("div", "toolbar"), search = el("input", "grow");
   search.type = "search"; search.dataset.role = "q-search"; search.placeholder = "Filter queue by filename, preset, or category…"; search.value = S.qSearch;
   bar.append(search, el("span", "pill num", `${items.length} total`));
@@ -466,7 +502,8 @@
   };
   search.addEventListener("input", () => { S.qSearch = search.value; draw(); });
   draw();
-  $("view-root").replaceChildren(bar, host);
+  nodes.push(bar, host);
+  $("view-root").replaceChildren(...nodes);
   if (wasFocused) { search.focus(); if (selPos != null) search.setSelectionRange(selPos, selPos); }
  }
  function renderPresets(d) {
@@ -582,6 +619,91 @@
    return tr;
   })) : el("div", "empty-state", "No autorules defined yet.");
   $("view-root").replaceChildren(ac, ref, list);
+ }
+ function renderRss(d) {
+  const items = d.items || [], presets = d.presets || [];
+  const addB = btn(S.rssAddOpen ? "Hide Form" : "Add Feed", () => { S.rssAddOpen = !S.rssAddOpen; renderRss(d); }, "btn sm primary");
+  const chkB = btn(d.running ? "Checking…" : "Check Feeds Now", async () => {
+   const res = await req("/api/rss/check", {});
+   toast(res.message || (res.started ? "RSS poll started in background" : "RSS check skipped"), res.started ? "ok" : "info");
+   await refresh();
+  }, "btn sm");
+  chkB.disabled = Boolean(d.running);
+  $("view-actions").replaceChildren(addB, chkB, btn("Refresh", refresh, "btn sm ghost"));
+  const nodes = [];
+  if (!d.rss_chat_configured || d.running) {
+   const strip = el("div", "health-strip");
+   if (!d.rss_chat_configured) strip.append(el("span", "pill warn", "RSS_CHAT not configured — automatic/manual polls require RSS_CHAT"));
+   if (d.running) strip.append(el("span", "pill info", "Manual RSS poll currently running…"));
+   nodes.push(strip);
+  }
+  if (S.rssAddOpen) {
+   const fc = el("section", "card spacer-bot");
+   fc.append(el("div", "card-label", "Subscribe New RSS Feed"));
+   const g1 = el("div", "form-grid");
+   const tIn = el("input"); tIn.type = "text"; tIn.placeholder = "e.g. SubPlease_1080p";
+   const uIn = el("input"); uIn.type = "url"; uIn.placeholder = "https://feeds.example.com/rss.xml";
+   const fT = el("div", "field"); fT.append(el("label", "", "Feed Title (unique key)"), tIn);
+   const fU = el("div", "field"); fU.append(el("label", "", "RSS Feed URL (http/https)"), uIn);
+   g1.append(fT, fU);
+   const g2 = el("div", "form-grid");
+   const pSel = el("select"); pSel.setAttribute("aria-label", "RSS feed preset");
+   pSel.add(new Option("Default preset (/l)", ""));
+   for (const p of presets) pSel.add(new Option(p, p));
+   const iIn = el("input"); iIn.type = "text"; iIn.placeholder = "Optional: 1080p|HEVC or x265";
+   const eIn = el("input"); eIn.type = "text"; eIn.placeholder = "Optional: CAM|TS";
+   const fP = el("div", "field"); fP.append(el("label", "", "Preset (optional)"), pSel);
+   const fI = el("div", "field"); fI.append(el("label", "", "Include Filter (a or b|c)"), iIn);
+   const fE = el("div", "field"); fE.append(el("label", "", "Exclude Filter (a or b|c)"), eIn);
+   g2.append(fP, fI, fE);
+   const fa = el("div", "toolbar");
+   fa.append(
+    btn("Add RSS Feed", async () => {
+     const title = tIn.value.trim(), url = uIn.value.trim();
+     if (!title || !url) { toast("Title and RSS URL are required.", "err"); return; }
+     const payload = { title, url };
+     if (pSel.value) payload.preset = pSel.value;
+     if (iIn.value.trim()) payload.inf = iIn.value.trim();
+     if (eIn.value.trim()) payload.exf = eIn.value.trim();
+     await req("/api/rss/add", payload);
+     S.rssAddOpen = false;
+     toast(`Subscribed "${title}"`, "ok");
+     await refresh();
+    }, "btn primary"),
+    btn("Cancel", () => { S.rssAddOpen = false; renderRss(d); }, "btn ghost")
+   );
+   fc.append(g1, g2, fa);
+   nodes.push(fc);
+  }
+  if (!items.length) {
+   nodes.push(el("div", "empty-state", "No RSS feeds configured yet. Click \"Add Feed\" to subscribe."));
+  } else {
+   nodes.push(makeTable(["Feed", "Status", "Routing & Filters", "Last Entry", "Actions"], items.map((it) => {
+    const tr = el("tr"), fd = el("td", "cell-name"), st = el("td"), rt = el("td"), le = el("td", "cell-name"), act = el("td"), bx = el("div", "cell-actions");
+    fd.append(el("div", "", it.title), el("div", "kpi-meta mono", it.link));
+    st.append(el("span", "pill " + (it.paused ? "warn" : "ok"), it.paused ? "Paused" : "Active"));
+    rt.append(el("div", "mono", it.command || "/l"));
+    const fl = el("div", "cell-sub");
+    if (it.preset) fl.append(el("span", "pill info", it.preset));
+    if (it.inf) fl.append(el("span", "pill ok", `+ ${it.inf}`));
+    if (it.exf) fl.append(el("span", "pill warn", `- ${it.exf}`));
+    if (fl.childElementCount) rt.append(fl);
+    le.append(el("div", "", it.last_title || "—"));
+    if (it.last_feed) le.append(el("div", "kpi-meta mono", it.last_feed));
+    bx.append(
+     btn(it.paused ? "Resume" : "Pause", () => mutate("/api/rss/toggle", { title: it.title }, it.paused ? `Resumed ${it.title}` : `Paused ${it.title}`), it.paused ? "btn xs primary" : "btn xs"),
+     btn("Delete", async () => {
+      if (await confirmDialog({ title: `Delete RSS feed "${it.title}"?`, body: it.link, confirmText: "Delete", danger: true })) {
+       await mutate("/api/rss/delete", { title: it.title, confirm: true }, `Deleted ${it.title}`);
+      }
+     }, "btn xs danger")
+    );
+    act.append(bx);
+    tr.append(fd, st, rt, le, act);
+    return tr;
+   })));
+  }
+  $("view-root").replaceChildren(...nodes);
  }
  function exportCsv(items) {
   const cols = ["name", "preset", "codec", "category", "input_bytes", "output_bytes", "saved_pct", "ssim", "encode_seconds", "media_seconds", "remuxed", "fallback", "timestamp"];
@@ -699,6 +821,7 @@
   await refresh();
  }
  function renderOps(d) {
+  if (Array.isArray(d.logs)) S.liveLogs = d.logs.slice(-250);
   $("view-actions").replaceChildren(
    btn("Download .json.gz Backup", downloadBackup, "btn sm primary"),
    btn("Run Safe Cleanup", async () => {
@@ -709,38 +832,67 @@
   );
   const kpi = el("section", "kpi-grid");
   kpi.append(
-   kpiCard("Bot Uptime", fmtDur(d.uptime_seconds), `DB: ${d.db_mode || "Local"}`),
+   kpiCard("Bot Uptime", fmtDur(d.uptime_seconds), `DB: ${d.db_mode || "Local"} · Stream: ${S.sseLive ? "SSE Live" : "Polling"}`),
    kpiCard("Error Ring", String(d.error_count || 0), `Quarantine held: ${d.quarantine_count || 0}`),
    kpiCard("Active Preset", d.active_preset?.name || "Custom", d.active_preset?.summary || "—"),
    kpiCard("Last Backup", d.last_backup_at ? fmtTime(d.last_backup_at) : "None yet", d.last_cleanup_at ? `Cleanup: ${fmtTime(d.last_cleanup_at)}` : "No cleanup run")
   );
-  const errs = d.errors || [], hd = el("div", "section-head");
-  const clr = btn("Clear Error Ring", async () => {
-   if (await confirmDialog({ title: "Clear error ring?", body: "Clear all in-memory warning/error entries?", confirmText: "Clear", danger: true })) {
-    await mutate("/api/ops/clear_errors", {}, "Error ring cleared");
-   }
-  }, "btn sm danger");
-  clr.disabled = !errs.length;
-  hd.append(el("h2", "", `Recent Warnings & Errors (${errs.length})`), clr);
+  const hd = el("div", "section-head");
+  const acts = el("div", "cell-actions");
+  acts.append(
+   btn("Clear Live Logs", async () => {
+    if (await confirmDialog({ title: "Clear live log ring?", body: "Clear all in-memory INFO/WARN/ERROR log entries?", confirmText: "Clear logs", danger: true })) {
+     S.liveLogs = [];
+     await mutate("/api/ops/clear_logs", {}, "Live log ring cleared");
+    }
+   }, "btn sm ghost"),
+   btn("Clear Error Ring", async () => {
+    if (await confirmDialog({ title: "Clear error ring?", body: "Clear all warning/error entries from the error ring?", confirmText: "Clear errors", danger: true })) {
+     await mutate("/api/ops/clear_errors", {}, "Error ring cleared");
+    }
+   }, "btn sm danger")
+  );
+  hd.append(el("h2", "", `Live Bot Log Tail (${S.liveLogs.length})`), acts);
+
   const bar = el("div", "toolbar"), sr = el("input", "grow");
-  sr.type = "search"; sr.placeholder = "Filter logs by level, logger, or message…"; sr.value = S.opsSearch;
-  bar.append(sr);
+  sr.type = "search"; sr.placeholder = "Filter logs by logger or message…"; sr.value = S.opsSearch;
+  const lvlSel = el("select"); lvlSel.setAttribute("aria-label", "Log level filter");
+  for (const lv of ["ALL", "INFO", "WARN", "ERROR"]) {
+   const o = new Option(`Level: ${lv}`, lv); o.selected = S.opsLevel === lv; lvlSel.add(o);
+  }
+  const autoLbl = el("label", "toggle-lbl"), autoCb = el("input");
+  autoCb.type = "checkbox"; autoCb.checked = S.opsAutoScroll;
+  autoCb.addEventListener("change", () => { S.opsAutoScroll = autoCb.checked; });
+  autoLbl.append(autoCb, el("span", "", "Auto-scroll"));
+  bar.append(sr, lvlSel, autoLbl);
+
   const host = el("div");
   const draw = () => {
-   const q = S.opsSearch.trim().toLowerCase();
-   const rows = errs.filter((r) => !q || `${r.level} ${r.logger} ${r.message}`.toLowerCase().includes(q));
-   if (!rows.length) { host.replaceChildren(el("div", "empty-state", errs.length ? "No log entries match your filter." : "Clean slate — 0 warnings or errors captured.")); return; }
+   const q = S.opsSearch.trim().toLowerCase(), lv = S.opsLevel;
+   const src = S.liveLogs.length ? S.liveLogs : (d.errors || []);
+   const rows = src.filter((r) => {
+    const rl = String(r.level || "INFO").toUpperCase();
+    if (lv === "WARN" && rl !== "WARNING") return false;
+    if (lv === "ERROR" && rl !== "ERROR" && rl !== "CRITICAL") return false;
+    if (lv === "INFO" && rl !== "INFO") return false;
+    return !q || `${rl} ${r.logger} ${r.message}`.toLowerCase().includes(q);
+   });
+   if (!rows.length) { host.replaceChildren(el("div", "empty-state", src.length ? "No log entries match your filter." : "No log events captured yet.")); return; }
    const list = el("div", "log-list");
    for (const rec of rows) {
     const row = el("div", "log-row"), meta = el("div", "log-meta");
-    const lv = String(rec.level || "WARNING").toUpperCase();
-    meta.append(el("span", "pill " + (lv === "ERROR" || lv === "CRITICAL" ? "crit" : "warn"), lv), el("span", "mono", rec.logger || "bot"), el("span", "num", fmtTime(rec.ts)));
+    const rl = String(rec.level || "INFO").toUpperCase();
+    const cls = rl === "ERROR" || rl === "CRITICAL" ? "crit" : rl === "WARNING" ? "warn" : "info";
+    meta.append(el("span", "pill " + cls, rl), el("span", "mono", rec.logger || "bot"), el("span", "num", fmtTime(rec.ts)));
     row.append(meta, el("div", "log-msg", rec.message || ""));
     list.append(row);
    }
    host.replaceChildren(list);
+   if (S.opsAutoScroll) list.scrollTop = list.scrollHeight;
   };
+  S.opsLogDraw = draw;
   sr.addEventListener("input", () => { S.opsSearch = sr.value; draw(); });
+  lvlSel.addEventListener("change", () => { S.opsLevel = lvlSel.value; draw(); });
   draw();
   $("view-root").replaceChildren(kpi, hd, bar, host);
  }
@@ -847,20 +999,73 @@
   $("view-root").replaceChildren(tabs, bar, profHost, fHost, uHost);
  }
  // Polling & Lifecycle
- const RENDERERS = { overview: renderOverview, queue: renderQueue, presets: renderPresets, autorules: renderAutorules, history: renderHistory, quarantine: renderQuarantine, ops: renderOps, settings: renderSettings };
+ const RENDERERS = { overview: renderOverview, queue: renderQueue, presets: renderPresets, autorules: renderAutorules, rss: renderRss, history: renderHistory, quarantine: renderQuarantine, ops: renderOps, settings: renderSettings };
  const endpoint = () => {
   if (S.view !== "history") return "/api/" + S.view;
   const p = new URLSearchParams({ page: String(S.hist.page), sort: S.hist.sort });
   for (const k of ["q", "preset", "codec", "category"]) if (S.hist[k].trim()) p.set(k, S.hist[k].trim());
   return "/api/history?" + p.toString();
  };
+ // SSE Real-Time Stream + Fallback Polling
+ function closeSSE() {
+  clearTimeout(S.sseRetryTimer); S.sseRetryTimer = null;
+  if (S.es) { S.es.close(); S.es = null; }
+  S.sseLive = false;
+ }
+ function connectSSE() {
+  if (typeof EventSource === "undefined" || document.hidden || !S.pollMs || S.es) return;
+  try {
+   const es = new EventSource("/api/stream");
+   S.es = es;
+   es.addEventListener("open", () => {
+    S.sseLive = true;
+    S.backoffMs = S.pollMs || 5000;
+    clearTimeout(S.timer); S.timer = null;
+   });
+   es.addEventListener("overview", (ev) => {
+    try {
+     const ov = JSON.parse(ev.data);
+     S.sseLive = true;
+     if (S.view === "overview") renderOverview(ov);
+     else updateChrome(ov);
+    } catch (_) {}
+   });
+   es.addEventListener("logs", (ev) => {
+    try {
+     const msg = JSON.parse(ev.data);
+     const entries = Array.isArray(msg.entries) ? msg.entries : [];
+     if (msg.reset) S.liveLogs = entries.slice(-250);
+     else if (entries.length) {
+      S.liveLogs.push(...entries);
+      if (S.liveLogs.length > 250) S.liveLogs.splice(0, S.liveLogs.length - 250);
+     }
+     if (S.view === "ops" && typeof S.opsLogDraw === "function") S.opsLogDraw();
+    } catch (_) {}
+   });
+   es.addEventListener("error", () => {
+    closeSSE();
+    schedulePoll();
+    if (!document.hidden && S.pollMs) {
+     S.backoffMs = Math.min(Math.max(S.backoffMs * 2, 5000), 60000);
+     S.sseRetryTimer = setTimeout(connectSSE, S.backoffMs);
+    }
+   });
+  } catch (_) {
+   closeSSE();
+  }
+ }
  function schedulePoll() {
   clearTimeout(S.timer); S.timer = null;
-  if (!document.hidden && S.pollMs && (S.view === "overview" || S.view === "queue")) S.timer = setTimeout(refresh, S.backoffMs);
+  if (!S.pollMs) { closeSSE(); return; }
+  if (!document.hidden && !S.es) connectSSE();
+  if (!document.hidden && S.pollMs && ((S.view === "overview" && !S.sseLive) || S.view === "queue")) {
+   S.timer = setTimeout(refresh, S.backoffMs);
+  }
  }
  async function refresh() {
   clearTimeout(S.timer); S.timer = null;
   const id = ++S.seq, view = S.view;
+  if (view !== "ops") S.opsLogDraw = null;
   try {
    const [data, ov] = await Promise.all([req(endpoint()), view === "overview" ? Promise.resolve(null) : req("/api/overview").catch(() => null)]);
    if (S.seq !== id) return;
@@ -876,8 +1081,11 @@
  }
  document.addEventListener("visibilitychange", () => {
   clearTimeout(S.timer); S.timer = null;
-  if (!document.hidden && (S.view === "overview" || S.view === "queue")) refresh();
+  if (document.hidden) { closeSSE(); return; }
+  connectSSE();
+  if (S.view === "overview" || S.view === "queue" || S.view === "ops") refresh();
  });
  syncNav();
+ connectSSE();
  refresh();
 })();

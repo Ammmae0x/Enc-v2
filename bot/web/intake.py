@@ -1,0 +1,453 @@
+"""SSRF-safe URL validation, direct URL queue enqueue, and full RSS manager for the web dashboard."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import ipaddress
+import posixpath
+import secrets
+import shlex
+import socket
+import time
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+from aiohttp import web
+
+from bot import LOGS, queue_lock, rss_dict_lock
+from bot.config import _bot, conf
+from bot.utils import bot_utils, db_utils, os_utils, preset_utils, rss_utils
+from bot.utils.queue_utils import bump_queue_version
+
+from .ops import APIError
+
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_BLOCKED_HOSTS = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "ip6-localhost",
+        "ip6-loopback",
+        "metadata",
+        "metadata.google.internal",
+        "metadata.goog",
+        "instance-data",
+        "0.0.0.0",
+    }
+)
+_BLOCKED_SUFFIXES = (
+    ".localhost",
+    ".local",
+    ".internal",
+    ".home.arpa",
+    ".lan",
+)
+_ALLOWED_RSS_COMMANDS = frozenset({"/l", "/leech", "/ql", "/qbleech"})
+
+_rss_check_task: asyncio.Task[Any] | None = None
+
+
+def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        if _is_forbidden_ip(ip_obj.ipv4_mapped):
+            return True
+    if (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    ):
+        return True
+    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NET:
+        return True
+    return False
+
+
+def validate_public_http_url(raw_url: Any) -> str:
+    """Validate an HTTP/HTTPS URL and reject loopback, link-local, RFC1918, and private hosts (SSRF guard)."""
+    if not isinstance(raw_url, str):
+        raise APIError("URL must be a string", 400)
+    url = raw_url.strip()
+    if not url or len(url) > 2048:
+        raise APIError("A valid HTTP/HTTPS URL is required", 400)
+    if any(ch.isspace() or ord(ch) < 32 for ch in url):
+        raise APIError("URL must not contain whitespace or control characters", 400)
+
+    try:
+        parsed = urlsplit(url)
+        _ = parsed.port
+    except ValueError:
+        raise APIError("Malformed URL or invalid port", 400) from None
+
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise APIError("Only http:// and https:// URLs are allowed", 400)
+
+    raw_host = parsed.hostname
+    if not raw_host:
+        raise APIError("URL must include a hostname", 400)
+    host = raw_host.strip().lower().rstrip(".")
+    if not host:
+        raise APIError("URL must include a hostname", 400)
+
+    if host in _BLOCKED_HOSTS or any(host.endswith(sfx) for sfx in _BLOCKED_SUFFIXES):
+        raise APIError("Private, local, or metadata hostnames are not allowed", 400)
+
+    # Reject IPv4/IPv6 literals in private/loopback/link-local/CGNAT ranges
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        if _is_forbidden_ip(ip_obj):
+            raise APIError("Private, loopback, or link-local IP addresses are not allowed", 400)
+        return url
+
+    # Catch decimal/hex/octal/shorthand IPv4 literals (e.g. 2130706433, 0x7f000001, 127.1, 0177.0.0.1)
+    try:
+        packed = socket.inet_aton(host)
+    except OSError:
+        packed = None
+    if packed is not None:
+        ip4 = ipaddress.IPv4Address(packed)
+        if _is_forbidden_ip(ip4):
+            raise APIError("Private, loopback, or link-local IP addresses are not allowed", 400)
+        return url
+
+    # Require a dotted public hostname so bare internal service names (e.g. redis, mongo) are rejected
+    if "." not in host:
+        raise APIError("URL hostname must be a public domain or public IP", 400)
+
+    return url
+
+
+def _primary_owner_id() -> int:
+    raw = str(getattr(conf, "OWNER", "") or "").split()
+    if raw:
+        try:
+            return int(raw[0])
+        except ValueError:
+            pass
+    return 0
+
+
+def _sanitize_optional_rename(raw_rename: Any) -> str | None:
+    if raw_rename is None:
+        return None
+    if not isinstance(raw_rename, str):
+        raise APIError("Rename must be a string", 400)
+    trimmed = raw_rename.strip()
+    if not trimmed:
+        return None
+    if (
+        "/" in trimmed
+        or "\\" in trimmed
+        or ".." in trimmed
+        or "\x00" in trimmed
+        or any(ord(ch) < 32 for ch in trimmed)
+    ):
+        raise APIError("Invalid filename: path separators and traversal are not allowed", 400)
+    clean = os_utils.sanitize_filename(trimmed, default="")
+    if not clean or len(clean) > 200:
+        raise APIError("Invalid filename", 400)
+    return clean
+
+
+def _derive_url_filename(url: str) -> str:
+    path = unquote(urlsplit(url).path or "")
+    leaf = posixpath.basename(path).strip()
+    clean = os_utils.sanitize_filename(leaf, default="")
+    if clean and "." in clean and len(clean) <= 200:
+        return clean
+    if clean and len(clean) <= 180:
+        return f"{clean}.mkv"
+    return f"direct_{secrets.token_hex(4)}.mkv"
+
+
+async def enqueue_direct_url(
+    data: dict[str, Any],
+    *,
+    identity_fn,
+    save_fn,
+) -> dict[str, Any]:
+    """Validate and enqueue a direct HTTP(S) media URL into `_bot.queue` and `_bot.queue_meta`."""
+    clean_url = validate_public_http_url(data.get("url"))
+
+    raw_preset = data.get("preset")
+    if raw_preset is not None and not isinstance(raw_preset, str):
+        raise APIError("Preset must be a string", 400)
+    resolved_preset = ""
+    wanted_preset = (raw_preset or "").strip()
+    if wanted_preset:
+        available = preset_utils.load_presets()
+        low = wanted_preset.lower()
+        if low not in available:
+            raise APIError(f"Unknown preset {wanted_preset!r}", 400)
+        resolved_preset = low
+
+    force_name = _sanitize_optional_rename(data.get("rename"))
+    name = force_name or _derive_url_filename(clean_url)
+    owner_id = _primary_owner_id()
+    qid = (owner_id, f"web_{int(time.time() * 1000)}_{secrets.token_hex(3)}")
+
+    entry = [
+        name,
+        (owner_id, None),
+        (
+            bot_utils.get_v(),
+            bot_utils.get_f(),
+            ("aria2", "None"),
+            force_name,
+            (True, clean_url),
+        ),
+    ]
+
+    meta: dict[str, Any] = {
+        "source": "web",
+        "priority": 1,
+        "source_chat_id": owner_id,
+    }
+    if resolved_preset:
+        meta["preset"] = resolved_preset
+
+    async with queue_lock:
+        if force_name is None:
+            existing_names = {
+                item[0] for item in _bot.queue.values() if isinstance(item, (list, tuple)) and item
+            }
+            if name in existing_names:
+                stem, ext = posixpath.splitext(name)
+                name = f"{stem}_{secrets.token_hex(2)}{ext}"
+                entry[0] = name
+        _bot.queue[qid] = entry
+        _bot.queue_meta[qid] = meta
+        bump_queue_version()
+
+    if not await save_fn():
+        raise web.HTTPServiceUnavailable()
+
+    return {
+        "ok": True,
+        "id": identity_fn(qid),
+        "revision": _bot.queue_version,
+        "name": name,
+        "preset": resolved_preset or None,
+    }
+
+
+def _parse_filter_expr(raw: Any) -> list[list[str]]:
+    if raw is None:
+        return []
+    if not isinstance(raw, str):
+        raise APIError("Filter expression must be a string", 400)
+    text = raw.strip()
+    if not text or text.casefold() in ("off", "disable"):
+        return []
+    groups: list[list[str]] = []
+    for chunk in text.split("|"):
+        alts = [part.strip() for part in chunk.split(" or ") if part.strip()]
+        if alts:
+            groups.append(alts)
+    return groups
+
+
+def _format_filter_expr(groups: Any) -> str:
+    if not isinstance(groups, list) or not groups:
+        return ""
+    parts = []
+    for grp in groups:
+        if isinstance(grp, list) and grp:
+            parts.append(" or ".join(str(x) for x in grp))
+    return " | ".join(parts)
+
+
+def _extract_command_preset(cmd: str) -> str | None:
+    try:
+        tokens = shlex.split(cmd or "")
+    except ValueError:
+        tokens = (cmd or "").split()
+    for idx, tok in enumerate(tokens):
+        if tok == "-pre" and idx + 1 < len(tokens):
+            return tokens[idx + 1].strip() or None
+        if tok.startswith("-pre="):
+            return tok.split("=", 1)[1].strip() or None
+    return None
+
+
+def _serialize_rss_feed(title: str, data: dict[str, Any]) -> dict[str, Any]:
+    cmd = str(data.get("command") or "/l")
+    return {
+        "title": title,
+        "link": str(data.get("link") or ""),
+        "last_feed": str(data.get("last_feed") or ""),
+        "last_title": str(data.get("last_title") or ""),
+        "command": cmd,
+        "preset": _extract_command_preset(cmd),
+        "direct": bool(data.get("direct", True)),
+        "paused": bool(data.get("paused", False)),
+        "inf": _format_filter_expr(data.get("inf")),
+        "exf": _format_filter_expr(data.get("exf")),
+        "chat": list(data.get("chat") or [None]),
+    }
+
+
+async def rss_snapshot() -> dict[str, Any]:
+    async with rss_dict_lock:
+        items = [
+            _serialize_rss_feed(title, dict(data or {}))
+            for title, data in (_bot.rss_dict or {}).items()
+        ]
+    rss_chat = str(getattr(conf, "RSS_CHAT", "") or "").strip()
+    return {
+        "total": len(items),
+        "running": bool(_rss_check_task is not None and not _rss_check_task.done()),
+        "rss_chat_configured": bool(rss_chat and rss_chat != "0"),
+        "presets": list(preset_utils.load_presets()),
+        "items": items,
+    }
+
+
+async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
+    global _rss_check_task
+
+    if action == "add":
+        raw_title = data.get("title")
+        if not isinstance(raw_title, str) or not raw_title.strip():
+            raise APIError("Feed title is required", 400)
+        title = raw_title.strip()
+        if len(title) > 80 or any(ord(ch) < 32 for ch in title):
+            raise APIError("Feed title must be 1-80 printable characters", 400)
+
+        clean_url = validate_public_http_url(data.get("url") or data.get("link"))
+
+        raw_cmd = data.get("command")
+        if raw_cmd is None or (isinstance(raw_cmd, str) and not raw_cmd.strip()):
+            cmd = "/l"
+        elif isinstance(raw_cmd, str):
+            cmd = raw_cmd.strip()
+            head = cmd.split(maxsplit=1)[0].lower()
+            if head not in _ALLOWED_RSS_COMMANDS:
+                raise APIError(
+                    "Command must start with /l, /leech, /ql, or /qbleech", 400
+                )
+        else:
+            raise APIError("Command must be a string", 400)
+
+        raw_preset = data.get("preset")
+        if raw_preset is not None and not isinstance(raw_preset, str):
+            raise APIError("Preset must be a string", 400)
+        wanted_pre = (raw_preset or "").strip()
+        if wanted_pre:
+            available = preset_utils.load_presets()
+            low = wanted_pre.lower()
+            if low not in available:
+                raise APIError(f"Unknown preset {wanted_pre!r}", 400)
+            if "-pre" not in cmd.split():
+                cmd = f"{cmd} -pre {low}"
+
+        inf_lists = _parse_filter_expr(data.get("inf"))
+        exf_lists = _parse_filter_expr(data.get("exf"))
+        paused = bool(data.get("paused", False))
+        direct = bool(
+            data["direct"]
+            if isinstance(data.get("direct"), bool)
+            else getattr(conf, "RSS_DIRECT", True)
+        )
+
+        entry = {
+            "link": clean_url,
+            "last_feed": "",
+            "last_title": "",
+            "chat": [None],
+            "command": cmd,
+            "direct": direct,
+            "inf": inf_lists,
+            "exf": exf_lists,
+            "paused": paused,
+        }
+
+        async with rss_dict_lock:
+            if title in _bot.rss_dict:
+                raise APIError(f"RSS feed {title!r} already exists", 409)
+            _bot.rss_dict[title] = entry
+            rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
+
+        await db_utils.save2db2(rss_snapshot_copy, "rss")
+        return {"ok": True, "title": title, "feed": _serialize_rss_feed(title, entry)}
+
+    if action == "delete":
+        if data.get("confirm") is not True:
+            raise APIError("Confirmation required", 400)
+        raw_title = data.get("title")
+        if not isinstance(raw_title, str) or not raw_title.strip():
+            raise APIError("Feed title is required", 400)
+        title = raw_title.strip()
+        async with rss_dict_lock:
+            if title not in _bot.rss_dict:
+                raise APIError(f"RSS feed {title!r} not found", 404)
+            _bot.rss_dict.pop(title, None)
+            rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
+        await db_utils.save2db2(rss_snapshot_copy, "rss")
+        return {"ok": True, "title": title}
+
+    if action == "toggle":
+        raw_title = data.get("title")
+        if not isinstance(raw_title, str) or not raw_title.strip():
+            raise APIError("Feed title is required", 400)
+        title = raw_title.strip()
+        explicit_paused = data.get("paused")
+        if explicit_paused is not None and not isinstance(explicit_paused, bool):
+            raise APIError("'paused' must be a boolean", 400)
+        async with rss_dict_lock:
+            feed = _bot.rss_dict.get(title)
+            if feed is None:
+                raise APIError(f"RSS feed {title!r} not found", 404)
+            new_paused = (
+                explicit_paused
+                if explicit_paused is not None
+                else not bool(feed.get("paused", False))
+            )
+            feed["paused"] = new_paused
+            rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
+        await db_utils.save2db2(rss_snapshot_copy, "rss")
+        return {"ok": True, "title": title, "paused": new_paused}
+
+    if action == "check":
+        if _rss_check_task is not None and not _rss_check_task.done():
+            return {
+                "ok": True,
+                "started": False,
+                "running": True,
+                "message": "RSS check is already running",
+            }
+        async with rss_dict_lock:
+            has_feeds = bool(_bot.rss_dict)
+        if not has_feeds:
+            return {
+                "ok": True,
+                "started": False,
+                "running": False,
+                "message": "No RSS feeds configured",
+            }
+        rss_chat = str(getattr(conf, "RSS_CHAT", "") or "").strip()
+        if not rss_chat or rss_chat == "0":
+            raise APIError("RSS_CHAT is not configured", 400)
+
+        async def _run_poll() -> None:
+            global _rss_check_task
+            try:
+                await rss_utils.rss_monitor()
+            except Exception as exc:
+                LOGS.warning("[WebRSS] Manual RSS poll failed: %s", exc)
+            finally:
+                _rss_check_task = None
+
+        _rss_check_task = bot_utils.track_background_task(
+            _run_poll(), name="web_rss_check"
+        )
+        return {"ok": True, "started": True, "running": True}
+
+    raise web.HTTPNotFound()

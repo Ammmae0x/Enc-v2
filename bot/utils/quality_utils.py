@@ -179,20 +179,33 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
 
 
 async def send_strip(
-    client, requester, owners, channel, path, *, caption="", spoiler=False, dm=True
+    client,
+    requester,
+    owners,
+    channel,
+    path,
+    *,
+    caption="",
+    spoiler=False,
+    dm=True,
+    as_document=False,
 ):
     try:
         from wzgram.enums import ParseMode
     except ImportError:
         from pyrogram.enums import ParseMode
 
-    options = {"caption": caption, "parse_mode": ParseMode.HTML, "has_spoiler": spoiler}
-    params = inspect.signature(client.send_photo).parameters
+    use_doc = bool(as_document and hasattr(client, "send_document"))
+    sender_fn = client.send_document if use_doc else client.send_photo
+    options = {"caption": caption, "parse_mode": ParseMode.HTML}
+    if not use_doc:
+        options["has_spoiler"] = spoiler
+    params = inspect.signature(sender_fn).parameters
     if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
         options = {k: v for k, v in options.items() if k in params}
 
     async def send(recipient):
-        await asyncio.wait_for(client.send_photo(recipient, str(path), **options), 10)
+        await asyncio.wait_for(sender_fn(recipient, str(path), **options), 10)
 
     sent = None
     if dm:
@@ -248,8 +261,22 @@ async def visual(src, out, d, info, client, requester, conf, s):
             (5, canvas.height - 29),
             f"Savings {savings:.1f}%   SSIM {info.get('ssim', '-')}",
         )
-        result = Path(tmp) / "comparison.jpg"
-        canvas.save(result, quality=82)
+        from bot.utils.os_utils import get_hd_photo_mode, prepare_hd_photo
+
+        photo_mode = str(s.get("hd_photo_mode") or get_hd_photo_mode()).strip().lower()
+        if photo_mode not in ("off", "hd", "document"):
+            photo_mode = "hd"
+        if photo_mode == "document":
+            result = Path(tmp) / "comparison.png"
+            canvas.save(result, "PNG", optimize=True)
+        else:
+            raw_result = Path(tmp) / "comparison.png"
+            canvas.save(raw_result, "PNG")
+            result = Path(tmp) / "comparison.jpg"
+            prepared = prepare_hd_photo(str(raw_result), str(result), mode=photo_mode)
+            if not prepared:
+                canvas.save(result, quality=92 if photo_mode == "hd" else 82)
+        canvas.close()
         a, b = profiles
         category = info.get("category") or "general"
         preset = info.get("preset") or "current"
@@ -286,4 +313,5 @@ async def visual(src, out, d, info, client, requester, conf, s):
             caption=caption,
             spoiler=spoiler,
             dm=delivery != "log_only",
+            as_document=(photo_mode == "document"),
         )

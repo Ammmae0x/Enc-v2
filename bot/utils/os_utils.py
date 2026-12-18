@@ -18,10 +18,11 @@ import psutil
 import pymediainfo
 
 try:
-    from PIL import Image, ImageFilter, ImageStat
+    from PIL import Image, ImageFilter, ImageOps, ImageStat
 except ImportError:
     Image = None
     ImageFilter = None
+    ImageOps = None
     ImageStat = None
 
 from bot import LOGS, ffmpeg_file, signal, version_file
@@ -1085,7 +1086,161 @@ def get_smart_thumbnail_timestamps(duration: float) -> list[float]:
     return [round(dur * p, 2) for p in (0.12, 0.26, 0.40, 0.54, 0.68, 0.82)]
 
 
-async def select_best_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duration=0):
+_LAST_THUMB_TIMESTAMPS: dict[str, float] = {}
+
+
+def _record_thumb_timestamp(output_path: str, ts: float | None) -> None:
+    if not output_path or ts is None:
+        return
+    try:
+        val = float(ts)
+        if not math.isfinite(val) or val < 0:
+            return
+    except (TypeError, ValueError):
+        return
+    key = os.path.abspath(str(output_path))
+    if len(_LAST_THUMB_TIMESTAMPS) >= 64:
+        _LAST_THUMB_TIMESTAMPS.pop(next(iter(_LAST_THUMB_TIMESTAMPS)), None)
+    _LAST_THUMB_TIMESTAMPS[key] = val
+
+
+def pop_last_thumbnail_timestamp(output_path: str | None) -> float | None:
+    if not output_path:
+        return None
+    return _LAST_THUMB_TIMESTAMPS.pop(os.path.abspath(str(output_path)), None)
+
+
+def get_hd_photo_mode() -> str:
+    try:
+        from bot.config import _bot
+
+        mode = str(getattr(_bot, "hd_photo_mode", "hd") or "hd").strip().lower()
+        return mode if mode in ("off", "hd", "document") else "hd"
+    except Exception:
+        return "hd"
+
+
+def _normalize_telegram_jpeg(
+    src_path: str,
+    dst_path: str,
+    *,
+    max_edge: int = 2560,
+    max_dim_sum: int = 10000,
+    max_aspect: float = 20.0,
+    max_bytes: int = 8 * 1024 * 1024,
+    qualities: tuple[int, ...] = (94, 90, 85),
+    subsampling: int | None = None,
+) -> str | None:
+    """Normalize an image to a Telegram-compliant JPEG with strict Pillow handle cleanup."""
+    if not src_path or not file_exists(src_path) or Image is None:
+        return None
+    import uuid
+
+    os.makedirs(os.path.dirname(os.path.abspath(dst_path)) or ".", exist_ok=True)
+    tmp_out = f"{dst_path}.{uuid.uuid4().hex[:8]}.tmp"
+    raw_img = None
+    work_img = None
+    rgb_img = None
+    resized = None
+    try:
+        raw_img = Image.open(src_path)
+        work_img = ImageOps.exif_transpose(raw_img) if ImageOps is not None else raw_img
+        rgb_img = work_img if work_img.mode == "RGB" else work_img.convert("RGB")
+        w, h = rgb_img.size
+        if w <= 0 or h <= 0:
+            return None
+        if max(w, h) / float(min(w, h)) > max_aspect:
+            return None
+
+        target = rgb_img
+        scale = 1.0
+        if max_edge > 0 and max(w, h) > max_edge:
+            scale = min(scale, max_edge / float(max(w, h)))
+        if max_dim_sum > 0 and (w + h) > max_dim_sum:
+            scale = min(scale, max_dim_sum / float(w + h))
+        if scale < 1.0:
+            new_w = max(1, int(round(w * scale)))
+            new_h = max(1, int(round(h * scale)))
+            if (new_w + new_h) > max_dim_sum:
+                ratio = max_dim_sum / float(new_w + new_h)
+                new_w = max(1, int(math.floor(new_w * ratio)))
+                new_h = max(1, int(math.floor(new_h * ratio)))
+            resampling = getattr(Image, "Resampling", Image).LANCZOS
+            resized = rgb_img.resize((new_w, new_h), resampling)
+            target = resized
+
+        save_extra = {"subsampling": subsampling} if subsampling is not None else {}
+        saved = False
+        for q in qualities:
+            target.save(tmp_out, "JPEG", quality=int(q), optimize=True, **save_extra)
+            saved = True
+            if os.path.getsize(tmp_out) <= max_bytes:
+                break
+        if saved and file_exists(tmp_out) and os.path.getsize(tmp_out) > 0:
+            os.replace(tmp_out, dst_path)
+            return dst_path
+        return None
+    except Exception:
+        return None
+    finally:
+        for handle in (resized, rgb_img, work_img, raw_img):
+            if handle is not None:
+                try:
+                    handle.close()
+                except Exception:
+                    pass
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except OSError:
+                pass
+
+
+def prepare_hd_photo(src_path: str, dst_path: str | None = None, mode: str = "hd") -> str | None:
+    """Prepare a screenshot/sheet/diff image according to `hd_photo_mode` (`hd`, `document`, `off`)."""
+    if not src_path or not file_exists(src_path):
+        return None
+    eff_mode = str(mode or "hd").strip().lower()
+    if eff_mode not in ("off", "hd", "document"):
+        eff_mode = "hd"
+    if eff_mode == "document":
+        if dst_path and os.path.abspath(dst_path) != os.path.abspath(src_path):
+            os.makedirs(os.path.dirname(os.path.abspath(dst_path)) or ".", exist_ok=True)
+            shutil.copyfile(src_path, dst_path)
+            return dst_path
+        return src_path
+
+    if dst_path is None:
+        ext = os.path.splitext(src_path)[1].lower()
+        target_path = src_path if ext in (".jpg", ".jpeg") else f"{os.path.splitext(src_path)[0]}_{eff_mode}.jpg"
+    else:
+        target_path = dst_path
+
+    if eff_mode == "off":
+        return _normalize_telegram_jpeg(
+            src_path,
+            target_path,
+            max_edge=1280,
+            max_dim_sum=10000,
+            max_aspect=20.0,
+            max_bytes=9_500_000,
+            qualities=(85, 78),
+        )
+    return _normalize_telegram_jpeg(
+        src_path,
+        target_path,
+        max_edge=2560,
+        max_dim_sum=10000,
+        max_aspect=20.0,
+        max_bytes=9_500_000,
+        qualities=(95, 90, 85),
+        subsampling=0,
+    )
+
+
+async def select_best_video_thumbnail(
+    file, output="thumb2.jpg", with_dur=False, duration=0, *, with_timestamp=False
+):
     """Extract 5-6 downscaled frames across 12%-82% of duration and keep the sharpest valid frame.
 
     Scales to <=320px inside FFmpeg before Pillow scoring (<5 MB RAM) and deletes rejected
@@ -1116,7 +1271,9 @@ async def select_best_video_thumbnail(file, output="thumb2.jpg", with_dur=False,
 
         best_path = None
         best_score = None
+        best_ts = None
         fallback_path = None
+        fallback_ts = None
         try:
             for idx, ts in enumerate(candidates):
                 cand_path = os.path.join(tmp_dir, f"cand_{idx}.jpg")
@@ -1163,7 +1320,7 @@ async def select_best_video_thumbnail(file, output="thumb2.jpg", with_dur=False,
 
                 from .frame_selection import select_frame
 
-                ok,_=await select_frame(extract,ts,dur,cand_path)
+                ok, chosen_ts = await select_frame(extract, ts, dur, cand_path)
                 if not ok:
                     continue
 
@@ -1174,18 +1331,22 @@ async def select_best_video_thumbnail(file, output="thumb2.jpg", with_dur=False,
                             s_remove(best_path)
                         best_path = cand_path
                         best_score = score
+                        best_ts = chosen_ts
                         if fallback_path and fallback_path != best_path:
                             s_remove(fallback_path)
                             fallback_path = None
+                            fallback_ts = None
                     else:
                         s_remove(cand_path)
                 else:
                     if best_path is None and fallback_path is None:
                         fallback_path = cand_path
+                        fallback_ts = chosen_ts
                     else:
                         s_remove(cand_path)
 
             chosen = best_path or fallback_path
+            winning_ts = best_ts if best_path is not None else fallback_ts
             if chosen and file_exists(chosen):
                 if out_dir:
                     os.makedirs(out_dir, exist_ok=True)
@@ -1193,18 +1354,38 @@ async def select_best_video_thumbnail(file, output="thumb2.jpg", with_dur=False,
                 if file_exists(output):
                     if os.path.getsize(output) > 200 * 1024:
                         await resize_thumbnail_file(output)
+                    _record_thumb_timestamp(output, winning_ts)
+                    if with_dur and with_timestamp:
+                        return (output, dur, winning_ts)
                     if with_dur:
                         return (output, dur)
+                    if with_timestamp:
+                        return (output, winning_ts)
                     return output
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
     except Exception as exc:
         await logger(exc)
 
-    return await get_video_thumbnail(file, output=output, with_dur=with_dur, duration=duration, force_legacy=True)
+    return await get_video_thumbnail(
+        file,
+        output=output,
+        with_dur=with_dur,
+        duration=duration,
+        force_legacy=True,
+        with_timestamp=with_timestamp,
+    )
 
 
-async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duration=0, *, force_legacy: bool = False):
+async def get_video_thumbnail(
+    file,
+    output="thumb2.jpg",
+    with_dur=False,
+    duration=0,
+    *,
+    force_legacy: bool = False,
+    with_timestamp: bool = False,
+):
     """
     Extract a representative video frame using FFmpeg, scaled to fit within
     Telegram's 320x320 bounding box while strictly preserving the aspect ratio.
@@ -1218,6 +1399,14 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duratio
             from bot.config import _bot, conf
 
             if bool(getattr(_bot, "smart_thumb", getattr(conf, "SMART_THUMB", False))):
+                if with_timestamp:
+                    return await select_best_video_thumbnail(
+                        file,
+                        output=output,
+                        with_dur=with_dur,
+                        duration=duration,
+                        with_timestamp=True,
+                    )
                 return await select_best_video_thumbnail(
                     file, output=output, with_dur=with_dur, duration=duration
                 )
@@ -1243,6 +1432,7 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duratio
 
         candidates = get_candidate_thumbnail_timestamps(dur)
         extracted_any = False
+        last_ts = None
 
         for ts in candidates:
             # Fast input seek (-ss before -i) + 30-frame representative thumbnail selection
@@ -1275,16 +1465,27 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duratio
 
             if file_exists(output):
                 extracted_any = True
+                last_ts = float(ts)
                 if not await sync_to_async(is_image_blank_or_black, output):
                     # Found a visually clear and representative frame
+                    _record_thumb_timestamp(output, last_ts)
+                    if with_dur and with_timestamp:
+                        return (output, dur, last_ts)
                     if with_dur:
                         return (output, dur)
+                    if with_timestamp:
+                        return (output, last_ts)
                     return output
 
         # If all candidates produced dark/blank frames but an image was extracted, use it
         if extracted_any and file_exists(output):
+            _record_thumb_timestamp(output, last_ts)
+            if with_dur and with_timestamp:
+                return (output, dur, last_ts)
             if with_dur:
                 return (output, dur)
+            if with_timestamp:
+                return (output, last_ts)
             return output
 
         # Fallback: simple midpoint seek without thumbnail filter
@@ -1318,8 +1519,13 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duratio
 
         if not file_exists(output):
             return None
+        _record_thumb_timestamp(output, float(fallback_ts))
+        if with_dur and with_timestamp:
+            return (output, dur, float(fallback_ts))
         if with_dur:
             return (output, dur)
+        if with_timestamp:
+            return (output, float(fallback_ts))
         return output
     except Exception as _exc:
         await logger(_exc)
@@ -1371,18 +1577,156 @@ async def resize_thumbnail_file(input_path, output_path="thumb2.jpg", max_size=3
     return input_path if file_exists(input_path) else None
 
 
-async def prepare_thumbnail(filepath, thum=None, output="thumb2.jpg", duration=0):
+async def prepare_thumbnail(
+    filepath, thum=None, output="thumb2.jpg", duration=0, *, with_timestamp=False
+):
     """
     Prepares a Telegram-compatible thumbnail (max 320x320, aspect-ratio preserved, JPEG format).
     Extracts a representative frame directly from the video file.
-    
+
     The `thum` parameter (AniList cover/poster) is retained for API compatibility
     but is explicitly ignored, ensuring the actual video is the source of truth for the thumbnail.
     """
     try:
+        if with_timestamp:
+            if duration and float(duration) > 0:
+                return await get_video_thumbnail(
+                    filepath, output=output, duration=duration, with_timestamp=True
+                )
+            return await get_video_thumbnail(
+                filepath, output=output, with_timestamp=True
+            )
         if duration and float(duration) > 0:
             return await get_video_thumbnail(filepath, output=output, duration=duration)
         return await get_video_thumbnail(filepath, output=output)
+    except Exception as _exc:
+        await logger(_exc)
+        return None
+
+
+def _probe_image_dimensions(path: str) -> tuple[int, int] | None:
+    if not path or not file_exists(path) or Image is None:
+        return None
+    img = None
+    try:
+        img = Image.open(path)
+        return int(img.width), int(img.height)
+    except Exception:
+        return None
+    finally:
+        if img is not None:
+            try:
+                img.close()
+            except Exception:
+                pass
+
+
+async def prepare_hd_video_cover(
+    filepath,
+    thum=None,
+    output="cover.jpg",
+    duration=0,
+    timestamp=None,
+):
+    """Prepare a high-resolution Telegram `video_cover` JPEG (<=2560px, <=8 MB, never upscaled).
+
+    Reuses custom `thum` when >320px; otherwise extracts a single high-res frame at `timestamp`
+    via FFmpeg (`scale='min(2560,iw)':'-2'`, `-q:v 2`) and normalizes with Pillow.
+    """
+    import uuid
+
+    try:
+        if thum and file_exists(thum):
+            dims = await sync_to_async(_probe_image_dimensions, thum)
+            if dims and max(dims) > 320:
+                normalized = await sync_to_async(
+                    _normalize_telegram_jpeg,
+                    thum,
+                    output,
+                    max_edge=2560,
+                    max_dim_sum=10000,
+                    max_aspect=20.0,
+                    max_bytes=8 * 1024 * 1024,
+                    qualities=(94, 90, 85),
+                )
+                if normalized and file_exists(normalized):
+                    return normalized
+
+        if not filepath or not file_exists(filepath):
+            return None
+
+        target_ts: float | None = None
+        if timestamp is not None:
+            try:
+                parsed = float(timestamp)
+                if math.isfinite(parsed) and parsed >= 0:
+                    target_ts = parsed
+            except (TypeError, ValueError):
+                target_ts = None
+
+        if target_ts is None:
+            try:
+                dur = float(duration or 0)
+            except (TypeError, ValueError):
+                dur = 0.0
+            if dur <= 0:
+                m_dur, _, _ = await get_video_metadata(filepath)
+                dur = float(m_dur or 0)
+                if dur <= 0:
+                    dur = float(await get_stream_duration(filepath) or 0)
+            target_ts = round(dur * 0.5, 2) if dur > 0 else 0.0
+
+        os.makedirs(os.path.dirname(os.path.abspath(output)) or ".", exist_ok=True)
+        raw_frame = f"{output}.{uuid.uuid4().hex[:8]}.raw.jpg"
+        threads = min(2, max(1, _helper_ffmpeg_threads()))
+        try:
+            await asyncio.wait_for(
+                enshell(
+                    _wrap_helper_ffmpeg_priority(
+                        [
+                            "ffmpeg",
+                            "-hide_banner",
+                            "-loglevel",
+                            "error",
+                            "-ss",
+                            str(target_ts),
+                            "-i",
+                            str(filepath),
+                            "-vf",
+                            "scale='min(2560,iw)':'-2'",
+                            "-q:v",
+                            "2",
+                            "-frames:v",
+                            "1",
+                            "-threads",
+                            str(threads),
+                            raw_frame,
+                            "-y",
+                        ]
+                    )
+                ),
+                timeout=30.0,
+            )
+            if not file_exists(raw_frame):
+                return None
+            if Image is not None:
+                normalized = await sync_to_async(
+                    _normalize_telegram_jpeg,
+                    raw_frame,
+                    output,
+                    max_edge=2560,
+                    max_dim_sum=10000,
+                    max_aspect=20.0,
+                    max_bytes=8 * 1024 * 1024,
+                    qualities=(94, 90, 85),
+                )
+                return normalized if (normalized and file_exists(normalized)) else None
+            os.replace(raw_frame, output)
+            return output if file_exists(output) else None
+        except TimeoutError:
+            return None
+        finally:
+            s_remove(raw_frame)
     except Exception as _exc:
         await logger(_exc)
         return None

@@ -1,0 +1,842 @@
+"""FFmpeg command/template sanitization, cgroup & low-memory tuning, progress injection, and nice/ionice wrappers."""
+
+from __future__ import annotations
+
+import math
+import re
+import shlex
+from typing import Any
+
+
+def _has_unquoted_shell_ops(cmd_str: str) -> bool:
+    """Return True if `cmd_str` contains unquoted shell pipeline/redirection operators."""
+    text = str(cmd_str or "")
+    quote: str | None = None
+    escaped = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote:
+            if quote == "'" and ch == "'":
+                quote = None
+            elif quote == '"':
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    quote = None
+            i += 1
+            continue
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if ch == "\\":
+            escaped = True
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if ch in ("|", ";", ">"):
+            return True
+        if text[i : i + 2] in ("&&", "||"):
+            return True
+        i += 1
+    if quote is not None:
+        return any(op in text for op in ("|", ";", "&&", "||", ">"))
+    return False
+
+
+
+def _cmd_tokens(cmd: Any) -> list[str]:
+    if isinstance(cmd, (list, tuple)):
+        return [str(x) for x in cmd]
+    cleaned = sanitize_ffmpeg_template(cmd)
+    try:
+        return shlex.split(cleaned, posix=True)
+    except ValueError:
+        return cleaned.split()
+
+_FFMPEG_STANDALONE_FLAGS = frozenset({
+    "-y", "-n", "-nostats", "-stats", "-hide_banner", "-nostdin", "-stdin",
+    "-an", "-sn", "-dn", "-vn", "-mn",
+    "-re", "-shortest", "-copyts", "-start_at_zero", "-copytb",
+    "-bitexact", "-noautorotate", "-autorotate", "-accurate_seek", "-noaccurate_seek",
+    "-fix_sub_duration", "-ignore_unknown", "-copy_unknown",
+    "-benchmark", "-benchmark_all", "-report", "-dump", "-hex", "-xerror",
+    "-intra", "-sameq", "-same_quant", "-deinterlace", "-psnr", "-vstats", "-qphist",
+    "-fastfirstpass",
+})
+
+_FFMPEG_VALUE_FLAGS = frozenset({
+    "-i", "-f", "-c", "-codec", "-vcodec", "-acodec", "-scodec", "-dcodec",
+    "-map", "-map_metadata", "-map_chapters", "-map_channel",
+    "-vf", "-af", "-lavfi", "-filter_complex", "-filter_complex_script", "-filter_script",
+    "-ss", "-t", "-to", "-sseof", "-itsoffset", "-itsscale",
+    "-crf", "-cq", "-qp", "-global_quality", "-q", "-qscale",
+    "-b", "-ab", "-vb", "-maxrate", "-minrate", "-bufsize", "-bitrate",
+    "-preset", "-tune", "-profile", "-level", "-pix_fmt",
+    "-threads", "-filter_threads", "-filter_complex_threads",
+    "-x264-params", "-x265-params", "-svtav1-params", "-aom-params", "-vpx-params",
+    "-movflags", "-metadata", "-disposition", "-tag", "-vtag", "-atag", "-stag",
+    "-aspect", "-s", "-r", "-ar", "-ac", "-channel_layout", "-channels",
+    "-g", "-keyint_min", "-sc_threshold", "-bf", "-b_strategy", "-refs",
+    "-rc", "-rc-lookahead", "-lookahead", "-aq-mode", "-aq-strength",
+    "-spatial-aq", "-temporal-aq", "-b_ref_mode", "-low_power",
+    "-hwaccel", "-hwaccel_device", "-hwaccel_output_format",
+    "-vaapi_device", "-init_hw_device", "-filter_hw_device",
+    "-color_primaries", "-color_trc", "-colorspace", "-color_range", "-chroma_sample_location",
+    "-pass", "-passlogfile", "-fs", "-max_muxing_queue_size",
+    "-muxdelay", "-muxpreload", "-avoid_negative_ts", "-fflags", "-flags",
+    "-err_detect", "-strict", "-vsync", "-fps_mode", "-async",
+    "-vframes", "-aframes", "-dframes", "-frames",
+    "-progress", "-loglevel", "-v", "-stream_loop", "-analyzeduration", "-probesize",
+    "-thread_queue_size", "-rtbufsize", "-reconnect", "-reconnect_streamed", "-reconnect_delay_max",
+    "-sws_flags", "-program", "-streamid", "-target", "-shortest_buf_duration",
+    "-enc_time_base", "-muxrate", "-preload", "-max_interleave_delta", "-bsf",
+    "-slang", "-alang", "-vlang", "-vpre", "-apre", "-spre", "-fpre", "-pre",
+})
+
+_FFMPEG_VALUE_FLAG_PREFIXES = (
+    "-c:", "-codec:", "-b:", "-q:", "-qscale:", "-filter:", "-filter_script:",
+    "-vf:", "-af:", "-frames:", "-metadata:", "-disposition:", "-tag:",
+    "-preset:", "-profile:", "-level:", "-tune:", "-bufsize:", "-maxrate:", "-minrate:",
+    "-rc:", "-bsf:", "-f:", "-streamid:", "-itsscale:", "-pass:", "-passlogfile:",
+)
+
+
+def _find_ffmpeg_output_pos(tokens: list[str]) -> int:
+    """Return insertion index right before FFmpeg's output path token via forward option-pairing scan."""
+    n = len(tokens)
+    if n == 0:
+        return 0
+    ff_idx = _find_ffmpeg_token_index(tokens)
+    start = (ff_idx + 1) if ff_idx is not None else 0
+
+    last_in_end = start
+    for idx in range(start, n):
+        if str(tokens[idx]).lower() == "-i" and idx + 1 < n:
+            last_in_end = idx + 2
+
+    i = start
+    while i < n:
+        tok = str(tokens[i])
+        low = tok.lower()
+        if tok == "--":
+            return min(n, i + 1)
+        if not tok.startswith("-") or tok == "-":
+            if i >= last_in_end:
+                return i
+            i += 1
+            continue
+        if low in _FFMPEG_STANDALONE_FLAGS:
+            i += 1
+            continue
+        if low in _FFMPEG_VALUE_FLAGS or low.startswith(_FFMPEG_VALUE_FLAG_PREFIXES):
+            i += 2 if i + 1 < n else 1
+            continue
+        if "=" in tok:
+            i += 1
+            continue
+        nxt = str(tokens[i + 1]) if i + 1 < n else None
+        if nxt is None or (nxt.startswith("-") and nxt != "-"):
+            i += 1
+            continue
+        if all(str(tokens[k]).lower() in _FFMPEG_STANDALONE_FLAGS for k in range(i + 2, n)):
+            i += 1
+            continue
+        i += 2
+
+    return n
+
+
+def _collapse_unquoted_newlines(text: str) -> str:
+    """Replace raw newlines outside single/double quotes with single spaces."""
+    if "\n" not in text and "\r" not in text:
+        return text
+    out: list[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            out.append(ch)
+            i += 1
+        elif in_double:
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i : i + 2])
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            out.append(ch)
+            i += 1
+        else:
+            if ch == "\\" and i + 1 < n and text[i + 1] not in ("\r", "\n"):
+                out.append(text[i : i + 2])
+                i += 2
+                continue
+            if ch == "'":
+                in_single = True
+                out.append(ch)
+                i += 1
+            elif ch == '"':
+                in_double = True
+                out.append(ch)
+                i += 1
+            elif ch in ("\r", "\n"):
+                while i < n and text[i] in ("\r", "\n", " ", "\t"):
+                    i += 1
+                if out and out[-1] not in (" ", "\t"):
+                    out.append(" ")
+            else:
+                out.append(ch)
+                i += 1
+    if in_single or in_double:
+        return re.sub(r"[ \t]*\r?\n+[ \t]*", " ", text)
+    return "".join(out)
+
+
+def sanitize_ffmpeg_template(raw: Any) -> str:
+    """Strip Markdown code fences/backticks and normalize multi-line shell continuations in FFmpeg templates."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    # Strip outer triple-backtick code fences (single-line or multi-line, optional language tag)
+    if text.startswith("```") and text.endswith("```") and len(text) >= 6:
+        inner = text[3:-3]
+        # Strip optional language tag on first line (e.g. ```bash\nffmpeg ... or ```sh ffmpeg ...)
+        m_lang = re.match(r"^[a-zA-Z0-9_+-]+(?:\r?\n|\s+(?=ffmpeg\b|nice\b|ionice\b|taskset\b|env\b|nohup\b))", inner, flags=re.IGNORECASE)
+        if m_lang:
+            inner = inner[m_lang.end():]
+        text = inner.strip()
+    # Strip any remaining symmetric leading/trailing backticks (`ffmpeg ...`)
+    while len(text) >= 2 and text.startswith("`") and text.endswith("`"):
+        text = text[1:-1].strip()
+    # Collapse POSIX shell line continuations (`\` + optional trailing spaces + newline + indent)
+    text = re.sub(r"[ \t]*(?<!\\)\\[ \t]*\r?\n[ \t]*", " ", text)
+    # Normalize any remaining raw newlines outside quotes into spaces
+    text = _collapse_unquoted_newlines(text)
+    return text.strip()
+
+
+_FFMPEG_WRAPPERS = frozenset({"env", "nice", "ionice", "chrt", "taskset", "nohup", "stdbuf"})
+_FFMPEG_WRAPPER_FLAGS_WITH_VAL: dict[str, frozenset[str]] = {
+    "env": frozenset({"-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-a", "--argv0"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "ionice": frozenset({"-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"}),
+    "chrt": frozenset({"-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline", "-p", "--pid"}),
+    "stdbuf": frozenset({"-i", "--input", "-o", "--output", "-e", "--error"}),
+}
+
+
+def _find_ffmpeg_token_index(tokens: list[str]) -> int | None:
+    """Locate the ffmpeg executable index even when prefixed by wrappers (nice, ionice, taskset, env, nohup, chrt, stdbuf)."""
+    n = len(tokens)
+    i = 0
+    while i < n:
+        tok = str(tokens[i])
+        base = tok.replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if base in ("ffmpeg", "ffmpeg.exe"):
+            return i
+        if base not in _FFMPEG_WRAPPERS:
+            if "=" in tok and not tok.startswith("-"):
+                i += 1
+                continue
+            return None
+
+        i += 1
+        if base == "nohup":
+            if i < n and str(tokens[i]) == "--":
+                i += 1
+            continue
+
+        if base == "taskset":
+            saw_mask_flag = False
+            while i < n:
+                t = str(tokens[i])
+                if t == "--":
+                    i += 1
+                    break
+                if t.startswith("--cpu-list="):
+                    saw_mask_flag = True
+                    i += 1
+                    continue
+                if t.startswith("-"):
+                    i += 1
+                    continue
+                break
+            if not saw_mask_flag and i < n:
+                nxt_base = str(tokens[i]).replace("\\", "/").rsplit("/", 1)[-1].lower()
+                if nxt_base not in ("ffmpeg", "ffmpeg.exe") and nxt_base not in _FFMPEG_WRAPPERS:
+                    i += 1
+            continue
+
+        val_flags = _FFMPEG_WRAPPER_FLAGS_WITH_VAL.get(base, frozenset())
+        while i < n:
+            t = str(tokens[i])
+            if t == "--":
+                i += 1
+                break
+            if t in val_flags:
+                i += 2
+                continue
+            if t.startswith("-"):
+                i += 1
+                continue
+            if base == "env" and "=" in t:
+                i += 1
+                continue
+            break
+        if base == "chrt" and i < n and re.fullmatch(r"-?\d+", str(tokens[i])):
+            i += 1
+
+    return None
+
+
+def build_oom_hevc_command(cmd):
+    """Translate a single SVT output while retaining stream maps and filters."""
+    if isinstance(cmd, str) and _has_unquoted_shell_ops(cmd):
+        return None
+    argv = _cmd_tokens(cmd)
+    codecs = [i for i, v in enumerate(argv[:-1]) if v in ("-c:v", "-codec:v", "-vcodec")]
+    if len(codecs) != 1 or argv[codecs[0]+1] != "libsvtav1" or _find_ffmpeg_token_index(argv) is None:
+        return None
+    result = []
+    skip = {"-svtav1-params", "-preset", "-crf", "-pix_fmt", "-profile:v", "-tier", "-level:v",
+            "-qp", "-b:v", "-tile_columns", "-tile_rows", "-la_depth", "-sc_detection", "-hielevel"}
+    i = 0
+    while i < len(argv):
+        if i == codecs[0]:
+            result.extend(["-c:v", "libx265", "-preset", "fast", "-crf", "28", "-pix_fmt",
+                           "yuv420p10le", "-x265-params", "pools=2:frame-threads=1:rc-lookahead=12"])
+            i += 2
+        elif argv[i] in skip:
+            i += 2
+        else:
+            result.append(argv[i])
+            i += 1
+    return shlex.join(result) if isinstance(cmd, str) else result
+
+
+def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
+    """Rewrite an FFmpeg command to cap threads/lookahead/pools for OOM recovery."""
+    if not cmd:
+        return cmd, False, ""
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd, False, ""
+    tokens = _cmd_tokens(cmd)
+    if not tokens:
+        return cmd, False, ""
+    if _find_ffmpeg_token_index(tokens) is None:
+        return cmd, False, ""
+
+    rewritten: list[str] = []
+    i = 0
+    seen_threads = False
+    seen_filter_threads = False
+    has_x265_params = False
+    target_vcodec = ""
+
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+        if low in ("-c:v", "-codec:v", "-vcodec") and nxt is not None:
+            target_vcodec = nxt.lower()
+            rewritten.extend([tok, nxt])
+            i += 2
+            continue
+        if low == "-threads" and nxt is not None:
+            seen_threads = True
+            try:
+                cur_t = int(nxt)
+                new_t = str(cur_t) if 1 <= cur_t <= 2 else "2"
+            except ValueError:
+                new_t = "2"
+            rewritten.extend([tok, new_t])
+            i += 2
+            continue
+        if low in ("-filter_threads", "-filter_complex_threads") and nxt is not None:
+            seen_filter_threads = True
+            rewritten.extend([tok, "1"])
+            i += 2
+            continue
+        if low in ("-rc-lookahead", "-lookahead") and nxt is not None:
+            try:
+                cur_la = int(nxt)
+                rewritten.extend([tok, str(min(cur_la, 8))])
+            except ValueError:
+                rewritten.extend([tok, "8"])
+            i += 2
+            continue
+        if low == "-x265-params" and nxt is not None:
+            has_x265_params = True
+            cur_map = {
+                p.split("=", 1)[0].strip().lower(): p.split("=", 1)[1].strip()
+                for p in nxt.split(":")
+                if "=" in p
+            }
+            if (
+                cur_map.get("pools") == "1"
+                and cur_map.get("frame-threads") == "1"
+                and cur_map.get("rc-lookahead") == "10"
+            ):
+                new_params = nxt
+            else:
+                parts = [
+                    p for p in nxt.split(":")
+                    if p and not p.lower().startswith(("pools=", "frame-threads=", "rc-lookahead="))
+                ]
+                parts.extend(["pools=1", "frame-threads=1", "rc-lookahead=10"])
+                new_params = ":".join(parts)
+            rewritten.extend([tok, new_params])
+            i += 2
+            continue
+        rewritten.append(tok)
+        i += 1
+
+    inject: list[str] = []
+    if not seen_threads:
+        inject.extend(["-threads", "2"])
+    if not seen_filter_threads:
+        inject.extend(["-filter_threads", "1", "-filter_complex_threads", "1"])
+    if target_vcodec == "libsvtav1":
+        positions = [j for j, arg in enumerate(rewritten[:-1]) if arg == "-svtav1-params"]
+        if not positions:
+            inject.extend(["-svtav1-params", "lp=1:lookahead=8"])
+        for j in positions:
+            parts = rewritten[j + 1].split(":")
+            keep = []
+            lookahead = 8
+            for part in parts:
+                k, _, v = part.partition("=")
+                if k.lower() == "lookahead" and v.isdecimal():
+                    lookahead = min(lookahead, int(v))
+                elif part and k.lower() not in ("lp", "lookahead"):
+                    keep.append(part)
+            rewritten[j + 1] = ":".join([*keep, "lp=1", f"lookahead={lookahead}"])
+    if "x265" in target_vcodec and not has_x265_params:
+        inject.extend(["-x265-params", "pools=1:frame-threads=1:rc-lookahead=10"])
+
+    if inject:
+        out_pos = _find_ffmpeg_output_pos(rewritten)
+        rewritten = rewritten[:out_pos] + inject + rewritten[out_pos:]
+
+    if rewritten == tokens:
+        return cmd, False, ""
+
+    note = "threads=2, filter_threads=1"
+    if target_vcodec == "libsvtav1":
+        note += ", SVT-AV1 lp=1 lookahead<=8"
+    if is_list:
+        return rewritten, True, note
+    return " ".join(shlex.quote(t) for t in rewritten), True, note
+
+
+def _merge_colon_params(existing: str, defaults: list[tuple[str, str]]) -> tuple[str, list[str]]:
+    """Merge `key=val` defaults into a colon-separated codec params string without overriding user keys."""
+    parts = [p.strip() for p in str(existing or "").split(":") if p.strip()]
+    present_keys = {p.split("=", 1)[0].strip().lower() for p in parts if "=" in p}
+    added: list[str] = []
+    for k, v in defaults:
+        if k.lower() not in present_keys:
+            parts.append(f"{k}={v}")
+            added.append(f"{k}={v}")
+    return ":".join(parts), added
+
+
+def _cap_colon_param_ints(existing: str, caps: dict[str, int]) -> tuple[str, list[str]]:
+    """Cap integer `key=val` entries in a colon-separated param string to `<= cap` (replacing `<= 0` too)."""
+    parts = [p.strip() for p in str(existing or "").split(":") if p.strip()]
+    changed: list[str] = []
+    out_parts: list[str] = []
+    for p in parts:
+        if "=" in p:
+            k, v = p.split("=", 1)
+            k_low = k.strip().lower()
+            if k_low in caps:
+                try:
+                    iv = int(v.strip())
+                    cap_v = caps[k_low]
+                    if iv <= 0 or iv > cap_v:
+                        new_pair = f"{k.strip()}={cap_v}"
+                        out_parts.append(new_pair)
+                        changed.append(new_pair)
+                        continue
+                except ValueError:
+                    pass
+        out_parts.append(p)
+    return ":".join(out_parts), changed
+
+
+def apply_cgroup_tune(
+    cmd: Any,
+    *,
+    src_width: int = 0,
+    src_height: int = 0,
+    cgroup_mem_bytes: int | None = None,
+    cgroup_vcpus: float | None = None,
+) -> tuple[Any, str | None]:
+    """Proactively bound FFmpeg/x265/SVT-AV1 thread & pool counts to real container cgroup quotas.
+
+    Preserves smaller explicit user `-threads` / codec param values (`1 <= val <= vcpus`),
+    while capping missing, `0` (auto), or oversized values so container CPU quota is never exceeded.
+    """
+    if not cmd:
+        return cmd, None
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd, None
+
+    tokens = _cmd_tokens(cmd)
+    ff_idx = _find_ffmpeg_token_index(tokens)
+    if not tokens or ff_idx is None:
+        return cmd, None
+
+    last_in_end = ff_idx + 1
+    for idx in range(ff_idx + 1, len(tokens)):
+        if str(tokens[idx]).lower() == "-i" and idx + 1 < len(tokens):
+            last_in_end = idx + 2
+
+    target_vcodec = ""
+    thread_val_indices: list[int] = []
+    filter_thread_val_indices: list[int] = []
+    filter_complex_thread_val_indices: list[int] = []
+    has_vf = False
+    has_fc = False
+    x265_idx: int | None = None
+    svt_idx: int | None = None
+    for idx, tok in enumerate(tokens):
+        low = tok.lower()
+        if idx >= last_in_end and low in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
+            target_vcodec = tokens[idx + 1].lower()
+        elif low == "-threads" and idx + 1 < len(tokens):
+            thread_val_indices.append(idx + 1)
+        elif low == "-filter_threads" and idx + 1 < len(tokens):
+            filter_thread_val_indices.append(idx + 1)
+        elif low == "-filter_complex_threads" and idx + 1 < len(tokens):
+            filter_complex_thread_val_indices.append(idx + 1)
+        elif low in ("-vf", "-filter:v"):
+            has_vf = True
+        elif low in ("-filter_complex", "-lavfi"):
+            has_fc = True
+        elif low == "-x265-params" and idx + 1 < len(tokens):
+            x265_idx = idx
+        elif low == "-svtav1-params" and idx + 1 < len(tokens):
+            svt_idx = idx
+
+    if target_vcodec == "copy":
+        return cmd, None
+
+    if cgroup_vcpus is None or cgroup_mem_bytes is None:
+        from bot.utils.telemetry import read_container_memory, read_container_vcpus
+
+        if cgroup_vcpus is None:
+            cgroup_vcpus = read_container_vcpus()
+        if cgroup_mem_bytes is None:
+            cgroup_mem_bytes = int(read_container_memory().get("limit_bytes") or 0)
+
+    vcpus = max(1, int(math.floor(float(cgroup_vcpus or 1.0))))
+    mem_b = max(0, int(cgroup_mem_bytes or 0))
+    low_ram_or_4k = (0 < mem_b <= (4 * (1024**3))) or int(src_height or 0) >= 2160 or int(src_width or 0) >= 3840
+
+    rewritten = list(tokens)
+    notes: list[str] = []
+    inject: list[str] = []
+
+    if not thread_val_indices:
+        inject.extend(["-threads", str(vcpus)])
+        notes.append(f"threads={vcpus}")
+    else:
+        for t_idx in thread_val_indices:
+            try:
+                cur_threads = int(rewritten[t_idx])
+                if cur_threads <= 0 or cur_threads > vcpus:
+                    rewritten[t_idx] = str(vcpus)
+                    if f"threads={vcpus}" not in notes:
+                        notes.append(f"threads={vcpus}")
+            except ValueError:
+                pass
+
+    flt_t = min(2, vcpus)
+    if filter_thread_val_indices:
+        for ft_idx in filter_thread_val_indices:
+            try:
+                cur_ft = int(rewritten[ft_idx])
+                if cur_ft <= 0 or cur_ft > vcpus:
+                    rewritten[ft_idx] = str(vcpus)
+                    if f"filter_threads={vcpus}" not in notes:
+                        notes.append(f"filter_threads={vcpus}")
+            except ValueError:
+                pass
+    elif has_vf:
+        inject.extend(["-filter_threads", str(flt_t)])
+        notes.append(f"filter_threads={flt_t}")
+
+    if filter_complex_thread_val_indices:
+        for fct_idx in filter_complex_thread_val_indices:
+            try:
+                cur_fct = int(rewritten[fct_idx])
+                if cur_fct <= 0 or cur_fct > vcpus:
+                    rewritten[fct_idx] = str(vcpus)
+                    if f"filter_complex_threads={vcpus}" not in notes:
+                        notes.append(f"filter_complex_threads={vcpus}")
+            except ValueError:
+                pass
+    elif has_fc:
+        inject.extend(["-filter_complex_threads", str(flt_t)])
+        notes.append(f"filter_complex_threads={flt_t}")
+
+    if "x265" in target_vcodec:
+        frame_threads = min(2, vcpus)
+        if x265_idx is not None and x265_idx + 1 < len(rewritten):
+            cur_x265 = rewritten[x265_idx + 1]
+            capped_x265, capped_parts = _cap_colon_param_ints(cur_x265, {"pools": vcpus})
+            if capped_parts:
+                rewritten[x265_idx + 1] = capped_x265
+                notes.append(f"x265:{':'.join(capped_parts)}")
+            x265_defaults = [("pools", str(vcpus))]
+            if low_ram_or_4k:
+                x265_defaults.append(("frame-threads", str(frame_threads)))
+            merged, added = _merge_colon_params(rewritten[x265_idx + 1], x265_defaults)
+            if added:
+                rewritten[x265_idx + 1] = merged
+                notes.append(f"x265:{':'.join(added)}")
+        else:
+            if low_ram_or_4k:
+                inject.extend(["-x265-params", f"pools={vcpus}:frame-threads={frame_threads}"])
+                notes.append(f"x265:pools={vcpus}:frame-threads={frame_threads}")
+            else:
+                inject.extend(["-x265-params", f"pools={vcpus}"])
+                notes.append(f"x265:pools={vcpus}")
+
+    if "svtav1" in target_vcodec:
+        svt_defaults = [("lp", str(vcpus))]
+        if svt_idx is not None and svt_idx + 1 < len(rewritten):
+            capped_svt, capped_parts = _cap_colon_param_ints(rewritten[svt_idx + 1], {"lp": vcpus})
+            if capped_parts:
+                rewritten[svt_idx + 1] = capped_svt
+                notes.append(f"svtav1:{':'.join(capped_parts)}")
+            merged, added = _merge_colon_params(rewritten[svt_idx + 1], svt_defaults)
+            if added:
+                rewritten[svt_idx + 1] = merged
+                notes.append(f"svtav1:{':'.join(added)}")
+        else:
+            inject.extend(["-svtav1-params", f"lp={vcpus}"])
+            notes.append(f"svtav1:lp={vcpus}")
+
+    if not notes:
+        return (sanitize_ffmpeg_template(cmd) if not is_list else cmd), None
+
+    if inject:
+        out_pos = _find_ffmpeg_output_pos(rewritten)
+        rewritten = rewritten[:out_pos] + inject + rewritten[out_pos:]
+
+    note_str = ", ".join(notes)
+    if is_list:
+        return rewritten, note_str
+    return " ".join(shlex.quote(t) for t in rewritten), note_str
+
+
+def _sanitize_cmd(cmd) -> str:
+    """Safely redact sensitive tokens, passwords, and keys from commands for logging."""
+    if not cmd:
+        return ""
+    if isinstance(cmd, (list, tuple)):
+        cmd_str = " ".join(shlex.quote(str(a)) for a in cmd)
+    else:
+        cmd_str = str(cmd)
+    # Redact Telegram bot tokens (e.g. 123456789:ABCdefGhI...)
+    s = re.sub(r"\b\d{8,12}:[A-Za-z0-9_-]{35}\b", "[BOT_TOKEN_REDACTED]", cmd_str)
+    # Redact URLs with credentials (http://user:pass@host)
+    s = re.sub(r"(https?://[^:\s]+):([^@\s]+)@", r"\1:[PASSWORD_REDACTED]@", s)
+    # Redact generic api_key / token / password / secret assignments
+    s = re.sub(r"(?i)(api[_-]?key|token|secret|password)=([^\s]+)", r"\1=[REDACTED]", s)
+    return s
+
+
+def prepare_ffmpeg_args(argv) -> list[str]:
+    """Ensure -progress pipe:1 and -nostats are present in an FFmpeg argv sequence without shell execution."""
+    args = [str(a) for a in argv]
+    if args and (args[0].startswith("`") or args[-1].endswith("`")):
+        rejoined = sanitize_ffmpeg_template(" ".join(shlex.quote(a) if " " in a else a for a in args))
+        try:
+            args = shlex.split(rejoined, posix=True)
+        except ValueError:
+            args[0] = args[0].lstrip("`")
+            args[-1] = args[-1].rstrip("`")
+    ffmpeg_idx = _find_ffmpeg_token_index(args)
+    if ffmpeg_idx is None:
+        return args
+
+    rest = args[ffmpeg_idx + 1:]
+    insert_tokens = []
+    if "-progress" not in rest:
+        insert_tokens.extend(["-progress", "pipe:1"])
+    if "-nostats" not in rest:
+        insert_tokens.append("-nostats")
+    if insert_tokens:
+        return [*args[: ffmpeg_idx + 1], *insert_tokens, *rest]
+    return args
+
+
+_FFMPEG_CMD_PATTERN = re.compile(
+    r'(?P<pre>.*?)(?P<bin>(?:'
+    r'(?:"[^"]*[\/\\]ffmpeg(?:\.exe)?")|'
+    r"(?:'[^']*[\/\\]ffmpeg(?:\.exe)?')|"
+    r'(?:"ffmpeg(?:\.exe)?")|'
+    r"(?:'ffmpeg(?:\.exe)?')|"
+    r'(?:[^\s\'"]*[\/\\]ffmpeg(?:\.exe)?)|'
+    r'(?:ffmpeg(?:\.exe)?)))'
+    r'(?P<post>\s+.*|$)',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def prepare_ffmpeg_command(cmd: str) -> str:
+    """Ensure -progress pipe:1 and -nostats are present in FFmpeg commands.
+
+    Handles quotes around executable, absolute/relative paths, wrappers
+    like nice/ionice/taskset/nohup/env, and environment variables.
+    """
+    cmd_stripped = sanitize_ffmpeg_template(cmd)
+    m = _FFMPEG_CMD_PATTERN.match(cmd_stripped)
+    if not m:
+        return cmd_stripped
+
+    pre = m.group("pre")
+    ffmpeg_bin = m.group("bin")
+    post = m.group("post")
+
+    # If there's a prefix, ensure it's a valid command boundary (e.g. wrapper or pipe or whitespace)
+    # Don't match if it's an unrelated binary ending in ffmpeg (e.g. not_my_ffmpeg)
+    if pre and not (pre.endswith(" ") or pre.endswith("\t") or pre.endswith("|") or pre.endswith(";")):
+        return cmd_stripped
+
+    opts_to_add = []
+    # Check if -progress is already passed as a separate argument
+    if not re.search(r'(?:^|\s)-progress(?:\s+|$)', post):
+        opts_to_add.append("-progress pipe:1")
+    if not re.search(r'(?:^|\s)-nostats(?:\s+|$)', post):
+        opts_to_add.append("-nostats")
+
+    if opts_to_add:
+        inserted = " ".join(opts_to_add)
+        return f"{pre}{ffmpeg_bin} {inserted}{post}".strip()
+    return cmd_stripped
+
+
+def _resolve_ffmpeg_nice(nice_level: int | None = None) -> int:
+    """Resolve effective POSIX nice increment (0..19); returns 0 on Windows or when disabled."""
+    from . import encode as facade
+
+    if facade.os.name == "nt":
+        return 0
+    raw = (
+        nice_level
+        if nice_level is not None
+        else getattr(facade._bot, "ffmpeg_nice", getattr(facade.conf, "FFMPEG_NICE", 15))
+    )
+    try:
+        val = int(raw or 0)
+    except (ValueError, TypeError):
+        return 0
+    return max(0, min(19, val))
+
+
+def apply_ffmpeg_nice_args(
+    args: list[str],
+    nice_level: int | None = None,
+) -> list[str]:
+    """Prefix argv with `nice -n <val>` on POSIX so FFmpeg yields CPU politely.
+
+    No-op on Windows (`os.name == 'nt'`), when `nice_level <= 0`, when `nice` is
+    unavailable on PATH, or when argv already starts with `nice`.
+    """
+    from . import encode as facade
+
+    out = [str(a) for a in args]
+    if not out:
+        return out
+    level = _resolve_ffmpeg_nice(nice_level)
+    if level <= 0:
+        return out
+    if facade.os.path.basename(out[0]).lower() == "nice":
+        return out
+    if not facade.shutil.which("nice"):
+        return out
+    return ["nice", "-n", str(level), *out]
+
+
+def apply_ffmpeg_nice_command(
+    cmd: str,
+    nice_level: int | None = None,
+) -> str:
+    """Prefix shell-string FFmpeg command with `nice -n <val>` on POSIX when enabled."""
+    from . import encode as facade
+
+    raw = str(cmd or "").strip()
+    if not raw:
+        return raw
+    level = _resolve_ffmpeg_nice(nice_level)
+    if level <= 0:
+        return raw
+    if re.match(r"^(?:/usr/bin/|/bin/)?nice\b", raw):
+        return raw
+    if not facade.shutil.which("nice"):
+        return raw
+    return f"nice -n {level} {raw}"
+
+
+def apply_ffmpeg_ionice_args(args: list[str]) -> list[str]:
+    """Prefix argv with `ionice -c 2 -n 7` on Linux/POSIX so FFmpeg yields disk I/O politely.
+
+    No-op on Windows/macOS, when `ionice` is unavailable on PATH, or when `ionice`
+    already appears in the leading wrapper chain.
+    """
+    from . import encode as facade
+
+    out = [str(a) for a in args]
+    if not out or facade.os.name == "nt" or facade.sys.platform == "darwin":
+        return out
+    ff_idx = _find_ffmpeg_token_index(out)
+    prefix_end = ff_idx if ff_idx is not None else len(out)
+    for tok in out[:prefix_end]:
+        if facade.os.path.basename(tok.replace("\\", "/")).lower() == "ionice":
+            return out
+    if not facade.shutil.which("ionice"):
+        return out
+    return ["ionice", "-c", "2", "-n", "7", *out]
+
+
+def apply_ffmpeg_ionice_command(cmd: str) -> str:
+    """Prefix shell-string FFmpeg command with `ionice -c 2 -n 7` on Linux/POSIX when available."""
+    from . import encode as facade
+
+    raw = str(cmd or "").strip()
+    if not raw or facade.os.name == "nt" or facade.sys.platform == "darwin":
+        return raw
+    try:
+        toks = shlex.split(raw, posix=True)
+    except ValueError:
+        toks = raw.split()
+    ff_idx = _find_ffmpeg_token_index(toks)
+    prefix_end = ff_idx if ff_idx is not None else len(toks)
+    for tok in toks[:prefix_end]:
+        if facade.os.path.basename(tok.replace("\\", "/")).lower() == "ionice":
+            return raw
+    if re.match(r"^(?:/usr/bin/|/bin/)?ionice\b", raw):
+        return raw
+    if not facade.shutil.which("ionice"):
+        return raw
+    return f"ionice -c 2 -n 7 {raw}"

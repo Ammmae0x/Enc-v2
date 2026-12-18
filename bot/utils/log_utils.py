@@ -1,6 +1,7 @@
 import builtins
 import inspect
 import logging
+import re
 import sys
 import time
 import traceback
@@ -17,6 +18,45 @@ _last_group_log_time = 0.0
 _ERROR_RING_MAXLEN = 100
 _error_ring_buffer: "deque[dict[str, Any]]" = deque(maxlen=_ERROR_RING_MAXLEN)
 
+_LIVE_LOG_RING_MAXLEN = 250
+_live_log_ring: "deque[dict[str, Any]]" = deque(maxlen=_LIVE_LOG_RING_MAXLEN)
+_live_log_seq = 0
+
+_SECRET_PATTERNS = (
+    (re.compile(r"\b\d{6,14}:[A-Za-z0-9_-]{20,}\b"), "[REDACTED_BOT_TOKEN]"),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[REDACTED]"),
+    (
+        re.compile(
+            r"(?i)((?:token|api[_-]?key|password|passwd|secret|auth(?:orization)?)\s*[=:]\s*)([^\s,;\"'&]{4,})"
+        ),
+        r"\1[REDACTED]",
+    ),
+    (re.compile(r"(?i)(mongodb(?:\+srv)?://[^:\s/@]+:)([^@\s/]+)(@)"), r"\1[REDACTED]\3"),
+    (re.compile(r"(?i)(https?://[^:\s/@]+:)([^@\s/]+)(@)"), r"\1[REDACTED]\3"),
+)
+
+
+def scrub_log_secrets(text: str) -> str:
+    """Redact bot tokens, API keys, bearer secrets, and DB passwords from log messages."""
+    cleaned = str(text or "")
+    if not cleaned:
+        return ""
+    for pat, repl in _SECRET_PATTERNS:
+        cleaned = pat.sub(repl, cleaned)
+    for attr in ("BOT_TOKEN", "API_HASH", "WEB_DASHBOARD_TOKEN", "TURBO_API_KEY", "DATABASE_URL"):
+        val = getattr(conf, attr, None)
+        if isinstance(val, str) and len(val) >= 6 and val in cleaned:
+            cleaned = cleaned.replace(val, "[REDACTED]")
+    try:
+        import bot.web as _web_mod
+
+        gen = getattr(_web_mod, "_generated", None)
+        if isinstance(gen, str) and len(gen) >= 8 and gen in cleaned:
+            cleaned = cleaned.replace(gen, "[REDACTED]")
+    except Exception:
+        pass
+    return cleaned
+
 
 class _ErrorRingHandler(logging.Handler):
     """Lightweight in-memory ring buffer retaining the last 100 WARNING/ERROR/CRITICAL log records."""
@@ -31,7 +71,7 @@ class _ErrorRingHandler(logging.Handler):
                 exc_line = f"{record.exc_info[0].__name__}: {record.exc_info[1]}"
                 if exc_line not in msg:
                     msg = f"{msg} | {exc_line}"
-            clean = " ".join(str(msg or "").split())
+            clean = scrub_log_secrets(" ".join(str(msg or "").split()))
             if len(clean) > 360:
                 clean = clean[:359] + "…"
             _error_ring_buffer.append(
@@ -46,12 +86,47 @@ class _ErrorRingHandler(logging.Handler):
             pass
 
 
+class _LiveLogRingHandler(logging.Handler):
+    """Bounded 250-entry INFO/WARNING/ERROR ring buffer for real-time dashboard log streaming."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.INFO)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        global _live_log_seq
+        try:
+            if record.name == "aiohttp.access" and record.levelno < logging.WARNING:
+                return
+            msg = record.getMessage()
+            if record.exc_info and record.exc_info[1] is not None:
+                exc_line = f"{record.exc_info[0].__name__}: {record.exc_info[1]}"
+                if exc_line not in msg:
+                    msg = f"{msg} | {exc_line}"
+            clean = scrub_log_secrets(" ".join(str(msg or "").split()))
+            if len(clean) > 360:
+                clean = clean[:359] + "…"
+            _live_log_seq += 1
+            _live_log_ring.append(
+                {
+                    "seq": _live_log_seq,
+                    "ts": float(getattr(record, "created", time.time())),
+                    "level": str(record.levelname or "INFO"),
+                    "logger": str(record.name or "bot"),
+                    "message": clean,
+                }
+            )
+        except Exception:
+            pass
+
+
 def _install_error_ring_handler() -> None:
     root_logger = logging.getLogger()
-    for h in list(root_logger.handlers):
-        if isinstance(h, _ErrorRingHandler):
-            return
-    root_logger.addHandler(_ErrorRingHandler())
+    has_err = any(isinstance(h, _ErrorRingHandler) for h in root_logger.handlers)
+    has_live = any(isinstance(h, _LiveLogRingHandler) for h in root_logger.handlers)
+    if not has_err:
+        root_logger.addHandler(_ErrorRingHandler())
+    if not has_live:
+        root_logger.addHandler(_LiveLogRingHandler())
 
 
 _install_error_ring_handler()
@@ -66,6 +141,37 @@ def get_recent_error_logs(limit: int = 20) -> list[dict[str, Any]]:
 
 def clear_error_ring() -> None:
     _error_ring_buffer.clear()
+
+
+def get_live_log_seq() -> int:
+    return _live_log_seq
+
+
+def get_recent_live_logs(
+    limit: int = 100,
+    *,
+    level: str | None = None,
+    since_seq: int = 0,
+) -> list[dict[str, Any]]:
+    """Return recent scrubbed INFO/WARNING/ERROR entries ordered oldest->newest."""
+    cap = max(1, min(_LIVE_LOG_RING_MAXLEN, int(limit or 100)))
+    items = list(_live_log_ring)
+    if since_seq > 0:
+        items = [r for r in items if int(r.get("seq", 0)) > since_seq]
+    if level:
+        lv = str(level).strip().upper()
+        if lv == "WARN":
+            lv = "WARNING"
+        if lv in ("INFO", "WARNING", "ERROR", "CRITICAL"):
+            if lv == "ERROR":
+                items = [r for r in items if r.get("level") in ("ERROR", "CRITICAL")]
+            else:
+                items = [r for r in items if r.get("level") == lv]
+    return items[-cap:]
+
+
+def clear_live_log_ring() -> None:
+    _live_log_ring.clear()
 
 
 def format_error_ring_html(limit: int = 20) -> str:

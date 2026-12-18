@@ -79,7 +79,12 @@ def create_app(token):
             else:
                 if request.method == "POST" and not bearer:
                     origin = request.headers.get("Origin")
-                    if origin and origin.lower() not in _allowed_origins(request):
+                    origin_lower = origin.strip().lower() if origin else ""
+                    if (
+                        origin_lower
+                        and not (request.path == "/login" and origin_lower == "null")
+                        and origin_lower not in _allowed_origins(request)
+                    ):
                         raise web.HTTPForbidden()
                     # Custom headers require a successful CORS preflight from foreign origins.
                     if not public and request.headers.get("X-Enc-Dashboard") != "1":

@@ -123,6 +123,34 @@ async def test_login_origin_reverse_proxy(client):
     ).status == 200
 
 
+async def test_login_null_origin_allowed_but_api_rejected(client):
+    reply = await client.post(
+        "/login",
+        data={"token": SECRET},
+        headers={"Origin": "null"},
+        allow_redirects=False,
+    )
+    assert reply.status == 303
+    assert reply.headers["Location"] == "/"
+    assert "Set-Cookie" in reply.headers
+    assert COOKIE in reply.cookies
+
+    api_reply = await client.post(
+        "/api/queue/pause",
+        json={},
+        headers={"Origin": "null", "X-Enc-Dashboard": "1"},
+    )
+    assert api_reply.status == 403
+    assert not _bot.paused
+
+    logout_reply = await client.post(
+        "/logout",
+        headers={"Origin": "null", "X-Enc-Dashboard": "1"},
+    )
+    assert logout_reply.status == 403
+    assert (await client.get("/")).status == 200
+
+
 async def test_unauthenticated_html_root_redirects_to_login(client):
     browser_headers = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9"}
     root_reply = await client.get(

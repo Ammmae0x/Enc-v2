@@ -174,10 +174,10 @@ async def test_anilist_hd_poster_strict_anime_guard_and_fallback(monkeypatch, tm
 
     class _FakeResp:
         status = 200
-        headers = {"Content-Length": str(len(poster_bytes))}
 
         def __init__(self, data: bytes):
             self._data = data
+            self.headers = {"Content-Length": str(len(data))}
 
         @property
         def content(self):

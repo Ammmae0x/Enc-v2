@@ -1,6 +1,5 @@
 """Tests for Proposal 4: Live FFmpeg Pause/Resume, Size Projection Telemetry, and Queue Promotion."""
 
-import asyncio
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,7 +10,8 @@ from pyrogram.enums import ParseMode
 from pyrogram.parser import Parser
 
 from bot.config import _bot
-from bot.utils.bot_utils import code, decode, encode_info as einfo
+from bot.utils.bot_utils import code, decode
+from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.callback_protocol import SAFE_CALLBACK_BYTES, register_job_token
 from bot.utils.ui_utils import get_button_data_str
 from bot.workers.encoders.encode import (
@@ -20,7 +20,8 @@ from bot.workers.encoders.encode import (
     register_encoder,
     unregister_encoder,
 )
-from bot.workers.handlers import e_callbacks, queue as queue_handler
+from bot.workers.handlers import e_callbacks
+from bot.workers.handlers import queue as queue_handler
 
 
 @pytest.mark.asyncio

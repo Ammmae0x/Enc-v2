@@ -3,21 +3,22 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from PIL import Image
 import pytest
+from PIL import Image
 
 from bot import pyro
 from bot.config import _bot, conf
 from bot.utils import sheet_utils
+from bot.utils.bot_utils import enc_canceller
+from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.ui_utils import get_button_data
-from bot.utils.bot_utils import enc_canceller, encode_info as einfo
 from bot.workers.auto import transcode
 from bot.workers.encoders.encode import Encoder, register_encoder, unregister_encoder
-from bot.workers.handlers import e_callbacks, media_tools, queue as queue_handler
+from bot.workers.handlers import e_callbacks, media_tools
+from bot.workers.handlers import queue as queue_handler
 
 
 @pytest.mark.asyncio

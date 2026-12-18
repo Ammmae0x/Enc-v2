@@ -20,3 +20,14 @@ ffmpeg.txt
 temp/
 
 .quarantine.json
+
+bot_state.sqlite3*
+*.migration.tmp
+
+# Local state snapshots and offline recovery exports
+.local_*.pkl
+.t_users.pkl
+.crf.pkl
+.thumb_override.pkl
+*.pickle
+recovery/

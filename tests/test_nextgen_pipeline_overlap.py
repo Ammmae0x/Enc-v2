@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from dataclasses import FrozenInstanceError
 import os
 import time
+from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -16,8 +16,10 @@ import pytest
 from bot.config import _bot, conf
 from bot.startup import after as after_mod
 from bot.utils import journal_utils, telemetry
+from bot.utils.bot_utils import code, decode, enc_canceller, u_cancelled
+from bot.utils.bot_utils import encode_info as einfo
+from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.ui_utils import get_button_data_str, get_button_text
-from bot.utils.bot_utils import code, decode, enc_canceller, encode_info as einfo, encode_job as ejob, u_cancelled
 from bot.workers.auto import pipeline as pipeline_mod
 from bot.workers.auto import transcode
 from bot.workers.auto.pipeline import (
@@ -26,7 +28,9 @@ from bot.workers.auto.pipeline import (
     is_pipeline_overlap_enabled,
     upload_pipeline,
 )
-from bot.workers.handlers import e_callbacks, queue as queue_mod, settings as settings_mod
+from bot.workers.handlers import e_callbacks
+from bot.workers.handlers import queue as queue_mod
+from bot.workers.handlers import settings as settings_mod
 from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
 

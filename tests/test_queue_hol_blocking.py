@@ -1,6 +1,7 @@
 import pickle
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from bot.config import _bot
 from bot.workers.auto.transcode import get_next_processable_job

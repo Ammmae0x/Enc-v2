@@ -12,7 +12,7 @@ Directly uploads local media files to TurboViPlay using dynamic upload server di
 import asyncio
 import os
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 import aiofiles
 import aiohttp
@@ -33,22 +33,22 @@ _CHUNK_SIZE = 1024 * 1024  # 1 MiB async streaming chunk reads
 class TurboUploadResult:
     success: bool = False
     state: str = "PENDING"  # "SUCCESS", "FAILED"
-    video_id: Optional[str] = None
-    filecode: Optional[str] = None
-    slug: Optional[str] = None
-    title: Optional[str] = None
-    folder_id: Optional[str] = None
-    raw_response: Optional[dict] = field(default=None, repr=False)
-    error: Optional[str] = None
+    video_id: str | None = None
+    filecode: str | None = None
+    slug: str | None = None
+    title: str | None = None
+    folder_id: str | None = None
+    raw_response: dict | None = field(default=None, repr=False)
+    error: str | None = None
     retryable: bool = False
-    http_status: Optional[int] = None
+    http_status: int | None = None
 
 
 def _extract_turbo_success_payload(
     body: Any,
     default_filename: str,
-    default_folder: Optional[str] = None,
-) -> Optional[dict]:
+    default_folder: str | None = None,
+) -> dict | None:
     """
     Defensively extracts success fields (video_id, slug, title, folder_id) from Turbo response.
     Returns a dict with extracted fields if a valid video ID/filecode is found, else None.
@@ -138,8 +138,8 @@ def _extract_turbo_success_payload(
 
 async def get_turbo_upload_server(
     api_key: str,
-    api_base: Optional[str] = None,
-) -> Optional[str]:
+    api_base: str | None = None,
+) -> str | None:
     """
     Query TurboViPlay API for an active upload server URL.
 
@@ -181,9 +181,9 @@ class _TurboUploadCancelled(Exception):
 
 async def upload_to_turbo_direct(
     filepath: str,
-    title: Optional[str] = None,
-    folder_id: Optional[str] = None,
-    api_base: Optional[str] = None,
+    title: str | None = None,
+    folder_id: str | None = None,
+    api_base: str | None = None,
     cancel_check=None,
 ) -> TurboUploadResult:
     """
@@ -404,7 +404,7 @@ async def upload_to_turbo_direct(
         except asyncio.CancelledError:
             LOGS.info(f"[turbo] Direct upload cancelled for {filepath}")
             raise
-        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, aiohttp.ClientError) as exc:
             last_exc = exc
             LOGS.warning(f"[turbo] Network error during direct upload (attempt {attempt}/{_MAX_RETRIES}): {exc}")
 

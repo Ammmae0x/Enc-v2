@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
 import json
 import os
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from PIL import Image
 import pytest
+from PIL import Image
 
 from bot.config import _bot, conf
 from bot.utils import (

@@ -9,9 +9,17 @@ from bot import asyncio, botStartTime, dt, pyro, tele, version_file
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
 from bot.utils.bot_commands import specs_for_category
-from bot.utils.bot_utils import add_temp_user, get_readable_file_size, rm_temp_user, sync_to_async
+from bot.utils.bot_utils import (
+    add_temp_user,
+    get_readable_file_size,
+    rm_temp_user,
+    sync_to_async,
+)
 from bot.utils.bot_utils import time_formatter as tf
-from bot.utils.callback_protocol import extract_callback_identity, register_nav_panel_owner
+from bot.utils.callback_protocol import (
+    extract_callback_identity,
+    register_nav_panel_owner,
+)
 from bot.utils.db_utils import save2db2
 from bot.utils.msg_utils import (
     edit_message,
@@ -25,7 +33,12 @@ from bot.utils.msg_utils import (
 )
 from bot.utils.os_utils import file_exists
 from bot.utils.tg_gate import _has_real_attr, tg_gate
-from bot.utils.ui_utils import expandable_quote, html_escape, render_progress_bar, ui_button
+from bot.utils.ui_utils import (
+    expandable_quote,
+    html_escape,
+    render_progress_bar,
+    ui_button,
+)
 
 
 async def up(event, args, client):
@@ -502,7 +515,7 @@ async def icommands(event, tab: str = "queue"):
     sender, _, _, _ = extract_callback_identity(event)
     if not user_is_allowed(sender):
         return
-    s = conf.CMD_SUFFIX or str()
+    s = conf.CMD_SUFFIX or ""
     text, buttons = build_icommands_view(tab=tab, suffix=s)
     await edit_message(
         event,

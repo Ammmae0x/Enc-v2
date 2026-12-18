@@ -2,21 +2,20 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
 import os
-from pathlib import Path
 import tomllib
+from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import update as update_mod
 from bot.config import Config, _bot, conf
 from bot.utils import local_db_utils
 from bot.workers.auto import transcode
 from bot.workers.encoders import encode as encode_mod
-import update as update_mod
-
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 

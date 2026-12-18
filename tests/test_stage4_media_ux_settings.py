@@ -91,7 +91,11 @@ def test_hdr_tonemap_auto_modes_and_filter_complex():
 
 
 def test_consensus_crop_validation_and_before_scale_injection():
-    from bot.utils.video_filters import compute_consensus_crop, inject_vf_filter, parse_cropdetect_stderr
+    from bot.utils.video_filters import (
+        compute_consensus_crop,
+        inject_vf_filter,
+        parse_cropdetect_stderr,
+    )
 
     stderr = (
         "[Parsed_cropdetect_0 @ 0x1] x1:0 x2:1919 y1:140 y2:939 w:1920 h:800 x:0 y:140 crop=1920:800:0:140\n"

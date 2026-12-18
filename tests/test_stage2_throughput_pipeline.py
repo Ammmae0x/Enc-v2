@@ -4,20 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-from pathlib import Path
 import time
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from bot.config import _bot, conf
-from bot.utils import ani_utils, http_pool, media_profile, os_utils, tg_gate as tg_gate_mod, track_utils
+from bot.utils import ani_utils, http_pool, media_profile, os_utils, track_utils
+from bot.utils import tg_gate as tg_gate_mod
 from bot.workers.downloaders import dl_helpers
 from bot.workers.encoders import encode as encode_mod
 from bot.workers.uploaders import turbo
-
 
 # ======================================================================
 # P2: Disk-Budget-Aware Lookahead Prefetcher (CACHE_DL v2)
@@ -403,6 +402,7 @@ def test_multiline_ffmpeg_line_continuations_sanitize_progress_and_cgroup_tune()
 @pytest.mark.asyncio
 async def test_get_cached_wired_to_prefetch_manager_ready_inflight_and_cancelled(tmp_path):
     from types import SimpleNamespace
+
     from bot.config import _bot
     from bot.utils import msg_utils
 

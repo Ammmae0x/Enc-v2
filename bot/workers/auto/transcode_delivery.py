@@ -1,0 +1,710 @@
+from __future__ import annotations
+
+from typing import Any
+
+QUIET_MILESTONE_INTERVAL = 25
+
+
+def evaluate_larger_output_policy(
+    in_bytes: int,
+    out_bytes: int,
+    *,
+    policy: str = "warn",
+    dl_path: str | None = None,
+    out_path: str | None = None,
+    max_upload_bytes: int = 2000 * 1024 * 1024,
+) -> dict[str, Any]:
+    """Evaluate G2 negative-savings guard when encoded `out_bytes >= in_bytes > 0`."""
+    from . import transcode as facade
+
+    in_b = int(in_bytes or 0)
+    out_b = int(out_bytes or 0)
+    if in_b <= 0 or out_b < in_b:
+        return {
+            "triggered": False,
+            "action": "none",
+            "delta_pct": 0.0,
+            "note": None,
+            "use_original": False,
+        }
+
+    from bot.workers.handlers.settings import normalize_larger_output_policy
+
+    delta_pct = ((out_b - in_b) / float(in_b)) * 100.0
+    pol = normalize_larger_output_policy(policy)
+    facade.LOGS.warning(
+        f"[size_guard] Output >= input (in={facade.hbs(in_b)}, out={facade.hbs(out_b)}, delta=+{delta_pct:.1f}%, policy={pol})"
+    )
+    if pol == "off":
+        return {
+            "triggered": True,
+            "action": "off",
+            "delta_pct": delta_pct,
+            "note": None,
+            "use_original": False,
+        }
+    if pol == "upload_original":
+        if (
+            dl_path
+            and facade.file_exists(dl_path)
+            and in_b <= int(max_upload_bytes or 0)
+        ):
+            return {
+                "triggered": True,
+                "action": "upload_original",
+                "delta_pct": delta_pct,
+                "note": f"♻️ Kept original (encoded file was +{delta_pct:.1f}% larger)",
+                "use_original": True,
+            }
+        facade.LOGS.warning(
+            "[size_guard] Cannot upload_original (source missing or exceeds limit); falling back to warn."
+        )
+    return {
+        "triggered": True,
+        "action": "warn",
+        "delta_pct": delta_pct,
+        "note": f"⚠️ Output larger than source (+{delta_pct:.1f}%)",
+        "use_original": False,
+    }
+
+
+async def _build_effective_job_caption(
+    *,
+    name: str,
+    fname: str,
+    out: str,
+    title: Any,
+    sn: Any,
+    epi: Any,
+    ani: Any,
+    v: Any,
+    f: Any,
+    n: Any,
+    param_file: str,
+    parse_extra: dict[str, Any],
+    src_meta: Any,
+    input_bytes: int,
+    output_bytes: int,
+    encode_seconds: float,
+    preset_name: str | None,
+    nani: str,
+    smart_remuxed: bool,
+    return_out_profile: bool = False,
+) -> tuple[Any, ...]:
+    """Build upload caption via `/capfmt` template when configured, else legacy `custcap()`."""
+    from . import transcode as facade
+
+    cap_tmpl = str(getattr(facade._bot, "caption_template", "") or "").strip()
+    if not cap_tmpl:
+        out_dir = facade.os.path.dirname(str(out or ""))
+        cap_folder = (out_dir.rstrip("/\\") + "/") if out_dir else "encode/"
+        pcap = await facade.custcap(
+            name,
+            fname,
+            anilist=ani,
+            ver=v,
+            encoder=facade.conf.ENCODER,
+            folder=cap_folder,
+            _filter=f,
+            direct=n,
+            p_file=param_file,
+            **parse_extra,
+        )
+        if return_out_profile:
+            return pcap, None, "", None
+        return pcap, None, ""
+
+    from bot.utils.bot_utils import crc32 as _calc_crc32
+    from bot.utils.caption_template import (
+        build_caption_context,
+        render_caption_template,
+    )
+    from bot.utils.media_profile import probe_media_profile
+
+    out_prof = None
+    if out and facade.file_exists(out):
+        try:
+            out_prof = await facade.asyncio.wait_for(
+                probe_media_profile(out, timeout=20.0), timeout=25.0
+            )
+        except Exception:
+            out_prof = None
+
+    low_tmpl = cap_tmpl.lower()
+    crc_val = ""
+    if "crc32" in low_tmpl and out and facade.file_exists(out):
+        try:
+            crc_val = str(await _calc_crc32(out) or "")
+        except Exception:
+            crc_val = ""
+
+    mi_link = ""
+    if "mediainfo_link" in low_tmpl and out and facade.file_exists(out):
+        try:
+            mi_link = str(await facade.info(out) or "")
+        except Exception:
+            mi_link = ""
+
+    cap_ctx = build_caption_context(
+        filename=name,
+        output_filename=fname,
+        title=title,
+        season=sn,
+        episode=epi,
+        out_profile=out_prof,
+        src_profile=src_meta if isinstance(src_meta, dict) else None,
+        input_bytes=input_bytes,
+        output_bytes=output_bytes,
+        encode_seconds=encode_seconds,
+        preset=preset_name or "",
+        crc32_val=crc_val,
+        mediainfo_link=mi_link,
+        part_tag="",
+        target_vcodec=facade._extract_target_codec(nani, remuxed=smart_remuxed),
+    )
+    facade._bot.last_caption_context = dict(cap_ctx)
+    rendered = render_caption_template(cap_tmpl, cap_ctx)
+    if return_out_profile:
+        return rendered, cap_ctx, cap_tmpl, out_prof
+    return rendered, cap_ctx, cap_tmpl
+
+
+async def forward_(
+    name,
+    out,
+    ds,
+    mi,
+    f,
+    ani,
+    n,
+    pf,
+    queue_id=None,
+    *,
+    remaining_jobs=None,
+    current_name=None,
+    pending_files=None,
+    fchannel=None,
+    fbanner=None,
+    fsticker=None,
+    fcodec=None,
+):
+    from . import transcode as facade
+
+    fb = facade.conf.FBANNER if fbanner is None else fbanner
+    fc = facade.conf.FCHANNEL if fchannel is None else fchannel
+    fs = facade.conf.FSTICKER if fsticker is None else fsticker
+    f_codec = facade.conf.FCODEC if fcodec is None else fcodec
+    if not fc:
+        return
+    try:
+        pic_id, f_msg = await facade.f_post(
+            name,
+            out,
+            ani,
+            f_codec,
+            mi,
+            _filter=f,
+            evt=fb,
+            direct=n,
+            p_file=pf,
+            pending_file=pf if remaining_jobs is not None else None,
+            pending_files=pending_files,
+        )
+        if pic_id:
+            await facade.tg_gate.execute(
+                facade.pyro.send_photo,
+                chat_id=fc,
+                photo=pic_id,
+                caption=f_msg,
+                priority=facade.tg_gate.PRIORITY_NORMAL,
+                max_retries=2,
+            )
+    except Exception as exc:
+        await facade.logger(exc)
+    ds_list = list(ds) if isinstance(ds, (list, tuple)) else ([ds] if ds else [])
+    for ds_item in ds_list:
+        if ds_item and hasattr(ds_item, "copy"):
+            try:
+                await facade.tg_gate.execute(
+                    ds_item.copy,
+                    chat_id=fc,
+                    priority=facade.tg_gate.PRIORITY_NORMAL,
+                    max_retries=2,
+                )
+            except Exception as exc:
+                await facade.logger(exc)
+    if not fs:
+        return
+    rem_jobs = int(remaining_jobs) if remaining_jobs is not None else facade.ejob.jobs()
+    if rem_jobs > 1:
+        return
+    if not fb:
+        queue = facade.get_queue()
+        if not queue:
+            return
+        bqueue = facade.get_bqueue()
+        active_qid = (
+            queue_id
+            if (queue_id is not None and queue_id in queue)
+            else list(queue.keys())[0]
+        )
+        cur_nm = current_name if current_name is not None else facade.einfo._current
+        if bqueue.get(active_qid):
+            name, _none, v_f = queue[active_qid]
+            blist = await facade.get_batch_list(cur_nm, 1, v_f[0], v_f[1], parse=False)
+            if blist:
+                _pname = await facade.qparse_t(cur_nm, v_f[0], v_f[1])
+                _pname2 = await facade.qparse_t(blist[0], v_f[0], v_f[1])
+                if _pname == _pname2:
+                    return
+
+        else:
+            remaining = [val for k, val in queue.items() if k != active_qid]
+            if remaining:
+                name, _none, v_f = queue[active_qid]
+                name2, _none, v_f2 = remaining[0]
+                _pname = await facade.qparse_t(name, v_f[0], v_f[1])
+                _pname2 = await facade.qparse_t(name2, v_f2[0], v_f2[1])
+                if _pname == _pname2:
+                    return
+    try:
+        await facade.tg_gate.execute(
+            facade.pyro.send_sticker,
+            fc,
+            sticker=fs,
+            priority=facade.tg_gate.PRIORITY_NORMAL,
+            max_retries=2,
+        )
+    except Exception as _exc:
+        await facade.logger(_exc)
+
+
+def _is_quiet_mode() -> bool:
+    from . import transcode as facade
+
+    return bool(
+        getattr(facade._bot, "quiet_mode", getattr(facade.conf, "QUIET_MODE", False))
+    )
+
+
+def _ensure_quiet_stats() -> dict[str, Any]:
+    from . import transcode as facade
+
+    st = getattr(facade._bot, "quiet_stats", None)
+    if not isinstance(st, dict):
+        st = {
+            "ok": 0,
+            "failed": 0,
+            "saved_bytes": 0,
+            "started_at": None,
+            "dashboard_msg": None,
+            "last_dash_edit": 0.0,
+            "last_milestone_total": 0,
+        }
+        facade._bot.quiet_stats = st
+    st.setdefault("last_milestone_total", 0)
+    return st
+
+
+def _ensure_run_session() -> dict[str, Any]:
+    from . import transcode as facade
+
+    rs = getattr(facade._bot, "run_session", None)
+    if not isinstance(rs, dict):
+        rs = {
+            "started_ts": None,
+            "completed_count": 0,
+            "failed_count": 0,
+            "total_in_bytes": 0,
+            "total_out_bytes": 0,
+            "largest_file": None,
+            "auto_healed_count": 0,
+            "storm_events_count": 0,
+        }
+        facade._bot.run_session = rs
+    return rs
+
+
+def _reset_run_session() -> None:
+    from . import transcode as facade
+
+    rs = facade._ensure_run_session()
+    rs["started_ts"] = None
+    rs["completed_count"] = 0
+    rs["failed_count"] = 0
+    rs["total_in_bytes"] = 0
+    rs["total_out_bytes"] = 0
+    rs["largest_file"] = None
+    rs["auto_healed_count"] = 0
+    rs["storm_events_count"] = 0
+
+
+def _record_quiet_job_outcome(
+    *,
+    ok: bool,
+    saved_bytes: int = 0,
+    name: str = "",
+    input_bytes: int = 0,
+    output_bytes: int = 0,
+    auto_healed: bool = False,
+    chat_id: Any = None,
+) -> None:
+    from . import transcode as facade
+
+    rs = facade._ensure_run_session()
+    now_ts = facade.time.time()
+    if rs.get("started_ts") is None:
+        rs["started_ts"] = now_ts
+    in_b = max(0, int(input_bytes or 0))
+    out_b = max(0, int(output_bytes or 0))
+    if ok:
+        rs["completed_count"] = int(rs.get("completed_count") or 0) + 1
+        rs["total_in_bytes"] = int(rs.get("total_in_bytes") or 0) + in_b
+        rs["total_out_bytes"] = int(rs.get("total_out_bytes") or 0) + out_b
+        if in_b > 0:
+            cur_largest = rs.get("largest_file")
+            if not isinstance(cur_largest, dict) or in_b > int(
+                cur_largest.get("bytes") or 0
+            ):
+                rs["largest_file"] = {"name": str(name or "output")[:90], "bytes": in_b}
+    else:
+        rs["failed_count"] = int(rs.get("failed_count") or 0) + 1
+    if auto_healed:
+        rs["auto_healed_count"] = int(rs.get("auto_healed_count") or 0) + 1
+
+    if not facade._is_quiet_mode():
+        return
+    st = facade._ensure_quiet_stats()
+    if st.get("started_at") is None:
+        st["started_at"] = now_ts
+    if ok:
+        st["ok"] = int(st.get("ok") or 0) + 1
+        st["saved_bytes"] = int(st.get("saved_bytes") or 0) + max(
+            0, int(saved_bytes or 0)
+        )
+    else:
+        st["failed"] = int(st.get("failed") or 0) + 1
+
+
+async def _update_quiet_dashboard(
+    chat_id: Any,
+    *,
+    active_name: str,
+    stage: str,
+    force: bool = False,
+) -> None:
+    """Create or update the single pinned Quiet Mode batch dashboard (<= 1 edit per 60s)."""
+    from . import transcode as facade
+
+    if (
+        not facade._is_quiet_mode()
+        or not getattr(facade._bot, "quiet_dashboard", True)
+        or not chat_id
+    ):
+        return
+    st = facade._ensure_quiet_stats()
+    if st.get("started_at") is None:
+        st["started_at"] = facade.time.time()
+    now_mono = facade.time.monotonic()
+    dash_msg = st.get("dashboard_msg")
+    if (
+        dash_msg is not None
+        and not force
+        and (now_mono - float(st.get("last_dash_edit") or 0.0)) < 60.0
+    ):
+        return
+
+    from bot.utils.queue_utils import estimate_queue_totals
+
+    q_map = facade.get_queue()
+    q_tot = estimate_queue_totals(q_map)
+    q_pref = "~" if q_tot["approx"] else ""
+    text = (
+        f"<b>🤫 Quiet Mode Live Dashboard</b>\n\n"
+        f"<b>• Active Job:</b> <code>{facade.html_escape(active_name)}</code> (<i>{facade.html_escape(stage)}</i>)\n"
+        f"<b>• Remaining Queue:</b> <code>{len(q_map)}</code> | "
+        f"<b>ETA:</b> <code>{q_pref}{facade.html_escape(q_tot['eta_str'])}</code> (~<code>{facade.html_escape(q_tot['finish_clock'])}</code>)\n"
+        f"<b>• Session Progress:</b> <code>✅ {st.get('ok', 0)}</code> | "
+        f"<code>❌ {st.get('failed', 0)}</code> | "
+        f"<b>Saved:</b> <code>{facade.html_escape(facade.hbs(st.get('saved_bytes', 0)))}</code>"
+    )
+    try:
+        if dash_msg is None:
+            sent = await facade.tg_gate.execute(
+                facade.tele.send_message,
+                chat_id,
+                text,
+                parse_mode="html",
+                max_retries=1,
+                max_wait=3.0,
+                raise_on_flood=False,
+            )
+            if sent is not None:
+                st["dashboard_msg"] = sent
+                st["last_dash_edit"] = now_mono
+                try:
+                    if hasattr(sent, "pin"):
+                        await facade.tg_gate.execute(
+                            sent.pin, notify=False, max_retries=1, raise_on_flood=False
+                        )
+                except Exception:
+                    pass
+        else:
+            res = await facade.edit_message(
+                dash_msg,
+                text,
+                force=True,
+                min_interval=0.0,
+                max_wait=2.0,
+                parse_mode="html",
+            )
+            if res is not None:
+                st["last_dash_edit"] = now_mono
+    except Exception:
+        pass
+
+
+def _build_mission_recap_card(
+    *,
+    title: str,
+    ok_cnt: int,
+    fail_cnt: int,
+    started_ts: float,
+    total_in_b: int,
+    total_out_b: int,
+    saved_b: int,
+    largest_file: dict[str, Any] | None = None,
+    auto_healed: int = 0,
+    storm_events: int = 0,
+) -> tuple[str, list[list[Any]]]:
+    from . import transcode as facade
+
+    elapsed_str = facade.tf(max(0.0, facade.time.time() - started_ts))
+    lines = [
+        f"<b>{facade.html_escape(title)}</b>",
+        "",
+        f"• <b>Completed:</b> <code>{ok_cnt}</code> | <b>Failed:</b> <code>{fail_cnt}</code>",
+        f"• <b>Elapsed Time:</b> <code>{facade.html_escape(elapsed_str)}</code>",
+    ]
+    if total_in_b > 0:
+        net_saved = max(0, total_in_b - total_out_b)
+        pct = (net_saved / total_in_b) * 100.0
+        lines.append(
+            f"• <b>Volume:</b> <code>{facade.html_escape(facade.hbs(total_in_b) or '0 B')} → "
+            f"{facade.html_escape(facade.hbs(total_out_b) or '0 B')}</code> "
+            f"(Saved <code>{facade.html_escape(facade.hbs(net_saved) or '0 B')}</code> · <code>{pct:.1f}%</code>)"
+        )
+    else:
+        lines.append(
+            f"• <b>Net Space Saved:</b> <code>{facade.html_escape(facade.hbs(saved_b) or '0 B')}</code>"
+        )
+    if isinstance(largest_file, dict) and int(largest_file.get("bytes") or 0) > 0:
+        lines.append(
+            f"• <b>📦 Largest File:</b> <code>{facade.html_escape(str(largest_file.get('name') or 'file')[:48])}</code> "
+            f"(<code>{facade.html_escape(facade.hbs(int(largest_file['bytes'])) or '0 B')}</code>)"
+        )
+    if auto_healed > 0 or storm_events > 0:
+        lines.append(
+            f"• <b>🛡️ Auto-Healed (OOM):</b> <code>{auto_healed}</code> | "
+            f"<b>⛈ FloodWait Storms:</b> <code>{storm_events}</code>"
+        )
+
+    btns: list[list[Any]] = []
+    row1 = [facade.ui_button("📊 Chart", data="hst_chart_all", style="primary")]
+    if fail_cnt > 0:
+        row1.append(
+            facade.ui_button("🔁 Retry Failed", data="fail_all", style="success")
+        )
+    row1.append(facade.ui_button("🧹 Clean Disk", data="dsk_tmp", style="default"))
+    btns.append(row1)
+    if fail_cnt > 0:
+        btns.append(
+            [facade.ui_button("📜 View Failed Jobs", data="fail_list", style="default")]
+        )
+    return "\n".join(lines), btns
+
+
+async def _maybe_send_quiet_digest(chat_id: Any) -> None:
+    """Send a single Quiet Mode session summary digest once the queue drains empty."""
+    from . import transcode as facade
+
+    if not facade._is_quiet_mode() or not chat_id:
+        return
+    if facade.get_queue():
+        return
+    st = facade._ensure_quiet_stats()
+    rs = facade._ensure_run_session()
+    ok_cnt = max(int(st.get("ok") or 0), int(rs.get("completed_count") or 0))
+    fail_cnt = max(int(st.get("failed") or 0), int(rs.get("failed_count") or 0))
+    if ok_cnt == 0 and fail_cnt == 0:
+        return
+
+    started_ts = float(
+        st.get("started_at") or rs.get("started_ts") or facade.time.time()
+    )
+    in_b = int(rs.get("total_in_bytes") or 0)
+    out_b = int(rs.get("total_out_bytes") or 0)
+    saved_b = int(st.get("saved_bytes") or max(0, in_b - out_b))
+    digest_html, btns = facade._build_mission_recap_card(
+        title="📊 Quiet Mode Batch Digest — Mission Complete",
+        ok_cnt=ok_cnt,
+        fail_cnt=fail_cnt,
+        started_ts=started_ts,
+        total_in_b=in_b,
+        total_out_b=out_b,
+        saved_b=saved_b,
+        largest_file=rs.get("largest_file"),
+        auto_healed=int(rs.get("auto_healed_count") or 0),
+        storm_events=int(rs.get("storm_events_count") or 0),
+    )
+    dash_msg = st.get("dashboard_msg")
+    try:
+        if dash_msg is not None and hasattr(dash_msg, "unpin"):
+            try:
+                await facade.tg_gate.execute(
+                    dash_msg.unpin, max_retries=1, raise_on_flood=False
+                )
+            except Exception:
+                pass
+        from bot.utils.msg_utils import convert_buttons_to_telethon
+
+        tele_btns = convert_buttons_to_telethon(btns) if btns else None
+        await facade.tg_gate.execute(
+            facade.tele.send_message,
+            chat_id,
+            digest_html,
+            buttons=tele_btns,
+            parse_mode="html",
+            max_retries=1,
+            max_wait=3.0,
+            raise_on_flood=False,
+        )
+    except Exception:
+        pass
+    st["ok"] = 0
+    st["failed"] = 0
+    st["saved_bytes"] = 0
+    st["started_at"] = None
+    st["dashboard_msg"] = None
+    st["last_dash_edit"] = 0.0
+    st["last_milestone_total"] = 0
+    facade._reset_run_session()
+
+
+async def _maybe_send_run_recap(chat_id: Any, *, min_jobs: int = 3) -> bool:
+    """Send one Mission Complete recap card after `>= 3` jobs when queue & Stage 3 drain idle (#11)."""
+    from . import transcode as facade
+
+    if not chat_id or facade._is_quiet_mode():
+        return False
+    if facade.get_queue():
+        return False
+    rs = facade._ensure_run_session()
+    ok_cnt = int(rs.get("completed_count") or 0)
+    fail_cnt = int(rs.get("failed_count") or 0)
+    if (ok_cnt + fail_cnt) < max(1, int(min_jobs)):
+        return False
+
+    started_ts = float(rs.get("started_ts") or facade.time.time())
+    in_b = int(rs.get("total_in_bytes") or 0)
+    out_b = int(rs.get("total_out_bytes") or 0)
+    recap_html, btns = facade._build_mission_recap_card(
+        title="🏁 Mission Complete — Batch Run Recap",
+        ok_cnt=ok_cnt,
+        fail_cnt=fail_cnt,
+        started_ts=started_ts,
+        total_in_b=in_b,
+        total_out_b=out_b,
+        saved_b=max(0, in_b - out_b),
+        largest_file=rs.get("largest_file"),
+        auto_healed=int(rs.get("auto_healed_count") or 0),
+        storm_events=int(rs.get("storm_events_count") or 0),
+    )
+    try:
+        from bot.utils.msg_utils import convert_buttons_to_telethon
+
+        tele_btns = convert_buttons_to_telethon(btns) if btns else None
+        await facade.tg_gate.execute(
+            facade.tele.send_message,
+            chat_id,
+            recap_html,
+            buttons=tele_btns,
+            parse_mode="html",
+            max_retries=1,
+            max_wait=3.0,
+            raise_on_flood=False,
+        )
+    except Exception:
+        pass
+    facade._reset_run_session()
+    return True
+
+
+async def _maybe_send_quiet_milestone_digest(
+    chat_id: Any,
+    *,
+    interval: int = QUIET_MILESTONE_INTERVAL,
+) -> bool:
+    """Send an incremental Quiet Mode milestone digest every N completed jobs while queue is still non-empty."""
+    from . import transcode as facade
+
+    if not facade._is_quiet_mode() or not chat_id:
+        return False
+    q_map = facade.get_queue()
+    if not q_map:
+        return False
+    step = max(1, int(interval or QUIET_MILESTONE_INTERVAL))
+    st = facade._ensure_quiet_stats()
+    ok_cnt = int(st.get("ok") or 0)
+    fail_cnt = int(st.get("failed") or 0)
+    total_done = ok_cnt + fail_cnt
+    last_m = int(st.get("last_milestone_total") or 0)
+    if total_done < (last_m + step):
+        return False
+
+    milestone = (total_done // step) * step
+    st["last_milestone_total"] = milestone
+    elapsed_str = facade.tf(
+        max(0.0, facade.time.time() - float(st.get("started_at") or facade.time.time()))
+    )
+    saved_str = facade.hbs(int(st.get("saved_bytes") or 0))
+    from bot.utils.queue_utils import estimate_queue_totals
+
+    q_tot = estimate_queue_totals(q_map)
+    q_pref = "~" if q_tot["approx"] else ""
+    milestone_html = (
+        f"<b>🎯 Quiet Mode Milestone — <code>{milestone}</code> Jobs Processed</b>\n\n"
+        f"• <b>Session:</b> <code>✅ {ok_cnt}</code> | <code>❌ {fail_cnt}</code> | "
+        f"<b>Saved:</b> <code>{facade.html_escape(saved_str)}</code>\n"
+        f"• <b>Elapsed:</b> <code>{facade.html_escape(elapsed_str)}</code>\n"
+        f"• <b>Remaining Queue:</b> <code>{len(q_map)}</code> | "
+        f"<b>ETA:</b> <code>{q_pref}{facade.html_escape(q_tot['eta_str'])}</code> "
+        f"(~<code>{facade.html_escape(q_tot['finish_clock'])}</code>)"
+    )
+    try:
+        await facade.tg_gate.execute(
+            facade.tele.send_message,
+            chat_id,
+            milestone_html,
+            parse_mode="html",
+            max_retries=1,
+            max_wait=3.0,
+            raise_on_flood=False,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def job_lineage(info, result, chat_id):
+    message = getattr(result, "message", None)
+    mid = getattr(message, "id", None)
+    data = dict(info or {})
+    if isinstance(mid, int):
+        data.update(output_chat=chat_id, output_msg=mid)
+    for prefix in ("source", "output"):
+        chat = str(data.get(prefix + "_chat", ""))
+        msg = data.get(prefix + "_msg")
+        if chat.startswith("-100") and msg:
+            data[prefix + "_link"] = f"https://t.me/c/{chat[4:]}/{msg}"
+    return data

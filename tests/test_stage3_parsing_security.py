@@ -1,7 +1,6 @@
 """Regression and security tests for Stage 3: REM-07 (parsing/robustness) and REM-08 (CWE-78/22/862)."""
 
 import os
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,9 +12,13 @@ from bot.utils.bot_utils import code, decode
 from bot.utils.os_utils import safe_join_under, safe_resolve_under, sanitize_filename
 from bot.workers.auto import transcode
 from bot.workers.downloaders.download import Downloader
-from bot.workers.encoders.encode import Encoder, _find_ffmpeg_token_index, prepare_ffmpeg_args, unregister_encoder
+from bot.workers.encoders.encode import (
+    Encoder,
+    _find_ffmpeg_token_index,
+    prepare_ffmpeg_args,
+    unregister_encoder,
+)
 from bot.workers.handlers import e_callbacks, rebut
-
 
 # ---------------------------------------------------------------------------
 # REM-07: Parsing, caption, duration & auto_rename fixes (P1-A4/A5/A6, P2-A3)

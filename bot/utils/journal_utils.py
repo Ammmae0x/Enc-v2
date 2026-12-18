@@ -7,7 +7,8 @@ import json
 import os
 import threading
 import time
-from typing import Any, Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
 from bot import LOGS
 from bot.utils.bot_utils import atomic_write_text
@@ -35,7 +36,7 @@ def make_template_hash(template_text: Any) -> str:
     return hashlib.sha256(raw).hexdigest()[:12]
 
 
-def _stat_file(path: Optional[str]) -> Optional[tuple[str, int, int]]:
+def _stat_file(path: str | None) -> tuple[str, int, int] | None:
     if not path or not os.path.isfile(path):
         return None
     try:
@@ -47,7 +48,9 @@ def _stat_file(path: Optional[str]) -> Optional[tuple[str, int, int]]:
         return None
 
 
-def _read_journal(path: Optional[str] = None) -> dict[str, dict[str, Any]]:
+def _read_journal(
+    path: str | None = None, *, strict=False
+) -> dict[str, dict[str, Any]]:
     store = JOURNAL_FILE if path is None else path
     if not store or not os.path.isfile(store):
         return {}
@@ -55,13 +58,19 @@ def _read_journal(path: Optional[str] = None) -> dict[str, dict[str, Any]]:
         with open(store, "r", encoding="utf-8") as fh:
             raw = json.load(fh)
         if isinstance(raw, dict):
+            if strict and not all(isinstance(v, dict) for v in raw.values()):
+                raise ValueError("Malformed checkpoint")
             return {str(k): v for k, v in raw.items() if isinstance(v, dict)}
+        if strict:
+            raise ValueError("Invalid journal")
     except Exception as exc:
+        if strict:
+            raise
         LOGS.warning(f"[journal] Failed reading {store}: {exc}")
     return {}
 
 
-def _write_journal(data: dict[str, dict[str, Any]], path: Optional[str] = None) -> None:
+def _write_journal(data: dict[str, dict[str, Any]], path: str | None = None) -> None:
     store = JOURNAL_FILE if path is None else path
     if not store:
         return
@@ -78,8 +87,8 @@ def _write_journal(data: dict[str, dict[str, Any]], path: Optional[str] = None) 
 def _identity_mismatches(
     entry: dict[str, Any],
     *,
-    batch_select: Optional[int] = None,
-    source_name: Optional[str] = None,
+    batch_select: int | None = None,
+    source_name: str | None = None,
 ) -> bool:
     entry_sel = entry.get("batch_select")
     if batch_select is not None and entry_sel is not None:
@@ -99,15 +108,15 @@ def record_checkpoint(
     stage: str,
     *,
     pass_index: int = 0,
-    dl_path: Optional[str] = None,
-    out_path: Optional[str] = None,
-    template_hash: Optional[str] = None,
-    uploaded_target: Optional[str] = None,
-    batch_select: Optional[int] = None,
-    source_name: Optional[str] = None,
-    completed_passes: Optional[Iterable[int]] = None,
-    extra: Optional[dict[str, Any]] = None,
-    path: Optional[str] = None,
+    dl_path: str | None = None,
+    out_path: str | None = None,
+    template_hash: str | None = None,
+    uploaded_target: str | None = None,
+    batch_select: int | None = None,
+    source_name: str | None = None,
+    completed_passes: Iterable[int] | None = None,
+    extra: dict[str, Any] | None = None,
+    path: str | None = None,
 ) -> dict[str, Any]:
     """Persist an atomic stage checkpoint for `queue_id` with exact file size & mtime_ns."""
     key = serialize_queue_id(queue_id)
@@ -117,11 +126,15 @@ def record_checkpoint(
     with _journal_lock:
         data = _read_journal(path)
         entry = dict(data.get(key) or {})
-        if _identity_mismatches(entry, batch_select=batch_select, source_name=source_name):
+        if _identity_mismatches(
+            entry, batch_select=batch_select, source_name=source_name
+        ):
             entry = {}
         prev_pass = entry.get("pass_index")
         norm_stage = str(stage).upper()
-        if (prev_pass is not None and int(prev_pass) != int(pass_index)) or norm_stage == "DOWNLOADED":
+        if (
+            prev_pass is not None and int(prev_pass) != int(pass_index)
+        ) or norm_stage == "DOWNLOADED":
             for stale_k in ("out_path", "out_size", "out_mtime_ns", "uploaded_targets"):
                 entry.pop(stale_k, None)
         entry["queue_id"] = key
@@ -134,7 +147,7 @@ def record_checkpoint(
         if completed_passes is not None:
             prev_cp = entry.get("completed_passes")
             merged: set[int] = set()
-            for item in (prev_cp if isinstance(prev_cp, list) else []):
+            for item in prev_cp if isinstance(prev_cp, list) else []:
                 try:
                     merged.add(int(item))
                 except (TypeError, ValueError):
@@ -193,11 +206,11 @@ def load_valid_checkpoint(
     queue_id: Any,
     *,
     pass_index: int = 0,
-    template_hash: Optional[str] = None,
-    batch_select: Optional[int] = None,
-    source_name: Optional[str] = None,
-    path: Optional[str] = None,
-) -> Optional[dict[str, Any]]:
+    template_hash: str | None = None,
+    batch_select: int | None = None,
+    source_name: str | None = None,
+    path: str | None = None,
+) -> dict[str, Any] | None:
     """Return validated checkpoint for `queue_id` if referenced files still exist untouched."""
     key = serialize_queue_id(queue_id)
     if not key:
@@ -212,18 +225,35 @@ def load_valid_checkpoint(
     stage = str(entry.get("stage") or "").upper()
     dl_ok = _matches_stat(entry, "dl")
     out_ok = _matches_stat(entry, "out")
-    tpl_ok = (not template_hash) or (not entry.get("template_hash")) or (entry.get("template_hash") == template_hash)
+    tpl_ok = (
+        (not template_hash)
+        or (not entry.get("template_hash"))
+        or (entry.get("template_hash") == template_hash)
+    )
 
     def _downgrade_downloaded() -> dict[str, Any]:
         downgraded = dict(entry)
         downgraded["stage"] = "DOWNLOADED"
         downgraded["pass_index"] = int(pass_index)
-        for stale_k in ("out_path", "out_size", "out_mtime_ns", "uploaded_targets", "dl_missing"):
+        for stale_k in (
+            "out_path",
+            "out_size",
+            "out_mtime_ns",
+            "uploaded_targets",
+            "dl_missing",
+        ):
             downgraded.pop(stale_k, None)
         return downgraded
 
     if int(entry.get("pass_index", 0)) != int(pass_index):
-        if dl_ok and stage in ("DOWNLOADED", "PASS_DONE", "ENCODED", "MUXED", "UPLOADED_TG", "UPLOADED_TURBO"):
+        if dl_ok and stage in (
+            "DOWNLOADED",
+            "PASS_DONE",
+            "ENCODED",
+            "MUXED",
+            "UPLOADED_TG",
+            "UPLOADED_TURBO",
+        ):
             return _downgrade_downloaded()
         return None
 
@@ -246,9 +276,9 @@ def load_valid_checkpoint(
 def get_completed_passes(
     queue_id: Any,
     *,
-    batch_select: Optional[int] = None,
-    source_name: Optional[str] = None,
-    path: Optional[str] = None,
+    batch_select: int | None = None,
+    source_name: str | None = None,
+    path: str | None = None,
 ) -> list[int]:
     """Return persisted completed 0-based pass indices matching this job/batch-item."""
     key = serialize_queue_id(queue_id)
@@ -274,7 +304,7 @@ def get_completed_passes(
     return sorted(out)
 
 
-def clear_checkpoint(queue_id: Any, *, path: Optional[str] = None) -> bool:
+def clear_checkpoint(queue_id: Any, *, path: str | None = None) -> bool:
     key = serialize_queue_id(queue_id)
     if not key:
         return False
@@ -287,14 +317,18 @@ def clear_checkpoint(queue_id: Any, *, path: Optional[str] = None) -> bool:
     return True
 
 
-def prune_orphaned_checkpoints(valid_queue_ids: Iterable[Any], *, path: Optional[str] = None) -> int:
+def prune_orphaned_checkpoints(
+    valid_queue_ids: Iterable[Any], *, path: str | None = None
+) -> int:
     valid_keys = {serialize_queue_id(q) for q in valid_queue_ids}
     removed = 0
     with _journal_lock:
         data = _read_journal(path)
         keep: dict[str, dict[str, Any]] = {}
         for k, entry in data.items():
-            if k in valid_keys and (_matches_stat(entry, "dl") or _matches_stat(entry, "out")):
+            if k in valid_keys and (
+                _matches_stat(entry, "dl") or _matches_stat(entry, "out")
+            ):
                 keep[k] = entry
             else:
                 removed += 1
@@ -304,24 +338,182 @@ def prune_orphaned_checkpoints(valid_queue_ids: Iterable[Any], *, path: Optional
 
 
 def get_protected_journal_paths(
-    valid_queue_ids: Optional[Iterable[Any]] = None,
+    valid_queue_ids: Iterable[Any] | None = None,
     *,
-    path: Optional[str] = None,
+    path: str | None = None,
+    strict: bool = False,
 ) -> set[str]:
     """Return normalized realpaths of files referenced by valid journal checkpoints."""
-    valid_keys = {serialize_queue_id(q) for q in valid_queue_ids} if valid_queue_ids is not None else None
+    valid_keys = (
+        {serialize_queue_id(q) for q in valid_queue_ids}
+        if valid_queue_ids is not None
+        else None
+    )
     protected: set[str] = set()
     with _journal_lock:
-        data = _read_journal(path)
+        data = _read_journal(path, strict=strict)
     for k, entry in data.items():
         if valid_keys is not None and k not in valid_keys:
             continue
         for prefix in ("dl", "out"):
-            if _matches_stat(entry, prefix):
+            if strict or _matches_stat(entry, prefix):
                 fpath = entry.get(f"{prefix}_path")
                 if fpath:
                     try:
                         protected.add(os.path.normcase(os.path.realpath(fpath)))
                     except OSError:
-                        pass
+                        if strict:
+                            raise
     return protected
+
+
+class CheckpointDeferred(RuntimeError):
+    """Probe infrastructure unavailable or checkpoint changed during verification."""
+
+
+def probe_checkpoint_media(filename):
+    import math
+    import subprocess
+
+    def probe(*args):
+        try:
+            result = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    *args,
+                    "-of",
+                    "json",
+                    "-i",
+                    filename,
+                ],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise CheckpointDeferred(str(exc)) from exc
+        if result.returncode:
+            if result.returncode < 0 or any(
+                msg in result.stderr.lower()
+                for msg in (
+                    b"permission denied",
+                    b"temporarily unavailable",
+                    b"input/output error",
+                    b"cannot allocate",
+                    b"too many open files",
+                )
+            ):
+                raise CheckpointDeferred("FFprobe infrastructure failure")
+            return {}
+        try:
+            return json.loads(result.stdout)
+        except ValueError as exc:
+            raise CheckpointDeferred("Unreadable FFprobe response") from exc
+
+    info = probe(
+        "-show_entries",
+        "format=duration,format_name,start_time:stream=codec_type,duration",
+    )
+    streams = info.get("streams") or []
+    if not streams or streams[0].get("codec_type") != "video":
+        return False
+    fmt = info.get("format") or {}
+    try:
+        duration = float(streams[0].get("duration") or fmt.get("duration") or 0)
+        start = float(fmt.get("start_time") or 0)
+    except ValueError:
+        return False
+    if not math.isfinite(duration) or duration <= 0:
+        return False
+    if duration > 4 and set(fmt.get("format_name", "").split(",")) & {
+        "matroska",
+        "webm",
+        "mp4",
+        "mov",
+    }:
+        end = start + duration
+        tail = probe(
+            "-read_intervals",
+            f"{end - 2:.4f}%{end + 1:.4f}",
+            "-show_entries",
+            "packet=pts_time",
+        )
+        return any(
+            float(pkt.get("pts_time") or 0) >= end - 2
+            for pkt in tail.get("packets", [])
+        )
+    return True
+
+
+async def verify_checkpoint_integrity(entry, *, path=None, validator=None):
+    """Return the usable checkpoint or None. Persist repairs only against the original revision."""
+    if not entry:
+        return None
+    if validator is None:
+        from .os_utils import validate_output_file as validator
+    key = entry["queue_id"]
+    with _journal_lock:
+        original = _read_journal(path, strict=True).get(key)
+    if original and original.get("updated_at") != entry.get("updated_at"):
+        raise CheckpointDeferred("Newer checkpoint exists")
+
+    async def valid(prefix):
+        if not _matches_stat(entry, prefix):
+            return False
+        ok, _ = await validator(entry[prefix + "_path"], checkpoint=True)
+        if not _matches_stat(entry, prefix):
+            raise CheckpointDeferred("File changed during probe")
+        return ok
+
+    output = entry.get("stage") in (
+        "ENCODED",
+        "MUXED",
+        "UPLOADED_TG",
+        "UPLOADED_TURBO",
+    ) and await valid("out")
+    if output:
+        repaired = dict(entry)
+        if not _matches_stat(entry, "dl"):
+            repaired["dl_missing"] = True
+    elif await valid("dl"):
+        repaired = dict(entry, stage="DOWNLOADED")
+        for field in (
+            "out_path",
+            "out_size",
+            "out_mtime_ns",
+            "dl_missing",
+            "uploaded_targets",
+            "decisions",
+        ):
+            repaired.pop(field, None)
+    else:
+        repaired = None
+    with _journal_lock:
+        data = _read_journal(path, strict=True)
+        if data.get(key) != original:
+            raise CheckpointDeferred("Checkpoint changed while probing")
+        if original and not output and repaired != original:
+            if repaired:
+                repaired["updated_at"] = time.time()
+                data[key] = repaired
+            elif original.get("completed_passes"):
+                data[key] = {
+                    k: original[k]
+                    for k in (
+                        "queue_id",
+                        "batch_select",
+                        "source_name",
+                        "completed_passes",
+                        "pass_index",
+                    )
+                    if k in original
+                }
+                data[key].update(stage="PASS_DONE", updated_at=time.time())
+            else:
+                data.pop(key)
+            _write_journal(data, path)
+    return repaired

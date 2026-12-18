@@ -15,11 +15,8 @@ import pytest
 
 from bot.config import Config
 from bot.utils.tg_gate import (
-    PRIORITY_NORMAL,
     TelegramGate,
     TelegramMediaGate,
-    tg_gate,
-    tg_media_gate,
 )
 
 
@@ -118,8 +115,7 @@ async def test_download_concurrency_bounded_to_configured_value():
         async with media_gate.download_slot():
             async with lock:
                 active_count += 1
-                if active_count > max_observed_active:
-                    max_observed_active = active_count
+                max_observed_active = max(max_observed_active, active_count)
             await asyncio.sleep(0.05)
             async with lock:
                 active_count -= 1
@@ -148,8 +144,7 @@ async def test_upload_concurrency_bounded_separately():
         async with media_gate.upload_slot():
             async with lock:
                 active_ul += 1
-                if active_ul > max_observed_ul:
-                    max_observed_ul = active_ul
+                max_observed_ul = max(max_observed_ul, active_ul)
             await asyncio.sleep(0.04)
             async with lock:
                 active_ul -= 1
@@ -305,7 +300,7 @@ def test_transport_wait_log_detection(caplog):
     (e.g. 'Waiting for 2 seconds before continuing (required by "upload.GetFile")')
     are observed by TelegramMediaGate without suppressing the underlying log.
     """
-    media_gate = TelegramMediaGate(download_concurrency=2)
+    TelegramMediaGate(download_concurrency=2)
     pyro_log = logging.getLogger("pyrogram.session.session")
 
     with caplog.at_level(logging.WARNING):
@@ -332,8 +327,7 @@ async def test_regression_ten_concurrent_getfile_operations_bounded():
         async with media_gate.download_slot():
             async with lock:
                 active_now += 1
-                if active_now > max_active:
-                    max_active = active_now
+                max_active = max(max_active, active_now)
             await asyncio.sleep(0.03)  # Simulated chunk transfer
             async with lock:
                 active_now -= 1
@@ -375,8 +369,7 @@ async def test_performance_benchmark_concurrency_comparison():
 
                 async with lock:
                     current_active += 1
-                    if current_active > max_simultaneous:
-                        max_simultaneous = current_active
+                    max_simultaneous = max(max_simultaneous, current_active)
 
                 # Simulated chunk transfer time (0.015s)
                 await asyncio.sleep(0.015)
@@ -423,8 +416,7 @@ async def test_getfile_slot_bounded_to_configured_concurrency():
         async with media_gate_1.getfile_slot():
             async with lock:
                 active_now += 1
-                if active_now > max_active_1:
-                    max_active_1 = active_now
+                max_active_1 = max(max_active_1, active_now)
             await asyncio.sleep(0.02)
             async with lock:
                 active_now -= 1
@@ -445,8 +437,7 @@ async def test_getfile_slot_bounded_to_configured_concurrency():
         async with media_gate_3.getfile_slot():
             async with lock:
                 active_now += 1
-                if active_now > max_active_3:
-                    max_active_3 = active_now
+                max_active_3 = max(max_active_3, active_now)
             await asyncio.sleep(0.02)
             async with lock:
                 active_now -= 1
@@ -472,7 +463,7 @@ async def test_getfile_slot_inter_request_spacing():
             dispatch_times.append(time.monotonic())
             await asyncio.sleep(0.01)
 
-    t0 = time.monotonic()
+    time.monotonic()
     await asyncio.gather(mock_chunk(0), mock_chunk(1), mock_chunk(2))
 
     assert len(dispatch_times) == 3
@@ -525,8 +516,7 @@ async def test_session_interceptor_serializes_getfile_and_bypasses_other_rpcs():
             if getattr(query, "ID", None) == 0xBE5335BE:
                 async with lock:
                     active_getfile += 1
-                    if active_getfile > max_active_getfile:
-                        max_active_getfile = active_getfile
+                    max_active_getfile = max(max_active_getfile, active_getfile)
                 await asyncio.sleep(0.02)
                 async with lock:
                     active_getfile -= 1
@@ -557,7 +547,6 @@ def test_effective_configuration_logging_and_railway_override_warnings(caplog):
     Verify that startup logs the effective configuration block and emits
     safety warnings if environment variables exceed safe defaults.
     """
-    import bot
     mock_conf = MagicMock()
     mock_conf.TELEGRAM_DOWNLOAD_CONCURRENCY = 2
     mock_conf.TELEGRAM_UPLOAD_CONCURRENCY = 2
@@ -653,8 +642,7 @@ async def test_deterministic_benchmark_getfile_concurrency_one_vs_three():
             async with gate.getfile_slot():
                 async with lock:
                     current_active += 1
-                    if current_active > max_active:
-                        max_active = current_active
+                    max_active = max(max_active, current_active)
                 # Simulated chunk transfer (10ms)
                 await asyncio.sleep(0.01)
                 async with lock:
@@ -899,8 +887,7 @@ async def test_upload_save_file_parts_bypass_getfile_aimd_gate():
             nonlocal active, max_active
             async with lock:
                 active += 1
-                if active > max_active:
-                    max_active = active
+                max_active = max(max_active, active)
             await asyncio.sleep(0.03)
             async with lock:
                 active -= 1

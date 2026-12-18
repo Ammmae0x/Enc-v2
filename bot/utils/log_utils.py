@@ -1,10 +1,10 @@
 import builtins
-from collections import deque
 import inspect
 import logging
 import sys
 import time
 import traceback
+from collections import deque
 from datetime import datetime
 from typing import Any
 

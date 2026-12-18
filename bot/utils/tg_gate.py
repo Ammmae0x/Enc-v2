@@ -8,7 +8,6 @@ FFmpeg, or MTProto media transfers.
 """
 
 import asyncio
-from collections import deque
 import contextvars
 import inspect
 import logging
@@ -16,9 +15,11 @@ import os
 import random
 import re
 import time
+from collections import deque
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from functools import partial
-from typing import Any, Callable, Dict, Optional, Set, Tuple
+from typing import Any
 
 try:
     from pyrogram import errors as pyro_errors
@@ -47,10 +48,10 @@ PRIORITY_LOW = 3           # Backward compatibility alias for P3
 
 def _maybe_inject_chat_id_kwarg(
     func: Any,
-    args: Tuple[Any, ...],
-    kwargs: Dict[str, Any],
-    chat_id: Optional[int],
-) -> Dict[str, Any]:
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    chat_id: int | None,
+) -> dict[str, Any]:
     """Forward `chat_id` into `kwargs` only when `func` accepts it safely.
 
     `TelegramGate.execute()` uses `chat_id=` for scoping/pacing metadata, which
@@ -93,7 +94,7 @@ def _maybe_inject_chat_id_kwarg(
     return kwargs
 
 
-def _extract_percentage(text: Optional[str]) -> Optional[float]:
+def _extract_percentage(text: str | None) -> float | None:
     """Extract numeric percentage from formatted progress text if present."""
     if not text:
         return None
@@ -106,7 +107,7 @@ def _extract_percentage(text: Optional[str]) -> Optional[float]:
     return None
 
 
-def _normalize_text(text: Optional[str]) -> str:
+def _normalize_text(text: str | None) -> str:
     """Normalize message text by stripping markdown formatting and collapsing whitespace."""
     if not text:
         return ""
@@ -129,7 +130,7 @@ FLOOD_STORM_EDIT_MIN_INTERVAL = 60.0
 MAX_CACHE_SIZE = 500
 
 
-def _categorize_method(func: Any, method_name: Optional[str] = None) -> str:
+def _categorize_method(func: Any, method_name: str | None = None) -> str:
     """Categorize a Telegram API method into a functional rate-limiting scope."""
     if not method_name or not isinstance(method_name, str):
         raw = getattr(func, "__name__", None) if func is not None else None
@@ -174,7 +175,7 @@ def _categorize_method(func: Any, method_name: Optional[str] = None) -> str:
     return "global"
 
 
-def _safe_int(val: Any) -> Optional[int]:
+def _safe_int(val: Any) -> int | None:
     if val is None or isinstance(val, bool):
         return None
     if hasattr(val, "_mock_name") or hasattr(val, "_spec_class"):
@@ -270,7 +271,7 @@ def _extract_inner_message(obj: Any) -> Any:
     return inner
 
 
-def _extract_target_key_ids(obj: Any) -> Tuple[Optional[int], Optional[int]]:
+def _extract_target_key_ids(obj: Any) -> tuple[int | None, int | None]:
     """Extract canonical (chat_id, message_id) from a Message or CallbackQuery without confusing query_id for msg_id."""
     if obj is None:
         return None, None
@@ -305,7 +306,7 @@ def _extract_target_key_ids(obj: Any) -> Tuple[Optional[int], Optional[int]]:
     return chat_id, msg_id
 
 
-def _resolve_target(func: Any, args: tuple, kwargs: dict) -> Tuple[Optional[int], Optional[int]]:
+def _resolve_target(func: Any, args: tuple, kwargs: dict) -> tuple[int | None, int | None]:
     """Attempt to extract chat_id and message_id from callable target, args, or kwargs."""
     target_obj = getattr(func, "__self__", None)
     chat_id, msg_id = _extract_target_key_ids(target_obj)
@@ -506,8 +507,8 @@ def _prepare_edit_call_kwargs(
     text: str,
     buttons: Any,
     edit_func: Any,
-    extra_kwargs: Dict[str, Any],
-) -> Tuple[tuple, Dict[str, Any]]:
+    extra_kwargs: dict[str, Any],
+) -> tuple[tuple, dict[str, Any]]:
     """Build positional args and keyword args matching Telethon (buttons=) or Pyrogram (reply_markup=)."""
     edit_kwargs = dict(extra_kwargs)
     disable_preview = edit_kwargs.pop("disable_preview", None)
@@ -569,13 +570,13 @@ def _raise_flood_error(seconds: float, func: Any = None):
 
 
 _GETFILE_QUERY_IDS = frozenset({
-    0xBE5335BE, 3193124286, -1090333250,  # upload.GetFile
-    0x9156982A, 2438371370, -1856595926,  # upload.GetFileHashes
+    0xBE5335BE, -1090333250,  # upload.GetFile
+    0x9156982A, -1856595926,  # upload.GetFileHashes
 })
 
 _UPLOAD_PART_QUERY_IDS = frozenset({
-    0xDE7B673D, 3732629309, -562337987,   # upload.SaveBigFilePart
-    0xB304A621, 3003426337, -1291540959,  # upload.SaveFilePart
+    0xDE7B673D, -562337987,   # upload.SaveBigFilePart
+    0xB304A621, -1291540959,  # upload.SaveFilePart
 })
 
 _in_getfile_gate: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -583,7 +584,7 @@ _in_getfile_gate: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 
-def _parse_env_bool(raw: Optional[str], default: bool) -> bool:
+def _parse_env_bool(raw: str | None, default: bool) -> bool:
     if raw is None:
         return default
     val = str(raw).strip().lower()
@@ -759,14 +760,14 @@ class TelegramMediaGate:
 
     def __init__(
         self,
-        download_concurrency: Optional[int] = None,
-        upload_concurrency: Optional[int] = None,
-        getfile_concurrency: Optional[int] = None,
-        getfile_min_interval: Optional[float] = None,
-        getfile_adaptive: Optional[bool] = None,
-        getfile_max_interval: Optional[float] = None,
-        getfile_recovery_streak: Optional[int] = None,
-        getfile_idle_decay_seconds: Optional[float] = None,
+        download_concurrency: int | None = None,
+        upload_concurrency: int | None = None,
+        getfile_concurrency: int | None = None,
+        getfile_min_interval: float | None = None,
+        getfile_adaptive: bool | None = None,
+        getfile_max_interval: float | None = None,
+        getfile_recovery_streak: int | None = None,
+        getfile_idle_decay_seconds: float | None = None,
     ):
         if download_concurrency is None:
             env_dl = os.environ.get("TELEGRAM_DOWNLOAD_CONCURRENCY")
@@ -880,7 +881,7 @@ class TelegramMediaGate:
         self._waiting_fg_downloads = 0
         self._fg_idle_event = asyncio.Event()
         self._fg_idle_event.set()
-        self._active_prefetch_entries: Set[Tuple[Any, Optional[Callable[[], Any]]]] = set()
+        self._active_prefetch_entries: set[tuple[Any, Callable[[], Any] | None]] = set()
 
         # Dynamic GetFile AIMD concurrency & pacing state (partitioned per-DC with global ceiling)
         self._effective_getfile_concurrency = self._getfile_concurrency
@@ -890,12 +891,12 @@ class TelegramMediaGate:
         self._getfile_lock = asyncio.Lock()
         self._dynamic_interval = self._getfile_min_interval
         self._getfile_cooldown_until = 0.0
-        self._last_getfile_dispatch: Optional[float] = None
+        self._last_getfile_dispatch: float | None = None
         self._last_getfile_time = 0.0
         self._clean_streak = 0
         self._interval_healthy_ready = False
         self._last_aimd_log_time = 0.0
-        self._dc_states: Dict[int, Dict[str, Any]] = {}
+        self._dc_states: dict[int, dict[str, Any]] = {}
 
         # Rolling Transfer Telemetry (last 10 downloads + last 10 uploads)
         self.throughput = RingThroughputTracker(maxlen=10)
@@ -914,9 +915,9 @@ class TelegramMediaGate:
         self._interceptor_installed = False
         self._active_dl_max_waits: list[list[float]] = []
         self._registered_clients: list[Any] = []
-        self._client_getfile_caps: Dict[int, int] = {}
-        self._client_getfile_sems: Dict[int, Any] = {}
-        self._client_getfile_debts: Dict[int, int] = {}
+        self._client_getfile_caps: dict[int, int] = {}
+        self._client_getfile_sems: dict[int, Any] = {}
+        self._client_getfile_debts: dict[int, int] = {}
 
         self._setup_transport_log_listener()
 
@@ -985,7 +986,7 @@ class TelegramMediaGate:
         diff: int,
         debt_attr: str,
         *,
-        debt_map: Optional[Dict[Any, int]] = None,
+        debt_map: dict[Any, int] | None = None,
         debt_key: Any = None,
     ):
         """Safely resize a live semaphore without replacing it underneath waiters."""
@@ -1031,7 +1032,7 @@ class TelegramMediaGate:
             else:
                 sem.release()
 
-    def _get_dc_state(self, dc_id: int = 0) -> Dict[str, Any]:
+    def _get_dc_state(self, dc_id: int = 0) -> dict[str, Any]:
         """Return (or initialize) per-DC AIMD pacing & cooldown state."""
         dc = int(dc_id or 0)
         st = self._dc_states.get(dc)
@@ -1058,7 +1059,7 @@ class TelegramMediaGate:
             self._dc_states[dc] = st
         return st
 
-    def _maybe_decay_dc_state(self, st: Dict[str, Any], now: Optional[float] = None) -> bool:
+    def _maybe_decay_dc_state(self, st: dict[str, Any], now: float | None = None) -> bool:
         """Reset an idle DC's AIMD backoff once `self._getfile_idle_decay_seconds` have passed error-free."""
         if not self._getfile_adaptive or self._getfile_idle_decay_seconds <= 0.0:
             return False
@@ -1101,7 +1102,7 @@ class TelegramMediaGate:
             )
         return True
 
-    def _decay_idle_dc_states(self, now: Optional[float] = None) -> bool:
+    def _decay_idle_dc_states(self, now: float | None = None) -> bool:
         """Apply idle decay across all tracked DC states and resync permit events if any changed."""
         if not self._dc_states:
             return False
@@ -1114,7 +1115,7 @@ class TelegramMediaGate:
             self._sync_getfile_permit_event()
         return decayed
 
-    def _sync_getfile_permit_event(self, dc_id: Optional[int] = None):
+    def _sync_getfile_permit_event(self, dc_id: int | None = None):
         if self._getfile_in_flight < self._effective_getfile_concurrency and self._getfile_in_flight < self._getfile_concurrency:
             self._getfile_permit_event.set()
         else:
@@ -1129,14 +1130,14 @@ class TelegramMediaGate:
 
     def configure(
         self,
-        download_concurrency: Optional[int] = None,
-        upload_concurrency: Optional[int] = None,
-        getfile_concurrency: Optional[int] = None,
-        getfile_min_interval: Optional[float] = None,
-        getfile_adaptive: Optional[bool] = None,
-        getfile_max_interval: Optional[float] = None,
-        getfile_recovery_streak: Optional[int] = None,
-        getfile_idle_decay_seconds: Optional[float] = None,
+        download_concurrency: int | None = None,
+        upload_concurrency: int | None = None,
+        getfile_concurrency: int | None = None,
+        getfile_min_interval: float | None = None,
+        getfile_adaptive: bool | None = None,
+        getfile_max_interval: float | None = None,
+        getfile_recovery_streak: int | None = None,
+        getfile_idle_decay_seconds: float | None = None,
     ):
         """Dynamically reconfigures media download, upload, and GetFile AIMD parameters."""
         if download_concurrency is not None:
@@ -1165,8 +1166,7 @@ class TelegramMediaGate:
             old_base = self._getfile_min_interval
             new_base = max(0.0, min(2.0, float(getfile_min_interval)))
             self._getfile_min_interval = new_base
-            if self._getfile_max_interval < new_base:
-                self._getfile_max_interval = new_base
+            self._getfile_max_interval = max(self._getfile_max_interval, new_base)
             if self._dynamic_interval == old_base or self._dynamic_interval < new_base:
                 self._dynamic_interval = new_base
             for st in self._dc_states.values():
@@ -1185,11 +1185,9 @@ class TelegramMediaGate:
             self._getfile_max_interval = max(
                 self._getfile_min_interval, min(10.0, float(getfile_max_interval))
             )
-            if self._dynamic_interval > self._getfile_max_interval:
-                self._dynamic_interval = self._getfile_max_interval
+            self._dynamic_interval = min(self._dynamic_interval, self._getfile_max_interval)
             for st in self._dc_states.values():
-                if st["dynamic_interval"] > self._getfile_max_interval:
-                    st["dynamic_interval"] = self._getfile_max_interval
+                st["dynamic_interval"] = min(st["dynamic_interval"], self._getfile_max_interval)
         if getfile_recovery_streak is not None:
             self._getfile_recovery_streak = max(1, min(500, int(getfile_recovery_streak)))
         if getfile_idle_decay_seconds is not None:
@@ -1223,7 +1221,7 @@ class TelegramMediaGate:
         self,
         *,
         is_prefetch: bool = False,
-        cancel_prefetch_cb: Optional[Callable[[], Any]] = None,
+        cancel_prefetch_cb: Callable[[], Any] | None = None,
     ):
         """
         Acquires a dedicated media download slot and logs transport summary on completion.
@@ -1491,8 +1489,7 @@ class TelegramMediaGate:
         old_iv = self._dynamic_interval if dc == 0 else st["dynamic_interval"]
         jitter = random.uniform(0.25, 0.50)
         cooldown_target = now + wait_sec + jitter
-        if cooldown_target > st["cooldown_until"]:
-            st["cooldown_until"] = cooldown_target
+        st["cooldown_until"] = max(st["cooldown_until"], cooldown_target)
 
         new_conc = max(1, old_conc - 1)
         new_iv = min(
@@ -1505,8 +1502,7 @@ class TelegramMediaGate:
         st["interval_healthy_ready"] = False
 
         if dc == 0:
-            if cooldown_target > self._getfile_cooldown_until:
-                self._getfile_cooldown_until = cooldown_target
+            self._getfile_cooldown_until = max(self._getfile_cooldown_until, cooldown_target)
             self._effective_getfile_concurrency = new_conc
             self._dynamic_interval = new_iv
             self._clean_streak = 0
@@ -1525,7 +1521,7 @@ class TelegramMediaGate:
                 f"(floodwaits={self._getfile_floodwait_count})"
             )
 
-    def record_getfile_disconnect(self, exc: Optional[BaseException] = None, *, dc_id: int = 0):
+    def record_getfile_disconnect(self, exc: BaseException | None = None, *, dc_id: int = 0):
         """Apply per-DC AIMD backoff & cooldown on upload.GetFile server disconnect."""
         dc = int(dc_id or 0)
         st = self._get_dc_state(dc)
@@ -1544,8 +1540,7 @@ class TelegramMediaGate:
         old_iv = self._dynamic_interval if dc == 0 else st["dynamic_interval"]
         cooldown_dur = random.uniform(0.75, 1.25)
         cooldown_target = now + cooldown_dur
-        if cooldown_target > st["cooldown_until"]:
-            st["cooldown_until"] = cooldown_target
+        st["cooldown_until"] = max(st["cooldown_until"], cooldown_target)
 
         new_conc = 1
         new_iv = min(
@@ -1558,8 +1553,7 @@ class TelegramMediaGate:
         st["interval_healthy_ready"] = False
 
         if dc == 0:
-            if cooldown_target > self._getfile_cooldown_until:
-                self._getfile_cooldown_until = cooldown_target
+            self._getfile_cooldown_until = max(self._getfile_cooldown_until, cooldown_target)
             self._effective_getfile_concurrency = new_conc
             self._dynamic_interval = new_iv
             self._clean_streak = 0
@@ -1646,7 +1640,7 @@ class TelegramMediaGate:
             )
 
     @staticmethod
-    def _refresh_session_last_used(sess: Any, now: Optional[float] = None) -> None:
+    def _refresh_session_last_used(sess: Any, now: float | None = None) -> None:
         if sess is not None and hasattr(sess, "last_used"):
             try:
                 sess.last_used = time.monotonic() if now is None else now
@@ -1684,7 +1678,7 @@ class TelegramMediaGate:
             pfunc = partial(func, *args, **kwargs)
             return await pfunc()
 
-    def snapshot_aimd_counters(self) -> Dict[str, Any]:
+    def snapshot_aimd_counters(self) -> dict[str, Any]:
         eff_c, eff_iv = self._aggregate_aimd_state()
         return {
             "floodwaits": self._getfile_floodwait_count,
@@ -1700,7 +1694,7 @@ class TelegramMediaGate:
         name: str,
         size_bytes: int,
         elapsed: float,
-        start_snapshot: Optional[Dict[str, Any]] = None,
+        start_snapshot: dict[str, Any] | None = None,
     ) -> None:
         """Emit concise per-download throughput & rate-limit telemetry summary and update rolling tracker."""
         self.throughput.record_download(name, size_bytes, elapsed)
@@ -1723,7 +1717,7 @@ class TelegramMediaGate:
             f"floodwaits={fw}, disconnects={dc}, eff_conc={eff_c}, eff_interval={eff_iv:.3f}s)"
         )
 
-    def _aggregate_aimd_state(self, dc_ids: Optional[Any] = None) -> tuple[int, float]:
+    def _aggregate_aimd_state(self, dc_ids: Any | None = None) -> tuple[int, float]:
         """Compute effective aggregate AIMD concurrency (min) and interval (max) across active DCs."""
         now = time.monotonic()
         self._decay_idle_dc_states(now=now)
@@ -1765,17 +1759,15 @@ class TelegramMediaGate:
         w = float(wait_seconds)
         self._getfile_wait_events += 1
         self._getfile_total_wait_seconds += w
-        if w > self._getfile_max_wait_seconds:
-            self._getfile_max_wait_seconds = w
+        self._getfile_max_wait_seconds = max(self._getfile_max_wait_seconds, w)
         for slot_hw in self._active_dl_max_waits:
-            if w > slot_hw[0]:
-                slot_hw[0] = w
+            slot_hw[0] = max(slot_hw[0], w)
 
     def record_connection_reset(self):
         self._last_log_reset_mono = time.monotonic()
         self._connection_reset_events += 1
 
-    def get_per_dc_stats(self) -> Dict[int, Dict[str, Any]]:
+    def get_per_dc_stats(self) -> dict[int, dict[str, Any]]:
         now = time.monotonic()
         self._decay_idle_dc_states(now=now)
         return {
@@ -1791,7 +1783,7 @@ class TelegramMediaGate:
             for dc, st in self._dc_states.items()
         }
 
-    def get_transport_stats(self) -> Dict[str, Any]:
+    def get_transport_stats(self) -> dict[str, Any]:
         eff_c, eff_iv = self._aggregate_aimd_state()
         return {
             "chunks": self._getfile_chunks_count,
@@ -1820,7 +1812,7 @@ class TelegramMediaGate:
         self._last_log_reset_mono = 0.0
         self.throughput.clear()
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self) -> dict[str, Any]:
         eff_c, eff_iv = self._aggregate_aimd_state()
         return {
             "download_concurrency": self._dl_concurrency,
@@ -2103,14 +2095,14 @@ class TelegramProgressPublisher:
     def __init__(
         self,
         gate: "TelegramGate",
-        interval: Optional[float] = None,
-        min_percent_diff: Optional[float] = None,
+        interval: float | None = None,
+        min_percent_diff: float | None = None,
     ):
         self.gate = gate
         self._interval = interval
         self._min_percent_diff = min_percent_diff
-        self._states: Dict[Any, Dict[str, Any]] = {}
-        self._cancelled_keys: Dict[Any, float] = {}
+        self._states: dict[Any, dict[str, Any]] = {}
+        self._cancelled_keys: dict[Any, float] = {}
         self._lock = asyncio.Lock()
 
     @property
@@ -2133,7 +2125,7 @@ class TelegramProgressPublisher:
     def min_percent_diff(self, val: float):
         self._min_percent_diff = float(val)
 
-    def _get_key(self, message: Any, job_id: Optional[str] = None) -> Any:
+    def _get_key(self, message: Any, job_id: str | None = None) -> Any:
         if job_id:
             return str(job_id)
         if message:
@@ -2165,13 +2157,13 @@ class TelegramProgressPublisher:
         message: Any,
         text: str,
         buttons: Any = None,
-        percentage: Optional[float] = None,
+        percentage: float | None = None,
         is_final: bool = False,
         force: bool = False,
         priority: int = PRIORITY_P3_PROGRESS,
-        job_id: Optional[str] = None,
+        job_id: str | None = None,
         **kwargs: Any,
-    ) -> Optional[Any]:
+    ) -> Any | None:
         key = self._get_key(message, job_id)
         now = time.monotonic()
 
@@ -2213,13 +2205,7 @@ class TelegramProgressPublisher:
                 st["delayed_task"] = None
                 st["latest_payload"] = None
                 action = "final"
-            elif st["last_text"] and _normalize_text(st["last_text"]) == _normalize_text(text):
-                self.gate._stats["message_edits_skipped"] += 1
-                self.gate._stats["requests_coalesced"] += 1
-                self.gate._stats["coalesced_edits"] += 1
-                self.gate._stats["progress_updates_dropped"] += 1
-                return None
-            elif (
+            elif st["last_text"] and _normalize_text(st["last_text"]) == _normalize_text(text) or (
                 percentage is not None
                 and st["last_percent"] is not None
                 and abs(percentage - st["last_percent"]) < self.min_percent_diff
@@ -2256,7 +2242,9 @@ class TelegramProgressPublisher:
                     }
                     if st["delayed_task"] is None or st["delayed_task"].done():
                         delay = max(0.1, self.interval - time_since_last)
-                        st["delayed_task"] = asyncio.create_task(
+                        from .bot_utils import track_background_task
+
+                        st["delayed_task"] = track_background_task(
                             self._dispatch_delayed(key, delay, expected_seq=st["seq"])
                         )
                     return None
@@ -2305,7 +2293,7 @@ class TelegramProgressPublisher:
                     st["last_percent"] = percentage
         return res
 
-    async def _dispatch_delayed(self, key: Any, delay: float, expected_seq: Optional[int] = None):
+    async def _dispatch_delayed(self, key: Any, delay: float, expected_seq: int | None = None):
         try:
             await asyncio.sleep(delay)
             st = self._states.get(key)
@@ -2444,13 +2432,13 @@ class TelegramGate:
     def __init__(
         self,
         max_concurrent: int = 2,
-        min_interval: Optional[float] = None,
-        jitter: Optional[float] = None,
-        burst_limit: Optional[int] = None,
+        min_interval: float | None = None,
+        jitter: float | None = None,
+        burst_limit: int | None = None,
         recovery_quiet_period: float = 30.0,
-        edit_min_interval: Optional[float] = None,
-        progress_min_interval: Optional[float] = None,
-        min_percent_diff: Optional[float] = None,
+        edit_min_interval: float | None = None,
+        progress_min_interval: float | None = None,
+        min_percent_diff: float | None = None,
     ):
         self._max_concurrent = max_concurrent
         self._semaphore = asyncio.Semaphore(max_concurrent)
@@ -2537,8 +2525,8 @@ class TelegramGate:
 
         # 3. FloodWait tracking state
         self._flood_wait_until = 0.0
-        self._method_flood_until: Dict[str, float] = {}
-        self._message_flood_until: Dict[Tuple[int, int], float] = {}
+        self._method_flood_until: dict[str, float] = {}
+        self._message_flood_until: dict[tuple[int, int], float] = {}
         self._flood_lock = asyncio.Lock()
         self._flood_storm_timestamps: deque = deque(maxlen=32)
         self._flood_storm_until = 0.0
@@ -2546,9 +2534,9 @@ class TelegramGate:
         self._storm_activations = 0
 
         # 4. Entity and message caches
-        self._user_cache: Dict[int, Tuple[float, Any]] = {}
-        self._me_cache: Dict[str, Tuple[float, Any]] = {}
-        self._message_states: Dict[Tuple[int, int], Dict[str, Any]] = {}
+        self._user_cache: dict[int, tuple[float, Any]] = {}
+        self._me_cache: dict[str, tuple[float, Any]] = {}
+        self._message_states: dict[tuple[int, int], dict[str, Any]] = {}
 
         # 5. Logging throttles
         self._last_flood_log_time = 0.0
@@ -2581,20 +2569,20 @@ class TelegramGate:
 
     def configure(
         self,
-        min_interval: Optional[float] = None,
-        jitter: Optional[float] = None,
-        burst_limit: Optional[int] = None,
-        recovery_quiet_period: Optional[float] = None,
-        edit_min_interval: Optional[float] = None,
-        progress_min_interval: Optional[float] = None,
-        min_percent_diff: Optional[float] = None,
-        download_concurrency: Optional[int] = None,
-        upload_concurrency: Optional[int] = None,
-        getfile_concurrency: Optional[int] = None,
-        getfile_min_interval: Optional[float] = None,
-        getfile_adaptive: Optional[bool] = None,
-        getfile_max_interval: Optional[float] = None,
-        getfile_recovery_streak: Optional[int] = None,
+        min_interval: float | None = None,
+        jitter: float | None = None,
+        burst_limit: int | None = None,
+        recovery_quiet_period: float | None = None,
+        edit_min_interval: float | None = None,
+        progress_min_interval: float | None = None,
+        min_percent_diff: float | None = None,
+        download_concurrency: int | None = None,
+        upload_concurrency: int | None = None,
+        getfile_concurrency: int | None = None,
+        getfile_min_interval: float | None = None,
+        getfile_adaptive: bool | None = None,
+        getfile_max_interval: float | None = None,
+        getfile_recovery_streak: int | None = None,
     ):
         """Dynamically reconfigures pacing and media concurrency parameters."""
         if min_interval is not None:
@@ -2641,7 +2629,7 @@ class TelegramGate:
         self,
         *,
         is_prefetch: bool = False,
-        cancel_prefetch_cb: Optional[Callable[[], Any]] = None,
+        cancel_prefetch_cb: Callable[[], Any] | None = None,
     ):
         """Context manager to acquire a bounded Telegram media download slot."""
         async with self.media_gate.download_slot(
@@ -2667,11 +2655,11 @@ class TelegramGate:
     async def execute_media_upload(self, func: Callable, *args: Any, **kwargs: Any) -> Any:
         return await self.media_gate.execute_upload(func, *args, **kwargs)
 
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         """Returns diagnostic metrics for Telegram API traffic."""
         return dict(self._stats)
 
-    def get_telemetry(self) -> Dict[str, Any]:
+    def get_telemetry(self) -> dict[str, Any]:
         """Returns unified telemetry dictionary."""
         return dict(self._stats)
 
@@ -2680,7 +2668,7 @@ class TelegramGate:
         for k in self._stats:
             self._stats[k] = 0.0 if isinstance(self._stats[k], float) else 0
 
-    def get_health_status(self) -> Dict[str, Any]:
+    def get_health_status(self) -> dict[str, Any]:
         """Returns runtime health metrics for monitoring and liveness checks."""
         now = time.monotonic()
         storm = self.get_flood_storm_status(now=now)
@@ -2697,7 +2685,7 @@ class TelegramGate:
             "stats": dict(self._stats),
         }
 
-    def is_flood_storm_active(self, *, now: Optional[float] = None) -> bool:
+    def is_flood_storm_active(self, *, now: float | None = None) -> bool:
         """Return True while the 15-minute low-chatter FloodWait storm cushion is active."""
         cur = time.monotonic() if now is None else float(now)
         if self._flood_storm_until > cur:
@@ -2709,7 +2697,7 @@ class TelegramGate:
             )
         return False
 
-    def get_flood_storm_status(self, *, now: Optional[float] = None) -> Dict[str, Any]:
+    def get_flood_storm_status(self, *, now: float | None = None) -> dict[str, Any]:
         """Return diagnostic summary of the rolling FloodWait storm cushion."""
         cur = time.monotonic() if now is None else float(now)
         active = self.is_flood_storm_active(now=cur)
@@ -2747,9 +2735,9 @@ class TelegramGate:
 
     def get_flood_wait_remaining(
         self,
-        method: Optional[str] = None,
-        chat_id: Optional[int] = None,
-        msg_id: Optional[int] = None,
+        method: str | None = None,
+        chat_id: int | None = None,
+        msg_id: int | None = None,
     ) -> float:
         """
         Returns the number of seconds remaining in active FloodWait cooldown.
@@ -2777,9 +2765,9 @@ class TelegramGate:
 
     def is_flooded(
         self,
-        method: Optional[str] = None,
-        chat_id: Optional[int] = None,
-        msg_id: Optional[int] = None,
+        method: str | None = None,
+        chat_id: int | None = None,
+        msg_id: int | None = None,
     ) -> bool:
         """Returns True if there is an active FloodWait cooldown for the given scope."""
         return self.get_flood_wait_remaining(method=method, chat_id=chat_id, msg_id=msg_id) > 0
@@ -2788,8 +2776,8 @@ class TelegramGate:
         self,
         seconds: float,
         method: str = "unknown",
-        chat_id: Optional[int] = None,
-        msg_id: Optional[int] = None,
+        chat_id: int | None = None,
+        msg_id: int | None = None,
     ):
         """
         Record a FloodWait duration and coordinate scoped cooldown + adaptive backoff.
@@ -2876,8 +2864,7 @@ class TelegramGate:
                     if target > self._message_flood_until.get(chat_key, 0.0):
                         self._message_flood_until[chat_key] = target
             else:
-                if target > self._flood_wait_until:
-                    self._flood_wait_until = target
+                self._flood_wait_until = max(self._flood_wait_until, target)
 
             # Bound cache size (prune expired, then evict oldest if still above cap)
             if len(self._message_flood_until) > self._max_cache_size:
@@ -2893,7 +2880,7 @@ class TelegramGate:
     async def _acquire_pacing_slot(
         self,
         priority: int = PRIORITY_NORMAL,
-        max_wait: Optional[float] = None,
+        max_wait: float | None = None,
     ) -> bool:
         """
         Acquires a pacing slot for control-plane requests.
@@ -2930,8 +2917,7 @@ class TelegramGate:
                     else now
                 )
                 wait_needed = target_time - now
-                if target_time + spacing > self._next_allowed_time:
-                    self._next_allowed_time = target_time + spacing
+                self._next_allowed_time = max(self._next_allowed_time, target_time + spacing)
             else:
                 if priority <= PRIORITY_IMPORTANT:
                     # Important P1: reduced spacing to prevent user lag on key operations
@@ -2970,10 +2956,10 @@ class TelegramGate:
 
     async def wait_if_flooded(
         self,
-        max_wait: Optional[float] = None,
-        method: Optional[str] = None,
-        chat_id: Optional[int] = None,
-        msg_id: Optional[int] = None,
+        max_wait: float | None = None,
+        method: str | None = None,
+        chat_id: int | None = None,
+        msg_id: int | None = None,
         priority: int = PRIORITY_NORMAL,
     ) -> bool:
         """
@@ -3025,12 +3011,12 @@ class TelegramGate:
         func: Callable[..., Any],
         *args: Any,
         max_retries: int = 3,
-        max_wait: Optional[float] = None,
+        max_wait: float | None = None,
         raise_on_flood: bool = True,
-        semaphore: Optional[asyncio.Semaphore] = None,
+        semaphore: asyncio.Semaphore | None = None,
         priority: int = PRIORITY_NORMAL,
-        chat_id: Optional[int] = None,
-        msg_id: Optional[int] = None,
+        chat_id: int | None = None,
+        msg_id: int | None = None,
         **kwargs: Any,
     ) -> Any:
         """
@@ -3269,9 +3255,9 @@ class TelegramGate:
         self,
         func: Callable[..., Any],
         *args: Any,
-        chat_id: Optional[int] = None,
+        chat_id: int | None = None,
         max_retries: int = 3,
-        max_wait: Optional[float] = None,
+        max_wait: float | None = None,
         raise_on_flood: bool = True,
         priority: int = PRIORITY_NORMAL,
         **kwargs: Any,
@@ -3299,13 +3285,13 @@ class TelegramGate:
         message: Any,
         text: str,
         buttons: Any = None,
-        min_interval: Optional[float] = None,
+        min_interval: float | None = None,
         force: bool = False,
         priority: int = PRIORITY_NORMAL,
         max_wait: float = 3.0,
         raise_on_flood: bool = False,
         **kwargs: Any,
-    ) -> Optional[Any]:
+    ) -> Any | None:
         """
         Safely edit a Telegram message with per-message spacing, deduplication, and coalescing.
         Guarantees that redundant edits are skipped and edits to the same message observe min_interval.
@@ -3434,13 +3420,13 @@ class TelegramGate:
         message: Any,
         text: str,
         buttons: Any = None,
-        percentage: Optional[float] = None,
+        percentage: float | None = None,
         is_final: bool = False,
         force: bool = False,
         priority: int = PRIORITY_P3_PROGRESS,
-        job_id: Optional[str] = None,
+        job_id: str | None = None,
         **kwargs: Any,
-    ) -> Optional[Any]:
+    ) -> Any | None:
         """Publish progress through the decoupled progress coordinator."""
         return await self.progress_publisher.report_progress(
             message,
@@ -3467,7 +3453,7 @@ class TelegramGate:
         message: Any = None,
         text: str = "`Download Pending…`",
         max_wait: float = 5.0,
-    ) -> Optional[Any]:
+    ) -> Any | None:
         """
         Safely sends an optional status message without triggering FloodWait storms.
         If an active FloodWait cooldown exists or is encountered, records it and skips

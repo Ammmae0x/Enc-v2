@@ -1,10 +1,24 @@
+import atexit
 import base64
 import os
 import pickle
 import threading
 import uuid
+from pathlib import Path
 
-from bot import LOGS, _bot, local_cdb, local_hdb, local_qdb, local_qdb2, local_qmdb, local_rdb, local_tdb, local_udb, thumb
+from bot import (
+    LOGS,
+    _bot,
+    local_cdb,
+    local_hdb,
+    local_qdb,
+    local_qdb2,
+    local_qmdb,
+    local_rdb,
+    local_tdb,
+    local_udb,
+    thumb,
+)
 
 from .bot_utils import list_to_str
 from .os_utils import file_exists
@@ -14,24 +28,129 @@ from .persistence_compat import (
     normalize_queue_meta_dict,
     safe_pickle_load,
 )
+from .sqlite_state import State
 
 DELETED_OVERRIDE_SENTINEL: dict[str, bool] = {"__enc_deleted__": True}
-OVERRIDE_STORES = frozenset({
-    "cus_rename",
-    "ffmpeg",
-    "ffmpeg2",
-    "ffmpeg3",
-    "ffmpeg4",
-    "mux_args",
-    "filter",
-    "autoname",
-    "thumb",
-})
+OVERRIDE_STORES = frozenset(
+    {
+        "cus_rename",
+        "ffmpeg",
+        "ffmpeg2",
+        "ffmpeg3",
+        "ffmpeg4",
+        "mux_args",
+        "filter",
+        "autoname",
+        "thumb",
+    }
+)
 _MAX_MIRROR_THUMB_BYTES = 512 * 1024
 _UNSET = object()
 
 _local_db_lock = threading.Lock()
 _local_db_file_locks: dict[str, threading.Lock] = {}
+
+
+_state = None
+
+
+def snapshot_paths():
+    return dict(
+        queue=local_qdb,
+        batches=local_qdb2,
+        queue_meta=local_qmdb,
+        users=local_udb,
+        rss=local_rdb,
+        history=local_hdb,
+        cus_rename=local_cdb,
+        thumb=local_tdb,
+    )
+
+
+def init_local_db(path=None):
+    global _state
+    with _local_db_lock:
+        if _state is None:
+            target = path or Path(local_qdb).with_name("bot_state.sqlite3")
+            try:
+                _state = State(
+                    target,
+                    snapshot_paths()
+                    | {"overrides": Path(target).with_name(".overrides.pkl")},
+                )
+            except Exception:
+                LOGS.exception(
+                    "Cannot initialize %s. Check disk space and restore damaged state before restarting.",
+                    target,
+                )
+                raise
+    return _state
+
+
+@atexit.register
+def close_local_db():
+    global _state
+    with _local_db_lock:
+        if _state is not None:
+            _state.close()
+            _state = None
+
+
+def _commit(**stores):
+    try:
+        _state.write(**stores)
+        return True
+    except Exception:
+        LOGS.exception(
+            "Cannot commit %s. Check disk space and database integrity.", list(stores)
+        )
+        return False
+
+
+def _restore_state():
+    import bot
+
+    from .bot_utils import atomic_write_text
+
+    for store, attr in (
+        ("queue", "queue"),
+        ("batches", "batch_queue"),
+        ("queue_meta", "queue_meta"),
+        ("rss", "rss_dict"),
+        ("history", "encode_history"),
+    ):
+        data = _state.read(store, _UNSET)
+        if data is _UNSET:
+            continue
+        target = getattr(_bot, attr)
+        target.clear()
+        target.update(data)
+    users = _state.read("users", [])
+    for uid in users.split() if isinstance(users, str) else users:
+        if str(uid) not in _bot.temp_users:
+            _bot.temp_users.append(str(uid))
+    rename = _state.read("cus_rename", _UNSET)
+    if rename is not _UNSET:
+        _bot.custom_rename = (
+            None
+            if rename is None or is_deleted_override_sentinel(rename)
+            else rename.strip()
+        )
+    for key, value in _state.read("overrides", {}).items():
+        target = Path(
+            dict(
+                ffmpeg=bot.ffmpeg_file,
+                ffmpeg2=bot.ffmpeg_file2,
+                ffmpeg3=bot.ffmpeg_file3,
+                ffmpeg4=bot.ffmpeg_file4,
+            )[key]
+        )
+        if is_deleted_override_sentinel(value):
+            target.unlink(missing_ok=True)
+        else:
+            atomic_write_text(str(target), value.rstrip() + "\n")
+    if is_local_thumb_deleted() and thumb:
+        Path(thumb).unlink(missing_ok=True)
 
 
 def is_deleted_override_sentinel(value) -> bool:
@@ -41,6 +160,9 @@ def is_deleted_override_sentinel(value) -> bool:
 
 def is_local_thumb_deleted(path: str | None = None) -> bool:
     """Return True when local persistence recorded an explicit thumbnail deletion sentinel."""
+    if _state is not None and path is None:
+        value = _state.read("thumb", False)
+        return value is None or is_deleted_override_sentinel(value)
     target = local_tdb if path is None else path
     if not target or not file_exists(target):
         return False
@@ -55,6 +177,8 @@ def is_local_thumb_deleted(path: str | None = None) -> bool:
 
 def clear_local_thumb_deleted(path: str | None = None) -> bool:
     """Remove local thumbnail deletion sentinel marker when a custom thumbnail is saved/restored."""
+    if _state is not None and path is None:
+        return _commit(thumb=False)
     target = local_tdb if path is None else path
     if not target:
         return True
@@ -143,6 +267,8 @@ def _atomic_pickle_dump(obj, filepath) -> bool:
 
 
 def load_local_db():
+    if _state is not None:
+        return _restore_state()
     if file_exists(local_qdb):
         try:
             with open(local_qdb, "rb") as file:
@@ -233,6 +359,18 @@ def load_local_db():
 
 
 def save2db_lcl(db=None, data=None, meta_data=None) -> bool:
+    if _state is not None:
+        if db == "batches":
+            return _commit(batches=data if data is not None else _bot.batch_queue)
+        if db == "queue_meta":
+            return _commit(queue_meta=data if data is not None else _bot.queue_meta)
+        stores = dict(
+            queue=data if data is not None else _bot.queue,
+            queue_meta=meta_data if meta_data is not None else _bot.queue_meta,
+        )
+        if db is None:
+            stores["batches"] = _bot.batch_queue
+        return _commit(**stores)
     writes = []
     if db is None:
         writes.append(_atomic_pickle_dump(dict(_bot.queue), local_qdb))
@@ -241,42 +379,92 @@ def save2db_lcl(db=None, data=None, meta_data=None) -> bool:
         if meta_to_dump or file_exists(local_qmdb):
             writes.append(_atomic_pickle_dump(meta_to_dump, local_qmdb))
     elif db == "batches":
-        writes.append(_atomic_pickle_dump(data if data is not None else dict(_bot.batch_queue), local_qdb2))
+        writes.append(
+            _atomic_pickle_dump(
+                data if data is not None else dict(_bot.batch_queue), local_qdb2
+            )
+        )
     elif db == "queue_meta":
-        writes.append(_atomic_pickle_dump(data if data is not None else dict(_bot.queue_meta), local_qmdb))
+        writes.append(
+            _atomic_pickle_dump(
+                data if data is not None else dict(_bot.queue_meta), local_qmdb
+            )
+        )
     else:
-        writes.append(_atomic_pickle_dump(data if data is not None else dict(_bot.queue), local_qdb))
+        writes.append(
+            _atomic_pickle_dump(
+                data if data is not None else dict(_bot.queue), local_qdb
+            )
+        )
         meta_to_dump = meta_data if meta_data is not None else dict(_bot.queue_meta)
         if meta_to_dump or file_exists(local_qmdb):
             writes.append(_atomic_pickle_dump(meta_to_dump, local_qmdb))
     if not all(writes):
-        LOGS.error("[local_db] Persistence write incomplete for %s", db or "queue and batches")
+        LOGS.error(
+            "[local_db] Persistence write incomplete for %s", db or "queue and batches"
+        )
         return False
     return True
 
 
 def save2db_lcl2(db, data=None) -> bool:
+    if _state is not None:
+        if db is None:
+            return _commit(
+                users=list_to_str(data if data is not None else _bot.temp_users)
+            )
+        if db == "rss":
+            return _commit(rss=data if data is not None else _bot.rss_dict)
+        if db == "history":
+            return _commit(history=data if data is not None else _bot.encode_history)
+        if db == "cus_rename":
+            return _commit(
+                cus_rename=data
+                if data is not None
+                else _bot.custom_rename or DELETED_OVERRIDE_SENTINEL
+            )
+        if db == "thumb":
+            return _commit(
+                thumb=DELETED_OVERRIDE_SENTINEL
+                if data is None or is_deleted_override_sentinel(data)
+                else False
+            )
+        if db in ("ffmpeg", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
+            with _state.lock:
+                return _commit(
+                    overrides=_state.read("overrides", {})
+                    | {db: data if data is not None else DELETED_OVERRIDE_SENTINEL}
+                )
+        return True
     ok = True
     if db is None:
         users = data if data is not None else list(_bot.temp_users)
         ok = _atomic_pickle_dump(list_to_str(users), local_udb)
     elif db == "rss":
-        ok = _atomic_pickle_dump(data if data is not None else dict(_bot.rss_dict), local_rdb)
+        ok = _atomic_pickle_dump(
+            data if data is not None else dict(_bot.rss_dict), local_rdb
+        )
     elif db == "cus_rename":
-        if is_deleted_override_sentinel(data):
-            val = dict(DELETED_OVERRIDE_SENTINEL)
-        elif data is None and _bot.custom_rename is None:
+        if (
+            is_deleted_override_sentinel(data)
+            or data is None
+            and _bot.custom_rename is None
+        ):
             val = dict(DELETED_OVERRIDE_SENTINEL)
         else:
             val = data if data is not None else _bot.custom_rename
         ok = _atomic_pickle_dump(val, local_cdb)
     elif db == "history":
-        ok = _atomic_pickle_dump(data if data is not None else dict(_bot.encode_history), local_hdb)
+        ok = _atomic_pickle_dump(
+            data if data is not None else dict(_bot.encode_history), local_hdb
+        )
     elif db == "thumb":
         if is_deleted_override_sentinel(data) or data is None:
             ok = _atomic_pickle_dump(dict(DELETED_OVERRIDE_SENTINEL), local_tdb)
         else:
             ok = clear_local_thumb_deleted()
     if not ok:
-        LOGS.error("[local_db] Persistence write incomplete for %s", db or "temporary users")
+        LOGS.error(
+            "[local_db] Persistence write incomplete for %s", db or "temporary users"
+        )
     return ok

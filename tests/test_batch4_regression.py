@@ -11,10 +11,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from bot.config import _bot
-from bot.utils import ani_utils, batch_utils, db_utils, local_db_utils, msg_utils, queue_utils
+from bot.utils import (
+    ani_utils,
+    batch_utils,
+    db_utils,
+    local_db_utils,
+    msg_utils,
+    queue_utils,
+)
 from bot.workers.auto import status as status_mod
-from bot.workers.handlers import manage, queue as queue_handler, rebut, stuff
-
+from bot.workers.handlers import manage, rebut, stuff
+from bot.workers.handlers import queue as queue_handler
 
 # ---------------------------------------------------------------------------
 # P0-07: listqueuep reachable for allowed users & bounds-checked

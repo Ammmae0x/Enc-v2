@@ -1,6 +1,3 @@
-import asyncio
-import os
-import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -9,18 +6,14 @@ from pyrogram.parser import Parser
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.utils.callback_protocol import (
-    MAX_CALLBACK_BYTES,
     SAFE_CALLBACK_BYTES,
     make_callback_data,
     register_job_token,
-    resolve_callback_data,
     resolve_job_token,
-    safe_display_name,
-    validate_callback_data,
 )
 from bot.utils.msg_utils import convert_buttons_to_pyrogram
 from bot.utils.ui_utils import get_button_data_str
-from bot.workers.encoders.encode import Encoder, FFmpegProgressState
+from bot.workers.encoders.encode import Encoder
 
 
 # ======================================================================

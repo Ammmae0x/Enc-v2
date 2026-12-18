@@ -29,7 +29,6 @@ from bot.workers.encoders import encode as encode_mod
 from bot.workers.uploaders import coordinator as coord_mod
 from bot.workers.uploaders import gallery as gallery_mod
 
-
 USER_FFMPEG_TEMPLATE = (
     'ffmpeg -i "{}" -c:v libx265 -preset fast -crf 28 -pix_fmt yuv420p '
     '-x265-params "pools=2:frame-threads=1:rc-lookahead=15:aq-mode=3:no-sao=1:deblock=-1,-1" '

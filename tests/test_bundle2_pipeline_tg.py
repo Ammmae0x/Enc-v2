@@ -4,18 +4,25 @@ from __future__ import annotations
 
 import ast
 import asyncio
-from contextlib import ExitStack
 import os
-from pathlib import Path
 import re
+from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
 import pyrogram.errors as pyro_errors
+import pytest
 
 from bot.config import _bot, conf
-from bot.utils import bot_commands, bot_utils, journal_utils, msg_utils, os_utils, queue_query, queue_utils
+from bot.utils import (
+    bot_commands,
+    bot_utils,
+    journal_utils,
+    msg_utils,
+    os_utils,
+    queue_query,
+)
 from bot.utils.tg_gate import TelegramGate, TelegramMediaGate, tg_gate
 from bot.workers.auto import pipeline as pipeline_mod
 from bot.workers.auto import transcode
@@ -94,7 +101,7 @@ async def test_f5_get_cached_in_flight_pretruncated_temp_with_heartbeat_and_mtim
             # Drain shielded coroutine cleanly before raising TimeoutError
             if hasattr(aw, "close"):
                 aw.close()
-            raise asyncio.TimeoutError()
+            raise TimeoutError()
         task_done.set()
         return await real_wait_for(aw, timeout=timeout)
 
@@ -140,7 +147,7 @@ async def test_f5_get_cached_legacy_pretruncated_temp_advancing_heartbeat_does_n
             os.utime(temp_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
             if hasattr(aw, "close"):
                 aw.close()
-            raise asyncio.TimeoutError()
+            raise TimeoutError()
         dl_path.write_bytes(b"DONE_VIDEO" * 64)
         temp_path.unlink(missing_ok=True)
         stop_ev.set()
@@ -178,7 +185,7 @@ async def test_f5_get_cached_truly_stalled_temp_still_aborts_after_8_checks(tmp_
     async def _fast_timeout(aw, timeout=None):
         if hasattr(aw, "close"):
             aw.close()
-        raise asyncio.TimeoutError()
+        raise TimeoutError()
 
     monkeypatch.setattr(msg_utils.asyncio, "wait_for", _fast_timeout)
     monkeypatch.setattr(msg_utils.asyncio, "sleep", AsyncMock())

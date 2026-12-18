@@ -1,0 +1,776 @@
+from __future__ import annotations
+
+from typing import Any
+
+
+def _natural_tokens(text: str) -> tuple:
+    from . import queue as facade
+
+    parts = facade.re.split(r"(\d+)", str(text or ""))
+    out = []
+    for p in parts:
+        if not p:
+            continue
+        if p.isdigit():
+            out.append((0, int(p), ""))
+        else:
+            out.append((1, 0, p.casefold()))
+    return tuple(out)
+
+
+def _parse_leading_num(raw: Any, default: float) -> float:
+    from . import queue as facade
+
+    if raw is None:
+        return default
+    if isinstance(raw, (list, tuple)) and raw:
+        raw = raw[0]
+    m = facade.re.search(r"(\d+(?:\.\d+)?)", str(raw))
+    if not m:
+        return default
+    try:
+        return float(m.group(1))
+    except (ValueError, TypeError):
+        return default
+
+
+def _series_sort_key(fname: str) -> tuple:
+    """Sort key grouping by series title, season, and numeric episode via anitopy + natural fallback."""
+    from . import queue as facade
+
+    raw = str(fname or "")
+    parsed: dict[str, Any] = {}
+    try:
+        import anitopy
+
+        res = anitopy.parse(raw)
+        if isinstance(res, dict):
+            parsed = res
+    except Exception:
+        parsed = {}
+
+    title = str(parsed.get("anime_title") or raw).strip().casefold()
+    season_raw = parsed.get("anime_season")
+    ep_raw = parsed.get("episode_number")
+    if season_raw is None:
+        m_s = facade.re.search(
+            r"\bS(\d{1,2})(?:E\d+|\b)", raw, flags=facade.re.IGNORECASE
+        )
+        if m_s:
+            season_raw = m_s.group(1)
+    if ep_raw is None:
+        m_e = facade.re.search(
+            r"\b(?:E|EP|Episode)[\s._-]*(\d+(?:\.\d+)?)\b",
+            raw,
+            flags=facade.re.IGNORECASE,
+        )
+        if m_e:
+            ep_raw = m_e.group(1)
+
+    has_ep = ep_raw is not None
+    season_num = facade._parse_leading_num(season_raw, 1.0 if has_ep else 0.0)
+    ep_num = facade._parse_leading_num(ep_raw, 999999.0)
+    return (title, season_num, 0 if has_ep else 1, ep_num, facade._natural_tokens(raw))
+
+
+def _sort_key_metric(key, val, meta_map: dict, mode: str, descending: bool):
+    """Build total-order sort key ensuring missing size/duration metrics always stay at the tail."""
+    from . import queue as facade
+
+    if mode == "name":
+        return str(val[0] or "").casefold()
+    if mode == "series":
+        return facade._series_sort_key(str(val[0] or ""))
+    meta = meta_map.get(key) if isinstance(meta_map.get(key), dict) else {}
+    raw_val = meta.get("size_bytes") if mode == "size" else meta.get("media_seconds")
+    try:
+        num = float(raw_val or 0.0)
+    except (ValueError, TypeError):
+        num = 0.0
+    if num <= 0:
+        return (1, 0.0, str(val[0] or "").casefold())
+    return (0, -num if descending else num, str(val[0] or "").casefold())
+
+
+async def sort_queue(event, args, client=None):
+    """
+    Sort pending queue items without disturbing index 0 or the active job.
+    Preserves priority lanes (`HIGH` -> `NORMAL` -> `LOW`).
+    Usage: `/sortq size|dur|name|series [asc|desc]`
+    """
+    from . import queue as facade
+
+    user = event.sender_id
+    if not facade.user_is_allowed(user):
+        return await facade.try_delete(event)
+
+    tokens = [t.strip().lower() for t in str(args or "").split() if t.strip()]
+    key_aliases = {
+        "size": "size",
+        "sz": "size",
+        "dur": "dur",
+        "duration": "dur",
+        "name": "name",
+        "alpha": "name",
+        "series": "series",
+        "anime": "series",
+        "ep": "series",
+        "episode": "series",
+    }
+    dir_aliases = {"asc": False, "up": False, "desc": True, "rev": True}
+
+    mode = None
+    descending = False
+    invalid = False
+    for tok in tokens:
+        if tok in key_aliases and mode is None:
+            mode = key_aliases[tok]
+        elif tok in dir_aliases:
+            descending = dir_aliases[tok]
+        else:
+            invalid = True
+            break
+
+    if not mode or invalid:
+        return await facade.reply_message(
+            event,
+            "<b>Usage:</b> <code>/sortq size|dur|name|series [asc|desc]</code>\n"
+            "<i>Sorts pending items per priority lane while preserving index 0 (active job).</i>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    slot1_changed = False
+    old_next_key = None
+    top_preview: list[str] = []
+    pending_count = 0
+
+    async with facade.queue_lock:
+        queue = facade.get_queue()
+        items = list(queue.items())
+        if len(items) <= 2:
+            return await facade.reply_message(
+                event,
+                "<b>ℹ️ Need at least 2 pending items</b> to sort the queue.",
+                quote=True,
+                parse_mode="html",
+            )
+
+        active_id = getattr(facade.einfo, "queue_id", None)
+        in_flight_uploads = facade._get_in_flight_upload_qids()
+        pinned = [items[0]]
+        pinned_keys = {items[0][0]}
+        for k, v in items[1:]:
+            if (active_id is not None and k == active_id) or k in in_flight_uploads:
+                if k not in pinned_keys:
+                    pinned.append((k, v))
+                    pinned_keys.add(k)
+
+        pending = [(k, v) for k, v in items if k not in pinned_keys]
+        if len(pending) < 2:
+            return await facade.reply_message(
+                event,
+                "<b>ℹ️ Need at least 2 pending items</b> to sort the queue.",
+                quote=True,
+                parse_mode="html",
+            )
+        meta_map = dict(getattr(facade._bot, "queue_meta", None) or {})
+        from bot.utils.queue_utils import get_first_pending_slot
+
+        _, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
+
+        # Sort independently inside each priority tier so HIGH -> NORMAL -> LOW lanes stay intact
+        tiers: dict[int, list[tuple[Any, Any]]] = {2: [], 1: [], 0: []}
+        for kv in pending:
+            p = facade._get_item_priority(meta_map, kv[0])
+            tiers.setdefault(p, []).append(kv)
+
+        sorted_pending: list[tuple[Any, Any]] = []
+        for p_tier in sorted(tiers.keys(), reverse=True):
+            bucket = tiers[p_tier]
+            if not bucket:
+                continue
+            if mode in ("name", "series"):
+                bucket.sort(
+                    key=lambda kv: facade._sort_key_metric(
+                        kv[0], kv[1], meta_map, mode, False
+                    ),
+                    reverse=descending,
+                )
+            else:
+                bucket.sort(
+                    key=lambda kv: facade._sort_key_metric(
+                        kv[0], kv[1], meta_map, mode, descending
+                    )
+                )
+            sorted_pending.extend(bucket)
+
+        rebuilt = pinned + sorted_pending
+        queue.clear()
+        queue.update(rebuilt)
+        facade.bump_queue_version()
+        _, new_next_key = get_first_pending_slot(rebuilt, include_slot_zero=True)
+        slot1_changed = old_next_key != new_next_key
+        pending_count = len(sorted_pending)
+        top_preview = [
+            f"{i}. {kv[1][0]}" for i, kv in enumerate(sorted_pending[:5], start=1)
+        ]
+
+    if slot1_changed and old_next_key is not None:
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+        cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
+
+    await facade.save2db()
+    order_lbl = "desc" if descending else "asc"
+    summary = (
+        f"<b>🔀 Sorted <code>{pending_count}</code> pending job(s)</b> "
+        f"(<code>{facade.html_escape(mode)} {order_lbl}</code>):\n"
+        + facade.expandable_quote("\n".join(top_preview))
+    )
+    return await facade.reply_message(event, summary, quote=True, parse_mode="html")
+
+
+async def move_queue(event, args, client=None):
+    """
+    Move a pending queue item to another pending position (1 or higher).
+    Usage: `/move <from_idx> <to_idx>`
+    """
+    from . import queue as facade
+
+    user = event.sender_id
+    if not facade.user_is_allowed(user):
+        return await facade.try_delete(event)
+
+    tokens = [t.strip() for t in str(args or "").split() if t.strip()]
+    if len(tokens) != 2 or not (tokens[0].isdigit() and tokens[1].isdigit()):
+        return await facade.reply_message(
+            event,
+            "<b>Usage:</b> <code>/move &lt;from_idx&gt; &lt;to_idx&gt;</code>\n"
+            "<i>Indices must be pending slots (&gt;= 1). Index 0 is protected.</i>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    src_idx, dst_idx = int(tokens[0]), int(tokens[1])
+    slot1_changed = False
+    old_next_key = None
+    moved_name = ""
+
+    async with facade.queue_lock:
+        queue = facade.get_queue()
+        if not queue:
+            return await facade.reply_message(
+                event, "<b>ℹ️ Queue is empty.</b>", quote=True, parse_mode="html"
+            )
+        items = list(queue.items())
+        active_id = getattr(facade.einfo, "queue_id", None)
+        in_flight_uploads = facade._get_in_flight_upload_qids()
+        if (
+            src_idx == 0
+            or dst_idx == 0
+            or (
+                0 <= src_idx < len(items)
+                and (
+                    items[src_idx][0] == active_id
+                    or items[src_idx][0] in in_flight_uploads
+                )
+            )
+            or (
+                0 <= dst_idx < len(items)
+                and (
+                    items[dst_idx][0] == active_id
+                    or items[dst_idx][0] in in_flight_uploads
+                )
+            )
+        ):
+            return await facade.reply_message(
+                event,
+                "<b>⚠️ Cannot move index 0 or the currently executing job.</b>",
+                quote=True,
+                parse_mode="html",
+            )
+        if src_idx < 1 or dst_idx < 1 or src_idx >= len(items) or dst_idx >= len(items):
+            upper = len(items) - 1
+            return await facade.reply_message(
+                event,
+                f"<b>⚠️ Indices must be between <code>1</code> and <code>{upper}</code>.</b>",
+                quote=True,
+                parse_mode="html",
+            )
+        if src_idx == dst_idx:
+            return await facade.reply_message(
+                event,
+                f"<b>ℹ️ Item <code>#{src_idx}</code> is already at position <code>{dst_idx}</code>.</b>",
+                quote=True,
+                parse_mode="html",
+            )
+
+        from bot.utils.queue_utils import get_first_pending_slot
+
+        _, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
+        moved_item = items.pop(src_idx)
+        items.insert(dst_idx, moved_item)
+        queue.clear()
+        queue.update(items)
+        facade.bump_queue_version()
+        _, new_next_key = get_first_pending_slot(items, include_slot_zero=True)
+        slot1_changed = old_next_key != new_next_key
+        moved_name = moved_item[1][0]
+
+    if slot1_changed and old_next_key is not None:
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+        cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
+
+    await facade.save2db()
+    return await facade.reply_message(
+        event,
+        f"<b>↕️ Moved job <code>#{src_idx} → #{dst_idx}</code></b>\n"
+        f"<code>{facade.html_escape(moved_name)}</code>",
+        quote=True,
+        parse_mode="html",
+    )
+
+
+async def _execute_bulk_queue_action(
+    action: str,
+    expr: str,
+    *,
+    action_arg: str | None = None,
+    actor_id: Any = None,
+    reviewed_ids: frozenset | None = None,
+) -> tuple[bool, str, int]:
+    """Execute an atomic bulk queue mutation under `queue_lock` with 1-step 10m undo + single DB write."""
+    from bot.utils.queue_query import match_queue_items, save_queue_undo_snapshot
+    from bot.workers.auto import transcode
+    from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+    from . import queue as facade
+
+    act = str(action or "").strip().lower()
+    if act not in ("top", "bottom", "del", "preset", "target", "pri"):
+        return False, f"Unknown bulk action <code>{facade.html_escape(act)}</code>.", 0
+
+    resolved_preset: str | None = None
+    clear_preset = False
+    if act == "preset":
+        raw_p = str(action_arg or "").strip()
+        if not raw_p:
+            return (
+                False,
+                "<b>Usage:</b> <code>/qbulk preset &lt;name|none&gt; &lt;expr&gt;</code>",
+                0,
+            )
+        if raw_p.lower() in ("none", "default", "off", "-"):
+            clear_preset = True
+        else:
+            from bot.utils.preset_utils import get_preset
+
+            p_entry = get_preset(raw_p)
+            if not p_entry:
+                return (
+                    False,
+                    f"<b>⚠️ Unknown preset:</b> <code>{facade.html_escape(raw_p)}</code>",
+                    0,
+                )
+            resolved_preset = p_entry["name"]
+
+    resolved_target_bytes: int | None = None
+    resolved_target_label: str | None = None
+    clear_target = False
+    if act == "target":
+        raw_t = str(action_arg or "").strip()
+        if not raw_t:
+            return (
+                False,
+                "<b>Usage:</b> <code>/qbulk target &lt;spec|none&gt; &lt;expr&gt;</code>",
+                0,
+            )
+        if raw_t.lower() in ("none", "off", "-"):
+            clear_target = True
+        else:
+            from bot.utils.target_size import parse_target_size_spec
+
+            try:
+                resolved_target_bytes, resolved_target_label = parse_target_size_spec(
+                    raw_t
+                )
+            except ValueError as exc:
+                return (
+                    False,
+                    f"<b>⚠️ Invalid target size:</b> <code>{facade.html_escape(str(exc))}</code>",
+                    0,
+                )
+
+    resolved_pri = 1
+    if act == "pri":
+        raw_pr = str(action_arg or "").strip().lower()
+        if raw_pr not in facade._PRIORITY_MAP:
+            return (
+                False,
+                "<b>Usage:</b> <code>/qbulk pri high|normal|low &lt;expr&gt;</code>",
+                0,
+            )
+        resolved_pri = facade._PRIORITY_MAP[raw_pr]
+
+    deleted_keys: list[Any] = []
+    old_next_key: Any = None
+    slot1_changed = False
+    affected = 0
+
+    async with facade.queue_lock:
+        queue = facade.get_queue()
+        if not queue:
+            return False, "<b>ℹ️ Queue is empty.</b>", 0
+        items = list(queue.items())
+        active_id = getattr(facade.einfo, "queue_id", None)
+        meta_map = getattr(facade._bot, "queue_meta", None)
+        if not isinstance(meta_map, dict):
+            meta_map = {}
+            facade._bot.queue_meta = meta_map
+
+        in_flight_uploads = facade._get_in_flight_upload_qids()
+        if reviewed_ids is not None:
+            matches = [
+                (idx, key, entry)
+                for idx, (key, entry) in enumerate(items)
+                if idx > 0
+                and key in reviewed_ids
+                and key != active_id
+                and key not in in_flight_uploads
+            ]
+        else:
+            try:
+                matches = match_queue_items(
+                    items,
+                    meta_map,
+                    expr,
+                    active_id=active_id,
+                    in_flight_qids=in_flight_uploads,
+                    include_active=False,
+                )
+            except ValueError as exc:
+                return (
+                    False,
+                    f"<b>⚠️ Invalid filter:</b> <code>{facade.html_escape(str(exc))}</code>",
+                    0,
+                )
+
+        if actor_id is not None and not facade.user_is_owner(actor_id):
+            matches = [
+                m
+                for m in matches
+                if isinstance(m[2], (list, tuple))
+                and len(m[2]) > 1
+                and m[2][1][0] == actor_id
+            ]
+
+        if not matches:
+            return (
+                False,
+                f"<b>ℹ️ 0 pending jobs matched</b> <code>{facade.html_escape(expr)}</code>.",
+                0,
+            )
+
+        # Save 1-slot 10-minute undo snapshot BEFORE mutating
+        label_str = (
+            f"/qbulk {act}" + (f" {action_arg}" if action_arg else "") + f" {expr}"
+        )
+        save_queue_undo_snapshot(queue, meta_map, label_str)
+
+        from bot.utils.queue_utils import get_first_pending_slot
+
+        _, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
+        matched_keys = {k for _, k, _ in matches}
+        affected = len(matched_keys)
+
+        pinned = [items[0]]
+        pinned_keys = {items[0][0]}
+        for k, v in items[1:]:
+            if (active_id is not None and k == active_id) or k in in_flight_uploads:
+                if k not in pinned_keys:
+                    pinned.append((k, v))
+                    pinned_keys.add(k)
+        pending = [(k, v) for k, v in items if k not in pinned_keys]
+
+        def _mark_bulk_explicit_field(m: dict[str, Any], field: str) -> None:
+            exp = {
+                str(x).strip().lower() for x in (m.get("explicit_fields") or ()) if x
+            }
+            exp.add(field)
+            m["explicit_fields"] = sorted(exp)
+
+        if act == "top":
+            chosen = [kv for kv in pending if kv[0] in matched_keys]
+            rest = [kv for kv in pending if kv[0] not in matched_keys]
+            rebuilt = pinned + chosen + rest
+            queue.clear()
+            queue.update(rebuilt)
+        elif act == "bottom":
+            chosen = [kv for kv in pending if kv[0] in matched_keys]
+            rest = [kv for kv in pending if kv[0] not in matched_keys]
+            rebuilt = pinned + rest + chosen
+            queue.clear()
+            queue.update(rebuilt)
+        elif act == "del":
+            for k in matched_keys:
+                queue.pop(k, None)
+                popped_m = meta_map.pop(k, None)
+                facade.remove_active_queue_uid(
+                    k,
+                    popped_m.get("file_unique_id")
+                    if isinstance(popped_m, dict)
+                    else None,
+                )
+                facade._bot.job_map_overrides.pop(k, None)
+                transcode._job_attempts.pop(k, None)
+                if isinstance(k, tuple) and len(k) == 2:
+                    facade._bot.job_map_overrides.pop(f"{k[0]}:{k[1]}", None)
+                    facade._bot.job_map_overrides.pop(str(k), None)
+                    transcode._job_attempts.pop(f"{k[0]}:{k[1]}", None)
+                    transcode._job_attempts.pop(str(k), None)
+                deleted_keys.append(k)
+        elif act == "preset":
+            for k in matched_keys:
+                m = dict(meta_map.get(k) or {})
+                if clear_preset:
+                    m.pop("preset", None)
+                else:
+                    m["preset"] = resolved_preset
+                _mark_bulk_explicit_field(m, "preset")
+                meta_map[k] = m
+        elif act == "target":
+            for k in matched_keys:
+                m = dict(meta_map.get(k) or {})
+                if clear_target:
+                    m.pop("target_size_bytes", None)
+                    m.pop("target_size_label", None)
+                else:
+                    m["target_size_bytes"] = int(resolved_target_bytes)
+                    m["target_size_label"] = str(resolved_target_label)
+                _mark_bulk_explicit_field(m, "target")
+                meta_map[k] = m
+        elif act == "pri":
+            for k in matched_keys:
+                m = dict(meta_map.get(k) or {})
+                if resolved_pri == 1:
+                    m.pop("priority", None)
+                else:
+                    m["priority"] = resolved_pri
+                _mark_bulk_explicit_field(m, "pri")
+                meta_map[k] = m
+            # Re-order pending items stably by priority lane (HIGH -> NORMAL -> LOW)
+            re_pending = sorted(
+                pending,
+                key=lambda kv: -facade._get_item_priority(meta_map, kv[0]),
+            )
+            queue.clear()
+            queue.update(pinned + re_pending)
+
+        new_items = list(queue.items())
+        _, new_next_key = get_first_pending_slot(new_items, include_slot_zero=True)
+        slot1_changed = old_next_key != new_next_key
+        facade.bump_queue_version()
+
+    # Post-lock cleanup & single persisted DB write
+    if deleted_keys:
+        for k in deleted_keys:
+            cancel_prefetch(target_qid=k)
+            try:
+                await facade.clean_batch(key=k)
+            except Exception:
+                pass
+        await facade.save2db()
+        await facade.save2db("batches")
+    else:
+        if slot1_changed and old_next_key is not None:
+            cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
+        await facade.save2db()
+
+    verb_map = {
+        "top": f"⬆️ Promoted <code>{affected}</code> job(s) to top of queue",
+        "bottom": f"⬇️ Moved <code>{affected}</code> job(s) to bottom of queue",
+        "del": f"🗑 Removed <code>{affected}</code> job(s) from queue",
+        "preset": (
+            f"🎛 Reset preset to Default on <code>{affected}</code> job(s)"
+            if clear_preset
+            else f"🎛 Set preset <code>{facade.html_escape(resolved_preset)}</code> on <code>{affected}</code> job(s)"
+        ),
+        "target": (
+            f"🎯 Cleared target size on <code>{affected}</code> job(s)"
+            if clear_target
+            else f"🎯 Set target <code>{facade.html_escape(resolved_target_label)}</code> on <code>{affected}</code> job(s)"
+        ),
+        "pri": f"🚦 Set priority <code>{facade.html_escape(str(action_arg))}</code> on <code>{affected}</code> job(s)",
+    }
+    html = (
+        f"<b>{verb_map[act]}</b>\n"
+        f"• <b>Filter:</b> <code>{facade.html_escape(expr)}</code>\n"
+        f"<i>Use <code>/qundo</code> within 10 minutes to revert this change.</i>"
+    )
+    return True, html, affected
+
+
+async def qbulk_cmd(event, args, client=None):
+    """Apply atomic bulk mutations to matching pending queue items (`/qbulk top|bottom|del|preset|target|pri ...`)."""
+    from . import queue as facade
+
+    user = event.sender_id
+    if not facade.user_is_allowed(user):
+        return await facade.try_delete(event)
+
+    raw = str(args or "").strip()
+    if not raw:
+        usage = (
+            "<b>⚡ /qbulk Usage</b>\n"
+            "• <code>/qbulk top &lt;expr&gt;</code> — Promote all matches to top\n"
+            "• <code>/qbulk bottom &lt;expr&gt;</code> — Push all matches to bottom\n"
+            "• <code>/qbulk del &lt;expr&gt;</code> — Delete all matching pending jobs\n"
+            "• <code>/qbulk preset &lt;name|none&gt; &lt;expr&gt;</code> — Assign/clear preset\n"
+            "• <code>/qbulk target &lt;spec|none&gt; &lt;expr&gt;</code> — Assign/clear target size\n"
+            "• <code>/qbulk pri &lt;high|normal|low&gt; &lt;expr&gt;</code> — Assign priority lane\n\n"
+            "<i>Never touches active slot #0. Use <code>/qundo</code> within 10m to undo.</i>"
+        )
+        return await facade.reply_message(event, usage, quote=True, parse_mode="html")
+
+    parts = raw.split(maxsplit=1)
+    act = parts[0].strip().lower()
+    rest = parts[1].strip() if len(parts) > 1 else ""
+    action_arg = None
+    expr = rest
+
+    if act in ("preset", "target", "pri"):
+        sub = rest.split(maxsplit=1)
+        if len(sub) < 2:
+            return await facade.reply_message(
+                event,
+                f"<b>Usage:</b> <code>/qbulk {facade.html_escape(act)} &lt;value&gt; &lt;filter_expr&gt;</code>",
+                quote=True,
+                parse_mode="html",
+            )
+        action_arg, expr = sub[0].strip(), sub[1].strip()
+    elif not expr:
+        return await facade.reply_message(
+            event,
+            f"<b>Usage:</b> <code>/qbulk {facade.html_escape(act)} &lt;filter_expr&gt;</code>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    _, html, _ = await facade._execute_bulk_queue_action(
+        act, expr, action_arg=action_arg, actor_id=user
+    )
+    return await facade.reply_message(event, html, quote=True, parse_mode="html")
+
+
+async def qundo_cmd(event, args, client=None):
+    """Revert the last `/qbulk` (or `/qfilter` bulk) mutation within 10 minutes (`/qundo`)."""
+    from bot.utils.queue_query import (
+        get_completed_qids_since_snapshot,
+        pop_queue_undo_snapshot,
+    )
+    from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+    from . import queue as facade
+
+    user = event.sender_id
+    if not facade.user_is_allowed(user):
+        return await facade.try_delete(event)
+    if not facade.user_is_owner(user):
+        return await facade.reply_message(
+            event,
+            "<b>🔒 Only the owner can run /qundo.</b>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    snap = pop_queue_undo_snapshot(max_age_s=600.0)
+    if not snap:
+        return await facade.reply_message(
+            event,
+            "<b>ℹ️ Nothing to undo</b> (no recent bulk queue change within the last 10 minutes).",
+            quote=True,
+            parse_mode="html",
+        )
+
+    old_next_key = None
+    restored_count = 0
+    async with facade.queue_lock:
+        queue = facade.get_queue()
+        cur_items = list(queue.items())
+        from bot.utils.queue_utils import get_first_pending_slot
+
+        _, old_next_key = get_first_pending_slot(cur_items, include_slot_zero=True)
+        active_id = getattr(facade.einfo, "queue_id", None)
+
+        # Preserve current active running slot 0 and any Stage 2 / Stage 3 active job
+        in_flight_uploads = facade._get_in_flight_upload_qids()
+        pinned: list[tuple[Any, Any]] = []
+        pinned_keys: set[Any] = set()
+        if cur_items:
+            pinned.append(cur_items[0])
+            pinned_keys.add(cur_items[0][0])
+            for k, v in cur_items[1:]:
+                if (active_id is not None and k == active_id) or k in in_flight_uploads:
+                    if k not in pinned_keys:
+                        pinned.append((k, v))
+                        pinned_keys.add(k)
+
+        snap_items = snap.get("queue_items") or []
+        snap_meta = snap.get("queue_meta") or {}
+        snap_all_keys = {k for k, _ in snap_items}
+        completed_since = get_completed_qids_since_snapshot(snap)
+        # Drop the original index 0 from snapshot if we already preserved a live active slot,
+        # and never resurrect jobs that completed/skipped after the snapshot was taken.
+        snap_pending = [
+            (k, v)
+            for idx, (k, v) in enumerate(snap_items)
+            if (idx > 0 or not pinned)
+            and k not in pinned_keys
+            and k not in completed_since
+        ]
+        # Preserve any brand-new pending jobs enqueued AFTER the undo snapshot was captured
+        new_since_snap = [
+            (k, v)
+            for k, v in cur_items
+            if k not in pinned_keys and k not in snap_all_keys
+        ]
+        new_since_keys = {k for k, _ in new_since_snap}
+        rebuilt = pinned + snap_pending + new_since_snap
+        queue.clear()
+        queue.update(rebuilt)
+
+        cur_meta = getattr(facade._bot, "queue_meta", None)
+        if not isinstance(cur_meta, dict):
+            cur_meta = {}
+            facade._bot.queue_meta = cur_meta
+        keep_live_meta_keys = pinned_keys | new_since_keys
+        preserved_meta = {
+            k: facade.copy.deepcopy(cur_meta[k])
+            for k in keep_live_meta_keys
+            if k in cur_meta
+        }
+        cur_meta.clear()
+        for k, m in snap_meta.items():
+            if k in queue and k not in keep_live_meta_keys:
+                cur_meta[k] = facade.copy.deepcopy(m)
+        cur_meta.update(preserved_meta)
+
+        facade.sync_active_queue_uids()
+        facade.bump_queue_version()
+        restored_count = len(queue)
+
+    if old_next_key is not None:
+        cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
+    await facade.save2db()
+
+    label = str(snap.get("label") or "bulk operation")
+    return await facade.reply_message(
+        event,
+        f"<b>↩️ Queue Undo Complete</b>\n"
+        f"• <b>Reverted:</b> <code>{facade.html_escape(label)}</code>\n"
+        f"• <b>Queue Size:</b> <code>{restored_count}</code> item(s)",
+        quote=True,
+        parse_mode="html",
+    )

@@ -15,7 +15,8 @@ from bot.utils.bot_utils import (
     release_pause_lease_now,
 )
 from bot.utils.tg_gate import TelegramGate
-from bot.workers.handlers import manage, queue as queue_handler
+from bot.workers.handlers import manage
+from bot.workers.handlers import queue as queue_handler
 
 
 @pytest.fixture(autouse=True)

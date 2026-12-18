@@ -2,17 +2,14 @@
 
 import asyncio
 import logging
-import os
-import tempfile
 import time
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from bot.config import _bot, conf
-from bot.utils.bot_utils import enc_canceller, encode_info as einfo, encode_job as ejob
+from bot.utils.bot_utils import enc_canceller
 
 
 @pytest.mark.asyncio
@@ -66,8 +63,8 @@ async def test_p0_01_thing_returns_immediately_on_failed_download():
 @pytest.mark.asyncio
 async def test_p0_02_qbit_polling_loops_sleep_between_polls():
     """P0-02: start3() and base_get_torrent() must await asyncio.sleep between polls."""
+    from bot.workers.downloaders import dl_helpers
     from bot.workers.downloaders.download import Downloader
-    import bot.workers.downloaders.dl_helpers as dl_helpers
 
     # 1. base_get_torrent polling with sleep
     mock_qb = MagicMock()
@@ -127,8 +124,8 @@ async def test_p0_02_qbit_polling_loops_sleep_between_polls():
 @pytest.mark.asyncio
 async def test_p0_03_cache_dl_nonblocking_and_get_cached_stale_temp_abort(tmp_path):
     """P0-03: cache_dl runs prefetch in background without premature cached=True; get_cached exits on stale .temp."""
-    import bot.workers.downloaders.dl_helpers as dl_helpers
     from bot.utils.msg_utils import get_cached
+    from bot.workers.downloaders import dl_helpers
 
     _bot.queue.clear()
     _bot.cached = False
@@ -185,9 +182,9 @@ async def test_p0_03_cache_dl_nonblocking_and_get_cached_stale_temp_abort(tmp_pa
 @pytest.mark.asyncio
 async def test_p0_04_finally_blocks_propagate_cancelled_error(tmp_path):
     """P0-04: Removing return from finally: lets CancelledError propagate cleanly."""
-    from bot.workers.downloaders.download import Downloader
-    from bot.workers.downloaders.dl_helpers import base_get_torrent, get_leech_name
     from bot.utils.os_utils import get_stream_duration
+    from bot.workers.downloaders.dl_helpers import base_get_torrent, get_leech_name
+    from bot.workers.downloaders.download import Downloader
 
     dummy_file = tmp_path / "clip.mkv"
     dummy_file.write_bytes(b"0" * 2048)
@@ -229,7 +226,7 @@ async def test_p0_04_finally_blocks_propagate_cancelled_error(tmp_path):
 @pytest.mark.asyncio
 async def test_p0_05_thing_outer_except_cleans_ecancel_and_batch_state():
     """P0-05: Unhandled permanent error in thing() pops e_cancel and marks batch item done."""
-    from bot.workers.auto.transcode import thing, _job_attempts
+    from bot.workers.auto.transcode import _job_attempts, thing
 
     _bot.queue.clear()
     _bot.batch_queue.clear()

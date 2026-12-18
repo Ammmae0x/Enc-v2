@@ -5,7 +5,7 @@ from pymongo import MongoClient
 
 from bot import *
 from bot.config import _bot, conf
-from bot.utils.bot_utils import atomic_write_text, create_api_token, safe_read_text
+from bot.utils.bot_utils import atomic_write_text, safe_read_text
 from bot.utils.local_db_utils import (
     DELETED_OVERRIDE_SENTINEL,
     OVERRIDE_STORES,
@@ -105,20 +105,6 @@ def download_env_thumb_if_needed(
 
 if conf.CUSTOM_RENAME:
     _bot.custom_rename = conf.CUSTOM_RENAME
-
-if conf.DL_STUFF:
-    for link in conf.DL_STUFF.split(","):
-        url = link.strip()
-        if not url:
-            continue
-        try:
-            res = subprocess.run(["wget", url], shell=False, timeout=20, check=False)
-            if res.returncode != 0:
-                LOGS.warning(f"[before] wget DL_STUFF ({url}) exited with {res.returncode}")
-        except subprocess.TimeoutExpired:
-            LOGS.warning(f"[before] Timed out downloading DL_STUFF ({url}) after 20s")
-        except Exception as exc:
-            LOGS.warning(f"[before] Failed downloading DL_STUFF ({url}): {exc}")
 
 if conf.NO_TEMP_PM:
     _bot.temp_only_in_group = True
@@ -306,7 +292,6 @@ try:
 except Exception as _wm_rest_exc:
     LOGS.debug(f"[watermark] Boot image restore skipped: {_wm_rest_exc}")
 
-download_env_thumb_if_needed()
 
 try:
     from bot.workers.auto.transcode import load_failed_jobs_from_disk
@@ -341,7 +326,6 @@ except Exception as _pf_exc:
 
 No_Flood = {}
 
-create_api_token()
 
 
 class EnTimer:

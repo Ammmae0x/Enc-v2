@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import ast
 import asyncio
-from pathlib import Path
 import re
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -259,7 +259,6 @@ async def test_on_startup_calls_register_bot_commands_once(monkeypatch):
 
     def _drop_bg_task(coro, name=None):
         coro.close()
-        return None
 
     try:
         with (

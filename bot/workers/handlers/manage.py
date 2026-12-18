@@ -5,7 +5,6 @@ import os
 import re
 import sys
 import uuid
-from typing import Optional
 
 from feedparser import parse as feedparse
 
@@ -26,7 +25,6 @@ from bot import (
 )
 from bot.config import _bot, conf
 from bot.startup.before import entime
-from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import (
     atomic_write_text,
     get_aria2,
@@ -43,6 +41,7 @@ from bot.utils.bot_utils import (
     sync_to_async,
     time_formatter,
 )
+from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.callback_protocol import (
     build_confirm_keyboard,
     create_confirmation_token,
@@ -66,13 +65,6 @@ from bot.utils.msg_utils import (
     user_is_allowed,
     user_is_owner,
 )
-from bot.utils.preset_utils import (
-    activate_preset,
-    build_presets_view,
-    delete_preset,
-    get_preset,
-    save_preset,
-)
 from bot.utils.os_utils import (
     file_exists,
     kill_process,
@@ -80,6 +72,13 @@ from bot.utils.os_utils import (
     re_x,
     s_remove,
     updater,
+)
+from bot.utils.preset_utils import (
+    activate_preset,
+    build_presets_view,
+    delete_preset,
+    get_preset,
+    save_preset,
 )
 from bot.utils.rss_utils import schedule_rss, scheduler
 from bot.utils.tg_gate import tg_gate
@@ -248,7 +247,10 @@ async def clean_all_qb():
 def _persist_runtime_setting(key: str, value) -> None:
     """Persist a runtime setting when `key` is allowlisted."""
     try:
-        from bot.workers.handlers.settings import ALLOWLISTED_SETTING_KEYS, update_runtime_setting
+        from bot.workers.handlers.settings import (
+            ALLOWLISTED_SETTING_KEYS,
+            update_runtime_setting,
+        )
 
         if key in ALLOWLISTED_SETTING_KEYS:
             update_runtime_setting(key, value)
@@ -496,7 +498,7 @@ async def custom_rename(event, args, client):
     )
     if (arg.c or arg.d or arg.r) and args:
         return await event.reply(f"`{custom_rename.__doc__}`")
-    state = f"**Custom rename format is {'not ' if not _bot.custom_rename else str()}present.**"
+    state = f"**Custom rename format is {'not ' if not _bot.custom_rename else ''}present.**"
     if arg.c:
         return await event.reply(state)
     if arg.d:
@@ -621,7 +623,7 @@ async def change(event, args, client):
         else:
             file = ffmpeg_file
             db = "ffmpeg"
-            s = str()
+            s = ""
 
         if args.startswith("--check "):
             do_check = True
@@ -679,7 +681,7 @@ async def check(event, args, client):
         return await try_delete(event)
     if not args:
         file = ffmpeg_file
-        args = str()
+        args = ""
     elif "-2" in (args := args[:2]):
         file = ffmpeg_file2
     elif "-3" in args:
@@ -1077,8 +1079,8 @@ async def del_auto_rename(event, args, client):
     *command requires the above argument
     """
     fail_msg = (
-        f"failed\n**Try:**\n/delname "
-        f"`(Add_name_to_check_for|Add_name_to_replace_with)`"
+        "failed\n**Try:**\n/delname "
+        "`(Add_name_to_check_for|Add_name_to_replace_with)`"
     )
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
@@ -1216,7 +1218,7 @@ async def rmfilter(event, args, client):
             pass
 
 
-async def _atomic_download_replace(download_fn, dest_path: str) -> Optional[str]:
+async def _atomic_download_replace(download_fn, dest_path: str) -> str | None:
     """Download media into a sibling temp file, verify non-empty, and atomically replace `dest_path`."""
     parent = os.path.dirname(os.path.abspath(dest_path)) or "."
     os.makedirs(parent, exist_ok=True)
@@ -1266,7 +1268,10 @@ async def save_thumb(event, args, client):
 
         save_thumb_fn = getattr(_db_utils, "save_thumb_store", None)
         if callable(save_thumb_fn):
-            save_thumb_fn(thumb)
+            if _db_utils.database:
+                save_thumb_fn(thumb)
+            else:
+                await asyncio.to_thread(save_thumb_fn,thumb)
     except Exception as _th_exc:
         LOGS.debug(f"[thumb] Mongo mirror skipped: {_th_exc}")
     await event.reply("**Thumbnail Saved Successfully.**")
@@ -1284,7 +1289,10 @@ async def del_thumb(event, args, client):
 
         del_thumb_fn = getattr(_db_utils, "delete_thumb_store", None)
         if callable(del_thumb_fn):
-            del_thumb_fn()
+            if _db_utils.database:
+                del_thumb_fn()
+            else:
+                await asyncio.to_thread(del_thumb_fn)
             persisted = True
     except Exception as _th_exc:
         LOGS.debug(f"[thumb] Deletion store sync skipped: {_th_exc}")
@@ -1484,7 +1492,7 @@ async def rss_list(event, args, client):
         rss_items = copy.deepcopy(list(_bot.rss_dict.items()))
     if not rss_items:
         return await event.reply("<b> No subscriptions!</b>", parse_mode="html")
-    list_feed = str()
+    list_feed = ""
     pre_event = event
 
     def parse_filter(ftr: str):
@@ -1574,7 +1582,7 @@ async def rss_get(event, args, client):
         )
     except Exception as e:
         await logger(e)
-        await avoid_flood(event.reply, f"error! - `{str(e)}`")
+        await avoid_flood(event.reply, f"error! - `{e!s}`")
 
 
 async def rss_editor(event, args, client):
@@ -1617,7 +1625,7 @@ async def rss_editor(event, args, client):
         get_unknown=True,
     )
     if not args:
-        return await event.reply(f"Please pass the title of the rss item to edit")
+        return await event.reply("Please pass the title of the rss item to edit")
     rss_missing = False
     async with rss_dict_lock:
         if not _bot.rss_dict.get(args):
@@ -1847,7 +1855,7 @@ async def rss_sub(event, args, client):
         arg.direct = False
     elif not arg.direct:
         arg.direct = conf.RSS_DIRECT
-    msg = str()
+    msg = ""
     try:
         html = await get_html(feed_link)
         rss_d = await sync_to_async(feedparse, html)
@@ -2359,7 +2367,10 @@ async def testcmd_cmd(event, args, client=None):
     if not user_is_allowed(event.sender_id):
         return await try_delete(event)
 
-    from bot.utils.preset_utils import get_active_ffmpeg_command, validate_ffmpeg_template
+    from bot.utils.preset_utils import (
+        get_active_ffmpeg_command,
+        validate_ffmpeg_template,
+    )
 
     raw = str(args or "").strip()
     if not raw and getattr(event, "is_reply", False):

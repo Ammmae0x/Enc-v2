@@ -5,13 +5,13 @@ entity caching, and progress update throttling.
 
 import asyncio
 import time
-import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
-from bot.utils.tg_gate import TelegramGate, tg_gate
+import pytest
+
+from bot.utils.tg_gate import TelegramGate
 from bot.workers.downloaders.download import Downloader
 from bot.workers.uploaders.upload import Uploader
-
 
 # ============================================================================
 # 1. Bounded Concurrency & Request Gate Tests

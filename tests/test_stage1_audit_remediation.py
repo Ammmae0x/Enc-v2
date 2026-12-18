@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
 import json
 import os
-from pathlib import Path
 import pickle
 import time
+from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -28,10 +28,10 @@ from bot.utils import (
     queue_utils,
     sample_utils,
     target_size,
-    tg_gate as tg_gate_mod,
     ui_utils,
     watermark_utils,
 )
+from bot.utils import tg_gate as tg_gate_mod
 from bot.utils.time_utils import get_display_tz
 from bot.workers.auto import schedule, transcode
 from bot.workers.downloaders import dl_helpers
@@ -40,7 +40,6 @@ from bot.workers.encoders import encode as encode_mod
 from bot.workers.handlers import manage, media_tools, settings
 from bot.workers.uploaders import coordinator
 from bot.workers.uploaders.upload import Uploader
-
 
 # ======================================================================
 # A0-1: /get KeyboardButtonCopy compatibility guard

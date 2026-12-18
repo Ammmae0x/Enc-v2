@@ -6,7 +6,7 @@ import json
 import math
 import os
 import threading
-from typing import Any, Optional
+from typing import Any
 
 from bot import LOGS
 from bot.config import _bot, conf
@@ -250,7 +250,7 @@ def update_runtime_setting(
     value: Any,
     *,
     persist: bool = True,
-    settings_path: Optional[str] = None,
+    settings_path: str | None = None,
     sync_runtime: bool = True,
 ) -> Any:
     """Centralized, validated live runtime setting mutator shared by `/settings` and CLI commands."""
@@ -484,7 +484,10 @@ def update_runtime_setting(
             _bot.digest_disabled = False
         if sync_runtime:
             try:
-                from bot.workers.auto.schedule import configure_daily_digest, disable_daily_digest
+                from bot.workers.auto.schedule import (
+                    configure_daily_digest,
+                    disable_daily_digest,
+                )
 
                 if applied and applied.lower() not in ("off", "none"):
                     configure_daily_digest(applied, persist=False)
@@ -493,6 +496,10 @@ def update_runtime_setting(
             except Exception as exc:
                 LOGS.debug(f"[settings] Live digest_time sync skipped: {exc}")
 
+    if sync_runtime and k in intel_settings.MAINTENANCE:
+        from bot.workers.auto.maintenance import configure
+
+        configure()
     if persist:
         save_settings_store(path=settings_path)
     return applied
@@ -523,7 +530,7 @@ def apply_settings_dict(
     return applied, ignored
 
 
-def save_settings_store(path: Optional[str] = None) -> dict[str, Any]:
+def save_settings_store(path: str | None = None) -> dict[str, Any]:
     store = SETTINGS_FILE if path is None else path
     snap = snapshot_runtime_settings()
     serialized = json.dumps(snap, indent=2, sort_keys=True) + "\n"
@@ -542,7 +549,7 @@ def save_settings_store(path: Optional[str] = None) -> dict[str, Any]:
 _startup_defaults = {}
 
 
-def init_settings_on_startup(path: Optional[str] = None) -> dict[str, Any]:
+def init_settings_on_startup(path: str | None = None) -> dict[str, Any]:
     store = SETTINGS_FILE if path is None else path
     if not _startup_defaults:
         _startup_defaults.update(snapshot_runtime_settings())
@@ -570,6 +577,8 @@ def apply_profile(name, path=None):
     before = intel_settings.snapshot(_bot)
     values = dict(intel_settings.DEFAULTS, **intel_settings.PROFILES[name])
     values.pop("classifier_overrides")
+    for key in intel_settings.MAINTENANCE:
+        values.pop(key)
     try:
         for key, value in values.items():
             update_runtime_setting(key, value, persist=False)
@@ -582,6 +591,7 @@ def apply_profile(name, path=None):
 
 def intel_nav():
     return [
+        [ui_button("Maintenance", data="cfg_i_maintenance_0")],
         [
             ui_button("Intel · Video", data="cfg_i_video_0"),
             ui_button("Quality", data="cfg_i_quality_0"),
@@ -594,6 +604,8 @@ def intel_nav():
 
 
 def intel_group(key):
+    if key in intel_settings.MAINTENANCE:
+        return "maintenance"
     if key.startswith(("queue_", "quick_", "day_night_", "series_", "quarantine_")):
         return "queue"
     if key.startswith(
@@ -614,6 +626,12 @@ def intel_group(key):
 def intel_panel(group="video", page=0):
     buttons = intel_nav()
     text = f"<b>Intel · {group.title()}</b>\n"
+    if group == "maintenance":
+        from bot.workers.auto import maintenance
+
+        last = maintenance.last_delivery()
+        text += "Backups go to the primary owner DM. Set cleanup to 0 to disable it.\n"
+        text+=f"Last DM backup this session · {last:%Y-%m-%d %H:%M UTC}\n" if last else "No DM backup sent this session.\n"
     if group == "profiles":
         text += "Applies safe defaults plus the selected profile. Custom categories are retained."
         buttons.extend(
@@ -668,7 +686,7 @@ def intel_panel(group="video", page=0):
 
 def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
     """Render the live dashboard and its mobile keyboard."""
-    if tab in ("video", "queue", "quality", "profiles", "intel"):
+    if tab in ("video", "queue", "quality", "profiles", "intel", "maintenance"):
         return intel_panel("video" if tab == "intel" else tab)
     active_tab = tab if tab in VALID_TABS else "pipeline"
     snap = snapshot_runtime_settings()
@@ -829,13 +847,15 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
             ui_button(f"HDR: {hdr_m} ↻", data="cfg_stp_hdr_perf", style="primary"),
             ui_button(f"Auto-Crop: {'ON' if snap['auto_crop'] else 'OFF'}", data="cfg_tog_autocrop_perf", style="success" if snap["auto_crop"] else "default"),
         ])
-        buttons.append([
-            ui_button(
-                f"Pipeline Overlap: {'ON' if snap['pipeline_overlap'] else 'OFF'}",
-                data="cfg_tog_overlap_perf",
-                style="success" if snap["pipeline_overlap"] else "default",
-            ),
-        ])
+        buttons.append(
+            [
+                ui_button(
+                    f"Pipeline Overlap: {'ON' if snap['pipeline_overlap'] else 'OFF'}",
+                    data="cfg_tog_overlap_perf",
+                    style="success" if snap["pipeline_overlap"] else "default",
+                ),
+            ]
+        )
 
     buttons.extend(intel_nav())
     buttons.append([ui_button("✖️ Close", data="cfg_close", style="danger")])
@@ -851,14 +871,12 @@ async def settings_cmd(event, args, client=None):
     parts = raw.split(maxsplit=1)
     sub = parts[0].lower() if parts else ""
 
-    if sub in ("intel", "profiles"):
-        group = (
-            parts[1]
-            if len(parts) > 1
-            else ("profiles" if sub == "profiles" else "video")
-        )
+    if sub in ("intel", "profiles", "maintenance"):
+        group = parts[1] if len(parts) > 1 else (sub if sub != "intel" else "video")
         html, buttons = intel_panel(
-            group if group in ("profiles", "video", "queue", "quality") else "video"
+            group
+            if group in ("profiles", "video", "queue", "quality", "maintenance")
+            else "video"
         )
         return await reply_message(event, html, buttons=buttons, parse_mode="html")
     if sub in ("profile", "reset", "set"):
@@ -986,8 +1004,8 @@ async def settings_cmd(event, args, client=None):
 
 
 def handle_settings_callback_action(
-    data: str, *, settings_path: Optional[str] = None
-) -> tuple[str, Optional[str], Optional[list[list[Any]]]]:
+    data: str, *, settings_path: str | None = None
+) -> tuple[str, str | None, list[list[Any]] | None]:
     """Pure synchronous state transition for `cfg_*` callbacks.
 
     Returns `(toast_text, updated_html_or_None, updated_buttons_or_None)`.

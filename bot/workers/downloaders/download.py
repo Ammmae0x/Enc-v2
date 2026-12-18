@@ -1,9 +1,10 @@
-import aiofiles
 import asyncio
 import json
 import os
 import time
+from typing import Any
 
+import aiofiles
 from pyrogram import errors as pyro_errors
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -21,9 +22,24 @@ from bot.utils.bot_utils import (
     value_check,
 )
 from bot.utils.log_utils import log, logger
-from bot.utils.msg_utils import convert_buttons_to_pyrogram, edit_message, edit_progress_message, extract_chat_id, extract_message_id
-from bot.utils.os_utils import file_exists, parse_dl, s_remove, safe_join_under, safe_resolve_under
-from typing import Optional, Tuple, Any
+from bot.utils.msg_utils import (
+    convert_buttons_to_pyrogram,
+    edit_message,
+    edit_progress_message,
+    extract_chat_id,
+    extract_message_id,
+)
+from bot.utils.os_utils import (
+    file_exists,
+    parse_dl,
+    s_remove,
+    safe_join_under,
+    safe_resolve_under,
+)
+from bot.utils.tg_gate import normalize_parse_mode, tg_gate
+from bot.utils.time_utils import format_eta_value
+from bot.utils.ui_utils import html_escape, render_transfer_card, ui_button
+
 from .dl_helpers import (
     get_files_from_torrent,
     get_qbclient,
@@ -31,12 +47,9 @@ from .dl_helpers import (
     rm_torrent_file,
     rm_torrent_tag,
 )
-from bot.utils.tg_gate import normalize_parse_mode, tg_gate
-from bot.utils.time_utils import format_eta_value
-from bot.utils.ui_utils import html_escape, render_transfer_card, ui_button
 
 
-def _styled_ikb(text: str, data: str, style: Optional[str] = None) -> InlineKeyboardButton:
+def _styled_ikb(text: str, data: str, style: str | None = None) -> InlineKeyboardButton:
     btn = ui_button(text, data=data, style=style)
     markup = convert_buttons_to_pyrogram([[btn]])
     if markup and markup.inline_keyboard:
@@ -44,7 +57,7 @@ def _styled_ikb(text: str, data: str, style: Optional[str] = None) -> InlineKeyb
     return InlineKeyboardButton(text=text, callback_data=data)
 
 
-def _dl_info_to_html(raw: Optional[str]) -> str:
+def _dl_info_to_html(raw: str | None) -> str:
     if not raw:
         return ""
     import re as _re
@@ -65,7 +78,7 @@ def _dl_info_to_html(raw: Optional[str]) -> str:
     return "\n".join(out_lines)
 
 
-def validate_pyrogram_media(target: Any) -> Tuple[bool, str, str]:
+def validate_pyrogram_media(target: Any) -> tuple[bool, str, str]:
     """
     Validates whether the target object is a valid argument for pyro.download_media().
     Returns: (is_valid: bool, media_type_str: str, error_reason: str)
@@ -232,6 +245,7 @@ class Downloader:
 
     async def start(self, dl, file, message="", e="", select=None, attempt=1):
         self.file_name = dl
+        self.workspace_root=os.path.abspath(self.dl_folder or "downloads")
         self.register()
         if self.file_name and not (self.qbit or self.uri):
             await self.get_dl_info()
@@ -390,7 +404,7 @@ class Downloader:
                 self.un_register(force=True)
                 raise
 
-            except (ConnectionError, OSError, asyncio.TimeoutError) as err:
+            except (TimeoutError, ConnectionError, OSError) as err:
                 if self.is_cancelled:
                     LOGS.info(
                         f"[download] Download cancelled during transient {type(err).__name__} | "
@@ -422,13 +436,6 @@ class Downloader:
                 self.un_register()
                 await logger(err)
                 return None
-
-            except asyncio.CancelledError:
-                self.download_error = "Download was cancelled"
-                self.is_cancelled = True
-                await self.clean_download()
-                self.un_register()
-                raise
 
             except Exception as err:
                 self.download_error = self.download_error or str(err) or "Download error"
@@ -559,7 +566,7 @@ class Downloader:
             await self.get_dl_info()
 
             length = len(file_list)
-            x = str()
+            x = ""
             if s is not None:
                 if s > (length - 1):
                     self.download_error = "qbittorrent: file_id not found."

@@ -19,8 +19,6 @@ from bot.config import _bot
 from bot.utils import audio_utils, backup_utils, compare_utils, preset_utils, sub_utils
 from bot.workers.auto import transcode
 from bot.workers.handlers import queue as queue_handler
-from bot.workers.handlers import settings as settings_handler
-
 
 # ======================================================================
 # P10: EBU R128 2-Pass Audio Loudness Normalization
@@ -1089,6 +1087,7 @@ async def test_qexport_and_qimport_commands_end_to_end(tmp_path, monkeypatch):
 
 async def test_media_tools_norm_hardsub_and_compare_handlers(tmp_path, monkeypatch):
     from types import SimpleNamespace
+
     from bot.workers.handlers import media_tools
 
     monkeypatch.chdir(tmp_path)
@@ -1218,6 +1217,7 @@ async def test_transcode_thing_wires_hardsub_norm_and_compare_pair(tmp_path, mon
     import contextlib
     from types import SimpleNamespace
     from unittest.mock import patch
+
     from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
     q_key = (-700, 50)

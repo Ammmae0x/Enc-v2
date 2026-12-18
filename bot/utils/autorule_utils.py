@@ -9,7 +9,8 @@ import os
 import re
 import threading
 import time
-from typing import Any, Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
 from bot import LOGS
 from bot.utils.audio_utils import parse_norm_flag
@@ -183,8 +184,8 @@ def _split_arrow(spec: str) -> tuple[str, str]:
     s = str(spec or "").strip()
     if not s:
         raise ValueError("Rule cannot be empty. Format: `<matchers> -> <actions>`.")
-    in_quote: Optional[str] = None
-    last_arrow: Optional[tuple[int, int]] = None
+    in_quote: str | None = None
+    last_arrow: tuple[int, int] | None = None
     i = 0
     n = len(s)
     while i < n:
@@ -224,7 +225,7 @@ def _split_rule_tokens(segment: str) -> list[str]:
     """Quote-aware tokenizer that preserves regex backslashes like `\\d`, `\\s`, `\\b`."""
     tokens: list[str] = []
     cur: list[str] = []
-    in_quote: Optional[str] = None
+    in_quote: str | None = None
     i = 0
     n = len(segment)
     while i < n:
@@ -632,7 +633,7 @@ _VALID_ACTION_KEYS = frozenset(
 )
 
 
-def _normalize_loaded_rule(entry: Any) -> Optional[dict[str, Any]]:
+def _normalize_loaded_rule(entry: Any) -> dict[str, Any] | None:
     if isinstance(entry, str):
         try:
             return parse_autorule_spec(entry)
@@ -892,7 +893,7 @@ def _normalize_loaded_rule(entry: Any) -> Optional[dict[str, Any]]:
     return None
 
 
-def load_autorules(path: Optional[str] = None) -> list[dict[str, Any]]:
+def load_autorules(path: str | None = None) -> list[dict[str, Any]]:
     """Load ordered autorules from disk (`.autorules.json`)."""
     store_path = AUTORULES_FILE if path is None else path
     if not store_path or not os.path.isfile(store_path):
@@ -922,7 +923,7 @@ def load_autorules(path: Optional[str] = None) -> list[dict[str, Any]]:
 
 def save_autorules(
     rules: list[dict[str, Any]],
-    path: Optional[str] = None,
+    path: str | None = None,
     *,
     mirror: bool = True,
 ) -> list[dict[str, Any]]:
@@ -948,7 +949,7 @@ def save_autorules(
     return cleaned
 
 
-def add_autorule(spec: str, *, path: Optional[str] = None) -> tuple[int, dict[str, Any]]:
+def add_autorule(spec: str, *, path: str | None = None) -> tuple[int, dict[str, Any]]:
     """Parse, validate, append a new ordered rule, persist, and return `(1_based_idx, rule)`."""
     rule = parse_autorule_spec(spec)
     with _autorules_lock:
@@ -958,7 +959,7 @@ def add_autorule(spec: str, *, path: Optional[str] = None) -> tuple[int, dict[st
     return len(saved), saved[-1]
 
 
-def delete_autorule(index_1based: int, *, path: Optional[str] = None) -> dict[str, Any]:
+def delete_autorule(index_1based: int, *, path: str | None = None) -> dict[str, Any]:
     """Delete rule at 1-based index `index_1based`, persist, and return the removed rule."""
     idx = int(index_1based)
     with _autorules_lock:
@@ -970,7 +971,7 @@ def delete_autorule(index_1based: int, *, path: Optional[str] = None) -> dict[st
     return removed
 
 
-def clear_autorules(*, path: Optional[str] = None) -> int:
+def clear_autorules(*, path: str | None = None) -> int:
     """Remove all autorules and persist. Returns count of removed rules."""
     with _autorules_lock:
         rules = load_autorules(path=path)
@@ -1036,7 +1037,7 @@ def _matches_enqueue_conditions(matchers: dict[str, Any], ctx: dict[str, Any]) -
     return True
 
 
-def extract_profile_autorule_fields(profile: Optional[dict[str, Any]]) -> dict[str, Any]:
+def extract_profile_autorule_fields(profile: dict[str, Any] | None) -> dict[str, Any]:
     """Extract normalized post-probe matcher context fields from a cached `MediaProfile` dict."""
     if not isinstance(profile, dict):
         return {}
@@ -1269,11 +1270,11 @@ def _matches_probe_conditions(matchers: dict[str, Any], ctx: dict[str, Any]) -> 
 
 def evaluate_autorules(
     context: dict[str, Any],
-    rules: Optional[list[dict[str, Any]]] = None,
+    rules: list[dict[str, Any]] | None = None,
     *,
     stage: str = "all",
-    explicit_fields: Optional[Iterable[str]] = None,
-    path: Optional[str] = None,
+    explicit_fields: Iterable[str] | None = None,
+    path: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate ordered autorules against `context`.
 
@@ -1373,7 +1374,7 @@ def apply_autorule_actions_to_meta(
     meta: dict[str, Any],
     actions: dict[str, Any],
     *,
-    explicit_fields: Optional[Iterable[str]] = None,
+    explicit_fields: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Apply evaluated autorule actions onto a `queue_meta` dict without overriding `explicit_fields`.
 
@@ -1448,7 +1449,7 @@ def apply_autorule_actions_to_meta(
     return applied
 
 
-def extract_forward_chat_id(message: Any) -> Optional[int]:
+def extract_forward_chat_id(message: Any) -> int | None:
     """Extract forwarded source chat ID cleanly across Pyrogram, wzgram, and Telethon messages."""
     if message is None:
         return None
@@ -1492,8 +1493,8 @@ def extract_forward_chat_id(message: Any) -> Optional[int]:
 def extract_message_autorule_context(
     message: Any,
     *,
-    filename: Optional[str] = None,
-    chat_id: Optional[int] = None,
+    filename: str | None = None,
+    chat_id: int | None = None,
 ) -> dict[str, Any]:
     """Build an autorule evaluation context dict from a Pyrogram or Telethon media message."""
     cid = chat_id
@@ -1529,7 +1530,7 @@ def extract_message_autorule_context(
         if isinstance(raw_sz, int) and not isinstance(raw_sz, bool) and raw_sz > 0:
             size_bytes = raw_sz
 
-    height: Optional[int] = None
+    height: int | None = None
     for obj in (media, tele_file):
         if obj is None:
             continue
@@ -1538,7 +1539,7 @@ def extract_message_autorule_context(
             height = raw_h
             break
 
-    duration: Optional[float] = None
+    duration: float | None = None
     for obj in (media, tele_file):
         if obj is None:
             continue

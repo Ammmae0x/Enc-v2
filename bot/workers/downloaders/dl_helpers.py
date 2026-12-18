@@ -1,17 +1,16 @@
-import aiofiles
-from collections import OrderedDict
 import hashlib
 import json
 import shutil
 import uuid
+from collections import OrderedDict
 
+import aiofiles
 from pyrogram import errors as pyro_errors
 
 from bot import LOGS, asyncio, os, pyro, qb_lock, qbClient, queue_lock, time
 from bot.config import _bot, conf
 from bot.utils.bot_utils import (
     Qbit_c,
-    encode_info as einfo,
     get_aria2,
     get_queue,
     hbs,
@@ -20,6 +19,7 @@ from bot.utils.bot_utils import (
     time_formatter,
     track_background_task,
 )
+from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.log_utils import log, logger
 from bot.utils.os_utils import s_remove, safe_join_under
 from bot.utils.queue_utils import resolve_source_msg_id
@@ -52,7 +52,7 @@ class PrefetchManager:
     """
 
     def __init__(self) -> None:
-        self.ready: "OrderedDict[object, dict]" = OrderedDict()
+        self.ready: OrderedDict[object, dict] = OrderedDict()
         self.in_flight: dict[object, asyncio.Task] = {}
         self.stage_paths: dict[object, str] = {}
 

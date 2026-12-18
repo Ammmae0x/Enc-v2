@@ -4,12 +4,12 @@ Unit tests for Multi-Destination Direct UploadCoordinator (100% offline mocks).
 
 import os
 import tempfile
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from bot.config import conf
 from bot.workers.uploaders.coordinator import (
-    UploadStageResult,
     UploadResult,
     upload_to_all,
 )

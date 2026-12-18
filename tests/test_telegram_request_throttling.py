@@ -5,16 +5,14 @@ rate control, progress coalescing, FloodWait circuit breaker, and telemetry.
 
 import asyncio
 import time
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from bot.utils.tg_gate import (
-    TelegramGate,
-    TelegramProgressPublisher,
     PRIORITY_P0_CRITICAL,
-    PRIORITY_P1_IMPORTANT,
-    PRIORITY_P2_NORMAL,
     PRIORITY_P3_PROGRESS,
+    TelegramGate,
 )
 
 

@@ -1,10 +1,11 @@
 import io
 import os
 import pickle
-import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
-from bot.config import _bot, conf
+import pytest
+
+from bot.config import _bot
 from bot.startup.before import load_db
 from bot.utils.persistence_compat import (
     CompatUnpickler,
@@ -17,7 +18,6 @@ from bot.utils.persistence_compat import (
     safe_pickle_loads,
 )
 
-
 # ==============================================================================
 # 1. Deterministic Reproduction of the 'Str' object has no attribute '__dict__'
 # ==============================================================================
@@ -25,7 +25,6 @@ from bot.utils.persistence_compat import (
 
 class LegacyUnslottedStr(str):
     """Simulates Pyrogram 2.0.106 Str class (no __slots__, uses __dict__)."""
-    pass
 
 
 class TargetSlottedStr(str):

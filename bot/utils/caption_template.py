@@ -5,15 +5,15 @@ from __future__ import annotations
 import html
 import os
 import re
-from typing import Any, Optional
+from typing import Any
 
 from bot.utils.bot_utils import hbs, time_formatter
 from bot.utils.ui_utils import (
     _TG_HTML_TAG_RE,
     clamp_telegram_caption,
-    contains_telegram_html as template_uses_html,
     utf16_len,
 )
+from bot.utils.ui_utils import contains_telegram_html as template_uses_html
 
 MAX_CAPTION_UTF16 = 1020
 
@@ -86,7 +86,7 @@ class TemplateSyntaxError(ValueError):
     """Raised when a caption template has unbalanced or malformed conditional blocks."""
 
 
-def template_has_part_tag(template: Optional[str]) -> bool:
+def template_has_part_tag(template: str | None) -> bool:
     """Return True when `template` references `{part_tag}` or `{?part_tag}` (case-insensitive)."""
     return bool(re.search(r"\{\??part_tag\}", str(template or ""), re.IGNORECASE))
 
@@ -97,7 +97,7 @@ def template_has_part_tag(template: Optional[str]) -> bool:
 
 
 def clamp_caption_utf16(
-    text: Optional[str],
+    text: str | None,
     max_utf16: int = MAX_CAPTION_UTF16,
     *,
     html_mode: bool = False,
@@ -122,7 +122,7 @@ def _parse_template_ast(template: str, *, strict: bool = True) -> tuple[list[Any
     Returns `(ast_nodes, unknown_tokens)`.
     """
     src = str(template or "")
-    stack: list[tuple[Optional[str], list[Any]]] = [(None, [])]
+    stack: list[tuple[str | None, list[Any]]] = [(None, [])]
     unknown_tokens: list[str] = []
     pos = 0
 
@@ -174,7 +174,7 @@ def _parse_template_ast(template: str, *, strict: bool = True) -> tuple[list[Any
     return stack[0][1], unknown_tokens
 
 
-def _validate_telegram_html(raw: str) -> Optional[str]:
+def _validate_telegram_html(raw: str) -> str | None:
     """Validate balanced Telegram HTML tags and stray '<' characters when HTML mode applies."""
     if not template_uses_html(raw):
         return None
@@ -204,7 +204,7 @@ def _validate_telegram_html(raw: str) -> Optional[str]:
     return None
 
 
-def validate_caption_template(template: str) -> tuple[bool, list[str], Optional[str]]:
+def validate_caption_template(template: str) -> tuple[bool, list[str], str | None]:
     """Validate caption template syntax, HTML tag balance, and token names.
 
     Returns `(is_valid, unknown_tokens, error_message_or_None)`.
@@ -242,7 +242,7 @@ def _eval_nodes(nodes: list[Any], ctx: dict[str, str]) -> str:
     return "".join(out)
 
 
-def _cleanup_line_omissions(line: str) -> Optional[str]:
+def _cleanup_line_omissions(line: str) -> str | None:
     """Clean dangling separators/brackets left by omitted tokens or conditional blocks.
 
     Returns `None` when a line became completely empty due to omissions (so the line is dropped).
@@ -285,10 +285,10 @@ def _cleanup_line_omissions(line: str) -> Optional[str]:
 
 def render_caption_template(
     template: str,
-    context: Optional[dict[str, Any]] = None,
+    context: dict[str, Any] | None = None,
     *,
     max_utf16: int = MAX_CAPTION_UTF16,
-    html_mode: Optional[bool] = None,
+    html_mode: bool | None = None,
 ) -> str:
     """Safely render a caption template with conditional blocks, separator cleanup, and UTF-16 clamping."""
     raw_tmpl = str(template or "")
@@ -390,7 +390,7 @@ _CODEC_FAMILY_PATTERNS: dict[str, re.Pattern[str]] = {
 _PROTECTED_DOT_RE = re.compile(r"(?<!\d)(?:[1-9]\.[01])(?!\d)|(?<![A-Za-z0-9])(?:v\d+\.\d+)(?!\d)", re.IGNORECASE)
 
 
-def _codec_family(vcodec: Optional[str]) -> Optional[str]:
+def _codec_family(vcodec: str | None) -> str | None:
     low = str(vcodec or "").strip().lower()
     if not low or low == "copy":
         return None
@@ -429,7 +429,7 @@ def _strip_dots_preserving_decimals(stem: str) -> str:
 def clean_filename(
     filename: str,
     *,
-    target_vcodec: Optional[str] = None,
+    target_vcodec: str | None = None,
     keep_ext: bool = True,
 ) -> str:
     """Clean messy Telegram/release filenames of junk prefixes, mismatched codecs, and noisy delimiters."""
@@ -520,7 +520,7 @@ def _normalize_res_label(width: int, height: int) -> str:
     return ""
 
 
-def _normalize_vcodec_label(vcodec: Optional[str]) -> str:
+def _normalize_vcodec_label(vcodec: str | None) -> str:
     low = str(vcodec or "").strip().lower()
     if not low:
         return ""
@@ -535,7 +535,7 @@ def _normalize_vcodec_label(vcodec: Optional[str]) -> str:
     return low.upper()
 
 
-def _normalize_acodec_label(acodec: Optional[str]) -> str:
+def _normalize_acodec_label(acodec: str | None) -> str:
     low = str(acodec or "").strip().lower()
     if not low:
         return ""
@@ -608,7 +608,7 @@ _TRACK_BADGE_SHORT: dict[str, str] = {
 }
 
 
-def format_track_badges(media_profile: Optional[dict[str, Any]]) -> str:
+def format_track_badges(media_profile: dict[str, Any] | None) -> str:
     """Format compact emoji track language badges (e.g. `🔊 JP, EN | 💬 AR, EN`) from a media profile."""
     if not isinstance(media_profile, dict):
         return ""
@@ -655,11 +655,11 @@ def build_caption_context(
     *,
     filename: str = "",
     output_filename: str = "",
-    title: Optional[str] = None,
-    season: Optional[Any] = None,
-    episode: Optional[Any] = None,
-    out_profile: Optional[dict[str, Any]] = None,
-    src_profile: Optional[dict[str, Any]] = None,
+    title: str | None = None,
+    season: Any | None = None,
+    episode: Any | None = None,
+    out_profile: dict[str, Any] | None = None,
+    src_profile: dict[str, Any] | None = None,
     input_bytes: int = 0,
     output_bytes: int = 0,
     encode_seconds: float = 0.0,
@@ -667,7 +667,7 @@ def build_caption_context(
     crc32_val: str = "",
     mediainfo_link: str = "",
     part_tag: str = "",
-    target_vcodec: Optional[str] = None,
+    target_vcodec: str | None = None,
 ) -> dict[str, str]:
     """Build a complete 20-token context dictionary from media probe profiles and job stats."""
     prof = out_profile if isinstance(out_profile, dict) and out_profile else (

@@ -17,7 +17,6 @@ from bot.workers.auto import transcode as transcode_mod
 from bot.workers.handlers import settings as settings_mod
 from bot.workers.uploaders import coordinator as coord_mod
 
-
 # ---------------------------------------------------------------------------
 # G1: Corrupt VFR / absurd FPS OOM guard
 # ---------------------------------------------------------------------------

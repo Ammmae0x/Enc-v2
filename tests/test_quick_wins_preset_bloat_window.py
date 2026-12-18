@@ -15,7 +15,9 @@ from telethon.extensions import html as tele_html
 
 from bot.config import _bot, conf
 from bot.utils import msg_utils, preset_utils
-from bot.utils.bot_utils import encode_info as einfo, encode_job as ejob, get_pause_status
+from bot.utils.bot_utils import encode_info as einfo
+from bot.utils.bot_utils import encode_job as ejob
+from bot.utils.bot_utils import get_pause_status
 from bot.utils.time_utils import get_display_tz
 from bot.workers.auto import schedule, transcode
 from bot.workers.encoders.encode import (
@@ -24,7 +26,8 @@ from bot.workers.encoders.encode import (
     register_encoder,
     unregister_encoder,
 )
-from bot.workers.handlers import e_callbacks, manage, media_tools, queue as queue_handler, stuff
+from bot.workers.handlers import e_callbacks, manage, media_tools, stuff
+from bot.workers.handlers import queue as queue_handler
 from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
 

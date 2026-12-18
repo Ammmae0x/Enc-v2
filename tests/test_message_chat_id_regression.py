@@ -4,22 +4,24 @@ and verifying robust canonical chat_id and message_id extraction across
 Pyrogram, wzgram, Telethon, and mock Message objects.
 """
 
-import asyncio
-import pytest
 from contextlib import contextmanager
-from unittest.mock import AsyncMock, MagicMock, patch, mock_open
+from unittest.mock import AsyncMock, MagicMock, mock_open, patch
+
+import pytest
 
 from bot.config import _bot
-from bot.utils.msg_utils import extract_chat_id, extract_message_id, _to_valid_id
+from bot.utils.msg_utils import _to_valid_id, extract_chat_id, extract_message_id
 from bot.workers.auto.transcode import thing
 from bot.workers.downloaders.download import Downloader
 from bot.workers.encoders.encode import Encoder
-from bot.workers.uploaders.coordinator import UploadStageResult, UploadResult
+from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
 try:
-    from wzgram.types import Message as WzMessage, Chat as WzChat
+    from wzgram.types import Chat as WzChat
+    from wzgram.types import Message as WzMessage
 except ImportError:
-    from pyrogram.types import Message as WzMessage, Chat as WzChat
+    from pyrogram.types import Chat as WzChat
+    from pyrogram.types import Message as WzMessage
 
 
 class LegacyTelethonMessage:

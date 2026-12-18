@@ -8,7 +8,7 @@ import shlex
 import shutil
 import time
 from collections import OrderedDict
-from typing import Any, Optional
+from typing import Any
 
 from bot import LOGS
 from bot.config import _bot
@@ -17,16 +17,16 @@ from bot.utils.sample_utils import is_http_url
 TRACK_SESSION_TTL_S = 1800.0
 MAX_TRACK_SESSIONS = 25
 
-_TRACK_SESSIONS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_TRACK_SESSIONS: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _SESSION_SEQ = 0
-_REAPER_TASK: Optional[asyncio.Task] = None
+_REAPER_TASK: asyncio.Task | None = None
 
 
 def _schedule_clean_download(dl_obj: Any) -> None:
     if not dl_obj or not hasattr(dl_obj, "clean_download"):
         return
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         return
 
@@ -36,10 +36,12 @@ def _schedule_clean_download(dl_obj: Any) -> None:
         except Exception:
             pass
 
-    loop.create_task(_do_clean())
+    from bot.utils.bot_utils import track_background_task
+
+    track_background_task(_do_clean(), name="track_cleanup")
 
 
-async def cleanup_track_session_async(sess: Optional[dict[str, Any]], *, cleanup_dir: bool = True) -> None:
+async def cleanup_track_session_async(sess: dict[str, Any] | None, *, cleanup_dir: bool = True) -> None:
     """Await downloader cleanup and wipe temp directory for a popped track session."""
     if not sess:
         return
@@ -100,7 +102,7 @@ def _ensure_reaper_running() -> None:
         _REAPER_TASK = track_background_task(_track_session_reaper(), name="track_session_reaper")
 
 
-def prune_track_sessions(now: Optional[float] = None) -> None:
+def prune_track_sessions(now: float | None = None) -> None:
     cur = time.monotonic() if now is None else now
     expired = [
         k for k, v in _TRACK_SESSIONS.items()
@@ -184,7 +186,7 @@ def create_track_session(
     display_name: str,
     work_dir: str,
     streams: list[dict[str, Any]],
-    reply_msg_info: Optional[tuple[Any, Any]] = None,
+    reply_msg_info: tuple[Any, Any] | None = None,
     has_telegram_media: bool = False,
     download_obj: Any = None,
 ) -> str:
@@ -208,12 +210,12 @@ def create_track_session(
     return token
 
 
-def get_track_session(token: str) -> Optional[dict[str, Any]]:
+def get_track_session(token: str) -> dict[str, Any] | None:
     prune_track_sessions()
     return _TRACK_SESSIONS.get(str(token or "").strip())
 
 
-def pop_track_session(token: str, *, cleanup_dir: bool = True) -> Optional[dict[str, Any]]:
+def pop_track_session(token: str, *, cleanup_dir: bool = True) -> dict[str, Any] | None:
     sess = _TRACK_SESSIONS.pop(str(token or "").strip(), None)
     if cleanup_dir and sess:
         _schedule_clean_download(sess.get("download_obj"))
@@ -343,7 +345,10 @@ def _strip_existing_map_and_disp(
 
 
 def _insert_map_tokens(cleaned: list[str], map_args: list[str]) -> list[str]:
-    from bot.workers.encoders.encode import _find_ffmpeg_output_pos, _find_ffmpeg_token_index
+    from bot.workers.encoders.encode import (
+        _find_ffmpeg_output_pos,
+        _find_ffmpeg_token_index,
+    )
 
     if _find_ffmpeg_token_index(cleaned) is not None:
         out_pos = _find_ffmpeg_output_pos(cleaned)
@@ -372,7 +377,10 @@ def apply_map_override(cmd: Any, map_args: list[str]) -> Any:
         return _insert_map_tokens(cleaned, map_args)
 
     # String shell command path: tokenize via shlex instead of fragile substring search
-    from bot.workers.encoders.encode import _has_unquoted_shell_ops, sanitize_ffmpeg_template
+    from bot.workers.encoders.encode import (
+        _has_unquoted_shell_ops,
+        sanitize_ffmpeg_template,
+    )
 
     cmd_str = sanitize_ffmpeg_template(cmd)
     if _has_unquoted_shell_ops(cmd_str):
@@ -390,11 +398,11 @@ def apply_map_override(cmd: Any, map_args: list[str]) -> Any:
         return f"{stripped} {map_str}".strip()
 
 
-def set_pending_next_map(map_args: Optional[list[str]]) -> None:
+def set_pending_next_map(map_args: list[str] | None) -> None:
     _bot.pending_next_map = list(map_args) if map_args else None
 
 
-def peek_effective_job_map(queue_id: Any = None, *, consume_pending: bool = True) -> Optional[list[str]]:
+def peek_effective_job_map(queue_id: Any = None, *, consume_pending: bool = True) -> list[str] | None:
     """Return effective `-map` override for `queue_id` without clearing it across passes/retries."""
     overrides = getattr(_bot, "job_map_overrides", None)
     if isinstance(overrides, dict) and queue_id is not None and queue_id in overrides:
@@ -418,7 +426,7 @@ def clear_job_map_override(queue_id: Any = None) -> None:
         overrides.pop(queue_id, None)
 
 
-def pop_effective_job_map(queue_id: Any = None) -> Optional[list[str]]:
+def pop_effective_job_map(queue_id: Any = None) -> list[str] | None:
     overrides = getattr(_bot, "job_map_overrides", None)
     if isinstance(overrides, dict) and queue_id is not None and queue_id in overrides:
         val = overrides.pop(queue_id, None)
@@ -579,11 +587,11 @@ def _detect_cmd_sub_codec(cmd: Any) -> str:
 
 
 def build_map_from_track_policy(
-    profile: Optional[dict[str, Any]],
-    policy: Optional[dict[str, Any]] = None,
+    profile: dict[str, Any] | None,
+    policy: dict[str, Any] | None = None,
     *,
     out_ext: str = ".mkv",
-    sub_codec: Optional[str] = None,
+    sub_codec: str | None = None,
     cmd: Any = None,
 ) -> tuple[list[str], str]:
     """Compute FFmpeg `-map` (+ optional `-disposition`) args from declarative TrackPolicy.
@@ -694,7 +702,7 @@ def build_map_from_track_policy(
     return args, note
 
 
-def format_track_policy_html(policy: Optional[dict[str, Any]] = None) -> str:
+def format_track_policy_html(policy: dict[str, Any] | None = None) -> str:
     from bot.utils.ui_utils import html_escape
 
     pol = normalize_track_policy(policy if policy is not None else get_track_policy())

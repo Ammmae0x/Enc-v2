@@ -1,22 +1,21 @@
 import asyncio
-import os
 import time
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
+from bot.utils.bot_utils import enc_canceller
 from bot.workers.encoders.encode import (
     Encoder,
     FFmpegProgressParser,
     FFmpegProgressState,
     StderrProgressParser,
     _sanitize_cmd,
+    get_active_encoder,
     prepare_ffmpeg_command,
     register_encoder,
     unregister_encoder,
-    get_active_encoder,
 )
-from bot.utils.bot_utils import enc_canceller
-
 
 # ============================================================================
 # 1. PARSER TESTS
@@ -425,8 +424,8 @@ async def test_real_ffmpeg_execution_with_progress():
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_stats_callback_uses_real_ffmpeg_progress():
-    from bot.workers.handlers.e_callbacks import stats
     from bot.utils.bot_utils import code
+    from bot.workers.handlers.e_callbacks import stats
 
     encoder = Encoder("chat1:msg1", duration=120.0)
     register_encoder("chat1:msg1", encoder)
@@ -484,8 +483,8 @@ async def test_real_ffmpeg_long_running_multi_tick_updates():
     at least 3 distinct intermediate Telegram progress edits before completion,
     using the production 4-second updater interval.
     """
-    import shutil
     import re
+    import shutil
     if not shutil.which("ffmpeg"):
         pytest.skip("FFmpeg binary not available in environment")
 
@@ -612,8 +611,8 @@ async def test_production_path_transcode_and_rebut_flow():
     correctly registers the same Encoder instance, updates progress state from
     FFmpeg, and allows the Telegram updater and callback query handler to consume it.
     """
-    from bot.workers.handlers.e_callbacks import stats
     from bot.utils.bot_utils import code
+    from bot.workers.handlers.e_callbacks import stats
 
     # === Part 1: transcode.py production path ===
     _id = "chat_transcode:msg_999"

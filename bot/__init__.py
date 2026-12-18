@@ -13,6 +13,7 @@
 # License can be found in <
 # https://github.com/Nubuki-all/Enc/blob/main/License> .
 import sys
+
 if sys.platform != "win32":
     try:
       import uvloop
@@ -20,10 +21,10 @@ if sys.platform != "win32":
     except Exception:
         pass
 import argparse  # noqa: F401
-import asyncio  # noqa: F401
+import asyncio
 import glob  # noqa: F401
 import importlib  # noqa: F401
-import inspect  # noqa: F401
+import inspect
 import io  # noqa: F401
 import itertools  # noqa: F401
 import json  # noqa: F401
@@ -39,9 +40,9 @@ import re  # noqa: F401
 import shlex  # noqa: F401
 import shutil  # noqa: F401
 import signal  # noqa: F401
-import subprocess  # noqa: F401
-import sys  # noqa: F401
-import time  # noqa: F401
+import subprocess
+import sys
+import time
 from concurrent.futures import ProcessPoolExecutor  # noqa: F401
 from datetime import datetime as dt  # noqa: F401
 from logging import DEBUG, INFO, basicConfig, getLogger, warning  # noqa: F401
@@ -51,16 +52,17 @@ from pathlib import Path  # noqa: F401
 import aiohttp  # noqa: F401
 from html_telegraph_poster import TelegraphPoster
 from html_telegraph_poster import errors as telegraph_errors  # noqa: F401
+
 try:
-    from wzgram import Client, filters  # noqa: F401
-    from wzgram import errors as pyro_errors  # noqa: F401
-    from wzgram import utils as pyro_utils  # noqa: F401
-    from wzgram.handlers import CallbackQueryHandler  # noqa: F401
-    from wzgram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup  # noqa: F401
+    from wzgram import Client, filters
+    from wzgram import errors as pyro_errors
+    from wzgram import utils as pyro_utils
+    from wzgram.handlers import CallbackQueryHandler
+    from wzgram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 except ImportError:
     from pyrogram import Client, filters  # noqa: F401
     from pyrogram import errors as pyro_errors  # noqa: F401
-    from pyrogram import utils as pyro_utils  # noqa: F401
+    from pyrogram import utils as pyro_utils
     from pyrogram.handlers import CallbackQueryHandler  # noqa: F401
     from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup  # noqa: F401
 from telethon import Button, TelegramClient, errors, events, functions, types  # noqa: F401
@@ -77,15 +79,16 @@ try:
 except ImportError:
     qbClient = None
 
-from .config import _bot, conf
 from bot.utils.persistence_compat import patch_str_compat
+
+from .config import _bot, conf
 
 patch_str_compat()
 
 class _LoopBoundLock:
     """Event-loop-safe asyncio.Lock proxy that re-binds cleanly when the running loop changes."""
 
-    __slots__ = ("_loop", "_lock")
+    __slots__ = ("_lock", "_loop")
 
     def __init__(self):
         self._loop = None
@@ -175,13 +178,13 @@ if "|" in conf.RELEASER:
     release_name = conf.RELEASER.split("|")[0]
     release_name_b = conf.RELEASER.split("|")[1]
 elif conf.RELEASER.casefold() == "none":
-    release_name = release_name_b = str()
+    release_name = release_name_b = ""
 else:
     release_name = conf.RELEASER
     release_name_b = conf.RELEASER
 
-release_name = f"[{release_name.strip()}]" if release_name else str()
-release_name_b = f"[{release_name_b.strip()}]" if release_name_b else str()
+release_name = f"[{release_name.strip()}]" if release_name else ""
+release_name_b = f"[{release_name_b.strip()}]" if release_name_b else ""
 
 _raw_log_level = str(getattr(conf, "LOG_LEVEL", "INFO") or "INFO").strip().upper()
 _resolved_log_level = getattr(logging, _raw_log_level, logging.INFO)

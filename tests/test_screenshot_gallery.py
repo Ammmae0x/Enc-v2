@@ -1,6 +1,7 @@
 import os
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 from PIL import Image
 from pyrogram.errors import BadRequest, FloodWait
 
@@ -84,7 +85,7 @@ def test_overlay_timestamp_badge_atomic_and_safe(tmp_path):
     img = Image.new("RGB", (640, 360), color=(100, 100, 150))
     img.save(img_path, "JPEG")
 
-    original_size = os.path.getsize(img_path)
+    os.path.getsize(img_path)
     result = overlay_timestamp_badge(img_path, "02:30", title="Test Ep 1")
 
     assert result is True

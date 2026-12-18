@@ -1,17 +1,17 @@
+import asyncio
 import copy
 import gc
 import hashlib
 import json
-import random
 import os
-from os.path import split as path_split
-from os.path import splitext as split_ext
+import random
 import shlex
-from shutil import copy2 as copy_file
 import subprocess
-import asyncio
 import time
 import uuid
+from os.path import split as path_split
+from os.path import splitext as split_ext
+from shutil import copy2 as copy_file
 from typing import Any, Dict, Optional
 
 from bot import LOGS, ffmpeg_file, mux_file, pyro, queue_lock, tele
@@ -24,11 +24,8 @@ from bot.utils.batch_utils import (
     get_downloadable_batch,
     mark_file_as_done,
 )
-from bot.utils.bot_utils import atomic_write_text
-from bot.utils.bot_utils import enc_canceller as e_cancel
-from bot.utils.bot_utils import encode_info as einfo
-from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import (
+    atomic_write_text,
     get_bqueue,
     get_pause_status,
     get_queue,
@@ -38,30 +35,13 @@ from bot.utils.bot_utils import (
     track_background_task,
     u_cancelled,
 )
+from bot.utils.bot_utils import enc_canceller as e_cancel
+from bot.utils.bot_utils import encode_info as einfo
+from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import time_formatter as tf
 from bot.utils.db_utils import save2db, schedule_mongo_mirror
 from bot.utils.history_utils import record_encode_history
 from bot.utils.log_utils import logger
-from bot.utils.preset_utils import resolve_job_preset_command, resolve_night_preset_override
-from bot.utils.queue_utils import resolve_source_msg_id
-from bot.utils.sample_utils import probe_media_details
-from bot.utils.track_utils import (
-    apply_map_override,
-    clear_job_map_override,
-    peek_effective_job_map,
-)
-from bot.workers.encoders.encode import (
-    Encoder as encoder,
-    _classify_stderr,
-    apply_cgroup_tune,
-    build_low_memory_command,
-    detect_already_encoded_duplicate,
-    detect_hw_encoder_failure,
-    detect_oom_failure,
-    evaluate_output_bloat,
-    maybe_prepare_smart_remux,
-    rewrite_hw_to_sw_command,
-)
 from bot.utils.msg_utils import (
     bc_msg,
     edit_message,
@@ -86,129 +66,105 @@ from bot.utils.os_utils import (
     validate_input_file,
     validate_output_file,
 )
+from bot.utils.preset_utils import (
+    resolve_job_preset_command,
+    resolve_night_preset_override,
+)
+from bot.utils.queue_utils import resolve_source_msg_id
+from bot.utils.sample_utils import probe_media_details
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
+from bot.utils.track_utils import (
+    apply_map_override,
+    clear_job_map_override,
+    peek_effective_job_map,
+)
 from bot.utils.ui_utils import clamp_telegram_caption, html_escape, ui_button
-from bot.workers.downloaders.dl_helpers import cache_dl, cancel_prefetch, clear_self_cache
+from bot.workers.downloaders.dl_helpers import (
+    cache_dl,
+    cancel_prefetch,
+    clear_self_cache,
+)
 from bot.workers.downloaders.download import Downloader as downloader
-from bot.workers.uploaders.dump import dumpdl
+from bot.workers.encoders.encode import Encoder as encoder
+from bot.workers.encoders.encode import (
+    _classify_stderr,
+    apply_cgroup_tune,
+    build_low_memory_command,
+    detect_already_encoded_duplicate,
+    detect_hw_encoder_failure,
+    detect_oom_failure,
+    evaluate_output_bloat,
+    maybe_prepare_smart_remux,
+    rewrite_hw_to_sw_command,
+)
 from bot.workers.uploaders.coordinator import upload_to_all
+from bot.workers.uploaders.dump import dumpdl
+
+from .transcode_delivery import (
+    QUIET_MILESTONE_INTERVAL,
+    _build_effective_job_caption,
+    _build_mission_recap_card,
+    _ensure_quiet_stats,
+    _ensure_run_session,
+    _is_quiet_mode,
+    _maybe_send_quiet_digest,
+    _maybe_send_quiet_milestone_digest,
+    _maybe_send_run_recap,
+    _record_quiet_job_outcome,
+    _reset_run_session,
+    _update_quiet_dashboard,
+    evaluate_larger_output_policy,
+    forward_,
+    job_lineage,
+)
+from .transcode_prep import (
+    _build_ffmpeg_cmd,
+    _build_ffmpeg_exec,
+    _compute_another_subs,
+    _compute_pass_index,
+    _disambiguate_protected_out_path,
+    _ensure_nonblocking_ffmpeg_args,
+    _ensure_nonblocking_ffmpeg_shell,
+    _evaluate_post_probe_autorules,
+    _extract_map_kept_stream_indices,
+    _extract_target_codec,
+    _find_ffmpeg_binary_index,
+    _format_shell_placeholder_value,
+    _has_unquoted_shell_syntax,
+    _quote_unquoted_shell_arg,
+    _reconcile_track_dispositions_for_map,
+    _resolve_effective_parse_name,
+    _resolve_encode_template,
+    _shell_safe_meta,
+    _substitute_shell_template,
+    another,
+    exact_variant_recipe,
+    execute_encode_with_fallback,
+    telegram_media_dc,
+)
+from .transcode_retry import (
+    _deserialize_failed_job_record,
+    _job_failure_scopes,
+    _prepare_retry_state,
+    _record_failed_job,
+    _retry_number,
+    _retry_record,
+    _serialize_failed_job_record,
+    _stagger_retry_scope,
+    classify_failure_category,
+    defer_retry,
+    get_next_processable_job,
+    get_next_retry_wake_seconds,
+    load_failed_jobs_from_disk,
+    persist_failed_jobs,
+    retry_attempts,
+    retry_deadlines,
+    retry_eligible_at,
+    upload_retry_scope,
+)
+from .transcode_state import ResumeState
 
 thumb2 = "thumb2.jpg"
-
-
-def evaluate_larger_output_policy(
-    in_bytes: int,
-    out_bytes: int,
-    *,
-    policy: str = "warn",
-    dl_path: Optional[str] = None,
-    out_path: Optional[str] = None,
-    max_upload_bytes: int = 2000 * 1024 * 1024,
-) -> dict[str, Any]:
-    """Evaluate G2 negative-savings guard when encoded `out_bytes >= in_bytes > 0`."""
-    in_b = int(in_bytes or 0)
-    out_b = int(out_bytes or 0)
-    if in_b <= 0 or out_b < in_b:
-        return {
-            "triggered": False,
-            "action": "none",
-            "delta_pct": 0.0,
-            "note": None,
-            "use_original": False,
-        }
-
-    from bot.workers.handlers.settings import normalize_larger_output_policy
-
-    delta_pct = ((out_b - in_b) / float(in_b)) * 100.0
-    pol = normalize_larger_output_policy(policy)
-    LOGS.warning(
-        f"[size_guard] Output >= input (in={hbs(in_b)}, out={hbs(out_b)}, delta=+{delta_pct:.1f}%, policy={pol})"
-    )
-    if pol == "off":
-        return {
-            "triggered": True,
-            "action": "off",
-            "delta_pct": delta_pct,
-            "note": None,
-            "use_original": False,
-        }
-    if pol == "upload_original":
-        if dl_path and file_exists(dl_path) and in_b <= int(max_upload_bytes or 0):
-            return {
-                "triggered": True,
-                "action": "upload_original",
-                "delta_pct": delta_pct,
-                "note": f"♻️ Kept original (encoded file was +{delta_pct:.1f}% larger)",
-                "use_original": True,
-            }
-        LOGS.warning(
-            "[size_guard] Cannot upload_original (source missing or exceeds limit); falling back to warn."
-        )
-    return {
-        "triggered": True,
-        "action": "warn",
-        "delta_pct": delta_pct,
-        "note": f"⚠️ Output larger than source (+{delta_pct:.1f}%)",
-        "use_original": False,
-    }
-
-
-def _shell_safe_meta(value: str) -> str:
-    """Neutralize shell metacharacters when a string command fallback is unavoidable."""
-    s = str(value if value is not None else "")
-    s = s.replace("\x00", "").replace("\r", " ").replace("\n", " ")
-    for ch in ("\\", "'", '"', "$", "`", ";", "|", "&", "<", ">", "(", ")", "{", "}", "*", "?", "[", "]", "~", "!"):
-        s = s.replace(ch, "\\" + ch)
-    return s
-
-
-def _compute_another_subs(title, epi, sea, metadata):
-    ep_info = None
-    if title:
-        ep_info = str(title)
-        if epi:
-            ep_info = f"Episode {epi} of {title}"
-        if sea:
-            ep_info += f" Season {sea}"
-    return ep_info, metadata
-
-
-async def another(text, title, epi, sea, metadata, dl, *, keep_placeholders: bool = False):
-    a_auto_disp = "-disposition:a auto"
-    s_auto_disp = "-disposition:s auto"
-    a_pos_in_stm = None
-    s_pos_in_stm = None
-    if a_auto_disp in text or s_auto_disp in text:
-        _stm_result = await pos_in_stm(dl)
-        a_pos_in_stm = _stm_result[0] if _stm_result else None
-        s_pos_in_stm = _stm_result[1] if _stm_result else None
-
-    ep_info, meta_val = _compute_another_subs(title, epi, sea, metadata)
-
-    if not keep_placeholders:
-        if ep_info and "This Episode" in text:
-            text = text.replace("This Episode", _shell_safe_meta(ep_info))
-        if "Fileinfo" in text:
-            text = text.replace("Fileinfo", _shell_safe_meta(meta_val or ""))
-    if a_auto_disp in text:
-        if a_pos_in_stm or a_pos_in_stm == 0:
-            text = text.replace(
-                a_auto_disp,
-                f"-disposition:a 0 -disposition:a:{a_pos_in_stm} default",
-            )
-        else:
-            text = text.replace(a_auto_disp, "-disposition:a 0")
-    if s_auto_disp in text:
-        if s_pos_in_stm or s_pos_in_stm == 0:
-            text = text.replace(
-                s_auto_disp,
-                f"-disposition:s 0 -disposition:s:{s_pos_in_stm} default",
-            )
-        else:
-            text = text.replace(s_auto_disp, "-disposition:s 0")
-    if keep_placeholders:
-        return text, ep_info, meta_val
-    return text
 
 
 _SRC_TOK = "__ENC_SRC_TOKEN__"
@@ -218,925 +174,12 @@ _META_TOK = "__ENC_META_TOKEN__"
 _SHELL_OPS = {";", "|", "||", "&", "&&", ">", ">>", "<", "<<", "(", ")"}
 
 
-def _has_unquoted_shell_syntax(tmpl: str) -> bool:
-    """Return True if template contains shell operators, redirections, subshells, or unescaped command substitution."""
-    in_single = False
-    in_double = False
-    i = 0
-    n = len(tmpl)
-    while i < n:
-        ch = tmpl[i]
-        if in_single:
-            if ch == "'":
-                in_single = False
-            i += 1
-            continue
-        if in_double:
-            if ch == "\\":
-                if i + 1 < n and tmpl[i + 1] in ("$", "`", '"', "\\", "\n"):
-                    i += 2
-                    continue
-                i += 1
-                continue
-            if ch == '"':
-                in_double = False
-                i += 1
-                continue
-            if ch == "`" or (ch == "$" and i + 1 < n and tmpl[i + 1] in ("(", "{")):
-                return True
-            i += 1
-            continue
-
-        # Unquoted state
-        if ch == "\\":
-            if i + 1 < n:
-                i += 2
-                continue
-            return True
-        if ch == "'":
-            in_single = True
-            i += 1
-            continue
-        if ch == '"':
-            in_double = True
-            i += 1
-            continue
-        if ch in ("`", ";", "|", "&", "<", ">", "(", ")", "\n", "\r"):
-            return True
-        if ch == "$" and i + 1 < n and tmpl[i + 1] in ("(", "{"):
-            return True
-        i += 1
-
-    if in_single or in_double:
-        return True
-
-    try:
-        lex = shlex.shlex(tmpl, posix=True, punctuation_chars="();<>|&")
-        lex.whitespace_split = False
-        for tok in lex:
-            if tok in _SHELL_OPS:
-                return True
-    except ValueError:
-        return True
-    return False
-
-
 import re as _re
-
 
 _FFMPEG_WRAPPERS = frozenset({"env", "nice", "ionice", "chrt", "taskset", "nohup"})
 
 
-def _find_ffmpeg_binary_index(argv: list[str]) -> int | None:
-    """Return index of ffmpeg/ffmpeg.exe executable after skipping supported process wrappers."""
-    n = len(argv)
-    i = 0
-    while i < n:
-        tok = str(argv[i])
-        base = tok.replace("\\", "/").rsplit("/", 1)[-1].lower()
-        if base in ("ffmpeg", "ffmpeg.exe"):
-            return i
-        if base not in _FFMPEG_WRAPPERS:
-            return None
-
-        i += 1
-        if base == "nohup":
-            if i < n and argv[i] == "--":
-                i += 1
-            continue
-
-        if base == "env":
-            while i < n:
-                t = str(argv[i])
-                if t == "--":
-                    i += 1
-                    break
-                if t in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-a", "--argv0"):
-                    i += 2
-                    continue
-                if t.startswith("-"):
-                    i += 1
-                    continue
-                if "=" in t:
-                    i += 1
-                    continue
-                break
-            continue
-
-        if base == "nice":
-            while i < n:
-                t = str(argv[i])
-                if t == "--":
-                    i += 1
-                    break
-                if t in ("-n", "--adjustment"):
-                    i += 2
-                    continue
-                if t.startswith("-"):
-                    i += 1
-                    continue
-                break
-            continue
-
-        if base == "ionice":
-            while i < n:
-                t = str(argv[i])
-                if t == "--":
-                    i += 1
-                    break
-                if t in ("-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"):
-                    i += 2
-                    continue
-                if t.startswith("-"):
-                    i += 1
-                    continue
-                break
-            continue
-
-        if base == "chrt":
-            while i < n:
-                t = str(argv[i])
-                if t == "--":
-                    i += 1
-                    break
-                if t in ("-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline", "-p", "--pid"):
-                    i += 2
-                    continue
-                if t.startswith("-"):
-                    i += 1
-                    continue
-                break
-            if i < n and _re.fullmatch(r"-?\d+", str(argv[i])):
-                i += 1
-            continue
-
-        if base == "taskset":
-            saw_mask_flag = False
-            while i < n:
-                t = str(argv[i])
-                if t == "--":
-                    i += 1
-                    break
-                if t.startswith("--cpu-list="):
-                    saw_mask_flag = True
-                    i += 1
-                    continue
-                if t.startswith("-"):
-                    i += 1
-                    continue
-                break
-            if not saw_mask_flag and i < n:
-                nxt_base = str(argv[i]).replace("\\", "/").rsplit("/", 1)[-1].lower()
-                if nxt_base not in ("ffmpeg", "ffmpeg.exe") and nxt_base not in _FFMPEG_WRAPPERS:
-                    i += 1
-            continue
-
-    return None
-
-
-def _ensure_nonblocking_ffmpeg_args(argv: list[str]) -> list[str]:
-    """Ensure FFmpeg invocations carry -y (unless -n explicitly requested) after the ffmpeg executable."""
-    if not argv:
-        return argv
-    ffmpeg_idx = _find_ffmpeg_binary_index(argv)
-    if ffmpeg_idx is None:
-        return argv
-    ff_args = argv[ffmpeg_idx + 1 :]
-    if "-y" not in ff_args and "-n" not in ff_args:
-        return [*argv, "-y"]
-    return argv
-
-
-def _quote_unquoted_shell_arg(value: str) -> str:
-    s = str(value).replace("\x00", "").replace("\r", " ").replace("\n", " ")
-    return shlex.quote(s) if os.name != "nt" else subprocess.list2cmdline([s])
-
-
-def _format_shell_placeholder_value(value: str, quote_ctx: str) -> str:
-    clean = str(value if value is not None else "").replace("\x00", "").replace("\r", " ").replace("\n", " ")
-    if quote_ctx == "single":
-        return clean.replace("'", "'\\''")
-    if quote_ctx == "double":
-        escaped = clean
-        for ch in ("\\", '"', "$", "`"):
-            escaped = escaped.replace(ch, "\\" + ch)
-        return escaped
-    return _quote_unquoted_shell_arg(clean)
-
-
-def _substitute_shell_template(
-    template: str,
-    src: str,
-    dst: str,
-    ep_info: str | None = None,
-    metadata: str | None = None,
-) -> str:
-    """Single-pass POSIX-quote-aware placeholder substitution for fallback shell commands."""
-    src_dst = (str(src), str(dst))
-    path_idx = 0
-    out_parts: list[str] = []
-    in_single = False
-    in_double = False
-    i = 0
-    n = len(template)
-
-    while i < n:
-        ctx = "single" if in_single else ("double" if in_double else "none")
-        if not in_single and not in_double and template.startswith('"""{}"""', i) and path_idx < 2:
-            out_parts.append(_format_shell_placeholder_value(src_dst[path_idx], "none"))
-            path_idx += 1
-            i += 8
-            continue
-        if template.startswith("{}", i) and path_idx < 2:
-            out_parts.append(_format_shell_placeholder_value(src_dst[path_idx], ctx))
-            path_idx += 1
-            i += 2
-            continue
-        if ep_info is not None and template.startswith("This Episode", i):
-            out_parts.append(_format_shell_placeholder_value(ep_info, ctx))
-            i += len("This Episode")
-            continue
-        if metadata is not None and template.startswith("Fileinfo", i):
-            out_parts.append(_format_shell_placeholder_value(metadata, ctx))
-            i += len("Fileinfo")
-            continue
-
-        ch = template[i]
-        if in_single:
-            if ch == "'":
-                in_single = False
-            out_parts.append(ch)
-            i += 1
-        elif in_double:
-            if ch == "\\" and i + 1 < n and template[i + 1] in ("$", "`", '"', "\\", "\n"):
-                out_parts.append(template[i : i + 2])
-                i += 2
-                continue
-            if ch == '"':
-                in_double = False
-            out_parts.append(ch)
-            i += 1
-        else:
-            if ch == "\\" and i + 1 < n:
-                out_parts.append(template[i : i + 2])
-                i += 2
-                continue
-            if ch == "'":
-                in_single = True
-            elif ch == '"':
-                in_double = True
-            out_parts.append(ch)
-            i += 1
-
-    return "".join(out_parts)
-
-
-def _ensure_nonblocking_ffmpeg_shell(cmd: str) -> str:
-    """Inject -y inside the ffmpeg command segment when falling back to shell pipelines."""
-    cmd = _re.sub(r"[ \t]*(?<!\\)\\[ \t]*\r?\n[ \t]*", " ", str(cmd or ""))
-    # Find end of the first command segment (first unquoted |, ;, &, or newline)
-    in_s = False
-    in_d = False
-    seg_end = len(cmd)
-    idx = 0
-    while idx < len(cmd):
-        c = cmd[idx]
-        if in_s:
-            if c == "'":
-                in_s = False
-        elif in_d:
-            if c == "\\" and idx + 1 < len(cmd) and cmd[idx + 1] in ("$", "`", '"', "\\", "\n"):
-                idx += 2
-                continue
-            if c == '"':
-                in_d = False
-        else:
-            if c == "\\" and idx + 1 < len(cmd):
-                idx += 2
-                continue
-            if c == "'":
-                in_s = True
-            elif c == '"':
-                in_d = True
-            elif c in ("|", ";", "&", "\n", "\r"):
-                seg_end = idx
-                break
-        idx += 1
-
-    ff_seg = cmd[:seg_end]
-    rest = cmd[seg_end:]
-    try:
-        seg_tokens = shlex.split(ff_seg, posix=True)
-    except ValueError:
-        return cmd
-    ffmpeg_idx = _find_ffmpeg_binary_index(seg_tokens)
-    if ffmpeg_idx is None:
-        return cmd
-    ff_args = seg_tokens[ffmpeg_idx + 1 :]
-    if "-y" in ff_args or "-n" in ff_args:
-        return cmd
-    ff_raw = seg_tokens[ffmpeg_idx]
-    m_bin = _re.search(r'(?<!\S)' + _re.escape(ff_raw) + r'(?=\s|$)', ff_seg)
-    if m_bin:
-        return f"{ff_seg[:m_bin.end()]} -y{ff_seg[m_bin.end():]}{rest}"
-    stripped_seg = ff_seg.rstrip()
-    trailing_ws = ff_seg[len(stripped_seg):]
-    return f"{stripped_seg} -y{trailing_ws}{rest}"
-
-
-def _compute_pass_index(job_obj) -> int:
-    """Return 0-based pass index for multi-pass Encode_job (`0` for Pass 1, `1` for Pass 2, etc.)."""
-    try:
-        p_idx = job_obj.get_pending_index()
-        if isinstance(p_idx, int) and p_idx >= 1:
-            return p_idx - 1
-    except Exception:
-        pass
-    try:
-        total_snaps = len(getattr(job_obj, "snapshots", None) or {})
-        rem = len(job_obj.get_pending()) if hasattr(job_obj, "get_pending") else int(job_obj.jobs() or 0)
-        if total_snaps >= rem and total_snaps > 0:
-            return max(0, total_snaps - rem)
-    except Exception:
-        pass
-    return 0
-
-
-def _extract_target_codec(cmd_or_tpl: Any, *, remuxed: bool = False) -> str:
-    """Extract normalized video codec label from FFmpeg argv/template for history analytics."""
-    if remuxed:
-        return "remux"
-    try:
-        if isinstance(cmd_or_tpl, (list, tuple)):
-            tokens = [str(t) for t in cmd_or_tpl]
-        else:
-            from bot.workers.encoders.encode import sanitize_ffmpeg_template
-
-            tokens = shlex.split(sanitize_ffmpeg_template(str(cmd_or_tpl or "")), posix=True)
-        for idx, tok in enumerate(tokens):
-            if tok in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
-                c = tokens[idx + 1].strip().lower()
-                if c:
-                    return c
-    except Exception:
-        pass
-    return ""
-
-
-def _resolve_effective_parse_name(
-    raw_name: str,
-    cmd_or_tpl: Any,
-    *,
-    direct_override: Any = None,
-) -> str:
-    """Apply Smart Filename Cleaner when `/cleanname on` is active and `-n` was not explicitly forced."""
-    if direct_override or not bool(getattr(_bot, "clean_filename_enabled", False)):
-        return raw_name
-    try:
-        from bot.utils.caption_template import clean_filename
-
-        target_vc = _extract_target_codec(cmd_or_tpl)
-        cleaned = clean_filename(raw_name, target_vcodec=target_vc or None)
-        return cleaned or raw_name
-    except Exception:
-        return raw_name
-
-
-async def _evaluate_post_probe_autorules(
-    queue_id: Any,
-    *,
-    chat_id: Any,
-    name: str,
-    dl: str,
-    src_meta: Any,
-    input_duration: float,
-    policies=None,
-    decisions=None,
-) -> tuple[dict[str, Any], Optional[str], Any, Optional[dict[str, Any]]]:
-    """Evaluate post-probe autorules (`height`/`dur`) without overriding explicit CLI flags."""
-    qmeta_map = getattr(_bot, "queue_meta", None)
-    qmeta_existing = qmeta_map.get(queue_id) if (queue_id is not None and isinstance(qmeta_map, dict)) else None
-    qmeta_dict = dict(qmeta_existing) if isinstance(qmeta_existing, dict) else {}
-
-    try:
-        from bot.utils.autorule_utils import (
-            apply_autorule_actions_to_meta,
-            evaluate_autorules,
-            extract_profile_autorule_fields,
-            load_autorules,
-            rule_has_probe_matchers,
-        )
-
-        rules = load_autorules()
-        from bot.utils import intel_settings
-        from bot.utils.content_classifier import classify, detect
-        from bot.utils.preset_utils import get_preset
-
-        policies = policies or intel_settings.snapshot(_bot)
-        decisions = decisions if decisions is not None else {}
-        overrides = policies.get("classifier_overrides", {})
-        mode = policies["content_classifier_mode"]
-        classify_job = (
-            mode != "off"
-            or overrides
-            or policies["auto_visual_diff"]
-            or any(r["matchers"].get("category") for r in rules)
-        )
-        if not classify_job and not any(rule_has_probe_matchers(r) for r in rules):
-            return {}, None, src_meta, (qmeta_dict or qmeta_existing)
-
-        if src_meta is None and dl and file_exists(dl):
-            src_meta = await probe_media_details(dl)
-
-        if classify_job:
-            if not decisions.get("category"):
-                try:
-                    async with asyncio.timeout(20):
-                        kind, score = await detect(
-                            dl,
-                            name,
-                            src_meta or {},
-                            overrides,
-                            mode != "off"
-                            and policies.get("classifier_visual_probe", True)
-                            and bool((src_meta or {}).get("duration")),
-                        )
-                except (TimeoutError, RuntimeError, ValueError, OSError, KeyError):
-                    kind, score = classify(name, src_meta or {}, overrides=overrides)
-                decisions.update(category=kind, confidence=score)
-            qmeta_dict["category"] = decisions["category"]
-            decisions["explicit_preset"] = "preset" in (
-                qmeta_dict.get("explicit_fields") or ()
-            )
-            if queue_id is not None and isinstance(qmeta_map, dict):
-                qmeta_map[queue_id] = qmeta_dict
-            LOGS.info("Category %s for %s", decisions["category"], name)
-        height_val = int((src_meta or {}).get("height") or qmeta_dict.get("height") or 0) or None
-        dur_val = float(input_duration or (src_meta or {}).get("duration") or qmeta_dict.get("media_seconds") or 0.0) or None
-        size_val = (size_of(dl) if (dl and file_exists(dl)) else 0) or int(qmeta_dict.get("size_bytes") or 0)
-
-        ar_ctx = {
-            "chat_id": qmeta_dict.get("source_chat_id", chat_id),
-            "forward_from_chat_id": qmeta_dict.get("forward_from_chat_id"),
-            "filename": name,
-            "size_bytes": size_val,
-            "height": height_val,
-            "category": decisions.get("category"),
-            "duration": dur_val,
-        }
-        if isinstance(src_meta, dict):
-            ar_ctx.update(extract_profile_autorule_fields(src_meta))
-            if height_val:
-                ar_ctx["height"] = height_val
-            if dur_val:
-                ar_ctx["duration"] = dur_val
-            if size_val:
-                ar_ctx["size_bytes"] = size_val
-        explicit_fields = set(qmeta_dict.get("explicit_fields") or ())
-        ev = evaluate_autorules(ar_ctx, rules=rules, stage="post_probe", explicit_fields=explicit_fields)
-        actions = ev.get("actions") or {}
-        binding = overrides.get(decisions.get("category"), {})
-        if (
-            binding.get("preset")
-            and not qmeta_dict.get("preset")
-            and get_preset(binding["preset"])
-        ):
-            actions.setdefault("preset", binding["preset"])
-        if "auto_spoiler" in binding and qmeta_dict.get("spoiler") is None:
-            actions.setdefault("spoiler", binding["auto_spoiler"])
-        if not actions:
-            return {}, None, src_meta, (qmeta_dict or qmeta_existing)
-
-        applied = apply_autorule_actions_to_meta(qmeta_dict, actions, explicit_fields=explicit_fields)
-        if applied and queue_id is not None and isinstance(qmeta_map, dict):
-            qmeta_map[queue_id] = qmeta_dict
-
-        note = None
-        if applied:
-            parts = [
-                f"{k}={'on' if v else 'off'}" if isinstance(v, bool) else f"{k}={v}"
-                for k, v in applied.items()
-            ]
-            note = ", ".join(parts)
-            LOGS.info(f"[autorule] Post-probe applied ({note}) for queue_id={queue_id}")
-        return applied, note, src_meta, (qmeta_dict or qmeta_existing)
-    except Exception as exc:
-        LOGS.debug(f"[autorule] Post-probe evaluation skipped (non-fatal): {exc}")
-        return {}, None, src_meta, (qmeta_dict or qmeta_existing)
-
-
-async def _build_effective_job_caption(
-    *,
-    name: str,
-    fname: str,
-    out: str,
-    title: Any,
-    sn: Any,
-    epi: Any,
-    ani: Any,
-    v: Any,
-    f: Any,
-    n: Any,
-    param_file: str,
-    parse_extra: dict[str, Any],
-    src_meta: Any,
-    input_bytes: int,
-    output_bytes: int,
-    encode_seconds: float,
-    preset_name: Optional[str],
-    nani: str,
-    smart_remuxed: bool,
-    return_out_profile: bool = False,
-) -> tuple[Any, ...]:
-    """Build upload caption via `/capfmt` template when configured, else legacy `custcap()`."""
-    cap_tmpl = str(getattr(_bot, "caption_template", "") or "").strip()
-    if not cap_tmpl:
-        out_dir = os.path.dirname(str(out or ""))
-        cap_folder = (out_dir.rstrip("/\\") + "/") if out_dir else "encode/"
-        pcap = await custcap(
-            name,
-            fname,
-            anilist=ani,
-            ver=v,
-            encoder=conf.ENCODER,
-            folder=cap_folder,
-            _filter=f,
-            direct=n,
-            p_file=param_file,
-            **parse_extra,
-        )
-        if return_out_profile:
-            return pcap, None, "", None
-        return pcap, None, ""
-
-    from bot.utils.bot_utils import crc32 as _calc_crc32
-    from bot.utils.caption_template import build_caption_context, render_caption_template
-    from bot.utils.media_profile import probe_media_profile
-
-    out_prof = None
-    if out and file_exists(out):
-        try:
-            out_prof = await asyncio.wait_for(probe_media_profile(out, timeout=20.0), timeout=25.0)
-        except Exception:
-            out_prof = None
-
-    low_tmpl = cap_tmpl.lower()
-    crc_val = ""
-    if "crc32" in low_tmpl and out and file_exists(out):
-        try:
-            crc_val = str(await _calc_crc32(out) or "")
-        except Exception:
-            crc_val = ""
-
-    mi_link = ""
-    if "mediainfo_link" in low_tmpl and out and file_exists(out):
-        try:
-            mi_link = str(await info(out) or "")
-        except Exception:
-            mi_link = ""
-
-    cap_ctx = build_caption_context(
-        filename=name,
-        output_filename=fname,
-        title=title,
-        season=sn,
-        episode=epi,
-        out_profile=out_prof,
-        src_profile=src_meta if isinstance(src_meta, dict) else None,
-        input_bytes=input_bytes,
-        output_bytes=output_bytes,
-        encode_seconds=encode_seconds,
-        preset=preset_name or "",
-        crc32_val=crc_val,
-        mediainfo_link=mi_link,
-        part_tag="",
-        target_vcodec=_extract_target_codec(nani, remuxed=smart_remuxed),
-    )
-    _bot.last_caption_context = dict(cap_ctx)
-    rendered = render_caption_template(cap_tmpl, cap_ctx)
-    if return_out_profile:
-        return rendered, cap_ctx, cap_tmpl, out_prof
-    return rendered, cap_ctx, cap_tmpl
-
-
-def _extract_map_kept_stream_indices(
-    map_args: list[str],
-    src_meta: Optional[dict[str, Any]],
-) -> tuple[Optional[list[int]], Optional[list[int]]]:
-    """Resolve ordered kept source stream indices for audio and subtitle from `map_args`."""
-    if not map_args or not isinstance(src_meta, dict):
-        return None, None
-    src_a = [s for s in (src_meta.get("audio_streams") or []) if isinstance(s, dict) and s.get("index") is not None]
-    src_s = [s for s in (src_meta.get("subtitle_streams") or []) if isinstance(s, dict) and s.get("index") is not None]
-    a_by_abs = {int(s["index"]): int(s["index"]) for s in src_a}
-    s_by_abs = {int(s["index"]): int(s["index"]) for s in src_s}
-
-    kept_a: list[int] = []
-    kept_s: list[int] = []
-    saw_map = False
-    i = 0
-    while i < len(map_args):
-        tok = str(map_args[i])
-        spec: Optional[str] = None
-        if tok == "-map" and i + 1 < len(map_args):
-            spec = str(map_args[i + 1]).strip().lower()
-            i += 2
-        elif tok.startswith("-map="):
-            spec = tok.split("=", 1)[1].strip().lower()
-            i += 1
-        else:
-            i += 1
-            continue
-
-        saw_map = True
-        if spec.startswith("-"):
-            continue
-        clean = spec.rstrip("?")
-        if clean == "0":
-            kept_a.extend(int(s["index"]) for s in src_a)
-            kept_s.extend(int(s["index"]) for s in src_s)
-        elif clean == "0:a":
-            kept_a.extend(int(s["index"]) for s in src_a)
-        elif clean == "0:s":
-            kept_s.extend(int(s["index"]) for s in src_s)
-        elif clean.startswith("0:a:") and clean[4:].isdigit():
-            rel = int(clean[4:])
-            if 0 <= rel < len(src_a):
-                kept_a.append(int(src_a[rel]["index"]))
-        elif clean.startswith("0:s:") and clean[4:].isdigit():
-            rel = int(clean[4:])
-            if 0 <= rel < len(src_s):
-                kept_s.append(int(src_s[rel]["index"]))
-        elif clean.startswith("0:") and clean[2:].isdigit():
-            abs_i = int(clean[2:])
-            if abs_i in a_by_abs:
-                kept_a.append(abs_i)
-            elif abs_i in s_by_abs:
-                kept_s.append(abs_i)
-
-    if not saw_map:
-        return None, None
-    return kept_a, kept_s
-
-
-def _reconcile_track_dispositions_for_map(
-    cmd: Any,
-    map_args: list[str],
-    src_meta: Optional[dict[str, Any]],
-) -> Any:
-    """Remap or clear stale `-disposition:a*`/`-disposition:s*` indices after `/tracks` subsetting."""
-    if not cmd or not map_args:
-        return cmd
-    is_list = isinstance(cmd, (list, tuple))
-    if not is_list and _has_unquoted_shell_syntax(str(cmd)):
-        return cmd
-
-    from bot.workers.encoders.encode import _cmd_tokens
-
-    tokens = _cmd_tokens(cmd)
-    if not tokens:
-        return cmd
-
-    has_disp = any(str(t).lower().startswith(("-disposition:a", "-disposition:s")) for t in tokens)
-    if not has_disp:
-        return cmd
-
-    has_map_disp_a = any(str(t).lower().startswith("-disposition:a") for t in map_args)
-    has_map_disp_s = any(str(t).lower().startswith("-disposition:s") for t in map_args)
-    kept_a, kept_s = _extract_map_kept_stream_indices(map_args, src_meta)
-
-    src_a = [s for s in ((src_meta or {}).get("audio_streams") or []) if isinstance(s, dict) and s.get("index") is not None]
-    src_s = [s for s in ((src_meta or {}).get("subtitle_streams") or []) if isinstance(s, dict) and s.get("index") is not None]
-
-    def _remap_kind(kind: str, has_map_disp: bool, src_list: list[dict[str, Any]], kept: Optional[list[int]], tok_list: list[str]) -> list[str]:
-        prefix = f"-disposition:{kind}"
-        prefix_idx = f"-disposition:{kind}:"
-        out_toks: list[str] = []
-        kept_default = False
-        idx = 0
-        while idx < len(tok_list):
-            tok = tok_list[idx]
-            low = str(tok).lower()
-            nxt = tok_list[idx + 1] if idx + 1 < len(tok_list) else None
-            if low == prefix and nxt is not None:
-                if has_map_disp or (kept is not None and len(kept) == 0):
-                    idx += 2
-                    continue
-                out_toks.extend([tok, nxt])
-                idx += 2
-                continue
-            if low.startswith(prefix_idx) and nxt is not None:
-                if has_map_disp or (kept is not None and len(kept) == 0):
-                    idx += 2
-                    continue
-                suffix = low[len(prefix_idx):]
-                if suffix.isdigit() and kept is not None:
-                    old_rel = int(suffix)
-                    if 0 <= old_rel < len(src_list):
-                        orig_abs = int(src_list[old_rel]["index"])
-                        if orig_abs in kept:
-                            new_rel = kept.index(orig_abs)
-                            out_toks.extend([f"{prefix_idx}{new_rel}", nxt])
-                            if str(nxt).strip().lower() == "default":
-                                kept_default = True
-                        idx += 2
-                        continue
-                    # Out-of-range index against source -> drop stale disposition
-                    idx += 2
-                    continue
-                out_toks.extend([tok, nxt])
-                idx += 2
-                continue
-            out_toks.append(tok)
-            idx += 1
-
-        # If a reset `-disposition:<kind> 0` survived while its target default was dropped, drop orphan reset
-        if not has_map_disp and kept and not kept_default:
-            cleaned_toks: list[str] = []
-            j = 0
-            while j < len(out_toks):
-                t = out_toks[j]
-                n_t = out_toks[j + 1] if j + 1 < len(out_toks) else None
-                if str(t).lower() == prefix and n_t == "0":
-                    j += 2
-                    continue
-                cleaned_toks.append(t)
-                j += 1
-            return cleaned_toks
-        return out_toks
-
-    rewritten = _remap_kind("a", has_map_disp_a, src_a, kept_a, tokens)
-    rewritten = _remap_kind("s", has_map_disp_s, src_s, kept_s, rewritten)
-    if rewritten == tokens:
-        return cmd
-    if is_list:
-        return rewritten
-    return " ".join(shlex.quote(t) if t != "{}" else '"{}"' for t in rewritten)
-
-
-def _build_ffmpeg_exec(
-    template: str,
-    src: str,
-    dst: str,
-    ep_info: str | None = None,
-    metadata: str | None = None,
-):
-    """Build a direct execve argv list for FFmpeg templates when free of shell operators,
-    falling back to a safely quoted shell command only for genuine multi-command pipelines.
-    """
-    from bot.workers.encoders.encode import sanitize_ffmpeg_template
-
-    tmpl = sanitize_ffmpeg_template(str(template or ""))
-    for _tok in (_SRC_TOK, _DST_TOK):
-        if '"""{}"""' in tmpl:
-            tmpl = tmpl.replace('"""{}"""', _tok, 1)
-        elif "{}" in tmpl:
-            tmpl = tmpl.replace("{}", _tok, 1)
-
-    if ep_info is not None and "This Episode" in tmpl:
-        tmpl = tmpl.replace("This Episode", _EP_TOK)
-    if metadata is not None and "Fileinfo" in tmpl:
-        tmpl = tmpl.replace("Fileinfo", _META_TOK)
-
-    if not _has_unquoted_shell_syntax(tmpl):
-        try:
-            argv = shlex.split(tmpl, posix=True)
-            subs = {
-                _SRC_TOK: str(src),
-                _DST_TOK: str(dst),
-                _EP_TOK: str(ep_info) if ep_info is not None else "",
-                _META_TOK: str(metadata) if metadata is not None else "",
-            }
-            resolved = []
-            for item in argv:
-                val = item
-                for tok, rep in subs.items():
-                    if tok in val:
-                        val = val.replace(tok, rep)
-                resolved.append(val)
-            if resolved:
-                return _ensure_nonblocking_ffmpeg_args(resolved)
-        except ValueError:
-            pass
-
-    built = _substitute_shell_template(
-        sanitize_ffmpeg_template(str(template or "")), src, dst, ep_info=ep_info, metadata=metadata
-    )
-    return _ensure_nonblocking_ffmpeg_shell(built)
-
-
-def _build_ffmpeg_cmd(template: str, src: str, dst: str) -> str:
-    """Safely inject input/output paths into ffmpeg templates without str.format() failures."""
-    from bot.workers.encoders.encode import sanitize_ffmpeg_template
-
-    return _substitute_shell_template(sanitize_ffmpeg_template(str(template or "")), src, dst)
-
-
-async def forward_(
-    name,
-    out,
-    ds,
-    mi,
-    f,
-    ani,
-    n,
-    pf,
-    queue_id=None,
-    *,
-    remaining_jobs=None,
-    current_name=None,
-    pending_files=None,
-    fchannel=None,
-    fbanner=None,
-    fsticker=None,
-    fcodec=None,
-):
-    fb = conf.FBANNER if fbanner is None else fbanner
-    fc = conf.FCHANNEL if fchannel is None else fchannel
-    fs = conf.FSTICKER if fsticker is None else fsticker
-    f_codec = conf.FCODEC if fcodec is None else fcodec
-    if not fc:
-        return
-    try:
-        pic_id, f_msg = await f_post(
-            name,
-            out,
-            ani,
-            f_codec,
-            mi,
-            _filter=f,
-            evt=fb,
-            direct=n,
-            p_file=pf,
-            pending_file=pf if remaining_jobs is not None else None,
-            pending_files=pending_files,
-        )
-        if pic_id:
-            await tg_gate.execute(
-                pyro.send_photo,
-                chat_id=fc,
-                photo=pic_id,
-                caption=f_msg,
-                priority=tg_gate.PRIORITY_NORMAL,
-                max_retries=2,
-            )
-    except Exception as exc:
-        await logger(exc)
-    ds_list = list(ds) if isinstance(ds, (list, tuple)) else ([ds] if ds else [])
-    for ds_item in ds_list:
-        if ds_item and hasattr(ds_item, "copy"):
-            try:
-                await tg_gate.execute(
-                    ds_item.copy,
-                    chat_id=fc,
-                    priority=tg_gate.PRIORITY_NORMAL,
-                    max_retries=2,
-                )
-            except Exception as exc:
-                await logger(exc)
-    if not fs:
-        return
-    rem_jobs = int(remaining_jobs) if remaining_jobs is not None else ejob.jobs()
-    if rem_jobs > 1:
-        return
-    if not fb:
-        queue = get_queue()
-        if not queue:
-            return
-        bqueue = get_bqueue()
-        active_qid = queue_id if (queue_id is not None and queue_id in queue) else list(queue.keys())[0]
-        cur_nm = current_name if current_name is not None else einfo._current
-        if bqueue.get(active_qid):
-            name, _none, v_f = queue[active_qid]
-            blist = await get_batch_list(cur_nm, 1, v_f[0], v_f[1], parse=False)
-            if blist:
-                _pname = await qparse_t(cur_nm, v_f[0], v_f[1])
-                _pname2 = await qparse_t(blist[0], v_f[0], v_f[1])
-                if _pname == _pname2:
-                    return
-
-        else:
-            remaining = [val for k, val in queue.items() if k != active_qid]
-            if remaining:
-                name, _none, v_f = queue[active_qid]
-                name2, _none, v_f2 = remaining[0]
-                _pname = await qparse_t(name, v_f[0], v_f[1])
-                _pname2 = await qparse_t(name2, v_f2[0], v_f2[1])
-                if _pname == _pname2:
-                    return
-    try:
-        await tg_gate.execute(
-            pyro.send_sticker,
-            fc,
-            sticker=fs,
-            priority=tg_gate.PRIORITY_NORMAL,
-            max_retries=2,
-        )
-    except Exception as _exc:
-        await logger(_exc)
-
-
-_job_attempts: Dict[Any, int] = {}
+_job_attempts: dict[Any, int] = {}
 MAX_JOB_RETRIES: int = 2
 
 
@@ -1200,257 +243,6 @@ _MAX_FAILED_JOBS = 200
 FAILED_JOBS_FILE = ".failed_jobs.json"
 
 
-def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, bool]:
-    """Classify a failed job into `(category, is_transient)` for smart `/failed` retry/cleanup."""
-    et = str(err_type or "").strip().upper()
-    low = str(reason or "").strip().lower()
-
-    if et == "STALL" or any(k in low for k in ("stall", "watchdog", "hung", "no progress")):
-        return "STALL", True
-    if et in ("OOM", "OOM_KILLED") or any(
-        k in low
-        for k in (
-            "oom",
-            "out of memory",
-            "cannot allocate memory",
-            "sigkill",
-            "exit code -9",
-            "code -9",
-            "code 137",
-            "killed",
-        )
-    ):
-        return "OOM", True
-    if et in ("INPUT_INVALID", "OUTPUT_INVALID", "DECODER_ERROR", "BLOAT_GUARD") or any(
-        k in low
-        for k in (
-            "moov atom not found",
-            "invalid data found",
-            "corrupt",
-            "duration 0",
-            "output validation failed",
-            "input validation failed",
-            "bloat",
-            "truncated",
-        )
-    ):
-        return "CORRUPT_MEDIA", False
-    if any(
-        k in low
-        for k in (
-            "file too large",
-            "413",
-            "file_parts_invalid",
-            "media_invalid",
-            "chat_write_forbidden",
-            "upload rejected",
-            "entity_too_large",
-            "400 bad request",
-        )
-    ):
-        return "UPLOAD_REJECTED", False
-    if et in ("ENCODER_ERROR", "FILTER_ERROR", "MUX_ERROR") or any(
-        k in low
-        for k in (
-            "unknown encoder",
-            "encoder not found",
-            "unrecognized option",
-            "invalid argument",
-            "filtergraph",
-            "invalid filter",
-            "option not found",
-            "pixel format",
-            "could not find tag",
-        )
-    ):
-        return "CODEC_CONFIG", False
-    if et in ("DOWNLOAD", "UPLOAD", "TRANSIENT_NET") or any(
-        k in low
-        for k in (
-            "timeout",
-            "timed out",
-            "floodwait",
-            "connection reset",
-            "connectionerror",
-            "file_reference_expired",
-            "broken pipe",
-            "temporarily",
-            "network",
-            "disconnect",
-            "502",
-            "503",
-            "504",
-            "rate limit",
-        )
-    ):
-        return "TRANSIENT_NET", True
-    return "CODEC_CONFIG", False
-
-
-def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
-    qid = item.get("queue_id")
-    qid_is_tuple = isinstance(qid, tuple)
-    qid_val = list(qid) if qid_is_tuple else qid
-
-    entry = item.get("job_entry")
-    ser_entry = None
-    if isinstance(entry, (list, tuple)) and len(entry) >= 3:
-        try:
-            # JSON-safe deep conversion of tuple/list nested job_entry
-            ser_entry = json.loads(json.dumps(entry, default=str))
-        except Exception:
-            ser_entry = None
-
-    qmeta = item.get("queue_meta")
-    ser_meta = None
-    if isinstance(qmeta, dict):
-        try:
-            ser_meta = json.loads(json.dumps(qmeta, default=str))
-        except Exception:
-            ser_meta = None
-
-    return {
-        "queue_id": qid_val,
-        "queue_id_is_tuple": qid_is_tuple,
-        "name": str(item.get("name") or "unknown"),
-        "reason": str(item.get("reason") or "Unknown failure")[:240],
-        "err_type": str(item.get("err_type") or "ERROR"),
-        "category": str(item.get("category") or "CODEC_CONFIG"),
-        "is_transient": bool(item.get("is_transient", False)),
-        "timestamp": float(item.get("timestamp") or time.time()),
-        "job_entry": ser_entry,
-        "queue_meta": ser_meta,
-    }
-
-
-def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
-    qid = raw.get("queue_id")
-    if raw.get("queue_id_is_tuple") and isinstance(qid, list):
-        qid = tuple(qid)
-    entry = raw.get("job_entry")
-    restored_entry = None
-    if isinstance(entry, list) and len(entry) >= 3:
-        u_msg = tuple(entry[1]) if isinstance(entry[1], list) else entry[1]
-        vfm = entry[2]
-        if isinstance(vfm, list) and len(vfm) >= 5:
-            m_val = tuple(vfm[2]) if isinstance(vfm[2], list) else vfm[2]
-            au_val = tuple(vfm[4]) if isinstance(vfm[4], list) else vfm[4]
-            vfm = (vfm[0], vfm[1], m_val, vfm[3], au_val)
-        restored_entry = [entry[0], u_msg, vfm]
-
-    reason = str(raw.get("reason") or "Unknown failure")[:240]
-    err_type = str(raw.get("err_type") or "ERROR")
-    cat = str(raw.get("category") or "").strip().upper()
-    if not cat or "is_transient" not in raw:
-        cat, is_trans = classify_failure_category(reason, err_type)
-    else:
-        is_trans = bool(raw.get("is_transient"))
-
-    return {
-        "queue_id": qid,
-        "name": str(raw.get("name") or "unknown"),
-        "reason": reason,
-        "err_type": err_type,
-        "category": cat,
-        "is_transient": is_trans,
-        "timestamp": float(raw.get("timestamp") or time.time()),
-        "job_entry": restored_entry,
-        "queue_meta": raw.get("queue_meta") if isinstance(raw.get("queue_meta"), dict) else None,
-    }
-
-
-def persist_failed_jobs(*, path: str | None = None) -> None:
-    """Persist `_bot.failed_jobs` atomically to disk and mirror to MongoDB `filterdb['failed_jobs']`."""
-    try:
-        target_path = FAILED_JOBS_FILE if path is None else path
-        failed_list = getattr(_bot, "failed_jobs", None)
-        if not isinstance(failed_list, list):
-            failed_list = []
-        payload = [_serialize_failed_job_record(item) for item in failed_list[-_MAX_FAILED_JOBS:] if isinstance(item, dict)]
-        serialized = json.dumps(payload, ensure_ascii=False)
-        atomic_write_text(target_path, serialized + "\n")
-        if path is None or target_path == FAILED_JOBS_FILE:
-            schedule_mongo_mirror(serialized, "failed_jobs")
-    except Exception as exc:
-        LOGS.debug(f"[failed_jobs] Persist failed (non-fatal): {exc}")
-
-
-def load_failed_jobs_from_disk(path: str | None = None) -> int:
-    """Restore persistent failed jobs from `.failed_jobs.json` into `_bot.failed_jobs`."""
-    target_path = FAILED_JOBS_FILE if path is None else path
-    if not target_path or not os.path.isfile(target_path):
-        return 0
-    try:
-        with open(target_path, "r", encoding="utf-8") as fh:
-            raw_text = fh.read().strip()
-        if not raw_text:
-            return 0
-        parsed = json.loads(raw_text)
-        if not isinstance(parsed, list):
-            return 0
-        restored = [_deserialize_failed_job_record(r) for r in parsed[-_MAX_FAILED_JOBS:] if isinstance(r, dict)]
-        _bot.failed_jobs = restored
-        return len(restored)
-    except Exception as exc:
-        LOGS.warning(f"[failed_jobs] Failed to load {target_path}: {exc}")
-        return 0
-
-
-def _record_failed_job(
-    queue_id: Any,
-    name: str,
-    reason: str,
-    *,
-    job_val: Any = None,
-    err_type: str = "ERROR",
-) -> None:
-    """Record a categorized failed job entry in `_bot.failed_jobs` and persist to disk/Mongo."""
-    failed_list = getattr(_bot, "failed_jobs", None)
-    if not isinstance(failed_list, list):
-        failed_list = []
-        _bot.failed_jobs = failed_list
-
-    # Replace existing entry for same queue_id cleanly
-    failed_list[:] = [item for item in failed_list if item.get("queue_id") != queue_id]
-
-    snapshot = None
-    if isinstance(job_val, (list, tuple)) and len(job_val) >= 3:
-        try:
-            u_id = job_val[1][0] if isinstance(job_val[1], (list, tuple)) and job_val[1] else None
-            snapshot = [job_val[0], (u_id, None), copy.deepcopy(job_val[2])]
-        except Exception:
-            snapshot = None
-
-    meta_snap = None
-    try:
-        meta_map = getattr(_bot, "queue_meta", None)
-        if isinstance(meta_map, dict) and queue_id in meta_map and isinstance(meta_map[queue_id], dict):
-            meta_snap = copy.deepcopy(meta_map[queue_id])
-    except Exception:
-        meta_snap = None
-
-    cat, is_trans = classify_failure_category(str(reason or ""), str(err_type or "ERROR"))
-    failed_list.append(
-        {
-            "queue_id": queue_id,
-            "name": str(name or "unknown"),
-            "reason": str(reason or "Unknown failure")[:240],
-            "err_type": str(err_type or "ERROR"),
-            "category": cat,
-            "is_transient": is_trans,
-            "timestamp": time.time(),
-            "job_entry": snapshot,
-            "queue_meta": meta_snap,
-        }
-    )
-    from bot.utils.quarantine_utils import record
-    if record(failed_list[-1]):
-        failed_list.pop()
-    if len(failed_list) > _MAX_FAILED_JOBS:
-        del failed_list[: len(failed_list) - _MAX_FAILED_JOBS]
-    persist_failed_jobs()
-
-
 async def _wait_if_paused_for_encode(status_msg: Any = None) -> None:
     """Pause safely before FFmpeg spawn or post-encode using status/log msg, never user media."""
     if not _bot.paused:
@@ -1466,846 +258,13 @@ async def _wait_if_paused_for_encode(status_msg: Any = None) -> None:
         await asyncio.sleep(10)
 
 
-def _is_quiet_mode() -> bool:
-    return bool(getattr(_bot, "quiet_mode", getattr(conf, "QUIET_MODE", False)))
-
-
-def _ensure_quiet_stats() -> dict[str, Any]:
-    st = getattr(_bot, "quiet_stats", None)
-    if not isinstance(st, dict):
-        st = {
-            "ok": 0,
-            "failed": 0,
-            "saved_bytes": 0,
-            "started_at": None,
-            "dashboard_msg": None,
-            "last_dash_edit": 0.0,
-            "last_milestone_total": 0,
-        }
-        _bot.quiet_stats = st
-    st.setdefault("last_milestone_total", 0)
-    return st
-
-
-def _ensure_run_session() -> dict[str, Any]:
-    rs = getattr(_bot, "run_session", None)
-    if not isinstance(rs, dict):
-        rs = {
-            "started_ts": None,
-            "completed_count": 0,
-            "failed_count": 0,
-            "total_in_bytes": 0,
-            "total_out_bytes": 0,
-            "largest_file": None,
-            "auto_healed_count": 0,
-            "storm_events_count": 0,
-        }
-        _bot.run_session = rs
-    return rs
-
-
-def _reset_run_session() -> None:
-    rs = _ensure_run_session()
-    rs["started_ts"] = None
-    rs["completed_count"] = 0
-    rs["failed_count"] = 0
-    rs["total_in_bytes"] = 0
-    rs["total_out_bytes"] = 0
-    rs["largest_file"] = None
-    rs["auto_healed_count"] = 0
-    rs["storm_events_count"] = 0
-
-
-def _record_quiet_job_outcome(
-    *,
-    ok: bool,
-    saved_bytes: int = 0,
-    name: str = "",
-    input_bytes: int = 0,
-    output_bytes: int = 0,
-    auto_healed: bool = False,
-    chat_id: Any = None,
-) -> None:
-    rs = _ensure_run_session()
-    now_ts = time.time()
-    if rs.get("started_ts") is None:
-        rs["started_ts"] = now_ts
-    in_b = max(0, int(input_bytes or 0))
-    out_b = max(0, int(output_bytes or 0))
-    if ok:
-        rs["completed_count"] = int(rs.get("completed_count") or 0) + 1
-        rs["total_in_bytes"] = int(rs.get("total_in_bytes") or 0) + in_b
-        rs["total_out_bytes"] = int(rs.get("total_out_bytes") or 0) + out_b
-        if in_b > 0:
-            cur_largest = rs.get("largest_file")
-            if not isinstance(cur_largest, dict) or in_b > int(cur_largest.get("bytes") or 0):
-                rs["largest_file"] = {"name": str(name or "output")[:90], "bytes": in_b}
-    else:
-        rs["failed_count"] = int(rs.get("failed_count") or 0) + 1
-    if auto_healed:
-        rs["auto_healed_count"] = int(rs.get("auto_healed_count") or 0) + 1
-
-    if not _is_quiet_mode():
-        return
-    st = _ensure_quiet_stats()
-    if st.get("started_at") is None:
-        st["started_at"] = now_ts
-    if ok:
-        st["ok"] = int(st.get("ok") or 0) + 1
-        st["saved_bytes"] = int(st.get("saved_bytes") or 0) + max(0, int(saved_bytes or 0))
-    else:
-        st["failed"] = int(st.get("failed") or 0) + 1
-
-
-async def _update_quiet_dashboard(
-    chat_id: Any,
-    *,
-    active_name: str,
-    stage: str,
-    force: bool = False,
-) -> None:
-    """Create or update the single pinned Quiet Mode batch dashboard (<= 1 edit per 60s)."""
-    if not _is_quiet_mode() or not getattr(_bot, "quiet_dashboard", True) or not chat_id:
-        return
-    st = _ensure_quiet_stats()
-    if st.get("started_at") is None:
-        st["started_at"] = time.time()
-    now_mono = time.monotonic()
-    dash_msg = st.get("dashboard_msg")
-    if dash_msg is not None and not force and (now_mono - float(st.get("last_dash_edit") or 0.0)) < 60.0:
-        return
-
-    from bot.utils.queue_utils import estimate_queue_totals
-
-    q_map = get_queue()
-    q_tot = estimate_queue_totals(q_map)
-    q_pref = "~" if q_tot["approx"] else ""
-    text = (
-        f"<b>🤫 Quiet Mode Live Dashboard</b>\n\n"
-        f"<b>• Active Job:</b> <code>{html_escape(active_name)}</code> (<i>{html_escape(stage)}</i>)\n"
-        f"<b>• Remaining Queue:</b> <code>{len(q_map)}</code> | "
-        f"<b>ETA:</b> <code>{q_pref}{html_escape(q_tot['eta_str'])}</code> (~<code>{html_escape(q_tot['finish_clock'])}</code>)\n"
-        f"<b>• Session Progress:</b> <code>✅ {st.get('ok', 0)}</code> | "
-        f"<code>❌ {st.get('failed', 0)}</code> | "
-        f"<b>Saved:</b> <code>{html_escape(hbs(st.get('saved_bytes', 0)))}</code>"
-    )
-    try:
-        if dash_msg is None:
-            sent = await tg_gate.execute(
-                tele.send_message,
-                chat_id,
-                text,
-                parse_mode="html",
-                max_retries=1,
-                max_wait=3.0,
-                raise_on_flood=False,
-            )
-            if sent is not None:
-                st["dashboard_msg"] = sent
-                st["last_dash_edit"] = now_mono
-                try:
-                    if hasattr(sent, "pin"):
-                        await tg_gate.execute(sent.pin, notify=False, max_retries=1, raise_on_flood=False)
-                except Exception:
-                    pass
-        else:
-            res = await edit_message(
-                dash_msg,
-                text,
-                force=True,
-                min_interval=0.0,
-                max_wait=2.0,
-                parse_mode="html",
-            )
-            if res is not None:
-                st["last_dash_edit"] = now_mono
-    except Exception:
-        pass
-
-
-def _build_mission_recap_card(
-    *,
-    title: str,
-    ok_cnt: int,
-    fail_cnt: int,
-    started_ts: float,
-    total_in_b: int,
-    total_out_b: int,
-    saved_b: int,
-    largest_file: Optional[dict[str, Any]] = None,
-    auto_healed: int = 0,
-    storm_events: int = 0,
-) -> tuple[str, list[list[Any]]]:
-    elapsed_str = tf(max(0.0, time.time() - started_ts))
-    lines = [
-        f"<b>{html_escape(title)}</b>",
-        "",
-        f"• <b>Completed:</b> <code>{ok_cnt}</code> | <b>Failed:</b> <code>{fail_cnt}</code>",
-        f"• <b>Elapsed Time:</b> <code>{html_escape(elapsed_str)}</code>",
-    ]
-    if total_in_b > 0:
-        net_saved = max(0, total_in_b - total_out_b)
-        pct = (net_saved / total_in_b) * 100.0
-        lines.append(
-            f"• <b>Volume:</b> <code>{html_escape(hbs(total_in_b) or '0 B')} → "
-            f"{html_escape(hbs(total_out_b) or '0 B')}</code> "
-            f"(Saved <code>{html_escape(hbs(net_saved) or '0 B')}</code> · <code>{pct:.1f}%</code>)"
-        )
-    else:
-        lines.append(f"• <b>Net Space Saved:</b> <code>{html_escape(hbs(saved_b) or '0 B')}</code>")
-    if isinstance(largest_file, dict) and int(largest_file.get("bytes") or 0) > 0:
-        lines.append(
-            f"• <b>📦 Largest File:</b> <code>{html_escape(str(largest_file.get('name') or 'file')[:48])}</code> "
-            f"(<code>{html_escape(hbs(int(largest_file['bytes'])) or '0 B')}</code>)"
-        )
-    if auto_healed > 0 or storm_events > 0:
-        lines.append(
-            f"• <b>🛡️ Auto-Healed (OOM):</b> <code>{auto_healed}</code> | "
-            f"<b>⛈ FloodWait Storms:</b> <code>{storm_events}</code>"
-        )
-
-    btns: list[list[Any]] = []
-    row1 = [ui_button("📊 Chart", data="hst_chart_all", style="primary")]
-    if fail_cnt > 0:
-        row1.append(ui_button("🔁 Retry Failed", data="fail_all", style="success"))
-    row1.append(ui_button("🧹 Clean Disk", data="dsk_tmp", style="default"))
-    btns.append(row1)
-    if fail_cnt > 0:
-        btns.append([ui_button("📜 View Failed Jobs", data="fail_list", style="default")])
-    return "\n".join(lines), btns
-
-
-async def _maybe_send_quiet_digest(chat_id: Any) -> None:
-    """Send a single Quiet Mode session summary digest once the queue drains empty."""
-    if not _is_quiet_mode() or not chat_id:
-        return
-    if get_queue():
-        return
-    st = _ensure_quiet_stats()
-    rs = _ensure_run_session()
-    ok_cnt = max(int(st.get("ok") or 0), int(rs.get("completed_count") or 0))
-    fail_cnt = max(int(st.get("failed") or 0), int(rs.get("failed_count") or 0))
-    if ok_cnt == 0 and fail_cnt == 0:
-        return
-
-    started_ts = float(st.get("started_at") or rs.get("started_ts") or time.time())
-    in_b = int(rs.get("total_in_bytes") or 0)
-    out_b = int(rs.get("total_out_bytes") or 0)
-    saved_b = int(st.get("saved_bytes") or max(0, in_b - out_b))
-    digest_html, btns = _build_mission_recap_card(
-        title="📊 Quiet Mode Batch Digest — Mission Complete",
-        ok_cnt=ok_cnt,
-        fail_cnt=fail_cnt,
-        started_ts=started_ts,
-        total_in_b=in_b,
-        total_out_b=out_b,
-        saved_b=saved_b,
-        largest_file=rs.get("largest_file"),
-        auto_healed=int(rs.get("auto_healed_count") or 0),
-        storm_events=int(rs.get("storm_events_count") or 0),
-    )
-    dash_msg = st.get("dashboard_msg")
-    try:
-        if dash_msg is not None and hasattr(dash_msg, "unpin"):
-            try:
-                await tg_gate.execute(dash_msg.unpin, max_retries=1, raise_on_flood=False)
-            except Exception:
-                pass
-        from bot.utils.msg_utils import convert_buttons_to_telethon
-
-        tele_btns = convert_buttons_to_telethon(btns) if btns else None
-        await tg_gate.execute(
-            tele.send_message,
-            chat_id,
-            digest_html,
-            buttons=tele_btns,
-            parse_mode="html",
-            max_retries=1,
-            max_wait=3.0,
-            raise_on_flood=False,
-        )
-    except Exception:
-        pass
-    st["ok"] = 0
-    st["failed"] = 0
-    st["saved_bytes"] = 0
-    st["started_at"] = None
-    st["dashboard_msg"] = None
-    st["last_dash_edit"] = 0.0
-    st["last_milestone_total"] = 0
-    _reset_run_session()
-
-
-async def _maybe_send_run_recap(chat_id: Any, *, min_jobs: int = 3) -> bool:
-    """Send one Mission Complete recap card after `>= 3` jobs when queue & Stage 3 drain idle (#11)."""
-    if not chat_id or _is_quiet_mode():
-        return False
-    if get_queue():
-        return False
-    rs = _ensure_run_session()
-    ok_cnt = int(rs.get("completed_count") or 0)
-    fail_cnt = int(rs.get("failed_count") or 0)
-    if (ok_cnt + fail_cnt) < max(1, int(min_jobs)):
-        return False
-
-    started_ts = float(rs.get("started_ts") or time.time())
-    in_b = int(rs.get("total_in_bytes") or 0)
-    out_b = int(rs.get("total_out_bytes") or 0)
-    recap_html, btns = _build_mission_recap_card(
-        title="🏁 Mission Complete — Batch Run Recap",
-        ok_cnt=ok_cnt,
-        fail_cnt=fail_cnt,
-        started_ts=started_ts,
-        total_in_b=in_b,
-        total_out_b=out_b,
-        saved_b=max(0, in_b - out_b),
-        largest_file=rs.get("largest_file"),
-        auto_healed=int(rs.get("auto_healed_count") or 0),
-        storm_events=int(rs.get("storm_events_count") or 0),
-    )
-    try:
-        from bot.utils.msg_utils import convert_buttons_to_telethon
-
-        tele_btns = convert_buttons_to_telethon(btns) if btns else None
-        await tg_gate.execute(
-            tele.send_message,
-            chat_id,
-            recap_html,
-            buttons=tele_btns,
-            parse_mode="html",
-            max_retries=1,
-            max_wait=3.0,
-            raise_on_flood=False,
-        )
-    except Exception:
-        pass
-    _reset_run_session()
-    return True
-
-
-QUIET_MILESTONE_INTERVAL = 25
-
-
-async def _maybe_send_quiet_milestone_digest(
-    chat_id: Any,
-    *,
-    interval: int = QUIET_MILESTONE_INTERVAL,
-) -> bool:
-    """Send an incremental Quiet Mode milestone digest every N completed jobs while queue is still non-empty."""
-    if not _is_quiet_mode() or not chat_id:
-        return False
-    q_map = get_queue()
-    if not q_map:
-        return False
-    step = max(1, int(interval or QUIET_MILESTONE_INTERVAL))
-    st = _ensure_quiet_stats()
-    ok_cnt = int(st.get("ok") or 0)
-    fail_cnt = int(st.get("failed") or 0)
-    total_done = ok_cnt + fail_cnt
-    last_m = int(st.get("last_milestone_total") or 0)
-    if total_done < (last_m + step):
-        return False
-
-    milestone = (total_done // step) * step
-    st["last_milestone_total"] = milestone
-    elapsed_str = tf(max(0.0, time.time() - float(st.get("started_at") or time.time())))
-    saved_str = hbs(int(st.get("saved_bytes") or 0))
-    from bot.utils.queue_utils import estimate_queue_totals
-
-    q_tot = estimate_queue_totals(q_map)
-    q_pref = "~" if q_tot["approx"] else ""
-    milestone_html = (
-        f"<b>🎯 Quiet Mode Milestone — <code>{milestone}</code> Jobs Processed</b>\n\n"
-        f"• <b>Session:</b> <code>✅ {ok_cnt}</code> | <code>❌ {fail_cnt}</code> | "
-        f"<b>Saved:</b> <code>{html_escape(saved_str)}</code>\n"
-        f"• <b>Elapsed:</b> <code>{html_escape(elapsed_str)}</code>\n"
-        f"• <b>Remaining Queue:</b> <code>{len(q_map)}</code> | "
-        f"<b>ETA:</b> <code>{q_pref}{html_escape(q_tot['eta_str'])}</code> "
-        f"(~<code>{html_escape(q_tot['finish_clock'])}</code>)"
-    )
-    try:
-        await tg_gate.execute(
-            tele.send_message,
-            chat_id,
-            milestone_html,
-            parse_mode="html",
-            max_retries=1,
-            max_wait=3.0,
-            raise_on_flood=False,
-        )
-        return True
-    except Exception:
-        return False
 
 
 _scope_cooldowns: dict[str, float] = {}
 _scope_reentry: dict[str, float] = {}
 
 
-def _retry_record(meta) -> dict:
-    retry = meta.get("retry") if isinstance(meta, dict) else None
-    return retry if isinstance(retry, dict) else {}
-
-
-def _retry_number(value) -> float:
-    return float(value) if type(value) in (int, float) else 0.0
-
-
-def retry_attempts(qid) -> int:
-    retry = _retry_record(_bot.queue_meta.get(qid))
-    attempts = retry.get("attempts")
-    return max(_job_attempts.get(qid, 0), attempts if type(attempts) is int else 0)
-
-
-def retry_deadlines(*, now=None, include_reentry=True) -> dict[str, float]:
-    now = time.time() if now is None else now
-    deadlines = {key: deadline for key, deadline in _scope_cooldowns.copy().items() if deadline + 1800 > now}
-    for meta in _bot.queue_meta.copy().values():
-        retry = _retry_record(meta)
-        scope = retry.get("scope")
-        if isinstance(scope, str) and scope != "job":
-            deadline = _retry_number(retry.get("scope_until", retry.get("eligible_at")))
-            deadlines[scope] = max(deadline, deadlines.get(scope, 0))
-    if include_reentry:
-        for scope, deadline in _scope_reentry.copy().items():
-            if deadline > now:
-                deadlines[scope] = max(deadline, deadlines.get(scope, 0))
-    return deadlines
-
-
-def _job_failure_scopes(qid):
-    meta = _bot.queue_meta.get(qid) or {}
-    scopes = {f"source_chat:{qid[0]}"} if isinstance(qid, tuple) and qid else set()
-    if isinstance(meta, dict) and meta.get("dc_id") is not None:
-        scopes.add(f"dc:{meta['dc_id']}")
-    if isinstance(meta, dict):
-        scopes.update(f"dest:{target}" for target in (meta.get("upload_targets") or ()))
-    scope = _retry_record(meta).get("scope")
-    if isinstance(scope, str) and scope != "job":
-        scopes.add(scope)
-    return scopes
-
-
-def retry_eligible_at(qid, deadlines=None) -> float:
-    if deadlines is None:
-        deadlines = retry_deadlines()
-    own = _retry_number(_retry_record(_bot.queue_meta.get(qid)).get("eligible_at"))
-    return max(own, max((deadlines.get(scope, 0) for scope in _job_failure_scopes(qid)), default=0.0))
-
-
-def get_next_retry_wake_seconds(queue) -> float | None:
-    now = time.time()
-    deadlines = retry_deadlines(now=now)
-    future = [retry_eligible_at(qid, deadlines) - now for qid in queue]
-    return min((delay for delay in future if delay > 0), default=None)
-
-
-def _stagger_retry_scope(qid, *, now=None):
-    now = time.time() if now is None else now
-    deadlines = retry_deadlines(now=now, include_reentry=False)
-    for scope in _job_failure_scopes(qid) & deadlines.keys():
-        if deadlines[scope] <= now < deadlines[scope] + 1800:
-            _scope_reentry[scope] = now + random.uniform(1, 3)
-
-
-def defer_retry(qid, reason: str, *, scope="job", now=None) -> bool:
-    if qid not in get_queue():
-        return False
-    attempts = retry_attempts(qid) + 1
-    if attempts >= MAX_JOB_RETRIES:
-        return False
-    now = time.time() if now is None else now
-    for mapping in (_scope_cooldowns, _scope_reentry):
-        for key, expiry in list(mapping.items()):
-            if expiry + 1800 < now:
-                del mapping[key]
-    deadline = now + min(1800, 60 * 2 ** min(attempts - 1, 4) * random.uniform(.85, 1.15))
-    if scope != "job":
-        deadline = max(deadline, _scope_cooldowns.get(scope, 0))
-        _scope_cooldowns[scope] = deadline
-    _bot.queue_meta.setdefault(qid, {})["retry"] = {
-        "eligible_at": deadline, "scope_until": deadline, "scope": scope,
-        "attempts": attempts, "last_reason": reason[:160],
-    }
-    _job_attempts[qid] = attempts
-    return True
-
-
-def upload_retry_scope(results) -> str:
-    targets = {getattr(r, "destination", None) for r in results if getattr(r, "retryable", False)}
-    targets.discard(None)
-    return f"dest:{targets.pop()}" if len(targets) == 1 else "job"
-
-
-def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
-    """
-    Inspects queue items in their existing FIFO order and returns the first
-    job that the current deployment can actually process.
-
-    Unsupported URL/torrent jobs (requiring external daemons that are offline)
-    and jobs currently in-flight in Stage 3 (`upload_pipeline.in_flight_qids`)
-    are bypassed without deleting or mutating them in MongoDB.
-
-    Returns:
-        (queue_id, job_entry) if a processable job is found, else (None, None).
-    """
-    if not queue:
-        return None, None
-    if getattr(_bot, "draining", False) or getattr(_bot, "abtest_active", False) or "maintenance" in getattr(_bot, "paused", []):
-        return None, None
-    schedule = any(getattr(_bot, k, False) for k in ("quick_wins_first", "series_grouping_enabled", "day_night_size_split"))
-    eligible = []
-    excluded = set(exclude_qids) if exclude_qids is not None else set()
-    try:
-        from bot.workers.auto.pipeline import upload_pipeline
-
-        excluded.update(upload_pipeline.in_flight_qids)
-    except Exception:
-        pass
-    deadlines = retry_deadlines()
-    now = time.time()
-    for q_id, q_val in queue.items():
-        if q_id in excluded or retry_eligible_at(q_id, deadlines) > now:
-            continue
-        try:
-            # Structure: [name, (sender_id, message), (v, f, m, n, (ani, uri))]
-            v_f = q_val[2]
-            au = v_f[4]
-            uri = au[1]
-        except (IndexError, KeyError, TypeError):
-            uri = None
-
-        # Processable jobs are direct Telegram media uploads where uri is None/empty
-        if not uri:
-            if _bot.quarantine:
-                from bot.utils.quarantine_utils import key as quarantine_key
-                if _bot.quarantine.get(quarantine_key(q_id), {}).get("held"):
-                    continue
-            if not schedule:
-                return q_id, q_val
-            eligible.append((q_id, q_val))
-
-    if eligible:
-        from bot.utils.queue_intel import choose
-        return choose(eligible, _bot, claim=claim)
-    return None, None
-
-
 _prev_pass_dl_paths: dict[Any, str] = {}
-
-
-async def _prepare_retry_state(
-    queue_id,
-    download,
-    download_ready: bool,
-    dl: str | None,
-    self_cached: bool,
-    using_cached_self: bool,
-    used_prefetch: bool = False,
-) -> tuple[bool, bool]:
-    """Determine whether ejob state & downloaded input should survive a transient retry."""
-    if ejob.pending() is None:
-        if getattr(ejob, "prev_dl_client", None) is download:
-            ejob.prev_dl_client = None
-        return False, False
-    reusable_dl = bool(
-        download_ready
-        and dl
-        and file_exists(dl)
-        and (
-            (
-                download is not None
-                and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
-                and not getattr(download, "download_error", None)
-                and not getattr(download, "is_cancelled", False)
-            )
-            or used_prefetch
-        )
-    )
-    if reusable_dl:
-        if download is not None:
-            ejob.prev_dl_client = download
-        await cache_dl(cached=True, active_queue_id=queue_id)
-        return True, True
-    if download is not None and getattr(ejob, "prev_dl_client", None) is download:
-        ejob.prev_dl_client = None
-    return True, False
-
-
-def _disambiguate_protected_out_path(
-    out_path: str,
-    *,
-    queue_id: Any,
-    upload_pipeline: Any = None,
-) -> str:
-    """Return a non-colliding output path if `out_path` conflicts with another job's
-    preserved journal checkpoint or an active Stage 3 upload path.
-    """
-    if not out_path:
-        return out_path
-    protected: set[str] = set()
-    try:
-        from bot.utils.journal_utils import get_protected_journal_paths
-
-        other_qids = [k for k in get_queue() if k != queue_id]
-        protected.update(get_protected_journal_paths(valid_queue_ids=other_qids))
-    except Exception:
-        pass
-    if upload_pipeline is not None:
-        try:
-            protected.update(upload_pipeline.active_paths())
-        except Exception:
-            pass
-    if not protected:
-        return out_path
-
-    def _is_protected(path_str: str) -> bool:
-        try:
-            norm_real = os.path.normcase(os.path.realpath(path_str))
-        except OSError:
-            norm_real = ""
-        try:
-            norm_abs = os.path.normcase(os.path.abspath(str(path_str)))
-        except OSError:
-            norm_abs = str(path_str)
-        return (bool(norm_real) and norm_real in protected) or (norm_abs in protected)
-
-    if not _is_protected(out_path):
-        return out_path
-
-    stem, ext = split_ext(out_path)
-    short_hash = hashlib.sha1(f"{queue_id}:{out_path}".encode("utf-8", errors="ignore")).hexdigest()[:6]
-    cand = f"{stem}_{short_hash}{ext}"
-    attempt = 0
-    while _is_protected(cand) or os.path.exists(cand):
-        attempt += 1
-        cand = f"{stem}_{short_hash}_{attempt}{ext}"
-    LOGS.warning(
-        f"[thing] Output path collides with protected checkpoint/active Stage 3 path; "
-        f"disambiguating {out_path} -> {cand}"
-    )
-    return cand
-
-
-async def execute_encode_with_fallback(
-    *,
-    cmd,
-    dl: str,
-    out: str,
-    enc_id: str,
-    sender,
-    sender_id,
-    msg_t,
-    op,
-    input_duration: float,
-    stime: float,
-):
-    """Run encode stage with stall-retry, HW->SW startup fallback, and OOM retry."""
-    async def _run_attempt(attempt_cmd, label: str = "Encoder"):
-        enc_obj = encoder(enc_id, sender, msg_t, op, True, duration=input_duration, client=pyro)
-        entered_wait = False
-        await enc_obj.start(attempt_cmd)
-        try:
-            try:
-                await enc_obj.callback(dl, out, msg_t, sender_id, stime=stime)
-            except Exception as e:
-                LOGS.warning(f"[thing] {label} callback UI error (non-fatal): {e}")
-            entered_wait = True
-            out_b, err_b = await enc_obj.await_completion()
-            return enc_obj, out_b, err_b
-        finally:
-            if not entered_wait:
-                try:
-                    grace = 1.2 if getattr(_bot, "shutting_down", False) else 10.0
-                    await enc_obj.abort_unawaited(grace_timeout=grace)
-                except Exception:
-                    pass
-
-    final_cmd = cmd
-    encode, stdout, stderr = await _run_attempt(final_cmd, "Encoder")
-
-    if getattr(_bot, "shutting_down", False):
-        try:
-            setattr(encode, "_oom_fallback_used", False)
-        except Exception:
-            pass
-        return encode, stdout, stderr, final_cmd, False
-
-    stall_retries = 0
-    while (
-        getattr(encode, "_stall_action", None) == "retry"
-        and stall_retries < 2
-        and not getattr(_bot, "shutting_down", False)
-    ):
-        stall_retries += 1
-        LOGS.warning(f"[thing] Retrying stalled encode attempt {stall_retries}/2 for {dl}")
-        s_remove(out)
-        stall_notice = (
-            f"<b>🔁 Retrying Stalled Encode</b> (<code>attempt {stall_retries}/2</code>)…"
-        )
-        for target_msg in (msg_t, op):
-            if target_msg:
-                try:
-                    await tg_gate.safe_edit_message(
-                        target_msg,
-                        stall_notice,
-                        force=True,
-                        max_wait=2.0,
-                        raise_on_flood=False,
-                        priority=tg_gate.PRIORITY_HIGH,
-                        parse_mode="html",
-                    )
-                except Exception:
-                    pass
-        encode, stdout, stderr = await _run_attempt(final_cmd, "Stall-retry encoder")
-
-    if getattr(_bot, "shutting_down", False):
-        try:
-            setattr(encode, "_oom_fallback_used", False)
-        except Exception:
-            pass
-        return encode, stdout, stderr, final_cmd, False
-
-    if getattr(encode, "_stall_action", None) == "retry" and stall_retries >= 2:
-        LOGS.error(f"[thing] Stall retry limit reached (2/2) for {dl}; failing current encode.")
-        cap_notice = "<b>⚠️ Stall Retry Limit Reached (2/2).</b> Failing current encode."
-        for target_msg in (msg_t, op):
-            if target_msg:
-                try:
-                    await tg_gate.safe_edit_message(
-                        target_msg,
-                        cap_notice,
-                        force=True,
-                        max_wait=2.0,
-                        raise_on_flood=False,
-                        priority=tg_gate.PRIORITY_HIGH,
-                        parse_mode="html",
-                    )
-                except Exception:
-                    pass
-
-    hw_fallback_used = False
-    _watchdog_killed = (
-        getattr(encode, "_killed_by_watchdog", False) is True
-        or getattr(encode, "_stall_action", None) in ("retry", "skip")
-    )
-    if (
-        encode.process
-        and encode.process.returncode != 0
-        and not encode.is_cancelled
-        and not _watchdog_killed
-        and not getattr(_bot, "shutting_down", False)
-        and getattr(_bot, "hw_sw_fallback", getattr(conf, "HW_SW_FALLBACK", True))
-    ):
-        stderr_text = (
-            encode.get_stderr_text()
-            if hasattr(encode, "get_stderr_text")
-            else stderr.decode("utf-8", errors="replace")
-        )
-        if detect_hw_encoder_failure(stderr_text, getattr(encode, "_progress_state", None), cmd):
-            sw_cmd, codec_pair = rewrite_hw_to_sw_command(cmd)
-            if codec_pair is not None:
-                hw_c, sw_c = codec_pair
-                LOGS.warning(
-                    f"[thing] HW encoder ({hw_c}) failed at startup (0 frames); "
-                    f"auto-falling back to software ({sw_c})."
-                )
-                s_remove(out)
-                notice = (
-                    f"⚠️ **HW encoder** `{hw_c}` **failed at startup (0 frames).**\n"
-                    f"🔄 **Retrying with software encoder** `{sw_c}`…"
-                )
-                for target_msg in (msg_t, op):
-                    if target_msg:
-                        try:
-                            await tg_gate.safe_edit_message(
-                                target_msg,
-                                notice,
-                                force=True,
-                                max_wait=2.0,
-                                raise_on_flood=False,
-                                priority=tg_gate.PRIORITY_HIGH,
-                            )
-                        except Exception:
-                            pass
-
-                hw_fallback_used = True
-                final_cmd = sw_cmd
-                encode, stdout, stderr = await _run_attempt(sw_cmd, "Fallback encoder")
-
-    if getattr(_bot, "shutting_down", False):
-        try:
-            setattr(encode, "_oom_fallback_used", False)
-        except Exception:
-            pass
-        return encode, stdout, stderr, final_cmd, hw_fallback_used
-
-    oom_fallback_used = False
-    _watchdog_killed = (
-        getattr(encode, "_killed_by_watchdog", False) is True
-        or getattr(encode, "_stall_action", None) in ("retry", "skip")
-    )
-    if (
-        encode.process
-        and encode.process.returncode != 0
-        and not encode.is_cancelled
-        and not _watchdog_killed
-        and not getattr(_bot, "shutting_down", False)
-    ):
-        stderr_text = (
-            encode.get_stderr_text()
-            if hasattr(encode, "get_stderr_text")
-            else stderr.decode("utf-8", errors="replace")
-        )
-        if detect_oom_failure(encode.process.returncode, stderr_text):
-            oom_cmd, oom_changed, oom_note = build_low_memory_command(final_cmd)
-            if oom_changed:
-                LOGS.warning(
-                    f"[thing] FFmpeg OOM/SIGKILL detected (rc={encode.process.returncode}); "
-                    f"retrying once with low-memory profile ({oom_note})."
-                )
-                s_remove(out)
-                oom_notice = (
-                    f"<b>⚠️ Out-of-Memory (exit <code>{encode.process.returncode}</code>) detected.</b>\n"
-                    f"🔄 <b>Retrying with reduced memory settings</b> (<code>{html_escape(oom_note)}</code>)…"
-                )
-                for target_msg in (msg_t, op):
-                    if target_msg:
-                        try:
-                            await tg_gate.safe_edit_message(
-                                target_msg,
-                                oom_notice,
-                                force=True,
-                                max_wait=2.0,
-                                raise_on_flood=False,
-                                priority=tg_gate.PRIORITY_HIGH,
-                                parse_mode="html",
-                            )
-                        except Exception:
-                            pass
-                oom_fallback_used = True
-                final_cmd = oom_cmd
-                encode, stdout, stderr = await _run_attempt(oom_cmd, "OOM-retry encoder")
-
-    try:
-        setattr(encode, "_oom_fallback_used", oom_fallback_used)
-    except Exception:
-        pass
-    return encode, stdout, stderr, final_cmd, hw_fallback_used
-
-
-def job_lineage(info, result, chat_id):
-    message = getattr(result, "message", None)
-    mid = getattr(message, "id", None)
-    data = dict(info or {})
-    if isinstance(mid, int):
-        data.update(output_chat=chat_id, output_msg=mid)
-    for prefix in ("source", "output"):
-        chat = str(data.get(prefix + "_chat", ""))
-        msg = data.get(prefix + "_msg")
-        if chat.startswith("-100") and msg:
-            data[prefix + "_link"] = f"https://t.me/c/{chat[4:]}/{msg}"
-    return data
 
 
 async def thing():
@@ -2327,9 +286,7 @@ async def thing():
     self_cached = False
     using_cached_self = False
     used_prefetch = False
-    resumed_stage = None
-    resumed_out_path = None
-    _ckpt_uploaded_targets: set[str] = set()
+    resume = ResumeState()
     _pass_idx = 0
     target_size_note = None
     keep_ejob_state = False
@@ -2455,8 +412,8 @@ async def thing():
                 return
 
         try:
+            from bot.utils.journal_utils import clear_checkpoint as _clear_ckpt_early
             from bot.utils.journal_utils import (
-                clear_checkpoint as _clear_ckpt_early,
                 get_completed_passes,
                 load_valid_checkpoint,
                 make_template_hash,
@@ -2491,6 +448,33 @@ async def thing():
             _pass_idx = _compute_pass_index(ejob)
             _ckpt = None
 
+        if _ckpt:
+            from bot.utils.journal_utils import (
+                CheckpointDeferred,
+                verify_checkpoint_integrity,
+            )
+
+            try:
+                # Legacy uploads use the same input contract as final delivery.
+                async def validate_resume(media, *, checkpoint):
+                    if _ckpt.get("decisions") and media == _ckpt.get("out_path"):
+                        return await validate_output_file(media, checkpoint=checkpoint)
+                    try:
+                        await validate_input_file(media, checkpoint=checkpoint)
+                    except ValueError as error:
+                        return False, str(error)
+                    return True, None
+
+                _ckpt = await verify_checkpoint_integrity(
+                    _ckpt, validator=validate_resume
+                )
+            except (CheckpointDeferred, OSError, ValueError) as exc:
+                LOGS.warning("Deferring checkpoint %s: %s", queue_id, exc)
+                keep_journal_ckpt = keep_job_map = True
+                defer_retry(queue_id, "Checkpoint verification deferred")
+                await asyncio.sleep(2)
+                return
+
         checkpoint_has_output = bool(
             _ckpt
             and _ckpt.get("stage") in post_encode_stages
@@ -2513,9 +497,13 @@ async def thing():
 
         _variant_fp = None
         if getattr(_bot, "reuse_exact_variant", conf.REUSE_EXACT_VARIANT):
-            nani, _job_preset_name, _pre_cmd = _resolve_encode_template(queue_id, param_file)
+            nani, _job_preset_name, _pre_cmd = _resolve_encode_template(
+                queue_id, param_file
+            )
             try:
-                _variant_fp = exact_variant_recipe(queue_id, job_val, nani, _job_preset_name, message)
+                _variant_fp = exact_variant_recipe(
+                    queue_id, job_val, nani, _job_preset_name, message
+                )
             except (TypeError, ValueError, OSError):
                 _variant_fp = None
         if _variant_fp and not _ckpt:
@@ -2523,8 +511,12 @@ async def thing():
             from bot.utils.history_utils import lookup_exact_variant_receipt
             from bot.workers.uploaders.coordinator import deliver_cached_variant
 
-            media = getattr(message, "video", None) or getattr(message, "document", None)
-            receipt = lookup_exact_variant_receipt(media.file_unique_id, _variant_fp, bot_id=int(bot_id))
+            media = getattr(message, "video", None) or getattr(
+                message, "document", None
+            )
+            receipt = lookup_exact_variant_receipt(
+                media.file_unique_id, _variant_fp, bot_id=int(bot_id)
+            )
             if receipt:
                 spoiler = (_bot.queue_meta.get(queue_id) or {}).get("spoiler")
                 if spoiler is None:
@@ -2703,11 +695,11 @@ async def thing():
             if _ckpt and (_ckpt_has_dl or _ckpt_has_out):
                 if _ckpt.get("dl_path"):
                     dl = _ckpt["dl_path"]
-                resumed_stage = _ckpt.get("stage")
-                resumed_out_path = (
+                resume.stage = _ckpt.get("stage")
+                resume.output = (
                     _ckpt.get("out_path") if _ckpt_stage in post_encode_stages else None
                 )
-                _ckpt_uploaded_targets = (
+                resume.delivered = (
                     {str(t).lower() for t in (_ckpt.get("uploaded_targets") or []) if t}
                     if _ckpt_stage in post_encode_stages
                     else set()
@@ -2725,14 +717,14 @@ async def thing():
                 download_ready = True
                 sdt = time.time()
                 LOGS.info(
-                    f"[journal] Resuming queue_id={queue_id} from {resumed_stage} checkpoint "
+                    f"[journal] Resuming queue_id={queue_id} from {resume.stage} checkpoint "
                     f"(dl={dl}, dl_present={_ckpt_has_dl})"
                 )
                 if msg_p:
                     try:
                         await tg_gate.safe_edit_message(
                             msg_p,
-                            f"<b>♻️ Resuming from <code>{html_escape(resumed_stage)}</code> checkpoint…</b>",
+                            f"<b>♻️ Resuming from <code>{html_escape(resume.stage)}</code> checkpoint…</b>",
                             force=True,
                             parse_mode="html",
                             priority=tg_gate.PRIORITY_HIGH,
@@ -2875,7 +867,7 @@ async def thing():
             return
         edt = time.time()
         dtime = tf(edt - sdt)
-        if (not resumed_stage or resumed_stage == "DOWNLOADED") and dl and file_exists(dl):
+        if (not resume.stage or resume.stage == "DOWNLOADED") and dl and file_exists(dl):
             try:
                 record_checkpoint(
                     queue_id,
@@ -2919,7 +911,7 @@ async def thing():
         _tpl_hash = make_template_hash(nani + policy_hash if policy_hash else nani)
         if resume_without_message:
             _tpl_hash = _ckpt.get("template_hash") or _tpl_hash
-        elif resumed_stage in post_encode_stages:
+        elif resume.stage in post_encode_stages:
             _recheck = load_valid_checkpoint(
                 queue_id,
                 pass_index=_pass_idx,
@@ -2928,15 +920,13 @@ async def thing():
                 source_name=name,
             )
             if _recheck and _recheck.get("stage") in post_encode_stages and _recheck.get("out_path") and file_exists(_recheck["out_path"]):
-                resumed_stage = _recheck["stage"]
-                resumed_out_path = _recheck["out_path"]
-                _ckpt_uploaded_targets = {
+                resume.stage = _recheck["stage"]
+                resume.output = _recheck["out_path"]
+                resume.delivered = {
                     str(t).lower() for t in (_recheck.get("uploaded_targets") or []) if t
                 }
             else:
-                resumed_stage = "DOWNLOADED"
-                resumed_out_path = None
-                _ckpt_uploaded_targets = set()
+                resume.downgrade()
 
         d_folder, d_fname = path_split(dl)
         d_ext = split_ext(d_fname)[-1]
@@ -2962,7 +952,7 @@ async def thing():
             _parse_src_name, anilist=(not n or ani), _filter=f
         )
 
-        c_n = f"{title} {sn or str()}".strip()
+        c_n = f"{title} {sn or ''}".strip()
         if einfo.previous and einfo.previous == c_n:
             pass
         else:
@@ -2999,9 +989,9 @@ async def thing():
         einfo._current = name
 
         _resumed_post_encode_no_dl = bool(
-            resumed_stage in post_encode_stages
-            and resumed_out_path
-            and file_exists(resumed_out_path)
+            resume.stage in post_encode_stages
+            and resume.output
+            and file_exists(resume.output)
             and (not dl or not file_exists(dl))
         )
         if _resumed_post_encode_no_dl:
@@ -3080,7 +1070,7 @@ async def thing():
         acrf_note = None
         track_policy_note = None
         autorule_note = None
-        decisions = dict((_ckpt or {}).get("decisions") or {}) if resumed_stage in post_encode_stages else {}
+        decisions = dict((_ckpt or {}).get("decisions") or {}) if resume.stage in post_encode_stages else {}
         decisions.update(title=name, source_chat=chat_id, source_msg=source_msg_id)
         if (_ckpt or {}).get("decisions", {}).get("quality_retry"):
             decisions["quality_retry"] = True
@@ -3138,7 +1128,7 @@ async def thing():
                 ffmpeg_tmpl, _ep_meta, _file_meta = await another(
                     nani, title, epi, sn, metadata_name, dl, keep_placeholders=True
                 )
-                if resumed_stage in post_encode_stages:
+                if resume.stage in post_encode_stages:
                     _recheck = load_valid_checkpoint(
                         queue_id,
                         pass_index=_pass_idx,
@@ -3152,12 +1142,10 @@ async def thing():
                         and _recheck.get("out_path")
                         and file_exists(_recheck["out_path"])
                     ):
-                        resumed_stage = _recheck["stage"]
-                        resumed_out_path = _recheck["out_path"]
+                        resume.stage = _recheck["stage"]
+                        resume.output = _recheck["out_path"]
                     else:
-                        resumed_stage = "DOWNLOADED"
-                        resumed_out_path = None
-                        _ckpt_uploaded_targets = set()
+                        resume.downgrade()
 
         _per_job_spoiler = _qmeta_job.get("spoiler") if isinstance(_qmeta_job, dict) else None
         _job_spoiler = bool(
@@ -3176,8 +1164,8 @@ async def thing():
             else ""
         )
 
-        if resumed_stage in post_encode_stages and resumed_out_path and file_exists(resumed_out_path):
-            out = resumed_out_path
+        if resume.stage in post_encode_stages and resume.output and file_exists(resume.output):
+            out = resume.output
             file_name = path_split(out)[1]
             einfo.current = file_name
             if dl and os.path.abspath(out) == os.path.abspath(dl):
@@ -3222,7 +1210,10 @@ async def thing():
             _resolved_map_args = peek_effective_job_map(queue_id)
             if not _resolved_map_args:
                 try:
-                    from bot.utils.track_utils import build_map_from_track_policy, get_track_policy
+                    from bot.utils.track_utils import (
+                        build_map_from_track_policy,
+                        get_track_policy,
+                    )
 
                     _tpol = get_track_policy()
                     if _tpol.get("enabled"):
@@ -3509,7 +1500,10 @@ async def thing():
 
             if not smart_remuxed:
                 try:
-                    from bot.utils.audio_utils import apply_smart_audio_policy, normalize_smart_audio_policy
+                    from bot.utils.audio_utils import (
+                        apply_smart_audio_policy,
+                        normalize_smart_audio_policy,
+                    )
 
                     _sa_raw = _qmeta_cur.get("smart_audio") if isinstance(_qmeta_cur, dict) else None
                     _sa_pol = normalize_smart_audio_policy(
@@ -3530,7 +1524,10 @@ async def thing():
                     LOGS.debug(f"[smart_audio] Skipped (non-fatal): {_sa_exc}")
 
             try:
-                from bot.utils.video_filters import _replace_ffmpeg_output_path, ensure_compatible_output_container
+                from bot.utils.video_filters import (
+                    _replace_ffmpeg_output_path,
+                    ensure_compatible_output_container,
+                )
 
                 cmd, _guarded_out, container_guard_note = ensure_compatible_output_container(
                     cmd, out, src_meta=_src_meta
@@ -3549,7 +1546,9 @@ async def thing():
 
             if getattr(_bot, "clean_metadata", getattr(conf, "CLEAN_METADATA", False)):
                 try:
-                    from bot.utils.caption_template import clean_filename as _clean_meta_fn
+                    from bot.utils.caption_template import (
+                        clean_filename as _clean_meta_fn,
+                    )
                     from bot.utils.video_filters import apply_clean_metadata_flags
 
                     if _src_meta is None:
@@ -3860,18 +1859,18 @@ async def thing():
 
         _POST_MUX_STAGES = ("MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
         _raw_mux_args = ""
-        if not _skip_encode and file_exists(mux_file) and resumed_stage not in _POST_MUX_STAGES:
+        if not _skip_encode and file_exists(mux_file) and resume.stage not in _POST_MUX_STAGES:
             try:
                 with open(mux_file, "r", encoding="utf-8", errors="replace") as file:
                     _raw_mux_args = file.read().rstrip("\n").rstrip()
             except OSError:
                 _raw_mux_args = ""
-        if _raw_mux_args and resumed_stage not in _POST_MUX_STAGES:
+        if _raw_mux_args and resume.stage not in _POST_MUX_STAGES:
             await asyncio.sleep(1)
         await _wait_if_paused_for_encode(msg_p or op)
 
         mux_args = None
-        if _raw_mux_args and resumed_stage not in _POST_MUX_STAGES:
+        if _raw_mux_args and resume.stage not in _POST_MUX_STAGES:
             mux_args = _raw_mux_args
             o_out = out
             o_fold, o_fname = path_split(out)
@@ -4002,7 +2001,7 @@ async def thing():
         if final_valid and policies["post_encode_sanity_gate"]:
             # Legacy checkpoints predate the output contract. Treat their file
             # as a new upload input, just like an intentional passthrough.
-            if kept_original_path or (resumed_stage in post_encode_stages and not (_ckpt or {}).get("decisions")):
+            if kept_original_path or (resume.stage in post_encode_stages and not (_ckpt or {}).get("decisions")):
                 try:
                     await validate_input_file(out, upload_contract=(dl, input_duration, decisions))
                 except ValueError as error:
@@ -4121,7 +2120,7 @@ async def thing():
                                 and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
                             )
                             or used_prefetch
-                            or resumed_stage is not None
+                            or resume.stage is not None
                         )
                     )
                     if keep_cached_download:
@@ -4157,8 +2156,8 @@ async def thing():
                 file_name = path_split(out)[1]
                 kept_original_path = True
                 _kept_stage = (
-                    resumed_stage
-                    if resumed_stage in _POST_MUX_STAGES
+                    resume.stage
+                    if resume.stage in _POST_MUX_STAGES
                     else ("MUXED" if mux_args is not None else "ENCODED")
                 )
                 try:
@@ -4239,7 +2238,7 @@ async def thing():
                 if not dump_task.done():
                     try:
                         await asyncio.wait_for(asyncio.shield(dump_task), timeout=30)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         LOGS.warning(
                             f"[thing] dump_task timed out after 30s before pipeline handoff (queue_id={queue_id})"
                         )
@@ -4337,8 +2336,8 @@ async def thing():
                 template_hash=_tpl_hash,
                 nani=nani,
                 checkpoint_stage="MUXED" if mux_args is not None else "ENCODED",
-                resumed_stage=resumed_stage,
-                ckpt_uploaded_targets=frozenset(_ckpt_uploaded_targets),
+                resumed_stage=resume.stage,
+                ckpt_uploaded_targets=frozenset(resume.delivered),
                 upload_targets=tuple(getattr(conf, "UPLOAD_TARGETS", ["telegram"]) or ["telegram"]),
                 log_channel=log_channel,
                 fchannel=_job_fchannel if _job_fchannel is not None else conf.FCHANNEL,
@@ -4441,7 +2440,7 @@ async def thing():
                 return
             try:
                 _dest_low = str(dest_name).lower()
-                _ckpt_uploaded_targets.add(_dest_low)
+                resume.delivered.add(_dest_low)
                 _stage_lbl = "UPLOADED_TG" if _dest_low == "telegram" else f"UPLOADED_{_dest_low.upper()}"
                 record_checkpoint(
                     queue_id,
@@ -4460,8 +2459,8 @@ async def thing():
         _up_extra = {}
         if _job_spoiler:
             _up_extra["has_spoiler"] = True
-        if _ckpt_uploaded_targets:
-            _up_extra["skip_targets"] = set(_ckpt_uploaded_targets)
+        if resume.delivered:
+            _up_extra["skip_targets"] = set(resume.delivered)
         if _cap_tmpl and _re.search(r"\{\??part_tag\}", _cap_tmpl, _re.IGNORECASE) and _cap_ctx:
             _up_extra["caption_template"] = _cap_tmpl
             _up_extra["caption_context"] = _cap_ctx
@@ -4698,8 +2697,8 @@ async def thing():
             detail_notes.append(f"🧭 Auto-Rule: {autorule_note}")
         if _job_spoiler:
             detail_notes.append("🫣 Privacy: Spoiler Mode")
-        if resumed_stage:
-            detail_notes.append(f"♻️ Resumed: {resumed_stage} checkpoint")
+        if resume.stage:
+            detail_notes.append(f"♻️ Resumed: {resume.stage} checkpoint")
         if upload_stage.telegram and getattr(upload_stage.telegram, "part_count", 1) > 1:
             detail_notes.append(f"✂️ Telegram Auto-Split: {upload_stage.telegram.part_count} parts")
         if _dup_info:
@@ -4817,13 +2816,17 @@ async def thing():
                 gal_owned_dir = None
                 try:
                     import shutil as _shutil
+
                     from bot.utils.screenshot_utils import (
                         cleanup_screenshots,
                         format_timestamp,
                         generate_screenshots,
                         overlay_timestamp_badge,
                     )
-                    from bot.workers.uploaders.gallery import copy_gallery_to_log, upload_screenshot_gallery
+                    from bot.workers.uploaders.gallery import (
+                        copy_gallery_to_log,
+                        upload_screenshot_gallery,
+                    )
 
                     if _shared_pool_frames:
                         # Reuse 10 evenly spaced raw frames from the shared 16-frame pool (zero extra FFmpeg!)
@@ -4959,7 +2962,7 @@ async def thing():
                             priority=tg_gate.PRIORITY_NORMAL,
                             max_retries=2,
                         )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     LOGS.warning("[AutoSample] Timed out generating/uploading highlights (non-fatal)")
                 except asyncio.CancelledError:
                     LOGS.info("[AutoSample] Cancelled (non-fatal)")
@@ -5019,7 +3022,7 @@ async def thing():
                             priority=tg_gate.PRIORITY_NORMAL,
                             max_retries=2,
                         )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     LOGS.warning("[AutoSheet] Timed out generating/uploading contact sheet (non-fatal)")
                 except asyncio.CancelledError:
                     LOGS.info("[AutoSheet] Cancelled (non-fatal)")
@@ -5291,7 +3294,7 @@ async def thing():
                         and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download)
                     )
                     or used_prefetch
-                    or resumed_stage is not None
+                    or resume.stage is not None
                 )
             )
             if keep_cached_download:
@@ -5316,7 +3319,9 @@ async def thing():
             if queue_id is not None:
                 _prev_pass_dl_paths.pop(queue_id, None)
                 try:
-                    from bot.utils.journal_utils import clear_checkpoint as _clr_ckpt_done
+                    from bot.utils.journal_utils import (
+                        clear_checkpoint as _clr_ckpt_done,
+                    )
 
                     _clr_ckpt_done(queue_id)
                 except Exception:
@@ -5540,7 +3545,7 @@ async def thing():
             if not forward_task.done():
                 try:
                     await asyncio.wait_for(asyncio.shield(forward_task), timeout=15)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     forward_task.cancel()
                 except Exception:
                     pass
@@ -5552,7 +3557,7 @@ async def thing():
             if not dump_task.done():
                 try:
                     await asyncio.wait_for(asyncio.shield(dump_task), timeout=30)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     LOGS.warning(f"[thing] dump_task timed out after 30s; cancelling before cleanup (queue_id={queue_id})")
                     dump_task.cancel()
                 except Exception:
@@ -5572,7 +3577,7 @@ async def thing():
                 if queue_id is not None and (self_cached or using_cached_self or getattr(ejob, "prev_dl_client", None) is download):
                     cancel_prefetch(target_qid=queue_id)
                     clear_self_cache(target_qid=queue_id)
-            elif used_prefetch or resumed_stage:
+            elif used_prefetch or resume.stage:
                 if dl:
                     s_remove(dl, f"{dl}.temp")
                 if queue_id is not None:
@@ -5636,106 +3641,165 @@ async def thing():
                 await asyncio.sleep(0)
 
 
-def telegram_media_dc(message) -> int | None:
-    from struct import error as StructError
-
-    from pyrogram.file_id import FileId
-
-    media = getattr(message, "video", None) or getattr(message, "document", None)
-    file_id = getattr(media, "file_id", None)
-    if isinstance(file_id, str):
-        try:
-            return FileId.decode(file_id).dc_id
-        except (ValueError, TypeError, KeyError, IndexError, StructError):
-            pass
-    return None
-
-
-def _resolve_encode_template(qid, param_file):
-    template = ejob.get_template(param_file)
-    if param_file != ffmpeg_file:
-        return template, None, None
-    preset, command = resolve_job_preset_command(qid)
-    if command:
-        return command, preset, command
-    preset, command, _window = resolve_night_preset_override(has_explicit_or_autorule_preset=bool(preset))
-    return (command, preset, command) if command else (template, None, None)
-
-
-def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
-    """Allow the cached path only for a single, deterministic Telegram output."""
-    from bot.utils.autorule_utils import evaluate_autorules
-    from bot.utils.history_utils import compute_recipe_fingerprint
-    from bot.utils.track_utils import get_track_policy
-    from bot.utils.watermark_utils import load_watermark_config
-    from bot.workers.handlers.settings import snapshot_runtime_settings
-
-    if not getattr(_bot, "reuse_exact_variant", conf.REUSE_EXACT_VARIANT):
-        return None
-    media = getattr(message, "video", None) or getattr(message, "document", None)
-    uid = getattr(media, "file_unique_id", None)
-    meta = dict(_bot.queue_meta.get(qid) or {})
-    name, _, options = job
-    direct = options[3]
-    if (
-        not isinstance(uid, str) or not uid or uid != meta.get("file_unique_id")
-        or ejob.jobs() != 1 or bool(options[4][1])
-        or tuple(conf.UPLOAD_TARGETS) != ("telegram",)
-        or not isinstance(template, str) or not template.strip()
-        or _has_unquoted_shell_syntax(template) or file_exists(mux_file)
-        or options[4][0]
-        or peek_effective_job_map(qid, consume_pending=False)
-    ):
-        return None
-    argv = shlex.split(template)
-    if (
-        not argv or os.path.basename(argv[0]) != "ffmpeg" or argv.count("-i") != 1
-        or argv.index("-i") + 1 >= len(argv) or argv[argv.index("-i") + 1] != "{}"
-        or any(option in template for option in ("movie=", "subtitles=", "drawtext=", "-attach", "-filter_complex_script"))
-    ):
-        return None
-    settings = snapshot_runtime_settings()
-    from bot.utils.video_intel import enabled
-    if enabled(settings) or settings["auto_quality_check"] or settings["auto_visual_diff"]:
-        return None
-    if (
-        get_track_policy().get("enabled") or load_watermark_config().get("enabled")
-        or any(meta.get(k) for k in ("target_size_bytes", "norm", "hardsub", "watermark", "autocrop", "fchannel", "skip"))
-        or any(settings[k] for k in ("auto_crop", "smart_remux", "caption_template", "auto_sample", "auto_sheet"))
-        or (meta.get("smart_audio") or settings["smart_audio_policy"]) != "off"
-        or (meta.get("adaptive_crf") or settings["adaptive_crf_mode"]) != "off"
-        or conf.FCHANNEL
-    ):
-        return None
-    context = dict(meta, filename=name, chat_id=meta.get("source_chat_id", qid[0]),
-                   duration=meta.get("media_seconds"))
-    if evaluate_autorules(context, stage="enqueue", explicit_fields=meta.get("explicit_fields"))["pending_probe_rules"]:
-        return None
-    from bot import filter_file, release_name, release_name_b, rename_file, thumb
-
-    files = {}
-    for path in (filter_file, rename_file, thumb):
-        if file_exists(path):
-            try:
-                with open(path, "rb") as handle:
-                    payload = handle.read(1024 * 1024 + 1)
-                if len(payload) > 1024 * 1024:
-                    return None
-                files[path] = hashlib.sha256(payload).hexdigest()
-            except OSError:
-                return None
-    try:
-        return compute_recipe_fingerprint({
-            "version": 1, "template": template, "preset": preset, "source_name": name,
-            "release_names": [release_name, release_name_b, conf.C_LINK],
-            "filename_stem": split_ext(direct or name)[0], "job_options": options,
-            "rename": getattr(_bot, "custom_rename", None), "assets": files,
-            "media_flags": {key: meta.get(key) for key in ("spoiler", "tonemap", "smart_audio", "adaptive_crf")},
-            "settings": {key: settings[key] for key in (
-                "smart_thumb", "clean_metadata", "clean_filename_enabled", "spoiler_mode",
-                "hdr_mode", "use_caption", "upload_as_video", "larger_output_policy",
-                "bloat_guard", "max_output_ratio", "upload_targets", "auto_split_2gb",
-            )},
-        })
-    except (TypeError, ValueError):
-        return None
+# Public API and compatibility hooks resolved by the extracted modules.
+__all__ = [
+    "FAILED_JOBS_FILE",
+    "LOGS",
+    "MAX_JOB_RETRIES",
+    "QUIET_MILESTONE_INTERVAL",
+    "AlreadyDl",
+    "Any",
+    "Dict",
+    "Optional",
+    "_build_effective_job_caption",
+    "_build_ffmpeg_cmd",
+    "_build_ffmpeg_exec",
+    "_build_mission_recap_card",
+    "_compute_another_subs",
+    "_compute_pass_index",
+    "_deserialize_failed_job_record",
+    "_disambiguate_protected_out_path",
+    "_ensure_nonblocking_ffmpeg_args",
+    "_ensure_nonblocking_ffmpeg_shell",
+    "_ensure_quiet_stats",
+    "_ensure_run_session",
+    "_evaluate_post_probe_autorules",
+    "_extract_map_kept_stream_indices",
+    "_extract_target_codec",
+    "_find_ffmpeg_binary_index",
+    "_format_shell_placeholder_value",
+    "_has_unquoted_shell_syntax",
+    "_is_quiet_mode",
+    "_job_failure_scopes",
+    "_maybe_send_quiet_digest",
+    "_maybe_send_quiet_milestone_digest",
+    "_maybe_send_run_recap",
+    "_prepare_retry_state",
+    "_quote_unquoted_shell_arg",
+    "_reconcile_track_dispositions_for_map",
+    "_record_failed_job",
+    "_record_quiet_job_outcome",
+    "_reset_run_session",
+    "_resolve_effective_parse_name",
+    "_resolve_encode_template",
+    "_retry_number",
+    "_retry_record",
+    "_serialize_failed_job_record",
+    "_shell_safe_meta",
+    "_stagger_retry_scope",
+    "_substitute_shell_template",
+    "_update_quiet_dashboard",
+    "another",
+    "apply_cgroup_tune",
+    "apply_map_override",
+    "asyncio",
+    "atomic_write_text",
+    "bc_msg",
+    "build_low_memory_command",
+    "cache_dl",
+    "cancel_prefetch",
+    "check_disk_guard_fast",
+    "clamp_telegram_caption",
+    "classify_failure_category",
+    "clear_job_map_override",
+    "clear_self_cache",
+    "conf",
+    "copy",
+    "copy_file",
+    "custcap",
+    "defer_retry",
+    "detect_already_encoded_duplicate",
+    "detect_hw_encoder_failure",
+    "detect_oom_failure",
+    "downloader",
+    "dumpdl",
+    "dynamicthumb",
+    "e_cancel",
+    "edit_message",
+    "einfo",
+    "ejob",
+    "encoder",
+    "enpause",
+    "entime",
+    "evaluate_larger_output_policy",
+    "evaluate_output_bloat",
+    "exact_variant_recipe",
+    "execute_encode_with_fallback",
+    "extract_chat_id",
+    "extract_message_id",
+    "f_post",
+    "ffmpeg_file",
+    "file_exists",
+    "forward_",
+    "gc",
+    "get_batch_list",
+    "get_bqueue",
+    "get_cached",
+    "get_disk_guard_status",
+    "get_downloadable_batch",
+    "get_file_duration",
+    "get_next_processable_job",
+    "get_next_retry_wake_seconds",
+    "get_pause_status",
+    "get_queue",
+    "get_var",
+    "hashlib",
+    "hbs",
+    "html_escape",
+    "info",
+    "job_lineage",
+    "json",
+    "load_failed_jobs_from_disk",
+    "logger",
+    "mark_file_as_done",
+    "maybe_prepare_smart_remux",
+    "mux_file",
+    "normalize_parse_mode",
+    "os",
+    "parse",
+    "path_split",
+    "peek_effective_job_map",
+    "persist_failed_jobs",
+    "pos_in_stm",
+    "probe_media_details",
+    "pyro",
+    "qparse_t",
+    "queue_lock",
+    "random",
+    "record_encode_history",
+    "reply_message",
+    "report_encode_status",
+    "report_failed_download",
+    "resolve_job_preset_command",
+    "resolve_night_preset_override",
+    "resolve_source_msg_id",
+    "retry_attempts",
+    "retry_deadlines",
+    "retry_eligible_at",
+    "rewrite_hw_to_sw_command",
+    "s_remove",
+    "safe_join_under",
+    "save2db",
+    "schedule_mongo_mirror",
+    "shlex",
+    "size_of",
+    "skip",
+    "split_ext",
+    "subprocess",
+    "sync_to_async",
+    "tele",
+    "telegram_media_dc",
+    "tf",
+    "tg_gate",
+    "thing",
+    "thumb2",
+    "time",
+    "track_background_task",
+    "u_cancelled",
+    "ui_button",
+    "upload_retry_scope",
+    "upload_to_all",
+    "uuid",
+    "validate_input_file",
+    "validate_output_file",
+]

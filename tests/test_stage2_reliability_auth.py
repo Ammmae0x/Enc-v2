@@ -10,11 +10,14 @@ import pytest
 from bot import ffmpeg_file, ffmpeg_file2
 from bot.config import _bot
 from bot.utils import batch_utils, queue_utils
-from bot.utils.bot_utils import code, decode, encode_info as einfo, encode_job as ejob, get_codec
+from bot.utils.bot_utils import code, decode, get_codec
+from bot.utils.bot_utils import encode_info as einfo
+from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.msg_utils import report_encode_status, report_failed_download
 from bot.workers.auto import status as status_mod
 from bot.workers.downloaders import dl_helpers
-from bot.workers.handlers import e_callbacks, manage, queue as queue_handler
+from bot.workers.handlers import e_callbacks, manage
+from bot.workers.handlers import queue as queue_handler
 
 
 @pytest.fixture(autouse=True)
@@ -295,7 +298,6 @@ async def test_rem06_p1_a12_prefetch_and_status_respect_active_queue_id():
 
     async def fake_download2(dl, file, message=None, e=None, **kwargs):
         prefetched.append((dl, file, kwargs.get("target_qid")))
-        return None
 
     with patch("bot.workers.downloaders.dl_helpers.download2", side_effect=fake_download2):
         await dl_helpers.cache_dl(active_queue_id=k1)

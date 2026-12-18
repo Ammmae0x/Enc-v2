@@ -5,7 +5,8 @@ from __future__ import annotations
 import html
 import math
 import re
-from typing import Any, Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
 _VALID_STYLES = frozenset({"default", "primary", "danger", "success"})
 MAX_COPY_TEXT_LEN = 256
@@ -44,7 +45,7 @@ def expandable_quote(
     return f"<blockquote expandable>{body}</blockquote>"
 
 
-def render_progress_bar(pct: Optional[float], width: int = 10) -> str:
+def render_progress_bar(pct: float | None, width: int = 10) -> str:
     """Render a consistent fixed-width block progress bar using configured glyphs."""
     from bot.config import conf
 
@@ -61,17 +62,17 @@ def render_progress_bar(pct: Optional[float], width: int = 10) -> str:
 def render_transfer_card(
     *,
     title: str,
-    filename: Optional[str] = None,
-    source_line: Optional[str] = None,
-    pct: Optional[float],
+    filename: str | None = None,
+    source_line: str | None = None,
+    pct: float | None,
     current_str: str,
     total_str: str,
     speed_str: str,
     eta_base: str,
     eta_clock: str = "",
     elapsed_str: str = "",
-    remaining_str: Optional[str] = None,
-    extra_lines: Optional[list[str]] = None,
+    remaining_str: str | None = None,
+    extra_lines: list[str] | None = None,
 ) -> str:
     """Render a consistent Telegram HTML progress card for downloads and uploads."""
     lines = [f"<b>{html_escape(title)}</b>"]
@@ -107,7 +108,7 @@ def render_transfer_card(
     return "\n".join(lines)
 
 
-def _normalize_style(style: Optional[str]) -> Optional[str]:
+def _normalize_style(style: str | None) -> str | None:
     if not style:
         return None
     low = str(style).strip().lower()
@@ -167,7 +168,7 @@ def get_button_data_str(btn: Any) -> str:
     return str(val)
 
 
-def get_button_copy_text(btn: Any) -> Optional[str]:
+def get_button_copy_text(btn: Any) -> str | None:
     """Return copy-to-clipboard text across Telethon <1.46, 1.46+, and Pyrogram."""
     for src in _iter_button_layers(btn):
         val = getattr(src, "copy_text", None)
@@ -178,7 +179,7 @@ def get_button_copy_text(btn: Any) -> Optional[str]:
     return None
 
 
-def get_button_url(btn: Any) -> Optional[str]:
+def get_button_url(btn: Any) -> str | None:
     """Return button URL across Telethon <1.46, 1.46+, and Pyrogram."""
     for src in _iter_button_layers(btn):
         val = getattr(src, "url", None)
@@ -191,8 +192,8 @@ def build_telethon_copy_button(
     text: str,
     copy_text: str,
     *,
-    style: Optional[str] = None,
-    icon: Optional[int] = None,
+    style: str | None = None,
+    icon: int | None = None,
 ) -> Any:
     """Build a Telethon copy button across both Telethon 1.46+ and <1.46 schemas."""
     copy_str = str(copy_text)
@@ -250,10 +251,10 @@ def ui_button(
     text: str,
     *,
     data: Any = None,
-    url: Optional[str] = None,
-    copy_text: Optional[str] = None,
-    style: Optional[str] = None,
-    icon: Optional[int] = None,
+    url: str | None = None,
+    copy_text: str | None = None,
+    style: str | None = None,
+    icon: int | None = None,
 ) -> Any:
     """Create a Telethon button preserving Layer 227+ style, custom emoji icon, or copy_text.
 
@@ -287,28 +288,28 @@ def ui_button(
 
 def build_copy_buttons(
     text: str,
-    copy_text: Optional[str],
+    copy_text: str | None,
     *,
-    style: Optional[str] = "primary",
-) -> Optional[list[list[Any]]]:
+    style: str | None = "primary",
+) -> list[list[Any]] | None:
     """Build a single-row inline keyboard with a copy button, or None if payload exceeds 256 chars."""
     btn = ui_button(text, copy_text=copy_text, style=style)
     return [[btn]] if btn is not None else None
 
 
-def utf16_len(text: Optional[str]) -> int:
+def utf16_len(text: str | None) -> int:
     """Return exact UTF-16 code unit length (astral emojis count as 2 units)."""
     if not text:
         return 0
     return len(str(text).encode("utf-16-le")) // 2
 
 
-def contains_telegram_html(text: Optional[str]) -> bool:
+def contains_telegram_html(text: str | None) -> bool:
     """Return True when `text` contains Telegram HTML formatting tags."""
     return bool(_TG_HTML_TAG_RE.search(str(text or "")))
 
 
-def _is_html_parse_mode(parse_mode: Optional[Any]) -> Optional[bool]:
+def _is_html_parse_mode(parse_mode: Any | None) -> bool | None:
     if parse_mode is None:
         return None
     if isinstance(parse_mode, str):
@@ -324,7 +325,7 @@ def _is_html_parse_mode(parse_mode: Optional[Any]) -> Optional[bool]:
     return None
 
 
-def clamp_html_utf16(text: Optional[str], max_utf16: int = 1024) -> str:
+def clamp_html_utf16(text: str | None, max_utf16: int = 1024) -> str:
     """Clamp HTML text to ``max_utf16`` UTF-16 units without breaking tags, entities, or surrogates."""
     s = str(text or "")
     limit = max(0, int(max_utf16))
@@ -337,7 +338,7 @@ def clamp_html_utf16(text: Optional[str], max_utf16: int = 1024) -> str:
 
     open_stack: list[str] = []
     running_utf16 = 0
-    best_pos: Optional[int] = None
+    best_pos: int | None = None
     best_stack: list[str] = []
     stopped = False
 
@@ -415,11 +416,11 @@ def clamp_html_utf16(text: Optional[str], max_utf16: int = 1024) -> str:
 
 
 def clamp_telegram_caption(
-    text: Optional[str],
+    text: str | None,
     max_utf16: int = 1024,
     *,
-    parse_mode: Optional[Any] = None,
-) -> Optional[str]:
+    parse_mode: Any | None = None,
+) -> str | None:
     """Clamp a Telegram media caption to ``max_utf16`` UTF-16 code units."""
     if text is None:
         return None
@@ -457,7 +458,7 @@ def _fmt_size_compact(n_bytes: int) -> str:
     return f"{b} B"
 
 
-def _fmt_profile_video(prof: Optional[dict[str, Any]]) -> str:
+def _fmt_profile_video(prof: dict[str, Any] | None) -> str:
     if not isinstance(prof, dict) or not prof:
         return "unknown"
     vcodec = str(prof.get("vcodec") or "?").upper()
@@ -478,7 +479,7 @@ def _fmt_profile_video(prof: Optional[dict[str, Any]]) -> str:
     return " · ".join(parts)
 
 
-def _fmt_profile_tracks(prof: Optional[dict[str, Any]]) -> str:
+def _fmt_profile_tracks(prof: dict[str, Any] | None) -> str:
     if not isinstance(prof, dict) or not prof:
         return "?"
     a_list = prof.get("audio_tracks") or []
@@ -490,8 +491,8 @@ def _fmt_profile_tracks(prof: Optional[dict[str, Any]]) -> str:
 
 
 def format_encode_diff(
-    in_profile: Optional[dict[str, Any]],
-    out_profile: Optional[dict[str, Any]],
+    in_profile: dict[str, Any] | None,
+    out_profile: dict[str, Any] | None,
     *,
     input_bytes: int,
     output_bytes: int,
@@ -521,7 +522,7 @@ def format_encode_diff(
     if not as_card:
         return "\n".join(lines)
 
-    hdr = f"<b>🔍 Encode Diff</b>"
+    hdr = "<b>🔍 Encode Diff</b>"
     if filename:
         hdr += f"\n<code>{html_escape(filename[:110])}</code>"
     return f"{hdr}\n\n<pre><code>{html_escape(chr(10).join(lines))}</code></pre>"

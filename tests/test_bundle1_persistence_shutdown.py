@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from contextlib import ExitStack
 import json
 import os
 import pickle
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 

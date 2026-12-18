@@ -1,7 +1,8 @@
-from collections import OrderedDict
 import hashlib
 import os
-from typing import Any, Iterable, Optional
+from collections import OrderedDict
+from collections.abc import Iterable
+from typing import Any
 
 from bot import _LoopBoundLock, asyncio, conf, pyro, queue_lock
 from bot.config import _bot
@@ -11,7 +12,11 @@ from .history_utils import compute_speed_averages, estimate_job_seconds
 from .log_utils import logger
 from .msg_utils import user_is_allowed
 from .tg_gate import tg_gate
-from .time_utils import _format_stdr, format_finish_clock, project_finish_clock_with_window
+from .time_utils import (
+    _format_stdr,
+    format_finish_clock,
+    project_finish_clock_with_window,
+)
 from .ui_utils import html_escape, ui_button
 
 STATUS_START = 1
@@ -26,7 +31,7 @@ _QM_TOK_TO_KEY: "OrderedDict[str, Any]" = OrderedDict()
 _QM_TOKEN_CAP = 4096
 
 
-def resolve_source_msg_id(msg_id: Any) -> Optional[int]:
+def resolve_source_msg_id(msg_id: Any) -> int | None:
     """Resolve canonical integer Telegram message ID from an int or `force_dup` composite ID."""
     if isinstance(msg_id, int) and not isinstance(msg_id, bool):
         return msg_id if msg_id > 0 else None
@@ -103,7 +108,7 @@ def is_any_stage_active() -> bool:
 
 
 def get_protected_qids(
-    queue: Optional[dict[Any, Any]] = None,
+    queue: dict[Any, Any] | None = None,
     *,
     include_slot_zero: bool = False,
 ) -> set[Any]:
@@ -132,7 +137,7 @@ def get_first_pending_slot(
     items: list[tuple[Any, Any]],
     *,
     include_slot_zero: bool = True,
-) -> tuple[Optional[int], Optional[Any]]:
+) -> tuple[int | None, Any | None]:
     """Return `(index, key)` of the first non-protected pending item in `items` (Stage 3 overlap-safe)."""
     if not items:
         return None, None
@@ -144,45 +149,49 @@ def get_first_pending_slot(
 
 
 def get_protected_runtime_paths(
-    valid_queue_ids: Optional[Iterable[Any]] = None,
+    valid_queue_ids: Iterable[Any] | None = None,
     *,
     include_journal: bool = True,
 ) -> set[str]:
-    """Return normalized paths protected by active Stage 3 (`upload_pipeline.active_paths()`)
-    and valid `.job_journal.json` checkpoints (`get_protected_journal_paths()`).
-    """
-    protected: set[str] = set()
+    """Snapshot active ownership. Callers must abandon deletion on discovery errors."""
+    from bot.utils.bot_utils import OK, encode_info, encode_job
+    from bot.utils.track_utils import _TRACK_SESSIONS
+    from bot.workers.auto.pipeline import upload_pipeline
+    from bot.workers.downloaders.dl_helpers import prefetch_manager
+    from bot.workers.encoders.encode import get_all_active_encoders
+
+    paths = set(upload_pipeline.active_paths())
     if include_journal:
-        try:
-            from bot.utils.journal_utils import get_protected_journal_paths
+        from bot.utils.journal_utils import get_protected_journal_paths
 
-            if valid_queue_ids is None:
-                q_map = getattr(_bot, "queue", None)
-                valid_queue_ids = list(q_map.keys()) if isinstance(q_map, dict) and q_map else None
-            protected.update(get_protected_journal_paths(valid_queue_ids=valid_queue_ids))
-        except Exception:
-            pass
-    try:
-        from bot.workers.auto.pipeline import upload_pipeline
-
-        for p in upload_pipeline.active_paths():
-            if not p:
-                continue
-            protected.add(p)
-            try:
-                protected.add(os.path.normcase(os.path.realpath(p)))
-            except OSError:
-                pass
-    except Exception:
-        pass
-    return protected
+        paths.update(
+            get_protected_journal_paths(valid_queue_ids=valid_queue_ids, strict=True)
+        )
+    for info in list(prefetch_manager.ready.values()):
+        paths.update((info.get("ready_path"), info.get("dl_path")))
+    for stage in list(prefetch_manager.stage_paths.values()):
+        paths.update((stage, f"{stage}.temp"))
+    for session in list(_TRACK_SESSIONS.values()):
+        paths.add(session.get("work_dir"))
+    for record in list(OK.values()):
+        if not isinstance(record, tuple) or len(record) < 3:
+            continue
+        obj, src, dest = record[:3]
+        for item in (src, dest, getattr(obj, "path", None)):
+            if isinstance(item, (str, os.PathLike)) and item:
+                paths.update((item, f"{item}.temp"))
+        if getattr(obj, "workspace_root", None) and not getattr(obj, "path", None):
+            paths.add(obj.workspace_root)
+    if get_all_active_encoders() or encode_job.busy or encode_info.queue_id is not None:
+        paths.update(("downloads", "encode", "mux", "temp"))
+    return {os.path.normcase(os.path.abspath(p)) for p in paths if p}
 
 
 def resolve_qm_token(
     token_or_idx: str,
     items: list[tuple[Any, Any]],
     active_id: Any = None,
-) -> tuple[Optional[int], Any]:
+) -> tuple[int | None, Any]:
     """Resolve an immutable queue token (or legacy numeric index) to `(current_idx, key)` if still pending."""
     raw = str(token_or_idx or "").strip()
     if not raw:
@@ -356,8 +365,8 @@ async def queue_status(event):
         await logger(exc)
 
 
-async def get_queue_msg(page: Optional[int] = None):
-    msg = str()
+async def get_queue_msg(page: int | None = None):
+    msg = ""
     button = None
     cmd_s = conf.CMD_SUFFIX.strip()
     try:
@@ -425,7 +434,10 @@ async def get_queue_msg(page: Optional[int] = None):
         cum_eta_by_qid: dict[Any, tuple[int, str, bool]] = {}
         try:
             from bot.utils.bot_utils import encode_info as einfo
-            from bot.workers.encoders.encode import get_active_encoder, get_all_active_encoders
+            from bot.workers.encoders.encode import (
+                get_active_encoder,
+                get_all_active_encoders,
+            )
 
             _precomp = compute_speed_averages()
             _win_cfg = getattr(_bot, "encode_window", None)
@@ -576,7 +588,7 @@ async def turn_page(event):
                 event, "You're not allowed to do this!", show_alert=True
             )
 
-        target_page: Optional[int] = None
+        target_page: int | None = None
         toast = "Refreshed"
         raw_str = str(raw_data or "").strip()
 
@@ -634,7 +646,7 @@ async def turn_page(event):
 _QM_PAGE_SIZE = 5
 
 
-def _pending_queue_snapshot(items: Optional[list[tuple[Any, Any]]] = None) -> list[tuple[int, Any, Any]]:
+def _pending_queue_snapshot(items: list[tuple[Any, Any]] | None = None) -> list[tuple[int, Any, Any]]:
     """Return `[(actual_index, key, entry), ...]` for pending (non-active, index >= 1) items."""
     from bot.utils.bot_utils import encode_info as einfo
 
@@ -652,7 +664,7 @@ def _pending_queue_snapshot(items: Optional[list[tuple[Any, Any]]] = None) -> li
 def render_queue_manager_page(
     page: int = 1,
     *,
-    items: Optional[list[tuple[Any, Any]]] = None,
+    items: list[tuple[Any, Any]] | None = None,
 ) -> tuple[str, list[list[Any]]]:
     """Render compact interactive page of pending jobs with immutable token buttons."""
     pending = _pending_queue_snapshot(items=items)
@@ -710,10 +722,11 @@ def render_queue_item_actions(
     idx_or_tok: Any,
     page: int = 1,
     *,
-    items: Optional[list[tuple[Any, Any]]] = None,
+    items: list[tuple[Any, Any]] | None = None,
 ) -> tuple[str, list[list[Any]]]:
     """Render 1-tap action card (`Move Top`, `Change Preset`, `Remove`) using immutable queue token."""
-    from bot.utils.bot_utils import encode_info as einfo, hbs
+    from bot.utils.bot_utils import encode_info as einfo
+    from bot.utils.bot_utils import hbs
     from bot.utils.time_utils import _format_stdr
 
     src = items if items is not None else list((_bot.queue or {}).items())
@@ -757,7 +770,7 @@ def render_queue_item_presets(
     idx_or_tok: Any,
     page: int = 1,
     *,
-    items: Optional[list[tuple[Any, Any]]] = None,
+    items: list[tuple[Any, Any]] | None = None,
 ) -> tuple[str, list[list[Any]]]:
     """Render compact preset picker buttons for pending job using immutable queue token."""
     from bot.utils.bot_utils import encode_info as einfo

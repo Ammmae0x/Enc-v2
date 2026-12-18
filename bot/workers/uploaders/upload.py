@@ -1,14 +1,25 @@
-import aiofiles
-import aiofiles.os
 import json
 import os
 import uuid
+
+import aiofiles
+import aiofiles.os
+
 from bot import *
 from bot.config import _bot, conf
 from bot.utils.bot_utils import code, decode, hbs, time_formatter
 from bot.utils.log_utils import logger
-from bot.utils.msg_utils import convert_buttons_to_pyrogram, edit_message, edit_progress_message
-from bot.utils.os_utils import file_exists, get_video_metadata, prepare_thumbnail, s_remove
+from bot.utils.msg_utils import (
+    convert_buttons_to_pyrogram,
+    edit_message,
+    edit_progress_message,
+)
+from bot.utils.os_utils import (
+    file_exists,
+    get_video_metadata,
+    prepare_thumbnail,
+    s_remove,
+)
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import clamp_telegram_caption, render_transfer_card, ui_button
@@ -37,7 +48,7 @@ async def _resolve_upload_thumb(filepath: str, thum, temp_thumb: str, *, duratio
         try:
             from bot.utils.local_db_utils import is_local_thumb_deleted
 
-            if file_exists("thumb.jpg") and not is_local_thumb_deleted():
+            if file_exists("thumb.jpg") and not await asyncio.to_thread(is_local_thumb_deleted):
                 return "thumb.jpg"
         except Exception:
             pass

@@ -18,9 +18,16 @@ import inspect
 from pyrogram import filters
 
 from . import LOGS, conf, events, pyro, re, tele
+from .utils.local_db_utils import init_local_db
+
+# Initialize before startup.before reads and prunes queue state.
+if not conf.DATABASE_URL:
+    init_local_db()
+
 from .startup.after import on_startup
 from .utils.bot_utils import track_background_task
 from .utils.msg_utils import event_handler
+from .workers.handlers.automation import autorule_cmd, capfmt_cmd, cleanname_cmd
 from .workers.handlers.e_callbacks import (
     dispatch_telethon_callback,
     register_authoritative_callback_handlers,
@@ -36,9 +43,6 @@ from .workers.handlers.manage import (
     del_thumb,
     discap,
     fc_forward,
-)
-from .workers.handlers.manage import filter as filter_
-from .workers.handlers.manage import (
     get_mux_args,
     nuke,
     pause,
@@ -57,8 +61,27 @@ from .workers.handlers.manage import (
     vfilter,
     watermark_cmd,
 )
-from .workers.handlers.automation import autorule_cmd, capfmt_cmd, cleanname_cmd
-from .workers.handlers.settings import settings_cmd
+from .workers.handlers.manage import filter as filter_
+from .workers.handlers.media_tools import (
+    abtest_cmd,
+    compare_cmd,
+    crftest_cmd,
+    diff_cmd,
+    digest_cmd,
+    disk_cmd,
+    failed_cmd,
+    hardsub_cmd,
+    history_cmd,
+    norm_cmd,
+    qplan_cmd,
+    quiet_cmd,
+    sample_cmd,
+    sheet_cmd,
+    split_cmd,
+    tracks_cmd,
+    trim_cmd,
+    window_cmd,
+)
 from .workers.handlers.queue import (
     addqueue,
     cancel_active_encode_cmd,
@@ -66,8 +89,8 @@ from .workers.handlers.queue import (
     edit_batch,
     enleech,
     enleech2,
-    enselect,
     enqueue_pencode_message,
+    enselect,
     listqueue,
     move_queue,
     promote_queue,
@@ -90,27 +113,7 @@ from .workers.handlers.rebut import (
     getminfo,
     getthumb,
 )
-from .workers.handlers.media_tools import (
-    compare_cmd,
-    crftest_cmd,
-    diff_cmd,
-    digest_cmd,
-    disk_cmd,
-    failed_cmd,
-    hardsub_cmd,
-    history_cmd,
-    qplan_cmd,
-    abtest_cmd,
-    norm_cmd,
-    quiet_cmd,
-    sample_cmd,
-    sheet_cmd,
-    split_cmd,
-    tracks_cmd,
-    trim_cmd,
-    window_cmd,
-)
-from .workers.handlers.stuff import help as help_
+from .workers.handlers.settings import settings_cmd
 from .workers.handlers.stuff import (
     health_cmd,
     start,
@@ -119,6 +122,7 @@ from .workers.handlers.stuff import (
     temp_unauth,
     up,
 )
+from .workers.handlers.stuff import help as help_
 
 cmd_suffix = conf.CMD_SUFFIX.strip()
 LOGS.info("Starting...")

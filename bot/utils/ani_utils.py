@@ -1,5 +1,4 @@
 import asyncio
-from collections import OrderedDict
 import copy
 import difflib
 import json
@@ -7,6 +6,7 @@ import os
 import re
 import string
 import time as _time
+from collections import OrderedDict
 from datetime import datetime
 
 import aiohttp
@@ -15,8 +15,6 @@ import country_converter as coco
 import flag
 import humanize
 import pycountry
-
-from bot.utils.http_pool import get_http_session
 
 from bot import (
     _bot,
@@ -28,6 +26,7 @@ from bot import (
     release_name_b,
     rename_file,
 )
+from bot.utils.http_pool import get_http_session
 
 from .bot_utils import (
     auto_rename,
@@ -40,8 +39,9 @@ from .bot_utils import (
     text_filter,
     txt_to_str,
 )
+from .download_utils import download_atomic as p_dl
 from .log_utils import log, logger
-from .os_utils import check_ext, file_exists, get_stream_info, info, p_dl
+from .os_utils import check_ext, file_exists, get_stream_info, info
 
 url = "https://graphql.anilist.co"
 
@@ -221,7 +221,7 @@ _filter_cache = {
 
 
 async def get_cus_tag(fn, rg, caption=False):
-    release_tag, file_tag, caption_tag = None, str(), None
+    release_tag, file_tag, caption_tag = None, "", None
     file_filter, release_filter, caption_filter = await text_filter()
 
     if _filter_cache["release_filter_raw"] != release_filter:
@@ -343,7 +343,7 @@ async def get_file_tag(_infile, caption=False, audio_only=False, *, stream_info=
                     if _ainfo.split("|")[0] == _ainfo.split("|")[1]:
                         pass
                     else:
-                        out += f"(Dual-Audio) "
+                        out += "(Dual-Audio) "
             if _sinfo:
                 subs = _sinfo.split("|")
                 sub_count = len(subs)
@@ -434,7 +434,7 @@ def get_flag(lang_t):
 
 
 async def filter_name(name, _filter):
-    fil1 = fil2 = fil3 = str()
+    fil1 = fil2 = fil3 = ""
     try:
         from bot.utils.bot_utils import safe_read_text
 
@@ -671,7 +671,7 @@ async def parse(
             raise Exception("Parsing Failed")
         title = f"{title} {yr}" if yr else title
         _file = name if not _file else _file
-        folder += "/" if not folder.endswith("/") else str()
+        folder += "/" if not folder.endswith("/") else ""
         _infile = folder + _file
         r_is_end = True if ri == "[END]" else False
         codec = await get_codec(p_file, cmd_override=cmd_override)
@@ -738,7 +738,7 @@ async def parse(
                 _preserve_multipart_token(_sanitize_parsed_name(fn2), part_token),
             )
 
-        file_name = str()
+        file_name = ""
         file_name += release_name
         file_name += " "
         file_name += f_title
@@ -858,7 +858,7 @@ async def dynamicthumb(name, thum="thumb2.jpg", anilist=True, _filter=None):
             except Exception:
                 pass
         if link:
-            await sync_to_async(p_dl, link, thum)
+            await p_dl(link, thum)
     except Exception:
         pass
         # log(Exception)
@@ -1129,7 +1129,7 @@ async def simplecap(
         crc32s, mi = None, None
         if file_exists(out):
             crc32s, mi = await asyncio.gather(crc32(out), info(out))
-        caption = str()
+        caption = ""
         caption += release_name_b
         caption += " "
         caption += title
@@ -1189,8 +1189,8 @@ async def qparse_t(name, ver=None, fil=None):
     title = _norm_anitopy_field(res.get("anime_title")) or parsed_name or str(name or "")
     yr_part = _norm_anitopy_field(res.get("anime_year"), join_sep=None)
     sn_part = _norm_anitopy_field(res.get("anime_season"), join_sep=None)
-    return title + str().join(
-        f" {x}" if x else str() for x in (yr_part, sn_part)
+    return title + "".join(
+        f" {x}" if x else "" for x in (yr_part, sn_part)
     )
 
 
@@ -1263,7 +1263,7 @@ async def f_post(
             pic_url = f"https://img.anili.st/media/{id_}" if id_ else "https://upload.wikimedia.org/wikipedia/commons/d/d1/Image_not_available.png"
             con = f"{json.get('countryOfOrigin', '')}"
             gen = json.get("genres")
-            genre = str()
+            genre = ""
         except Exception:
             title_r = "N/A"
             cflag = con = "?"

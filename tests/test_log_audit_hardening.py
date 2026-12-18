@@ -13,7 +13,6 @@ from bot.utils import ani_utils
 from bot.utils.tg_gate import TelegramMediaGate
 from bot.workers.downloaders.download import Downloader
 
-
 # ---------------------------------------------------------------------------
 # L1: anitopy list-episode normalization & .mkv exception fallback
 # ---------------------------------------------------------------------------
@@ -105,7 +104,7 @@ async def test_l2_downloader_retries_transient_errors_and_succeeds(tmp_path, mon
     out_file = tmp_path / "video.mkv"
     msg = SimpleNamespace(id=101, media="MessageMediaType.VIDEO", video=SimpleNamespace(file_id="fid"))
 
-    for exc in (ConnectionError("Session is stopped"), asyncio.TimeoutError(), OSError("reset by peer")):
+    for exc in (ConnectionError("Session is stopped"), TimeoutError(), OSError("reset by peer")):
         dl = Downloader(sender=123, lc=None, _id="dl_retry", folder=str(tmp_path))
         dl.log_download = AsyncMock()
         dl.wait = AsyncMock()
@@ -202,9 +201,8 @@ async def test_l2_downloader_exhausts_transient_retries_and_honors_cancel(tmp_pa
     with patch(
         "bot.workers.downloaders.download.pyro.download_media",
         AsyncMock(side_effect=asyncio.CancelledError()),
-    ):
-        with pytest.raises(asyncio.CancelledError):
-            await dl_ce.start(dl="ce.mkv", file=None, message=msg, e=None)
+    ), pytest.raises(asyncio.CancelledError):
+        await dl_ce.start(dl="ce.mkv", file=None, message=msg, e=None)
     dl_ce.un_register.assert_called_once_with(force=True)
 
 

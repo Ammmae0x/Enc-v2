@@ -12,9 +12,10 @@ import shutil
 import signal
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 from bot import LOGS
 from bot.utils.bot_utils import hbs
@@ -24,13 +25,13 @@ DEFAULT_SAMPLE_FONT = "fonts/Imprima_Love.ttf"
 
 # Dedicated concurrency guard so /sample & /crftest never stall behind queued encodes
 # and never overload CPU concurrently.
-_MEDIA_TOOL_SEMAPHORE: Optional[tuple[Optional[asyncio.AbstractEventLoop], asyncio.Semaphore]] = None
+_MEDIA_TOOL_SEMAPHORE: tuple[asyncio.AbstractEventLoop | None, asyncio.Semaphore] | None = None
 
 
 def get_media_tool_semaphore() -> asyncio.Semaphore:
     global _MEDIA_TOOL_SEMAPHORE
     try:
-        cur_loop: Optional[asyncio.AbstractEventLoop] = asyncio.get_running_loop()
+        cur_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
     except RuntimeError:
         cur_loop = None
     if _MEDIA_TOOL_SEMAPHORE is None or _MEDIA_TOOL_SEMAPHORE[0] is not cur_loop:
@@ -113,7 +114,10 @@ def _sample_ffmpeg_threads() -> int:
 def _wrap_sample_ffmpeg_priority(argv: list[str]) -> list[str]:
     """Prefix sample FFmpeg argv with nice/ionice on POSIX."""
     try:
-        from bot.workers.encoders.encode import apply_ffmpeg_ionice_args, apply_ffmpeg_nice_args
+        from bot.workers.encoders.encode import (
+            apply_ffmpeg_ionice_args,
+            apply_ffmpeg_nice_args,
+        )
 
         return apply_ffmpeg_ionice_args(apply_ffmpeg_nice_args(list(argv)))
     except Exception:
@@ -190,7 +194,7 @@ async def run_subprocess_exec(
     t_err = asyncio.create_task(_read_stderr())
     try:
         await asyncio.wait_for(asyncio.gather(t_out, t_err, proc.wait()), timeout=timeout)
-    except (asyncio.TimeoutError, asyncio.CancelledError):
+    except (TimeoutError, asyncio.CancelledError):
         _kill_proc_tree(proc)
         for task in (t_out, t_err):
             if not task.done():
@@ -315,8 +319,8 @@ def _strip_audio_for_estimate(src_streams: list[dict[str, Any]]) -> float:
 @dataclass
 class SampleOptions:
     total_duration: float = 60.0
-    segments: Optional[int] = None
-    clip_duration: Optional[float] = None
+    segments: int | None = None
+    clip_duration: float | None = None
     trim_start_pct: float = 5.0
     trim_end_pct: float = 5.0
     crf: int = 26
@@ -325,8 +329,8 @@ class SampleOptions:
     mute: bool = False
     stamp: bool = True
     fade: bool = True
-    auto_action: Optional[str] = None
-    auto_min_duration: Optional[int] = None
+    auto_action: str | None = None
+    auto_min_duration: int | None = None
     sync_timestamps: bool = False
     font_path: str = DEFAULT_SAMPLE_FONT
 
@@ -353,7 +357,7 @@ def _tokenize_cli(args_str: str) -> list[str]:
         return str(args_str).split()
 
 
-def parse_sample_args(args_str: Optional[str]) -> tuple[SampleOptions, list[str]]:
+def parse_sample_args(args_str: str | None) -> tuple[SampleOptions, list[str]]:
     """Parse /sample CLI flags cleanly and return (SampleOptions, positional_tokens)."""
     opts = SampleOptions()
     tokens = _tokenize_cli(args_str or "")
@@ -466,12 +470,12 @@ def get_effective_auto_sample_min_duration() -> int:
 
 
 def compute_auto_sample_plan(
-    duration: Optional[float],
+    duration: float | None,
     *,
-    min_duration: Optional[float] = None,
+    min_duration: float | None = None,
     trim_start_pct: float = 5.0,
     trim_end_pct: float = 5.0,
-) -> Optional[tuple[int, float]]:
+) -> tuple[int, float] | None:
     """Compute an adaptive `(num_clips, clip_sec)` auto-highlight plan for `duration`.
 
     Returns `None` if `duration` is missing, non-positive, or below `min_duration`.
@@ -522,11 +526,11 @@ def compute_auto_sample_plan(
 
 
 def build_auto_sample_options(
-    duration: Optional[float],
-    args_str: Optional[str] = None,
+    duration: float | None,
+    args_str: str | None = None,
     *,
-    min_duration: Optional[float] = None,
-) -> tuple[Optional[SampleOptions], Optional[tuple[int, float]]]:
+    min_duration: float | None = None,
+) -> tuple[SampleOptions | None, tuple[int, float] | None]:
     """Build screenshot-synced SampleOptions using `compute_auto_sample_plan()`."""
     opts, _ = parse_sample_args(args_str or "")
     plan = compute_auto_sample_plan(
@@ -546,12 +550,12 @@ def build_auto_sample_options(
 
 
 def format_auto_sample_caption(
-    display_name: Optional[str],
-    source_duration: Optional[float],
+    display_name: str | None,
+    source_duration: float | None,
     num_clips: int,
     clip_sec: float,
     *,
-    segments: Optional[list[tuple[float, float]]] = None,
+    segments: list[tuple[float, float]] | None = None,
 ) -> str:
     """Format streamable highlight reel Telegram caption."""
     clip_lbl = (
@@ -660,7 +664,7 @@ def build_drawtext_filter(
     timestamp_s: float,
     target_height: int = 720,
     font_path: str = DEFAULT_SAMPLE_FONT,
-) -> Optional[str]:
+) -> str | None:
     """Build an FFmpeg drawtext filter string showing the source HH:MM:SS timestamp badge."""
     if not font_path or not os.path.isfile(font_path):
         return None
@@ -704,7 +708,7 @@ def build_sample_segment_args(
     has_audio: bool,
     src_height: int = 720,
     allow_drawtext: bool = True,
-    threads: Optional[int] = None,
+    threads: int | None = None,
 ) -> list[str]:
     """Build FFmpeg exec argv for extracting/encoding a single sample segment."""
     argv: list[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
@@ -778,9 +782,9 @@ async def generate_sample_montage(
     work_dir: str,
     opts: SampleOptions,
     *,
-    output_name: Optional[str] = None,
-    on_status: Optional[Callable[[str], Any]] = None,
-    prefetched_meta: Optional[dict[str, Any]] = None,
+    output_name: str | None = None,
+    on_status: Callable[[str], Any] | None = None,
+    prefetched_meta: dict[str, Any] | None = None,
 ) -> tuple[str, list[tuple[float, float]], bool]:
     """Generate a highlight montage MP4 from `src` inside isolated `work_dir`.
 
@@ -934,13 +938,13 @@ async def generate_sample_montage(
 # ---------------------------------------------------------------------------
 
 
-def parse_crftest_args(args_str: Optional[str]) -> tuple[list[int], int, float, Optional[str], list[str]]:
+def parse_crftest_args(args_str: str | None) -> tuple[list[int], int, float, str | None, list[str]]:
     """Parse /crftest args returning `(crf_list, sample_points, clip_seconds, preset_override, positional)`."""
     tokens = _tokenize_cli(args_str or "")
     crfs: list[int] = []
     points = 3
     clip_s = 5.0
-    preset: Optional[str] = None
+    preset: str | None = None
     positional: list[str] = []
 
     def _add_crfs(raw_spec: str):
@@ -1019,7 +1023,10 @@ def _sanitize_crftest_vf(vf_raw: str) -> str:
 
 def extract_base_encoder_settings(template: str) -> dict[str, Any]:
     """Extract codec, preset, pix_fmt, safe -vf filters, and rate-control flag style from an FFmpeg template."""
-    from bot.workers.encoders.encode import map_preset_for_sw_codec, sanitize_ffmpeg_template
+    from bot.workers.encoders.encode import (
+        map_preset_for_sw_codec,
+        sanitize_ffmpeg_template,
+    )
 
     vcodec = "libx265"
     preset = "ultrafast"
@@ -1084,14 +1091,18 @@ def extract_base_encoder_settings(template: str) -> dict[str, Any]:
     }
 
 
-def build_crf_updated_template(template: str, new_crf: float | int) -> str:
+def build_crf_updated_template(template: str, new_crf: float) -> str:
     """Safely update -crf / -cq / -qp / -global_quality inside an active FFmpeg command template.
 
     Uses 1-decimal precision for libx264/libx265 (which natively support fractional CRF) and
     `math.ceil()` for integer-only encoders so target-size encodes err safely *under* target.
     Strips conflicting `-b:v` rate-control flags when overriding with CRF.
     """
-    from bot.workers.encoders.encode import _find_ffmpeg_output_pos, _find_ffmpeg_token_index, sanitize_ffmpeg_template
+    from bot.workers.encoders.encode import (
+        _find_ffmpeg_output_pos,
+        _find_ffmpeg_token_index,
+        sanitize_ffmpeg_template,
+    )
 
     src = sanitize_ffmpeg_template(template)
     if not src:
@@ -1177,8 +1188,8 @@ async def run_crftest(
     *,
     points: int = 3,
     clip_s: float = 5.0,
-    preset_override: Optional[str] = None,
-    on_status: Optional[Callable[[str], Any]] = None,
+    preset_override: str | None = None,
+    on_status: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Run multi-point sample CRF test and project full-file sizes."""
     os.makedirs(work_dir, exist_ok=True)
@@ -1380,7 +1391,7 @@ def format_crftest_report(report: dict[str, Any], filename: str) -> str:
     for row in report["results"]:
         vs_src = f"{row['pct_vs_source']:+.1f}%" if row["pct_vs_source"] is not None else "N/A"
         rows.append(
-            f"{str(row['crf']):<5} "
+            f"{row['crf']!s:<5} "
             f"{hbs(row['sample_bytes']):<9} "
             f"{hbs(row['projected_bytes']):<11} "
             f"{row['est_bitrate_kbps']:.0f} kbps{'':<3} "
@@ -1401,7 +1412,7 @@ def format_crftest_report(report: dict[str, Any], filename: str) -> str:
     return "\n".join(lines)
 
 
-def parse_crftest_est_args(args_str: Optional[str]) -> tuple[bool, list[str]]:
+def parse_crftest_est_args(args_str: str | None) -> tuple[bool, list[str]]:
     """Return `(is_est_subcommand, remaining_positional_tokens)` for `/crftest est`."""
     tokens = _tokenize_cli(args_str or "")
     if not tokens:
@@ -1415,8 +1426,8 @@ async def run_compression_estimator(
     src: str,
     work_dir: str,
     *,
-    active_template: Optional[str] = None,
-    on_status: Optional[Callable[[str], Any]] = None,
+    active_template: str | None = None,
+    on_status: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Run a low-RAM sequential 3x2s multi-profile projection for `/crftest est`."""
     os.makedirs(work_dir, exist_ok=True)
@@ -1624,15 +1635,15 @@ def format_estimator_report(report: dict[str, Any], filename: str) -> str:
 
 @dataclass
 class TrimOptions:
-    start_s: Optional[float] = None
-    end_s: Optional[float] = None
-    chapter: Optional[int] = None
+    start_s: float | None = None
+    end_s: float | None = None
+    chapter: int | None = None
     list_chapters: bool = False
     reencode: bool = False
     crf: int = 23
 
 
-def parse_trim_args(args_str: Optional[str]) -> tuple[TrimOptions, list[str]]:
+def parse_trim_args(args_str: str | None) -> tuple[TrimOptions, list[str]]:
     opts = TrimOptions()
     tokens = _tokenize_cli(args_str or "")
     pos: list[str] = []
@@ -1679,13 +1690,13 @@ def parse_trim_args(args_str: Optional[str]) -> tuple[TrimOptions, list[str]]:
 
 @dataclass
 class SplitOptions:
-    minutes: Optional[float] = None
+    minutes: float | None = None
     by_chapters: bool = False
     reencode: bool = False
     crf: int = 23
 
 
-def parse_split_args(args_str: Optional[str]) -> tuple[SplitOptions, list[str]]:
+def parse_split_args(args_str: str | None) -> tuple[SplitOptions, list[str]]:
     opts = SplitOptions()
     tokens = _tokenize_cli(args_str or "")
     pos: list[str] = []
@@ -1781,8 +1792,8 @@ def build_trim_ffmpeg_args(
 def compute_split_ranges(
     duration: float,
     *,
-    chunk_seconds: Optional[float] = None,
-    chapters: Optional[list[dict[str, Any]]] = None,
+    chunk_seconds: float | None = None,
+    chapters: list[dict[str, Any]] | None = None,
 ) -> list[tuple[float, float, str]]:
     """Compute `(start_s, end_s, label)` split ranges by chapters or fixed chunk length."""
     if chapters is not None:
@@ -1849,7 +1860,7 @@ async def split_file_for_telegram_limit(
     work_dir: str,
     *,
     max_part_bytes: int = TG_BOT_SPLIT_THRESHOLD_BYTES,
-    duration: Optional[float] = None,
+    duration: float | None = None,
     _depth: int = 0,
     _max_depth: int = 2,
 ) -> list[str]:

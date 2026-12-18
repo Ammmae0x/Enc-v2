@@ -5,13 +5,14 @@ Explicit safety tests for file handle lifecycle, deterministic closure, fresh ha
 import asyncio
 import os
 import tempfile
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import aiofiles
 import aiohttp
 import pytest
 import pytest_asyncio
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from unittest.mock import patch, AsyncMock, MagicMock
 
 from bot.config import conf
 from bot.workers.uploaders.turbo import upload_to_turbo_direct
@@ -245,7 +246,7 @@ async def test_dumpdl_failed_upload_never_reports_success():
          patch("bot.workers.uploaders.dump.uploader") as mock_uploader_cls, \
          patch("bot.workers.uploaders.dump.s_remove"), \
          patch("bot.workers.uploaders.dump.asyncio.sleep", new_callable=AsyncMock), \
-         patch("bot.workers.uploaders.dump.tg_gate.execute", side_effect=fake_exec) as mock_exec:
+         patch("bot.workers.uploaders.dump.tg_gate.execute", side_effect=fake_exec):
 
         mock_stat = MagicMock()
         mock_stat.st_size = 1000

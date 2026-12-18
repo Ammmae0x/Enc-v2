@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import copy
-from datetime import datetime, timezone
 import json
 import os
 import secrets
 import time
-from typing import Any, Optional
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from typing import Any
 
 from bot import LOGS, queue_lock
 from bot.config import _bot
-from bot.utils.bot_utils import atomic_write_text, encode_info as einfo, get_queue
+from bot.utils.bot_utils import atomic_write_text, get_queue
+from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.ui_utils import html_escape
 
 BACKUP_SCHEMA_NAME = "enc_v2_backup"
@@ -68,7 +69,7 @@ def _decode_qid(raw_qid: Any, is_tuple: bool = False) -> Any:
     return val if ok else None
 
 
-def _sanitize_queue_entry(entry: Any) -> Optional[list[Any]]:
+def _sanitize_queue_entry(entry: Any) -> list[Any] | None:
     """Serialize a queue value `[name, (sender_id, live_msg), v_f]` with `live_msg -> None`."""
     if not isinstance(entry, (list, tuple)) or len(entry) < 3:
         return None
@@ -109,7 +110,7 @@ def _sanitize_queue_entry(entry: Any) -> Optional[list[Any]]:
     return [name, [sender_id, None], vf_ser]
 
 
-def _restore_queue_entry(raw_entry: Any) -> Optional[list[Any]]:
+def _restore_queue_entry(raw_entry: Any) -> list[Any] | None:
     """Convert a validated JSON queue entry back into native bot `[name, (uid, None), (v, f, (m0, m1), n, (ani, uri))]`."""
     sanitized = _sanitize_queue_entry(raw_entry)
     if sanitized is None:
@@ -122,7 +123,7 @@ def _restore_queue_entry(raw_entry: Any) -> Optional[list[Any]]:
     return [name, u_msg, vf_tup]
 
 
-def sanitize_queue_snapshot(queue: Optional[dict[Any, Any]] = None) -> dict[Any, Any]:
+def sanitize_queue_snapshot(queue: dict[Any, Any] | None = None) -> dict[Any, Any]:
     """Snapshot a queue mapping into `(name, (uid, None), v_f)` entries without deep-copying live Message handles."""
     src = get_queue() if queue is None else queue
     out: dict[Any, Any] = {}
@@ -133,7 +134,7 @@ def sanitize_queue_snapshot(queue: Optional[dict[Any, Any]] = None) -> dict[Any,
     return out
 
 
-def _sanitize_batch_entry(val: Any) -> Optional[dict[str, Any]]:
+def _sanitize_batch_entry(val: Any) -> dict[str, Any] | None:
     """Serialize a `_bot.batch_queue` value `[qinfo, selection]` into JSON-safe dict."""
     if not isinstance(val, (list, tuple)) or len(val) < 2:
         return None
@@ -160,7 +161,7 @@ def _sanitize_batch_entry(val: Any) -> Optional[dict[str, Any]]:
     else:
         count_val = len(file_list)
 
-    clean_sel: dict[str, Optional[int]] = {}
+    clean_sel: dict[str, int | None] = {}
     for sk, sv in sel_raw.items():
         if isinstance(sk, bool):
             continue
@@ -172,9 +173,7 @@ def _sanitize_batch_entry(val: Any) -> Optional[dict[str, Any]]:
             continue
         if sv is None:
             clean_sel[str(ik)] = None
-        elif isinstance(sv, int) and not isinstance(sv, bool):
-            clean_sel[str(ik)] = int(sv)
-        elif isinstance(sv, str) and sv.lstrip("-").isdigit():
+        elif isinstance(sv, int) and not isinstance(sv, bool) or isinstance(sv, str) and sv.lstrip("-").isdigit():
             clean_sel[str(ik)] = int(sv)
 
     return {
@@ -186,7 +185,7 @@ def _sanitize_batch_entry(val: Any) -> Optional[dict[str, Any]]:
     }
 
 
-def _decode_batch_record(item: Any) -> Optional[tuple[Any, dict[str, Any]]]:
+def _decode_batch_record(item: Any) -> tuple[Any, dict[str, Any]] | None:
     """Validate and decode a JSON `batch_queue` record; return `(qid, normalized_dict)` or `None`."""
     if not isinstance(item, dict) or item.get("queue_id") is None:
         return None
@@ -208,7 +207,7 @@ def _decode_batch_record(item: Any) -> Optional[tuple[Any, dict[str, Any]]]:
     else:
         count_val = len(file_list)
 
-    selection: dict[int, Optional[int]] = {}
+    selection: dict[int, int | None] = {}
     for sk, sv in sel_raw.items():
         if isinstance(sk, bool):
             continue
@@ -222,9 +221,7 @@ def _decode_batch_record(item: Any) -> Optional[tuple[Any, dict[str, Any]]]:
             continue
         if sv is None:
             selection[ik] = None
-        elif isinstance(sv, int) and not isinstance(sv, bool):
-            selection[ik] = int(sv)
-        elif isinstance(sv, str) and sv.lstrip("-").isdigit():
+        elif isinstance(sv, int) and not isinstance(sv, bool) or isinstance(sv, str) and sv.lstrip("-").isdigit():
             selection[ik] = int(sv)
 
     name_raw = item.get("name")
@@ -238,7 +235,7 @@ def _decode_batch_record(item: Any) -> Optional[tuple[Any, dict[str, Any]]]:
     }
 
 
-def _load_autorules_raw(path: Optional[str] = None) -> list[dict[str, Any]]:
+def _load_autorules_raw(path: str | None = None) -> list[dict[str, Any]]:
     """Read autorules via Stage 2 `autorule_utils` if installed, else from `.autorules.json`."""
     try:
         from bot.utils import autorule_utils
@@ -276,7 +273,7 @@ def _load_autorules_raw(path: Optional[str] = None) -> list[dict[str, Any]]:
 
 def _save_autorules_raw(
     rules: list[dict[str, Any]],
-    path: Optional[str] = None,
+    path: str | None = None,
     *,
     persist_db: bool = True,
 ) -> int:
@@ -320,7 +317,7 @@ def _save_autorules_raw(
     return len(clean_rules)
 
 
-def _load_presets_raw(path: Optional[str] = None) -> dict[str, Any]:
+def _load_presets_raw(path: str | None = None) -> dict[str, Any]:
     from bot.utils.preset_utils import _read_raw_store
 
     custom, deleted_builtins = _read_raw_store(path=path)
@@ -347,13 +344,13 @@ def _sanitize_failed_jobs(failed_list: list[Any]) -> list[dict[str, Any]]:
 
 def build_backup_payload(
     *,
-    queue: Optional[dict[Any, Any]] = None,
-    queue_meta: Optional[dict[Any, Any]] = None,
-    batch_queue: Optional[dict[Any, Any]] = None,
-    failed_jobs: Optional[list[dict[str, Any]]] = None,
-    presets_path: Optional[str] = None,
-    autorules_path: Optional[str] = None,
-    settings_dict: Optional[dict[str, Any]] = None,
+    queue: dict[Any, Any] | None = None,
+    queue_meta: dict[Any, Any] | None = None,
+    batch_queue: dict[Any, Any] | None = None,
+    failed_jobs: list[dict[str, Any]] | None = None,
+    presets_path: str | None = None,
+    autorules_path: str | None = None,
+    settings_dict: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a versioned, sanitized UTF-8 JSON-serializable backup payload."""
     from bot.workers.handlers.settings import snapshot_runtime_settings
@@ -409,7 +406,7 @@ def build_backup_payload(
     return {
         "schema": BACKUP_SCHEMA_NAME,
         "version": BACKUP_SCHEMA_VERSION,
-        "exported_at": datetime.fromtimestamp(now_ts, tz=timezone.utc).isoformat(),
+        "exported_at": datetime.fromtimestamp(now_ts, tz=UTC).isoformat(),
         "exported_ts": round(now_ts, 3),
         "queue": q_items,
         "queue_meta": qm_items,
@@ -429,7 +426,7 @@ def serialize_backup_json(payload: dict[str, Any]) -> str:
 
 def write_backup_file(
     path: str,
-    payload: Optional[dict[str, Any]] = None,
+    payload: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Atomically write a UTF-8 JSON backup file and return `(path, payload)`."""
     data = build_backup_payload() if payload is None else payload
@@ -441,7 +438,7 @@ def write_backup_file(
     return path, data
 
 
-def list_pre_clear_backups(backup_dir: Optional[str] = None) -> list[str]:
+def list_pre_clear_backups(backup_dir: str | None = None) -> list[str]:
     """Return available pre-clear snapshot paths sorted newest-first."""
     target_dir = PRE_CLEAR_BACKUP_DIR if backup_dir is None else backup_dir
     if not target_dir or not os.path.isdir(target_dir):
@@ -462,8 +459,8 @@ def list_pre_clear_backups(backup_dir: Optional[str] = None) -> list[str]:
 
 
 def get_latest_pre_clear_backup(
-    backup_dir: Optional[str] = None,
-) -> Optional[tuple[str, dict[str, Any]]]:
+    backup_dir: str | None = None,
+) -> tuple[str, dict[str, Any]] | None:
     """Load and return `(path, payload_dict)` for the newest valid pre-clear snapshot, or `None`."""
     for path in list_pre_clear_backups(backup_dir=backup_dir):
         try:
@@ -478,14 +475,14 @@ def get_latest_pre_clear_backup(
 
 def save_pre_clear_backup(
     *,
-    backup_dir: Optional[str] = None,
-    payload: Optional[dict[str, Any]] = None,
+    backup_dir: str | None = None,
+    payload: dict[str, Any] | None = None,
     max_keep: int = MAX_PRE_CLEAR_BACKUPS,
 ) -> tuple[str, dict[str, Any]]:
     """Save a local pre-clear JSON backup before `/clear all` executes, rotating old files."""
     target_dir = PRE_CLEAR_BACKUP_DIR if backup_dir is None else backup_dir
     os.makedirs(target_dir, exist_ok=True)
-    stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%d_%H%M%S")
+    stamp = datetime.now(tz=UTC).strftime("%Y%m%d_%H%M%S")
     fname = f"pre_clear_{stamp}_{secrets.token_hex(3)}.json"
     out_path = os.path.join(target_dir, fname)
     path, data = write_backup_file(out_path, payload=payload)
@@ -507,7 +504,7 @@ def save_pre_clear_backup(
 
 def validate_backup_payload(
     raw: Any,
-) -> tuple[bool, Optional[str], Optional[dict[str, Any]]]:
+) -> tuple[bool, str | None, dict[str, Any] | None]:
     """Validate and normalize a decoded `/qexport` JSON payload.
 
     Returns `(ok, error_message_or_None, normalized_bundle_or_None)`.
@@ -555,7 +552,7 @@ def validate_backup_payload(
 
     # 2. Validate & normalize queue
     raw_q = raw.get("queue")
-    norm_queue: list[tuple[Any, list[Any], Optional[dict[str, Any]]]] = []
+    norm_queue: list[tuple[Any, list[Any], dict[str, Any] | None]] = []
     if raw_q is not None:
         if not isinstance(raw_q, list):
             return False, "'queue' must be a list of queue entries.", None
@@ -606,7 +603,7 @@ def validate_backup_payload(
 
     # 3b. Validate & normalize batch_queue (skipping malformed entries safely)
     raw_bq = raw.get("batch_queue")
-    norm_batches: Optional[list[tuple[Any, dict[str, Any]]]] = None
+    norm_batches: list[tuple[Any, dict[str, Any]]] | None = None
     if raw_bq is not None:
         if not isinstance(raw_bq, list):
             return False, "'batch_queue' must be a list.", None
@@ -618,7 +615,7 @@ def validate_backup_payload(
 
     # 4. Validate presets
     raw_pre = raw.get("presets")
-    norm_presets: Optional[dict[str, Any]] = None
+    norm_presets: dict[str, Any] | None = None
     if raw_pre is not None:
         if not isinstance(raw_pre, dict):
             return False, "'presets' must be an object.", None
@@ -637,7 +634,7 @@ def validate_backup_payload(
 
     # 5. Validate autorules
     raw_ar = raw.get("autorules")
-    norm_autorules: Optional[list[dict[str, Any]]] = None
+    norm_autorules: list[dict[str, Any]] | None = None
     if raw_ar is not None:
         if not isinstance(raw_ar, list) or not all(isinstance(r, dict) for r in raw_ar):
             return False, "'autorules' must be a list of rule objects.", None
@@ -645,7 +642,7 @@ def validate_backup_payload(
 
     # 6. Validate settings
     raw_set = raw.get("settings")
-    norm_settings: Optional[dict[str, Any]] = None
+    norm_settings: dict[str, Any] | None = None
     if raw_set is not None:
         if not isinstance(raw_set, dict):
             return False, "'settings' must be an object.", None
@@ -669,7 +666,7 @@ def _restore_presets(
     norm_presets: dict[str, Any],
     *,
     mode: str,
-    presets_path: Optional[str] = None,
+    presets_path: str | None = None,
     persist_db: bool = True,
 ) -> int:
     from bot.utils.preset_utils import (
@@ -729,7 +726,7 @@ def _restore_autorules(
     norm_autorules: list[dict[str, Any]],
     *,
     mode: str,
-    autorules_path: Optional[str] = None,
+    autorules_path: str | None = None,
     persist_db: bool = True,
 ) -> int:
     norm_fn = None
@@ -787,9 +784,9 @@ async def restore_backup_payload(
     raw_or_bundle: dict[str, Any],
     *,
     mode: str = "merge",
-    presets_path: Optional[str] = None,
-    autorules_path: Optional[str] = None,
-    settings_path: Optional[str] = None,
+    presets_path: str | None = None,
+    autorules_path: str | None = None,
+    settings_path: str | None = None,
     persist_db: bool = True,
 ) -> dict[str, Any]:
     """Validate (if raw) and restore a backup into live bot state under `queue_lock` with single `save2db()`."""
@@ -862,7 +859,10 @@ async def restore_backup_payload(
                     protected_override_keys.add(str(pk))
 
             try:
-                from bot.workers.downloaders.dl_helpers import cancel_prefetch, prefetch_manager
+                from bot.workers.downloaders.dl_helpers import (
+                    cancel_prefetch,
+                    prefetch_manager,
+                )
 
                 if not protected_all:
                     cancel_prefetch(force=True)
@@ -1058,7 +1058,7 @@ def format_backup_export_caption(payload: dict[str, Any]) -> str:
     """Format Telegram HTML caption for `/qexport` JSON document."""
     q_cnt = len(payload.get("queue") or [])
     fj_cnt = len(payload.get("failed_jobs") or [])
-    pre_cnt = len(((payload.get("presets") or {}).get("presets") or {}))
+    pre_cnt = len((payload.get("presets") or {}).get("presets") or {})
     ar_cnt = len(payload.get("autorules") or [])
     set_cnt = len(payload.get("settings") or {})
     ver = int(payload.get("version") or BACKUP_SCHEMA_VERSION)

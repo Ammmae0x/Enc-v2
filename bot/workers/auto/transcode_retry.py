@@ -1,0 +1,533 @@
+from __future__ import annotations
+
+from typing import Any
+
+
+def classify_failure_category(reason: str, err_type: str = "") -> tuple[str, bool]:
+    """Classify a failed job into `(category, is_transient)` for smart `/failed` retry/cleanup."""
+    et = str(err_type or "").strip().upper()
+    low = str(reason or "").strip().lower()
+
+    if et == "STALL" or any(
+        k in low for k in ("stall", "watchdog", "hung", "no progress")
+    ):
+        return "STALL", True
+    if et in ("OOM", "OOM_KILLED") or any(
+        k in low
+        for k in (
+            "oom",
+            "out of memory",
+            "cannot allocate memory",
+            "sigkill",
+            "exit code -9",
+            "code -9",
+            "code 137",
+            "killed",
+        )
+    ):
+        return "OOM", True
+    if et in ("INPUT_INVALID", "OUTPUT_INVALID", "DECODER_ERROR", "BLOAT_GUARD") or any(
+        k in low
+        for k in (
+            "moov atom not found",
+            "invalid data found",
+            "corrupt",
+            "duration 0",
+            "output validation failed",
+            "input validation failed",
+            "bloat",
+            "truncated",
+        )
+    ):
+        return "CORRUPT_MEDIA", False
+    if any(
+        k in low
+        for k in (
+            "file too large",
+            "413",
+            "file_parts_invalid",
+            "media_invalid",
+            "chat_write_forbidden",
+            "upload rejected",
+            "entity_too_large",
+            "400 bad request",
+        )
+    ):
+        return "UPLOAD_REJECTED", False
+    if et in ("ENCODER_ERROR", "FILTER_ERROR", "MUX_ERROR") or any(
+        k in low
+        for k in (
+            "unknown encoder",
+            "encoder not found",
+            "unrecognized option",
+            "invalid argument",
+            "filtergraph",
+            "invalid filter",
+            "option not found",
+            "pixel format",
+            "could not find tag",
+        )
+    ):
+        return "CODEC_CONFIG", False
+    if et in ("DOWNLOAD", "UPLOAD", "TRANSIENT_NET") or any(
+        k in low
+        for k in (
+            "timeout",
+            "timed out",
+            "floodwait",
+            "connection reset",
+            "connectionerror",
+            "file_reference_expired",
+            "broken pipe",
+            "temporarily",
+            "network",
+            "disconnect",
+            "502",
+            "503",
+            "504",
+            "rate limit",
+        )
+    ):
+        return "TRANSIENT_NET", True
+    return "CODEC_CONFIG", False
+
+
+def _serialize_failed_job_record(item: dict[str, Any]) -> dict[str, Any]:
+    from . import transcode as facade
+
+    qid = item.get("queue_id")
+    qid_is_tuple = isinstance(qid, tuple)
+    qid_val = list(qid) if qid_is_tuple else qid
+
+    entry = item.get("job_entry")
+    ser_entry = None
+    if isinstance(entry, (list, tuple)) and len(entry) >= 3:
+        try:
+            # JSON-safe deep conversion of tuple/list nested job_entry
+            ser_entry = facade.json.loads(facade.json.dumps(entry, default=str))
+        except Exception:
+            ser_entry = None
+
+    qmeta = item.get("queue_meta")
+    ser_meta = None
+    if isinstance(qmeta, dict):
+        try:
+            ser_meta = facade.json.loads(facade.json.dumps(qmeta, default=str))
+        except Exception:
+            ser_meta = None
+
+    return {
+        "queue_id": qid_val,
+        "queue_id_is_tuple": qid_is_tuple,
+        "name": str(item.get("name") or "unknown"),
+        "reason": str(item.get("reason") or "Unknown failure")[:240],
+        "err_type": str(item.get("err_type") or "ERROR"),
+        "category": str(item.get("category") or "CODEC_CONFIG"),
+        "is_transient": bool(item.get("is_transient", False)),
+        "timestamp": float(item.get("timestamp") or facade.time.time()),
+        "job_entry": ser_entry,
+        "queue_meta": ser_meta,
+    }
+
+
+def _deserialize_failed_job_record(raw: dict[str, Any]) -> dict[str, Any]:
+    from . import transcode as facade
+
+    qid = raw.get("queue_id")
+    if raw.get("queue_id_is_tuple") and isinstance(qid, list):
+        qid = tuple(qid)
+    entry = raw.get("job_entry")
+    restored_entry = None
+    if isinstance(entry, list) and len(entry) >= 3:
+        u_msg = tuple(entry[1]) if isinstance(entry[1], list) else entry[1]
+        vfm = entry[2]
+        if isinstance(vfm, list) and len(vfm) >= 5:
+            m_val = tuple(vfm[2]) if isinstance(vfm[2], list) else vfm[2]
+            au_val = tuple(vfm[4]) if isinstance(vfm[4], list) else vfm[4]
+            vfm = (vfm[0], vfm[1], m_val, vfm[3], au_val)
+        restored_entry = [entry[0], u_msg, vfm]
+
+    reason = str(raw.get("reason") or "Unknown failure")[:240]
+    err_type = str(raw.get("err_type") or "ERROR")
+    cat = str(raw.get("category") or "").strip().upper()
+    if not cat or "is_transient" not in raw:
+        cat, is_trans = facade.classify_failure_category(reason, err_type)
+    else:
+        is_trans = bool(raw.get("is_transient"))
+
+    return {
+        "queue_id": qid,
+        "name": str(raw.get("name") or "unknown"),
+        "reason": reason,
+        "err_type": err_type,
+        "category": cat,
+        "is_transient": is_trans,
+        "timestamp": float(raw.get("timestamp") or facade.time.time()),
+        "job_entry": restored_entry,
+        "queue_meta": raw.get("queue_meta")
+        if isinstance(raw.get("queue_meta"), dict)
+        else None,
+    }
+
+
+def persist_failed_jobs(*, path: str | None = None) -> None:
+    """Persist `_bot.failed_jobs` atomically to disk and mirror to MongoDB `filterdb['failed_jobs']`."""
+    from . import transcode as facade
+
+    try:
+        target_path = facade.FAILED_JOBS_FILE if path is None else path
+        failed_list = getattr(facade._bot, "failed_jobs", None)
+        if not isinstance(failed_list, list):
+            failed_list = []
+        payload = [
+            facade._serialize_failed_job_record(item)
+            for item in failed_list[-facade._MAX_FAILED_JOBS :]
+            if isinstance(item, dict)
+        ]
+        serialized = facade.json.dumps(payload, ensure_ascii=False)
+        facade.atomic_write_text(target_path, serialized + "\n")
+        if path is None or target_path == facade.FAILED_JOBS_FILE:
+            facade.schedule_mongo_mirror(serialized, "failed_jobs")
+    except Exception as exc:
+        facade.LOGS.debug(f"[failed_jobs] Persist failed (non-fatal): {exc}")
+
+
+def load_failed_jobs_from_disk(path: str | None = None) -> int:
+    """Restore persistent failed jobs from `.failed_jobs.json` into `_bot.failed_jobs`."""
+    from . import transcode as facade
+
+    target_path = facade.FAILED_JOBS_FILE if path is None else path
+    if not target_path or not facade.os.path.isfile(target_path):
+        return 0
+    try:
+        with open(target_path, "r", encoding="utf-8") as fh:
+            raw_text = fh.read().strip()
+        if not raw_text:
+            return 0
+        parsed = facade.json.loads(raw_text)
+        if not isinstance(parsed, list):
+            return 0
+        restored = [
+            facade._deserialize_failed_job_record(r)
+            for r in parsed[-facade._MAX_FAILED_JOBS :]
+            if isinstance(r, dict)
+        ]
+        facade._bot.failed_jobs = restored
+        return len(restored)
+    except Exception as exc:
+        facade.LOGS.warning(f"[failed_jobs] Failed to load {target_path}: {exc}")
+        return 0
+
+
+def _record_failed_job(
+    queue_id: Any,
+    name: str,
+    reason: str,
+    *,
+    job_val: Any = None,
+    err_type: str = "ERROR",
+) -> None:
+    """Record a categorized failed job entry in `_bot.failed_jobs` and persist to disk/Mongo."""
+    from . import transcode as facade
+
+    failed_list = getattr(facade._bot, "failed_jobs", None)
+    if not isinstance(failed_list, list):
+        failed_list = []
+        facade._bot.failed_jobs = failed_list
+
+    # Replace existing entry for same queue_id cleanly
+    failed_list[:] = [item for item in failed_list if item.get("queue_id") != queue_id]
+
+    snapshot = None
+    if isinstance(job_val, (list, tuple)) and len(job_val) >= 3:
+        try:
+            u_id = (
+                job_val[1][0]
+                if isinstance(job_val[1], (list, tuple)) and job_val[1]
+                else None
+            )
+            snapshot = [job_val[0], (u_id, None), facade.copy.deepcopy(job_val[2])]
+        except Exception:
+            snapshot = None
+
+    meta_snap = None
+    try:
+        meta_map = getattr(facade._bot, "queue_meta", None)
+        if (
+            isinstance(meta_map, dict)
+            and queue_id in meta_map
+            and isinstance(meta_map[queue_id], dict)
+        ):
+            meta_snap = facade.copy.deepcopy(meta_map[queue_id])
+    except Exception:
+        meta_snap = None
+
+    cat, is_trans = facade.classify_failure_category(
+        str(reason or ""), str(err_type or "ERROR")
+    )
+    failed_list.append(
+        {
+            "queue_id": queue_id,
+            "name": str(name or "unknown"),
+            "reason": str(reason or "Unknown failure")[:240],
+            "err_type": str(err_type or "ERROR"),
+            "category": cat,
+            "is_transient": is_trans,
+            "timestamp": facade.time.time(),
+            "job_entry": snapshot,
+            "queue_meta": meta_snap,
+        }
+    )
+    from bot.utils.quarantine_utils import record
+
+    if record(failed_list[-1]):
+        failed_list.pop()
+    if len(failed_list) > facade._MAX_FAILED_JOBS:
+        del failed_list[: len(failed_list) - facade._MAX_FAILED_JOBS]
+    facade.persist_failed_jobs()
+
+
+def _retry_record(meta) -> dict:
+    retry = meta.get("retry") if isinstance(meta, dict) else None
+    return retry if isinstance(retry, dict) else {}
+
+
+def _retry_number(value) -> float:
+    return float(value) if type(value) in (int, float) else 0.0
+
+
+def retry_attempts(qid) -> int:
+    from . import transcode as facade
+
+    retry = facade._retry_record(facade._bot.queue_meta.get(qid))
+    attempts = retry.get("attempts")
+    return max(
+        facade._job_attempts.get(qid, 0), attempts if type(attempts) is int else 0
+    )
+
+
+def retry_deadlines(*, now=None, include_reentry=True) -> dict[str, float]:
+    from . import transcode as facade
+
+    now = facade.time.time() if now is None else now
+    deadlines = {
+        key: deadline
+        for key, deadline in facade._scope_cooldowns.copy().items()
+        if deadline + 1800 > now
+    }
+    for meta in facade._bot.queue_meta.copy().values():
+        retry = facade._retry_record(meta)
+        scope = retry.get("scope")
+        if isinstance(scope, str) and scope != "job":
+            deadline = facade._retry_number(
+                retry.get("scope_until", retry.get("eligible_at"))
+            )
+            deadlines[scope] = max(deadline, deadlines.get(scope, 0))
+    if include_reentry:
+        for scope, deadline in facade._scope_reentry.copy().items():
+            if deadline > now:
+                deadlines[scope] = max(deadline, deadlines.get(scope, 0))
+    return deadlines
+
+
+def _job_failure_scopes(qid):
+    from . import transcode as facade
+
+    meta = facade._bot.queue_meta.get(qid) or {}
+    scopes = {f"source_chat:{qid[0]}"} if isinstance(qid, tuple) and qid else set()
+    if isinstance(meta, dict) and meta.get("dc_id") is not None:
+        scopes.add(f"dc:{meta['dc_id']}")
+    if isinstance(meta, dict):
+        scopes.update(f"dest:{target}" for target in (meta.get("upload_targets") or ()))
+    scope = facade._retry_record(meta).get("scope")
+    if isinstance(scope, str) and scope != "job":
+        scopes.add(scope)
+    return scopes
+
+
+def retry_eligible_at(qid, deadlines=None) -> float:
+    from . import transcode as facade
+
+    if deadlines is None:
+        deadlines = facade.retry_deadlines()
+    own = facade._retry_number(
+        facade._retry_record(facade._bot.queue_meta.get(qid)).get("eligible_at")
+    )
+    return max(
+        own,
+        max(
+            (deadlines.get(scope, 0) for scope in facade._job_failure_scopes(qid)),
+            default=0.0,
+        ),
+    )
+
+
+def get_next_retry_wake_seconds(queue) -> float | None:
+    from . import transcode as facade
+
+    now = facade.time.time()
+    deadlines = facade.retry_deadlines(now=now)
+    future = [facade.retry_eligible_at(qid, deadlines) - now for qid in queue]
+    return min((delay for delay in future if delay > 0), default=None)
+
+
+def _stagger_retry_scope(qid, *, now=None):
+    from . import transcode as facade
+
+    now = facade.time.time() if now is None else now
+    deadlines = facade.retry_deadlines(now=now, include_reentry=False)
+    for scope in facade._job_failure_scopes(qid) & deadlines.keys():
+        if deadlines[scope] <= now < deadlines[scope] + 1800:
+            facade._scope_reentry[scope] = now + facade.random.uniform(1, 3)
+
+
+def defer_retry(qid, reason: str, *, scope="job", now=None) -> bool:
+    from . import transcode as facade
+
+    if qid not in facade.get_queue():
+        return False
+    attempts = facade.retry_attempts(qid) + 1
+    if attempts >= facade.MAX_JOB_RETRIES:
+        return False
+    now = facade.time.time() if now is None else now
+    for mapping in (facade._scope_cooldowns, facade._scope_reentry):
+        for key, expiry in list(mapping.items()):
+            if expiry + 1800 < now:
+                del mapping[key]
+    deadline = now + min(
+        1800, 60 * 2 ** min(attempts - 1, 4) * facade.random.uniform(0.85, 1.15)
+    )
+    if scope != "job":
+        deadline = max(deadline, facade._scope_cooldowns.get(scope, 0))
+        facade._scope_cooldowns[scope] = deadline
+    facade._bot.queue_meta.setdefault(qid, {})["retry"] = {
+        "eligible_at": deadline,
+        "scope_until": deadline,
+        "scope": scope,
+        "attempts": attempts,
+        "last_reason": reason[:160],
+    }
+    facade._job_attempts[qid] = attempts
+    return True
+
+
+def upload_retry_scope(results) -> str:
+    targets = {
+        getattr(r, "destination", None)
+        for r in results
+        if getattr(r, "retryable", False)
+    }
+    targets.discard(None)
+    return f"dest:{targets.pop()}" if len(targets) == 1 else "job"
+
+
+def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
+    """
+    Inspects queue items in their existing FIFO order and returns the first
+    job that the current deployment can actually process.
+
+    Unsupported URL/torrent jobs (requiring external daemons that are offline)
+    and jobs currently in-flight in Stage 3 (`upload_pipeline.in_flight_qids`)
+    are bypassed without deleting or mutating them in MongoDB.
+
+    Returns:
+        (queue_id, job_entry) if a processable job is found, else (None, None).
+    """
+    from . import transcode as facade
+
+    if not queue:
+        return None, None
+    if (
+        getattr(facade._bot, "draining", False)
+        or getattr(facade._bot, "abtest_active", False)
+        or "maintenance" in getattr(facade._bot, "paused", [])
+    ):
+        return None, None
+    schedule = any(
+        getattr(facade._bot, k, False)
+        for k in ("quick_wins_first", "series_grouping_enabled", "day_night_size_split")
+    )
+    eligible = []
+    excluded = set(exclude_qids) if exclude_qids is not None else set()
+    try:
+        from bot.workers.auto.pipeline import upload_pipeline
+
+        excluded.update(upload_pipeline.in_flight_qids)
+    except Exception:
+        pass
+    deadlines = facade.retry_deadlines()
+    now = facade.time.time()
+    for q_id, q_val in queue.items():
+        if q_id in excluded or facade.retry_eligible_at(q_id, deadlines) > now:
+            continue
+        try:
+            # Structure: [name, (sender_id, message), (v, f, m, n, (ani, uri))]
+            v_f = q_val[2]
+            au = v_f[4]
+            uri = au[1]
+        except (IndexError, KeyError, TypeError):
+            uri = None
+
+        # Processable jobs are direct Telegram media uploads where uri is None/empty
+        if not uri:
+            if facade._bot.quarantine:
+                from bot.utils.quarantine_utils import key as quarantine_key
+
+                if facade._bot.quarantine.get(quarantine_key(q_id), {}).get("held"):
+                    continue
+            if not schedule:
+                return q_id, q_val
+            eligible.append((q_id, q_val))
+
+    if eligible:
+        from bot.utils.queue_intel import choose
+
+        return choose(eligible, facade._bot, claim=claim)
+    return None, None
+
+
+async def _prepare_retry_state(
+    queue_id,
+    download,
+    download_ready: bool,
+    dl: str | None,
+    self_cached: bool,
+    using_cached_self: bool,
+    used_prefetch: bool = False,
+) -> tuple[bool, bool]:
+    """Determine whether ejob state & downloaded input should survive a transient retry."""
+    from . import transcode as facade
+
+    if facade.ejob.pending() is None:
+        if getattr(facade.ejob, "prev_dl_client", None) is download:
+            facade.ejob.prev_dl_client = None
+        return False, False
+    reusable_dl = bool(
+        download_ready
+        and dl
+        and facade.file_exists(dl)
+        and (
+            (
+                download is not None
+                and (
+                    self_cached
+                    or using_cached_self
+                    or getattr(facade.ejob, "prev_dl_client", None) is download
+                )
+                and not getattr(download, "download_error", None)
+                and not getattr(download, "is_cancelled", False)
+            )
+            or used_prefetch
+        )
+    )
+    if reusable_dl:
+        if download is not None:
+            facade.ejob.prev_dl_client = download
+        await facade.cache_dl(cached=True, active_queue_id=queue_id)
+        return True, True
+    if (
+        download is not None
+        and getattr(facade.ejob, "prev_dl_client", None) is download
+    ):
+        facade.ejob.prev_dl_client = None
+    return True, False

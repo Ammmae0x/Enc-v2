@@ -1,6 +1,16 @@
 import copy
 
-from bot import Button, asyncio, batch_lock, conf, errors, itertools, os, pyro_errors, queue_lock
+from bot import (
+    Button,
+    asyncio,
+    batch_lock,
+    conf,
+    errors,
+    itertools,
+    os,
+    pyro_errors,
+    queue_lock,
+)
 from bot.config import _bot
 
 from .ani_utils import qparse
@@ -54,7 +64,7 @@ async def clean_batch(args=None, key=None):
 
 
 async def get_preview_msg(file_list, batch_queue, ver=None, fil=None):
-    msg = str()
+    msg = ""
     button = []
     cmd_s = conf.CMD_SUFFIX.strip()
     qn = sum(1 for st in batch_queue.values() if st == 1)

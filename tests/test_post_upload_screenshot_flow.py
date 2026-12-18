@@ -1,11 +1,10 @@
-import asyncio
-import os
+from unittest.mock import AsyncMock, MagicMock, mock_open, patch
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch, mock_open
 
 from bot.config import _bot
 from bot.workers.auto.transcode import thing
-from bot.workers.uploaders.coordinator import UploadStageResult, UploadResult
+from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
 
 @pytest.mark.asyncio

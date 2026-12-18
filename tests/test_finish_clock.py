@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
 from pyrogram.enums import ButtonStyle, ParseMode
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from pyrogram.types import InlineKeyboardMarkup
 from telethon import types as tl_types
 
 from bot.utils import os_utils, time_utils, ui_utils
@@ -17,9 +17,12 @@ from bot.utils.msg_utils import (
     _extract_button_payload,
     convert_buttons_to_pyrogram,
     convert_buttons_to_telethon,
-    reply_message,
 )
-from bot.utils.tg_gate import _has_pyrogram_buttons, _prepare_edit_call_kwargs, normalize_parse_mode
+from bot.utils.tg_gate import (
+    _has_pyrogram_buttons,
+    _prepare_edit_call_kwargs,
+    normalize_parse_mode,
+)
 from bot.workers.handlers import rebut
 
 
@@ -38,11 +41,11 @@ def test_format_finish_clock_same_day_midnight_and_multiday():
 def test_cairo_dst_spring_forward_and_fall_back():
     tz = ZoneInfo("Africa/Cairo")
     # 2026 spring forward in Egypt: last Friday of April (2026-04-24 00:00 EET -> 01:00 EEST = 2026-04-23 22:00 UTC)
-    before_spring = datetime(2026, 4, 23, 21, 55, 0, tzinfo=timezone.utc).astimezone(tz)
+    before_spring = datetime(2026, 4, 23, 21, 55, 0, tzinfo=UTC).astimezone(tz)
     assert time_utils.format_finish_clock(600, now=before_spring, tz=tz) == "Tomorrow 1:05 AM"
 
     # 2026 fall back in Egypt: last Thursday of October 24:00 EEST -> 23:00 EET (2026-10-29 21:00 UTC)
-    before_fall = datetime(2026, 10, 29, 20, 55, 0, tzinfo=timezone.utc).astimezone(tz)
+    before_fall = datetime(2026, 10, 29, 20, 55, 0, tzinfo=UTC).astimezone(tz)
     assert time_utils.format_finish_clock(600, now=before_fall, tz=tz) == "11:05 PM"
 
 
@@ -55,8 +58,8 @@ def test_egypt_rule_tz_fallback_when_zoneinfo_unavailable(monkeypatch):
         monkeypatch.setattr(time_utils, "ZoneInfo", _boom)
         tz = time_utils.get_display_tz("Africa/Cairo")
         assert isinstance(tz, time_utils._EgyptRuleTZ)
-        winter_dt = datetime(2026, 1, 15, 10, 0, tzinfo=timezone.utc).astimezone(tz)
-        summer_dt = datetime(2026, 7, 15, 10, 0, tzinfo=timezone.utc).astimezone(tz)
+        winter_dt = datetime(2026, 1, 15, 10, 0, tzinfo=UTC).astimezone(tz)
+        summer_dt = datetime(2026, 7, 15, 10, 0, tzinfo=UTC).astimezone(tz)
         assert winter_dt.utcoffset() == timedelta(hours=2)
         assert summer_dt.utcoffset() == timedelta(hours=3)
     finally:

@@ -8,7 +8,7 @@ from .emojis import enmoji
 
 def enquotes():
     em = enmoji()
-    res = str()
+    res = ""
     output = ""
     start = time.time()
     attempts = 0

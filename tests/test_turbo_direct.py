@@ -3,20 +3,19 @@ Unit tests for TurboViPlay Direct Multipart Web Uploader (100% offline mocks).
 Includes Shape A (production), Shape B (nested), and Shape C payloads.
 """
 
-import asyncio
 import os
 import tempfile
+from unittest.mock import AsyncMock, patch
+
 import pytest
 import pytest_asyncio
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from unittest.mock import patch, AsyncMock
 
 from bot.config import conf
 from bot.workers.uploaders.turbo import (
     get_turbo_upload_server,
     upload_to_turbo_direct,
-    TurboUploadResult,
 )
 
 

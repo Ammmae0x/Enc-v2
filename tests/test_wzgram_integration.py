@@ -1,11 +1,10 @@
-import asyncio
 import inspect
 import sys
-import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
-import wzgram
 import pyrogram
+import pytest
+import wzgram
 from pyrogram import Client
 from pyrogram import errors as pyro_errors
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto

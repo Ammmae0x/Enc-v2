@@ -6,7 +6,6 @@ import re
 import secrets
 import time
 from collections import OrderedDict
-from typing import Optional
 
 from bot.config import _bot
 from bot.utils.autorule_utils import (
@@ -30,12 +29,17 @@ from bot.utils.caption_template import (
     utf16_len,
     validate_caption_template,
 )
-from bot.utils.msg_utils import reply_message, try_delete, user_is_allowed, user_is_owner
+from bot.utils.msg_utils import (
+    reply_message,
+    try_delete,
+    user_is_allowed,
+    user_is_owner,
+)
 from bot.utils.preset_utils import get_preset
 from bot.utils.ui_utils import html_escape
 
 
-def _split_subcommand(args: Optional[str]) -> tuple[str, str]:
+def _split_subcommand(args: str | None) -> tuple[str, str]:
     raw = str(args or "").strip()
     if not raw:
         return "", ""

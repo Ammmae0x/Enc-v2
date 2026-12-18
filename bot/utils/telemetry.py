@@ -6,14 +6,19 @@ import os
 import shutil
 import threading
 import time
-from typing import Any, Optional
+from typing import Any
 
 import psutil
 
 from bot import botStartTime
 from bot.config import _bot, conf
 from bot.utils.bot_utils import get_readable_file_size, time_formatter
-from bot.utils.ui_utils import expandable_quote, html_escape, render_progress_bar, ui_button
+from bot.utils.ui_utils import (
+    expandable_quote,
+    html_escape,
+    render_progress_bar,
+    ui_button,
+)
 
 # Sentinel threshold above which cgroup memory limits represent "unlimited" (~1 PiB)
 _UNLIMITED_MEM_THRESHOLD = 1 << 50
@@ -21,7 +26,7 @@ _cpu_sample_lock = threading.Lock()
 _prev_cpu_samples: dict[tuple[str, str], tuple[int, float]] = {}
 
 
-def _read_first_line(path: str) -> Optional[str]:
+def _read_first_line(path: str) -> str | None:
     try:
         if not os.path.isfile(path):
             return None
@@ -138,7 +143,7 @@ def _read_cgroup_cpu_usage_usec(
     *,
     cgroup_v2_dir: str = "/sys/fs/cgroup",
     cgroup_v1_dir: str = "/sys/fs/cgroup/cpuacct",
-) -> Optional[int]:
+) -> int | None:
     """Read cumulative container CPU usage in microseconds (cgroup v2 `cpu.stat` or v1 `cpuacct.usage`)."""
     v2_stat = os.path.join(cgroup_v2_dir, "cpu.stat")
     try:
@@ -165,7 +170,7 @@ def _read_cgroup_cpu_usage_usec(
 
 
 def read_container_cpu_percent(
-    vcpus: Optional[float] = None,
+    vcpus: float | None = None,
     *,
     cgroup_v2_dir: str = "/sys/fs/cgroup",
     cgroup_v1_dir: str = "/sys/fs/cgroup/cpuacct",

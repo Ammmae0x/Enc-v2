@@ -1,14 +1,15 @@
-import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
+
 from bot.utils.msg_utils import (
-    user_is_allowed,
-    user_is_owner,
-    user_is_dev,
+    line_split,
     pm_is_allowed,
     temp_is_allowed,
+    user_is_allowed,
+    user_is_dev,
+    user_is_owner,
     valid_range,
-    line_split
 )
+
 
 @patch('bot.utils.msg_utils.conf')
 @patch('bot.utils.msg_utils._bot')

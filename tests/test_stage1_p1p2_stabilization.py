@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import ExitStack
 import time
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -16,7 +16,8 @@ from telethon.extensions import html as tele_html
 from bot.config import _bot, conf
 from bot.startup.before import EnTimer
 from bot.utils import msg_utils
-from bot.utils.bot_utils import encode_info as einfo, encode_job as ejob
+from bot.utils.bot_utils import encode_info as einfo
+from bot.utils.bot_utils import encode_job as ejob
 from bot.workers.auto import transcode
 from bot.workers.downloaders.download import Downloader
 from bot.workers.encoders.encode import Encoder
@@ -110,7 +111,7 @@ async def test_p1_1_op_reply_stats_in_quiet_and_remote_only(tmp_path):
             async def _exec(fn, *args, **kwargs):
                 if fn == transcode.tele.send_message:
                     return op
-                if fn == op.reply or fn == getattr(op, "reply"):
+                if fn == op.reply or fn == op.reply:
                     return await op.reply(*args, **kwargs)
                 return None
 

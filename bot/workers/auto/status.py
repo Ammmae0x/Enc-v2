@@ -71,10 +71,10 @@ async def encodestat():
         msg = "**Currently Resting…😑**"
         return msg
     single = True
-    msg = str()
+    msg = ""
     try:
         i = 0
-        msg = str()
+        msg = ""
         s = "Currently Encoding:" if get_pause_status() != 0 else "Paused:"
         if file_name := encode_info.current:
             i = 1

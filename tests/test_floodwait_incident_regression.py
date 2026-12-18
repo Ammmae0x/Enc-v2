@@ -31,17 +31,15 @@ try:
 except ImportError:
     PyroFloodWait = Exception
 
+from bot.utils.msg_utils import report_encode_status
+from bot.utils.os_utils import enshell
 from bot.utils.tg_gate import (
-    MAX_FLOOD_SLEEP,
     PRIORITY_HIGH,
     PRIORITY_LOW,
     PRIORITY_NORMAL,
     TelegramGate,
     tg_gate,
 )
-from bot.utils.msg_utils import edit_message, report_encode_status
-from bot.utils.os_utils import enshell
-from bot.workers.encoders.encode import Encoder
 
 
 @pytest.mark.asyncio
@@ -181,7 +179,7 @@ async def test_enshell_concurrent_pipe_streaming_no_deadlock():
 
     try:
         proc, stdout, stderr = await asyncio.wait_for(enshell(cmd), timeout=10.0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         pytest.fail("enshell deadlocked on concurrent large stdout/stderr pipe buffers!")
 
     assert proc.returncode == 0

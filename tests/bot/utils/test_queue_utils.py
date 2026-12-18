@@ -1,7 +1,10 @@
+from unittest.mock import Mock, PropertyMock, patch
+
 import pytest
-from unittest.mock import Mock, patch, PropertyMock
-from bot.utils.queue_utils import q_dup_check
+
 from bot.config import _bot
+from bot.utils.queue_utils import q_dup_check
+
 
 @pytest.fixture(autouse=True)
 def reset_queue_status():

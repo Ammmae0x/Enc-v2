@@ -1,8 +1,8 @@
 import asyncio
-from datetime import datetime, timedelta
 import os
 import re
-from typing import Any, Optional
+from datetime import datetime, timedelta
+from typing import Any
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -26,7 +26,7 @@ _WINDOW_CLOSE_JOB_ID = "encode_window_close"
 _WINDOW_RECONCILE_JOB_ID = "encode_window_reconcile"
 _WINDOW_OFF_SENTINEL = "off"
 _WINDOW_RE = re.compile(r"^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$")
-_window_pause_token: Optional[str] = None
+_window_pause_token: str | None = None
 
 
 def addjob(delay: int, function, id="0", name="RSS"):
@@ -85,17 +85,19 @@ def is_within_window(
 
 def _schedule_card_refresh(enc: Any) -> None:
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         return
     fn = getattr(enc, "refresh_progress_card", None)
     if callable(fn):
         coro = fn()
         if asyncio.iscoroutine(coro):
-            loop.create_task(coro)
+            from bot.utils.bot_utils import track_background_task
+
+            track_background_task(coro,name="card_refresh")
 
 
-def is_encode_window_closed(*, now: Optional[datetime] = None) -> bool:
+def is_encode_window_closed(*, now: datetime | None = None) -> bool:
     """Return True when an encode window is configured and currently CLOSED."""
     cfg = getattr(_bot, "encode_window", None)
     if not isinstance(cfg, dict):
@@ -152,7 +154,7 @@ def apply_window_state(*, active: bool) -> dict[str, Any]:
     return {"active": bool(active), "touched": touched}
 
 
-def reconcile_encode_window(*, now: Optional[datetime] = None) -> Optional[dict[str, Any]]:
+def reconcile_encode_window(*, now: datetime | None = None) -> dict[str, Any] | None:
     """Reconcile active/paused state against clock (recovers DST spring-forward skipped ticks)."""
     cfg = getattr(_bot, "encode_window", None)
     if not isinstance(cfg, dict):
@@ -205,8 +207,8 @@ def configure_encode_window(
     spec: str,
     *,
     persist: bool = True,
-    now: Optional[datetime] = None,
-    path: Optional[str] = None,
+    now: datetime | None = None,
+    path: str | None = None,
 ) -> dict[str, Any]:
     """Configure recurring Cairo-time encode window and apply current pause state immediately."""
     store_path = WINDOW_FILE if path is None else path
@@ -271,7 +273,7 @@ def configure_encode_window(
     return dict(_bot.encode_window)
 
 
-def disable_encode_window(*, remove_file: bool = True, path: Optional[str] = None) -> bool:
+def disable_encode_window(*, remove_file: bool = True, path: str | None = None) -> bool:
     """Disable scheduled encode window and release any window-owned pause immediately."""
     store_path = WINDOW_FILE if path is None else path
     had_window = bool(getattr(_bot, "encode_window", None) or _window_pause_token)
@@ -301,7 +303,7 @@ def disable_encode_window(*, remove_file: bool = True, path: Optional[str] = Non
     return had_window
 
 
-def get_encode_window_status(*, now: Optional[datetime] = None) -> dict[str, Any]:
+def get_encode_window_status(*, now: datetime | None = None) -> dict[str, Any]:
     tz = get_display_tz()
     cur_dt = now or datetime.now(tz)
     local_dt = cur_dt.replace(tzinfo=tz) if cur_dt.tzinfo is None else cur_dt.astimezone(tz)
@@ -315,7 +317,7 @@ def get_encode_window_status(*, now: Optional[datetime] = None) -> dict[str, Any
     }
 
 
-def init_encode_window_on_startup(path: Optional[str] = None) -> None:
+def init_encode_window_on_startup(path: str | None = None) -> None:
     store_path = WINDOW_FILE if path is None else path
     spec = ""
     if store_path and os.path.isfile(store_path):
@@ -355,9 +357,10 @@ def parse_digest_time(spec: str) -> tuple[int, int]:
     return h, mn
 
 
-def build_daily_digest_html(*, now_ts: Optional[float] = None) -> str:
+def build_daily_digest_html(*, now_ts: float | None = None) -> str:
     """Build 24h Cairo daily compression, queue ETA, and container health digest card."""
     import time as _time
+
     from bot.utils.bot_utils import get_readable_file_size, hbs
     from bot.utils.history_utils import ensure_history_dict
     from bot.utils.telemetry import collect_health_snapshot

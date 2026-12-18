@@ -63,6 +63,7 @@ from bot.utils.os_utils import (
     size_of,
     summarize_log_file,
 )
+from bot.utils.tg_gate import tg_gate
 from bot.utils.ui_utils import expandable_quote, html_escape
 from bot.workers.downloaders.dl_helpers import (
     get_leech_name,
@@ -72,7 +73,6 @@ from bot.workers.downloaders.dl_helpers import (
 from bot.workers.downloaders.download import Downloader as downloader
 from bot.workers.encoders.encode import Encoder as encoder
 from bot.workers.uploaders.upload import Uploader as uploader
-from bot.utils.tg_gate import tg_gate
 
 thumb3 = "thumb3.jpg"
 aria2_err_msg = "`An error with aria2 occurred`"
@@ -346,7 +346,7 @@ async def en_download(event, args, client):
                 else link
             )
         _dir = "downloads/" if not _dir else _dir
-        _dir += str() if _dir.endswith("/") else "/"
+        _dir += "" if _dir.endswith("/") else "/"
         try:
             safe_resolve_under(".", _dir.rstrip("/") or ".")
             if not link:
@@ -1117,7 +1117,7 @@ async def en_mux(event, args, client):
                         max_retries=2,
                     )
                 except Exception as e:
-                    await event.reply(f"'du': `{str(e)}`")
+                    await event.reply(f"'du': `{e!s}`")
                     await logger(e)
         s_remove(t_file, loc)
     except Exception as exc:
@@ -1529,7 +1529,7 @@ async def en_list(event, args, client):
         file = await get_torrent(args)
         if file.error:
             return await event.reply(f"`{file.error}`")
-        msg = str()
+        msg = ""
         for item, no in zip(file.file_list, itertools.count()):
             msg += f"{no}. `{item}`"
             msg += "\n\n"
@@ -1539,7 +1539,7 @@ async def en_list(event, args, client):
             pre_event = await reply_message(pre_event, smsg, quote=True)
     except Exception as e:
         await logger(e)
-        await event.reply("An error occurred:\n" f"- `{str(e)}`")
+        await event.reply("An error occurred:\n" f"- `{e!s}`")
 
 
 async def en_airing(event, args, client):

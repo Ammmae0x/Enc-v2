@@ -1,6 +1,9 @@
+from unittest.mock import MagicMock, patch
+
 import pytest
+
 from bot.utils.os_utils import p_dl
-from unittest.mock import patch, MagicMock
+
 
 @patch('bot.utils.os_utils.bashrun')
 def test_p_dl_secure_args(mock_bashrun):
@@ -37,8 +40,9 @@ def test_p_dl_no_command_injection(mock_bashrun):
 
 @pytest.mark.asyncio
 async def test_get_video_metadata_integration():
-    from bot.utils.os_utils import get_video_metadata
     from unittest.mock import AsyncMock
+
+    from bot.utils.os_utils import get_video_metadata
 
     payload = {
         "format": {"duration": "100.0"},

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
 import copy
 import re
 import secrets
 import shlex
 import time
-from typing import Any, Iterable, Optional
+from collections import OrderedDict
+from collections.abc import Iterable
+from typing import Any
 
 _SIZE_RE = re.compile(
     r"^size\s*(>=|<=|>|<|=)\s*(\d+(?:\.\d+)?)\s*([kmgt]?i?b?)?$",
@@ -49,11 +50,11 @@ _PRI_NAMES = {
     "0": 0,
 }
 
-_UNDO_SNAPSHOT: Optional[dict[str, Any]] = None
-_QFILTER_TOKENS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_UNDO_SNAPSHOT: dict[str, Any] | None = None
+_QFILTER_TOKENS: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _QFILTER_TOKEN_CAP = 128
 _QFILTER_TOKEN_TTL = 1800.0
-_COMPLETED_QIDS: "OrderedDict[Any, int]" = OrderedDict()
+_COMPLETED_QIDS: OrderedDict[Any, int] = OrderedDict()
 _COMPLETED_QID_CAP = 2048
 _LEDGER_SEQ: int = 0
 
@@ -206,11 +207,11 @@ def _item_matches_clause(
 
 def match_queue_items(
     items: list[tuple[Any, Any]],
-    meta_map: Optional[dict[Any, Any]],
+    meta_map: dict[Any, Any] | None,
     expr: str,
     *,
     active_id: Any = None,
-    in_flight_qids: Optional[Iterable[Any]] = None,
+    in_flight_qids: Iterable[Any] | None = None,
     include_active: bool = False,
 ) -> list[tuple[int, Any, Any]]:
     """Return `[(queue_index, key, entry), ...]` matching all clauses in `expr`."""
@@ -241,7 +242,7 @@ def record_completed_qid(qid: Any) -> None:
         _COMPLETED_QIDS.popitem(last=False)
 
 
-def get_completed_qids_since_snapshot(snap: Optional[dict[str, Any]]) -> set[Any]:
+def get_completed_qids_since_snapshot(snap: dict[str, Any] | None) -> set[Any]:
     """Return queue IDs completed/skipped strictly after `snap` was recorded."""
     if not isinstance(snap, dict):
         return set()
@@ -254,7 +255,7 @@ def save_queue_undo_snapshot(
     queue_meta: dict[Any, Any],
     label: str,
     *,
-    now: Optional[float] = None,
+    now: float | None = None,
 ) -> dict[str, Any]:
     """Store a single 10-minute undo snapshot before a destructive/bulk queue mutation."""
     global _UNDO_SNAPSHOT, _LEDGER_SEQ
@@ -274,8 +275,8 @@ def save_queue_undo_snapshot(
 def peek_queue_undo_snapshot(
     *,
     max_age_s: float = 600.0,
-    now: Optional[float] = None,
-) -> Optional[dict[str, Any]]:
+    now: float | None = None,
+) -> dict[str, Any] | None:
     """Return current undo snapshot if present and within `max_age_s`, else None."""
     global _UNDO_SNAPSHOT
     if _UNDO_SNAPSHOT is None:
@@ -290,8 +291,8 @@ def peek_queue_undo_snapshot(
 def pop_queue_undo_snapshot(
     *,
     max_age_s: float = 600.0,
-    now: Optional[float] = None,
-) -> Optional[dict[str, Any]]:
+    now: float | None = None,
+) -> dict[str, Any] | None:
     """Pop and return the undo snapshot if valid and unexpired, else None."""
     global _UNDO_SNAPSHOT
     snap = peek_queue_undo_snapshot(max_age_s=max_age_s, now=now)
@@ -320,7 +321,7 @@ def register_qfilter_token(expr: str, user_id: Any, *, reviewed_ids=None) -> str
     return tok
 
 
-def resolve_qfilter_token(tok: str, *, consume: bool = False) -> Optional[dict[str, Any]]:
+def resolve_qfilter_token(tok: str, *, consume: bool = False) -> dict[str, Any] | None:
     entry = _QFILTER_TOKENS.get(str(tok or "").strip())
     if not entry:
         return None

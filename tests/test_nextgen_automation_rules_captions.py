@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
 from bot.utils import autorule_utils as ar
 from bot.utils import caption_template as ct
-
 
 # ======================================================================
 # 1. Declarative Auto-Rule Router (`bot/utils/autorule_utils.py`)
@@ -23,8 +21,8 @@ class TestAutoruleParsing:
             ("512B", 512),
             ("10K", 10 * 1024),
             ("500M", 500 * 1024**2),
-            ("2.5G", int(round(2.5 * 1024**3))),
-            ("1.5GB", int(round(1.5 * 1024**3))),
+            ("2.5G", round(2.5 * 1024**3)),
+            ("1.5GB", round(1.5 * 1024**3)),
             ("1T", 1024**4),
             ("1048576", 1048576),
         ],
@@ -157,7 +155,7 @@ class TestAutorulePersistenceAndEvaluation:
         monkeypatch.setattr(ar, "AUTORULES_FILE", default_store)
         mirror_calls = []
 
-        import bot.utils.db_utils as db_utils
+        from bot.utils import db_utils
 
         monkeypatch.setattr(db_utils, "schedule_mongo_mirror", lambda data, key: mirror_calls.append((key, data)))
         ar.add_autorule("size>1G -> target=tg2g")
@@ -970,6 +968,7 @@ class TestCaptionAndCleannamePipelineWiring:
 
     async def test_db_utils_and_boot_restore_and_main_registration(self, monkeypatch):
         from pathlib import Path
+
         from bot.utils import db_utils
 
         updates = []

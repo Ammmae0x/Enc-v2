@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from functools import lru_cache
-from typing import Any, Optional
+from typing import Any
 from zoneinfo import ZoneInfo
 
 _LOGS = logging.getLogger(__name__)
@@ -40,7 +40,7 @@ class _EgyptRuleTZ(tzinfo):
         end_utc = datetime(year, 10, last_thu_oct, 0, 0) + timedelta(hours=21)
         return start_utc, end_utc
 
-    def _is_dst(self, dt: Optional[datetime]) -> bool:
+    def _is_dst(self, dt: datetime | None) -> bool:
         if dt is None:
             return False
         naive = dt.replace(tzinfo=None)
@@ -53,17 +53,17 @@ class _EgyptRuleTZ(tzinfo):
             if getattr(dt, "fold", 0) == 1 and naive >= end_fold_start:
                 return False
             return start_local <= naive < end_local
-        utc_naive = (dt.astimezone(timezone.utc) if dt.tzinfo else dt).replace(tzinfo=None)
+        utc_naive = (dt.astimezone(UTC) if dt.tzinfo else dt).replace(tzinfo=None)
         start_utc, end_utc = self._dst_bounds_utc(utc_naive.year)
         return start_utc <= utc_naive < end_utc
 
-    def utcoffset(self, dt: Optional[datetime]) -> timedelta:
+    def utcoffset(self, dt: datetime | None) -> timedelta:
         return timedelta(hours=3) if self._is_dst(dt) else timedelta(hours=2)
 
-    def dst(self, dt: Optional[datetime]) -> timedelta:
+    def dst(self, dt: datetime | None) -> timedelta:
         return timedelta(hours=1) if self._is_dst(dt) else timedelta(0)
 
-    def tzname(self, dt: Optional[datetime]) -> str:
+    def tzname(self, dt: datetime | None) -> str:
         return "EEST" if self._is_dst(dt) else "EET"
 
     def fromutc(self, dt: datetime) -> datetime:
@@ -77,7 +77,7 @@ class _EgyptRuleTZ(tzinfo):
         return (utc_naive + offset).replace(tzinfo=self, fold=fold)
 
 
-def _get_configured_tz_name(name: Optional[str] = None) -> str:
+def _get_configured_tz_name(name: str | None = None) -> str:
     if name is not None:
         cleaned = str(name).strip()
         return cleaned or DEFAULT_DISPLAY_TIMEZONE
@@ -90,7 +90,7 @@ def _get_configured_tz_name(name: Optional[str] = None) -> str:
         return DEFAULT_DISPLAY_TIMEZONE
 
 
-def validate_display_timezone(name: Optional[str] = None) -> str:
+def validate_display_timezone(name: str | None = None) -> str:
     """Validate configured timezone name, warning once and falling back cleanly if invalid."""
     tz_name = _get_configured_tz_name(name)
     try:
@@ -114,7 +114,7 @@ def validate_display_timezone(name: Optional[str] = None) -> str:
 
 
 @lru_cache(maxsize=8)
-def get_display_tz(name: Optional[str] = None) -> tzinfo:
+def get_display_tz(name: str | None = None) -> tzinfo:
     """Resolve display tzinfo via ZoneInfo (using tzdata) with Egypt DST fallback."""
     tz_name = _get_configured_tz_name(name)
     try:
@@ -137,10 +137,10 @@ def _format_stdr(seconds: int) -> str:
 
 
 def format_finish_clock(
-    eta_s: float | int,
+    eta_s: float,
     *,
-    now: Optional[datetime] = None,
-    tz: Optional[tzinfo] = None,
+    now: datetime | None = None,
+    tz: tzinfo | None = None,
 ) -> str:
     """Format expected completion wall-clock time in 12-hour format (e.g. '03:05 PM')."""
     tz_obj = tz or get_display_tz()
@@ -152,7 +152,7 @@ def format_finish_clock(
         cur = now.astimezone(tz_obj)
 
     delta_s = max(0, int(round(float(eta_s))))
-    end = (cur.astimezone(timezone.utc) + timedelta(seconds=delta_s)).astimezone(tz_obj)
+    end = (cur.astimezone(UTC) + timedelta(seconds=delta_s)).astimezone(tz_obj)
     days = (end.date() - cur.date()).days
     clock = end.strftime("%I:%M %p").lstrip("0")
     if days <= 0:
@@ -162,7 +162,7 @@ def format_finish_clock(
     return f"+{days}d {clock}"
 
 
-def _parse_hhmm_pair(val: Any) -> Optional[tuple[int, int]]:
+def _parse_hhmm_pair(val: Any) -> tuple[int, int] | None:
     raw = str(val or "").strip()
     if ":" not in raw:
         return None
@@ -176,11 +176,11 @@ def _parse_hhmm_pair(val: Any) -> Optional[tuple[int, int]]:
 
 
 def project_finish_clock_with_window(
-    eta_s: float | int,
+    eta_s: float,
     *,
-    now: Optional[datetime] = None,
-    window_cfg: Optional[dict[str, Any]] = None,
-    tz: Optional[tzinfo] = None,
+    now: datetime | None = None,
+    window_cfg: dict[str, Any] | None = None,
+    tz: tzinfo | None = None,
 ) -> str:
     """Project local finish wall-clock time accounting for recurring `/window` open/closed pauses."""
     if not isinstance(window_cfg, dict):
@@ -249,7 +249,7 @@ def project_finish_clock_with_window(
     return f"+{days}d {clock}"
 
 
-def _is_finish_clock_enabled(override: Optional[bool] = None) -> bool:
+def _is_finish_clock_enabled(override: bool | None = None) -> bool:
     if override is not None:
         return bool(override)
     try:
@@ -261,12 +261,12 @@ def _is_finish_clock_enabled(override: Optional[bool] = None) -> bool:
 
 
 def format_eta_value(
-    eta_s: Optional[float | int],
+    eta_s: float | None,
     *,
     paused: bool = False,
-    show_clock: Optional[bool] = None,
-    now: Optional[datetime] = None,
-    tz: Optional[tzinfo] = None,
+    show_clock: bool | None = None,
+    now: datetime | None = None,
+    tz: tzinfo | None = None,
 ) -> tuple[str, str]:
     """Return `(base_duration_str, clock_suffix_str)` for flexible Markdown or HTML card rendering."""
     if eta_s is None:
@@ -289,12 +289,12 @@ def format_eta_value(
 
 
 def format_eta_line(
-    eta_s: Optional[float | int],
+    eta_s: float | None,
     *,
     paused: bool = False,
-    show_clock: Optional[bool] = None,
-    now: Optional[datetime] = None,
-    tz: Optional[tzinfo] = None,
+    show_clock: bool | None = None,
+    now: datetime | None = None,
+    tz: tzinfo | None = None,
     short: bool = False,
 ) -> str:
     """Format complete ETA string including 12h completion clock or paused indicator."""

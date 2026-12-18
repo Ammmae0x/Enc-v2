@@ -3,11 +3,15 @@ import os
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
 
 from bot import LOGS
 from bot.utils.bot_utils import sync_to_async
-from bot.utils.os_utils import get_stream_duration, get_video_metadata, is_image_blank_or_black, sanitize_filename
+from bot.utils.frame_selection import select_frame
+from bot.utils.os_utils import (
+    get_stream_duration,
+    get_video_metadata,
+    sanitize_filename,
+)
 
 try:
     from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -18,7 +22,7 @@ except ImportError:
     ImageOps = None
 
 
-def calculate_screenshot_timestamps(duration: float, count: int = 10) -> List[float]:
+def calculate_screenshot_timestamps(duration: float, count: int = 10) -> list[float]:
     """
     Calculate evenly distributed timestamps across video duration with safe
     margins from first and last frames.
@@ -79,7 +83,7 @@ def format_timestamp(seconds: float, duration: float) -> str:
     return f"{minutes:02d}:{secs:02d}"
 
 
-def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: Optional[str] = None) -> bool:
+def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | None = None) -> bool:
     """
     Render a subtle, readable timestamp badge on the bottom-right corner of the image.
 
@@ -226,7 +230,10 @@ def _helper_screenshot_threads_and_conc() -> tuple[int, int]:
 def _wrap_screenshot_ffmpeg_priority(argv: list[str]) -> list[str]:
     """Prefix helper FFmpeg command with nice/ionice on POSIX."""
     try:
-        from bot.workers.encoders.encode import apply_ffmpeg_ionice_args, apply_ffmpeg_nice_args
+        from bot.workers.encoders.encode import (
+            apply_ffmpeg_ionice_args,
+            apply_ffmpeg_nice_args,
+        )
 
         return apply_ffmpeg_ionice_args(apply_ffmpeg_nice_args(list(argv)))
     except Exception:
@@ -268,7 +275,7 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         "-y",
     ])
     args = _wrap_screenshot_ffmpeg_priority(raw_args)
-    proc: Optional[asyncio.subprocess.Process] = None
+    proc: asyncio.subprocess.Process | None = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *args,
@@ -286,7 +293,7 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
                 pass
             _remove_file_quiet(out_jpg)
             raise
-        except asyncio.TimeoutError:
+        except TimeoutError:
             try:
                 if proc.returncode is None:
                     proc.kill()
@@ -303,11 +310,6 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
                     f"[screenshot_utils] FFmpeg error at {ts:.3f}s: "
                     f"{stderr_bytes.decode('utf-8', errors='replace').strip()}"
                 )
-            _remove_file_quiet(out_jpg)
-            return False
-
-        if await sync_to_async(is_image_blank_or_black, out_jpg):
-            LOGS.info(f"[screenshot_utils] Frame at {ts:.3f}s is blank/black. Rejecting for replacement.")
             _remove_file_quiet(out_jpg)
             return False
 
@@ -333,8 +335,8 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         return False
 
 
-_OWNED_ALBUMS: Dict[str, Set[str]] = {}
-_OWNED_FILE_TO_DIR: Dict[str, str] = {}
+_OWNED_ALBUMS: dict[str, set[str]] = {}
+_OWNED_FILE_TO_DIR: dict[str, str] = {}
 _MAX_OWNED_ALBUMS = 500
 
 
@@ -355,7 +357,7 @@ def _is_protected_directory(path: str | Path) -> bool:
     if canon_p == canon_p.parent:
         return True
 
-    protected: Set[str] = set()
+    protected: set[str] = set()
     temp_dir = tempfile.gettempdir()
     if temp_dir:
         protected.add(_canon_path(temp_dir))
@@ -408,7 +410,7 @@ def _is_protected_directory(path: str | Path) -> bool:
     return False
 
 
-def _register_owned_album(folder: str) -> Optional[str]:
+def _register_owned_album(folder: str) -> str | None:
     """Register a dedicated screenshot directory created by this process for safe scoped cleanup."""
     if _is_protected_directory(folder):
         return None
@@ -422,7 +424,7 @@ def _register_owned_album(folder: str) -> Optional[str]:
     return canon_dir
 
 
-def _register_owned_file(canon_dir: Optional[str], file_path: str) -> None:
+def _register_owned_file(canon_dir: str | None, file_path: str) -> None:
     if not canon_dir or not file_path:
         return
     canon_file = _canon_path(file_path)
@@ -433,13 +435,13 @@ def _register_owned_file(canon_dir: Optional[str], file_path: str) -> None:
 
 async def generate_screenshots(
     video_path: str,
-    title: Optional[str] = None,
+    title: str | None = None,
     count: int = 10,
-    work_dir: Optional[str] = None,
+    work_dir: str | None = None,
     *,
     overlay_timestamps: bool = True,
-    duration: Optional[float] = None,
-) -> List[Tuple[float, str]]:
+    duration: float | None = None,
+) -> list[tuple[float, str]]:
     """
     Extract screenshots from the final video file with guaranteed bounded fallback
     for failed positions.
@@ -486,12 +488,14 @@ async def generate_screenshots(
             has_prior_contents = True
 
     os.makedirs(folder, exist_ok=True)
-    canon_owned_dir: Optional[str] = None
-    if (not existed_before or not has_prior_contents) and not _is_protected_directory(folder):
+    canon_owned_dir: str | None = None
+    if (not existed_before or not has_prior_contents) and not _is_protected_directory(
+        folder
+    ):
         canon_owned_dir = _register_owned_album(folder)
 
-    results: List[Tuple[float, str]] = []
-    tried_timestamps: Set[float] = set(target_timestamps)
+    results: list[tuple[float, str]] = []
+    tried_timestamps: set[float] = set(target_timestamps)
     margin = 0.05 if dur < 1.0 else 0.15
     replacement_offsets = [0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 0.25, -0.25, 2.0, -2.0]
     file_counter = len(target_timestamps)
@@ -501,23 +505,35 @@ async def generate_screenshots(
 
     try:
         # Phase 1: bounded parallel primary frame extraction (3-4x faster on 10-16 frames)
-        async def _extract_primary(slot_idx: int, ts_val: float) -> Tuple[float, Optional[str]]:
+        async def _extract_primary(
+            slot_idx: int, ts_val: float
+        ) -> tuple[float, str | None]:
             out_jpg = os.path.join(folder, f"screenshot_{slot_idx:03d}.jpg")
             async with extract_sem:
-                ok = await _extract_frame(video_path, ts_val, out_jpg)
+                ok, ts_val = await select_frame(
+                    lambda at, dest: _extract_frame(video_path, at, dest),
+                    ts_val,
+                    dur,
+                    out_jpg,
+                )
             if ok:
                 _register_owned_file(canon_owned_dir, out_jpg)
                 if overlay_timestamps:
                     ts_str = format_timestamp(ts_val, dur)
-                    await sync_to_async(overlay_timestamp_badge, out_jpg, ts_str, title=title)
+                    await sync_to_async(
+                        overlay_timestamp_badge, out_jpg, ts_str, title=title
+                    )
                 return (ts_val, out_jpg)
             return (ts_val, None)
 
         primary_outcomes = await asyncio.gather(
-            *(_extract_primary(idx, ts) for idx, ts in enumerate(target_timestamps, start=1))
+            *(
+                _extract_primary(idx, ts)
+                for idx, ts in enumerate(target_timestamps, start=1)
+            )
         )
 
-        failed_timestamps: List[float] = []
+        failed_timestamps: list[float] = []
         for ts_val, out_path in primary_outcomes:
             if out_path:
                 results.append((ts_val, out_path))
@@ -526,7 +542,9 @@ async def generate_screenshots(
 
         # Phase 2: bounded replacement fallback for any failed/blank frames
         for ts in failed_timestamps:
-            LOGS.warning(f"[screenshot_utils] Primary extraction failed at {ts:.3f}s. Attempting replacements...")
+            LOGS.warning(
+                f"[screenshot_utils] Primary extraction failed at {ts:.3f}s. Attempting replacements..."
+            )
             replacement_found = False
 
             for delta in replacement_offsets:
@@ -544,13 +562,22 @@ async def generate_screenshots(
                 alt_jpg = os.path.join(folder, f"screenshot_{file_counter:03d}.jpg")
 
                 async with extract_sem:
-                    alt_success = await _extract_frame(video_path, alt_ts, alt_jpg)
+                    alt_success, alt_ts = await select_frame(
+                        lambda at, dest: _extract_frame(video_path, at, dest),
+                        alt_ts,
+                        dur,
+                        alt_jpg,
+                    )
                 if alt_success:
                     _register_owned_file(canon_owned_dir, alt_jpg)
-                    LOGS.info(f"[screenshot_utils] Replacement succeeded at {alt_ts:.3f}s (offset {delta:+.2f}s)")
+                    LOGS.info(
+                        f"[screenshot_utils] Replacement succeeded at {alt_ts:.3f}s (offset {delta:+.2f}s)"
+                    )
                     if overlay_timestamps:
                         alt_ts_str = format_timestamp(alt_ts, dur)
-                        await sync_to_async(overlay_timestamp_badge, alt_jpg, alt_ts_str, title=title)
+                        await sync_to_async(
+                            overlay_timestamp_badge, alt_jpg, alt_ts_str, title=title
+                        )
                     results.append((alt_ts, alt_jpg))
                     replacement_found = True
                     break
@@ -578,23 +605,23 @@ async def generate_screenshots(
 
 
 def cleanup_screenshots(
-    items: List[Tuple[float, str]] | List[str],
-    folder: Optional[str] = None,
+    items: list[tuple[float, str]] | list[str],
+    folder: str | None = None,
     *,
-    owned_dir: Optional[str] = None,
+    owned_dir: str | None = None,
 ) -> None:
     """
     Reliably delete temporary screenshot files and, strictly when explicitly owned and verified
     non-protected, remove the dedicated screenshot directory without harming unrelated files.
     """
-    paths: List[str] = []
+    paths: list[str] = []
     for item in items or []:
         if isinstance(item, tuple) and len(item) >= 2:
             paths.append(item[1])
         elif isinstance(item, str):
             paths.append(item)
 
-    owned_dir_candidates: Set[str] = set()
+    owned_dir_candidates: set[str] = set()
     for p in paths:
         if not p:
             continue

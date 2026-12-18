@@ -12,11 +12,18 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from bot.config import _bot, conf
-from bot.utils import audio_utils, autorule_utils as ar, backup_utils, journal_utils, target_size, video_filters
+from bot.utils import (
+    audio_utils,
+    backup_utils,
+    journal_utils,
+    target_size,
+    video_filters,
+)
+from bot.utils import autorule_utils as ar
 from bot.utils.bot_commands import COMMAND_SPECS
 from bot.workers.auto import transcode
-from bot.workers.handlers import queue as queue_handler, settings as settings_handler
-
+from bot.workers.handlers import queue as queue_handler
+from bot.workers.handlers import settings as settings_handler
 
 # ======================================================================
 # #1 — Post-Probe /autorule v2 (Stream Matchers & Full Pipeline Actions)

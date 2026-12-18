@@ -2,13 +2,13 @@
 Tests for Telegram Downloader lifecycle and error handling using mock objects (offline, 0 live network calls).
 """
 
-import asyncio
 import os
 import tempfile
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from pyrogram.errors import BadRequest, FloodWait
+import pytest
+from pyrogram.errors import BadRequest
+
 from bot.workers.downloaders.download import Downloader
 
 

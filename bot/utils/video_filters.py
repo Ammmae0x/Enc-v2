@@ -6,7 +6,7 @@ import asyncio
 import os
 import re
 import shlex
-from typing import Any, Optional
+from typing import Any
 
 from bot import LOGS
 
@@ -48,7 +48,7 @@ def _split_top_level_commas(expr: str) -> list[str]:
     parts: list[str] = []
     cur: list[str] = []
     depth = 0
-    quote: Optional[str] = None
+    quote: str | None = None
     escaped = False
     for ch in str(expr or ""):
         if quote:
@@ -169,8 +169,8 @@ def inject_vf_filter(cmd: Any, filter_expr: str, *, before_scale: bool = False) 
         return cmd
 
     rewritten = list(tokens)
-    vf_idx: Optional[int] = None
-    fc_idx: Optional[int] = None
+    vf_idx: int | None = None
+    fc_idx: int | None = None
     for idx, tok in enumerate(rewritten):
         low = tok.lower()
         if low in ("-vf", "-filter:v") and idx + 1 < len(rewritten):
@@ -209,7 +209,7 @@ def normalize_hdr_mode(mode: Any) -> str:
     return "auto"
 
 
-def is_hdr_profile(profile: Optional[dict[str, Any]]) -> bool:
+def is_hdr_profile(profile: dict[str, Any] | None) -> bool:
     """Return True if MediaProfile indicates HDR10 (smpte2084/PQ) or HLG (arib-std-b67)."""
     if not isinstance(profile, dict):
         return False
@@ -265,7 +265,7 @@ def is_8bit_target_cmd(cmd: Any) -> bool:
     return vcodec in ("libx264", "h264", "mpeg4") or vcodec.startswith("h264_")
 
 
-def _resolve_hdr_zscale_input_params(src_profile: Optional[dict[str, Any]]) -> str:
+def _resolve_hdr_zscale_input_params(src_profile: dict[str, Any] | None) -> str:
     """Return explicit `:pin=...:min=...:tin=...` zscale input overrides when VUI tags are missing/unknown."""
     if not isinstance(src_profile, dict):
         return ""
@@ -289,7 +289,7 @@ def _resolve_hdr_zscale_input_params(src_profile: Optional[dict[str, Any]]) -> s
 def build_hdr_tonemap_filter(
     algo: str = "hable",
     *,
-    src_profile: Optional[dict[str, Any]] = None,
+    src_profile: dict[str, Any] | None = None,
 ) -> str:
     alg = "mobius" if str(algo or "").strip().lower() == "mobius" else "hable"
     in_params = _resolve_hdr_zscale_input_params(src_profile)
@@ -301,10 +301,10 @@ def build_hdr_tonemap_filter(
 
 def maybe_apply_hdr_tonemap(
     cmd: Any,
-    src_profile: Optional[dict[str, Any]],
+    src_profile: dict[str, Any] | None,
     *,
     hdr_mode: str = "auto",
-) -> tuple[Any, Optional[str]]:
+) -> tuple[Any, str | None]:
     """Apply HDR10/HLG -> SDR zscale+tonemap filter when needed to prevent washed-out 8-bit encodes."""
     mode = normalize_hdr_mode(hdr_mode)
     if mode in ("off", "preserve"):
@@ -334,10 +334,10 @@ def maybe_apply_hdr_tonemap(
 # ======================================================================
 
 
-def parse_cropdetect_stderr(stderr_text: str) -> Optional[tuple[int, int, int, int]]:
+def parse_cropdetect_stderr(stderr_text: str) -> tuple[int, int, int, int] | None:
     """Extract the most frequent valid `(w, h, x, y)` tuple from FFmpeg `cropdetect` stderr."""
     counts: dict[tuple[int, int, int, int], int] = {}
-    last_seen: Optional[tuple[int, int, int, int]] = None
+    last_seen: tuple[int, int, int, int] | None = None
     for m in _CROPDETECT_RE.finditer(str(stderr_text or "")):
         w, h, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
         if w > 0 and h > 0 and x >= 0 and y >= 0:
@@ -358,7 +358,7 @@ def compute_consensus_crop(
     max_jitter_px: int = 4,
     min_area_reduction: float = 0.04,
     max_area_reduction: float = 0.45,
-) -> Optional[str]:
+) -> str | None:
     """Validate 3-point cropdetect consensus (skips variable-AR IMAX, negligible <4%, or bogus >45% crops)."""
     if len(samples) < 3 or src_width < 128 or src_height < 128:
         return None
@@ -404,7 +404,7 @@ def compute_consensus_crop(
     return f"crop={w}:{h}:{x}:{y}"
 
 
-async def _probe_crop_at_timestamp(filepath: str, ts_sec: float, timeout: float = 15.0) -> Optional[tuple[int, int, int, int]]:
+async def _probe_crop_at_timestamp(filepath: str, ts_sec: float, timeout: float = 15.0) -> tuple[int, int, int, int] | None:
     from bot.utils.os_utils import _helper_ffmpeg_threads, _wrap_helper_ffmpeg_priority
 
     argv = _wrap_helper_ffmpeg_priority([
@@ -455,7 +455,7 @@ async def detect_consensus_crop(
     width: int,
     height: int,
     timeout: float = 15.0,
-) -> Optional[str]:
+) -> str | None:
     """Run 3-point keyframe-seek `cropdetect` (20%/50%/80%) and return consensus `crop=W:H:X:Y` or None."""
     if not filepath or not os.path.isfile(filepath):
         return None
@@ -487,7 +487,7 @@ def _parse_fps_value(raw: Any) -> float:
         return 0.0
     if isinstance(raw, (int, float)):
         v = float(raw)
-        return v if v > 0.0 else 0.0
+        return max(0.0, v)
     txt = str(raw).strip()
     if not txt or txt in ("0/0", "N/A", "na", "none"):
         return 0.0
@@ -502,12 +502,12 @@ def _parse_fps_value(raw: Any) -> float:
         return 0.0
     try:
         val = float(txt)
-        return val if val > 0.0 else 0.0
+        return max(0.0, val)
     except (TypeError, ValueError):
         return 0.0
 
 
-def detect_corrupt_vfr_fps(probe_info: Optional[dict[str, Any]]) -> tuple[bool, float, float]:
+def detect_corrupt_vfr_fps(probe_info: dict[str, Any] | None) -> tuple[bool, float, float]:
     """Detect corrupt VFR headers or absurd timebase frame rates (>120fps or r_fps/avg_fps >= 4x).
 
     Returns `(triggered, r_fps, avg_fps)`.
@@ -515,7 +515,7 @@ def detect_corrupt_vfr_fps(probe_info: Optional[dict[str, Any]]) -> tuple[bool, 
     if not isinstance(probe_info, dict):
         return False, 0.0, 0.0
 
-    primary_v: Optional[dict[str, Any]] = None
+    primary_v: dict[str, Any] | None = None
     for coll_key in ("video_streams", "streams"):
         coll = probe_info.get(coll_key)
         if isinstance(coll, list):
@@ -554,7 +554,7 @@ def detect_corrupt_vfr_fps(probe_info: Optional[dict[str, Any]]) -> tuple[bool, 
     return bool(triggered), r_fps, avg_fps
 
 
-def apply_vfr_oom_guard(cmd: Any, probe_info: Optional[dict[str, Any]]) -> tuple[Any, Optional[str]]:
+def apply_vfr_oom_guard(cmd: Any, probe_info: dict[str, Any] | None) -> tuple[Any, str | None]:
     """Inject `-fps_mode vfr` (and safe `fps=fps=60` cap when avg_fps is missing/>120) for corrupt VFR clips."""
     if not cmd:
         return cmd, None
@@ -656,8 +656,8 @@ def ensure_compatible_output_container(
     cmd: Any,
     out_path: str,
     *,
-    src_meta: Optional[dict[str, Any]] = None,
-) -> tuple[Any, str, Optional[str]]:
+    src_meta: dict[str, Any] | None = None,
+) -> tuple[Any, str, str | None]:
     """Switch incompatible containers (.mov/.avi/.flv/.wmv/.3gp, or .mp4 w/ copied opus) to .mkv."""
     if not cmd or not out_path:
         return cmd, out_path, None
@@ -689,9 +689,7 @@ def ensure_compatible_output_container(
         nxt = str(scan[idx + 1]).strip().lower() if idx + 1 < len(scan) else ""
         if low in ("libopus", "opus") and idx > 0 and str(scan[idx - 1]).lower().startswith(("-c:a", "-codec:a", "-acodec")):
             uses_libopus = True
-        if (low in ("-c:a", "-codec:a", "-acodec") or low.startswith(("-c:a:", "-codec:a:"))) and nxt in ("libopus", "opus"):
-            uses_libopus = True
-        elif any(low.startswith(p) and low.split("=", 1)[-1] in ("libopus", "opus") for p in ("-c:a=", "-codec:a=", "-acodec=")):
+        if (low in ("-c:a", "-codec:a", "-acodec") or low.startswith(("-c:a:", "-codec:a:"))) and nxt in ("libopus", "opus") or any(low.startswith(p) and low.split("=", 1)[-1] in ("libopus", "opus") for p in ("-c:a=", "-codec:a=", "-acodec=")):
             uses_libopus = True
 
         if low in ("-c:a", "-codec:a", "-acodec") and nxt:
@@ -706,14 +704,15 @@ def ensure_compatible_output_container(
         elif any(low.startswith(p) and low.split("=", 1)[-1] == "copy" for p in ("-c:a=", "-codec:a=", "-acodec=")):
             global_acodec_copy = True
 
-        if (low in ("-c:s", "-codec:s", "-scodec") or low.startswith(("-c:s:", "-codec:s:"))) and nxt == "copy":
-            uses_sub_copy = True
-        elif any(low.startswith(p) and low.split("=", 1)[-1] == "copy" for p in ("-c:s=", "-codec:s=", "-scodec=")):
+        if (low in ("-c:s", "-codec:s", "-scodec") or low.startswith(("-c:s:", "-codec:s:"))) and nxt == "copy" or any(low.startswith(p) and low.split("=", 1)[-1] == "copy" for p in ("-c:s=", "-codec:s=", "-scodec=")):
             uses_sub_copy = True
 
     uses_opus_copy = False
     if isinstance(src_meta, dict) and (global_acodec_copy or any(v == "copy" for v in per_acodec_overrides.values())):
-        from bot.utils.audio_utils import _norm_audio_codec_name, _resolve_mapped_audio_streams
+        from bot.utils.audio_utils import (
+            _norm_audio_codec_name,
+            _resolve_mapped_audio_streams,
+        )
 
         mapped = _resolve_mapped_audio_streams(tokens, src_meta)
         for rel_i, st in enumerate(mapped):
@@ -744,8 +743,8 @@ def apply_clean_metadata_flags(
     cmd: Any,
     clean_title: str = "",
     *,
-    src_meta: Optional[dict[str, Any]] = None,
-) -> tuple[Any, Optional[str]]:
+    src_meta: dict[str, Any] | None = None,
+) -> tuple[Any, str | None]:
     """Strip container spam tags (`-map_metadata -1`) while preserving chapters & stream languages."""
     if not cmd:
         return cmd, None
@@ -852,7 +851,7 @@ def apply_clean_metadata_flags(
 # P12: Subtitle Burn-In Re-exports (`sub_utils`)
 # ======================================================================
 
-from bot.utils.sub_utils import (  # noqa: E402,F401
+from bot.utils.sub_utils import (  # noqa: F401
     BITMAP_SUB_CODECS,
     TEXT_SUB_CODECS,
     build_text_sub_filter,

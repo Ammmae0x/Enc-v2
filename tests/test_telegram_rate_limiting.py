@@ -6,18 +6,17 @@ status message handling, and queue protection under high load.
 import asyncio
 import logging
 import time
+from unittest.mock import AsyncMock, MagicMock, mock_open, patch
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch, mock_open
 from pyrogram import errors as pyro_errors
-from telethon import errors as tele_errors
 
 from bot.config import _bot
 from bot.utils.log_utils import log
 from bot.utils.tg_gate import TelegramGate, tg_gate
 from bot.workers.auto.transcode import thing
 from bot.workers.downloaders.download import Downloader
-from bot.workers.uploaders.coordinator import UploadStageResult, UploadResult
-
+from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
 # ============================================================================
 # Test A: Many-job status burst coordination
@@ -39,8 +38,7 @@ async def test_many_jobs_status_burst_coordinated_through_gate():
         nonlocal active_concurrent, max_observed_concurrent, total_calls
         active_concurrent += 1
         total_calls += 1
-        if active_concurrent > max_observed_concurrent:
-            max_observed_concurrent = active_concurrent
+        max_observed_concurrent = max(max_observed_concurrent, active_concurrent)
         await asyncio.sleep(0.02)
         active_concurrent -= 1
         mock_msg = MagicMock()

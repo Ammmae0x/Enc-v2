@@ -14,7 +14,8 @@ from bot import dl_pause
 from bot.config import _bot
 from bot.utils import bot_utils, callback_protocol, msg_utils, screenshot_utils
 from bot.workers.auto import transcode
-from bot.workers.handlers import e_callbacks, manage, queue as queue_handler, rebut, stuff
+from bot.workers.handlers import e_callbacks, manage, rebut, stuff
+from bot.workers.handlers import queue as queue_handler
 from bot.workers.uploaders.gallery import upload_screenshot_gallery
 
 
@@ -515,6 +516,7 @@ def test_res05_wrapper_ffmpeg_detection_and_overwrite_flag():
 async def test_res06_multipass_retry_cancel_exhaust_and_isolation(tmp_path, monkeypatch):
     """Multi-pass Pass-1 transient retry, early cancel, retry exhaustion, and 1-pass prefetch isolation."""
     import contextlib
+
     from bot import ffmpeg_file, ffmpeg_file2
     from bot.workers.downloaders import dl_helpers
     from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
@@ -965,6 +967,7 @@ def contextlib_null_async_cm():
 async def test_res10_safe_join_metadata_na_clean_batch_edit_queue_and_pillow(tmp_path):
     """safe_join_under rejects base dir itself; get_video_metadata handles N/A; clean_batch atomic; -da disables anilist."""
     from pathlib import Path
+
     from bot.utils import batch_utils, os_utils
 
     # 1. safe_join_under rejects base dir itself

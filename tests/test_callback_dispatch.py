@@ -3,21 +3,16 @@ Comprehensive production-grade tests for Telegram callback query reception,
 routing, normalization, authorization, error handling, and dispatch.
 """
 
-import asyncio
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from bot.config import _bot, conf
-from bot.utils.bot_utils import OK, code, decode
+from bot.utils.bot_utils import code
 from bot.utils.callback_protocol import (
-    extract_callback_identity,
-    make_callback_data,
     normalize_callback_data,
     register_job_token,
-    resolve_callback_data,
-    resolve_job_token,
     safe_callback_answer,
 )
 from bot.workers.handlers.e_callbacks import (
@@ -27,8 +22,6 @@ from bot.workers.handlers.e_callbacks import (
     download_button_callback,
     fallback_callback_handler,
     get_callback_registry,
-    ihelp_callback,
-    log_callback_registry,
     pres,
     skip,
     skip_jobs,
@@ -498,7 +491,7 @@ async def test_o_runtime_probe_logging_sequence(caplog):
     chat_id = -100777
     msg_id = 888
     job_id = f"{chat_id}:{msg_id}"
-    token = register_job_token(job_id)
+    register_job_token(job_id)
 
     mock_proc = MagicMock()
     mock_proc._encoder = MagicMock()

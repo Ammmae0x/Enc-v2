@@ -5,20 +5,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pyrogram.errors import FloodWait
 
-from bot.config import _bot, conf
+import bot.workers.downloaders.dl_helpers as dl_helpers_mod
+from bot.config import _bot
 from bot.utils.bot_utils import decode, post_to_tgph
 from bot.utils.queue_utils import get_queue_msg
 from bot.utils.tg_gate import tg_gate
-from bot.workers.downloaders.dl_helpers import (
-    _last_progress_edit,
-    progress_for_pyrogram as helper_progress,
-)
-import bot.workers.downloaders.dl_helpers as dl_helpers_mod
+from bot.workers.downloaders.dl_helpers import progress_for_pyrogram as helper_progress
 from bot.workers.downloaders.download import Downloader
 from bot.workers.encoders.encode import Encoder
 from bot.workers.handlers.queue import pencode
 from bot.workers.uploaders.upload import Uploader
-
 
 # ============================================================================
 # PLAN-01: Video Upload FloodWait Handling and Retry
@@ -130,7 +126,7 @@ async def test_download_progress_for_aria2_gated_and_no_recursion():
 
     fw_err = FloodWait(value=3)
 
-    with patch("bot.workers.downloaders.download.parse_dl", new_callable=AsyncMock, return_value="Parsed Info") as mock_parse, \
+    with patch("bot.workers.downloaders.download.parse_dl", new_callable=AsyncMock, return_value="Parsed Info"), \
          patch("bot.workers.downloaders.download.tg_gate.execute", new_callable=AsyncMock, side_effect=fw_err) as mock_gate_exec, \
          patch("bot.workers.downloaders.download.tg_gate.record_flood_wait", new_callable=AsyncMock) as mock_record_fw, \
          patch("asyncio.sleep", new_callable=AsyncMock):
@@ -790,7 +786,6 @@ async def test_uploader_upload_video_max_retries_one_bounded():
 async def test_tg_gate_execute_message_not_modified_safe():
     """Verify tg_gate.execute gracefully catches and swallows Pyrogram MessageNotModified."""
     from pyrogram.errors import MessageNotModified
-    from bot.utils.tg_gate import tg_gate
 
     mock_edit = AsyncMock(side_effect=MessageNotModified())
     res = await tg_gate.execute(mock_edit, "same_text")

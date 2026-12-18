@@ -31,7 +31,14 @@ ENUMS = {
     "low_bitrate_codecs": ("any", "modern_only", "h264_plus"),
     "queue_dedup_scope": ("both", "queue_only", "history_only"),
 }
+MAINTENANCE = (
+    "auto_backup_enabled",
+    "auto_backup_interval_hours",
+    "orphan_cleanup_interval_hours",
+)
 LIMITS = {
+    "auto_backup_interval_hours": (24, 6, 168),
+    "orphan_cleanup_interval_hours": (6, 0, 72),
     "visual_diff_frames": (3, 2, 4),
     "quality_retry_crf_step": (2, 1, 6),
     "quality_min_crf": (18, 10, 35),
@@ -60,6 +67,8 @@ DEFAULTS = MappingProxyType(
         **dict.fromkeys(TOGGLES, False),
         **{k: v[0] for k, v in LIMITS.items()},
         "post_encode_sanity_gate": True,
+        "auto_backup_enabled": False,
+        "smart_frame_avoid_black": True,
         "audio_lang_filter": "",
         "subtitle_lang_filter": "",
         **{k: v[0] for k, v in ENUMS.items()},
@@ -132,6 +141,8 @@ PROFILES = {
     },
 }
 CYCLES = {
+    "auto_backup_interval_hours": (6, 12, 24, 48, 72, 168),
+    "orphan_cleanup_interval_hours": (0, 3, 6, 12, 24, 72),
     **ENUMS,
     "smart_fps_max": (30, 60, 120),
     "quick_wins_max_mb": (100, 150, 300),

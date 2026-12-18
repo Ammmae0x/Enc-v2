@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
 import math
 import os
-from pathlib import Path
 import re
 import time
 import uuid
-from typing import Any, Callable, Optional
+from collections import OrderedDict
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 from bot import LOGS
 from bot.utils.bot_utils import hbs, sync_to_async
@@ -38,10 +39,10 @@ _PSNR_RE = re.compile(r"\bPSNR\b[^\n]*?\baverage:\s*(inf|[0-9]+(?:\.[0-9]+)?)", 
 _VMAF_RE = re.compile(r"\bVMAF\s+score\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
 _LIBVMAF_FILTER_RE = re.compile(r"\blibvmaf\b", re.IGNORECASE)
 
-_LIBVMAF_AVAILABLE: Optional[bool] = None
-_COMPARE_PAIRS: "OrderedDict[tuple[Any, Any], dict[str, Any]]" = OrderedDict()
+_LIBVMAF_AVAILABLE: bool | None = None
+_COMPARE_PAIRS: OrderedDict[tuple[Any, Any], dict[str, Any]] = OrderedDict()
 _COMPARE_PAIRS_CAP = 64
-_PENDING_COMPARE_SRC: "OrderedDict[tuple[Any, Any], dict[str, Any]]" = OrderedDict()
+_PENDING_COMPARE_SRC: OrderedDict[tuple[Any, Any], dict[str, Any]] = OrderedDict()
 _PENDING_COMPARE_CAP = 32
 _PENDING_COMPARE_TTL = 900.0
 
@@ -60,10 +61,10 @@ def record_compare_pair(
     *,
     src_chat_id: Any,
     src_msg_id: Any,
-    src_path: Optional[str] = None,
-    src_name: Optional[str] = None,
-    enc_name: Optional[str] = None,
-    src_uri: Optional[str] = None,
+    src_path: str | None = None,
+    src_name: str | None = None,
+    enc_name: str | None = None,
+    src_uri: str | None = None,
 ) -> None:
     """Record `(chat_id, encoded_msg_id) -> source reference` for one-reply auto `/compare`."""
     if not chat_id or not encoded_msg_id:
@@ -83,7 +84,7 @@ def record_compare_pair(
         _COMPARE_PAIRS.popitem(last=False)
 
 
-def lookup_compare_source(chat_id: Any, encoded_msg_id: Any) -> Optional[dict[str, Any]]:
+def lookup_compare_source(chat_id: Any, encoded_msg_id: Any) -> dict[str, Any] | None:
     """Look up recorded source message or cached file for a bot-uploaded encoded message."""
     if not chat_id or not encoded_msg_id:
         return None
@@ -100,8 +101,8 @@ def set_pending_compare_source(
     chat_id: Any,
     msg_id: Any,
     *,
-    display_name: Optional[str] = None,
-    local_path: Optional[str] = None,
+    display_name: str | None = None,
+    local_path: str | None = None,
 ) -> None:
     """Store a user's first selected Source media for 2-step `/compare` workflow."""
     now = time.time()
@@ -126,7 +127,7 @@ def pop_pending_compare_source(
     chat_id: Any,
     *,
     ttl_s: float = _PENDING_COMPARE_TTL,
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Pop unexpired pending Source media for `(user_id, chat_id)`, or None."""
     key = (user_id, chat_id)
     entry = _PENDING_COMPARE_SRC.pop(key, None)
@@ -156,7 +157,7 @@ async def check_libvmaf_available(timeout: float = 10.0, *, force_refresh: bool 
     return _LIBVMAF_AVAILABLE
 
 
-def parse_ssim_stderr(stderr_text: str) -> Optional[float]:
+def parse_ssim_stderr(stderr_text: str) -> float | None:
     """Extract aggregate `SSIM ... All:<val>` score from FFmpeg stderr."""
     matches = _SSIM_RE.findall(str(stderr_text or ""))
     if not matches:
@@ -170,7 +171,7 @@ def parse_ssim_stderr(stderr_text: str) -> Optional[float]:
     return max(0.0, min(1.0, val))
 
 
-def parse_psnr_stderr(stderr_text: str) -> Optional[float]:
+def parse_psnr_stderr(stderr_text: str) -> float | None:
     """Extract aggregate `PSNR ... average:<val>` dB score from FFmpeg stderr."""
     matches = _PSNR_RE.findall(str(stderr_text or ""))
     if not matches:
@@ -185,7 +186,7 @@ def parse_psnr_stderr(stderr_text: str) -> Optional[float]:
     return val if math.isfinite(val) else None
 
 
-def parse_vmaf_stderr(stderr_text: str) -> Optional[float]:
+def parse_vmaf_stderr(stderr_text: str) -> float | None:
     """Extract aggregate `VMAF score: <val>` from FFmpeg `libvmaf` stderr."""
     matches = _VMAF_RE.findall(str(stderr_text or ""))
     if not matches:
@@ -262,9 +263,9 @@ def build_metrics_filtergraph(
     enc_width: int,
     enc_height: int,
     use_vmaf: bool = False,
-    vmaf_threads: Optional[int] = None,
-    src_meta: Optional[dict[str, Any]] = None,
-    enc_meta: Optional[dict[str, Any]] = None,
+    vmaf_threads: int | None = None,
+    src_meta: dict[str, Any] | None = None,
+    enc_meta: dict[str, Any] | None = None,
 ) -> str:
     """Build single-pass aligned FFmpeg filtergraph computing SSIM + PSNR (+ optional libvmaf)."""
     src_crop_prefix = ""
@@ -330,9 +331,9 @@ def build_metrics_argv(
     enc_width: int,
     enc_height: int,
     use_vmaf: bool = False,
-    vmaf_threads: Optional[int] = None,
-    src_meta: Optional[dict[str, Any]] = None,
-    enc_meta: Optional[dict[str, Any]] = None,
+    vmaf_threads: int | None = None,
+    src_meta: dict[str, Any] | None = None,
+    enc_meta: dict[str, Any] | None = None,
 ) -> list[str]:
     """Build FFmpeg argv comparing aligned 4s clip from `enc_path` against `src_path`."""
     fc = build_metrics_filtergraph(
@@ -361,7 +362,7 @@ async def _extract_single_frame_png(
     ts_sec: float,
     out_png: str,
     *,
-    vf: Optional[str] = None,
+    vf: str | None = None,
     timeout: float = 45.0,
 ) -> bool:
     """Extract one accurate lossless PNG frame at `ts_sec`."""
@@ -409,9 +410,9 @@ def _load_compare_font(size: int):
 
 def quality_verdict_label(
     *,
-    ssim: Optional[float] = None,
-    psnr: Optional[float] = None,
-    vmaf: Optional[float] = None,
+    ssim: float | None = None,
+    psnr: float | None = None,
+    vmaf: float | None = None,
 ) -> str:
     """Return a concise perceptual quality verdict from VMAF/SSIM/PSNR metrics."""
     if vmaf is not None:
@@ -441,7 +442,7 @@ def quality_verdict_label(
     return "N/A"
 
 
-def _format_psnr_val(val: Optional[float]) -> str:
+def _format_psnr_val(val: float | None) -> str:
     if val is None:
         return "N/A"
     if math.isinf(val):
@@ -456,8 +457,8 @@ def render_compare_png(
     metrics: dict[str, Any],
     src_name: str = "Source",
     enc_name: str = "Encoded",
-    src_meta: Optional[dict[str, Any]] = None,
-    enc_meta: Optional[dict[str, Any]] = None,
+    src_meta: dict[str, Any] | None = None,
+    enc_meta: dict[str, Any] | None = None,
     crop_size: tuple[int, int] = (320, 180),
     zoom_factor: int = 2,
 ) -> str:
@@ -488,8 +489,8 @@ def render_compare_png(
             (valid_pairs[0], "upper_left"),
         ]
 
-    nearest_resample = getattr(getattr(Image, "Resampling", Image), "NEAREST")
-    bicubic_resample = getattr(getattr(Image, "Resampling", Image), "BICUBIC")
+    nearest_resample = getattr(Image, "Resampling", Image).NEAREST
+    bicubic_resample = getattr(Image, "Resampling", Image).BICUBIC
 
     zoom = max(1, min(4, int(zoom_factor or 2)))
     base_cw = max(80, int(crop_size[0]))
@@ -673,7 +674,7 @@ def render_compare_png(
                 pass
 
 
-def _mean_finite(vals: list[float]) -> Optional[float]:
+def _mean_finite(vals: list[float]) -> float | None:
     if not vals:
         return None
     if any(math.isinf(v) for v in vals):
@@ -687,10 +688,10 @@ async def run_quality_comparison(
     enc_path: str,
     work_dir: str,
     *,
-    src_name: Optional[str] = None,
-    enc_name: Optional[str] = None,
+    src_name: str | None = None,
+    enc_name: str | None = None,
     clip_seconds: float = DEFAULT_CLIP_SECONDS,
-    on_status: Optional[Callable[[str], Any]] = None,
+    on_status: Callable[[str], Any] | None = None,
     timeout_per_clip: float = 180.0,
 ) -> dict[str, Any]:
     """Run 3x 4s objective comparison (SSIM/PSNR/+libvmaf) and render 2x2 1:1 crop PNG.
@@ -724,7 +725,7 @@ async def run_quality_comparison(
 
         from bot.utils.video_filters import build_hdr_tonemap_filter, is_hdr_profile
 
-        src_frame_vf: Optional[str] = None
+        src_frame_vf: str | None = None
         if is_hdr_profile(src_meta) and not is_hdr_profile(enc_meta):
             src_frame_vf = build_hdr_tonemap_filter("hable", src_profile=src_meta)
 

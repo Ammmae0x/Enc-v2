@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import re
 import shlex
 import threading
 import time
-from typing import Any, Optional
+from typing import Any
 
 from bot import ffmpeg_file
 from bot.config import _bot, conf
@@ -107,7 +106,7 @@ def summarize_preset_command(cmd: str) -> str:
     return f"{exe} ({len(tokens)} args)"
 
 
-def _read_raw_store(path: Optional[str] = None) -> tuple[dict[str, dict[str, Any]], set[str]]:
+def _read_raw_store(path: str | None = None) -> tuple[dict[str, dict[str, Any]], set[str]]:
     store_path = PRESETS_FILE if path is None else path
     custom: dict[str, dict[str, Any]] = {}
     deleted_builtins: set[str] = set()
@@ -150,7 +149,7 @@ def _read_raw_store(path: Optional[str] = None) -> tuple[dict[str, dict[str, Any
 def _write_raw_store(
     custom: dict[str, dict[str, Any]],
     deleted_builtins: set[str],
-    path: Optional[str] = None,
+    path: str | None = None,
     *,
     mirror: bool = True,
 ) -> None:
@@ -170,7 +169,7 @@ def _write_raw_store(
             pass
 
 
-def load_presets(path: Optional[str] = None) -> dict[str, dict[str, Any]]:
+def load_presets(path: str | None = None) -> dict[str, dict[str, Any]]:
     """Return merged dict `{name: {name, command, description, builtin, custom, summary}}`."""
     store_path = PRESETS_FILE if path is None else path
     with _presets_lock:
@@ -205,7 +204,7 @@ def load_presets(path: Optional[str] = None) -> dict[str, dict[str, Any]]:
     return dict(sorted(merged.items(), key=lambda kv: kv[0]))
 
 
-def get_preset(name: Any, path: Optional[str] = None) -> Optional[dict[str, Any]]:
+def get_preset(name: Any, path: str | None = None) -> dict[str, Any] | None:
     try:
         key = normalize_preset_name(name)
     except ValueError:
@@ -218,7 +217,7 @@ def save_preset(
     command: str,
     *,
     description: str = "",
-    path: Optional[str] = None,
+    path: str | None = None,
 ) -> dict[str, Any]:
     from bot.workers.encoders.encode import sanitize_ffmpeg_template
 
@@ -249,7 +248,7 @@ def save_preset(
     }
 
 
-def delete_preset(name: Any, path: Optional[str] = None) -> bool:
+def delete_preset(name: Any, path: str | None = None) -> bool:
     store_path = PRESETS_FILE if path is None else path
     key = normalize_preset_name(name)
     with _presets_lock:
@@ -276,7 +275,7 @@ def get_active_ffmpeg_command() -> str:
     return str(getattr(conf, "FFMPEG", "") or "").strip()
 
 
-async def activate_preset(name: Any, path: Optional[str] = None) -> dict[str, Any]:
+async def activate_preset(name: Any, path: str | None = None) -> dict[str, Any]:
     """Activate preset `name` into `ffmpeg.txt` + persistent DB."""
     from bot.utils.bot_utils import encode_job as ejob
     from bot.utils.db_utils import save2db2
@@ -291,7 +290,7 @@ async def activate_preset(name: Any, path: Optional[str] = None) -> dict[str, An
     return entry
 
 
-def resolve_job_preset_command(queue_id: Any, path: Optional[str] = None) -> tuple[Optional[str], Optional[str]]:
+def resolve_job_preset_command(queue_id: Any, path: str | None = None) -> tuple[str | None, str | None]:
     """Return `(preset_name, command)` when `queue_id` specifies a per-job `-pre` override."""
     if queue_id is None:
         return None, None
@@ -313,9 +312,9 @@ def resolve_job_preset_command(queue_id: Any, path: Optional[str] = None) -> tup
 def resolve_night_preset_override(
     *,
     has_explicit_or_autorule_preset: bool = False,
-    now: Optional[Any] = None,
-    path: Optional[str] = None,
-) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    now: Any | None = None,
+    path: str | None = None,
+) -> tuple[str | None, str | None, str | None]:
     """Return `(preset_name, command, window_spec)` when inside configured `night_window` (#8).
 
     Respects explicit per-job `-pre` or autorule preset overrides (`has_explicit_or_autorule_preset=True`).
@@ -334,8 +333,13 @@ def resolve_night_preset_override(
     ).strip() or "01:00-08:00"
     try:
         from datetime import datetime
+
         from bot.utils.time_utils import get_display_tz
-        from bot.workers.auto.schedule import format_window_hm, is_within_window, parse_window_spec
+        from bot.workers.auto.schedule import (
+            format_window_hm,
+            is_within_window,
+            parse_window_spec,
+        )
 
         start_hm, end_hm = parse_window_spec(win_spec)
         tz = get_display_tz()
@@ -354,10 +358,10 @@ def resolve_night_preset_override(
 
 def build_presets_view(
     *,
-    selected: Optional[str] = None,
-    note: Optional[str] = None,
-    active_command: Optional[str] = None,
-    path: Optional[str] = None,
+    selected: str | None = None,
+    note: str | None = None,
+    active_command: str | None = None,
+    path: str | None = None,
 ) -> tuple[str, list[list[Any]]]:
     """Build Telegram HTML panel + inline keyboard for `/preset`."""
     presets = load_presets(path=path)
@@ -444,8 +448,12 @@ async def validate_ffmpeg_template(
     Returns `(ok, elapsed_seconds, summary_or_error)`.
     """
     import tempfile
+
     from bot.utils.sample_utils import run_subprocess_exec
-    from bot.workers.encoders.encode import _find_ffmpeg_token_index, sanitize_ffmpeg_template
+    from bot.workers.encoders.encode import (
+        _find_ffmpeg_token_index,
+        sanitize_ffmpeg_template,
+    )
 
     raw = sanitize_ffmpeg_template(cmd_str)
     if not raw:
@@ -497,7 +505,7 @@ async def validate_ffmpeg_template(
         ]
         try:
             g_rc, _, g_err = await run_subprocess_exec(gen_argv, timeout=min(8.0, timeout_s))
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return False, round(time.monotonic() - t0, 2), "Synthetic test-input generation timed out."
         if g_rc != 0 or not os.path.isfile(test_in):
             return False, round(time.monotonic() - t0, 2), f"Synthetic test-input generation failed: {g_err.strip()[:220]}"
@@ -535,7 +543,7 @@ async def validate_ffmpeg_template(
         t_run = time.monotonic()
         try:
             rc, _, err_txt = await run_subprocess_exec(replaced, timeout=timeout_s)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             elapsed = round(time.monotonic() - t_run, 2)
             return False, elapsed, f"Dry-run timed out after {elapsed:.1f}s (template too slow or hung)."
         elapsed = round(time.monotonic() - t_run, 2)

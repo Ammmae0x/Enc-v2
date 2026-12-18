@@ -1,9 +1,9 @@
 import asyncio
 import os
-from typing import List, Optional, Tuple
 
 try:
-    from wzgram.types import InputMediaPhoto, ReplyParameters as _ReplyParameters
+    from wzgram.types import InputMediaPhoto
+    from wzgram.types import ReplyParameters as _ReplyParameters
 except ImportError:
     from pyrogram.types import InputMediaPhoto
     try:
@@ -19,13 +19,13 @@ from bot.utils.ui_utils import clamp_telegram_caption
 
 async def upload_screenshot_gallery(
     chat_id: int,
-    screenshot_items: List[Tuple[float, str]],
-    reply_to_message_id: Optional[int] = None,
-    title: Optional[str] = None,
+    screenshot_items: list[tuple[float, str]],
+    reply_to_message_id: int | None = None,
+    title: str | None = None,
     max_retries: int = 3,
-    screenshot_dir: Optional[str] = None,
+    screenshot_dir: str | None = None,
     has_spoiler: bool = False,
-) -> Optional[List]:
+) -> list | None:
     """
     Upload 10 video screenshots as a single Telegram media group (album)
     using Pyrogram / wzgram, coordinated FloodWait retries via tg_gate, and failure isolation.

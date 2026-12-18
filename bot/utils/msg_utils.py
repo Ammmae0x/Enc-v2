@@ -1,7 +1,7 @@
 import asyncio
 import os
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 import pyrogram
 
@@ -17,6 +17,7 @@ from .log_utils import log, logger
 from .os_utils import s_remove
 from .tg_gate import _extract_inner_message, _is_callback_query, tg_gate
 from .ui_utils import MAX_COPY_TEXT_LEN, ui_button
+
 
 def _to_valid_id(val):
     """
@@ -223,7 +224,7 @@ def _extract_button_style_extra(layers: list[Any], raw_objs: tuple[Any, ...] = (
     return extra
 
 
-def _extract_button_payload(btn: Any) -> tuple[Optional[str], Optional[str], Any, dict]:
+def _extract_button_payload(btn: Any) -> tuple[str | None, str | None, Any, dict]:
     """
     Extract (text, action_kind, action_value, extra) from any supported button object.
     Handles:
@@ -341,7 +342,7 @@ def _extract_button_payload(btn: Any) -> tuple[Optional[str], Optional[str], Any
     return text, "callback", raw_data, style_extra
 
 
-def _resolve_pyro_button_style_value(style: Optional[str]) -> Any:
+def _resolve_pyro_button_style_value(style: str | None) -> Any:
     if not style:
         return None
     norm = str(style).strip().lower()
@@ -593,7 +594,6 @@ async def clean_old_message(e, pyro=None, *, answer: bool = True):
             pass
 
     track_background_task(_async_delete(), name="clean_old_message")
-    return
 
 
 
@@ -650,7 +650,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                     return True
         return False
 
-    def _stage_file_stat(stage_p: Optional[str]) -> tuple[int, int]:
+    def _stage_file_stat(stage_p: str | None) -> tuple[int, int]:
         if not stage_p:
             return -1, -1
         for cand in (f"{stage_p}.temp", stage_p):
@@ -669,7 +669,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
         except (TypeError, ValueError):
             return 0
 
-    def _dl_heartbeat_snapshot(qid, stage_p: Optional[str]) -> float:
+    def _dl_heartbeat_snapshot(qid, stage_p: str | None) -> float:
         hb_fn = getattr(dl_helpers, "get_download_heartbeat", None)
         if callable(hb_fn):
             try:
@@ -771,7 +771,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
 
                 try:
                     await asyncio.wait_for(asyncio.shield(in_flight_task), timeout=15.0)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue
                 except asyncio.CancelledError:
                     if in_flight_task.cancelled():
@@ -857,7 +857,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                 false_prog += "."
                 try:
                     await asyncio.wait_for(asyncio.shield(cache_task), timeout=15.0)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue
                 except asyncio.CancelledError:
                     if cache_task.cancelled():
@@ -994,7 +994,7 @@ async def edit_message(message, text: str, buttons=None, **kwargs):
         return None
 
 
-def _coerce_telethon_icon_id(icon_val: Any) -> Optional[int]:
+def _coerce_telethon_icon_id(icon_val: Any) -> int | None:
     if icon_val is None or isinstance(icon_val, bool):
         return None
     try:
@@ -1081,9 +1081,9 @@ async def edit_progress_message(
     text: str,
     reply_markup: Any = None,
     max_wait: float = 1.0,
-    priority: Optional[int] = None,
-    parse_mode: Optional[str] = None,
-    disable_preview: Optional[bool] = None,
+    priority: int | None = None,
+    parse_mode: str | None = None,
+    disable_preview: bool | None = None,
 ) -> Any:
     """Safely edit a download/upload progress message across Telethon and Pyrogram."""
     if not message:

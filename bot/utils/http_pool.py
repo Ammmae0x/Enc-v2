@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Optional
 
 import aiohttp
 
 _DEFAULT_TIMEOUT = aiohttp.ClientTimeout(total=60, connect=15, sock_read=30)
-_session: Optional[aiohttp.ClientSession] = None
-_session_loop: Optional[asyncio.AbstractEventLoop] = None
+_session: aiohttp.ClientSession | None = None
+_session_loop: asyncio.AbstractEventLoop | None = None
 
 
 async def get_http_session() -> aiohttp.ClientSession:

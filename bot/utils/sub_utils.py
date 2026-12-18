@@ -9,16 +9,17 @@ soft subtitle maps (`-map 0:s`).
 from __future__ import annotations
 
 import asyncio
-from collections import OrderedDict
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import re
 import shlex
 import shutil
 import time
 import uuid
-from typing import Any, Callable, Optional
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 from bot import LOGS
 from bot.utils.bot_utils import hbs
@@ -56,7 +57,7 @@ _LANG_CANONICAL: dict[str, str] = {
 }
 
 
-def _canon_lang(code: Optional[str]) -> str:
+def _canon_lang(code: str | None) -> str:
     low = str(code or "").strip().lower()
     if not low:
         return ""
@@ -69,7 +70,7 @@ def _canon_lang(code: Optional[str]) -> str:
 def _stage_utf8_subtitle_file(src_path: str, dst_path: str) -> None:
     """Copy `src_path` to `dst_path`, normalizing non-UTF-8 encodings (UTF-16, CP1256, etc.) to UTF-8."""
     raw = Path(src_path).read_bytes()
-    decoded: Optional[str] = None
+    decoded: str | None = None
 
     if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
         try:
@@ -135,7 +136,7 @@ def _stage_utf8_subtitle_file(src_path: str, dst_path: str) -> None:
         fh.write(decoded)
 
 
-def is_external_subtitle_file(filename: Optional[str]) -> bool:
+def is_external_subtitle_file(filename: str | None) -> bool:
     ext = Path(str(filename or "")).suffix.lower()
     return ext in EXTERNAL_SUB_EXTS
 
@@ -163,7 +164,7 @@ def escape_ffmpeg_sub_path(path: str) -> str:
     return p
 
 
-def classify_subtitle_codec(codec_name: Optional[str]) -> str:
+def classify_subtitle_codec(codec_name: str | None) -> str:
     """Return `'text'`, `'bitmap'`, or `'unknown'` for an ffprobe subtitle `codec_name`."""
     low = str(codec_name or "").strip().lower()
     if low in BITMAP_SUB_CODECS or "pgs" in low or "dvd_sub" in low or "dvb_sub" in low:
@@ -194,8 +195,8 @@ def _normalize_sub_entry(st: dict[str, Any], rel_idx: int) -> dict[str, Any]:
 
 def select_subtitle_stream(
     subtitle_streams: list[dict[str, Any]],
-    selector: Optional[str] = None,
-) -> Optional[dict[str, Any]]:
+    selector: str | None = None,
+) -> dict[str, Any] | None:
     """Select an embedded subtitle track by 0-based index, absolute stream index, language, or title."""
     if not subtitle_streams:
         return None
@@ -283,7 +284,7 @@ async def _run_subprocess_in_cwd(
     )
     try:
         out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except (asyncio.TimeoutError, asyncio.CancelledError):
+    except (TimeoutError, asyncio.CancelledError):
         _kill_proc_tree(proc)
         await proc.wait()
         raise
@@ -340,7 +341,7 @@ async def extract_subtitle_and_fonts(
     work_dir: str,
     *,
     timeout: float = 120.0,
-) -> tuple[Optional[str], str]:
+) -> tuple[str | None, str]:
     """Extract selected subtitle track + MKV font attachments into `work_dir`.
 
     Returns `(extracted_sub_path_or_None_for_bitmap, fonts_dir)`.
@@ -416,7 +417,7 @@ async def extract_subtitle_and_fonts(
     return sub_out, fonts_dir
 
 
-def _parse_abs_stream_idx(spec: str) -> Optional[int]:
+def _parse_abs_stream_idx(spec: str) -> int | None:
     m = re.fullmatch(r"0:(\d+)\??", str(spec or "").strip().lower())
     return int(m.group(1)) if m else None
 
@@ -424,7 +425,7 @@ def _parse_abs_stream_idx(spec: str) -> Optional[int]:
 def strip_subtitle_maps_and_codecs(
     tokens: list[str],
     *,
-    subtitle_stream_indices: Optional[Any] = None,
+    subtitle_stream_indices: Any | None = None,
 ) -> list[str]:
     """Remove redundant `-map 0:s*` / `-map 0:<sub_idx>` and `-c:s`/`-codec:s`/`-scodec` tokens."""
     from bot.workers.encoders.encode import _find_ffmpeg_output_pos
@@ -490,7 +491,7 @@ def strip_subtitle_maps_and_codecs(
     return cleaned
 
 
-def build_text_sub_filter(sub_path: str, fonts_dir: Optional[str] = None) -> str:
+def build_text_sub_filter(sub_path: str, fonts_dir: str | None = None) -> str:
     """Build `subtitles=<escaped_path>:fontsdir=<escaped_fonts_dir>` filter expression."""
     esc_sub = escape_ffmpeg_sub_path(sub_path)
     if fonts_dir:
@@ -503,8 +504,8 @@ def _inject_bitmap_sub_overlay(
     tokens: list[str],
     sub_rel_idx: int,
     *,
-    video_stream_indices: Optional[Any] = None,
-) -> Optional[list[str]]:
+    video_stream_indices: Any | None = None,
+) -> list[str] | None:
     """Inject PGS/DVD bitmap subtitle `overlay` into `-filter_complex` and rewire video map."""
     from bot.workers.encoders.encode import _find_ffmpeg_output_pos
 
@@ -516,8 +517,8 @@ def _inject_bitmap_sub_overlay(
             pass
 
     out_cmd = list(tokens)
-    vf_idx: Optional[int] = None
-    fc_idx: Optional[int] = None
+    vf_idx: int | None = None
+    fc_idx: int | None = None
     for idx, tok in enumerate(out_cmd):
         low = tok.lower()
         if low in ("-vf", "-filter:v") and idx + 1 < len(out_cmd):
@@ -607,18 +608,22 @@ def _inject_bitmap_sub_overlay(
 def inject_hardsub_into_ffmpeg_cmd(
     cmd: Any,
     *,
-    sub_path: Optional[str] = None,
-    fonts_dir: Optional[str] = None,
-    bitmap_sub_rel_idx: Optional[int] = None,
-    video_stream_indices: Optional[Any] = None,
-    subtitle_stream_indices: Optional[Any] = None,
-) -> tuple[Any, Optional[str]]:
+    sub_path: str | None = None,
+    fonts_dir: str | None = None,
+    bitmap_sub_rel_idx: int | None = None,
+    video_stream_indices: Any | None = None,
+    subtitle_stream_indices: Any | None = None,
+) -> tuple[Any, str | None]:
     """Inject text `subtitles=...:fontsdir=...` or bitmap `overlay` burn-in and strip `-map 0:s`."""
     if not cmd or (not sub_path and bitmap_sub_rel_idx is None):
         return cmd, None
 
     from bot.utils.video_filters import _detect_cmd_video_target
-    from bot.workers.encoders.encode import _cmd_tokens, _find_ffmpeg_token_index, _has_unquoted_shell_ops
+    from bot.workers.encoders.encode import (
+        _cmd_tokens,
+        _find_ffmpeg_token_index,
+        _has_unquoted_shell_ops,
+    )
 
     is_list = isinstance(cmd, (list, tuple))
     if not is_list and _has_unquoted_shell_ops(str(cmd)):
@@ -663,13 +668,13 @@ def inject_hardsub_into_ffmpeg_cmd(
 
 @dataclass
 class HardsubOptions:
-    selector: Optional[str] = None
+    selector: str | None = None
     crf: int = 23
     preset: str = "veryfast"
     codec: str = "libx264"
 
 
-def parse_hardsub_args(args: Optional[str]) -> tuple[HardsubOptions, list[str]]:
+def parse_hardsub_args(args: str | None) -> tuple[HardsubOptions, list[str]]:
     """Parse `/hardsub [idx|lang] [-q <crf>] [-pre <preset>] [-c libx264|libx265] [url]`."""
     opts = HardsubOptions()
     positionals: list[str] = []
@@ -729,7 +734,7 @@ _MP4_SAFE_AUDIO_CODECS = frozenset({"aac", "mp3", "ac3", "eac3", "alac", "mp2"})
 def choose_hardsub_output_ext(
     src_name: str,
     video_codec: str,
-    audio_streams: Optional[list[dict[str, Any]]] = None,
+    audio_streams: list[dict[str, Any]] | None = None,
 ) -> str:
     """Choose safe container extension for `-c:a copy` hardsub output (never muxes Opus/FLAC/DTS into MP4)."""
     if str(video_codec or "").strip().lower() != "libx264":
@@ -747,11 +752,11 @@ def choose_hardsub_output_ext(
 async def run_standalone_hardsub(
     video_path: str,
     work_dir: str,
-    opts: Optional[HardsubOptions] = None,
+    opts: HardsubOptions | None = None,
     *,
-    external_sub_path: Optional[str] = None,
-    output_name: Optional[str] = None,
-    on_status: Optional[Callable[[str], Any]] = None,
+    external_sub_path: str | None = None,
+    output_name: str | None = None,
+    on_status: Callable[[str], Any] | None = None,
     timeout: float = 3600.0,
 ) -> tuple[str, dict[str, Any]]:
     """Burn embedded or external subtitles into `video_path` inside `work_dir` with full temp cleanup."""
@@ -767,8 +772,8 @@ async def run_standalone_hardsub(
     try:
         os.makedirs(sub_tmp, exist_ok=True)
         fonts_dir = os.path.join(sub_tmp, "fonts")
-        sub_path: Optional[str] = None
-        bitmap_idx: Optional[int] = None
+        sub_path: str | None = None
+        bitmap_idx: int | None = None
         sub_meta: dict[str, Any] = {}
 
         meta: dict[str, Any] = {}
@@ -909,7 +914,7 @@ def format_hardsub_caption_html(
     )
 
 
-_PENDING_EXTERNAL_SUBS: "OrderedDict[tuple[Any, Any], dict[str, Any]]" = OrderedDict()
+_PENDING_EXTERNAL_SUBS: OrderedDict[tuple[Any, Any], dict[str, Any]] = OrderedDict()
 _PENDING_SUB_CAP = 16
 _PENDING_SUB_TTL = 900.0
 
@@ -942,7 +947,7 @@ def set_pending_hardsub_file(
     sub_path: str,
     *,
     display_name: str = "",
-    owned_dir: Optional[str] = None,
+    owned_dir: str | None = None,
 ) -> None:
     """Stage an external `.srt`/`.ass` subtitle for the user's next `/hardsub` video reply."""
     _prune_pending_hardsub_files()
@@ -959,7 +964,7 @@ def set_pending_hardsub_file(
     _PENDING_EXTERNAL_SUBS.move_to_end(key)
 
 
-def pop_pending_hardsub_file(user_id: Any, chat_id: Any) -> Optional[dict[str, Any]]:
+def pop_pending_hardsub_file(user_id: Any, chat_id: Any) -> dict[str, Any] | None:
     """Pop unexpired staged external subtitle file for `(user_id, chat_id)`, or None."""
     _prune_pending_hardsub_files()
     ent = _PENDING_EXTERNAL_SUBS.pop((user_id, chat_id), None)

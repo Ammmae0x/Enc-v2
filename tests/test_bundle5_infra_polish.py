@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -14,7 +14,6 @@ import pytest
 from aiohttp import web
 
 from bot.config import _bot, conf
-
 
 # ======================================================================
 # F42: Container/Railway detection & graceful /nuke termination
@@ -153,7 +152,7 @@ async def test_f50_queue_previews_filter_and_tag_stage3_in_flight(monkeypatch):
         get_cached_me=AsyncMock(return_value=SimpleNamespace(username="bot")),
     ))
     monkeypatch.setattr(status_mod.tg_gate, "get_cached_me", AsyncMock(return_value=SimpleNamespace(username="bot")))
-    monkeypatch.setattr("bot.workers.encoders.encode.get_all_active_encoders", lambda: [])
+    monkeypatch.setattr("bot.workers.encoders.encode.get_all_active_encoders", list)
 
     totals = queue_utils.estimate_queue_totals(_bot.queue)
     assert totals["job_count"] == 2
@@ -227,7 +226,11 @@ async def test_f52_ensure_disk_headroom_disabled_when_min_free_zero(monkeypatch)
 @pytest.mark.asyncio
 async def test_f53_cancel_all_skips_stale_checkpoints_while_shutdown_preserves(tmp_path, monkeypatch):
     from bot.utils import journal_utils
-    from bot.workers.auto.pipeline import PipelineShuttingDownError, UploadJobContext, UploadPipelineManager
+    from bot.workers.auto.pipeline import (
+        PipelineShuttingDownError,
+        UploadJobContext,
+        UploadPipelineManager,
+    )
 
     out_file = tmp_path / "ep_out.mkv"
     out_file.write_bytes(b"encoded-bytes")
@@ -399,7 +402,7 @@ async def test_f63_disk_critical_gb_scales_above_1gb_and_eresume_window_guard(mo
 
     # 2. Closed /window confirmation & override flow on eresume
     _bot.encode_window = {"start": "02:00", "end": "04:00", "active": False}
-    assert schedule.is_encode_window_closed(now=datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)) is True
+    assert schedule.is_encode_window_closed(now=datetime(2026, 1, 1, 12, 0, tzinfo=UTC)) is True
 
     enc2 = Encoder("f63_win_enc")
     enc2.process = MagicMock(pid=4243, returncode=None)
@@ -505,9 +508,13 @@ def test_f64_checkpoint_reuses_downloaded_dl_across_pass_mismatch_and_strips_sta
 
 def test_f65_normalize_queue_meta_dict_and_restore_wiring(tmp_path, monkeypatch):
     import pickle
+
     from bot.startup import before
     from bot.utils import local_db_utils
-    from bot.utils.persistence_compat import _normalize_qid_key, normalize_queue_meta_dict
+    from bot.utils.persistence_compat import (
+        _normalize_qid_key,
+        normalize_queue_meta_dict,
+    )
 
     raw_meta = {
         "-1001 10": {"norm": True, "hardsub": "ar"},

@@ -3,7 +3,7 @@ import inspect
 import time
 import uuid
 from collections import OrderedDict
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from bot import LOGS
 
@@ -14,12 +14,12 @@ SAFE_CALLBACK_BYTES = 48
 _BOOT_EPOCH: str = format(int(time.time()) % 0x10000, "x")
 
 # In-memory registries for mapping compact tokens to full job IDs / descriptors
-_token_to_job: Dict[str, str] = {}
-_job_to_token: Dict[str, str] = {}
+_token_to_job: dict[str, str] = {}
+_job_to_token: dict[str, str] = {}
 _token_counter: int = 0
 
 # Registry for overflow/oversized callback data to guarantee <= 64 bytes
-_overflow_table: Dict[str, str] = {}
+_overflow_table: dict[str, str] = {}
 _overflow_counter: int = 0
 
 
@@ -54,7 +54,7 @@ def register_job_token(job_id: str) -> str:
     return token
 
 
-def resolve_job_token(token: str) -> Optional[str]:
+def resolve_job_token(token: str) -> str | None:
     """Resolve a compact token back to the full job identifier.
     
     If token is not found in registry but looks like a full job ID (e.g. contains ':'),
@@ -71,7 +71,7 @@ def resolve_job_token(token: str) -> Optional[str]:
     return None
 
 
-def make_callback_data(action: str, job_id: Optional[str] = None, extra: str = "") -> str:
+def make_callback_data(action: str, job_id: str | None = None, extra: str = "") -> str:
     """Create compact, safe callback data that strictly adheres to Telegram's 64-byte limit.
     
     Ensures length <= SAFE_CALLBACK_BYTES (48 bytes).
@@ -155,7 +155,7 @@ _CONFIRM_SEQ: int = 0
 _CONFIRM_DEFAULT_TTL_S: float = 60.0
 
 
-def _prune_expired_confirmations(now_mono: Optional[float] = None) -> None:
+def _prune_expired_confirmations(now_mono: float | None = None) -> None:
     cur = time.monotonic() if now_mono is None else now_mono
     expired = [k for k, v in _CONFIRMATIONS.items() if cur >= v.get("expires_at", 0.0)]
     for k in expired:
@@ -166,7 +166,7 @@ def create_confirmation_token(
     action: str,
     user_id: int,
     chat_id: Any = None,
-    payload: Optional[dict[str, Any]] = None,
+    payload: dict[str, Any] | None = None,
     *,
     on_confirm: Any = None,
     ttl: float = _CONFIRM_DEFAULT_TTL_S,
@@ -195,10 +195,10 @@ def create_confirmation_token(
 
 def pop_confirmation_token(
     token: str,
-    actor_user_id: Optional[int],
+    actor_user_id: int | None,
     *,
     peek: bool = False,
-) -> tuple[Optional[dict[str, Any]], str]:
+) -> tuple[dict[str, Any] | None, str]:
     """Validate requester lock and TTL on a pending confirmation token.
 
     Returns `(entry, status)` where status is one of:
@@ -256,7 +256,7 @@ def normalize_callback_data(raw_data: Any) -> str:
     return resolve_callback_data(raw_str).strip()
 
 
-def extract_callback_identity(query: Any) -> Tuple[Optional[Any], Optional[Any], Optional[Any], str]:
+def extract_callback_identity(query: Any) -> tuple[Any | None, Any | None, Any | None, str]:
     """
     Safely extract user_id, chat_id, message_id, and normalized_data from a CallbackQuery.
     Supports Pyrogram, wzgram, and Telethon without failing on partially hydrated (empty) messages.
@@ -382,9 +382,7 @@ async def safe_callback_answer(
     is_telethon = False
     if not (hasattr(query, "_mock_name") or hasattr(query, "_spec_class")):
         mod = getattr(getattr(query, "__class__", None), "__module__", "") or ""
-        if "telethon" in mod:
-            is_telethon = True
-        elif hasattr(query, "query") and hasattr(query, "sender_id"):
+        if "telethon" in mod or hasattr(query, "query") and hasattr(query, "sender_id"):
             is_telethon = True
 
     try:
@@ -412,7 +410,7 @@ async def safe_callback_answer(
 
 
 # Registry for navigation panel (/start -> ihelp/icommands/beck) ownership
-_nav_panel_owners: Dict[Tuple[Any, Any], Any] = {}
+_nav_panel_owners: dict[tuple[Any, Any], Any] = {}
 
 
 def register_nav_panel_owner(chat_id: Any, msg_id: Any, user_id: Any) -> None:
@@ -427,7 +425,7 @@ def register_nav_panel_owner(chat_id: Any, msg_id: Any, user_id: Any) -> None:
     _nav_panel_owners[(chat_id, msg_id)] = user_id
 
 
-def resolve_nav_panel_owner(query: Any, chat_id: Any = None, msg_id: Any = None) -> Optional[Any]:
+def resolve_nav_panel_owner(query: Any, chat_id: Any = None, msg_id: Any = None) -> Any | None:
     """Resolve the originating user of a navigation panel from cache or replied message metadata."""
     if chat_id is not None and msg_id is not None:
         cached = _nav_panel_owners.get((chat_id, msg_id))

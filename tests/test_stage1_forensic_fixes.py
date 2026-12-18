@@ -3,24 +3,30 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import ExitStack
 import json
 import os
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from PIL import Image
 import pytest
+from PIL import Image
 
 from bot import pyro
 from bot.config import _bot, conf
-from bot.utils import ani_utils, db_utils, local_db_utils, os_utils, sample_utils, sheet_utils
-from bot.utils.bot_utils import enc_canceller, encode_info as einfo
+from bot.utils import (
+    db_utils,
+    local_db_utils,
+    os_utils,
+    sample_utils,
+    sheet_utils,
+)
+from bot.utils.bot_utils import enc_canceller
 from bot.utils.tg_gate import TelegramMediaGate
 from bot.workers.auto import transcode
 from bot.workers.downloaders import dl_helpers
 from bot.workers.encoders.encode import Encoder, register_encoder, unregister_encoder
-from bot.workers.handlers import e_callbacks, queue as queue_handler, rebut
+from bot.workers.handlers import e_callbacks, rebut
 from bot.workers.uploaders import coordinator
 from bot.workers.uploaders.turbo import TurboUploadResult
 

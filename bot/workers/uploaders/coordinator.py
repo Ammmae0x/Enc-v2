@@ -18,8 +18,9 @@ import inspect
 import os
 import re
 import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping, Optional, Set
+from typing import Any
 
 from bot import LOGS, pyro_errors
 from bot.config import _bot, conf
@@ -41,18 +42,18 @@ class UploadResult:
     messages: list[Any] = field(default_factory=list)
     part_count: int = 1
     # Turbo
-    video_id: Optional[str] = None
-    slug: Optional[str] = None
-    turbo_title: Optional[str] = None
+    video_id: str | None = None
+    slug: str | None = None
+    turbo_title: str | None = None
     # Errors & Diagnostics
-    error: Optional[str] = None
+    error: str | None = None
     retryable: bool = False
 
 
 @dataclass
 class UploadStageResult:
-    telegram: Optional[UploadResult] = None
-    turbo: Optional[UploadResult] = None
+    telegram: UploadResult | None = None
+    turbo: UploadResult | None = None
 
     @property
     def overall_success(self) -> bool:
@@ -108,15 +109,15 @@ async def upload_to_all(
     sender_id: int,
     _id: str,
     # Common metadata
-    title: Optional[str] = None,
-    has_spoiler: Optional[bool] = None,
-    skip_targets: Optional[Set[str]] = None,
-    on_target_done: Optional[Callable[[str, UploadResult], Any]] = None,
-    targets: Optional[list[str] | tuple[str, ...]] = None,
-    caption_template: Optional[str] = None,
-    caption_context: Optional[Mapping[str, Any]] = None,
-    caption_parse_mode: Optional[Any] = None,
-    cancel_token: Optional[str] = None,
+    title: str | None = None,
+    has_spoiler: bool | None = None,
+    skip_targets: set[str] | None = None,
+    on_target_done: Callable[[str, UploadResult], Any] | None = None,
+    targets: list[str] | tuple[str, ...] | None = None,
+    caption_template: str | None = None,
+    caption_context: Mapping[str, Any] | None = None,
+    caption_parse_mode: Any | None = None,
+    cancel_token: str | None = None,
 ) -> UploadStageResult:
     """
     Upload the validated final local output to all configured destinations directly.
@@ -126,7 +127,7 @@ async def upload_to_all(
     skip_set = {str(t).lower() for t in (skip_targets or ())}
     eff_cancel_id = cancel_token or _id
 
-    async def _notify_done(dest: str, res: Optional[UploadResult]):
+    async def _notify_done(dest: str, res: UploadResult | None):
         if on_target_done is None or res is None or not res.success:
             return
         try:
@@ -276,10 +277,10 @@ async def _upload_telegram(
     message: Any,
     sender_id: int,
     _id: str,
-    has_spoiler: Optional[bool] = None,
-    caption_template: Optional[str] = None,
-    caption_context: Optional[Mapping[str, Any]] = None,
-    caption_parse_mode: Optional[Any] = None,
+    has_spoiler: bool | None = None,
+    caption_template: str | None = None,
+    caption_context: Mapping[str, Any] | None = None,
+    caption_parse_mode: Any | None = None,
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
     split_dir = None
@@ -422,7 +423,7 @@ async def _upload_telegram(
 
 async def _upload_turbo(
     filepath: str,
-    title: Optional[str],
+    title: str | None,
     _id: str,
 ) -> UploadResult:
     """Perform direct multipart Web Upload to TurboViPlay."""

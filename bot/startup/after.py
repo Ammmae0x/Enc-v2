@@ -7,9 +7,11 @@ from bot import LOGS, pyro, queue_lock, tele
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji, enmoji2
 from bot.fun.quips import enquip, enquip2
-from bot.utils.bot_utils import cancel_background_tasks, encode_job as ejob, track_background_task
+from bot.utils.bot_utils import cancel_background_tasks, track_background_task
+from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.log_utils import logger
 from bot.utils.rss_utils import scheduler
+from bot.utils.tg_gate import tg_gate
 from bot.workers.auto.schedule import (
     init_daily_digest_on_startup,
     init_encode_window_on_startup,
@@ -20,7 +22,6 @@ from bot.workers.auto.transcode import thing
 from bot.workers.downloaders.dl_helpers import cancel_prefetch
 from bot.workers.encoders.encode import kill_all_active_encoders
 
-from bot.utils.tg_gate import tg_gate
 from .before import entime, version_file
 
 _terminating = False
@@ -138,6 +139,9 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
         return
     _terminating = True
     _bot.shutting_down = True
+    from bot.workers.auto import maintenance
+
+    maintenance.stop()
 
     try:
         from bot.workers.auto.pipeline import upload_pipeline
@@ -213,6 +217,12 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
         except Exception as exc:
             LOGS.warning(f"[shutdown] Error draining background tasks: {exc}")
     finally:
+        from bot.utils.local_db_utils import close_local_db
+
+        try:
+            await asyncio.to_thread(close_local_db)
+        except (Exception,asyncio.CancelledError) as exc:
+            LOGS.warning("Could not close local state: %s",exc)
         # Phase 4: send goodbye before stopping the clients and pool.
         async def _send_goodbye():
             dead_msg = f"**I'm {enquip2()} {enmoji2()}**"
@@ -405,6 +415,9 @@ async def on_startup():
     try:
         from bot.workers.handlers.e_callbacks import log_callback_registry
         log_callback_registry()
+        from bot.utils.download_utils import startup_downloads
+
+        await startup_downloads()
         scheduler.start()
         try:
             from bot.workers.handlers.settings import init_settings_on_startup
@@ -423,9 +436,12 @@ async def on_startup():
             LOGS.warning("Could not load quarantine: %s", error)
         init_encode_window_on_startup()
         init_daily_digest_on_startup()
+        from bot.workers.auto import maintenance
+
+        maintenance.configure(scheduler)
         track_background_task(autostat(), name="autostat")
         loop = asyncio.get_running_loop()
-        for signame in {"SIGINT", "SIGTERM", "SIGABRT"}:
+        for signame in ("SIGINT", "SIGTERM", "SIGABRT"):
             try:
                 sig = getattr(signal, signame, None)
                 if sig is not None:

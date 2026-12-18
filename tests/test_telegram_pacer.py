@@ -5,8 +5,9 @@ adaptive FloodWait backoff, priority handling, and media plane isolation.
 
 import asyncio
 import time
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from bot.utils.tg_gate import (
     PRIORITY_HIGH,

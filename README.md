@@ -15,7 +15,7 @@ A Telegram bot for automated video encoding with multi-destination upload suppor
 - Large-queue power controls (600+ items): O(1) `file_unique_id` duplicate detection with Force Enqueue, priority lanes (`-pri high|low`), `/sortq series`, `/qfilter`, `/qbulk`, 1-step `/qundo`, portable UTF-8 JSON `/qexport` & `/qimport [merge|replace]`, `/cancel`/`/skip` Stage 2 control, per-codec EWMA ETA, `/settings` v2 (`⚡ Perf` tab + `export`/`import`), **Quiet Mode** (`/quiet` 60s pinned live dashboard + 25-job milestone & batch digests), scheduled Cairo `/digest`, persistent categorized `/failed` dead-letter queue, `/health` live telemetry card, and `DISK_MIN_FREE_GB` workspace guard + `/disk` cleanup panel
 - Tiered structured logging with 100-entry live error ring (`/logs -err`) and filtered file `/logs` (`-t`, `-e`, `-g`, `-s`)
 - AniList integration, RSS feed auto-processing, MediaInfo captioning, and custom pattern renaming
-- Persistent queue, filter, and encode ledger storage (MongoDB or local pickle fallback)
+- Persistent queue, filter, and encode ledger storage (MongoDB or local SQLite WAL)
 - Download support: direct links, Telegram files, torrents (aria2/qBittorrent)
 - Forward channel with live status updates
 - Stability features: process group isolation, bounded memory, 48-hour watchdog, and active-encode low-disk auto-pause
@@ -104,7 +104,28 @@ All configuration is handled via environment variables. For local/VPS deployment
 | `DATABASE_URL` | str | None | MongoDB connection URL (if not set, uses local file-based persistence) |
 | `DBNAME` | str | `ENC` | MongoDB database name |
 
-**Note:** MongoDB is optional. Without `DATABASE_URL`, the bot uses local pickle files (`.local_queue.pkl`, `.local_bqueue.pkl`, `.local_rssdb.pkl`, `.t_users.pkl`, `.crf.pkl`, `.encode_history.pkl`) for runtime persistence.
+Without `DATABASE_URL`, `python -m bot` opens `bot_state.sqlite3` in the working directory. Use a persistent, writable local volume with SQLite file locking. On Railway, files on the ephemeral filesystem can disappear during redeploys. With MongoDB configured, queue persistence continues to use MongoDB. The settings, quarantine and job journal files retain their existing formats.
+
+The first local startup imports each legacy store once in a single transaction. Supported inputs include `.local_queue.pkl`, `.local_bqueue.pkl`, `.local_qmeta.pkl`, `.local_rssdb.pkl`, `.t_users.pkl`, `.crf.pkl`, `.encode_history.pkl`, `.thumb_override.pkl` and corresponding `.pickle` files. Originals are left in place. An empty initialized queue stays empty. If migration fails, stop the bot, check free space and permissions, and repair the reported snapshot from a trusted backup before retrying.
+
+#### Recovery
+
+1. Stop the bot. Keep a copy of the database, any matching `-wal` and `-shm` files, original snapshots, configuration files and job journal together. Never discard a live WAL.
+2. To export current SQLite data for a legacy installation, use the configured bot environment and run `python -m scripts.export_local_state recovery --database bot_state.sqlite3` from the repository root. The destination must be new. Keep it private. The export includes hidden pickle files and stored FFmpeg text overrides.
+3. For rollback, copy the exported files into a clean, stopped legacy installation with its configuration. For a fresh SQLite import, use a clean working directory containing the verified snapshots and no previous database. Copy media and the journal separately if resuming work. Never import snapshots from untrusted sources.
+
+#### Maintenance and backups
+
+Use `/settings maintenance` or the Maintenance button. Profiles retain the first three preferences below. Use `/settings set KEY VALUE` or `/settings reset KEY` to change one preference.
+
+| Key | Default | Effect |
+|---|---|---|
+| `auto_backup_enabled` | off | Send scheduled gzip JSON backups to the first configured owner by DM |
+| `auto_backup_interval_hours` | 24 | Delivery interval from 6 to 168 hours |
+| `orphan_cleanup_interval_hours` | 6 | Scan every 1–72 hours, or set 0 to disable. Periodic cleanup skips directories and protects active and journaled paths. It uses a 24-hour minimum age for workspace files. |
+| `smart_frame_avoid_black` | on | In the Video tab, retry dark frames at +3 and +6 seconds within the extraction budget |
+
+Owners can use `/qexport dm` for a private snapshot or `/qexport` for ordinary JSON in the current chat. Start the bot privately first so it can send DMs. Reply to the document with `/qimport merge` or `/qimport replace`. Compressed and expanded inputs are each limited to 25 MiB. Portable backups include queue entries, metadata, batches, failed jobs, settings, presets, autorules and quarantine. Media files, credentials and the full SQLite database are separate.
 
 ### Encoding, Media Tools & Fallback
 
@@ -334,7 +355,7 @@ All commands accept `-h` / `--help` for built-in flag documentation, and the ful
 | `/qbulk` | `!qbulk` | Atomic bulk queue mutation (`top\|bottom\|del\|preset\|target\|pri <expr>`) with 10m `/qundo` |
 | `/qundo` | `!qundo` | Revert last `/qbulk` or `/qfilter` bulk change within 10 minutes |
 | `/qexport` | `!qexport` | Export versioned UTF-8 JSON backup (`queue`, `queue_meta`, `failed_jobs`, `presets`, `autorules`, `settings`) as Telegram document |
-| `/qimport` | `!qimport` | Restore replied `/qexport` JSON backup (`merge` default or `replace`, deduplicating by `queue_id` & `file_unique_id`) |
+| `/qimport` | `!qimport` | Restore replied `/qexport` JSON or gzip JSON backup (`merge` default or `replace`, deduplicating by `queue_id` & `file_unique_id`) |
 | `/batch` | `/gb` | View or trigger live preview for queued batches |
 | `/pause` | `/lock` | Pause/unpause bot encoding globally (`0` = indefinite, `off` = resume) |
 | `/cancel` | `/skip` | Cancel active Stage 2 FFmpeg encode or download without interrupting an active Stage 3 upload |
@@ -629,7 +650,7 @@ bash srun.sh # silent mode
 
 ### Queue not persisting
 - Set `DATABASE_URL` for MongoDB persistence
-- Without MongoDB, queue is lost on restart (local file fallback is write-only during runtime)
+- Without MongoDB, keep the working directory on persistent storage to retain SQLite state across redeployments.
 
 ### Railway deployment issues
 - **Build fails:** Check Dockerfile syntax, ensure all dependencies in requirements.txt

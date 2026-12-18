@@ -9,14 +9,13 @@ import uuid
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from bot import ffmpeg_file, pyro, queue_lock, tele
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
 from bot.utils.bot_utils import (
     atomic_write_text,
-    encode_job as ejob,
     get_filename,
     get_queue,
     hbs,
@@ -24,6 +23,7 @@ from bot.utils.bot_utils import (
     sync_to_async,
     video_mimetype,
 )
+from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.callback_protocol import extract_callback_identity, safe_callback_answer
 from bot.utils.db_utils import save2db, save2db2
 from bot.utils.history_utils import (
@@ -83,6 +83,8 @@ from bot.utils.sheet_utils import (
     parse_sheet_args,
     upload_contact_sheet,
 )
+from bot.utils.tg_gate import tg_gate
+from bot.utils.time_utils import get_display_tz
 from bot.utils.track_utils import (
     build_map_args_from_selection,
     build_remux_selected_argv,
@@ -95,9 +97,12 @@ from bot.utils.track_utils import (
     pop_track_session,
     set_pending_next_map,
 )
-from bot.utils.time_utils import get_display_tz
-from bot.utils.ui_utils import expandable_quote, html_escape, render_progress_bar, ui_button
-from bot.utils.tg_gate import tg_gate
+from bot.utils.ui_utils import (
+    expandable_quote,
+    html_escape,
+    render_progress_bar,
+    ui_button,
+)
 from bot.workers.auto.schedule import (
     configure_encode_window,
     disable_encode_window,
@@ -153,7 +158,7 @@ async def _acquire_media_source(
     client: Any,
     work_dir: str,
     status_msg: Any,
-) -> tuple[Optional[str], Optional[str], Any, Any]:
+) -> tuple[str | None, str | None, Any, Any]:
     """Resolve input media from URL, owner local path, or replied Telegram media/link.
 
     Returns `(source_path_or_url, display_name, downloader_instance_or_None, pyro_reply_target)`.
@@ -415,7 +420,7 @@ async def sample_cmd(event, args, client):
         await async_rmtree(work_dir)
 
 
-_ESTIMATOR_SESSIONS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_ESTIMATOR_SESSIONS: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _MAX_ESTIMATOR_SESSIONS = 32
 
 
@@ -1000,7 +1005,7 @@ async def _handle_tracks_rule_subcmd(event, tokens: list[str]) -> Any:
         )
 
     updated = dict(pol)
-    explicit_enabled: Optional[bool] = None
+    explicit_enabled: bool | None = None
     errors_list: list[str] = []
     for tok in tokens:
         low = tok.strip().lower()
@@ -1468,6 +1473,7 @@ async def _send_chart_photo(
 ) -> None:
     """Send a chart PNG with iterative FloodWait retry and topic/thread context preservation."""
     from pyrogram import errors as _pyro_errors
+
     from bot.utils.msg_utils import _extract_pyro_context_kwargs
     from bot.utils.tg_gate import normalize_parse_mode
 
@@ -2422,9 +2428,10 @@ async def _download_pyro_doc_to_path(
     client: Any,
     pyro_msg: Any,
     dst_path: str,
-) -> Optional[str]:
+) -> str | None:
     """Download a small Telegram document (e.g. `.srt`/`.ass`) with iterative FloodWait retries."""
     import asyncio as _asyncio
+
     from bot import pyro_errors as _pe
 
     cli = client or pyro
@@ -2455,6 +2462,7 @@ async def _send_studio_document(
 ) -> Any:
     """Upload a lossless PNG/document via Pyrogram media plane with iterative FloodWait retries."""
     import asyncio as _asyncio
+
     from bot import pyro_errors as _pe
     from bot.utils.tg_gate import normalize_parse_mode
 
@@ -2705,8 +2713,8 @@ async def hardsub_cmd(event, args, client):
         return
 
     # Check if positional arg is an owner local external subtitle file (when replying to a video)
-    ext_sub_path: Optional[str] = None
-    ext_sub_owned_dir: Optional[str] = None
+    ext_sub_path: str | None = None
+    ext_sub_owned_dir: str | None = None
     video_pos = list(pos)
     if video_pos and is_external_subtitle_file(video_pos[0]) and user_is_owner(sender_id):
         try:
@@ -2818,7 +2826,7 @@ async def _download_compare_media(
     status_msg: Any,
     dest_dir: str,
     label: str,
-) -> tuple[Optional[str], Optional[str], Any]:
+) -> tuple[str | None, str | None, Any]:
     """Download a Telegram video/document for `/compare` into `dest_dir`."""
     os.makedirs(dest_dir, exist_ok=True)
     fname = get_filename(pyro_msg) or f"{label}.mkv"
@@ -2966,7 +2974,7 @@ async def compare_cmd(event, args, client):
     dl_objs: list[Any] = []
     status_msg = await reply_message(event, f"{enmoji()} `Preparing 3×4s SSIM/PSNR/VMAF + 2×2 visual comparison…`")
     try:
-        async def _materialize(spec, label: str) -> tuple[Optional[str], Optional[str]]:
+        async def _materialize(spec, label: str) -> tuple[str | None, str | None]:
             kind, val, disp = spec
             if kind in ("path", "url"):
                 return str(val), str(disp or os.path.basename(str(val)))

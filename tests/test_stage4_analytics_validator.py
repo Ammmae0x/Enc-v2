@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import os
-import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from PIL import Image
 import pytest
+from PIL import Image
 
 from bot import pyro
 from bot.config import _bot, conf

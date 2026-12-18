@@ -9,8 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from bot.config import _bot, conf
-
+from bot.config import conf
 
 # ======================================================================
 # F6 + F37 + F38: FFmpeg Tokenization, Wrappers, Low-Mem & HW-to-SW
@@ -18,7 +17,10 @@ from bot.config import _bot, conf
 
 
 def test_find_ffmpeg_output_pos_and_wrapper_token_index():
-    from bot.workers.encoders.encode import _find_ffmpeg_output_pos, _find_ffmpeg_token_index
+    from bot.workers.encoders.encode import (
+        _find_ffmpeg_output_pos,
+        _find_ffmpeg_token_index,
+    )
 
     # Output position with -map -0:s, -map_metadata -1, and trailing -shortest
     toks_neg_map = [
@@ -74,7 +76,10 @@ def test_low_memory_command_idempotency_and_shell_ops():
 
 def test_hw_to_sw_filter_complex_and_expr_comma_preservation():
     from bot.utils.sample_utils import _sanitize_crftest_vf
-    from bot.workers.encoders.encode import _clean_hw_vf_string, rewrite_hw_to_sw_command
+    from bot.workers.encoders.encode import (
+        _clean_hw_vf_string,
+        rewrite_hw_to_sw_command,
+    )
 
     # Expression commas inside min(720,ih) and quoted commas in subtitles='a,b.ass'
     raw_vf = "hwupload,format=vaapi,scale_vaapi=w=1280:h='min(720,ih)',subtitles='a,b.ass'"
@@ -191,7 +196,10 @@ def test_watermark_image_no_map_and_text_fc_apostrophe(tmp_path):
 
 
 def test_hdr_unspecified_vui_and_autocrop_copy_skip():
-    from bot.utils.video_filters import _detect_cmd_video_target, maybe_apply_hdr_tonemap
+    from bot.utils.video_filters import (
+        _detect_cmd_video_target,
+        maybe_apply_hdr_tonemap,
+    )
 
     # HDR tonemap with unspecified color_space / color_primaries injects explicit zscale input overrides
     hdr_unspec = {
@@ -297,8 +305,14 @@ def test_combined_pipeline_autocrop_hdr_wm_hardsub_norm(tmp_path):
 
 
 def test_track_utils_attached_pic_mp4_drop_and_hardsub_rewire(tmp_path):
-    from bot.utils.sub_utils import _stage_utf8_subtitle_file, inject_hardsub_into_ffmpeg_cmd
-    from bot.utils.track_utils import build_map_from_track_policy, extract_picker_streams
+    from bot.utils.sub_utils import (
+        _stage_utf8_subtitle_file,
+        inject_hardsub_into_ffmpeg_cmd,
+    )
+    from bot.utils.track_utils import (
+        build_map_from_track_policy,
+        extract_picker_streams,
+    )
 
     prof = {
         "streams": [
@@ -354,7 +368,10 @@ def test_track_utils_attached_pic_mp4_drop_and_hardsub_rewire(tmp_path):
 @pytest.mark.asyncio
 async def test_target_size_crf_update_nvenc_and_audio_budget(tmp_path):
     from bot.utils.sample_utils import build_crf_updated_template
-    from bot.utils.target_size import _estimate_audio_bytes, estimate_crf_for_target_size
+    from bot.utils.target_size import (
+        _estimate_audio_bytes,
+        estimate_crf_for_target_size,
+    )
 
     # Plain template inserts -crf BEFORE output placeholder `{}`
     updated = build_crf_updated_template("ffmpeg -i {} {} -y", 25)

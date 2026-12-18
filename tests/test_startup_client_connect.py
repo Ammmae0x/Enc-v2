@@ -1,7 +1,6 @@
 import asyncio
 import inspect
 from unittest import mock
-import pytest
 
 
 def test_startup_connect_pyrogram_sync_return_does_not_raise():

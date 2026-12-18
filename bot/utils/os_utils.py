@@ -12,7 +12,6 @@ import tempfile
 from collections import deque
 from os import cpu_count
 from pathlib import Path
-from subprocess import run as bashrun
 
 import anitopy
 import psutil
@@ -25,7 +24,8 @@ except ImportError:
     ImageFilter = None
     ImageStat = None
 
-from bot import ffmpeg_file, signal, version_file
+from bot import LOGS, ffmpeg_file, signal, version_file
+
 from .bot_utils import post_to_tgph, sync_to_async
 from .log_utils import log, logger
 
@@ -124,6 +124,10 @@ async def info(file, full=False):
         return page["url"]
     except Exception as _exc:
         await logger(_exc)
+
+
+def bashrun(args):
+    return subprocess.run(args,timeout=20 if args[0]=="wget" else 120,check=False)
 
 
 def p_dl(link, pic):
@@ -571,6 +575,14 @@ def _remove_fs_entry(entry, stat_obj=None) -> tuple[bool, int]:
     return False, 0
 
 
+def _owned(path, protected):
+    path = os.path.normcase(os.path.abspath(path))
+    return any(
+        path == p or path.startswith(p + os.sep) or p.startswith(path + os.sep)
+        for p in protected
+    )
+
+
 def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
     """Safely clean stale files inside `temp/` and stray cwd error/thumb files."""
     import time as _time
@@ -579,11 +591,23 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
     removed = 0
     reclaimed = 0
 
-    if os.path.isdir("temp"):
+    try:
+        from bot.utils.queue_utils import get_protected_runtime_paths
+
+        protected = get_protected_runtime_paths()
+    except Exception as exc:
+        LOGS.warning("Skipping temporary cleanup: %s", exc)
+        return 0, 0
+    if os.path.isdir("temp") and not os.path.islink("temp"):
         try:
             with os.scandir("temp") as it:
                 for entry in it:
-                    if entry.name in ("pytest-tmp", "backups"):
+                    if (
+                        entry.name.startswith(("pytest-", "bot_state.sqlite3"))
+                        or entry.name == "backups"
+                        or entry.is_dir(follow_symlinks=False)
+                        or _owned(entry.path, protected)
+                    ):
                         continue
                     try:
                         st = entry.stat(follow_symlinks=False)
@@ -604,9 +628,13 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
                 if not entry.is_file(follow_symlinks=False):
                     continue
                 nm = entry.name
-                is_temp_thumb = nm.startswith("thumb_") and nm.endswith(".jpg") and nm not in ("thumb.jpg", "thumb2.jpg", "thumb3.jpg")
+                is_temp_thumb = (
+                    nm.startswith("thumb_")
+                    and nm.endswith(".jpg")
+                    and nm not in ("thumb.jpg", "thumb2.jpg", "thumb3.jpg")
+                )
                 is_err_txt = nm.endswith("_error.txt")
-                if not (is_temp_thumb or is_err_txt):
+                if _owned(entry.path, protected) or not (is_temp_thumb or is_err_txt):
                     continue
                 try:
                     st = entry.stat(follow_symlinks=False)
@@ -628,6 +656,7 @@ def clean_inactive_workspace_dirs(
     dirs: tuple[str, ...] = ("downloads", "encode"),
     *,
     preserve_journal: bool = True,
+    min_age: float = 0,
 ) -> tuple[int, int]:
     """Clean workspace folders (`downloads/`, `encode/`) when no active job is running.
 
@@ -637,18 +666,25 @@ def clean_inactive_workspace_dirs(
     protected: set[str] = set()
     pipeline_active = False
     try:
-        from bot.utils.queue_utils import get_protected_runtime_paths, is_any_stage_active
+        from bot.utils.queue_utils import (
+            get_protected_runtime_paths,
+            is_any_stage_active,
+        )
 
         protected = get_protected_runtime_paths(include_journal=preserve_journal)
         pipeline_active = is_any_stage_active()
-    except Exception:
-        protected = set()
-        pipeline_active = False
+    except Exception as exc:
+        LOGS.warning("Skipping workspace cleanup: %s", exc)
+        return 0, 0
+
+    import time
+
+    cutoff = time.time() - min_age
 
     removed = 0
     reclaimed = 0
     for folder in dirs:
-        if not os.path.isdir(folder):
+        if not os.path.isdir(folder) or os.path.islink(folder):
             continue
         is_downloads_dir = os.path.basename(os.path.normpath(folder)) == "downloads"
         try:
@@ -662,12 +698,19 @@ def clean_inactive_workspace_dirs(
                     ):
                         continue
                     try:
-                        ep = os.path.normcase(os.path.realpath(entry.path))
-                        ea = os.path.normcase(os.path.abspath(entry.path))
-                        if ep in protected or ea in protected:
+                        if (
+                            entry.is_symlink()
+                            or entry.name.startswith("bot_state.sqlite3")
+                            or _owned(entry.path, protected)
+                        ):
+                            continue
+                        if min_age and (
+                            entry.is_dir(follow_symlinks=False)
+                            or entry.stat(follow_symlinks=False).st_mtime > cutoff
+                        ):
                             continue
                     except OSError:
-                        pass
+                        continue
                     ok, sz = _remove_fs_entry(entry)
                     if ok:
                         removed += 1
@@ -977,7 +1020,10 @@ def _helper_ffmpeg_threads() -> int:
 def _wrap_helper_ffmpeg_priority(argv: list[str]) -> list[str]:
     """Prefix auxiliary FFmpeg argv with nice/ionice on POSIX when available."""
     try:
-        from bot.workers.encoders.encode import apply_ffmpeg_ionice_args, apply_ffmpeg_nice_args
+        from bot.workers.encoders.encode import (
+            apply_ffmpeg_ionice_args,
+            apply_ffmpeg_nice_args,
+        )
 
         return apply_ffmpeg_ionice_args(apply_ffmpeg_nice_args(list(argv)))
     except Exception:
@@ -1060,6 +1106,8 @@ async def select_best_video_thumbnail(file, output="thumb2.jpg", with_dur=False,
         scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
         threads = min(2, max(1, _helper_ffmpeg_threads()))
         candidates = get_smart_thumbnail_timestamps(dur)
+        # Keep the existing process budget even when a fade consumes extra seeks.
+        remaining = len(candidates)
 
         out_abs = os.path.abspath(str(output or "thumb2.jpg"))
         out_dir = os.path.dirname(out_abs)
@@ -1072,35 +1120,51 @@ async def select_best_video_thumbnail(file, output="thumb2.jpg", with_dur=False,
         try:
             for idx, ts in enumerate(candidates):
                 cand_path = os.path.join(tmp_dir, f"cand_{idx}.jpg")
-                try:
-                    await asyncio.wait_for(
-                        enshell(_wrap_helper_ffmpeg_priority([
-                            "ffmpeg",
-                            "-hide_banner",
-                            "-loglevel",
-                            "error",
-                            "-ss",
-                            str(ts),
-                            "-i",
-                            str(file),
-                            "-vf",
-                            scale_filter,
-                            "-q:v",
-                            "2",
-                            "-frames:v",
-                            "1",
-                            "-threads",
-                            str(threads),
-                            cand_path,
-                            "-y",
-                        ])),
-                        timeout=30.0,
-                    )
-                except asyncio.TimeoutError:
-                    s_remove(cand_path)
-                    continue
+                if remaining <= 0:
+                    break
 
-                if not file_exists(cand_path):
+                async def extract(at, dest):
+                    nonlocal remaining
+                    if remaining <= 0:
+                        return False
+                    remaining -= 1
+                    try:
+                        await asyncio.wait_for(
+                            enshell(
+                                _wrap_helper_ffmpeg_priority(
+                                    [
+                                        "ffmpeg",
+                                        "-hide_banner",
+                                        "-loglevel",
+                                        "error",
+                                        "-ss",
+                                        str(at),
+                                        "-i",
+                                        str(file),
+                                        "-vf",
+                                        scale_filter,
+                                        "-q:v",
+                                        "2",
+                                        "-frames:v",
+                                        "1",
+                                        "-threads",
+                                        str(threads),
+                                        dest,
+                                        "-y",
+                                    ]
+                                )
+                            ),
+                            timeout=30.0,
+                        )
+                    except TimeoutError:
+                        s_remove(dest)
+                        return False
+                    return file_exists(dest)
+
+                from .frame_selection import select_frame
+
+                ok,_=await select_frame(extract,ts,dur,cand_path)
+                if not ok:
                     continue
 
                 score = await sync_to_async(_score_thumbnail_frame, cand_path)
@@ -1206,7 +1270,7 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duratio
                     ])),
                     timeout=30.0,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
 
             if file_exists(output):
@@ -1249,7 +1313,7 @@ async def get_video_thumbnail(file, output="thumb2.jpg", with_dur=False, duratio
                 ])),
                 timeout=30.0,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
 
         if not file_exists(output):
@@ -1429,11 +1493,16 @@ def file_exists(file):
     return Path(file).is_file()
 
 
-async def validate_input_file(file, *, upload_contract=None):
+async def validate_input_file(file, *, upload_contract=None, checkpoint=False):
     """Validate that an input file exists and is a readable media file.
     Returns (is_valid, error_message). For a recovered upload input, raise
     ValueError on contract violations so the caller cannot ignore a failure.
     """
+    if checkpoint:
+        ok,reason=await validate_output_file(file,checkpoint=True)
+        if not ok:
+            raise ValueError(reason)
+        return True,None
     if upload_contract is not None:
         source, duration, contract = upload_contract
         valid, reason = await validate_output_file(file, source, duration, contract=contract)
@@ -1467,8 +1536,13 @@ async def validate_input_file(file, *, upload_contract=None):
         return False, f"Error validating input file {file}: {e}"
 
 
-async def validate_output_file(file, input_file=None, input_duration=0, *, contract=None):
+async def validate_output_file(file, input_file=None, input_duration=0, *, contract=None, checkpoint=False):
     """Validate output file after encoding. Returns (is_valid, error_msg)."""
+    if checkpoint:
+        from .journal_utils import probe_checkpoint_media
+
+        ok=await asyncio.to_thread(probe_checkpoint_media,file)
+        return ok,None if ok else "Invalid checkpoint media"
     try:
         if not file_exists(file):
             return False, f"Output file does not exist: {file}"

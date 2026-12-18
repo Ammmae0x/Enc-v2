@@ -281,7 +281,6 @@ async def test_transcode_auto_sample_skips_short_and_runs_with_gallery_nonfatall
 
             async def start(self, cid, path, reply, thum, cap, message, **kw):
                 sample_up_calls.append((cid, cap, kw.get("force_video")))
-                return None
 
         # Use real s_remove behavior inside temp/ while keeping global s_remove mocked except folder cleanup check
         with contextlib.ExitStack() as stack:
@@ -305,7 +304,6 @@ async def test_transcode_auto_sample_skips_short_and_runs_with_gallery_nonfatall
         assert q2 not in _bot.queue
 
         # Case 3: Auto-sample TimeoutError is isolated & cleans temp/sample_* without failing job
-        import asyncio as _asyncio
         transcode.ejob.reset(force=True)
         _bot.queue.clear()
         q3 = (-1001, 303)
@@ -315,7 +313,7 @@ async def test_transcode_auto_sample_skips_short_and_runs_with_gallery_nonfatall
         async def _timeout_montage(src, work_dir, opts, **kw):
             Path(work_dir).mkdir(parents=True, exist_ok=True)
             created_dirs_3.append(Path(work_dir))
-            raise _asyncio.TimeoutError("montage timed out")
+            raise TimeoutError("montage timed out")
 
         m_gallery3 = AsyncMock(return_value=[])
         with contextlib.ExitStack() as stack:

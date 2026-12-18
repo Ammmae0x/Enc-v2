@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
 import json
 import math
 import os
+from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from bot import LOGS
 
 _CACHE_MAX = 64
-_PROFILE_CACHE: "OrderedDict[tuple[str, int, int, int], dict[str, Any]]" = OrderedDict()
+_PROFILE_CACHE: OrderedDict[tuple[str, int, int, int], dict[str, Any]] = OrderedDict()
 
 
 def _parse_pos_float(val: Any) -> float:
@@ -41,7 +41,7 @@ def _parse_duration_any(val: Any) -> float:
     return 0.0
 
 
-def _cache_key(path: str, probe_tag: int = 0) -> Optional[tuple[str, int, int, int]]:
+def _cache_key(path: str, probe_tag: int = 0) -> tuple[str, int, int, int] | None:
     try:
         st = os.stat(path)
         return (os.path.realpath(path), int(st.st_size), int(st.st_mtime_ns), int(probe_tag))
@@ -49,7 +49,7 @@ def _cache_key(path: str, probe_tag: int = 0) -> Optional[tuple[str, int, int, i
         return None
 
 
-def invalidate_media_profile(path: Optional[str]) -> None:
+def invalidate_media_profile(path: str | None) -> None:
     if not path:
         return
     try:
@@ -81,22 +81,22 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
 
     width = 0
     height = 0
-    vcodec: Optional[str] = None
-    pix_fmt: Optional[str] = None
-    color_primaries: Optional[str] = None
-    color_space: Optional[str] = None
-    color_transfer: Optional[str] = None
+    vcodec: str | None = None
+    pix_fmt: str | None = None
+    color_primaries: str | None = None
+    color_space: str | None = None
+    color_transfer: str | None = None
     bit_depth: int = 0
-    r_frame_rate: Optional[str] = None
-    avg_frame_rate: Optional[str] = None
+    r_frame_rate: str | None = None
+    avg_frame_rate: str | None = None
     fps: float = 0.0
     vbitrate_bps: float = 0.0
     video_streams: list[dict[str, Any]] = []
     audio_streams: list[dict[str, Any]] = []
     subtitle_streams: list[dict[str, Any]] = []
 
-    primary_video: Optional[dict[str, Any]] = None
-    fallback_video: Optional[dict[str, Any]] = None
+    primary_video: dict[str, Any] | None = None
+    fallback_video: dict[str, Any] | None = None
     for s in streams:
         if not isinstance(s, dict):
             continue

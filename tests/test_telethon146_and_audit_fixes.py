@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
 import inspect
 import os
 import shlex
 import shutil
 import subprocess
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,13 +17,19 @@ from telethon import Button
 from telethon.tl import types as tl_types
 
 from bot.config import _bot, conf
-from bot.utils import journal_utils, msg_utils, preset_utils, sheet_utils, ui_utils, video_filters
+from bot.utils import (
+    journal_utils,
+    msg_utils,
+    preset_utils,
+    sheet_utils,
+    ui_utils,
+    video_filters,
+)
 from bot.utils.bot_utils import encode_info as einfo_mod
 from bot.utils.tg_gate import TelegramGate
 from bot.workers.auto import transcode as transcode_mod
 from bot.workers.encoders.encode import _buttons_signature
 from bot.workers.uploaders import coordinator as coord_mod
-
 
 # ---------------------------------------------------------------------------
 # Simulated Telethon 1.46.0 (Layer 227+) schema & dual compatibility

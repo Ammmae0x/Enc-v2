@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 import re
-from typing import Optional, Sequence
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 _log = logging.getLogger(__name__)
 TELEGRAM_MAX_BOT_COMMANDS = 100
@@ -22,8 +22,8 @@ class CommandSpec:
     description: str
     category: str  # "queue" | "media" | "config" | "admin"
     aliases: tuple[str, ...] = ()
-    detail_html: Optional[str] = None
-    all_note: Optional[str] = None
+    detail_html: str | None = None
+    all_note: str | None = None
 
 
 COMMAND_SPECS: tuple[CommandSpec, ...] = (
@@ -571,7 +571,7 @@ def validate_bot_commands(
 
 
 def build_bot_commands(
-    commands: Optional[Sequence[tuple[str, str]]] = None,
+    commands: Sequence[tuple[str, str]] | None = None,
     *,
     suffix: str = "",
 ) -> list[tuple[str, str]]:

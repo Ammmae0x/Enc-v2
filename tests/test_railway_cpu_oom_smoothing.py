@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
 import logging
-import os
 import shlex
+import warnings
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
-import warnings
 
 import pyrogram
 import pytest
@@ -17,7 +16,6 @@ from bot.config import Config, _bot, conf, is_railway_environment
 from bot.utils import autorule_utils, local_db_utils
 from bot.workers.auto import transcode
 from bot.workers.encoders import encode as encode_mod
-
 
 LSMASH_STDERR = (
     "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'in.mp4':\n"

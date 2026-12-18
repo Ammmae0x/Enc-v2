@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import logging
 import os
 import time
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -189,7 +189,11 @@ async def test_health_card_and_callback():
 
 @pytest.mark.asyncio
 async def test_error_ring_buffer_and_logs_err_command():
-    from bot.utils.log_utils import clear_error_ring, format_error_ring_html, get_recent_error_logs
+    from bot.utils.log_utils import (
+        clear_error_ring,
+        format_error_ring_html,
+        get_recent_error_logs,
+    )
     from bot.workers.handlers.rebut import _parse_logs_command, getlogs
 
     assert _parse_logs_command("-err") == ("err_ring", 20, "")
@@ -226,7 +230,11 @@ async def test_error_ring_buffer_and_logs_err_command():
 
 @pytest.mark.asyncio
 async def test_ewma_per_codec_res_eta_and_window_clock():
-    from bot.utils.history_utils import estimate_job_seconds, lookup_speed_ewma_rtf, record_encode_history
+    from bot.utils.history_utils import (
+        estimate_job_seconds,
+        lookup_speed_ewma_rtf,
+        record_encode_history,
+    )
     from bot.utils.time_utils import get_display_tz, project_finish_clock_with_window
 
     orig_hist = _bot.encode_history
@@ -295,7 +303,11 @@ async def test_ewma_per_codec_res_eta_and_window_clock():
 
 @pytest.mark.asyncio
 async def test_file_unique_id_dedup_disambiguation_and_force_enqueue():
-    from bot.workers.handlers.queue import _active_queue_uids, dup_force_callback, pencode
+    from bot.workers.handlers.queue import (
+        _active_queue_uids,
+        dup_force_callback,
+        pencode,
+    )
 
     orig_q = dict(_bot.queue)
     orig_meta = dict(_bot.queue_meta)
@@ -436,7 +448,12 @@ async def test_priority_lanes_and_sortq_series():
 @pytest.mark.asyncio
 async def test_qfilter_qbulk_and_qundo_lifecycle():
     from bot.utils.queue_query import clear_queue_undo_snapshot, match_queue_items
-    from bot.workers.handlers.queue import qbulk_cmd, qfilter_callback, qfilter_cmd, qundo_cmd
+    from bot.workers.handlers.queue import (
+        qbulk_cmd,
+        qfilter_callback,
+        qfilter_cmd,
+        qundo_cmd,
+    )
 
     orig_q = dict(_bot.queue)
     orig_meta = dict(_bot.queue_meta)
@@ -591,7 +608,10 @@ async def test_failed_jobs_classification_persistence_and_smart_actions(tmp_path
 
 
 def test_stage3_callbacks_registered():
-    from bot.workers.handlers.e_callbacks import _resolve_callback_handler, get_callback_registry
+    from bot.workers.handlers.e_callbacks import (
+        _resolve_callback_handler,
+        get_callback_registry,
+    )
 
     assert _resolve_callback_handler("qf_top_deadbeef") is not None
     assert _resolve_callback_handler("dupf_deadbeef") is not None

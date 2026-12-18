@@ -4,10 +4,12 @@ import os
 import pickle
 import time
 from typing import Any
+
 from pymongo.errors import ServerSelectionTimeoutError
 
 from bot import LOGS, asyncio, batch_lock, bot_id, queue_lock, rss_dict_lock
 from bot.config import _bot, conf
+
 from .persistence_compat import patch_str_compat
 
 patch_str_compat()
@@ -16,9 +18,9 @@ from bot.startup.before import ffmpegdb, filterdb, queuedb, rssdb, userdb
 
 from .bot_utils import list_to_str, sync_to_async
 from .local_db_utils import (
+    _MAX_MIRROR_THUMB_BYTES,
     DELETED_OVERRIDE_SENTINEL,
     OVERRIDE_STORES,
-    _MAX_MIRROR_THUMB_BYTES,
     clear_local_thumb_deleted,
     save2db_lcl,
     save2db_lcl2,
@@ -148,7 +150,7 @@ async def save2db2(data: dict | str | None = False, db: str = None):
             snap = latest_data
 
         if not database:
-            if db in ("rss", "cus_rename", "history", "thumb") and not await sync_to_async(save2db_lcl2, db, snap):
+            if db in ("rss", "cus_rename", "history", "thumb","ffmpeg","ffmpeg2","ffmpeg3","ffmpeg4") and not await sync_to_async(save2db_lcl2, db, snap):
                 return False
             _db_written_seq[store] = latest_seq
             return
@@ -177,7 +179,7 @@ def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
     if not database:
         return
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         return
 
@@ -189,7 +191,9 @@ def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
         except Exception as exc:
             LOGS.warning(f"[db_utils] Mongo mirror failed for '{db}': {exc}")
 
-    task = loop.create_task(_run(), name=f"mongo_mirror:{db}")
+    from bot.utils.bot_utils import track_background_task
+
+    task = track_background_task(_run(), name=f"mongo_mirror:{db}")
     _PENDING_MIRRORS.add(task)
     task.add_done_callback(_PENDING_MIRRORS.discard)
 

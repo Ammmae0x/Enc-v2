@@ -9,23 +9,35 @@ import sys
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 import psutil
 
 from bot import LOGS, pyro
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
-from bot.utils.bot_utils import code, decode, enc_canceller, hbs, stdr, sync_to_async
+from bot.utils.bot_utils import (
+    code,
+    decode,
+    enc_canceller,
+    get_codec,
+    hbs,
+    stdr,
+    sync_to_async,
+)
 from bot.utils.bot_utils import encode_job as ejob
-from bot.utils.bot_utils import get_codec
 from bot.utils.callback_protocol import register_job_token, safe_display_name
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import extract_chat_id, extract_client, extract_message_id
 from bot.utils.os_utils import get_file_duration
 from bot.utils.tg_gate import tg_gate
 from bot.utils.time_utils import format_eta_line, format_eta_value
-from bot.utils.ui_utils import expandable_quote, html_escape, render_progress_bar, ui_button
+from bot.utils.ui_utils import (
+    expandable_quote,
+    html_escape,
+    render_progress_bar,
+    ui_button,
+)
 
 def_enc_msg = "**Currently Encoding {}:**\n└`{}`\n\n{}**⏳This Might Take A While⏳**"
 
@@ -85,11 +97,11 @@ def _extract_stderr_tail(stderr_bytes, max_bytes=_MAX_STDERR_BYTES):
 
 def _classify_stderr(
     stderr_text,
-    returncode: Optional[int] = None,
+    returncode: int | None = None,
     *,
     is_cancelled: bool = False,
     killed_by_watchdog: bool = False,
-    stall_action: Optional[str] = None,
+    stall_action: str | None = None,
     shutting_down: bool = False,
 ):
     """Classify FFmpeg failure based on exit status and stderr keywords.
@@ -344,7 +356,7 @@ def _split_top_level_colons(body: str) -> list[str]:
     opts: list[str] = []
     buf: list[str] = []
     depth = 0
-    quote: Optional[str] = None
+    quote: str | None = None
     escaped = False
     for ch in str(body or ""):
         if quote:
@@ -387,7 +399,7 @@ def _split_top_level_semicolons(expr: str) -> list[str]:
     chains: list[str] = []
     buf: list[str] = []
     depth = 0
-    quote: Optional[str] = None
+    quote: str | None = None
     escaped = False
     for ch in str(expr or ""):
         if quote:
@@ -431,7 +443,7 @@ def _split_top_level_semicolons(expr: str) -> list[str]:
 def _has_unquoted_shell_ops(cmd_str: str) -> bool:
     """Return True if `cmd_str` contains unquoted shell pipeline/redirection operators."""
     text = str(cmd_str or "")
-    quote: Optional[str] = None
+    quote: str | None = None
     escaped = False
     i = 0
     n = len(text)
@@ -542,7 +554,7 @@ def _cmd_tokens(cmd: Any) -> list[str]:
         return cleaned.split()
 
 
-def _detect_target_hw_codec(tokens: list[str]) -> Optional[str]:
+def _detect_target_hw_codec(tokens: list[str]) -> str | None:
     for idx, tok in enumerate(tokens):
         if tok in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
             val = tokens[idx + 1].lower()
@@ -595,7 +607,7 @@ def detect_hw_encoder_failure(
     return any(kw in low for kw in hw_keywords)
 
 
-def rewrite_hw_to_sw_command(cmd: Any) -> tuple[Any, Optional[tuple[str, str]]]:
+def rewrite_hw_to_sw_command(cmd: Any) -> tuple[Any, tuple[str, str] | None]:
     """Rewrite a hardware-accelerated FFmpeg command to its software equivalent.
 
     Returns `(rewritten_cmd, (hw_codec, sw_codec))` or `(cmd, None)` if no HW codec found.
@@ -660,7 +672,7 @@ def rewrite_hw_to_sw_command(cmd: Any) -> tuple[Any, Optional[tuple[str, str]]]:
     return " ".join(shlex.quote(t) for t in rewritten), (hw_codec, sw_codec)
 
 
-def _codec_family(codec_name: str) -> Optional[str]:
+def _codec_family(codec_name: str) -> str | None:
     c = (codec_name or "").strip().lower()
     if not c:
         return None
@@ -673,7 +685,7 @@ def _codec_family(codec_name: str) -> Optional[str]:
     return None
 
 
-def _parse_scale_dim_bound(expr: str) -> Optional[int]:
+def _parse_scale_dim_bound(expr: str) -> int | None:
     """Extract numeric upper-bound pixel dimension from simple FFmpeg scale exprs, or None if auto/unbounded."""
     s = str(expr or "").strip().strip("'\"")
     if not s:
@@ -690,7 +702,7 @@ def _parse_scale_dim_bound(expr: str) -> Optional[int]:
     return -1  # unrecognized complex expression -> treat as active transform
 
 
-def _parse_vf_for_smart_remux(vf_str: str, src_w: int, src_h: int) -> tuple[bool, Optional[int]]:
+def _parse_vf_for_smart_remux(vf_str: str, src_w: int, src_h: int) -> tuple[bool, int | None]:
     """Return `(is_noop, target_height)` if `-vf` only contains no-op scale filters for `(src_w, src_h)`."""
     raw = str(vf_str or "").strip()
     if not raw:
@@ -704,7 +716,7 @@ def _parse_vf_for_smart_remux(vf_str: str, src_w: int, src_h: int) -> tuple[bool
 
     parts = _split_top_level_commas(raw)
 
-    target_h_bound: Optional[int] = None
+    target_h_bound: int | None = None
     for part in parts:
         m = re.match(r"^scale=(.+)$", part, flags=re.IGNORECASE)
         if not m:
@@ -764,10 +776,10 @@ def _parse_vf_for_smart_remux(vf_str: str, src_w: int, src_h: int) -> tuple[bool
 
 def maybe_prepare_smart_remux(
     cmd: Any,
-    src_meta: Optional[dict[str, Any]],
+    src_meta: dict[str, Any] | None,
     *,
-    max_kbps: Optional[int] = None,
-    max_height: Optional[int] = None,
+    max_kbps: int | None = None,
+    max_height: int | None = None,
 ) -> tuple[Any, bool, str]:
     """Smart Remux v2: swap to `-c:v copy` when codec matches, bitrate/height are within ceiling,
     and no active visual transform (crop/watermark/tonemap/scale-down) is required."""
@@ -801,7 +813,7 @@ def maybe_prepare_smart_remux(
     src_bps = float(src_meta.get("vbitrate_bps") or src_meta.get("bitrate_bps") or 0.0)
     src_kbps = src_bps / 1000.0 if src_bps > 0 else 0.0
 
-    scale_target_h: Optional[int] = None
+    scale_target_h: int | None = None
     strip_vf = False
     for idx in range(last_in_end, len(tokens)):
         tok = tokens[idx]
@@ -893,7 +905,7 @@ _OOM_STDERR_MARKERS = (
 )
 
 
-def detect_oom_failure(returncode: Optional[int], stderr_text: str) -> bool:
+def detect_oom_failure(returncode: int | None, stderr_text: str) -> bool:
     """Return True when FFmpeg was terminated by SIGKILL/OOM (`-9`/`137` or OOM stderr)."""
     if isinstance(returncode, int) and not isinstance(returncode, bool) and returncode in (-9, 137):
         return True
@@ -908,8 +920,8 @@ def _norm_history_filename(name: str) -> str:
 def detect_already_encoded_duplicate(
     name: str,
     input_bytes: int,
-    history_dict: Optional[dict],
-) -> Optional[dict[str, Any]]:
+    history_dict: dict | None,
+) -> dict[str, Any] | None:
     """Detect whether an identical file or previously encoded output appears in `encode_history`."""
     if not isinstance(history_dict, dict) or not input_bytes or input_bytes <= 0:
         return None
@@ -1019,7 +1031,7 @@ def _find_ffmpeg_output_pos(tokens: list[str]) -> int:
         tok = str(tokens[i])
         low = tok.lower()
         if tok == "--":
-            return i + 1 if i + 1 < n else n
+            return min(n, i + 1)
         if not tok.startswith("-") or tok == "-":
             if i >= last_in_end:
                 return i
@@ -1130,7 +1142,7 @@ _FFMPEG_WRAPPER_FLAGS_WITH_VAL: dict[str, frozenset[str]] = {
 }
 
 
-def _find_ffmpeg_token_index(tokens: list[str]) -> Optional[int]:
+def _find_ffmpeg_token_index(tokens: list[str]) -> int | None:
     """Locate the ffmpeg executable index even when prefixed by wrappers (nice, ionice, taskset, env, nohup, chrt, stdbuf)."""
     n = len(tokens)
     i = 0
@@ -1334,9 +1346,9 @@ def apply_cgroup_tune(
     *,
     src_width: int = 0,
     src_height: int = 0,
-    cgroup_mem_bytes: Optional[int] = None,
-    cgroup_vcpus: Optional[float] = None,
-) -> tuple[Any, Optional[str]]:
+    cgroup_mem_bytes: int | None = None,
+    cgroup_vcpus: float | None = None,
+) -> tuple[Any, str | None]:
     """Proactively bound FFmpeg/x265/SVT-AV1 thread & pool counts to real container cgroup quotas.
 
     Preserves smaller explicit user `-threads` / codec param values (`1 <= val <= vcpus`),
@@ -1364,8 +1376,8 @@ def apply_cgroup_tune(
     filter_complex_thread_val_indices: list[int] = []
     has_vf = False
     has_fc = False
-    x265_idx: Optional[int] = None
-    svt_idx: Optional[int] = None
+    x265_idx: int | None = None
+    svt_idx: int | None = None
     for idx, tok in enumerate(tokens):
         low = tok.lower()
         if idx >= last_in_end and low in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
@@ -1499,7 +1511,7 @@ def apply_cgroup_tune(
 
 
 # Registry for active Encoder instances by enc_id / log_enc_id
-_ACTIVE_ENCODERS: Dict[str, "Encoder"] = {}
+_ACTIVE_ENCODERS: dict[str, "Encoder"] = {}
 
 
 def register_encoder(key: str, encoder: "Encoder"):
@@ -1529,7 +1541,7 @@ def get_all_active_encoders() -> list["Encoder"]:
     return res
 
 
-def _buttons_signature(buttons: Any) -> Optional[Tuple[Tuple[Tuple[str, str], ...], ...]]:
+def _buttons_signature(buttons: Any) -> tuple[tuple[tuple[str, str], ...], ...] | None:
     """Build an immutable comparison signature for an inline button matrix (supports Layer <=228 & 229+)."""
     if not buttons:
         return None
@@ -1678,17 +1690,17 @@ class FFmpegProgressState:
     """Encapsulates parsed machine-readable progress emitted by FFmpeg."""
 
     def __init__(self):
-        self.frame: Optional[int] = None
-        self.fps: Optional[float] = None
-        self.total_size: Optional[int] = None
-        self.out_time_us: Optional[int] = None
-        self.out_time_ms: Optional[int] = None
-        self.out_time: Optional[str] = None
-        self.speed_str: Optional[str] = None
-        self.speed_factor: Optional[float] = None
-        self.bitrate: Optional[str] = None
-        self.progress: Optional[str] = None
-        self.raw_fields: Dict[str, str] = {}
+        self.frame: int | None = None
+        self.fps: float | None = None
+        self.total_size: int | None = None
+        self.out_time_us: int | None = None
+        self.out_time_ms: int | None = None
+        self.out_time: str | None = None
+        self.speed_str: str | None = None
+        self.speed_factor: float | None = None
+        self.bitrate: str | None = None
+        self.progress: str | None = None
+        self.raw_fields: dict[str, str] = {}
         self.last_update_time: float = 0.0
         self.source: str = "none"
         self._last_stdout_time: float = 0.0
@@ -1773,7 +1785,7 @@ class FFmpegProgressParser:
     def __init__(self):
         self._buffer = ""
 
-    def feed_chunk(self, chunk: bytes, state: FFmpegProgressState) -> List[Tuple[str, str]]:
+    def feed_chunk(self, chunk: bytes, state: FFmpegProgressState) -> list[tuple[str, str]]:
         if not chunk:
             return []
         text = chunk.decode("utf-8", errors="replace")
@@ -1791,7 +1803,7 @@ class FFmpegProgressParser:
             parsed.append((k, v))
         return parsed
 
-    def flush(self, state: FFmpegProgressState) -> List[Tuple[str, str]]:
+    def flush(self, state: FFmpegProgressState) -> list[tuple[str, str]]:
         line = self._buffer.strip()
         self._buffer = ""
         parsed = []
@@ -1855,7 +1867,7 @@ class StderrProgressParser:
         return updated
 
 
-def _resolve_ffmpeg_nice(nice_level: Optional[int] = None) -> int:
+def _resolve_ffmpeg_nice(nice_level: int | None = None) -> int:
     """Resolve effective POSIX nice increment (0..19); returns 0 on Windows or when disabled."""
     if os.name == "nt":
         return 0
@@ -1872,9 +1884,9 @@ def _resolve_ffmpeg_nice(nice_level: Optional[int] = None) -> int:
 
 
 def apply_ffmpeg_nice_args(
-    args: List[str],
-    nice_level: Optional[int] = None,
-) -> List[str]:
+    args: list[str],
+    nice_level: int | None = None,
+) -> list[str]:
     """Prefix argv with `nice -n <val>` on POSIX so FFmpeg yields CPU politely.
 
     No-op on Windows (`os.name == 'nt'`), when `nice_level <= 0`, when `nice` is
@@ -1895,7 +1907,7 @@ def apply_ffmpeg_nice_args(
 
 def apply_ffmpeg_nice_command(
     cmd: str,
-    nice_level: Optional[int] = None,
+    nice_level: int | None = None,
 ) -> str:
     """Prefix shell-string FFmpeg command with `nice -n <val>` on POSIX when enabled."""
     raw = str(cmd or "").strip()
@@ -1911,7 +1923,7 @@ def apply_ffmpeg_nice_command(
     return f"nice -n {level} {raw}"
 
 
-def apply_ffmpeg_ionice_args(args: List[str]) -> List[str]:
+def apply_ffmpeg_ionice_args(args: list[str]) -> list[str]:
     """Prefix argv with `ionice -c 2 -n 7` on Linux/POSIX so FFmpeg yields disk I/O politely.
 
     No-op on Windows/macOS, when `ionice` is unavailable on PATH, or when `ionice`
@@ -2016,11 +2028,11 @@ class Encoder:
         self._window_override: bool = False
         self._window_resume_confirm_until: float = 0.0
         self._paused_total_s: float = 0.0
-        self._pause_started_at: Optional[float] = None
+        self._pause_started_at: float | None = None
         self._last_signal_process_missing: bool = False
-        self._monotonic_start: Optional[float] = None
-        self._input_file: Optional[str] = None
-        self._output_file: Optional[str] = None
+        self._monotonic_start: float | None = None
+        self._input_file: str | None = None
+        self._output_file: str | None = None
         self._input_bytes: int = 0
         self._attempt_nonce: str = uuid.uuid4().hex[:4]
         self._killed_by_watchdog: bool = False
@@ -2028,16 +2040,16 @@ class Encoder:
         self._low_disk_paused: bool = False
         self._last_disk_check_mono: float = time.monotonic()
         self._last_disk_alert_mono: float = 0.0
-        self._stall_action: Optional[str] = None
+        self._stall_action: str | None = None
         self._stall_snooze_until: float = 0.0
         self._stall_alert_sent: bool = False
         self._stall_alert_msg: Any = None
-        self._stall_detected_since: Optional[float] = None
-        self._last_stall_sample: Optional[Tuple[float, int, float]] = None
+        self._stall_detected_since: float | None = None
+        self._last_stall_sample: tuple[float, int, float] | None = None
         self._stall_warmup_s: float = 60.0
         self._init_buttons()
 
-    def _init_buttons(self, token: Optional[str] = None):
+    def _init_buttons(self, token: str | None = None):
         w = token if token is not None else self.compact_id
         c_button = [ui_button("❌ Cancel", data=f"skip{w}", style="danger")]
         if self.sjob and ejob.jobs() > 1:
@@ -2410,10 +2422,10 @@ class Encoder:
 
     def _check_stall(
         self,
-        now_mono: Optional[float] = None,
+        now_mono: float | None = None,
         *,
-        stall_timeout_s: Optional[float] = None,
-        cpu_seconds: Optional[float] = None,
+        stall_timeout_s: float | None = None,
+        cpu_seconds: float | None = None,
     ) -> bool:
         """Return True once if active FFmpeg makes zero output/CPU progress for stall_timeout_s."""
         timeout = float(
@@ -2541,7 +2553,7 @@ class Encoder:
         except Exception:
             await bc_msg(html, parse_mode="html")
 
-    async def _check_disk_space_once(self, now_mono: Optional[float] = None) -> bool:
+    async def _check_disk_space_once(self, now_mono: float | None = None) -> bool:
         """Periodic low-disk guard (runs in _watchdog even in QUIET_MODE and re-arms after manual resume)."""
         min_free_cfg = float(getattr(_bot, "disk_min_free_gb", getattr(conf, "DISK_MIN_FREE_GB", 2.0)) or 0.0)
         if min_free_cfg <= 0 or self._is_paused:
@@ -2660,7 +2672,7 @@ class Encoder:
                     except (ProcessLookupError, PermissionError, OSError):
                         pass
                     raise
-                except (asyncio.TimeoutError, Exception):
+                except (TimeoutError, Exception):
                     # Force kill the entire group
                     os.killpg(pgid, signal.SIGKILL)
                     await asyncio.wait_for(self.process.wait(), timeout=2.0)
@@ -2684,7 +2696,7 @@ class Encoder:
                     except (ProcessLookupError, Exception):
                         pass
                     raise
-                except (asyncio.TimeoutError, Exception):
+                except (TimeoutError, Exception):
                     self.process.kill()
                     await asyncio.wait_for(self.process.wait(), timeout=2.0)
             except asyncio.CancelledError:
@@ -2698,7 +2710,7 @@ class Encoder:
 
     def _compute_eta_seconds(
         self, processed_s: float, elapsed_s: float
-    ) -> Optional[int]:
+    ) -> int | None:
         """Return estimated remaining seconds, or None if unavailable."""
         duration = self._total_duration
         if not duration or duration <= 0:
@@ -2716,8 +2728,8 @@ class Encoder:
         return None
 
     def _compute_size_projection(
-        self, pct_val: Optional[float], is_final: bool = False
-    ) -> Optional[Tuple[int, int, Optional[float]]]:
+        self, pct_val: float | None, is_final: bool = False
+    ) -> tuple[int, int, float | None] | None:
         """Return (current_bytes, projected_bytes, saved_pct) once progress >= 2%."""
         if pct_val is None or pct_val < 2.0:
             return None
@@ -2744,7 +2756,7 @@ class Encoder:
             saved_pct = ((self._input_bytes - projected_bytes) / self._input_bytes) * 100.0
         return current_bytes, projected_bytes, saved_pct
 
-    def _format_progress_messages(self, is_final: bool = False) -> Tuple[str, str]:
+    def _format_progress_messages(self, is_final: bool = False) -> tuple[str, str]:
         state = self._progress_state
         duration = self._total_duration
         rc = self.process.returncode if self.process else None
@@ -3113,7 +3125,7 @@ class Encoder:
             a_msg = (
                 f"<b>{html_escape(ejob.get_pending_pos())} Job</b>\n└ <code>{safe_codec}</code>\n\n"
                 if self.sjob and ejob.get_pending_pos()
-                else str()
+                else ""
             )
             self._a_msg = a_msg
             self._init_buttons(wah)
@@ -3255,7 +3267,7 @@ class Encoder:
                 if task and not task.done():
                     try:
                         await asyncio.wait_for(asyncio.shield(task), timeout=5)
-                    except (asyncio.TimeoutError, Exception):
+                    except (TimeoutError, Exception):
                         task.cancel()
                         try:
                             await task

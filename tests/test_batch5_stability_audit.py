@@ -10,9 +10,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from bot.config import _bot, conf
-from bot.utils import bot_utils, history_utils, msg_utils, os_utils, sample_utils, track_utils
+from bot.utils import (
+    bot_utils,
+    history_utils,
+    msg_utils,
+    os_utils,
+    sample_utils,
+    track_utils,
+)
 from bot.utils.ui_utils import get_button_url
-
 
 # ---------------------------------------------------------------------------
 # Finding #1: Shutdown task self-cancellation & disconnect resilience
@@ -66,7 +72,10 @@ async def test_cancel_background_tasks_excludes_current_task_and_disconnects():
 
 
 def test_rewrite_hw_to_sw_libsvtav1_presets_and_hw_pix_fmt():
-    from bot.workers.encoders.encode import map_preset_for_sw_codec, rewrite_hw_to_sw_command
+    from bot.workers.encoders.encode import (
+        map_preset_for_sw_codec,
+        rewrite_hw_to_sw_command,
+    )
 
     assert map_preset_for_sw_codec("libsvtav1", "veryfast") == "10"
     assert map_preset_for_sw_codec("libsvtav1", "fast") == "8"
@@ -450,9 +459,10 @@ async def test_crc32_tail_read_and_get_filename_and_cache_separation(tmp_path):
 
 @pytest.mark.asyncio
 async def test_uploader_none_message_and_cross_client_handlers(tmp_path):
-    from bot.workers.uploaders.upload import Uploader
-    from bot.workers.handlers import manage, queue as q_handler, rebut, stuff
     from bot.utils import ani_utils, rss_utils
+    from bot.workers.handlers import manage, rebut, stuff
+    from bot.workers.handlers import queue as q_handler
+    from bot.workers.uploaders.upload import Uploader
 
     # 1. Uploader handles message=None via pyro.send_video fallback
     v_file = tmp_path / "vid.mp4"

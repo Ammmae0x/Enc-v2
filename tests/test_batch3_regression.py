@@ -3,7 +3,6 @@
 import asyncio
 import inspect
 import json
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,7 +15,6 @@ from bot.workers.downloaders.download import Downloader
 from bot.workers.encoders.encode import Encoder, _classify_stderr
 from bot.workers.uploaders import dump as dump_mod
 from bot.workers.uploaders.upload import Uploader
-
 
 # ---------------------------------------------------------------------------
 # P1-01 & P1-02: Download cleanup on error & Aria2 silent progress object

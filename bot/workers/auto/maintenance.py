@@ -1,0 +1,134 @@
+"""Lifecycle-bound interval jobs. APScheduler invokes these on the bot loop."""
+
+import asyncio
+import gzip
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+from bot import LOGS, pyro
+from bot.config import _bot, conf
+from bot.utils.bot_utils import track_background_task
+
+_scheduler = None
+_backup_lock = asyncio.Lock()
+_cleanup_lock = asyncio.Lock()
+_last_delivery = None
+
+
+def last_delivery():
+    return _last_delivery
+
+
+def _compress(payload):
+    from bot.utils.backup_utils import serialize_backup_json
+
+    raw = serialize_backup_json(payload).encode()
+    if len(raw) > 25 * 1024 * 1024:
+        raise ValueError("Backup exceeds the 25 MiB restore limit")
+    return gzip.compress(raw, compresslevel=5)
+
+
+async def send_backup(owner, client=None):
+    from bot.utils.backup_utils import format_backup_export_caption
+    from bot.utils.db_utils import export_portable_backup
+    from bot.utils.tg_gate import normalize_parse_mode, tg_gate
+
+    global _last_delivery
+    if int(owner) <= 0 or str(owner) not in str(conf.OWNER).split():
+        raise PermissionError("Expected a configured owner")
+    if _backup_lock.locked():
+        raise RuntimeError("Backup already running")
+    async with _backup_lock, asyncio.timeout(180):
+        payload = await export_portable_backup()
+        data = await asyncio.to_thread(_compress, payload)
+        stamp = datetime.now(UTC)
+        caption = (
+            format_backup_export_caption(payload)
+            + f"\n{stamp:%Y-%m-%d %H:%M UTC} · Batches {len(payload.get('batch_queue') or [])}"
+        )
+        with tempfile.TemporaryDirectory(prefix="owner_backup_") as folder:
+            target = Path(folder) / f"enc_backup_{stamp:%Y%m%d_%H%M%S}.json.gz"
+            await asyncio.to_thread(target.write_bytes, data)
+            async with tg_gate.media_upload_slot():
+                await (client or pyro).send_document(
+                    chat_id=int(owner),
+                    document=str(target),
+                    caption=caption,
+                    parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                )
+            _last_delivery = datetime.now(UTC)
+
+
+async def cleanup():
+    from bot.utils.os_utils import (
+        clean_inactive_workspace_dirs,
+        cleanup_safe_temp_files,
+    )
+
+    if _cleanup_lock.locked() or not getattr(_bot, "orphan_cleanup_interval_hours", 6):
+        return
+    async with _cleanup_lock:
+        count, size = await asyncio.to_thread(
+            clean_inactive_workspace_dirs, min_age=86400
+        )
+        extra, more = await asyncio.to_thread(cleanup_safe_temp_files, 86400)
+        if size + more:
+            LOGS.info(
+                "Removed %d orphan entries, reclaimed %.2f MB",
+                count + extra,
+                (size + more) / 1048576,
+            )
+
+
+async def _dispatch(job):
+    if _scheduler is None or getattr(_bot, "shutting_down", False):
+        return
+    if job == "owner_backup":
+        if not getattr(_bot, "auto_backup_enabled", False) or _backup_lock.locked():
+            return
+        task = send_backup(str(conf.OWNER).split()[0])
+    else:
+        task = cleanup()
+    await track_background_task(task, name=job)
+
+
+def configure(scheduler=None):
+    global _scheduler
+    if scheduler is not None:
+        _scheduler = scheduler
+    if _scheduler is None:
+        return
+    for job, hours in (
+        (
+            "owner_backup",
+            getattr(_bot, "auto_backup_interval_hours", 24)
+            if getattr(_bot, "auto_backup_enabled", False)
+            else 0,
+        ),
+        ("orphan_cleanup", getattr(_bot, "orphan_cleanup_interval_hours", 6)),
+    ):
+        existing = _scheduler.get_job(job)
+        if hours:
+            if existing and existing.trigger.interval.total_seconds() == hours * 3600:
+                continue
+            if existing:
+                _scheduler.reschedule_job(job, trigger="interval", hours=hours)
+                continue
+            _scheduler.add_job(
+                _dispatch,
+                "interval",
+                args=[job],
+                hours=hours,
+                id=job,
+                coalesce=True,
+                max_instances=1,
+                replace_existing=True,
+            )
+        elif existing:
+            _scheduler.remove_job(job)
+
+
+def stop():
+    global _scheduler
+    _scheduler = None

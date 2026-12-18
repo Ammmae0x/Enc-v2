@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
 import math
 import os
-from pathlib import Path
 import re
 import shlex
-from typing import Any, Callable, Iterable, Optional
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 from bot import LOGS
 from bot.utils.bot_utils import hbs
@@ -37,7 +38,7 @@ _CODEC_ALIASES: dict[str, tuple[str, str]] = {
     "flac": ("flac", ""),
 }
 
-_NORM_FLAG_ALIASES: dict[str, tuple[bool, Optional[str], Optional[str]]] = {
+_NORM_FLAG_ALIASES: dict[str, tuple[bool, str | None, str | None]] = {
     # mode -> (force_reencode_audio, fallback_codec, fallback_bitrate)
     "1": (False, None, None),
     "true": (False, None, None),
@@ -54,7 +55,7 @@ _NORM_FLAG_ALIASES: dict[str, tuple[bool, Optional[str], Optional[str]]] = {
 _JSON_BLOCK_RE = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}", re.DOTALL)
 
 
-def _parse_finite_float(val: Any) -> Optional[float]:
+def _parse_finite_float(val: Any) -> float | None:
     if val is None or isinstance(val, bool):
         return None
     try:
@@ -66,7 +67,7 @@ def _parse_finite_float(val: Any) -> Optional[float]:
     return num
 
 
-def _parse_norm_target_lufs(raw: Any) -> Optional[float]:
+def _parse_norm_target_lufs(raw: Any) -> float | None:
     """Parse numeric LUFS target (e.g. `-14`, `-16.0`, `-14lufs`) in [-36.0, -5.0]."""
     if isinstance(raw, bool):
         return None
@@ -83,7 +84,7 @@ def _parse_norm_target_lufs(raw: Any) -> Optional[float]:
     return round(val, 2)
 
 
-def parse_norm_flag(value: Any) -> Optional[dict[str, Any]]:
+def parse_norm_flag(value: Any) -> dict[str, Any] | None:
     """Normalize per-job `-norm` metadata/flag value into a config dict or None.
 
     - `True` / `"on"` / `"auto"`: enable 2-pass loudnorm, skipping when `-c:a copy`.
@@ -144,7 +145,7 @@ def parse_loudness_json(
     target_i: float = DEFAULT_TARGET_I,
     target_tp: float = DEFAULT_TARGET_TP,
     target_lra: float = DEFAULT_TARGET_LRA,
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Parse EBU R128 Pass-1 `loudnorm=...:print_format=json` stats from FFmpeg stderr.
 
     Returns `None` if no valid JSON block is found or if required measurements are
@@ -157,7 +158,7 @@ def parse_loudness_json(
     if not matches:
         return None
 
-    parsed: Optional[dict[str, Any]] = None
+    parsed: dict[str, Any] | None = None
     for candidate in reversed(matches):
         try:
             obj = json.loads(candidate)
@@ -198,11 +199,11 @@ def parse_loudness_json(
 def build_loudnorm_filter(
     stats: dict[str, Any],
     *,
-    target_i: Optional[float] = None,
-    target_tp: Optional[float] = None,
-    target_lra: Optional[float] = None,
+    target_i: float | None = None,
+    target_tp: float | None = None,
+    target_lra: float | None = None,
     linear: bool = True,
-    sample_rate: Optional[int] = 48000,
+    sample_rate: int | None = 48000,
 ) -> str:
     """Construct the Pass-2 linear `loudnorm` FFmpeg audio filter expression."""
     if not isinstance(stats, dict):
@@ -237,10 +238,10 @@ async def analyze_loudness(
     target_i: float = DEFAULT_TARGET_I,
     target_tp: float = DEFAULT_TARGET_TP,
     target_lra: float = DEFAULT_TARGET_LRA,
-    audio_stream: Optional[int | str] = None,
-    stream_spec: Optional[str] = None,
+    audio_stream: int | str | None = None,
+    stream_spec: str | None = None,
     timeout: float = 240.0,
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Run FFmpeg EBU R128 Pass-1 analysis (`loudnorm=...:print_format=json`) on `src_path`."""
     if not src_path or (not is_http_url(src_path) and not os.path.isfile(src_path)):
         return None
@@ -289,11 +290,11 @@ def _detect_audio_cmd_state(tokens: list[str]) -> dict[str, Any]:
     has_an = False
     has_ac = False
     has_ba = False
-    af_idx: Optional[int] = None
-    fc_idx: Optional[int] = None
+    af_idx: int | None = None
+    fc_idx: int | None = None
     acodec_indices: list[int] = []
     acodec_copy_indices: list[int] = []
-    global_codec_idx: Optional[int] = None
+    global_codec_idx: int | None = None
     filter_texts: list[str] = []
 
     has_ar = False
@@ -353,8 +354,8 @@ _VIDEO_ONLY_FC_MARKERS = (
 def _find_audio_fc_pad(
     fc_str: str,
     *,
-    audio_stream_indices: Optional[Iterable[int]] = None,
-) -> Optional[str]:
+    audio_stream_indices: Iterable[int] | None = None,
+) -> str | None:
     """Return the first audio input pad label in `-filter_complex` (e.g. `[0:a]`, `[0:a:0]`, `[0:1]`)."""
     raw = str(fc_str or "")
     m_aud = re.search(r"\[0:a(?::\d+)?\??\]", raw, flags=re.IGNORECASE)
@@ -389,7 +390,7 @@ def _insert_into_audio_filter_complex(
     fc_str: str,
     filter_expr: str,
     *,
-    audio_stream_indices: Optional[Iterable[int]] = None,
+    audio_stream_indices: Iterable[int] | None = None,
 ) -> str:
     raw = str(fc_str or "").strip()
     target = _find_audio_fc_pad(raw, audio_stream_indices=audio_stream_indices)
@@ -407,7 +408,7 @@ def inject_af_filter(
     cmd: Any,
     filter_expr: str,
     *,
-    audio_stream_indices: Optional[Iterable[int]] = None,
+    audio_stream_indices: Iterable[int] | None = None,
 ) -> Any:
     """Inject an audio filter expression into `-af` (or audio `-filter_complex`) cleanly."""
     expr = str(filter_expr or "").strip()
@@ -454,16 +455,16 @@ def inject_af_filter(
 
 def apply_loudnorm_to_ffmpeg_cmd(
     cmd: Any,
-    stats: Optional[dict[str, Any]],
+    stats: dict[str, Any] | None,
     *,
     force_reencode_audio: bool = False,
     fallback_codec: str = DEFAULT_NORM_CODEC,
     fallback_bitrate: str = DEFAULT_NORM_BITRATE,
-    target_i: Optional[float] = None,
-    target_tp: Optional[float] = None,
-    target_lra: Optional[float] = None,
-    audio_stream_indices: Optional[Iterable[int]] = None,
-) -> tuple[Any, Optional[str]]:
+    target_i: float | None = None,
+    target_tp: float | None = None,
+    target_lra: float | None = None,
+    audio_stream_indices: Iterable[int] | None = None,
+) -> tuple[Any, str | None]:
     """Inject 2-pass linear `loudnorm` into `cmd` if compatible with audio codec settings.
 
     Skips cleanly when `-an` is present, when `loudnorm=` is already configured, or
@@ -549,10 +550,10 @@ class NormOptions:
     target_lra: float = DEFAULT_TARGET_LRA
     codec: str = DEFAULT_NORM_CODEC
     bitrate: str = DEFAULT_NORM_BITRATE
-    channels: Optional[int] = None
+    channels: int | None = None
 
 
-def parse_norm_args(args: Optional[str]) -> tuple[NormOptions, list[str]]:
+def parse_norm_args(args: str | None) -> tuple[NormOptions, list[str]]:
     """Parse `/norm [-i -16] [-tp -1.5] [-lra 11] [-c aac|opus|flac] [-b 192k] [-stereo] [url]`."""
     opts = NormOptions()
     positionals: list[str] = []
@@ -684,10 +685,10 @@ def build_standalone_norm_argv(
 async def normalize_audio_remux(
     src_path: str,
     work_dir: str,
-    opts: Optional[NormOptions] = None,
+    opts: NormOptions | None = None,
     *,
-    output_name: Optional[str] = None,
-    on_status: Optional[Callable[[str], Any]] = None,
+    output_name: str | None = None,
+    on_status: Callable[[str], Any] | None = None,
     timeout: float = 600.0,
 ) -> tuple[str, dict[str, Any]]:
     """Run 2-pass EBU R128 loudness normalization with stream-copied video into `work_dir`."""
@@ -799,7 +800,7 @@ def normalize_smart_audio_policy(value: Any) -> str:
     return "off"
 
 
-def parse_smart_audio_flag(value: Any) -> Optional[str]:
+def parse_smart_audio_flag(value: Any) -> str | None:
     """Strictly parse per-job `-sa` CLI flag (`off`, `copy`, `surround`)."""
     if value is None:
         return None
@@ -846,7 +847,7 @@ def _extract_audio_stream_bps(stream: dict[str, Any]) -> float:
 
 def _resolve_mapped_audio_streams(
     tokens: list[str],
-    profile: Optional[dict[str, Any]],
+    profile: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
     """Determine which input audio streams are mapped into the output in order."""
     if not isinstance(profile, dict):
@@ -902,11 +903,11 @@ def _resolve_mapped_audio_streams(
 
 def apply_smart_audio_policy(
     cmd: Any,
-    profile: Optional[dict[str, Any]],
+    profile: dict[str, Any] | None,
     policy: str = "off",
     *,
     norm_active: bool = False,
-) -> tuple[Any, Optional[str]]:
+) -> tuple[Any, str | None]:
     """Rewrite mapped audio streams before encode (`~0 MB` RAM) according to `smart_audio_policy`.
 
     - `copy_compact`: stream-copy compact stereo `opus`/`aac` tracks (`<= 144 kbps`) when
@@ -956,7 +957,7 @@ def apply_smart_audio_policy(
 
     # Parse per-stream & global audio flags already on `tokens`
     global_acodec = ""
-    global_ac_val: Optional[int] = None
+    global_ac_val: int | None = None
     global_mapping_family = False
     per_codec: dict[int, str] = {}
     per_ba: set[int] = set()
@@ -966,9 +967,7 @@ def apply_smart_audio_policy(
     for idx in range(ff_idx + 1, len(tokens)):
         low = str(tokens[idx]).strip().lower()
         nxt = str(tokens[idx + 1]).strip().lower() if idx + 1 < len(tokens) else ""
-        if low in ("-c:a", "-codec:a", "-acodec") and nxt:
-            global_acodec = nxt
-        elif low in ("-c", "-codec") and nxt and not global_acodec:
+        if low in ("-c:a", "-codec:a", "-acodec") and nxt or low in ("-c", "-codec") and nxt and not global_acodec:
             global_acodec = nxt
         elif (low.startswith("-c:a:") or low.startswith("-codec:a:")) and nxt:
             try:

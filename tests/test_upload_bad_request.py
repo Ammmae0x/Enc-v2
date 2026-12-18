@@ -1,6 +1,6 @@
-import asyncio
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 from pyrogram.errors import BadRequest, FloodWait
 
 from bot.workers.uploaders.upload import Uploader

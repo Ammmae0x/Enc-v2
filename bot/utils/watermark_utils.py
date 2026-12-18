@@ -6,7 +6,7 @@ import base64
 import json
 import os
 import threading
-from typing import Any, Optional
+from typing import Any
 
 from bot import LOGS
 from bot.utils.bot_utils import atomic_write_bytes, atomic_write_text
@@ -45,7 +45,7 @@ def default_watermark_config() -> dict[str, Any]:
     }
 
 
-def load_watermark_config(path: Optional[str] = None) -> dict[str, Any]:
+def load_watermark_config(path: str | None = None) -> dict[str, Any]:
     store = WATERMARK_FILE if path is None else path
     cfg = default_watermark_config()
     if not store or not os.path.isfile(store):
@@ -72,7 +72,7 @@ def load_watermark_config(path: Optional[str] = None) -> dict[str, Any]:
     return cfg
 
 
-def restore_watermark_image_if_needed(path: Optional[str] = None) -> bool:
+def restore_watermark_image_if_needed(path: str | None = None) -> bool:
     """Restore PNG logo watermark from embedded `image_b64` in `.watermark.json` after container rebuild."""
     cfg = load_watermark_config(path=path)
     img_b64 = cfg.get("image_b64")
@@ -93,7 +93,7 @@ def restore_watermark_image_if_needed(path: Optional[str] = None) -> bool:
         return False
 
 
-def save_watermark_config(cfg: dict[str, Any], path: Optional[str] = None) -> dict[str, Any]:
+def save_watermark_config(cfg: dict[str, Any], path: str | None = None) -> dict[str, Any]:
     store = WATERMARK_FILE if path is None else path
     merged = default_watermark_config()
     merged.update(cfg or {})
@@ -145,7 +145,7 @@ def _escape_drawtext(text: str) -> str:
     )
 
 
-def _find_font_file(text: str = "") -> Optional[str]:
+def _find_font_file(text: str = "") -> str | None:
     has_arabic = any(
         "\u0600" <= ch <= "\u06ff" or "\u0750" <= ch <= "\u077f" or "\u08a0" <= ch <= "\u08ff"
         for ch in str(text or "")
@@ -171,7 +171,7 @@ def _find_font_file(text: str = "") -> Optional[str]:
     return None
 
 
-def is_watermark_configured(cfg: Optional[dict[str, Any]]) -> bool:
+def is_watermark_configured(cfg: dict[str, Any] | None) -> bool:
     if not isinstance(cfg, dict):
         return False
     mode = str(cfg.get("mode") or "text").lower()
@@ -183,8 +183,8 @@ def is_watermark_configured(cfg: Optional[dict[str, Any]]) -> bool:
 
 def apply_watermark_to_ffmpeg_cmd(
     cmd: list[str] | str,
-    cfg: Optional[dict[str, Any]],
-) -> tuple[list[str] | str, Optional[str]]:
+    cfg: dict[str, Any] | None,
+) -> tuple[list[str] | str, str | None]:
     """Inject PNG overlay or drawtext watermark cleanly into a list-form FFmpeg command.
 
     Returns `(updated_cmd, applied_note_or_None)`.

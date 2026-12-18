@@ -683,6 +683,7 @@ def _fmt_record_date(ts: Any) -> str:
         if t <= 0.0:
             return "-"
         from datetime import datetime
+
         from bot.utils.time_utils import get_display_tz
 
         return datetime.fromtimestamp(t, tz=get_display_tz()).strftime("%Y-%m-%d")
@@ -764,6 +765,7 @@ def format_history_records_report() -> tuple[str, list[list[Any]]]:
 def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | None = None) -> str:
     """Render a dark-theme Pillow bar chart comparing Raw vs Encoded GB across presets or recent jobs."""
     import os
+
     from PIL import Image, ImageDraw, ImageFont
 
     st = compute_history_analytics(window, now_ts=now_ts)

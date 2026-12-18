@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
-from html.parser import HTMLParser
 import json
 import os
+from contextlib import ExitStack
+from html.parser import HTMLParser
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -15,7 +15,6 @@ from bot.config import _bot, conf
 from bot.utils import (
     autorule_utils,
     backup_utils,
-    caption_template as ct,
     db_utils,
     os_utils,
     preset_utils,
@@ -23,6 +22,7 @@ from bot.utils import (
     sheet_utils,
     ui_utils,
 )
+from bot.utils import caption_template as ct
 from bot.utils.bot_utils import Qbit_c
 from bot.workers.auto import pipeline, transcode
 from bot.workers.handlers import queue as queue_handler

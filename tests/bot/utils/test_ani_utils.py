@@ -1,17 +1,16 @@
+from unittest.mock import AsyncMock, Mock, patch
+
 import pytest
-from unittest.mock import Mock, patch, AsyncMock
+
 from bot.utils.ani_utils import (
-    conconvert,
-    get_flag,
-    get_ani_info,
-    parse,
-    dynamicthumb,
-    custcap,
-    simplecap,
-    qparse,
     anime_arch,
-    airing_anim,
+    conconvert,
+    dynamicthumb,
+    get_ani_info,
+    get_flag,
+    parse,
 )
+
 
 def test_conconvert_success():
     with patch("bot.utils.ani_utils.coco.convert") as mock_convert:

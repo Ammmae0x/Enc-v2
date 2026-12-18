@@ -8,12 +8,11 @@ import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
 from bot.config import _bot, conf
-
 
 # ---------------------------------------------------------------------------
 # Track A — Performance & Resource Regression Tests (A-01 through A-08)
@@ -91,7 +90,7 @@ async def test_a02_thumbnail_timeout_does_not_hang(monkeypatch, tmp_path):
     out_jpg = str(tmp_path / "thumb_to.jpg")
 
     async def _slow_enshell(*args, **kwargs):
-        raise asyncio.TimeoutError()
+        raise TimeoutError()
 
     monkeypatch.setattr(os_utils, "enshell", _slow_enshell)
     res = await os_utils.get_video_thumbnail("sample.mkv", output=out_jpg, duration=120)
@@ -100,6 +99,7 @@ async def test_a02_thumbnail_timeout_does_not_hang(monkeypatch, tmp_path):
 
 def test_a03_contact_sheet_renders_rgb_with_local_pill_composite(tmp_path):
     from PIL import Image
+
     from bot.utils.sheet_utils import render_contact_sheet
 
     frames = []
@@ -635,7 +635,7 @@ async def test_b08_validate_ffmpeg_template_rejects_single_placeholder_and_catch
         if "testsrc2=size=640x360:rate=24:duration=0.5" in argv:
             Path(argv[-1]).write_bytes(b"fake-mkv")
             return 0, "", ""
-        raise asyncio.TimeoutError()
+        raise TimeoutError()
 
     monkeypatch.setattr("bot.utils.sample_utils.run_subprocess_exec", _timeout_exec)
     ok2, _, msg2 = await preset_utils.validate_ffmpeg_template('ffmpeg -i "{}" -c:v libx265 "{}" -y', timeout_s=1.0)

@@ -8,10 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pyrogram import errors as pyro_errors
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from telethon import errors as tele_errors
 
-from bot.config import _bot
 from bot.utils.callback_protocol import (
     _BOOT_EPOCH,
     make_callback_data,
@@ -25,7 +23,6 @@ from bot.utils.tg_gate import (
 )
 from bot.workers.downloaders.download import Downloader
 from bot.workers.uploaders.upload import Uploader
-
 
 # ---------------------------------------------------------------------------
 # P0-06: Client-matched FloodWait raising & dual-exception catches

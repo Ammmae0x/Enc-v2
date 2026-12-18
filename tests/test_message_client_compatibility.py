@@ -3,28 +3,29 @@ Regression tests reproducing and verifying the Message.client attribute compatib
 between wzgram.types.Message, pyrogram.types.Message, Telethon messages, and Encoder.
 """
 
-import asyncio
-import pytest
 from contextlib import contextmanager
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch, mock_open
+from unittest.mock import AsyncMock, MagicMock, mock_open, patch
+
+import pytest
 
 from bot.config import _bot
 from bot.utils.msg_utils import (
-    extract_chat_id,
-    extract_message_id,
     extract_client,
-    convert_buttons_to_pyrogram,
 )
 from bot.utils.tg_gate import tg_gate
-from bot.workers.auto.transcode import thing, _job_attempts, MAX_JOB_RETRIES
+from bot.workers.auto.transcode import _job_attempts, thing
 from bot.workers.encoders.encode import Encoder
-from bot.workers.uploaders.coordinator import UploadStageResult, UploadResult
+from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
 try:
-    from wzgram.types import Message as WzMessage, Chat as WzChat, InlineKeyboardMarkup as WzMarkup
+    from wzgram.types import Chat as WzChat
+    from wzgram.types import InlineKeyboardMarkup as WzMarkup
+    from wzgram.types import Message as WzMessage
 except ImportError:
-    from pyrogram.types import Message as WzMessage, Chat as WzChat, InlineKeyboardMarkup as WzMarkup
+    from pyrogram.types import Chat as WzChat
+    from pyrogram.types import InlineKeyboardMarkup as WzMarkup
+    from pyrogram.types import Message as WzMessage
 from telethon.tl.custom import Button
 
 
@@ -404,7 +405,7 @@ async def test_button_adaptation_on_strict_pyrogram_message():
 
     # Calling safe_edit_message with Telethon buttons on StrictClientPyrogramMessage
     # Must succeed without raising TypeError("got an unexpected keyword argument 'buttons'")
-    res = await tg_gate.safe_edit_message(
+    await tg_gate.safe_edit_message(
         strict_msg,
         "Testing button adaptation",
         buttons=tele_buttons,

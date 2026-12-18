@@ -14,27 +14,34 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from dataclasses import dataclass, field
 import os
-from os.path import split as path_split
 import re
 import shutil
 import time
-from types import MappingProxyType
-from typing import Any, Awaitable, Callable, Mapping, Optional
 import uuid
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from os.path import split as path_split
+from types import MappingProxyType
+from typing import Any
 
 from bot import LOGS, queue_lock
 from bot.config import _bot, conf
+from bot.utils.bot_utils import enc_canceller as e_cancel
 from bot.utils.bot_utils import (
-    enc_canceller as e_cancel,
     hbs,
     sync_to_async,
-    time_formatter as tf,
     track_background_task,
     u_cancelled,
 )
-from bot.utils.os_utils import check_disk_guard_fast, file_exists, get_disk_guard_status, s_remove, safe_join_under
+from bot.utils.bot_utils import time_formatter as tf
+from bot.utils.os_utils import (
+    check_disk_guard_fast,
+    file_exists,
+    get_disk_guard_status,
+    s_remove,
+    safe_join_under,
+)
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.ui_utils import expandable_quote, html_escape
 
@@ -48,7 +55,7 @@ class PipelineShuttingDownError(RuntimeError):
 def is_pipeline_overlap_enabled() -> bool:
     """Return True when opt-in 3-stage pipeline overlap is enabled via live settings or config."""
     if hasattr(_bot, "pipeline_overlap"):
-        return bool(getattr(_bot, "pipeline_overlap"))
+        return bool(_bot.pipeline_overlap)
     return bool(getattr(conf, "PIPELINE_OVERLAP", False))
 
 
@@ -138,7 +145,7 @@ def _freeze_job_val(job_val: Any) -> Any:
         return None
 
 
-def _freeze_mapping(raw: Optional[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+def _freeze_mapping(raw: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     if raw is None:
         return None
     try:
@@ -159,11 +166,11 @@ class UploadJobContext:
     name: str
     fname: str
     out: str
-    dl_to_clean: Optional[str] = None
+    dl_to_clean: str | None = None
     dl_client: Any = None
     used_prefetch: bool = False
-    thumb_path: Optional[str] = None
-    src_uri: Optional[str] = None
+    thumb_path: str | None = None
+    src_uri: str | None = None
     org_size: int = 0
     out_size: int = 0
     meta: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
@@ -174,14 +181,14 @@ class UploadJobContext:
     op: Any = None
     sender_id: Any = None
     sender_id_num: int = 777000
-    log_enc_id: Optional[str] = None
+    log_enc_id: str | None = None
     caption: str = ""
     caption_template: str = ""
-    caption_context: Optional[Mapping[str, Any]] = None
-    caption_parse_mode: Optional[str] = None
+    caption_context: Mapping[str, Any] | None = None
+    caption_parse_mode: str | None = None
     spoiler: bool = False
-    src_meta: Optional[Mapping[str, Any]] = None
-    sminfo: Optional[str] = None
+    src_meta: Mapping[str, Any] | None = None
+    sminfo: str | None = None
     input_duration: float = 0.0
     encode_s: float = 0.0
     etime: str = "0s"
@@ -195,7 +202,7 @@ class UploadJobContext:
     template_hash: str = ""
     nani: str = ""
     checkpoint_stage: str = "ENCODED"
-    resumed_stage: Optional[str] = None
+    resumed_stage: str | None = None
     ckpt_uploaded_targets: frozenset[str] = field(default_factory=frozenset)
     upload_targets: tuple[str, ...] = ("telegram",)
     log_channel: Any = 0
@@ -207,35 +214,35 @@ class UploadJobContext:
     f: Any = None
     n: Any = None
     ani: Any = True
-    rlsgrp: Optional[str] = None
+    rlsgrp: str | None = None
     select: Any = None
     cached_dl: bool = False
     quiet_mode: bool = False
-    job_preset_name: Optional[str] = None
-    target_size_note: Optional[str] = None
-    watermark_note: Optional[str] = None
-    hdr_note: Optional[str] = None
-    vfr_guard_note: Optional[str] = None
-    container_guard_note: Optional[str] = None
-    size_guard_note: Optional[str] = None
-    autocrop_note: Optional[str] = None
-    hardsub_note: Optional[str] = None
-    loudnorm_note: Optional[str] = None
-    smart_audio_note: Optional[str] = None
-    acrf_note: Optional[str] = None
-    track_policy_note: Optional[str] = None
-    autorule_note: Optional[str] = None
+    job_preset_name: str | None = None
+    target_size_note: str | None = None
+    watermark_note: str | None = None
+    hdr_note: str | None = None
+    vfr_guard_note: str | None = None
+    container_guard_note: str | None = None
+    size_guard_note: str | None = None
+    autocrop_note: str | None = None
+    hardsub_note: str | None = None
+    loudnorm_note: str | None = None
+    smart_audio_note: str | None = None
+    acrf_note: str | None = None
+    track_policy_note: str | None = None
+    autorule_note: str | None = None
     smart_remuxed: bool = False
     smart_remux_note: str = ""
     hw_fallback_used: bool = False
     oom_fallback_used: bool = False
-    dup_info: Optional[Mapping[str, Any]] = None
+    dup_info: Mapping[str, Any] | None = None
     rec_height: int = 0
     rec_uid: str = ""
     avg_fps: float = 0.0
     lineage: Mapping[str, Any] | None = None
-    out_profile: Optional[Mapping[str, Any]] = None
-    cancel_token: Optional[str] = None
+    out_profile: Mapping[str, Any] | None = None
+    cancel_token: str | None = None
 
     variant_fp: str | None = None
 
@@ -267,7 +274,7 @@ class UploadJobContext:
         )
 
 
-def isolate_thumb_for_upload(src_thumb: Optional[str]) -> Optional[str]:
+def isolate_thumb_for_upload(src_thumb: str | None) -> str | None:
     """Move a shared thumbnail file (e.g. `thumb2.jpg`) to an isolated per-job temp path."""
     if not src_thumb or not file_exists(src_thumb):
         return None
@@ -293,16 +300,16 @@ class UploadPipelineManager:
 
     def __init__(self, *, maxsize: int = 1) -> None:
         self._maxsize = max(1, int(maxsize))
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._queue: Optional[asyncio.Queue[UploadJobContext]] = None
-        self._idle_event: Optional[asyncio.Event] = None
-        self._worker_task: Optional[asyncio.Task] = None
-        self._active_ctx: Optional[UploadJobContext] = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._queue: asyncio.Queue[UploadJobContext] | None = None
+        self._idle_event: asyncio.Event | None = None
+        self._worker_task: asyncio.Task | None = None
+        self._active_ctx: UploadJobContext | None = None
         self._queued_ctxs: list[UploadJobContext] = []
         self._in_flight_qids: set[Any] = set()
         self._shutting_down: bool = False
         self._preserve_checkpoints_on_cancel: bool = True
-        self._custom_processor: Optional[Callable[[UploadJobContext], Awaitable[Any]]] = None
+        self._custom_processor: Callable[[UploadJobContext], Awaitable[Any]] | None = None
 
     def _ensure_loop(self) -> None:
         running = asyncio.get_running_loop()
@@ -339,7 +346,7 @@ class UploadPipelineManager:
         return False
 
     @property
-    def active_context(self) -> Optional[UploadJobContext]:
+    def active_context(self) -> UploadJobContext | None:
         return self._active_ctx
 
     @property
@@ -359,7 +366,7 @@ class UploadPipelineManager:
         }
 
     @staticmethod
-    def _norm_path(path: Optional[str]) -> Optional[str]:
+    def _norm_path(path: str | None) -> str | None:
         if not path:
             return None
         try:
@@ -375,7 +382,7 @@ class UploadPipelineManager:
             ctxs.append(self._active_ctx)
         ctxs.extend(self._queued_ctxs)
         for ctx in ctxs:
-            for p in (ctx.dl_to_clean, ctx.out):
+            for p in (ctx.dl_to_clean, ctx.out, getattr(ctx,"thumb_path",None)):
                 norm = self._norm_path(p)
                 if norm:
                     paths.add(norm)
@@ -400,7 +407,7 @@ class UploadPipelineManager:
             default=0,
         )
 
-    def has_path_conflict(self, *paths: Optional[str]) -> bool:
+    def has_path_conflict(self, *paths: str | None) -> bool:
         """Return True if any non-empty candidate path matches an active or queued Stage 3 `dl`/`out` path."""
         if not self.is_active:
             return False
@@ -413,7 +420,7 @@ class UploadPipelineManager:
                 return True
         return False
 
-    async def wait_if_path_conflicts(self, *paths: Optional[str]) -> bool:
+    async def wait_if_path_conflicts(self, *paths: str | None) -> bool:
         """Wait until Stage 3 is idle if any candidate path collides with an active/queued Stage 3 job."""
         if not self.has_path_conflict(*paths):
             return False
@@ -468,7 +475,7 @@ class UploadPipelineManager:
                 my_idle.set()
             raise
 
-    async def wait_until_idle(self, timeout: Optional[float] = None) -> bool:
+    async def wait_until_idle(self, timeout: float | None = None) -> bool:
         """Wait until all active and queued Stage 3 jobs have completed."""
         if not self.is_active:
             return True
@@ -483,16 +490,16 @@ class UploadPipelineManager:
         try:
             await asyncio.wait_for(self._idle_event.wait(), timeout=timeout)
             return True
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return False
 
     async def ensure_disk_headroom(
         self,
         *,
         extra_gb: float = 1.5,
-        min_free_gb: Optional[float] = None,
+        min_free_gb: float | None = None,
         path: str = ".",
-        disk_status_fn: Optional[Callable[..., dict[str, Any]]] = None,
+        disk_status_fn: Callable[..., dict[str, Any]] | None = None,
     ) -> bool:
         """If Stage 3 is active and free disk < DISK_MIN_FREE_GB + extra_gb, wait for idle.
 
@@ -584,7 +591,7 @@ class UploadPipelineManager:
                     asyncio.gather(task, return_exceptions=True),
                     timeout=max(0.05, float(timeout)),
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 LOGS.warning("[pipeline] Upload worker did not exit within shutdown timeout.")
 
         if preserve_checkpoints:
@@ -746,7 +753,7 @@ class UploadPipelineManager:
         from bot.utils.track_utils import clear_job_map_override
         from bot.workers.auto import transcode as _tc
 
-        forward_task: Optional[asyncio.Task] = None
+        forward_task: asyncio.Task | None = None
         preserve_for_retry = False
         cancelled_by_shutdown = False
         retirement_pending = False
@@ -1159,7 +1166,10 @@ class UploadPipelineManager:
                             generate_screenshots,
                             overlay_timestamp_badge,
                         )
-                        from bot.workers.uploaders.gallery import copy_gallery_to_log, upload_screenshot_gallery
+                        from bot.workers.uploaders.gallery import (
+                            copy_gallery_to_log,
+                            upload_screenshot_gallery,
+                        )
 
                         if shared_pool_frames:
                             n_pool = len(shared_pool_frames)
@@ -1215,7 +1225,9 @@ class UploadPipelineManager:
                             _tc.s_remove(gal_owned_dir, folders=True)
                         elif ss_items:
                             try:
-                                from bot.utils.screenshot_utils import cleanup_screenshots
+                                from bot.utils.screenshot_utils import (
+                                    cleanup_screenshots,
+                                )
 
                                 cleanup_screenshots(ss_items)
                             except Exception:
@@ -1230,7 +1242,9 @@ class UploadPipelineManager:
                             generate_sample_montage,
                             get_effective_auto_sample_min_duration,
                         )
-                        from bot.workers.uploaders.upload import Uploader as _SampleUploader
+                        from bot.workers.uploaders.upload import (
+                            Uploader as _SampleUploader,
+                        )
 
                         valid_out_profile = (
                             out_profile
@@ -1289,7 +1303,7 @@ class UploadPipelineManager:
                                 priority=tg_gate.PRIORITY_NORMAL,
                                 max_retries=2,
                             )
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         LOGS.warning("[AutoSample] Timed out generating/uploading highlights (non-fatal)")
                     except asyncio.CancelledError:
                         cur = asyncio.current_task()
@@ -1348,7 +1362,7 @@ class UploadPipelineManager:
                                 priority=tg_gate.PRIORITY_NORMAL,
                                 max_retries=2,
                             )
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         LOGS.warning("[AutoSheet] Timed out generating/uploading contact sheet (non-fatal)")
                     except asyncio.CancelledError:
                         cur = asyncio.current_task()
@@ -1373,8 +1387,12 @@ class UploadPipelineManager:
                     try:
                         if want_sheet:
                             try:
-                                from bot.utils.screenshot_utils import generate_screenshots
-                                from bot.utils.sheet_utils import get_sheet_frame_semaphore
+                                from bot.utils.screenshot_utils import (
+                                    generate_screenshots,
+                                )
+                                from bot.utils.sheet_utils import (
+                                    get_sheet_frame_semaphore,
+                                )
 
                                 shared_pool_dir = safe_join_under("temp", f"fpool_{uuid.uuid4().hex[:10]}")
                                 os.makedirs(shared_pool_dir, exist_ok=True)
@@ -1667,7 +1685,7 @@ class UploadPipelineManager:
                             await asyncio.wait_for(asyncio.gather(forward_task, return_exceptions=True), timeout=0.2)
                         else:
                             await asyncio.wait_for(asyncio.shield(forward_task), timeout=15)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         forward_task.cancel()
                     except Exception:
                         pass

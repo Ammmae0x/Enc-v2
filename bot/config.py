@@ -14,6 +14,7 @@
 # https://github.com/Nubuki-all/Enc/blob/main/License> .
 import os
 import traceback
+
 from decouple import config
 
 
@@ -52,7 +53,7 @@ class Config:
             )
             self.CAP_DECO = config("CAP_DECO", default="✧")
             self.C_LINK = config("C_LINK", default="@ANi_MiNE")
-            self.CMD_SUFFIX = config("CMD_SUFFIX", default=str())
+            self.CMD_SUFFIX = config("CMD_SUFFIX", default="")
             self.COMP_MODE = config("COMPATIBILITY_MODE", default=True, cast=bool)
             self.CUSTOM_RENAME = config("CUSTOM_RENAME", default=None)
             self.DATABASE_URL = config("DATABASE_URL", default=None)
@@ -125,7 +126,7 @@ class Config:
                 "TELEGRAPH_API", default="https://api.telegra.ph"
             )
             self.TELEGRAPH_AUTHOR = config("TELEGRAPH_AUTHOR", default=None)
-            self.TEMP_USER = config("TEMP_USERS", default=str())
+            self.TEMP_USER = config("TEMP_USERS", default="")
             self.TG_DL_CLIENT = config("TG_DL_CLIENT", default="wzgram")
             self.TG_UL_CLIENT = config("TG_UL_CLIENT", default="wzgram")
             self.THUMB = config("THUMBNAIL", default=None)

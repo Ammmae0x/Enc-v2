@@ -1,9 +1,7 @@
-import asyncio
 import os
-import shutil
 import tempfile
 import time
-from unittest.mock import AsyncMock, MagicMock, patch, mock_open
+from unittest.mock import AsyncMock, MagicMock, mock_open, patch
 
 import pytest
 from PIL import Image
@@ -11,7 +9,7 @@ from PIL import Image
 pytestmark = pytest.mark.integration
 
 from bot import pyro, pyro_errors
-from bot.config import conf, _bot
+from bot.config import _bot, conf
 from bot.utils.os_utils import is_image_blank_or_black, s_remove
 from bot.utils.screenshot_utils import (
     calculate_screenshot_timestamps,
@@ -21,7 +19,7 @@ from bot.utils.screenshot_utils import (
 from bot.utils.tg_gate import tg_gate
 from bot.workers.auto.transcode import thing
 from bot.workers.downloaders.download import Downloader, validate_pyrogram_media
-from bot.workers.uploaders.coordinator import UploadStageResult, UploadResult
+from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 from bot.workers.uploaders.gallery import upload_screenshot_gallery
 
 try:
@@ -343,7 +341,7 @@ async def test_floodwait_safety_bounded_behavior():
 
     start_time = time.time()
     with patch.object(pyro, "send_media_group", side_effect=flood_media_group), \
-         patch("bot.utils.tg_gate.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
+         patch("bot.utils.tg_gate.asyncio.sleep", new_callable=AsyncMock):
         res = await upload_screenshot_gallery(
             chat_id=123,
             screenshot_items=items,

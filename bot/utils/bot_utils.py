@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from re import match as re_match
-from typing import Any, Optional
+from typing import Any
 
 import aiohttp
 import anitopy
@@ -374,7 +374,7 @@ def _has_nonempty_file(filepath: str) -> bool:
         return False
 
 
-def safe_read_text(filepath: str, default: Optional[str] = "", *, strip: bool = False) -> Optional[str]:
+def safe_read_text(filepath: str, default: str | None = "", *, strip: bool = False) -> str | None:
     """Read UTF-8 text file safely, returning `default` if missing or unreadable."""
     if not filepath:
         return default
@@ -386,7 +386,7 @@ def safe_read_text(filepath: str, default: Optional[str] = "", *, strip: bool = 
         return default
 
 
-def _atomic_write_impl(filepath: str, mode: str, payload: Any, encoding: Optional[str]) -> None:
+def _atomic_write_impl(filepath: str, mode: str, payload: Any, encoding: str | None) -> None:
     parent = os.path.dirname(os.path.abspath(filepath)) or "."
     os.makedirs(parent, exist_ok=True)
     tmp_path = os.path.join(parent, f".{os.path.basename(filepath)}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
@@ -540,7 +540,7 @@ def string_escape(s: str, encoding="utf-8"):
 
 
 def list_to_str(lst: list, sep=" ", start: int = None, md=True):
-    string = str()
+    string = ""
     t_start = start if isinstance(start, int) else 1
     for i, count in zip(lst, itertools.count(t_start)):
         if start is None:
@@ -565,7 +565,7 @@ def is_audio_file(filename: str):
         ".opus",
         ".wav",
     )
-    if filename.endswith((audio_file_extensions)):
+    if filename.endswith(audio_file_extensions):
         return True
 
 
@@ -576,7 +576,7 @@ def is_subtitle_file(filename: str):
         ".txt",
         ".pgs",
     )
-    if filename.endswith((sub_file_extensions)):
+    if filename.endswith(sub_file_extensions):
         return True
 
 
@@ -611,7 +611,7 @@ def is_video_file(filename: str):
         ".mpg2",
         ".xvid",
     )
-    if filename.endswith((video_file_extensions)):
+    if filename.endswith(video_file_extensions):
         return True
 
 
@@ -674,6 +674,41 @@ def create_api_token(retries=10):
     return retries
 
 
+_token_task = None
+
+
+async def _request_token():
+    from .http_pool import get_http_session
+
+    session = await get_http_session()
+    for attempt in range(3):
+        try:
+            async with session.get(
+                tgp_client.telegraph_api_url.rstrip("/") + "/createAccount",
+                params={"short_name": "Mediainfo"},
+                timeout=ClientTimeout(total=6),
+            ) as response:
+                response.raise_for_status()
+                account = (await response.json())["result"]
+                tgp_client.access_token = account["access_token"]
+                tgp_client.account = account
+                tgp_client.use_api = True
+                return True
+        except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError):
+            if attempt < 2:
+                await asyncio.sleep(attempt + 1)
+    return False
+
+
+async def ensure_token():
+    global _token_task
+    if tgp_client.access_token:
+        return True
+    if _token_task is None or _token_task.done():
+        _token_task = track_background_task(_request_token(), name="telegraph_token")
+    return await asyncio.shield(_token_task)
+
+
 async def post_to_tgph(title, out):
     me = None
     if not tgp_author or not (tgp_author_url and is_url(tgp_author_url)):
@@ -701,10 +736,10 @@ async def post_to_tgph(title, out):
                 text=out,
             )
             return page
-        except telegraph_errors.APITokenRequiredError as e:
-            result = await sync_to_async(create_api_token)
-            if not result:
-                raise e
+        except telegraph_errors.APITokenRequiredError:
+            retries -= 1
+            if not retries or not await ensure_token():
+                raise
         except (requests.exceptions.ConnectionError, ConnectionError) as e:
             retries -= 1
             if not retries:
@@ -874,7 +909,7 @@ async def crc32(filename: str, chunksize=65536):
 
 
 async def get_codecs(files):
-    out = str()
+    out = ""
     for file in files:
         out += await get_codec(file)
         out += ", "

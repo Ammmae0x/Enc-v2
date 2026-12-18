@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from PIL import Image
 import pytest
+from PIL import Image
 
 from bot import pyro
 from bot.config import _bot, conf
 from bot.utils import queue_utils, sheet_utils, watermark_utils
 from bot.utils.bot_utils import encode_info as einfo
-from bot.workers.handlers import e_callbacks, manage, settings as settings_mod
+from bot.workers.handlers import e_callbacks
+from bot.workers.handlers import settings as settings_mod
 from bot.workers.uploaders import gallery
 
 

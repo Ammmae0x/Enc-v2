@@ -9,7 +9,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from PIL import Image
 
-from bot.utils import audio_utils, compare_utils, sheet_utils, sub_utils, watermark_utils
+from bot.utils import (
+    audio_utils,
+    compare_utils,
+    sheet_utils,
+    sub_utils,
+    watermark_utils,
+)
 from bot.utils.ui_utils import utf16_len
 from bot.workers.auto import pipeline as pipeline_mod
 from bot.workers.auto import transcode as transcode_mod

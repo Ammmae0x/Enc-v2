@@ -9,7 +9,7 @@ import re
 import shlex
 import shutil
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 from bot import LOGS
 from bot.utils.bot_utils import hbs
@@ -137,7 +137,7 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
     map_all_audio = False
     for i, tok in enumerate(tokens):
         low = tok.lower()
-        spec_raw: Optional[str] = None
+        spec_raw: str | None = None
         if low == "-map" and i + 1 < len(tokens):
             spec_raw = tokens[i + 1]
         elif low.startswith("-map="):
@@ -308,7 +308,7 @@ async def estimate_crf_for_target_size(
     duration: float,
     work_dir: str,
     *,
-    meta: Optional[dict[str, Any]] = None,
+    meta: dict[str, Any] | None = None,
     timeout_s: float = 90.0,
 ) -> tuple[float, int, str]:
     """Run a fast 2-point CRF secant probe and return `(chosen_crf, est_total_bytes, note)`."""
@@ -408,7 +408,7 @@ def normalize_adaptive_crf_mode(value: Any) -> str:
     return "off"
 
 
-def parse_adaptive_crf_flag(value: Any) -> Optional[str]:
+def parse_adaptive_crf_flag(value: Any) -> str | None:
     """Strictly parse per-job `-acrf` CLI flag (`on`, `nudge`, `skip`, `off`)."""
     if value is None:
         return None
@@ -428,7 +428,7 @@ def parse_adaptive_crf_flag(value: Any) -> Optional[str]:
     )
 
 
-def _extract_numeric_crf(cmd: Any) -> Optional[tuple[str, float]]:
+def _extract_numeric_crf(cmd: Any) -> tuple[str, float] | None:
     """Return `(rc_flag, float_value)` when command/template has an explicit numeric CRF-style value."""
     from bot.workers.encoders.encode import _cmd_tokens
 
@@ -454,7 +454,7 @@ def _max_crf_ceiling_for_codec(vcodec: str) -> float:
     return 34.0
 
 
-def replace_crf_in_command(cmd: Any, new_crf: float | int) -> Any:
+def replace_crf_in_command(cmd: Any, new_crf: float) -> Any:
     """Update numeric CRF/CQ/QP value in either a command string or argv token list."""
     if not cmd:
         return cmd
@@ -487,8 +487,8 @@ async def evaluate_adaptive_crf(
     mode: str = "off",
     max_output_ratio: float = 0.98,
     larger_output_policy: str = "warn",
-    meta: Optional[dict[str, Any]] = None,
-    target_bytes: Optional[int] = None,
+    meta: dict[str, Any] | None = None,
+    target_bytes: int | None = None,
     max_crf_delta: float = 2.5,
     timeout_s: float = 60.0,
 ) -> dict[str, Any]:

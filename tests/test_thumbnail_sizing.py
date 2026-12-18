@@ -6,20 +6,20 @@ aspect-ratio resizing, and Telegram upload payload.
 import json
 import os
 import tempfile
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 from PIL import Image
 
 from bot.utils.os_utils import (
+    get_candidate_thumbnail_timestamps,
     get_video_metadata,
     get_video_thumbnail,
-    get_candidate_thumbnail_timestamps,
     is_image_blank_or_black,
-    resize_thumbnail_file,
     prepare_thumbnail,
+    resize_thumbnail_file,
 )
 from bot.workers.uploaders.upload import Uploader
-
 
 # ============================================================================
 # 1. Metadata Extraction Tests (Aspect Ratio, Rotation, Edge Cases)
@@ -353,7 +353,7 @@ async def test_uploader_upload_video_passes_dimensions_and_video_thumbnail():
     mock_msg = MagicMock()
     mock_msg.reply_video = AsyncMock()
 
-    with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock) as mock_meta,          patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock) as mock_prep,          patch("bot.workers.uploaders.upload.decode") as mock_decode:
+    with patch("bot.workers.uploaders.upload.get_video_metadata", new_callable=AsyncMock) as mock_meta,          patch("bot.workers.uploaders.upload.prepare_thumbnail", new_callable=AsyncMock) as mock_prep,          patch("bot.workers.uploaders.upload.decode"):
 
         mock_meta.return_value = (150, 1920, 1080)
         mock_prep.return_value = "thumb2.jpg"

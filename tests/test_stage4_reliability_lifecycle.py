@@ -3,7 +3,6 @@
 import ast
 import asyncio
 import contextlib
-import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -15,12 +14,17 @@ from bot.config import _bot, conf
 from bot.utils import bot_utils, msg_utils, rss_utils
 from bot.workers.auto import transcode
 from bot.workers.downloaders import dl_helpers
-from bot.workers.encoders.encode import Encoder, _ACTIVE_ENCODERS, register_encoder, unregister_encoder
-from bot.workers.handlers import manage, queue as queue_handler, rebut
+from bot.workers.encoders.encode import (
+    _ACTIVE_ENCODERS,
+    Encoder,
+    register_encoder,
+    unregister_encoder,
+)
+from bot.workers.handlers import manage, rebut
+from bot.workers.handlers import queue as queue_handler
 from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 from bot.workers.uploaders.turbo import _SOCK_READ_TIMEOUT_S, upload_to_turbo_direct
 from bot.workers.uploaders.upload import Uploader
-
 
 # ---------------------------------------------------------------------------
 # P1-A1: Prefetch ownership & cleanup on queue removal
@@ -250,7 +254,7 @@ async def test_new07_dump_task_cancelled_before_clean_download():
         if not dump_started.is_set():
             await real_sleep(0.01)
         if timeout == 30:
-            raise asyncio.TimeoutError()
+            raise TimeoutError()
         return await real_wait_for(aw, timeout=timeout)
 
     patches = [
@@ -328,7 +332,6 @@ async def test_p1_a7_rss_zero_chat_empty_feed_and_no_double_increment():
 
     async def fake_send_rss(msg, chat):
         sent_feeds.append(msg)
-        return None
 
     with patch.object(conf, "RSS_CHAT", "-100123"), \
          patch("bot.utils.rss_utils.get_html", AsyncMock(return_value="<rss/>")), \
@@ -380,7 +383,7 @@ async def test_p1_a9_and_p1_a11_en_upload_makedirs_and_en_rename_turn_cancel(tmp
          patch("bot.workers.handlers.rebut.edit_message", AsyncMock()), \
          patch("bot.workers.handlers.rebut.uploader", return_value=mock_uploader_inst), \
          patch("bot.workers.handlers.rebut.asyncio.sleep", AsyncMock()):
-        await rebut.en_upload(ev, f'-f "source.mp4" --mkv', client)
+        await rebut.en_upload(ev, '-f "source.mp4" --mkv', client)
     mock_uploader_inst.start.assert_awaited_once()
     assert mock_uploader_inst.start.call_args[0][1].endswith(".mkv")
 

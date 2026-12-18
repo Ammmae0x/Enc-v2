@@ -3,7 +3,6 @@ import os
 import re
 import shutil
 import signal
-import time
 from collections import OrderedDict
 from pathlib import Path
 
@@ -13,10 +12,17 @@ from bot import LOGS, asyncio, botStartTime, pyro, time
 from bot.config import _bot
 from bot.utils.ani_utils import qparse
 from bot.utils.batch_utils import get_batch_list
-from bot.utils.bot_utils import decode, enc_canceller
+from bot.utils.bot_utils import (
+    decode,
+    enc_canceller,
+    get_previewer,
+    get_queue,
+    hbs,
+    time_formatter,
+    u_cancelled,
+)
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.bot_utils import encode_job as ejob
-from bot.utils.bot_utils import get_previewer, get_queue, hbs, time_formatter, u_cancelled
 from bot.utils.callback_protocol import (
     extract_callback_identity,
     normalize_callback_data,
@@ -101,7 +107,7 @@ def _mark_query_handled(query) -> None:
     if query is None:
         return
     try:
-        setattr(query, "_callback_handled", True)
+        query._callback_handled = True
     except Exception:
         pass
     q_id = _extract_query_id(query)
@@ -254,7 +260,7 @@ async def get_next(length, queue, active_key=None):
                 next2_ = (next2_[:45] + "…") if len(next2_) > 45 else next2_
                 next2_ = next2_ + f" (+{len(remaining) - 2})" if len(remaining) > 2 else next2_
             else:
-                next2_ = str()
+                next2_ = ""
             return next_, next2_
     except Exception as _exc:
         log(_exc)
@@ -329,7 +335,7 @@ async def pres(client, e=None):
 
         queue = get_queue()
         length = len(queue)
-        ansa = str()
+        ansa = ""
         if file_exists("thumb2.jpg"):
             ansa += "\n\nAnilist thumbnail:\nYes"
 
@@ -351,12 +357,12 @@ async def pres(client, e=None):
                 if len(nxt_) == 0:
                     next_, next2_ = await get_next(length, queue, active_key=active_key)
                 elif len(nxt_) == 1:
-                    next_, next2_ = nxt_[0], str()
+                    next_, next2_ = nxt_[0], ""
                     length = 2
                 else:
                     next_, next2_ = nxt_
                     next_ += "\n"
-                    next2_ += f" (+{left})" if left else str()
+                    next2_ += f" (+{left})" if left else ""
                     length = left + 3 if left else 3
             else:
                 next_, next2_ = await get_next(length, queue, active_key=active_key)
@@ -978,16 +984,7 @@ async def stall_watchdog_callback(client, query):
         )
 
     status_html = await enc.handle_stall_action(act, canceller=user_id)
-    if act == "wait":
-        await edit_message(
-            query,
-            status_html,
-            buttons=[],
-            force=True,
-            min_interval=0.0,
-            parse_mode="html",
-        )
-    elif act == "skip":
+    if act == "wait" or act == "skip":
         await edit_message(
             query,
             status_html,

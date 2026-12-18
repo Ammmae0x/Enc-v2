@@ -28,7 +28,6 @@ from bot.workers.uploaders import coordinator, dump
 from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 from bot.workers.uploaders.upload import Uploader
 
-
 # ---------------------------------------------------------------------------
 # FS-01: `max_output_ratio` completeness in settings snapshot/mutator/store
 # ---------------------------------------------------------------------------
@@ -311,7 +310,6 @@ async def test_fs03_dumpdl_failed_upload_skips_sticker_and_forces_terminal_edit(
 
     async def _fail_upload(*args, **kwargs):
         phase[0] = "after_upload"
-        return None
 
     up_inst.start = _fail_upload
 

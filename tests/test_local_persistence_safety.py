@@ -1,6 +1,5 @@
 import os
 import pickle
-import pytest
 from unittest.mock import patch
 
 from bot.config import _bot

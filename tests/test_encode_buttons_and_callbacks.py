@@ -20,7 +20,8 @@ from telethon.utils import get_peer_id
 
 from bot import pyro
 from bot.config import Config, _bot, conf
-from bot.utils.bot_utils import code, decode, encode_job as ejob, get_queue
+from bot.utils.bot_utils import code, decode, get_queue
+from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.callback_protocol import (
     _overflow_table,
     safe_callback_answer,
@@ -34,7 +35,8 @@ from bot.workers.encoders.encode import (
     register_encoder,
     unregister_encoder,
 )
-from bot.workers.handlers import e_callbacks, queue as queue_handler
+from bot.workers.handlers import e_callbacks
+from bot.workers.handlers import queue as queue_handler
 
 
 @pytest.fixture(autouse=True)

@@ -12,7 +12,6 @@ import pytest
 
 from bot.config import _bot, conf
 
-
 # ---------------------------------------------------------------------------
 # Track 1 — Crash Recovery, Shutdown & Atomic Persistence (R1-01..R1-06)
 # ---------------------------------------------------------------------------
@@ -64,7 +63,8 @@ def test_r1_01_journal_batch_select_and_source_name_isolation(tmp_path):
 
 
 def test_r1_02_journal_completed_passes_and_ejob_fast_forward(tmp_path, monkeypatch):
-    from bot.utils import bot_utils as bu, journal_utils as ju
+    from bot.utils import bot_utils as bu
+    from bot.utils import journal_utils as ju
     from bot.workers.auto.transcode import _compute_pass_index
 
     jpath = str(tmp_path / "journal.json")
@@ -161,7 +161,8 @@ async def test_r1_03_force_kill_sends_sigkill_on_cancelled_error_and_abort_unawa
 
 @pytest.mark.asyncio
 async def test_r1_04_pipeline_cancel_after_persist_does_not_preserve_checkpoint(tmp_path):
-    from bot.workers.auto import pipeline as pipe_mod, transcode as tc_mod
+    from bot.workers.auto import pipeline as pipe_mod
+    from bot.workers.auto import transcode as tc_mod
 
     out_f = tmp_path / "done.mkv"
     dl_f = tmp_path / "src.mkv"
@@ -228,8 +229,10 @@ async def test_r1_04_pipeline_cancel_after_persist_does_not_preserve_checkpoint(
 
 
 def test_r1_05_atomic_writes_and_corrupt_file_resilience(tmp_path, monkeypatch):
-    from bot.utils import ani_utils, bot_utils as bu, watermark_utils as wu
     import update as update_mod
+    from bot.utils import ani_utils
+    from bot.utils import bot_utils as bu
+    from bot.utils import watermark_utils as wu
 
     # 1) safe_read_text handles missing & undecodable bytes without throwing
     bad_file = tmp_path / "corrupt.txt"
@@ -370,7 +373,8 @@ async def test_r2_02_queue_status_pyrogram_and_bounded():
 
 @pytest.mark.asyncio
 async def test_r2_05_dl_helpers_and_cache_dl_and_badrequest_sleep():
-    from bot.workers.downloaders import dl_helpers as dh, download as dl_mod
+    from bot.workers.downloaders import dl_helpers as dh
+    from bot.workers.downloaders import download as dl_mod
 
     # get_leech_name always cleans aria2 on timeout/error
     fake_dl = SimpleNamespace(status="error", error_code="1", error_message="fail", followed_by_ids=[], gid="g9")
@@ -432,7 +436,8 @@ async def test_r2_05_dl_helpers_and_cache_dl_and_badrequest_sleep():
 @pytest.mark.asyncio
 async def test_r2_06_07_en_upload_hardsub_and_locks_and_tg_gate_bounds(tmp_path):
     from bot.utils import tg_gate as tg_mod
-    from bot.workers.handlers import manage as manage_mod, rebut as rebut_mod
+    from bot.workers.handlers import manage as manage_mod
+    from bot.workers.handlers import rebut as rebut_mod
 
     # en_upload cleans downloads2/{chat}_{id}/ even on local --ext error
     local_src = tmp_path / "clip.mp4"
@@ -612,7 +617,9 @@ async def test_r3_02_wait_for_turn_uses_ui_button_and_validates_len():
 
 @pytest.mark.asyncio
 async def test_r3_03_carry_over_p2s(tmp_path):
-    from bot.utils import caption_template as ct, os_utils, video_filters as vf
+    from bot.utils import caption_template as ct
+    from bot.utils import os_utils
+    from bot.utils import video_filters as vf
     from bot.workers.handlers import media_tools as mt
 
     # P2-1: detect_consensus_crop uses -threads + nice/ionice priority wrapper

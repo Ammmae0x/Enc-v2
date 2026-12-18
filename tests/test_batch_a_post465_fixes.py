@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from contextlib import ExitStack
 from datetime import datetime
 from types import SimpleNamespace
@@ -10,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
-from telethon import Button
 from telethon.client.buttons import ButtonMethods
 
 try:
@@ -19,11 +17,20 @@ except ImportError:
     from pyrogram import types as wz_types
 
 from bot.config import Config, _bot, conf
-from bot.utils import ani_utils, bot_utils, db_utils, local_db_utils, msg_utils, preset_utils, ui_utils
+from bot.utils import (
+    ani_utils,
+    bot_utils,
+    db_utils,
+    local_db_utils,
+    msg_utils,
+    preset_utils,
+    ui_utils,
+)
 from bot.utils.tg_gate import TelegramMediaGate, _prepare_edit_call_kwargs, tg_gate
 from bot.workers.auto import schedule, transcode
 from bot.workers.encoders.encode import Encoder, register_encoder, unregister_encoder
-from bot.workers.handlers import manage, media_tools, queue as queue_handler, rebut
+from bot.workers.handlers import manage, media_tools, rebut
+from bot.workers.handlers import queue as queue_handler
 
 
 def test_p1_1_telethon_empty_buttons_never_emit_reply_keyboard_markup():
@@ -146,7 +153,7 @@ def test_p1_3_window_reopen_never_resumes_disk_or_manual_pause():
     register_encoder("-1001:888", enc)
     try:
         # 1. Window closes -> paused by window
-        st = schedule.apply_window_state(active=False)
+        schedule.apply_window_state(active=False)
         assert enc._is_paused is True
         assert enc._paused_by_window is True
 
@@ -224,7 +231,7 @@ async def test_p1_5_4096_char_caps_in_clear_rebut_and_media_tools():
 
         # /clear 1-100 range also capped
         _bot.queue.clear()
-        for idx in range(0, 105):
+        for idx in range(105):
             _bot.queue[(1, idx)] = [
                 f"[Group] Long_Range_Title_Episode_{idx:03d}_[1080p][x265].mkv",
                 (owner_id, None),

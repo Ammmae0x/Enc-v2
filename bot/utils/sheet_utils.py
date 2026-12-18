@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 import os
 import re
 import shlex
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from bot import LOGS, pyro, pyro_errors
 from bot.utils.bot_utils import hbs, sync_to_async
@@ -61,7 +61,7 @@ class SheetOptions:
     rows: int = 4
     cols: int = 4
     as_doc: bool = False
-    auto_action: Optional[str] = None
+    auto_action: str | None = None
 
 
 def parse_sheet_args(args: str | None) -> tuple[SheetOptions, list[str]]:
@@ -141,8 +141,8 @@ def render_contact_sheet(
     duration: float = 0.0,
     width: int = 0,
     height: int = 0,
-    vcodec: Optional[str] = None,
-    acodec: Optional[str] = None,
+    vcodec: str | None = None,
+    acodec: str | None = None,
     bitrate_bps: float = 0.0,
     file_size: int = 0,
     as_png: bool = False,
@@ -325,9 +325,9 @@ async def generate_contact_sheet(
     work_dir: str,
     opts: SheetOptions,
     *,
-    display_name: Optional[str] = None,
-    prefetched_meta: Optional[dict[str, Any]] = None,
-    prefetched_frames: Optional[list[tuple[float, str]]] = None,
+    display_name: str | None = None,
+    prefetched_meta: dict[str, Any] | None = None,
+    prefetched_frames: list[tuple[float, str]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Extract `rows * cols` frames (or reuse `prefetched_frames`) and render a contact sheet inside `work_dir`."""
     os.makedirs(work_dir, exist_ok=True)
@@ -346,7 +346,7 @@ async def generate_contact_sheet(
     try:
         total_slots = opts.rows * opts.cols
         if prefetched_frames:
-            frame_items = list(prefetched_frames)[:total_slots]
+            frame_items = sorted(prefetched_frames)[:total_slots]
         else:
             os.makedirs(frames_dir, exist_ok=True)
             async with get_sheet_frame_semaphore():

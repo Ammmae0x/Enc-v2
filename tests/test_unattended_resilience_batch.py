@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import json
 import logging
 import os
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from bot.config import _bot, conf
-from bot.utils import backup_utils, history_utils, preset_utils, queue_utils, telemetry, tg_gate as tg_gate_mod
+from bot.utils import backup_utils, history_utils, preset_utils, queue_utils, telemetry
+from bot.utils import tg_gate as tg_gate_mod
 from bot.utils.bot_commands import COMMAND_SPECS
 from bot.utils.time_utils import get_display_tz
 from bot.workers.auto import transcode
-from bot.workers.handlers import e_callbacks, media_tools, settings as settings_handler
+from bot.workers.handlers import e_callbacks, media_tools
+from bot.workers.handlers import settings as settings_handler
 
 
 def _extract_cb_data(btn) -> str:

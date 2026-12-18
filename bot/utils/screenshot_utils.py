@@ -5,8 +5,14 @@ import uuid
 from pathlib import Path
 
 from bot import LOGS
+from bot.config import _bot
 from bot.utils.bot_utils import sync_to_async
-from bot.utils.frame_selection import select_frame
+from bot.utils.frame_selection import (
+    extract_video_chapters,
+    filter_timestamps_by_chapters,
+    get_excluded_chapter_ranges,
+    select_frame,
+)
 from bot.utils.os_utils import (
     get_hd_photo_mode,
     get_stream_duration,
@@ -482,6 +488,17 @@ async def generate_screenshots(
     target_timestamps = calculate_screenshot_timestamps(dur, count=count)
     if not target_timestamps:
         return []
+
+    if dur > 0 and bool(getattr(_bot, "chapter_skip_frames", True)):
+        try:
+            chapters = await extract_video_chapters(str(video_path))
+            excluded = get_excluded_chapter_ranges(chapters, dur)
+            if excluded:
+                target_timestamps = filter_timestamps_by_chapters(
+                    target_timestamps, dur, excluded, count=len(target_timestamps)
+                )
+        except Exception:
+            pass
 
     if work_dir:
         folder = work_dir

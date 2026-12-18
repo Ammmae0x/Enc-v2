@@ -78,6 +78,12 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
+        "ladder",
+        "Queue multi-resolution ladder encode from one download",
+        "queue",
+        detail_html="Single-download multi-resolution ladder (e.g. <code>/ladder 1080p,720p,480p</code>)",
+    ),
+    CommandSpec(
         "leech",
         "Queue direct HTTP or torrent URL via Aria2",
         "queue",
@@ -256,6 +262,12 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         detail_html="Show Before → After technical diff of latest (or Nth recent) encode",
     ),
     CommandSpec("abtest", "Compare 2–4 presets on a short clip", "media"),
+    CommandSpec(
+        "probe",
+        "Inspect media streams, HDR, chapters, and preset advice",
+        "media",
+        detail_html="Smart pre-encode media inspector (streams, HDR, OP/ED chapters, preset &amp; CRF)",
+    ),
     CommandSpec(
         "history",
         "View completed encode ledger, stats, and charts",

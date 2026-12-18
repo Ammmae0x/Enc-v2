@@ -40,6 +40,7 @@ SUPPORTED_TOKENS: tuple[str, ...] = (
     "mediainfo_link",
     "part_tag",
     "track_badges",
+    "chapters",
 )
 SUPPORTED_TOKEN_SET: frozenset[str] = frozenset(SUPPORTED_TOKENS)
 
@@ -75,6 +76,7 @@ SAMPLE_CAPTION_CONTEXT: dict[str, str] = {
     "mediainfo_link": "https://telegra.ph/MediaInfo-Sample-01",
     "part_tag": "",
     "track_badges": "🔊 JP, EN | 💬 AR, EN",
+    "chapters": "00:00 Opening\n01:30 Part A\n22:40 Ending",
 }
 
 _TAG_RE = re.compile(
@@ -672,6 +674,7 @@ def build_caption_context(
     target_vcodec: str | None = None,
     decisions=None,
     remuxed=False,
+    chapters: list[dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     """Build a complete context dictionary from media probe profiles and job stats."""
     prof = out_profile if isinstance(out_profile, dict) and out_profile else (
@@ -758,6 +761,15 @@ def build_caption_context(
     enc_s = max(0.0, float(encode_seconds or 0.0))
     enc_time_lbl = time_formatter(enc_s) if enc_s > 0 else ""
 
+    from bot.utils.frame_selection import format_chapters_token
+
+    raw_chapters = (
+        chapters
+        if chapters is not None
+        else (prof.get("chapters") or (src_profile or {}).get("chapters"))
+    )
+    chapters_lbl = format_chapters_token(raw_chapters, max_items=8)
+
     return {
         "title": parsed_title,
         "clean_name": cleaned,
@@ -780,6 +792,7 @@ def build_caption_context(
         "mediainfo_link": str(mediainfo_link or "").strip(),
         "part_tag": str(part_tag or "").strip(),
         "track_badges": track_badges_lbl,
+        "chapters": chapters_lbl,
         **{key: str((decisions or {}).get(key)) if (decisions or {}).get(key) is not None else ""
            for key in ("category", "ssim", "psnr", "crf")},
         "fps": str(prof.get("fps") or (decisions or {}).get("fps") or (src_profile or {}).get("fps") or ""),

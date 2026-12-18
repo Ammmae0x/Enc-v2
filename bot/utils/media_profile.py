@@ -334,3 +334,278 @@ async def probe_media_profile(
         while len(_PROFILE_CACHE) > _CACHE_MAX:
             _PROFILE_CACHE.popitem(last=False)
     return profile
+
+
+def _recommend_preset_for_inspection(
+    category: str,
+    *,
+    height: int,
+    is_hdr: bool,
+) -> dict[str, Any]:
+    from bot.utils import preset_utils
+    from bot.utils.target_size import _extract_numeric_crf
+
+    loaded = preset_utils.load_presets()
+    cat = str(category or "general").strip().lower()
+    candidates: list[str]
+    if cat == "anime":
+        candidates = ["anime10", "hevc720_10bit", "hevc720_railway", "fast720"]
+    elif is_hdr or height >= 1080:
+        candidates = ["hevc720_10bit", "hevc720_railway", "fast720"]
+    else:
+        candidates = ["hevc720_railway", "fast720", "hevc720_10bit"]
+
+    chosen_name = next((c for c in candidates if c in loaded), None)
+    if chosen_name is None and loaded:
+        chosen_name = next(iter(loaded))
+
+    if chosen_name and chosen_name in loaded:
+        entry = loaded[chosen_name]
+        cmd = entry.get("command") or ""
+        crf_hit = _extract_numeric_crf(cmd)
+        raw_crf = crf_hit[1] if crf_hit else (26 if cat == "anime" else 28)
+        crf_val = int(raw_crf) if float(raw_crf).is_integer() else round(float(raw_crf), 1)
+        summary = entry.get("summary") or preset_utils.summarize_preset_command(cmd)
+    else:
+        chosen_name = "default"
+        crf_val = 26 if cat == "anime" else 28
+        summary = "Active FFmpeg template"
+
+    reasons = [f"category={cat}"]
+    if is_hdr:
+        reasons.append("HDR source")
+    if height >= 1080:
+        reasons.append(f"{height}p source")
+    return {
+        "preset": chosen_name,
+        "crf": crf_val,
+        "summary": summary,
+        "reason": ", ".join(reasons),
+    }
+
+
+def _format_inspection_html(report: dict[str, Any]) -> str:
+    from bot.utils.bot_utils import hbs
+    from bot.utils.ui_utils import html_escape
+
+    v = report["video"]
+    ch = report["chapters"]
+    cls = report["classification"]
+    rec = report["recommendation"]
+    dur = float(report.get("duration") or 0.0)
+    dur_s = (
+        f"{int(dur // 3600):02d}:{int((dur % 3600) // 60):02d}:{int(dur % 60):02d}"
+        if dur >= 3600
+        else f"{int(dur // 60):02d}:{int(dur % 60):02d}"
+    )
+
+    lines = [
+        f"<b>🔍 Media Inspector</b> · <code>{html_escape(report['filename'])}</code>",
+        "",
+        "<b>🎞 Video:</b> "
+        f"<code>{html_escape(v['codec'] or 'unknown')}</code> · "
+        f"<code>{html_escape(v['resolution'])}</code>"
+        + (f" · <code>{v['fps']} fps</code>" if v.get("fps") else "")
+        + (f" · <code>{v['bit_depth']}-bit</code>" if v.get("bit_depth") else "")
+        + f" · <code>{html_escape(v['hdr_label'])}</code>"
+        + (f" · <code>{v['bitrate_kbps']} kbps</code>" if v.get("bitrate_kbps") else "")
+        + (" · <i>Interlaced</i>" if v.get("interlaced_hint") else ""),
+        f"<b>⏱ Duration:</b> <code>{dur_s}</code>"
+        + (f" · <b>Size:</b> <code>{html_escape(hbs(report['size_bytes']))}</code>" if report.get("size_bytes") else ""),
+    ]
+
+    if report["audio"]:
+        aud_parts = []
+        for a in report["audio"][:6]:
+            ch_lbl = "5.1" if a["channels"] >= 6 else ("2.0" if a["channels"] == 2 else f"{a['channels']}ch")
+            br = f" {a['bitrate_kbps']}k" if a.get("bitrate_kbps") else ""
+            aud_parts.append(f"{a['codec']}/{ch_lbl}/{a['language']}{br}")
+        lines.append(f"<b>🔊 Audio ({len(report['audio'])}):</b> <code>{html_escape(', '.join(aud_parts))}</code>")
+    else:
+        lines.append("<b>🔊 Audio:</b> <code>none</code>")
+
+    if report["subtitles"]:
+        sub_parts = [f"{s['codec']}/{s['language']}" for s in report["subtitles"][:8]]
+        lines.append(f"<b>💬 Subtitles ({len(report['subtitles'])}):</b> <code>{html_escape(', '.join(sub_parts))}</code>")
+    else:
+        lines.append("<b>💬 Subtitles:</b> <code>none</code>")
+
+    ch_note = f"{ch['count']}"
+    if ch["op_ed_count"]:
+        ch_note += f" ({ch['op_ed_count']} OP/ED/Intro/Outro)"
+    lines.append(f"<b>📑 Chapters:</b> <code>{html_escape(ch_note)}</code>")
+
+    lines.append(
+        f"<b>🏷 Category:</b> <code>{html_escape(cls['category'])}</code> · "
+        f"<b>Recommended:</b> <code>{html_escape(rec['preset'])}</code> (CRF <code>{rec['crf']}</code>)"
+    )
+    if rec.get("summary"):
+        lines.append(f"<i>{html_escape(rec['summary'])}</i>")
+    return "\n".join(lines)
+
+
+async def build_media_inspection(
+    filepath: str,
+    *,
+    filename: str | None = None,
+    profile: dict[str, Any] | None = None,
+    chapters: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build structured JSON + formatted HTML pre-encode inspection report for a media file."""
+    from bot.config import _bot
+    from bot.utils.content_classifier import classify
+    from bot.utils.frame_selection import _EXCLUDED_CHAPTER_RE, extract_video_chapters
+    from bot.utils.video_filters import is_hdr_profile
+
+    prof = profile if isinstance(profile, dict) else await probe_media_profile(filepath)
+    disp_name = str(filename or os.path.basename(str(filepath or "")) or "media")
+
+    vstreams = prof.get("video_streams") or []
+    pv = vstreams[0] if vstreams and isinstance(vstreams[0], dict) else {}
+    field_order = str(pv.get("field_order") or "").strip().lower()
+    interlaced_hint = field_order in ("tt", "bb", "tb", "bt")
+
+    width = int(prof.get("width") or 0)
+    height = int(prof.get("height") or 0)
+    resolution = f"{width}x{height}" if (width > 0 and height > 0) else "unknown"
+    is_hdr = bool(is_hdr_profile(prof))
+    trc = str(prof.get("color_transfer") or "").strip().lower()
+    hdr_label = "HLG" if trc in ("arib-std-b67", "hlg") else ("HDR10" if is_hdr else "SDR")
+
+    v_bps = float(prof.get("vbitrate_bps") or prof.get("bitrate_bps") or 0.0)
+    bitrate_kbps = int(round(v_bps / 1000.0)) if v_bps > 0 else 0
+
+    audio_list = []
+    for a in prof.get("audio_tracks") or []:
+        if not isinstance(a, dict):
+            continue
+        abps = float(a.get("bit_rate") or 0.0)
+        audio_list.append(
+            {
+                "index": int(a.get("index", 0)),
+                "codec": str(a.get("codec_name") or "unknown"),
+                "channels": int(a.get("channels") or 0),
+                "language": str(a.get("language") or "und"),
+                "bitrate_kbps": int(round(abps / 1000.0)) if abps > 0 else 0,
+            }
+        )
+
+    sub_list = []
+    for s in prof.get("subtitle_tracks") or []:
+        if not isinstance(s, dict):
+            continue
+        sub_list.append(
+            {
+                "index": int(s.get("index", 0)),
+                "codec": str(s.get("codec_name") or "unknown"),
+                "language": str(s.get("language") or "und"),
+                "title": str(s.get("title") or ""),
+            }
+        )
+
+    ch_list = (
+        list(chapters)
+        if chapters is not None
+        else (
+            list(prof.get("chapters") or [])
+            or (await extract_video_chapters(filepath) if os.path.isfile(str(filepath or "")) else [])
+        )
+    )
+    op_ed = [
+        {"start": c.get("start", 0.0), "end": c.get("end", 0.0), "title": c.get("title", "")}
+        for c in ch_list
+        if isinstance(c, dict) and _EXCLUDED_CHAPTER_RE.search(str(c.get("title") or ""))
+    ]
+
+    cat, conf_score = classify(
+        disp_name, prof, overrides=getattr(_bot, "classifier_overrides", None)
+    )
+    rec = _recommend_preset_for_inspection(cat, height=height, is_hdr=is_hdr)
+
+    report: dict[str, Any] = {
+        "filename": disp_name,
+        "duration": round(float(prof.get("duration") or 0.0), 2),
+        "size_bytes": int(prof.get("size_bytes") or 0),
+        "video": {
+            "codec": str(prof.get("vcodec") or ""),
+            "width": width,
+            "height": height,
+            "resolution": resolution,
+            "fps": float(prof.get("fps") or 0.0),
+            "bit_depth": int(prof.get("bit_depth") or 0),
+            "is_hdr": is_hdr,
+            "hdr_label": hdr_label,
+            "bitrate_kbps": bitrate_kbps,
+            "interlaced_hint": interlaced_hint,
+        },
+        "audio": audio_list,
+        "subtitles": sub_list,
+        "chapters": {
+            "count": len(ch_list),
+            "op_ed_count": len(op_ed),
+            "op_ed_titles": [c["title"] for c in op_ed],
+            "items": ch_list[:16],
+        },
+        "classification": {
+            "category": str(cat),
+            "confidence": round(float(conf_score), 2),
+        },
+        "recommendation": rec,
+    }
+    report["html"] = _format_inspection_html(report)
+    return report
+
+
+def build_queue_meta_inspection(
+    name: str,
+    meta: dict[str, Any] | None,
+    *,
+    preset_name: str | None = None,
+    preset_summary: str = "",
+) -> dict[str, Any]:
+    """Build an inspection payload from queued metadata when the file is not yet downloaded locally."""
+    from bot.config import _bot
+    from bot.utils.content_classifier import classify
+
+    m = dict(meta or {})
+    height = int(m.get("height") or 0)
+    width = int(m.get("width") or 0)
+    resolution = f"{width}x{height}" if (width > 0 and height > 0) else (f"{height}p" if height > 0 else "pending probe")
+    cat = str(m.get("category") or "").strip().lower()
+    conf_score = 1.0 if cat else 0.0
+    if not cat:
+        cat, conf_score = classify(
+            str(name or ""),
+            {"width": width, "height": height, "fps": float(m.get("fps") or 0.0), "format": {}},
+            overrides=getattr(_bot, "classifier_overrides", None),
+        )
+    rec = _recommend_preset_for_inspection(cat, height=height, is_hdr=bool(m.get("is_hdr")))
+    if preset_name:
+        rec["assigned_preset"] = preset_name
+        if preset_summary:
+            rec["assigned_summary"] = preset_summary
+
+    report: dict[str, Any] = {
+        "filename": str(name or "queued_media"),
+        "duration": round(float(m.get("media_seconds") or 0.0), 2),
+        "size_bytes": int(m.get("size_bytes") or 0),
+        "video": {
+            "codec": str(m.get("vcodec") or m.get("codec") or "pending"),
+            "width": width,
+            "height": height,
+            "resolution": resolution,
+            "fps": float(m.get("fps") or 0.0),
+            "bit_depth": int(m.get("bit_depth") or 0),
+            "is_hdr": bool(m.get("is_hdr")),
+            "hdr_label": "HDR" if m.get("is_hdr") else "Pending",
+            "bitrate_kbps": int(m.get("bitrate_kbps") or 0),
+            "interlaced_hint": False,
+        },
+        "audio": [],
+        "subtitles": [],
+        "chapters": {"count": 0, "op_ed_count": 0, "op_ed_titles": [], "items": []},
+        "classification": {"category": cat, "confidence": round(float(conf_score), 2)},
+        "recommendation": rec,
+    }
+    report["html"] = _format_inspection_html(report)
+    return report

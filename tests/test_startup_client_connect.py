@@ -154,7 +154,7 @@ async def test_all_commands_and_media(monkeypatch):
     monkeypatch.setattr(main, "me", None)
     monkeypatch.setattr(main, "cmd_suffix", "_test")
     main.register_handlers(client, client.me)
-    assert len(client.handlers[0]) == len(COMMAND_SPECS) == 82
+    assert len(client.handlers[0]) == len(COMMAND_SPECS) == 84
 
     async def matching(m, group=0):
         return [h for h in client.handlers[group] if await h.check(client, m)]
@@ -169,7 +169,7 @@ async def test_all_commands_and_media(monkeypatch):
         matched.add(handlers[0])
         await handlers[0].callback(client, m)
     await asyncio.gather(*tasks)
-    assert len(matched) == 82 and dispatch.await_count == 81 and update.await_count == 1
+    assert len(matched) == 84 and dispatch.await_count == 83 and update.await_count == 1
     assert any(task.get_name().startswith("pyro_restart") for task in tasks)
     for value in (
         "/ping",

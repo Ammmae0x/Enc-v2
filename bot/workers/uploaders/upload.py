@@ -157,6 +157,7 @@ class Uploader:
         has_spoiler: bool | None = None,
         part_label: str | None = None,
         parse_mode=None,
+        video_cover_override: str | None = None,
     ):
         try:
             self.upload_error = None
@@ -196,6 +197,7 @@ class Uploader:
                     has_spoiler=spoiler_flag,
                     part_label=eff_part_label,
                     parse_mode=parse_mode,
+                    video_cover_override=video_cover_override,
                 )
                 return s
 
@@ -365,6 +367,7 @@ class Uploader:
         has_spoiler: bool | None = None,
         part_label: str | None = None,
         parse_mode=None,
+        video_cover_override: str | None = None,
     ):
         eff_part_label = part_label or self.part_label
         caption = clamp_telegram_caption(caption, 1024, parse_mode=parse_mode)
@@ -393,7 +396,9 @@ class Uploader:
             final_thumb = await _resolve_upload_thumb(filepath, thum, temp_thumb, duration=dur)
             thumb_ts = pop_last_thumbnail_timestamp(temp_thumb)
             hd_cover = None
-            if bool(getattr(_bot, "hd_video_cover", True)):
+            if video_cover_override and file_exists(video_cover_override):
+                hd_cover = video_cover_override
+            elif bool(getattr(_bot, "hd_video_cover", True)):
                 try:
                     cover_src_thum = (
                         "thumb.jpg"
@@ -570,7 +575,12 @@ class Uploader:
                     return None
             return None
         finally:
-            if hd_cover and hd_cover != thumb and hd_cover != thum:
+            if (
+                hd_cover
+                and hd_cover != thumb
+                and hd_cover != thum
+                and hd_cover != video_cover_override
+            ):
                 s_remove(hd_cover)
             elif os.path.exists(temp_cover):
                 s_remove(temp_cover)

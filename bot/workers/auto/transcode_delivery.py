@@ -146,6 +146,15 @@ async def _build_effective_job_caption(
         except Exception:
             mi_link = ""
 
+    cap_chapters = None
+    if "chapters" in low_tmpl and out and facade.file_exists(out):
+        try:
+            from bot.utils.frame_selection import extract_video_chapters
+
+            cap_chapters = await extract_video_chapters(out)
+        except Exception:
+            cap_chapters = None
+
     cap_ctx = build_caption_context(
         decisions=decisions, remuxed=smart_remuxed,
         filename=name,
@@ -163,6 +172,7 @@ async def _build_effective_job_caption(
         mediainfo_link=mi_link,
         part_tag="",
         target_vcodec=facade._extract_target_codec(nani, remuxed=smart_remuxed),
+        chapters=cap_chapters,
     )
     facade._bot.last_caption_context = dict(cap_ctx)
     rendered = render_caption_template(cap_tmpl, cap_ctx)
@@ -710,3 +720,31 @@ def job_lineage(info, result, chat_id):
         if chat.startswith("-100") and msg:
             data[prefix + "_link"] = f"https://t.me/c/{chat[4:]}/{msg}"
     return data
+
+
+async def resolve_anilist_video_cover_for_job(
+    name: str,
+    title: str | None = None,
+    *,
+    category: str | None = None,
+    enabled: bool | None = None,
+) -> str | None:
+    """Resolve an AniList HD poster cover strictly when enabled AND category == 'anime'."""
+    from . import transcode as facade
+
+    want = (
+        bool(enabled)
+        if enabled is not None
+        else bool(getattr(facade._bot, "anilist_video_cover", False))
+    )
+    if not want or str(category or "").strip().lower() != "anime":
+        return None
+    try:
+        from bot.utils.ani_utils import fetch_anilist_hd_poster
+
+        return await fetch_anilist_hd_poster(
+            str(title or name or "").strip(),
+            category=category,
+        )
+    except Exception:
+        return None

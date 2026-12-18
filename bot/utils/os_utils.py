@@ -26,8 +26,14 @@ except ImportError:
     ImageStat = None
 
 from bot import LOGS, ffmpeg_file, signal, version_file
+from bot.config import _bot
 
 from .bot_utils import post_to_tgph, sync_to_async
+from .frame_selection import (  # noqa: F401
+    extract_video_chapters,
+    filter_timestamps_by_chapters,
+    get_excluded_chapter_ranges,
+)
 from .log_utils import log, logger
 
 
@@ -1261,6 +1267,19 @@ async def select_best_video_thumbnail(
         scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
         threads = min(2, max(1, _helper_ffmpeg_threads()))
         candidates = get_smart_thumbnail_timestamps(dur)
+        if dur > 0 and bool(getattr(_bot, "chapter_skip_frames", True)):
+            try:
+                chapters = await extract_video_chapters(str(file))
+                excluded = get_excluded_chapter_ranges(chapters, float(dur))
+                if excluded:
+                    candidates = [
+                        int(round(t))
+                        for t in filter_timestamps_by_chapters(
+                            [float(c) for c in candidates], float(dur), excluded
+                        )
+                    ]
+            except Exception:
+                pass
         # Keep the existing process budget even when a fade consumes extra seeks.
         remaining = len(candidates)
 

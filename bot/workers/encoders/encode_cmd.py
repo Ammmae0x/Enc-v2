@@ -840,3 +840,41 @@ def apply_ffmpeg_ionice_command(cmd: str) -> str:
     if not facade.shutil.which("ionice"):
         return raw
     return f"ionice -c 2 -n 7 {raw}"
+
+
+def apply_visual_restore(
+    cmd: Any,
+    *,
+    mode: str = "off",
+    category: str | None = None,
+) -> tuple[Any, str | None]:
+    """Wire content-aware visual restoration filter (`gradfun` / `hqdn3d`) into FFmpeg `-vf`."""
+    from bot.utils.video_filters import apply_visual_restore_to_cmd
+
+    return apply_visual_restore_to_cmd(cmd, mode=mode, category=category)
+
+
+def apply_smart_audio_mode(
+    cmd: Any,
+    audio_streams: list[dict[str, Any]] | None,
+    *,
+    mode: str = "off",
+    explicit_audio_override: bool = False,
+) -> tuple[Any, str | None]:
+    """Wire `smart_audio_mode` (`off`/`auto`/`opus`/`aac`) optimizer into an FFmpeg command."""
+    from bot.utils.audio_utils import optimize_audio_args
+
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd or "")):
+        return cmd, None
+    rewritten, note = optimize_audio_args(
+        cmd,
+        audio_streams,
+        mode=mode,
+        explicit_audio_override=explicit_audio_override,
+    )
+    if note is None:
+        return cmd, None
+    if is_list:
+        return rewritten, note
+    return " ".join(shlex.quote(str(t)) for t in rewritten), note

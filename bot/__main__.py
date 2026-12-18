@@ -74,6 +74,7 @@ from .workers.handlers.media_tools import (
     hardsub_cmd,
     history_cmd,
     norm_cmd,
+    probe_cmd,
     qplan_cmd,
     quiet_cmd,
     sample_cmd,
@@ -92,6 +93,7 @@ from .workers.handlers.queue import (
     enleech2,
     enqueue_pencode_message,
     enselect,
+    ladder_cmd,
     listqueue,
     move_queue,
     promote_queue,
@@ -310,6 +312,10 @@ def register_handlers(pyro, identity):
     async def _(e):
         await event_handler(e, addqueue, pyro)
 
+    @on_command(command(["ladder"]))
+    async def _(e):
+        await event_handler(e, ladder_cmd, pyro)
+
     @on_command(command(["m", "mediainfo"]))
     async def _(e):
         await event_handler(e, getminfo, pyro)
@@ -373,6 +379,10 @@ def register_handlers(pyro, identity):
     @on_command(command(["abtest"]))
     async def _(e):
         await event_handler(e, abtest_cmd, pyro)
+
+    @on_command(command(["probe"]))
+    async def _(e):
+        await event_handler(e, probe_cmd, pyro)
 
     @on_command(command(["history", "estats"]))
     async def _(e):

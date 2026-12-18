@@ -886,7 +886,7 @@ async def thing():
 
         policies = intel_settings.snapshot(_bot)
         policy_hash = ""
-        if video_intel.enabled(policies) or policies["auto_quality_check"]:
+        if video_intel.enabled(policies) or policies["auto_quality_check"] or policies.get("quality_guard_enabled"):
             policy_hash = json.dumps(
                 {
                     k: v
@@ -1059,6 +1059,7 @@ async def thing():
         hw_fallback_used = False
         watermark_note = None
         hdr_note = None
+        visual_restore_note = None
         vfr_guard_note = None
         container_guard_note = None
         size_guard_note = None
@@ -1326,6 +1327,22 @@ async def thing():
             except Exception as _hdr_exc:
                 LOGS.debug(f"[hdr_tonemap] Skipped (non-fatal): {_hdr_exc}")
 
+            try:
+                _vr_mode = str(policies.get("visual_restore", "off") or "off").strip().lower()
+                if _vr_mode != "off":
+                    from bot.workers.encoders.encode import apply_visual_restore
+
+                    _vr_cat = decisions.get("category") or (
+                        _qmeta_cur.get("category") if isinstance(_qmeta_cur, dict) else None
+                    )
+                    cmd, visual_restore_note = apply_visual_restore(
+                        cmd, mode=_vr_mode, category=_vr_cat
+                    )
+                    if visual_restore_note:
+                        LOGS.info(f"[visual_restore] Applied {visual_restore_note} to {dl}")
+            except Exception as _vr_exc:
+                LOGS.debug(f"[visual_restore] Skipped (non-fatal): {_vr_exc}")
+
             # Optional P12 per-job subtitle burn-in (`-hardsub [idx|lang]`):
             # Text hardsub runs BEFORE watermark (so `subtitles=` stays inside `-vf` after crop/scale before image watermark wraps `-filter_complex`).
             # Bitmap hardsub runs AFTER watermark (so overlay chains cleanly onto `[vout]` if image watermark is active).
@@ -1521,6 +1538,24 @@ async def thing():
                             policy=_sa_pol,
                             norm_active=bool(loudnorm_note),
                         )
+                    else:
+                        _sa_mode = str(policies.get("smart_audio_mode", "off") or "off").strip().lower()
+                        if _sa_mode != "off" and _sa_raw is None and not loudnorm_note:
+                            from bot.workers.encoders.encode import apply_smart_audio_mode
+
+                            if _src_meta is None:
+                                _src_meta = await probe_media_details(dl)
+                            _aud_streams = (
+                                (_src_meta or {}).get("audio_streams")
+                                or (_src_meta or {}).get("audio_tracks")
+                                or []
+                            )
+                            cmd, smart_audio_note = apply_smart_audio_mode(
+                                cmd,
+                                _aud_streams,
+                                mode=_sa_mode,
+                                explicit_audio_override=bool(_sa_raw is not None or loudnorm_note),
+                            )
                 except Exception as _sa_exc:
                     LOGS.debug(f"[smart_audio] Skipped (non-fatal): {_sa_exc}")
 
@@ -1670,6 +1705,147 @@ async def thing():
                 if isinstance(_qmeta_job, dict) and _qmeta_job.get("retry_crf") is not None:
                     from bot.utils.target_size import replace_crf_in_command
                     cmd = replace_crf_in_command(cmd, _qmeta_job["retry_crf"])
+
+                if isinstance(_qmeta_job, dict) and _qmeta_job.get("ladder"):
+                    from bot.workers.auto.transcode_ladder import run_ladder_job
+
+                    if _src_meta is None:
+                        _src_meta = await probe_media_details(dl)
+                    _lad_src_h = int((_src_meta or {}).get("height") or 0)
+                    _lad_done = list((_ckpt or {}).get("ladder_completed") or [])
+                    _lad_chat = extract_chat_id(msg_t, fallback=chat_id)
+                    _lad_base_cap, _lad_cap_ctx, _lad_cap_tmpl, _ = await _build_effective_job_caption(
+                        name=name,
+                        fname=path_split(out)[1],
+                        out=out,
+                        title=title,
+                        sn=sn,
+                        epi=epi,
+                        ani=ani,
+                        v=v,
+                        f=f,
+                        n=n,
+                        param_file=param_file,
+                        parse_extra=_parse_extra,
+                        src_meta=_src_meta,
+                        input_bytes=size_of(dl) if (dl and file_exists(dl)) else 0,
+                        output_bytes=0,
+                        encode_seconds=0.0,
+                        preset_name=_job_preset_name,
+                        nani=nani,
+                        smart_remuxed=False,
+                        decisions=decisions,
+                        return_out_profile=True,
+                    )
+                    _lad_pm = None
+                    if _lad_cap_tmpl:
+                        from bot.utils.caption_template import template_uses_html
+
+                        _lad_pm = "html" if template_uses_html(_lad_cap_tmpl) else "disabled"
+
+                    async def _lad_encode(rung_cmd, rung_out, rung_h):
+                        r_enc, *_ = await execute_encode_with_fallback(
+                            cmd=rung_cmd,
+                            dl=dl,
+                            out=rung_out,
+                            enc_id=_id,
+                            sender=sender,
+                            sender_id=sender_id,
+                            msg_t=msg_t,
+                            op=op,
+                            input_duration=input_duration,
+                            stime=time.time(),
+                        )
+                        if getattr(_bot, "shutting_down", False):
+                            return "shutdown"
+                        if r_enc.is_cancelled:
+                            return "cancelled"
+                        if r_enc.process and r_enc.process.returncode == 0 and file_exists(rung_out):
+                            return "ok"
+                        return "failed"
+
+                    async def _lad_deliver(rung_out, rung_cap, rung_h):
+                        up_kw = {}
+                        if _job_spoiler:
+                            up_kw["has_spoiler"] = True
+                        if _lad_pm is not None:
+                            up_kw["caption_parse_mode"] = _lad_pm
+                        st = await upload_to_all(
+                            filepath=rung_out,
+                            chat_id=_lad_chat,
+                            reply_msg=msg_p,
+                            thumb=thumb2,
+                            caption=rung_cap,
+                            message=message,
+                            sender_id=sender_id,
+                            _id=_id,
+                            title=f"[{rung_h}p] {name}",
+                            **up_kw,
+                        )
+                        return bool(st.any_success)
+
+                    def _lad_checkpoint(done_list, _rung_idx):
+                        try:
+                            record_checkpoint(
+                                queue_id,
+                                "DOWNLOADED",
+                                pass_index=_pass_idx,
+                                dl_path=dl,
+                                template_hash=_tpl_hash,
+                                batch_select=einfo.select,
+                                source_name=name,
+                                extra={"ladder_completed": list(done_list)},
+                            )
+                        except Exception:
+                            pass
+
+                    lad_res = await run_ladder_job(
+                        dl_path=dl,
+                        requested_rungs=list(_qmeta_job["ladder"]),
+                        src_height=_lad_src_h,
+                        base_cmd=cmd,
+                        base_out=out,
+                        base_caption=_lad_base_cap,
+                        encode_fn=_lad_encode,
+                        deliver_fn=_lad_deliver,
+                        checkpoint_fn=_lad_checkpoint,
+                        completed_rungs=_lad_done,
+                        parse_mode=_lad_pm,
+                    )
+                    if lad_res.get("status") == "shutdown":
+                        keep_cached_download = True
+                        keep_journal_ckpt = True
+                        keep_job_map = True
+                        return
+                    if lad_res.get("status") == "cancelled":
+                        if msg_p:
+                            await edit_message(msg_p, f"`Ladder job {name} was cancelled.`", buttons=[], force=True, min_interval=0.0)
+                    elif lad_res.get("all_done"):
+                        rungs_done_lbl = ", ".join(f"{h}p" for h in lad_res["effective_rungs"])
+                        if msg_p:
+                            await edit_message(
+                                msg_p,
+                                f"<b>✅ Ladder Complete</b> (<code>{html_escape(rungs_done_lbl)}</code>)\n<code>{html_escape(name)}</code>",
+                                buttons=[],
+                                force=True,
+                                min_interval=0.0,
+                                parse_mode="html",
+                            )
+                    else:
+                        _fr = lad_res.get("failed_rung")
+                        _record_failed_job(
+                            queue_id,
+                            name,
+                            f"Ladder rung {_fr}p failed ({lad_res.get('status')})",
+                            job_val=job_val,
+                            err_type="ENCODE_ERR",
+                        )
+                    skip(queue_id, force=True)
+                    mark_file_as_done(einfo.select, queue_id)
+                    await save2db()
+                    await save2db("batches")
+                    return
+
                 exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
                 encode, stdout, stderr, cmd, hw_fallback_used = await execute_encode_with_fallback(
                     cmd=cmd,
@@ -1823,7 +1999,7 @@ async def thing():
                     await save2db("batches")
                     return
 
-                if policies["auto_quality_check"] and not smart_remuxed:
+                if (policies["auto_quality_check"] or policies.get("quality_guard_enabled")) and not smart_remuxed:
                     async def retry_quality(args, candidate):
                         record_checkpoint(queue_id, "ENCODED", pass_index=_pass_idx, out_path=out,
                                           dl_path=dl, template_hash=_tpl_hash, batch_select=einfo.select,
@@ -1842,7 +2018,24 @@ async def thing():
                             raise RuntimeError("Quality retry failed")
                     try:
                         decisions["need_audio"] = not decisions.get("strip_audio") and (await probe_media_profile(dl))["has_audio"]
-                        await quality_utils.measure_and_retry(dl, out, input_duration, decisions, policies, cmd, retry_quality)
+                        if policies["auto_quality_check"]:
+                            await quality_utils.measure_and_retry(dl, out, input_duration, decisions, policies, cmd, retry_quality)
+                        if (
+                            policies.get("quality_guard_enabled")
+                            and not decisions.get("retry_cancelled")
+                            and not decisions.get("quality_retry")
+                        ):
+                            await quality_utils.min_ssim_guard(
+                                dl,
+                                out,
+                                input_duration,
+                                decisions,
+                                policies,
+                                cmd,
+                                retry_quality,
+                                remuxed=bool(smart_remuxed),
+                                cancelled=bool(getattr(encode, "is_cancelled", False)),
+                            )
                         if decisions.pop("retry_cancelled", False):
                             s_remove(out)
                             skip(queue_id, force=True)
@@ -2250,6 +2443,20 @@ async def thing():
                 else f"\n{size_guard_note}"
             )
             pcap = clamp_telegram_caption(f"{pcap}{_sg_line}", 1024, parse_mode=_cap_parse_mode)
+        if decisions.get("quality_below_threshold") and pcap is not None:
+            _q_ssim = decisions.get("ssim")
+            _q_min = float(policies.get("min_ssim_threshold", 0.93))
+            _q_badge = (
+                f"⚠️ Low SSIM ({float(_q_ssim):.3f} < {_q_min:.2f})"
+                if _q_ssim is not None
+                else f"⚠️ Low SSIM (< {_q_min:.2f})"
+            )
+            _q_line = (
+                f"\n<i>{html_escape(_q_badge)}</i>"
+                if _cap_parse_mode == "html"
+                else f"\n{_q_badge}"
+            )
+            pcap = clamp_telegram_caption(f"{pcap}{_q_line}", 1024, parse_mode=_cap_parse_mode)
 
         # --- Stage 3 Overlapped Producer-Consumer Pipeline Handoff (opt-in, single-pass) ---
         if (
@@ -2492,18 +2699,35 @@ async def thing():
             _up_extra["caption_parse_mode"] = _cap_parse_mode
         _up_extra["on_target_done"] = _on_upload_target_done
 
-        upload_stage = await upload_to_all(
-            filepath=out,
-            chat_id=target_chat_id,
-            reply_msg=msg_p,
-            thumb=thumb2,
-            caption=pcap,
-            message=message,
-            sender_id=sender_id,
-            _id=_id,
-            title=name,
-            **_up_extra,
-        )
+        _anilist_cover = None
+        if policies.get("anilist_video_cover"):
+            from .transcode_delivery import resolve_anilist_video_cover_for_job
+
+            _ani_cat = decisions.get("category") or (
+                _qmeta_job.get("category") if isinstance(_qmeta_job, dict) else None
+            )
+            _anilist_cover = await resolve_anilist_video_cover_for_job(
+                name, title=title, category=_ani_cat, enabled=True
+            )
+            if _anilist_cover:
+                _up_extra["video_cover_override"] = _anilist_cover
+
+        try:
+            upload_stage = await upload_to_all(
+                filepath=out,
+                chat_id=target_chat_id,
+                reply_msg=msg_p,
+                thumb=thumb2,
+                caption=pcap,
+                message=message,
+                sender_id=sender_id,
+                _id=_id,
+                title=name,
+                **_up_extra,
+            )
+        finally:
+            if _anilist_cover:
+                s_remove(_anilist_cover)
         eut = time.time()
         utime = tf(eut - sut)
 
@@ -2699,6 +2923,16 @@ async def thing():
             detail_notes.append(f"💧 Watermark: {watermark_note}")
         if hdr_note:
             detail_notes.append(f"🌈 Tonemap: {hdr_note}")
+        if visual_restore_note:
+            detail_notes.append(f"✨ Visual Restore: {visual_restore_note}")
+        if decisions.get("quality_below_threshold"):
+            _q_ssim_n = decisions.get("ssim")
+            _q_min_n = float(policies.get("min_ssim_threshold", 0.93))
+            detail_notes.append(
+                f"⚠️ Low SSIM: {float(_q_ssim_n):.3f} < {_q_min_n:.2f}"
+                if _q_ssim_n is not None
+                else f"⚠️ Low SSIM (< {_q_min_n:.2f})"
+            )
         if vfr_guard_note:
             detail_notes.append(f"🎞 VFR Guard: {vfr_guard_note}")
         if container_guard_note:

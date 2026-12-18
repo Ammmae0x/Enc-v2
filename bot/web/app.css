@@ -188,6 +188,11 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 
 .modal-backdrop,.sheet-backdrop{position:fixed;inset:0;z-index:60;background:rgba(4,8,15,.72);display:grid;place-items:center;padding:16px}
 .modal-card{width:min(440px,100%);background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--radius);padding:22px;box-shadow:var(--shadow)}
+.modal-card.modal-wide{width:min(620px,100%);max-height:85vh;overflow-y:auto}
+.inspect-body{display:flex;flex-direction:column;gap:10px;font-size:13px}
+.inspect-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.inspect-box{padding:10px 12px;border-radius:var(--radius-sm);background:var(--bg-elev);border:1px solid var(--border)}
+.inspect-box strong{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:4px}
 .modal-card h2{margin:0 0 8px;font-size:18px}
 .modal-card p{margin:0 0 18px;color:var(--ink-2);font-size:13.5px;overflow-wrap:anywhere}
 .modal-actions{display:flex;justify-content:flex-end;gap:8px}

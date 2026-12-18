@@ -626,3 +626,57 @@ async def abtest_cmd(event, args, client):
         )
     finally:
         facade._bot.abtest_active = False
+
+
+async def probe_cmd(event, args, client):
+    """Inspect video/audio/subtitle streams, HDR, chapters, and recommended preset (`/probe`)."""
+    from bot.utils.media_profile import build_media_inspection
+
+    from . import media_tools as facade
+
+    sender = facade._get_sender_id(event)
+    if not facade.user_is_allowed(sender):
+        return await facade.try_delete(event)
+
+    tokens = facade._tokenize_cli(args)
+    status_msg = await facade.reply_message(
+        event,
+        "<b>🔍 Probing media streams…</b>",
+        quote=True,
+        parse_mode="html",
+    )
+    work_dir = facade.safe_join_under("temp", f"probe_{facade.uuid.uuid4().hex[:8]}")
+    facade.os.makedirs(work_dir, exist_ok=True)
+    download_obj = None
+    try:
+        src_path, display_name, download_obj, _ = await facade._acquire_media_source(
+            event, tokens, client, work_dir, status_msg
+        )
+        if not src_path:
+            return
+        report = await build_media_inspection(src_path, filename=display_name)
+        await facade.edit_message(
+            status_msg,
+            report["html"],
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+    except Exception as exc:
+        await facade.logger(exc)
+        await facade.edit_message(
+            status_msg,
+            f"<b>❌ Probe failed:</b> <code>{facade.html_escape(str(exc)[:300])}</code>",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+    finally:
+        if download_obj is not None:
+            try:
+                await download_obj.clean_download()
+            except Exception:
+                pass
+        await facade.async_rmtree(work_dir)

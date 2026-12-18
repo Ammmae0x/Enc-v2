@@ -1,13 +1,207 @@
 """Select a frame before rendering overlays, without touching borrowed files."""
 
 import asyncio
+import json
 import os
+import re
 import uuid
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageStat
 
 from bot.config import _bot
+
+_EXCLUDED_CHAPTER_RE = re.compile(
+    r"\b(op|opening|ed|ending|intro|outro|credits|preview|next\s+episode|recap|sponsor)\b",
+    re.IGNORECASE,
+)
+
+
+async def extract_video_chapters(
+    filepath: str,
+    *,
+    timeout: float = 10.0,
+) -> list[dict[str, Any]]:
+    """Extract sorted chapter dicts `{'start', 'end', 'title'}` via bounded ffprobe."""
+    if not filepath or not os.path.isfile(str(filepath)):
+        return []
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ffprobe",
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_chapters",
+            str(filepath),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        stdout, _ = await asyncio.wait_for(
+            proc.communicate(), timeout=max(1.0, float(timeout))
+        )
+        if proc.returncode != 0 or not stdout:
+            return []
+        payload = json.loads(stdout.decode("utf-8", errors="replace"))
+    except Exception:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+        return []
+
+    raw_chapters = payload.get("chapters") if isinstance(payload, dict) else None
+    if not isinstance(raw_chapters, list):
+        return []
+
+    chapters: list[dict[str, Any]] = []
+    for ch in raw_chapters:
+        if not isinstance(ch, dict):
+            continue
+        try:
+            start = float(ch.get("start_time", 0.0) or 0.0)
+            end = float(ch.get("end_time", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if start < 0:
+            start = 0.0
+        if end < start:
+            end = start
+        tags = ch.get("tags") if isinstance(ch.get("tags"), dict) else {}
+        title = str(tags.get("title") or ch.get("title") or "").strip()
+        chapters.append({"start": round(start, 3), "end": round(end, 3), "title": title})
+    chapters.sort(key=lambda item: item["start"])
+    return chapters
+
+
+def get_excluded_chapter_ranges(
+    chapters: list[dict[str, Any]] | None,
+    duration: float,
+) -> list[tuple[float, float]]:
+    """Return merged `[start, end]` ranges for OP/ED/Intro/Outro/Credits/Preview/Recap/Sponsor chapters.
+
+    Safety fallback: returns `[]` when no chapters exist, `duration <= 0`, or excluded chapters
+    cover >= 85% of the video duration.
+    """
+    dur = float(duration or 0.0)
+    if not chapters or dur <= 0.0:
+        return []
+
+    raw_ranges: list[tuple[float, float]] = []
+    for ch in chapters:
+        if not isinstance(ch, dict):
+            continue
+        title = str(ch.get("title") or "").strip()
+        if not title or not _EXCLUDED_CHAPTER_RE.search(title):
+            continue
+        try:
+            start = max(0.0, float(ch.get("start", ch.get("start_time", 0.0)) or 0.0))
+            end = min(dur, float(ch.get("end", ch.get("end_time", 0.0)) or 0.0))
+        except (TypeError, ValueError):
+            continue
+        if end > start:
+            raw_ranges.append((start, end))
+
+    if not raw_ranges:
+        return []
+
+    raw_ranges.sort()
+    merged: list[tuple[float, float]] = [raw_ranges[0]]
+    for start, end in raw_ranges[1:]:
+        prev_s, prev_e = merged[-1]
+        if start <= prev_e + 0.05:
+            merged[-1] = (prev_s, max(prev_e, end))
+        else:
+            merged.append((start, end))
+
+    excluded_total = sum(e - s for s, e in merged)
+    if excluded_total >= dur * 0.85:
+        return []
+    return merged
+
+
+def filter_timestamps_by_chapters(
+    timestamps: list[float],
+    duration: float,
+    excluded_ranges: list[tuple[float, float]] | None,
+    *,
+    count: int | None = None,
+) -> list[float]:
+    """Filter or redistribute candidate timestamps so frames land outside excluded chapter ranges."""
+    dur = float(duration or 0.0)
+    if not timestamps or not excluded_ranges or dur <= 0.0:
+        return list(timestamps)
+
+    def _is_excluded(t: float) -> bool:
+        return any(s <= t <= e for s, e in excluded_ranges)
+
+    if not any(_is_excluded(float(t)) for t in timestamps):
+        return list(timestamps)
+
+    # Build allowed intervals: [0, dur] \ excluded_ranges
+    allowed: list[tuple[float, float]] = []
+    cursor = 0.0
+    for s, e in sorted(excluded_ranges):
+        if s > cursor + 0.1:
+            allowed.append((cursor, s))
+        cursor = max(cursor, e)
+    if dur > cursor + 0.1:
+        allowed.append((cursor, dur))
+
+    total_allowed = sum(e - s for s, e in allowed)
+    if not allowed or total_allowed <= 0.2:
+        return list(timestamps)
+
+    target_n = max(1, int(count if count is not None else len(timestamps)))
+    margin = 0.05 if total_allowed < 2.0 else 0.15
+    step = total_allowed / (target_n + 1)
+
+    picked: list[float] = []
+    for idx in range(1, target_n + 1):
+        offset = step * idx
+        acc = 0.0
+        chosen = allowed[-1][1] - margin
+        for s, e in allowed:
+            span = e - s
+            if acc + span >= offset:
+                local = s + (offset - acc)
+                lo = s + min(margin, span * 0.25)
+                hi = e - min(margin, span * 0.25)
+                chosen = max(lo, min(hi, local))
+                break
+            acc += span
+        picked.append(round(max(0.0, min(dur, chosen)), 3))
+
+    return picked
+
+
+def format_chapters_token(
+    chapters: list[dict[str, Any]] | None,
+    *,
+    max_items: int = 8,
+) -> str:
+    """Format up to `max_items` chapters as compact `MM:SS Title` lines for `{chapters}`."""
+    if not chapters:
+        return ""
+    lines: list[str] = []
+    for ch in chapters[: max(1, int(max_items))]:
+        if not isinstance(ch, dict):
+            continue
+        try:
+            start = max(0, int(round(float(ch.get("start", ch.get("start_time", 0.0)) or 0.0))))
+        except (TypeError, ValueError):
+            start = 0
+        h = start // 3600
+        m = (start % 3600) // 60
+        sec = start % 60
+        ts = f"{h:02d}:{m:02d}:{sec:02d}" if h > 0 else f"{m:02d}:{sec:02d}"
+        title = str(ch.get("title") or "").strip() or f"Chapter {len(lines) + 1}"
+        lines.append(f"{ts} {title}")
+    return "\n".join(lines)
 
 
 def luminance(path):

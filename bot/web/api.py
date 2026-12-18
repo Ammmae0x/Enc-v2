@@ -9,7 +9,13 @@ from aiohttp import web
 
 from bot import botStartTime, queue_lock
 from bot.config import _bot, conf
-from bot.utils import intel_settings, log_utils, preset_utils, quarantine_utils
+from bot.utils import (
+    intel_settings,
+    log_utils,
+    os_utils,
+    preset_utils,
+    quarantine_utils,
+)
 from bot.utils.batch_utils import clean_batch
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.db_utils import save2db
@@ -57,6 +63,8 @@ HISTORY_KEYS = (
     "encode_seconds",
     "remuxed",
     "fallback",
+    "quality_retry",
+    "quality_below_threshold",
 )
 EXTRA = {
     "quiet_mode",
@@ -171,6 +179,75 @@ def _queue_item_view(position, qid, value, protected):
         "target_size_label": meta.get("target_size_label"),
         "codec": meta.get("vcodec") or meta.get("codec"),
         "height": meta.get("height"),
+        "ladder": list(meta["ladder"]) if isinstance(meta.get("ladder"), list) else None,
+    }
+
+
+async def inspect_queue_job(query):
+    from bot.utils.media_profile import (
+        build_media_inspection,
+        build_queue_meta_inspection,
+    )
+
+    job_id = str(query.get("id") or "").strip()
+    if not job_id:
+        raise APIError("Job id is required", 400)
+
+    async with queue_lock:
+        found = next(
+            ((k, v) for k, v in _bot.queue.items() if identity(k) == job_id),
+            None,
+        )
+        if found is None:
+            raise APIError("Queue job not found", 404)
+        qid, entry = found
+        name = str(entry[0]) if isinstance(entry, (list, tuple)) and entry else "media"
+        meta = dict(_bot.queue_meta.get(qid) or {})
+
+    active_pre = ops.active_preset_info()
+    preset_name = meta.get("preset") or active_pre["name"]
+    preset_summary = active_pre["summary"]
+    if preset_name:
+        p_entry = preset_utils.get_preset(preset_name)
+        if p_entry:
+            preset_summary = p_entry["summary"]
+
+    local_path = None
+    try:
+        cand = os_utils.safe_join_under("downloads", name)
+        if cand and os.path.isfile(cand):
+            local_path = cand
+    except (OSError, ValueError):
+        local_path = None
+
+    if local_path is None:
+        for enc in get_all_active_encoders():
+            in_f = getattr(enc, "_input_file", None)
+            if in_f and os.path.basename(str(in_f)) == name and os.path.isfile(str(in_f)):
+                local_path = str(in_f)
+                break
+
+    if local_path:
+        inspection = await build_media_inspection(local_path, filename=name)
+        probed = True
+    else:
+        inspection = build_queue_meta_inspection(
+            name,
+            meta,
+            preset_name=preset_name,
+            preset_summary=preset_summary,
+        )
+        probed = False
+
+    return {
+        "ok": True,
+        "id": job_id,
+        "name": name,
+        "probed": probed,
+        "preset": preset_name,
+        "preset_summary": preset_summary,
+        "ladder": list(meta["ladder"]) if isinstance(meta.get("ladder"), list) else None,
+        "inspection": inspection,
     }
 
 
@@ -190,6 +267,8 @@ async def snapshot(path, query):
                     for idx, (k, v) in enumerate(_bot.queue.items(), start=1)
                 ],
             }
+    if path == "/api/queue/inspect":
+        return await inspect_queue_job(query)
     if path == "/api/quarantine":
         return ops.quarantine_snapshot()
     if path == "/api/history":

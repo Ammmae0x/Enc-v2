@@ -183,12 +183,61 @@
  $("modal-cancel").addEventListener("click", () => closeModal(false));
  $("modal-confirm").addEventListener("click", () => closeModal(true));
  $("confirm-modal").addEventListener("click", (e) => { if (e.target === $("confirm-modal")) closeModal(false); });
+ const closeInspect = () => { $("inspect-modal").hidden = true; };
+ $("inspect-close").addEventListener("click", closeInspect);
+ $("inspect-modal").addEventListener("click", (e) => { if (e.target === $("inspect-modal")) closeInspect(); });
  document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
    if (!$("confirm-modal").hidden) closeModal(false);
+   if (!$("inspect-modal").hidden) closeInspect();
    if (!$("more-sheet").hidden) $("more-sheet").hidden = true;
   }
  });
+ async function openInspectModal(jobId) {
+  $("inspect-title").textContent = "Inspecting media…";
+  $("inspect-body").replaceChildren(el("div", "kpi-meta", "Loading probe metadata…"));
+  $("inspect-modal").hidden = false;
+  try {
+   const res = await req("/api/queue/inspect?id=" + encodeURIComponent(jobId));
+   const ins = res.inspection || {}, v = ins.video || {}, ch = ins.chapters || {}, cls = ins.classification || {}, rec = ins.recommendation || {};
+   $("inspect-title").textContent = res.name || "Media Inspector";
+   const nodes = [];
+   const topPills = el("div", "cell-sub");
+   topPills.append(el("span", "pill " + (res.probed ? "ok" : "warn"), res.probed ? "Probed local file" : "Queued metadata"));
+   if (cls.category) topPills.append(el("span", "pill info", `Category: ${cls.category}`));
+   if (v.hdr_label) topPills.append(el("span", "pill " + (v.is_hdr ? "warn" : ""), v.hdr_label));
+   if (Array.isArray(res.ladder) && res.ladder.length) topPills.append(el("span", "pill info", `Ladder: ${res.ladder.map((h) => `${h}p`).join(" / ")}`));
+   nodes.push(topPills);
+   const grid = el("div", "inspect-grid");
+   const mkBox = (title, lines) => {
+    const bx = el("div", "inspect-box");
+    bx.append(el("strong", "", title));
+    for (const ln of lines) bx.append(el("div", "mono", ln));
+    return bx;
+   };
+   grid.append(
+    mkBox("Video", [
+     `Codec: ${v.codec || "—"} (${v.bit_depth ? `${v.bit_depth}-bit` : "—"})`,
+     `Resolution: ${v.resolution || "—"} · ${v.fps ? `${v.fps} fps` : "—"}`,
+     `Bitrate: ${v.bitrate_kbps ? `${v.bitrate_kbps} kbps` : "—"}${v.interlaced_hint ? " · Interlaced" : ""}`,
+    ]),
+    mkBox("Recommendation", [
+     `Preset: ${rec.preset || res.preset || "default"} (CRF ${rec.crf ?? "—"})`,
+     `Assigned: ${res.preset || "Default active"}`,
+     rec.summary || res.preset_summary || "—",
+    ]),
+    mkBox(`Audio (${(ins.audio || []).length})`, (ins.audio || []).length ? ins.audio.slice(0, 5).map((a) => `${a.codec} · ${a.channels}ch · ${a.language}${a.bitrate_kbps ? ` · ${a.bitrate_kbps}k` : ""}`) : ["No probed audio streams"]),
+    mkBox(`Subtitles (${(ins.subtitles || []).length})`, (ins.subtitles || []).length ? ins.subtitles.slice(0, 5).map((s) => `${s.codec} · ${s.language}${s.title ? ` (${s.title})` : ""}`) : ["No probed subtitle streams"])
+   );
+   nodes.push(grid);
+   const chLines = [`Total chapters: ${ch.count || 0}`];
+   if (ch.op_ed_count) chLines.push(`OP/ED/Intro/Outro detected: ${ch.op_ed_count} (${(ch.op_ed_titles || []).slice(0, 4).join(", ")})`);
+   nodes.push(mkBox("Chapters & Container", [`Duration: ${fmtDur(ins.duration)} · Size: ${fmtBytes(ins.size_bytes)}`, ...chLines]));
+   $("inspect-body").replaceChildren(...nodes);
+  } catch (e) {
+   $("inspect-body").replaceChildren(el("div", "empty-state", e.message || "Inspection failed"));
+  }
+ }
  // Theme
  const setTheme = (t) => {
   const v = t === "light" ? "light" : "dark";
@@ -217,7 +266,7 @@
  ];
  const GROUPS = [
   { id: "general", label: "General & Profiles", keys: ["quiet_mode", "content_classifier_mode", "classifier_visual_probe", "anomaly_alerts_enabled", "smart_frame_avoid_black"] },
-  { id: "video", label: "Video & Encoding", keys: ["hd_video_cover", "hd_photo_mode", "smart_remux", "bloat_guard", "hw_sw_fallback", "auto_crop", "oom_codec_fallback", "smart_fps_cap", "smart_fps_max", "auto_rotation_fix", "preserve_color_tags", "stream_faststart_gop", "auto_deinterlace", "auto_edge_trim", "edge_trim_max_pct", "smart_low_bitrate_bypass", "low_bitrate_codecs", "low_bitrate_480p_kbps", "low_bitrate_720p_kbps", "low_bitrate_1080p_kbps", "low_bitrate_4k_kbps", "subtitle_hygiene", "audio_lang_filter", "subtitle_lang_filter", "sample_crf_tuner", "sample_crf_profile", "sample_crf_min_duration", "sample_crf_min_delta", "sample_crf_max_delta", "sampling_min_free_ram_mb", "auto_quality_check", "quality_ssim_threshold", "auto_quality_retry", "quality_retry_crf_step", "quality_min_crf", "quality_max_retries", "post_encode_sanity_gate", "sanity_duration_tol_pct"] },
+  { id: "video", label: "Video & Encoding", keys: ["hd_video_cover", "hd_photo_mode", "chapter_skip_frames", "anilist_video_cover", "quality_guard_enabled", "min_ssim_threshold", "visual_restore", "smart_audio_mode", "smart_remux", "bloat_guard", "hw_sw_fallback", "auto_crop", "oom_codec_fallback", "smart_fps_cap", "smart_fps_max", "auto_rotation_fix", "preserve_color_tags", "stream_faststart_gop", "auto_deinterlace", "auto_edge_trim", "edge_trim_max_pct", "smart_low_bitrate_bypass", "low_bitrate_codecs", "low_bitrate_480p_kbps", "low_bitrate_720p_kbps", "low_bitrate_1080p_kbps", "low_bitrate_4k_kbps", "subtitle_hygiene", "audio_lang_filter", "subtitle_lang_filter", "sample_crf_tuner", "sample_crf_profile", "sample_crf_min_duration", "sample_crf_min_delta", "sample_crf_max_delta", "sampling_min_free_ram_mb", "auto_quality_check", "quality_ssim_threshold", "auto_quality_retry", "quality_retry_crf_step", "quality_min_crf", "quality_max_retries", "post_encode_sanity_gate", "sanity_duration_tol_pct"] },
   { id: "queue", label: "Queue & Automation", keys: ["queue_dedup_enabled", "queue_dedup_scope", "queue_dedup_size_tol_pct", "queue_dedup_dur_tol_sec", "series_grouping_enabled", "quick_wins_first", "quick_wins_max_mb", "quick_wins_fairness_streak", "day_night_size_split", "day_night_heavy_mb", "quarantine_max_failures"] },
   { id: "notify", label: "Notifications & Diff", keys: ["auto_visual_diff", "visual_diff_delivery", "visual_diff_log_channel", "visual_diff_spoiler", "visual_diff_frames", "visual_diff_hd", "auto_sheet", "auto_sample"] },
   { id: "maintenance", label: "Maintenance & Backups", keys: ["prefetch_max_ram_pct", "auto_backup_enabled", "auto_backup_interval_hours", "orphan_cleanup_interval_hours"] },
@@ -463,6 +512,7 @@
     if (it.category) sub.append(el("span", "pill info", it.category));
     if (it.codec) sub.append(el("span", "pill mono", it.codec));
     if (it.height) sub.append(el("span", "pill num", `${it.height}p`));
+    if (Array.isArray(it.ladder) && it.ladder.length) sub.append(el("span", "pill info", `Ladder ${it.ladder.map((h) => `${h}p`).join("/")}`));
     if (it.target_size_label) sub.append(el("span", "pill warn", `Target ${it.target_size_label}`));
     if (sub.childElementCount) nm.append(sub);
     tr.append(nm);
@@ -479,9 +529,11 @@
     }
     tr.append(pre);
     const act = el("td");
-    if (it.active) act.append(el("span", "pill", "Protected"));
-    else {
-     const bx = el("div", "cell-actions");
+    const bx = el("div", "cell-actions");
+    bx.append(btn("Inspect", () => openInspectModal(it.id), "btn xs ghost"));
+    if (it.active) {
+     bx.append(el("span", "pill", "Protected"));
+    } else {
      const bTop = btn("Top", () => mutate("/api/queue/promote", { id: it.id, revision: d.revision }, "Promoted to top"), "btn xs");
      const bUp = btn("↑", () => mutate("/api/queue/move", { id: it.id, direction: "up", revision: d.revision }, "Moved up"), "btn xs");
      const bDn = btn("↓", () => mutate("/api/queue/move", { id: it.id, direction: "down", revision: d.revision }, "Moved down"), "btn xs");
@@ -493,8 +545,8 @@
       }
      }, "btn xs danger");
      bx.append(bTop, bUp, bDn, bRm);
-     act.append(bx);
     }
+    act.append(bx);
     tr.append(act);
     return tr;
    });
@@ -759,6 +811,8 @@
    if (r.category) tags.append(el("span", "pill info", r.category));
    if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));
    if (r.fallback) tags.append(el("span", "pill warn", "SW Fallback"));
+   if (r.quality_retry) tags.append(el("span", "pill info", "Quality Retry"));
+   if (r.quality_below_threshold) tags.append(el("span", "pill crit", "Low SSIM"));
    if (tags.childElementCount) nm.append(tags);
    const pc = el("td"); pc.append(el("div", "", r.preset || "default"), el("div", "kpi-meta mono", r.codec || "—"));
    tr.append(nm, pc, el("td", "num", `${fmtBytes(r.input_bytes)} → ${fmtBytes(r.output_bytes)}`), el("td", "num", fmtNum(r.saved_pct, "%", 1)), el("td", "num", fmtNum(r.ssim, "", 3)), el("td", "num", fmtDur(r.encode_seconds)), el("td", "num", fmtTime(r.timestamp)));

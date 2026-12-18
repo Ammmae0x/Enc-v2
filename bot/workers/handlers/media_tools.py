@@ -141,6 +141,7 @@ from .media_visuals import (
     diff_cmd,
     flex_callback,
     parse_abtest,
+    probe_cmd,
     qplan_cmd,
     sheet_cmd,
 )
@@ -1317,6 +1318,7 @@ __all__ = [
     "parse_split_args",
     "parse_trim_args",
     "pop_track_session",
+    "probe_cmd",
     "probe_media_details",
     "pyro",
     "qplan_cmd",

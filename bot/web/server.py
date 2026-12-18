@@ -310,6 +310,7 @@ def create_app(token):
     for name in (
         "overview",
         "queue",
+        "queue/inspect",
         "history",
         "presets",
         "autorules",

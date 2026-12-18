@@ -23,6 +23,7 @@ TOGGLES = [
     "series_grouping_enabled",
     "quick_wins_first",
     "day_night_size_split",
+    "quality_guard_enabled",
 ]
 ENUMS = {
     "content_classifier_mode": ("off", "detect_only", "auto_tune"),
@@ -32,8 +33,15 @@ ENUMS = {
     "low_bitrate_codecs": ("any", "modern_only", "h264_plus"),
     "queue_dedup_scope": ("both", "queue_only", "history_only"),
     "hd_photo_mode": ("off", "hd", "document"),
+    "visual_restore": ("off", "auto", "anime_deband", "denoise"),
+    "smart_audio_mode": ("off", "auto", "opus", "aac"),
 }
-PROFILE_PRESERVED = ("hd_video_cover", "hd_photo_mode")
+PROFILE_PRESERVED = (
+    "hd_video_cover",
+    "hd_photo_mode",
+    "chapter_skip_frames",
+    "anilist_video_cover",
+)
 MAINTENANCE = (
     "oom_codec_fallback", "prefetch_max_ram_pct", "anomaly_alerts_enabled",
     "auto_backup_enabled",
@@ -63,6 +71,7 @@ LIMITS = {
     "low_bitrate_720p_kbps": (700, 1, 100000),
     "low_bitrate_1080p_kbps": (1200, 1, 100000),
     "quality_ssim_threshold": (0.93, 0, 1),
+    "min_ssim_threshold": (0.93, 0.85, 0.98),
     "quarantine_max_failures": (3, 1, 100),
     "quick_wins_max_mb": (150, 1, 100000),
     "day_night_heavy_mb": (1024, 1, 100000),
@@ -79,6 +88,8 @@ DEFAULTS = MappingProxyType(
         **{k: v[0] for k, v in ENUMS.items()},
         "hd_video_cover": True,
         "hd_photo_mode": "hd",
+        "chapter_skip_frames": True,
+        "anilist_video_cover": False,
         "visual_diff_hd": False,
         "classifier_visual_probe": True,
         "classifier_overrides": {},
@@ -158,6 +169,7 @@ CYCLES = {
     "quick_wins_max_mb": (100, 150, 300),
     "day_night_heavy_mb": (512, 1024, 2048),
     "quality_ssim_threshold": (0.90, 0.93, 0.95),
+    "min_ssim_threshold": (0.88, 0.91, 0.93, 0.95, 0.97),
 }
 for key, (default, lo, hi) in LIMITS.items():
     step = max(1, abs(default) // 2)

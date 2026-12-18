@@ -605,6 +605,15 @@ def intel_nav():
 
 
 def intel_group(key):
+    if key in (
+        "quality_guard_enabled",
+        "min_ssim_threshold",
+        "visual_restore",
+        "smart_audio_mode",
+        "chapter_skip_frames",
+        "anilist_video_cover",
+    ):
+        return "video"
     if key in intel_settings.MAINTENANCE:
         return "maintenance"
     if key.startswith(("queue_", "quick_", "day_night_", "series_", "quarantine_")):

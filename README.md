@@ -470,6 +470,7 @@ status - Show server CPU, RAM, disk, uptime, and queue ETA
 health - Show live container cgroup, AIMD, and pipeline health
 queue - View, edit, promote, or dry-run the encode queue
 add - Re-add replied media or leech command to queue
+ladder - Queue multi-resolution ladder encode from one download
 leech - Queue direct HTTP or torrent URL via Aria2
 qbleech - Queue magnet or torrent via qBittorrent
 select - Select files from an active batch preview
@@ -500,6 +501,7 @@ split - Split video by minutes or chapters
 tracks - Inspect or toggle streams and auto-track rules
 diff - Show before and after technical diff of an encode
 abtest - Compare 2–4 presets on a short clip
+probe - Inspect media streams, HDR, chapters, and preset advice
 history - View completed encode ledger, stats, and charts
 download - Download replied file or link to workspace
 upload - Upload local file, folder, or URL to Telegram

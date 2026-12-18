@@ -75,6 +75,7 @@ query ($id: Int, $idMal:Int, $search: String, $type: MediaType, $asHtml: Boolean
     }
     coverImage {
       extraLarge
+      large
     }
     bannerImage
     genres
@@ -168,6 +169,89 @@ def get_ani_cache_stats() -> dict:
         "hits": _ANI_CACHE_HITS,
         "misses": _ANI_CACHE_MISSES,
     }
+
+
+async def fetch_anilist_hd_poster(
+    title_or_filename: str,
+    *,
+    category: str | None = None,
+    output_dir: str | None = None,
+    timeout: float = 10.0,
+    max_bytes: int = 8_000_000,
+) -> str | None:
+    """Fetch & normalize AniList HD cover poster strictly for `category == 'anime'`.
+
+    Returns path to a temporary normalized JPEG cover, or `None` on non-anime, miss,
+    size overflow (>8 MB), timeout (>10s), or network error.
+    """
+    if str(category or "").strip().lower() != "anime":
+        return None
+    raw_name = str(title_or_filename or "").strip()
+    if not raw_name:
+        return None
+
+    search_title = raw_name
+    try:
+        parsed = anitopy.parse(os.path.basename(raw_name))
+        if isinstance(parsed, dict) and str(parsed.get("anime_title") or "").strip():
+            search_title = str(parsed["anime_title"]).strip()
+        else:
+            search_title = os.path.splitext(os.path.basename(raw_name))[0].strip() or raw_name
+    except Exception:
+        search_title = os.path.splitext(os.path.basename(raw_name))[0].strip() or raw_name
+
+    media = await get_ani_info(title=search_title)
+    if not isinstance(media, dict):
+        return None
+    cover_info = media.get("coverImage")
+    if not isinstance(cover_info, dict):
+        return None
+    cover_url = str(cover_info.get("extraLarge") or cover_info.get("large") or "").strip()
+    if not cover_url.lower().startswith(("https://", "http://")):
+        return None
+
+    import uuid as _uuid
+
+    from .os_utils import prepare_hd_video_cover, s_remove
+
+    eff_timeout = min(10.0, max(1.0, float(timeout or 10.0)))
+    eff_cap = min(8_000_000, max(65536, int(max_bytes or 8_000_000)))
+    base_dir = output_dir if (output_dir and os.path.isdir(output_dir)) else "temp"
+    os.makedirs(base_dir, exist_ok=True)
+    raw_path = os.path.join(base_dir, f"anilist_raw_{_uuid.uuid4().hex[:10]}.img")
+    norm_path = os.path.join(base_dir, f"anilist_cover_{_uuid.uuid4().hex[:10]}.jpg")
+
+    try:
+        session = await get_http_session()
+        req_timeout = aiohttp.ClientTimeout(total=eff_timeout)
+        async with session.get(cover_url, timeout=req_timeout) as resp:
+            if resp.status != 200:
+                return None
+            cl = resp.headers.get("Content-Length")
+            if cl and cl.isdigit() and int(cl) > eff_cap:
+                return None
+            written = 0
+            with open(raw_path, "wb") as fh:
+                async for chunk in resp.content.iter_chunked(65536):
+                    if not chunk:
+                        continue
+                    written += len(chunk)
+                    if written > eff_cap:
+                        return None
+                    fh.write(chunk)
+        if written <= 0:
+            return None
+        normalized = await prepare_hd_video_cover(
+            raw_path, thum=raw_path, output=norm_path
+        )
+        if normalized and file_exists(normalized):
+            return normalized
+        return None
+    except Exception:
+        s_remove(norm_path)
+        return None
+    finally:
+        s_remove(raw_path)
 
 
 async def get_ani_info(title=None, query=anime_query, var=None):

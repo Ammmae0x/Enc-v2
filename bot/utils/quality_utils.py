@@ -178,6 +178,174 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
                 break
 
 
+async def min_ssim_guard(
+    src,
+    out,
+    d,
+    info,
+    s,
+    cmd,
+    execute,
+    *,
+    remuxed: bool = False,
+    cancelled: bool = False,
+    ram_pct: float | None = None,
+) -> dict:
+    """Quality Guard (inverse of bloat_guard): retry once at CRF-2.0 (min 16) when SSIM < min_ssim_threshold."""
+    from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command
+    from bot.utils.telemetry import read_container_memory
+
+    if remuxed or cancelled or not s.get("quality_guard_enabled"):
+        return {"triggered": False, "retried": False, "reason": "disabled"}
+
+    offset = info.get("source_offset", info.get("trim", (0, 0))[0])
+    threshold = float(s.get("min_ssim_threshold", 0.93))
+    if info.get("ssim") is None:
+        info.update(await metrics(src, out, d, offset))
+
+    initial_ssim = info.get("ssim")
+    if initial_ssim is None or float(initial_ssim) >= threshold:
+        info["quality_below_threshold"] = False
+        return {"triggered": False, "retried": False, "ssim": initial_ssim}
+
+    info["quality_below_threshold"] = True
+    LOG.warning(
+        "[quality_guard] SSIM %.4f below min_ssim_threshold %.4f for %s",
+        float(initial_ssim),
+        threshold,
+        out,
+    )
+
+    if info.get("quality_retry") or info.get("quality_guard_attempted"):
+        return {
+            "triggered": True,
+            "retried": False,
+            "reason": "already_retried",
+            "ssim": float(initial_ssim),
+            "below_threshold": True,
+        }
+
+    if not src or not os.path.isfile(str(src)):
+        return {
+            "triggered": True,
+            "retried": False,
+            "reason": "source_missing",
+            "ssim": float(initial_ssim),
+            "below_threshold": True,
+        }
+
+    max_ram = float(s.get("prefetch_max_ram_pct", 80) or 0)
+    if max_ram > 0:
+        cur_ram = (
+            float(ram_pct)
+            if ram_pct is not None
+            else float(read_container_memory().get("pct") or 0.0)
+        )
+        if cur_ram >= max_ram:
+            LOG.warning(
+                "[quality_guard] Skipping retry due to high container RAM (%.1f%% >= %.1f%%)",
+                cur_ram,
+                max_ram,
+            )
+            return {
+                "triggered": True,
+                "retried": False,
+                "reason": "high_ram",
+                "ssim": float(initial_ssim),
+                "below_threshold": True,
+            }
+
+    if (
+        not isinstance(cmd, list)
+        or out not in cmd
+        or "-pass" in cmd
+        or "-b:v" in cmd
+    ):
+        return {
+            "triggered": True,
+            "retried": False,
+            "reason": "unsupported_cmd",
+            "ssim": float(initial_ssim),
+            "below_threshold": True,
+        }
+
+    crf = _extract_numeric_crf(cmd)
+    if (
+        not crf
+        or crf[0] not in ("-crf", "-qp", "-cq")
+        or sum(cmd.count(k) for k in ("-crf", "-qp", "-cq")) != 1
+    ):
+        return {
+            "triggered": True,
+            "retried": False,
+            "reason": "no_single_crf",
+            "ssim": float(initial_ssim),
+            "below_threshold": True,
+        }
+
+    old_crf = float(crf[1])
+    new_crf_val = max(16.0, old_crf - 2.0)
+    if new_crf_val >= old_crf:
+        return {
+            "triggered": True,
+            "retried": False,
+            "reason": "crf_at_floor",
+            "ssim": float(initial_ssim),
+            "below_threshold": True,
+        }
+    new_crf = int(new_crf_val) if float(new_crf_val).is_integer() else round(new_crf_val, 1)
+
+    info["quality_guard_attempted"] = True
+    info["quality_retry"] = True
+    info["quality_attempts"] = int(info.get("quality_attempts") or 0) + 1
+    info["retry_last_crf"] = new_crf
+    info.setdefault("retry_old_ssim", float(initial_ssim))
+    info.setdefault("retry_old_crf", crf[1])
+
+    kept_retry = False
+    with tempfile.TemporaryDirectory(dir=Path(out).parent) as tmp:
+        candidate = str(Path(tmp) / Path(out).name)
+        args = replace_crf_in_command(cmd, new_crf)
+        args[args.index(out)] = candidate
+        await execute(args, candidate)
+        if info.get("retry_cancelled"):
+            return {"triggered": True, "retried": True, "cancelled": True}
+        valid, _ = await sanity(candidate, d, info.get("need_audio"))
+        if valid:
+            new_m = await metrics(src, candidate, d, offset)
+            if float(new_m["ssim"]) > float(initial_ssim):
+                os.replace(candidate, out)
+                invalidate_media_profile(out)
+                LOG.info(
+                    "[quality_guard] Kept retry %s %g -> %g (SSIM %.4f -> %.4f)",
+                    crf[0],
+                    old_crf,
+                    new_crf,
+                    float(initial_ssim),
+                    float(new_m["ssim"]),
+                )
+                info.update(new_m, crf=new_crf)
+                kept_retry = True
+            else:
+                LOG.info(
+                    "[quality_guard] Retained original output (retry SSIM %.4f <= %.4f)",
+                    float(new_m["ssim"]),
+                    float(initial_ssim),
+                )
+
+    final_ssim = float(info["ssim"])
+    info["retry_new_ssim"] = final_ssim
+    info["retry_new_crf"] = info.get("crf", crf[1])
+    info["quality_below_threshold"] = bool(final_ssim < threshold)
+    return {
+        "triggered": True,
+        "retried": True,
+        "kept_retry": kept_retry,
+        "ssim": final_ssim,
+        "below_threshold": info["quality_below_threshold"],
+    }
+
+
 async def send_strip(
     client,
     requester,

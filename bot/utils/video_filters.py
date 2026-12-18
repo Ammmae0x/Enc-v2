@@ -847,6 +847,59 @@ def apply_clean_metadata_flags(
     return out_cmd, note
 
 
+VALID_VISUAL_RESTORE_MODES = ("off", "auto", "anime_deband", "denoise")
+_VISUAL_RESTORE_EXISTING_RE = re.compile(r"\b(?:gradfun|deband|hqdn3d)\b", re.IGNORECASE)
+
+
+def build_visual_restore_filter(mode: Any, category: Any = None) -> str | None:
+    """Return lightweight visual restoration FFmpeg filter for `visual_restore` mode & category."""
+    norm_mode = str(mode or "off").strip().lower()
+    if norm_mode == "off" or norm_mode not in VALID_VISUAL_RESTORE_MODES:
+        return None
+    if norm_mode == "anime_deband":
+        return "gradfun=strength=1.2:radius=8"
+    if norm_mode == "denoise":
+        return "hqdn3d=1.5:1.5:6:6"
+    # mode == "auto"
+    cat = str(category or "").strip().lower()
+    if cat == "anime":
+        return "gradfun=strength=1.2:radius=8"
+    if cat in ("live_action", "film", "movie"):
+        return "hqdn3d=1.5:1.5:6:6"
+    return None
+
+
+def apply_visual_restore_to_cmd(
+    cmd: Any,
+    mode: Any = "off",
+    category: Any = None,
+) -> tuple[Any, str | None]:
+    """Inject visual restore filter into `-vf` / `-filter_complex` without duplicating existing filters."""
+    flt = build_visual_restore_filter(mode, category=category)
+    if not flt or not cmd:
+        return cmd, None
+
+    from bot.workers.encoders.encode import _cmd_tokens, _has_unquoted_shell_ops
+
+    is_list = isinstance(cmd, (list, tuple))
+    if not is_list and _has_unquoted_shell_ops(str(cmd)):
+        return cmd, None
+
+    if _detect_cmd_video_target(cmd)[0] == "copy":
+        return cmd, None
+
+    tokens = list(_cmd_tokens(cmd))
+    for idx, tok in enumerate(tokens):
+        low = str(tok).strip().lower()
+        if low in ("-vf", "-filter:v", "-filter_complex", "-lavfi") and idx + 1 < len(tokens):
+            if _VISUAL_RESTORE_EXISTING_RE.search(str(tokens[idx + 1])):
+                return cmd, None
+
+    updated = inject_vf_filter(cmd, flt, before_scale=False)
+    label = "deband" if flt.startswith("gradfun") else "denoise"
+    return updated, f"{label} ({flt})"
+
+
 # ======================================================================
 # P12: Subtitle Burn-In Re-exports (`sub_utils`)
 # ======================================================================

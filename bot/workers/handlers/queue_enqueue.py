@@ -2206,3 +2206,134 @@ async def addqueue(event, args, client):
         await facade.logger(exc)
     finally:
         await facade.try_delete(event)
+
+
+async def ladder_cmd(event, args, client):
+    """Queue a single-download multi-resolution ladder job (`/ladder 1080p,720p,480p [-pre <preset>] [url]`)."""
+    import posixpath
+    from urllib.parse import unquote, urlsplit
+
+    from bot.utils.os_utils import sanitize_filename
+    from bot.workers.auto.transcode_ladder import parse_ladder_heights
+
+    from . import queue as facade
+
+    user_id = event.sender_id
+    chat_id = event.chat_id
+    if not facade.user_is_allowed(user_id):
+        return await facade.try_delete(event)
+
+    raw_args = str(args or "").strip()
+    if not raw_args:
+        return await facade.reply_message(
+            event,
+            "<b>🪜 Multi-Resolution Ladder</b>\n"
+            "Reply to a video or pass a direct URL:\n"
+            "<code>/ladder 1080p,720p,480p</code>\n"
+            "<code>/ladder 720,480 -pre hevc720_railway https://example.com/ep01.mkv</code>",
+            quote=True,
+            parse_mode="html",
+        )
+
+    flag, rest = facade.get_args("-pre", to_parse=raw_args, get_unknown=True)
+    preset_name, pre_err = facade._resolve_preset_flag_name(flag)
+    if pre_err:
+        return await facade.reply_message(event, pre_err, quote=True)
+
+    rest_tokens = [t for t in str(rest or "").split() if t.strip()]
+    url_token = None
+    height_tokens: list[str] = []
+    for tok in rest_tokens:
+        if url_token is None and facade.is_url(tok):
+            url_token = tok
+        else:
+            height_tokens.append(tok)
+
+    try:
+        rungs = parse_ladder_heights(" ".join(height_tokens))
+    except ValueError as exc:
+        return await facade.reply_message(event, f"`{exc}`", quote=True)
+
+    queue = facade.get_queue()
+    if url_token:
+        from bot.web.intake import validate_public_http_url
+
+        try:
+            clean_url = validate_public_http_url(url_token)
+        except Exception as exc:
+            return await facade.reply_message(event, f"`{exc}`", quote=True)
+        leaf = posixpath.basename(unquote(urlsplit(clean_url).path or "")).strip()
+        file_name = sanitize_filename(leaf, default="") or f"ladder_{facade.secrets.token_hex(3)}.mkv"
+        if "." not in file_name:
+            file_name = f"{file_name}.mkv"
+        qid = (chat_id, event.id)
+        entry = [
+            file_name,
+            (user_id, None),
+            (
+                facade.get_v(),
+                facade.get_f(),
+                ("aria2", "None"),
+                None,
+                (True, clean_url),
+            ),
+        ]
+        size_bytes = 0
+    else:
+        if not event.is_reply:
+            return await facade.reply_message(
+                event,
+                "`Reply to a video message or include a direct HTTP/HTTPS URL.`",
+                quote=True,
+            )
+        rep = await event.get_reply_message()
+        if not rep or not getattr(rep, "file", None):
+            return await facade.reply_message(
+                event,
+                "`Replied message must contain a video or document file.`",
+                quote=True,
+            )
+        media = await client.get_messages(chat_id, rep.id)
+        if not media or getattr(media, "empty", False):
+            return await facade.reply_message(event, "`Could not load replied media.`", quote=True)
+        file_name = facade.get_filename(media) or f"ladder_{rep.id}.mkv"
+        qid = (chat_id, media.id)
+        entry = [
+            file_name,
+            (user_id, media),
+            (
+                facade.get_v(),
+                facade.get_f(),
+                ("tg", "None"),
+                None,
+                (True, None),
+            ),
+        ]
+        m_obj = getattr(media, "video", None) or getattr(media, "document", None)
+        size_bytes = int(getattr(m_obj, "file_size", 0) or 0)
+
+    async with facade.queue_lock:
+        if qid in queue:
+            qid = (chat_id, f"{qid[1]}_lad_{facade.secrets.token_hex(2)}")
+        queue[qid] = entry
+        meta = dict(facade._bot.queue_meta.get(qid) or {})
+        meta["ladder"] = list(rungs)
+        meta["source_chat_id"] = chat_id
+        if size_bytes > 0:
+            meta["size_bytes"] = size_bytes
+        if preset_name:
+            meta["preset"] = preset_name
+        facade._bot.queue_meta[qid] = meta
+        facade.bump_queue_version()
+
+    await facade.save2db()
+    rungs_lbl = ", ".join(f"{h}p" for h in rungs)
+    pre_lbl = f" · preset <code>{facade.html_escape(preset_name)}</code>" if preset_name else ""
+    return await facade.reply_message(
+        event,
+        f"<b>🪜 Ladder job queued</b>\n"
+        f"• <b>File:</b> <code>{facade.html_escape(file_name)}</code>\n"
+        f"• <b>Rungs:</b> <code>{rungs_lbl}</code>{pre_lbl}",
+        quote=True,
+        parse_mode="html",
+    )

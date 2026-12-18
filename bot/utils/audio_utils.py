@@ -1131,3 +1131,140 @@ def apply_smart_audio_policy(
     LOGS.info(f"[smart_audio] ({eff_policy}) applied: {summary}")
     out_cmd = tokens if is_list else " ".join(shlex.quote(str(t)) for t in tokens)
     return out_cmd, f"Audio: {summary}"
+
+
+VALID_SMART_AUDIO_MODES = ("off", "auto", "opus", "aac")
+_LOSSLESS_OR_BLOATED_AUDIO_CODECS = frozenset({"flac", "truehd", "dts", "dca"})
+_AUDIO_TRANSCODE_PAIR_FLAGS = frozenset(
+    {
+        "-c:a",
+        "-codec:a",
+        "-acodec",
+        "-b:a",
+        "-ab",
+        "-ac",
+        "-ar",
+        "-q:a",
+        "-vbr",
+        "-mapping_family",
+        "-compression_level",
+        "-application",
+        "-profile:a",
+    }
+)
+
+
+def _stream_kbps_and_channels(stream: dict[str, Any]) -> tuple[str, float, int]:
+    codec = _norm_audio_codec_name(
+        stream.get("codec") or stream.get("codec_name") or ""
+    )
+    raw_bps = stream.get("bitrate_bps")
+    if raw_bps is None:
+        raw_bps = stream.get("bit_rate")
+    if raw_bps is None and isinstance(stream.get("tags"), dict):
+        raw_bps = stream["tags"].get("BPS") or stream["tags"].get("BPS-eng")
+    kbps = 0.0
+    if raw_bps is not None:
+        try:
+            bps_val = float(str(raw_bps).strip())
+            if math.isfinite(bps_val) and bps_val > 0:
+                kbps = bps_val / 1000.0 if bps_val > 2000 else bps_val
+        except (ValueError, TypeError):
+            kbps = 0.0
+    raw_ch = stream.get("channels")
+    try:
+        ch = int(raw_ch) if raw_ch is not None and not isinstance(raw_ch, bool) else 2
+    except (ValueError, TypeError):
+        ch = 2
+    return codec, kbps, max(1, ch)
+
+
+def optimize_audio_args(
+    cmd_args: Any,
+    audio_streams: list[dict[str, Any]] | None,
+    mode: str = "off",
+    *,
+    explicit_audio_override: bool = False,
+) -> tuple[list[str], str | None]:
+    """Optimize FFmpeg audio args based on probed primary audio stream (`smart_audio_mode`).
+
+    - `auto`: stream-copy already efficient Opus (<=128k stereo / <=192k 5.1) or AAC
+      (<=160k stereo / <=256k 5.1); transcode lossless/bloated audio (FLAC/TrueHD/DTS/PCM/AC3>384k)
+      to `libopus` (96k stereo / 192k 5.1).
+    - `opus`: transcode lossless/bloated audio to `libopus` (96k stereo / 192k 5.1).
+    - `aac`: transcode lossless/bloated audio to `aac` (128k stereo / 256k 5.1).
+    """
+    from bot.workers.encoders.encode import _cmd_tokens, _find_ffmpeg_output_pos
+
+    tokens = [str(t) for t in (cmd_args if isinstance(cmd_args, (list, tuple)) else _cmd_tokens(cmd_args))]
+    eff_mode = str(mode or "off").strip().lower()
+    if (
+        eff_mode == "off"
+        or eff_mode not in VALID_SMART_AUDIO_MODES
+        or explicit_audio_override
+        or not tokens
+        or not audio_streams
+    ):
+        return tokens, None
+
+    low_tokens = [t.strip().lower() for t in tokens]
+    if "-an" in low_tokens or "-af" in low_tokens or "-filter:a" in low_tokens:
+        return tokens, None
+
+    primary = next((s for s in audio_streams if isinstance(s, dict)), None)
+    if primary is None:
+        return tokens, None
+
+    codec, kbps, channels = _stream_kbps_and_channels(primary)
+    is_surround = channels >= 5
+
+    # Determine target action
+    replacement: list[str] | None = None
+    note: str | None = None
+
+    is_efficient_opus = codec in ("opus", "libopus") and kbps > 0 and (
+        kbps <= (192.0 if is_surround else 128.0)
+    )
+    is_efficient_aac = codec == "aac" and kbps > 0 and (
+        kbps <= (256.0 if is_surround else 160.0)
+    )
+    is_bloated = (
+        codec in _LOSSLESS_OR_BLOATED_AUDIO_CODECS
+        or codec.startswith("pcm_")
+        or (codec in ("ac3", "eac3") and kbps > 384.0)
+    )
+
+    if eff_mode == "auto" and (is_efficient_opus or is_efficient_aac):
+        replacement = ["-c:a", "copy"]
+        note = f"Smart Audio: copy ({codec} {int(round(kbps))}k)"
+    elif is_bloated:
+        if eff_mode in ("auto", "opus"):
+            br = "192k" if is_surround else "96k"
+            replacement = ["-c:a", "libopus", "-b:a", br]
+            if is_surround:
+                replacement.extend(["-mapping_family", "1"])
+            note = f"Smart Audio: {codec} -> libopus {br}"
+        elif eff_mode == "aac":
+            br = "256k" if is_surround else "128k"
+            replacement = ["-c:a", "aac", "-b:a", br]
+            note = f"Smart Audio: {codec} -> aac {br}"
+
+    if replacement is None:
+        return tokens, None
+
+    out_pos = _find_ffmpeg_output_pos(tokens)
+    if out_pos is None or out_pos <= 0:
+        out_pos = len(tokens) - 1 if len(tokens) > 1 else len(tokens)
+
+    cleaned: list[str] = []
+    idx = 0
+    while idx < out_pos:
+        low = tokens[idx].strip().lower()
+        if low in _AUDIO_TRANSCODE_PAIR_FLAGS and idx + 1 < out_pos:
+            idx += 2
+            continue
+        cleaned.append(tokens[idx])
+        idx += 1
+
+    rewritten = cleaned + replacement + tokens[out_pos:]
+    return rewritten, note

@@ -118,6 +118,7 @@ async def upload_to_all(
     caption_context: Mapping[str, Any] | None = None,
     caption_parse_mode: Any | None = None,
     cancel_token: str | None = None,
+    video_cover_override: str | None = None,
 ) -> UploadStageResult:
     """
     Upload the validated final local output to all configured destinations directly.
@@ -190,6 +191,7 @@ async def upload_to_all(
                     caption_template=caption_template,
                     caption_context=caption_context,
                     caption_parse_mode=caption_parse_mode,
+                    video_cover_override=video_cover_override,
                 )
             )
             turbo_task = asyncio.create_task(_upload_turbo(filepath, title, eff_cancel_id))
@@ -245,6 +247,7 @@ async def upload_to_all(
             caption_template=caption_template,
             caption_context=caption_context,
             caption_parse_mode=caption_parse_mode,
+            video_cover_override=video_cover_override,
         )
         await _notify_done("telegram", stage.telegram)
     elif want_turbo:
@@ -281,6 +284,7 @@ async def _upload_telegram(
     caption_template: str | None = None,
     caption_context: Mapping[str, Any] | None = None,
     caption_parse_mode: Any | None = None,
+    video_cover_override: str | None = None,
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
     split_dir = None
@@ -297,6 +301,8 @@ async def _upload_telegram(
             _up_base_kw["has_spoiler"] = has_spoiler
         if caption_parse_mode is not None:
             _up_base_kw["parse_mode"] = caption_parse_mode
+        if video_cover_override is not None:
+            _up_base_kw["video_cover_override"] = video_cover_override
 
         auto_split = bool(getattr(_bot, "auto_split_2gb", getattr(conf, "AUTO_SPLIT_2GB", True)))
         fsize = os.path.getsize(filepath) if (filepath and os.path.isfile(filepath)) else 0

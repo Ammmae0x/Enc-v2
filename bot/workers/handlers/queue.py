@@ -1909,6 +1909,13 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                 meta_map = {}
                 _bot.queue_meta = meta_map
 
+            if _bot.quarantine and not force_dup:
+                from bot.utils.quarantine_utils import key as quarantine_key
+                token = quarantine_key(qid)
+                if _bot.quarantine.get(token, {}).get("held"):
+                    is_duplicate = True
+                    dup_card_html = f"Job quarantined. Owner can use <code>/failed replay {token}</code>."
+
             # Keep O(1) active file_unique_id index in sync if queue was restored externally
             if file_uid and not _active_queue_uids and queue:
                 sync_active_queue_uids()
@@ -1917,7 +1924,7 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                 str(item[0]) for item in queue.values() if isinstance(item, (list, tuple)) and item
             }
 
-            if not force_dup:
+            if not force_dup and not is_duplicate:
                 if file_uid:
                     existing_qid = _active_queue_uids.get(file_uid)
                     if existing_qid is not None and existing_qid not in queue:
@@ -1954,6 +1961,18 @@ async def pencode(message, args=None, sender_id=None, flag=None, *, force_dup: b
                     # Legacy fallback when message has no file_unique_id
                     if name in existing_names:
                         is_duplicate = True
+
+            if not force_dup and not is_duplicate and getattr(_bot, "queue_dedup_enabled", False):
+                from bot.utils.history_utils import ensure_history_dict
+                from bot.utils.queue_intel import duplicate
+
+                media = getattr(message, "video", None) or getattr(message, "document", None)
+                if duplicate(name, getattr(media, "duration", 0), getattr(media, "file_size", 0),
+                             queue, meta_map, ensure_history_dict()["records"]):
+                    is_duplicate = True
+                    tok = _register_dup_force_token(chat_id, message.id, args, sender_id, flag=flag)
+                    dup_card_html = f"Possible duplicate by title, duration and size: {html_escape(name)}"
+                    dup_buttons = [[ui_button("Force Enqueue", data=f"dupf_{tok}", style="primary")]]
 
             if not is_duplicate:
                 # Auto-disambiguate colliding generic filenames (e.g. `video.mp4`) for distinct files or forced duplicates

@@ -415,6 +415,7 @@ def build_backup_payload(
         "queue_meta": qm_items,
         "batch_queue": bq_items,
         "failed_jobs": _sanitize_failed_jobs(list(fj_src)),
+        **({"quarantine": _json_safe(_bot.quarantine)} if _bot.quarantine else {}),
         "presets": _load_presets_raw(path=presets_path),
         "autorules": _load_autorules_raw(path=autorules_path),
         "settings": _json_safe(settings_snap),
@@ -572,6 +573,12 @@ def validate_backup_payload(
             norm_queue.append((qid, restored_entry, eff_meta))
 
     # 3. Validate failed_jobs
+    if "quarantine" in raw:
+        from bot.utils.quarantine_utils import validate as validate_quarantine
+        try:
+            validate_quarantine(raw["quarantine"])
+        except (TypeError, ValueError, AttributeError):
+            return False, "Invalid quarantine data", None
     raw_fj = raw.get("failed_jobs")
     norm_failed: list[dict[str, Any]] = []
     if raw_fj is not None:
@@ -650,6 +657,7 @@ def validate_backup_payload(
         "queue": norm_queue,
         "queue_meta": meta_by_qid,
         "batch_queue": norm_batches,
+        "quarantine": raw.get("quarantine"),
         "failed_jobs": norm_failed if raw_fj is not None else None,
         "presets": norm_presets,
         "autorules": norm_autorules,
@@ -1012,6 +1020,10 @@ async def restore_backup_payload(
             if settings_applied:
                 save_settings_store(path=settings_path)
 
+    if bundle.get("quarantine") is not None:
+        from bot.utils.quarantine_utils import commit
+        rows = {} if eff_mode == "replace" else dict(_bot.quarantine)
+        commit({**bundle["quarantine"], **rows}, mirror=persist_db)
     if persist_db:
         _apply_config_stores()
     else:

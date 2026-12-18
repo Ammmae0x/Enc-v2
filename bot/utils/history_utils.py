@@ -224,6 +224,7 @@ async def record_encode_history(
     file_unique_id: str = "",
     avg_fps: float = 0.0,
     delivery_receipt: dict | None = None,
+    lineage: dict | None = None,
 ) -> None:
     """Append a completed encode record to the cumulative ledger and persist."""
     in_b = max(0, int(input_bytes or 0))
@@ -243,8 +244,15 @@ async def record_encode_history(
         hist["total_output_bytes"] = _coerce_nonneg_int(hist.get("total_output_bytes")) + out_b
         hist["total_elapsed_s"] = _coerce_nonneg_float(hist.get("total_elapsed_s")) + dur_s
         now_ts = time.time()
+        from bot.utils.queue_intel import daily_totals
+
+        daily = daily_totals(hist["records"], hist.get("daily"), now_ts)
+        daily["input_bytes"] += in_b
+        daily["output_bytes"] += out_b
+        hist["daily"] = daily
         hist["records"].append(
             {
+                **(lineage or {}),
                 "name": str(name or "output"),
                 "input_bytes": in_b,
                 "output_bytes": out_b,
@@ -496,6 +504,12 @@ def format_history_report(limit: int = 10) -> str:
             pct = 0.0
         dur = time_formatter(_coerce_nonneg_float(rec.get("encode_seconds")))
         badges = []
+        if rec.get("category"):
+            badges.append(str(rec["category"]))
+        if rec.get("ssim") is not None:
+            badges.append(f"SSIM {rec['ssim']}")
+        if rec.get("bypass_reason"):
+            badges.append(str(rec["bypass_reason"]))
         if rec.get("remuxed"):
             badges.append("⚡Remux")
         if rec.get("fallback"):
@@ -962,3 +976,28 @@ def lookup_exact_variant_receipt(file_unique_id: str, recipe_fp: str, *, bot_id:
     if bot_id is not None and str(receipt.get("bot_id")) != str(bot_id):
         return None
     return dict(receipt)
+
+
+def search_history(query, owner=False, chat_id=None):
+    """Only display links to the originating chat or an owner in a private chat."""
+    terms = query.casefold().split()
+    if not terms:
+        return "Usage: /history search &lt;query&gt;"
+    lines = []
+    for r in reversed(ensure_history_dict()["records"]):
+        hay = " ".join(
+            str(r.get(k) or "") for k in ("title", "name", "preset", "category")
+        ).casefold()
+        if not all(term in hay for term in terms):
+            continue
+        label = html_escape(str(r.get("name", ""))[:90])
+        row = f"{label} · {html_escape(str(r.get('preset') or '-'))} · {html_escape(str(r.get('category') or '-'))} · {r.get('saved_pct', 0)}%"
+        for key in ("source", "output"):
+            if r.get(key + "_link") and (
+                r.get(key + "_chat") == chat_id or (owner and (chat_id or 0) > 0)
+            ):
+                row += " " + html_escape(r[key + "_link"])
+        if sum(map(len, lines)) + len(row) > 3500:
+            break
+        lines.append(row)
+    return "\n".join(lines) or "No matching completed jobs."

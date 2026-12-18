@@ -329,6 +329,7 @@ All commands accept `-h` / `--help` for built-in flag documentation, and the ful
 | `/top` | `!top` | Promote pending queue index `N` to run next (pos 1) |
 | `/sortq` | `!sortq` | Sort pending queue items (`size\|dur\|name\|series [asc\|desc]`), preserving active slot 0 |
 | `/move` | `!move` | Move pending item from slot `a` to slot `b` (`/move 3 1`) |
+| `/qplan [limit or all]` | — | Estimate queue completion, input/output GB and savings. Defaults to 50 jobs. |
 | `/qfilter` | `!qfilter` | Filter large queues by filename/regex/preset/size/target/priority/range with 1-tap bulk actions |
 | `/qbulk` | `!qbulk` | Atomic bulk queue mutation (`top\|bottom\|del\|preset\|target\|pri <expr>`) with 10m `/qundo` |
 | `/qundo` | `!qundo` | Revert last `/qbulk` or `/qfilter` bulk change within 10 minutes |
@@ -357,13 +358,26 @@ All commands accept `-h` / `--help` for built-in flag documentation, and the ful
 | `/split` | — | Split video by minutes (`-m 10`) or chapters (`-ch`) and upload sequentially |
 | `/tracks` | — | Interactive stream inspector (`ffprobe`), track toggle buttons, instant remux, per-job `-map` override & `/tracks rule` auto-selector |
 | `/diff` | — | Show Before → After technical diff card for latest (or Nth recent) completed encode |
-| `/history` | `/estats` | View completed encode ledger, `/history stats [7d\|30d\|all]` analytics, `/history chart` Pillow graph, or `clear` |
+| `/abtest A B [slot]` | — | Compare two saved presets on a replied video. Owners can specify a zero-based queue slot. |
+| `/history` | `/estats` | Search with `/history search words`, view the completed encode ledger, `/history stats [7d\|30d\|all]` analytics, `/history chart` Pillow graph, or `clear` |
 | `/download` | `/dl`, `!download`, `!dl` | Download replied file or link to workspace |
 | `/upload` | `/ul`, `!upload`, `!ul` | Upload local file/folder or remote link to Telegram |
 | `/rename` | `/rn`, `!rename`, `!rn` | Download, parse/rename filename & caption, and re-upload |
 | `/mux` | `!mux` | Remux or transcode replied video with custom FFmpeg args |
 | `/mediainfo` | `/m` | Generate full Telegraph MediaInfo report for replied file/link |
 | `/forward` | `/fforward` (`@pyro`) | Forward replied message to `FCHANNEL` |
+
+### Encoding controls and maintenance
+
+Owners can inspect `/settings intel` and change a value with `/settings set KEY VALUE`. The same keys participate in settings export, import and restart restoration. Start with one feature at a time. All optional processing and reordering is off initially.
+
+- **Video.** Enable `smart_fps_cap` to cap rates above `smart_fps_max` (60). Independent switches include `auto_rotation_fix`, `preserve_color_tags`, `stream_faststart_gop`, `auto_deinterlace` and `auto_edge_trim`. Trimming requires coincident black video and silence, a single audio track and at least 60 seconds of material. The total trim cannot exceed 15%.
+- **Compression.** `smart_low_bitrate_bypass` can copy compatible H.264/AAC inputs. The 720p and 1080p limits are `low_bitrate_720p_kbps` (700) and `low_bitrate_1080p_kbps` (1200). `sample_crf_tuner` uses three short encodes for eligible CRF jobs. `content_classifier_mode` accepts `off`, `detect_only` or `auto_tune`. Categories are local estimates. Auto-tune preserves explicit x265 parameters.
+- **Tracks.** Try `/settings set audio_lang_filter eng,ara,jpn`. If no language matches, the default or first audio stream survives. Use `off` to clear a filter. Enable `subtitle_hygiene` for container-aware text conversion and MP4 bitmap exclusion. `subtitle_lang_filter` optionally limits languages. Explicit custom mappings and complex filter graphs can prevent automatic changes.
+- **Verification.** `post_encode_sanity_gate` starts on. It checks frames, duration and required audio. `auto_quality_check` measures sampled SSIM and PSNR. Below `quality_ssim_threshold` (0.93), `auto_quality_retry` permits one lower-CRF candidate. `auto_visual_diff` sends a comparison directly to the requester with owner fallback. `visual_diff_log_channel` additionally shares the image with the log channel. Leave this off for private media.
+- **Queue.** `queue_dedup_enabled` adds title, duration and size matching to existing ID checks. Use Force Enqueue for an intentional duplicate. `series_grouping_enabled` orders numbered parts. `quick_wins_first` prefers jobs up to `quick_wins_max_mb` (150) with a three-job fairness limit. `day_night_size_split` uses `day_night_heavy_mb` (1024) and the existing night window. Estimates in `/qplan` assume serial work and use historical rates when available.
+- **Failures.** Permanent failures count across manual replays. The default `quarantine_max_failures` is 3. Owners can use `/failed quarantine [page]`, `/failed replay ID`, `/failed replay all`, `/failed quarantine clear ID` or `/failed quarantine clear all confirm`. Replay preserves the count until success. Keep the workspace on persistent storage or configure MongoDB for redeploys.
+- **Maintenance.** Use `/pause drain` and wait for the owner notification before deploying. `/pause cancel` or `/pause off` releases the drain without clearing unrelated pauses. `/abtest` needs an idle worker and downloads the source into a temporary directory. Both encodes share a five-minute budget including acquisition and measurements.
 
 ### Presets, Automation, Naming & Filters
 
@@ -436,6 +450,7 @@ list - List files and indices inside a magnet or torrent
 top - Promote queued job index to run next
 sortq - Sort pending queue by size, duration, name, or series
 move - Move a pending queue item to another slot
+qplan - Estimate queue runtime and storage savings
 qfilter - Filter large queues with one-tap bulk actions
 qbulk - Run atomic bulk queue edits with 10m undo
 qundo - Revert the last bulk queue edit within 10 minutes
@@ -457,6 +472,7 @@ trim - Cut a time range or chapter from a video
 split - Split video by minutes or chapters
 tracks - Inspect or toggle streams and auto-track rules
 diff - Show before and after technical diff of an encode
+abtest - Compare two presets on a short clip
 history - View completed encode ledger, stats, and charts
 download - Download replied file or link to workspace
 upload - Upload local file, folder, or URL to Telegram

@@ -403,6 +403,13 @@ class Config:
 
 class Runtime_Config:
     def __init__(self):
+        from bot.utils.intel_settings import DEFAULTS
+
+        self.__dict__.update(DEFAULTS)
+        self.draining = False
+        self.drain_owner = None
+        self.quick_streak = 0
+        self.quarantine = {}
         self.aria2 = None
         self.auto_sample = False
         self.auto_sample_min_duration = None

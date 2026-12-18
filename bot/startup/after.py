@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import signal
 import sys
 
@@ -131,7 +132,7 @@ async def onstart():
         await logger(exc)
 
 
-async def on_termination(exit_process: bool = True):
+async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True):
     global _terminating
     if _terminating:
         return
@@ -212,7 +213,7 @@ async def on_termination(exit_process: bool = True):
         except Exception as exc:
             LOGS.warning(f"[shutdown] Error draining background tasks: {exc}")
     finally:
-        # Phase 4 (<=1.5s): send goodbye + stop pyro/tele/HTTP pool concurrently
+        # Phase 4: send goodbye before stopping the clients and pool.
         async def _send_goodbye():
             dead_msg = f"**I'm {enquip2()} {enmoji2()}**"
             if conf.LOG_CHANNEL:
@@ -248,7 +249,7 @@ async def on_termination(exit_process: bool = True):
                 stop_fn = getattr(client_obj, "stop", None) or getattr(client_obj, "disconnect", None)
                 if callable(stop_fn):
                     res = stop_fn()
-                    if asyncio.iscoroutine(res):
+                    if inspect.isawaitable(res):
                         await res
             except asyncio.CancelledError:
                 pass
@@ -265,10 +266,14 @@ async def on_termination(exit_process: bool = True):
             except Exception as exc:
                 LOGS.debug(f"[shutdown] Error closing HTTP pool: {exc}")
 
+        if send_goodbye:
+            try:
+                await asyncio.wait_for(_send_goodbye(), timeout=0.7)
+            except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - shutdown must finish
+                LOGS.debug("Shutdown goodbye skipped: %s", exc)
         try:
             await asyncio.wait_for(
                 asyncio.gather(
-                    _send_goodbye(),
                     _stop_client("pyro", pyro),
                     _stop_client("tele", tele),
                     _close_http_pool(),
@@ -276,8 +281,8 @@ async def on_termination(exit_process: bool = True):
                 ),
                 timeout=1.5,
             )
-        except Exception:
-            pass
+        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - shutdown must finish
+            LOGS.debug("Client shutdown interrupted: %s", exc)
 
         if exit_process:
             try:
@@ -285,6 +290,26 @@ async def on_termination(exit_process: bool = True):
                 loop.call_soon(loop.stop)
             except RuntimeError:
                 sys.exit(0)
+
+
+async def finish_drain():
+    from bot.utils.queue_utils import is_any_stage_active
+    from bot.workers.downloaders import dl_helpers
+
+    task = getattr(dl_helpers, "_cache_task", None)
+    if (
+        not _bot.draining
+        or getattr(_bot, "abtest_active", False)
+        or is_any_stage_active()
+        or (task and not task.done())
+    ):
+        return False
+    _bot.paused.append("maintenance")
+    _bot.draining = False
+    await tele.send_message(
+        _bot.drain_owner, "Drained and paused. Safe to restart or deploy."
+    )
+    return True
 
 
 async def something():
@@ -300,6 +325,10 @@ async def something():
             try:
                 from bot.utils.tg_gate import tg_gate
 
+                if getattr(_bot, "draining", False):
+                    await finish_drain()
+                    await asyncio.sleep(1)
+                    continue
                 global_wait = tg_gate.get_flood_wait_remaining()
                 if global_wait > 0:
                     await asyncio.sleep(min(global_wait, 15.0))
@@ -383,6 +412,15 @@ async def on_startup():
             init_settings_on_startup()
         except Exception as _set_exc:
             LOGS.warning(f"[startup] Failed to initialize live settings: {_set_exc}")
+        from bot.utils.quarantine_utils import load as load_quarantine
+        from bot.workers.auto.transcode import load_failed_jobs_from_disk
+
+        if not _bot.failed_jobs:
+            load_failed_jobs_from_disk()
+        try:
+            load_quarantine()
+        except (OSError, TypeError, ValueError) as error:
+            LOGS.warning("Could not load quarantine: %s", error)
         init_encode_window_on_startup()
         init_daily_digest_on_startup()
         track_background_task(autostat(), name="autostat")

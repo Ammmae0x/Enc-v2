@@ -74,10 +74,12 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         backup_utils,
         compare_utils,
         http_pool,
+        intel_settings,
         journal_utils,
         local_db_utils,
         media_profile,
         preset_utils,
+        quarantine_utils,
         queue_query,
         sub_utils,
         track_utils,
@@ -131,6 +133,13 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         if isinstance(orig, str) and orig:
             monkeypatch.setattr(mod, attr, str(tmp_path / os.path.basename(orig)))
     monkeypatch.setattr(backup_utils, "PRE_CLEAR_BACKUP_DIR", str(tmp_path / "pre_clear_backups"))
+
+    monkeypatch.setattr(quarantine_utils, "STORE", tmp_path / ".quarantine.json")
+    monkeypatch.setattr(_bot, "quarantine", {})
+    for key, default in intel_settings.DEFAULTS.items():
+        monkeypatch.setattr(_bot, key, default)
+    for key, default in (("quick_streak", 0), ("draining", False), ("drain_owner", None)):
+        monkeypatch.setattr(_bot, key, default)
 
     def _reset_state():
         _bot.paused.clear()

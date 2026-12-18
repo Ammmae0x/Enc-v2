@@ -1383,6 +1383,10 @@ async def history_cmd(event, args, client):
     parts = raw_args.split()
     sub = parts[0].casefold() if parts else ""
     win_arg = parts[1] if len(parts) > 1 else "all"
+    if sub == "search":
+        from bot.utils.history_utils import search_history
+        text = search_history(" ".join(parts[1:]), user_is_owner(sender_id), extract_chat_id(event))
+        return await reply_message(event, text, parse_mode="html", disable_preview=True)
 
     if sub in ("clear", "reset"):
         if not user_is_owner(sender_id):
@@ -2053,6 +2057,11 @@ async def failed_cmd(event, args, client):
     tokens = [t.strip().casefold() for t in str(args or "").split() if t.strip()]
     sub = tokens[0] if tokens else ""
     sub2 = tokens[1] if len(tokens) > 1 else ""
+    if sub in ("quarantine", "replay"):
+        if not user_is_owner(sender_id):
+            return await try_delete(event)
+        from bot.utils.quarantine_utils import command
+        return await reply_message(event, html_escape(await command(tokens)), parse_mode="html")
     if sub in ("clear", "reset"):
         if not user_is_owner(sender_id):
             return await reply_message(
@@ -3035,3 +3044,95 @@ async def compare_cmd(event, args, client):
             except Exception:
                 pass
         await async_rmtree(work_dir)
+
+
+async def qplan_cmd(event, args, client=None):
+    from bot.utils.queue_intel import forecast
+
+    if not user_is_allowed(_get_sender_id(event)):
+        return await try_delete(event)
+    raw = (args or "50").strip().casefold()
+    if raw != "all" and (not raw.isdecimal() or len(raw) > 8 or int(raw) < 1):
+        return await reply_message(event, "Usage: /qplan [positive limit or all]")
+    async with queue_lock:
+        keys = list(get_queue())
+        if raw != "all":
+            keys = keys[: int(raw)]
+        rows = [dict(_bot.queue_meta.get(k) or {}) for k in keys]
+    return await reply_message(
+        event, forecast(rows, (_bot.encode_history or {}).get("records", []))
+    )
+
+
+async def abtest_cmd(event, args, client):
+    """Compare existing presets without admitting work to the encode queue."""
+    import tempfile
+
+    from bot.utils.media_sampling import compare_presets
+    from bot.utils.preset_utils import get_preset
+    from bot.utils.queue_utils import is_any_stage_active, resolve_source_msg_id
+
+    sender = _get_sender_id(event)
+    if not user_is_allowed(sender):
+        return await try_delete(event)
+    parts = (args or "").split()
+    if len(parts) not in (2, 3):
+        return await reply_message(event, "Usage: /abtest presetA presetB [queue slot]")
+    presets = [get_preset(p) for p in parts[:2]]
+    if not all(presets):
+        return await reply_message(event, "Unknown preset. Check /preset.")
+    if len(parts) == 3:
+        if not user_is_owner(sender):
+            return await try_delete(event)
+        slot = parts[2].lstrip("#")
+        if not slot.isdecimal() or len(slot) > 8 or int(slot) >= len(get_queue()):
+            return await reply_message(event, "Unknown queue slot.")
+        chat, mid = list(get_queue())[int(slot)]
+        source = await _resolve_pyro_message(client, chat, resolve_source_msg_id(mid))
+    else:
+        source = (
+            await _get_pyro_reply_target(event, client, await event.get_reply_message())
+            if getattr(event, "is_reply", False)
+            else None
+        )
+    if not source or not (
+        getattr(source, "video", None) or getattr(source, "document", None)
+    ):
+        return await reply_message(event, "Reply to a video or video document.")
+    if (
+        is_any_stage_active()
+        or getattr(_bot, "abtest_active", False)
+        or _bot.draining
+        or "maintenance" in _bot.paused
+    ):
+        return await reply_message(
+            event, "Worker busy or draining. Try again when idle."
+        )
+    _bot.abtest_active = True
+    try:
+        async with asyncio.timeout(300):
+            with tempfile.TemporaryDirectory() as tmp:
+                status = await reply_message(event, "Comparing presets…")
+                dl = downloader(
+                    sender=sender,
+                    _id=f"{extract_chat_id(event)}:{status.id}",
+                    uri=None,
+                    folder=tmp + "/",
+                )
+                if not await dl.start("source.mkv", 0, source, status):
+                    return await reply_message(
+                        event, "Unable to download comparison source."
+                    )
+                result = await compare_presets(dl.path, presets, Path(tmp))
+                return await reply_message(
+                    event, "<pre>" + html_escape(result) + "</pre>", parse_mode="html"
+                )
+    except TimeoutError:
+        return await reply_message(event, "Preset test exceeded five minutes.")
+    except (ValueError, TypeError, RuntimeError, OSError) as exc:
+        await logger(exc)
+        return await reply_message(
+            event, "Comparison failed. Check the media and preset compatibility."
+        )
+    finally:
+        _bot.abtest_active = False

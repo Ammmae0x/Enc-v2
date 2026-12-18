@@ -1346,6 +1346,11 @@ async def report_encode_status(
                 reply += f' by <a href="tg://user?id={c_id}">{html_escape(first_n)}</a>'
         else:
             reply = f"<b>🚨 {op_esc} Failed</b>{file_part} {html_escape(enmoji2())}\n<i>Logs available below.</i>"
+            from bot.utils.ffmpeg_errors import diagnose
+
+            hint = diagnose(stderr, process.returncode)
+            if hint:
+                reply += f"\n{html_escape(hint)}"
             if _bot.report_failed_enc and user and msg:
                 reportee = int(conf.OWNER.split()[0])
                 chat = extract_chat_id(msg)

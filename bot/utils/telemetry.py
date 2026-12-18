@@ -474,6 +474,10 @@ def render_health_card() -> tuple[str, list[list[Any]]]:
     waiting = [delay for delay in deferred if delay > 0]
     if waiting:
         lines.append(f"• <b>Deferred:</b> {len(waiting)} · Next eligible in {max(1, int(min(waiting)))}s")
+    from bot.utils.history_utils import ensure_history_dict
+    from bot.utils.queue_intel import hud
+    history = ensure_history_dict()
+    lines.append(hud(history["records"], history.get("daily")))
     lines.append(f"• <b>📋 Queue:</b> <code>{html_escape(q_txt)}</code> | <b>Prefetch:</b> <code>{pf_txt}</code>")
 
     win = snap["window"]

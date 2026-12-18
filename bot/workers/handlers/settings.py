@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 from bot import LOGS
 from bot.config import _bot, conf
+from bot.utils import intel_settings
 from bot.utils.audio_utils import normalize_smart_audio_policy
 from bot.utils.bot_utils import atomic_write_text
 from bot.utils.callback_protocol import extract_callback_identity, safe_callback_answer
@@ -62,6 +63,7 @@ _BOOL_KEYS: dict[str, tuple[str, str, str]] = {
 }
 
 ALLOWLISTED_SETTING_KEYS = frozenset({
+    *intel_settings.DEFAULTS,
     "reuse_exact_variant",
     "quiet_mode",
     "quiet_dashboard",
@@ -185,6 +187,7 @@ def snapshot_runtime_settings() -> dict[str, Any]:
     v2_list = [str(x).strip() for x in (getattr(_bot, "version2", None) or []) if str(x).strip()][:1]
 
     return {
+        **intel_settings.snapshot(_bot),
         "reuse_exact_variant": bool(getattr(_bot, "reuse_exact_variant", conf.REUSE_EXACT_VARIANT)),
         "quiet_mode": bool(getattr(_bot, "quiet_mode", getattr(conf, "QUIET_MODE", False))),
         "quiet_dashboard": bool(getattr(_bot, "quiet_dashboard", getattr(conf, "QUIET_DASHBOARD", True))),
@@ -256,7 +259,10 @@ def update_runtime_setting(
         raise ValueError(f"Unsupported setting key: {k}")
 
     applied: Any = value
-    if k in (
+    if k in intel_settings.DEFAULTS:
+        applied = intel_settings.validate(k, value)
+        setattr(_bot, k, applied)
+    elif k in (
         "reuse_exact_variant",
         "quiet_mode",
         "quiet_dashboard",
@@ -673,7 +679,7 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
             f"• <b>HDR→SDR Mode:</b> <code>{html_escape(hdr_m)}</code> | "
             f"<b>Auto-Crop:</b> <code>{_badge(snap['auto_crop'])}</code>\n"
             f"• <b>Pipeline Overlap (3-Stage):</b> <code>{_badge(snap['pipeline_overlap'])}</code>\n\n"
-            "<i>Use <code>/settings export</code> or <code>/settings import &lt;json&gt;</code> for backup/restore.</i>"
+            "<i>Use <code>/settings intel</code> for encoding and queue controls. <code>/settings export</code> or <code>/settings import &lt;json&gt;</code> for backup/restore.</i>"
         )
         buttons.append([
             ui_button(f"CACHE_DL: {'ON' if snap['cache_dl'] else 'OFF'}", data="cfg_tog_cachedl_perf", style="success" if snap["cache_dl"] else "default"),
@@ -716,6 +722,18 @@ async def settings_cmd(event, args, client=None):
     parts = raw.split(maxsplit=1)
     sub = parts[0].lower() if parts else ""
 
+    if sub == "intel":
+        rows = [f"{k} = {v}" for k,v in intel_settings.snapshot(_bot).items()]
+        return await event.reply("Use /settings set KEY VALUE\n" + "\n".join(rows))
+    if sub == "set":
+        pair = parts[1].split(maxsplit=1) if len(parts)>1 else []
+        if len(pair)!=2 or pair[0] not in intel_settings.DEFAULTS:
+            return await event.reply("See /settings intel for available settings.")
+        try:
+            applied = update_runtime_setting(*pair, persist=True)
+        except ValueError as exc:
+            return await event.reply(str(exc))
+        return await event.reply(f"{pair[0]} = {applied}")
     if sub == "export":
         snap = snapshot_runtime_settings()
         payload = json.dumps(snap, indent=2, sort_keys=True)

@@ -122,6 +122,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "queue",
         detail_html="Move pending item from slot A to slot B",
     ),
+    CommandSpec("qplan", "Estimate queue runtime and storage savings", "queue"),
     CommandSpec(
         "qfilter",
         "Filter large queues with one-tap bulk actions",
@@ -254,6 +255,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "media",
         detail_html="Show Before → After technical diff of latest (or Nth recent) encode",
     ),
+    CommandSpec("abtest", "Compare two presets on a short clip", "media"),
     CommandSpec(
         "history",
         "View completed encode ledger, stats, and charts",

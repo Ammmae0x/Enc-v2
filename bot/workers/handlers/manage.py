@@ -178,7 +178,7 @@ async def nuke(event, args, client):
 
 
 async def restart(event, args, client):
-    """Restarts bot. (To avoid issues use /update instead.)"""
+    """Restart the bot after draining active resources."""
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
     try:
@@ -193,7 +193,7 @@ async def restart(event, args, client):
         message = f"{rst_cid}:{rst_mid}" if (rst_cid and rst_mid) else str(rst)
         await enquoter(rst_msg, rst)
         try:
-            await clean_all_qb()
+            await asyncio.wait_for(clean_all_qb(), timeout=2.0)
         except Exception:
             pass
         await re_x("restart", message)
@@ -214,7 +214,7 @@ async def update2(client, message):
         reply = await message.reply(f"`{upt_mess}`")
         await enquoter(upt_mess, reply)
         try:
-            await clean_all_qb()
+            await asyncio.wait_for(clean_all_qb(), timeout=2.0)
         except Exception:
             pass
         await updater(reply)
@@ -1321,7 +1321,22 @@ async def pause(event, args, client):
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
     try:
+        action = str(args or "").strip().casefold()
+        if action == "drain":
+            if "maintenance" in _bot.paused:
+                return await event.reply("Already drained and paused.")
+            _bot.draining = True
+            _bot.drain_owner = event.sender_id
+            return await event.reply("Draining active work. New jobs will wait.")
+        if action in ("cancel", "off", "disable") and (_bot.draining or "maintenance" in _bot.paused):
+            _bot.draining = False
+            _bot.paused[:] = [p for p in _bot.paused if p != "maintenance"]
+            return await event.reply("Maintenance pause cancelled.")
+        if action == "cancel":
+            return await event.reply("No drain in progress.")
         if not args:
+            if _bot.draining or "maintenance" in _bot.paused:
+                return await event.reply("Draining" if _bot.draining else "Drained and paused")
             if 0 in _bot.paused:
                 reply = "**Pause Status:** `Bot is currently paused.`"
             elif dl_pause in _bot.paused:

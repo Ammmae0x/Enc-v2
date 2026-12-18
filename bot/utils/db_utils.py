@@ -160,7 +160,7 @@ async def save2db2(data: dict | str | None = False, db: str = None):
             )
             _db_written_seq[store] = latest_seq
             return
-        if db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings", "watermark", "failed_jobs", "autorules", "thumb"):
+        if db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings", "watermark", "failed_jobs", "quarantine", "autorules", "thumb"):
             await sync_to_async(
                 filterdb.update_one, _filter, {"$set": _update}, upsert=True
             )

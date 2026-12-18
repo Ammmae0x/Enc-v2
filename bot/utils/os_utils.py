@@ -240,18 +240,48 @@ async def qclean():
 async def _graceful_restart_drain() -> None:
     """Drain active jobs/mirrors/DB and clean only inactive workspace dirs before `os.execl`."""
     try:
+        import inspect
+
         from bot.startup.after import on_termination
 
-        await on_termination(exit_process=False)
-    except Exception as exc:
+        params = inspect.signature(on_termination).parameters
+        kwargs = (
+            {"send_goodbye": False}
+            if "send_goodbye" in params
+            or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+            else {}
+        )
+        await on_termination(exit_process=False, **kwargs)
+    except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - restart must survive disconnect
         log(e=f"_graceful_restart_drain: Graceful shutdown failed: {exc}")
+    finally:
+        try:
+            clean_inactive_workspace_dirs(preserve_journal=True)
+        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - always reach exec
+            log(e=f"_graceful_restart_drain: Workspace cleanup failed: {exc}")
+
+
+def _exec_bot_process(*extra_args: str) -> None:
+    import logging
+    from contextlib import suppress
+
+    for stream in (sys.stdout, sys.stderr):
+        with suppress(Exception):
+            stream.flush()
+    with suppress(Exception):
+        logging.shutdown()
     try:
-        clean_inactive_workspace_dirs(preserve_journal=True)
-    except Exception as exc:
-        log(e=f"_graceful_restart_drain: Workspace cleanup failed: {exc}")
+        os.execl(sys.executable, sys.executable, "-m", "bot", *extra_args)
+    except BaseException as exc:
+        try:
+            print(f"Bot exec failed: {exc!r}", file=sys.stderr, flush=True)
+        finally:
+            os._exit(1)
+        raise
 
 
 async def updater(msg=None):
+    args = ()
     try:
         from bot.utils.bot_utils import safe_read_text
 
@@ -267,13 +297,11 @@ async def updater(msg=None):
             vmsg = False
         if msg:
             message = str(msg.chat.id) + ":" + str(msg.id)
-            os.execl(
-                sys.executable, sys.executable, "-m", "bot", f"update {vmsg}", message
-            )
-        else:
-            os.execl(sys.executable, sys.executable, "-m", "bot")
+            args = (f"update {vmsg}", message)
     except Exception as _exc:
-        await logger(_exc)
+        log(e=f"Update failed: {_exc}")
+    finally:
+        _exec_bot_process(*args)
 
 
 def read_n_to_last_line(filename, n=1):
@@ -1391,17 +1419,27 @@ def x_or_66():
 
 
 async def re_x(i, msg):
-    await _graceful_restart_drain()
-    os.execl(sys.executable, sys.executable, "-m", "bot", i, msg)
+    try:
+        await _graceful_restart_drain()
+    finally:
+        _exec_bot_process(i, msg)
 
 
 def file_exists(file):
     return Path(file).is_file()
 
 
-async def validate_input_file(file):
+async def validate_input_file(file, *, upload_contract=None):
     """Validate that an input file exists and is a readable media file.
-    Returns (is_valid, error_message)."""
+    Returns (is_valid, error_message). For a recovered upload input, raise
+    ValueError on contract violations so the caller cannot ignore a failure.
+    """
+    if upload_contract is not None:
+        source, duration, contract = upload_contract
+        valid, reason = await validate_output_file(file, source, duration, contract=contract)
+        if not valid:
+            raise ValueError(reason)
+        return True, None
     try:
         if not file_exists(file):
             return False, f"Input file does not exist: {file}"
@@ -1429,7 +1467,7 @@ async def validate_input_file(file):
         return False, f"Error validating input file {file}: {e}"
 
 
-async def validate_output_file(file, input_file=None, input_duration=0):
+async def validate_output_file(file, input_file=None, input_duration=0, *, contract=None):
     """Validate output file after encoding. Returns (is_valid, error_msg)."""
     try:
         if not file_exists(file):
@@ -1437,6 +1475,16 @@ async def validate_output_file(file, input_file=None, input_duration=0):
         fsize = size_of(file)
         if fsize == 0:
             return False, f"Output file is empty (0 bytes): {file}"
+        if contract is not None:
+            from bot.utils.media_profile import probe_media_profile
+            from bot.utils.quality_utils import sanity
+
+            need_audio = contract.get("need_audio", False)
+            if input_file and file_exists(input_file) and not contract.get("strip_audio"):
+                source = await probe_media_profile(input_file, raise_on_error=True)
+                need_audio = source["has_audio"]
+                contract["need_audio"] = need_audio
+            return await sanity(file, input_duration, need_audio)
         if fsize < 1024:
             return False, f"Output file suspiciously small ({fsize} bytes): {file}"
         try:

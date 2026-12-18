@@ -99,6 +99,8 @@ from .workers.handlers.media_tools import (
     failed_cmd,
     hardsub_cmd,
     history_cmd,
+    qplan_cmd,
+    abtest_cmd,
     norm_cmd,
     quiet_cmd,
     sample_cmd,
@@ -199,7 +201,7 @@ async def _(e):
 
 @tele.on(events.NewMessage(pattern=command(["restart"])))
 async def _(e):
-    await event_handler(e, restart)
+    track_background_task(event_handler(e, restart), name=f"tele_restart_{getattr(e, 'id', 'msg')}")
 
 
 @tele.on(events.NewMessage(pattern=command(["nuke"])))
@@ -417,6 +419,11 @@ async def _(e):
     await event_handler(e, digest_cmd, pyro)
 
 
+@tele.on(events.NewMessage(pattern=command(["abtest"])))
+async def _(e):
+    await event_handler(e, abtest_cmd, pyro)
+
+
 @tele.on(events.NewMessage(pattern=command(["history", "estats"])))
 async def _(e):
     await event_handler(e, history_cmd, pyro)
@@ -550,6 +557,11 @@ async def _(e):
 @tele.on(events.NewMessage(pattern=command(["move"], ["/", "!"])))
 async def _(e):
     await event_handler(e, move_queue)
+
+
+@tele.on(events.NewMessage(pattern=command(["qplan"])))
+async def _(e):
+    await event_handler(e, qplan_cmd, pyro)
 
 
 @tele.on(events.NewMessage(pattern=command(["qfilter"], ["/", "!"])))

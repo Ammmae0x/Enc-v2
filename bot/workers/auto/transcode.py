@@ -1394,6 +1394,9 @@ def _record_failed_job(
             "queue_meta": meta_snap,
         }
     )
+    from bot.utils.quarantine_utils import record
+    if record(failed_list[-1]):
+        failed_list.pop()
     if len(failed_list) > _MAX_FAILED_JOBS:
         del failed_list[: len(failed_list) - _MAX_FAILED_JOBS]
     persist_failed_jobs()
@@ -1885,7 +1888,7 @@ def upload_retry_scope(results) -> str:
     return f"dest:{targets.pop()}" if len(targets) == 1 else "job"
 
 
-def get_next_processable_job(queue, *, exclude_qids=None):
+def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
     """
     Inspects queue items in their existing FIFO order and returns the first
     job that the current deployment can actually process.
@@ -1899,6 +1902,10 @@ def get_next_processable_job(queue, *, exclude_qids=None):
     """
     if not queue:
         return None, None
+    if getattr(_bot, "draining", False) or getattr(_bot, "abtest_active", False) or "maintenance" in getattr(_bot, "paused", []):
+        return None, None
+    schedule = any(getattr(_bot, k, False) for k in ("quick_wins_first", "series_grouping_enabled", "day_night_size_split"))
+    eligible = []
     excluded = set(exclude_qids) if exclude_qids is not None else set()
     try:
         from bot.workers.auto.pipeline import upload_pipeline
@@ -1921,8 +1928,17 @@ def get_next_processable_job(queue, *, exclude_qids=None):
 
         # Processable jobs are direct Telegram media uploads where uri is None/empty
         if not uri:
-            return q_id, q_val
+            if _bot.quarantine:
+                from bot.utils.quarantine_utils import key as quarantine_key
+                if _bot.quarantine.get(quarantine_key(q_id), {}).get("held"):
+                    continue
+            if not schedule:
+                return q_id, q_val
+            eligible.append((q_id, q_val))
 
+    if eligible:
+        from bot.utils.queue_intel import choose
+        return choose(eligible, _bot, claim=claim)
     return None, None
 
 
@@ -2229,6 +2245,20 @@ async def execute_encode_with_fallback(
     return encode, stdout, stderr, final_cmd, hw_fallback_used
 
 
+def job_lineage(info, result, chat_id):
+    message = getattr(result, "message", None)
+    mid = getattr(message, "id", None)
+    data = dict(info or {})
+    if isinstance(mid, int):
+        data.update(output_chat=chat_id, output_msg=mid)
+    for prefix in ("source", "output"):
+        chat = str(data.get(prefix + "_chat", ""))
+        msg = data.get(prefix + "_msg")
+        if chat.startswith("-100") and msg:
+            data[prefix + "_link"] = f"https://t.me/c/{chat[4:]}/{msg}"
+    return data
+
+
 async def thing():
     from bot.workers.auto.pipeline import (
         PipelineShuttingDownError,
@@ -2289,7 +2319,8 @@ async def thing():
             await asyncio.sleep(1.5)
             return
         async with queue_lock:
-            job = get_next_processable_job(queue)
+            job = (get_next_processable_job(queue, claim=True)
+                   if _bot.quick_wins_first or _bot.series_grouping_enabled else get_next_processable_job(queue))
             if job[0] is not None:
                 _stagger_retry_scope(job[0])
         if not job or not job[0]:
@@ -2809,7 +2840,16 @@ async def thing():
                 pass
 
         nani, _job_preset_name, _pre_cmd = _resolve_encode_template(queue_id, param_file)
-        _tpl_hash = make_template_hash(nani)
+        from bot.utils import intel_settings, quality_utils, video_intel
+        from bot.utils.media_profile import probe_media_profile
+
+        policies = intel_settings.snapshot(_bot)
+        policy_hash = ""
+        if video_intel.enabled(policies) or policies["auto_quality_check"]:
+            policy_hash = json.dumps({k: v for k, v in policies.items()
+                                     if k in video_intel.TRANSFORMS or k.startswith(("content_", "smart_fps_", "low_bitrate_", "subtitle_", "auto_quality_", "quality_"))},
+                                     sort_keys=True)
+        _tpl_hash = make_template_hash(nani + policy_hash if policy_hash else nani)
         if resume_without_message:
             _tpl_hash = _ckpt.get("template_hash") or _tpl_hash
         elif resumed_stage in post_encode_stages:
@@ -2973,6 +3013,11 @@ async def thing():
         acrf_note = None
         track_policy_note = None
         autorule_note = None
+        decisions = dict((_ckpt or {}).get("decisions") or {}) if resumed_stage in post_encode_stages else {}
+        decisions.update(title=name, source_chat=chat_id, source_msg=source_msg_id)
+        if (_ckpt or {}).get("decisions", {}).get("quality_retry"):
+            decisions["quality_retry"] = True
+        input_duration = decisions.get("expected_duration", input_duration)
         _skip_encode = False
         _src_meta = None
         _ar_applied, autorule_note, _src_meta, _qmeta_job = await _evaluate_post_probe_autorules(
@@ -2989,7 +3034,7 @@ async def thing():
                 nani = _pp_pre_cmd
                 _job_preset_name = _pp_pre_name
                 _parse_extra = {"cmd_override": _pp_pre_cmd}
-                _tpl_hash = make_template_hash(nani)
+                _tpl_hash = make_template_hash(nani + policy_hash if policy_hash else nani)
                 _pp_parse_src_name = _resolve_effective_parse_name(name, nani, direct_override=n)
                 _new_file_name, metadata_name = await parse(
                     _pp_parse_src_name,
@@ -3333,8 +3378,17 @@ async def thing():
             except Exception as _ln_exc:
                 LOGS.warning(f"[loudnorm] Skipped due to error: {_ln_exc}")
 
+            if (policies["audio_lang_filter"] and isinstance(cmd, list) and out in cmd
+                    and cmd.count("-i") == 1 and "-filter_complex" not in cmd):
+                profile = await probe_media_profile(dl)
+                if profile.get("audio_streams"):
+                    pos = cmd.index(out)
+                    cmd = video_intel.tracks(cmd[:pos], profile, dict(policies, subtitle_hygiene=False), split_ext(out)[1]) + cmd[pos:]
+                    decisions["audio_selected"] = True
+
             if (
-                not target_size_note
+                not any(policies[k] for k in ("auto_deinterlace", "auto_edge_trim", "auto_rotation_fix", "smart_fps_cap", "sample_crf_tuner"))
+                and not target_size_note
                 and not watermark_note
                 and not autocrop_note
                 and not hdr_note
@@ -3495,6 +3549,43 @@ async def thing():
             if not _skip_encode:
                 await _wait_if_paused_for_encode(msg_p or op)
 
+                try:
+                    prepared = dict(decisions)
+                    effective = dict(policies)
+                    if target_size_note or hdr_note or watermark_note or hardsub_note:
+                        effective.update(smart_low_bitrate_bypass=False, sample_crf_tuner=False)
+                    if hdr_note:
+                        effective["preserve_color_tags"] = False
+                    if target_size_note:
+                        policies["auto_quality_retry"] = False
+                    cmd = await video_intel.prepare(cmd, dl, out, name, effective, prepared)
+                    decisions = prepared
+                    if decisions.get("bypass_reason"):
+                        smart_remuxed = True
+                        smart_remux_note = decisions["bypass_reason"]
+                    if decisions.get("trim"):
+                        input_duration -= sum(decisions["trim"])
+                        decisions["source_offset"] = decisions["trim"][0]
+                except Exception as intel_err:  # noqa: BLE001 - isolate optional analysis from primary upload
+                    LOGS.exception("Optional media policy skipped: %s", intel_err)
+                if isinstance(cmd, list):
+                    decisions["strip_audio"] = "-an" in cmd
+                    if not decisions.get("trim") and any(x in cmd for x in ("-ss", "-t", "-to")):
+                        from bot.utils.media_profile import _parse_duration_any
+
+                        offset = _parse_duration_any(video_intel.option(cmd, "-ss"))
+                        decisions["source_offset"] = offset
+                        input_duration = max(0, input_duration - offset)
+                        clipped = _parse_duration_any(video_intel.option(cmd, "-t"))
+                        if "-to" in cmd:
+                            clipped = max(0, _parse_duration_any(video_intel.option(cmd, "-to")) - offset)
+                        if clipped:
+                            input_duration = min(input_duration, clipped) if input_duration else clipped
+                decisions["expected_duration"] = input_duration
+                if isinstance(_src_meta, dict) and not decisions.get("strip_audio"):
+                    decisions["need_audio"] = bool(_src_meta.get("has_audio") or _src_meta.get("audio_streams"))
+                if isinstance(_bot.queue_meta.get(queue_id), dict):
+                    _bot.queue_meta[queue_id].update({k: decisions[k] for k in ("category", "bypass_reason", "crf") if k in decisions})
                 exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
                 encode, stdout, stderr, cmd, hw_fallback_used = await execute_encode_with_fallback(
                     cmd=cmd,
@@ -3526,6 +3617,7 @@ async def thing():
                                     template_hash=_tpl_hash,
                                     batch_select=einfo.select,
                                     source_name=name,
+                                    extra={"decisions": decisions},
                                 )
                             except Exception:
                                 pass
@@ -3561,6 +3653,11 @@ async def thing():
                         stall_action=_stall_act if isinstance(_stall_act, str) else None,
                         shutting_down=bool(getattr(_bot, "shutting_down", False)),
                     )
+                    from bot.utils.ffmpeg_errors import diagnose
+                    if err_type not in ("CANCELLED", "SHUTDOWN", "STALL"):
+                        err_detail = diagnose(stderr_text, encode.process.returncode) or err_detail
+                    elif err_type == "STALL":
+                        err_detail = diagnose("stall", None)
                     LOGS.error(
                         f"[thing] ENCODE FAILED | rc={encode.process.returncode} | "
                         f"type={err_type} | detail={err_detail} | "
@@ -3632,6 +3729,39 @@ async def thing():
                     await save2db("batches")
                     return
 
+                if policies["auto_quality_check"] and not smart_remuxed:
+                    async def retry_quality(args, candidate):
+                        record_checkpoint(queue_id, "ENCODED", pass_index=_pass_idx, out_path=out,
+                                          dl_path=dl, template_hash=_tpl_hash, batch_select=einfo.select,
+                                          source_name=name, extra={"decisions": decisions})
+                        retried, *_ = await execute_encode_with_fallback(
+                            cmd=args, dl=dl, out=candidate, enc_id=_id, sender=sender,
+                            sender_id=sender_id, msg_t=msg_t, op=op,
+                            input_duration=input_duration, stime=time.time(),
+                        )
+                        if _bot.shutting_down:
+                            raise asyncio.CancelledError
+                        if retried.is_cancelled:
+                            decisions["retry_cancelled"] = True
+                            return
+                        if retried.process.returncode:
+                            raise RuntimeError("Quality retry failed")
+                    try:
+                        decisions["need_audio"] = not decisions.get("strip_audio") and (await probe_media_profile(dl))["has_audio"]
+                        await quality_utils.measure_and_retry(dl, out, input_duration, decisions, policies, cmd, retry_quality)
+                        if decisions.pop("retry_cancelled", False):
+                            s_remove(out)
+                            skip(queue_id, force=True)
+                            mark_file_as_done(einfo.select, queue_id)
+                            await save2db()
+                            await save2db("batches")
+                            return
+                        if decisions.get("quality_retry"):
+                            eet = time.time()
+                            etime = tf(eet - _set)
+                    except Exception as quality_err:  # noqa: BLE001 - isolate optional analysis from primary upload
+                        LOGS.exception("Optional quality analysis skipped: %s", quality_err)
+
                 try:
                     record_checkpoint(
                         queue_id,
@@ -3639,6 +3769,7 @@ async def thing():
                         pass_index=_pass_idx,
                         dl_path=dl,
                         out_path=out,
+                        extra={"decisions": decisions},
                         template_hash=_tpl_hash,
                         batch_select=einfo.select,
                         source_name=name,
@@ -3694,6 +3825,9 @@ async def thing():
             if upload_pipeline.is_active:
                 await upload_pipeline.wait_if_path_conflicts(out, _out)
             cmd = _build_ffmpeg_exec(ffmpeg_mux, o_out, _out, ep_info=_mux_ep, metadata=_mux_meta)
+            if isinstance(cmd, list) and "-an" in cmd:
+                decisions["strip_audio"] = True
+                decisions["need_audio"] = False
             encode = encoder(
                 _id,
                 sender=sender,
@@ -3741,6 +3875,10 @@ async def thing():
                     stall_action=_mux_stall_act if isinstance(_mux_stall_act, str) else None,
                     shutting_down=bool(getattr(_bot, "shutting_down", False)),
                 )
+                from bot.utils.ffmpeg_errors import diagnose
+
+                if mux_err_type not in ("CANCELLED", "SHUTDOWN", "STALL"):
+                    mux_err_detail = diagnose(mux_stderr_text, encode.process.returncode) or mux_err_detail
                 LOGS.error(
                     f"[thing] MUX FAILED | rc={encode.process.returncode} | "
                     f"type={mux_err_type} | detail={mux_err_detail} | "
@@ -3775,12 +3913,21 @@ async def thing():
             emt = time.time()
             mtime = tf(emt - smt)
 
-        # Final validation: only re-validate if muxing produced a new output file
-        # (encode output was already validated immediately before muxing).
+        # Validate muxed outputs, then enforce the upload contract on both delivery paths.
         if mux_args is not None:
             final_valid, final_err = await validate_output_file(out, dl, input_duration)
         else:
             final_valid, final_err = True, None
+        if final_valid and policies["post_encode_sanity_gate"]:
+            # Legacy checkpoints predate the output contract. Treat their file
+            # as a new upload input, just like an intentional passthrough.
+            if kept_original_path or (resumed_stage in post_encode_stages and not (_ckpt or {}).get("decisions")):
+                try:
+                    await validate_input_file(out, upload_contract=(dl, input_duration, decisions))
+                except ValueError as error:
+                    final_valid, final_err = False, str(error)
+            else:
+                final_valid, final_err = await validate_output_file(out, dl, input_duration, contract=decisions)
         if not final_valid:
             LOGS.error(f"[thing] FINAL OUTPUT VALIDATION FAILED: {final_err}")
             try:
@@ -3827,6 +3974,7 @@ async def thing():
                     pass_index=_pass_idx,
                     dl_path=dl,
                     out_path=out,
+                    extra={"decisions": decisions},
                     template_hash=_tpl_hash,
                     batch_select=einfo.select,
                     source_name=name,
@@ -3946,6 +4094,11 @@ async def thing():
                 except Exception:
                     pass
 
+        if policies["auto_visual_diff"] and not kept_original_path and dl and file_exists(dl):
+            try:
+                await asyncio.wait_for(quality_utils.visual(dl, out, input_duration, decisions, pyro, sender_id, conf, policies), 60)
+            except Exception as visual_err:  # noqa: BLE001 - isolate optional analysis from primary upload
+                LOGS.exception("Optional diff failed: %s", visual_err)
         if (
             _variant_fp and (_ckpt or kept_original_path or smart_remuxed or hw_fallback_used
                              or getattr(encode, "_oom_fallback_used", False)
@@ -4138,6 +4291,7 @@ async def thing():
                 rec_height=_rec_h_snap,
                 rec_uid=_rec_uid_snap,
                 avg_fps=_avg_fps_snap,
+                lineage=dict(decisions),
                 out_profile=_cap_out_profile if isinstance(_cap_out_profile, dict) else None,
             )
 
@@ -4491,8 +4645,10 @@ async def thing():
                         _seq_avg_fps = (float(input_duration) * _seq_src_fps) / max(0.1, eet - _set)
             except Exception:
                 _seq_avg_fps = 0.0
+            from bot.utils.quarantine_utils import success
             from bot.workers.uploaders.coordinator import make_delivery_receipt
 
+            success(queue_id)
             await record_encode_history(
                 name=path_split(out)[1] if out else name,
                 input_bytes=org_s,
@@ -4512,6 +4668,7 @@ async def thing():
                     encode_sec=max(0.0, eet - _set), caption=pcap, parse_mode=_cap_parse_mode,
                 ),
                 avg_fps=_seq_avg_fps,
+                lineage=job_lineage(decisions, tg_result, chat_id),
             )
         except Exception as _hist_exc:
             LOGS.warning(f"[thing] Failed to record encode history: {_hist_exc}")
@@ -4628,8 +4785,8 @@ async def thing():
                             screenshot_items=ss_items,
                             reply_to_message_id=gallery_reply_id,
                             title=name,
-                            screenshot_dir=gal_owned_dir,
-                            has_spoiler=_job_spoiler,
+                            **({"screenshot_dir": gal_owned_dir} if gal_owned_dir else {}),
+                            **({"has_spoiler": True} if _job_spoiler else {}),
                         )
                         if gallery_res and log_channel and op:
                             await copy_gallery_to_log(gallery_res, log_channel, source_chat_id=target_chat)
@@ -5454,6 +5611,9 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
     ):
         return None
     settings = snapshot_runtime_settings()
+    from bot.utils.video_intel import enabled
+    if enabled(settings) or settings["auto_quality_check"] or settings["auto_visual_diff"]:
+        return None
     if (
         get_track_policy().get("enabled") or load_watermark_config().get("enabled")
         or any(meta.get(k) for k in ("target_size_bytes", "norm", "hardsub", "watermark", "autocrop", "fchannel", "skip"))

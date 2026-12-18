@@ -1064,7 +1064,9 @@ def apply_smart_audio_policy(
                     replaced_ca = True
                 idx += 2
                 continue
-            if idx < out_pos and low in ("-b:a", "-ab", "-ac", "-ar", "-mapping_family") and has_next:
+            if idx < out_pos and re.fullmatch(
+                r"-(?:b:a|ab|vbr|ac|ar|mapping_family|compression_level|application|q:a|profile:a)(?::a)?(?::[0-9]+)?", low
+            ) and has_next:
                 idx += 2
                 continue
             if idx == out_pos and not replaced_ca:
@@ -1080,6 +1082,34 @@ def apply_smart_audio_policy(
         )
         note_parts.append(f"copy({codecs_lbl or 'compact'})")
     else:
+        # Scope global audio encoder options to tracks that are actually encoded.
+        if copied_rel:
+            scoped = []
+            idx = 0
+            while idx < out_pos:
+                flag = str(tokens[idx]).lower()
+                match = re.fullmatch(
+                    r"-(b:a|ab|vbr|ac|ar|mapping_family|compression_level|application|q:a|profile:a)(?::a)?(?::([0-9]+))?",
+                    flag,
+                )
+                if not match or idx+1 >= out_pos:
+                    scoped.append(tokens[idx])
+                    idx += 1
+                    continue
+                base, index = match.groups()
+                if index is None:
+                    base = "b:a" if base == "ab" else base
+                    prefix = "-" + base + ("" if base.endswith(":a") else ":a")
+                    for n in range(len(mapped)):
+                        if n in copied_rel or (base == "b:a" and (n in per_ba or any(i == n for i, _ in surround_rel))):
+                            continue
+                        if base != "ac" or n not in downmix_rel:
+                            scoped.extend([f"{prefix}:{n}", tokens[idx + 1]])
+                elif int(index) not in copied_rel:
+                    scoped.extend(tokens[idx:idx+2])
+                idx += 2
+            tokens = scoped + tokens[out_pos:]
+            out_pos = len(scoped)
         inject_args: list[str] = []
         for rel_i in copied_rel:
             inject_args.extend([f"-c:a:{rel_i}", "copy"])

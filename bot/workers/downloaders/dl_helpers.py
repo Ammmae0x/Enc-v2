@@ -474,6 +474,8 @@ async def download2(
     cascade_est_out: int = 0,
 ):
     global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token
+    if getattr(_bot, "draining", False) or "maintenance" in _bot.paused:
+        return
     run_token = uuid.uuid4().hex
     stage_path = _prefetch_stage_path(dl, target_qid, run_token)
     ready_target = PrefetchManager.ready_path(dl, target_qid) if (stage_as_ready and target_qid is not None) else dl

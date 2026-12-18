@@ -18,3 +18,5 @@ ffmpeg.txt
 .job_journal.json
 .encode_history.pkl
 temp/
+
+.quarantine.json

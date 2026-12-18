@@ -233,6 +233,7 @@ class UploadJobContext:
     rec_height: int = 0
     rec_uid: str = ""
     avg_fps: float = 0.0
+    lineage: Mapping[str, Any] | None = None
     out_profile: Optional[Mapping[str, Any]] = None
     cancel_token: Optional[str] = None
 
@@ -244,6 +245,7 @@ class UploadJobContext:
         object.__setattr__(self, "caption_context", _freeze_mapping(self.caption_context))
         object.__setattr__(self, "dup_info", _freeze_mapping(self.dup_info))
         object.__setattr__(self, "out_profile", _freeze_mapping(self.out_profile))
+        object.__setattr__(self, "lineage", _freeze_mapping(self.lineage))
         object.__setattr__(self, "job_val", _freeze_job_val(self.job_val))
         if self.cancel_token is None:
             tok = f"s3:{self.enc_id}:{uuid.uuid4().hex[:6]}" if self.msg_p is None else self.enc_id
@@ -1088,8 +1090,10 @@ class UploadPipelineManager:
                     and ctx.dl_to_clean
                     and os.path.abspath(ctx.out) == os.path.abspath(ctx.dl_to_clean)
                 )
+                from bot.utils.quarantine_utils import success
                 from bot.workers.uploaders.coordinator import make_delivery_receipt
 
+                success(ctx.queue_id)
                 await _tc.record_encode_history(
                     name=path_split(ctx.out)[1] if ctx.out else ctx.name,
                     input_bytes=org_s,
@@ -1108,6 +1112,7 @@ class UploadPipelineManager:
                         ctx.variant_fp, tg_result, ctx.target_chat_id, saved_bytes=org_s,
                         encode_sec=ctx.encode_s, caption=ctx.caption, parse_mode=ctx.caption_parse_mode,
                     ),
+                    lineage=_tc.job_lineage(ctx.lineage, tg_result, ctx.target_chat_id),
                     avg_fps=float(getattr(ctx, "avg_fps", 0.0) or 0.0),
                 )
             except Exception as hist_exc:

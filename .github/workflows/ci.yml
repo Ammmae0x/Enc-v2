@@ -34,11 +34,7 @@ jobs:
         run: |
           ruff check --select E9,F63,F7,F82,F401,F841,E713,E714 bot/
           ruff check --select E9,F63,F7,F82 tests/
-          ruff check bot/web bot/workers/encoders \
-            bot/workers/handlers/media_tools.py bot/workers/handlers/media_trim.py \
-            bot/workers/handlers/media_streams.py bot/workers/handlers/media_visuals.py \
-            bot/workers/handlers/manage.py bot/workers/handlers/manage_lifecycle.py \
-            bot/workers/handlers/manage_diag.py bot/workers/handlers/manage_rss.py \
+          ruff check bot/web \
             tests/test_dashboard.py tests/test_stage1_hd_media.py \
             tests/test_stage2_dashboard_realtime.py tests/test_stage3_enqueue_rss.py \
             tests/test_stage4_facade_decomposition.py

@@ -266,7 +266,7 @@ def create_app(token):
             if response.prepared:
                 try:
                     await response.write_eof()
-                except Exception:
+                except Exception:  # noqa: BLE001, S110
                     pass
         return response
 

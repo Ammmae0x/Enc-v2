@@ -49,9 +49,12 @@ _rss_check_task: asyncio.Task[Any] | None = None
 
 
 def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
-        if _is_forbidden_ip(ip_obj.ipv4_mapped):
-            return True
+    if (
+        isinstance(ip_obj, ipaddress.IPv6Address)
+        and ip_obj.ipv4_mapped is not None
+        and _is_forbidden_ip(ip_obj.ipv4_mapped)
+    ):
+        return True
     if (
         ip_obj.is_private
         or ip_obj.is_loopback
@@ -61,9 +64,7 @@ def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> b
         or ip_obj.is_unspecified
     ):
         return True
-    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NET:
-        return True
-    return False
+    return isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NET
 
 
 def validate_public_http_url(raw_url: Any) -> str:
@@ -440,7 +441,7 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             global _rss_check_task
             try:
                 await rss_utils.rss_monitor()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 LOGS.warning("[WebRSS] Manual RSS poll failed: %s", exc)
             finally:
                 _rss_check_task = None

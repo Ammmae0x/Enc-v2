@@ -27,10 +27,10 @@ from .ops import APIError, build_gzip_backup
 from .progress import latest
 
 __all__ = [
-    "APIError",
     "EDITABLE",
     "EXTRA",
     "HISTORY_KEYS",
+    "APIError",
     "apply_changes",
     "build_gzip_backup",
     "change",

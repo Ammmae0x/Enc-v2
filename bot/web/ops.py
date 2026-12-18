@@ -123,8 +123,7 @@ def daily_series(
             if sb > 0:
                 bucket["input_bytes"] = sb
                 bucket["output_bytes"] = 0
-        if d_jobs > bucket["jobs"]:
-            bucket["jobs"] = d_jobs
+        bucket["jobs"] = max(bucket["jobs"], d_jobs)
 
     if isinstance(daily_meta, dict):
         if "midnight" in daily_meta:

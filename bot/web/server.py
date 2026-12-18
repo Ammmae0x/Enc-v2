@@ -26,6 +26,30 @@ async def json_body(request):
     return data
 
 
+def _allowed_origins(request):
+    hosts = set()
+    for raw in (request.host, request.url.host):
+        host = (raw or "").strip().lower()
+        if host:
+            hosts.add(host)
+            if ":" in host and not host.startswith("[") and host.count(":") > 1:
+                hosts.add(f"[{host}]")
+    forwarded = (
+        request.headers.get("X-Forwarded-Host", "").split(",", 1)[0].strip().lower()
+    )
+    if forwarded:
+        hosts.add(forwarded)
+        if forwarded.startswith("["):
+            end = forwarded.find("]")
+            if end != -1 and len(forwarded) > end + 1 and forwarded[end + 1] == ":":
+                hosts.add(forwarded[: end + 1])
+        elif forwarded.count(":") == 1:
+            host_only = forwarded.split(":", 1)[0].strip()
+            if host_only:
+                hosts.add(host_only)
+    return {f"{scheme}://{host}" for host in hosts for scheme in ("https", "http")}
+
+
 def create_app(token):
     if not token:
         raise ValueError("Missing dashboard credential")
@@ -44,18 +68,23 @@ def create_app(token):
             sid = request.cookies.get(COOKIE, "")
             public = request.path in {"/healthz", "/login"}
             if not public and not bearer and sessions.get(sid, 0) <= time.monotonic():
-                raise web.HTTPUnauthorized()
-            if request.method == "POST" and not bearer:
-                origin = request.headers.get("Origin")
-                if origin and origin not in {
-                    f"https://{request.host}",
-                    f"http://{request.host}",
-                }:
-                    raise web.HTTPForbidden()
-                # Custom headers require a successful CORS preflight from foreign origins.
-                if not public and request.headers.get("X-Enc-Dashboard") != "1":
-                    raise web.HTTPForbidden()
-            response = await handler(request)
+                if (
+                    request.method == "GET"
+                    and request.path == "/"
+                    and "text/html" in request.headers.get("Accept", "").lower()
+                ):
+                    response = web.Response(status=302, headers={"Location": "/login"})
+                else:
+                    raise web.HTTPUnauthorized()
+            else:
+                if request.method == "POST" and not bearer:
+                    origin = request.headers.get("Origin")
+                    if origin and origin.lower() not in _allowed_origins(request):
+                        raise web.HTTPForbidden()
+                    # Custom headers require a successful CORS preflight from foreign origins.
+                    if not public and request.headers.get("X-Enc-Dashboard") != "1":
+                        raise web.HTTPForbidden()
+                response = await handler(request)
         except web.HTTPException as exc:
             response = web.json_response({"error": exc.reason}, status=exc.status)
         except (ValueError, TypeError, KeyError, OverflowError):

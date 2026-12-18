@@ -60,6 +60,97 @@ async def test_login_limit(client):
     assert (await client.post("/login", json={"token": "bad"})).status == 429
 
 
+async def test_login_origin_reverse_proxy(client):
+    assert (
+        await client.post(
+            "/login",
+            json={"token": SECRET},
+            headers={"Origin": "https://evil.example"},
+        )
+    ).status == 403
+    assert (
+        await client.post(
+            "/login",
+            json={"token": SECRET},
+            headers={
+                "X-Forwarded-Host": "dash.up.railway.app:8443, internal.proxy:8080",
+                "Origin": "https://internal.proxy:8080",
+            },
+        )
+    ).status == 403
+
+    form_reply = await client.post(
+        "/login",
+        data={"token": SECRET},
+        headers={
+            "Host": "dash.up.railway.app:8080",
+            "Origin": "https://dash.up.railway.app",
+        },
+        allow_redirects=False,
+    )
+    assert form_reply.status == 303
+    assert form_reply.headers["Location"] == "/"
+    assert COOKIE in form_reply.cookies
+
+    forwarded_reply = await client.post(
+        "/login",
+        json={"token": SECRET},
+        headers={
+            "X-Forwarded-Host": "dash.up.railway.app:8443, internal.proxy:8080",
+            "Origin": "https://dash.up.railway.app",
+        },
+    )
+    assert forwarded_reply.status == 200
+    assert (
+        await client.post(
+            "/logout",
+            headers={
+                "X-Forwarded-Host": "dash.up.railway.app",
+                "Origin": "https://evil.example",
+                "X-Enc-Dashboard": "1",
+            },
+        )
+    ).status == 403
+    assert (
+        await client.post(
+            "/logout",
+            headers={
+                "X-Forwarded-Host": "dash.up.railway.app",
+                "Origin": "https://dash.up.railway.app",
+                "X-Enc-Dashboard": "1",
+            },
+        )
+    ).status == 200
+
+
+async def test_unauthenticated_html_root_redirects_to_login(client):
+    browser_headers = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9"}
+    root_reply = await client.get(
+        "/", headers=browser_headers, allow_redirects=False
+    )
+    assert root_reply.status == 302
+    assert root_reply.headers["Location"] == "/login"
+
+    for headers in ({}, browser_headers):
+        api_reply = await client.get(
+            "/api/overview", headers=headers, allow_redirects=False
+        )
+        assert api_reply.status == 401
+        assert await api_reply.json() == {"error": "Unauthorized"}
+
+    json_root = await client.get(
+        "/", headers={"Accept": "application/json"}, allow_redirects=False
+    )
+    assert json_root.status == 401
+    assert await json_root.json() == {"error": "Unauthorized"}
+
+    assert (await client.post("/login", json={"token": SECRET})).status == 200
+    authed_root = await client.get(
+        "/", headers=browser_headers, allow_redirects=False
+    )
+    assert authed_root.status == 200
+
+
 async def test_queue(client, monkeypatch):
     monkeypatch.setattr(api, "save2db", AsyncMock(return_value=True))
     _bot.queue.update({(1, i): [str(i), (1, None), []] for i in range(3)})

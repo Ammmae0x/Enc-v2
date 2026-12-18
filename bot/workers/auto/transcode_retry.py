@@ -226,7 +226,8 @@ def _record_failed_job(
     *,
     job_val: Any = None,
     err_type: str = "ERROR",
-) -> None:
+    notices=(),
+) -> dict | None:
     """Record a categorized failed job entry in `_bot.failed_jobs` and persist to disk/Mongo."""
     from . import transcode as facade
 
@@ -279,12 +280,32 @@ def _record_failed_job(
         }
     )
     from bot.utils.quarantine_utils import record
+    from bot.utils.smart_ops import outcome
 
-    if record(failed_list[-1]):
+    item = failed_list[-1]
+    if err_type not in ("SHUTDOWN", "CANCELLED"):
+        outcome(True)
+    if record(item):
         failed_list.pop()
+        item = None
+    elif snapshot and err_type not in ("CANCELLED", "SHUTDOWN", "BLOAT_GUARD") and (
+        notices or not is_trans or cat == "OOM" or err_type == "ENCODE"
+    ):
+        import asyncio
+
+        from bot.utils.bot_utils import track_background_task
+        from bot.workers.handlers.e_callbacks import retry_notice
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            track_background_task(retry_notice(item, notices), name="owner_retry_notice")
     if len(failed_list) > facade._MAX_FAILED_JOBS:
         del failed_list[: len(failed_list) - facade._MAX_FAILED_JOBS]
     facade.persist_failed_jobs()
+    return item
 
 
 def _retry_record(meta) -> dict:

@@ -1175,6 +1175,7 @@ async def thing():
             LOGS.info(f"[journal] Skipping encode; using checkpointed output: {out}")
         elif _ar_skip_mode in ("compact", "copy") and dl and file_exists(dl):
             _skip_encode = True
+            smart_remuxed = _ar_skip_mode == "copy"
             out = dl
             file_name = path_split(out)[1]
             einfo.current = file_name
@@ -1666,6 +1667,9 @@ async def thing():
                     decisions["need_audio"] = bool(_src_meta.get("has_audio") or _src_meta.get("audio_streams"))
                 if isinstance(_bot.queue_meta.get(queue_id), dict):
                     _bot.queue_meta[queue_id].update({k: decisions[k] for k in ("category", "bypass_reason", "crf") if k in decisions})
+                if isinstance(_qmeta_job, dict) and _qmeta_job.get("retry_crf") is not None:
+                    from bot.utils.target_size import replace_crf_in_command
+                    cmd = replace_crf_in_command(cmd, _qmeta_job["retry_crf"])
                 exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
                 encode, stdout, stderr, cmd, hw_fallback_used = await execute_encode_with_fallback(
                     cmd=cmd,
@@ -1679,6 +1683,15 @@ async def thing():
                     input_duration=input_duration,
                     stime=_set,
                 )
+                from bot.utils.target_size import _extract_numeric_crf
+
+                if getattr(encode, "oom_codec_changed", False) is True:
+                    decisions["oom_codec_fallback"] = "libsvtav1 to libx265"
+                    nani = cmd
+                rate = _extract_numeric_crf(cmd)
+                if rate:
+                    decisions["crf"] = rate[1]
+                    _bot.queue_meta.setdefault(queue_id, {}).update(crf=rate[1], retry_codec=_extract_target_codec(cmd))
                 exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else exe_prefix
                 if getattr(_bot, "shutting_down", False):
                     LOGS.info(
@@ -1751,6 +1764,7 @@ async def thing():
                             err_detail or f"FFmpeg exited with code {encode.process.returncode}",
                             job_val=job_val,
                             err_type=err_type or "ENCODE",
+                            notices=(msg_t, op),
                         )
                         _record_quiet_job_outcome(
                             ok=False,
@@ -2082,13 +2096,27 @@ async def thing():
                     f"• <code>{html_escape(_bloat_reason)}</code>\n"
                     f"<i>Upload skipped. Adjust CRF/preset or disable via <code>/parse bloat_guard off</code>.</i>"
                 )
+                from bot.workers.handlers.e_callbacks import retry_buttons
+
+                if "crf" in decisions:
+                    _bot.queue_meta.setdefault(queue_id, {})["crf"] = decisions["crf"]
+                failure = _record_failed_job(
+                    queue_id,
+                    name,
+                    _bloat_reason,
+                    job_val=job_val,
+                    err_type="BLOAT_GUARD",
+                )
+                if failure and not (op or msg_p):
+                    from bot.workers.handlers.e_callbacks import retry_notice
+                    await retry_notice(failure)
                 for _t_msg in (op, msg_p):
                     if _t_msg:
                         try:
                             await edit_message(
                                 _t_msg,
                                 _bloat_html,
-                                buttons=[],
+                                buttons=retry_buttons(failure, _t_msg) if failure else [],
                                 force=True,
                                 min_interval=0.0,
                                 priority=tg_gate.PRIORITY_P1_IMPORTANT,
@@ -2098,13 +2126,6 @@ async def thing():
                             pass
                 if not kept_original_path and not (dl and os.path.abspath(out) == os.path.abspath(dl)):
                     s_remove(out)
-                _record_failed_job(
-                    queue_id,
-                    name,
-                    _bloat_reason,
-                    job_val=job_val,
-                    err_type="BLOAT_GUARD",
-                )
                 _record_quiet_job_outcome(ok=False)
                 skip(queue_id, force=False)
                 if ejob.pending():
@@ -2212,8 +2233,11 @@ async def thing():
             preset_name=_job_preset_name,
             nani=nani,
             smart_remuxed=bool(smart_remuxed),
+            decisions=decisions,
             return_out_profile=True,
         )
+        if isinstance(_cap_out_profile, dict) and _cap_out_profile.get("fps"):
+            decisions["fps"] = _cap_out_profile["fps"]
         _cap_parse_mode = None
         if _cap_tmpl:
             from bot.utils.caption_template import template_uses_html

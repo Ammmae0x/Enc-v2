@@ -8,7 +8,7 @@ from pathlib import Path
 
 import psutil
 
-from bot import LOGS, asyncio, botStartTime, pyro, time
+from bot import LOGS, asyncio, botStartTime, pyro, pyro_errors, time
 from bot.config import _bot
 from bot.utils.ani_utils import qparse
 from bot.utils.batch_utils import get_batch_list
@@ -915,6 +915,108 @@ async def preset_tools_callback(client, query):
     await preset_callback(client, query)
 
 
+_retry_tokens = OrderedDict()
+
+
+def retry_buttons(item, message):
+    import secrets
+
+    from bot.utils.ui_utils import ui_button
+
+    now = time.monotonic()
+    while _retry_tokens and (len(_retry_tokens) >= 256 or next(iter(_retry_tokens.values()))[0] <= now):
+        _retry_tokens.popitem(last=False)
+    token = secrets.token_urlsafe(12)
+    _retry_tokens[token] = (now + 1800, extract_chat_id(message), extract_message_id(message), item)
+    return [[ui_button("Retry +2 CRF", data=f"rjob_c_{token}"),
+             ui_button("Retry Remux", data=f"rjob_m_{token}")],
+            [ui_button("Retry hevc720_railway", data=f"rjob_p_{token}")]]
+
+
+async def retry_notice(item, notices=()):
+    from bot.config import conf
+    from bot.utils.msg_utils import convert_buttons_to_pyrogram
+
+    delivered = False
+    for target in notices:
+        if target and extract_chat_id(target) and extract_message_id(target):
+            try:
+                await tg_gate.execute(
+                    pyro.edit_message_reply_markup, extract_chat_id(target), extract_message_id(target),
+                    reply_markup=convert_buttons_to_pyrogram(retry_buttons(item, target)),
+                )
+                delivered = True
+            except (OSError, ValueError, RuntimeError, pyro_errors.RPCError) as exc:
+                LOGS.warning("Retry controls unavailable: %s", exc)
+    if delivered:
+        return
+    text = f"Failed · {html_escape(item['name'][:160])}\n{html_escape(item['reason'])}"
+    for owner in conf.OWNER.split():
+        try:
+            message = await tg_gate.execute(pyro.send_message, int(owner), text, parse_mode="html")
+            if message:
+                await tg_gate.execute(message.edit_reply_markup, convert_buttons_to_pyrogram(retry_buttons(item, message)))
+        except (OSError, RuntimeError, ValueError, pyro_errors.RPCError) as exc:
+            LOGS.exception("Could not send retry controls: %s", exc)
+
+
+async def retry_job(user, chat, mid, data):
+    import copy
+
+    from bot import queue_lock
+    from bot.utils.db_utils import save2db
+    from bot.utils.queue_utils import bump_queue_version
+    from bot.workers.auto.transcode import persist_failed_jobs
+    from bot.workers.handlers.queue import (
+        _insert_queue_item_with_priority,
+        sync_active_queue_uids,
+    )
+
+    if not user_is_owner(user):
+        return "Owner only."
+    _, action, token = (data.split("_", 2) + ["", ""])[:3]
+    stale = "Expired or stale retry."
+    async with queue_lock:
+        saved = _retry_tokens.get(token)
+        if not saved or saved[0] <= time.monotonic() or not mid or not chat or saved[1:3] != (chat, mid):
+            return stale
+        item = saved[3]
+        qid, entry = item["queue_id"], item["job_entry"]
+        queue = get_queue()
+        if not entry or qid in queue or not any(i is item for i in _bot.failed_jobs):
+            return stale
+        meta = copy.deepcopy(item.get("queue_meta") or {})
+        for key in ("retry", "skip", "retry_crf", "target_size", "target_size_bytes"):
+            meta.pop(key, None)
+        if action == "c":
+            crf = meta.get("crf")
+            ceiling = 63 if "av1" in str(meta.get("retry_codec")) else 51
+            if type(crf) not in (int, float) or not 0 <= crf <= ceiling - 2:
+                return "No usable CRF. Choose Remux or Railway."
+            meta["retry_crf"] = crf + 2
+        elif action == "m":
+            meta["skip"] = "copy"
+        elif action == "p":
+            meta["preset"] = "hevc720_railway"
+        else:
+            return stale
+        _bot.queue_meta[qid] = meta
+        _insert_queue_item_with_priority(queue, qid, copy.deepcopy(entry), meta.get("priority", 1), _bot.queue_meta)
+        _bot.failed_jobs.remove(item)
+        _retry_tokens.pop(token)
+        sync_active_queue_uids()
+        bump_queue_version()
+    await save2db()
+    persist_failed_jobs()
+    return "Retry queued."
+
+
+@wrap_callback_handler
+async def retry_job_callback(client, query):
+    result = await retry_job(*extract_callback_identity(query))
+    await safe_callback_answer(query, result, show_alert=True)
+
+
 @wrap_callback_handler
 async def stall_watchdog_callback(client, query):
     """Handle `stl_r_`, `stl_s_`, `stl_w_` stalled-encode watchdog actions."""
@@ -1210,6 +1312,8 @@ def _resolve_callback_handler(data: str):
         return tracks_picker_callback
     if data.startswith("dsk_"):
         return disk_tools_callback
+    if data.startswith("rjob_"):
+        return retry_job_callback
     if data.startswith("fail_"):
         return failed_jobs_callback
     if data.startswith("pre_"):
@@ -1305,6 +1409,7 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(estimator_callback, filters=regex(r"^crfe_")), group=0)
     client.add_handler(CallbackQueryHandler(tracks_picker_callback, filters=regex(r"^trk_")), group=0)
     client.add_handler(CallbackQueryHandler(disk_tools_callback, filters=regex(r"^dsk_")), group=0)
+    client.add_handler(CallbackQueryHandler(retry_job_callback, filters=regex(r"^rjob_")), group=0)
     client.add_handler(CallbackQueryHandler(failed_jobs_callback, filters=regex(r"^fail_")), group=0)
     client.add_handler(CallbackQueryHandler(preset_tools_callback, filters=regex(r"^pre_")), group=0)
     client.add_handler(CallbackQueryHandler(stall_watchdog_callback, filters=regex(r"^stl_")), group=0)

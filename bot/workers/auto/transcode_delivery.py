@@ -89,6 +89,7 @@ async def _build_effective_job_caption(
     preset_name: str | None,
     nani: str,
     smart_remuxed: bool,
+    decisions=None,
     return_out_profile: bool = False,
 ) -> tuple[Any, ...]:
     """Build upload caption via `/capfmt` template when configured, else legacy `custcap()`."""
@@ -146,6 +147,7 @@ async def _build_effective_job_caption(
             mi_link = ""
 
     cap_ctx = build_caption_context(
+        decisions=decisions, remuxed=smart_remuxed,
         filename=name,
         output_filename=fname,
         title=title,

@@ -285,6 +285,12 @@ async def record_encode_history(
             ts=now_ts,
         )
 
+        from bot.utils.smart_ops import check_speed, outcome, speed
+
+        outcome(False)
+        if getattr(_bot, "anomaly_alerts_enabled", False):
+            check_speed(speed(hist["records"][-1]), hist["records"][:-1])
+
         # Update per-codec/preset/resolution EWMA real-time-factor (encode_s / media_s)
         if m_s > 5.0 and dur_s > 0.5 and not remuxed:
             sample_rtf = max(0.01, min(50.0, dur_s / m_s))

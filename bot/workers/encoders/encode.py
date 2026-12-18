@@ -1206,6 +1206,31 @@ def _find_ffmpeg_token_index(tokens: list[str]) -> int | None:
     return None
 
 
+def build_oom_hevc_command(cmd):
+    """Translate a single SVT output while retaining stream maps and filters."""
+    if isinstance(cmd, str) and _has_unquoted_shell_ops(cmd):
+        return None
+    argv = _cmd_tokens(cmd)
+    codecs = [i for i, v in enumerate(argv[:-1]) if v in ("-c:v", "-codec:v", "-vcodec")]
+    if len(codecs) != 1 or argv[codecs[0]+1] != "libsvtav1" or _find_ffmpeg_token_index(argv) is None:
+        return None
+    result = []
+    skip = {"-svtav1-params", "-preset", "-crf", "-pix_fmt", "-profile:v", "-tier", "-level:v",
+            "-qp", "-b:v", "-tile_columns", "-tile_rows", "-la_depth", "-sc_detection", "-hielevel"}
+    i = 0
+    while i < len(argv):
+        if i == codecs[0]:
+            result.extend(["-c:v", "libx265", "-preset", "fast", "-crf", "28", "-pix_fmt",
+                           "yuv420p10le", "-x265-params", "pools=2:frame-threads=1:rc-lookahead=12"])
+            i += 2
+        elif argv[i] in skip:
+            i += 2
+        else:
+            result.append(argv[i])
+            i += 1
+    return shlex.join(result) if isinstance(cmd, str) else result
+
+
 def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     """Rewrite an FFmpeg command to cap threads/lookahead/pools for OOM recovery."""
     if not cmd:
@@ -1289,6 +1314,21 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
         inject.extend(["-threads", "2"])
     if not seen_filter_threads:
         inject.extend(["-filter_threads", "1", "-filter_complex_threads", "1"])
+    if target_vcodec == "libsvtav1":
+        positions = [j for j, arg in enumerate(rewritten[:-1]) if arg == "-svtav1-params"]
+        if not positions:
+            inject.extend(["-svtav1-params", "lp=1:lookahead=8"])
+        for j in positions:
+            parts = rewritten[j + 1].split(":")
+            keep = []
+            lookahead = 8
+            for part in parts:
+                k, _, v = part.partition("=")
+                if k.lower() == "lookahead" and v.isdecimal():
+                    lookahead = min(lookahead, int(v))
+                elif part and k.lower() not in ("lp", "lookahead"):
+                    keep.append(part)
+            rewritten[j + 1] = ":".join([*keep, "lp=1", f"lookahead={lookahead}"])
     if "x265" in target_vcodec and not has_x265_params:
         inject.extend(["-x265-params", "pools=1:frame-threads=1:rc-lookahead=10"])
 
@@ -1300,6 +1340,8 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
         return cmd, False, ""
 
     note = "threads=2, filter_threads=1"
+    if target_vcodec == "libsvtav1":
+        note += ", SVT-AV1 lp=1 lookahead<=8"
     if is_list:
         return rewritten, True, note
     return " ".join(shlex.quote(t) for t in rewritten), True, note
@@ -2931,6 +2973,9 @@ class Encoder:
 
                 await asyncio.sleep(current_interval)
                 tick_count += 1
+                if getattr(_bot, "anomaly_alerts_enabled", False) and processed_s > 0:
+                    from bot.utils.smart_ops import check_speed
+                    check_speed(state.speed_str, (_bot.encode_history or {}).get("records", []))
 
                 if self.is_cancelled or (self.process and self.process.returncode is not None):
                     break

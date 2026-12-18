@@ -262,6 +262,7 @@ def _get_latest_caption_preview_context() -> tuple[dict[str, str], str]:
             output_bytes=int(rec.get("output_bytes") or 0),
             encode_seconds=float(rec.get("encode_seconds") or 0.0),
             preset=str(rec.get("preset") or ""),
+            decisions=rec, remuxed=bool(rec.get("remuxed")),
         )
         return ctx, "latest history record"
 

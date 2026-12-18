@@ -5,6 +5,7 @@ import re
 from types import MappingProxyType
 
 TOGGLES = [
+    "oom_codec_fallback", "anomaly_alerts_enabled",
     "smart_fps_cap",
     "auto_rotation_fix",
     "preserve_color_tags",
@@ -32,11 +33,13 @@ ENUMS = {
     "queue_dedup_scope": ("both", "queue_only", "history_only"),
 }
 MAINTENANCE = (
+    "oom_codec_fallback", "prefetch_max_ram_pct", "anomaly_alerts_enabled",
     "auto_backup_enabled",
     "auto_backup_interval_hours",
     "orphan_cleanup_interval_hours",
 )
 LIMITS = {
+    "prefetch_max_ram_pct": (80, 50, 95),
     "auto_backup_interval_hours": (24, 6, 168),
     "orphan_cleanup_interval_hours": (6, 0, 72),
     "visual_diff_frames": (3, 2, 4),
@@ -91,6 +94,8 @@ def validate(key, value):
         return validate_overrides(
             json.loads(value) if isinstance(value, str) else value
         )
+    if key == "prefetch_max_ram_pct" and raw == "0":
+        return 0
     if key in LIMITS:
         default, lo, hi = LIMITS[key]
         n = type(default)(raw)
@@ -141,6 +146,7 @@ PROFILES = {
     },
 }
 CYCLES = {
+    "prefetch_max_ram_pct": (0, *range(50, 96, 5)),
     "auto_backup_interval_hours": (6, 12, 24, 48, 72, 168),
     "orphan_cleanup_interval_hours": (0, 3, 6, 12, 24, 72),
     **ENUMS,

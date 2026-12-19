@@ -425,3 +425,35 @@ async def test_qundo_atomic_failure(monkeypatch, jobs, failure):
     verify()
     assert queue_query.peek_queue_undo_snapshot() is snap
     assert QID not in _bot.queue and QID not in _bot.queue_meta and QID not in _bot.batch_queue
+
+
+@pytest.mark.parametrize("operation", ["rename", "mux", "ffmpeg", "filter", "autoname", "permit", "unpermit"])
+async def test_owner_config_rollback(monkeypatch, tmp_path, operation, failure):
+    from bot.workers.handlers import stuff
+
+    path = tmp_path / "config.txt"
+    path.write_bytes(b"original\r\n")
+    for attr in ("ffmpeg_file", "mux_file", "filter_file", "rename_file"):
+        monkeypatch.setattr(manage, attr, str(path))
+    monkeypatch.setattr(_bot, "custom_rename", "original")
+    original = ["2222"] if operation == "unpermit" else []
+    monkeypatch.setattr(_bot, "temp_users", original.copy())
+    monkeypatch.setattr(manage, "reply_message", AsyncMock())
+    monkeypatch.setattr(manage, "logger", AsyncMock())
+    module = stuff if operation.endswith("permit") else manage
+    verify = failed_save(monkeypatch, module, "save2db2", failure, queued=False)
+    event = NS(sender_id=OWNER, reply=AsyncMock(), is_reply=False)
+    handler, arg = {
+        "rename": (manage.custom_rename, "changed"),
+        "mux": (manage.set_mux_args, "-map 0"),
+        "ffmpeg": (manage.reffmpeg, ""),
+        "filter": (manage.rmfilter, ""),
+        "autoname": (manage.auto_rename, "before|after"),
+        "permit": (stuff.temp_auth, "2222"),
+        "unpermit": (stuff.temp_unauth, "2222"),
+    }[operation]
+    await attempt(handler(event, arg, None), failure)
+    verify()
+    assert _bot.custom_rename == "original"
+    assert _bot.temp_users == original
+    assert path.read_bytes() == b"original\r\n"

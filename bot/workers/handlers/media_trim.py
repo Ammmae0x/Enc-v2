@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+import asyncio
 from typing import Any
 
-from bot import _LoopBoundLock
-
-_crf_lock = _LoopBoundLock()
+from bot import config_lock
+from bot.utils.preset_utils import persist_override
 
 
 def _get_active_ffmpeg_template() -> str:
@@ -353,24 +352,10 @@ async def apply_crftest_callback(client, query):
     if crf_val < 0 or crf_val > 51:
         return await facade.safe_callback_answer(query, "CRF out of range (0-51).", show_alert=True)
 
-    async with _crf_lock:
-        path = Path(facade.ffmpeg_file)
-        previous = path.read_bytes() if path.exists() else None
-        updated = facade.build_crf_updated_template(facade._get_active_ffmpeg_template(), crf_val)
-        facade.atomic_write_text(facade.ffmpeg_file, updated + "\n")
-        saved = False
-        try:
-            saved = await facade.save2db2(updated, "ffmpeg") is not False
-        except Exception:
-            saved = False
-        finally:
-            if not saved:
-                if previous is None:
-                    path.unlink(missing_ok=True)
-                else:
-                    from bot.utils.bot_utils import atomic_write_bytes
-
-                    atomic_write_bytes(facade.ffmpeg_file, previous)
+    async with config_lock:
+        template = await asyncio.to_thread(facade._get_active_ffmpeg_template)
+        updated = facade.build_crf_updated_template(template, crf_val)
+        saved = await persist_override(facade.ffmpeg_file, updated, "ffmpeg", facade.save2db2)
         if saved and not facade.ejob.busy:
             facade.ejob.reset()
 

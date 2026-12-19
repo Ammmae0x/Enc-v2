@@ -276,11 +276,11 @@ async def save2db_queue_and_batches(retries=3) -> bool:
         return True
 
 
-async def save2db2(data: dict | str | None = False, db: str = None) -> bool:
+async def save2db2(data: dict | str | None = False, db: str = None, *, users=None) -> bool:
     store = "t_users" if data is False else str(db or "default")
     # Snapshot mutable stores BEFORE acquiring _get_db_write_lock(store) to avoid AB-BA deadlocks.
     if data is False:
-        pending_data = list(_bot.temp_users)
+        pending_data = list(_bot.temp_users if users is None else users)
     elif db == "rss":
         if getattr(rss_dict_lock, "owned_by_current_task", lambda: False)():
             if data is _bot.rss_dict or not isinstance(data, dict):

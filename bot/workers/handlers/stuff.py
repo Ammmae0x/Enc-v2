@@ -5,14 +5,12 @@ from typing import Any
 
 import psutil
 
-from bot import asyncio, botStartTime, dt, pyro, tele, version_file
+from bot import asyncio, botStartTime, config_lock, dt, pyro, tele, version_file
 from bot.config import _bot, conf
 from bot.fun.emojis import enmoji
 from bot.utils.bot_commands import specs_for_category
 from bot.utils.bot_utils import (
-    add_temp_user,
     get_readable_file_size,
-    rm_temp_user,
     sync_to_async,
 )
 from bot.utils.bot_utils import time_formatter as tf
@@ -356,6 +354,24 @@ async def beck(event):
     )
 
 
+async def _change_permission(uid, grant):
+    async with config_lock:
+        users = list(_bot.temp_users)
+        if (uid in users) == grant:
+            return True
+        if grant:
+            users.append(uid)
+        else:
+            users.remove(uid)
+        try:
+            if await save2db2(users=users) is False:
+                return False
+        except Exception:
+            return False
+        _bot.temp_users[:] = users
+        return True
+
+
 async def temp_unauth(event, args, client):
     """
     Un-authorise a user or chat
@@ -394,8 +410,8 @@ async def temp_unauth(event, args, client):
         new_user = new_user.first_name
     except Exception:
         new_user = new_id
-    rm_temp_user(str(new_id))
-    await save2db2()
+    if not await _change_permission(str(new_id), False):
+        return await event.reply("Failed to persist permissions.")
     return await event.reply(
         f"Removed `{new_user}` from temporarily allowed users {enmoji()}"
     )
@@ -438,8 +454,8 @@ async def temp_auth(event, args, client):
         new_user = new_user.first_name
     except Exception:
         new_user = new_id
-    add_temp_user(str(new_id))
-    await save2db2()
+    if not await _change_permission(str(new_id), True):
+        return await event.reply("Failed to persist permissions.")
     return await event.reply(
         f"Added `{new_user}` to temporarily allowed users {enmoji()}"
     )

@@ -8,7 +8,9 @@ import uuid
 
 from feedparser import parse as feedparse
 
+from bot.utils.preset_utils import persist_override
 from bot import (
+    config_lock,
     LOGS,
     caption_file,
     dl_pause,
@@ -299,22 +301,22 @@ async def auto_rename(event, args, client):
     try:
         if "|" not in args:
             return await event.reply(fail_msg)
-        r_file = ""
-        if file_exists(rename_file):
-            r_file = (safe_read_text(rename_file, "", strip=True) or "").rstrip("\n")
-        rslt = args.split("|", 1)
-        existing_lines = [ln for ln in r_file.split("\n") if ln.strip()] if r_file else []
-        for __check in existing_lines:
-            if __check.split("|")[0].casefold() == rslt[0].casefold():
-                return await event.reply(
-                    "__Already added.__\n" "To edit, remove and add again."
-                )
-        os.makedirs(os.path.dirname(rename_file) or ".", exist_ok=True)
-        new_content = (r_file + "\n" + str(args)) if r_file else str(args)
-        atomic_write_text(rename_file, new_content)
-        n_no = len(existing_lines)
-        r_file = new_content.strip()
-        await save2db2(r_file, "autoname")
+        async with config_lock:
+            r_file = ""
+            if await asyncio.to_thread(file_exists, rename_file):
+                r_file = (await asyncio.to_thread(safe_read_text, rename_file, "", strip=True) or "").rstrip("\n")
+            rslt = args.split("|", 1)
+            existing_lines = [ln for ln in r_file.split("\n") if ln.strip()] if r_file else []
+            for __check in existing_lines:
+                if __check.split("|")[0].casefold() == rslt[0].casefold():
+                    return await event.reply(
+                        "__Already added.__\n" "To edit, remove and add again."
+                    )
+            new_content = (r_file + "\n" + str(args)) if r_file else str(args)
+            n_no = len(existing_lines)
+            r_file = new_content.strip()
+            if not await persist_override(rename_file, r_file, "autoname", save2db2):
+                return await event.reply("Failed to persist configuration.")
         await event.reply(
             f"**NO:** `{n_no}`\n\n"
             f"**Check for: **`{rslt[0]}`\n"
@@ -372,30 +374,31 @@ async def del_auto_rename(event, args, client):
         if "|" not in args:
             if not args.isdigit():
                 return await event.reply(fail_msg)
-        if not file_exists(rename_file):
-            return await event.reply("__No name filters found.__")
-        r_file = safe_read_text(rename_file, "", strip=True) or ""
-        if not r_file:
-            return await event.reply("__No name filters found.__")
-        if args.isdigit():
-            dat = r_file.split("\n")
-            if ((args := int(args)) + 1) > len(dat):
-                return await event.reply(
-                    "__Not found check /vname and pass appropriate number__"
-                )
-            rslt = dat[args].split("|", 1)
-            dat.pop(args)
-            r_file = list_to_str(dat, "\n")
-        else:
-            dat = r_file.split("\n")
-            if args not in dat:
-                return await event.reply("__Not found check with__ /vname")
-            dat.remove(args)
-            r_file = list_to_str(dat, "\n")
-            rslt = args.split("|", 1)
+        async with config_lock:
+            if not await asyncio.to_thread(file_exists, rename_file):
+                return await event.reply("__No name filters found.__")
+            r_file = await asyncio.to_thread(safe_read_text, rename_file, "", strip=True) or ""
+            if not r_file:
+                return await event.reply("__No name filters found.__")
+            if args.isdigit():
+                dat = r_file.split("\n")
+                if ((args := int(args)) + 1) > len(dat):
+                    return await event.reply(
+                        "__Not found check /vname and pass appropriate number__"
+                    )
+                rslt = dat[args].split("|", 1)
+                dat.pop(args)
+                r_file = list_to_str(dat, "\n")
+            else:
+                dat = r_file.split("\n")
+                if args not in dat:
+                    return await event.reply("__Not found check with__ /vname")
+                dat.remove(args)
+                r_file = list_to_str(dat, "\n")
+                rslt = args.split("|", 1)
 
-        atomic_write_text(rename_file, str(r_file))
-        await save2db2(r_file, "autoname")
+            if not await persist_override(rename_file, r_file, "autoname", save2db2):
+                return await event.reply("Failed to persist configuration.")
         lhs = rslt[0] if len(rslt) >= 1 else ""
         rhs = rslt[1] if len(rslt) >= 2 else ""
         return await event.reply(
@@ -447,8 +450,9 @@ async def filter(event, args, client):
         t = arg.tf or "auto"
         c = arg.tc or "auto"
         temp = string_escape(arg.f) or f"{f}\n{t}\n{c}"
-        atomic_write_text(filter_file, temp)
-        await save2db2(temp, "filter")
+        async with config_lock:
+            if not await persist_override(filter_file, temp, "filter", save2db2):
+                return await event.reply("Failed to persist configuration.")
         await event.reply("**Changed filters Successfully!**.")
         await asyncio.sleep(2)
         await vfilter(event, args, client)
@@ -488,11 +492,12 @@ async def rmfilter(event, args, client):
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
     try:
-        if not file_exists(filter_file):
-            await event.reply("❌ No Filters Found To Delete")
-            return
-        s_remove(filter_file)
-        await save2db2(None, "filter")
+        async with config_lock:
+            if not await asyncio.to_thread(file_exists, filter_file):
+                await event.reply("❌ No Filters Found To Delete")
+                return
+            if not await persist_override(filter_file, None, "filter", save2db2):
+                return await event.reply("Failed to persist configuration.")
         await event.reply("`Filters Deleted!`")
     except Exception as _exc:
         await logger(_exc)

@@ -284,6 +284,36 @@ def get_active_ffmpeg_command() -> str:
     return str(getattr(conf, "FFMPEG", "") or "").strip()
 
 
+async def persist_override(path, value, store, save):
+    """Caller holds config_lock across reading, editing and committing the override."""
+    target = Path(path)
+    try:
+        previous = await asyncio.to_thread(target.read_bytes)
+    except FileNotFoundError:
+        previous = None
+
+    def write():
+        if value is None:
+            return target.unlink(missing_ok=True)
+        suffix = "" if store in ("filter", "autoname") else "\n"
+        return atomic_write_text(path, str(value) + suffix)
+
+    writer = asyncio.create_task(asyncio.to_thread(write))
+    try:
+        if await asyncio.shield(writer) is False or await save(value, store) is False:
+            raise RuntimeError("Override persistence failed")
+    except (Exception, asyncio.CancelledError) as exc:
+        await asyncio.gather(writer, return_exceptions=True)
+        if previous is None:
+            await asyncio.to_thread(target.unlink, missing_ok=True)
+        else:
+            await asyncio.to_thread(atomic_write_bytes, path, previous)
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+        return False
+    return True
+
+
 async def activate_preset(name: Any, path: str | None = None) -> dict[str, Any]:
     """Activate preset `name` into `ffmpeg.txt` + persistent DB."""
     from bot.utils.bot_utils import encode_job as ejob
@@ -293,22 +323,8 @@ async def activate_preset(name: Any, path: str | None = None) -> dict[str, Any]:
         entry = await asyncio.to_thread(get_preset, name, path=path)
         if entry is None:
             raise KeyError(f"Preset {name!r} not found.")
-        target = Path(ffmpeg_file)
-        try:
-            previous = await asyncio.to_thread(target.read_bytes)
-        except FileNotFoundError:
-            previous = None
-        writer = asyncio.create_task(asyncio.to_thread(atomic_write_text, ffmpeg_file, entry["command"] + "\n"))
-        try:
-            if await asyncio.shield(writer) is False or await save2db2(entry["command"], "ffmpeg") is False:
-                raise RuntimeError("Failed to persist active preset")
-        except BaseException:
-            await asyncio.gather(writer, return_exceptions=True)
-            if previous is None:
-                await asyncio.to_thread(target.unlink, missing_ok=True)
-            else:
-                await asyncio.to_thread(atomic_write_bytes, ffmpeg_file, previous)
-            raise
+        if not await persist_override(ffmpeg_file, entry["command"], "ffmpeg", save2db2):
+            raise RuntimeError("Failed to persist active preset")
         if not ejob.busy:
             ejob.reset()
         return entry

@@ -2,6 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
+
+from bot import config_lock
+from bot.utils.preset_utils import persist_override
+
+
+async def _set_rename(facade, value):
+    async with config_lock:
+        try:
+            if await facade.save2db2(value, "cus_rename") is False:
+                return False
+        except Exception:
+            return False
+        facade._bot.custom_rename = value
+        return True
+
+
+async def _override(facade, path, value, store):
+    async with config_lock:
+        return await persist_override(path, value, store, facade.save2db2)
+
+
 
 async def custom_rename(event, args, client):
     """
@@ -42,17 +64,17 @@ async def custom_rename(event, args, client):
     if arg.d:
         if not facade._bot.custom_rename:
             return await event.reply(state)
-        facade._bot.custom_rename = None
-        await facade.save2db2(None, "cus_rename")
+        if not await _set_rename(facade, None):
+            return await event.reply("Failed to persist custom rename.")
         return await event.reply("Custom rename format deleted.")
     if arg.r:
         if not facade.conf.CUSTOM_RENAME:
             return await event.reply("Custom rename format not added in env.")
-        facade._bot.custom_rename = facade.conf.CUSTOM_RENAME.strip()
-        await facade.save2db2(facade._bot.custom_rename, "cus_rename")
+        if not await _set_rename(facade, facade.conf.CUSTOM_RENAME.strip()):
+            return await event.reply("Failed to persist custom rename.")
         return await event.reply("Custom rename format has been reset to value in env.")
-    facade._bot.custom_rename = args
-    await facade.save2db2(args, "cus_rename")
+    if not await _set_rename(facade, args):
+        return await event.reply("Failed to persist custom rename.")
     return await event.reply("**Custom rename format has been changed.**")
 
 async def set_mux_args(event, args, client):
@@ -74,17 +96,17 @@ async def set_mux_args(event, args, client):
     try:
         if args.casefold() == "reset":
             if not facade.conf.MUX_ARGS:
-                if facade.file_exists(facade.mux_file):
-                    facade.s_remove(facade.mux_file)
-                    await facade.save2db2(None, "mux_args")
+                if await asyncio.to_thread(facade.file_exists, facade.mux_file):
+                    if not await _override(facade, facade.mux_file, None, "mux_args"):
+                        return await event.reply("Failed to persist parameters.")
                     return await event.reply("**Successfully unset mux_args**")
                 else:
                     return await event.reply(
                         f"**Muxing argument was not set; Therefore cannot {args}!**"
                     )
             args = facade.conf.MUX_ARGS
-        facade.atomic_write_text(facade.mux_file, str(args) + "\n")
-        await facade.save2db2(args, "mux_args")
+        if not await _override(facade, facade.mux_file, args, "mux_args"):
+            return await event.reply("Failed to persist parameters.")
         await facade.reply_message(
             event,
             f"<b>⚙️ Updated <code>mux_args</code></b>\n<pre><code>{facade.html_escape(args)}</code></pre>",
@@ -104,7 +126,7 @@ async def get_mux_args(event, args, client):
 
     if not facade.user_is_owner(event.sender_id):
         return await facade.try_delete(event)
-    if not facade.file_exists(facade.mux_file):
+    if not await asyncio.to_thread(facade.file_exists, facade.mux_file):
         return await facade.avoid_flood(event.reply, "__mux_args not set.__")
     m = (facade.safe_read_text(facade.mux_file, "") or "").rstrip("\n").rstrip()
     if not m:
@@ -187,9 +209,8 @@ async def change(event, args, client):
                     parse_mode="html",
                 )
 
-        facade.atomic_write_text(file, str(args) + "\n")
-
-        await facade.save2db2(args, db)
+        if not await _override(facade, file, args, db):
+            return await event.reply("Failed to persist parameters.")
         facade.ejob.reset() if s else None
         busy_note = (
             "\n<i>(Active multi-pass job keeps its snapshotted config until completion.)</i>"
@@ -272,9 +293,8 @@ async def reffmpeg(event, args, client):
     try:
         if args and (args := args[:2]) in ("-2", "-3", "-4"):
             return await facade.reffmpeg2(event, args, client)
-        facade.atomic_write_text(facade.ffmpeg_file, str(facade.conf.FFMPEG) + "\n")
-
-        await facade.save2db2(facade.conf.FFMPEG, "ffmpeg")
+        if not await _override(facade, facade.ffmpeg_file, facade.conf.FFMPEG, "ffmpeg"):
+            return await event.reply("Failed to persist parameters.")
         await facade.reply_message(
             event,
             f"<b>♻️ Reset <code>ffmpeg</code> Parameters</b>\n"
@@ -296,40 +316,40 @@ async def reffmpeg2(event, args, client):
         s = args[1:]
         reset_cmd = None
         if "-2" in args:
-            if not facade.conf.FFMPEG2 and not facade.file_exists(facade.ffmpeg_file2):
+            if not facade.conf.FFMPEG2 and not await asyncio.to_thread(facade.file_exists, facade.ffmpeg_file2):
                 res = f"<b>ℹ️ FFMPEG{facade.html_escape(s)}</b> not set in <code>.env</code> or bot."
-            elif facade.file_exists(facade.ffmpeg_file2):
-                facade.s_remove(facade.ffmpeg_file2)
-                await facade.save2db2(None, f"ffmpeg{s}")
+            elif await asyncio.to_thread(facade.file_exists, facade.ffmpeg_file2):
+                if not await _override(facade, facade.ffmpeg_file2, None, f"ffmpeg{s}"):
+                    return await event.reply("Failed to persist parameters.")
                 res = f"<b>🗑 Deleted <code>FFMPEG{facade.html_escape(s)}</code> params.</b>\nRun again to reset to the value in <code>.env</code>."
             else:
                 reset_cmd = str(facade.conf.FFMPEG2)
-                facade.atomic_write_text(facade.ffmpeg_file2, reset_cmd + "\n")
-                await facade.save2db2(facade.conf.FFMPEG2, f"ffmpeg{s}")
+                if not await _override(facade, facade.ffmpeg_file2, facade.conf.FFMPEG2, f"ffmpeg{s}"):
+                    return await event.reply("Failed to persist parameters.")
                 res = f"<b>♻️ Reset <code>ffmpeg{facade.html_escape(s)}</code> Parameters</b>\n<pre><code>{facade.html_escape(reset_cmd)}</code></pre>"
         elif "-3" in args:
-            if not facade.conf.FFMPEG3 and not facade.file_exists(facade.ffmpeg_file3):
+            if not facade.conf.FFMPEG3 and not await asyncio.to_thread(facade.file_exists, facade.ffmpeg_file3):
                 res = f"<b>ℹ️ FFMPEG{facade.html_escape(s)}</b> not set in <code>.env</code> or bot."
-            elif facade.file_exists(facade.ffmpeg_file3):
-                facade.s_remove(facade.ffmpeg_file3)
-                await facade.save2db2(None, f"ffmpeg{s}")
+            elif await asyncio.to_thread(facade.file_exists, facade.ffmpeg_file3):
+                if not await _override(facade, facade.ffmpeg_file3, None, f"ffmpeg{s}"):
+                    return await event.reply("Failed to persist parameters.")
                 res = f"<b>🗑 Deleted <code>FFMPEG{facade.html_escape(s)}</code> params.</b>\nRun again to reset to the value in <code>.env</code>."
             else:
                 reset_cmd = str(facade.conf.FFMPEG3)
-                facade.atomic_write_text(facade.ffmpeg_file3, reset_cmd + "\n")
-                await facade.save2db2(facade.conf.FFMPEG3, f"ffmpeg{s}")
+                if not await _override(facade, facade.ffmpeg_file3, facade.conf.FFMPEG3, f"ffmpeg{s}"):
+                    return await event.reply("Failed to persist parameters.")
                 res = f"<b>♻️ Reset <code>ffmpeg{facade.html_escape(s)}</code> Parameters</b>\n<pre><code>{facade.html_escape(reset_cmd)}</code></pre>"
         elif "-4" in args:
-            if not facade.conf.FFMPEG4 and not facade.file_exists(facade.ffmpeg_file4):
+            if not facade.conf.FFMPEG4 and not await asyncio.to_thread(facade.file_exists, facade.ffmpeg_file4):
                 res = f"<b>ℹ️ FFMPEG{facade.html_escape(s)}</b> not set in <code>.env</code> or bot."
-            elif facade.file_exists(facade.ffmpeg_file4):
-                facade.s_remove(facade.ffmpeg_file4)
-                await facade.save2db2(None, f"ffmpeg{s}")
+            elif await asyncio.to_thread(facade.file_exists, facade.ffmpeg_file4):
+                if not await _override(facade, facade.ffmpeg_file4, None, f"ffmpeg{s}"):
+                    return await event.reply("Failed to persist parameters.")
                 res = f"<b>🗑 Deleted <code>FFMPEG{facade.html_escape(s)}</code> params.</b>\nRun again to reset to the value in <code>.env</code>."
             else:
                 reset_cmd = str(facade.conf.FFMPEG4)
-                facade.atomic_write_text(facade.ffmpeg_file4, reset_cmd + "\n")
-                await facade.save2db2(facade.conf.FFMPEG4, f"ffmpeg{s}")
+                if not await _override(facade, facade.ffmpeg_file4, facade.conf.FFMPEG4, f"ffmpeg{s}"):
+                    return await event.reply("Failed to persist parameters.")
                 res = f"<b>♻️ Reset <code>ffmpeg{facade.html_escape(s)}</code> Parameters</b>\n<pre><code>{facade.html_escape(reset_cmd)}</code></pre>"
         else:
             return

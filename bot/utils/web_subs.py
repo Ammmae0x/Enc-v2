@@ -51,7 +51,12 @@ def inject(cmd, meta):
     tokens[index:index] = ["-i", path]
     mapping = [] if "-map" in tokens else ["-map", "0"]
     mapping.extend(["-map", f"{count}:s:0"])
-    if tokens[-1].lower().endswith((".mp4", ".mov", ".m4v")):
+    output = len(tokens) - 1
+    while output >= 0 and tokens[output] in ("-y", "-n", "-nostdin", "-hide_banner"):
+        output -= 1
+    if output < index + 2:
+        raise ValueError("Missing subtitle output")
+    if tokens[output].lower().endswith((".mp4", ".mov", ".m4v")):
         mapping.extend(["-c:s", "mov_text"])
-    tokens[-1:-1] = mapping
+    tokens[output:output] = mapping
     return (shlex.join(tokens) if isinstance(cmd, str) else tokens), None

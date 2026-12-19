@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import posixpath
+import re
 import secrets
 import shlex
 import socket
@@ -729,8 +730,16 @@ async def enqueue_torrent(filename, data):
         return {"ok": True, "id": api.identity(key), "revision": _bot.queue_version}
 
 
-def _has_binary_controls(text):
-    return any(ord(ch) < 32 and ch not in "\r\n\t" for ch in text)
+def _valid_subtitle(data, ext):
+    text = data.decode("utf-8-sig").strip()
+    if not text or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", text):
+        return False
+    if ext in (".ass", ".ssa"):
+        return bool(re.search(r"(?im)^\[Script Info\][ \t]*\r?$", text))
+    if ext == ".vtt":
+        return bool(re.match(r"WEBVTT(?:\s|$)", text))
+    timestamp = r"\d{1,3}:[0-5]\d:[0-5]\d[,.]\d{1,3}"
+    return bool(re.search(rf"(?m)^[ \t]*{timestamp}[ \t]*-->[ \t]*{timestamp}", text))
 
 
 async def attach_subtitle(fields, ext, data):
@@ -744,8 +753,7 @@ async def attach_subtitle(fields, ext, data):
     mode = fields.get("mode", "softsub")
     if mode not in ("softsub", "hardsub"):
         raise web.HTTPBadRequest()
-    text = await asyncio.to_thread(data.decode, "utf-8-sig")
-    if not text.strip() or await asyncio.to_thread(_has_binary_controls, text):
+    if not await asyncio.to_thread(_valid_subtitle, data, ext):
         raise web.HTTPBadRequest()
     path = f"{web_subs.ROOT}/{uuid.uuid4().hex}{ext}"
     async with queue_lock:

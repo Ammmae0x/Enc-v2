@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import os
+import re
 import time
 from collections import OrderedDict
 from contextlib import aclosing, suppress
@@ -46,7 +47,7 @@ def byte_range(request, size):
             headers={"Content-Range": f"bytes */{size}"}
         ) from None
     start, stop, _ = span.indices(size)
-    if start >= stop or request.headers["Range"].endswith("=-0"):
+    if start >= stop or re.fullmatch(r"bytes=-0+", request.headers["Range"]):
         raise web.HTTPRequestRangeNotSatisfiable(
             headers={"Content-Range": f"bytes */{size}"}
         )
@@ -77,8 +78,11 @@ async def telegram(request):
         except Exception as exc:
             raise web.HTTPBadGateway() from exc
         item = getattr(msg, "video", None) or getattr(msg, "document", None)
-        if not item or not item.file_size:
+        if not item or item.file_size is None:
             raise web.HTTPNotFound()
+        if item.file_size == 0 and not thumb:
+            byte_range(request, 0)
+            return web.Response(body=b"", headers={"Accept-Ranges": "bytes"})
         if thumb:
             candidates = (
                 getattr(item, "thumbs", None)
@@ -177,7 +181,7 @@ async def frame(path, seconds):
         "-frames:v",
         "1",
         "-vf",
-        "scale='min(720,iw)':-2",
+        "scale='min(720,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease",
         "-q:v",
         "4",
         "-threads",
@@ -191,10 +195,20 @@ async def frame(path, seconds):
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
-        data, _ = await asyncio.wait_for(proc.communicate(), 5)
-    except (TimeoutError, asyncio.CancelledError) as exc:
+        async with asyncio.timeout(5):
+            try:
+                await proc.stdout.readexactly(262145)
+            except asyncio.IncompleteReadError as eof:
+                data = eof.partial
+            else:
+                raise web.HTTPNotFound()
+            await proc.wait()
+    except (TimeoutError, asyncio.CancelledError, web.HTTPNotFound) as exc:
         with suppress(ProcessLookupError):
             proc.kill()
+        # Drain the pipe after killing to unblock the subprocess transport.
+        while await proc.stdout.read(65536):
+            pass
         await proc.wait()
         if isinstance(exc, TimeoutError):
             raise web.HTTPGatewayTimeout() from None

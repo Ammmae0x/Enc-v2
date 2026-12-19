@@ -185,6 +185,11 @@ def movie(monkeypatch):
     [
         (None, 200, b"0123456789"),
         ("bytes=3-8", 206, b"345678"),
+        ("bytes=0-0", 206, b"0"),
+        ("bytes=-500", 206, b"0123456789"),
+        ("bytes=-00", 416, None),
+        ("bytes=0-1,5-9", 416, None),
+        ("bytes=" + "9" * 150 + "-", 416, None),
         ("bytes=-2", 206, b"89"),
         ("bytes=4-", 206, b"456789"),
         ("bytes=10-", 416, None),
@@ -253,7 +258,8 @@ async def test_frames(client, monkeypatch):
 
 @pytest.mark.parametrize("exc", [TimeoutError, asyncio.CancelledError])
 async def test_frame_cleanup(monkeypatch, exc):
-    proc = NS(communicate=AsyncMock(side_effect=exc), kill=Mock(), wait=AsyncMock())
+    stream = NS(readexactly=AsyncMock(side_effect=exc), read=AsyncMock(return_value=b""))
+    proc = NS(stdout=stream, kill=Mock(), wait=AsyncMock())
     spawn = AsyncMock(return_value=proc)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     with pytest.raises(web.HTTPGatewayTimeout if exc == TimeoutError else exc):
@@ -338,6 +344,8 @@ async def test_queue_rollback(monkeypatch, tmp_path, queued, operation, failure)
         ("file.ass", b"[Script Info]", 200),
         ("clip.torrent", b"d4:infod4:name4:clipee", 200),
         ("x.torrent", b"fake", 400),
+        ("x.srt", b"plain text", 400),
+        ("x.ass", b"plain text", 400),
         ("x.srt", b"a\0b", 400),
         ("x.vtt", b"\xff", 400),
         ("x.ssa", b"a" * (5242881), 413),
@@ -492,3 +500,28 @@ async def test_saved_comparison(client, monkeypatch):
     assert result["before"].startswith("data:image/jpeg;base64,")
     assert result["before"] != result["after"]
     assert result == await (await client.get("/api/encode/compare?saved=1")).json()
+
+
+async def test_empty_range(client, movie):
+    media.tg_gate.execute.return_value.video.file_size = 0
+    res = await client.get(movie, headers={"Range": "bytes=0-0"})
+    assert res.status == 416 and res.headers["Content-Range"] == "bytes */0"
+
+
+async def test_frame_output_cap(monkeypatch):
+    stream = asyncio.StreamReader()
+    stream.feed_data(b"x" * 262145)
+    proc = NS(stdout=stream, kill=Mock(), wait=AsyncMock(), returncode=None)
+    proc.kill.side_effect = stream.feed_eof
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=proc))
+    with pytest.raises(web.HTTPNotFound):
+        await asyncio.wait_for(media.frame(__file__, 0), 1)
+    proc.kill.assert_called_once()
+    proc.wait.assert_awaited_once()
+
+
+def test_softsub_trailing_overwrite():
+    args = ["ffmpeg", "-i", "input", "-map", "0:v", "out.mp4", "-y"]
+    meta = {"web_subtitle": "temp/web_subs/" + "a" * 32 + ".srt", "subtitle_mode": "softsub"}
+    cmd, _ = web_subs.inject(args, meta)
+    assert cmd[-6:] == ["-map", "1:s:0", "-c:s", "mov_text", "out.mp4", "-y"]

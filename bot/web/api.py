@@ -1,5 +1,6 @@
 """Read-only projections and validated operations shared with Telegram controls."""
 
+import asyncio
 import copy
 import hashlib
 import os
@@ -24,6 +25,7 @@ from bot.utils.preset_utils import load_presets
 from bot.utils.queue_intel import daily_totals
 from bot.utils.queue_utils import bump_queue_version, get_protected_qids
 from bot.utils.telemetry import read_container_memory
+from bot.workers.auto import job_control
 from bot.workers.auto.pipeline import upload_pipeline
 from bot.workers.downloaders.dl_helpers import cancel_prefetch
 from bot.workers.encoders.encode import get_all_active_encoders
@@ -126,7 +128,29 @@ def overview():
             "preset": preset_name,
             "codec": codec,
         }
+        row = stages["encode"]
+        projected = (getattr(state, "total_size", 0) or 0) * 100 / (row["progress"] or 100)
+        row.update(
+            stage="encode", progress_pct=row["progress"], fps=ops._finite_float(getattr(state, "fps", None)),
+            bitrate=getattr(state, "bitrate", None), eta_seconds=row["eta"],
+            elapsed_seconds=round(encoder._get_active_elapsed_seconds()),
+            is_paused=bool(getattr(encoder, "_is_paused", False)),
+            input_mb=round((getattr(encoder, "_input_bytes", 0) or 0) / 1048576, 2) or None,
+            est_output_mb=round(projected / 1048576, 2) if row["progress"] else None,
+        )
         break
+    active = stages["encode"]
+    current = job_control.active
+    if not active and current and current.stage == "download" and current.job.download:
+        transfer = stages["download"] or {}
+        active = dict(transfer, stage="download", filename=current.job.name,
+                      progress_pct=transfer.get("progress"), eta_seconds=transfer.get("eta"),
+                      elapsed_seconds=int(time.time() - (current.job.sdt or time.time())),
+                      speed=transfer.get("speed"),
+                      preset=(_bot.queue_meta.get(current.job.queue_id) or {}).get("preset"),
+                      is_paused=False, fps=None, bitrate=None, input_mb=None, est_output_mb=None)
+    if active:
+        active["id"] = identity(einfo.queue_id)
     disk_pct = round(disk.used * 100.0 / disk.total, 1) if disk.total else 0.0
     active_pre = ops.active_preset_info()
     return {
@@ -151,6 +175,7 @@ def overview():
         "error_ring_count": len(log_utils.get_recent_error_logs(limit=100)),
         "uptime_seconds": round(max(0.0, time.time() - botStartTime), 1),
         "stages": stages,
+        "active_job": active,
     }
 
 
@@ -205,18 +230,18 @@ async def inspect_queue_job(query):
         name = str(entry[0]) if isinstance(entry, (list, tuple)) and entry else "media"
         meta = dict(_bot.queue_meta.get(qid) or {})
 
-    active_pre = ops.active_preset_info()
+    active_pre = await asyncio.to_thread(ops.active_preset_info)
     preset_name = meta.get("preset") or active_pre["name"]
     preset_summary = active_pre["summary"]
     if preset_name:
-        p_entry = preset_utils.get_preset(preset_name)
+        p_entry = await asyncio.to_thread(preset_utils.get_preset, preset_name)
         if p_entry:
             preset_summary = p_entry["summary"]
 
     local_path = None
     try:
-        cand = os_utils.safe_join_under("downloads", name)
-        if cand and os.path.isfile(cand):
+        cand = await asyncio.to_thread(os_utils.safe_join_under, "downloads", name)
+        if cand and await asyncio.to_thread(os.path.isfile, cand):
             local_path = cand
     except (OSError, ValueError):
         local_path = None
@@ -224,7 +249,7 @@ async def inspect_queue_job(query):
     if local_path is None:
         for enc in get_all_active_encoders():
             in_f = getattr(enc, "_input_file", None)
-            if in_f and os.path.basename(str(in_f)) == name and os.path.isfile(str(in_f)):
+            if in_f and os.path.basename(str(in_f)) == name and await asyncio.to_thread(os.path.isfile, str(in_f)):
                 local_path = str(in_f)
                 break
 
@@ -232,7 +257,8 @@ async def inspect_queue_job(query):
         inspection = await build_media_inspection(local_path, filename=name)
         probed = True
     else:
-        inspection = build_queue_meta_inspection(
+        inspection = await asyncio.to_thread(
+            build_queue_meta_inspection,
             name,
             meta,
             preset_name=preset_name,
@@ -254,7 +280,7 @@ async def inspect_queue_job(query):
 
 async def snapshot(path, query):
     if path == "/api/overview":
-        return overview()
+        return await asyncio.to_thread(overview)
     if path == "/api/queue":
         async with queue_lock:
             protected = get_protected_qids(
@@ -262,7 +288,7 @@ async def snapshot(path, query):
             )
             return {
                 "revision": _bot.queue_version,
-                "presets": list(load_presets()),
+                "presets": list(await asyncio.to_thread(load_presets)),
                 "items": [
                     _queue_item_view(idx, k, v, protected)
                     for idx, (k, v) in enumerate(_bot.queue.items(), start=1)
@@ -272,20 +298,26 @@ async def snapshot(path, query):
         return await inspect_queue_job(query)
     if path == "/api/quarantine":
         return ops.quarantine_snapshot()
+    if path == "/api/webhooks":
+        from bot.utils.webhook_utils import snapshot as webhooks_snapshot
+        return webhooks_snapshot()
+    if path == "/api/analytics":
+        from bot.utils.analytics_utils import analytics
+        return analytics()
     if path == "/api/history":
         return ops.history_snapshot(query, HISTORY_KEYS)
     if path == "/api/presets":
         records = (_bot.encode_history or {}).get("records", [])
-        return ops.presets_snapshot(records)
+        return await asyncio.to_thread(ops.presets_snapshot, records)
     if path == "/api/autorules":
-        return ops.autorules_snapshot()
+        return await asyncio.to_thread(ops.autorules_snapshot)
     if path == "/api/rss":
         return await intake.rss_snapshot()
     if path == "/api/ops":
         return ops.ops_snapshot()
     if path == "/api/settings":
         return {
-            "values": current_settings(),
+            "values": await asyncio.to_thread(current_settings),
             "profiles": list(intel_settings.PROFILES),
             "profile_details": {
                 k: dict(v) for k, v in intel_settings.PROFILES.items()
@@ -318,16 +350,20 @@ def _restore_queue_locked(prev_queue, prev_meta):
     bump_queue_version()
 
 
-async def _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue):
+def _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue):
     _restore_queue_locked(prev_queue, prev_meta)
-    async with batch_lock:
-        _bot.batch_queue.clear()
-        _bot.batch_queue.update(prev_bqueue)
+    _bot.batch_queue.clear()
+    _bot.batch_queue.update(prev_bqueue)
 
 
 async def queue_action(action, data):
     from bot.startup.before import entime
 
+    if action == "sort":
+        from bot.workers.handlers.queue_bulk import sort_pending
+        return await sort_pending(data.get("mode"), data.get("revision"))
+    if action == "probe_url":
+        return await intake.probe_url(data)
     if action == "enqueue":
         return await intake.enqueue_direct_url(
             data, identity_fn=identity, save_fn=save2db
@@ -336,7 +372,7 @@ async def queue_action(action, data):
     if action == "clear_idle":
         if data.get("confirm") is not True:
             raise web.HTTPBadRequest()
-        async with queue_lock:
+        async with queue_lock, batch_lock:
             jobs = _bot.queue
             if data.get("revision") != _bot.queue_version:
                 raise web.HTTPConflict()
@@ -346,8 +382,7 @@ async def queue_action(action, data):
                 return {"ok": True, "removed": 0}
             prev_queue = dict(jobs)
             prev_meta = copy.deepcopy(_bot.queue_meta)
-            async with batch_lock:
-                prev_bqueue = _snapshot_bqueue(_bot.batch_queue)
+            prev_bqueue = _snapshot_bqueue(_bot.batch_queue)
             for k in idle_keys:
                 jobs.pop(k, None)
                 _bot.queue_meta.pop(k, None)
@@ -357,13 +392,16 @@ async def queue_action(action, data):
 
             try:
                 saved = bool(await save2db_queue_and_batches())
+            except asyncio.CancelledError:
+                _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue)
+                raise
             except Exception as exc:
-                await _restore_queue_and_batches_locked(
+                _restore_queue_and_batches_locked(
                     prev_queue, prev_meta, prev_bqueue
                 )
                 raise web.HTTPServiceUnavailable() from exc
             if not saved:
-                await _restore_queue_and_batches_locked(
+                _restore_queue_and_batches_locked(
                     prev_queue, prev_meta, prev_bqueue
                 )
                 raise web.HTTPServiceUnavailable()
@@ -383,13 +421,13 @@ async def queue_action(action, data):
         wanted = (raw_preset or "").strip()
         resolved_preset = ""
         if wanted:
-            available = load_presets()
+            available = await asyncio.to_thread(load_presets)
             low = wanted.lower()
             if low not in available:
                 raise APIError(f"Unknown preset {wanted!r}", 400)
             resolved_preset = low
 
-    async with queue_lock:
+    async with queue_lock, batch_lock:
         if action == "pause":
             entime.pause_indefinitely()
             if 0 not in _bot.paused:
@@ -420,8 +458,7 @@ async def queue_action(action, data):
         prev_meta = copy.deepcopy(_bot.queue_meta)
         prev_bqueue = None
         if action == "remove":
-            async with batch_lock:
-                prev_bqueue = _snapshot_bqueue(_bot.batch_queue)
+            prev_bqueue = _snapshot_bqueue(_bot.batch_queue)
 
         if action == "promote":
             items = list(jobs.items())
@@ -470,13 +507,16 @@ async def queue_action(action, data):
         if action == "remove":
             try:
                 saved = bool(await save2db_queue_and_batches())
+            except asyncio.CancelledError:
+                _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue)
+                raise
             except Exception as exc:
-                await _restore_queue_and_batches_locked(
+                _restore_queue_and_batches_locked(
                     prev_queue, prev_meta, prev_bqueue
                 )
                 raise web.HTTPServiceUnavailable() from exc
             if not saved:
-                await _restore_queue_and_batches_locked(
+                _restore_queue_and_batches_locked(
                     prev_queue, prev_meta, prev_bqueue
                 )
                 raise web.HTTPServiceUnavailable()
@@ -485,6 +525,9 @@ async def queue_action(action, data):
         else:
             try:
                 queue_saved = bool(await save2db())
+            except asyncio.CancelledError:
+                _restore_queue_locked(prev_queue, prev_meta)
+                raise
             except Exception as exc:
                 _restore_queue_locked(prev_queue, prev_meta)
                 raise web.HTTPServiceUnavailable() from exc
@@ -509,24 +552,49 @@ def apply_changes(data):
     try:
         for key, value in data.items():
             settings.update_runtime_setting(key, value, persist=False)
-        settings.save_settings_store()
-    except (ValueError, TypeError, RuntimeError, OSError):
+        if settings.save_settings_store() is False:
+            raise RuntimeError("Failed to save settings")
+    except (asyncio.CancelledError, Exception):
         for key in set(data) | {"visual_diff_delivery", "visual_diff_log_channel"}:
             settings.update_runtime_setting(key, before[key], persist=False)
         raise
+
+
+async def encode_action(action, data):
+    if "id" in data and data["id"] != identity(einfo.queue_id):
+        raise web.HTTPConflict()
+    encoder = next(iter(get_all_active_encoders()), None)
+    if action == "cancel":
+        if data.get("confirm") is not True or type(data.get("requeue", False)) is not bool:
+            raise web.HTTPBadRequest()
+        current = job_control.active
+        if current is None or current.job.queue_id != einfo.queue_id or (
+            not encoder and (current.stage != "download" or not current.job.download)
+        ):
+            raise APIError("No active encode or download", 409)
+        if not await job_control.cancel(current, data.get("requeue", False)):
+            raise APIError("Could not persist cancellation", 503)
+    elif not encoder or not (encoder.pause() if action == "pause" else encoder.resume()):
+        raise APIError("No controllable encode", 409)
+    return {"ok": True, "action": action}
 
 
 async def change(path, data):
     if _bot.shutting_down:
         raise web.HTTPServiceUnavailable()
     action = path.rsplit("/", 1)[1]
+    if path.startswith("/api/webhooks/"):
+        from bot.utils import webhook_utils
+        return await webhook_utils.change(action, data)
+    if path.startswith("/api/encode/"):
+        return await encode_action(action, data)
     if path.startswith("/api/queue/"):
         res = await queue_action(action, data)
         return res if isinstance(res, dict) else {"ok": True}
     if path.startswith("/api/presets/"):
         return await ops.preset_action(action, data)
     if path.startswith("/api/autorules/"):
-        return ops.autorule_action(action, data)
+        return await ops.backup_utils.change_config("autorules", ops.autorule_action, action, data)
     if path.startswith("/api/rss/"):
         return await intake.rss_action(action, data)
     if path.startswith("/api/quarantine/"):
@@ -534,9 +602,9 @@ async def change(path, data):
     if path.startswith("/api/ops/"):
         return await ops.ops_action(action, data)
     if path == "/api/settings/profile":
-        settings.apply_profile(data["profile"])
+        await ops.backup_utils.change_config("settings", settings.apply_profile, data["profile"])
     elif path == "/api/settings":
-        apply_changes(data)
+        await ops.backup_utils.change_config("settings", apply_changes, data)
     else:
         raise web.HTTPNotFound()
     return {"ok": True}

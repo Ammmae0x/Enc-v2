@@ -264,15 +264,24 @@ async def enqueue_direct_url(
     save_fn,
 ) -> dict[str, Any]:
     """Validate and enqueue a direct HTTP(S) media URL into `_bot.queue` and `_bot.queue_meta`."""
-    clean_url = await resolve_and_validate_public_http_url(data.get("url"))
+    clean_url = await resolve_and_validate_public_http_url(data.get("url"), fail_closed_on_dns_error=True)
 
+    if type(data.get("yt", False)) is not bool:
+        raise APIError("Invalid extractor option")
+    yt_height = None
+    if data.get("yt"):
+        from bot.utils.ytdlp_utils import validate
+        try:
+            clean_url, yt_height = await validate(clean_url, data.get("quality", 1080))
+        except ValueError as exc:
+            raise APIError(str(exc)) from exc
     raw_preset = data.get("preset")
     if raw_preset is not None and not isinstance(raw_preset, str):
         raise APIError("Preset must be a string", 400)
     resolved_preset = ""
     wanted_preset = (raw_preset or "").strip()
     if wanted_preset:
-        available = preset_utils.load_presets()
+        available = await asyncio.to_thread(preset_utils.load_presets)
         low = wanted_preset.lower()
         if low not in available:
             raise APIError(f"Unknown preset {wanted_preset!r}", 400)
@@ -280,6 +289,8 @@ async def enqueue_direct_url(
 
     force_name = _sanitize_optional_rename(data.get("rename"))
     name = force_name or _derive_url_filename(clean_url)
+    if yt_height and not force_name:
+        name = f"video_{secrets.token_hex(5)}.mkv"
     owner_id = _primary_owner_id()
     qid = (owner_id, f"web_{int(time.time() * 1000)}_{secrets.token_hex(3)}")
 
@@ -288,8 +299,8 @@ async def enqueue_direct_url(
         (owner_id, None),
         (
             bot_utils.get_v(),
-            bot_utils.get_f(),
-            ("aria2", "None"),
+            await asyncio.to_thread(bot_utils.get_f),
+            ("yt-dlp" if yt_height else "aria2", "None"),
             force_name,
             (True, clean_url),
         ),
@@ -300,8 +311,22 @@ async def enqueue_direct_url(
         "priority": 1,
         "source_chat_id": owner_id,
     }
+    if yt_height:
+        meta["yt_height"] = yt_height
     if resolved_preset:
         meta["preset"] = resolved_preset
+    if data.get("ladder"):
+        from bot.workers.auto.transcode_ladder import parse_ladder_heights
+        spec = data["ladder"]
+        if isinstance(spec, list):
+            spec = ",".join(map(str, spec))
+        if not isinstance(spec, str):
+            raise APIError("Invalid ladder")
+        meta["ladder"] = list(parse_ladder_heights(spec))
+    if data.get("target_size"):
+        from bot.utils.target_size import parse_target_size_spec
+        meta["target_size_bytes"], meta["target_size_label"] = parse_target_size_spec(str(data["target_size"]))
+    meta["explicit_fields"] = [key for key in ("preset", "target") if data.get(key if key == "preset" else "target_size")]
 
     async with queue_lock:
         if force_name is None:
@@ -407,7 +432,7 @@ async def rss_snapshot() -> dict[str, Any]:
         "total": len(items),
         "running": bool(_rss_check_task is not None and not _rss_check_task.done()),
         "rss_chat_configured": bool(rss_chat and rss_chat != "0"),
-        "presets": list(preset_utils.load_presets()),
+        "presets": list(await asyncio.to_thread(preset_utils.load_presets)),
         "items": items,
     }
 
@@ -443,7 +468,7 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             raise APIError("Preset must be a string", 400)
         wanted_pre = (raw_preset or "").strip()
         if wanted_pre:
-            available = preset_utils.load_presets()
+            available = await asyncio.to_thread(preset_utils.load_presets)
             low = wanted_pre.lower()
             if low not in available:
                 raise APIError(f"Unknown preset {wanted_pre!r}", 400)
@@ -555,3 +580,49 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
         return {"ok": True, "started": True, "running": True}
 
     raise web.HTTPNotFound()
+
+
+async def probe_url(data):
+    """Inspect bounded local ranges. Never let ffprobe follow remote redirects or playlists."""
+    import shutil
+    import tempfile
+
+    import aiofiles
+    import aiohttp
+
+    from bot.utils.media_profile import build_media_inspection, inspect_local_media
+    from bot.utils.public_http import request
+
+    url = await resolve_and_validate_public_http_url(data.get("url"), fail_closed_on_dns_error=True)
+    limit = 8 << 20
+    reserve = int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30))
+    if (await asyncio.to_thread(shutil.disk_usage, ".")).free < reserve + 2 * limit:
+        raise APIError("Insufficient free space for inspection", 503)
+    directory = await asyncio.to_thread(tempfile.mkdtemp, dir=".")
+    path = posixpath.join(directory, "probe.media")
+    try:
+        async with asyncio.timeout(30), aiofiles.open(path, "wb") as file:
+            start = 0
+            for _ in range(2):
+                headers = {"Range": f"bytes={start}-{start + limit - 1}", "Accept-Encoding": "identity"}
+                async with request("GET", url, headers=headers) as response:
+                    if response.status not in (200, 206) or (start and response.status != 206):
+                        raise APIError("Media range unavailable")
+                    await file.seek(start)
+                    left = limit
+                    async for chunk in response.content.iter_chunked(131072):
+                        await file.write(chunk[:left])
+                        left -= len(chunk)
+                        if left <= 0:
+                            break
+                    total = response.headers.get("Content-Range", "").split("/")[-1]
+                    if start or not total.isdigit() or not limit < int(total) <= 1 << 40:
+                        break
+                    start = max(limit, int(total) - limit)
+        profile = await inspect_local_media(path)
+        report = await build_media_inspection(path, filename=_derive_url_filename(url), profile=profile)
+        return {"ok": True, "inspection": report}
+    except (TimeoutError, aiohttp.ClientError, ValueError) as exc:
+        raise APIError("Media probe failed") from exc
+    finally:
+        await asyncio.to_thread(shutil.rmtree, directory, ignore_errors=True)

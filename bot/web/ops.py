@@ -327,8 +327,8 @@ async def preset_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
         if not ok:
             raise APIError(detail, 400)
         try:
-            entry = preset_utils.save_preset(
-                norm_name, norm_cmd, description=description.strip()
+            entry = await backup_utils.change_config(
+                "presets", preset_utils.save_preset, norm_name, norm_cmd, description=description.strip()
             )
         except ValueError as exc:
             raise APIError(str(exc), 400) from None
@@ -344,8 +344,11 @@ async def preset_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             norm_name = preset_utils.normalize_preset_name(name)
         except ValueError as exc:
             raise APIError(str(exc), 400) from None
-        if not preset_utils.delete_preset(norm_name):
-            raise APIError(f"Preset {norm_name!r} not found", 404)
+        def delete():
+            if not preset_utils.delete_preset(norm_name):
+                raise APIError(f"Preset {norm_name!r} not found", 404)
+
+        await backup_utils.change_config("presets", delete)
         return {"ok": True, "name": norm_name}
 
     raise web.HTTPNotFound()
@@ -541,3 +544,65 @@ async def build_gzip_backup() -> tuple[bytes, str]:
         stamp = datetime.now(UTC)
         _last_backup_at = stamp.isoformat()
         return compressed, f"enc-v2-backup-{stamp:%Y%m%d-%H%M%S}.json.gz"
+
+
+_MAX_BACKUP = 8 << 20
+
+
+def _decode_backup(content, filename):
+    import io
+    import json
+    import zlib
+
+    try:
+        if filename.endswith(".json.gz"):
+            with gzip.GzipFile(fileobj=io.BytesIO(content)) as stream:
+                content = stream.read(_MAX_BACKUP + 1)
+        if len(content) > _MAX_BACKUP:
+            raise APIError("Expanded backup exceeds 8 MiB", 413)
+        raw = json.loads(content.decode("utf-8-sig"))
+        json.dumps(raw, allow_nan=False)
+        valid, error, bundle = backup_utils.validate_backup_payload(raw)
+    except (OSError, EOFError, zlib.error, RecursionError, ValueError, TypeError) as exc:
+        raise APIError("Invalid JSON or gzip backup") from exc
+    if not valid:
+        raise APIError(error)
+    return bundle
+
+
+async def restore_upload(request):
+    if _bot.shutting_down:
+        raise web.HTTPServiceUnavailable()
+    if request.content_type != "multipart/form-data" or request.headers.get("Content-Encoding"):
+        raise web.HTTPUnsupportedMediaType()
+    if request.content_length is None or request.content_length > _MAX_BACKUP:
+        raise APIError("Provide an upload of at most 8 MiB", 413)
+    reader = await request.multipart()
+    fields = {}
+    while part := await reader.next():
+        if part.name not in ("file", "mode", "dry_run", "confirm") or part.name in fields:
+            raise APIError("Unexpected upload field")
+        if part.name == "file":
+            filename = (part.filename or "").lower()
+            if not filename.endswith((".json", ".json.gz")):
+                raise APIError("Choose a .json or .json.gz backup")
+            fields["file"] = await asyncio.to_thread(_decode_backup, await part.read(), filename)
+        else:
+            fields[part.name] = (await part.read()).decode()
+    mode = fields.get("mode", "merge")
+    dry_run = fields.get("dry_run", "true")
+    if "file" not in fields or mode not in ("merge", "replace") or dry_run not in ("true", "false"):
+        raise APIError("Invalid backup options")
+    if dry_run == "false" and fields.get("confirm") != "true":
+        raise APIError("Confirm the restore first")
+    bundle = fields["file"]
+    for _, entry, _ in bundle["queue"]:
+        url = entry[2][4][1]
+        if url and str(url).lower().startswith(("http:", "https:")):
+            from .intake import resolve_and_validate_public_http_url
+            await resolve_and_validate_public_http_url(url, fail_closed_on_dns_error=True)
+    if dry_run == "true":
+        preview = await backup_utils.preview_portable_backup(bundle, mode=mode)
+        return {"ok": True, "dry_run": True, "mode": mode, "preview": preview}
+    summary = await backup_utils.restore_portable_backup(bundle, mode=mode)
+    return {"ok": True, "dry_run": False, "summary": summary}

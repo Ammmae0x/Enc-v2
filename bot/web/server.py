@@ -306,6 +306,9 @@ def create_app(token):
         payload = await json_body(request)
         return web.json_response(await api.change(request.path, payload))
 
+    async def restore(request):
+        return web.json_response(await ops.restore_upload(request))
+
     async def read(request):
         return web.json_response(await api.snapshot(request.path, request.query))
 
@@ -352,7 +355,7 @@ def create_app(token):
                 await asyncio.wait_for(response.write(frame.encode("utf-8")), timeout=5.0)
                 last_write = time.monotonic()
 
-            ov = api.overview()
+            ov = await asyncio.to_thread(api.overview)
             last_ov_key = _ov_fingerprint(ov)
             await _send("overview", ov)
             init_logs, last_log_seq = ops.live_logs_since(0, limit=250)
@@ -380,7 +383,7 @@ def create_app(token):
                     break
                 if not is_bearer and sessions.get(sid, 0) <= time.monotonic():
                     break
-                ov = api.overview()
+                ov = await asyncio.to_thread(api.overview)
                 ov_key = _ov_fingerprint(ov)
                 wrote = False
                 if ov_key != last_ov_key:
@@ -426,6 +429,7 @@ def create_app(token):
     app.router.add_get("/healthz", health)
     app.router.add_post("/login", login)
     app.router.add_post("/logout", logout)
+    app.router.add_post("/api/backup/restore", restore)
     app.router.add_get("/api/backup/download", backup_download)
     app.router.add_get("/api/stream", stream)
     for url, filename, mime in [
@@ -446,6 +450,8 @@ def create_app(token):
         app.router.add_get(url, asset)
     for name in (
         "overview",
+        "analytics",
+        "webhooks",
         "queue",
         "queue/inspect",
         "history",
@@ -458,6 +464,14 @@ def create_app(token):
     ):
         app.router.add_get("/api/" + name, read)
     for path in (
+        "webhooks/save",
+        "webhooks/test",
+        "webhooks/delete",
+        "encode/pause",
+        "encode/resume",
+        "encode/cancel",
+        "queue/probe_url",
+        "queue/sort",
         "queue/pause",
         "queue/drain",
         "queue/resume",

@@ -225,6 +225,7 @@
      `Preset: ${rec.preset || res.preset || "default"} (CRF ${rec.crf ?? "—"})`,
      `Assigned: ${res.preset || "Default active"}`,
      rec.summary || res.preset_summary || "—",
+     ...(rec.reason ? [rec.reason] : []),
     ]),
     mkBox(`Audio (${(ins.audio || []).length})`, (ins.audio || []).length ? ins.audio.slice(0, 5).map((a) => `${a.codec} · ${a.channels}ch · ${a.language}${a.bitrate_kbps ? ` · ${a.bitrate_kbps}k` : ""}`) : ["No probed audio streams"]),
     mkBox(`Subtitles (${(ins.subtitles || []).length})`, (ins.subtitles || []).length ? ins.subtitles.slice(0, 5).map((s) => `${s.codec} · ${s.language}${s.title ? ` (${s.title})` : ""}`) : ["No probed subtitle streams"])
@@ -284,7 +285,7 @@
  } catch (_) {}
  // HTTP Client
  async function req(path, body) {
-  const opts = body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Enc-Dashboard": "1" }, body: JSON.stringify(body) } : {};
+  const opts = body instanceof FormData ? { method: "POST", headers: { "X-Enc-Dashboard": "1" }, body } : body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Enc-Dashboard": "1" }, body: JSON.stringify(body) } : {};
   const res = await fetch(path, opts);
   if (res.status === 401) { location.replace("/login"); throw new Error("Session expired"); }
   let data = null;
@@ -371,6 +372,132 @@
   $("mb-logout-btn").addEventListener("click", logout);
  })();
  // --- Renderers ---
+ function liveCard(job) {
+  const card = el("section", "card live-job spacer-bot");
+  const head = el("div", "card-label");
+  head.append(el("span", "", "Active Job · " + titleCase(job.stage)), el("span", job.is_paused ? "pill warn" : "pill ok", job.is_paused ? "Paused" : fmtNum(job.progress_pct, "%", 1)));
+  const metrics = el("div", "cell-sub");
+  for (const metric of [job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && "ETA " + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
+   if (metric) metrics.append(el("span", "pill num", metric));
+  }
+  const actions = el("div", "cell-actions");
+  if (job.stage === "encode") {
+   const action = job.is_paused ? "resume" : "pause";
+   actions.append(btn(titleCase(action) + " encode", () => mutate("/api/encode/" + action, { id: job.id }), "btn sm primary"));
+  }
+  for (const requeue of [false, true]) {
+   const label = requeue ? "Cancel & requeue" : "Cancel job";
+   actions.append(btn(label, async () => {
+    if (await confirmDialog({ title: label + "?", body: job.filename + (requeue ? " will move to the end of the queue." : " will be removed from the queue."), confirmText: label, danger: true })) {
+     await mutate("/api/encode/cancel", { id: job.id, confirm: true, requeue }, requeue ? "Job requeued" : "Job cancelled");
+    }
+   }, requeue ? "btn sm" : "btn sm danger"));
+  }
+  card.append(head, el("div", "stage-file", job.filename), svgBar(job.progress_pct, !job.is_paused), metrics);
+  if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));
+  card.append(actions);
+  return card;
+ }
+
+ function field(label, input) {
+  const box = el("label", "field");
+  box.append(el("span", "kpi-meta", label), input);
+  return box;
+ }
+ function restoreCard() {
+  const card = el("section", "card spacer-bot"), picker = el("input"), mode = el("select");
+  picker.type = "file"; picker.accept = ".json,.json.gz";
+  mode.add(new Option("Merge", "merge")); mode.add(new Option("Replace", "replace"));
+  const grid = el("div", "form-grid");
+  grid.append(field("Backup · up to 8 MiB", picker), field("Mode", mode));
+  card.append(el("h2", "", "Restore Backup"), grid, btn("Dry-Run Preview", async () => {
+   const file = picker.files[0], selected = mode.value;
+   if (!file) throw new Error("Choose a JSON or gzip backup.");
+   const send = (preview) => {
+    const form = new FormData();
+    form.set("file", file); form.set("mode", selected);
+    form.set("dry_run", String(preview)); form.set("confirm", String(!preview));
+    return req("/api/backup/restore", form);
+   };
+   const { preview } = await send(true);
+   const body = Object.entries(preview).map(([key, row]) =>
+    titleCase(key) + " · " + row.added + " new, " + row.replaced + " replaced, " + row.skipped + " skipped, " + row.removed + " removed").join("\n");
+   if (await confirmDialog({ title: "Restore preview · " + selected, body, confirmText: "Confirm Restore", danger: true })) {
+    const { summary } = await send(false);
+    toast("Restore complete · " + summary.queue_total + " queued", "ok");
+    await refresh();
+   }
+  }, "btn primary"));
+  return card;
+ }
+
+ function webhookCard(data) {
+  const card = el("section", "card spacer-bot");
+  card.append(el("h2", "", "Webhooks"));
+  const name = el("input"), url = el("input"), secret = el("input"), format = el("select");
+  url.type = "url"; url.placeholder = "https://…"; secret.type = "password"; secret.autocomplete = "new-password";
+  const inputs = el("div", "form-grid"), flags = el("div", "toolbar");
+  for (const fmt of data.formats) format.add(new Option(titleCase(fmt), fmt));
+  format.value = "json";
+  inputs.append(field("Name", name), field("Endpoint", url), field("Format", format), field("JSON signing secret (optional)", secret));
+  const checks = data.events.map((event) => {
+   const cb = el("input"), label = el("label", "event-check");
+   cb.type = "checkbox"; cb.checked = true; cb.value = event;
+   label.append(cb, titleCase(event)); flags.append(label); return cb;
+  });
+  const save = btn("Save webhook", async () => {
+   const payload = { name: name.value.trim(), format: format.value, events: checks.filter(c => c.checked).map(c => c.value) };
+   if (url.value) payload.url = url.value.trim();
+   if (secret.value) payload.secret = secret.value;
+   await mutate("/api/webhooks/save", payload, "Webhook saved");
+  }, "btn sm primary");
+  for (const h of data.items) {
+   const row = el("div", "toolbar hook-row"), info = el("div", "grow");
+   info.append(el("strong", "", h.name), el("div", "kpi-meta", [h.format, h.url, h.secret && "Signed", h.enabled ? "Enabled" : "Disabled"].filter(Boolean).join(" · ")));
+   const key = { name: h.name };
+   row.append(info, btn("Edit", () => {
+    name.value = h.name; url.value = ""; url.placeholder = h.url; format.value = h.format;
+    secret.value = ""; secret.placeholder = h.secret ? "Keep saved secret" : "";
+    for (const cb of checks) cb.checked = h.events.includes(cb.value);
+    name.focus();
+   }, "btn sm"),
+   btn(h.enabled ? "Disable" : "Enable", () => mutate("/api/webhooks/save", { ...key, enabled: !h.enabled }), "btn sm"),
+   btn("Test", () => mutate("/api/webhooks/test", key, "Test queued"), "btn sm"),
+   btn("Delete", async () => {
+    if (await confirmDialog({ title: "Delete webhook?", body: h.name, confirmText: "Delete", danger: true })) await mutate("/api/webhooks/delete", key);
+   }, "btn sm danger"));
+   card.append(row);
+  }
+  card.append(inputs, flags, save);
+  return card;
+ }
+
+ function analyticsCard(data) {
+  const card = el("section", "card spacer-bot"), pills = el("div", "toolbar");
+  card.append(el("h2", "", "Preset efficiency"));
+  for (const [cat, value] of Object.entries(data.categories)) {
+   if (value.best_preset) pills.append(el("span", "pill info", titleCase(cat) + " · " + value.best_preset));
+  }
+  const trends = el("div", "form-grid");
+  for (const [period, value] of Object.entries(data.trends)) {
+   const panel = el("div");
+   const peak = Math.max(1, ...value.daily.map(d => d.jobs));
+   panel.append(el("strong", "", period + " · " + value.jobs + " jobs · " + fmtNum(value.saved_bytes / 1e9, " GB saved")),
+    svgSpark(value.daily.map(d => 100 * d.jobs / peak), 0), el("div", "kpi-meta", "Jobs per day"));
+   trends.append(panel);
+  }
+  card.append(trends, pills);
+  for (const [label, rows] of [["Preset", data.presets], ["Codec", data.codecs]]) {
+   if (!rows.length) continue;
+   card.append(makeTable([label, "Jobs", "Saved", "GB", "Speed", "SSIM", "Success", "Quarantined", "Score"], rows.map(r => {
+    const tr = el("tr");
+    for (const cell of [r.name, r.jobs, fmtNum(r.avg_saved_pct, "%", 1), fmtNum(r.saved_gb), fmtNum(r.avg_speed, "×"), fmtNum(r.avg_ssim, "", 3), fmtNum(r.success_rate, "%", 1), fmtNum(r.quarantine_rate, "%", 1), fmtNum(r.efficiency, "", 1)]) tr.append(el("td", "num", cell));
+    return tr;
+   })));
+  }
+  return card;
+ }
+
  function renderOverview(d) {
   const ramPct = Number(d.memory?.pct || 0);
   S.ramRing.push(ramPct);
@@ -447,19 +574,20 @@
   }
   const chHead = el("div", "section-head"); chHead.append(el("h2", "", "14-Day Compression Savings (GB)"));
   const chCard = el("section", "card"); chCard.append(svgDailyChart(d.daily));
-  $("view-root").replaceChildren(kpi, strip, stHead, stages, chHead, chCard);
+  $("view-root").replaceChildren(...(d.active_job ? [liveCard(d.active_job)] : []), kpi, strip, stHead, stages, chHead, chCard);
  }
  function renderQueue(d) {
   const items = d.items || [], presets = d.presets || [];
   const idleN = items.filter((i) => !i.active).length;
-  const addToggle = btn(S.qAddOpen ? "Hide Add Job" : "Add Job", () => { S.qAddOpen = !S.qAddOpen; renderQueue(d); }, "btn sm primary");
+  const addToggle = btn(S.qAddOpen ? "Hide Add Job" : "Add Job", () => { S.qAddOpen = !S.qAddOpen; renderQueue(d); schedulePoll(); }, "btn sm primary");
   const clearBtn = btn(`Clear Idle (${idleN})`, async () => {
    if (!(await confirmDialog({ title: "Clear idle queue?", body: `Remove ${idleN} non-active job(s)? Active jobs remain protected.`, confirmText: "Clear idle", danger: true }))) return;
    const res = await mutate("/api/queue/clear_idle", { revision: d.revision, confirm: true });
    toast(`Removed ${res.removed ?? 0} idle job(s)`, "ok");
   }, "btn sm danger");
   clearBtn.disabled = !idleN;
-  $("view-actions").replaceChildren(addToggle, clearBtn);
+  $("view-actions").replaceChildren(addToggle,
+   btn("Sort Episodes", () => mutate("/api/queue/sort", { mode: "natural", revision: d.revision }, "Episodes sorted"), "btn sm"), clearBtn);
   const activeRole = document.activeElement && document.activeElement.dataset.role;
   const wasFocused = activeRole === "q-search" || activeRole === "q-url" || activeRole === "q-rename";
   const selPos = wasFocused && typeof document.activeElement.selectionStart === "number" ? document.activeElement.selectionStart : null;
@@ -480,13 +608,37 @@
    const gr = el("div", "form-grid");
    const f2 = el("div", "field"); f2.append(el("label", "", "Preset (optional)"), pSel);
    const f3 = el("div", "field"); f3.append(el("label", "", "Rename (optional)"), rIn);
-   gr.append(f2, f3);
+   const ladder = el("input"), target = el("input"), extractor = el("select"), probe = el("div", "probe-result");
+   ladder.placeholder = "720p,480p"; target.placeholder = "150MB";
+   extractor.add(new Option("Direct URL", ""));
+   for (const height of [1080, 720, 480, 360]) extractor.add(new Option("yt-dlp · up to " + height + "p", String(height)));
+   extractor.value = S.qDraft.quality || "";
+   extractor.onchange = () => { S.qDraft.quality = extractor.value; };
+   for (const [input, key] of [[ladder, "ladder"], [target, "target_size"]]) {
+    input.value = S.qDraft[key] || "";
+    input.oninput = () => { S.qDraft[key] = input.value; };
+   }
+   uIn.addEventListener("input", () => probe.replaceChildren());
+   gr.append(f2, f3, field("Resolution ladder", ladder), field("Target size", target), field("Download method", extractor));
    const fa = el("div", "toolbar");
    fa.append(
+    btn("Probe First", async () => {
+     const url = uIn.value.trim();
+     const { inspection: r } = await req("/api/queue/probe_url", { url });
+     if (uIn.value.trim() !== url) return;
+     const v = r.video, rec = r.recommendation;
+     probe.replaceChildren(el("strong", "", [v.resolution, v.codec, v.hdr_label, fmtDur(r.duration)].join(" · ")),
+      el("div", "", "Audio · " + (r.audio.map(a => [a.language, a.codec, a.channels + "ch"].join(" ")).join(", ") || "None")),
+      el("div", "", "Subtitles · " + (r.subtitles.map(s => s.language + " " + s.codec).join(", ") || "None") + " · " + r.chapters.count + " chapters"),
+      el("div", "kpi-meta", "Recommended · " + rec.preset + " · " + rec.reason));
+    }, "btn"),
     btn("Enqueue URL", async () => {
      const url = uIn.value.trim();
      if (!url) { toast("Enter an HTTP/HTTPS URL first.", "err"); return; }
      const payload = { url };
+     if (ladder.value.trim()) payload.ladder = ladder.value.trim();
+     if (target.value.trim()) payload.target_size = target.value.trim();
+     if (extractor.value) { payload.yt = true; payload.quality = Number(extractor.value); }
      if (pSel.value) payload.preset = pSel.value;
      if (rIn.value.trim()) payload.rename = rIn.value.trim();
      const res = await req("/api/queue/enqueue", payload);
@@ -495,9 +647,9 @@
      toast(`Queued ${res.name || "direct URL"}`, "ok");
      await refresh();
     }, "btn primary"),
-    btn("Cancel", () => { S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(d); }, "btn ghost")
+    btn("Cancel", () => { S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(d); schedulePoll(); }, "btn ghost")
    );
-   fc.append(f1, gr, fa);
+   fc.append(f1, gr, fa, probe);
    nodes.push(fc);
   }
   const bar = el("div", "toolbar"), search = el("input", "grow");
@@ -840,7 +992,7 @@
   prev.disabled = d.page <= 1; next.disabled = d.page >= pages;
   pb.append(prev, next);
   pager.append(el("span", "kpi-meta num", `Page ${d.page} of ${pages} (${d.total || 0} total)`), pb);
-  $("view-root").replaceChildren(kpi, chartCard, bar, tbl, pager);
+  $("view-root").replaceChildren(kpi, chartCard, ...(d.analytics ? [analyticsCard(d.analytics)] : []), bar, tbl, pager);
  }
  function renderQuarantine(d) {
   const items = d.items || [];
@@ -963,7 +1115,7 @@
   sr.addEventListener("input", () => { S.opsSearch = sr.value; draw(); });
   lvlSel.addEventListener("change", () => { S.opsLevel = lvlSel.value; draw(); });
   draw();
-  $("view-root").replaceChildren(kpi, hd, bar, host);
+  $("view-root").replaceChildren(kpi, restoreCard(), ...(d.webhooks ? [webhookCard(d.webhooks)] : []), hd, bar, host);
  }
  function renderSettings(d) {
   $("view-actions").replaceChildren();
@@ -1134,7 +1286,7 @@
   clearTimeout(S.timer); S.timer = null;
   if (!S.pollMs) { closeSSE(); return; }
   if (!skipSSE && !document.hidden && !S.es && !S.sseRetryTimer) connectSSE();
-  if (!document.hidden && S.pollMs && ((S.view === "overview" && !S.sseLive) || S.view === "queue" || (S.view === "rss" && S.rssRunning))) {
+  if (!document.hidden && S.pollMs && ((S.view === "overview" && !S.sseLive) || (S.view === "queue" && !S.qAddOpen) || (S.view === "rss" && S.rssRunning))) {
    S.timer = setTimeout(refresh, S.backoffMs);
   }
  }
@@ -1144,6 +1296,8 @@
   if (view !== "ops") S.opsLogDraw = null;
   try {
    const [data, ov] = await Promise.all([req(endpoint()), view === "overview" ? Promise.resolve(null) : req("/api/overview").catch(() => null)]);
+   if (view === "history") data.analytics = await req("/api/analytics");
+   if (view === "ops") data.webhooks = await req("/api/webhooks");
    if (S.seq !== id) return;
    if (ov) updateChrome(ov);
    (RENDERERS[view] || renderOverview)(data);

@@ -333,6 +333,26 @@ DATABASE_URL=mongodb+srv://user:pass@cluster.mongodb.net
 - **Timeout:** Railway may restart inactive services. The bot handles reconnection automatically.
 - **Torrents:** Aria2 and qBittorrent are installed but may have limited bandwidth.
 
+## Live controls and smart intake
+
+**Overview** shows the active job, progress, speed, bitrate and ETA. Pause and Resume control the running FFmpeg process. Cancel stops the current download or encode. Choose **Cancel & requeue** to move it to the end and keep its settings.
+
+**Queue** accepts direct media URLs. Use **Probe First** to inspect the streams and suggested preset before enqueueing. The probe reads up to 8 MiB from each end of a range-capable file. Files with metadata outside the sampled ranges may need a local probe. You can set a rename, a ladder such as `720p,480p`, or a target such as `150MB`.
+
+- Use `/l -yt -q 720 URL` or the yt-dlp selector for a public video page. The height limit defaults to 1080p. The isolated downloader accepts a single combined stream, including native HLS. Live streams, external downloaders, JS runtimes and separate video/audio merges are disabled. Availability depends on the provider and its available formats.
+- Use `/qbulk sort episode` or **Sort Episodes** for natural episode order. This preserves priority lanes, protected jobs and the original torrent file indices.
+- Use `/stats 7d`, `/stats 30d` or `/stats all` for a Telegram summary. **Analytics** ranks presets and codecs from retained history and failure records. Efficiency weights savings at 50%, SSIM at 30% and speed at 20%, then applies the success rate. Missing SSIM uses 0.90 for scoring. Recommendations use installed presets with at least two similar completed jobs, falling back to media profile rules.
+
+**Operations** accepts trusted `.json` and `.json.gz` backups. Both the multipart request and expanded JSON are limited to 8 MiB. Select merge or replace, review the dry run and confirm to apply. Replace preserves active and in-flight jobs. Review any custom FFmpeg templates before importing.
+
+### Webhook delivery
+
+Keep `bot_state.sqlite3` on persistent storage for named subscriptions. In **Operations**, choose JSON, Discord or Slack, select events, save and run a test. Use the dashboard for signing secrets. The list masks endpoint paths and secrets. Changing the URL clears the previous signing secret unless you provide a new one.
+
+The owner can also use `/webhook save NAME FORMAT URL [events,csv]`, `/webhook list`, or `/webhook test NAME`. Use `enable`, `disable` or `delete` in place of `test` to manage a subscription. Treat webhook URLs as credentials. Avoid posting them in group chats.
+
+Events include `encode_completed`, `encode_failed`, `quarantined`, `queue_drained` and `disk_guard`. JSON receivers can verify `X-Enc-Signature` against `sha256=` followed by the lowercase hexadecimal HMAC-SHA256 of the exact request bytes with the UTF-8 secret. Delivery is best effort with four workers, 128 pending deliveries, a ten-second timeout and up to two retries. Pending notifications can be lost on restart or when the queue fills.
+
 ## Commands
 
 All commands accept `-h` / `--help` for built-in flag documentation, and the full command menu is auto-registered with Telegram on startup via `set_bot_commands` from `bot/utils/bot_commands.py`. When `CMD_SUFFIX` is configured, append the suffix to every command name. Commands marked **`@pyro`** are registered on the Pyrogram/wzgram client handler.
@@ -709,8 +729,8 @@ Set `WEB_DASHBOARD_ENABLED=true` or configure a strong random `WEB_DASHBOARD_TOK
 
 Use `/login` to sign in for eight hours. The dashboard is at `/`. The only public status endpoint is `/healthz`. Enable Railway health checks on this route only when the dashboard is enabled. The bot continues running if the port cannot bind.
 
-API clients can send `Authorization: Bearer <token>`. Browser mutations require same-origin JSON requests with `X-Enc-Dashboard: 1`. Queue and quarantine actions use the current list revision and item ID. Refresh after a conflict. The dashboard stores no credentials in local storage.
+API clients can send `Authorization: Bearer <token>`. Browser mutations require a same-origin request with `X-Enc-Dashboard: 1`. Use JSON for controls and multipart form data for backup restore. Queue and quarantine actions use the current list revision and item ID. Refresh after a conflict. The dashboard stores no credentials in local storage.
 
 ### Single Telegram client
 
-Commands, inline callbacks and media listeners share the wzgram bot session. Only the `pyro` session is opened. Existing `tele.session` files are ignored. The handler adapter has no independent connection or storage. The 82-command menu, aliases and configured suffix are unchanged.
+Commands, inline callbacks and media listeners share the wzgram bot session. Only the `pyro` session is opened. Existing `tele.session` files are ignored. The handler adapter has no independent connection or storage. The command menu supports aliases and the configured suffix.

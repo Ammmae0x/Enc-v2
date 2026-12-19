@@ -214,3 +214,16 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 @media(max-width:1120px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.stage-grid{grid-template-columns:1fr}}
 @media(max-width:899px){.sidebar{display:none}.main-wrap{margin-left:0}.mobile-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:0;z-index:30;padding:10px 14px;background:var(--bg-elev);border-bottom:1px solid var(--border)}.mb-left,.mb-right{display:flex;align-items:center;gap:8px;min-width:0}.content-area{padding:16px 14px 88px}.view-head h1{font-size:20px}.bottom-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;z-index:40;background:var(--bg-elev);border-top:1px solid var(--border);padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px))}.bnav-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:5px 2px;border:none;background:transparent;color:var(--muted);font:inherit;font-size:10.5px;font-weight:600;cursor:pointer;border-radius:8px;min-width:0}.bnav-btn svg{width:19px;height:19px}.bnav-btn[aria-current="true"]{color:var(--accent);background:var(--accent-dim)}.toast-stack{bottom:74px;right:10px;width:calc(100vw - 20px)}.unsaved-bar{bottom:72px}.setting-row{flex-direction:column;align-items:stretch;gap:8px}.setting-ctrl input[type="number"],.setting-ctrl input[type="text"],.setting-ctrl select{width:100%}}
 @media(max-width:520px){.kpi-grid{grid-template-columns:1fr}.kpi-val{font-size:21px}.preset-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.live-job{display:grid;gap:10px;border-color:var(--border-strong)}
+.live-job .cell-actions,.live-job .cell-sub{flex-wrap:wrap}
+.live-job .pbar-fill.active{animation:live-glow 1.8s ease-in-out infinite alternate}
+@keyframes live-glow{from{opacity:.68}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.live-job .pbar-fill.active{animation:none}}
+.probe-result:not(:empty){background:var(--surface-2);padding:14px;border-radius:var(--radius-sm);overflow-wrap:anywhere;line-height:1.75}
+.event-check{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink-2)}
+.event-check input{accent-color:var(--accent);width:16px;height:16px}
+.hook-row{border-bottom:1px solid var(--border);padding:12px 0;overflow-wrap:anywhere}
+#modal-body{white-space:pre-line;overflow-wrap:anywhere}
+.field input[type=file]{max-width:100%;overflow:hidden}
+.card .table-wrap+.table-wrap{margin-top:12px}

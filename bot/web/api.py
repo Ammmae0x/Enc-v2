@@ -108,16 +108,13 @@ def overview():
     }
     pipeline = upload_pipeline.get_status()
     if pipeline["active_name"] and not stages["upload"]:
-        stages["upload"] = {"filename": pipeline["active_name"]}
+        stages["upload"] = {"progress": None}
     for encoder in get_all_active_encoders():
         state = encoder._progress_state
         elapsed = state.get_processed_seconds()
         duration = encoder._total_duration
         preset_name, codec = _encode_stage_meta()
         stages["encode"] = {
-            "filename": os.path.basename(
-                encoder._output_file or encoder._input_file or "encode"
-            ),
             "progress": min(100, round(elapsed * 100 / duration, 1))
             if duration
             else None,
@@ -143,7 +140,7 @@ def overview():
     current = job_control.active
     if not active and current and current.stage == "download" and current.job.download:
         transfer = stages["download"] or {}
-        active = dict(transfer, stage="download", filename=current.job.name,
+        active = dict(transfer, stage="download",
                       progress_pct=transfer.get("progress"), eta_seconds=transfer.get("eta"),
                       elapsed_seconds=int(time.time() - (current.job.sdt or time.time())),
                       speed=transfer.get("speed"),

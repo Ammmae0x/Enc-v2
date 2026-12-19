@@ -388,12 +388,12 @@
   for (const requeue of [false, true]) {
    const label = requeue ? "Cancel & requeue" : "Cancel job";
    actions.append(btn(label, async () => {
-    if (await confirmDialog({ title: label + "?", body: job.filename + (requeue ? " will move to the end of the queue." : " will be removed from the queue."), confirmText: label, danger: true })) {
+    if (await confirmDialog({ title: label + "?", body: requeue ? "The active job will move to the end of the queue." : "The active job will be removed from the queue.", confirmText: label, danger: true })) {
      await mutate("/api/encode/cancel", { id: job.id, confirm: true, requeue }, requeue ? "Job requeued" : "Job cancelled");
     }
    }, requeue ? "btn sm" : "btn sm danger"));
   }
-  card.append(head, el("div", "stage-file", job.filename), svgBar(job.progress_pct, !job.is_paused), metrics);
+  card.append(head, svgBar(job.progress_pct, !job.is_paused), metrics);
   if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));
   card.append(actions);
   return card;
@@ -556,7 +556,6 @@
    top.append(el("span", "", `${n} · ${l}`), el("span", "pill " + (s ? "ok" : ""), s ? (s.progress != null ? `${Number(s.progress).toFixed(1)}%` : "Active") : "Idle"));
    card.append(top);
    if (s) {
-    card.append(el("div", "stage-file", s.filename || "Working…"));
     if (s.preset || s.codec) {
      const bg = el("div", "stage-badges");
      if (s.preset) bg.append(el("span", "pill info", s.preset));

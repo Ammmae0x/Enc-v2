@@ -2,6 +2,7 @@
 
 import asyncio
 import gzip
+import io
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -73,7 +74,11 @@ async def test_live_control_and_stream(client, monkeypatch):
         getattr(enc, action).assert_called_once()
     async with client.get("/api/stream?once=1", headers=AUTH) as response:
         lines = (await response.text()).splitlines()
-        active = json.loads(lines[1].removeprefix("data: "))["active_job"]
+        overview = json.loads(lines[1].removeprefix("data: "))
+        assert "test.mkv" not in lines[1]
+        assert "filename" not in overview["stages"]["encode"]
+        active = overview["active_job"]
+        assert "filename" not in active
     assert active["progress_pct"] == 25 and active["eta_seconds"] == 37
     assert active["input_mb"] == 40 and active["est_output_mb"] == 20
     assert active["fps"] == state.fps and active["bitrate"] == state.bitrate
@@ -84,6 +89,33 @@ async def test_live_control_and_stream(client, monkeypatch):
     assert (
         await client.post("/api/encode/pause", headers=AUTH, json={"id": "stale"})
     ).status == 409
+
+
+async def test_overview_transfer_names_stay_private(client, monkeypatch):
+    from bot.web import progress
+
+    monkeypatch.setattr(conf, "WEB_DASHBOARD_ENABLED", True)
+    monkeypatch.setattr(progress, "_samples", {})
+    monkeypatch.setattr(api, "get_all_active_encoders", list)
+    monkeypatch.setattr(
+        api.upload_pipeline, "get_status", lambda: {"active_name": "private-upload.mkv"}
+    )
+    job = SimpleNamespace(
+        name="private-download.mkv", download=True, queue_id=(1, 2), sdt=None
+    )
+    monkeypatch.setattr(
+        job_control, "active", SimpleNamespace(stage="download", job=job)
+    )
+    for done in (25, 50):
+        progress.transfer("download", job.name, done, 100, speed=5)
+        if done == 50:
+            progress.transfer("upload", "private-upload.mkv", 10, 100, speed=2)
+        response = await client.get("/api/overview", headers=AUTH)
+        data = await response.json()
+        assert "private-" not in json.dumps(data)
+        assert data["active_job"]["progress_pct"] == done
+        assert data["stages"]["download"]["eta"] == (100 - done) / 5
+        assert data["stages"]["upload"]["progress"] == (10 if done == 50 else None)
 
 
 @pytest.mark.parametrize("stage", ["encode", "download"])
@@ -431,7 +463,7 @@ async def test_cancel_dashboard_config_waits_for_file_rollback(monkeypatch, tmp_
 async def test_multipart_has_a_route_specific_limit(client, size, status):
     body = aiohttp.FormData()
     raw = b'{"version":1,"queue":[]}' + b" " * size
-    body.add_field("file", raw, filename="backup.json")
+    body.add_field("file", io.BytesIO(raw), filename="backup.json")
     response = await client.post("/api/backup/restore", headers=AUTH, data=body)
     assert response.status == status
     if status == 200:

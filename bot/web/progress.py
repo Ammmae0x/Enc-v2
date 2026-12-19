@@ -17,7 +17,7 @@ def transfer(stage, filename, current, total, *, start=None, speed=None):
     if not start:
         start = (
             prior[1]
-            if prior and prior[2]["filename"] == name and prior[3] <= current
+            if prior and prior[4] == name and prior[3] <= current
             else now
         )
     if speed is None:
@@ -26,12 +26,12 @@ def transfer(stage, filename, current, total, *, start=None, speed=None):
         now,
         start,
         {
-            "filename": name,
             "progress": round(100 * current / total, 1) if total else None,
             "speed": f"{speed / 1048576:.2f} MiB/s" if speed else None,
             "eta": int(max(0, total - current) / speed) if speed and total else None,
         },
         current,
+        name,  # Private transfer identity for timing. Only the metrics reach Overview.
     )
 
 

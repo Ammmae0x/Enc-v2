@@ -541,6 +541,8 @@ class UploadPipelineManager:
             LOGS.warning(f"[pipeline] Disk headroom check failed (continuing): {exc}")
             return False
         if free_gb < needed_gb:
+            from bot.utils.webhook_utils import emit
+            emit("disk_guard", free_gb=free_gb, required_gb=needed_gb)
             LOGS.info(
                 f"[pipeline] Low disk while Stage 3 active "
                 f"(free={free_gb:.2f} GB < required={needed_gb:.2f} GB); "
@@ -708,6 +710,9 @@ class UploadPipelineManager:
                         and not self._in_flight_qids
                     ):
                         self._idle_event.set()
+                        if not _bot.queue and not _bot.shutting_down:
+                            from bot.utils.webhook_utils import emit
+                            emit("queue_drained")
         except asyncio.CancelledError:
             raise
         finally:
@@ -1131,6 +1136,8 @@ class UploadPipelineManager:
                 from bot.utils.quarantine_utils import success
                 from bot.workers.uploaders.coordinator import make_delivery_receipt
 
+                from bot.utils.webhook_utils import emit
+                emit("encode_completed", name=ctx.name, input_bytes=org_s, output_bytes=out_s)
                 success(ctx.queue_id)
                 await _tc.record_encode_history(
                     name=path_split(ctx.out)[1] if ctx.out else ctx.name,

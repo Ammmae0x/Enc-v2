@@ -272,7 +272,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "history",
         "View completed encode ledger, stats, and charts",
         "media",
-        aliases=("estats",),
+        aliases=("estats", "stats"),
         detail_html="Completed encode ledger, <code>stats [7d|30d|all]</code> &amp; charts",
     ),
     CommandSpec(
@@ -333,6 +333,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "autorule",
         "Manage declarative auto-routing rules for media",
         "config",
+        aliases=("webhook",),
         detail_html="Declarative auto-router (<code>list|add|del|test</code>: chat/re/size/height/dur → actions)",
     ),
     CommandSpec(

@@ -146,6 +146,8 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
     from bot.web import stop_dashboard
     from bot.workers.auto import maintenance
 
+    from bot.utils import webhook_utils
+    await webhook_utils.stop()
     await stop_dashboard()
     maintenance.stop()
 
@@ -483,6 +485,8 @@ async def on_startup():
         from bot.workers.auto import maintenance
 
         maintenance.configure(scheduler)
+        from bot.utils import webhook_utils
+        await webhook_utils.load()
         await start_dashboard()
         track_background_task(autostat(), name="autostat")
         loop = asyncio.get_running_loop()

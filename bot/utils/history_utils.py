@@ -668,6 +668,15 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
             f"(<code>{w['saved_pct']:.1f}%</code>)"
         )
 
+    from bot.utils.analytics_utils import analytics
+    leaders = analytics(st["records"])["presets"][:3]
+    if leaders:
+        lines.append("\n<b>Best presets by efficiency</b>")
+        for row in leaders:
+            quality = f" · SSIM {row['avg_ssim']:.3f}" if row["avg_ssim"] is not None else ""
+            lines.append(f"{html_escape(row['name'][:24])} · {row['avg_saved_pct']:.1f}% saved · "
+                         f"{row['avg_speed']:.2f}×{quality}")
+
     if st["groups"]:
         grp_lines = []
         for g in st["groups"][:8]:

@@ -384,7 +384,7 @@ def register_handlers(pyro, identity):
     async def _(e):
         await event_handler(e, probe_cmd, pyro)
 
-    @on_command(command(["history", "estats"]))
+    @on_command(command(["history", "estats", "stats"]))
     async def _(e):
         await event_handler(e, history_cmd, pyro)
 
@@ -428,9 +428,11 @@ def register_handlers(pyro, identity):
     async def _(e):
         await event_handler(e, testcmd_cmd, pyro)
 
-    @on_command(command(["autorule"]))
+    @on_command(command(["autorule", "webhook"]))
     async def _(e):
-        await event_handler(e, autorule_cmd, pyro)
+        from .utils.webhook_utils import webhook_cmd
+        handler = webhook_cmd if e.text.startswith("/webhook") else autorule_cmd
+        await event_handler(e, handler, pyro)
 
     @on_command(command(["capfmt"]))
     async def _(e):

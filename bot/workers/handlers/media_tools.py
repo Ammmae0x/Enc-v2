@@ -339,6 +339,8 @@ async def history_cmd(event, args, client):
         return await try_delete(event)
 
     raw_args = (args or "").strip()
+    if str(getattr(event, "text", "")).startswith("/stats"):
+        raw_args = f"stats {raw_args}"
     parts = raw_args.split()
     sub = parts[0].casefold() if parts else ""
     win_arg = parts[1] if len(parts) > 1 else "all"

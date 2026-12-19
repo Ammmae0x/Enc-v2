@@ -773,6 +773,8 @@ class Encoder:
             if self._low_disk_paused or (now - self._last_disk_alert_mono) < 60.0:
                 return False
             if self.pause():
+                from bot.utils.webhook_utils import emit
+                emit("disk_guard", name=self._out_name)
                 self._low_disk_paused = True
                 self._paused_by_disk = True
                 self._last_disk_alert_mono = now

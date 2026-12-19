@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import os
@@ -370,7 +371,9 @@ def _recommend_preset_for_inspection(
     else:
         candidates = ["hevc720_railway", "fast720", "hevc720_10bit"]
 
-    chosen_name = next((c for c in candidates if c in loaded), None)
+    from bot.utils.analytics_utils import recommend
+    best = recommend(cat, height, is_hdr, loaded)
+    chosen_name = best["name"] if best else next((c for c in candidates if c in loaded), None)
     if chosen_name is None and loaded:
         chosen_name = next(iter(loaded))
 
@@ -387,6 +390,8 @@ def _recommend_preset_for_inspection(
         summary = "Active FFmpeg template"
 
     reasons = [f"category={cat}"]
+    if best:
+        reasons.append(f"Best preset across {best['completed']} similar encodes ({best['efficiency']:.1f}/100)")
     if is_hdr:
         reasons.append("HDR source")
     if height >= 1080:
@@ -532,7 +537,7 @@ async def build_media_inspection(
         else (
             list(prof.get("chapters") or [])
             if "chapters" in prof
-            else (await extract_video_chapters(filepath) if os.path.isfile(str(filepath or "")) else [])
+            else (await extract_video_chapters(filepath) if await asyncio.to_thread(os.path.isfile, str(filepath or "")) else [])
         )
     )
     op_ed = [
@@ -544,7 +549,7 @@ async def build_media_inspection(
     cat, conf_score = classify(
         disp_name, prof, overrides=getattr(_bot, "classifier_overrides", None)
     )
-    rec = _recommend_preset_for_inspection(cat, height=height, is_hdr=is_hdr)
+    rec = await asyncio.to_thread(_recommend_preset_for_inspection, cat, height=height, is_hdr=is_hdr)
 
     report: dict[str, Any] = {
         "filename": disp_name,
@@ -633,3 +638,39 @@ def build_queue_meta_inspection(
     }
     report["html"] = _format_inspection_html(report)
     return report
+
+
+async def inspect_local_media(path):
+    """Probe bounded metadata from a local file without following playlists or remote URLs."""
+    proc = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "error", "-protocol_whitelist", "file",
+        "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,mpeg,avi,flv,asf,ogg,mp3,aac,flac,wav",
+        "-show_format", "-show_streams", "-show_chapters", "-of", "json", str(path),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        async with asyncio.timeout(15):
+            try:
+                await proc.stdout.readexactly(2 << 20)
+            except asyncio.IncompleteReadError as exc:
+                raw = exc.partial
+            else:
+                raise ValueError("Probe metadata too large")
+            await proc.wait()
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            # Release pipe backpressure before waiting for the child.
+            await proc.stdout.read()
+            await proc.wait()
+
+    def parse():
+        return parse_ffprobe_payload(json.loads(raw), str(path))
+
+    profile = await asyncio.to_thread(parse)
+    if not profile.get("streams"):
+        raise ValueError("No readable streams in sampled media")
+    return profile

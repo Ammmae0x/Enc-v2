@@ -1347,6 +1347,9 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
     settings = snapshot_runtime_settings()
     from bot.utils.video_intel import enabled
 
+    aux_meta = facade._bot.queue_meta.get(qid) or {}
+    if aux_meta.get("map_args") or aux_meta.get("web_subtitle"):
+        return None
     jmo = getattr(facade._bot, "job_map_overrides", None) or {}
     if jmo and (
         qid in jmo

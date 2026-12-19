@@ -6,6 +6,8 @@ from . import transcode as tc
 
 async def deliver(ctx: tc.TranscodeJob):
     """Route ready artifacts to overlapped or inline delivery and record outcomes."""
+    from bot.web.media import remember_pair
+    remember_pair(ctx)
     from bot.workers.auto.pipeline import (
         PipelineShuttingDownError,
         UploadJobContext,
@@ -1251,6 +1253,9 @@ async def cleanup(ctx: tc.TranscodeJob):
 
     if not ctx.handed_off_to_pipeline:
         await tc.asyncio.to_thread(cleanup_video_cover, ctx._pipe_anilist_cover)
+    if ctx.queue_id not in tc._bot.queue and (ctx._qmeta_job or {}).get("web_subtitle"):
+        from bot.utils.web_subs import discard
+        await tc.asyncio.to_thread(discard, ctx._qmeta_job)
     if ctx._hardsub_tmp_dir:
         try:
             import shutil as _shutil_hs

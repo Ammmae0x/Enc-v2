@@ -87,13 +87,20 @@ class QueueSnapshot:
 
     async def persist(self, save):
         try:
-            if await save() is not False:
-                return True
+            saved = await save() is not False
         except asyncio.CancelledError:
             self.restore()
             raise
         except Exception:
             LOGS.exception("Queue persistence failed")
+            saved = False
+        if saved:
+            from .web_subs import discard
+            for key in self.queue.keys() - _bot.queue.keys():
+                meta = self.meta.get(key)
+                if isinstance(meta, dict) and meta.get("web_subtitle"):
+                    await asyncio.to_thread(discard, meta)
+            return True
         self.restore()
         return False
 
@@ -216,6 +223,7 @@ def get_protected_runtime_paths(
     from bot.workers.encoders.encode import get_all_active_encoders
 
     paths = set(upload_pipeline.active_paths())
+    paths.update(m["web_subtitle"] for m in list(_bot.queue_meta.values()) if isinstance(m, dict) and m.get("web_subtitle"))
     if include_journal:
         from bot.utils.journal_utils import get_protected_journal_paths
 

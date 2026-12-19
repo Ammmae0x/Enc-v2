@@ -214,6 +214,7 @@ class State:
                 elif version != 1:
                     raise ValueError(f"Unsupported state schema {version}")
                 db.execute("INSERT OR IGNORE INTO stores VALUES('webhooks')")
+                db.execute("INSERT OR IGNORE INTO stores VALUES('web_sessions')")
                 for name, filename in paths.items():
                     if db.execute(
                         "SELECT 1 FROM stores WHERE name=?", (name,)

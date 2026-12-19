@@ -1347,6 +1347,9 @@ def _resolve_callback_handler(data: str):
         return qfilter_actions_callback
     if data.startswith("dupf_"):
         return dup_force_enqueue_callback
+    if data.startswith("web_"):
+        from bot.web.auth import approval
+        return approval
     if data.startswith("hlth_"):
         return health_panel_callback
     if data == "noop":
@@ -1432,6 +1435,8 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(queue_view_callback, filters=regex(r"^qv_")), group=0)
     client.add_handler(CallbackQueryHandler(qfilter_actions_callback, filters=regex(r"^qf_")), group=0)
     client.add_handler(CallbackQueryHandler(dup_force_enqueue_callback, filters=regex(r"^dupf_")), group=0)
+    from bot.web.auth import approval
+    client.add_handler(CallbackQueryHandler(approval, filters=regex(r"^web_")), group=0)
     client.add_handler(CallbackQueryHandler(health_panel_callback, filters=regex(r"^hlth_")), group=0)
     client.add_handler(CallbackQueryHandler(noop_callback, filters=regex(r"^noop$")), group=0)
     client.add_handler(CallbackQueryHandler(overflow_callback_router, filters=regex(r"^cbo_")), group=0)

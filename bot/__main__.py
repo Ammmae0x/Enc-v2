@@ -412,6 +412,11 @@ def register_handlers(pyro, identity):
     async def _(e):
         await event_handler(e, sheet_cmd, pyro)
 
+    @on_command(command(["web"]))
+    async def web_login(e):
+        from bot.web.auth import web_cmd
+        await event_handler(e, web_cmd, pyro)
+
     @on_command(command(["settings"]))
     async def _(e):
         await event_handler(e, settings_cmd, pyro)

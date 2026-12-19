@@ -290,20 +290,20 @@ async def test_lifecycle(monkeypatch):
         runner = dashboard._runner
         await dashboard.start_dashboard()
         assert dashboard._runner is runner
-        assert len(dashboard._generated) >= 42
+        assert "token" not in dashboard.owner_status().lower()
         event = SimpleNamespace(
             sender_id=123456789, chat_id=-100, is_private=False, reply=AsyncMock()
         )
         await settings.settings_cmd(event, "web")
-        assert dashboard._generated not in event.reply.await_args.args[0]
+        assert "/web" not in event.reply.await_args.args[0]
         event.chat_id = event.sender_id
         event.is_private = True
         await settings.settings_cmd(event, "web")
-        assert dashboard._generated in event.reply.await_args.args[0]
+        assert "/web" in event.reply.await_args.args[0]
     finally:
         await dashboard.stop_dashboard()
         await dashboard.stop_dashboard()
-    assert not runner.sites and dashboard._generated is None
+    assert not runner.sites and dashboard._runner is None
     with socket.socket() as sock:
         sock.bind(("0.0.0.0", 0))
         sock.listen()

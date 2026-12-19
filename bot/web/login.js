@@ -18,7 +18,7 @@
     errBox.hidden = !msg;
   };
 
-  toggle.addEventListener("click", () => {
+  toggle?.addEventListener("click", () => {
     const showing = input.type === "text";
     input.type = showing ? "password" : "text";
     toggle.textContent = showing ? "Show" : "Hide";
@@ -27,45 +27,46 @@
     input.focus();
   });
 
-  form.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const token = input.value.trim();
-    if (!token) {
-      showError("Please enter the owner token.");
-      input.focus();
-      return;
-    }
-    showError("");
-    submitBtn.disabled = true;
-    submitBtn.textContent = "Signing in…";
+  const otp = document.getElementById("otp");
+  const remember = document.getElementById("remember");
+  const send = document.getElementById("send");
+  let timer;
+  async function post(path, data) {
+    const res = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)});
+    if (!res.ok) throw new Error(res.status === 429 ? "Please wait before trying again." : "Sign-in failed. Request a fresh code or check your credentials.");
+    return res.json();
+  }
+  send.onclick = async () => {
+    clearTimeout(timer);
+    send.disabled = true;
     try {
-      const res = await fetch("/login", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          Accept: "application/json",
-        },
-        body: new URLSearchParams({ token }),
-      });
-      if (res.ok) {
-        location.replace("/");
-        return;
+      const {challenge_id} = await post("/login/request_code", {});
+      send.textContent = "Check Telegram to approve or enter the code";
+      otp.focus();
+      async function poll() {
+        try {
+          const res = await fetch("/login/poll?" + new URLSearchParams({challenge_id, remember:remember.checked}));
+          if (res.status === 202) timer = setTimeout(poll, 2500);
+          else if (res.ok) location.replace("/");
+          else showError("Request expired or rejected.");
+        } catch (_) { showError("Connection lost. Enter the code manually."); }
       }
-      if (res.status === 401) {
-        showError("Invalid owner token. Double-check WEB_DASHBOARD_TOKEN and try again.");
-      } else if (res.status === 429) {
-        showError("Too many failed attempts. Wait 60 seconds and try again.");
-      } else if (res.status === 403) {
-        showError("Request blocked by origin policy. Reload this page and retry.");
-      } else {
-        showError("Sign-in failed (" + res.status + "). Please try again.");
-      }
-      input.select();
-    } catch (_) {
-      showError("Network error while contacting dashboard server.");
-    } finally {
-      submitBtn.disabled = false;
-      submitBtn.textContent = "Sign in";
-    }
-  });
+      timer = setTimeout(poll, 2500);
+    } catch (e) { showError(e.message); }
+    finally { setTimeout(() => { send.disabled=false; send.textContent="Send Code to Telegram"; },30000); }
+  };
+  async function login(code) {
+    submitBtn.disabled = true;
+    try {
+      await post("/login", {code, token:code ? "" : input?.value.trim(), remember:remember.checked});
+      location.replace("/");
+    } catch (e) { showError(e.message); }
+    finally { submitBtn.disabled=false; }
+  }
+  form.onsubmit = ev => {ev.preventDefault(); login(otp.value.trim());};
+  const magic = new URLSearchParams(location.search).get("code");
+  if (magic) {
+    history.replaceState(null, "", "/login");
+    login(magic);
+  }
 })();

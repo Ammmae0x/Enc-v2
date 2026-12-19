@@ -191,6 +191,13 @@ def _queue_item_view(position, qid, value, protected):
         meta = {}
     return {
         "position": position,
+        **{
+            k: meta.get(k)
+            for k in ("target_size", "spoiler", "audio_map", "sub_map", "subtitle_mode")
+        },
+        "rename": value[2][3]
+        if len(value) > 2 and isinstance(value[2], (list, tuple)) and len(value[2]) > 3
+        else meta.get("rename"),
         "id": identity(qid),
         "name": value[0],
         "active": qid in protected,
@@ -202,7 +209,9 @@ def _queue_item_view(position, qid, value, protected):
         "target_size_label": meta.get("target_size_label"),
         "codec": meta.get("vcodec") or meta.get("codec"),
         "height": meta.get("height"),
-        "ladder": list(meta["ladder"]) if isinstance(meta.get("ladder"), list) else None,
+        "ladder": list(meta["ladder"])
+        if isinstance(meta.get("ladder"), list)
+        else None,
     }
 
 
@@ -356,6 +365,8 @@ def _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue):
 async def queue_action(action, data):
     from bot.startup.before import entime
 
+    if action == "configure":
+        return await configure(data)
     if action == "sort":
         from bot.workers.handlers.queue_bulk import sort_pending
         return await sort_pending(data.get("mode"), data.get("revision"))
@@ -403,6 +414,9 @@ async def queue_action(action, data):
                 )
                 raise web.HTTPServiceUnavailable()
 
+            from bot.utils.web_subs import discard
+            for removed in idle_keys:
+                await asyncio.to_thread(discard, prev_meta.get(removed))
             queue._cleanup_cleared_job_state(idle_keys)
             queue.sync_active_queue_uids()
         return {"ok": True, "removed": len(idle_keys)}
@@ -517,6 +531,8 @@ async def queue_action(action, data):
                     prev_queue, prev_meta, prev_bqueue
                 )
                 raise web.HTTPServiceUnavailable()
+            from bot.utils.web_subs import discard
+            await asyncio.to_thread(discard, prev_meta.get(key))
             queue._cleanup_cleared_job_state([key])
             queue.sync_active_queue_uids()
         else:
@@ -605,3 +621,118 @@ async def change(path, data):
     else:
         raise web.HTTPNotFound()
     return {"ok": True}
+
+
+def pending_key(job_id, revision):
+    protected = get_protected_qids(_bot.queue, include_slot_zero=not _bot.paused)
+    key = next((k for k in _bot.queue if identity(k) == job_id), None)
+    if (
+        key is None
+        or key in protected
+        or type(revision) is not int
+        or revision != _bot.queue_version
+    ):
+        raise web.HTTPConflict()
+    return key
+
+
+def configure_maps(meta, data):
+    for field in ("audio_map", "sub_map"):
+        if field not in data:
+            continue
+        indices = data[field]
+        if indices is None:
+            meta.pop(field, None)
+        elif (
+            isinstance(indices, list)
+            and len(indices) <= 64
+            and all(type(i) is int and 0 <= i <= 4095 for i in indices)
+        ):
+            meta[field] = indices
+        else:
+            raise web.HTTPBadRequest()
+    selected = meta.get("audio_map", []) + meta.get("sub_map", [])
+    if len(set(selected)) != len(selected):
+        raise web.HTTPBadRequest()
+    args = ["-map", "0:v:0"]
+    for field, default in (("audio_map", "0:a?"), ("sub_map", "0:s?")):
+        if field not in meta:
+            args.extend(["-map", default])
+        else:
+            for index in meta[field]:
+                args.extend(["-map", f"0:{index}"])
+    if "audio_map" in meta or "sub_map" in meta:
+        meta["map_args"] = args
+    else:
+        meta.pop("map_args", None)
+
+
+async def configure(data):
+    from bot.utils.queue_utils import QueueSnapshot
+    from bot.utils.target_size import parse_target_size_spec
+    from bot.workers.auto.transcode_ladder import parse_ladder_heights
+
+    async with queue_lock:
+        key = pending_key(data.get("id", data.get("job_id")), data.get("revision"))
+        meta = dict(_bot.queue_meta.get(key) or {})
+        entry = list(_bot.queue[key])
+        explicit = set(meta.get("explicit_fields") or [])
+        for field in ("preset", "rename", "target_size", "ladder"):
+            if field not in data:
+                continue
+            if not isinstance(data[field], str):
+                raise web.HTTPBadRequest()
+            value = data[field].strip()
+            flag = "target" if field == "target_size" else field
+            if value:
+                explicit.add(flag)
+            else:
+                explicit.discard(flag)
+            meta.pop(field, None)
+            if field == "rename":
+                name = intake._sanitize_optional_rename(value)
+                options = list(entry[2])
+                if len(options) < 4:
+                    raise web.HTTPConflict()
+                options[3] = name
+                entry[2] = tuple(options)
+                if name:
+                    meta[field] = name
+            elif field == "target_size":
+                meta.pop("target_size_bytes", None)
+                meta.pop("target_size_label", None)
+                if value:
+                    meta["target_size_bytes"], meta["target_size_label"] = (
+                        parse_target_size_spec(value)
+                    )
+                    meta[field] = value
+            elif field == "ladder" and value:
+                meta[field] = parse_ladder_heights(value)
+            elif field == "preset" and value:
+                if value.lower() not in await asyncio.to_thread(load_presets):
+                    raise APIError("Unknown preset", 400)
+                meta[field] = value.lower()
+        if "spoiler" in data:
+            if data["spoiler"] is None:
+                meta.pop("spoiler", None)
+                explicit.discard("spoiler")
+            elif isinstance(data["spoiler"], bool):
+                meta["spoiler"] = data["spoiler"]
+                explicit.add("spoiler")
+            else:
+                raise web.HTTPBadRequest()
+        maps = bool({"audio_map", "sub_map"} & data.keys())
+        if maps:
+            configure_maps(meta, data)
+        meta["explicit_fields"] = sorted(explicit)
+        before = QueueSnapshot(deleting=True)
+        _bot.queue[key] = entry
+        _bot.queue_meta[key] = meta
+        if maps:
+            _bot.job_map_overrides.pop(key, None)
+            if meta.get("map_args"):
+                _bot.job_map_overrides[key] = meta["map_args"]
+        bump_queue_version()
+        if not await before.persist(save2db):
+            raise web.HTTPServiceUnavailable()
+        return {"ok": True, "revision": _bot.queue_version}

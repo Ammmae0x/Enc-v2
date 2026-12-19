@@ -626,3 +626,191 @@ async def probe_url(data):
         raise APIError("Media probe failed") from exc
     finally:
         await asyncio.to_thread(shutil.rmtree, directory, ignore_errors=True)
+
+
+AUX_LIMIT = 5 * 1024 * 1024
+
+
+def torrent_magnet(data):
+    """Read metainfo without passing untrusted tracker/web seed URLs to RPC."""
+    import hashlib
+
+    if not data.startswith(b"d") or not data.endswith(b"e"):
+        raise ValueError("Invalid torrent")
+    pos = 0
+    info = None
+    nodes = 0
+
+    def parse(depth=0):
+        nonlocal pos, info, nodes
+        nodes += 1
+        if depth > 40 or nodes > 100000 or pos >= len(data):
+            raise ValueError
+        tag = data[pos : pos + 1]
+        if tag in (b"d", b"l"):
+            pos += 1
+            while data[pos : pos + 1] != b"e":
+                if tag == b"d":
+                    key = parse(depth + 1)
+                    if not isinstance(key, bytes):
+                        raise ValueError
+                    if depth == 0 and key == b"info":
+                        start = pos
+                        if info or data[pos : pos + 1] != b"d":
+                            raise ValueError
+                        parse(depth + 1)
+                        info = data[start:pos]
+                        continue
+                parse(depth + 1)
+            pos += 1
+        elif tag == b"i":
+            end = data.index(b"e", pos + 1, pos + 32)
+            int(data[pos + 1 : end])
+            pos = end + 1
+        else:
+            end = data.index(b":", pos, pos + 10)
+            length = data[pos:end]
+            if not length.isdigit():
+                raise ValueError
+            pos = end + 1 + int(length)
+            if pos > len(data):
+                raise ValueError
+            return data[end + 1 : pos]
+
+    parse()
+    if pos != len(data) or not info or len(info) <= 2:
+        raise ValueError
+    return (
+        "magnet:?xt=urn:btih:" + hashlib.sha1(info, usedforsecurity=False).hexdigest()
+    )
+
+
+def torrent_backend():
+    from bot.workers.downloaders.dl_helpers import get_qbclient
+
+    if bot_utils.get_aria2():
+        return "aria2"
+    try:
+        client = get_qbclient()
+        client.auth_log_in()
+        return "qbit"
+    except Exception as exc:
+        raise APIError("Torrent backend unavailable", 503) from exc
+
+
+async def enqueue_torrent(filename, data):
+    from bot.utils.queue_utils import QueueSnapshot
+
+    from . import api
+
+    uri = await asyncio.to_thread(torrent_magnet, data)
+    backend = await asyncio.to_thread(torrent_backend)
+    owner = _primary_owner_id()
+    key = (owner, "web_" + secrets.token_hex(12))
+    name = os_utils.sanitize_filename(filename[:-8], default="torrent")
+    entry = [
+        name,
+        (owner, None),
+        (
+            bot_utils.get_v(),
+            await asyncio.to_thread(bot_utils.get_f),
+            (backend, "None"),
+            None,
+            (True, uri),
+        ),
+    ]
+    async with queue_lock:
+        before = QueueSnapshot()
+        _bot.queue[key] = entry
+        _bot.queue_meta[key] = {"source": "web", "source_chat_id": owner, "priority": 1}
+        bump_queue_version()
+        if not await before.persist(api.save2db):
+            raise web.HTTPServiceUnavailable()
+        return {"ok": True, "id": api.identity(key), "revision": _bot.queue_version}
+
+
+def _has_binary_controls(text):
+    return any(ord(ch) < 32 and ch not in "\r\n\t" for ch in text)
+
+
+async def attach_subtitle(fields, ext, data):
+    import uuid
+
+    from bot.utils import web_subs
+    from bot.utils.queue_utils import QueueSnapshot
+
+    from . import api
+
+    mode = fields.get("mode", "softsub")
+    if mode not in ("softsub", "hardsub"):
+        raise web.HTTPBadRequest()
+    text = await asyncio.to_thread(data.decode, "utf-8-sig")
+    if not text.strip() or await asyncio.to_thread(_has_binary_controls, text):
+        raise web.HTTPBadRequest()
+    path = f"{web_subs.ROOT}/{uuid.uuid4().hex}{ext}"
+    async with queue_lock:
+        key = api.pending_key(
+            fields.get("job_id"), int(fields.get("revision", _bot.queue_version))
+        )
+        before = QueueSnapshot()
+        old = _bot.queue_meta.get(key) or {}
+        meta = dict(old, web_subtitle=path, subtitle_mode=mode)
+        task = asyncio.create_task(asyncio.to_thread(web_subs.store, path, data))
+        try:
+            await asyncio.shield(task)
+            _bot.queue_meta[key] = meta
+            bump_queue_version()
+            if not await before.persist(api.save2db):
+                raise web.HTTPServiceUnavailable()
+        except (Exception, asyncio.CancelledError):
+            await asyncio.gather(task, return_exceptions=True)
+            await asyncio.to_thread(web_subs.discard, meta)
+            raise
+        await asyncio.to_thread(web_subs.discard, old)
+        return {"ok": True, "revision": _bot.queue_version}
+
+
+async def upload_aux(request):
+    if request.content_type != "multipart/form-data" or request.headers.get(
+        "Content-Encoding"
+    ):
+        raise web.HTTPUnsupportedMediaType()
+    if _bot.shutting_down:
+        raise web.HTTPServiceUnavailable()
+    if (request.content_length or 0) > AUX_LIMIT + 32768:
+        raise web.HTTPRequestEntityTooLarge(
+            max_size=AUX_LIMIT, actual_size=request.content_length
+        )
+    reader = await request.clone(client_max_size=AUX_LIMIT + 32768).multipart()
+    fields = {}
+    filename = None
+    async for part in reader:
+        if (
+            not hasattr(part, "filename")
+            or part.name not in ("file", "job_id", "mode", "revision")
+            or part.name in fields
+        ):
+            raise web.HTTPBadRequest()
+        limit = AUX_LIMIT if part.name == "file" else 256
+        buf = bytearray()
+        while chunk := await part.read_chunk(65536):
+            buf.extend(chunk)
+            if len(buf) > limit:
+                raise web.HTTPRequestEntityTooLarge(
+                    max_size=limit, actual_size=len(buf)
+                )
+        if part.name == "file":
+            filename = part.filename
+            fields["file"] = bytes(buf)
+        else:
+            fields[part.name] = buf.decode()
+    if not filename or not fields.get("file"):
+        raise web.HTTPBadRequest()
+    ext = posixpath.splitext(filename)[1].lower()
+    if ext == ".torrent":
+        result = await enqueue_torrent(filename, fields["file"])
+    elif ext in (".srt", ".ass", ".ssa", ".vtt"):
+        result = await attach_subtitle(fields, ext, fields["file"])
+    else:
+        raise web.HTTPUnsupportedMediaType()
+    return web.json_response(result)

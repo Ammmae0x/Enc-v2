@@ -34,7 +34,7 @@ class Config:
             self.WEB_DASHBOARD_TOKEN = config("WEB_DASHBOARD_TOKEN", default="").strip()
             enabled = config("WEB_DASHBOARD_ENABLED", default="").strip().lower()
             self.WEB_DASHBOARD_ENABLED = "pytest" not in sys.modules and (
-                enabled == "true" if enabled else bool(self.WEB_DASHBOARD_TOKEN)
+                enabled == "true" if enabled else True
             )
             web_port = config("WEB_DASHBOARD_PORT", default=os.environ.get("PORT", "8080"))
             try:

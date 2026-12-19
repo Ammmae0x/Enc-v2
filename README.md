@@ -529,6 +529,7 @@ rename - Download, parse or rename, and re-upload video
 mux - Remux or encode replied video with custom flags
 mediainfo - Generate Telegraph MediaInfo report
 forward - Forward replied message to forward channel
+web - Sign in to the dashboard or revoke sessions
 settings - Open interactive live settings panel and JSON sync
 preset - Switch, save, or delete named encoding presets
 autorule - Manage declarative auto-routing rules for media
@@ -725,7 +726,9 @@ Caption templates also support `{category}`, `{ssim}`, `{psnr}`, `{crf}`, `{fps}
 
 ### Railway dashboard
 
-Set `WEB_DASHBOARD_ENABLED=true` or configure a strong random `WEB_DASHBOARD_TOKEN`. Explicit `false` disables the server. `WEB_DASHBOARD_PORT` defaults to Railway’s `PORT`, then 8080. Keep public access behind HTTPS. Without a static token, the bot generates one on each start. Retrieve it in a private owner chat with `/settings web`. The credential grants control over the queue, quarantine and operational settings.
+The dashboard starts automatically unless `WEB_DASHBOARD_ENABLED=false`. The port defaults to Railway’s `PORT`, then 8080. Set `WEB_DASHBOARD_PORT` to override it. Keep public access behind HTTPS. Send `/web` to the bot for a private five-minute login code and single-use link. Approve browser requests only when you initiated them. Use `/web status` to count sessions and `/web revoke` to disconnect them. The optional `WEB_DASHBOARD_TOKEN` enables token login and Bearer clients. Revoking sessions leaves that token valid.
+
+Remembered sessions last 30 days. Mount persistent storage for `bot_state.sqlite3` to retain them across Railway redeploys. History playback streams linked Telegram messages. Compare frames during upload while the files exist. Queue accepts UTF-8 subtitles and public v1 torrents up to 5 MiB. Torrent uploads use the info hash for magnet discovery without forwarding tracker or web seed URLs.
 
 Use `/login` to sign in for eight hours. The dashboard is at `/`. The only public status endpoint is `/healthz`. Enable Railway health checks on this route only when the dashboard is enabled. The bot continues running if the port cannot bind.
 

@@ -5,14 +5,15 @@ import hmac
 import ipaddress
 import json
 import os
-import secrets
+import re
 import time
 from collections import OrderedDict
 from pathlib import Path
 
 from aiohttp import web
 
-from . import api, ops
+from . import api, media, ops
+from .auth import KEY, Auth, digest
 
 ROOT = Path(__file__).parent
 COOKIE = "enc_session"
@@ -24,6 +25,9 @@ PUBLIC_PATHS = frozenset(
     {
         "/healthz",
         "/login",
+        "/login/request_code",
+        "/login/otp",
+        "/login/poll",
         "/login.css",
         "/login.js",
         "/manifest.webmanifest",
@@ -100,7 +104,9 @@ def _railway_public_host() -> str:
 def _forwarded_proto(request) -> str:
     if not _trust_forwarded_headers(request):
         return ""
-    proto = request.headers.get("X-Forwarded-Proto", "").split(",", 1)[0].strip().lower()
+    proto = (
+        request.headers.get("X-Forwarded-Proto", "").split(",", 1)[0].strip().lower()
+    )
     return proto if proto in ("http", "https") else ""
 
 
@@ -147,18 +153,25 @@ def _allowed_origins(request):
     return {f"{scheme}://{host}" for host in hosts for scheme in schemes}
 
 
-def create_app(token):
-    if not token:
-        raise ValueError("Missing dashboard credential")
-    secret = token.encode()
-    sessions = OrderedDict()
+def create_app(token=""):
+    secret = (token or "").encode()
+    state = Auth()
+    requests = OrderedDict()
+
+    def current(request):
+        return digest(request.cookies.get(COOKIE, ""))
+
     attempts = OrderedDict()
     bearer_attempts = OrderedDict()
-    active_streams: dict[asyncio.Event, str] = {}
+    active_streams: dict[asyncio.Event, str] = state.streams
     shutdown_event = asyncio.Event()
 
     def matches(value):
-        return isinstance(value, str) and hmac.compare_digest(value.encode(), secret)
+        return (
+            bool(secret)
+            and isinstance(value, str)
+            and hmac.compare_digest(value.encode(), secret)
+        )
 
     def _record_failure(bucket: OrderedDict, key: str, now: float) -> bool:
         since, count = bucket.get(key, (now, 0))
@@ -181,9 +194,10 @@ def create_app(token):
     async def security(request, handler):
         try:
             # A bearer token must not bypass the WebView exception's path boundary.
-            if (request.path.startswith("/api/") or request.path == "/logout") and (
-                request.headers.get("Origin", "").strip().lower() == "null"
-            ):
+            if not (
+                request.method == "POST"
+                and request.path in ("/login", "/login/otp", "/login/request_code")
+            ) and (request.headers.get("Origin", "").strip().lower() == "null"):
                 raise web.HTTPForbidden()
             auth = request.headers.get("Authorization", "")
             has_bearer_hdr = auth.startswith("Bearer ")
@@ -201,9 +215,9 @@ def create_app(token):
                         raise web.HTTPTooManyRequests()
                     if request.path not in PUBLIC_PATHS:
                         raise web.HTTPUnauthorized()
-            sid = request.cookies.get(COOKIE, "")
+            sid = current(request)
             public = request.path in PUBLIC_PATHS
-            if not public and not bearer and sessions.get(sid, 0) <= now:
+            if not public and not bearer and not await state.touch(sid):
                 if (
                     request.method == "GET"
                     and request.path == "/"
@@ -218,7 +232,11 @@ def create_app(token):
                     origin_lower = origin.strip().lower() if origin else ""
                     if (
                         origin_lower
-                        and not (request.path == "/login" and origin_lower == "null")
+                        and not (
+                            request.path
+                            in ("/login", "/login/otp", "/login/request_code")
+                            and origin_lower == "null"
+                        )
                         and origin_lower not in _allowed_origins(request)
                     ):
                         raise web.HTTPForbidden()
@@ -230,7 +248,7 @@ def create_app(token):
             response = web.json_response({"error": exc.message}, status=exc.status)
         except web.HTTPException as exc:
             extra_headers = {}
-            for hdr in ("Allow", "Retry-After", "WWW-Authenticate"):
+            for hdr in ("Allow", "Retry-After", "WWW-Authenticate", "Content-Range"):
                 if hdr in exc.headers:
                     extra_headers[hdr] = exc.headers[hdr]
             response = web.json_response(
@@ -254,22 +272,64 @@ def create_app(token):
             raise web.HTTPTooManyRequests()
         form = request.content_type == "application/x-www-form-urlencoded"
         body = await request.post() if form else await json_body(request)
-        if not matches(body.get("token")):
+        if not state.consume(body.get("code")) and not matches(body.get("token")):
             raise web.HTTPUnauthorized()
         attempts.pop(key, None)
-        sid = secrets.token_urlsafe(32)
-        old_sid = request.cookies.get(COOKIE)
-        sessions.pop(old_sid, None)
-        if old_sid:
-            for ev, stream_sid in list(active_streams.items()):
-                if stream_sid == old_sid:
-                    ev.set()
-        sessions[sid] = now + 28800
-        if len(sessions) > 64:
-            evicted_sid, _ = sessions.popitem(last=False)
-            for ev, stream_sid in list(active_streams.items()):
-                if stream_sid == evicted_sid:
-                    ev.set()
+        return await issue(
+            request,
+            body.get("remember") is True or (form and body.get("remember") == "true"),
+            form,
+        )
+
+    async def request_code(request):
+        now = time.monotonic()
+        if (
+            _record_failure(requests, _client_rate_limit_key(request), now)
+            or now < state.next_request
+        ):
+            raise web.HTTPTooManyRequests()
+        state.next_request = now + 30
+        return web.json_response({"ok": True, "challenge_id": await state.send(True)})
+
+    async def poll(request):
+        state.prune()
+        key = digest(request.query.get("challenge_id", ""))[:24]
+        item = state.pending.get(key)
+        if not item:
+            raise web.HTTPGone()
+        if not item["approved"]:
+            return web.json_response({"ok": False}, status=202)
+        del state.pending[key]
+        return await issue(request, request.query.get("remember") == "true", False)
+
+    async def list_sessions(request):
+        return web.json_response(
+            {
+                "sessions": [
+                    dict(row, id=k[:16], is_current=k == current(request))
+                    for k, row in state.live().items()
+                ]
+            }
+        )
+
+    async def revoke(request):
+        data = await json_body(request)
+        prefix = data.get("session_id")
+        if data.get("all") is True:
+            await state.revoke()
+        elif isinstance(prefix, str) and re.fullmatch("[a-f0-9]{16}", prefix):
+            await state.revoke(prefix)
+        else:
+            raise web.HTTPBadRequest()
+        return web.json_response({"ok": True})
+
+    async def issue(request, remember, form):
+        sid, ttl = await state.create(
+            current(request),
+            remember,
+            _client_rate_limit_key(request),
+            request.headers.get("User-Agent", ""),
+        )
         wants_json = "application/json" in request.headers.get("Accept", "").lower()
         response = (
             web.Response(status=303, headers={"Location": "/"})
@@ -281,18 +341,13 @@ def create_app(token):
             sid,
             httponly=True,
             samesite="Strict",
-            max_age=28800,
+            max_age=ttl,
             secure=_is_secure_request(request),
         )
         return response
 
     async def logout(request):
-        sid = request.cookies.get(COOKIE)
-        sessions.pop(sid, None)
-        if sid:
-            for ev, stream_sid in list(active_streams.items()):
-                if stream_sid == sid:
-                    ev.set()
+        await state.revoke(current(request))
         response = web.json_response({"ok": True})
         response.del_cookie(
             COOKIE,
@@ -326,7 +381,7 @@ def create_app(token):
             raise web.HTTPTooManyRequests()
         auth = request.headers.get("Authorization", "")
         is_bearer = auth.startswith("Bearer ") and matches(auth[7:])
-        sid = "" if is_bearer else request.cookies.get(COOKIE, "")
+        sid = "" if is_bearer else current(request)
         close_ev = asyncio.Event()
         active_streams[close_ev] = sid
         interval = max(0.05, float(request.app.get(SSE_INTERVAL_KEY, 2.0)))
@@ -352,25 +407,29 @@ def create_app(token):
             async def _send(event_name: str, payload) -> None:
                 nonlocal last_write
                 frame = f"event: {event_name}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
-                await asyncio.wait_for(response.write(frame.encode("utf-8")), timeout=5.0)
+                await asyncio.wait_for(
+                    response.write(frame.encode("utf-8")), timeout=5.0
+                )
                 last_write = time.monotonic()
 
             ov = await asyncio.to_thread(api.overview)
             last_ov_key = _ov_fingerprint(ov)
             await _send("overview", ov)
             init_logs, last_log_seq = ops.live_logs_since(0, limit=250)
-            await _send("logs", {"entries": init_logs, "seq": last_log_seq, "reset": True})
+            await _send(
+                "logs", {"entries": init_logs, "seq": last_log_seq, "reset": True}
+            )
 
             if request.query.get("once") == "1":
                 return response
 
             while not shutdown_event.is_set() and not close_ev.is_set():
-                if not is_bearer and sessions.get(sid, 0) <= time.monotonic():
+                if not is_bearer and not state.valid(sid):
                     break
                 if request.transport is None or request.transport.is_closing():
                     break
                 try:
-                    await asyncio.wait_for(shutdown_event.wait(), timeout=interval)
+                    await asyncio.wait_for(close_ev.wait(), timeout=interval)
                     break
                 except TimeoutError:
                     pass
@@ -381,7 +440,7 @@ def create_app(token):
                     or request.transport.is_closing()
                 ):
                     break
-                if not is_bearer and sessions.get(sid, 0) <= time.monotonic():
+                if not is_bearer and not state.valid(sid):
                     break
                 ov = await asyncio.to_thread(api.overview)
                 ov_key = _ov_fingerprint(ov)
@@ -393,12 +452,22 @@ def create_app(token):
                 new_logs, next_seq = ops.live_logs_since(last_log_seq, limit=100)
                 if new_logs:
                     last_log_seq = next_seq
-                    await _send("logs", {"entries": new_logs, "seq": next_seq, "reset": False})
+                    await _send(
+                        "logs", {"entries": new_logs, "seq": next_seq, "reset": False}
+                    )
                     wrote = True
                 if not wrote and time.monotonic() - last_write >= keepalive:
-                    await asyncio.wait_for(response.write(b": keepalive\n\n"), timeout=5.0)
+                    await asyncio.wait_for(
+                        response.write(b": keepalive\n\n"), timeout=5.0
+                    )
                     last_write = time.monotonic()
-        except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError, TimeoutError, OSError):
+        except (
+            ConnectionResetError,
+            BrokenPipeError,
+            asyncio.CancelledError,
+            TimeoutError,
+            OSError,
+        ):
             pass
         finally:
             active_streams.pop(close_ev, None)
@@ -419,13 +488,24 @@ def create_app(token):
         for ev in list(active_streams):
             ev.set()
         active_streams.clear()
-        sessions.clear()
+        await state.close(app)
         attempts.clear()
         bearer_attempts.clear()
 
     app = web.Application(middlewares=[security], client_max_size=32768)
+    app[KEY] = state
+    app.on_startup.append(state.start)
+    app.router.add_post("/login/request_code", request_code)
+    app.router.add_post("/login/otp", login)
+    app.router.add_get("/login/poll", poll)
+    app.router.add_get("/api/auth/sessions", list_sessions)
+    app.router.add_post("/api/auth/revoke", revoke)
     app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(clear)
+    app.router.add_get("/api/media/{kind:stream|thumb}/{history_id}", media.telegram)
+    app.router.add_get("/api/encode/preview", media.preview)
+    app.router.add_get("/api/encode/compare", media.compare)
+    app.router.add_post("/api/queue/upload_aux", api.intake.upload_aux)
     app.router.add_get("/healthz", health)
     app.router.add_post("/login", login)
     app.router.add_post("/logout", logout)
@@ -442,10 +522,12 @@ def create_app(token):
         ("/app.js", "app.js", "application/javascript"),
         ("/app.css", "app.css", "text/css"),
     ]:
-        body = (ROOT / filename).read_bytes()
 
-        async def asset(request, content=body, kind=mime):
-            return web.Response(body=content, content_type=kind, charset="utf-8")
+        async def asset(request, name=filename, kind=mime):
+            body = await asyncio.to_thread((ROOT / name).read_bytes)
+            if name == "login.html" and not secret:
+                body = re.sub(b"<details>.*?</details>", b"", body, flags=re.DOTALL)
+            return web.Response(body=body, content_type=kind, charset="utf-8")
 
         app.router.add_get(url, asset)
     for name in (
@@ -478,6 +560,7 @@ def create_app(token):
         "queue/promote",
         "queue/move",
         "queue/preset",
+        "queue/configure",
         "queue/remove",
         "queue/clear_idle",
         "queue/enqueue",

@@ -23,6 +23,7 @@ _live_log_ring: "deque[dict[str, Any]]" = deque(maxlen=_LIVE_LOG_RING_MAXLEN)
 _live_log_seq = 0
 
 _SECRET_PATTERNS = (
+    (re.compile(r"(?i)(dashboard code\s+|(?:[?&]code|challenge_id|enc_session)=)[a-z0-9_-]+"), r"\1[REDACTED]"),
     (re.compile(r"\b\d{6,14}:[A-Za-z0-9_-]{20,}\b"), "[REDACTED_BOT_TOKEN]"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[REDACTED]"),
     (
@@ -47,14 +48,6 @@ def scrub_log_secrets(text: str) -> str:
         val = getattr(conf, attr, None)
         if isinstance(val, str) and len(val) >= 6 and val in cleaned:
             cleaned = cleaned.replace(val, "[REDACTED]")
-    try:
-        import bot.web as _web_mod
-
-        gen = getattr(_web_mod, "_generated", None)
-        if isinstance(gen, str) and len(gen) >= 8 and gen in cleaned:
-            cleaned = cleaned.replace(gen, "[REDACTED]")
-    except Exception:
-        pass
     return cleaned
 
 

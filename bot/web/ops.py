@@ -176,6 +176,7 @@ def today_summary(records: list[dict[str, Any]], daily_meta: Any = None) -> dict
 
 
 def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
+    from .media import history_id
     history = _bot.encode_history or {}
     records = list(history.get("records") or [])
     term = query.get("q", "").strip().casefold()[:128]
@@ -256,7 +257,7 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
         "total": len(matches),
         "page": page,
         "items": [
-            {k: r.get(k) for k in history_keys}
+            {k: r.get(k) for k in history_keys} | {"history_id": history_id(r)}
             for r in matches[(page - 1) * 50 : page * 50]
         ],
         "summary": summary,

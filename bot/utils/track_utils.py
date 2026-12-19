@@ -408,6 +408,9 @@ def peek_effective_job_map(queue_id: Any = None, *, consume_pending: bool = True
     if isinstance(overrides, dict) and queue_id is not None and queue_id in overrides:
         val = overrides.get(queue_id)
         return list(val) if val else None
+    saved = (_bot.queue_meta.get(queue_id) or {}).get("map_args")
+    if saved:
+        return list(saved)
     pending = getattr(_bot, "pending_next_map", None)
     if pending:
         val = list(pending)
@@ -431,6 +434,9 @@ def pop_effective_job_map(queue_id: Any = None) -> list[str] | None:
     if isinstance(overrides, dict) and queue_id is not None and queue_id in overrides:
         val = overrides.pop(queue_id, None)
         return list(val) if val else None
+    saved = (_bot.queue_meta.get(queue_id) or {}).get("map_args")
+    if saved:
+        return list(saved)
     pending = getattr(_bot, "pending_next_map", None)
     if pending:
         _bot.pending_next_map = None

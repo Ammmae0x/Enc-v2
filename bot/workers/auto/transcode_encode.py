@@ -308,6 +308,8 @@ async def encode_media(ctx: tc.TranscodeJob):
         if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("fchannel") is not None
         else None
     )
+    if (ctx._qmeta_job or {}).get("web_subtitle"):
+        ctx._qmeta_job = dict(ctx._qmeta_job, skip=None)
     _ar_skip_mode = (
         str(ctx._qmeta_job.get("skip") or "").strip().lower()
         if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("skip")
@@ -548,6 +550,10 @@ async def encode_media(ctx: tc.TranscodeJob):
                     tc.LOGS.warning(f"[hardsub] No matching subtitle track ({_hs_sel!r}) in {ctx.dl}; skipping.")
         except Exception as _hs_exc:
             tc.LOGS.warning(f"[hardsub] Skipped due to error: {_hs_exc}")
+
+        if (_qmeta_cur or {}).get("web_subtitle"):
+            from bot.utils.web_subs import inject
+            cmd, ctx.hardsub_note = await tc.asyncio.to_thread(inject, cmd, _qmeta_cur)
 
         # Optional E-16 Watermark overlay (applied after autocrop, tonemap & text hardsub so scaling aligns cleanly)
         _wm_requested = False

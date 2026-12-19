@@ -1,0 +1,286 @@
+"""Authenticated Telegram byte streams and bounded local frame extraction."""
+
+import asyncio
+import base64
+import hashlib
+import os
+import time
+from collections import OrderedDict
+from contextlib import aclosing, suppress
+from io import BytesIO
+from urllib.parse import quote
+
+from aiohttp import web
+
+from bot import pyro
+from bot.config import _bot
+from bot.utils.tg_gate import tg_gate
+from bot.workers.auto import job_control
+from bot.workers.auto.pipeline import upload_pipeline
+from bot.workers.encoders.encode import get_all_active_encoders
+
+CHUNK = 1 << 20
+MAX_MEDIA_STREAMS = 2
+slots = asyncio.BoundedSemaphore(MAX_MEDIA_STREAMS)
+thumbs = OrderedDict()
+frame_lock = asyncio.Lock()
+preview_cache = None
+comparison = None
+last_pair = None
+
+
+def history_id(row):
+    if row.get("output_chat") and row.get("output_msg"):
+        return hashlib.sha256(
+            f"{row['output_chat']}:{row['output_msg']}:{row.get('timestamp')}".encode()
+        ).hexdigest()[:24]
+
+
+def byte_range(request, size):
+    if "Range" not in request.headers:
+        return 0, size
+    try:
+        span = request.http_range
+    except ValueError:
+        raise web.HTTPRequestRangeNotSatisfiable(
+            headers={"Content-Range": f"bytes */{size}"}
+        ) from None
+    start, stop, _ = span.indices(size)
+    if start >= stop or request.headers["Range"].endswith("=-0"):
+        raise web.HTTPRequestRangeNotSatisfiable(
+            headers={"Content-Range": f"bytes */{size}"}
+        )
+    return start, stop
+
+
+async def telegram(request):
+    key = request.match_info["history_id"]
+    row = next(
+        (
+            r
+            for r in (_bot.encode_history or {}).get("records", [])
+            if history_id(r) == key
+        ),
+        None,
+    )
+    if not row:
+        raise web.HTTPNotFound()
+    thumb = request.match_info["kind"] == "thumb"
+    if thumb and key in thumbs and thumbs[key][0] > time.monotonic():
+        thumbs.move_to_end(key)
+        return web.Response(body=thumbs[key][1], content_type="image/jpeg")
+    async with slots, tg_gate.media_download_slot():
+        try:
+            msg = await tg_gate.execute(
+                pyro.get_messages, row["output_chat"], row["output_msg"], max_retries=0
+            )
+        except Exception as exc:
+            raise web.HTTPBadGateway() from exc
+        item = getattr(msg, "video", None) or getattr(msg, "document", None)
+        if not item or not item.file_size:
+            raise web.HTTPNotFound()
+        if thumb:
+            candidates = (
+                getattr(item, "thumbs", None)
+                or getattr(getattr(item, "video_cover", None), "thumbs", None)
+                or []
+            )
+            picture = next(
+                (
+                    p
+                    for p in reversed(candidates)
+                    if (getattr(p, "file_size", 0) or 0) <= 524288
+                ),
+                None,
+            )
+            if not picture:
+                raise web.HTTPNotFound()
+            async with aclosing(pyro.stream_media(picture, limit=1)) as chunks:
+                data = await anext(chunks, b"")
+            if not data or len(data) > 524288:
+                raise web.HTTPNotFound()
+            thumbs[key] = (time.monotonic() + 120, data)
+            thumbs.move_to_end(key)
+            if len(thumbs) > 16:
+                thumbs.popitem(last=False)
+            return web.Response(body=data, content_type="image/jpeg")
+
+        size = item.file_size
+        start, stop = byte_range(request, size)
+        name = os.path.basename(
+            getattr(item, "file_name", None) or row.get("name") or "video"
+        )
+        mime = getattr(item, "mime_type", "") or ""
+        if not mime.startswith("video/"):
+            mime = {
+                "mp4": "video/mp4",
+                "mkv": "video/x-matroska",
+                "mov": "video/quicktime",
+                "webm": "video/webm",
+                "m4v": "video/mp4",
+            }.get(name.lower().split(".")[-1], "application/octet-stream")
+        disposition = "attachment" if request.query.get("download") == "1" else "inline"
+        from .server import SECURITY_HEADERS
+
+        headers = {
+            **SECURITY_HEADERS,
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(stop - start),
+            "Content-Type": mime,
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(name)}",
+        }
+        partial = "Range" in request.headers
+        if partial:
+            headers["Content-Range"] = f"bytes {start}-{stop - 1}/{size}"
+        response = web.StreamResponse(status=206 if partial else 200, headers=headers)
+        await response.prepare(request)
+        if request.method == "HEAD":
+            return response
+        offset, skip = divmod(start, CHUNK)
+        remaining = stop - start
+        try:
+            async with aclosing(
+                pyro.stream_media(
+                    msg, offset=offset, limit=(stop - 1) // CHUNK - offset + 1
+                )
+            ) as chunks:
+                async for chunk in chunks:
+                    part = chunk[skip : skip + remaining]
+                    skip = 0
+                    await response.write(part)
+                    remaining -= len(part)
+                    if not remaining:
+                        break
+        except ConnectionResetError:
+            response.force_close()
+        if remaining and request.transport:
+            request.transport.close()
+        return response
+
+
+async def frame(path, seconds):
+    if not path or not await asyncio.to_thread(os.path.isfile, path):
+        raise web.HTTPNotFound()
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-protocol_whitelist",
+        "file,pipe",
+        "-ss",
+        str(max(0, seconds)),
+        "-threads",
+        "1",
+        "-i",
+        str(path),
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale='min(720,iw)':-2",
+        "-q:v",
+        "4",
+        "-threads",
+        "1",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "mjpeg",
+        "pipe:1",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        data, _ = await asyncio.wait_for(proc.communicate(), 5)
+    except (TimeoutError, asyncio.CancelledError) as exc:
+        with suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
+        if isinstance(exc, TimeoutError):
+            raise web.HTTPGatewayTimeout() from None
+        raise
+    if proc.returncode or not data or len(data) > 262144:
+        raise web.HTTPNotFound()
+    return data
+
+
+async def preview(request):
+    global preview_cache
+    async with frame_lock:
+        encoder = next(iter(get_all_active_encoders()), None)
+        if not encoder:
+            raise web.HTTPNotFound()
+        key = (id(encoder), encoder._input_file)
+        if (
+            not preview_cache
+            or preview_cache[0] != key
+            or preview_cache[1] <= time.monotonic()
+        ):
+            data = await frame(key[1], encoder._progress_state.get_processed_seconds())
+            preview_cache = (key, time.monotonic() + 5, data)
+        return web.Response(body=preview_cache[2], content_type="image/jpeg")
+
+
+def _image_url(data):
+    return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+
+
+def _report_frames(images):
+    result = {}
+    for key, image in zip(("before", "after"), images):
+        with BytesIO() as buffer:
+            image.save(buffer, format="JPEG", quality=88)
+            if buffer.tell() > 262144:
+                return None
+            result[key] = _image_url(buffer.getvalue())
+    return result
+
+
+async def save_midpoint(src, out, duration, images):
+    """Retain the latest quality report's original frames after temporary files expire."""
+    global comparison
+    try:
+        frames = await asyncio.to_thread(_report_frames, images)
+    except (ValueError, OSError):
+        return
+    if frames:
+        comparison = ((src, out, float(duration or 0), "report"), frames)
+
+
+def remember_pair(ctx):
+    global last_pair
+    paths = (ctx.dl, ctx.out, float(ctx.input_duration or 0))
+    last_pair = (*paths, time.monotonic())
+    if comparison and comparison[0] == (*paths, "report"):
+        last_pair = comparison[0]
+
+
+async def compare(request):
+    global comparison
+    async with frame_lock:
+        if request.query.get("saved") == "1":
+            if not comparison:
+                raise web.HTTPNotFound()
+            return web.json_response(comparison[1])
+        active = job_control.active
+        pair = last_pair
+        uploading = upload_pipeline.active_context
+        if uploading and uploading.dl_to_clean and uploading.out:
+            pair = (
+                uploading.dl_to_clean,
+                uploading.out,
+                float(uploading.input_duration or 0),
+                id(uploading),
+            )
+        elif active and active.stage == "encode":
+            job = active.job
+            pair = (job.dl, job.out, float(job.input_duration or 0), id(job))
+        if not pair:
+            raise web.HTTPNotFound()
+        if comparison and comparison[0] in (pair, (*pair[:3], "report")):
+            return web.json_response(comparison[1])
+        images = {}
+        for label, path in zip(("before", "after"), pair[:2]):
+            images[label] = _image_url(await frame(path, pair[2] / 2))
+        comparison = (pair, images)
+        return web.json_response(images)

@@ -445,6 +445,7 @@ async def visual(src, out, d, info, client, requester, conf, s):
         width = 480 if s.get("visual_diff_hd") else 320
         height = width * 9 // 16
         count = s.get("visual_diff_frames", 3)
+        midpoint = []
         profiles = []
         canvas = Image.new(
             "RGB", ((width + 6) * 2, 68 + (height + 12) * count), "#10151b"
@@ -465,11 +466,17 @@ async def visual(src, out, d, info, client, requester, conf, s):
                     0 if col else info.get("source_offset", info.get("trim", (0, 0))[0])
                 )
                 image = await frame(path, t, Path(tmp) / f"{col}-{row}.png", width)
+                if row * 2 == count - 1 and getattr(conf, "WEB_DASHBOARD_ENABLED", False):
+                    midpoint.append(image.copy())
                 image.thumbnail((width, height))
                 canvas.paste(
                     image, (x + (width - image.width) // 2, 32 + row * (height + 12))
                 )
                 draw.text((x, 32 + row * (height + 12)), f"{t:.1f}s")
+        if len(midpoint) == 2:
+            from bot.web.media import save_midpoint
+
+            await save_midpoint(src, out, d, midpoint)
         savings = 100 * (1 - os.stat(out).st_size / max(1, os.stat(src).st_size))
         draw.text(
             (5, canvas.height - 29),

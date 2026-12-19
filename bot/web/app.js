@@ -371,6 +371,163 @@
   $("logout-btn").addEventListener("click", logout);
   $("mb-logout-btn").addEventListener("click", logout);
  })();
+ function studio(title) {
+  const dialog = el("dialog", "studio");
+  const head = el("div", "card-label");
+  head.append(el("strong", "", title), btn("Close", () => dialog.close(), "btn sm ghost"));
+  dialog.append(head);
+  document.body.append(dialog);
+  dialog.addEventListener("close", () => dialog.remove());
+  dialog.showModal();
+  return dialog;
+ }
+ function downloadLink(id, label = "Download") {
+  const link = el("a", "btn xs", label);
+  link.href = "/api/media/stream/" + id + "?download=1";
+  return link;
+ }
+ function watch(row) {
+  const dialog = studio(row.name || "Playback");
+  const video = el("video"), notice = el("div", "playback-error");
+  video.controls = video.playsInline = true;
+  video.preload = "metadata";
+  video.poster = "/api/media/thumb/" + row.history_id;
+  notice.hidden = true;
+  notice.append(el("p", "", "This browser couldn’t play the video. Download it to watch in a compatible player."), downloadLink(row.history_id, "Direct Download"));
+  video.onerror = () => { notice.hidden = false; };
+  video.src = "/api/media/stream/" + row.history_id;
+  dialog.append(video, notice);
+  dialog.addEventListener("close", () => {
+   video.pause();
+   video.removeAttribute("src");
+   video.load();
+  });
+ }
+ async function compareFrames(saved = false) {
+  const dialog = studio("Before vs. After"), status = el("p", "kpi-meta", "Extracting midpoint frames…");
+  dialog.append(status);
+  try {
+   const pair = await req("/api/encode/compare" + (saved ? "?saved=1" : ""));
+   const stage = el("div", "split-view"), before = el("img"), after = el("img"), range = el("input");
+   before.alt = "Original"; after.alt = "Encoded";
+   before.src = pair.before; after.src = pair.after;
+   range.type = "range"; range.value = "50";
+   range.setAttribute("aria-label", "Before vs. After");
+   range.oninput = () => { before.style.clipPath = "inset(0 " + (100 - range.value) + "% 0 0)"; };
+   stage.append(after, before);
+   status.replaceWith(stage, range, el("div", "card-label", "Original on the left · Encoded on the right"));
+  } catch (_) {
+   status.textContent = saved ? "No comparison is saved yet." : "Comparison requires both files. Try again during upload.";
+   if (!saved) dialog.append(btn("Last saved comparison", () => { dialog.close(); return compareFrames(true); }));
+  }
+ }
+ let previewJob, previewImage, previewTimer, autoPreview = false;
+ function addFrame(card, actions, id) {
+  if (previewJob !== id || !previewImage) {
+   previewJob = id;
+   previewImage = el("img", "live-frame");
+   previewImage.alt = "Current frame";
+   previewImage.onload = () => { previewImage.hidden = false; };
+   previewImage.onerror = () => { previewImage.hidden = true; };
+   previewImage.src = "/api/encode/preview";
+  }
+  const load = () => { previewImage.src = "/api/encode/preview?t=" + Date.now(); };
+  const toggle = el("input");
+  toggle.type = "checkbox"; toggle.checked = autoPreview;
+  const schedule = () => {
+   clearInterval(previewTimer);
+   if (autoPreview) previewTimer = setInterval(() => {
+    if (!previewImage.isConnected) clearInterval(previewTimer);
+    else if (!document.hidden) load();
+   }, 10000);
+  };
+  toggle.onchange = () => { autoPreview = toggle.checked; schedule(); };
+  if (autoPreview && !previewImage.isConnected) schedule();
+  actions.append(btn("Refresh Frame", load, "btn sm"), field("Auto-Refresh (10s)", toggle));
+  card.append(previewImage);
+ }
+ function choices(options, value) {
+  const select = el("select");
+  for (const [key, label] of options) select.add(new Option(label, key));
+  select.value = value ?? "";
+  return select;
+ }
+ async function configureJob(it, d) {
+  const dialog = studio("Configure · " + it.name), grid = el("div", "studio-grid");
+  const preset = choices([["","Default"], ...d.presets.map(p => [p,p])], it.preset);
+  const spoiler = choices([["","Default"],["true","On"],["false","Off"]], it.spoiler);
+  const rename = el("input"), target = el("input"), ladder = el("input");
+  rename.value = it.rename || ""; target.value = it.target_size || it.target_size_label || "";
+  ladder.value = (it.ladder || []).map(n => n + "p").join(",");
+  target.placeholder = "150MB"; ladder.placeholder = "720p,480p";
+  grid.append(field("Preset",preset),field("Rename",rename),field("Target size",target),field("Ladder",ladder),field("Spoiler",spoiler));
+  const tracks = el("section","card","Inspecting tracks…"), maps = {};
+  dialog.append(grid,tracks,btn("Save changes", async () => {
+   const body = {id:it.id, revision:d.revision, preset:preset.value, rename:rename.value, ladder:ladder.value, spoiler:spoiler.value === "" ? null : spoiler.value === "true", ...maps};
+   if (target.value !== (it.target_size || it.target_size_label || "")) body.target_size = target.value;
+   await mutate("/api/queue/configure",body,"Job updated");
+   dialog.close();
+  }, "btn primary"));
+  try {
+   const {inspection} = await req("/api/queue/inspect?id=" + encodeURIComponent(it.id));
+   tracks.replaceChildren();
+   for (const [key,label,streams] of [["audio_map","Audio",inspection.audio],["sub_map","Subtitles",inspection.subtitles]]) {
+    if (!streams?.length) continue;
+    const boxes = [];
+    tracks.append(el("div","card-label",label));
+    for (const track of streams) {
+     const box = el("input"); box.type = "checkbox"; box.value = track.index;
+     box.checked = it[key]?.includes(track.index) ?? true;
+     boxes.push(box);
+     box.onchange = () => { maps[key] = boxes.filter(b => b.checked).map(b => Number(b.value)); };
+     tracks.append(field("#" + track.index + " · " + track.language + " · " + track.codec, box));
+    }
+    tracks.append(btn("Reset " + label, () => { maps[key] = null; boxes.forEach(b => { b.checked = true; }); }, "btn xs"));
+   }
+   if (!tracks.childElementCount) tracks.textContent = "Track selection becomes available once the source is downloaded.";
+  } catch (_) { tracks.textContent = "Track information unavailable."; }
+ }
+ let selectedJob = "", selectedMode = "softsub";
+ function uploadZone(d) {
+  const zone = el("section", "drop-zone spacer-bot");
+  const jobs = choices([["","Select subtitle job"],...d.items.filter(i => !i.active).map(i => [i.id,i.name])],selectedJob);
+  const mode = choices([["softsub","Soft subtitles"],["hardsub","Burn in"]],selectedMode);
+  jobs.onchange = () => { selectedJob=jobs.value; };
+  mode.onchange = () => { selectedMode=mode.value; };
+  const picker = el("input"); picker.type="file"; picker.accept=".srt,.ass,.ssa,.vtt,.torrent";
+  async function upload(file) {
+   if (!file) return;
+   if (file.size > 5242880) return toast("Maximum file size is 5 MiB.", "err");
+   if (!jobs.value && !/\.torrent$/i.test(file.name)) return toast("Select a pending job first.", "err");
+   const body = new FormData();
+   body.append("job_id",jobs.value); body.append("mode",mode.value); body.append("revision",d.revision); body.append("file",file);
+   try { await mutate("/api/queue/upload_aux",body,"Upload saved"); }
+   catch (e) { toast(e.message,"err"); }
+  }
+  picker.onchange = () => upload(picker.files[0]);
+  zone.ondragover = e => { e.preventDefault(); zone.classList.add("dragging"); };
+  zone.ondragleave = () => zone.classList.remove("dragging");
+  zone.ondrop = e => { e.preventDefault(); zone.classList.remove("dragging"); upload(e.dataTransfer.files[0]); };
+  zone.append(el("strong","","Drop subtitles or a torrent · 5 MiB max"),jobs,mode,picker);
+  return zone;
+ }
+ async function sessions() {
+  const data = await req("/api/auth/sessions"), dialog = studio("Dashboard sessions");
+  for (const row of data.sessions) {
+   const card = el("section","card");
+   card.append(el("strong","", (row.is_current ? "This device · " : "") + row.ip), el("p","kpi-meta",row.ua),
+    el("p","kpi-meta",fmtTime(row.created_at) + " – " + fmtTime(row.expires_at)),
+    btn("Revoke",async () => {
+     await req("/api/auth/revoke",{session_id:row.id});
+     if (row.is_current) location.replace("/login");
+     card.remove();
+    },"btn sm danger"));
+   dialog.append(card);
+  }
+  dialog.append(btn("Revoke all sessions",async () => {
+   await req("/api/auth/revoke",{all:true}); location.replace("/login");
+  },"btn danger"));
+ }
  // --- Renderers ---
  function liveCard(job) {
   const card = el("section", "card live-job spacer-bot");
@@ -393,6 +550,7 @@
     }
    }, requeue ? "btn sm" : "btn sm danger"));
   }
+  if (job.stage === "encode") addFrame(card, actions, job.id);
   card.append(head, svgBar(job.progress_pct, !job.is_paused), metrics);
   if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));
   card.append(actions);
@@ -516,6 +674,7 @@
   });
   $("view-actions").replaceChildren(
    btn("Pause", () => mutate("/api/queue/pause", {}, "Queue paused"), "btn sm"),
+   btn("Compare frames", compareFrames, "btn sm"),
    btn("Drain", () => mutate("/api/queue/drain", {}, "Draining after active job"), "btn sm warn"),
    btn("Resume", () => mutate("/api/queue/resume", {}, "Queue resumed"), "btn sm primary"),
    btn("Refresh", refresh, "btn sm ghost"),
@@ -692,6 +851,7 @@
     if (it.active) {
      bx.append(el("span", "pill", "Protected"));
     } else {
+     bx.append(btn("Configure", () => configureJob(it,d), "btn xs primary"));
      const bTop = btn("Top", () => mutate("/api/queue/promote", { id: it.id, revision: d.revision }, "Promoted to top"), "btn xs");
      const bUp = btn("↑", () => mutate("/api/queue/move", { id: it.id, direction: "up", revision: d.revision }, "Moved up"), "btn xs");
      const bDn = btn("↓", () => mutate("/api/queue/move", { id: it.id, direction: "down", revision: d.revision }, "Moved down"), "btn xs");
@@ -712,7 +872,7 @@
   };
   search.addEventListener("input", () => { S.qSearch = search.value; draw(); });
   draw();
-  nodes.push(bar, host);
+  nodes.push(uploadZone(d), bar, host);
   $("view-root").replaceChildren(...nodes);
   if (wasFocused && activeRole) {
    const targetEl = $("view-root").querySelector(`[data-role="${activeRole}"]`);
@@ -974,6 +1134,13 @@
   const tbl = items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r) => {
    const tr = el("tr"), nm = el("td", "cell-name"), tags = el("div", "cell-sub");
    nm.append(el("div", "", r.name || "—"));
+   if (r.history_id) {
+    const cover = el("img","history-thumb");
+    cover.loading="lazy"; cover.alt=""; cover.onerror = () => cover.remove();
+    cover.src="/api/media/thumb/" + r.history_id;
+    nm.prepend(cover);
+    tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
+   }
    if (r.category) tags.append(el("span", "pill info", r.category));
    if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));
    if (r.fallback) tags.append(el("span", "pill warn", "SW Fallback"));
@@ -1043,6 +1210,7 @@
  function renderOps(d) {
   if (Array.isArray(d.logs)) S.liveLogs = d.logs.slice(-250);
   $("view-actions").replaceChildren(
+   btn("Sessions", sessions, "btn sm"),
    btn("Download .json.gz Backup", downloadBackup, "btn sm primary"),
    btn("Run Safe Cleanup", async () => {
     if (!(await confirmDialog({ title: "Run safe workspace cleanup?", body: "Removes stale orphan files (>1h) from inactive workspace/temp directories. Active jobs and SQLite files are protected.", confirmText: "Run cleanup" }))) return;

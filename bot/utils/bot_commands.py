@@ -317,6 +317,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         detail_html="Forward replied message to <code>FCHANNEL</code>",
     ),
     # ---- Presets, Automation, Naming & Filters ----
+    CommandSpec("web", "Sign in to the dashboard or revoke sessions", "config"),
     CommandSpec(
         "settings",
         "Open interactive live settings panel and JSON sync",

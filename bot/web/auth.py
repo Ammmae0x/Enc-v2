@@ -1,0 +1,228 @@
+"""Owner sign-in challenges live only in memory. Session hashes survive restarts."""
+
+import asyncio
+import hashlib
+import hmac
+import secrets
+import time
+from pathlib import Path
+
+from aiohttp import web
+
+from bot import InlineKeyboardButton, InlineKeyboardMarkup, pyro
+from bot.utils import local_db_utils
+from bot.utils.db_utils import _save_local
+from bot.utils.sqlite_state import State
+
+from .intake import _primary_owner_id
+
+KEY = web.AppKey("dashboard_auth", object)
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def address():
+    from .server import _railway_public_host
+
+    host = _railway_public_host()
+    return f"https://{host}" if host else ""
+
+
+class Auth:
+    def __init__(self):
+        self.pending = {}
+        self.sessions = {}
+        self.streams = {}
+        self.lock = asyncio.Lock()
+        self.next_request = 0
+
+    async def start(self, app):
+        state, _ = local_db_utils._get_state_status()
+        self.owns_db = state is None
+        self.db = state or await asyncio.to_thread(
+            State, Path(local_db_utils.local_qdb).with_name("bot_state.sqlite3"), {}
+        )
+        self.sessions = await asyncio.to_thread(self.db.read, "web_sessions", {})
+
+    async def close(self, app):
+        if self.owns_db:
+            await asyncio.to_thread(self.db.close)
+
+    def prune(self):
+        for key, item in list(self.pending.items()):
+            if item["until"] <= time.monotonic():
+                del self.pending[key]
+
+    def issue(self):
+        self.prune()
+        if len(self.pending) >= 5:
+            self.pending.pop(next(iter(self.pending)))
+        code = f"{secrets.randbelow(100000000):08d}"
+        magic = secrets.token_urlsafe(32)
+        challenge = secrets.token_urlsafe(32)
+        key = digest(challenge)[:24]
+        self.pending[key] = {
+            "code": digest(code),
+            "magic": digest(magic),
+            "until": time.monotonic() + 300,
+            "approved": False,
+        }
+        return key, challenge, code, magic
+
+    def consume(self, value):
+        self.prune()
+        if not isinstance(value, str) or not value:
+            return False
+        hashed = digest(value)
+        matches = [
+            key
+            for key, item in self.pending.items()
+            if hmac.compare_digest(item["code"], hashed)
+            | hmac.compare_digest(item["magic"], hashed)
+        ]
+        for key in matches:
+            del self.pending[key]
+        return bool(matches)
+
+    async def send(self, interactive=False):
+        key, challenge, code, magic = self.issue()
+        asyncio.get_running_loop().call_later(300, self.prune)
+        markup = None
+        message = f"Dashboard code  {code}\nValid for 5 minutes. Never share this code."
+        if interactive:
+            message += (
+                "\nApprove only if you just requested this login in your browser."
+            )
+            markup = InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton(label, callback_data=f"web_{action}_{key}")
+                        for label, action in (
+                            ("Approve Login", "yes"),
+                            ("Reject", "no"),
+                        )
+                    ]
+                ]
+            )
+        else:
+            message += f"\n{address()}/login?code={magic}"
+        try:
+            await pyro.send_message(
+                _primary_owner_id(),
+                message,
+                reply_markup=markup,
+                disable_web_page_preview=True,
+            )
+        except (Exception, asyncio.CancelledError) as exc:
+            self.pending.pop(key, None)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            raise web.HTTPServiceUnavailable() from None
+        return challenge
+
+    def valid(self, sid):
+        return self.sessions.get(sid, {}).get("expires_at", 0) > time.time()
+
+    def live(self):
+        return {k: v for k, v in self.sessions.items() if self.valid(k)}
+
+    def write(self, rows):
+        return self.db.write(web_sessions=rows) is not False
+
+    async def commit(self, rows, revoke_all=False):
+        try:
+            if not await _save_local(self.write, rows):
+                raise web.HTTPServiceUnavailable()
+        except Exception as exc:
+            raise web.HTTPServiceUnavailable() from exc
+        self.sessions = rows
+        if revoke_all:
+            self.pending.clear()
+        for event, key in self.streams.items():
+            if revoke_all or (key and key not in rows):
+                event.set()
+
+    async def touch(self, sid):
+        async with self.lock:
+            if not self.valid(sid):
+                return False
+            row = self.sessions[sid]
+            if time.time() - row["last_seen"] >= 60:
+                await self.commit(
+                    {**self.live(), sid: dict(row, last_seen=time.time())}
+                )
+            return True
+
+    async def create(self, old, remember, ip, ua):
+        async with self.lock:
+            rows = self.live()
+            rows.pop(old, None)
+            while len(rows) >= 32:
+                del rows[min(rows, key=lambda k: rows[k]["last_seen"])]
+            now = time.time()
+            sid = secrets.token_urlsafe(32)
+            ttl = 2592000 if remember else 28800
+            rows[digest(sid)] = {
+                "created_at": now,
+                "expires_at": now + ttl,
+                "last_seen": now,
+                "ip": ip,
+                "ua": ua[:180],
+                "remember": remember,
+            }
+            await self.commit(rows)
+            return sid, ttl
+
+    async def revoke(self, prefix=None):
+        async with self.lock:
+            rows = self.live()
+            await self.commit(
+                {k: v for k, v in rows.items() if prefix and not k.startswith(prefix)},
+                prefix is None,
+            )
+
+
+async def web_cmd(event, args, client=None):
+    from . import _runner, owner_status
+
+    if event.sender_id != _primary_owner_id():
+        return
+    if not _runner:
+        return await event.reply(owner_status())
+    state = _runner.app[KEY]
+    action = (args or "").strip().lower()
+    if action in ("logout", "revoke"):
+        await state.revoke()
+        return await event.reply("Dashboard sessions revoked.")
+    if action == "status":
+        return await event.reply(
+            f"{owner_status()}\n{address()}\nActive sessions {len(state.live())}"
+        )
+    if action not in ("", "login"):
+        return await event.reply("Use /web login, /web status or /web revoke.")
+    await state.send()
+    if event.chat_id != event.sender_id:
+        await event.reply("Check your private messages.")
+
+
+async def approval(client, query):
+    from . import _runner
+
+    if not _runner or query.from_user.id != _primary_owner_id():
+        return await query.answer("Unavailable")
+    state = _runner.app[KEY]
+    state.prune()
+    parts = query.data.split("_", 2)
+    if len(parts) != 3 or parts[1] not in ("yes", "no"):
+        return await query.answer("Unavailable")
+    _, choice, key = parts
+    if key not in state.pending:
+        return await query.answer("Expired")
+    if choice == "yes":
+        state.pending[key]["approved"] = True
+    else:
+        del state.pending[key]
+    await query.answer("Approved" if choice == "yes" else "Rejected")
+    await query.edit_message_reply_markup(reply_markup=None)

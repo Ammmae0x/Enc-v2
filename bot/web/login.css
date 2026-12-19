@@ -18,3 +18,7 @@ h1{margin:0;font-size:22px;letter-spacing:-.02em}
 .submit-btn{width:100%;font:inherit;font-weight:650;padding:12px;border-radius:10px;border:none;background:var(--accent);color:var(--accent-ink);cursor:pointer}
 .submit-btn:disabled{opacity:.6;cursor:default}
 .auth-hint{margin:16px 0 0;font-size:12px;color:var(--muted);text-align:center}
+.auth-card details,.auth-card>label:not(.field-label){display:block;margin:16px 0;color:var(--muted);font-size:14px}
+.auth-card summary{cursor:pointer;margin-bottom:10px}
+#otp{font:600 20px ui-monospace,monospace;letter-spacing:.22em;text-align:center}
+#send{background:var(--surface-2);border:1px solid var(--border);color:var(--ink)}

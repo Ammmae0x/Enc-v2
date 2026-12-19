@@ -24,6 +24,11 @@
 
       <div id="login-error" class="auth-error" role="alert" hidden></div>
 
+      <label class="field-label" for="otp">Telegram Login Code (8 digits)</label>
+      <div class="token-row"><input id="otp" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="00000000" autofocus></div>
+      <button type="button" id="send" class="submit-btn">Send Code to Telegram</button>
+      <label><input type="checkbox" id="remember" name="remember" value="true"> Remember me for 30 days</label>
+      <details><summary>Use API Token</summary>
       <label class="field-label" for="token-input">Owner token</label>
       <div class="token-row">
         <input
@@ -33,13 +38,14 @@
           required
           autocomplete="current-password"
           placeholder="Enter WEB_DASHBOARD_TOKEN"
-          autofocus
+
         >
         <button type="button" id="toggle-token" class="icon-btn" aria-pressed="false" aria-label="Show token">Show</button>
       </div>
 
+      </details>
       <button type="submit" id="submit-btn" class="submit-btn">Sign in</button>
-      <p class="auth-hint">Short-lived HttpOnly session · Protected by strict CSRF &amp; rate limiting</p>
+      <p class="auth-hint">HttpOnly session · Protected by strict CSRF &amp; rate limiting</p>
     </form>
   </main>
 </body>

@@ -71,8 +71,9 @@ class QueueSnapshot:
         self.queue = _bot.queue.copy()
         self.meta = _bot.queue_meta.copy()
         self.snapshots = [(_bot.queue, self.queue), (_bot.queue_meta, self.meta)]
+        self.batches = _bot.batch_queue.copy() if batches or deleting else {}
         if batches or deleting:
-            self.snapshots.append((_bot.batch_queue, _bot.batch_queue.copy()))
+            self.snapshots.append((_bot.batch_queue, self.batches))
         if deleting:
             from bot.workers.auto import transcode
 
@@ -95,8 +96,12 @@ class QueueSnapshot:
             LOGS.exception("Queue persistence failed")
             saved = False
         if saved:
+            from .queue_query import record_completed_qid
             from .web_subs import discard
-            for key in self.queue.keys() - _bot.queue.keys():
+            removed = self.queue.keys() - _bot.queue.keys()
+            for key in removed:
+                record_completed_qid(key)
+            for key in removed:
                 meta = self.meta.get(key)
                 if isinstance(meta, dict) and meta.get("web_subtitle"):
                     await asyncio.to_thread(discard, meta)

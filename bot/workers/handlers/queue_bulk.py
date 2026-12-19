@@ -579,7 +579,10 @@ async def _execute_bulk_queue_action(
         save = facade.save2db_queue_and_batches if deleted_keys else facade.save2db
         if not await before.persist(save):
             return False, QUEUE_SAVE_ERROR, 0
-        save_queue_undo_snapshot(before.queue, before.meta, label_str)
+        save_queue_undo_snapshot(
+            before.queue, before.meta, label_str,
+            batches=before.batches, deleted_keys=deleted_keys,
+        )
         if deleted_keys:
             facade._finish_removals(deleted_keys)
 
@@ -695,6 +698,7 @@ async def qundo_cmd(event, args, client=None):
     async with (
         report_cancelled_queue_save(lambda: facade.reply_message(event, QUEUE_SAVE_ERROR, quote=True)),
         facade.queue_lock,
+        batch_lock,
     ):
         snap = peek_queue_undo_snapshot(max_age_s=600.0)
         if not snap:
@@ -729,26 +733,24 @@ async def qundo_cmd(event, args, client=None):
 
         snap_items = snap.get("queue_items") or []
         snap_meta = snap.get("queue_meta") or {}
-        snap_all_keys = {k for k, _ in snap_items}
-        completed_since = get_completed_qids_since_snapshot(snap)
-        # Drop the original index 0 from snapshot if we already preserved a live active slot,
-        # and never resurrect jobs that completed/skipped after the snapshot was taken.
+        deleted = snap["deleted_keys"]
+        removed = get_completed_qids_since_snapshot(snap) | snap["removed_again"]
+        # A live key previously removed and re-enqueued belongs to a new job.
         snap_pending = [
-            (k, v)
-            for idx, (k, v) in enumerate(snap_items)
-            if (idx > 0 or not pinned)
-            and k not in pinned_keys
-            and k not in completed_since
+            (k, v) for k, v in snap_items
+            if k not in pinned_keys and k not in removed
+            and ((k in queue) != (k in deleted))
         ]
-        # Preserve any brand-new pending jobs enqueued AFTER the undo snapshot was captured
+        restored = {k for k, _ in snap_pending}
         new_since_snap = [
-            (k, v)
-            for k, v in cur_items
-            if k not in pinned_keys and k not in snap_all_keys
+            (k, v) for k, v in cur_items if k not in pinned_keys and k not in restored
         ]
         new_since_keys = {k for k, _ in new_since_snap}
         rebuilt = pinned + snap_pending + new_since_snap
-        before = QueueSnapshot()
+        before = QueueSnapshot(batches=True)
+        for key in restored & deleted:
+            if key in snap["batches"]:
+                facade._bot.batch_queue[key] = facade.copy.deepcopy(snap["batches"][key])
         queue.clear()
         queue.update(rebuilt)
 
@@ -768,7 +770,7 @@ async def qundo_cmd(event, args, client=None):
                 cur_meta[k] = facade.copy.deepcopy(m)
         cur_meta.update(preserved_meta)
 
-        saved = await before.persist(facade.save2db)
+        saved = await before.persist(facade.save2db_queue_and_batches)
         if saved:
             pop_queue_undo_snapshot()
             facade.sync_active_queue_uids()

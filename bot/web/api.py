@@ -414,7 +414,10 @@ async def queue_action(action, data):
                 )
                 raise web.HTTPServiceUnavailable()
 
+            from bot.utils.queue_query import record_completed_qid
             from bot.utils.web_subs import discard
+            for removed in idle_keys:
+                record_completed_qid(removed)
             for removed in idle_keys:
                 await asyncio.to_thread(discard, prev_meta.get(removed))
             queue._cleanup_cleared_job_state(idle_keys)
@@ -531,7 +534,9 @@ async def queue_action(action, data):
                     prev_queue, prev_meta, prev_bqueue
                 )
                 raise web.HTTPServiceUnavailable()
+            from bot.utils.queue_query import record_completed_qid
             from bot.utils.web_subs import discard
+            record_completed_qid(key)
             await asyncio.to_thread(discard, prev_meta.get(key))
             queue._cleanup_cleared_job_state([key])
             queue.sync_active_queue_uids()

@@ -629,7 +629,7 @@ async def test_f12_qundo_excludes_jobs_completed_after_snapshot():
     _bot.queue[q_done] = _make_queue_entry("finished_later.mkv", 1002)
     _bot.queue[q_bulk_removed] = _make_queue_entry("removed_by_bulk.mkv", 1003)
 
-    queue_query.save_queue_undo_snapshot(_bot.queue, _bot.queue_meta, label="bulk delete")
+    queue_query.save_queue_undo_snapshot(_bot.queue, _bot.queue_meta, label="bulk delete", deleted_keys={q_bulk_removed})
 
     # Simulate bulk mutation removing q_bulk_removed
     _bot.queue.pop(q_bulk_removed, None)
@@ -639,7 +639,7 @@ async def test_f12_qundo_excludes_jobs_completed_after_snapshot():
 
     ev = _make_owner_event()
     with (
-        patch.object(queue_handler_mod, "save2db", AsyncMock()),
+        patch.object(queue_handler_mod, "save2db_queue_and_batches", AsyncMock()),
         patch.object(queue_handler_mod, "reply_message", AsyncMock()),
     ):
         await queue_handler_mod.qundo_cmd(ev, "", None)

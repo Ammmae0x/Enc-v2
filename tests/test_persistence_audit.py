@@ -171,7 +171,6 @@ async def test_bulk_rollback(monkeypatch, jobs, failure, action):
         (queue.move_queue, "2 1"),
         (queue.promote_queue, "2"),
         (queue.edit_queue, "2 -d changed.mkv"),
-        (queue.qundo_cmd, ""),
     ],
 )
 async def test_queue_edits_rollback(monkeypatch, jobs, handler, args):
@@ -384,3 +383,45 @@ async def test_bulk_cancel_alert(monkeypatch, jobs):
     verify()
     jobs()
     assert "persist" in queue.reply_message.await_args.args[1]
+
+
+async def test_qundo_batch_selections(monkeypatch, jobs):
+    monkeypatch.setattr(queue, "save2db_queue_and_batches", AsyncMock(return_value=True))
+    selections = _bot.batch_queue[QID][1]
+    assert (await queue._execute_bulk_queue_action("del", "ep3", actor_id=OWNER))[0]
+    selections.clear()
+    _bot.queue[1, 4] = entry(4)
+    _bot.batch_queue[1, 4] = ["new", {1: 2}]
+    _bot.batch_queue[1, 1] = ["active", {2: 1}]
+    await queue.qundo_cmd(NS(sender_id=OWNER), "")
+    assert _bot.batch_queue[QID] == ["torrent", {0: 1}]
+    assert _bot.batch_queue[1, 4] == ["new", {1: 2}]
+    assert _bot.batch_queue[1, 1] == ["active", {2: 1}]
+    assert queue.save2db_queue_and_batches.await_count == 2
+
+
+@pytest.mark.parametrize("action", ["pri", "del"])
+async def test_qundo_later_removal(monkeypatch, jobs, action):
+    monkeypatch.setattr(queue, "save2db", AsyncMock(return_value=True))
+    monkeypatch.setattr(queue, "save2db_queue_and_batches", AsyncMock(return_value=True))
+    assert (await queue._execute_bulk_queue_action(action, "ep3", action_arg="high", actor_id=OWNER))[0]
+    if action == "del":
+        _bot.queue[QID] = entry(3)
+        async with queue_lock, batch_lock:
+            assert await queue._remove_jobs_locked([QID])
+    else:
+        _bot.queue.pop(QID)
+        _bot.batch_queue.pop(QID)
+    await queue.qundo_cmd(NS(sender_id=OWNER), "")
+    assert QID not in _bot.queue and QID not in _bot.queue_meta and QID not in _bot.batch_queue
+
+
+async def test_qundo_atomic_failure(monkeypatch, jobs, failure):
+    monkeypatch.setattr(queue, "save2db_queue_and_batches", AsyncMock(return_value=True))
+    assert (await queue._execute_bulk_queue_action("del", "ep3", actor_id=OWNER))[0]
+    snap = queue_query.peek_queue_undo_snapshot()
+    verify = failed_save(monkeypatch, queue, "save2db_queue_and_batches", failure, batches=True)
+    await attempt(queue.qundo_cmd(NS(sender_id=OWNER), ""), failure)
+    verify()
+    assert queue_query.peek_queue_undo_snapshot() is snap
+    assert QID not in _bot.queue and QID not in _bot.queue_meta and QID not in _bot.batch_queue

@@ -236,6 +236,9 @@ def record_completed_qid(qid: Any) -> None:
     if qid is None:
         return
     _LEDGER_SEQ += 1
+    # Keep the current snapshot safe even after bounded ledger eviction.
+    if _UNDO_SNAPSHOT and qid in _UNDO_SNAPSHOT["deleted_keys"]:
+        _UNDO_SNAPSHOT["removed_again"].add(qid)
     _COMPLETED_QIDS[qid] = _LEDGER_SEQ
     _COMPLETED_QIDS.move_to_end(qid)
     while len(_COMPLETED_QIDS) > _COMPLETED_QID_CAP:
@@ -255,6 +258,8 @@ def save_queue_undo_snapshot(
     queue_meta: dict[Any, Any],
     label: str,
     *,
+    batches=None,
+    deleted_keys=(),
     now: float | None = None,
 ) -> dict[str, Any]:
     """Store a single 10-minute undo snapshot before a destructive/bulk queue mutation."""
@@ -265,6 +270,9 @@ def save_queue_undo_snapshot(
         "ts": ts,
         "seq": _LEDGER_SEQ,
         "label": str(label or "bulk operation"),
+        "deleted_keys": set(deleted_keys),
+        "removed_again": set(),
+        "batches": copy.deepcopy(batches or {}),
         "queue_items": copy.deepcopy(list((queue or {}).items())),
         "queue_meta": copy.deepcopy(dict(queue_meta or {})),
     }

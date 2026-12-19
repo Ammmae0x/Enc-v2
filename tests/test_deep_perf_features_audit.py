@@ -673,7 +673,7 @@ async def test_b09_overlap_safe_first_pending_slot_and_qundo_preserves_new_jobs(
         _bot.queue_meta.clear()
         _bot.queue[(1, 1)] = ["active.mkv", (1, None), ()]
         _bot.queue[(1, 2)] = ["old_pending.mkv", (1, None), ()]
-        save_queue_undo_snapshot(_bot.queue, _bot.queue_meta, "test bulk")
+        save_queue_undo_snapshot(_bot.queue, _bot.queue_meta, "test bulk", deleted_keys={(1, 2)})
 
         # Simulate bulk delete of (1, 2) followed by a brand-new enqueue (1, 99)
         _bot.queue.pop((1, 2), None)
@@ -682,7 +682,7 @@ async def test_b09_overlap_safe_first_pending_slot_and_qundo_preserves_new_jobs(
 
         monkeypatch.setattr(qmod, "user_is_owner", lambda _u: True)
         monkeypatch.setattr(qmod, "user_is_allowed", lambda _u: True)
-        monkeypatch.setattr(qmod, "save2db", AsyncMock())
+        monkeypatch.setattr(qmod, "save2db_queue_and_batches", AsyncMock())
         monkeypatch.setattr(qmod, "reply_message", AsyncMock())
         monkeypatch.setattr(qmod, "_get_in_flight_upload_qids", lambda: frozenset())
         monkeypatch.setattr("bot.workers.downloaders.dl_helpers.cancel_prefetch", lambda **kw: None)

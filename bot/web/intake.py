@@ -190,7 +190,7 @@ async def _persist_rss_or_rollback(
 ) -> None:
     try:
         res = await db_utils.save2db2(rss_snapshot_copy, "rss")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         async with rss_dict_lock:
             if previous is None:
                 _bot.rss_dict.pop(title, None)
@@ -268,7 +268,7 @@ async def enqueue_direct_url(
 
     try:
         saved = await save_fn()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         await _rollback_enqueued_job(qid)
         raise web.HTTPServiceUnavailable() from exc
 

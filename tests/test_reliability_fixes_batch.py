@@ -530,4 +530,5 @@ async def test_loop_bound_lock_contextvar_ownership_across_child_task(tmp_path, 
     monkeypatch.setattr(local_db_utils, "local_qdb", str(tmp_path / "q.pkl"))
     monkeypatch.setattr(local_db_utils, "local_qdb2", str(tmp_path / "b.pkl"))
     async with queue_lock:
-        assert await asyncio.wait_for(db_utils.save2db("queue"), timeout=2.0) is True
+        async with asyncio.timeout(2.0):
+            assert await db_utils.save2db("queue") is True

@@ -102,9 +102,7 @@ def _is_secure_request(request) -> bool:
     rw_host = _railway_public_host()
     if rw_host and (host == rw_host or request.host.lower().startswith(rw_host)):
         return True
-    if host.endswith(".railway.app"):
-        return True
-    return False
+    return bool(host.endswith(".railway.app"))
 
 
 def _allowed_origins(request):

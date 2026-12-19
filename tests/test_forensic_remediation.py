@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from bot import _LoopBoundLock, batch_lock, queue_lock, rss_dict_lock
+from bot import _LoopBoundLock, batch_lock, rss_dict_lock
 from bot.config import _bot, conf
 from bot.utils import (
     audio_utils,

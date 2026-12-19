@@ -47,7 +47,7 @@ async def acquire(ctx: tc.TranscodeJob):
     if tc.ejob.busy and getattr(tc.ejob, "owner_qid", None) not in (None, ctx.queue_id):
         tc.ejob.reset(force=True)
     if not tc.ejob.busy:
-        tc.ejob.capture_snapshots()
+        await tc.asyncio.to_thread(tc.ejob.capture_snapshots)
         tc.ejob.owner_qid = ctx.queue_id
         tc.ejob.busy = True
     ctx.param_file = tc.ejob.pending()
@@ -86,15 +86,14 @@ async def acquire(ctx: tc.TranscodeJob):
             ctx.queue_id,
         )
         reason = "Transient Telegram source lookup failure"
-        if not tc.defer_retry(ctx.queue_id, reason, scope=f"source_chat:{ctx.chat_id}"):
+        if not await tc.schedule_retry(ctx.queue_id, reason, scope=f"source_chat:{ctx.chat_id}"):
             tc._record_failed_job(ctx.queue_id, ctx.name, reason, job_val=ctx.job_val, err_type="TRANSIENT_NET")
-            tc.skip(ctx.queue_id, force=True)
-        await tc.save2db()
+            await tc.retire_job(ctx)
         return
     if direct_telegram and ctx.message is not None:
         dc_id = tc.telegram_media_dc(ctx.message)
         if dc_id is not None:
-            tc._bot.queue_meta.setdefault(ctx.queue_id, {})["dc_id"] = dc_id
+            await tc.update_metadata(ctx.queue_id, dc_id=dc_id)
     source_missing = direct_telegram and (
         getattr(ctx.message, "empty", False) is True or not getattr(ctx.message, "media", None)
     )
@@ -107,8 +106,7 @@ async def acquire(ctx: tc.TranscodeJob):
         ctx.n = None  # To prevent hell from breaking loose
         if ctx.name is None:
             tc.einfo.batch = None
-            tc.skip(ctx.queue_id, force=True)
-            await tc.save2db_queue_and_batches()
+            await tc.retire_job(ctx)
             await tc.asyncio.sleep(2)
             return
 
@@ -120,7 +118,7 @@ async def acquire(ctx: tc.TranscodeJob):
             record_checkpoint,
         )
 
-        _completed_passes = get_completed_passes(
+        _completed_passes = await tc.asyncio.to_thread(get_completed_passes,
             ctx.queue_id,
             batch_select=tc.einfo.select,
             source_name=ctx.name,
@@ -131,13 +129,11 @@ async def acquire(ctx: tc.TranscodeJob):
                 ctx.param_file = tc.ejob.pending()
             if not ctx.param_file:
                 tc.LOGS.info(f"[thing] All passes already completed in journal for queue_id={ctx.queue_id}; finalizing.")
-                tc.skip(ctx.queue_id, force=True)
-                _clear_ckpt_early(ctx.queue_id)
-                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-                await tc.save2db_queue_and_batches()
+                await tc.retire_job(ctx)
+                await tc.asyncio.to_thread(_clear_ckpt_early, ctx.queue_id)
                 return
         ctx._pass_idx = tc._compute_pass_index(tc.ejob)
-        ctx._ckpt = load_valid_checkpoint(
+        ctx._ckpt = await tc.asyncio.to_thread(load_valid_checkpoint,
             ctx.queue_id,
             pass_index=ctx._pass_idx,
             batch_select=tc.einfo.select,
@@ -170,14 +166,14 @@ async def acquire(ctx: tc.TranscodeJob):
         except (CheckpointDeferred, OSError, ValueError) as exc:
             tc.LOGS.warning("Deferring checkpoint %s: %s", ctx.queue_id, exc)
             ctx.keep_journal_ckpt = ctx.keep_job_map = True
-            tc.defer_retry(ctx.queue_id, "Checkpoint verification deferred")
+            await tc.schedule_retry(ctx.queue_id, "Checkpoint verification deferred")
             await tc.asyncio.sleep(2)
             return
 
     checkpoint_has_output = bool(
         ctx._ckpt
         and ctx._ckpt.get("stage") in ctx.post_encode_stages
-        and tc.file_exists(ctx._ckpt.get("out_path"))
+        and await tc.asyncio.to_thread(tc.file_exists, ctx._ckpt.get("out_path"))
     )
     ctx.resume_without_message = source_missing and checkpoint_has_output
     if source_missing:
@@ -186,16 +182,14 @@ async def acquire(ctx: tc.TranscodeJob):
                 "[thing] Source Telegram media message is missing, deleted, or empty | queue_id=%s",
                 ctx.queue_id,
             )
-            tc.skip(ctx.queue_id, force=True)
-            tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-            await tc.save2db_queue_and_batches()
+            await tc.retire_job(ctx)
             await tc.asyncio.sleep(2)
             return
         ctx.message = None
 
     ctx._variant_fp = None
     if getattr(tc._bot, "reuse_exact_variant", tc.conf.REUSE_EXACT_VARIANT):
-        ctx.nani, ctx._job_preset_name, ctx._pre_cmd = tc._resolve_encode_template(
+        ctx.nani, ctx._job_preset_name, ctx._pre_cmd = await tc.asyncio.to_thread(tc._resolve_encode_template,
             ctx.queue_id, ctx.param_file
         )
         try:
@@ -223,11 +217,7 @@ async def acquire(ctx: tc.TranscodeJob):
                 ctx.message, ctx.chat_id, receipt, sender_id=ctx.sender_id, spoiler=bool(spoiler),
             )
             if delivered:
-                tc.skip(ctx.queue_id, force=True)
-                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-                saved_both = await tc.save2db_queue_and_batches()
-                if saved_both is False:
-                    tc.LOGS.critical("[thing] Could not persist cached delivery retirement for %s", ctx.queue_id)
+                await tc.retire_job(ctx)
                 tc._bot.reused_variants = getattr(tc._bot, "reused_variants", 0) + 1
                 tc.LOGS.info("[thing] Reused variant for %s · avoided %s input bytes and %.1fs encoding",
                           ctx.queue_id, receipt.get("saved_bytes", 0), float(receipt.get("encode_sec") or 0))
@@ -260,6 +250,8 @@ async def acquire(ctx: tc.TranscodeJob):
         try:
             d_guard = await tc.check_disk_guard_fast(tc.get_disk_guard_status, min_free_gb=required_gb)
             if not d_guard["ok"] or d_guard["free_gb"] < required_gb:
+                from bot.utils.webhook_utils import emit
+                emit("disk_guard", free_gb=d_guard["free_gb"], required_gb=required_gb)
                 tc.LOGS.critical(
                     f"[thing] Disk-Space Guard triggered: free={d_guard['free_gb']:.2f} GiB < "
                     f"required={required_gb:.2f} GiB. Pausing bot and preserving job {ctx.queue_id}."
@@ -311,9 +303,7 @@ async def acquire(ctx: tc.TranscodeJob):
             f"[thing] FATAL: Could not resolve valid chat_id or message_id for job | "
             f"queue_id={ctx.queue_id} | msg_p={ctx.msg_p} | target_c_id={ctx.target_c_id} | target_m_id={target_m_id}"
         )
-        tc.skip(ctx.queue_id, force=True)
-        tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-        await tc.save2db_queue_and_batches()
+        await tc.retire_job(ctx)
         await tc.asyncio.sleep(2)
         return
 
@@ -371,7 +361,7 @@ async def acquire(ctx: tc.TranscodeJob):
             ctx.op = None
 
     try:
-        ctx.dl = tc.safe_join_under("downloads", ctx.name)
+        ctx.dl = await tc.asyncio.to_thread(tc.safe_join_under, "downloads", ctx.name)
         if upload_pipeline.is_active and ctx.dl:
             await upload_pipeline.wait_if_path_conflicts(ctx.dl)
         if tc.einfo.uri:
@@ -381,12 +371,12 @@ async def acquire(ctx: tc.TranscodeJob):
                     tc.einfo.select = int(ctx.m[1].split()[1])
 
         _ckpt_stage = str((ctx._ckpt or {}).get("stage") or "").upper()
-        _ckpt_has_dl = bool(ctx._ckpt and ctx._ckpt.get("dl_path") and tc.file_exists(ctx._ckpt["dl_path"]))
+        _ckpt_has_dl = bool(ctx._ckpt and ctx._ckpt.get("dl_path") and await tc.asyncio.to_thread(tc.file_exists, ctx._ckpt["dl_path"]))
         _ckpt_has_out = bool(
             ctx._ckpt
             and _ckpt_stage in ctx.post_encode_stages
             and ctx._ckpt.get("out_path")
-            and tc.file_exists(ctx._ckpt["out_path"])
+            and await tc.asyncio.to_thread(tc.file_exists, ctx._ckpt["out_path"])
         )
         if ctx._ckpt and (_ckpt_has_dl or _ckpt_has_out):
             if ctx._ckpt.get("dl_path"):
@@ -444,6 +434,9 @@ async def acquire(ctx: tc.TranscodeJob):
             ctx.download = tc.downloader(
                 ctx.sender_id_num, ctx.op, ctx._id, uri=tc.einfo.uri, dl_info=True, qbit=tc.einfo.qbit
             )
+            if ctx.m[0] == "yt-dlp":
+                ctx.download.yt_height = (tc._bot.queue_meta.get(ctx.queue_id) or {}).get("yt_height") or 1080
+                ctx.download.uri = tc.einfo.uri
             ctx.download._sender = ctx.sender
             downloaded = await ctx.download.start(
                 ctx.name, None, ctx.message, ctx.msg_p, select=tc.einfo.select
@@ -470,9 +463,8 @@ async def acquire(ctx: tc.TranscodeJob):
                     if tc.classify_failure_category(reason)[0] == "TRANSIENT_NET":
                         dc_id = (tc._bot.queue_meta.get(ctx.queue_id) or {}).get("dc_id")
                         scope = f"dc:{dc_id}" if dc_id is not None else "job"
-                        if tc.defer_retry(ctx.queue_id, reason, scope=scope):
+                        if await tc.schedule_retry(ctx.queue_id, reason, scope=scope):
                             ctx.keep_job_map = True
-                            await tc.save2db()
                             return
                     tc._record_failed_job(
                         ctx.queue_id,
@@ -482,9 +474,7 @@ async def acquire(ctx: tc.TranscodeJob):
                         err_type="DOWNLOAD",
                     )
                     tc._record_quiet_job_outcome(ok=False)
-                tc.skip(ctx.queue_id, force=True)
-                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-                await tc.save2db_queue_and_batches()
+                await tc.retire_job(ctx)
                 await tc.asyncio.sleep(2)
                 return
             ctx.dl = ctx.download.path
@@ -545,24 +535,20 @@ async def acquire(ctx: tc.TranscodeJob):
                 tc.cancel_prefetch(target_qid=ctx.queue_id)
             else:
                 tc._job_attempts.pop(ctx.queue_id, None)
-                tc.skip(ctx.queue_id, force=True)
-                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-                await tc.save2db_queue_and_batches()
+                await tc.retire_job(ctx)
             return
         ctx.download_ready = True
     except Exception as _exc:
         await tc.logger(_exc)
-        tc.skip(ctx.queue_id, force=True)
-        tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-        await tc.save2db_queue_and_batches()
+        await tc.retire_job(ctx)
         if ctx.download and tc.conf.COMP_MODE:
             ctx.download.un_register(True)
         return
     ctx.edt = tc.time.time()
     ctx.dtime = tc.tf(ctx.edt - ctx.sdt)
-    if (not ctx.resume.stage or ctx.resume.stage == "DOWNLOADED") and ctx.dl and tc.file_exists(ctx.dl):
+    if (not ctx.resume.stage or ctx.resume.stage == "DOWNLOADED") and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
         try:
-            record_checkpoint(
+            await tc.asyncio.to_thread(record_checkpoint,
                 ctx.queue_id,
                 "DOWNLOADED",
                 pass_index=ctx._pass_idx,

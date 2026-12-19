@@ -4,6 +4,11 @@ from __future__ import annotations
 from . import transcode as tc
 
 
+def _read_mux_args():
+    with open(tc.mux_file, "r", encoding="utf-8", errors="replace") as file:
+        return file.read().rstrip()
+
+
 async def encode_media(ctx: tc.TranscodeJob):
     """Prepare, encode and verify a local delivery artifact."""
     from bot.workers.auto.pipeline import (
@@ -11,7 +16,7 @@ async def encode_media(ctx: tc.TranscodeJob):
     )
     from bot.utils.journal_utils import make_template_hash, record_checkpoint, load_valid_checkpoint
 
-    ctx.nani, ctx._job_preset_name, ctx._pre_cmd = tc._resolve_encode_template(ctx.queue_id, ctx.param_file)
+    ctx.nani, ctx._job_preset_name, ctx._pre_cmd = await tc.asyncio.to_thread(tc._resolve_encode_template, ctx.queue_id, ctx.param_file)
     from bot.utils import intel_settings, quality_utils, video_intel
     from bot.utils.media_profile import probe_media_profile
 
@@ -28,8 +33,8 @@ async def encode_media(ctx: tc.TranscodeJob):
     ):
         policy_hash = tc.json.dumps(
             {
-                k: ctx.v
-                for k, ctx.v in ctx.policies.items()
+                k: value
+                for k, value in ctx.policies.items()
                 if k in video_intel.TRANSFORMS
                 or k in (
                     "visual_restore",
@@ -59,14 +64,14 @@ async def encode_media(ctx: tc.TranscodeJob):
     if ctx.resume_without_message:
         ctx._tpl_hash = ctx._ckpt.get("template_hash") or ctx._tpl_hash
     elif ctx.resume.stage in ctx.post_encode_stages:
-        _recheck = load_valid_checkpoint(
+        _recheck = await tc.asyncio.to_thread(load_valid_checkpoint,
             ctx.queue_id,
             pass_index=ctx._pass_idx,
             template_hash=ctx._tpl_hash,
             batch_select=tc.einfo.select,
             source_name=ctx.name,
         )
-        if _recheck and _recheck.get("stage") in ctx.post_encode_stages and _recheck.get("out_path") and tc.file_exists(_recheck["out_path"]):
+        if _recheck and _recheck.get("stage") in ctx.post_encode_stages and _recheck.get("out_path") and await tc.asyncio.to_thread(tc.file_exists, _recheck["out_path"]):
             ctx.resume.stage = _recheck["stage"]
             ctx.resume.output = _recheck["out_path"]
             ctx.resume.delivered = {
@@ -92,7 +97,7 @@ async def encode_media(ctx: tc.TranscodeJob):
         p_file=ctx.param_file,
         **ctx._parse_extra,
     )
-    ctx.out = tc.safe_join_under(_dir, ctx.file_name)
+    ctx.out = await tc.asyncio.to_thread(tc.safe_join_under, _dir, ctx.file_name)
     if upload_pipeline.is_active:
         await upload_pipeline.wait_if_path_conflicts(ctx.out, ctx.dl)
     ctx.title, ctx.epi, ctx.sn, ctx.rlsgrp = await tc.dynamicthumb(
@@ -138,8 +143,8 @@ async def encode_media(ctx: tc.TranscodeJob):
     _resumed_post_encode_no_dl = bool(
         ctx.resume.stage in ctx.post_encode_stages
         and ctx.resume.output
-        and tc.file_exists(ctx.resume.output)
-        and (not ctx.dl or not tc.file_exists(ctx.dl))
+        and await tc.asyncio.to_thread(tc.file_exists, ctx.resume.output)
+        and (not ctx.dl or not await tc.asyncio.to_thread(tc.file_exists, ctx.dl))
     )
     if _resumed_post_encode_no_dl:
         is_valid, val_err = True, None
@@ -177,9 +182,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             err_type="INPUT_INVALID",
         )
         tc._record_quiet_job_outcome(ok=False)
-        tc.skip(ctx.queue_id, force=True)
-        tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-        await tc.save2db_queue_and_batches()
+        await tc.retire_job(ctx)
         return
 
     # Capture input duration for output validation later
@@ -189,7 +192,7 @@ async def encode_media(ctx: tc.TranscodeJob):
         ctx.input_duration = await tc.get_file_duration(ctx.dl)
     ctx._dup_info = tc.detect_already_encoded_duplicate(
         ctx.name,
-        tc.size_of(ctx.dl) if tc.file_exists(ctx.dl) else 0,
+        await tc.asyncio.to_thread(tc.size_of, ctx.dl) if await tc.asyncio.to_thread(tc.file_exists, ctx.dl) else 0,
         getattr(tc._bot, "encode_history", None),
     )
     if ctx._dup_info:
@@ -223,8 +226,8 @@ async def encode_media(ctx: tc.TranscodeJob):
         ctx.decisions["quality_retry"] = True
         ctx.decisions.update(
             {
-                k: ctx.v
-                for k, ctx.v in ctx._ckpt["decisions"].items()
+                k: value
+                for k, value in ctx._ckpt["decisions"].items()
                 if k == "quality_attempts" or k.startswith("retry_")
             }
         )
@@ -268,7 +271,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             )
             if _new_file_name and _new_file_name != ctx.file_name:
                 ctx.file_name = _new_file_name
-                ctx.out = tc.safe_join_under(_dir, ctx.file_name)
+                ctx.out = await tc.asyncio.to_thread(tc.safe_join_under, _dir, ctx.file_name)
                 tc.einfo.current = ctx.file_name
                 if upload_pipeline.is_active:
                     await upload_pipeline.wait_if_path_conflicts(ctx.out, ctx.dl)
@@ -276,7 +279,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 ctx.nani, ctx.title, ctx.epi, ctx.sn, metadata_name, ctx.dl, keep_placeholders=True
             )
             if ctx.resume.stage in ctx.post_encode_stages:
-                _recheck = load_valid_checkpoint(
+                _recheck = await tc.asyncio.to_thread(load_valid_checkpoint,
                     ctx.queue_id,
                     pass_index=ctx._pass_idx,
                     template_hash=ctx._tpl_hash,
@@ -287,7 +290,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                     _recheck
                     and _recheck.get("stage") in ctx.post_encode_stages
                     and _recheck.get("out_path")
-                    and tc.file_exists(_recheck["out_path"])
+                    and await tc.asyncio.to_thread(tc.file_exists, _recheck["out_path"])
                 ):
                     ctx.resume.stage = _recheck["stage"]
                     ctx.resume.output = _recheck["out_path"]
@@ -311,7 +314,7 @@ async def encode_media(ctx: tc.TranscodeJob):
         else ""
     )
 
-    if ctx.resume.stage in ctx.post_encode_stages and ctx.resume.output and tc.file_exists(ctx.resume.output):
+    if ctx.resume.stage in ctx.post_encode_stages and ctx.resume.output and await tc.asyncio.to_thread(tc.file_exists, ctx.resume.output):
         ctx.out = ctx.resume.output
         ctx.file_name = tc.path_split(ctx.out)[1]
         tc.einfo.current = ctx.file_name
@@ -320,7 +323,7 @@ async def encode_media(ctx: tc.TranscodeJob):
         ctx.eet = ctx._set
         ctx.etime = "0s (Resumed)"
         tc.LOGS.info(f"[journal] Skipping encode; using checkpointed output: {ctx.out}")
-    elif _ar_skip_mode in ("compact", "copy") and ctx.dl and tc.file_exists(ctx.dl):
+    elif _ar_skip_mode in ("compact", "copy") and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
         _skip_encode = True
         ctx.smart_remuxed = _ar_skip_mode == "copy"
         ctx.out = ctx.dl
@@ -332,7 +335,7 @@ async def encode_media(ctx: tc.TranscodeJob):
         ctx.size_guard_note = f"⚡ Skipped encode (autorule skip={_ar_skip_mode}); kept original"
         tc.LOGS.info(f"[autorule] Bypassing encode (skip={_ar_skip_mode}) for {ctx.dl}")
         try:
-            record_checkpoint(
+            await tc.asyncio.to_thread(record_checkpoint,
                 ctx.queue_id,
                 "ENCODED",
                 pass_index=ctx._pass_idx,
@@ -529,7 +532,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 ] or None
                 _hs_chosen_sub = select_subtitle_stream(_sub_streams, None if _hs_sel is True else str(_hs_sel))
                 if _hs_chosen_sub is not None:
-                    ctx._hardsub_tmp_dir = tc.safe_join_under("temp", f"hs_job_{tc.uuid.uuid4().hex[:8]}")
+                    ctx._hardsub_tmp_dir = await tc.asyncio.to_thread(tc.safe_join_under, "temp", f"hs_job_{tc.uuid.uuid4().hex[:8]}")
                     _hs_sub_p, _hs_fonts_d = await extract_subtitle_and_fonts(ctx.dl, _hs_chosen_sub, ctx._hardsub_tmp_dir)
                     if not _hs_chosen_sub.get("is_bitmap"):
                         cmd, ctx.hardsub_note = inject_hardsub_into_ffmpeg_cmd(
@@ -767,7 +770,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 if _acrf_mode != "off":
                     if ctx._src_meta is None:
                         ctx._src_meta = await tc.probe_media_details(ctx.dl)
-                    _acrf_in_b = tc.size_of(ctx.dl) if (ctx.dl and tc.file_exists(ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
+                    _acrf_in_b = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
                     _acrf_max_ratio = float(
                         getattr(tc._bot, "max_output_ratio", getattr(tc.conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98
                     )
@@ -786,7 +789,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         meta=ctx._src_meta,
                         target_bytes=_target_sz,
                     )
-                    if not _is_ladder_job and _acrf_res.get("action") == "skip_original" and ctx.dl and tc.file_exists(ctx.dl):
+                    if not _is_ladder_job and _acrf_res.get("action") == "skip_original" and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
                         _skip_encode = True
                         ctx.out = ctx.dl
                         ctx.file_name = tc.path_split(ctx.out)[1]
@@ -797,7 +800,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         ctx.acrf_note = _acrf_res.get("note")
                         ctx.size_guard_note = ctx.acrf_note
                         try:
-                            record_checkpoint(
+                            await tc.asyncio.to_thread(record_checkpoint,
                                 ctx.queue_id,
                                 "ENCODED",
                                 pass_index=ctx._pass_idx,
@@ -856,7 +859,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             if isinstance(ctx._src_meta, dict) and not ctx.decisions.get("strip_audio"):
                 ctx.decisions["need_audio"] = bool(ctx._src_meta.get("has_audio") or ctx._src_meta.get("audio_streams"))
             if isinstance(tc._bot.queue_meta.get(ctx.queue_id), dict):
-                tc._bot.queue_meta[ctx.queue_id].update({k: ctx.decisions[k] for k in ("category", "bypass_reason", "crf") if k in ctx.decisions})
+                await tc.update_metadata(ctx.queue_id, **{k: ctx.decisions[k] for k in ("category", "bypass_reason", "crf") if k in ctx.decisions})
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("retry_crf") is not None:
                 from bot.utils.target_size import replace_crf_in_command
                 cmd = replace_crf_in_command(cmd, ctx._qmeta_job["retry_crf"])
@@ -890,8 +893,8 @@ async def encode_media(ctx: tc.TranscodeJob):
                         param_file=ctx.param_file,
                         parse_extra=ctx._parse_extra,
                         src_meta=ctx._src_meta,
-                        input_bytes=tc.size_of(ctx.dl) if (ctx.dl and tc.file_exists(ctx.dl)) else 0,
-                        output_bytes=tc.size_of(rung_out) if (rung_out and tc.file_exists(rung_out)) else 0,
+                        input_bytes=await tc.asyncio.to_thread(tc.size_of, ctx.dl) if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else 0,
+                        output_bytes=await tc.asyncio.to_thread(tc.size_of, rung_out) if (rung_out and await tc.asyncio.to_thread(tc.file_exists, rung_out)) else 0,
                         encode_seconds=max(0.0, tc.time.time() - ctx._set),
                         preset_name=ctx._job_preset_name,
                         nani=ctx.nani,
@@ -927,7 +930,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         return "shutdown"
                     if r_enc.is_cancelled:
                         return "cancelled"
-                    if r_enc.process and r_enc.process.returncode == 0 and tc.file_exists(rung_out):
+                    if r_enc.process and r_enc.process.returncode == 0 and await tc.asyncio.to_thread(tc.file_exists, rung_out):
                         val_ok, val_err = await tc.validate_output_file(
                             rung_out, input_duration=ctx.input_duration
                         )
@@ -1004,11 +1007,10 @@ async def encode_media(ctx: tc.TranscodeJob):
                     ctx.keep_job_map = True
                     return
                 if lad_status == "upload_retryable":
-                    if tc.defer_retry(ctx.queue_id, f"Ladder rung {lad_res.get('failed_rung')}p upload retryable", scope="job"):
+                    if await tc.schedule_retry(ctx.queue_id, f"Ladder rung {lad_res.get('failed_rung')}p upload retryable", scope="job"):
                         ctx.keep_cached_download = True
                         ctx.keep_journal_ckpt = True
                         ctx.keep_job_map = True
-                        await tc.save2db_queue_and_batches()
                         return
                 if lad_status == "cancelled":
                     if ctx.msg_p:
@@ -1033,9 +1035,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         job_val=ctx.job_val,
                         err_type="ENCODE_ERR",
                     )
-                tc.skip(ctx.queue_id, force=True)
-                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-                await tc.save2db_queue_and_batches()
+                await tc.retire_job(ctx)
                 return
 
             exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
@@ -1059,17 +1059,17 @@ async def encode_media(ctx: tc.TranscodeJob):
             rate = _extract_numeric_crf(cmd)
             if rate:
                 ctx.decisions["crf"] = rate[1]
-                tc._bot.queue_meta.setdefault(ctx.queue_id, {}).update(crf=rate[1], retry_codec=tc._extract_target_codec(cmd))
+                await tc.update_metadata(ctx.queue_id, crf=rate[1], retry_codec=tc._extract_target_codec(cmd))
             exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else exe_prefix
             if getattr(tc._bot, "shutting_down", False):
                 tc.LOGS.info(
                     f"[thing] Shutdown in progress after encode; preserving job {ctx.queue_id}, source, and checkpoint."
                 )
-                if ctx.encode.process and ctx.encode.process.returncode == 0 and ctx.out and tc.file_exists(ctx.out):
+                if ctx.encode.process and ctx.encode.process.returncode == 0 and ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out):
                     _sd_valid, _ = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration)
                     if _sd_valid:
                         try:
-                            record_checkpoint(
+                            await tc.asyncio.to_thread(record_checkpoint,
                                 ctx.queue_id,
                                 "ENCODED",
                                 pass_index=ctx._pass_idx,
@@ -1083,9 +1083,9 @@ async def encode_media(ctx: tc.TranscodeJob):
                         except Exception:
                             pass
                     else:
-                        tc.s_remove(ctx.out)
+                        await tc.asyncio.to_thread(tc.s_remove, ctx.out)
                 else:
-                    tc.s_remove(ctx.out)
+                    await tc.asyncio.to_thread(tc.s_remove, ctx.out)
                 ctx.keep_cached_download = True
                 ctx.keep_journal_ckpt = True
                 ctx.keep_job_map = True
@@ -1124,7 +1124,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                     f"type={err_type} | detail={err_detail} | "
                     f"input={ctx.dl} | output={ctx.out} | cmd_prefix={exe_prefix}"
                 )
-                tc.s_remove(ctx.out)
+                await tc.asyncio.to_thread(tc.s_remove, ctx.out)
                 if not ctx.encode.is_cancelled:
                     tc._record_failed_job(
                         ctx.queue_id,
@@ -1139,10 +1139,8 @@ async def encode_media(ctx: tc.TranscodeJob):
                         auto_healed=bool(getattr(ctx.encode, "_oom_fallback_used", False)),
                         chat_id=ctx.chat_id,
                     )
-                tc.skip(ctx.queue_id, force=True)
-                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
+                await tc.retire_job(ctx)
                 tc.e_cancel().pop(ctx._id) if tc.e_cancel().get(ctx._id) else None
-                await tc.save2db_queue_and_batches()
                 return
             ctx.eet = tc.time.time()
             ctx.etime = tc.tf(ctx.eet - ctx._set)
@@ -1175,7 +1173,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         )
                 except Exception:
                     pass
-                tc.s_remove(ctx.out)
+                await tc.asyncio.to_thread(tc.s_remove, ctx.out)
                 tc._record_failed_job(
                     ctx.queue_id,
                     ctx.name,
@@ -1184,14 +1182,12 @@ async def encode_media(ctx: tc.TranscodeJob):
                     err_type="OUTPUT_INVALID",
                 )
                 tc._record_quiet_job_outcome(ok=False)
-                tc.skip(ctx.queue_id, force=True)
-                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-                await tc.save2db_queue_and_batches()
+                await tc.retire_job(ctx)
                 return
 
             if (ctx.policies["auto_quality_check"] or ctx.policies.get("quality_guard_enabled")) and not ctx.smart_remuxed:
                 async def retry_quality(args, candidate):
-                    record_checkpoint(ctx.queue_id, "ENCODED", pass_index=ctx._pass_idx, out_path=ctx.out,
+                    await tc.asyncio.to_thread(record_checkpoint, ctx.queue_id, "ENCODED", pass_index=ctx._pass_idx, out_path=ctx.out,
                                       dl_path=ctx.dl, template_hash=ctx._tpl_hash, batch_select=tc.einfo.select,
                                       source_name=ctx.name, extra={"decisions": ctx.decisions})
                     retried, *_ = await tc.execute_encode_with_fallback(
@@ -1231,10 +1227,8 @@ async def encode_media(ctx: tc.TranscodeJob):
                             cancelled=bool(getattr(ctx.encode, "is_cancelled", False)),
                         )
                     if ctx.decisions.pop("retry_cancelled", False):
-                        tc.s_remove(ctx.out)
-                        tc.skip(ctx.queue_id, force=True)
-                        tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-                        await tc.save2db_queue_and_batches()
+                        await tc.asyncio.to_thread(tc.s_remove, ctx.out)
+                        await tc.retire_job(ctx)
                         return
                     if ctx.decisions.get("quality_retry"):
                         ctx.eet = tc.time.time()
@@ -1243,7 +1237,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                     tc.LOGS.exception("Optional quality analysis skipped: %s", quality_err)
 
             try:
-                record_checkpoint(
+                await tc.asyncio.to_thread(record_checkpoint,
                     ctx.queue_id,
                     "ENCODED",
                     pass_index=ctx._pass_idx,
@@ -1259,10 +1253,9 @@ async def encode_media(ctx: tc.TranscodeJob):
 
     _POST_MUX_STAGES = ("MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
     _raw_mux_args = ""
-    if not _skip_encode and tc.file_exists(tc.mux_file) and ctx.resume.stage not in _POST_MUX_STAGES:
+    if not _skip_encode and await tc.asyncio.to_thread(tc.file_exists, tc.mux_file) and ctx.resume.stage not in _POST_MUX_STAGES:
         try:
-            with open(tc.mux_file, "r", encoding="utf-8", errors="replace") as file:
-                _raw_mux_args = file.read().rstrip("\n").rstrip()
+            _raw_mux_args = await tc.asyncio.to_thread(_read_mux_args)
         except OSError:
             _raw_mux_args = ""
     if _raw_mux_args and ctx.resume.stage not in _POST_MUX_STAGES:
@@ -1288,7 +1281,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             p_file=ctx.param_file,
             **ctx._parse_extra,
         )
-        ctx.out = tc.safe_join_under(_dir, ctx.file_name)
+        ctx.out = await tc.asyncio.to_thread(tc.safe_join_under, _dir, ctx.file_name)
         _safe_mux_out = tc._disambiguate_protected_out_path(
             ctx.out, queue_id=ctx.queue_id, upload_pipeline=upload_pipeline
         )
@@ -1328,7 +1321,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             tc.LOGS.info(
                 f"[thing] Shutdown in progress during mux; preserving job {ctx.queue_id}, encoded output, and checkpoint."
             )
-            tc.s_remove(ctx._out)
+            await tc.asyncio.to_thread(tc.s_remove, ctx._out)
             ctx.keep_cached_download = True
             ctx.keep_journal_ckpt = True
             ctx.keep_job_map = True
@@ -1364,7 +1357,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 f"type={mux_err_type} | detail={mux_err_detail} | "
                 f"input={ctx.o_out} | output={ctx._out}"
             )
-            tc.s_remove(ctx.o_out, ctx.out, ctx._out)
+            await tc.asyncio.to_thread(tc.s_remove, ctx.o_out, ctx.out, ctx._out)
             if not ctx.encode.is_cancelled:
                 tc._record_failed_job(
                     ctx.queue_id,
@@ -1374,12 +1367,10 @@ async def encode_media(ctx: tc.TranscodeJob):
                     err_type=mux_err_type or "MUX_ERROR",
                 )
                 tc._record_quiet_job_outcome(ok=False)
-            tc.skip(ctx.queue_id, force=True)
-            tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
+            await tc.retire_job(ctx)
             tc.e_cancel().pop(ctx._id) if tc.e_cancel().get(ctx._id) else None
-            await tc.save2db_queue_and_batches()
             return
-        tc.s_remove(ctx.o_out)
+        await tc.asyncio.to_thread(tc.s_remove, ctx.o_out)
 
         def _move_or_copy(src_p: str, dst_p: str) -> None:
             try:
@@ -1430,7 +1421,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 )
         except Exception:
             pass
-        tc.s_remove(ctx.out)
+        await tc.asyncio.to_thread(tc.s_remove, ctx.out)
         tc._record_failed_job(
             ctx.queue_id,
             ctx.name,
@@ -1439,14 +1430,12 @@ async def encode_media(ctx: tc.TranscodeJob):
             err_type="OUTPUT_INVALID",
         )
         tc._record_quiet_job_outcome(ok=False)
-        tc.skip(ctx.queue_id, force=True)
-        tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-        await tc.save2db_queue_and_batches()
+        await tc.retire_job(ctx)
         return
 
     if ctx.mux_args is not None:
         try:
-            record_checkpoint(
+            await tc.asyncio.to_thread(record_checkpoint,
                 ctx.queue_id,
                 "MUXED",
                 pass_index=ctx._pass_idx,
@@ -1463,8 +1452,8 @@ async def encode_media(ctx: tc.TranscodeJob):
     if getattr(tc._bot, "bloat_guard", getattr(tc.conf, "BLOAT_GUARD", False)) and not (
         ctx.kept_original_path and ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)
     ):
-        _in_b = tc.size_of(ctx.dl) if tc.file_exists(ctx.dl) else 0
-        _out_b = tc.size_of(ctx.out) if tc.file_exists(ctx.out) else 0
+        _in_b = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if await tc.asyncio.to_thread(tc.file_exists, ctx.dl) else 0
+        _out_b = await tc.asyncio.to_thread(tc.size_of, ctx.out) if await tc.asyncio.to_thread(tc.file_exists, ctx.out) else 0
         _max_ratio = float(
             getattr(tc._bot, "max_output_ratio", getattr(tc.conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98
         )
@@ -1483,7 +1472,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             from bot.workers.handlers.e_callbacks import retry_buttons
 
             if "crf" in ctx.decisions:
-                tc._bot.queue_meta.setdefault(ctx.queue_id, {})["crf"] = ctx.decisions["crf"]
+                await tc.update_metadata(ctx.queue_id, crf=ctx.decisions["crf"])
             failure = tc._record_failed_job(
                 ctx.queue_id,
                 ctx.name,
@@ -1509,16 +1498,16 @@ async def encode_media(ctx: tc.TranscodeJob):
                     except Exception:
                         pass
             if not ctx.kept_original_path and not (ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)):
-                tc.s_remove(ctx.out)
+                await tc.asyncio.to_thread(tc.s_remove, ctx.out)
             tc._record_quiet_job_outcome(ok=False)
-            tc.skip(ctx.queue_id, force=False)
+            await tc.retire_job(ctx, force=False)
             if tc.ejob.pending():
                 ctx.keep_job_map = True
                 ctx.keep_ejob_state = True
                 ctx.keep_cached_download = bool(
                     ctx.download_ready
                     and ctx.dl
-                    and tc.file_exists(ctx.dl)
+                    and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)
                     and (
                         (
                             ctx.download is not None
@@ -1533,13 +1522,12 @@ async def encode_media(ctx: tc.TranscodeJob):
             else:
                 ctx.keep_ejob_state = False
                 ctx.keep_cached_download = False
-                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-            await tc.save2db_queue_and_batches()
+
             return
 
     ctx.sut = tc.time.time()
-    _sg_in_b = tc.size_of(ctx.dl) if (ctx.dl and tc.file_exists(ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
-    _sg_out_b = tc.size_of(ctx.out) if (ctx.out and tc.file_exists(ctx.out)) else 0
+    _sg_in_b = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
+    _sg_out_b = await tc.asyncio.to_thread(tc.size_of, ctx.out) if (ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out)) else 0
     if ctx.kept_original_path and ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl):
         if not ctx.size_guard_note:
             ctx.size_guard_note = "♻️ Kept original (resumed)"
@@ -1553,9 +1541,9 @@ async def encode_media(ctx: tc.TranscodeJob):
             out_path=ctx.out,
         )
         ctx.size_guard_note = _sg_res.get("note")
-        if _sg_res.get("use_original") and ctx.dl and tc.file_exists(ctx.dl):
+        if _sg_res.get("use_original") and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
             if ctx.out and tc.os.path.abspath(ctx.out) != tc.os.path.abspath(ctx.dl):
-                tc.s_remove(ctx.out)
+                await tc.asyncio.to_thread(tc.s_remove, ctx.out)
             ctx.out = ctx.dl
             ctx.file_name = tc.path_split(ctx.out)[1]
             ctx.kept_original_path = True
@@ -1565,7 +1553,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 else ("MUXED" if ctx.mux_args is not None else "ENCODED")
             )
             try:
-                record_checkpoint(
+                await tc.asyncio.to_thread(record_checkpoint,
                     ctx.queue_id,
                     _kept_stage,
                     pass_index=ctx._pass_idx,
@@ -1578,7 +1566,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             except Exception:
                 pass
 
-    if ctx.policies["auto_visual_diff"] and not ctx.kept_original_path and ctx.dl and tc.file_exists(ctx.dl):
+    if ctx.policies["auto_visual_diff"] and not ctx.kept_original_path and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
         try:
             ctx.decisions.update(
                 preset=ctx._job_preset_name or "", spoiler=bool(ctx._job_spoiler)

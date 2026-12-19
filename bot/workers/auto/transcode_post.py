@@ -15,9 +15,18 @@ async def deliver(ctx: tc.TranscodeJob):
     )
     from bot.utils.journal_utils import record_checkpoint
 
+    from bot.utils.content_classifier import classify
+    from bot.utils.video_filters import is_hdr_profile
+
+    if isinstance(ctx._src_meta, dict):
+        ctx.decisions.setdefault("is_hdr", is_hdr_profile(ctx._src_meta))
+    if not ctx.decisions.get("category"):
+        ctx.decisions["category"] = classify(
+            str(ctx.name or ""), ctx._src_meta or {}, overrides=getattr(tc._bot, "classifier_overrides", None)
+        )[0]
     fname = tc.path_split(ctx.out)[1]
-    _cap_in_bytes = tc.size_of(ctx.dl) if (ctx.dl and tc.file_exists(ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
-    _cap_out_bytes = tc.size_of(ctx.out) if (ctx.out and tc.file_exists(ctx.out)) else 0
+    _cap_in_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
+    _cap_out_bytes = await tc.asyncio.to_thread(tc.size_of, ctx.out) if (ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out)) else 0
     pcap, _cap_ctx, _cap_tmpl, _cap_out_profile = await tc._build_effective_job_caption(
         name=ctx.name,
         fname=fname,
@@ -104,8 +113,8 @@ async def deliver(ctx: tc.TranscodeJob):
         _pipe_log_enc_id = (
             f"{_op_cid_p}:{_op_mid_p}" if (_op_cid_p is not None and _op_mid_p is not None) else None
         )
-        _org_sz_snap = tc.size_of(ctx.dl) if (ctx.dl and tc.file_exists(ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
-        _out_sz_snap = tc.size_of(ctx.out) if (ctx.out and tc.file_exists(ctx.out)) else 0
+        _org_sz_snap = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
+        _out_sz_snap = await tc.asyncio.to_thread(tc.size_of, ctx.out) if (ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out)) else 0
         _rec_h_snap = int(
             (ctx._src_meta or {}).get("height")
             or ((ctx._qmeta_job or {}).get("height") if isinstance(ctx._qmeta_job, dict) else 0)
@@ -257,7 +266,7 @@ async def deliver(ctx: tc.TranscodeJob):
                 f"preserving ENCODED checkpoint & output for resume."
             )
             if ctx.isolated_thumb:
-                tc.s_remove(ctx.isolated_thumb)
+                await tc.asyncio.to_thread(tc.s_remove, ctx.isolated_thumb)
                 ctx.isolated_thumb = None
             ctx.keep_cached_download = True
             ctx.keep_journal_ckpt = True
@@ -355,7 +364,7 @@ async def deliver(ctx: tc.TranscodeJob):
         )
     finally:
         if _anilist_cover:
-            tc.s_remove(_anilist_cover)
+            await tc.asyncio.to_thread(tc.s_remove, _anilist_cover)
     eut = tc.time.time()
     utime = tc.tf(eut - ctx.sut)
 
@@ -388,12 +397,10 @@ async def deliver(ctx: tc.TranscodeJob):
                 min_interval=0.0,
                 priority=tc.tg_gate.PRIORITY_P1_IMPORTANT,
             )
-        tc.skip(ctx.queue_id, force=True)
-        tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-        await tc.save2db_queue_and_batches()
-        tc.s_remove(tc.thumb2)
+        await tc.retire_job(ctx)
+        await tc.asyncio.to_thread(tc.s_remove, tc.thumb2)
         if not ctx.kept_original_path and not (ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)):
-            tc.s_remove(ctx.out)
+            await tc.asyncio.to_thread(tc.s_remove, ctx.out)
         return
 
     # Get the Telegram message object(s) for subsequent operations (copy, forward, reply)
@@ -428,10 +435,10 @@ async def deliver(ctx: tc.TranscodeJob):
             bool(_active_results)
             and any(getattr(r, "retryable", False) for r in _active_results)
             and ctx.queue_id is not None
-            and tc.defer_retry(ctx.queue_id, _err_detail, scope=tc.upload_retry_scope(_active_results))
+            and await tc.schedule_retry(ctx.queue_id, _err_detail, scope=tc.upload_retry_scope(_active_results))
         )
         if _can_retry_upload:
-            tc.s_remove(tc.thumb2)
+            await tc.asyncio.to_thread(tc.s_remove, tc.thumb2)
             ctx.keep_journal_ckpt = True
             tc.LOGS.warning(
                 f"[thing] Retryable upload failure (attempt {tc._job_attempts[ctx.queue_id]}/{tc.MAX_JOB_RETRIES}): {_err_detail}"
@@ -469,12 +476,11 @@ async def deliver(ctx: tc.TranscodeJob):
             )
             if ctx.keep_journal_ckpt:
                 ctx.keep_cached_download = True
-            await tc.save2db_queue_and_batches()
             return
         await tc.cleanup_split_upload_state(ctx._id, ctx.out, ctx.target_chat_id)
-        tc.s_remove(tc.thumb2)
+        await tc.asyncio.to_thread(tc.s_remove, tc.thumb2)
         if not ctx.kept_original_path and not (ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)):
-            tc.s_remove(ctx.out)
+            await tc.asyncio.to_thread(tc.s_remove, ctx.out)
         tc.LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
         tc._record_failed_job(
             ctx.queue_id,
@@ -505,11 +511,9 @@ async def deliver(ctx: tc.TranscodeJob):
                 )
         except Exception:
             pass
-        tc.skip(ctx.queue_id, force=True)
-        tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
+        await tc.retire_job(ctx)
         if ctx._id:
             tc.e_cancel().pop(ctx._id, None)
-        await tc.save2db_queue_and_batches()
         return
 
     if ctx.msg_p:
@@ -535,8 +539,8 @@ async def deliver(ctx: tc.TranscodeJob):
                 except Exception:
                     pass
 
-    org_s = tc.size_of(ctx.dl) if (ctx.dl and tc.file_exists(ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
-    out_s = tc.size_of(ctx.out) if (ctx.out and tc.file_exists(ctx.out)) else 0
+    org_s = await tc.asyncio.to_thread(tc.size_of, ctx.dl) if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
+    out_s = await tc.asyncio.to_thread(tc.size_of, ctx.out) if (ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out)) else 0
     pe = (100 - ((out_s / org_s) * 100)) if org_s > 0 else 0.0
     per = f"{pe:.2f}%"
     mux_msg = f"Muxed in {ctx.mtime}\n" if ctx.mux_args else ""
@@ -595,6 +599,8 @@ async def deliver(ctx: tc.TranscodeJob):
     if oom_fallback_used:
         detail_notes.append("🧠 Fallback: Low-Memory OOM Retry")
 
+    from bot.utils.webhook_utils import emit
+    emit("encode_completed", name=ctx.name, input_bytes=org_s, output_bytes=out_s)
     try:
         _rec_height = int(
             (ctx._src_meta or {}).get("height")
@@ -616,7 +622,7 @@ async def deliver(ctx: tc.TranscodeJob):
         from bot.utils.quarantine_utils import success
         from bot.workers.uploaders.coordinator import make_delivery_receipt
 
-        success(ctx.queue_id)
+        await tc.asyncio.to_thread(success, ctx.queue_id)
         await tc.record_encode_history(
             name=tc.path_split(ctx.out)[1] if ctx.out else ctx.name,
             input_bytes=org_s,
@@ -655,13 +661,13 @@ async def deliver(ctx: tc.TranscodeJob):
     mi = tc.ejob.sminfo
     _eff_fc_seq = tc.conf.FCHANNEL if ctx._job_fchannel is None else ctx._job_fchannel
     _need_mi = bool(up) and (not ctx.quiet_mode or bool(_eff_fc_seq))
-    _want_dl_mi = bool(_need_mi and not mi and ctx.dl and tc.file_exists(ctx.dl))
+    _want_dl_mi = bool(_need_mi and not mi and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl))
     _mi_fetched = bool(mi)
     ctx.forward_task = None
     if up:
         async def _fetch_dl_mi():
             nonlocal mi, _mi_fetched
-            if _mi_fetched or not (ctx.dl and tc.file_exists(ctx.dl)):
+            if _mi_fetched or not (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)):
                 return
             _mi_fetched = True
             try:
@@ -685,7 +691,7 @@ async def deliver(ctx: tc.TranscodeJob):
                     _up_mid,
                     src_chat_id=ctx.chat_id,
                     src_msg_id=ctx.source_msg_id,
-                    src_path=ctx.dl if (ctx.dl and tc.file_exists(ctx.dl)) else None,
+                    src_path=ctx.dl if (ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else None,
                     src_name=ctx.name,
                     enc_name=fname,
                     src_uri=_http_src_uri,
@@ -724,8 +730,8 @@ async def deliver(ctx: tc.TranscodeJob):
                             _shared_pool_frames[int(round(i * (n_pool - 1) / max(1, pick_count - 1)))]
                             for i in range(pick_count)
                         ]
-                    gal_owned_dir = tc.safe_join_under("temp", f"gal_{tc.uuid.uuid4().hex[:10]}")
-                    tc.os.makedirs(gal_owned_dir, exist_ok=True)
+                    gal_owned_dir = await tc.asyncio.to_thread(tc.safe_join_under, "temp", f"gal_{tc.uuid.uuid4().hex[:10]}")
+                    await tc.asyncio.to_thread(tc.os.makedirs, gal_owned_dir, exist_ok=True)
                     dur_ref = float((_out_profile or {}).get("duration") or ctx.input_duration or 0.0)
                     _gal_sem = tc.asyncio.Semaphore(2)
 
@@ -766,7 +772,7 @@ async def deliver(ctx: tc.TranscodeJob):
                 tc.LOGS.error(f"[thing] Screenshot gallery stage failed: {e}")
             finally:
                 if gal_owned_dir:
-                    tc.s_remove(gal_owned_dir, folders=True)
+                    await tc.asyncio.to_thread(tc.s_remove, gal_owned_dir, folders=True)
                 elif ss_items:
                     try:
                         from bot.utils.screenshot_utils import cleanup_screenshots
@@ -807,7 +813,7 @@ async def deliver(ctx: tc.TranscodeJob):
                     )
                     return
 
-                _sample_dir = tc.safe_join_under("temp", f"sample_{tc.uuid.uuid4().hex[:10]}")
+                _sample_dir = await tc.asyncio.to_thread(tc.safe_join_under, "temp", f"sample_{tc.uuid.uuid4().hex[:10]}")
                 _sample_path, _s_segs, _ = await tc.asyncio.wait_for(
                     generate_sample_montage(
                         ctx.out,
@@ -858,7 +864,7 @@ async def deliver(ctx: tc.TranscodeJob):
                 tc.LOGS.error(f"[AutoSample] Stage failed (non-fatal): {_as_exc}")
             finally:
                 if _sample_dir:
-                    tc.s_remove(_sample_dir, folders=True)
+                    await tc.asyncio.to_thread(tc.s_remove, _sample_dir, folders=True)
 
         async def _run_auto_sheet():
             _sheet_dir = None
@@ -871,7 +877,7 @@ async def deliver(ctx: tc.TranscodeJob):
                 )
 
                 _sheet_opts = SheetOptions(rows=4, cols=4, as_doc=False)
-                _sheet_dir = tc.safe_join_under("temp", f"sheet_{tc.uuid.uuid4().hex[:10]}")
+                _sheet_dir = await tc.asyncio.to_thread(tc.safe_join_under, "temp", f"sheet_{tc.uuid.uuid4().hex[:10]}")
                 _valid_sheet_meta = (
                     _out_profile
                     if isinstance(_out_profile, dict) and float(_out_profile.get("duration") or 0.0) > 0.0
@@ -918,9 +924,9 @@ async def deliver(ctx: tc.TranscodeJob):
                 tc.LOGS.error(f"[AutoSheet] Stage failed (non-fatal): {_sh_exc}")
             finally:
                 if _sheet_dir:
-                    tc.s_remove(_sheet_dir, folders=True)
+                    await tc.asyncio.to_thread(tc.s_remove, _sheet_dir, folders=True)
 
-        if tc.file_exists(ctx.out) and not ctx.quiet_mode:
+        if await tc.asyncio.to_thread(tc.file_exists, ctx.out) and not ctx.quiet_mode:
             want_sample = bool(getattr(tc._bot, "auto_sample", tc.conf.AUTO_SAMPLE))
             want_sheet = bool(getattr(tc._bot, "auto_sheet", getattr(tc.conf, "AUTO_SHEET", False)))
             if _out_profile is None:
@@ -937,8 +943,8 @@ async def deliver(ctx: tc.TranscodeJob):
                         from bot.utils.screenshot_utils import generate_screenshots
                         from bot.utils.sheet_utils import get_sheet_frame_semaphore
 
-                        _shared_pool_dir = tc.safe_join_under("temp", f"fpool_{tc.uuid.uuid4().hex[:10]}")
-                        tc.os.makedirs(_shared_pool_dir, exist_ok=True)
+                        _shared_pool_dir = await tc.asyncio.to_thread(tc.safe_join_under, "temp", f"fpool_{tc.uuid.uuid4().hex[:10]}")
+                        await tc.asyncio.to_thread(tc.os.makedirs, _shared_pool_dir, exist_ok=True)
                         async with get_sheet_frame_semaphore():
                             _shared_pool_frames = await tc.asyncio.wait_for(
                                 generate_screenshots(
@@ -970,7 +976,7 @@ async def deliver(ctx: tc.TranscodeJob):
                     await tc.asyncio.gather(*post_tasks)
             finally:
                 if _shared_pool_dir:
-                    tc.s_remove(_shared_pool_dir, folders=True)
+                    await tc.asyncio.to_thread(tc.s_remove, _shared_pool_dir, folders=True)
 
         if _want_dl_mi and not _mi_fetched:
             await _fetch_dl_mi()
@@ -1017,12 +1023,12 @@ async def deliver(ctx: tc.TranscodeJob):
         from bot.utils.media_profile import probe_media_profile
         from bot.utils.ui_utils import format_encode_diff
 
-        if _out_profile is None and ctx.out and tc.file_exists(ctx.out):
+        if _out_profile is None and ctx.out and await tc.asyncio.to_thread(tc.file_exists, ctx.out):
             try:
                 _out_profile = await tc.asyncio.wait_for(probe_media_profile(ctx.out, timeout=15.0), timeout=20.0)
             except Exception:
                 _out_profile = None
-        if ctx._src_meta is None and ctx.dl and tc.file_exists(ctx.dl):
+        if ctx._src_meta is None and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
             try:
                 ctx._src_meta = await tc.asyncio.wait_for(probe_media_profile(ctx.dl, timeout=15.0), timeout=20.0)
             except Exception:
@@ -1175,9 +1181,7 @@ async def deliver(ctx: tc.TranscodeJob):
             except Exception:
                 pass
 
-    tc._job_attempts.pop(ctx.queue_id, None)
-    (tc._bot.queue_meta.get(ctx.queue_id) or {}).pop("retry", None)
-    tc.skip(ctx.queue_id)
+    await tc.retire_job(ctx, force=False)
     remaining_pass = bool(tc.ejob.pending())
     if remaining_pass:
         ctx.keep_job_map = True
@@ -1185,7 +1189,7 @@ async def deliver(ctx: tc.TranscodeJob):
         ctx.keep_cached_download = bool(
             ctx.download_ready
             and ctx.dl
-            and tc.file_exists(ctx.dl)
+            and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)
             and (
                 (
                     ctx.download is not None
@@ -1201,11 +1205,11 @@ async def deliver(ctx: tc.TranscodeJob):
             await tc.cache_dl(cached=True, active_queue_id=ctx.queue_id)
         if ctx.queue_id is not None:
             try:
-                record_checkpoint(
+                await tc.asyncio.to_thread(record_checkpoint,
                     ctx.queue_id,
-                    "DOWNLOADED" if (ctx.keep_cached_download and ctx.dl and tc.file_exists(ctx.dl)) else "PASS_DONE",
+                    "DOWNLOADED" if (ctx.keep_cached_download and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else "PASS_DONE",
                     pass_index=ctx._pass_idx + 1,
-                    dl_path=ctx.dl if (ctx.keep_cached_download and ctx.dl and tc.file_exists(ctx.dl)) else None,
+                    dl_path=ctx.dl if (ctx.keep_cached_download and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl)) else None,
                     batch_select=tc.einfo.select,
                     source_name=ctx.name,
                     completed_passes=[ctx._pass_idx],
@@ -1221,19 +1225,18 @@ async def deliver(ctx: tc.TranscodeJob):
                     clear_checkpoint as _clr_ckpt_done,
                 )
 
-                _clr_ckpt_done(ctx.queue_id)
+                await tc.asyncio.to_thread(_clr_ckpt_done, ctx.queue_id)
             except Exception:
                 pass
         ctx.keep_ejob_state = False
         ctx.keep_cached_download = False
         ctx.keep_journal_ckpt = False
-        tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
-    await tc.save2db_queue_and_batches()
+
     try:
-        tc.s_remove(tc.thumb2)
+        await tc.asyncio.to_thread(tc.s_remove, tc.thumb2)
         _out_is_dl = bool(ctx.kept_original_path or (ctx.dl and ctx.out and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)))
         if not (_out_is_dl and ctx.keep_cached_download):
-            tc.s_remove(ctx.out)
+            await tc.asyncio.to_thread(tc.s_remove, ctx.out)
     except Exception as _cln_exc:
         tc.LOGS.debug(f"[thing] Post-complete cleanup warning: {_cln_exc}")
 
@@ -1247,12 +1250,12 @@ async def cleanup(ctx: tc.TranscodeJob):
     )
 
     if not ctx.handed_off_to_pipeline:
-        cleanup_video_cover(ctx._pipe_anilist_cover)
+        await tc.asyncio.to_thread(cleanup_video_cover, ctx._pipe_anilist_cover)
     if ctx._hardsub_tmp_dir:
         try:
             import shutil as _shutil_hs
 
-            _shutil_hs.rmtree(ctx._hardsub_tmp_dir, ignore_errors=True)
+            await tc.asyncio.to_thread(_shutil_hs.rmtree, ctx._hardsub_tmp_dir, ignore_errors=True)
         except Exception:
             pass
     if ctx.forward_task is not None:
@@ -1293,7 +1296,7 @@ async def cleanup(ctx: tc.TranscodeJob):
                 tc.clear_self_cache(target_qid=ctx.queue_id)
         elif ctx.used_prefetch or ctx.resume.stage:
             if ctx.dl:
-                tc.s_remove(ctx.dl, f"{ctx.dl}.temp")
+                await tc.asyncio.to_thread(tc.s_remove, ctx.dl, f"{ctx.dl}.temp")
             if ctx.queue_id is not None:
                 tc.cancel_prefetch(target_qid=ctx.queue_id)
                 tc.clear_self_cache(target_qid=ctx.queue_id)
@@ -1301,7 +1304,7 @@ async def cleanup(ctx: tc.TranscodeJob):
         try:
             from bot.utils.journal_utils import clear_checkpoint as _clr_ckpt
 
-            _clr_ckpt(ctx.queue_id)
+            await tc.asyncio.to_thread(_clr_ckpt, ctx.queue_id)
         except Exception:
             pass
     if not ctx.handed_off_to_pipeline:
@@ -1327,6 +1330,9 @@ async def cleanup(ctx: tc.TranscodeJob):
         and ctx.queue_id is not None
         and not getattr(tc._bot, "shutting_down", False)
     ):
+        if not tc.get_queue() and not upload_pipeline.is_active and not ctx.handed_off_to_pipeline:
+            from bot.utils.webhook_utils import emit
+            emit("queue_drained")
         _digest_chat = ctx.queue_id[0] if isinstance(ctx.queue_id, tuple) and ctx.queue_id else None
         if _digest_chat is not None:
             if tc._is_quiet_mode():
@@ -1338,7 +1344,7 @@ async def cleanup(ctx: tc.TranscodeJob):
                 await tc._maybe_send_run_recap(_digest_chat)
     if ctx.queue_id is not None or ctx.download_ready or ctx.encode is not None:
         try:
-            tc.gc.collect()
+            await tc.asyncio.to_thread(tc.gc.collect)
         except Exception:
             pass
     if not getattr(tc._bot, "shutting_down", False):
@@ -1353,4 +1359,3 @@ async def cleanup(ctx: tc.TranscodeJob):
             await tc.asyncio.sleep(_base_sleep)
         else:
             await tc.asyncio.sleep(0)
-

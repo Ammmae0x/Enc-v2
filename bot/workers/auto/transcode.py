@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 import asyncio
 import copy
@@ -187,6 +188,74 @@ _job_attempts: dict[Any, int] = {}
 MAX_JOB_RETRIES: int = 2
 
 
+_retiring = ContextVar("retiring", default=False)
+
+
+async def retire_job(ctx, *, force=True):
+    """Advance the pass or retire the job. Publish completion only after the durable write."""
+    from bot import batch_lock
+    from bot.utils.queue_utils import QueueSnapshot
+
+    qid = ctx.queue_id
+    async with queue_lock, batch_lock:
+        before = QueueSnapshot(deleting=True)
+        previous_pass = copy.copy(ejob.ins), ejob.busy, einfo.batch
+        token = _retiring.set(True)
+        try:
+            if qid in _bot.queue_meta:
+                _bot.queue_meta[qid] = dict(_bot.queue_meta[qid])
+                _bot.queue_meta[qid].pop("retry", None)
+            if qid in _bot.batch_queue:
+                info, flags = _bot.batch_queue[qid]
+                _bot.batch_queue[qid] = [info, dict(flags)]
+            _job_attempts.pop(qid, None)
+            skip(qid, force=force)
+            if force or einfo.select is not None:
+                mark_file_as_done(einfo.select, qid)
+            if await save2db_queue_and_batches() is False:
+                raise RuntimeError("Database refused retirement")
+        except BaseException:
+            before.restore()
+            ejob.ins, ejob.busy, einfo.batch = previous_pass
+            ctx.keep_job_map = ctx.keep_journal_ckpt = True
+            raise
+        finally:
+            _retiring.reset(token)
+        if qid in before.queue and qid not in _bot.queue:
+            _finish_skip(qid, (before.meta.get(qid) or {}).get("file_unique_id"))
+
+
+async def update_metadata(qid, **values):
+    from bot.utils.queue_utils import QueueSnapshot
+
+    if not values:
+        return
+    async with queue_lock:
+        if qid not in _bot.queue:
+            return
+        before = QueueSnapshot()
+        _bot.queue_meta[qid] = {**(_bot.queue_meta.get(qid) or {}), **values}
+        if not await before.persist(save2db):
+            LOGS.warning("Rolled back metadata for %s", qid)
+
+
+async def schedule_retry(qid, reason, *, scope="job"):
+    from bot.utils.queue_utils import QueueSnapshot
+
+    async with queue_lock:
+        before = QueueSnapshot(deleting=True)
+        for mapping in (_scope_cooldowns, _scope_reentry):
+            before.snapshots.append((mapping, mapping.copy()))
+        if qid in _bot.queue_meta:
+            _bot.queue_meta[qid] = dict(_bot.queue_meta[qid])
+        if not defer_retry(qid, reason, scope=scope):
+            before.restore()
+            return False
+        if not await before.persist(save2db):
+            raise RuntimeError("Database refused retry")
+        return True
+
+
 def skip(queue_id, force=False, *, touch_ejob: bool = True, defer_completion: bool = False):
     if touch_ejob:
         ejob.busy = True
@@ -228,7 +297,7 @@ def skip(queue_id, force=False, *, touch_ejob: bool = True, defer_completion: bo
                 popped_uid = popped_meta.get("file_unique_id")
     except Exception:
         pass
-    if defer_completion:
+    if defer_completion or _retiring.get():
         return
     _finish_skip(queue_id, popped_uid)
 
@@ -268,14 +337,11 @@ async def _wait_if_paused_for_encode(status_msg: Any = None) -> None:
         await asyncio.sleep(10)
 
 
-
-
 _scope_cooldowns: dict[str, float] = {}
 _scope_reentry: dict[str, float] = {}
 
 
 _prev_pass_dl_paths: dict[Any, str] = {}
-
 
 
 def _stream_copy(cmd):
@@ -400,13 +466,13 @@ class TranscodeJob:
 
 async def thing():
     """Run one job. A stage returns True only when its successor should run."""
-    from . import transcode_download, transcode_encode, transcode_post
+    from . import job_control, transcode_download, transcode_encode, transcode_post
 
     ctx = TranscodeJob()
     try:
-        if not await transcode_download.acquire(ctx):
+        if not await job_control.run(ctx, "download", transcode_download.acquire):
             return
-        if not await transcode_encode.encode_media(ctx):
+        if not await job_control.run(ctx, "encode", transcode_encode.encode_media):
             return
         await transcode_post.deliver(ctx)
     except asyncio.CancelledError:
@@ -418,7 +484,7 @@ async def thing():
             try:
                 from bot.utils.journal_utils import load_valid_checkpoint as _lvc
 
-                _ckpt_c = _lvc(
+                _ckpt_c = await asyncio.to_thread(_lvc,
                     ctx.queue_id,
                     pass_index=ctx._pass_idx,
                     batch_select=einfo.select,
@@ -440,7 +506,7 @@ async def thing():
         ctx.keep_cached_download = _has_ckpt
         if getattr(_bot, "shutting_down", False) and _still_queued:
             ctx.keep_job_map = True
-            if not ctx.keep_cached_download and ctx.download_ready and ctx.dl and file_exists(ctx.dl):
+            if not ctx.keep_cached_download and ctx.download_ready and ctx.dl and await asyncio.to_thread(file_exists, ctx.dl):
                 ctx.keep_cached_download = True
         if ctx.dump_task and not ctx.dump_task.done():
             ctx.dump_task.cancel()
@@ -449,11 +515,11 @@ async def thing():
         try:
             for tmp_p in (ctx.out, ctx.o_out, ctx._out):
                 if tmp_p and (_valid_ckpt_out is None or os.path.abspath(tmp_p) != _valid_ckpt_out):
-                    s_remove(tmp_p)
+                    await asyncio.to_thread(s_remove, tmp_p)
             if thumb2:
-                s_remove(thumb2)
+                await asyncio.to_thread(s_remove, thumb2)
             if ctx.isolated_thumb:
-                s_remove(ctx.isolated_thumb)
+                await asyncio.to_thread(s_remove, ctx.isolated_thumb)
                 ctx.isolated_thumb = None
             if ctx._id:
                 e_cancel().pop(ctx._id, None)
@@ -479,15 +545,15 @@ async def thing():
         try:
             # Clean up any partially-encoded or mux output files (never delete source `dl` when kept_original_path=True)
             if ctx.out and not ctx.kept_original_path and (not ctx.dl or os.path.abspath(ctx.out) != os.path.abspath(ctx.dl)):
-                s_remove(ctx.out)
+                await asyncio.to_thread(s_remove, ctx.out)
             if ctx.o_out:
-                s_remove(ctx.o_out)
+                await asyncio.to_thread(s_remove, ctx.o_out)
             if ctx._out:
-                s_remove(ctx._out)
+                await asyncio.to_thread(s_remove, ctx._out)
             if thumb2:
-                s_remove(thumb2)
+                await asyncio.to_thread(s_remove, thumb2)
             if ctx.isolated_thumb:
-                s_remove(ctx.isolated_thumb)
+                await asyncio.to_thread(s_remove, ctx.isolated_thumb)
                 ctx.isolated_thumb = None
         except Exception:
             pass
@@ -526,7 +592,7 @@ async def thing():
             _is_poison_exc = _err_cat in ("CORRUPT_MEDIA", "UPLOAD_REJECTED")
             if _q_id is not None and not _is_poison_exc and attempts < MAX_JOB_RETRIES:
                 if _err_cat == "TRANSIENT_NET":
-                    defer_retry(_q_id, type(_exc).__name__)
+                    await schedule_retry(_q_id, type(_exc).__name__)
                 else:
                     _job_attempts[_q_id] = attempts
                 LOGS.warning(
@@ -578,12 +644,9 @@ async def thing():
                             err_type=type(_exc).__name__,
                         )
                         _record_quiet_job_outcome(ok=False)
-                        skip(_q_id, force=True)
-                    if einfo.select is not None:
-                        mark_file_as_done(einfo.select, _q_id)
+                        await retire_job(ctx)
                     if _e_id:
                         e_cancel().pop(_e_id, None)
-                    await save2db_queue_and_batches()
                 except Exception:
                     pass
                 if ctx.msg_t:

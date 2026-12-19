@@ -1,0 +1,1596 @@
+"""Prepare, encode and verify a local delivery artifact."""
+from __future__ import annotations
+
+from . import transcode as tc
+
+
+async def encode_media(ctx: tc.TranscodeJob):
+    """Prepare, encode and verify a local delivery artifact."""
+    from bot.workers.auto.pipeline import (
+        upload_pipeline,
+    )
+    from bot.utils.journal_utils import make_template_hash, record_checkpoint, load_valid_checkpoint
+
+    ctx.nani, ctx._job_preset_name, ctx._pre_cmd = tc._resolve_encode_template(ctx.queue_id, ctx.param_file)
+    from bot.utils import intel_settings, quality_utils, video_intel
+    from bot.utils.media_profile import probe_media_profile
+
+    ctx.policies = intel_settings.snapshot(tc._bot)
+    policy_hash = ""
+    if (
+        video_intel.enabled(ctx.policies)
+        or ctx.policies["auto_quality_check"]
+        or ctx.policies.get("quality_guard_enabled")
+        or str(ctx.policies.get("visual_restore", "off") or "off").strip().lower() != "off"
+        or str(ctx.policies.get("smart_audio_mode", "off") or "off").strip().lower() != "off"
+        or not bool(ctx.policies.get("hd_video_cover", True))
+        or bool(ctx.policies.get("anilist_video_cover"))
+    ):
+        policy_hash = tc.json.dumps(
+            {
+                k: ctx.v
+                for k, ctx.v in ctx.policies.items()
+                if k in video_intel.TRANSFORMS
+                or k in (
+                    "visual_restore",
+                    "smart_audio_mode",
+                    "quality_guard_enabled",
+                    "min_ssim_threshold",
+                    "hd_video_cover",
+                    "anilist_video_cover",
+                )
+                or k.startswith(
+                    (
+                        "classifier_",
+                        "sample_",
+                        "edge_",
+                        "content_",
+                        "smart_fps_",
+                        "low_bitrate_",
+                        "subtitle_",
+                        "auto_quality_",
+                        "quality_",
+                    )
+                )
+            },
+            sort_keys=True,
+        )
+    ctx._tpl_hash = make_template_hash(ctx.nani + policy_hash if policy_hash else ctx.nani)
+    if ctx.resume_without_message:
+        ctx._tpl_hash = ctx._ckpt.get("template_hash") or ctx._tpl_hash
+    elif ctx.resume.stage in ctx.post_encode_stages:
+        _recheck = load_valid_checkpoint(
+            ctx.queue_id,
+            pass_index=ctx._pass_idx,
+            template_hash=ctx._tpl_hash,
+            batch_select=tc.einfo.select,
+            source_name=ctx.name,
+        )
+        if _recheck and _recheck.get("stage") in ctx.post_encode_stages and _recheck.get("out_path") and tc.file_exists(_recheck["out_path"]):
+            ctx.resume.stage = _recheck["stage"]
+            ctx.resume.output = _recheck["out_path"]
+            ctx.resume.delivered = {
+                str(t).lower() for t in (_recheck.get("uploaded_targets") or []) if t
+            }
+        else:
+            ctx.resume.downgrade()
+
+    d_folder, d_fname = tc.path_split(ctx.dl)
+    d_ext = tc.split_ext(d_fname)[-1]
+    _dir = "encode"
+    ctx._parse_extra = {"cmd_override": ctx._pre_cmd} if ctx._pre_cmd else {}
+    _parse_src_name = tc._resolve_effective_parse_name(ctx.name, ctx.nani, direct_override=ctx.n)
+    ctx.file_name, metadata_name = await tc.parse(
+        _parse_src_name,
+        d_fname,
+        d_ext,
+        anilist=ctx.ani,
+        v=ctx.v,
+        folder=d_folder,
+        _filter=ctx.f,
+        direct=ctx.n,
+        p_file=ctx.param_file,
+        **ctx._parse_extra,
+    )
+    ctx.out = tc.safe_join_under(_dir, ctx.file_name)
+    if upload_pipeline.is_active:
+        await upload_pipeline.wait_if_path_conflicts(ctx.out, ctx.dl)
+    ctx.title, ctx.epi, ctx.sn, ctx.rlsgrp = await tc.dynamicthumb(
+        _parse_src_name, anilist=(not ctx.n or ctx.ani), _filter=ctx.f
+    )
+
+    c_n = f"{ctx.title} {ctx.sn or ''}".strip()
+    if tc.einfo.previous and tc.einfo.previous == c_n:
+        pass
+    else:
+        tc.einfo.previous = c_n
+        if ctx.op:
+            try:
+                await tc.tg_gate.execute(ctx.op.reply, "#" + c_n, max_retries=1, max_wait=3.0, raise_on_flood=False)
+            except Exception:
+                pass
+        if ctx.msg_p and ctx.log_channel == ctx.chat_id and not ctx.quiet_mode:
+            try:
+                await tc.tg_gate.execute(ctx.msg_p.reply, "#" + c_n, max_retries=1, max_wait=3.0, raise_on_flood=False)
+            except Exception:
+                pass
+    if tc.einfo.uri and tc.conf.DUMP_LEECH is True:
+        ctx.target_chat_id = tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id)
+        ctx.dump_task = tc.track_background_task(
+            tc.dumpdl(ctx.dl, ctx.name, tc.thumb2, ctx.target_chat_id, ctx.message),
+            name=f"dumpdl:{ctx.queue_id}",
+        )
+    if tc.ejob.jobs() > 1:
+        await tc.cache_dl(cached=True, active_queue_id=ctx.queue_id)
+        if ctx.download is not None:
+            tc.ejob.prev_dl_client = ctx.download
+        ctx.self_cached = True
+    elif len(ctx.queue) > 1 and tc.conf.CACHE_DL and not tc.einfo.batch:
+        await tc.cache_dl(active_queue_id=ctx.queue_id)
+    ffmpeg_tmpl, _ep_meta, _file_meta = await tc.another(
+        ctx.nani, ctx.title, ctx.epi, ctx.sn, metadata_name, ctx.dl, keep_placeholders=True
+    )
+
+    ctx._set = tc.time.time()
+    tc.einfo.current = ctx.file_name
+    tc.einfo._current = ctx.name
+
+    _resumed_post_encode_no_dl = bool(
+        ctx.resume.stage in ctx.post_encode_stages
+        and ctx.resume.output
+        and tc.file_exists(ctx.resume.output)
+        and (not ctx.dl or not tc.file_exists(ctx.dl))
+    )
+    if _resumed_post_encode_no_dl:
+        is_valid, val_err = True, None
+    else:
+        # Validate input file before expensive encode
+        is_valid, val_err = await tc.validate_input_file(ctx.dl)
+    if not is_valid:
+        tc.LOGS.error(f"[thing] Input validation failed: {val_err}")
+        try:
+            if ctx.op:
+                await tc.edit_message(
+                    ctx.op,
+                    f"`Input validation failed: {val_err}`",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                    priority=tc.tg_gate.PRIORITY_P1_IMPORTANT,
+                )
+            if ctx.msg_p:
+                await tc.edit_message(
+                    ctx.msg_p,
+                    f"`Input validation failed: {val_err}`",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                    priority=tc.tg_gate.PRIORITY_P1_IMPORTANT,
+                )
+        except Exception:
+            pass
+        tc._record_failed_job(
+            ctx.queue_id,
+            ctx.name,
+            val_err or "Input validation failed",
+            job_val=ctx.job_val,
+            err_type="INPUT_INVALID",
+        )
+        tc._record_quiet_job_outcome(ok=False)
+        tc.skip(ctx.queue_id, force=True)
+        tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
+        await tc.save2db_queue_and_batches()
+        return
+
+    # Capture input duration for output validation later
+    if _resumed_post_encode_no_dl:
+        ctx.input_duration = 0.0
+    else:
+        ctx.input_duration = await tc.get_file_duration(ctx.dl)
+    ctx._dup_info = tc.detect_already_encoded_duplicate(
+        ctx.name,
+        tc.size_of(ctx.dl) if tc.file_exists(ctx.dl) else 0,
+        getattr(tc._bot, "encode_history", None),
+    )
+    if ctx._dup_info:
+        tc.LOGS.warning(
+            f"[thing] Duplicate history match ({ctx._dup_info['match_kind']}): "
+            f"{ctx.name} -> previous={ctx._dup_info['prev_name']}"
+        )
+    if ctx.quiet_mode:
+        await tc._update_quiet_dashboard(ctx.chat_id, active_name=ctx.name, stage="Encoding", force=False)
+
+    ctx.smart_remuxed = False
+    ctx.smart_remux_note = ""
+    ctx.hw_fallback_used = False
+    ctx.watermark_note = None
+    ctx.hdr_note = None
+    ctx.visual_restore_note = None
+    ctx.vfr_guard_note = None
+    ctx.container_guard_note = None
+    ctx.size_guard_note = None
+    ctx.kept_original_path = False
+    ctx.autocrop_note = None
+    ctx.hardsub_note = None
+    ctx.loudnorm_note = None
+    ctx.smart_audio_note = None
+    ctx.acrf_note = None
+    ctx.track_policy_note = None
+    ctx.autorule_note = None
+    ctx.decisions = dict((ctx._ckpt or {}).get("decisions") or {}) if ctx.resume.stage in ctx.post_encode_stages else {}
+    ctx.decisions.update(title=ctx.name, source_chat=ctx.chat_id, source_msg=ctx.source_msg_id)
+    if (ctx._ckpt or {}).get("decisions", {}).get("quality_retry"):
+        ctx.decisions["quality_retry"] = True
+        ctx.decisions.update(
+            {
+                k: ctx.v
+                for k, ctx.v in ctx._ckpt["decisions"].items()
+                if k == "quality_attempts" or k.startswith("retry_")
+            }
+        )
+    ctx.input_duration = ctx.decisions.get("expected_duration", ctx.input_duration)
+    _skip_encode = False
+    ctx._src_meta = None
+    (
+        _ar_applied,
+        ctx.autorule_note,
+        ctx._src_meta,
+        ctx._qmeta_job,
+    ) = await tc._evaluate_post_probe_autorules(
+        ctx.queue_id,
+        chat_id=ctx.chat_id,
+        name=ctx.name,
+        dl=ctx.dl,
+        src_meta=ctx._src_meta,
+        policies=ctx.policies,
+        decisions=ctx.decisions,
+        input_duration=float(ctx.input_duration or 0.0),
+    )
+    if not ctx.resume_without_message and _ar_applied and ctx.param_file == tc.ffmpeg_file and "preset" in _ar_applied:
+        _pp_pre_name, _pp_pre_cmd = tc.resolve_job_preset_command(ctx.queue_id)
+        if _pp_pre_cmd and _pp_pre_cmd != ctx.nani:
+            ctx.nani = _pp_pre_cmd
+            ctx._job_preset_name = _pp_pre_name
+            ctx._parse_extra = {"cmd_override": _pp_pre_cmd}
+            ctx._tpl_hash = make_template_hash(ctx.nani + policy_hash if policy_hash else ctx.nani)
+            _pp_parse_src_name = tc._resolve_effective_parse_name(ctx.name, ctx.nani, direct_override=ctx.n)
+            _new_file_name, metadata_name = await tc.parse(
+                _pp_parse_src_name,
+                d_fname,
+                d_ext,
+                anilist=ctx.ani,
+                v=ctx.v,
+                folder=d_folder,
+                _filter=ctx.f,
+                direct=ctx.n,
+                p_file=ctx.param_file,
+                **ctx._parse_extra,
+            )
+            if _new_file_name and _new_file_name != ctx.file_name:
+                ctx.file_name = _new_file_name
+                ctx.out = tc.safe_join_under(_dir, ctx.file_name)
+                tc.einfo.current = ctx.file_name
+                if upload_pipeline.is_active:
+                    await upload_pipeline.wait_if_path_conflicts(ctx.out, ctx.dl)
+            ffmpeg_tmpl, _ep_meta, _file_meta = await tc.another(
+                ctx.nani, ctx.title, ctx.epi, ctx.sn, metadata_name, ctx.dl, keep_placeholders=True
+            )
+            if ctx.resume.stage in ctx.post_encode_stages:
+                _recheck = load_valid_checkpoint(
+                    ctx.queue_id,
+                    pass_index=ctx._pass_idx,
+                    template_hash=ctx._tpl_hash,
+                    batch_select=tc.einfo.select,
+                    source_name=ctx.name,
+                )
+                if (
+                    _recheck
+                    and _recheck.get("stage") in ctx.post_encode_stages
+                    and _recheck.get("out_path")
+                    and tc.file_exists(_recheck["out_path"])
+                ):
+                    ctx.resume.stage = _recheck["stage"]
+                    ctx.resume.output = _recheck["out_path"]
+                else:
+                    ctx.resume.downgrade()
+
+    _per_job_spoiler = ctx._qmeta_job.get("spoiler") if isinstance(ctx._qmeta_job, dict) else None
+    ctx._job_spoiler = bool(
+        _per_job_spoiler
+        if _per_job_spoiler is not None
+        else getattr(tc._bot, "spoiler_mode", getattr(tc.conf, "UVS", False))
+    )
+    ctx._job_fchannel = (
+        ctx._qmeta_job.get("fchannel")
+        if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("fchannel") is not None
+        else None
+    )
+    _ar_skip_mode = (
+        str(ctx._qmeta_job.get("skip") or "").strip().lower()
+        if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("skip")
+        else ""
+    )
+
+    if ctx.resume.stage in ctx.post_encode_stages and ctx.resume.output and tc.file_exists(ctx.resume.output):
+        ctx.out = ctx.resume.output
+        ctx.file_name = tc.path_split(ctx.out)[1]
+        tc.einfo.current = ctx.file_name
+        if ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl):
+            ctx.kept_original_path = True
+        ctx.eet = ctx._set
+        ctx.etime = "0s (Resumed)"
+        tc.LOGS.info(f"[journal] Skipping encode; using checkpointed output: {ctx.out}")
+    elif _ar_skip_mode in ("compact", "copy") and ctx.dl and tc.file_exists(ctx.dl):
+        _skip_encode = True
+        ctx.smart_remuxed = _ar_skip_mode == "copy"
+        ctx.out = ctx.dl
+        ctx.file_name = tc.path_split(ctx.out)[1]
+        tc.einfo.current = ctx.file_name
+        ctx.kept_original_path = True
+        ctx.eet = ctx._set
+        ctx.etime = "0s (Skipped)"
+        ctx.size_guard_note = f"⚡ Skipped encode (autorule skip={_ar_skip_mode}); kept original"
+        tc.LOGS.info(f"[autorule] Bypassing encode (skip={_ar_skip_mode}) for {ctx.dl}")
+        try:
+            record_checkpoint(
+                ctx.queue_id,
+                "ENCODED",
+                pass_index=ctx._pass_idx,
+                dl_path=ctx.dl,
+                out_path=ctx.out,
+                template_hash=ctx._tpl_hash,
+                batch_select=tc.einfo.select,
+                source_name=ctx.name,
+            )
+        except Exception:
+            pass
+    else:
+        _safe_out = tc._disambiguate_protected_out_path(
+            ctx.out, queue_id=ctx.queue_id, upload_pipeline=upload_pipeline
+        )
+        if _safe_out != ctx.out:
+            ctx._variant_fp = None
+            ctx.out = _safe_out
+            ctx.file_name = tc.path_split(ctx.out)[1]
+            tc.einfo.current = ctx.file_name
+
+        # Resolve /tracks or /tracks rule BEFORE -target CRF probing so audio budget is exact
+        _resolved_map_args = tc.peek_effective_job_map(ctx.queue_id)
+        if not _resolved_map_args:
+            try:
+                from bot.utils.track_utils import (
+                    build_map_from_track_policy,
+                    get_track_policy,
+                )
+
+                _tpol = get_track_policy()
+                if _tpol.get("enabled"):
+                    if ctx._src_meta is None:
+                        ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                    _pol_args, _pol_note = build_map_from_track_policy(
+                        ctx._src_meta, _tpol, out_ext=tc.split_ext(ctx.out)[-1], cmd=ffmpeg_tmpl or ctx.nani
+                    )
+                    if _pol_args:
+                        _resolved_map_args = _pol_args
+                        ctx.track_policy_note = _pol_note
+                        tc.LOGS.info(f"[tracks_rule] Applied declarative policy: {_pol_note}")
+            except Exception as _tp_exc:
+                tc.LOGS.debug(f"[tracks_rule] Skipped (non-fatal): {_tp_exc}")
+
+        # Optional E-05 Smart Target-Size 2-point CRF probe
+        _qmeta_cur = ctx._qmeta_job
+        _target_sz = _qmeta_cur.get("target_size_bytes") if isinstance(_qmeta_cur, dict) else None
+        if _target_sz and int(_target_sz) > 0 and ctx.input_duration > 0:
+            try:
+                from bot.utils.sample_utils import build_crf_updated_template
+                from bot.utils.target_size import estimate_crf_for_target_size
+
+                if ctx.msg_p:
+                    try:
+                        await tc.tg_gate.safe_edit_message(
+                            ctx.msg_p,
+                            f"<b>🎯 Probing CRF for target <code>{tc.html_escape(tc.hbs(int(_target_sz)))}</code>…</b>",
+                            force=True,
+                            parse_mode="html",
+                            priority=tc.tg_gate.PRIORITY_NORMAL,
+                        )
+                    except Exception:
+                        pass
+                _ts_template = (
+                    tc.apply_map_override(ctx.nani, _resolved_map_args)
+                    if _resolved_map_args
+                    else ctx.nani
+                )
+                _ts_kwargs = {"meta": ctx._src_meta} if ctx._src_meta is not None else {}
+                _chosen_crf, _est_b, _ts_note = await estimate_crf_for_target_size(
+                    ctx.dl, _ts_template, int(_target_sz), ctx.input_duration, "temp", **_ts_kwargs
+                )
+                ctx.nani = build_crf_updated_template(ctx.nani, _chosen_crf)
+                ffmpeg_tmpl, _ep_meta, _file_meta = await tc.another(
+                    ctx.nani, ctx.title, ctx.epi, ctx.sn, metadata_name, ctx.dl, keep_placeholders=True
+                )
+                ctx.target_size_note = f"🎯 {_ts_note}"
+            except Exception as _ts_exc:
+                tc.LOGS.warning(f"[target_size] Probe failed (falling back to template CRF): {_ts_exc}")
+
+        cmd = tc._build_ffmpeg_exec(ffmpeg_tmpl, ctx.dl, ctx.out, ep_info=_ep_meta, metadata=_file_meta)
+        if _resolved_map_args:
+            if (
+                any(str(t).lower().startswith(("-disposition:a", "-disposition:s")) for t in (cmd if isinstance(cmd, (list, tuple)) else str(cmd).split()))
+                and ctx._src_meta is None
+            ):
+                try:
+                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                except Exception:
+                    pass
+            cmd = tc._reconcile_track_dispositions_for_map(cmd, _resolved_map_args, ctx._src_meta)
+            cmd = tc.apply_map_override(cmd, _resolved_map_args)
+
+        # Canonical filter order: crop -> tonemap -> scale -> text hardsub -> image watermark -> bitmap hardsub
+        # Optional P8 Multi-point consensus `-autocrop` (global or per-job `-autocrop`)
+        try:
+            _per_job_crop = _qmeta_cur.get("autocrop") if isinstance(_qmeta_cur, dict) else None
+            _want_crop = bool(
+                _per_job_crop is True
+                or (_per_job_crop is None and getattr(tc._bot, "auto_crop", getattr(tc.conf, "AUTO_CROP", False)))
+            )
+            if _want_crop:
+                from bot.utils.video_filters import (
+                    detect_consensus_crop,
+                    inject_vf_filter,
+                )
+
+                if tc._stream_copy(cmd):
+                    tc.LOGS.info("[autocrop] Skipping consensus crop because video stream uses stream-copy.")
+                else:
+                    if ctx._src_meta is None:
+                        ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                    _cw = int((ctx._src_meta or {}).get("width") or 0)
+                    _ch = int((ctx._src_meta or {}).get("height") or 0)
+                    _crop_flt = await detect_consensus_crop(ctx.dl, float(ctx.input_duration or 0.0), width=_cw, height=_ch)
+                    if _crop_flt:
+                        cmd = inject_vf_filter(cmd, _crop_flt, before_scale=True)
+                        ctx.autocrop_note = _crop_flt
+                        tc.LOGS.info(f"[autocrop] Applied consensus crop: {_crop_flt}")
+        except Exception as _ac_exc:
+            tc.LOGS.debug(f"[autocrop] Skipped (non-fatal): {_ac_exc}")
+
+        # Optional P7 Auto HDR10/HLG -> SDR tonemapping guard (global `hdr_mode` or per-job `-tonemap`)
+        try:
+            from bot.utils.video_filters import maybe_apply_hdr_tonemap
+
+            _eff_hdr_mode = (
+                (_qmeta_cur.get("tonemap") if isinstance(_qmeta_cur, dict) else None)
+                or getattr(tc._bot, "hdr_mode", getattr(tc.conf, "HDR_MODE", "auto"))
+            )
+            if str(_eff_hdr_mode or "auto").strip().lower() not in ("off", "preserve"):
+                if ctx._src_meta is None:
+                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                cmd, ctx.hdr_note = maybe_apply_hdr_tonemap(cmd, ctx._src_meta, hdr_mode=str(_eff_hdr_mode))
+                if ctx.hdr_note:
+                    tc.LOGS.info(f"[hdr_tonemap] Applied {ctx.hdr_note} to {ctx.dl}")
+        except Exception as _hdr_exc:
+            tc.LOGS.debug(f"[hdr_tonemap] Skipped (non-fatal): {_hdr_exc}")
+
+        try:
+            _vr_mode = str(ctx.policies.get("visual_restore", "off") or "off").strip().lower()
+            if _vr_mode != "off":
+                from bot.workers.encoders.encode import apply_visual_restore
+
+                _vr_cat = ctx.decisions.get("category") or (
+                    _qmeta_cur.get("category") if isinstance(_qmeta_cur, dict) else None
+                )
+                if not _vr_cat and _vr_mode == "auto":
+                    try:
+                        from bot.utils.content_classifier import classify
+
+                        if ctx._src_meta is None:
+                            ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                        _vr_cat, _ = classify(
+                            ctx.name, ctx._src_meta, overrides=getattr(tc._bot, "classifier_overrides", None)
+                        )
+                        ctx.decisions["category"] = _vr_cat
+                    except Exception:
+                        pass
+                cmd, ctx.visual_restore_note = apply_visual_restore(
+                    cmd, mode=_vr_mode, category=_vr_cat, hdr_passthrough=not bool(ctx.hdr_note) and str(_eff_hdr_mode or "").lower() == "preserve"
+                )
+                if ctx.visual_restore_note:
+                    tc.LOGS.info(f"[visual_restore] Applied {ctx.visual_restore_note} to {ctx.dl}")
+        except Exception as _vr_exc:
+            tc.LOGS.debug(f"[visual_restore] Skipped (non-fatal): {_vr_exc}")
+
+        # Optional P12 per-job subtitle burn-in (`-hardsub [idx|lang]`):
+        # Text hardsub runs BEFORE watermark (so `subtitles=` stays inside `-vf` after crop/scale before image watermark wraps `-filter_complex`).
+        # Bitmap hardsub runs AFTER watermark (so overlay chains cleanly onto `[vout]` if image watermark is active).
+        _hs_chosen_sub = None
+        _hs_sub_p = None
+        _hs_fonts_d = None
+        _hs_vid_indices = None
+        _hs_sub_indices = None
+        try:
+            _hs_sel = _qmeta_cur.get("hardsub") if isinstance(_qmeta_cur, dict) else None
+            if _hs_sel:
+                from bot.utils.sub_utils import (
+                    extract_subtitle_and_fonts,
+                    inject_hardsub_into_ffmpeg_cmd,
+                    select_subtitle_stream,
+                )
+
+                if ctx._src_meta is None:
+                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                _vid_streams = (ctx._src_meta or {}).get("video_streams") or []
+                _sub_streams = (ctx._src_meta or {}).get("subtitle_streams") or []
+                _hs_vid_indices = [
+                    int(s["index"]) for s in _vid_streams if isinstance(s, dict) and s.get("index") is not None
+                ] or None
+                _hs_sub_indices = [
+                    int(s["index"]) for s in _sub_streams if isinstance(s, dict) and s.get("index") is not None
+                ] or None
+                _hs_chosen_sub = select_subtitle_stream(_sub_streams, None if _hs_sel is True else str(_hs_sel))
+                if _hs_chosen_sub is not None:
+                    ctx._hardsub_tmp_dir = tc.safe_join_under("temp", f"hs_job_{tc.uuid.uuid4().hex[:8]}")
+                    _hs_sub_p, _hs_fonts_d = await extract_subtitle_and_fonts(ctx.dl, _hs_chosen_sub, ctx._hardsub_tmp_dir)
+                    if not _hs_chosen_sub.get("is_bitmap"):
+                        cmd, ctx.hardsub_note = inject_hardsub_into_ffmpeg_cmd(
+                            cmd,
+                            sub_path=_hs_sub_p,
+                            fonts_dir=_hs_fonts_d,
+                            video_stream_indices=_hs_vid_indices,
+                            subtitle_stream_indices=_hs_sub_indices,
+                        )
+                        if ctx.hardsub_note:
+                            tc.LOGS.info(f"[hardsub] Applied {ctx.hardsub_note} to {ctx.dl}")
+                else:
+                    tc.LOGS.warning(f"[hardsub] No matching subtitle track ({_hs_sel!r}) in {ctx.dl}; skipping.")
+        except Exception as _hs_exc:
+            tc.LOGS.warning(f"[hardsub] Skipped due to error: {_hs_exc}")
+
+        # Optional E-16 Watermark overlay (applied after autocrop, tonemap & text hardsub so scaling aligns cleanly)
+        _wm_requested = False
+        try:
+            from bot.utils.watermark_utils import (
+                apply_watermark_to_ffmpeg_cmd,
+                is_watermark_configured,
+                load_watermark_config,
+            )
+
+            _wm_cfg = load_watermark_config()
+            _per_job_wm = _qmeta_cur.get("watermark") if isinstance(_qmeta_cur, dict) else None
+            _wm_requested = bool(_per_job_wm is True or (_per_job_wm is None and _wm_cfg.get("enabled")))
+            if _wm_requested and is_watermark_configured(_wm_cfg):
+                cmd, ctx.watermark_note = apply_watermark_to_ffmpeg_cmd(cmd, _wm_cfg)
+                if ctx.watermark_note:
+                    tc.LOGS.info(f"[watermark] Applied {ctx.watermark_note} to {ctx.dl}")
+        except Exception as _wm_exc:
+            tc.LOGS.warning(f"[watermark] Skipped due to error: {_wm_exc}")
+
+        if _hs_chosen_sub is not None and _hs_chosen_sub.get("is_bitmap"):
+            try:
+                from bot.utils.sub_utils import inject_hardsub_into_ffmpeg_cmd
+
+                cmd, ctx.hardsub_note = inject_hardsub_into_ffmpeg_cmd(
+                    cmd,
+                    bitmap_sub_rel_idx=int(_hs_chosen_sub["sub_rel_index"]),
+                    video_stream_indices=_hs_vid_indices,
+                    subtitle_stream_indices=_hs_sub_indices,
+                )
+                if ctx.hardsub_note:
+                    tc.LOGS.info(f"[hardsub] Applied {ctx.hardsub_note} to {ctx.dl}")
+            except Exception as _hs_bmp_exc:
+                tc.LOGS.warning(f"[hardsub] Bitmap overlay skipped due to error: {_hs_bmp_exc}")
+
+        # Optional P10 per-job EBU R128 2-pass audio loudness normalization (`-norm`)
+        try:
+            _norm_raw = _qmeta_cur.get("norm") if isinstance(_qmeta_cur, dict) else None
+            if _norm_raw:
+                from bot.utils.audio_utils import (
+                    _detect_audio_cmd_state,
+                    analyze_loudness,
+                    apply_loudnorm_to_ffmpeg_cmd,
+                    parse_norm_flag,
+                )
+                from bot.workers.encoders.encode import _cmd_tokens
+
+                _norm_cfg = parse_norm_flag(_norm_raw)
+                if _norm_cfg:
+                    _a_state = _detect_audio_cmd_state(_cmd_tokens(cmd))
+                    _can_norm = (
+                        not _a_state["has_an"]
+                        and "loudnorm=" not in _a_state["existing_filters"]
+                        and (not _a_state["is_copy"] or bool(_norm_cfg.get("force_reencode_audio")))
+                    )
+                    if _can_norm:
+                        from bot.utils.audio_utils import DEFAULT_TARGET_I
+
+                        _ln_target_i = float(_norm_cfg.get("target_i") or DEFAULT_TARGET_I)
+                        _ln_audio_indices = [
+                            int(s["index"])
+                            for s in ((ctx._src_meta or {}).get("audio_streams") or [])
+                            if isinstance(s, dict) and s.get("index") is not None
+                        ] or None
+                        _ln_stats = await analyze_loudness(ctx.dl, target_i=_ln_target_i)
+                        if _ln_stats:
+                            cmd, ctx.loudnorm_note = apply_loudnorm_to_ffmpeg_cmd(
+                                cmd,
+                                _ln_stats,
+                                target_i=_ln_target_i,
+                                force_reencode_audio=bool(_norm_cfg.get("force_reencode_audio")),
+                                fallback_codec=str(_norm_cfg.get("codec") or "aac"),
+                                fallback_bitrate=str(_norm_cfg.get("bitrate") or "192k"),
+                                audio_stream_indices=_ln_audio_indices,
+                            )
+                            if ctx.loudnorm_note:
+                                tc.LOGS.info(f"[loudnorm] Applied {ctx.loudnorm_note} to {ctx.dl}")
+        except Exception as _ln_exc:
+            tc.LOGS.warning(f"[loudnorm] Skipped due to error: {_ln_exc}")
+
+        if (ctx.policies["audio_lang_filter"] and isinstance(cmd, list) and ctx.out in cmd
+                and cmd.count("-i") == 1 and "-filter_complex" not in cmd):
+            profile = await probe_media_profile(ctx.dl)
+            if profile.get("audio_streams"):
+                pos = cmd.index(ctx.out)
+                cmd = video_intel.tracks(cmd[:pos], profile, dict(ctx.policies, subtitle_hygiene=False), tc.split_ext(ctx.out)[1]) + cmd[pos:]
+                ctx.decisions["audio_selected"] = True
+
+        _is_ladder_job = bool((ctx._qmeta_job or {}).get("ladder"))
+        if (
+            not _is_ladder_job
+            and not any(ctx.policies[k] for k in ("auto_deinterlace", "auto_edge_trim", "auto_rotation_fix", "smart_fps_cap", "sample_crf_tuner"))
+            and tc._allow_smart_remux(ctx.target_size_note, ctx.watermark_note, ctx.autocrop_note, ctx.hdr_note, ctx.hardsub_note)
+        ):
+            try:
+                if ctx._src_meta is None:
+                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                cmd, ctx.smart_remuxed, ctx.smart_remux_note = tc.maybe_prepare_smart_remux(cmd, ctx._src_meta)
+                if ctx.smart_remuxed:
+                    tc.LOGS.info(f"[thing] SMART REMUX active for {ctx.dl}: {ctx.smart_remux_note}")
+            except Exception as _sr_exc:
+                tc.LOGS.warning(f"[thing] Smart remux preflight skipped: {_sr_exc}")
+
+        if not ctx.smart_remuxed:
+            try:
+                from bot.utils.video_filters import apply_vfr_oom_guard
+
+                if ctx._src_meta is None:
+                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                cmd, ctx.vfr_guard_note = apply_vfr_oom_guard(cmd, ctx._src_meta)
+            except Exception as _vfr_exc:
+                tc.LOGS.debug(f"[vfr_guard] Skipped (non-fatal): {_vfr_exc}")
+
+        if not ctx.smart_remuxed and getattr(tc._bot, "auto_cgroup_tune", getattr(tc.conf, "AUTO_CGROUP_TUNE", True)):
+            try:
+                if ctx._src_meta is None:
+                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                _sw = int((ctx._src_meta or {}).get("width") or 0)
+                _sh = int((ctx._src_meta or {}).get("height") or 0)
+                cmd, _cg_note = tc.apply_cgroup_tune(cmd, src_width=_sw, src_height=_sh)
+                if _cg_note:
+                    tc.LOGS.info(f"[cgroup_tune] Applied proactive bounds: {_cg_note}")
+            except Exception as _cg_exc:
+                tc.LOGS.debug(f"[cgroup_tune] Skipped (non-fatal): {_cg_exc}")
+
+        if not ctx.smart_remuxed:
+            try:
+                from bot.utils.audio_utils import (
+                    apply_smart_audio_policy,
+                    normalize_smart_audio_policy,
+                )
+
+                _sa_raw = _qmeta_cur.get("smart_audio") if isinstance(_qmeta_cur, dict) else None
+                _sa_pol = normalize_smart_audio_policy(
+                    _sa_raw
+                    if _sa_raw is not None
+                    else getattr(tc._bot, "smart_audio_policy", getattr(tc.conf, "SMART_AUDIO_POLICY", "off"))
+                )
+                if _sa_pol != "off":
+                    if ctx._src_meta is None:
+                        ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                    cmd, ctx.smart_audio_note = apply_smart_audio_policy(
+                        cmd,
+                        ctx._src_meta,
+                        policy=_sa_pol,
+                        norm_active=bool(ctx.loudnorm_note),
+                    )
+                else:
+                    _sa_mode = str(ctx.policies.get("smart_audio_mode", "off") or "off").strip().lower()
+                    if _sa_mode != "off" and _sa_raw is None and not ctx.loudnorm_note:
+                        from bot.workers.encoders.encode import apply_smart_audio_mode
+
+                        if ctx._src_meta is None:
+                            ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                        _aud_streams = (
+                            (ctx._src_meta or {}).get("audio_streams")
+                            or (ctx._src_meta or {}).get("audio_tracks")
+                            or []
+                        )
+                        cmd, ctx.smart_audio_note = apply_smart_audio_mode(
+                            cmd,
+                            _aud_streams,
+                            mode=_sa_mode,
+                            explicit_audio_override=bool(_sa_raw is not None or ctx.loudnorm_note),
+                        )
+            except Exception as _sa_exc:
+                tc.LOGS.debug(f"[smart_audio] Skipped (non-fatal): {_sa_exc}")
+
+        try:
+            from bot.utils.video_filters import (
+                _replace_ffmpeg_output_path,
+                ensure_compatible_output_container,
+            )
+
+            cmd, _guarded_out, ctx.container_guard_note = ensure_compatible_output_container(
+                cmd, ctx.out, src_meta=ctx._src_meta
+            )
+            if _guarded_out and _guarded_out != ctx.out:
+                _dis_out = tc._disambiguate_protected_out_path(
+                    _guarded_out, queue_id=ctx.queue_id, upload_pipeline=upload_pipeline
+                )
+                if _dis_out != _guarded_out:
+                    cmd = _replace_ffmpeg_output_path(cmd, _guarded_out, _dis_out)
+                ctx.out = _dis_out
+                ctx.file_name = tc.path_split(ctx.out)[1]
+                tc.einfo.current = ctx.file_name
+        except Exception as _cg_cnt_exc:
+            tc.LOGS.debug(f"[container_guard] Skipped (non-fatal): {_cg_cnt_exc}")
+
+        if getattr(tc._bot, "clean_metadata", getattr(tc.conf, "CLEAN_METADATA", False)):
+            try:
+                from bot.utils.caption_template import (
+                    clean_filename as _clean_meta_fn,
+                )
+                from bot.utils.video_filters import apply_clean_metadata_flags
+
+                if ctx._src_meta is None:
+                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                _cm_title = tc.os.path.splitext(_clean_meta_fn(ctx.name or ctx.file_name or ""))[0].strip()
+                cmd, _cm_note = apply_clean_metadata_flags(
+                    cmd, clean_title=_cm_title, src_meta=ctx._src_meta
+                )
+            except Exception as _cm_exc:
+                tc.LOGS.debug(f"[clean_metadata] Skipped (non-fatal): {_cm_exc}")
+
+        if not ctx.smart_remuxed and not (_target_sz and int(_target_sz) > 0):
+            try:
+                from bot.utils.target_size import (
+                    evaluate_adaptive_crf,
+                    normalize_adaptive_crf_mode,
+                    replace_crf_in_command,
+                )
+
+                _acrf_raw = _qmeta_cur.get("adaptive_crf") if isinstance(_qmeta_cur, dict) else None
+                _acrf_mode = normalize_adaptive_crf_mode(
+                    _acrf_raw
+                    if _acrf_raw is not None
+                    else getattr(tc._bot, "adaptive_crf_mode", getattr(tc.conf, "ADAPTIVE_CRF_MODE", "off"))
+                )
+                if _acrf_mode != "off":
+                    if ctx._src_meta is None:
+                        ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                    _acrf_in_b = tc.size_of(ctx.dl) if (ctx.dl and tc.file_exists(ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
+                    _acrf_max_ratio = float(
+                        getattr(tc._bot, "max_output_ratio", getattr(tc.conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98
+                    )
+                    _acrf_lop = getattr(
+                        tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn")
+                    )
+                    _acrf_res = await evaluate_adaptive_crf(
+                        ctx.dl,
+                        cmd,
+                        _acrf_in_b,
+                        float(ctx.input_duration or 0.0),
+                        "temp",
+                        mode=_acrf_mode,
+                        max_output_ratio=_acrf_max_ratio,
+                        larger_output_policy=str(_acrf_lop),
+                        meta=ctx._src_meta,
+                        target_bytes=_target_sz,
+                    )
+                    if not _is_ladder_job and _acrf_res.get("action") == "skip_original" and ctx.dl and tc.file_exists(ctx.dl):
+                        _skip_encode = True
+                        ctx.out = ctx.dl
+                        ctx.file_name = tc.path_split(ctx.out)[1]
+                        tc.einfo.current = ctx.file_name
+                        ctx.kept_original_path = True
+                        ctx.eet = ctx._set
+                        ctx.etime = "0s (Pre-Check Skip)"
+                        ctx.acrf_note = _acrf_res.get("note")
+                        ctx.size_guard_note = ctx.acrf_note
+                        try:
+                            record_checkpoint(
+                                ctx.queue_id,
+                                "ENCODED",
+                                pass_index=ctx._pass_idx,
+                                dl_path=ctx.dl,
+                                out_path=ctx.out,
+                                template_hash=ctx._tpl_hash,
+                                batch_select=tc.einfo.select,
+                                source_name=ctx.name,
+                            )
+                        except Exception:
+                            pass
+                    elif _acrf_res.get("action") == "nudge" and _acrf_res.get("new_crf") is not None:
+                        cmd = replace_crf_in_command(cmd, _acrf_res["new_crf"])
+                        ctx.nani = replace_crf_in_command(ctx.nani, _acrf_res["new_crf"])
+                        ctx.acrf_note = _acrf_res.get("note")
+            except Exception as _acrf_exc:
+                tc.LOGS.debug(f"[acrf] Pre-check skipped (non-fatal): {_acrf_exc}")
+
+        if not _skip_encode:
+            await tc._wait_if_paused_for_encode(ctx.msg_p or ctx.op)
+
+            try:
+                prepared = dict(ctx.decisions)
+                effective = dict(ctx.policies)
+                if _is_ladder_job or ctx.target_size_note or ctx.hdr_note or ctx.watermark_note or ctx.hardsub_note:
+                    effective.update(smart_low_bitrate_bypass=False, sample_crf_tuner=False)
+                if ctx.hdr_note:
+                    effective["preserve_color_tags"] = False
+                if ctx.target_size_note:
+                    ctx.policies["auto_quality_retry"] = False
+                    ctx.policies["quality_guard_enabled"] = False
+                cmd = await video_intel.prepare(cmd, ctx.dl, ctx.out, ctx.name, effective, prepared)
+                ctx.decisions = prepared
+                if ctx.decisions.get("bypass_reason"):
+                    ctx.smart_remuxed = True
+                    ctx.smart_remux_note = ctx.decisions["bypass_reason"]
+                if ctx.decisions.get("trim"):
+                    ctx.input_duration -= sum(ctx.decisions["trim"])
+                    ctx.decisions["source_offset"] = ctx.decisions["trim"][0]
+            except Exception as intel_err:  # noqa: BLE001 - isolate optional analysis from primary upload
+                tc.LOGS.exception("Optional media policy skipped: %s", intel_err)
+            if isinstance(cmd, list):
+                ctx.decisions["strip_audio"] = "-an" in cmd
+                if not ctx.decisions.get("trim") and any(x in cmd for x in ("-ss", "-t", "-to")):
+                    from bot.utils.media_profile import _parse_duration_any
+
+                    offset = _parse_duration_any(video_intel.option(cmd, "-ss"))
+                    ctx.decisions["source_offset"] = offset
+                    ctx.input_duration = max(0, ctx.input_duration - offset)
+                    clipped = _parse_duration_any(video_intel.option(cmd, "-t"))
+                    if "-to" in cmd:
+                        clipped = max(0, _parse_duration_any(video_intel.option(cmd, "-to")) - offset)
+                    if clipped:
+                        ctx.input_duration = min(ctx.input_duration, clipped) if ctx.input_duration else clipped
+            ctx.decisions["expected_duration"] = ctx.input_duration
+            if isinstance(ctx._src_meta, dict) and not ctx.decisions.get("strip_audio"):
+                ctx.decisions["need_audio"] = bool(ctx._src_meta.get("has_audio") or ctx._src_meta.get("audio_streams"))
+            if isinstance(tc._bot.queue_meta.get(ctx.queue_id), dict):
+                tc._bot.queue_meta[ctx.queue_id].update({k: ctx.decisions[k] for k in ("category", "bypass_reason", "crf") if k in ctx.decisions})
+            if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("retry_crf") is not None:
+                from bot.utils.target_size import replace_crf_in_command
+                cmd = replace_crf_in_command(cmd, ctx._qmeta_job["retry_crf"])
+
+            if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder"):
+                from bot.workers.auto.transcode_ladder import run_ladder_job
+
+                if ctx._src_meta is None:
+                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                _lad_src_h = int((ctx._src_meta or {}).get("height") or 0)
+                _lad_done = (
+                    list((ctx._ckpt or {}).get("ladder_completed") or [])
+                    if (ctx._ckpt or {}).get("template_hash") == ctx._tpl_hash
+                    else []
+                )
+                _lad_chat = tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id)
+
+                async def _lad_caption_for_rung(rung_out, _rung_h):
+                    nonlocal _lad_pm
+                    cap_s, _, cap_tmpl, _ = await tc._build_effective_job_caption(
+                        name=ctx.name,
+                        fname=tc.path_split(rung_out)[1],
+                        out=rung_out,
+                        title=ctx.title,
+                        sn=ctx.sn,
+                        epi=ctx.epi,
+                        ani=ctx.ani,
+                        v=ctx.v,
+                        f=ctx.f,
+                        n=ctx.n,
+                        param_file=ctx.param_file,
+                        parse_extra=ctx._parse_extra,
+                        src_meta=ctx._src_meta,
+                        input_bytes=tc.size_of(ctx.dl) if (ctx.dl and tc.file_exists(ctx.dl)) else 0,
+                        output_bytes=tc.size_of(rung_out) if (rung_out and tc.file_exists(rung_out)) else 0,
+                        encode_seconds=max(0.0, tc.time.time() - ctx._set),
+                        preset_name=ctx._job_preset_name,
+                        nani=ctx.nani,
+                        smart_remuxed=False,
+                        decisions=ctx.decisions,
+                        return_out_profile=True,
+                    )
+                    if cap_tmpl:
+                        from bot.utils.caption_template import template_uses_html
+
+                        _lad_pm = "html" if template_uses_html(cap_tmpl) else "disabled"
+                    else:
+                        _lad_pm = None
+                    return cap_s, _lad_pm
+
+                _lad_pm = None
+                _lad_base_cap = ""
+
+                async def _lad_encode(rung_cmd, rung_out, rung_h):
+                    r_enc, *_ = await tc.execute_encode_with_fallback(
+                        cmd=rung_cmd,
+                        dl=ctx.dl,
+                        out=rung_out,
+                        enc_id=ctx._id,
+                        sender=ctx.sender,
+                        sender_id=ctx.sender_id,
+                        msg_t=ctx.msg_t,
+                        op=ctx.op,
+                        input_duration=ctx.input_duration,
+                        stime=tc.time.time(),
+                    )
+                    if getattr(tc._bot, "shutting_down", False):
+                        return "shutdown"
+                    if r_enc.is_cancelled:
+                        return "cancelled"
+                    if r_enc.process and r_enc.process.returncode == 0 and tc.file_exists(rung_out):
+                        val_ok, val_err = await tc.validate_output_file(
+                            rung_out, input_duration=ctx.input_duration
+                        )
+                        if not val_ok:
+                            tc.LOGS.warning(f"[ladder] Rung {rung_h}p output validation failed: {val_err}")
+                            return "failed"
+                        return "ok"
+                    return "failed"
+
+                async def _lad_deliver(rung_out, rung_cap, rung_h):
+                    up_kw = {}
+                    if ctx._job_spoiler:
+                        up_kw["has_spoiler"] = True
+                    if _lad_pm is not None:
+                        up_kw["caption_parse_mode"] = _lad_pm
+                    st = await tc.upload_to_all(
+                        filepath=rung_out,
+                        chat_id=_lad_chat,
+                        reply_msg=ctx.msg_p,
+                        thumb=tc.thumb2,
+                        caption=rung_cap,
+                        message=ctx.message,
+                        sender_id=ctx.sender_id,
+                        _id=ctx._id,
+                        title=f"[{rung_h}p] {ctx.name}",
+                        **up_kw,
+                    )
+                    if getattr(tc._bot, "shutting_down", False):
+                        return "shutdown"
+                    if bool(getattr(st, "overall_success", False)):
+                        return "ok"
+                    await tc.cleanup_split_upload_state(ctx._id, rung_out, _lad_chat)
+                    tg_res = getattr(st, "telegram", None)
+                    tg_state = str(getattr(tg_res, "state", "") or "").upper()
+                    if tg_state == "CANCELLED":
+                        return "cancelled"
+                    if tg_state in ("RETRYABLE", "TRANSIENT") or bool(getattr(st, "retryable", False)):
+                        return "upload_retryable"
+                    return "upload_failed"
+
+                def _lad_checkpoint(done_list, _rung_idx):
+                    try:
+                        record_checkpoint(
+                            ctx.queue_id,
+                            "DOWNLOADED",
+                            pass_index=ctx._pass_idx,
+                            dl_path=ctx.dl,
+                            template_hash=ctx._tpl_hash,
+                            batch_select=tc.einfo.select,
+                            source_name=ctx.name,
+                            extra={"ladder_completed": list(done_list)},
+                        )
+                    except Exception:
+                        pass
+
+                lad_res = await run_ladder_job(
+                    dl_path=ctx.dl,
+                    requested_rungs=list(ctx._qmeta_job["ladder"]),
+                    src_height=_lad_src_h,
+                    base_cmd=cmd,
+                    base_out=ctx.out,
+                    base_caption=_lad_base_cap,
+                    encode_fn=_lad_encode,
+                    deliver_fn=_lad_deliver,
+                    checkpoint_fn=_lad_checkpoint,
+                    completed_rungs=_lad_done,
+                    caption_fn=_lad_caption_for_rung,
+                )
+                # Preserve shutdown checkpoints and the retry policy for incomplete deliveries.
+                lad_status = lad_res.get("delivery_status") or lad_res.get("status")
+                if lad_status == "shutdown":
+                    ctx.keep_cached_download = True
+                    ctx.keep_journal_ckpt = True
+                    ctx.keep_job_map = True
+                    return
+                if lad_status == "upload_retryable":
+                    if tc.defer_retry(ctx.queue_id, f"Ladder rung {lad_res.get('failed_rung')}p upload retryable", scope="job"):
+                        ctx.keep_cached_download = True
+                        ctx.keep_journal_ckpt = True
+                        ctx.keep_job_map = True
+                        await tc.save2db_queue_and_batches()
+                        return
+                if lad_status == "cancelled":
+                    if ctx.msg_p:
+                        await tc.edit_message(ctx.msg_p, f"`Ladder job {ctx.name} was cancelled.`", buttons=[], force=True, min_interval=0.0)
+                elif lad_res.get("all_done"):
+                    rungs_done_lbl = ", ".join(f"{h}p" for h in lad_res["effective_rungs"])
+                    if ctx.msg_p:
+                        await tc.edit_message(
+                            ctx.msg_p,
+                            f"<b>✅ Ladder Complete</b> (<code>{tc.html_escape(rungs_done_lbl)}</code>)\n<code>{tc.html_escape(ctx.name)}</code>",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                            parse_mode="html",
+                        )
+                else:
+                    _fr = lad_res.get("failed_rung")
+                    tc._record_failed_job(
+                        ctx.queue_id,
+                        ctx.name,
+                        f"Ladder rung {_fr}p failed ({lad_res.get('status')})",
+                        job_val=ctx.job_val,
+                        err_type="ENCODE_ERR",
+                    )
+                tc.skip(ctx.queue_id, force=True)
+                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
+                await tc.save2db_queue_and_batches()
+                return
+
+            exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
+            ctx.encode, stdout, stderr, cmd, ctx.hw_fallback_used = await tc.execute_encode_with_fallback(
+                cmd=cmd,
+                dl=ctx.dl,
+                out=ctx.out,
+                enc_id=ctx._id,
+                sender=ctx.sender,
+                sender_id=ctx.sender_id,
+                msg_t=ctx.msg_t,
+                op=ctx.op,
+                input_duration=ctx.input_duration,
+                stime=ctx._set,
+            )
+            from bot.utils.target_size import _extract_numeric_crf
+
+            if getattr(ctx.encode, "oom_codec_changed", False) is True:
+                ctx.decisions["oom_codec_fallback"] = "libsvtav1 to libx265"
+                ctx.nani = cmd
+            rate = _extract_numeric_crf(cmd)
+            if rate:
+                ctx.decisions["crf"] = rate[1]
+                tc._bot.queue_meta.setdefault(ctx.queue_id, {}).update(crf=rate[1], retry_codec=tc._extract_target_codec(cmd))
+            exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else exe_prefix
+            if getattr(tc._bot, "shutting_down", False):
+                tc.LOGS.info(
+                    f"[thing] Shutdown in progress after encode; preserving job {ctx.queue_id}, source, and checkpoint."
+                )
+                if ctx.encode.process and ctx.encode.process.returncode == 0 and ctx.out and tc.file_exists(ctx.out):
+                    _sd_valid, _ = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration)
+                    if _sd_valid:
+                        try:
+                            record_checkpoint(
+                                ctx.queue_id,
+                                "ENCODED",
+                                pass_index=ctx._pass_idx,
+                                dl_path=ctx.dl,
+                                out_path=ctx.out,
+                                template_hash=ctx._tpl_hash,
+                                batch_select=tc.einfo.select,
+                                source_name=ctx.name,
+                                extra={"decisions": ctx.decisions},
+                            )
+                        except Exception:
+                            pass
+                    else:
+                        tc.s_remove(ctx.out)
+                else:
+                    tc.s_remove(ctx.out)
+                ctx.keep_cached_download = True
+                ctx.keep_journal_ckpt = True
+                ctx.keep_job_map = True
+                return
+            if ctx.msg_t or ctx.op:
+                await tc.report_encode_status(
+                    ctx.encode.process,
+                    ctx._id,
+                    stderr,
+                    ctx.msg_t,
+                    ctx.sender_id,
+                    ctx.out,
+                    log_msg=ctx.op,
+                    stdout=stdout,
+                    exe_prefix=exe_prefix,
+                )
+            if ctx.encode.process.returncode != 0:
+                # Classify the FFmpeg error for diagnostics
+                stderr_text = ctx.encode.get_stderr_text() if hasattr(ctx.encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
+                _stall_act = getattr(ctx.encode, "_stall_action", None)
+                err_type, err_detail = tc._classify_stderr(
+                    stderr_text,
+                    returncode=ctx.encode.process.returncode,
+                    is_cancelled=(getattr(ctx.encode, "is_cancelled", False) is True),
+                    killed_by_watchdog=(getattr(ctx.encode, "_killed_by_watchdog", False) is True),
+                    stall_action=_stall_act if isinstance(_stall_act, str) else None,
+                    shutting_down=bool(getattr(tc._bot, "shutting_down", False)),
+                )
+                from bot.utils.ffmpeg_errors import diagnose
+                if err_type not in ("CANCELLED", "SHUTDOWN", "STALL"):
+                    err_detail = diagnose(stderr_text, ctx.encode.process.returncode) or err_detail
+                elif err_type == "STALL":
+                    err_detail = diagnose("stall", None)
+                tc.LOGS.error(
+                    f"[thing] ENCODE FAILED | rc={ctx.encode.process.returncode} | "
+                    f"type={err_type} | detail={err_detail} | "
+                    f"input={ctx.dl} | output={ctx.out} | cmd_prefix={exe_prefix}"
+                )
+                tc.s_remove(ctx.out)
+                if not ctx.encode.is_cancelled:
+                    tc._record_failed_job(
+                        ctx.queue_id,
+                        ctx.name,
+                        err_detail or f"FFmpeg exited with code {ctx.encode.process.returncode}",
+                        job_val=ctx.job_val,
+                        err_type=err_type or "ENCODE",
+                        notices=(ctx.msg_t, ctx.op),
+                    )
+                    tc._record_quiet_job_outcome(
+                        ok=False,
+                        auto_healed=bool(getattr(ctx.encode, "_oom_fallback_used", False)),
+                        chat_id=ctx.chat_id,
+                    )
+                tc.skip(ctx.queue_id, force=True)
+                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
+                tc.e_cancel().pop(ctx._id) if tc.e_cancel().get(ctx._id) else None
+                await tc.save2db_queue_and_batches()
+                return
+            ctx.eet = tc.time.time()
+            ctx.etime = tc.tf(ctx.eet - ctx._set)
+
+            # Validate output file before proceeding to mux/upload
+            out_valid, out_err = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration)
+            if not out_valid:
+                tc.LOGS.error(f"[thing] Output validation failed: {out_err}")
+                stderr_summary = ctx.encode.get_stderr_text()[-500:] if hasattr(ctx.encode, 'get_stderr_text') else ''
+                if stderr_summary:
+                    tc.LOGS.error(f"[thing] FFmpeg stderr tail: {stderr_summary}")
+                try:
+                    if ctx.op:
+                        await tc.edit_message(
+                            ctx.op,
+                            f"`Output validation failed: {out_err}`",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                            priority=tc.tg_gate.PRIORITY_P1_IMPORTANT,
+                        )
+                    if ctx.msg_p:
+                        await tc.edit_message(
+                            ctx.msg_p,
+                            f"`Output validation failed: {out_err}`",
+                            buttons=[],
+                            force=True,
+                            min_interval=0.0,
+                            priority=tc.tg_gate.PRIORITY_P1_IMPORTANT,
+                        )
+                except Exception:
+                    pass
+                tc.s_remove(ctx.out)
+                tc._record_failed_job(
+                    ctx.queue_id,
+                    ctx.name,
+                    out_err or "Output validation failed",
+                    job_val=ctx.job_val,
+                    err_type="OUTPUT_INVALID",
+                )
+                tc._record_quiet_job_outcome(ok=False)
+                tc.skip(ctx.queue_id, force=True)
+                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
+                await tc.save2db_queue_and_batches()
+                return
+
+            if (ctx.policies["auto_quality_check"] or ctx.policies.get("quality_guard_enabled")) and not ctx.smart_remuxed:
+                async def retry_quality(args, candidate):
+                    record_checkpoint(ctx.queue_id, "ENCODED", pass_index=ctx._pass_idx, out_path=ctx.out,
+                                      dl_path=ctx.dl, template_hash=ctx._tpl_hash, batch_select=tc.einfo.select,
+                                      source_name=ctx.name, extra={"decisions": ctx.decisions})
+                    retried, *_ = await tc.execute_encode_with_fallback(
+                        cmd=args, dl=ctx.dl, out=candidate, enc_id=ctx._id, sender=ctx.sender,
+                        sender_id=ctx.sender_id, msg_t=ctx.msg_t, op=ctx.op,
+                        input_duration=ctx.input_duration, stime=tc.time.time(),
+                    )
+                    if tc._bot.shutting_down:
+                        raise tc.asyncio.CancelledError
+                    if retried.is_cancelled:
+                        ctx.decisions["retry_cancelled"] = True
+                        return
+                    if retried.process is None or retried.process.returncode:
+                        raise RuntimeError("Quality retry failed")
+                try:
+                    if ctx.autocrop_note:
+                        ctx.decisions["autocrop_filter"] = ctx.autocrop_note
+                    if ctx.hdr_note:
+                        ctx.decisions["hdr_tonemap"] = ctx.hdr_note
+                    ctx.decisions["need_audio"] = not ctx.decisions.get("strip_audio") and (await probe_media_profile(ctx.dl))["has_audio"]
+                    if ctx.policies["auto_quality_check"]:
+                        await quality_utils.measure_and_retry(ctx.dl, ctx.out, ctx.input_duration, ctx.decisions, ctx.policies, cmd, retry_quality)
+                    if (
+                        ctx.policies.get("quality_guard_enabled")
+                        and not ctx.decisions.get("retry_cancelled")
+                        and not ctx.decisions.get("quality_retry")
+                    ):
+                        await quality_utils.min_ssim_guard(
+                            ctx.dl,
+                            ctx.out,
+                            ctx.input_duration,
+                            ctx.decisions,
+                            ctx.policies,
+                            cmd,
+                            retry_quality,
+                            remuxed=bool(ctx.smart_remuxed),
+                            cancelled=bool(getattr(ctx.encode, "is_cancelled", False)),
+                        )
+                    if ctx.decisions.pop("retry_cancelled", False):
+                        tc.s_remove(ctx.out)
+                        tc.skip(ctx.queue_id, force=True)
+                        tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
+                        await tc.save2db_queue_and_batches()
+                        return
+                    if ctx.decisions.get("quality_retry"):
+                        ctx.eet = tc.time.time()
+                        ctx.etime = tc.tf(ctx.eet - ctx._set)
+                except Exception as quality_err:  # noqa: BLE001 - isolate optional analysis from primary upload
+                    tc.LOGS.exception("Optional quality analysis skipped: %s", quality_err)
+
+            try:
+                record_checkpoint(
+                    ctx.queue_id,
+                    "ENCODED",
+                    pass_index=ctx._pass_idx,
+                    dl_path=ctx.dl,
+                    out_path=ctx.out,
+                    extra={"decisions": ctx.decisions},
+                    template_hash=ctx._tpl_hash,
+                    batch_select=tc.einfo.select,
+                    source_name=ctx.name,
+                )
+            except Exception:
+                pass
+
+    _POST_MUX_STAGES = ("MUXED", "UPLOADED_TG", "UPLOADED_TURBO")
+    _raw_mux_args = ""
+    if not _skip_encode and tc.file_exists(tc.mux_file) and ctx.resume.stage not in _POST_MUX_STAGES:
+        try:
+            with open(tc.mux_file, "r", encoding="utf-8", errors="replace") as file:
+                _raw_mux_args = file.read().rstrip("\n").rstrip()
+        except OSError:
+            _raw_mux_args = ""
+    if _raw_mux_args and ctx.resume.stage not in _POST_MUX_STAGES:
+        await tc.asyncio.sleep(1)
+    await tc._wait_if_paused_for_encode(ctx.msg_p or ctx.op)
+
+    ctx.mux_args = None
+    if _raw_mux_args and ctx.resume.stage not in _POST_MUX_STAGES:
+        ctx.mux_args = _raw_mux_args
+        ctx.o_out = ctx.out
+        o_fold, o_fname = tc.path_split(ctx.out)
+        o_ext = tc.split_ext(o_fname)[-1]
+        _mux_parse_name = tc._resolve_effective_parse_name(ctx.name, ctx.nani, direct_override=ctx.n)
+        ctx.file_name, metadata_name = await tc.parse(
+            _mux_parse_name,
+            o_fname,
+            o_ext,
+            anilist=ctx.ani,
+            v=ctx.v,
+            folder=o_fold,
+            _filter=ctx.f,
+            direct=ctx.n,
+            p_file=ctx.param_file,
+            **ctx._parse_extra,
+        )
+        ctx.out = tc.safe_join_under(_dir, ctx.file_name)
+        _safe_mux_out = tc._disambiguate_protected_out_path(
+            ctx.out, queue_id=ctx.queue_id, upload_pipeline=upload_pipeline
+        )
+        if _safe_mux_out != ctx.out:
+            ctx.out = _safe_mux_out
+            ctx.file_name = tc.path_split(ctx.out)[1]
+            tc.einfo.current = ctx.file_name
+        smt = tc.time.time()
+        mux_tmpl, _mux_ep, _mux_meta = await tc.another(
+            ctx.mux_args, ctx.title, ctx.epi, ctx.sn, metadata_name, ctx.o_out, keep_placeholders=True
+        )
+        ffmpeg_mux = 'ffmpeg -i {} ' f"{mux_tmpl} -codec copy" ' {} -y'
+        ctx._out = tc.split_ext(ctx.out)[0] + " [Muxing]" + tc.split_ext(ctx.out)[1]
+        if upload_pipeline.is_active:
+            await upload_pipeline.wait_if_path_conflicts(ctx.out, ctx._out)
+        cmd = tc._build_ffmpeg_exec(ffmpeg_mux, ctx.o_out, ctx._out, ep_info=_mux_ep, metadata=_mux_meta)
+        if isinstance(cmd, list) and "-an" in cmd:
+            ctx.decisions["strip_audio"] = True
+            ctx.decisions["need_audio"] = False
+        ctx.encode = tc.encoder(
+            ctx._id,
+            sender=ctx.sender,
+            event=ctx.msg_t,
+            log=ctx.op,
+            sjob=True,
+            duration=ctx.input_duration,
+            operation="Muxing",
+            client=tc.pyro,
+        )
+        await ctx.encode.start(cmd)
+        try:
+            await ctx.encode.callback(ctx.o_out, ctx._out, ctx.msg_t, ctx.sender_id, stime=smt, text="Muxing…")
+        except Exception as _mux_cb_err:
+            tc.LOGS.debug(f"[thing] Muxing callback UI error (non-fatal): {_mux_cb_err}")
+        stderr = (await ctx.encode.await_completion())[1]
+        if getattr(tc._bot, "shutting_down", False):
+            tc.LOGS.info(
+                f"[thing] Shutdown in progress during mux; preserving job {ctx.queue_id}, encoded output, and checkpoint."
+            )
+            tc.s_remove(ctx._out)
+            ctx.keep_cached_download = True
+            ctx.keep_journal_ckpt = True
+            ctx.keep_job_map = True
+            return
+        if ctx.msg_t or ctx.op:
+            await tc.report_encode_status(
+                ctx.encode.process,
+                ctx._id,
+                stderr,
+                ctx.msg_t,
+                ctx.sender_id,
+                ctx.out,
+                _is="Muxing",
+                log_msg=ctx.op,
+            )
+        if ctx.encode.process.returncode != 0:
+            mux_stderr_text = ctx.encode.get_stderr_text() if hasattr(ctx.encode, 'get_stderr_text') else stderr.decode('utf-8', errors='replace')
+            _mux_stall_act = getattr(ctx.encode, "_stall_action", None)
+            mux_err_type, mux_err_detail = tc._classify_stderr(
+                mux_stderr_text,
+                returncode=ctx.encode.process.returncode,
+                is_cancelled=(getattr(ctx.encode, "is_cancelled", False) is True),
+                killed_by_watchdog=(getattr(ctx.encode, "_killed_by_watchdog", False) is True),
+                stall_action=_mux_stall_act if isinstance(_mux_stall_act, str) else None,
+                shutting_down=bool(getattr(tc._bot, "shutting_down", False)),
+            )
+            from bot.utils.ffmpeg_errors import diagnose
+
+            if mux_err_type not in ("CANCELLED", "SHUTDOWN", "STALL"):
+                mux_err_detail = diagnose(mux_stderr_text, ctx.encode.process.returncode) or mux_err_detail
+            tc.LOGS.error(
+                f"[thing] MUX FAILED | rc={ctx.encode.process.returncode} | "
+                f"type={mux_err_type} | detail={mux_err_detail} | "
+                f"input={ctx.o_out} | output={ctx._out}"
+            )
+            tc.s_remove(ctx.o_out, ctx.out, ctx._out)
+            if not ctx.encode.is_cancelled:
+                tc._record_failed_job(
+                    ctx.queue_id,
+                    ctx.name,
+                    mux_err_detail or f"FFmpeg mux exited with code {ctx.encode.process.returncode}",
+                    job_val=ctx.job_val,
+                    err_type=mux_err_type or "MUX_ERROR",
+                )
+                tc._record_quiet_job_outcome(ok=False)
+            tc.skip(ctx.queue_id, force=True)
+            tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
+            tc.e_cancel().pop(ctx._id) if tc.e_cancel().get(ctx._id) else None
+            await tc.save2db_queue_and_batches()
+            return
+        tc.s_remove(ctx.o_out)
+
+        def _move_or_copy(src_p: str, dst_p: str) -> None:
+            try:
+                tc.os.replace(src_p, dst_p)
+            except OSError:
+                tc.copy_file(src_p, dst_p)
+                tc.s_remove(src_p)
+
+        await tc.sync_to_async(_move_or_copy, ctx._out, ctx.out)
+        emt = tc.time.time()
+        ctx.mtime = tc.tf(emt - smt)
+
+    # Validate muxed outputs, then enforce the upload contract on both delivery paths.
+    if ctx.mux_args is not None:
+        final_valid, final_err = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration)
+    else:
+        final_valid, final_err = True, None
+    if final_valid and ctx.policies["post_encode_sanity_gate"]:
+        # Legacy checkpoints predate the output contract. Treat their file
+        # as a new upload input, just like an intentional passthrough.
+        if ctx.kept_original_path or (ctx.resume.stage in ctx.post_encode_stages and not (ctx._ckpt or {}).get("decisions")):
+            try:
+                await tc.validate_input_file(ctx.out, upload_contract=(ctx.dl, ctx.input_duration, ctx.decisions))
+            except ValueError as error:
+                final_valid, final_err = False, str(error)
+        else:
+            final_valid, final_err = await tc.validate_output_file(ctx.out, ctx.dl, ctx.input_duration, contract=ctx.decisions)
+    if not final_valid:
+        tc.LOGS.error(f"[thing] FINAL OUTPUT VALIDATION FAILED: {final_err}")
+        try:
+            if ctx.op:
+                await tc.edit_message(
+                    ctx.op,
+                    f"`Final output validation failed: {final_err}`",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                    priority=tc.tg_gate.PRIORITY_P1_IMPORTANT,
+                )
+            if ctx.msg_p:
+                await tc.edit_message(
+                    ctx.msg_p,
+                    f"`Final output validation failed: {final_err}`",
+                    buttons=[],
+                    force=True,
+                    min_interval=0.0,
+                    priority=tc.tg_gate.PRIORITY_P1_IMPORTANT,
+                )
+        except Exception:
+            pass
+        tc.s_remove(ctx.out)
+        tc._record_failed_job(
+            ctx.queue_id,
+            ctx.name,
+            final_err or "Output validation failed",
+            job_val=ctx.job_val,
+            err_type="OUTPUT_INVALID",
+        )
+        tc._record_quiet_job_outcome(ok=False)
+        tc.skip(ctx.queue_id, force=True)
+        tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
+        await tc.save2db_queue_and_batches()
+        return
+
+    if ctx.mux_args is not None:
+        try:
+            record_checkpoint(
+                ctx.queue_id,
+                "MUXED",
+                pass_index=ctx._pass_idx,
+                dl_path=ctx.dl,
+                out_path=ctx.out,
+                extra={"decisions": ctx.decisions},
+                template_hash=ctx._tpl_hash,
+                batch_select=tc.einfo.select,
+                source_name=ctx.name,
+            )
+        except Exception:
+            pass
+
+    if getattr(tc._bot, "bloat_guard", getattr(tc.conf, "BLOAT_GUARD", False)) and not (
+        ctx.kept_original_path and ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)
+    ):
+        _in_b = tc.size_of(ctx.dl) if tc.file_exists(ctx.dl) else 0
+        _out_b = tc.size_of(ctx.out) if tc.file_exists(ctx.out) else 0
+        _max_ratio = float(
+            getattr(tc._bot, "max_output_ratio", getattr(tc.conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98
+        )
+        _bloated, _out_ratio = tc.evaluate_output_bloat(_in_b, _out_b, _max_ratio)
+        if _bloated:
+            _bloat_reason = (
+                f"Output ({tc.hbs(_out_b)}) >= {_max_ratio:.2f}x input ({tc.hbs(_in_b)}, actual {_out_ratio:.2f}x)"
+            )
+            tc.LOGS.warning(f"[thing] BLOAT_GUARD triggered for {ctx.name}: {_bloat_reason}")
+            _bloat_html = (
+                f"<b>🛡️ Size-Bloat Guard Triggered</b>\n"
+                f"<code>{tc.html_escape(ctx.name)}</code>\n"
+                f"• <code>{tc.html_escape(_bloat_reason)}</code>\n"
+                f"<i>Upload skipped. Adjust CRF/preset or disable via <code>/parse bloat_guard off</code>.</i>"
+            )
+            from bot.workers.handlers.e_callbacks import retry_buttons
+
+            if "crf" in ctx.decisions:
+                tc._bot.queue_meta.setdefault(ctx.queue_id, {})["crf"] = ctx.decisions["crf"]
+            failure = tc._record_failed_job(
+                ctx.queue_id,
+                ctx.name,
+                _bloat_reason,
+                job_val=ctx.job_val,
+                err_type="BLOAT_GUARD",
+            )
+            if failure and not (ctx.op or ctx.msg_p):
+                from bot.workers.handlers.e_callbacks import retry_notice
+                await retry_notice(failure)
+            for _t_msg in (ctx.op, ctx.msg_p):
+                if _t_msg:
+                    try:
+                        await tc.edit_message(
+                            _t_msg,
+                            _bloat_html,
+                            buttons=retry_buttons(failure, _t_msg) if failure else [],
+                            force=True,
+                            min_interval=0.0,
+                            priority=tc.tg_gate.PRIORITY_P1_IMPORTANT,
+                            parse_mode="html",
+                        )
+                    except Exception:
+                        pass
+            if not ctx.kept_original_path and not (ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)):
+                tc.s_remove(ctx.out)
+            tc._record_quiet_job_outcome(ok=False)
+            tc.skip(ctx.queue_id, force=False)
+            if tc.ejob.pending():
+                ctx.keep_job_map = True
+                ctx.keep_ejob_state = True
+                ctx.keep_cached_download = bool(
+                    ctx.download_ready
+                    and ctx.dl
+                    and tc.file_exists(ctx.dl)
+                    and (
+                        (
+                            ctx.download is not None
+                            and (ctx.self_cached or ctx.using_cached_self or getattr(tc.ejob, "prev_dl_client", None) is ctx.download)
+                        )
+                        or ctx.used_prefetch
+                        or ctx.resume.stage is not None
+                    )
+                )
+                if ctx.keep_cached_download:
+                    await tc.cache_dl(cached=True, active_queue_id=ctx.queue_id)
+            else:
+                ctx.keep_ejob_state = False
+                ctx.keep_cached_download = False
+                tc.mark_file_as_done(tc.einfo.select, ctx.queue_id)
+            await tc.save2db_queue_and_batches()
+            return
+
+    ctx.sut = tc.time.time()
+    _sg_in_b = tc.size_of(ctx.dl) if (ctx.dl and tc.file_exists(ctx.dl)) else int((ctx._ckpt or {}).get("dl_size") or 0)
+    _sg_out_b = tc.size_of(ctx.out) if (ctx.out and tc.file_exists(ctx.out)) else 0
+    if ctx.kept_original_path and ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl):
+        if not ctx.size_guard_note:
+            ctx.size_guard_note = "♻️ Kept original (resumed)"
+    else:
+        _sg_pol = getattr(tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn"))
+        _sg_res = tc.evaluate_larger_output_policy(
+            _sg_in_b,
+            _sg_out_b,
+            policy=_sg_pol,
+            dl_path=ctx.dl,
+            out_path=ctx.out,
+        )
+        ctx.size_guard_note = _sg_res.get("note")
+        if _sg_res.get("use_original") and ctx.dl and tc.file_exists(ctx.dl):
+            if ctx.out and tc.os.path.abspath(ctx.out) != tc.os.path.abspath(ctx.dl):
+                tc.s_remove(ctx.out)
+            ctx.out = ctx.dl
+            ctx.file_name = tc.path_split(ctx.out)[1]
+            ctx.kept_original_path = True
+            _kept_stage = (
+                ctx.resume.stage
+                if ctx.resume.stage in _POST_MUX_STAGES
+                else ("MUXED" if ctx.mux_args is not None else "ENCODED")
+            )
+            try:
+                record_checkpoint(
+                    ctx.queue_id,
+                    _kept_stage,
+                    pass_index=ctx._pass_idx,
+                    dl_path=ctx.dl,
+                    out_path=ctx.out,
+                    template_hash=ctx._tpl_hash,
+                    batch_select=tc.einfo.select,
+                    source_name=ctx.name,
+                )
+            except Exception:
+                pass
+
+    if ctx.policies["auto_visual_diff"] and not ctx.kept_original_path and ctx.dl and tc.file_exists(ctx.dl):
+        try:
+            ctx.decisions.update(
+                preset=ctx._job_preset_name or "", spoiler=bool(ctx._job_spoiler)
+            )
+            await tc.asyncio.wait_for(quality_utils.visual(ctx.dl, ctx.out, ctx.input_duration, ctx.decisions, tc.pyro, ctx.sender_id, tc.conf, ctx.policies), 60)
+        except Exception as visual_err:  # noqa: BLE001 - isolate optional analysis from primary upload
+            tc.LOGS.exception("Optional diff failed: %s", visual_err)
+    if (
+        ctx._variant_fp and (ctx._ckpt or ctx.kept_original_path or ctx.smart_remuxed or ctx.hw_fallback_used
+                         or getattr(ctx.encode, "_oom_fallback_used", False)
+                         or ctx._variant_fp != tc.exact_variant_recipe(ctx.queue_id, ctx.job_val, ctx.nani, ctx._job_preset_name, ctx.message))
+    ):
+        ctx._variant_fp = None
+
+    return True

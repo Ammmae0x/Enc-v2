@@ -1015,8 +1015,7 @@ async def restore_backup_payload(
                 if len(cur_failed) > _MAX_FAILED_JOBS:
                     del cur_failed[: len(cur_failed) - _MAX_FAILED_JOBS]
 
-    async def _rollback_queue_state() -> None:
-        async with queue_lock:
+        def _rollback_queue_state_locked() -> None:
             queue.clear()
             queue.update(prev_queue)
             meta_map.clear()
@@ -1047,35 +1046,35 @@ async def restore_backup_payload(
             sync_active_queue_uids()
             bump_queue_version()
 
-    if persist_db:
-        queue_saved = False
-        batches_saved = True
-        try:
-            queue_saved = bool(await save2db())
-            if queue_saved and (batches_restored > 0 or batches_pruned > 0):
-                batches_saved = bool(await save2db("batches"))
-        except Exception as exc:
-            await _rollback_queue_state()
-            if queue_saved:
-                try:
-                    await save2db()
-                except Exception:
-                    pass
-            raise RuntimeError(
-                f"Backup restore failed: unable to persist queue state to database ({exc})"
-            ) from exc
+        if persist_db:
+            queue_saved = False
+            batches_saved = True
+            try:
+                queue_saved = bool(await save2db())
+                if queue_saved and (batches_restored > 0 or batches_pruned > 0):
+                    batches_saved = bool(await save2db("batches"))
+            except Exception as exc:
+                _rollback_queue_state_locked()
+                if queue_saved:
+                    try:
+                        await save2db()
+                    except Exception:
+                        pass
+                raise RuntimeError(
+                    f"Backup restore failed: unable to persist queue state to database ({exc})"
+                ) from exc
 
-        if not queue_saved or not batches_saved:
-            await _rollback_queue_state()
-            if queue_saved and not batches_saved:
-                try:
-                    await save2db()
-                except Exception:
-                    pass
-            target = "queue" if not queue_saved else "batch queue"
-            raise RuntimeError(
-                f"Backup restore failed: unable to persist {target} state to database"
-            )
+            if not queue_saved or not batches_saved:
+                _rollback_queue_state_locked()
+                if queue_saved and not batches_saved:
+                    try:
+                        await save2db()
+                    except Exception:
+                        pass
+                target = "queue" if not queue_saved else "batch queue"
+                raise RuntimeError(
+                    f"Backup restore failed: unable to persist {target} state to database"
+                )
 
     # Non-queue config stores (presets, autorules, settings)
     presets_restored = 0

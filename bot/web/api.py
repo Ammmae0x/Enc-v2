@@ -1,5 +1,6 @@
 """Read-only projections and validated operations shared with Telegram controls."""
 
+import copy
 import hashlib
 import os
 import shutil
@@ -7,7 +8,7 @@ import time
 
 from aiohttp import web
 
-from bot import botStartTime, queue_lock
+from bot import LOGS, batch_lock, botStartTime, queue_lock
 from bot.config import _bot, conf
 from bot.utils import (
     intel_settings,
@@ -298,6 +299,39 @@ async def snapshot(path, query):
     raise web.HTTPNotFound()
 
 
+def _snapshot_bqueue(bqueue):
+    return {
+        k: (
+            [v[0], dict(v[1])]
+            if isinstance(v, list) and len(v) == 2 and isinstance(v[1], dict)
+            else v
+        )
+        for k, v in (bqueue or {}).items()
+    }
+
+
+def _restore_queue_locked(prev_queue, prev_meta):
+    _bot.queue.clear()
+    _bot.queue.update(prev_queue)
+    _bot.queue_meta.clear()
+    _bot.queue_meta.update(prev_meta)
+    bump_queue_version()
+
+
+async def _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue):
+    _restore_queue_locked(prev_queue, prev_meta)
+    async with batch_lock:
+        _bot.batch_queue.clear()
+        _bot.batch_queue.update(prev_bqueue)
+    try:
+        await save2db()
+    except Exception as exc:  # noqa: BLE001
+        LOGS.warning(
+            "[WebAPI] Failed reverting persisted queue after batch save failure: %s",
+            exc,
+        )
+
+
 async def queue_action(action, data):
     from bot.startup.before import entime
 
@@ -315,18 +349,43 @@ async def queue_action(action, data):
                 raise web.HTTPConflict()
             protected = get_protected_qids(jobs, include_slot_zero=not _bot.paused)
             idle_keys = [k for k in list(jobs) if k not in protected]
+            if not idle_keys:
+                return {"ok": True, "removed": 0}
+            prev_queue = dict(jobs)
+            prev_meta = copy.deepcopy(_bot.queue_meta)
+            async with batch_lock:
+                prev_bqueue = _snapshot_bqueue(_bot.batch_queue)
             for k in idle_keys:
                 jobs.pop(k, None)
-            if idle_keys:
-                queue._cleanup_cleared_job_state(idle_keys)
-                bump_queue_version()
-        if idle_keys:
+                _bot.queue_meta.pop(k, None)
+            bump_queue_version()
+
+            try:
+                queue_saved = bool(await save2db())
+            except Exception as exc:
+                _restore_queue_locked(prev_queue, prev_meta)
+                raise web.HTTPServiceUnavailable() from exc
+            if not queue_saved:
+                _restore_queue_locked(prev_queue, prev_meta)
+                raise web.HTTPServiceUnavailable()
+
             for k in idle_keys:
                 await clean_batch(key=k)
-            if not await save2db("batches"):
+            try:
+                batches_saved = bool(await save2db("batches"))
+            except Exception as exc:
+                await _restore_queue_and_batches_locked(
+                    prev_queue, prev_meta, prev_bqueue
+                )
+                raise web.HTTPServiceUnavailable() from exc
+            if not batches_saved:
+                await _restore_queue_and_batches_locked(
+                    prev_queue, prev_meta, prev_bqueue
+                )
                 raise web.HTTPServiceUnavailable()
-            if not await save2db():
-                raise web.HTTPServiceUnavailable()
+
+            queue._cleanup_cleared_job_state(idle_keys)
+            queue.sync_active_queue_uids()
         return {"ok": True, "removed": len(idle_keys)}
 
     if action == "move":
@@ -372,6 +431,14 @@ async def queue_action(action, data):
             or key in protected
         ):
             raise web.HTTPConflict()
+
+        prev_queue = dict(jobs)
+        prev_meta = copy.deepcopy(_bot.queue_meta)
+        prev_bqueue = None
+        if action == "remove":
+            async with batch_lock:
+                prev_bqueue = _snapshot_bqueue(_bot.batch_queue)
+
         if action == "promote":
             items = list(jobs.items())
             target = next(i for i, (k, _) in enumerate(items) if k == key)
@@ -382,7 +449,6 @@ async def queue_action(action, data):
             items.insert(pos, moved)
             jobs.clear()
             jobs.update(items)
-            cancel_prefetch(force=False, preserve_ready=True)
         elif action == "move":
             items = list(jobs.items())
             target = next(i for i, (k, _) in enumerate(items) if k == key)
@@ -400,7 +466,6 @@ async def queue_action(action, data):
             items[target], items[dest] = items[dest], items[target]
             jobs.clear()
             jobs.update(items)
-            cancel_prefetch(force=False, preserve_ready=True)
         elif action == "preset":
             if resolved_preset:
                 meta = dict(_bot.queue_meta.get(key) or {})
@@ -412,16 +477,39 @@ async def queue_action(action, data):
                     meta.pop("preset", None)
         elif action == "remove":
             jobs.pop(key)
-            queue._cleanup_cleared_job_state([key])
+            _bot.queue_meta.pop(key, None)
         else:
             raise web.HTTPBadRequest()
         bump_queue_version()
-    if action == "remove":
-        await clean_batch(key=key)
-        if not await save2db("batches"):
+
+        # Persist queue FIRST for every mutating action; roll back inline if it fails.
+        try:
+            queue_saved = bool(await save2db())
+        except Exception as exc:
+            _restore_queue_locked(prev_queue, prev_meta)
+            raise web.HTTPServiceUnavailable() from exc
+        if not queue_saved:
+            _restore_queue_locked(prev_queue, prev_meta)
             raise web.HTTPServiceUnavailable()
-    if not await save2db():
-        raise web.HTTPServiceUnavailable()
+
+        if action == "remove":
+            await clean_batch(key=key)
+            try:
+                batches_saved = bool(await save2db("batches"))
+            except Exception as exc:
+                await _restore_queue_and_batches_locked(
+                    prev_queue, prev_meta, prev_bqueue
+                )
+                raise web.HTTPServiceUnavailable() from exc
+            if not batches_saved:
+                await _restore_queue_and_batches_locked(
+                    prev_queue, prev_meta, prev_bqueue
+                )
+                raise web.HTTPServiceUnavailable()
+            queue._cleanup_cleared_job_state([key])
+            queue.sync_active_queue_uids()
+        elif action in ("promote", "move"):
+            cancel_prefetch(force=False, preserve_ready=True)
     return None
 
 

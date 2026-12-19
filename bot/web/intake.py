@@ -168,18 +168,17 @@ def _derive_url_filename(url: str) -> str:
     return f"direct_{secrets.token_hex(4)}.mkv"
 
 
-async def _rollback_enqueued_job(qid: tuple[int, str]) -> None:
-    async with queue_lock:
-        protected = get_protected_qids(_bot.queue, include_slot_zero=False)
-        removed = False
-        if qid in _bot.queue and qid not in protected:
-            _bot.queue.pop(qid, None)
-            removed = True
-        if removed or (qid in _bot.queue_meta and qid not in _bot.queue):
-            _bot.queue_meta.pop(qid, None)
-            removed = True
-        if removed:
-            bump_queue_version()
+def _rollback_enqueued_job_locked(qid: tuple[int, str]) -> None:
+    protected = get_protected_qids(_bot.queue, include_slot_zero=False)
+    removed = False
+    if qid in _bot.queue and qid not in protected:
+        _bot.queue.pop(qid, None)
+        removed = True
+    if removed or (qid in _bot.queue_meta and qid not in _bot.queue):
+        _bot.queue_meta.pop(qid, None)
+        removed = True
+    if removed:
+        bump_queue_version()
 
 
 async def _persist_rss_or_rollback(
@@ -266,20 +265,22 @@ async def enqueue_direct_url(
         _bot.queue_meta[qid] = meta
         bump_queue_version()
 
-    try:
-        saved = await save_fn()
-    except Exception as exc:
-        await _rollback_enqueued_job(qid)
-        raise web.HTTPServiceUnavailable() from exc
+        try:
+            saved = await save_fn()
+        except Exception as exc:
+            _rollback_enqueued_job_locked(qid)
+            raise web.HTTPServiceUnavailable() from exc
 
-    if not saved:
-        await _rollback_enqueued_job(qid)
-        raise web.HTTPServiceUnavailable()
+        if not saved:
+            _rollback_enqueued_job_locked(qid)
+            raise web.HTTPServiceUnavailable()
+
+        rev = _bot.queue_version
 
     return {
         "ok": True,
         "id": identity_fn(qid),
-        "revision": _bot.queue_version,
+        "revision": rev,
         "name": name,
         "preset": resolved_preset or None,
     }

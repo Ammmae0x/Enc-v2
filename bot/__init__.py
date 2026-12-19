@@ -78,11 +78,12 @@ patch_str_compat()
 class _LoopBoundLock:
     """Event-loop-safe asyncio.Lock proxy that re-binds cleanly when the running loop changes."""
 
-    __slots__ = ("_lock", "_loop")
+    __slots__ = ("_lock", "_loop", "_owner")
 
     def __init__(self):
         self._loop = None
         self._lock = None
+        self._owner = None
 
     def _get(self) -> asyncio.Lock:
         try:
@@ -92,19 +93,27 @@ class _LoopBoundLock:
         if self._lock is None or (cur_loop is not None and self._loop is not cur_loop):
             self._loop = cur_loop
             self._lock = asyncio.Lock()
+            self._owner = None
         return self._lock
 
     async def __aenter__(self) -> bool:
-        return await self._get().acquire()
+        return await self.acquire()
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
-        self._get().release()
+        self.release()
 
     async def acquire(self) -> bool:
-        return await self._get().acquire()
+        res = await self._get().acquire()
+        try:
+            self._owner = asyncio.current_task()
+        except RuntimeError:
+            self._owner = None
+        return res
 
     def release(self) -> None:
-        self._get().release()
+        lock = self._get()
+        lock.release()
+        self._owner = None
 
     def locked(self) -> bool:
         try:
@@ -114,6 +123,14 @@ class _LoopBoundLock:
         if self._lock is None or (cur_loop is not None and self._loop is not cur_loop):
             return False
         return self._lock.locked()
+
+    def owned_by_current_task(self) -> bool:
+        if not self.locked():
+            return False
+        try:
+            return self._owner is not None and self._owner is asyncio.current_task()
+        except RuntimeError:
+            return False
 
 
 batch_lock = _LoopBoundLock()

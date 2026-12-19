@@ -68,27 +68,46 @@ async def save2db(db="queue", retries=3) -> bool:
     store = "batches" if db == "batches" else "queue"
     if store != "batches":
         _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
-    _next_write_seq(store)
-    async with _get_db_write_lock(store):
-        target_seq = _db_write_seq.get(store, 0)
-        if _db_written_seq.get(store, 0) >= target_seq:
-            return True
-        if db == "batches":
+
+    # Capture snapshot BEFORE acquiring _get_db_write_lock(store) so lock order is strictly
+    # queue_lock -> batch_lock -> _db_write_lock (preventing self-deadlock and AB/BA inversion).
+    if db == "batches":
+        if getattr(batch_lock, "owned_by_current_task", lambda: False)():
+            snap = copy.deepcopy(_bot.batch_queue)
+        else:
             async with batch_lock:
                 snap = copy.deepcopy(_bot.batch_queue)
-            meta_snap = None
+        meta_snap = None
+    else:
+        if getattr(queue_lock, "owned_by_current_task", lambda: False)():
+            snap = copy.deepcopy(_bot.queue)
+            meta_snap = copy.deepcopy(_bot.queue_meta)
         else:
             async with queue_lock:
                 snap = copy.deepcopy(_bot.queue)
                 meta_snap = copy.deepcopy(_bot.queue_meta)
+
+    my_seq = _next_write_seq(store)
+    snap_key = f"save2db:{store}"
+    _pending_write_data[snap_key] = (my_seq, (snap, meta_snap))
+
+    async with _get_db_write_lock(store):
+        target_seq = _db_write_seq.get(store, 0)
+        if _db_written_seq.get(store, 0) >= target_seq:
+            return True
+        pending = _pending_write_data.get(snap_key)
+        if pending is not None and pending[0] == target_seq:
+            latest_snap, latest_meta = pending[1]
+        else:
+            latest_snap, latest_meta = snap, meta_snap
         if not database:
-            if not await sync_to_async(save2db_lcl, db, snap, meta_snap):
+            if not await sync_to_async(save2db_lcl, db, latest_snap, latest_meta):
                 return False
             _db_written_seq[store] = target_seq
             return True
-        _raw_update = {db: snap}
-        if meta_snap is not None:
-            _raw_update["queue_meta"] = meta_snap
+        _raw_update = {db: latest_snap}
+        if latest_meta is not None:
+            _raw_update["queue_meta"] = latest_meta
         _update = await asyncio.to_thread(_pickle_fields, _raw_update)
         rem = max(1, retries)
         while rem:

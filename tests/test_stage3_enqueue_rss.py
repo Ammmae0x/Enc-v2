@@ -496,3 +496,220 @@ async def test_restore_backup_payload_rolls_back_on_save2db_failure_and_qimport_
     assert "Queue import failed" in replies[-1]
     assert "unable to persist queue state" in replies[-1]
     assert list(_bot.queue.keys()) == [orig_qid]
+
+
+async def test_concurrent_enqueue_waits_for_failing_backup_restore_and_is_not_wiped(
+    client, tmp_path, monkeypatch
+):
+    orig_qid = (-100600, 1)
+    _bot.queue.clear()
+    _bot.queue_meta.clear()
+    _bot.batch_queue.clear()
+    _bot.queue[orig_qid] = [
+        "original.mkv",
+        (123, None),
+        ("", "", ("tg", "None"), None, (True, None)),
+    ]
+    _bot.queue_meta[orig_qid] = {"file_unique_id": "UID_ORIG"}
+
+    inc_payload = {
+        "schema": backup_utils.BACKUP_SCHEMA_NAME,
+        "version": 1,
+        "queue": [
+            {
+                "queue_id": [-100600, 99],
+                "queue_id_is_tuple": True,
+                "entry": [
+                    "imported_fail.mkv",
+                    [123, None],
+                    ["", "", ["tg", "None"], None, [True, None]],
+                ],
+                "meta": {"file_unique_id": "UID_FAIL"},
+            }
+        ],
+    }
+
+    backup_entered_save = asyncio.Event()
+    release_backup_save = asyncio.Event()
+
+    async def failing_backup_save(*_a, **_kw):
+        backup_entered_save.set()
+        await release_backup_save.wait()
+        return False
+
+    monkeypatch.setattr(db_utils, "save2db", failing_backup_save)
+    monkeypatch.setattr(api, "save2db", AsyncMock(return_value=True))
+
+    restore_task = asyncio.create_task(
+        backup_utils.restore_backup_payload(
+            inc_payload,
+            mode="replace",
+            presets_path=str(tmp_path / "p.json"),
+            autorules_path=str(tmp_path / "a.json"),
+            settings_path=str(tmp_path / "s.json"),
+            persist_db=True,
+        )
+    )
+    await asyncio.wait_for(backup_entered_save.wait(), timeout=2.0)
+
+    # Launch concurrent Dashboard enqueue while backup restore is uncommitted inside save2db()
+    enqueue_task = asyncio.create_task(
+        client.post(
+            "/api/queue/enqueue",
+            headers=AUTH,
+            json={
+                "url": "https://cdn.example.com/live/new_ep.mkv",
+                "rename": "Concurrent_New.mkv",
+            },
+        )
+    )
+    await asyncio.sleep(0.05)
+    assert not enqueue_task.done(), "Concurrent enqueue must wait for queue_lock"
+
+    # Let backup restore fail and roll back under queue_lock, then enqueue proceeds
+    release_backup_save.set()
+    with pytest.raises(RuntimeError, match="unable to persist queue state"):
+        await asyncio.wait_for(restore_task, timeout=2.0)
+
+    enq_res = await asyncio.wait_for(enqueue_task, timeout=2.0)
+    assert enq_res.status == 200
+    enq_body = await enq_res.json()
+    assert enq_body["ok"] is True
+    assert enq_body["name"] == "Concurrent_New.mkv"
+
+    # Both original job and concurrently enqueued job survive; failed backup job is absent
+    names = [entry[0] for entry in _bot.queue.values()]
+    assert orig_qid in _bot.queue
+    assert "original.mkv" in names
+    assert "Concurrent_New.mkv" in names
+    assert "imported_fail.mkv" not in names
+
+
+async def test_queue_actions_roll_back_and_preserve_batches_on_save_failure(
+    client, monkeypatch
+):
+    q1 = (-100700, 1)
+    q2 = (-100700, 2)
+    q3 = (-100700, 3)
+    batch_obj = Qbit_c(count=2, flist=["ep1.mkv", "ep2.mkv"])
+
+    _bot.queue.clear()
+    _bot.queue_meta.clear()
+    _bot.batch_queue.clear()
+    _bot.paused.clear()
+    _bot.queue[q1] = ["active.mkv", (1, None), ("", "", ("tg", "None"), None, (True, None))]
+    _bot.queue[q2] = ["Batch.Show", (1, None), ("", "", ("tg", "Batch."), None, (True, None))]
+    _bot.queue[q3] = ["third.mkv", (1, None), ("", "", ("tg", "None"), None, (True, None))]
+    _bot.queue_meta[q2] = {"preset": "fast720"}
+    _bot.queue_meta[q3] = {"preset": "fast720"}
+    _bot.batch_queue[q2] = [batch_obj, {0: 1, 1: None}]
+
+    # 1. Remove batch job when save2db() (queue) fails -> 503, queue & batch_queue intact, batches NEVER saved
+    save_calls: list[str] = []
+
+    async def fail_queue_save(db="queue", *_a, **_kw):
+        save_calls.append(db)
+        return False
+
+    monkeypatch.setattr(api, "save2db", fail_queue_save)
+    res_rem = await client.post(
+        "/api/queue/remove",
+        headers=AUTH,
+        json={"id": api.identity(q2), "revision": _bot.queue_version},
+    )
+    assert res_rem.status == 503
+    assert save_calls == ["queue"]
+    assert list(_bot.queue.keys()) == [q1, q2, q3]
+    assert _bot.queue_meta[q2] == {"preset": "fast720"}
+    assert q2 in _bot.batch_queue
+    assert _bot.batch_queue[q2][1] == {0: 1, 1: None}
+
+    # 2. Remove batch job when queue succeeds but save2db("batches") fails -> 503, full rollback + revert save
+    save_calls.clear()
+
+    async def fail_batches_save(db="queue", *_a, **_kw):
+        save_calls.append(db)
+        return db != "batches"
+
+    monkeypatch.setattr(api, "save2db", fail_batches_save)
+    res_rem_b = await client.post(
+        "/api/queue/remove",
+        headers=AUTH,
+        json={"id": api.identity(q2), "revision": _bot.queue_version},
+    )
+    assert res_rem_b.status == 503
+    assert save_calls == ["queue", "batches", "queue"]
+    assert list(_bot.queue.keys()) == [q1, q2, q3]
+    assert q2 in _bot.batch_queue
+    assert _bot.batch_queue[q2][1] == {0: 1, 1: None}
+
+    # 3. promote, move, preset, and clear_idle also roll back cleanly when queue save fails
+    monkeypatch.setattr(api, "save2db", AsyncMock(return_value=False))
+
+    assert (
+        await client.post(
+            "/api/queue/promote",
+            headers=AUTH,
+            json={"id": api.identity(q3), "revision": _bot.queue_version},
+        )
+    ).status == 503
+    assert list(_bot.queue.keys()) == [q1, q2, q3]
+
+    assert (
+        await client.post(
+            "/api/queue/move",
+            headers=AUTH,
+            json={
+                "id": api.identity(q3),
+                "direction": "up",
+                "revision": _bot.queue_version,
+            },
+        )
+    ).status == 503
+    assert list(_bot.queue.keys()) == [q1, q2, q3]
+
+    assert (
+        await client.post(
+            "/api/queue/preset",
+            headers=AUTH,
+            json={
+                "id": api.identity(q3),
+                "preset": "",
+                "revision": _bot.queue_version,
+            },
+        )
+    ).status == 503
+    assert _bot.queue_meta[q3] == {"preset": "fast720"}
+
+    assert (
+        await client.post(
+            "/api/queue/clear_idle",
+            headers=AUTH,
+            json={"confirm": True, "revision": _bot.queue_version},
+        )
+    ).status == 503
+    assert list(_bot.queue.keys()) == [q1, q2, q3]
+    assert q2 in _bot.batch_queue
+
+
+async def test_real_save2db_does_not_deadlock_when_queue_lock_held(
+    tmp_path, monkeypatch
+):
+    from bot import queue_lock
+    from bot.utils import local_db_utils
+
+    monkeypatch.setattr(local_db_utils, "local_qdb", str(tmp_path / "q.db"))
+    monkeypatch.setattr(local_db_utils, "local_qdb2", str(tmp_path / "b.db"))
+    monkeypatch.setattr(db_utils, "database", None)
+    _bot.queue.clear()
+    _bot.queue[(-100800, 1)] = [
+        "lock_test.mkv",
+        (1, None),
+        ("", "", ("tg", "None"), None, (True, None)),
+    ]
+
+    async with queue_lock:
+        ok_q = await asyncio.wait_for(db_utils.save2db("queue"), timeout=2.0)
+        ok_b = await asyncio.wait_for(db_utils.save2db("batches"), timeout=2.0)
+    assert ok_q is True
+    assert ok_b is True

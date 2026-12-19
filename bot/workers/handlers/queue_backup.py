@@ -201,7 +201,16 @@ async def qimport_cmd(event, args, client=None):
                 quote=True,
                 parse_mode="html",
             )
-        summary = await import_portable_backup(parsed, mode=mode)
+        try:
+            summary = await import_portable_backup(parsed, mode=mode)
+        except Exception as exc:
+            await facade.logger(exc)
+            return await facade.reply_message(
+                event,
+                f"<b>🚨 Queue import failed:</b> <code>{facade.html_escape(str(exc)[:600])}</code>",
+                quote=True,
+                parse_mode="html",
+            )
         report = format_backup_restore_html(summary) + (
             f"\n• <b>Snapshot:</b> <code>{facade.html_escape(facade.os.path.basename(snap_path))}</code>"
         )

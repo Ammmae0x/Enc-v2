@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from bot.config import _bot, conf
-from bot.utils import db_utils, rss_utils
+from bot.utils import backup_utils, db_utils, rss_utils
+from bot.utils.bot_utils import Qbit_c
 from bot.web import api, intake
 from bot.web.server import COOKIE, create_app
+from bot.workers.handlers import queue as queue_handler
 
 SECRET = "stage3-dashboard-secret-token"
 AUTH = {"Authorization": "Bearer " + SECRET}
@@ -297,3 +301,198 @@ async def test_stage3_csrf_enforcement(client):
         assert r_null.status == 403, f"Expected 403 for Origin: null on {path}"
         r_no_hdr = await client.post(path, json={})
         assert r_no_hdr.status == 403, f"Expected 403 for missing header on {path}"
+
+
+async def test_enqueue_url_rolls_back_on_save2db_failure_and_allows_clean_retry(
+    client, monkeypatch
+):
+    payload = {
+        "url": "https://cdn.example.com/media/ep01.mkv",
+        "preset": "fast720",
+        "rename": "Ep01.mkv",
+    }
+
+    # 1. save2db returns False -> 503 and zero ghost job in memory
+    monkeypatch.setattr(api, "save2db", AsyncMock(return_value=False))
+    ver_before = _bot.queue_version
+    res_fail = await client.post("/api/queue/enqueue", headers=AUTH, json=payload)
+    assert res_fail.status == 503
+    assert len(_bot.queue) == 0
+    assert len(_bot.queue_meta) == 0
+    assert _bot.queue_version > ver_before
+
+    # 2. save2db raises -> 503 and still clean
+    monkeypatch.setattr(
+        api, "save2db", AsyncMock(side_effect=RuntimeError("sqlite locked"))
+    )
+    res_err = await client.post("/api/queue/enqueue", headers=AUTH, json=payload)
+    assert res_err.status == 503
+    assert len(_bot.queue) == 0
+    assert len(_bot.queue_meta) == 0
+
+    # 3. Retry once DB recovers -> 200 with exactly 1 job (no duplicate)
+    monkeypatch.setattr(api, "save2db", AsyncMock(return_value=True))
+    res_ok = await client.post("/api/queue/enqueue", headers=AUTH, json=payload)
+    assert res_ok.status == 200
+    assert len(_bot.queue) == 1
+    assert len(_bot.queue_meta) == 1
+
+
+async def test_rss_actions_roll_back_on_save2db_failure(client, monkeypatch):
+    monkeypatch.setattr(_bot, "rss_dict", {})
+    monkeypatch.setattr(db_utils, "save2db2", AsyncMock(return_value=False))
+
+    # Add fails -> 503 and feed rolled back out of _bot.rss_dict
+    r_add = await client.post(
+        "/api/rss/add",
+        headers=AUTH,
+        json={"title": "RollbackFeed", "url": "https://feeds.example.com/rss.xml"},
+    )
+    assert r_add.status == 503
+    assert "RollbackFeed" not in _bot.rss_dict
+
+    # Seed existing feed, then verify toggle & delete roll back on save failure
+    orig_entry = {
+        "link": "https://feeds.example.com/keep.xml",
+        "last_feed": "",
+        "last_title": "",
+        "chat": [None],
+        "command": "/l",
+        "direct": True,
+        "inf": [],
+        "exf": [],
+        "paused": False,
+    }
+    _bot.rss_dict["KeepFeed"] = dict(orig_entry)
+
+    r_toggle = await client.post(
+        "/api/rss/toggle", headers=AUTH, json={"title": "KeepFeed", "paused": True}
+    )
+    assert r_toggle.status == 503
+    assert _bot.rss_dict["KeepFeed"]["paused"] is False
+
+    r_del = await client.post(
+        "/api/rss/delete", headers=AUTH, json={"title": "KeepFeed", "confirm": True}
+    )
+    assert r_del.status == 503
+    assert _bot.rss_dict["KeepFeed"] == orig_entry
+
+
+async def test_restore_backup_payload_rolls_back_on_save2db_failure_and_qimport_surfaces_error(
+    tmp_path, monkeypatch
+):
+    orig_qid = (-100500, 1)
+    orig_entry = [
+        "existing.mkv",
+        (123, None),
+        ("", "", ("tg", "None"), None, (True, None)),
+    ]
+    orig_meta = {"file_unique_id": "UID_EXISTING", "preset": "fast720"}
+    orig_batch = [Qbit_c(count=1, flist=["orig.mkv"]), {0: 1}]
+
+    _bot.queue.clear()
+    _bot.queue_meta.clear()
+    _bot.batch_queue.clear()
+    _bot.queue[orig_qid] = orig_entry
+    _bot.queue_meta[orig_qid] = dict(orig_meta)
+    _bot.batch_queue[orig_qid] = orig_batch
+
+    inc_payload = {
+        "schema": backup_utils.BACKUP_SCHEMA_NAME,
+        "version": 1,
+        "queue": [
+            {
+                "queue_id": [-100500, 2],
+                "queue_id_is_tuple": True,
+                "entry": [
+                    "imported.mkv",
+                    [123, None],
+                    ["", "", ["tg", "None"], None, [True, None]],
+                ],
+                "meta": {"file_unique_id": "UID_IMPORTED"},
+            }
+        ],
+        "batch_queue": [
+            {
+                "queue_id": [-100500, 2],
+                "queue_id_is_tuple": True,
+                "name": "Batch2",
+                "hash": "abc",
+                "count": 1,
+                "file_list": ["b2.mkv"],
+                "selection": {"0": 1},
+            }
+        ],
+    }
+
+    # Case 1: save2db("queue") returns False -> raises RuntimeError + full rollback
+    monkeypatch.setattr(db_utils, "save2db", AsyncMock(return_value=False))
+    ver_before = _bot.queue_version
+    with pytest.raises(RuntimeError, match="unable to persist queue state"):
+        await backup_utils.restore_backup_payload(
+            inc_payload,
+            mode="replace",
+            presets_path=str(tmp_path / "p.json"),
+            autorules_path=str(tmp_path / "a.json"),
+            settings_path=str(tmp_path / "s.json"),
+            persist_db=True,
+        )
+    assert list(_bot.queue.keys()) == [orig_qid]
+    assert _bot.queue_meta == {orig_qid: orig_meta}
+    assert list(_bot.batch_queue.keys()) == [orig_qid]
+    assert _bot.batch_queue[orig_qid][1] == {0: 1}
+    assert _bot.queue_version > ver_before
+
+    # Case 2: queue save succeeds, batches save returns False -> raises RuntimeError + full rollback
+    async def fail_on_batches(db="queue", *_a, **_kw):
+        return db != "batches"
+
+    monkeypatch.setattr(db_utils, "save2db", AsyncMock(side_effect=fail_on_batches))
+    with pytest.raises(RuntimeError, match="unable to persist batch queue state"):
+        await backup_utils.restore_backup_payload(
+            inc_payload,
+            mode="merge",
+            presets_path=str(tmp_path / "p.json"),
+            autorules_path=str(tmp_path / "a.json"),
+            settings_path=str(tmp_path / "s.json"),
+            persist_db=True,
+        )
+    assert list(_bot.queue.keys()) == [orig_qid]
+    assert _bot.queue_meta == {orig_qid: orig_meta}
+    assert list(_bot.batch_queue.keys()) == [orig_qid]
+
+    # Case 3: /qimport (both reply-JSON and `last`) surfaces the RuntimeError cleanly
+    monkeypatch.setattr(db_utils, "save2db", AsyncMock(return_value=False))
+    monkeypatch.setattr(queue_handler, "user_is_owner", lambda _u: True)
+    monkeypatch.setattr(queue_handler, "logger", AsyncMock())
+    replies: list[str] = []
+
+    async def capture_reply(_ev, text, **_kw):
+        replies.append(str(text))
+
+    monkeypatch.setattr(queue_handler, "reply_message", capture_reply)
+
+    rep_msg = SimpleNamespace(
+        id=9, document=None, raw_text=json.dumps(inc_payload), text=json.dumps(inc_payload)
+    )
+    ev_reply = SimpleNamespace(
+        sender_id=1,
+        chat_id=-100500,
+        id=10,
+        is_reply=True,
+        get_reply_message=AsyncMock(return_value=rep_msg),
+    )
+    await queue_handler.qimport_cmd(ev_reply, "merge", client=SimpleNamespace())
+    assert replies and "Queue import failed" in replies[-1]
+    assert "unable to persist queue state" in replies[-1]
+
+    snap_file = tmp_path / "pre_clear_snap.json"
+    snap_file.write_text(json.dumps(inc_payload), encoding="utf-8")
+    monkeypatch.setattr(
+        backup_utils, "get_latest_pre_clear_backup", lambda: (str(snap_file), inc_payload)
+    )
+    ev_last = SimpleNamespace(sender_id=1, chat_id=-100500, id=11, is_reply=False)
+    await queue_handler.qimport_cmd(ev_last, "last merge", client=SimpleNamespace())
+    assert "Queue import failed" in replies[-1]
+    assert "unable to persist queue state" in replies[-1]
+    assert list(_bot.queue.keys()) == [orig_qid]

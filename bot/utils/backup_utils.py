@@ -837,6 +837,24 @@ async def restore_backup_payload(
             bqueue = {}
             _bot.batch_queue = bqueue
 
+        prev_queue = dict(queue)
+        prev_meta = copy.deepcopy(meta_map)
+        prev_bqueue = {
+            k: ([v[0], dict(v[1])] if isinstance(v, list) and len(v) == 2 and isinstance(v[1], dict) else v)
+            for k, v in bqueue.items()
+        }
+        cur_failed_snap = getattr(_bot, "failed_jobs", None)
+        prev_failed = copy.deepcopy(cur_failed_snap) if isinstance(cur_failed_snap, list) else None
+        cur_overrides_snap = getattr(_bot, "job_map_overrides", None)
+        prev_overrides = copy.deepcopy(cur_overrides_snap) if isinstance(cur_overrides_snap, dict) else None
+        try:
+            from bot.workers.auto import transcode as _tc_snap_mod
+
+            cur_attempts_snap = getattr(_tc_snap_mod, "_job_attempts", None)
+            prev_attempts = dict(cur_attempts_snap) if isinstance(cur_attempts_snap, dict) else None
+        except Exception:
+            prev_attempts = None
+
         active_id = getattr(einfo, "queue_id", None)
         if eff_mode == "replace":
             old_queue_keys = list(queue.keys())
@@ -997,6 +1015,68 @@ async def restore_backup_payload(
                 if len(cur_failed) > _MAX_FAILED_JOBS:
                     del cur_failed[: len(cur_failed) - _MAX_FAILED_JOBS]
 
+    async def _rollback_queue_state() -> None:
+        async with queue_lock:
+            queue.clear()
+            queue.update(prev_queue)
+            meta_map.clear()
+            meta_map.update(prev_meta)
+            bqueue.clear()
+            bqueue.update(prev_bqueue)
+            if prev_failed is not None:
+                cur_f = getattr(_bot, "failed_jobs", None)
+                if isinstance(cur_f, list):
+                    cur_f[:] = prev_failed
+                else:
+                    _bot.failed_jobs = list(prev_failed)
+            if prev_overrides is not None:
+                cur_ov = getattr(_bot, "job_map_overrides", None)
+                if isinstance(cur_ov, dict):
+                    cur_ov.clear()
+                    cur_ov.update(prev_overrides)
+            if prev_attempts is not None:
+                try:
+                    from bot.workers.auto import transcode as _tc_rb_mod
+
+                    cur_att = getattr(_tc_rb_mod, "_job_attempts", None)
+                    if isinstance(cur_att, dict):
+                        cur_att.clear()
+                        cur_att.update(prev_attempts)
+                except Exception:
+                    pass
+            sync_active_queue_uids()
+            bump_queue_version()
+
+    if persist_db:
+        queue_saved = False
+        batches_saved = True
+        try:
+            queue_saved = bool(await save2db())
+            if queue_saved and (batches_restored > 0 or batches_pruned > 0):
+                batches_saved = bool(await save2db("batches"))
+        except Exception as exc:
+            await _rollback_queue_state()
+            if queue_saved:
+                try:
+                    await save2db()
+                except Exception:
+                    pass
+            raise RuntimeError(
+                f"Backup restore failed: unable to persist queue state to database ({exc})"
+            ) from exc
+
+        if not queue_saved or not batches_saved:
+            await _rollback_queue_state()
+            if queue_saved and not batches_saved:
+                try:
+                    await save2db()
+                except Exception:
+                    pass
+            target = "queue" if not queue_saved else "batch queue"
+            raise RuntimeError(
+                f"Backup restore failed: unable to persist {target} state to database"
+            )
+
     # Non-queue config stores (presets, autorules, settings)
     presets_restored = 0
     autorules_restored = 0
@@ -1030,12 +1110,8 @@ async def restore_backup_payload(
         with _suppress_mongo_mirror():
             _apply_config_stores()
 
-    if persist_db:
-        await save2db()
-        if batches_restored > 0 or batches_pruned > 0:
-            await save2db("batches")
-        if bundle.get("failed_jobs") is not None:
-            persist_failed_jobs()
+    if persist_db and bundle.get("failed_jobs") is not None:
+        persist_failed_jobs()
 
     return {
         "mode": eff_mode,

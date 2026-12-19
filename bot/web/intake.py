@@ -18,7 +18,7 @@ from aiohttp import web
 from bot import LOGS, queue_lock, rss_dict_lock
 from bot.config import _bot, conf
 from bot.utils import bot_utils, db_utils, os_utils, preset_utils, rss_utils
-from bot.utils.queue_utils import bump_queue_version
+from bot.utils.queue_utils import bump_queue_version, get_protected_qids
 
 from .ops import APIError
 
@@ -168,6 +168,45 @@ def _derive_url_filename(url: str) -> str:
     return f"direct_{secrets.token_hex(4)}.mkv"
 
 
+async def _rollback_enqueued_job(qid: tuple[int, str]) -> None:
+    async with queue_lock:
+        protected = get_protected_qids(_bot.queue, include_slot_zero=False)
+        removed = False
+        if qid in _bot.queue and qid not in protected:
+            _bot.queue.pop(qid, None)
+            removed = True
+        if removed or (qid in _bot.queue_meta and qid not in _bot.queue):
+            _bot.queue_meta.pop(qid, None)
+            removed = True
+        if removed:
+            bump_queue_version()
+
+
+async def _persist_rss_or_rollback(
+    rss_snapshot_copy: dict[str, Any],
+    *,
+    title: str,
+    previous: dict[str, Any] | None,
+) -> None:
+    try:
+        res = await db_utils.save2db2(rss_snapshot_copy, "rss")
+    except Exception as exc:  # noqa: BLE001
+        async with rss_dict_lock:
+            if previous is None:
+                _bot.rss_dict.pop(title, None)
+            else:
+                _bot.rss_dict[title] = previous
+        raise web.HTTPServiceUnavailable() from exc
+
+    if res is False:
+        async with rss_dict_lock:
+            if previous is None:
+                _bot.rss_dict.pop(title, None)
+            else:
+                _bot.rss_dict[title] = previous
+        raise web.HTTPServiceUnavailable()
+
+
 async def enqueue_direct_url(
     data: dict[str, Any],
     *,
@@ -227,7 +266,14 @@ async def enqueue_direct_url(
         _bot.queue_meta[qid] = meta
         bump_queue_version()
 
-    if not await save_fn():
+    try:
+        saved = await save_fn()
+    except Exception as exc:  # noqa: BLE001
+        await _rollback_enqueued_job(qid)
+        raise web.HTTPServiceUnavailable() from exc
+
+    if not saved:
+        await _rollback_enqueued_job(qid)
         raise web.HTTPServiceUnavailable()
 
     return {
@@ -376,7 +422,7 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             _bot.rss_dict[title] = entry
             rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
 
-        await db_utils.save2db2(rss_snapshot_copy, "rss")
+        await _persist_rss_or_rollback(rss_snapshot_copy, title=title, previous=None)
         return {"ok": True, "title": title, "feed": _serialize_rss_feed(title, entry)}
 
     if action == "delete":
@@ -389,9 +435,12 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
         async with rss_dict_lock:
             if title not in _bot.rss_dict:
                 raise APIError(f"RSS feed {title!r} not found", 404)
+            prev_entry = copy.deepcopy(_bot.rss_dict[title])
             _bot.rss_dict.pop(title, None)
             rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
-        await db_utils.save2db2(rss_snapshot_copy, "rss")
+        await _persist_rss_or_rollback(
+            rss_snapshot_copy, title=title, previous=prev_entry
+        )
         return {"ok": True, "title": title}
 
     if action == "toggle":
@@ -406,6 +455,7 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             feed = _bot.rss_dict.get(title)
             if feed is None:
                 raise APIError(f"RSS feed {title!r} not found", 404)
+            prev_entry = copy.deepcopy(feed)
             new_paused = (
                 explicit_paused
                 if explicit_paused is not None
@@ -413,7 +463,9 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             )
             feed["paused"] = new_paused
             rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
-        await db_utils.save2db2(rss_snapshot_copy, "rss")
+        await _persist_rss_or_rollback(
+            rss_snapshot_copy, title=title, previous=prev_entry
+        )
         return {"ok": True, "title": title, "paused": new_paused}
 
     if action == "check":

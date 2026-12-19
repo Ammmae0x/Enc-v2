@@ -525,3 +525,40 @@ def test_softsub_trailing_overwrite():
     meta = {"web_subtitle": "temp/web_subs/" + "a" * 32 + ".srt", "subtitle_mode": "softsub"}
     cmd, _ = web_subs.inject(args, meta)
     assert cmd[-6:] == ["-map", "1:s:0", "-c:s", "mov_text", "out.mp4", "-y"]
+
+
+async def test_poll_budget(client):
+    path = "/login/poll?challenge_id=expired"
+    for _ in range(60):
+        assert (await client.get(path)).status == 410
+    assert (await client.get(path)).status == 429
+
+
+async def test_single_use_concurrent_login(client):
+    _, _, code, magic = client.app[auth.KEY].issue()
+    results = await asyncio.gather(
+        client.post("/login/otp", json={"code": code}, headers=NULL),
+        client.post("/login", json={"code": magic}, headers=NULL),
+    )
+    assert sorted(res.status for res in results) == [200, 401]
+    assert (await client.get("/login/poll", headers=NULL)).status == 403
+    assert (await client.post("/logout", headers=NULL)).status == 403
+    assert (await client.get("/api/queue", headers=NULL)).status == 403
+
+
+async def test_stalled_thumbnail_releases_slot(client, movie, monkeypatch):
+    closed = asyncio.Event()
+
+    async def stalled(*args, **kwargs):
+        try:
+            await asyncio.Event().wait()
+            yield b""
+        finally:
+            closed.set()
+
+    media.thumbs.clear()
+    monkeypatch.setattr(media, "STREAM_TIMEOUT", 0.02, raising=False)
+    monkeypatch.setattr(media.pyro, "stream_media", stalled)
+    async with asyncio.timeout(1):
+        result = await client.get(movie.replace("/stream/", "/thumb/"))
+    assert result.status == 504 and closed.is_set() and media.slots._value == 2

@@ -157,6 +157,7 @@ def create_app(token=""):
     secret = (token or "").encode()
     state = Auth()
     requests = OrderedDict()
+    polls = OrderedDict()
 
     def current(request):
         return digest(request.cookies.get(COOKIE, ""))
@@ -173,11 +174,11 @@ def create_app(token=""):
             and hmac.compare_digest(value.encode(), secret)
         )
 
-    def _record_failure(bucket: OrderedDict, key: str, now: float) -> bool:
+    def _record_failure(bucket: OrderedDict, key: str, now: float, limit=5) -> bool:
         since, count = bucket.get(key, (now, 0))
         if now - since >= 60:
             since, count = now, 0
-        if count >= 5:
+        if count >= limit:
             bucket.move_to_end(key)
             return True
         bucket[key] = (since, count + 1)
@@ -292,6 +293,9 @@ def create_app(token=""):
         return web.json_response({"ok": True, "challenge_id": await state.send(True)})
 
     async def poll(request):
+        # The browser polls 24 times per minute while waiting for approval.
+        if _record_failure(polls, _client_rate_limit_key(request), time.monotonic(), limit=60):
+            raise web.HTTPTooManyRequests()
         state.prune()
         key = digest(request.query.get("challenge_id", ""))[:24]
         item = state.pending.get(key)

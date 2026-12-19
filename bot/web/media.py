@@ -22,6 +22,7 @@ from bot.workers.encoders.encode import get_all_active_encoders
 
 CHUNK = 1 << 20
 MAX_MEDIA_STREAMS = 2
+STREAM_TIMEOUT = 30
 slots = asyncio.BoundedSemaphore(MAX_MEDIA_STREAMS)
 thumbs = OrderedDict()
 frame_lock = asyncio.Lock()
@@ -72,9 +73,12 @@ async def telegram(request):
         return web.Response(body=thumbs[key][1], content_type="image/jpeg")
     async with slots, tg_gate.media_download_slot():
         try:
-            msg = await tg_gate.execute(
-                pyro.get_messages, row["output_chat"], row["output_msg"], max_retries=0
-            )
+            async with asyncio.timeout(STREAM_TIMEOUT):
+                msg = await tg_gate.execute(
+                    pyro.get_messages, row["output_chat"], row["output_msg"], max_retries=0
+                )
+        except TimeoutError:
+            raise web.HTTPGatewayTimeout() from None
         except Exception as exc:
             raise web.HTTPBadGateway() from exc
         item = getattr(msg, "video", None) or getattr(msg, "document", None)
@@ -99,8 +103,15 @@ async def telegram(request):
             )
             if not picture:
                 raise web.HTTPNotFound()
-            async with aclosing(pyro.stream_media(picture, limit=1)) as chunks:
-                data = await anext(chunks, b"")
+            try:
+                async with asyncio.timeout(STREAM_TIMEOUT), aclosing(
+                    pyro.stream_media(picture, limit=1)
+                ) as chunks:
+                    data = await anext(chunks, b"")
+            except TimeoutError:
+                raise web.HTTPGatewayTimeout() from None
+            except Exception as exc:
+                raise web.HTTPBadGateway() from exc
             if not data or len(data) > 524288:
                 raise web.HTTPNotFound()
             thumbs[key] = (time.monotonic() + 120, data)
@@ -148,14 +159,16 @@ async def telegram(request):
                     msg, offset=offset, limit=(stop - 1) // CHUNK - offset + 1
                 )
             ) as chunks:
-                async for chunk in chunks:
-                    part = chunk[skip : skip + remaining]
-                    skip = 0
-                    await response.write(part)
-                    remaining -= len(part)
-                    if not remaining:
-                        break
-        except ConnectionResetError:
+                while remaining:
+                    async with asyncio.timeout(STREAM_TIMEOUT):
+                        chunk = await anext(chunks, None)
+                        if not chunk:
+                            break
+                        part = chunk[skip : skip + remaining]
+                        skip = 0
+                        await response.write(part)
+                        remaining -= len(part)
+        except (ConnectionError, TimeoutError):
             response.force_close()
         if remaining and request.transport:
             request.transport.close()

@@ -186,7 +186,7 @@ _job_attempts: dict[Any, int] = {}
 MAX_JOB_RETRIES: int = 2
 
 
-def skip(queue_id, force=False, *, touch_ejob: bool = True):
+def skip(queue_id, force=False, *, touch_ejob: bool = True, defer_completion: bool = False):
     if touch_ejob:
         ejob.busy = True
         if force:
@@ -227,6 +227,12 @@ def skip(queue_id, force=False, *, touch_ejob: bool = True):
                 popped_uid = popped_meta.get("file_unique_id")
     except Exception:
         pass
+    if defer_completion:
+        return
+    _finish_skip(queue_id, popped_uid)
+
+
+def _finish_skip(queue_id, popped_uid=None):
     try:
         from bot.workers.handlers.queue import remove_active_queue_uid
 
@@ -274,6 +280,7 @@ async def thing():
     from bot.workers.auto.pipeline import (
         PipelineShuttingDownError,
         UploadJobContext,
+        cleanup_video_cover,
         is_pipeline_overlap_enabled,
         isolate_thumb_for_upload,
         upload_pipeline,
@@ -285,6 +292,7 @@ async def thing():
     download_ready = False
     download_unregistered = False
     handed_off_to_pipeline = False
+    _pipe_anilist_cover = None
     isolated_thumb = None
     self_cached = False
     using_cached_self = False
@@ -1773,7 +1781,9 @@ async def thing():
                             from bot.utils.caption_template import template_uses_html
 
                             _lad_pm = "html" if template_uses_html(cap_tmpl) else "disabled"
-                        return cap_s
+                        else:
+                            _lad_pm = None
+                        return cap_s, _lad_pm
 
                     _lad_pm = None
                     _lad_base_cap = ""
@@ -1862,22 +1872,23 @@ async def thing():
                         deliver_fn=_lad_deliver,
                         checkpoint_fn=_lad_checkpoint,
                         completed_rungs=_lad_done,
-                        parse_mode=_lad_pm,
                         caption_fn=_lad_caption_for_rung,
                     )
-                    if lad_res.get("status") == "shutdown":
+                    # Preserve shutdown checkpoints and the retry policy for incomplete deliveries.
+                    lad_status = lad_res.get("delivery_status") or lad_res.get("status")
+                    if lad_status == "shutdown":
                         keep_cached_download = True
                         keep_journal_ckpt = True
                         keep_job_map = True
                         return
-                    if lad_res.get("status") == "upload_retryable":
+                    if lad_status == "upload_retryable":
                         if defer_retry(queue_id, f"Ladder rung {lad_res.get('failed_rung')}p upload retryable", scope="job"):
                             keep_cached_download = True
                             keep_journal_ckpt = True
                             keep_job_map = True
                             await save2db_queue_and_batches()
                             return
-                    if lad_res.get("status") == "cancelled":
+                    if lad_status == "cancelled":
                         if msg_p:
                             await edit_message(msg_p, f"`Ladder job {name} was cancelled.`", buttons=[], force=True, min_interval=0.0)
                     elif lad_res.get("all_done"):
@@ -2573,7 +2584,6 @@ async def thing():
             except Exception:
                 _avg_fps_snap = 0.0
 
-            _pipe_anilist_cover = None
             if policies.get("anilist_video_cover"):
                 try:
                     from .transcode_delivery import resolve_anilist_video_cover_for_job
@@ -3874,6 +3884,8 @@ async def thing():
                         pass
 
     finally:
+        if not handed_off_to_pipeline:
+            cleanup_video_cover(_pipe_anilist_cover)
         if _hardsub_tmp_dir:
             try:
                 import shutil as _shutil_hs

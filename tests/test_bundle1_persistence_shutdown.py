@@ -398,7 +398,7 @@ async def test_f2_clean_queue_and_clean_all_preserve_active_and_sync_uids():
     assert set(queue_handler_mod._active_queue_uids.keys()) == {"uid_s2", "uid_s3", "uid_pend"}
 
     with (
-        patch.object(manage_mod, "save2db", AsyncMock()),
+        patch.object(manage_mod, "save2db_queue_and_batches", AsyncMock(return_value=True)),
         patch.object(manage_mod, "qclean", AsyncMock()),
         patch.object(manage_mod, "clean_all_aria2", AsyncMock()),
         patch.object(manage_mod, "clean_all_qb", AsyncMock()),

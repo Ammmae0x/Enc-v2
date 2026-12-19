@@ -2,6 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
+
+from bot.utils.rss_utils import persist_rss_locked
+
+_RSS_SAVE_ERROR = "Failed to persist RSS changes. Subscriptions unchanged."
+
+
+@asynccontextmanager
+async def _rss_write(event, lock):
+    try:
+        async with lock:
+            yield
+    except asyncio.CancelledError:
+        try:
+            await event.reply(_RSS_SAVE_ERROR)
+        except Exception:
+            pass
+        raise
+
 
 async def rss_handler(event, args, client):
     """
@@ -209,7 +229,7 @@ async def rss_editor(event, args, client):
         if not facade._bot.rss_dict.get(args):
             rss_missing = True
         else:
-            data = facade.copy.deepcopy(facade._bot.rss_dict[args])
+            data = {}  # Apply only edited fields to the latest feed under the lock.
     if rss_missing:
         return await event.reply(f"Could not find rss with title - {args}.")
     if not (
@@ -284,21 +304,20 @@ async def rss_editor(event, args, client):
     elif arg.r:
         data["allow_rss_spam"] = True
         data["paused"] = False
+    async with _rss_write(event, facade.rss_dict_lock):
+        current = facade._bot.rss_dict.get(args)
+        if current is not None:
+            saved = await persist_rss_locked(args, {**current, **data}, facade.save2db2)
+    if current is None:
+        return await event.reply(f"Could not find rss with title - {args}.")
+    if not saved:
+        return await event.reply(_RSS_SAVE_ERROR)
+    if arg.r and not arg.p:
         if facade.scheduler.state == 2:
             facade.scheduler.resume()
         elif not facade.scheduler.running:
             facade.schedule_rss()
             facade.scheduler.start()
-    rss_missing_after = False
-    async with facade.rss_dict_lock:
-        if args not in facade._bot.rss_dict:
-            rss_missing_after = True
-        else:
-            facade._bot.rss_dict[args].update(data)
-            rss_snapshot = facade.copy.deepcopy(facade._bot.rss_dict)
-    if rss_missing_after:
-        return await event.reply(f"Could not find rss with title - {args}.")
-    await facade.save2db2(rss_snapshot, "rss")
     await event.reply(
         f"Edited rss configurations for rss feed with title - `{args}` successfully!"
     )
@@ -319,16 +338,16 @@ async def del_rss(event, args, client):
     if not facade.user_is_owner(event.sender_id):
         return
     rss_missing = False
-    async with facade.rss_dict_lock:
+    async with _rss_write(event, facade.rss_dict_lock):
         if not facade._bot.rss_dict.get(args):
             rss_missing = True
         else:
-            facade._bot.rss_dict.pop(args, None)
-            rss_snapshot = facade.copy.deepcopy(facade._bot.rss_dict)
+            saved = await persist_rss_locked(args, None, facade.save2db2)
     if rss_missing:
         return await event.reply(f"'{args}' not found in list of subscribed rss feeds!")
+    if not saved:
+        return await event.reply(_RSS_SAVE_ERROR)
     msg = f"Succesfully removed '{args}' from subscribed feeds!"
-    await facade.save2db2(rss_snapshot, "rss")
     await event.reply(msg)
     await facade.logger(e=msg)
 
@@ -469,11 +488,11 @@ async def rss_sub(event, args, client):
         is_paused = bool(arg.p and not arg.r)
         msg += f"\n<b>Paused:- </b><code>{is_paused}</code>"
         rss_dup = False
-        async with facade.rss_dict_lock:
+        async with _rss_write(event, facade.rss_dict_lock):
             if facade._bot.rss_dict.get(title):
                 rss_dup = True
             else:
-                facade._bot.rss_dict[title] = {
+                entry = {
                     "link": feed_link,
                     "last_feed": last_link,
                     "last_title": last_title,
@@ -484,12 +503,14 @@ async def rss_sub(event, args, client):
                     "exf": exf_lists,
                     "paused": is_paused,
                 }
-                rss_snapshot = facade.copy.deepcopy(facade._bot.rss_dict)
+                saved = await persist_rss_locked(title, entry, facade.save2db2)
         if rss_dup:
             return await facade.avoid_flood(
                 event.reply,
                 f"This title **{title}** has already been subscribed!. **Please choose another title!**",
             )
+        if not saved:
+            return await event.reply(_RSS_SAVE_ERROR)
         await facade.logger(
             e="Rss Feed Added:"
             f"\nby:- {event.sender_id}"
@@ -508,7 +529,6 @@ async def rss_sub(event, args, client):
     except Exception as e:
         await facade.logger(e)
         return await facade.avoid_flood(event.reply, str(e))
-    await facade.save2db2(rss_snapshot, "rss")
     if msg:
         await facade.avoid_flood(event.reply, msg, parse_mode="html")
     if is_paused:

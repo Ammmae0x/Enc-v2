@@ -21,6 +21,26 @@ from .log_utils import log
 from .msg_utils import send_rss
 
 
+async def persist_rss_locked(title, entry, save):
+    """Replace or delete one feed while the caller holds rss_dict_lock."""
+    previous = _bot.rss_dict.copy()
+    if entry is None:
+        _bot.rss_dict.pop(title, None)
+    else:
+        _bot.rss_dict[title] = entry
+    committed = False
+    try:
+        committed = await save(copy.deepcopy(_bot.rss_dict), "rss") is not False
+        return committed
+    except Exception:
+        return False
+    finally:
+        # Also restore on cancellation, leaving cancellation to the caller.
+        if not committed:
+            _bot.rss_dict.clear()
+            _bot.rss_dict.update(previous)
+
+
 async def rss_monitor():
     """
     An asynchronous function to get rss links
@@ -61,20 +81,13 @@ async def rss_monitor():
                 last_title = rss_d.entries[0].get("title", "")
 
                 async def _persist_rss_cursor(cur_link, cur_title):
-                    snap = None
                     async with rss_dict_lock:
-                        if title in _bot.rss_dict:
-                            _bot.rss_dict[title].update(
-                                {
-                                    "allow_rss_spam": False,
-                                    "init_cursor_only": False,
-                                    "last_feed": cur_link,
-                                    "last_title": cur_title,
-                                }
-                            )
-                            snap = copy.deepcopy(_bot.rss_dict)
-                    if snap is not None:
-                        await save2db2(snap, "rss")
+                        current = _bot.rss_dict.get(title)
+                        if current is not None and current.get("link") == data.get("link"):
+                            entry = dict(current, allow_rss_spam=False, init_cursor_only=False,
+                                         last_feed=cur_link, last_title=cur_title)
+                            if not await persist_rss_locked(title, entry, save2db2):
+                                raise RuntimeError("Failed to persist RSS cursor")
 
                 if data.get("init_cursor_only"):
                     await _persist_rss_cursor(last_link, last_title)

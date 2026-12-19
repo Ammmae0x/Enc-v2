@@ -8,7 +8,7 @@ import weakref
 from collections import OrderedDict
 from typing import Any, Optional
 
-from bot import asyncio, dl_pause, errors, itertools, pyro, pyro_errors, queue_lock
+from bot import asyncio, batch_lock, dl_pause, errors, itertools, pyro, pyro_errors, queue_lock
 from bot.config import _bot
 from bot.fun.quips import enquip4
 from bot.utils.ani_utils import qparse
@@ -58,6 +58,8 @@ from bot.utils.msg_utils import (
     valid_range,
 )
 from bot.utils.queue_utils import (
+    QUEUE_SAVE_ERROR,
+    QueueSnapshot,
     bump_queue_version,
     get_queue_msg,
     q_dup_check,
@@ -151,16 +153,11 @@ _pencode_queues = weakref.WeakKeyDictionary()
 _pencode_workers = weakref.WeakKeyDictionary()
 
 
-def _cleanup_cleared_job_state(keys_to_clean: list) -> None:
+def _remove_job_metadata(keys_to_clean):
     from bot.workers.auto import transcode
-    from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
     for key in keys_to_clean:
-        popped_meta = _bot.queue_meta.pop(key, None)
-        remove_active_queue_uid(
-            key,
-            popped_meta.get("file_unique_id") if isinstance(popped_meta, dict) else None,
-        )
+        _bot.queue_meta.pop(key, None)
         _bot.job_map_overrides.pop(key, None)
         transcode._job_attempts.pop(key, None)
         if isinstance(key, tuple) and len(key) == 2:
@@ -170,7 +167,32 @@ def _cleanup_cleared_job_state(keys_to_clean: list) -> None:
             _bot.job_map_overrides.pop(str_tup, None)
             transcode._job_attempts.pop(str_colon, None)
             transcode._job_attempts.pop(str_tup, None)
+
+
+def _finish_removals(keys):
+    from bot.workers.downloaders.dl_helpers import cancel_prefetch
+
+    for key in keys:
+        remove_active_queue_uid(key)
         cancel_prefetch(target_qid=key)
+
+
+def _cleanup_cleared_job_state(keys_to_clean):
+    _remove_job_metadata(keys_to_clean)
+    _finish_removals(keys_to_clean)
+
+
+async def _remove_jobs_locked(keys):
+    """Caller owns queue_lock followed by batch_lock."""
+    before = QueueSnapshot(deleting=True)
+    _remove_job_metadata(keys)
+    for key in keys:
+        _bot.queue.pop(key, None)
+        await clean_batch(key=key)
+    if not await before.persist(save2db_queue_and_batches):
+        return False
+    _finish_removals(keys)
+    return True
 
 
 async def clearqueue(event, args, client):
@@ -201,13 +223,14 @@ async def clearqueue(event, args, client):
             return target_key == list(q_map.keys())[0]
         return False
 
-    async def _execute_clear_all(actor_id: int) -> tuple[str, int]:
+    async def _execute_clear_all(actor_id: int) -> tuple[str, int, bool]:
         cleared_lines: list[str] = []
         cleared_keys = []
         pre_clear_backup_path: str | None = None
         pre_clear_q_snap: dict[Any, Any] | None = None
         pre_clear_qm_snap: dict[Any, Any] | None = None
-        async with queue_lock:
+        pre_clear_batches = None
+        async with queue_lock, batch_lock:
             has_clearable = any(
                 val
                 and not _is_active_protected(queue, key)
@@ -217,6 +240,7 @@ async def clearqueue(event, args, client):
             if has_clearable:
                 from bot.utils.backup_utils import sanitize_queue_snapshot
 
+                pre_clear_batches = copy.deepcopy(_bot.batch_queue)
                 pre_clear_q_snap = sanitize_queue_snapshot(queue)
                 pre_clear_qm_snap = copy.deepcopy(getattr(_bot, "queue_meta", None) or {})
         if pre_clear_q_snap is not None:
@@ -229,41 +253,13 @@ async def clearqueue(event, args, client):
                 _snap_payload = build_backup_payload(
                     queue=pre_clear_q_snap,
                     queue_meta=pre_clear_qm_snap,
+                    batch_queue=pre_clear_batches,
                 )
                 pre_clear_backup_path, _ = save_pre_clear_backup(payload=_snap_payload)
             except Exception as _bk_exc:
                 await logger(_bk_exc)
-        def _snapshot_queue_state_locked():
-            from bot.workers.auto import transcode as _tc
 
-            return (
-                copy.deepcopy(queue),
-                copy.deepcopy(getattr(_bot, "queue_meta", None) or {}),
-                copy.deepcopy(getattr(_bot, "batch_queue", None) or {}),
-                copy.deepcopy(getattr(_bot, "job_map_overrides", None) or {}),
-                copy.deepcopy(_tc._job_attempts),
-            )
-
-        def _restore_queue_state_locked(snap):
-            from bot.workers.auto import transcode as _tc
-
-            q_s, qm_s, b_s, jmo_s, ja_s = snap
-            queue.clear()
-            queue.update(q_s)
-            _bot.queue_meta.clear()
-            _bot.queue_meta.update(qm_s)
-            _bot.batch_queue.clear()
-            _bot.batch_queue.update(b_s)
-            _bot.job_map_overrides.clear()
-            _bot.job_map_overrides.update(jmo_s)
-            _tc._job_attempts.clear()
-            _tc._job_attempts.update(ja_s)
-            sync_active_queue_uids()
-            bump_queue_version()
-
-        persist_failed = False
-        async with queue_lock:
-            snap_all = _snapshot_queue_state_locked()
+        async with queue_lock, batch_lock:
             for key, idx_n in zip(list(queue.keys()), itertools.count(start=1)):
                 val = queue.get(key)
                 if not val:
@@ -274,25 +270,8 @@ async def clearqueue(event, args, client):
                 if not user_is_owner(actor_id) and actor_id != adder:
                     continue
                 cleared_lines.append(f"{idx_n}. {val[0]}")
-                queue.pop(key, None)
                 cleared_keys.append(key)
-            _cleanup_cleared_job_state(cleared_keys)
-            for key in cleared_keys:
-                await clean_batch(key=key)
-            if cleared_keys:
-                try:
-                    ok = await save2db_queue_and_batches()
-                except asyncio.CancelledError:
-                    _restore_queue_state_locked(snap_all)
-                    raise
-                except Exception as _sv_exc:
-                    _restore_queue_state_locked(snap_all)
-                    await logger(_sv_exc)
-                    persist_failed = True
-                else:
-                    if ok is False:
-                        _restore_queue_state_locked(snap_all)
-                        persist_failed = True
+            persist_failed = cleared_keys and not await _remove_jobs_locked(cleared_keys)
         if persist_failed:
             return "<b>⚠️ Failed to persist queue clear.</b> Queue was rolled back unchanged.", 0, False
         if not cleared_lines:
@@ -336,40 +315,13 @@ async def clearqueue(event, args, client):
         q_len = len(queue)
     if q_len == 0:
         return await event.reply("`No Queued items.`")
-    def _snap_clear_state():
-        from bot.workers.auto import transcode as _tc
-
-        return (
-            copy.deepcopy(queue),
-            copy.deepcopy(getattr(_bot, "queue_meta", None) or {}),
-            copy.deepcopy(getattr(_bot, "batch_queue", None) or {}),
-            copy.deepcopy(getattr(_bot, "job_map_overrides", None) or {}),
-            copy.deepcopy(_tc._job_attempts),
-        )
-
-    def _restore_clear_state(snap):
-        from bot.workers.auto import transcode as _tc
-
-        q_s, qm_s, b_s, jmo_s, ja_s = snap
-        queue.clear()
-        queue.update(q_s)
-        _bot.queue_meta.clear()
-        _bot.queue_meta.update(qm_s)
-        _bot.batch_queue.clear()
-        _bot.batch_queue.update(b_s)
-        _bot.job_map_overrides.clear()
-        _bot.job_map_overrides.update(jmo_s)
-        _tc._job_attempts.clear()
-        _tc._job_attempts.update(ja_s)
-        sync_active_queue_uids()
-        bump_queue_version()
 
     if args.isdigit():
         i = int(args)
         err_msg = None
         key = None
         q_values = None
-        async with queue_lock:
+        async with queue_lock, batch_lock:
             if i < 0 or i >= len(queue):
                 err_msg = "Enter a valid queue number"
             else:
@@ -380,24 +332,8 @@ async def clearqueue(event, args, client):
                     err_msg = "`Cannot clear the currently executing job.`"
                 elif not user_is_owner(user) and user != adder[0]:
                     err_msg = "You didn't add this to queue so you can't remove it!"
-                else:
-                    snap_one = _snap_clear_state()
-                    queue.pop(key, None)
-                    _cleanup_cleared_job_state([key])
-                    await clean_batch(key=key)
-                    try:
-                        saved = await save2db_queue_and_batches()
-                    except asyncio.CancelledError:
-                        _restore_clear_state(snap_one)
-                        raise
-                    except Exception as _sv_exc:
-                        _restore_clear_state(snap_one)
-                        await logger(_sv_exc)
-                        err_msg = "`Failed to persist queue removal. Queue unchanged.`"
-                    else:
-                        if saved is False:
-                            _restore_clear_state(snap_one)
-                            err_msg = "`Failed to persist queue removal. Queue unchanged.`"
+                elif not await _remove_jobs_locked([key]):
+                    err_msg = "`Failed to persist queue removal. Queue unchanged.`"
         if err_msg:
             return await event.reply(err_msg)
         return await event.reply(f"`{q_values[0]}` has been removed from queue")
@@ -409,12 +345,11 @@ async def clearqueue(event, args, client):
         cleared_keys = []
         skipped_active = False
         range_err = None
-        async with queue_lock:
+        async with queue_lock, batch_lock:
             keys_list = list(queue.keys())
             if x < 0 or y < x or x >= len(keys_list) or y >= len(keys_list):
                 range_err = "Given range is more than total items on queue "
             else:
-                snap_rng = _snap_clear_state()
                 for key, i in zip(keys_list[x : y + 1], itertools.count(start=1)):
                     val = queue.get(key)
                     if not val:
@@ -426,25 +361,9 @@ async def clearqueue(event, args, client):
                     if not user_is_owner(user) and user != adder:
                         continue
                     cleared_items.append(f"{i}. `{val[0]}`\n")
-                    queue.pop(key, None)
                     cleared_keys.append(key)
-                _cleanup_cleared_job_state(cleared_keys)
-                for key in cleared_keys:
-                    await clean_batch(key=key)
-                if cleared_keys:
-                    try:
-                        saved = await save2db_queue_and_batches()
-                    except asyncio.CancelledError:
-                        _restore_clear_state(snap_rng)
-                        raise
-                    except Exception as _sv_exc:
-                        _restore_clear_state(snap_rng)
-                        await logger(_sv_exc)
-                        range_err = "`Failed to persist queue removal. Queue unchanged.`"
-                    else:
-                        if saved is False:
-                            _restore_clear_state(snap_rng)
-                            range_err = "`Failed to persist queue removal. Queue unchanged.`"
+                if cleared_keys and not await _remove_jobs_locked(cleared_keys):
+                    range_err = "`Failed to persist queue removal. Queue unchanged.`"
         if range_err:
             return await event.reply(range_err)
         if not cleared_items:
@@ -639,6 +558,7 @@ async def edit_queue(event, args, client):
                 cust_fil = f = None
             if flag.v and flag.v.casefold() in ("none", "disable", "off"):
                 cust_v = v = None
+            before = QueueSnapshot()
             uri = flag.u or uri
             queue.update(
                 {
@@ -650,7 +570,9 @@ async def edit_queue(event, args, client):
                 }
             )
             bump_queue_version()
-        await save2db_queue_and_batches()
+            saved = await before.persist(save2db)
+        if not saved:
+            return await event.reply(QUEUE_SAVE_ERROR)
         await event.reply("`Edited queued item successfully.`")
     except Exception as e:
         await event.reply(f"An error occurred\n  - {e!s}")
@@ -709,6 +631,7 @@ async def promote_queue(event, args, client=None):
 
         old_next_key = keys[dest_pos] if dest_pos < len(keys) else None
         items = list(queue.items())
+        before = QueueSnapshot()
         moved_item = items.pop(target_idx)
         insert_at = dest_pos - 1 if target_idx < dest_pos else dest_pos
         items.insert(insert_at, moved_item)
@@ -718,11 +641,13 @@ async def promote_queue(event, args, client=None):
         promoted_name = moved_item[1][0]
         pos1_changed = old_next_key != target_key
 
+        saved = await before.persist(save2db)
+    if not saved:
+        return await event.reply(QUEUE_SAVE_ERROR)
     if pos1_changed:
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
         cancel_prefetch(force=False, preserve_ready=True)
 
-    await save2db()
     await event.reply(f"`Promoted '{promoted_name}' to position {insert_at} (next up).`")
 
 

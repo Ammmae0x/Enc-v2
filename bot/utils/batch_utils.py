@@ -41,8 +41,11 @@ async def clean_batch(args=None, key=None):
     if args is None and key is None:
         return
     if key is not None:
-        async with batch_lock:
+        if batch_lock.owned_by_current_task():
             batch_queue.pop(key, None)
+        else:
+            async with batch_lock:
+                batch_queue.pop(key, None)
         return
     arg_str = str(args).strip()
     if not arg_str.isdigit():
@@ -171,7 +174,7 @@ async def preview_actions(event):
 
 
 async def batch_preview(
-    event, torrent, chat_id, e_id, v, f, reuse=False, user=None, select_all=False
+    event, torrent, chat_id, e_id, v, f, reuse=False, user=None, select_all=False, *, defer_save=False
 ):
     if _bot.batch_ing and not select_all:
         await event.reply("`Cannot edit two batches simultaneously.`")
@@ -239,6 +242,9 @@ async def batch_preview(
                 break
 
         pre_queue = copy.deepcopy(preview_queue)
+        if defer_save:
+            # Enqueue publishes the selection together with the parent job.
+            return [torrent, pre_queue]
         async with batch_lock:
             batch_queue = get_bqueue()
             batch_queue.update({(chat_id, e_id): [torrent, pre_queue]})

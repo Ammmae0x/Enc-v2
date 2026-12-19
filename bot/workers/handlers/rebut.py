@@ -80,6 +80,18 @@ no_fl_spt_msg = "`File is not a video.`"
 not_vid_msg = "`Batches and Non-videos not supported`"
 
 
+async def _validate_media_link(event, link):
+    if not str(link or "").strip().lower().startswith(("http://", "https://")):
+        return link
+    from bot.web.intake import resolve_and_validate_public_http_url
+
+    try:
+        return await resolve_and_validate_public_http_url(link, fail_closed_on_dns_error=True)
+    except Exception as exc:
+        await event.reply(f"Media URL rejected: {exc}")
+        return None
+
+
 def _parse_logs_command(args: str) -> tuple[str, int, str]:
     """Parse `/logs` arguments into `(mode, count, query)`.
 
@@ -317,6 +329,10 @@ async def en_download(event, args, client):
             return await event.reply("`Could not fetch replied message.`")
         if message.text and not (is_url(message.text) or is_magnet(message.text)):
             return await message.reply("`Not a valid link`")
+        if message.text:
+            link = await _validate_media_link(event, message.text)
+            if not link:
+                return
         e = await message.reply(f"{enmoji()} `Downloading…`")
         if args is not None:
             arg, args = get_args(
@@ -337,7 +353,6 @@ async def en_download(event, args, client):
                 _dir = arg.dir
             if arg.cap and not message.text:
                 loc = str(message.caption or "").replace("/", " ").replace("\\", " ")
-        link = message.text if message.text else link
         if not loc:
             loc = (
                 getattr(getattr(rep_event, "file", None), "name", None)
@@ -425,6 +440,10 @@ async def getminfo(event, args, client):
             return await event.reply("`Could not fetch replied message.`")
         if message.text and not (is_url(message.text) or is_magnet(message.text)):
             return await message.reply("`Not a valid link`")
+        if message.text:
+            link = await _validate_media_link(event, message.text)
+            if not link:
+                return
         e = await message.reply(f"{enmoji()} `Downloading…`")
         if args:
             arg, args = get_args(
@@ -439,7 +458,6 @@ async def getminfo(event, args, client):
             elif args:
                 loc = args
             full = arg.f or arg.full
-        link = message.text if message.text else link
         if not loc:
             loc = (
                 getattr(getattr(rep_event, "file", None), "name", None)
@@ -556,7 +574,10 @@ async def en_rename(event, args, client):
             return await message.reply("`Not a valid link.`")
         elif not (message.text or message.document or message.video):
             return await message.reply("`Kindly Reply to a link/video.`")
-        link = message.text if message.text else None
+        if message.text:
+            link = await _validate_media_link(event, message.text)
+            if not link:
+                return
         if args:
             arg, args = get_args(
                 ["--force", "store_true"],
@@ -787,7 +808,9 @@ async def en_mux(event, args, client):
         elif message.text:
             if not (is_url(message.text) or is_magnet(message.text)):
                 return await message.reply("`Invalid Link.`")
-            link = message.text
+            link = await _validate_media_link(event, message.text)
+            if not link:
+                return
         elif not message.video:
             return
         if args is None:
@@ -862,7 +885,9 @@ async def en_mux(event, args, client):
                         )
                     name_2 = get_filename(message_2)
                 else:
-                    link2 = flag.i
+                    link2 = await _validate_media_link(event, flag.i)
+                    if not link2:
+                        return
                     message_2 = None
                     file2 = await get_leech_name(link2)
                     if file2.error:
@@ -1220,6 +1245,9 @@ async def en_upload(event, args, client):
         if arg.f:
             file = arg.f
         elif is_url(args) or is_magnet(args):
+            args = await _validate_media_link(event, args)
+            if not args:
+                return
             if arg.qs:
                 file = await get_torrent(args)
                 if file.error:

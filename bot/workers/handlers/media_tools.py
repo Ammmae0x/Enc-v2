@@ -210,10 +210,23 @@ async def _acquire_media_source(
         except Exception:
             pyro_msg = None
 
+    async def validated_url(url):
+        from bot.web.intake import resolve_and_validate_public_http_url
+
+        try:
+            return await resolve_and_validate_public_http_url(url, fail_closed_on_dns_error=True)
+        except Exception as exc:
+            if status_msg:
+                await edit_message(status_msg, f"Media URL rejected: {exc}", force=True, min_interval=0.0)
+            return None
+
     # 1. Explicit positional URL or owner-accessible workspace file path
     if positional_tokens:
         candidate = positional_tokens[0].strip()
         if is_http_url(candidate):
+            candidate = await validated_url(candidate)
+            if not candidate:
+                return None, None, None, await _get_pyro_reply_target(event, pyro_client, rep_event)
             try:
                 meta = await probe_media_details(candidate, timeout=25.0)
                 if meta["duration"] > 0:
@@ -258,6 +271,9 @@ async def _acquire_media_source(
     if getattr(pyro_msg, "text", None):
         link_txt = pyro_msg.text.strip().split()[0]
         if is_http_url(link_txt):
+            link_txt = await validated_url(link_txt)
+            if not link_txt:
+                return None, None, None, pyro_msg
             try:
                 meta = await probe_media_details(link_txt, timeout=25.0)
                 if meta["duration"] > 0:
@@ -761,8 +777,13 @@ def _failed_item_category(item: dict[str, Any]) -> tuple[str, bool]:
     )
 
 
+class QueueRetryError(RuntimeError):
+    """Retried jobs could not be persisted."""
+
+
 async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, int, int]:
     """Re-insert retryable failed job snapshots back into `_bot.queue` and save DB."""
+    from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version
     from bot.workers.auto.transcode import persist_failed_jobs
     from bot.workers.handlers.queue import sync_active_queue_uids
 
@@ -778,18 +799,17 @@ async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, in
 
         from bot.workers.handlers.queue import _insert_queue_item_with_priority
 
-        remaining = []
+        before = QueueSnapshot()
+        retried_ids = set()
         for item in failed_list:
             _, is_trans = _failed_item_category(item)
             if only_transient and not is_trans:
-                remaining.append(item)
                 continue
             qid = item.get("queue_id")
             entry = item.get("job_entry")
             if qid is not None and isinstance(entry, (list, tuple)) and len(entry) >= 3:
                 if qid in queue:
                     already += 1
-                    remaining.append(item)
                 else:
                     qmeta = item.get("queue_meta")
                     pri_val = 1
@@ -804,19 +824,17 @@ async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, in
                         _bot.queue_meta,
                     )
                     requeued += 1
+                    retried_ids.add(id(item))
             else:
                 unretryable += 1
-                remaining.append(item)
-        failed_list[:] = remaining
-        sync_active_queue_uids()
-        if requeued > 0:
-            from bot.utils.queue_utils import bump_queue_version
-
+        if requeued:
+            if not await before.persist(save2db):
+                raise QueueRetryError(QUEUE_SAVE_ERROR)
+            # New failures can arrive during the DB await. Keep those, too.
+            failed_list[:] = [item for item in failed_list if id(item) not in retried_ids]
+            sync_active_queue_uids()
             bump_queue_version()
-
-    if requeued > 0:
-        await save2db()
-        persist_failed_jobs()
+            persist_failed_jobs()
 
     return requeued, already, unretryable
 
@@ -990,7 +1008,10 @@ async def failed_cmd(event, args, client):
                 event, "<b>🔒 Only the owner can retry failed jobs.</b>", quote=True, parse_mode="html"
             )
         only_trans = sub2 in ("trans", "transient")
-        requeued, already, unretryable = await _requeue_failed_jobs(only_transient=only_trans)
+        try:
+            requeued, already, unretryable = await _requeue_failed_jobs(only_transient=only_trans)
+        except QueueRetryError as exc:
+            return await reply_message(event, str(exc), quote=True)
         scope_lbl = "transient " if only_trans else ""
         note = (
             f"🔁 Re-queued <code>{requeued}</code> {scope_lbl}job(s)"
@@ -1021,7 +1042,10 @@ async def failed_callback(client, query):
                 query, "Only the owner can retry failed jobs!", show_alert=True
             )
         only_trans = data == "fail_retry_trans"
-        requeued, already, unretryable = await _requeue_failed_jobs(only_transient=only_trans)
+        try:
+            requeued, already, unretryable = await _requeue_failed_jobs(only_transient=only_trans)
+        except QueueRetryError as exc:
+            return await safe_callback_answer(query, str(exc), show_alert=True)
         scope_lbl = "transient " if only_trans else ""
         note = (
             f"🔁 Re-queued <code>{requeued}</code> {scope_lbl}job(s)"

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import shutil
 import time
 from typing import Any
 
@@ -500,11 +501,26 @@ class Downloader:
                     if resp.status != 200:
                         raise RuntimeError(f"HTTP download returned status {resp.status}")
                     total = int(resp.content_length or 0)
-                    done = 0
+                    reserve = int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30))
+
+                    def available_bytes():
+                        return shutil.disk_usage(base_folder).free - reserve
+
+                    remaining = available_bytes()
+                    if total > remaining:
+                        raise RuntimeError("Insufficient disk space for HTTP download")
+                    done = since_check = 0
                     async with aiofiles.open(tmp_path, "wb") as out_fh:
                         async for chunk in resp.content.iter_chunked(262_144):
                             if self.is_cancelled:
                                 raise asyncio.CancelledError()
+                            if since_check >= 8 << 20:
+                                remaining = available_bytes()
+                                since_check = 0
+                            if len(chunk) > remaining:
+                                raise RuntimeError("Insufficient disk space during HTTP download")
+                            remaining -= len(chunk)
+                            since_check += len(chunk)
                             done += len(chunk)
                             await out_fh.write(chunk)
                     if done <= 0:

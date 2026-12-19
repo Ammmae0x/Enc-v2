@@ -353,6 +353,10 @@ async def compare_cmd(event, args, client):
     try:
         async def _materialize(spec, label: str) -> tuple[str | None, str | None]:
             kind, val, disp = spec
+            if kind == "url":
+                from bot.web.intake import resolve_and_validate_public_http_url
+
+                val = await resolve_and_validate_public_http_url(val, fail_closed_on_dns_error=True)
             if kind in ("path", "url"):
                 return str(val), str(disp or facade.os.path.basename(str(val)))
             msg_obj = val
@@ -371,7 +375,7 @@ async def compare_cmd(event, args, client):
                     )
                     return None, None
                 if resolved_spec[0] == "url":
-                    return str(resolved_spec[1]), str(resolved_spec[2])
+                    return await _materialize(resolved_spec, label)
                 msg_obj = resolved_spec[1]
             path_out, name_out, dl_o = await facade._download_compare_media(
                 msg_obj, sender_id, chat_id, status_msg, facade.os.path.join(work_dir, label), label

@@ -11,6 +11,7 @@ from typing import Any
 from bot import LOGS
 from bot.utils.os_utils import s_remove
 from bot.utils.video_filters import _split_top_level_commas, inject_vf_filter
+from bot.workers.encoders.encode_fallback import _split_top_level_semicolons
 
 _HEIGHT_TOKEN_RE = re.compile(r"^(\d{3,4})p?$", re.IGNORECASE)
 _SCALE_SEG_RE = re.compile(r"^scale(?:=|:|$)", re.IGNORECASE)
@@ -29,7 +30,7 @@ def _is_resolution_scale_segment(seg: str) -> bool:
 
 def _replace_scale_in_filtergraph(fg_str: str, scale_expr: str) -> tuple[str, bool]:
     """Replace resolution scale segments inside a `-vf` or `-filter_complex` string."""
-    chains = str(fg_str or "").split(";")
+    chains = _split_top_level_semicolons(fg_str)
     replaced = False
     new_chains: list[str] = []
     for chain in chains:
@@ -151,7 +152,21 @@ def apply_ladder_height_to_cmd(
         if replaced_fc:
             tokens[fc_idx + 1] = updated_fc
         else:
-            tokens[fc_idx + 1] = f"{tokens[fc_idx + 1]},{scale_expr}"
+            # Follow the primary video stream through named intermediate pads.
+            chains = _split_top_level_semicolons(tokens[fc_idx + 1]) or [""]
+            video_pads = {"[0:v]", "[0:v:0]", "[0:0]"}
+            active = 0
+            for i, chain in enumerate(chains):
+                inputs = re.match(r"^(?:\s*\[[^]]+\])*", chain).group()
+                if video_pads.intersection(re.findall(r"\[[^]]+\]", inputs)) or not inputs.strip():
+                    active = i
+                    outputs = re.search(r"(?:\s*\[[^]]+\])+\s*$", chain)
+                    if outputs:
+                        video_pads.update(re.findall(r"\[[^]]+\]", outputs.group()))
+            chain = chains[active]
+            tail = re.search(r"(?:\s*\[[^]]+\])*\s*$", chain).start()
+            chains[active] = f"{chain[:tail]},{scale_expr}{chain[tail:]}" if chain else scale_expr
+            tokens[fc_idx + 1] = ";".join(chains)
     else:
         tokens = list(inject_vf_filter(tokens, scale_expr, before_scale=False))
 
@@ -181,7 +196,7 @@ async def run_ladder_job(
     checkpoint_fn: Callable[[list[int], int], Any] | None = None,
     completed_rungs: list[int] | set[int] | None = None,
     parse_mode: Any = None,
-    caption_fn: Callable[[str, int], Awaitable[str]] | None = None,
+    caption_fn: Callable[[str, int], Awaitable[str | tuple[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Execute a multi-resolution ladder job sequentially over a single downloaded source.
 
@@ -222,28 +237,23 @@ async def run_ladder_job(
                 }
 
             eff_base_cap = await caption_fn(rung_out, rung_h) if caption_fn is not None else base_caption
-            rung_caption = format_ladder_caption(eff_base_cap, rung_h, parse_mode=parse_mode)
+            mode = parse_mode
+            if isinstance(eff_base_cap, tuple):
+                eff_base_cap, mode = eff_base_cap
+            rung_caption = format_ladder_caption(eff_base_cap, rung_h, parse_mode=mode)
             del_res = await deliver_fn(rung_out, rung_caption, rung_h)
         finally:
             if rung_out and os.path.abspath(rung_out) != os.path.abspath(dl_path):
                 s_remove(rung_out)
 
-        if del_res in ("shutdown", "cancelled", "upload_retryable"):
-            return {
-                "effective_rungs": effective_rungs,
-                "completed_rungs": sorted(completed),
-                "delivered_rungs": delivered_rungs,
-                "all_done": False,
-                "status": str(del_res),
-                "failed_rung": rung_h,
-            }
-        if not del_res:
+        if del_res is not True and del_res != "ok":
             return {
                 "effective_rungs": effective_rungs,
                 "completed_rungs": sorted(completed),
                 "delivered_rungs": delivered_rungs,
                 "all_done": False,
                 "status": "upload_failed",
+                "delivery_status": del_res,
                 "failed_rung": rung_h,
             }
 

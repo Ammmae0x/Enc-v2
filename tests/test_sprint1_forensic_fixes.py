@@ -178,6 +178,12 @@ async def test_failed_save_does_not_advance_committed_sequence(monkeypatch):
     ],
 )
 async def test_stage3_retirement_preserves_files_until_persisted(monkeypatch, tmp_path, upload_state, failure):
+    from bot import batch_lock, queue_lock
+
+    monkeypatch.chdir(tmp_path)
+    cover = tmp_path / "temp" / "cover.jpg"
+    cover.parent.mkdir()
+    cover.write_bytes(b"cover")
     out = tmp_path / "encoded.mkv"
     src = tmp_path / "src.mkv"
     out.write_bytes(b"encoded")
@@ -187,11 +193,12 @@ async def test_stage3_retirement_preserves_files_until_persisted(monkeypatch, tm
     ctx = pipeline.UploadJobContext(
         queue_id=QID, chat_id=QID[0], target_chat_id=QID[0], target_c_id=QID[0],
         enc_id=f"{QID[0]}:{QID[1]}", name="src.mkv", fname=out.name, out=str(out),
-        dl_to_clean=str(src), quiet_mode=True, out_profile={"duration": 8.0},
+        video_cover_override=str(cover), dl_to_clean=str(src), quiet_mode=True, out_profile={"duration": 8.0},
     )
     saves = []
 
     async def save(db="queue"):
+        assert queue_lock.owned_by_current_task() and batch_lock.owned_by_current_task()
         assert QID not in _bot.queue
         assert out.is_file()
         assert journal_utils.load_valid_checkpoint(QID)
@@ -221,6 +228,8 @@ async def test_stage3_retirement_preserves_files_until_persisted(monkeypatch, tm
     else:
         await manager._process_job(ctx)
 
+    assert not cover.exists()
+    assert (QID in _bot.queue) == bool(failure)
     assert saves == ["queue"]
     checkpoint = journal_utils.load_valid_checkpoint(QID)
     if failure:

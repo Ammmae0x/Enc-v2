@@ -1236,7 +1236,9 @@ async def test_stage3_cancelled_result_cleans_up_and_sigterm_preserves_both_acti
     out_a = tmp_path / "encode" / "a_out.mkv"
     dl_b = tmp_path / "downloads" / "b.mkv"
     out_b = tmp_path / "encode" / "b_out.mkv"
-    for fp in (dl_a, out_a, dl_b, out_b):
+    cover_a = tmp_path / "temp" / "poster_a.jpg"
+    cover_b = tmp_path / "temp" / "poster_b.jpg"
+    for fp in (dl_a, out_a, dl_b, out_b, cover_a, cover_b):
         fp.write_bytes(b"payload-bytes")
 
     a_started = asyncio.Event()
@@ -1255,6 +1257,7 @@ async def test_stage3_cancelled_result_cleans_up_and_sigterm_preserves_both_acti
         name="a.mkv",
         fname="a_out.mkv",
         out=str(out_a),
+        video_cover_override=str(cover_a),
         dl_to_clean=str(dl_a),
         quiet_mode=True,
     )
@@ -1267,6 +1270,7 @@ async def test_stage3_cancelled_result_cleans_up_and_sigterm_preserves_both_acti
         name="b.mkv",
         fname="b_out.mkv",
         out=str(out_b),
+        video_cover_override=str(cover_b),
         dl_to_clean=str(dl_b),
         quiet_mode=True,
     )
@@ -1280,6 +1284,7 @@ async def test_stage3_cancelled_result_cleans_up_and_sigterm_preserves_both_acti
         await upload_pipeline.enqueue(ctx_b)
         await upload_pipeline.shutdown(timeout=1.0, preserve_checkpoints=True)
 
+    assert not cover_a.exists() and not cover_b.exists()
     assert q_a in _bot.queue and q_b in _bot.queue
     assert out_a.exists() and dl_a.exists() and out_b.exists() and dl_b.exists()
     assert journal_utils.load_valid_checkpoint(q_a)["stage"] == "ENCODED"

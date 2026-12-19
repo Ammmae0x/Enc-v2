@@ -2,9 +2,10 @@ import hashlib
 import os
 from collections import OrderedDict
 from collections.abc import Iterable
+from contextlib import asynccontextmanager
 from typing import Any
 
-from bot import _LoopBoundLock, asyncio, conf, pyro, queue_lock
+from bot import LOGS, _LoopBoundLock, asyncio, batch_lock, conf, pyro, queue_lock
 from bot.config import _bot
 
 from .callback_protocol import extract_callback_identity, safe_callback_answer
@@ -41,6 +42,60 @@ def resolve_source_msg_id(msg_id: Any) -> int | None:
             val = int(raw)
             return val if val > 0 else None
     return None
+
+
+QUEUE_SAVE_ERROR = "Failed to persist queue changes. Queue unchanged."
+
+
+@asynccontextmanager
+async def report_cancelled_queue_save(notify):
+    """Place outside the queue locks so a slow Telegram reply cannot stall writers."""
+    try:
+        yield
+    except asyncio.CancelledError:
+        try:
+            await notify()
+        except Exception:
+            LOGS.warning("Could not report cancelled queue save", exc_info=True)
+        raise
+
+
+class QueueSnapshot:
+    """Rollback for locked mutations that replace, reorder or remove entries.
+
+    Copy the mappings, retaining live Telegram objects. Callers must replace
+    changed entries instead of editing nested values in place.
+    """
+
+    def __init__(self, *, batches=False, deleting=False):
+        self.queue = _bot.queue.copy()
+        self.meta = _bot.queue_meta.copy()
+        self.snapshots = [(_bot.queue, self.queue), (_bot.queue_meta, self.meta)]
+        if batches or deleting:
+            self.snapshots.append((_bot.batch_queue, _bot.batch_queue.copy()))
+        if deleting:
+            from bot.workers.auto import transcode
+
+            for mapping in (_bot.job_map_overrides, transcode._job_attempts):
+                self.snapshots.append((mapping, mapping.copy()))
+
+    def restore(self):
+        for mapping, previous in self.snapshots:
+            mapping.clear()
+            mapping.update(previous)
+        bump_queue_version()
+
+    async def persist(self, save):
+        try:
+            if await save() is not False:
+                return True
+        except asyncio.CancelledError:
+            self.restore()
+            raise
+        except Exception:
+            LOGS.exception("Queue persistence failed")
+        self.restore()
+        return False
 
 
 def bump_queue_version() -> int:
@@ -815,7 +870,7 @@ async def handle_queue_manage_callback(client, query):
     """Callback handler for `qm_*` Interactive Queue Manager inline buttons."""
     from bot.utils.batch_utils import clean_batch
     from bot.utils.bot_utils import encode_info as einfo
-    from bot.utils.db_utils import save2db
+    from bot.utils.db_utils import save2db, save2db_queue_and_batches
     from bot.utils.msg_utils import edit_message
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
@@ -902,7 +957,10 @@ async def handle_queue_manage_callback(client, query):
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
         return
 
-    if raw.startswith("qm_setp_"):
+    async def persistence_alert():
+        await safe_callback_answer(query, QUEUE_SAVE_ERROR, show_alert=True)
+
+    if raw.startswith(("qm_setp_", "qm_pset_")):
         parts = raw.split("_", 4)
         if len(parts) < 5:
             return await safe_callback_answer(query, "Invalid preset action.", show_alert=True)
@@ -910,12 +968,13 @@ async def handle_queue_manage_callback(client, query):
         page = int(parts[3]) if parts[3].isdigit() else 1
         chosen = parts[4]
         target_tok = None
-        async with queue_lock:
+        async with report_cancelled_queue_save(persistence_alert), queue_lock:
             items = list(_bot.queue.items())
             idx, key = resolve_qm_token(tok, items, active_id=getattr(einfo, "queue_id", None))
             if idx is None or key is None:
                 snap = items
             else:
+                before = QueueSnapshot()
                 meta = dict((_bot.queue_meta or {}).get(key) or {})
                 explicit = [
                     str(x).strip().lower()
@@ -936,6 +995,7 @@ async def handle_queue_manage_callback(client, query):
                 else:
                     _bot.queue_meta.pop(key, None)
                 bump_queue_version()
+                saved = await before.persist(save2db)
                 target_tok = register_qm_key(key)
                 snap = list(_bot.queue.items())
         if target_tok is None:
@@ -943,7 +1003,8 @@ async def handle_queue_manage_callback(client, query):
             await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
             await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
             return
-        await save2db()
+        if not saved:
+            return await persistence_alert()
         html, btns = render_queue_item_actions(target_tok, page, items=snap)
         await safe_callback_answer(query, toast)
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
@@ -958,7 +1019,7 @@ async def handle_queue_manage_callback(client, query):
         moved = False
         stale = False
         moved_idx = None
-        async with queue_lock:
+        async with report_cancelled_queue_save(persistence_alert), queue_lock:
             items = list(_bot.queue.items())
             active_id = getattr(einfo, "queue_id", None)
             idx, key = resolve_qm_token(tok, items, active_id=active_id)
@@ -968,11 +1029,13 @@ async def handle_queue_manage_callback(client, query):
             else:
                 dst, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
                 if dst is not None and dst < len(items) and idx != dst:
+                    before = QueueSnapshot()
                     item = items.pop(idx)
                     items.insert(dst, item)
                     _bot.queue.clear()
                     _bot.queue.update(items)
                     bump_queue_version()
+                    saved = await before.persist(save2db)
                     moved = True
                     moved_idx = idx
                 snap = list(_bot.queue.items())
@@ -982,9 +1045,10 @@ async def handle_queue_manage_callback(client, query):
             await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
             return
         if moved:
+            if not saved:
+                return await persistence_alert()
             if old_next_key is not None:
                 cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
-            await save2db()
             toast = f"Moved job #{moved_idx} to top!"
         else:
             toast = "Already at top or protected."
@@ -1001,42 +1065,28 @@ async def handle_queue_manage_callback(client, query):
         page = int(parts[3]) if parts[3].isdigit() else 1
         removed_key = None
         removed_idx = None
-        async with queue_lock:
+        async with report_cancelled_queue_save(persistence_alert), queue_lock, batch_lock:
             items = list(_bot.queue.items())
             active_id = getattr(einfo, "queue_id", None)
             idx, key = resolve_qm_token(tok, items, active_id=active_id)
             if idx is not None and key is not None:
+                from bot.workers.handlers.queue import _remove_job_metadata, remove_active_queue_uid
+
                 removed_key = key
                 removed_idx = idx
-                _bot.queue.pop(removed_key, None)
-                _bot.queue_meta.pop(removed_key, None)
-                _bot.job_map_overrides.pop(removed_key, None)
-                if isinstance(removed_key, tuple) and len(removed_key) == 2:
-                    _bot.job_map_overrides.pop(f"{removed_key[0]}:{removed_key[1]}", None)
-                bump_queue_version()
+                before = QueueSnapshot(deleting=True)
+                _bot.queue.pop(key)
+                _remove_job_metadata([key])
+                await clean_batch(key=key)
+                saved = await before.persist(save2db_queue_and_batches)
+                if saved:
+                    remove_active_queue_uid(key)
+                    bump_queue_version()
             snap = list(_bot.queue.items())
         if removed_key is not None:
-            try:
-                from bot.workers.handlers.queue import remove_active_queue_uid
-
-                remove_active_queue_uid(removed_key)
-            except Exception:
-                pass
+            if not saved:
+                return await persistence_alert()
             cancel_prefetch(target_qid=removed_key)
-            try:
-                await clean_batch(key=removed_key)
-            except Exception:
-                pass
-            try:
-                from bot.workers.auto import transcode as _tc
-
-                _tc._job_attempts.pop(removed_key, None)
-                if isinstance(removed_key, tuple) and len(removed_key) == 2:
-                    _tc._job_attempts.pop(f"{removed_key[0]}:{removed_key[1]}", None)
-            except Exception:
-                pass
-            await save2db()
-            await save2db("batches")
             toast = f"Removed job #{removed_idx} from queue."
         else:
             html, btns = render_queue_manager_page(page, items=snap)

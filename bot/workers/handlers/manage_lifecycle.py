@@ -180,29 +180,22 @@ def _persist_runtime_setting(key: str, value) -> None:
 
 async def _execute_clean_queue() -> str:
     from . import manage as facade
-    from bot import queue_lock
+    from bot import batch_lock, queue_lock
     from bot.utils.bot_utils import encode_info as einfo
     from bot.utils.queue_query import clear_queue_undo_snapshot
-    from bot.utils.queue_utils import bump_queue_version
+    from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version
     from bot.workers.auto import transcode
     from bot.workers.auto.pipeline import upload_pipeline
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
     from bot.workers.handlers.queue import sync_active_queue_uids
 
-    clear_queue_undo_snapshot()
-    async with queue_lock:
+    async with queue_lock, batch_lock:
+        before = QueueSnapshot(deleting=True)
         queue = facade.get_queue()
         protected_qids: set = set(upload_pipeline.in_flight_qids or ())
         active_id = getattr(einfo, "queue_id", None)
         if active_id is not None and active_id in queue:
             protected_qids.add(active_id)
-
-        if not protected_qids:
-            cancel_prefetch(force=True)
-        else:
-            for qid in list(queue.keys()):
-                if qid not in protected_qids:
-                    cancel_prefetch(target_qid=qid)
 
         removed_keys = [k for k in list(queue.keys()) if k not in protected_qids]
         count = len(removed_keys)
@@ -230,10 +223,17 @@ async def _execute_clean_queue() -> str:
         for ak in [k for k in list(transcode._job_attempts.keys()) if k not in protected_override_keys]:
             transcode._job_attempts.pop(ak, None)
 
+        if not await before.persist(facade.save2db_queue_and_batches):
+            return QUEUE_SAVE_ERROR
         sync_active_queue_uids()
+        clear_queue_undo_snapshot()
         bump_queue_version()
 
-    await facade.save2db_queue_and_batches()
+    if not protected_qids:
+        cancel_prefetch(force=True)
+    else:
+        for qid in removed_keys:
+            cancel_prefetch(target_qid=qid)
     if protected_qids:
         return (
             f"<b>🧹 Cleared pending queued items</b> (<code>{count}</code> removed, "
@@ -243,27 +243,29 @@ async def _execute_clean_queue() -> str:
 
 async def _execute_clean_all() -> str:
     from . import manage as facade
-    from bot import queue_lock
+    from bot import batch_lock, queue_lock
     from bot.utils.queue_query import clear_queue_undo_snapshot
-    from bot.utils.queue_utils import bump_queue_version
+    from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version
     from bot.workers.auto import transcode
     from bot.workers.auto.pipeline import upload_pipeline
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
     from bot.workers.handlers.queue import sync_active_queue_uids
 
-    await upload_pipeline.cancel_all(timeout=1.0)
-    cancel_prefetch(force=True)
-    clear_queue_undo_snapshot()
-    async with queue_lock:
+    async with queue_lock, batch_lock:
+        before = QueueSnapshot(deleting=True)
         q_count = len(facade.get_queue())
         facade.get_bqueue().clear()
         facade.get_queue().clear()
         facade._bot.queue_meta.clear()
         facade._bot.job_map_overrides.clear()
         transcode._job_attempts.clear()
+        if not await before.persist(facade.save2db_queue_and_batches):
+            return QUEUE_SAVE_ERROR
         sync_active_queue_uids()
+        clear_queue_undo_snapshot()
         bump_queue_version()
-    await facade.save2db_queue_and_batches()
+    await upload_pipeline.cancel_all(timeout=1.0)
+    cancel_prefetch(force=True)
     await facade.qclean()
     await facade.clean_all_aria2()
     try:

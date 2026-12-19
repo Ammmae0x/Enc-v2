@@ -54,6 +54,7 @@ async def test_p0_a1_pencode_with_unmocked_save2db_no_deadlock():
 
     def fake_save_lcl(db, snap, meta_snap=None):
         saved_calls.append((db, dict(snap)))
+        return True
 
     with patch("bot.workers.handlers.queue.user_is_allowed", return_value=True), \
          patch("bot.workers.handlers.queue.get_var", return_value=True), \
@@ -88,6 +89,7 @@ async def test_p0_a1_pencode_duplicate_does_not_persist_and_concurrent_safe():
 
     def fake_save_lcl(db, snap, meta_snap=None):
         saved_calls.append((db, dict(snap)))
+        return True
 
     with patch("bot.workers.handlers.queue.user_is_allowed", return_value=True), \
          patch("bot.workers.handlers.queue.get_var", return_value=True), \

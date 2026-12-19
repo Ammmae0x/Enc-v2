@@ -76,6 +76,18 @@ def _trust_forwarded_headers(request) -> bool:
     return False
 
 
+def _client_rate_limit_key(request) -> str:
+    if _trust_forwarded_headers(request):
+        for hop in request.headers.get("X-Forwarded-For", "").split(","):
+            if "%" in hop:  # Zone identifiers aren't client addresses.
+                continue
+            try:
+                return str(ipaddress.ip_address(hop.strip()))
+            except ValueError:
+                continue
+    return request.remote or "unknown"
+
+
 def _railway_public_host() -> str:
     raw = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip().lower()
     if not raw:
@@ -168,10 +180,15 @@ def create_app(token):
     @web.middleware
     async def security(request, handler):
         try:
+            # A bearer token must not bypass the WebView exception's path boundary.
+            if (request.path.startswith("/api/") or request.path == "/logout") and (
+                request.headers.get("Origin", "").strip().lower() == "null"
+            ):
+                raise web.HTTPForbidden()
             auth = request.headers.get("Authorization", "")
             has_bearer_hdr = auth.startswith("Bearer ")
             bearer = False
-            key = request.remote or "unknown"
+            key = _client_rate_limit_key(request)
             now = time.monotonic()
             if has_bearer_hdr:
                 if _is_rate_limited(bearer_attempts, key, now):
@@ -231,7 +248,7 @@ def create_app(token):
         return web.json_response({"status": "ok"})
 
     async def login(request):
-        key = request.remote or "unknown"
+        key = _client_rate_limit_key(request)
         now = time.monotonic()
         if _record_failure(attempts, key, now):
             raise web.HTTPTooManyRequests()

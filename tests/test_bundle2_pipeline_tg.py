@@ -713,7 +713,7 @@ async def test_f14_qfilter_excludes_in_flight_qids():
     assert "pending.mkv" in replies[0]
 
     # Bulk action also respects in_flight_qids via match_queue_items
-    with patch.object(queue_handler_mod, "save2db", AsyncMock()):
+    with patch.object(queue_handler_mod, "save2db_queue_and_batches", AsyncMock(return_value=True)):
         ok, _msg, count = await queue_handler_mod._execute_bulk_queue_action(
             action="del",
             expr=".mkv",

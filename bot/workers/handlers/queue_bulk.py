@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
+
+from bot import batch_lock
+from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, report_cancelled_queue_save
 
 
 def _natural_tokens(text: str) -> tuple:
@@ -145,7 +149,10 @@ async def sort_queue(event, args, client=None):
     top_preview: list[str] = []
     pending_count = 0
 
-    async with facade.queue_lock:
+    async with (
+        report_cancelled_queue_save(lambda: facade.reply_message(event, QUEUE_SAVE_ERROR, quote=True)),
+        facade.queue_lock,
+    ):
         queue = facade.get_queue()
         items = list(queue.items())
         if len(items) <= 2:
@@ -206,6 +213,7 @@ async def sort_queue(event, args, client=None):
             sorted_pending.extend(bucket)
 
         rebuilt = pinned + sorted_pending
+        before = QueueSnapshot()
         queue.clear()
         queue.update(rebuilt)
         facade.bump_queue_version()
@@ -216,12 +224,14 @@ async def sort_queue(event, args, client=None):
             f"{i}. {kv[1][0]}" for i, kv in enumerate(sorted_pending[:5], start=1)
         ]
 
+        saved = await before.persist(facade.save2db)
+    if not saved:
+        return await facade.reply_message(event, QUEUE_SAVE_ERROR, quote=True)
     if slot1_changed and old_next_key is not None:
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
         cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
 
-    await facade.save2db()
     order_lbl = "desc" if descending else "asc"
     summary = (
         f"<b>🔀 Sorted <code>{pending_count}</code> pending job(s)</b> "
@@ -257,7 +267,10 @@ async def move_queue(event, args, client=None):
     old_next_key = None
     moved_name = ""
 
-    async with facade.queue_lock:
+    async with (
+        report_cancelled_queue_save(lambda: facade.reply_message(event, QUEUE_SAVE_ERROR, quote=True)),
+        facade.queue_lock,
+    ):
         queue = facade.get_queue()
         if not queue:
             return await facade.reply_message(
@@ -311,6 +324,7 @@ async def move_queue(event, args, client=None):
         _, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
         moved_item = items.pop(src_idx)
         items.insert(dst_idx, moved_item)
+        before = QueueSnapshot()
         queue.clear()
         queue.update(items)
         facade.bump_queue_version()
@@ -318,12 +332,14 @@ async def move_queue(event, args, client=None):
         slot1_changed = old_next_key != new_next_key
         moved_name = moved_item[1][0]
 
+        saved = await before.persist(facade.save2db)
+    if not saved:
+        return await facade.reply_message(event, QUEUE_SAVE_ERROR, quote=True)
     if slot1_changed and old_next_key is not None:
         from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
         cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
 
-    await facade.save2db()
     return await facade.reply_message(
         event,
         f"<b>↕️ Moved job <code>#{src_idx} → #{dst_idx}</code></b>\n"
@@ -343,7 +359,6 @@ async def _execute_bulk_queue_action(
 ) -> tuple[bool, str, int]:
     """Execute an atomic bulk queue mutation under `queue_lock` with 1-step 10m undo + single DB write."""
     from bot.utils.queue_query import match_queue_items, save_queue_undo_snapshot
-    from bot.workers.auto import transcode
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
 
     from . import queue as facade
@@ -419,7 +434,7 @@ async def _execute_bulk_queue_action(
     slot1_changed = False
     affected = 0
 
-    async with facade.queue_lock:
+    async with facade.queue_lock, (batch_lock if act == "del" else nullcontext()):
         queue = facade.get_queue()
         if not queue:
             return False, "<b>ℹ️ Queue is empty.</b>", 0
@@ -473,11 +488,11 @@ async def _execute_bulk_queue_action(
                 0,
             )
 
-        # Save 1-slot 10-minute undo snapshot BEFORE mutating
+        # Publish undo only for a committed mutation.
         label_str = (
             f"/qbulk {act}" + (f" {action_arg}" if action_arg else "") + f" {expr}"
         )
-        save_queue_undo_snapshot(queue, meta_map, label_str)
+        before = QueueSnapshot(deleting=act == "del")
 
         from bot.utils.queue_utils import get_first_pending_slot
 
@@ -514,23 +529,11 @@ async def _execute_bulk_queue_action(
             queue.clear()
             queue.update(rebuilt)
         elif act == "del":
-            for k in matched_keys:
+            deleted_keys = list(matched_keys)
+            facade._remove_job_metadata(deleted_keys)
+            for k in deleted_keys:
                 queue.pop(k, None)
-                popped_m = meta_map.pop(k, None)
-                facade.remove_active_queue_uid(
-                    k,
-                    popped_m.get("file_unique_id")
-                    if isinstance(popped_m, dict)
-                    else None,
-                )
-                facade._bot.job_map_overrides.pop(k, None)
-                transcode._job_attempts.pop(k, None)
-                if isinstance(k, tuple) and len(k) == 2:
-                    facade._bot.job_map_overrides.pop(f"{k[0]}:{k[1]}", None)
-                    facade._bot.job_map_overrides.pop(str(k), None)
-                    transcode._job_attempts.pop(f"{k[0]}:{k[1]}", None)
-                    transcode._job_attempts.pop(str(k), None)
-                deleted_keys.append(k)
+                await facade.clean_batch(key=k)
         elif act == "preset":
             for k in matched_keys:
                 m = dict(meta_map.get(k) or {})
@@ -573,19 +576,15 @@ async def _execute_bulk_queue_action(
         slot1_changed = old_next_key != new_next_key
         facade.bump_queue_version()
 
-    # Post-lock cleanup & single persisted DB write
-    if deleted_keys:
-        for k in deleted_keys:
-            cancel_prefetch(target_qid=k)
-            try:
-                await facade.clean_batch(key=k)
-            except Exception:
-                pass
-        await facade.save2db_queue_and_batches()
-    else:
-        if slot1_changed and old_next_key is not None:
-            cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
-        await facade.save2db()
+        save = facade.save2db_queue_and_batches if deleted_keys else facade.save2db
+        if not await before.persist(save):
+            return False, QUEUE_SAVE_ERROR, 0
+        save_queue_undo_snapshot(before.queue, before.meta, label_str)
+        if deleted_keys:
+            facade._finish_removals(deleted_keys)
+
+    if not deleted_keys and slot1_changed and old_next_key is not None:
+        cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
 
     verb_map = {
         "top": f"⬆️ Promoted <code>{affected}</code> job(s) to top of queue",
@@ -657,9 +656,10 @@ async def qbulk_cmd(event, args, client=None):
             parse_mode="html",
         )
 
-    _, html, _ = await facade._execute_bulk_queue_action(
-        act, expr, action_arg=action_arg, actor_id=user
-    )
+    async with report_cancelled_queue_save(lambda: facade.reply_message(event, QUEUE_SAVE_ERROR, quote=True)):
+        _, html, _ = await facade._execute_bulk_queue_action(
+            act, expr, action_arg=action_arg, actor_id=user
+        )
     return await facade.reply_message(event, html, quote=True, parse_mode="html")
 
 
@@ -667,6 +667,7 @@ async def qundo_cmd(event, args, client=None):
     """Revert the last `/qbulk` (or `/qfilter` bulk) mutation within 10 minutes (`/qundo`)."""
     from bot.utils.queue_query import (
         get_completed_qids_since_snapshot,
+        peek_queue_undo_snapshot,
         pop_queue_undo_snapshot,
     )
     from bot.workers.downloaders.dl_helpers import cancel_prefetch
@@ -684,18 +685,21 @@ async def qundo_cmd(event, args, client=None):
             parse_mode="html",
         )
 
-    snap = pop_queue_undo_snapshot(max_age_s=600.0)
-    if not snap:
-        return await facade.reply_message(
-            event,
-            "<b>ℹ️ Nothing to undo</b> (no recent bulk queue change within the last 10 minutes).",
-            quote=True,
-            parse_mode="html",
-        )
+    async with (
+        report_cancelled_queue_save(lambda: facade.reply_message(event, QUEUE_SAVE_ERROR, quote=True)),
+        facade.queue_lock,
+    ):
+        snap = peek_queue_undo_snapshot(max_age_s=600.0)
+        if not snap:
+            return await facade.reply_message(
+                event,
+                "<b>ℹ️ Nothing to undo</b> (no recent bulk queue change within the last 10 minutes).",
+                quote=True,
+                parse_mode="html",
+            )
 
-    old_next_key = None
-    restored_count = 0
-    async with facade.queue_lock:
+        old_next_key = None
+        restored_count = 0
         queue = facade.get_queue()
         cur_items = list(queue.items())
         from bot.utils.queue_utils import get_first_pending_slot
@@ -737,6 +741,7 @@ async def qundo_cmd(event, args, client=None):
         ]
         new_since_keys = {k for k, _ in new_since_snap}
         rebuilt = pinned + snap_pending + new_since_snap
+        before = QueueSnapshot()
         queue.clear()
         queue.update(rebuilt)
 
@@ -756,13 +761,17 @@ async def qundo_cmd(event, args, client=None):
                 cur_meta[k] = facade.copy.deepcopy(m)
         cur_meta.update(preserved_meta)
 
-        facade.sync_active_queue_uids()
-        facade.bump_queue_version()
-        restored_count = len(queue)
+        saved = await before.persist(facade.save2db)
+        if saved:
+            pop_queue_undo_snapshot()
+            facade.sync_active_queue_uids()
+            facade.bump_queue_version()
+            restored_count = len(queue)
 
+    if not saved:
+        return await facade.reply_message(event, QUEUE_SAVE_ERROR, quote=True)
     if old_next_key is not None:
         cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
-    await facade.save2db()
 
     label = str(snap.get("label") or "bulk operation")
     return await facade.reply_message(

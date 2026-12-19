@@ -536,7 +536,8 @@ async def test_compare_vmaf_threads_src_uri_persistence_and_vmaf_cache(tmp_path)
         enc_file = tmp_path / "ep01_enc.mkv"
         enc_file.write_bytes(b"enc")
 
-        with patch("bot.workers.handlers.media_tools._resolve_pyro_message", new=AsyncMock(return_value=pyro_rep)), \
+        with patch.object(asyncio.get_running_loop(), "getaddrinfo", AsyncMock(return_value=[(2, 1, 6, "", ("93.184.216.34", 443))])), \
+             patch("bot.workers.handlers.media_tools._resolve_pyro_message", new=AsyncMock(return_value=pyro_rep)), \
              patch("bot.workers.handlers.media_tools._download_compare_media", new=AsyncMock(return_value=(str(enc_file), "ep01_enc.mkv", None))), \
              patch("bot.workers.handlers.media_tools.reply_message", new=AsyncMock(return_value=MagicMock(edit=AsyncMock()))) as rep_mock, \
              patch("bot.workers.handlers.media_tools.edit_message", new=AsyncMock()), \

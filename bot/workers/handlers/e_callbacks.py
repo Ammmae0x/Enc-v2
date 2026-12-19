@@ -967,7 +967,7 @@ async def retry_job(user, chat, mid, data):
 
     from bot import queue_lock
     from bot.utils.db_utils import save2db
-    from bot.utils.queue_utils import bump_queue_version, get_protected_qids
+    from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version, get_protected_qids
     from bot.workers.auto.transcode import persist_failed_jobs
     from bot.workers.handlers.queue import (
         _insert_queue_item_with_priority,
@@ -1005,15 +1005,16 @@ async def retry_job(user, chat, mid, data):
             meta["preset"] = "hevc720_railway"
         else:
             return stale
+        before = QueueSnapshot()
         _bot.queue_meta[qid] = meta
         _insert_queue_item_with_priority(queue, qid, copy.deepcopy(entry), meta.get("priority", 1), _bot.queue_meta)
-        _bot.failed_jobs.remove(item)
-        _retry_tokens.pop(token)
+        if not await before.persist(save2db):
+            return QUEUE_SAVE_ERROR
+        _bot.failed_jobs[:] = [failed for failed in _bot.failed_jobs if failed is not item]
+        _retry_tokens.pop(token, None)
         sync_active_queue_uids()
         bump_queue_version()
-    if await save2db() is False:
-        return "Retry queued in memory. Queue save failed."
-    persist_failed_jobs()
+        persist_failed_jobs()
     return "Retry queued."
 
 

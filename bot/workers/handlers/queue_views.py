@@ -454,12 +454,14 @@ async def saved_queue_view_callback(client, query):
                 query, "View expired. Open it again.", show_alert=True
             )
         resolve_qfilter_token(value, consume=True)
-        _, _, applied = await facade._execute_bulk_queue_action(
+        ok, result, applied = await facade._execute_bulk_queue_action(
             action,
             info["expr"],
             actor_id=user,
             reviewed_ids=info["ids"],
         )
+        if not ok:
+            return await facade.safe_callback_answer(query, result, show_alert=True)
         html = f"Applied to {applied} · Skipped or gone {len(info['ids']) - applied}"
     else:
         return await facade.safe_callback_answer(

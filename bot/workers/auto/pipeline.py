@@ -22,10 +22,11 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from os.path import split as path_split
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from bot import LOGS, queue_lock
+from bot import LOGS, batch_lock, queue_lock
 from bot.config import _bot, conf
 from bot.utils.bot_utils import enc_canceller as e_cancel
 from bot.utils.bot_utils import (
@@ -298,6 +299,18 @@ def isolate_thumb_for_upload(src_thumb: str | None) -> str | None:
         return None
 
 
+def cleanup_video_cover(cover: str | None) -> None:
+    """Only remove regular temporary covers owned by the upload pipeline."""
+    if not cover:
+        return
+    try:
+        path = Path(cover)
+        if not path.is_symlink() and path.resolve().is_relative_to(Path("temp").resolve()) and path.is_file():
+            path.unlink(missing_ok=True)
+    except (OSError, RuntimeError, ValueError) as exc:
+        LOGS.warning(f"[pipeline] Could not clean video cover: {exc}")
+
+
 class UploadPipelineManager:
     """Bounded `asyncio.Queue(maxsize=1)` Stage 3 upload/post-media background manager."""
 
@@ -442,6 +455,7 @@ class UploadPipelineManager:
         if self._shutting_down or getattr(_bot, "shutting_down", False):
             if self._preserve_checkpoints_on_cancel:
                 self._ensure_checkpoint_preserved(ctx)
+            cleanup_video_cover(ctx.video_cover_override)
             raise PipelineShuttingDownError("UploadPipelineManager is shutting down; refusing new enqueue.")
         self._ensure_loop()
         self._ensure_worker_started()
@@ -468,6 +482,7 @@ class UploadPipelineManager:
                 )
             self._queued_ctxs.append(ctx)
         except BaseException:
+            cleanup_video_cover(ctx.video_cover_override)
             still_present = (
                 (self._active_ctx is not None and self._active_ctx.queue_id == ctx.queue_id)
                 or any(item.queue_id == ctx.queue_id for item in self._queued_ctxs)
@@ -601,6 +616,7 @@ class UploadPipelineManager:
             for ctx in unfinished:
                 self._ensure_checkpoint_preserved(ctx)
         for ctx in unfinished:
+            cleanup_video_cover(ctx.video_cover_override)
             if ctx.thumb_path:
                 s_remove(ctx.thumb_path)
 
@@ -666,7 +682,10 @@ class UploadPipelineManager:
                 self._active_ctx = ctx
                 try:
                     if self._custom_processor is not None:
-                        await self._custom_processor(ctx)
+                        try:
+                            await self._custom_processor(ctx)
+                        finally:
+                            cleanup_video_cover(ctx.video_cover_override)
                     else:
                         await self._process_job(ctx)
                 except asyncio.CancelledError:
@@ -765,24 +784,19 @@ class UploadPipelineManager:
         async def retire_job() -> bool:
             nonlocal retirement_pending
             retirement_pending = True
-            async with queue_lock:
-                _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
-            _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
-            try:
-                both_saved = await _tc.save2db_queue_and_batches()
-            except Exception:
-                LOGS.critical(
-                    "[pipeline] Queue retirement failed for %s. Retaining checkpoint and artifacts.",
-                    ctx.queue_id,
-                    exc_info=True,
-                )
-                return False
-            if both_saved is False:
-                LOGS.critical(
-                    "[pipeline] Queue retirement incomplete for %s. Retaining checkpoint and artifacts.",
-                    ctx.queue_id,
-                )
-                return False
+            from bot.utils.queue_utils import QueueSnapshot
+
+            async with queue_lock, batch_lock:
+                before = QueueSnapshot(deleting=True)
+                _tc.skip(ctx.queue_id, force=True, touch_ejob=False, defer_completion=True)
+                _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
+                if not await before.persist(_tc.save2db_queue_and_batches):
+                    LOGS.critical(
+                        "[pipeline] Queue retirement incomplete for %s. Retaining checkpoint and artifacts.",
+                        ctx.queue_id,
+                    )
+                    return False
+                _tc._finish_skip(ctx.queue_id)
             retirement_pending = False
             return True
 
@@ -1693,6 +1707,7 @@ class UploadPipelineManager:
                 await retire_job()
 
         finally:
+            cleanup_video_cover(ctx.video_cover_override)
             if forward_task is not None:
                 if not forward_task.done():
                     try:

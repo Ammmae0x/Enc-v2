@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from typing import Any
+
+from bot import batch_lock
+from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, report_cancelled_queue_save
 
 
 def sync_active_queue_uids() -> dict[str, Any]:
@@ -848,7 +852,10 @@ async def enleech(event, args: str, client, direct=False):
                         await facade.asyncio.sleep(5)
                         continue
                     already_in_queue = False
-                    async with facade.queue_lock:
+                    async with (
+                        report_cancelled_queue_save(lambda: event2.reply(QUEUE_SAVE_ERROR)),
+                        facade.queue_lock,
+                    ):
                         for item in queue.values():
                             if file.name in item:
                                 already_in_queue = True
@@ -893,6 +900,7 @@ async def enleech(event, args: str, client, direct=False):
                                 tonemap_flag=tonemap_flag,
                                 autocrop_flag=autocrop_flag,
                             )
+                            before = QueueSnapshot()
                             facade._attach_queue_meta(
                                 _l_qid,
                                 size_bytes=_l_sz,
@@ -919,13 +927,15 @@ async def enleech(event, args: str, client, direct=False):
                                 _eff_pri,
                                 facade._bot.queue_meta,
                             )
+                            saved = await before.persist(facade.save2db)
                     if already_in_queue:
                         await event2.reply(
                             "**THIS LINK HAS ALREADY BEEN ADDED TO QUEUE**",
                         )
                         await facade.asyncio.sleep(5)
                         continue
-                    await facade.save2db()
+                    if not saved:
+                        return await event2.reply(QUEUE_SAVE_ERROR)
 
                     msg = await event2.reply(
                         f"**Link added to queue ⏰, POS:** `{l_pos}`\n`Please Wait , Encode will start soon`",
@@ -953,7 +963,10 @@ async def enleech(event, args: str, client, direct=False):
         if not facade.is_video_file(file.name):
             return await event.reply(no_dl_spt_msg)
         already_in_queue = False
-        async with facade.queue_lock:
+        async with (
+            report_cancelled_queue_save(lambda: event.reply(QUEUE_SAVE_ERROR)),
+            facade.queue_lock,
+        ):
             for item in queue.values():
                 if file.name in item:
                     already_in_queue = True
@@ -994,6 +1007,7 @@ async def enleech(event, args: str, client, direct=False):
                     tonemap_flag=tonemap_flag,
                     autocrop_flag=autocrop_flag,
                 )
+                before = QueueSnapshot()
                 facade._attach_queue_meta(
                     _l_qid,
                     size_bytes=_l_sz,
@@ -1016,9 +1030,11 @@ async def enleech(event, args: str, client, direct=False):
                 l_pos = facade._insert_queue_item_with_priority(
                     queue, _l_qid, _l_entry, _eff_pri, facade._bot.queue_meta
                 )
+                saved = await before.persist(facade.save2db)
         if already_in_queue:
             return await event.reply("**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**")
-        await facade.save2db()
+        if not saved:
+            return await event.reply(QUEUE_SAVE_ERROR)
         if len(queue) > 1 or facade.bot_is_paused():
             msg = await event.reply(
                 f"**Torrent added To Queue ⏰, POS:** `{l_pos}`\n`Please Wait , Encode will start soon`"
@@ -1251,8 +1267,9 @@ async def enleech2(event, args: str, client, direct=False):
                         )
                         await facade.asyncio.sleep(5)
                         continue
+                    batch_entry = None
                     if file.count > 1 and (flag.b and flag.y):
-                        result = await facade.batch_preview(
+                        batch_entry = await facade.batch_preview(
                             event2,
                             file,
                             chat_id,
@@ -1261,14 +1278,19 @@ async def enleech2(event, args: str, client, direct=False):
                             cust_fil or facade.get_f(),
                             user=user_id,
                             select_all=flag.y,
+                            defer_save=True,
                         )
-                        if not result:
+                        if not batch_entry:
                             await event2.reply(
                                 "'-b': `Not added to queue due to unknown error!`"
                             )
                             await facade.asyncio.sleep(5)
                             continue
-                    async with facade.queue_lock:
+                    async with (
+                        report_cancelled_queue_save(lambda: event2.reply(QUEUE_SAVE_ERROR)),
+                        facade.queue_lock,
+                        (batch_lock if batch_entry else nullcontext()),
+                    ):
                         if pause_token is None:
                             pause_token = facade.acquire_pause_lease(facade.dl_pause)
                         _ql_qid = (chat_id, event2.id)
@@ -1305,6 +1327,7 @@ async def enleech2(event, args: str, client, direct=False):
                             tonemap_flag=tonemap_flag,
                             autocrop_flag=autocrop_flag,
                         )
+                        before = QueueSnapshot(batches=bool(batch_entry))
                         facade._attach_queue_meta(
                             _ql_qid,
                             preset=_eff_pre,
@@ -1326,7 +1349,12 @@ async def enleech2(event, args: str, client, direct=False):
                         ql_pos = facade._insert_queue_item_with_priority(
                             queue, _ql_qid, _ql_entry, _eff_pri, facade._bot.queue_meta
                         )
-                    await facade.save2db()
+                        if batch_entry:
+                            facade._bot.batch_queue[_ql_qid] = batch_entry
+                        save = facade.save2db_queue_and_batches if batch_entry else facade.save2db
+                        saved = await before.persist(save)
+                    if not saved:
+                        return await event2.reply(QUEUE_SAVE_ERROR)
 
                     msg = await event2.reply(
                         f"**Link added to queue ⏰, POS:** `{ql_pos}`\n`Please Wait , Encode will start soon`",
@@ -1377,8 +1405,9 @@ async def enleech2(event, args: str, client, direct=False):
                     break
         if already_in_queue:
             return await event.reply("**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**")
+        batch_entry = None
         if file.count > 1 and (flag and flag.b):
-            result = await facade.batch_preview(
+            batch_entry = await facade.batch_preview(
                 event,
                 file,
                 chat_id,
@@ -1387,10 +1416,15 @@ async def enleech2(event, args: str, client, direct=False):
                 cust_fil or facade.get_f(),
                 user=user_id,
                 select_all=flag.y,
+                defer_save=True,
             )
-            if not result:
+            if not batch_entry:
                 return await or_event.delete()
-        async with facade.queue_lock:
+        async with (
+            report_cancelled_queue_save(lambda: event.reply(QUEUE_SAVE_ERROR)),
+            facade.queue_lock,
+            (batch_lock if batch_entry else nullcontext()),
+        ):
             _ql_qid = (chat_id, event.id)
             _ql_entry = [
                 file.name,
@@ -1425,6 +1459,7 @@ async def enleech2(event, args: str, client, direct=False):
                 tonemap_flag=tonemap_flag,
                 autocrop_flag=autocrop_flag,
             )
+            before = QueueSnapshot(batches=bool(batch_entry))
             facade._attach_queue_meta(
                 _ql_qid,
                 preset=_eff_pre,
@@ -1446,7 +1481,12 @@ async def enleech2(event, args: str, client, direct=False):
             ql_pos = facade._insert_queue_item_with_priority(
                 queue, _ql_qid, _ql_entry, _eff_pri, facade._bot.queue_meta
             )
-        await facade.save2db()
+            if batch_entry:
+                facade._bot.batch_queue[_ql_qid] = batch_entry
+            save = facade.save2db_queue_and_batches if batch_entry else facade.save2db
+            saved = await before.persist(save)
+        if not saved:
+            return await event.reply(QUEUE_SAVE_ERROR)
         if len(queue) > 1 or facade.bot_is_paused():
             msg = await event.reply(
                 f"**Torrent added To Queue ⏰, POS:** `{ql_pos}`\n`Please Wait , Encode will start soon`"
@@ -1733,7 +1773,10 @@ async def pencode(
             if getattr(flag, "wm", False):
                 wm_flag = True
 
-        async with facade.queue_lock:
+        async with (
+            report_cancelled_queue_save(lambda: facade.reply_message(message, QUEUE_SAVE_ERROR, quote=True)),
+            facade.queue_lock,
+        ):
             queue = facade.get_queue()
             meta_map = getattr(facade._bot, "queue_meta", None)
             if not isinstance(meta_map, dict):
@@ -1945,6 +1988,7 @@ async def pencode(
                     tonemap_flag=tonemap_flag,
                     autocrop_flag=autocrop_flag,
                 )
+                before = QueueSnapshot()
                 facade._attach_queue_meta(
                     qid,
                     size_bytes=int(sz_val or 0),
@@ -1977,11 +2021,13 @@ async def pencode(
                 queue_pos = facade._insert_queue_item_with_priority(
                     queue, qid, entry_val, priority_val, facade._bot.queue_meta
                 )
-                if file_uid and file_uid not in facade._active_queue_uids:
+                saved = await before.persist(facade.save2db)
+                if saved and file_uid and file_uid not in facade._active_queue_uids:
                     facade._active_queue_uids[file_uid] = qid
 
-        if not is_duplicate:
-            await facade.save2db()
+        if not is_duplicate and not saved:
+            await facade.reply_message(message, QUEUE_SAVE_ERROR, quote=True)
+            return False
 
         if is_duplicate:
             if dup_card_html:

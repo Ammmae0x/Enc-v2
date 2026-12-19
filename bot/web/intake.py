@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import copy
 import ipaddress
 import posixpath
 import secrets
@@ -258,44 +257,6 @@ def _rollback_enqueued_job_locked(qid: tuple[int, str]) -> None:
         bump_queue_version()
 
 
-async def _persist_rss_locked_or_rollback(
-    rss_snapshot_copy: dict[str, Any],
-    *,
-    title: str,
-    previous: dict[str, Any] | None,
-) -> None:
-    def _restore() -> None:
-        if previous is None:
-            _bot.rss_dict.pop(title, None)
-        else:
-            _bot.rss_dict[title] = previous
-
-    try:
-        res = await db_utils.save2db2(rss_snapshot_copy, "rss")
-    except asyncio.CancelledError:
-        _restore()
-        raise
-    except Exception as exc:
-        _restore()
-        raise web.HTTPServiceUnavailable() from exc
-
-    if res is False:
-        _restore()
-        raise web.HTTPServiceUnavailable()
-
-
-async def _persist_rss_or_rollback(
-    rss_snapshot_copy: dict[str, Any],
-    *,
-    title: str,
-    previous: dict[str, Any] | None,
-) -> None:
-    async with rss_dict_lock:
-        await _persist_rss_locked_or_rollback(
-            rss_snapshot_copy, title=title, previous=previous
-        )
-
-
 async def enqueue_direct_url(
     data: dict[str, Any],
     *,
@@ -515,11 +476,8 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
         async with rss_dict_lock:
             if title in _bot.rss_dict:
                 raise APIError(f"RSS feed {title!r} already exists", 409)
-            _bot.rss_dict[title] = entry
-            rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
-            await _persist_rss_locked_or_rollback(
-                rss_snapshot_copy, title=title, previous=None
-            )
+            if not await rss_utils.persist_rss_locked(title, entry, db_utils.save2db2):
+                raise web.HTTPServiceUnavailable()
         if not paused:
             _resume_rss_scheduler()
         return {"ok": True, "title": title, "feed": _serialize_rss_feed(title, entry)}
@@ -534,12 +492,8 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
         async with rss_dict_lock:
             if title not in _bot.rss_dict:
                 raise APIError(f"RSS feed {title!r} not found", 404)
-            prev_entry = copy.deepcopy(_bot.rss_dict[title])
-            _bot.rss_dict.pop(title, None)
-            rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
-            await _persist_rss_locked_or_rollback(
-                rss_snapshot_copy, title=title, previous=prev_entry
-            )
+            if not await rss_utils.persist_rss_locked(title, None, db_utils.save2db2):
+                raise web.HTTPServiceUnavailable()
         return {"ok": True, "title": title}
 
     if action == "toggle":
@@ -554,17 +508,13 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             feed = _bot.rss_dict.get(title)
             if feed is None:
                 raise APIError(f"RSS feed {title!r} not found", 404)
-            prev_entry = copy.deepcopy(feed)
             new_paused = (
                 explicit_paused
                 if explicit_paused is not None
                 else not bool(feed.get("paused", False))
             )
-            feed["paused"] = new_paused
-            rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
-            await _persist_rss_locked_or_rollback(
-                rss_snapshot_copy, title=title, previous=prev_entry
-            )
+            if not await rss_utils.persist_rss_locked(title, dict(feed, paused=new_paused), db_utils.save2db2):
+                raise web.HTTPServiceUnavailable()
         if not new_paused:
             _resume_rss_scheduler()
         return {"ok": True, "title": title, "paused": new_paused}

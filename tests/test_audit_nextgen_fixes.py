@@ -166,6 +166,7 @@ async def test_a2_pipeline_records_src_uri_and_compare_validates_msgs(monkeypatc
             enc_name="ep02_enc.mkv",
         )
         enc_msg = SimpleNamespace(id=901, video=SimpleNamespace(file_name="ep02_enc.mkv"), document=None)
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", AsyncMock(return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]))
         src_link_msg = SimpleNamespace(id=501, video=None, document=None, text="/l https://example.com/ep02.mkv")
 
         async def _resolve_map(_cli, _cid, mid):

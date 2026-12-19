@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import os
@@ -11,7 +12,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-from bot import LOGS, queue_lock
+from bot import LOGS, batch_lock, queue_lock
 from bot.config import _bot
 from bot.utils.bot_utils import atomic_write_text, get_queue
 from bot.utils.bot_utils import encode_info as einfo
@@ -818,7 +819,7 @@ async def restore_backup_payload(
     preserved_active = False
     preserved_in_flight = 0
 
-    async with queue_lock:
+    async with queue_lock, batch_lock:
         in_flight_qids: set[Any] = set()
         try:
             from bot.workers.auto.pipeline import upload_pipeline
@@ -1055,6 +1056,9 @@ async def restore_backup_payload(
                     if batches_modified
                     else await save2db()
                 )
+            except asyncio.CancelledError:
+                _rollback_queue_state_locked()
+                raise
             except Exception as exc:
                 _rollback_queue_state_locked()
                 label = "queue and batch queue" if batches_modified else "queue"

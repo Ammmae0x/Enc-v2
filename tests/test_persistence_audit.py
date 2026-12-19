@@ -1,0 +1,386 @@
+"""Queue and RSS mutations must publish only after the durable write succeeds."""
+
+import asyncio
+import copy
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from bot import batch_lock, queue_lock, rss_dict_lock
+from bot.config import _bot
+from bot.utils import backup_utils, db_utils, queue_query, queue_utils
+from bot.workers.auto import pipeline, transcode
+from bot.workers.downloaders import dl_helpers
+from bot.workers.handlers import e_callbacks, manage, media_tools, queue
+
+OWNER = 123456789
+QID = (1, 3)
+
+
+def entry(i):
+    return [f"ep{i}.mkv", (OWNER, None), ("", "", ("tg", "None"), None, (False, None))]
+
+
+@pytest.fixture(params=["false", "error", "cancel"])
+def failure(request):
+    return request.param
+
+
+def failed_save(monkeypatch, module, name, failure, *, batches=False, rss=False, queued=True):
+    locks = []
+
+    async def save(*args, **kwargs):
+        locks.append(
+            (
+                queue_lock.owned_by_current_task(),
+                batch_lock.owned_by_current_task(),
+                rss_dict_lock.owned_by_current_task(),
+            )
+        )
+        if failure == "cancel":
+            raise asyncio.CancelledError
+        if failure == "error":
+            raise OSError("disk full")
+        return False
+
+    monkeypatch.setattr(module, name, save)
+
+    def verify():
+        assert locks == [(queued and not rss, batches, rss)]
+
+    return verify
+
+
+async def attempt(coro, failure):
+    async with asyncio.timeout(4):
+        if failure == "cancel":
+            with pytest.raises(asyncio.CancelledError):
+                await coro
+        else:
+            return await coro
+
+
+@pytest.fixture
+def jobs(monkeypatch):
+    for i in range(1, 4):
+        _bot.queue[1, i] = entry(i)
+    _bot.queue_meta[QID] = {"file_unique_id": "abc", "preset": "old"}
+    _bot.batch_queue[QID] = ["torrent", {0: 1}]
+    _bot.job_map_overrides["1:3"] = "override"
+    monkeypatch.setattr(transcode, "_job_attempts", {QID: 1, str(QID): 1})
+    monkeypatch.setattr(queue, "_active_queue_uids", {"abc": QID})
+    monkeypatch.setattr(queue.einfo, "queue_id", (1, 1))
+    monkeypatch.setattr(dl_helpers, "cancel_prefetch", Mock())
+    monkeypatch.setattr(queue, "reply_message", AsyncMock())
+    maps = [
+        _bot.queue,
+        _bot.queue_meta,
+        _bot.batch_queue,
+        _bot.job_map_overrides,
+        transcode._job_attempts,
+        queue._active_queue_uids,
+    ]
+    original = copy.deepcopy(maps)
+
+    def verify():
+        assert list(_bot.queue) == list(original[0])
+        assert maps == original
+        dl_helpers.cancel_prefetch.assert_not_called()
+
+    return verify
+
+
+@pytest.mark.parametrize("action", ["setp", "pset", "top", "del"])
+async def test_manager_rollback(monkeypatch, jobs, failure, action):
+    deleting = action == "del"
+    verify = failed_save(
+        monkeypatch,
+        db_utils,
+        "save2db_queue_and_batches" if deleting else "save2db",
+        failure,
+        batches=deleting,
+    )
+    monkeypatch.setattr(queue_utils, "safe_callback_answer", AsyncMock())
+    token = queue_utils.register_qm_key(QID)
+    query = NS(sender_id=OWNER, chat_id=1, message_id=5, data=f"qm_{action}_{token}_1_new".encode())
+    await attempt(queue_utils.handle_queue_manage_callback(None, query), failure)
+    verify()
+    jobs()
+    alert = queue_utils.safe_callback_answer.await_args
+    assert alert.kwargs["show_alert"] and "persist" in alert.args[1]
+
+
+@pytest.mark.parametrize("text", ["2", "1-2", "all -y"])
+async def test_clear_lock_order(monkeypatch, jobs, failure, text):
+    verify = failed_save(monkeypatch, queue, "save2db_queue_and_batches", failure, batches=True)
+    acquire = batch_lock.acquire
+    order = []
+
+    async def traced(lock):
+        if lock is batch_lock:
+            order.append(queue_lock.owned_by_current_task())
+            return await acquire()
+        return await original(lock)
+
+    original = type(batch_lock).acquire
+    monkeypatch.setattr(type(batch_lock), "acquire", traced)
+    event = NS(sender_id=OWNER, reply=AsyncMock())
+    await attempt(queue.clearqueue(event, text, None), failure)
+    assert order and all(order)
+    verify()
+    jobs()
+
+
+async def test_backup_cancel(monkeypatch):
+    _bot.queue[QID] = entry(3)
+    payload = backup_utils.build_backup_payload(queue={(1, 4): entry(4)}, queue_meta={})
+    verify = failed_save(monkeypatch, db_utils, "save2db", "cancel", batches=True)
+    await attempt(backup_utils.restore_backup_payload(payload), "cancel")
+    verify()
+    assert _bot.queue == {QID: entry(3)}
+    assert not _bot.queue_meta and not _bot.batch_queue
+
+
+@pytest.mark.parametrize("action", ["del", "top", "pri"])
+async def test_bulk_rollback(monkeypatch, jobs, failure, action):
+    deleting = action == "del"
+    verify = failed_save(
+        monkeypatch,
+        queue,
+        "save2db_queue_and_batches" if deleting else "save2db",
+        failure,
+        batches=deleting,
+    )
+    undo = queue_query.save_queue_undo_snapshot({}, {}, "prior")
+    result = await attempt(
+        queue._execute_bulk_queue_action(action, "ep3", action_arg="high", actor_id=OWNER), failure
+    )
+    verify()
+    jobs()
+    assert queue_query.peek_queue_undo_snapshot() is undo
+    if failure != "cancel":
+        ok, msg, count = result
+        assert not ok and not count and "persist" in msg
+
+
+@pytest.mark.parametrize(
+    "handler,args",
+    [
+        (queue.sort_queue, "name desc"),
+        (queue.move_queue, "2 1"),
+        (queue.promote_queue, "2"),
+        (queue.edit_queue, "2 -d changed.mkv"),
+        (queue.qundo_cmd, ""),
+    ],
+)
+async def test_queue_edits_rollback(monkeypatch, jobs, handler, args):
+    undo = queue_query.save_queue_undo_snapshot({(1, 4): entry(4)}, {}, "prior")
+    verify = failed_save(monkeypatch, queue, "save2db", "false")
+    event = NS(sender_id=OWNER, reply=AsyncMock())
+    await handler(event, args, None)
+    verify()
+    jobs()
+    assert queue_query.peek_queue_undo_snapshot() is undo
+    assert "persist" in str(event.reply.await_args or queue.reply_message.await_args)
+
+
+@pytest.mark.parametrize("mode", ["link", "multi", "torrent", "batch", "multi_batch", "tg"])
+async def test_enqueue_rollback(monkeypatch, failure, mode):
+    monkeypatch.setattr(_bot, "sas", True)
+    monkeypatch.setattr(_bot, "sqs", True)
+    monkeypatch.setattr(queue, "_active_queue_uids", {})
+    monkeypatch.setattr(queue, "logger", AsyncMock())
+    monkeypatch.setattr(queue, "reply_message", AsyncMock())
+    monkeypatch.setattr(queue, "get_filename", lambda _: "movie.mkv")
+    monkeypatch.setattr(queue, "bot_is_paused", lambda: False)
+    monkeypatch.setattr(queue, "release_pause_lease_now", Mock())
+    monkeypatch.setattr(queue, "acquire_pause_lease", Mock(return_value="token"))
+    batch = "batch" in mode
+    multi = "multi" in mode
+    url = "https://example.com/movie.mkv"
+    file = NS(
+        error=None,
+        name="movie.mkv",
+        size=123,
+        count=2 if batch else 1,
+        file_list=["movie.mkv", "other.mkv"],
+    )
+    monkeypatch.setattr(queue, "get_leech_name", AsyncMock(return_value=file))
+    monkeypatch.setattr(queue, "get_torrent", AsyncMock(return_value=file))
+    monkeypatch.setattr(queue, "batch_preview", AsyncMock(return_value=[file, {0: 1}]))
+    verify = failed_save(
+        monkeypatch, queue, "save2db_queue_and_batches" if batch else "save2db", failure, batches=batch
+    )
+    first = NS(file=None, text=url, id=8, reply=AsyncMock())
+    event = NS(
+        sender_id=OWNER,
+        chat_id=OWNER,
+        id=4,
+        reply=AsyncMock(),
+        reply_to=None,
+        is_reply=multi,
+        reply_to_msg_id=8,
+        get_reply_message=AsyncMock(return_value=first),
+        from_user=NS(id=OWNER),
+        document=None,
+        video=NS(file_unique_id="uid", file_size=123, duration=10),
+    )
+    client = NS(get_messages=AsyncMock(return_value=first))
+    if mode == "tg":
+        coro = queue.pencode(event)
+    else:
+        handler = queue.enleech if mode in ("link", "multi") else queue.enleech2
+        coro = handler(event, ("-b -y " if batch else "") + ("2" if multi else url), client)
+    await attempt(coro, failure)
+    verify()
+    assert (
+        not _bot.queue and not _bot.queue_meta and not queue._active_queue_uids and not _bot.batch_queue
+    )
+    assert "persist" in str(
+        queue.reply_message.await_args or event.reply.await_args or first.reply.await_args
+    )
+
+
+@pytest.mark.parametrize(
+    "handler,args",
+    [
+        (manage.rss_editor, "-p old"),
+        (manage.del_rss, "old"),
+        (manage.rss_sub, "-c /l -t new https://example.com/rss"),
+    ],
+)
+async def test_rss_rollback(monkeypatch, handler, args, failure):
+    original = {"old": {"paused": False}, "untouched": {"paused": True}}
+    monkeypatch.setattr(_bot, "rss_dict", copy.deepcopy(original))
+    verify = failed_save(monkeypatch, manage, "save2db2", failure, rss=True)
+    monkeypatch.setattr(
+        manage,
+        "get_html",
+        AsyncMock(
+            return_value="<rss><channel><title>test</title><item><title>1</title><link>https://example.com/a</link></item></channel></rss>"
+        ),
+    )
+    monkeypatch.setattr(manage, "logger", AsyncMock())
+    monkeypatch.setattr(manage, "avoid_flood", AsyncMock())
+    event = NS(sender_id=OWNER, reply=AsyncMock())
+    await attempt(handler(event, args, None), failure)
+    verify()
+    assert _bot.rss_dict == original and list(_bot.rss_dict) == list(original)
+    assert "persist" in event.reply.await_args.args[0]
+    manage.avoid_flood.assert_not_awaited()
+
+
+@pytest.mark.parametrize("handler", [manage._execute_clean_queue, manage._execute_clean_all])
+async def test_clean_rollback(monkeypatch, jobs, failure, handler):
+    verify = failed_save(monkeypatch, manage, "save2db_queue_and_batches", failure, batches=True)
+    monkeypatch.setattr(pipeline.upload_pipeline, "cancel_all", AsyncMock())
+    monkeypatch.setattr(manage, "qclean", AsyncMock())
+    result = await attempt(handler(), failure)
+    verify()
+    jobs()
+    manage.qclean.assert_not_awaited()
+    pipeline.upload_pipeline.cancel_all.assert_not_awaited()
+    if failure != "cancel":
+        assert "persist" in result
+
+
+@pytest.mark.parametrize("single", [True, False])
+async def test_failed_retry_rollback(monkeypatch, failure, single):
+    item = {"queue_id": QID, "job_entry": entry(3), "queue_meta": {"crf": 28}}
+    monkeypatch.setattr(_bot, "failed_jobs", [item])
+    monkeypatch.setattr(transcode, "persist_failed_jobs", Mock())
+    verify = failed_save(monkeypatch, db_utils if single else media_tools, "save2db", failure)
+    if single:
+        e_callbacks.retry_buttons(item, NS(chat_id=123, id=4))
+        token = next(reversed(e_callbacks._retry_tokens))
+        result = await attempt(e_callbacks.retry_job(OWNER, 123, 4, f"rjob_m_{token}"), failure)
+        assert token in e_callbacks._retry_tokens
+        e_callbacks._retry_tokens.pop(token)
+    else:
+        monkeypatch.setattr(media_tools, "reply_message", AsyncMock(side_effect=lambda _, msg, **kw: msg))
+        result = await attempt(media_tools.failed_cmd(NS(sender_id=OWNER), "retry", None), failure)
+    verify()
+    if failure != "cancel":
+        assert "persist" in result
+    assert not _bot.queue and not _bot.queue_meta and _bot.failed_jobs == [item]
+    transcode.persist_failed_jobs.assert_not_called()
+
+
+async def test_crf_rollback(monkeypatch, tmp_path, failure):
+    path = tmp_path / "ffmpeg.txt"
+    original = b'ffmpeg -i "{}" -crf 27 "{}"\r\n'
+    path.write_bytes(original)
+    monkeypatch.setattr(media_tools, "ffmpeg_file", str(path))
+    monkeypatch.setattr(media_tools, "safe_callback_answer", AsyncMock())
+    monkeypatch.setattr(media_tools, "extract_callback_identity", lambda q: (OWNER, 1, 1, "crfa_23"))
+    verify = failed_save(monkeypatch, media_tools, "save2db2", failure, queued=False)
+    await attempt(media_tools.apply_crftest_callback(None, NS()), failure)
+    verify()
+    assert path.read_bytes() == original
+    if failure != "cancel":
+        assert "persist" in media_tools.safe_callback_answer.await_args.args[1]
+
+
+async def test_web_rss_cancel(monkeypatch):
+    from bot.web import intake
+
+    monkeypatch.setattr(_bot, "rss_dict", {"feed": {"paused": False}})
+    verify = failed_save(monkeypatch, db_utils, "save2db2", "cancel", rss=True)
+    await attempt(intake.rss_action("toggle", {"title": "feed"}), "cancel")
+    verify()
+    assert _bot.rss_dict == {"feed": {"paused": False}}
+
+
+async def test_rss_monitor_cursor_rollback(monkeypatch):
+    from bot.utils import rss_utils
+
+    original = {"feed": {"init_cursor_only": True, "link": "https://example.com/rss"}}
+    monkeypatch.setattr(_bot, "rss_dict", copy.deepcopy(original))
+    monkeypatch.setattr(rss_utils.conf, "RSS_CHAT", "123")
+    monkeypatch.setattr(rss_utils, "get_html", AsyncMock(return_value="feed"))
+    monkeypatch.setattr(
+        rss_utils,
+        "sync_to_async",
+        AsyncMock(return_value=NS(entries=[{"link": "item", "title": "title"}])),
+    )
+    monkeypatch.setattr(rss_utils, "log", Mock())
+    monkeypatch.setattr(_bot, "rss_ran_once", True)
+    verify = failed_save(monkeypatch, rss_utils, "save2db2", "false", rss=True)
+    await rss_utils.rss_monitor()
+    verify()
+    assert _bot.rss_dict == original
+
+
+async def test_batch_selection_is_staged(monkeypatch):
+    from bot.utils import batch_utils
+
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(batch_utils, "save2db", AsyncMock())
+    event = NS(sender_id=OWNER, reply=AsyncMock(return_value=NS(delete=AsyncMock())))
+    torrent = NS(file_list=["episode.mkv", "notes.txt"])
+    selection = await batch_utils.batch_preview(
+        event, torrent, *QID, "", "", select_all=True, defer_save=True
+    )
+    assert selection == [torrent, {0: 1, 1: 3}]
+    assert not _bot.batch_queue
+    batch_utils.save2db.assert_not_awaited()
+
+
+async def test_saved_view_save_failure(monkeypatch, jobs):
+    token = queue_query.register_qfilter_token("ep3", OWNER, reviewed_ids=[QID])
+    monkeypatch.setattr(queue, "extract_callback_identity", lambda _: (OWNER, 1, 1, f"qv_del_{token}"))
+    monkeypatch.setattr(queue, "safe_callback_answer", AsyncMock())
+    verify = failed_save(monkeypatch, queue, "save2db_queue_and_batches", "false", batches=True)
+    await queue.saved_queue_view_callback(None, NS())
+    verify()
+    jobs()
+    assert "persist" in queue.safe_callback_answer.await_args.args[1]
+
+
+async def test_bulk_cancel_alert(monkeypatch, jobs):
+    verify = failed_save(monkeypatch, queue, "save2db_queue_and_batches", "cancel", batches=True)
+    await attempt(queue.qbulk_cmd(NS(sender_id=OWNER), "del ep3"), "cancel")
+    verify()
+    jobs()
+    assert "persist" in queue.reply_message.await_args.args[1]

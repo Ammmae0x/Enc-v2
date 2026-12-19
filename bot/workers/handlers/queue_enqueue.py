@@ -717,7 +717,9 @@ async def enleech(event, args: str, client, direct=False):
     user_id = event.sender_id
     if not (facade.user_is_allowed(user_id) or direct):
         return
-    if not facade._bot.sas:
+    yt_requested = "-yt" in str(args or "").split()
+    yt_height = None
+    if not facade._bot.sas and not yt_requested:
         return await event.reply(
             "⚠️ **Direct link and torrent processing is currently disabled on this backend.**\n"
             "Please upload or forward media files directly."
@@ -760,6 +762,8 @@ async def enleech(event, args: str, client, direct=False):
         if intel_err:
             return await event.reply(intel_err)
         flag, args = facade.get_args(
+            ["-yt", "store_true"],
+            "-q",
             "-f",
             "-rm",
             "-n",
@@ -777,6 +781,8 @@ async def enleech(event, args: str, client, direct=False):
             to_parse=args,
             get_unknown=True,
         )
+        if yt_requested:
+            yt_height = getattr(flag, "q", None) or 1080
         if flag.rm or flag.tc or flag.tf:
             cust_fil = flag.rm or "disabled__"
             cust_fil += "".join(f"\n{x}" if x else "\nauto" for x in [flag.tf, flag.tc])
@@ -819,6 +825,8 @@ async def enleech(event, args: str, client, direct=False):
             if rep_event.file:
                 await event.reply("**Warning:** `Use /add for files instead.`")
                 return await facade.addqueue(event, o_args, client)
+            if args and yt_requested:
+                return await event.reply("Reply with /l -yt [-q 720] to one media URL.")
             if args:
                 if not args.isdigit():
                     return await event.reply(
@@ -957,7 +965,17 @@ async def enleech(event, args: str, client, direct=False):
             return await event.reply(no_uri_msg)
         if not (facade.is_url(uri) or facade.is_magnet(uri)):
             return await event.reply(invalid_msg)
-        file = await facade.get_leech_name(uri)
+        if yt_requested:
+            from types import SimpleNamespace
+            from bot.utils.ytdlp_utils import validate
+            from bot.web.ops import APIError
+            try:
+                uri, yt_height = await validate(uri, yt_height)
+            except (ValueError, APIError) as error:
+                return await event.reply(str(error))
+            file = SimpleNamespace(name=f"video_{event.id}.mkv", error=None)
+        else:
+            file = await facade.get_leech_name(uri)
         if file.error:
             return await event.reply(f"`{file.error}`")
         if not facade.is_video_file(file.name):
@@ -979,7 +997,7 @@ async def enleech(event, args: str, client, direct=False):
                     (
                         cust_v or facade.get_v(),
                         cust_fil or facade.get_f(),
-                        ("aria2", mode),
+                        ("yt-dlp" if yt_requested else "aria2", mode),
                         force_name,
                         (anilist, uri),
                     ),
@@ -1027,6 +1045,8 @@ async def enleech(event, args: str, client, direct=False):
                     source_chat_id=chat_id,
                     explicit_fields=explicit_ar_fields,
                 )
+                if yt_requested:
+                    facade._bot.queue_meta.setdefault(_l_qid, {})["yt_height"] = yt_height
                 l_pos = facade._insert_queue_item_with_priority(
                     queue, _l_qid, _l_entry, _eff_pri, facade._bot.queue_meta
                 )

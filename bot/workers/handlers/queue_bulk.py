@@ -619,9 +619,16 @@ async def qbulk_cmd(event, args, client=None):
         return await facade.try_delete(event)
 
     raw = str(args or "").strip()
+    if raw.casefold() in ("sort episode", "sort natural"):
+        try:
+            result = await sort_pending("natural")
+        except RuntimeError:
+            return await event.reply(QUEUE_SAVE_ERROR)
+        return await event.reply(f"Sorted {result['sorted']} pending jobs and {result['batches']} batches.")
     if not raw:
         usage = (
             "<b>⚡ /qbulk Usage</b>\n"
+            "• <code>/qbulk sort episode</code> — Sort pending jobs and batches\n"
             "• <code>/qbulk top &lt;expr&gt;</code> — Promote all matches to top\n"
             "• <code>/qbulk bottom &lt;expr&gt;</code> — Push all matches to bottom\n"
             "• <code>/qbulk del &lt;expr&gt;</code> — Delete all matching pending jobs\n"
@@ -782,3 +789,49 @@ async def qundo_cmd(event, args, client=None):
         quote=True,
         parse_mode="html",
     )
+
+
+async def sort_pending(mode, revision=None):
+    """Keep protected positions and torrent indices stable. Reorder only pending selections."""
+    from bot.utils.queue_utils import get_protected_qids, natural_episode_sort_key
+    from . import queue as facade
+
+    if mode not in ("natural", "size", "name"):
+        raise ValueError("Invalid sort mode")
+    async with facade.queue_lock, batch_lock:
+        if revision is not None and revision != facade._bot.queue_version:
+            raise ValueError("Queue changed, refresh before sorting")
+        queue = facade.get_queue()
+        pinned = get_protected_qids(queue, include_slot_zero=not facade._bot.paused)
+        meta = facade._bot.queue_meta
+        pending = [qid for qid in queue if qid not in pinned]
+        batches = facade._bot.batch_queue
+
+        def sorted_items():
+            def key(qid):
+                metric = (natural_episode_sort_key(queue[qid][0]) if mode == "natural"
+                          else _sort_key_metric(qid, queue[qid], meta, mode, False))
+                return -facade._get_item_priority(meta, qid), metric
+            order = sorted(pending, key=key)
+            selected = {}
+            for qid in pending:
+                if mode == "natural" and qid in batches:
+                    info, flags = batches[qid]
+                    indices = sorted(flags, key=lambda idx: natural_episode_sort_key(info.file_list[idx]))
+                    selected[qid] = [info, {idx: flags[idx] for idx in indices}]
+            return order, selected
+
+        order, selected = await facade.asyncio.to_thread(sorted_items)
+        before = QueueSnapshot(batches=True)
+        it = iter(order)
+        keys = [k if k in pinned else next(it) for k in queue]
+        queue.clear()
+        queue.update((k, before.queue[k]) for k in keys)
+        batches.update(selected)
+        if not await before.persist(facade.save2db_queue_and_batches if selected else facade.save2db):
+            raise RuntimeError(QUEUE_SAVE_ERROR)
+        facade.bump_queue_version()
+    if pending != order:
+        from bot.workers.downloaders.dl_helpers import cancel_prefetch
+        cancel_prefetch(force=False, preserve_ready=True)
+    return {"ok": True, "sorted": len(order), "batches": len(selected)}

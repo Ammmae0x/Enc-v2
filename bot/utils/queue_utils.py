@@ -1099,3 +1099,28 @@ async def handle_queue_manage_callback(client, query):
         return
 
     await safe_callback_answer(query, "Unknown queue action.")
+
+
+def natural_episode_sort_key(filename):
+    """Group by title and order episodes numerically, even with mixed release tags."""
+    import re
+    import anitopy
+
+    raw = str(filename or "").casefold()
+
+    def chunks(value):
+        return tuple((0, int(v)) if v.isdecimal() and len(v) < 20 else (1, v)
+                     for v in re.split(r"(\d+)", value) if v)
+
+    try:
+        info = anitopy.parse(raw) or {}
+    except (ValueError, TypeError, IndexError):
+        info = {}
+    match = re.search(r"(?:^|[ ._\-])(?:s(\d+)[ ._-]*)?e(?:p(?:isode)?)?[ ._-]*(\d+(?:\.\d+)?)", raw)
+    if match:
+        title = raw[:match.start()].strip()
+        season, ep = match.groups()
+    else:
+        title = str(info.get("anime_title") or raw)
+        season, ep = info.get("anime_season"), info.get("episode_number")
+    return chunks(title), chunks(str(season or 1)), chunks(str(ep or "")), chunks(raw)

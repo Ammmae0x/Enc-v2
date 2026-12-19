@@ -190,6 +190,7 @@ def persist_failed_jobs(*, path: str | None = None) -> None:
             facade.schedule_mongo_mirror(serialized, "failed_jobs")
     except Exception as exc:
         facade.LOGS.debug(f"[failed_jobs] Persist failed (non-fatal): {exc}")
+        return False
 
 
 def load_failed_jobs_from_disk(path: str | None = None) -> int:
@@ -285,7 +286,11 @@ def _record_failed_job(
     item = failed_list[-1]
     if err_type not in ("SHUTDOWN", "CANCELLED"):
         outcome(True)
+    from bot.utils.webhook_utils import emit
+    if err_type not in ("SHUTDOWN", "CANCELLED"):
+        emit("encode_failed", name=item["name"], category=cat)
     if record(item):
+        emit("quarantined", name=item["name"], category=cat)
         failed_list.pop()
         item = None
     elif snapshot and err_type not in ("CANCELLED", "SHUTDOWN", "BLOAT_GUARD") and (
@@ -499,7 +504,7 @@ def get_next_processable_job(queue, *, exclude_qids=None, claim=False):
         if uri_str:
             if backend == "qbit":
                 backend_ready = bool(getattr(facade._bot, "sqs", False))
-            elif backend == "http":
+            elif backend in ("http", "yt-dlp"):
                 backend_ready = is_http_uri
             elif backend == "aria2":
                 backend_ready = bool(getattr(facade._bot, "sas", False)) or is_http_uri

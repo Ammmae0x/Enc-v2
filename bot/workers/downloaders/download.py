@@ -136,6 +136,7 @@ class Downloader:
         self.message = None
         self.dl_folder = folder
         self.id = _id
+        self.yt_height = None
         self.uri = replace_proxy(uri)
         self.uri_gid = None
         self.lc = lc
@@ -547,6 +548,12 @@ class Downloader:
         try:
             await self.log_download()
             self.time = ttt = time.time()
+            if self.yt_height is not None:
+                from bot.utils.ytdlp_utils import download
+                target = await asyncio.to_thread(safe_join_under, self.dl_folder or "downloads", dl)
+                self.path = await download(self.uri, target, self.yt_height, cancelled=lambda: self.is_cancelled)
+                self.un_register()
+                return self.path
             await asyncio.sleep(3)
             if not self.aria2:
                 if str(self.uri or "").lower().startswith(("http://", "https://")):
@@ -582,6 +589,8 @@ class Downloader:
             self.is_cancelled = True
             await self.clean_download()
             self.un_register(force=True)
+            if self.yt_height is not None and not asyncio.current_task().cancelling():
+                return None
             raise
 
         except Exception as err:
@@ -1086,6 +1095,9 @@ class Downloader:
             if self.qbit:
                 await rm_torrent_file(self.uri_gid, qb=self.qb)
                 await rm_torrent_tag(self.id, qb=self.qb)
+            elif self.yt_height is not None:
+                if self.path:
+                    await asyncio.to_thread(s_remove, self.path)
             elif self.uri:
                 await sync_to_async(rm_leech_file, self.uri_gid)
             else:

@@ -412,7 +412,7 @@ class Downloader:
                         f"file={os.path.basename(str(dl or self.path or ''))}"
                     )
                     await self.clean_download()
-                    self.un_register()
+                    self.un_register(force=True)
                     return None
                 if curr_attempt < max_attempts:
                     backoff = min(2.0 * curr_attempt, 6.0)
@@ -424,7 +424,7 @@ class Downloader:
                     await asyncio.sleep(backoff)
                     if self.is_cancelled:
                         await self.clean_download()
-                        self.un_register()
+                        self.un_register(force=True)
                         return None
                     curr_attempt += 1
                     continue

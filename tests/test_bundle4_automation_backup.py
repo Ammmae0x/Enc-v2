@@ -74,9 +74,11 @@ def _assert_balanced_html_utf16(text: str, max_utf16: int = 1024) -> None:
 
 
 async def test_f16_batch_queue_roundtrip_and_replace_pruning(tmp_path, monkeypatch):
-    """F16: /qexport & /qimport batch_queue round-trip + replace pruning + save2db('batches')."""
-    save2db_mock = AsyncMock()
+    """F16: /qexport & /qimport batch_queue round-trip + replace pruning + atomic save2db_queue_and_batches."""
+    save2db_mock = AsyncMock(return_value=True)
+    save_atomic_mock = AsyncMock(return_value=True)
     monkeypatch.setattr(db_utils, "save2db", save2db_mock)
+    monkeypatch.setattr(db_utils, "save2db_queue_and_batches", save_atomic_mock)
 
     # Seed a Batch. job in queue + batch_queue
     bqid = (-100700, 11)
@@ -109,10 +111,12 @@ async def test_f16_batch_queue_roundtrip_and_replace_pruning(tmp_path, monkeypat
     assert restored_qinfo.count == 2
     assert restored_qinfo.file_list == ["ep01.mkv", "ep02.mkv"]
     assert restored_sel == {0: 1, 1: None}
-    assert any(c.args == ("batches",) for c in save2db_mock.await_args_list)
+    assert save_atomic_mock.await_count == 1
+    assert save2db_mock.await_count == 0
 
     # Now test replace mode pruning stale batch_queue, job_map_overrides, _job_attempts, and prefetch
     save2db_mock.reset_mock()
+    save_atomic_mock.reset_mock()
     stale_qid = (-100700, 99)
     active_qid = (-100700, 1)
     _bot.queue[active_qid] = ["active.mkv", (123456789, None), ("", "", ("tg", "None"), None, (True, None))]
@@ -153,7 +157,8 @@ async def test_f16_batch_queue_roundtrip_and_replace_pruning(tmp_path, monkeypat
     assert active_qid in _bot.job_map_overrides
     assert active_qid in transcode._job_attempts
     assert any(tq == stale_qid for tq, _ in cancelled_targets)
-    assert any(c.args == ("batches",) for c in save2db_mock.await_args_list)
+    assert save_atomic_mock.await_count == 1
+    assert save2db_mock.await_count == 0
 
 
 async def test_f17_validate_rejects_unhashable_failed_job_queue_id_before_merge(tmp_path):

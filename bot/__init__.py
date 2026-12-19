@@ -14,6 +14,7 @@
 # https://github.com/Nubuki-all/Enc/blob/main/License> .
 import argparse  # noqa: F401
 import asyncio
+import contextvars
 import glob  # noqa: F401
 import importlib  # noqa: F401
 import inspect
@@ -78,12 +79,16 @@ patch_str_compat()
 class _LoopBoundLock:
     """Event-loop-safe asyncio.Lock proxy that re-binds cleanly when the running loop changes."""
 
-    __slots__ = ("_lock", "_loop", "_owner")
+    __slots__ = ("_lock", "_loop", "_owner_token", "_owner_var", "_reset_token")
 
     def __init__(self):
         self._loop = None
         self._lock = None
-        self._owner = None
+        self._owner_token = None
+        self._reset_token = None
+        self._owner_var: contextvars.ContextVar[object | None] = contextvars.ContextVar(
+            "loop_bound_lock_owner", default=None
+        )
 
     def _get(self) -> asyncio.Lock:
         try:
@@ -93,7 +98,8 @@ class _LoopBoundLock:
         if self._lock is None or (cur_loop is not None and self._loop is not cur_loop):
             self._loop = cur_loop
             self._lock = asyncio.Lock()
-            self._owner = None
+            self._owner_token = None
+            self._reset_token = None
         return self._lock
 
     async def __aenter__(self) -> bool:
@@ -104,16 +110,22 @@ class _LoopBoundLock:
 
     async def acquire(self) -> bool:
         res = await self._get().acquire()
-        try:
-            self._owner = asyncio.current_task()
-        except RuntimeError:
-            self._owner = None
+        tok = object()
+        self._owner_token = tok
+        self._reset_token = self._owner_var.set(tok)
         return res
 
     def release(self) -> None:
         lock = self._get()
         lock.release()
-        self._owner = None
+        reset_tok = self._reset_token
+        self._owner_token = None
+        self._reset_token = None
+        if reset_tok is not None:
+            try:
+                self._owner_var.reset(reset_tok)
+            except ValueError:
+                self._owner_var.set(None)
 
     def locked(self) -> bool:
         try:
@@ -127,10 +139,8 @@ class _LoopBoundLock:
     def owned_by_current_task(self) -> bool:
         if not self.locked():
             return False
-        try:
-            return self._owner is not None and self._owner is asyncio.current_task()
-        except RuntimeError:
-            return False
+        owner_tok = self._owner_token
+        return owner_tok is not None and self._owner_var.get() is owner_tok
 
 
 batch_lock = _LoopBoundLock()

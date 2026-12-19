@@ -8,7 +8,7 @@ import time
 
 from aiohttp import web
 
-from bot import LOGS, batch_lock, botStartTime, queue_lock
+from bot import batch_lock, botStartTime, queue_lock
 from bot.config import _bot, conf
 from bot.utils import (
     intel_settings,
@@ -19,7 +19,7 @@ from bot.utils import (
 )
 from bot.utils.batch_utils import clean_batch
 from bot.utils.bot_utils import encode_info as einfo
-from bot.utils.db_utils import save2db
+from bot.utils.db_utils import save2db, save2db_queue_and_batches
 from bot.utils.preset_utils import load_presets
 from bot.utils.queue_intel import daily_totals
 from bot.utils.queue_utils import bump_queue_version, get_protected_qids
@@ -323,13 +323,6 @@ async def _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue):
     async with batch_lock:
         _bot.batch_queue.clear()
         _bot.batch_queue.update(prev_bqueue)
-    try:
-        await save2db()
-    except Exception as exc:  # noqa: BLE001
-        LOGS.warning(
-            "[WebAPI] Failed reverting persisted queue after batch save failure: %s",
-            exc,
-        )
 
 
 async def queue_action(action, data):
@@ -358,27 +351,18 @@ async def queue_action(action, data):
             for k in idle_keys:
                 jobs.pop(k, None)
                 _bot.queue_meta.pop(k, None)
+            for k in idle_keys:
+                await clean_batch(key=k)
             bump_queue_version()
 
             try:
-                queue_saved = bool(await save2db())
-            except Exception as exc:
-                _restore_queue_locked(prev_queue, prev_meta)
-                raise web.HTTPServiceUnavailable() from exc
-            if not queue_saved:
-                _restore_queue_locked(prev_queue, prev_meta)
-                raise web.HTTPServiceUnavailable()
-
-            for k in idle_keys:
-                await clean_batch(key=k)
-            try:
-                batches_saved = bool(await save2db("batches"))
+                saved = bool(await save2db_queue_and_batches())
             except Exception as exc:
                 await _restore_queue_and_batches_locked(
                     prev_queue, prev_meta, prev_bqueue
                 )
                 raise web.HTTPServiceUnavailable() from exc
-            if not batches_saved:
+            if not saved:
                 await _restore_queue_and_batches_locked(
                     prev_queue, prev_meta, prev_bqueue
                 )
@@ -478,38 +462,37 @@ async def queue_action(action, data):
         elif action == "remove":
             jobs.pop(key)
             _bot.queue_meta.pop(key, None)
+            await clean_batch(key=key)
         else:
             raise web.HTTPBadRequest()
         bump_queue_version()
 
-        # Persist queue FIRST for every mutating action; roll back inline if it fails.
-        try:
-            queue_saved = bool(await save2db())
-        except Exception as exc:
-            _restore_queue_locked(prev_queue, prev_meta)
-            raise web.HTTPServiceUnavailable() from exc
-        if not queue_saved:
-            _restore_queue_locked(prev_queue, prev_meta)
-            raise web.HTTPServiceUnavailable()
-
         if action == "remove":
-            await clean_batch(key=key)
             try:
-                batches_saved = bool(await save2db("batches"))
+                saved = bool(await save2db_queue_and_batches())
             except Exception as exc:
                 await _restore_queue_and_batches_locked(
                     prev_queue, prev_meta, prev_bqueue
                 )
                 raise web.HTTPServiceUnavailable() from exc
-            if not batches_saved:
+            if not saved:
                 await _restore_queue_and_batches_locked(
                     prev_queue, prev_meta, prev_bqueue
                 )
                 raise web.HTTPServiceUnavailable()
             queue._cleanup_cleared_job_state([key])
             queue.sync_active_queue_uids()
-        elif action in ("promote", "move"):
-            cancel_prefetch(force=False, preserve_ready=True)
+        else:
+            try:
+                queue_saved = bool(await save2db())
+            except Exception as exc:
+                _restore_queue_locked(prev_queue, prev_meta)
+                raise web.HTTPServiceUnavailable() from exc
+            if not queue_saved:
+                _restore_queue_locked(prev_queue, prev_meta)
+                raise web.HTTPServiceUnavailable()
+            if action in ("promote", "move"):
+                cancel_prefetch(force=False, preserve_ready=True)
     return None
 
 

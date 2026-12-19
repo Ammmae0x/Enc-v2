@@ -31,6 +31,38 @@ from bot.workers.uploaders.turbo import (
 )
 from bot.workers.uploaders.upload import Uploader as TelegramUploader
 
+_SPLIT_UPLOAD_STATES: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+
+def _split_state_key(_id: str, filepath: str, chat_id: Any) -> tuple[str, str, str]:
+    return (str(_id), os.path.abspath(filepath), str(chat_id))
+
+
+async def cleanup_split_upload_state(
+    _id: str | None = None,
+    filepath: str | None = None,
+    chat_id: Any = None,
+) -> None:
+    """Remove preserved split-upload temp directory and cached part state after completion, cancel, or exhaustion."""
+    if not _id:
+        return
+    if filepath:
+        target_key = _split_state_key(_id, filepath, chat_id)
+        keys = [target_key] if target_key in _SPLIT_UPLOAD_STATES else []
+    else:
+        keys = [k for k in list(_SPLIT_UPLOAD_STATES) if k[0] == str(_id)]
+    dirs_to_rm: list[str] = []
+    for k in keys:
+        st = _SPLIT_UPLOAD_STATES.pop(k, None)
+        if isinstance(st, dict) and st.get("split_dir"):
+            dirs_to_rm.append(str(st["split_dir"]))
+    if dirs_to_rm:
+        from bot.utils.os_utils import async_rmtree
+
+        for d in dirs_to_rm:
+            if os.path.isdir(d):
+                await async_rmtree(d)
+
 
 @dataclass
 class UploadResult:
@@ -119,6 +151,7 @@ async def upload_to_all(
     caption_parse_mode: Any | None = None,
     cancel_token: str | None = None,
     video_cover_override: str | None = None,
+    split_state: dict[str, Any] | None = None,
 ) -> UploadStageResult:
     """
     Upload the validated final local output to all configured destinations directly.
@@ -192,6 +225,7 @@ async def upload_to_all(
                     caption_context=caption_context,
                     caption_parse_mode=caption_parse_mode,
                     video_cover_override=video_cover_override,
+                    split_state=split_state,
                 )
             )
             turbo_task = asyncio.create_task(_upload_turbo(filepath, title, eff_cancel_id))
@@ -248,6 +282,7 @@ async def upload_to_all(
             caption_context=caption_context,
             caption_parse_mode=caption_parse_mode,
             video_cover_override=video_cover_override,
+            split_state=split_state,
         )
         await _notify_done("telegram", stage.telegram)
     elif want_turbo:
@@ -285,9 +320,14 @@ async def _upload_telegram(
     caption_context: Mapping[str, Any] | None = None,
     caption_parse_mode: Any | None = None,
     video_cover_override: str | None = None,
+    split_state: dict[str, Any] | None = None,
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
     split_dir = None
+    cleanup_split = True
+    state: dict[str, Any] | None = None
+    managed_key: tuple[str, str, str] | None = None
+    is_split_upload = False
     try:
         from bot.utils.os_utils import safe_join_under
         from bot.utils.sample_utils import (
@@ -307,12 +347,65 @@ async def _upload_telegram(
         auto_split = bool(getattr(_bot, "auto_split_2gb", getattr(conf, "AUTO_SPLIT_2GB", True)))
         fsize = os.path.getsize(filepath) if (filepath and os.path.isfile(filepath)) else 0
         if auto_split and fsize > TG_BOT_SPLIT_THRESHOLD_BYTES:
-            LOGS.info(
-                f"[coordinator] Output {os.path.basename(filepath)} ({fsize} bytes) exceeds 1.95 GiB TG bot limit; "
-                f"splitting losslessly into keyframe-aligned parts…"
+            is_split_upload = True
+            try:
+                _st = os.stat(filepath)
+                file_fp: tuple[int, int | None] = (_st.st_size, _st.st_mtime_ns)
+            except OSError:
+                file_fp = (fsize, None)
+
+            if split_state is not None:
+                state = split_state
+            elif _id:
+                managed_key = _split_state_key(_id, filepath, chat_id)
+                state = _SPLIT_UPLOAD_STATES.setdefault(managed_key, {})
+
+            existing_dir = state.get("split_dir") if state is not None else None
+            existing_parts = state.get("parts") if state is not None else None
+            completed_parts: dict[int, Any] = (
+                state.setdefault("completed_parts", {}) if state is not None else {}
             )
-            split_dir = safe_join_under("temp", f"tgsplit_{uuid.uuid4().hex[:10]}")
-            parts = await split_file_for_telegram_limit(filepath, split_dir)
+            if state is not None and state.get("fingerprint") != file_fp:
+                if existing_dir and os.path.isdir(existing_dir):
+                    from bot.utils.os_utils import async_rmtree
+
+                    await async_rmtree(existing_dir)
+                existing_dir = None
+                existing_parts = None
+                completed_parts.clear()
+                state.pop("split_dir", None)
+                state.pop("parts", None)
+
+            remaining_parts_exist = bool(existing_parts) and all(
+                os.path.isfile(p)
+                for idx, p in enumerate(existing_parts, start=1)
+                if idx not in completed_parts
+            )
+            if remaining_parts_exist and state is not None:
+                split_dir = existing_dir
+                parts = list(existing_parts)
+                LOGS.info(
+                    f"[coordinator] Reusing existing split parts for {os.path.basename(filepath)} "
+                    f"(completed={sorted(completed_parts.keys())}/{len(parts)})"
+                )
+            else:
+                if existing_dir and os.path.isdir(existing_dir):
+                    from bot.utils.os_utils import async_rmtree
+
+                    await async_rmtree(existing_dir)
+                completed_parts.clear()
+                LOGS.info(
+                    f"[coordinator] Output {os.path.basename(filepath)} ({fsize} bytes) exceeds 1.95 GiB TG bot limit; "
+                    f"splitting losslessly into keyframe-aligned parts…"
+                )
+                split_dir = safe_join_under("temp", f"tgsplit_{uuid.uuid4().hex[:10]}")
+                parts = await split_file_for_telegram_limit(filepath, split_dir)
+                if state is not None:
+                    state["split_dir"] = split_dir
+                    state["parts"] = list(parts)
+                    state["completed_parts"] = completed_parts
+                    state["fingerprint"] = file_fp
+
             uploaded_msgs: list[Any] = []
             prev_up = None
             total_parts = len(parts)
@@ -321,6 +414,13 @@ async def _upload_telegram(
             )
             html_override = _is_html_parse_mode(caption_parse_mode)
             for idx, part_path in enumerate(parts, start=1):
+                if idx in completed_parts:
+                    prev_up = completed_parts[idx]
+                    uploaded_msgs.append(prev_up)
+                    LOGS.info(
+                        f"[coordinator] Skipping already-uploaded split part {idx}/{total_parts} (resume)"
+                    )
+                    continue
                 part_tag_lbl = f"[Part {idx}/{total_parts}]"
                 if has_part_tag and caption_context:
                     from bot.utils.caption_template import render_caption_template
@@ -351,6 +451,7 @@ async def _upload_telegram(
                 )
                 up = await upload.start(chat_id, part_path, reply_msg, thumb, part_cap, part_reply_target, **_up_base_kw)
                 if upload.is_cancelled:
+                    cleanup_split = True
                     return UploadResult(
                         destination="telegram",
                         success=False,
@@ -360,6 +461,8 @@ async def _upload_telegram(
                         retryable=False,
                     )
                 if not up:
+                    _retryable = bool(getattr(upload, "upload_retryable", True))
+                    cleanup_split = not _retryable
                     _err = getattr(upload, "upload_error", None) or f"Telegram upload failed on part {idx}/{total_parts}"
                     LOGS.error(f"[coordinator] TELEGRAM SPLIT UPLOAD FAILED | {_err}")
                     return UploadResult(
@@ -369,10 +472,12 @@ async def _upload_telegram(
                         message=uploaded_msgs[0] if uploaded_msgs else None,
                         messages=uploaded_msgs,
                         error=_err,
-                        retryable=bool(getattr(upload, "upload_retryable", True)),
+                        retryable=_retryable,
                     )
+                completed_parts[idx] = up
                 uploaded_msgs.append(up)
                 prev_up = up
+            cleanup_split = True
             return UploadResult(
                 destination="telegram",
                 success=True,
@@ -411,6 +516,9 @@ async def _upload_telegram(
             part_count=1,
         )
     except Exception as exc:
+        _retryable = not isinstance(exc, pyro_errors.BadRequest)
+        if is_split_upload and _retryable and state is not None and state.get("parts"):
+            cleanup_split = False
         _err_str = str(exc) or type(exc).__name__
         LOGS.error(f"[coordinator] TELEGRAM UPLOAD FAILED | {_err_str}")
         return UploadResult(
@@ -418,13 +526,21 @@ async def _upload_telegram(
             success=False,
             state="FAILED",
             error=_err_str,
-            retryable=not isinstance(exc, pyro_errors.BadRequest),
+            retryable=_retryable,
         )
     finally:
-        if split_dir and os.path.isdir(split_dir):
-            from bot.utils.os_utils import async_rmtree
+        if cleanup_split:
+            if state is not None:
+                state.pop("split_dir", None)
+                state.pop("parts", None)
+                state.pop("completed_parts", None)
+                state.pop("fingerprint", None)
+            if managed_key is not None:
+                _SPLIT_UPLOAD_STATES.pop(managed_key, None)
+            if split_dir and os.path.isdir(split_dir):
+                from bot.utils.os_utils import async_rmtree
 
-            await async_rmtree(split_dir)
+                await async_rmtree(split_dir)
 
 
 async def _upload_turbo(

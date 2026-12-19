@@ -407,6 +407,27 @@ def save2db_lcl(db=None, data=None, meta_data=None) -> bool:
     return True
 
 
+def save_queue_and_batches_lcl(
+    queue_snap=None, meta_snap=None, batches_snap=None
+) -> bool:
+    """Persist queue (+ queue_meta) and batches atomically in one SQLite transaction when available."""
+    q_data = queue_snap if queue_snap is not None else _bot.queue
+    qm_data = meta_snap if meta_snap is not None else _bot.queue_meta
+    b_data = batches_snap if batches_snap is not None else _bot.batch_queue
+    if _state is not None:
+        return _commit(queue=q_data, queue_meta=qm_data, batches=b_data)
+    writes = [
+        _atomic_pickle_dump(dict(q_data), local_qdb),
+        _atomic_pickle_dump(dict(b_data), local_qdb2),
+    ]
+    if qm_data or file_exists(local_qmdb):
+        writes.append(_atomic_pickle_dump(dict(qm_data), local_qmdb))
+    if not all(writes):
+        LOGS.error("[local_db] Persistence write incomplete for queue and batches")
+        return False
+    return True
+
+
 def save2db_lcl2(db, data=None) -> bool:
     if _state is not None:
         if db is None:

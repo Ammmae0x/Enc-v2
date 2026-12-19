@@ -425,10 +425,12 @@ async def test_restore_backup_payload_rolls_back_on_save2db_failure_and_qimport_
         ],
     }
 
-    # Case 1: save2db("queue") returns False -> raises RuntimeError + full rollback
+    # Case 1: save2db_queue_and_batches() returns False -> raises RuntimeError + full rollback
+    atomic_mock = AsyncMock(return_value=False)
+    monkeypatch.setattr(db_utils, "save2db_queue_and_batches", atomic_mock)
     monkeypatch.setattr(db_utils, "save2db", AsyncMock(return_value=False))
     ver_before = _bot.queue_version
-    with pytest.raises(RuntimeError, match="unable to persist queue state"):
+    with pytest.raises(RuntimeError, match="unable to persist queue and batch queue state"):
         await backup_utils.restore_backup_payload(
             inc_payload,
             mode="replace",
@@ -437,18 +439,19 @@ async def test_restore_backup_payload_rolls_back_on_save2db_failure_and_qimport_
             settings_path=str(tmp_path / "s.json"),
             persist_db=True,
         )
+    assert atomic_mock.await_count == 1
     assert list(_bot.queue.keys()) == [orig_qid]
     assert _bot.queue_meta == {orig_qid: orig_meta}
     assert list(_bot.batch_queue.keys()) == [orig_qid]
     assert _bot.batch_queue[orig_qid][1] == {0: 1}
     assert _bot.queue_version > ver_before
 
-    # Case 2: queue save succeeds, batches save returns False -> raises RuntimeError + full rollback
-    async def fail_on_batches(db="queue", *_a, **_kw):
-        return db != "batches"
-
-    monkeypatch.setattr(db_utils, "save2db", AsyncMock(side_effect=fail_on_batches))
-    with pytest.raises(RuntimeError, match="unable to persist batch queue state"):
+    # Case 2: atomic queue+batches save raises -> raises RuntimeError + full rollback with no compensating write
+    atomic_raise = AsyncMock(side_effect=RuntimeError("sqlite commit failed"))
+    compensating_save = AsyncMock(return_value=True)
+    monkeypatch.setattr(db_utils, "save2db_queue_and_batches", atomic_raise)
+    monkeypatch.setattr(db_utils, "save2db", compensating_save)
+    with pytest.raises(RuntimeError, match="unable to persist queue and batch queue state"):
         await backup_utils.restore_backup_payload(
             inc_payload,
             mode="merge",
@@ -457,11 +460,14 @@ async def test_restore_backup_payload_rolls_back_on_save2db_failure_and_qimport_
             settings_path=str(tmp_path / "s.json"),
             persist_db=True,
         )
+    assert atomic_raise.await_count == 1
+    assert compensating_save.await_count == 0
     assert list(_bot.queue.keys()) == [orig_qid]
     assert _bot.queue_meta == {orig_qid: orig_meta}
     assert list(_bot.batch_queue.keys()) == [orig_qid]
 
     # Case 3: /qimport (both reply-JSON and `last`) surfaces the RuntimeError cleanly
+    monkeypatch.setattr(db_utils, "save2db_queue_and_batches", AsyncMock(return_value=False))
     monkeypatch.setattr(db_utils, "save2db", AsyncMock(return_value=False))
     monkeypatch.setattr(queue_handler, "user_is_owner", lambda _u: True)
     monkeypatch.setattr(queue_handler, "logger", AsyncMock())
@@ -484,7 +490,7 @@ async def test_restore_backup_payload_rolls_back_on_save2db_failure_and_qimport_
     )
     await queue_handler.qimport_cmd(ev_reply, "merge", client=SimpleNamespace())
     assert replies and "Queue import failed" in replies[-1]
-    assert "unable to persist queue state" in replies[-1]
+    assert "unable to persist queue and batch queue state" in replies[-1]
 
     snap_file = tmp_path / "pre_clear_snap.json"
     snap_file.write_text(json.dumps(inc_payload), encoding="utf-8")
@@ -494,7 +500,7 @@ async def test_restore_backup_payload_rolls_back_on_save2db_failure_and_qimport_
     ev_last = SimpleNamespace(sender_id=1, chat_id=-100500, id=11, is_reply=False)
     await queue_handler.qimport_cmd(ev_last, "last merge", client=SimpleNamespace())
     assert "Queue import failed" in replies[-1]
-    assert "unable to persist queue state" in replies[-1]
+    assert "unable to persist queue and batch queue state" in replies[-1]
     assert list(_bot.queue.keys()) == [orig_qid]
 
 
@@ -604,13 +610,18 @@ async def test_queue_actions_roll_back_and_preserve_batches_on_save_failure(
     _bot.queue_meta[q3] = {"preset": "fast720"}
     _bot.batch_queue[q2] = [batch_obj, {0: 1, 1: None}]
 
-    # 1. Remove batch job when save2db() (queue) fails -> 503, queue & batch_queue intact, batches NEVER saved
+    # 1. Remove batch job when save2db_queue_and_batches() returns False -> 503, single atomic call, zero compensating writes
     save_calls: list[str] = []
+
+    async def fail_atomic_save(*_a, **_kw):
+        save_calls.append("atomic")
+        return False
 
     async def fail_queue_save(db="queue", *_a, **_kw):
         save_calls.append(db)
         return False
 
+    monkeypatch.setattr(api, "save2db_queue_and_batches", fail_atomic_save)
     monkeypatch.setattr(api, "save2db", fail_queue_save)
     res_rem = await client.post(
         "/api/queue/remove",
@@ -618,33 +629,34 @@ async def test_queue_actions_roll_back_and_preserve_batches_on_save_failure(
         json={"id": api.identity(q2), "revision": _bot.queue_version},
     )
     assert res_rem.status == 503
-    assert save_calls == ["queue"]
+    assert save_calls == ["atomic"]
     assert list(_bot.queue.keys()) == [q1, q2, q3]
     assert _bot.queue_meta[q2] == {"preset": "fast720"}
     assert q2 in _bot.batch_queue
     assert _bot.batch_queue[q2][1] == {0: 1, 1: None}
 
-    # 2. Remove batch job when queue succeeds but save2db("batches") fails -> 503, full rollback + revert save
+    # 2. Remove batch job when atomic save raises -> 503, full in-memory rollback with zero compensating writes
     save_calls.clear()
 
-    async def fail_batches_save(db="queue", *_a, **_kw):
-        save_calls.append(db)
-        return db != "batches"
+    async def raise_atomic_save(*_a, **_kw):
+        save_calls.append("atomic_raise")
+        raise OSError("disk full")
 
-    monkeypatch.setattr(api, "save2db", fail_batches_save)
+    monkeypatch.setattr(api, "save2db_queue_and_batches", raise_atomic_save)
     res_rem_b = await client.post(
         "/api/queue/remove",
         headers=AUTH,
         json={"id": api.identity(q2), "revision": _bot.queue_version},
     )
     assert res_rem_b.status == 503
-    assert save_calls == ["queue", "batches", "queue"]
+    assert save_calls == ["atomic_raise"]
     assert list(_bot.queue.keys()) == [q1, q2, q3]
     assert q2 in _bot.batch_queue
     assert _bot.batch_queue[q2][1] == {0: 1, 1: None}
 
-    # 3. promote, move, preset, and clear_idle also roll back cleanly when queue save fails
+    # 3. promote, move, preset, and clear_idle also roll back cleanly when save fails
     monkeypatch.setattr(api, "save2db", AsyncMock(return_value=False))
+    monkeypatch.setattr(api, "save2db_queue_and_batches", AsyncMock(return_value=False))
 
     assert (
         await client.post(

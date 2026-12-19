@@ -97,7 +97,10 @@ from bot.workers.encoders.encode import (
     maybe_prepare_smart_remux,
     rewrite_hw_to_sw_command,
 )
-from bot.workers.uploaders.coordinator import upload_to_all
+from bot.workers.uploaders.coordinator import (
+    cleanup_split_upload_state,
+    upload_to_all,
+)
 from bot.workers.uploaders.dump import dumpdl
 
 from .transcode_delivery import (
@@ -1782,7 +1785,10 @@ async def thing():
                             title=f"[{rung_h}p] {name}",
                             **up_kw,
                         )
-                        return bool(st.any_success)
+                        ok_lad = bool(getattr(st, "overall_success", False))
+                        if not ok_lad:
+                            await cleanup_split_upload_state(_id, rung_out, _lad_chat)
+                        return ok_lad
 
                     def _lad_checkpoint(done_list, _rung_idx):
                         try:
@@ -2739,6 +2745,7 @@ async def thing():
             or (tr_result and not tr_result.success and tr_result.state == "CANCELLED" and not (tg_result and tg_result.success))
         )
         if upload_was_cancelled:
+            await cleanup_split_upload_state(_id, out, target_chat_id)
             # Preserve original cancellation behavior
             m = f"`Upload of {out} was cancelled!`"
             if msg_p:
@@ -2844,6 +2851,7 @@ async def thing():
                 await save2db()
                 await save2db("batches")
                 return
+            await cleanup_split_upload_state(_id, out, target_chat_id)
             s_remove(thumb2)
             if not kept_original_path and not (dl and os.path.abspath(out) == os.path.abspath(dl)):
                 s_remove(out)

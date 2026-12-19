@@ -871,6 +871,13 @@ class UploadPipelineManager:
                 )
             )
             if upload_was_cancelled:
+                from bot.workers.uploaders.coordinator import (
+                    cleanup_split_upload_state,
+                )
+
+                await cleanup_split_upload_state(
+                    ctx.cancel_token or ctx.enc_id, ctx.out, ctx.target_chat_id
+                )
                 cancel_msg = f"`Upload of {ctx.out} was cancelled!`"
                 if ctx.msg_p:
                     await _tc.edit_message(
@@ -984,6 +991,13 @@ class UploadPipelineManager:
                     await _tc.save2db("batches")
                     return
 
+                from bot.workers.uploaders.coordinator import (
+                    cleanup_split_upload_state,
+                )
+
+                await cleanup_split_upload_state(
+                    ctx.cancel_token or ctx.enc_id, ctx.out, ctx.target_chat_id
+                )
                 LOGS.error(f"[pipeline] ALL UPLOADS FAILED | {err_detail}")
                 _tc._record_failed_job(
                     ctx.queue_id,

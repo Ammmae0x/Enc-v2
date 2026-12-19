@@ -25,6 +25,7 @@ from bot.workers.encoders.encode import kill_all_active_encoders
 from .before import entime, version_file
 
 _terminating = False
+_shutdown_flush_failed = False
 _queue_worker_task: asyncio.Task | None = None
 
 
@@ -138,6 +139,9 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
     if _terminating:
         return
     _terminating = True
+    global _shutdown_flush_failed
+    _shutdown_flush_failed = False
+    _bot.shutdown_flush_failed = False
     _bot.shutting_down = True
     from bot.web import stop_dashboard
     from bot.workers.auto import maintenance
@@ -189,27 +193,48 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
                 LOGS.warning(f"[shutdown] Error stopping {sched_name}: {exc}")
 
         # Phase 2 (<=2.0s): flush persistent queue, batches, settings store, and pending MongoDB mirrors
-        async def _flush_state():
+        async def _flush_state() -> bool:
+            global _shutdown_flush_failed
             import bot.utils.db_utils as _db_utils
             from bot.workers.handlers.settings import save_settings_store
 
+            failed = False
             try:
                 save_settings_store()
             except Exception as exc:
                 LOGS.warning(f"[shutdown] Error saving settings store: {exc}")
-            coros = [
-                _db_utils.save2db("queue"),
-                _db_utils.save2db("batches"),
+            flush_tasks = [
+                ("queue", _db_utils.save2db("queue")),
+                ("batches", _db_utils.save2db("batches")),
             ]
             flush_mirrors = getattr(_db_utils, "flush_mongo_mirrors", None)
             if callable(flush_mirrors):
-                coros.append(flush_mirrors(timeout=1.5))
-            await asyncio.gather(*coros, return_exceptions=True)
+                flush_tasks.append(("mongo_mirrors", flush_mirrors(timeout=1.5)))
+            results = await asyncio.gather(
+                *(coro for _, coro in flush_tasks), return_exceptions=True
+            )
+            for (name, _), res in zip(flush_tasks, results):
+                if isinstance(res, BaseException) or res is False:
+                    failed = True
+                    LOGS.error(
+                        "[shutdown] CRITICAL: failed to flush %s state before exit: %r",
+                        name,
+                        res,
+                    )
+            if failed:
+                _shutdown_flush_failed = True
+                _bot.shutdown_flush_failed = True
+            return not failed
 
         try:
             await asyncio.wait_for(_flush_state(), timeout=2.0)
         except Exception as exc:
-            LOGS.warning(f"[shutdown] Timed out or failed flushing DB state: {exc}")
+            _shutdown_flush_failed = True
+            _bot.shutdown_flush_failed = True
+            LOGS.error(
+                "[shutdown] CRITICAL: timed out or failed flushing DB state before exit: %r",
+                exc,
+            )
 
         # Phase 3 (<=1.5s): cancel remaining background tasks
         try:

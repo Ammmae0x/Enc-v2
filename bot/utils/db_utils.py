@@ -24,6 +24,7 @@ from .local_db_utils import (
     clear_local_thumb_deleted,
     save2db_lcl,
     save2db_lcl2,
+    save_queue_and_batches_lcl,
 )
 
 # i suck at using database -_-'
@@ -122,6 +123,89 @@ async def save2db(db="queue", retries=3) -> bool:
                     raise e
                 await asyncio.sleep(0.5)
         _db_written_seq[store] = target_seq
+        return True
+
+
+async def save2db_queue_and_batches(retries=3) -> bool:
+    """Persist queue (+ queue_meta) and batches atomically inside one SQLite/MongoDB write."""
+    _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
+
+    # Snapshot strictly in queue_lock -> batch_lock -> _db_write_lock("queue") -> _db_write_lock("batches") order.
+    q_owned = getattr(queue_lock, "owned_by_current_task", lambda: False)()
+    b_owned = getattr(batch_lock, "owned_by_current_task", lambda: False)()
+    if q_owned:
+        q_snap = copy.deepcopy(_bot.queue)
+        meta_snap = copy.deepcopy(_bot.queue_meta)
+        if b_owned:
+            b_snap = copy.deepcopy(_bot.batch_queue)
+        else:
+            async with batch_lock:
+                b_snap = copy.deepcopy(_bot.batch_queue)
+    else:
+        async with queue_lock:
+            q_snap = copy.deepcopy(_bot.queue)
+            meta_snap = copy.deepcopy(_bot.queue_meta)
+            if b_owned:
+                b_snap = copy.deepcopy(_bot.batch_queue)
+            else:
+                async with batch_lock:
+                    b_snap = copy.deepcopy(_bot.batch_queue)
+
+    q_seq = _next_write_seq("queue")
+    b_seq = _next_write_seq("batches")
+    _pending_write_data["save2db:queue"] = (q_seq, (q_snap, meta_snap))
+    _pending_write_data["save2db:batches"] = (b_seq, (b_snap, None))
+
+    async with _get_db_write_lock("queue"), _get_db_write_lock("batches"):
+        target_q_seq = _db_write_seq.get("queue", 0)
+        target_b_seq = _db_write_seq.get("batches", 0)
+        if (
+            _db_written_seq.get("queue", 0) >= target_q_seq
+            and _db_written_seq.get("batches", 0) >= target_b_seq
+        ):
+            return True
+        pending_q = _pending_write_data.get("save2db:queue")
+        if pending_q is not None and pending_q[0] == target_q_seq:
+            latest_q, latest_meta = pending_q[1]
+        else:
+            latest_q, latest_meta = q_snap, meta_snap
+        if latest_meta is None:
+            latest_meta = {}
+        pending_b = _pending_write_data.get("save2db:batches")
+        if pending_b is not None and pending_b[0] == target_b_seq:
+            latest_b, _ = pending_b[1]
+        else:
+            latest_b = b_snap
+
+        if not database:
+            if not await sync_to_async(
+                save_queue_and_batches_lcl, latest_q, latest_meta, latest_b
+            ):
+                return False
+            _db_written_seq["queue"] = target_q_seq
+            _db_written_seq["batches"] = target_b_seq
+            return True
+
+        _raw_update = {
+            "queue": latest_q,
+            "queue_meta": latest_meta,
+            "batches": latest_b,
+        }
+        _update = await asyncio.to_thread(_pickle_fields, _raw_update)
+        rem = max(1, retries)
+        while rem:
+            try:
+                await sync_to_async(
+                    queuedb.update_one, _filter, {"$set": _update}, upsert=True
+                )
+                break
+            except ServerSelectionTimeoutError as e:
+                rem -= 1
+                if not rem:
+                    raise e
+                await asyncio.sleep(0.5)
+        _db_written_seq["queue"] = target_q_seq
+        _db_written_seq["batches"] = target_b_seq
         return True
 
 

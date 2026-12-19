@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import shlex
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
-from bot import ffmpeg_file
+from bot import config_lock, ffmpeg_file
 from bot.config import _bot, conf
-from bot.utils.bot_utils import atomic_write_text
+from bot.utils.bot_utils import atomic_write_bytes, atomic_write_text
 from bot.utils.ui_utils import html_escape, ui_button
 
 PRESETS_FILE = ".presets.json"
@@ -163,7 +165,8 @@ def _write_raw_store(
         "deleted_builtins": sorted(deleted_builtins),
     }
     serialized = json.dumps(payload, indent=2, sort_keys=True) + "\n"
-    atomic_write_text(store_path, serialized)
+    if atomic_write_text(store_path, serialized) is False:
+        raise RuntimeError('Failed to save presets')
     if mirror and (path is None or store_path == PRESETS_FILE):
         try:
             from bot.utils.db_utils import schedule_mongo_mirror
@@ -240,7 +243,8 @@ def save_preset(
             "updated_at": time.time(),
             "custom": True,
         }
-        _write_raw_store(custom, deleted_builtins, path=store_path)
+        if _write_raw_store(custom, deleted_builtins, path=store_path) is False:
+            raise RuntimeError('Failed to save presets')
 
     return get_preset(key, path=store_path) or {
         "name": key,
@@ -263,7 +267,8 @@ def delete_preset(name: Any, path: str | None = None) -> bool:
         custom.pop(key, None)
         if key in BUILTIN_PRESETS:
             deleted_builtins.add(key)
-        _write_raw_store(custom, deleted_builtins, path=store_path)
+        if _write_raw_store(custom, deleted_builtins, path=store_path) is False:
+            raise RuntimeError('Failed to save presets')
     return True
 
 
@@ -284,14 +289,29 @@ async def activate_preset(name: Any, path: str | None = None) -> dict[str, Any]:
     from bot.utils.bot_utils import encode_job as ejob
     from bot.utils.db_utils import save2db2
 
-    entry = get_preset(name, path=path)
-    if entry is None:
-        raise KeyError(f"Preset {name!r} not found.")
-    atomic_write_text(ffmpeg_file, entry["command"] + "\n")
-    await save2db2(entry["command"], "ffmpeg")
-    if not ejob.busy:
-        ejob.reset()
-    return entry
+    async with config_lock:
+        entry = await asyncio.to_thread(get_preset, name, path=path)
+        if entry is None:
+            raise KeyError(f"Preset {name!r} not found.")
+        target = Path(ffmpeg_file)
+        try:
+            previous = await asyncio.to_thread(target.read_bytes)
+        except FileNotFoundError:
+            previous = None
+        writer = asyncio.create_task(asyncio.to_thread(atomic_write_text, ffmpeg_file, entry["command"] + "\n"))
+        try:
+            if await asyncio.shield(writer) is False or await save2db2(entry["command"], "ffmpeg") is False:
+                raise RuntimeError("Failed to persist active preset")
+        except BaseException:
+            await asyncio.gather(writer, return_exceptions=True)
+            if previous is None:
+                await asyncio.to_thread(target.unlink, missing_ok=True)
+            else:
+                await asyncio.to_thread(atomic_write_bytes, ffmpeg_file, previous)
+            raise
+        if not ejob.busy:
+            ejob.reset()
+        return entry
 
 
 def resolve_job_preset_command(queue_id: Any, path: str | None = None) -> tuple[str | None, str | None]:

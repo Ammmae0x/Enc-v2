@@ -8,6 +8,7 @@ import os
 import pickle
 import sqlite3
 import threading
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -152,6 +153,37 @@ def legacy(store, path):
     return data
 
 
+_receipt = ContextVar("sqlite_write_receipt", default=None)
+
+
+class WriteReceipt:
+    """Retain only changed rows until the async caller acknowledges a local write."""
+
+    def __init__(self):
+        self.changes = []
+
+    def run(self, func, *args):
+        token = _receipt.set(self)
+        try:
+            return func(*args)
+        finally:
+            _receipt.reset(token)
+
+    def rollback(self):
+        # The caller still owns the affected store locks. All stores from a
+        # combined queue/batch save must be restored in one transaction.
+        if not self.changes:
+            return
+        state = self.changes[0][0]
+        with state.lock, state.db:
+            state.db.execute("BEGIN IMMEDIATE")
+            for _, store, key, previous in reversed(self.changes):
+                if previous is None:
+                    state.db.execute("DELETE FROM records WHERE store=? AND key=?", (store, key))
+                else:
+                    state.db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?)", (store, key, *previous))
+
+
 class State:
     def __init__(self, path, paths):
         if Path(path).exists() and Path(path).stat().st_size == 0:
@@ -181,6 +213,7 @@ class State:
                     db.execute("PRAGMA user_version=1")
                 elif version != 1:
                     raise ValueError(f"Unsupported state schema {version}")
+                db.execute("INSERT OR IGNORE INTO stores VALUES('webhooks')")
                 for name, filename in paths.items():
                     if db.execute(
                         "SELECT 1 FROM stores WHERE name=?", (name,)
@@ -248,13 +281,19 @@ class State:
                 "SELECT key,pos,value FROM records WHERE store=?", (name,)
             )
         }
+        receipt = _receipt.get()
         values = data.items() if name in NORMALIZE else [(None, data)]
         for pos, (key, value) in enumerate(values):
             k, v = encode(key), encode(value)
-            if old.pop(k, None) != (pos, v):
+            previous = old.pop(k, None)
+            if previous != (pos, v):
+                if receipt is not None:
+                    receipt.changes.append((self, name, k, previous))
                 self.db.execute(
                     "INSERT OR REPLACE INTO records VALUES(?,?,?,?)", (name, k, pos, v)
                 )
+        if receipt is not None:
+            receipt.changes.extend((self, name, k, row) for k, row in old.items())
         self.db.executemany(
             "DELETE FROM records WHERE store=? AND key=?", ((name, k) for k in old)
         )

@@ -65,6 +65,33 @@ def _pickle_fields(raw_fields: dict) -> dict[str, bytes]:
     return {k: pickle.dumps(v) for k, v in raw_fields.items()}
 
 
+def _queue_snapshot():
+    """Runtime message handles own clients, transports and locks. Persist their IDs only."""
+    snapshot = {}
+    for qid, entry in _bot.queue.items():
+        if (isinstance(entry, (tuple, list)) and len(entry) == 3
+                and isinstance(entry[1], (tuple, list)) and len(entry[1]) == 2
+                and entry[1][1] is not None):
+            entry = [entry[0], (entry[1][0], None), entry[2]]
+        snapshot[qid] = copy.deepcopy(entry)
+    return snapshot
+
+
+async def _save_local(writer, *args):
+    """Keep the store locks until the executor settles, including on cancellation."""
+    from .sqlite_state import WriteReceipt
+
+    receipt = WriteReceipt()
+    task = asyncio.create_task(sync_to_async(receipt.run, writer, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        result, = await asyncio.gather(task, return_exceptions=True)
+        if result is True:
+            await asyncio.to_thread(receipt.rollback)
+        raise
+
+
 async def save2db(db="queue", retries=3) -> bool:
     store = "batches" if db == "batches" else "queue"
     if store != "batches":
@@ -81,11 +108,11 @@ async def save2db(db="queue", retries=3) -> bool:
         meta_snap = None
     else:
         if getattr(queue_lock, "owned_by_current_task", lambda: False)():
-            snap = copy.deepcopy(_bot.queue)
+            snap = _queue_snapshot()
             meta_snap = copy.deepcopy(_bot.queue_meta)
         else:
             async with queue_lock:
-                snap = copy.deepcopy(_bot.queue)
+                snap = _queue_snapshot()
                 meta_snap = copy.deepcopy(_bot.queue_meta)
 
     my_seq = _next_write_seq(store)
@@ -109,7 +136,7 @@ async def save2db(db="queue", retries=3) -> bool:
             latest_snap, latest_meta = snap, meta_snap
         if not database:
             try:
-                ok = await sync_to_async(save2db_lcl, db, latest_snap, latest_meta)
+                ok = await _save_local(save2db_lcl, db, latest_snap, latest_meta)
             except BaseException:
                 _clear_pending(target_seq)
                 raise
@@ -156,7 +183,7 @@ async def save2db_queue_and_batches(retries=3) -> bool:
             "Lock order violation: queue_lock must be acquired before batch_lock"
         )
     if q_owned:
-        q_snap = copy.deepcopy(_bot.queue)
+        q_snap = _queue_snapshot()
         meta_snap = copy.deepcopy(_bot.queue_meta)
         if b_owned:
             b_snap = copy.deepcopy(_bot.batch_queue)
@@ -165,7 +192,7 @@ async def save2db_queue_and_batches(retries=3) -> bool:
                 b_snap = copy.deepcopy(_bot.batch_queue)
     else:
         async with queue_lock:
-            q_snap = copy.deepcopy(_bot.queue)
+            q_snap = _queue_snapshot()
             meta_snap = copy.deepcopy(_bot.queue_meta)
             async with batch_lock:
                 b_snap = copy.deepcopy(_bot.batch_queue)
@@ -207,7 +234,7 @@ async def save2db_queue_and_batches(retries=3) -> bool:
 
         if not database:
             try:
-                ok = await sync_to_async(
+                ok = await _save_local(
                     save_queue_and_batches_lcl, latest_q, latest_meta, latest_b
                 )
             except BaseException:
@@ -282,7 +309,9 @@ async def save2db2(data: dict | str | None = False, db: str = None) -> bool:
         if cur is not None and cur[0] <= upto_seq:
             _pending_write_data.pop(store, None)
 
-    async with _get_db_write_lock(store):
+    # SQLite keeps all FFmpeg overrides in one row.
+    lock_name = "overrides" if not database and store in ("ffmpeg", "ffmpeg2", "ffmpeg3", "ffmpeg4") else store
+    async with _get_db_write_lock(lock_name):
         latest_seq, payload_pair = _pending_write_data.get(
             store, (my_seq, (is_t_users, pending_data))
         )
@@ -293,7 +322,7 @@ async def save2db2(data: dict | str | None = False, db: str = None) -> bool:
         try:
             if latest_is_t_users:
                 if not database:
-                    if not await sync_to_async(save2db_lcl2, db, snap):
+                    if not await _save_local(save2db_lcl2, db, snap):
                         _clear_pending(latest_seq)
                         return False
                     _db_written_seq[store] = latest_seq
@@ -307,7 +336,7 @@ async def save2db2(data: dict | str | None = False, db: str = None) -> bool:
                 return True
 
             if not database:
-                if db in ("rss", "cus_rename", "history", "thumb", "ffmpeg", "ffmpeg2", "ffmpeg3", "ffmpeg4") and not await sync_to_async(save2db_lcl2, db, snap):
+                if db in ("rss", "cus_rename", "history", "thumb", "ffmpeg", "ffmpeg2", "ffmpeg3", "ffmpeg4") and not await _save_local(save2db_lcl2, db, snap):
                     _clear_pending(latest_seq)
                     return False
                 _db_written_seq[store] = latest_seq

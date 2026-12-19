@@ -135,6 +135,7 @@ class _LoopBoundLock:
 
 
 batch_lock = _LoopBoundLock()
+config_lock = _LoopBoundLock()
 bot_id = conf.BOT_TOKEN.split(":", 1)[0]
 botStartTime = time.time()
 caption_file = "NO_CAPTION"

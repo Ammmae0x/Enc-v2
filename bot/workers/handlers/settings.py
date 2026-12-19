@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import os
@@ -535,7 +536,8 @@ def save_settings_store(path: str | None = None) -> dict[str, Any]:
     snap = snapshot_runtime_settings()
     serialized = json.dumps(snap, indent=2, sort_keys=True) + "\n"
     with _settings_lock:
-        atomic_write_text(store, serialized)
+        if atomic_write_text(store, serialized) is False:
+            raise RuntimeError('Failed to save settings')
     if path is None or store == SETTINGS_FILE:
         try:
             from bot.utils.db_utils import schedule_mongo_mirror
@@ -583,8 +585,9 @@ def apply_profile(name, path=None):
     try:
         for key, value in values.items():
             update_runtime_setting(key, value, persist=False)
-        save_settings_store(path=path)
-    except Exception:
+        if save_settings_store(path=path) is False:
+            raise RuntimeError("Failed to persist profile")
+    except (Exception, asyncio.CancelledError):
         for key, value in before.items():
             setattr(_bot, key, value)
         raise

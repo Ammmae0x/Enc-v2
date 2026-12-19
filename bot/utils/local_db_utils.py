@@ -279,7 +279,7 @@ def _atomic_pickle_dump(obj, filepath) -> bool:
     with _get_file_lock(filepath):
         try:
             payload = pickle.dumps(obj)
-            with open(tmp_path, "wb") as file:
+            with Path(tmp_path).open("xb") as file:
                 file.write(payload)
                 file.flush()
                 os.fsync(file.fileno())

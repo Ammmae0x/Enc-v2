@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-from bot import LOGS, batch_lock, queue_lock
+from bot import LOGS, batch_lock, config_lock, queue_lock
 from bot.config import _bot
 from bot.utils.bot_utils import atomic_write_text, get_queue
 from bot.utils.bot_utils import encode_info as einfo
@@ -291,6 +291,8 @@ def _save_autorules_raw(
                     if path is not None
                     else fn(clean_rules, mirror=persist_db)
                 )
+                if saved is False:
+                    raise RuntimeError("Autorules persistence failed")
                 return len(saved) if isinstance(saved, list) else len(clean_rules)
             except TypeError:
                 try:
@@ -302,8 +304,7 @@ def _save_autorules_raw(
                         return len(saved) if isinstance(saved, list) else len(clean_rules)
     except ImportError:
         pass
-    except Exception as exc:
-        LOGS.debug(f"[backup] autorule_utils save fallback: {exc}")
+
 
     target = AUTORULES_FILE if path is None else path
     serialized = json.dumps(clean_rules, indent=2, ensure_ascii=False) + "\n"
@@ -705,9 +706,11 @@ def _restore_presets(
                 custom[k] = v
                 deleted_builtins.discard(k)
         try:
-            _write_raw_store(custom, deleted_builtins, path=presets_path, mirror=persist_db)
+            if _write_raw_store(custom, deleted_builtins, path=presets_path, mirror=persist_db) is False:
+                raise RuntimeError("Preset persistence failed")
         except TypeError:
-            _write_raw_store(custom, deleted_builtins, path=presets_path)
+            if _write_raw_store(custom, deleted_builtins, path=presets_path) is False:
+                raise RuntimeError("Preset persistence failed")
     return len(valid_incoming)
 
 
@@ -758,7 +761,8 @@ def _restore_autorules(
             existing.append(rule)
             seen.add(sig)
             added += 1
-    _save_autorules_raw(existing, path=autorules_path, persist_db=persist_db)
+    if _save_autorules_raw(existing, path=autorules_path, persist_db=persist_db) is False:
+        raise RuntimeError("Autorules persistence failed")
     return added
 
 
@@ -789,6 +793,7 @@ async def restore_backup_payload(
     autorules_path: str | None = None,
     settings_path: str | None = None,
     persist_db: bool = True,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """Validate (if raw) and restore a backup into live bot state under `queue_lock` with single `save2db()`."""
     eff_mode = str(mode or "merge").strip().lower()
@@ -819,7 +824,7 @@ async def restore_backup_payload(
     preserved_active = False
     preserved_in_flight = 0
 
-    async with queue_lock, batch_lock:
+    async with queue_lock, batch_lock, config_lock:
         in_flight_qids: set[Any] = set()
         try:
             from bot.workers.auto.pipeline import upload_pipeline
@@ -856,6 +861,8 @@ async def restore_backup_payload(
         except Exception:
             prev_attempts = None
 
+        if dry_run:
+            queue, meta_map, bqueue = dict(queue), dict(meta_map), dict(bqueue)
         active_id = getattr(einfo, "queue_id", None)
         if eff_mode == "replace":
             old_queue_keys = list(queue.keys())
@@ -877,30 +884,10 @@ async def restore_backup_payload(
                     protected_override_keys.add(f"{pk[0]}:{pk[1]}")
                     protected_override_keys.add(str(pk))
 
-            try:
-                from bot.workers.downloaders.dl_helpers import (
-                    cancel_prefetch,
-                    prefetch_manager,
-                )
-
-                if not protected_all:
-                    cancel_prefetch(force=True)
-                else:
-                    stale_prefetches = (
-                        set(old_queue_keys)
-                        | set(getattr(prefetch_manager, "ready", {}).keys())
-                        | set(getattr(prefetch_manager, "in_flight", {}).keys())
-                    )
-                    for pqid in stale_prefetches:
-                        if pqid not in protected_all:
-                            cancel_prefetch(target_qid=pqid)
-            except Exception:
-                pass
-
             protected_entries = [
                 (
                     pk,
-                    copy.deepcopy(queue[pk]),
+                    queue[pk],
                     copy.deepcopy(meta_map[pk]) if isinstance(meta_map.get(pk), dict) else None,
                 )
                 for pk in protected_qids
@@ -916,19 +903,20 @@ async def restore_backup_payload(
                 bqueue.pop(bk, None)
                 batches_pruned += 1
 
-            overrides = getattr(_bot, "job_map_overrides", None)
-            if isinstance(overrides, dict):
-                for ok in [k for k in list(overrides.keys()) if k not in protected_override_keys]:
-                    overrides.pop(ok, None)
-            try:
-                from bot.workers.auto import transcode as _tc_mod
+            if not dry_run:
+                overrides = getattr(_bot, "job_map_overrides", None)
+                if isinstance(overrides, dict):
+                    for ok in [k for k in list(overrides.keys()) if k not in protected_override_keys]:
+                        overrides.pop(ok, None)
+                try:
+                    from bot.workers.auto import transcode as _tc_mod
 
-                attempts = getattr(_tc_mod, "_job_attempts", None)
-                if isinstance(attempts, dict):
-                    for ak in [k for k in list(attempts.keys()) if k not in protected_override_keys]:
-                        attempts.pop(ak, None)
-            except Exception:
-                pass
+                    attempts = getattr(_tc_mod, "_job_attempts", None)
+                    if isinstance(attempts, dict):
+                        for ak in [k for k in list(attempts.keys()) if k not in protected_override_keys]:
+                            attempts.pop(ak, None)
+                except Exception:
+                    pass
 
         # Build deduplication indexes across existing queue_id and file_unique_id
         seen_qids: set[Any] = set(queue.keys())
@@ -989,6 +977,12 @@ async def restore_backup_payload(
                 bqueue[bqid] = [qinfo, dict(sel)]
                 batches_restored += 1
 
+        if dry_run:
+            return await asyncio.to_thread(
+                _preview_diff, bundle, eff_mode, prev_queue, prev_bqueue,
+                set(queue), set(bqueue), protected_all if eff_mode == "replace" else set(),
+                queue_added, batches_restored, presets_path, autorules_path,
+            )
         sync_active_queue_uids()
         bump_queue_version()
         queue_total = len(queue)
@@ -1073,46 +1067,97 @@ async def restore_backup_payload(
                     f"Backup restore failed: unable to persist {label} state to database"
                 )
 
-    # Non-queue config stores (presets, autorules, settings)
-    presets_restored = 0
-    autorules_restored = 0
-    settings_applied: list[str] = []
-    settings_ignored: list[str] = []
+        # Non-queue config stores (presets, autorules, settings)
+        presets_restored = 0
+        autorules_restored = 0
+        settings_applied: list[str] = []
+        settings_ignored: list[str] = []
 
-    def _apply_config_stores() -> None:
-        nonlocal presets_restored, autorules_restored, settings_applied, settings_ignored
-        if bundle.get("presets") is not None:
-            presets_restored = _restore_presets(
-                bundle["presets"], mode=eff_mode, presets_path=presets_path, persist_db=persist_db
-            )
+        def _apply_config_stores() -> None:
+            nonlocal presets_restored, autorules_restored, settings_applied, settings_ignored
+            if bundle.get("presets") is not None:
+                presets_restored = _restore_presets(
+                    bundle["presets"], mode=eff_mode, presets_path=presets_path, persist_db=persist_db
+                )
 
-        if bundle.get("autorules") is not None:
-            autorules_restored = _restore_autorules(
-                bundle["autorules"], mode=eff_mode, autorules_path=autorules_path, persist_db=persist_db
-            )
+            if bundle.get("autorules") is not None:
+                autorules_restored = _restore_autorules(
+                    bundle["autorules"], mode=eff_mode, autorules_path=autorules_path, persist_db=persist_db
+                )
 
-        if bundle.get("settings") is not None:
-            settings_applied, settings_ignored = apply_settings_dict(bundle["settings"])
-            if settings_applied:
-                save_settings_store(path=settings_path)
+            if bundle.get("settings") is not None:
+                settings_applied, settings_ignored = apply_settings_dict(bundle["settings"])
+                if settings_applied:
+                    if save_settings_store(path=settings_path) is False:
+                        raise RuntimeError("Settings persistence failed")
 
-    if bundle.get("quarantine") is not None:
-        rows = {} if eff_mode == "replace" else dict(_bot.quarantine)
-        merged_q = {**bundle["quarantine"], **rows}
-        if persist_db:
-            from bot.utils.quarantine_utils import commit
+            if presets_restored is False or autorules_restored is False:
+                raise RuntimeError("Configuration persistence failed")
 
-            commit(merged_q, mirror=True)
-        else:
-            _bot.quarantine = merged_q
-    if persist_db:
-        _apply_config_stores()
-    else:
-        with _suppress_mongo_mirror():
-            _apply_config_stores()
+        def _commit_config():
+            if bundle.get("quarantine") is not None:
+                rows = {} if eff_mode == "replace" else dict(_bot.quarantine)
+                merged_q = {**bundle["quarantine"], **rows}
+                if persist_db:
+                    from bot.utils.quarantine_utils import commit
 
-    if persist_db and bundle.get("failed_jobs") is not None:
-        persist_failed_jobs()
+                    if commit(merged_q, mirror=True) is False:
+                        raise RuntimeError("Quarantine persistence failed")
+                else:
+                    _bot.quarantine = merged_q
+            if persist_db:
+                _apply_config_stores()
+            else:
+                with _suppress_mongo_mirror():
+                    _apply_config_stores()
+
+            if persist_db and bundle.get("failed_jobs") is not None:
+                if persist_failed_jobs() is False:
+                    raise RuntimeError("Failed job persistence failed")
+
+
+        if any(bundle.get(k) is not None for k in ("presets", "settings", "autorules", "quarantine", "failed_jobs")):
+            undo = None
+            try:
+                undo = await asyncio.to_thread(_config_undo, bundle, presets_path, autorules_path, settings_path)
+                # A cancelled to_thread waiter must not race a still-running file writer.
+                writer = asyncio.create_task(asyncio.to_thread(_commit_config))
+                try:
+                    await asyncio.shield(writer)
+                except asyncio.CancelledError:
+                    await asyncio.gather(writer, return_exceptions=True)
+                    raise
+            except BaseException:
+                _rollback_queue_state_locked()
+                try:
+                    if undo:
+                        await asyncio.to_thread(undo)
+                finally:
+                    if persist_db:
+                        restored = await save2db_queue_and_batches() if batches_modified else await save2db()
+                        if restored is False:
+                            raise RuntimeError("Could not persist backup rollback")
+                raise
+        if eff_mode == "replace":
+            try:
+                from bot.workers.downloaders.dl_helpers import (
+                    cancel_prefetch,
+                    prefetch_manager,
+                )
+
+                if not protected_all:
+                    cancel_prefetch(force=True)
+                else:
+                    stale_prefetches = (
+                        set(old_queue_keys)
+                        | set(getattr(prefetch_manager, "ready", {}).keys())
+                        | set(getattr(prefetch_manager, "in_flight", {}).keys())
+                    )
+                    for pqid in stale_prefetches:
+                        if pqid not in protected_all:
+                            cancel_prefetch(target_qid=pqid)
+            except Exception:
+                pass
 
     return {
         "mode": eff_mode,
@@ -1169,3 +1214,105 @@ def format_backup_restore_html(summary: dict[str, Any]) -> str:
         f"• <b>Settings Applied:</b> <code>{len(summary.get('settings_applied') or [])}</code>"
         f"{active_note}"
     )
+
+
+def _config_undo(bundle, presets_path, autorules_path, settings_path):
+    from pathlib import Path
+
+    from bot.utils import autorule_utils, preset_utils, quarantine_utils
+    from bot.workers.auto import transcode
+    from bot.workers.handlers import settings
+
+    paths = {
+        "presets": presets_path or preset_utils.PRESETS_FILE,
+        "autorules": autorules_path or autorule_utils.AUTORULES_FILE,
+        "settings": settings_path or settings.SETTINGS_FILE,
+        "quarantine": quarantine_utils.STORE,
+        "failed_jobs": transcode.FAILED_JOBS_FILE,
+    }
+    files = {}
+    for section, path in paths.items():
+        if bundle.get(section) is not None:
+            file = Path(path)
+            files[file] = file.read_text(encoding="utf8") if file.exists() else None
+    previous = settings.snapshot_runtime_settings() if bundle.get("settings") else {}
+    quarantine = _bot.quarantine
+
+    def undo():
+        if bundle.get("quarantine") is not None:
+            _bot.quarantine = quarantine
+        if previous:
+            current = settings.snapshot_runtime_settings()
+            settings.apply_settings_dict({k: v for k, v in previous.items() if current.get(k) != v})
+        for file, value in files.items():
+            if value is None:
+                file.unlink(missing_ok=True)
+            elif not file.exists() or file.read_text(encoding="utf8") != value:
+                atomic_write_text(str(file), value)
+
+    return undo
+
+
+async def change_config(section, operation, *args, **kwargs):
+    """Serialize dashboard file writes with restore and settle the thread before undo."""
+    async with config_lock:
+        undo = await asyncio.to_thread(_config_undo, {section: True}, None, None, None)
+        writer = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
+        try:
+            result = await asyncio.shield(writer)
+            if result is False:
+                raise RuntimeError("Configuration persistence failed")
+            return result
+        except BaseException:
+            await asyncio.gather(writer, return_exceptions=True)
+            await asyncio.to_thread(undo)
+            raise
+
+
+def _preview_diff(bundle, mode, queue, batches, final_queue, final_batches, protected,
+                  num_queue, num_batches, presets_path, autorules_path):
+    from bot.utils import autorule_utils, preset_utils
+    from bot.workers.handlers import settings
+
+    replace = mode == "replace"
+
+    def counts(total, accepted, matched=0, removed=0):
+        return dict(added=accepted - matched, replaced=matched, skipped=total - accepted, removed=removed)
+
+    def jobs(key, old, final, accepted):
+        matched = len((set(old) & final) - protected) if replace else 0
+        return counts(len(bundle.get(key) or []), accepted, min(accepted, matched), len(set(old) - final))
+
+    custom, _ = preset_utils._read_raw_store(presets_path)
+    incoming = (bundle.get("presets") or {}).get("presets", {})
+    names = set()
+    for key, value in incoming.items():
+        command = value.get("command") if isinstance(value, dict) else value
+        if isinstance(command, str) and command.strip():
+            try:
+                names.add(preset_utils.normalize_preset_name(key))
+            except ValueError:
+                continue
+    rules = bundle.get("autorules") or []
+    existing = {_autorule_semantic_key(r) for r in _load_autorules_raw(autorules_path)}
+    valid = [_autorule_semantic_key(r) for item in rules if (r := autorule_utils._normalize_loaded_rule(item))]
+    wanted = bundle.get("settings") or {}
+    known = wanted.keys() & settings.ALLOWLISTED_SETTING_KEYS
+    return {
+        "queue": jobs("queue", queue, final_queue, num_queue),
+        "batches": jobs("batch_queue", batches, final_batches, num_batches),
+        "presets": counts(len(incoming), len(names), len(names & custom.keys()),
+                          len(custom.keys() - names) if replace and bundle.get("presets") is not None else 0),
+        "autorules": counts(len(rules), len(valid) if replace else len(set(valid) - existing),
+                            len(set(valid) & existing) if replace else 0,
+                            len(existing - set(valid)) if replace and bundle.get("autorules") is not None else 0),
+        "settings": counts(len(wanted), len(known), len(known)),
+    }
+
+
+async def preview_portable_backup(bundle, *, mode="merge"):
+    return await restore_backup_payload(bundle, mode=mode, dry_run=True)
+
+
+async def restore_portable_backup(bundle, *, mode="merge"):
+    return await restore_backup_payload(bundle, mode=mode)

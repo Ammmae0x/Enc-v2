@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import asyncio
 import math
 import os
@@ -299,9 +300,9 @@ async def _run_probe_slices(
         ]
         argv = apply_ffmpeg_nice_args(argv)
         rc, _, err = await run_subprocess_exec(argv, timeout=timeout_per_slice)
-        if rc != 0 or not os.path.isfile(out_p):
+        if rc != 0 or not await file_io(os.path.isfile, out_p):
             raise RuntimeError(f"CRF probe slice {idx} failed (rc={rc}): {err[-180:]}")
-        total_bytes += os.path.getsize(out_p)
+        total_bytes += await file_io(os.path.getsize, out_p)
     return total_bytes
 
 
@@ -351,7 +352,7 @@ async def estimate_crf_for_target_size(
     scale_factor = max(1.0, duration / max(0.5, sampled_total_s))
 
     probe_dir = os.path.join(work_dir, f"tsize_{uuid.uuid4().hex[:8]}")
-    os.makedirs(probe_dir, exist_ok=True)
+    await file_io(os.makedirs, probe_dir, exist_ok=True)
     try:
         async def _probe_pair():
             b1_slice = await _run_probe_slices(src_path, enc_args, rc_flag, slices, crf1, probe_dir, "c1")
@@ -383,7 +384,7 @@ async def estimate_crf_for_target_size(
         LOGS.info(f"[target_size] {note}")
         return chosen_crf, est_total, note
     finally:
-        shutil.rmtree(probe_dir, ignore_errors=True)
+        await file_io(shutil.rmtree, probe_dir, ignore_errors=True)
 
 
 # ======================================================================
@@ -540,14 +541,14 @@ async def evaluate_adaptive_crf(
     scale_factor = max(1.0, duration / max(0.5, sampled_s))
 
     probe_dir = os.path.join(work_dir, f"acrf_{uuid.uuid4().hex[:8]}")
-    os.makedirs(probe_dir, exist_ok=True)
+    await file_io(os.makedirs, probe_dir, exist_ok=True)
     try:
         slice_video_bytes = await asyncio.wait_for(
             _run_probe_slices(src_path, enc_args, rc_flag, slices, cur_crf, probe_dir, "acrf"),
             timeout=timeout_s,
         )
     finally:
-        shutil.rmtree(probe_dir, ignore_errors=True)
+        await file_io(shutil.rmtree, probe_dir, ignore_errors=True)
 
     est_video_bytes = int(round(slice_video_bytes * scale_factor))
     container_overhead = int(round((est_video_bytes + audio_bytes) * 0.02))

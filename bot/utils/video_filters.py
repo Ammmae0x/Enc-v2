@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import asyncio
 import os
 import re
@@ -457,7 +458,7 @@ async def detect_consensus_crop(
     timeout: float = 15.0,
 ) -> str | None:
     """Run 3-point keyframe-seek `cropdetect` (20%/50%/80%) and return consensus `crop=W:H:X:Y` or None."""
-    if not filepath or not os.path.isfile(filepath):
+    if not filepath or not await file_io(os.path.isfile, filepath):
         return None
     dur = float(duration or 0.0)
     if dur <= 10.0 or int(width or 0) < 128 or int(height or 0) < 128:

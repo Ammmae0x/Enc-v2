@@ -9,6 +9,7 @@ Directly uploads local media files to TurboViPlay using dynamic upload server di
      Fields: keyapi, file (streaming binary), folder_id (optional)
 """
 
+from bot.utils.file_io import file_io
 import asyncio
 import os
 from dataclasses import dataclass, field
@@ -220,7 +221,7 @@ async def upload_to_turbo_direct(
             retryable=False,
         )
 
-    if not filepath or not os.path.exists(filepath):
+    if not filepath or not await file_io(os.path.exists, filepath):
         return TurboUploadResult(
             success=False,
             state="FAILED",
@@ -228,7 +229,7 @@ async def upload_to_turbo_direct(
             retryable=False,
         )
 
-    file_size = os.path.getsize(filepath)
+    file_size = await file_io(os.path.getsize, filepath)
     if file_size == 0:
         return TurboUploadResult(
             success=False,

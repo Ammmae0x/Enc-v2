@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import os
 import shlex
 import shutil
@@ -276,7 +277,7 @@ async def getthumb(event, args, client):
     thumb2 = "thumb2.jpg"
     thumbs = []
     for thum in (thumb, thumb2, thumb3):
-        if file_exists(thum):
+        if await file_io(file_exists, thum):
             thumbs.append(thum)
 
     if not thumbs:
@@ -525,7 +526,7 @@ async def getminfo(event, args, client):
                 u_cancelled().remove(d_id)
         if download and downloaded:
             await download.clean_download()
-        if _dir and os.path.isdir(_dir):
+        if _dir and await file_io(os.path.isdir, _dir):
             from bot.utils.os_utils import async_rmtree
 
             await async_rmtree(_dir)
@@ -619,7 +620,7 @@ async def en_rename(event, args, client):
                 error = not_vid_msg
                 return await rep_event.reply(error)
             __loc = __out = file.name
-        _f = get_f()
+        _f = await file_io(get_f)
         turn().append(turn_id)
         if waiting_for_turn():
             w_msg = await message.reply(
@@ -667,7 +668,7 @@ async def en_rename(event, args, client):
             )
             ploc = safe_join_under(work_folder, __pout)
             await sync_to_async(shutil.copy2, loc, ploc)
-            s_remove(loc)
+            await file_io(s_remove, loc)
             loc = ploc
             loc_cleanup = loc
             __out = __pout
@@ -737,9 +738,9 @@ async def en_rename(event, args, client):
             while d_id in u_cancelled():
                 u_cancelled().remove(d_id)
         if loc_cleanup:
-            s_remove(loc_cleanup)
+            await file_io(s_remove, loc_cleanup)
         if thumb_cleanup:
-            s_remove(thumb_cleanup)
+            await file_io(s_remove, thumb_cleanup)
         if link and download and downloaded:
             rm_leech_file(download.uri_gid)
 
@@ -908,7 +909,7 @@ async def en_mux(event, args, client):
 
         __loc = flag.d if flags and flag.d else name
         __loc, root, ext = check_ext(__loc, get_split=True)
-        _f = get_f()
+        _f = await file_io(get_f)
         ext = force_ext or ext
         turn().append(turn_id)
         if waiting_for_turn():
@@ -997,9 +998,9 @@ async def en_mux(event, args, client):
             encode.process, e_id, stderr, e, user, t_file, _is="Muxing"
         )
         if encode.process.returncode != 0:
-            s_remove(t_file)
+            await file_io(s_remove, t_file)
             return
-        s_remove(dl)
+        await file_io(s_remove, dl)
         __out, __out1 = await parse(
             __loc,
             t_file.split("/")[-1],
@@ -1085,9 +1086,9 @@ async def en_mux(event, args, client):
             encode.process, e_id, stderr, e, user, loc, _is="Editing metadata"
         )
         if encode.process.returncode != 0:
-            s_remove(t_file, loc)
+            await file_io(s_remove, t_file, loc)
             return
-        s_remove(t_file)
+        await file_io(s_remove, t_file)
         cap = await custcap(
             __loc,
             __out,
@@ -1144,7 +1145,7 @@ async def en_mux(event, args, client):
                 except Exception as e:
                     await event.reply(f"'du': `{e!s}`")
                     await logger(e)
-        s_remove(t_file, loc)
+        await file_io(s_remove, t_file, loc)
     except Exception as exc:
         await logger(exc)
         try:
@@ -1169,11 +1170,11 @@ async def en_mux(event, args, client):
         if download2 and downloaded2:
             await download2.clean_download()
         if input_2:
-            s_remove(input_2)
+            await file_io(s_remove, input_2)
         if t_file:
-            s_remove(t_file)
+            await file_io(s_remove, t_file)
         if loc:
-            s_remove(loc)
+            await file_io(s_remove, loc)
         if e_id:
             from bot.config import _bot
 
@@ -1181,7 +1182,7 @@ async def en_mux(event, args, client):
         if "u_id" in locals() and u_id:
             while u_id in u_cancelled():
                 u_cancelled().remove(u_id)
-        s_remove(thumb3)
+        await file_io(s_remove, thumb3)
 
 
 async def en_upload(event, args, client):
@@ -1283,7 +1284,7 @@ async def en_upload(event, args, client):
             safe_resolve_under(".", file)
         except ValueError as path_err:
             return await event.reply(f"`Invalid path rejected: {path_err}`")
-        if not file_exists(file) and not dir_exists(file):
+        if not await file_io(file_exists, file) and not dir_exists(file):
             return await event.reply("__File or folder not found__")
         if dir_exists(file):
             from bot.utils.callback_protocol import make_callback_data
@@ -1307,7 +1308,7 @@ async def en_upload(event, args, client):
                 for path, subdirs, files in os.walk(file):
                     subdirs.sort()
                     if not files:
-                        if not os.listdir(path):
+                        if not await file_io(os.listdir, path):
                             await event.reply(f"`📁 {path} is empty.`")
                         continue
                     i = len(files)
@@ -1323,7 +1324,7 @@ async def en_upload(event, args, client):
                                 event, u_can_msg, quote=True
                             )
                         item_path = os.path.join(path, name)
-                        if size_of(item_path) > 2126000000:
+                        if await file_io(size_of, item_path) > 2126000000:
                             chain_msg = await reply_message(
                                 chain_msg,
                                 f"Uploading of `{name}` failed because file was larger than 2GB",
@@ -1474,7 +1475,7 @@ async def en_upload(event, args, client):
                     min_interval=0.0,
                 )
                 out = safe_join_under(folder, fname)
-                if file_exists(out):
+                if await file_io(file_exists, out):
                     return await edit_message(
                         r,
                         f"`{out}` already exists;\nWill not overwrite!",
@@ -1482,13 +1483,13 @@ async def en_upload(event, args, client):
                         force=True,
                         min_interval=0.0,
                     )
-                os.makedirs(os.path.dirname(out) or folder, exist_ok=True)
+                await file_io(os.makedirs, os.path.dirname(out) or folder, exist_ok=True)
                 await sync_to_async(shutil.copy2, file, out)
                 cap = fname
                 file = out
             upload = uploader(_id=u_id)
             up = await upload.start(event.chat_id, file, r, "thumb.jpg", f"`{cap}`", message)
-            s_remove(file) if ext else None
+            await file_io(s_remove, file) if ext else None
             if not upload.is_cancelled:
                 if up:
                     (
@@ -1536,7 +1537,7 @@ async def en_upload(event, args, client):
                     u_cancelled().remove(_tok)
         if download:
             await download.clean_download()
-        s_remove(folder, folders=True)
+        await file_io(s_remove, folder, folders=True)
 
 
 async def en_list(event, args, client):

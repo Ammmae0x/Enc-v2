@@ -1,5 +1,6 @@
 """Streaming downloads with a bounded body and atomic publication."""
 
+from bot.utils.file_io import file_io
 import asyncio
 import os
 import tempfile
@@ -25,9 +26,9 @@ async def download_atomic(url, target, *, limit=32 * 1024 * 1024, replace=True):
         current_url = str(url)
         if urlsplit(current_url).scheme not in {"http", "https"}:
             return False
-        if not replace and path.exists() and path.stat().st_size:
+        if not replace and await file_io(path.exists) and (await file_io(path.stat)).st_size:
             return False
-        path.parent.mkdir(parents=True, exist_ok=True)
+        await file_io(path.parent.mkdir, parents=True, exist_ok=True)
         session = await get_http_session()
         timeout = aiohttp.ClientTimeout(total=20, connect=5)
         for hop in range(_MAX_REDIRECTS + 1):
@@ -59,9 +60,9 @@ async def download_atomic(url, target, *, limit=32 * 1024 * 1024, replace=True):
                         await dest.write(chunk)
                 if not size:
                     return False
-                if not replace and path.exists() and path.stat().st_size:
+                if not replace and await file_io(path.exists) and (await file_io(path.stat)).st_size:
                     return False
-                os.replace(tmp, path)
+                await file_io(os.replace, tmp, path)
                 return True
         return False
     except (aiohttp.ClientError, OSError, ValueError, TimeoutError) as error:
@@ -74,7 +75,7 @@ async def download_atomic(url, target, *, limit=32 * 1024 * 1024, replace=True):
         raise
     finally:
         if tmp:
-            tmp.unlink(missing_ok=True)
+            await file_io(tmp.unlink, missing_ok=True)
 
 
 async def startup_downloads():

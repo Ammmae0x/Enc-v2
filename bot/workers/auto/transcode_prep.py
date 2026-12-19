@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 from typing import Any
 
 
@@ -581,7 +582,7 @@ async def _evaluate_post_probe_autorules(
             rule_has_probe_matchers,
         )
 
-        rules = load_autorules()
+        rules = await file_io(load_autorules)
         from bot.utils import intel_settings
         from bot.utils.content_classifier import classify, detect
         from bot.utils.preset_utils import get_preset
@@ -599,7 +600,7 @@ async def _evaluate_post_probe_autorules(
         if not classify_job and not any(rule_has_probe_matchers(r) for r in rules):
             return {}, None, src_meta, (qmeta_dict or qmeta_existing)
 
-        if src_meta is None and dl and facade.file_exists(dl):
+        if src_meta is None and dl and await file_io(facade.file_exists, dl):
             src_meta = await facade.probe_media_details(dl)
 
         if classify_job:
@@ -638,7 +639,7 @@ async def _evaluate_post_probe_autorules(
             or None
         )
         size_val = (
-            facade.size_of(dl) if (dl and facade.file_exists(dl)) else 0
+            await file_io(facade.size_of, dl) if (dl and await file_io(facade.file_exists, dl)) else 0
         ) or int(qmeta_dict.get("size_bytes") or 0)
 
         ar_ctx = {
@@ -1069,7 +1070,7 @@ async def execute_encode_with_fallback(
         facade.LOGS.warning(
             f"[thing] Retrying stalled encode attempt {stall_retries}/2 for {dl}"
         )
-        facade.s_remove(out)
+        await file_io(facade.s_remove, out)
         stall_notice = f"<b>🔁 Retrying Stalled Encode</b> (<code>attempt {stall_retries}/2</code>)…"
         for target_msg in (msg_t, op):
             if target_msg:
@@ -1143,7 +1144,7 @@ async def execute_encode_with_fallback(
                     f"[thing] HW encoder ({hw_c}) failed at startup (0 frames); "
                     f"auto-falling back to software ({sw_c})."
                 )
-                facade.s_remove(out)
+                await file_io(facade.s_remove, out)
                 notice = (
                     f"⚠️ **HW encoder** `{hw_c}` **failed at startup (0 frames).**\n"
                     f"🔄 **Retrying with software encoder** `{sw_c}`…"
@@ -1196,7 +1197,7 @@ async def execute_encode_with_fallback(
                     f"[thing] FFmpeg OOM/SIGKILL detected (rc={encode.process.returncode}); "
                     f"retrying once with low-memory profile ({oom_note})."
                 )
-                facade.s_remove(out)
+                await file_io(facade.s_remove, out)
                 oom_notice = (
                     f"<b>⚠️ Out-of-Memory (exit <code>{encode.process.returncode}</code>) detected.</b>\n"
                     f"🔄 <b>Retrying with reduced memory settings</b> (<code>{facade.html_escape(oom_note)}</code>)…"
@@ -1243,7 +1244,7 @@ async def execute_encode_with_fallback(
                                 await facade.tg_gate.safe_edit_message(target, notice, force=True, max_wait=2)
                             except (OSError, RuntimeError, ValueError, pyro_errors.RPCError) as exc:
                                 facade.LOGS.exception("OOM notice failed: %s", exc)
-                    facade.s_remove(out)
+                    await file_io(facade.s_remove, out)
                     final_cmd = hevc
                     oom_fallback_used = True
                     encode, stdout, stderr = await _run_attempt(hevc, "OOM HEVC fallback")

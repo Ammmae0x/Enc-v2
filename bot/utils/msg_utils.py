@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import asyncio
 import os
 import uuid
@@ -794,7 +795,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                 return True
 
         # 3. Legacy `dl.temp` fallback path (non-PrefetchManager downloads / orphaned `.temp` cleanup)
-        if not _dl_is_ready() and dl_check2.is_file():
+        if not _dl_is_ready() and await file_io(dl_check2.is_file):
             prog_msg = f"{enmoji()} Waiting for download to complete"
             false_prog = "..."
             last_size = -1
@@ -804,12 +805,12 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
             stale_checks = 0
             wait_start = time.monotonic()
             max_wait_seconds = 3600.0
-            while dl_check2.is_file():
+            while await file_io(dl_check2.is_file):
                 cache_task = getattr(dl_helpers, "_cache_task", None)
                 if cache_task is None or cache_task.done():
                     if _dl_is_ready():
                         break
-                    s_remove(str(dl_check2))
+                    await file_io(s_remove, str(dl_check2))
                     _bot.cached = bool(prefetch_manager.ready)
                     LOGS.info(
                         f"[get_cached] Cleaned orphaned legacy temp file {os.path.basename(str(dl_check2))}; "
@@ -818,7 +819,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                     return False
 
                 try:
-                    st = dl_check2.stat()
+                    st = await file_io(dl_check2.stat)
                     curr_size = int(st.st_size)
                     curr_mtime_ns = int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000)))
                 except OSError:
@@ -842,7 +843,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                 if stale_checks >= 8 or (time.monotonic() - wait_start) > max_wait_seconds:
                     if _dl_is_ready():
                         break
-                    s_remove(str(dl_check2))
+                    await file_io(s_remove, str(dl_check2))
                     _bot.cached = bool(prefetch_manager.ready)
                     LOGS.info(
                         f"[get_cached] Legacy temp file {os.path.basename(str(dl_check2))} stalled; "
@@ -1416,7 +1417,7 @@ async def report_encode_status(
             return f"{prefix}{expandable_quote(body[-200:])}"
 
         async def _send_error_document(target, file_path: str):
-            if not target or not os.path.isfile(file_path):
+            if not target or not await file_io(os.path.isfile, file_path):
                 return None
             is_pyro_target = isinstance(target, pyrogram.types.Message) or (
                 hasattr(target, "reply_document") and not hasattr(target, "respond")
@@ -1514,7 +1515,7 @@ async def report_encode_status(
 
                 if log_msg:
                     try:
-                        if out_file and os.path.isfile(out_file):
+                        if out_file and await file_io(os.path.isfile, out_file):
                             await _send_error_document(log_msg, out_file)
                         elif inline_err_html:
                             await reply_message(log_msg, inline_err_html, quote=True, parse_mode="html")
@@ -1530,7 +1531,7 @@ async def report_encode_status(
                         pass
                 if reportee and report:
                     try:
-                        if out_file and os.path.isfile(out_file):
+                        if out_file and await file_io(os.path.isfile, out_file):
                             await _send_error_document(report, out_file)
                         elif inline_err_html:
                             await reply_message(report, inline_err_html, quote=True, parse_mode="html")
@@ -1546,7 +1547,7 @@ async def report_encode_status(
                         pass
         finally:
             if out_file:
-                s_remove(out_file)
+                await file_io(s_remove, out_file)
     else:
         from bot.utils.ui_utils import html_escape
 

@@ -2,7 +2,7 @@
 
 import asyncio
 import gzip
-import tempfile
+from bot.utils.file_io import temporary_directory
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -47,7 +47,7 @@ async def send_backup(owner, client=None):
             format_backup_export_caption(payload)
             + f"\n{stamp:%Y-%m-%d %H:%M UTC} · Batches {len(payload.get('batch_queue') or [])}"
         )
-        with tempfile.TemporaryDirectory(prefix="owner_backup_") as folder:
+        async with temporary_directory(prefix="owner_backup_") as folder:
             target = Path(folder) / f"enc_backup_{stamp:%Y%m%d_%H%M%S}.json.gz"
             await asyncio.to_thread(target.write_bytes, data)
             async with tg_gate.media_upload_slot():

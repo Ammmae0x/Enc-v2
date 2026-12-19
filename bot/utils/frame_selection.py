@@ -1,5 +1,6 @@
 """Select a frame before rendering overlays, without touching borrowed files."""
 
+from bot.utils.file_io import file_io
 import asyncio
 import json
 import os
@@ -24,7 +25,7 @@ async def extract_video_chapters(
     timeout: float = 10.0,
 ) -> list[dict[str, Any]]:
     """Extract sorted chapter dicts `{'start', 'end', 'title'}` via bounded ffprobe."""
-    if not filepath or not os.path.isfile(str(filepath)):
+    if not filepath or not await file_io(os.path.isfile, str(filepath)):
         return []
     proc = None
     try:
@@ -232,10 +233,10 @@ async def select_frame(extract, timestamp, duration, output):
             if await extract(at, str(candidate)):
                 mean = await asyncio.to_thread(luminance, candidate)
                 if mean is not None and mean > score:
-                    os.replace(candidate, output)
+                    await file_io(os.replace, candidate, output)
                     selected, score = at, mean
                     if score >= 12:
                         break
         finally:
-            candidate.unlink(missing_ok=True)
+            await file_io(candidate.unlink, missing_ok=True)
     return True, selected

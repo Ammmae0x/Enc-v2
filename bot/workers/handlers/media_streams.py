@@ -15,7 +15,7 @@ async def _handle_tracks_rule_subcmd(event, tokens: list[str]) -> Any:
         get_track_policy,
         normalize_track_policy,
     )
-    from bot.workers.handlers.settings import update_runtime_setting
+    from bot.workers.handlers.settings import persist_setting
 
     sender_id = facade._get_sender_id(event)
     pol = get_track_policy()
@@ -83,7 +83,7 @@ async def _handle_tracks_rule_subcmd(event, tokens: list[str]) -> Any:
 
     if explicit_enabled is not None:
         updated["enabled"] = explicit_enabled
-    saved_pol = update_runtime_setting("track_policy", normalize_track_policy(updated), persist=True)
+    saved_pol = await persist_setting("track_policy", normalize_track_policy(updated))
     return await facade.reply_message(
         event,
         "<b>✅ Track auto-selector rule updated.</b>\n\n" + format_track_policy_html(saved_pol),

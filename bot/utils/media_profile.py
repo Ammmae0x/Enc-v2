@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import asyncio
 import json
 import math
@@ -303,7 +304,7 @@ async def probe_media_profile(
                 raise
             LOGS.debug(f"[media_profile] Blocked probe URL {raw_path}: {exc}")
             return parse_ffprobe_payload({}, raw_path)
-    elif not raw_path or not Path(raw_path).is_file():
+    elif not raw_path or not await file_io(Path(raw_path).is_file):
         return parse_ffprobe_payload({}, raw_path)
 
     from bot.utils import os_utils as _os_utils

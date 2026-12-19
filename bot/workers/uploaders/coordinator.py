@@ -13,6 +13,7 @@ Guarantees:
   5. Immediate post-upload file cleanup after all selected destinations reach terminal state.
 """
 
+from bot.utils.file_io import file_io
 import asyncio
 import inspect
 import os
@@ -83,7 +84,7 @@ async def cleanup_split_upload_state(
         from bot.utils.os_utils import async_rmtree
 
         for d in dirs_to_rm:
-            if os.path.isdir(d):
+            if await file_io(os.path.isdir, d):
                 await async_rmtree(d)
 
 
@@ -368,11 +369,11 @@ async def _upload_telegram(
             _up_base_kw["video_cover_override"] = video_cover_override
 
         auto_split = bool(getattr(_bot, "auto_split_2gb", getattr(conf, "AUTO_SPLIT_2GB", True)))
-        fsize = os.path.getsize(filepath) if (filepath and os.path.isfile(filepath)) else 0
+        fsize = await file_io(os.path.getsize, filepath) if (filepath and await file_io(os.path.isfile, filepath)) else 0
         if auto_split and fsize > TG_BOT_SPLIT_THRESHOLD_BYTES:
             is_split_upload = True
             try:
-                _st = os.stat(filepath)
+                _st = await file_io(os.stat, filepath)
                 file_fp: tuple[int, int | None] = (_st.st_size, _st.st_mtime_ns)
             except OSError:
                 file_fp = (fsize, None)
@@ -390,7 +391,7 @@ async def _upload_telegram(
                 state.setdefault("completed_parts", {}) if state is not None else {}
             )
             if state is not None and state.get("fingerprint") != file_fp:
-                if existing_dir and os.path.isdir(existing_dir):
+                if existing_dir and await file_io(os.path.isdir, existing_dir):
                     from bot.utils.os_utils import async_rmtree
 
                     await async_rmtree(existing_dir)
@@ -400,11 +401,14 @@ async def _upload_telegram(
                 state.pop("split_dir", None)
                 state.pop("parts", None)
 
-            remaining_parts_exist = bool(existing_parts) and all(
-                os.path.isfile(p)
-                for idx, p in enumerate(existing_parts, start=1)
-                if idx not in completed_parts
-            )
+            def have_remaining_parts():
+                return all(
+                    os.path.isfile(p)
+                    for idx, p in enumerate(existing_parts, start=1)
+                    if idx not in completed_parts
+                )
+
+            remaining_parts_exist = bool(existing_parts) and await file_io(have_remaining_parts)
             if remaining_parts_exist and state is not None:
                 split_dir = existing_dir
                 parts = list(existing_parts)
@@ -413,7 +417,7 @@ async def _upload_telegram(
                     f"(completed={sorted(completed_parts.keys())}/{len(parts)})"
                 )
             else:
-                if existing_dir and os.path.isdir(existing_dir):
+                if existing_dir and await file_io(os.path.isdir, existing_dir):
                     from bot.utils.os_utils import async_rmtree
 
                     await async_rmtree(existing_dir)
@@ -561,7 +565,7 @@ async def _upload_telegram(
                 state.pop("fingerprint", None)
             if managed_key is not None:
                 _SPLIT_UPLOAD_STATES.pop(managed_key, None)
-            if split_dir and os.path.isdir(split_dir):
+            if split_dir and await file_io(os.path.isdir, split_dir):
                 from bot.utils.os_utils import async_rmtree
 
                 await async_rmtree(split_dir)

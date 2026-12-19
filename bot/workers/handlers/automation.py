@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import re
 import secrets
 import time
 from collections import OrderedDict
 
 from bot.config import _bot
+from bot.utils.backup_utils import change_config
 from bot.utils.autorule_utils import (
     add_autorule,
     clear_autorules,
@@ -88,7 +90,7 @@ async def autorule_cmd(event, args, client=None):
         return None
 
     if sub in ("", "list", "ls", "show"):
-        rules = load_autorules()
+        rules = await file_io(load_autorules)
         return await reply_message(
             event,
             format_autorule_list_html(rules),
@@ -114,7 +116,7 @@ async def autorule_cmd(event, args, client=None):
                 parse_mode="html",
             )
         try:
-            idx, rule = add_autorule(rest)
+            idx, rule = await change_config("autorules", add_autorule, rest)
         except ValueError as exc:
             return await reply_message(
                 event,
@@ -150,7 +152,7 @@ async def autorule_cmd(event, args, client=None):
                 parse_mode="html",
             )
         try:
-            removed = delete_autorule(int(rest))
+            removed = await change_config("autorules", delete_autorule, int(rest))
         except (IndexError, ValueError) as exc:
             return await reply_message(
                 event,
@@ -170,7 +172,7 @@ async def autorule_cmd(event, args, client=None):
             return await reply_message(
                 event, "<b>🔒 Only the owner can clear autorules.</b>", quote=True, parse_mode="html"
             )
-        cnt = clear_autorules()
+        cnt = await change_config("autorules", clear_autorules)
         return await reply_message(
             event,
             f"<b>🧹 Cleared <code>{cnt}</code> auto-rule(s).</b>",
@@ -282,7 +284,7 @@ async def capfmt_cmd(event, args, client=None):
     if not user_is_allowed(sender_id):
         return await try_delete(event)
 
-    from bot.workers.handlers.settings import update_runtime_setting
+    from bot.workers.handlers.settings import persist_setting
 
     sub, rest = _split_subcommand(args)
 
@@ -339,7 +341,7 @@ async def capfmt_cmd(event, args, client=None):
                 parse_mode="html",
             )
         try:
-            saved = update_runtime_setting("caption_template", tmpl)
+            saved = await persist_setting("caption_template", tmpl)
         except ValueError as exc:
             return await reply_message(
                 event,
@@ -369,7 +371,7 @@ async def capfmt_cmd(event, args, client=None):
             return await reply_message(
                 event, "<b>🔒 Only the owner can reset the caption template.</b>", quote=True, parse_mode="html"
             )
-        update_runtime_setting("caption_template", "")
+        await persist_setting("caption_template", "")
         return await reply_message(
             event,
             "<b>♻️ Caption Template Reset</b>\n<i>Reverted to default built-in captioner.</i>",
@@ -432,12 +434,12 @@ async def cleanname_cmd(event, args, client=None):
     if not user_is_owner(sender_id):
         return await try_delete(event)
 
-    from bot.workers.handlers.settings import update_runtime_setting
+    from bot.workers.handlers.settings import persist_setting
 
     sub, rest = _split_subcommand(args)
 
     if sub in ("on", "true", "1", "enable"):
-        update_runtime_setting("clean_filename_enabled", True)
+        await persist_setting("clean_filename_enabled", True)
         return await reply_message(
             event,
             "<b>✨ Smart Filename Cleaner:</b> <code>🟢 ON</code>\n"
@@ -447,7 +449,7 @@ async def cleanname_cmd(event, args, client=None):
         )
 
     if sub in ("off", "false", "0", "disable"):
-        update_runtime_setting("clean_filename_enabled", False)
+        await persist_setting("clean_filename_enabled", False)
         return await reply_message(
             event,
             "<b>✨ Smart Filename Cleaner:</b> <code>🔴 OFF</code>\n"
@@ -502,7 +504,7 @@ async def _preview_rule(event, owner, spec):
         rule = parse_autorule_spec(spec)
     except ValueError as exc:
         return await reply_message(event, html_escape(str(exc)), parse_mode="html")
-    rules = load_autorules()
+    rules = await file_io(load_autorules)
     async with queue_lock:
         rows = []
         for qid, entry in _bot.queue.items():
@@ -577,7 +579,8 @@ async def autorule_preview_callback(client, query):
     del _RULE_PROPOSALS[token]
     if action == "apply":
         try:
-            status = "Rule applied." if apply_autorule_proposal(entry[2], entry[3]) else "Rules changed. Preview again."
+            applied, = await change_config("autorules", lambda: (apply_autorule_proposal(entry[2], entry[3]),))
+            status = "Rule applied." if applied else "Rules changed. Preview again."
         except (ValueError, OSError):
             status = "Rule could not be saved. Preview again."
     else:

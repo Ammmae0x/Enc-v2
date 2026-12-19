@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import asyncio
 import re
 import shlex
@@ -52,7 +53,7 @@ async def cleanup_track_session_async(sess: dict[str, Any] | None, *, cleanup_di
         except Exception as exc:
             LOGS.debug("[track_utils] download cleanup warning: %s", exc)
     if cleanup_dir and sess.get("work_dir"):
-        shutil.rmtree(sess["work_dir"], ignore_errors=True)
+        await file_io(shutil.rmtree, sess["work_dir"], ignore_errors=True)
 
 
 def _cancel_reaper_if_idle() -> None:

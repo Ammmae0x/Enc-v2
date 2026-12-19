@@ -2,7 +2,7 @@
 
 import itertools
 import re
-import tempfile
+from bot.utils.file_io import temporary_directory
 from pathlib import Path
 
 from PIL import ImageChops, ImageStat
@@ -145,7 +145,7 @@ async def detect(src, name, p, overrides=None, visual=True):
     result = classify(name, p, overrides=overrides)
     if not visual or result[0] != "general" or not p["duration"]:
         return result
-    with tempfile.TemporaryDirectory() as tmp:
+    async with temporary_directory() as tmp:
         images = [
             (await frame(src, p["duration"] * f, Path(tmp) / f"{f}.png", 128)).convert(
                 "L"

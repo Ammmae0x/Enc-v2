@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import asyncio
 
 from bot import config_lock
+from bot.utils.backup_utils import change_config
 from bot.utils.preset_utils import persist_override
 
 
@@ -128,7 +130,7 @@ async def get_mux_args(event, args, client):
         return await facade.try_delete(event)
     if not await asyncio.to_thread(facade.file_exists, facade.mux_file):
         return await facade.avoid_flood(event.reply, "__mux_args not set.__")
-    m = (facade.safe_read_text(facade.mux_file, "") or "").rstrip("\n").rstrip()
+    m = (await file_io(facade.safe_read_text, facade.mux_file, "") or "").rstrip("\n").rstrip()
     if not m:
         return await facade.avoid_flood(event.reply, "__mux_args not set.__")
 
@@ -254,12 +256,12 @@ async def check(event, args, client):
     else:
         return
 
-    if not facade.file_exists(file):
+    if not await file_io(facade.file_exists, file):
         return await event.reply(
             "**Encoding params not found, use /set to set encoding params.**"
         )
 
-    ffmpeg = (facade.safe_read_text(file, "") or "").rstrip()
+    ffmpeg = (await file_io(facade.safe_read_text, file, "") or "").rstrip()
     if not ffmpeg:
         return await event.reply(
             "**Encoding params not found, use /set to set encoding params.**"
@@ -481,7 +483,7 @@ async def preset_cmd(event, args, client):
                     parse_mode="html",
                 )
         try:
-            saved = facade.save_preset(name, cmd_txt)
+            saved = await change_config("presets", facade.save_preset, name, cmd_txt)
         except ValueError as exc:
             return await facade.reply_message(
                 event, f"<b>🚨 Invalid preset:</b> <code>{facade.html_escape(str(exc))}</code>", quote=True, parse_mode="html"
@@ -530,7 +532,7 @@ async def preset_cmd(event, args, client):
                 event, "<b>Usage:</b> <code>/preset del &lt;name&gt;</code>", quote=True, parse_mode="html"
             )
         try:
-            deleted = facade.delete_preset(parts[1])
+            deleted, = await change_config("presets", lambda: (facade.delete_preset(parts[1]),))
         except ValueError as exc:
             return await facade.reply_message(
                 event, f"<b>🚨 Invalid name:</b> <code>{facade.html_escape(str(exc))}</code>", quote=True, parse_mode="html"
@@ -601,7 +603,7 @@ async def preset_callback(client, query):
             return await facade.safe_callback_answer(query, "Only the owner can delete presets!", show_alert=True)
         target = data[len("pre_del_"):].strip()
         try:
-            deleted = facade.delete_preset(target)
+            deleted, = await change_config("presets", lambda: (facade.delete_preset(target),))
         except ValueError:
             deleted = False
         if not deleted:
@@ -634,11 +636,11 @@ async def spoiler_cmd(event, args, client=None):
     if not facade.user_is_owner(event.sender_id):
         return await facade.try_delete(event)
 
-    from bot.workers.handlers.settings import update_runtime_setting
+    from bot.workers.handlers.settings import persist_setting
 
     tok = str(args or "").strip().lower()
     if tok in ("on", "true", "1", "enable"):
-        update_runtime_setting("spoiler_mode", True)
+        await persist_setting("spoiler_mode", True)
         return await facade.reply_message(
             event,
             "<b>🫣 Spoiler Privacy Mode:</b> <code>🟢 ON</code>\n"
@@ -647,7 +649,7 @@ async def spoiler_cmd(event, args, client=None):
             parse_mode="html",
         )
     if tok in ("off", "false", "0", "disable"):
-        update_runtime_setting("spoiler_mode", False)
+        await persist_setting("spoiler_mode", False)
         return await facade.reply_message(
             event,
             "<b>🫣 Spoiler Privacy Mode:</b> <code>🔴 OFF</code>\n"

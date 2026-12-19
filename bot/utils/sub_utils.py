@@ -8,6 +8,7 @@ soft subtitle maps (`-map 0:s`).
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import asyncio
 import os
 import re
@@ -302,8 +303,8 @@ async def dump_mkv_font_attachments(
     timeout: float = 45.0,
 ) -> list[str]:
     """Dump embedded MKV font attachments (`ffmpeg -dump_attachment:t ""`) into `fonts_dir`."""
-    os.makedirs(fonts_dir, exist_ok=True)
-    if not src_path or is_http_url(src_path) or not os.path.isfile(src_path):
+    await file_io(os.makedirs, fonts_dir, exist_ok=True)
+    if not src_path or is_http_url(src_path) or not await file_io(os.path.isfile, src_path):
         return []
 
     abs_src = os.path.abspath(src_path)
@@ -326,11 +327,14 @@ async def dump_mkv_font_attachments(
         LOGS.debug(f"[hardsub] Font attachment dump warning: {exc}")
 
     try:
-        return sorted(
-            os.path.join(fonts_dir, name)
-            for name in os.listdir(fonts_dir)
-            if os.path.isfile(os.path.join(fonts_dir, name))
-        )
+        def list_fonts():
+            return sorted(
+                os.path.join(fonts_dir, name)
+                for name in os.listdir(fonts_dir)
+                if os.path.isfile(os.path.join(fonts_dir, name))
+            )
+
+        return await file_io(list_fonts)
     except OSError:
         return []
 
@@ -347,9 +351,9 @@ async def extract_subtitle_and_fonts(
     Returns `(extracted_sub_path_or_None_for_bitmap, fonts_dir)`.
     Caller MUST clean up `work_dir` in a `finally:` block.
     """
-    os.makedirs(work_dir, exist_ok=True)
+    await file_io(os.makedirs, work_dir, exist_ok=True)
     fonts_dir = os.path.join(work_dir, "fonts")
-    os.makedirs(fonts_dir, exist_ok=True)
+    await file_io(os.makedirs, fonts_dir, exist_ok=True)
 
     await dump_mkv_font_attachments(src_path, fonts_dir, timeout=min(45.0, timeout))
 
@@ -387,7 +391,7 @@ async def extract_subtitle_and_fonts(
         sub_out,
     ]
     rc, _, err_txt = await run_subprocess_exec(argv, timeout=timeout)
-    if (rc != 0 or not os.path.isfile(sub_out) or os.path.getsize(sub_out) <= 0) and sub_codec == "copy":
+    if (rc != 0 or not await file_io(os.path.isfile, sub_out) or await file_io(os.path.getsize, sub_out) <= 0) and sub_codec == "copy":
         # Fallback conversion to SRT if stream-copy mux failed
         sub_out = os.path.join(work_dir, f"hardsub_s{rel_idx}.srt")
         fb_argv = [
@@ -406,7 +410,7 @@ async def extract_subtitle_and_fonts(
         ]
         rc, _, err_txt = await run_subprocess_exec(fb_argv, timeout=timeout)
 
-    if rc != 0 or not os.path.isfile(sub_out) or os.path.getsize(sub_out) <= 0:
+    if rc != 0 or not await file_io(os.path.isfile, sub_out) or await file_io(os.path.getsize, sub_out) <= 0:
         raise RuntimeError(
             f"Failed to extract subtitle track s:{rel_idx} ({codec}): {(err_txt or '').strip()[-240:]}"
         )
@@ -763,14 +767,14 @@ async def run_standalone_hardsub(
     from bot.workers.encoders.encode import apply_ffmpeg_nice_args
 
     eff_opts = opts or HardsubOptions()
-    os.makedirs(work_dir, exist_ok=True)
+    await file_io(os.makedirs, work_dir, exist_ok=True)
     sub_tmp = os.path.join(work_dir, f"sub_extract_{uuid.uuid4().hex[:8]}")
 
     base_name = sanitize_filename(output_name or os.path.basename(video_path) or "video.mkv")
     stem = Path(base_name).stem
 
     try:
-        os.makedirs(sub_tmp, exist_ok=True)
+        await file_io(os.makedirs, sub_tmp, exist_ok=True)
         fonts_dir = os.path.join(sub_tmp, "fonts")
         sub_path: str | None = None
         bitmap_idx: int | None = None
@@ -790,7 +794,7 @@ async def run_standalone_hardsub(
         out_path = os.path.join(work_dir, f"{stem}_[hardsub]{out_ext}")
 
         if external_sub_path:
-            if not os.path.isfile(external_sub_path):
+            if not await file_io(os.path.isfile, external_sub_path):
                 raise FileNotFoundError(f"External subtitle file not found: {external_sub_path}")
             # Copy into sub_tmp as UTF-8 with a clean ASCII filename to avoid encoding/path edge cases
             ext_sub_ext = Path(external_sub_path).suffix.lower() or ".srt"
@@ -880,7 +884,7 @@ async def run_standalone_hardsub(
 
         async with get_media_tool_semaphore():
             rc, _, err_txt = await run_subprocess_exec(final_argv, timeout=timeout)
-            if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) <= 0:
+            if rc != 0 or not await file_io(os.path.isfile, out_path) or await file_io(os.path.getsize, out_path) <= 0:
                 raise RuntimeError(
                     f"FFmpeg hardsub failed (rc={rc}): {(err_txt or '').strip()[-300:]}"
                 )
@@ -888,7 +892,7 @@ async def run_standalone_hardsub(
         sub_meta["note"] = applied_note or ""
         return out_path, sub_meta
     finally:
-        shutil.rmtree(sub_tmp, ignore_errors=True)
+        await file_io(shutil.rmtree, sub_tmp, ignore_errors=True)
 
 
 def format_hardsub_caption_html(

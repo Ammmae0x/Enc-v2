@@ -1,9 +1,9 @@
 """Small, serial, cancellable FFmpeg probes. Never buffer a video in Python."""
 
+from bot.utils.file_io import file_io, temporary_directory
 import asyncio
 import os
 import re
-import tempfile
 from pathlib import Path
 from statistics import mean
 
@@ -190,14 +190,14 @@ async def sample(cmd, out, dest, start, length):
         else:
             args.extend(["-svtav1-params", "lp=1"])
     await run("-ss", start, *args, "-t", length, "-threads", 1, "-y", dest, timeout=120)
-    return os.stat(dest).st_size * 8 / length
+    return (await file_io(os.stat, dest)).st_size * 8 / length
 
 
 async def crf_delta(cmd, out, d, rate, settings=None):
     s = settings or {}
     if d < s.get("sample_crf_min_duration", 120) or not rate:
         return 0
-    with tempfile.TemporaryDirectory() as tmp:
+    async with temporary_directory() as tmp:
         async with asyncio.timeout(90):
             dest = Path(tmp) / ("sample" + Path(out).suffix)
             rates = [await sample(cmd, out, dest, d * f, 5) for f in (0.15, 0.50, 0.85)]
@@ -268,7 +268,7 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
             rows.append([preset["name"], "sample failed"])
             continue
         finally:
-            Path(out).unlink(missing_ok=True)
+            await file_io(Path(out).unlink, missing_ok=True)
         if rate > 0:
             winners.append(
                 (

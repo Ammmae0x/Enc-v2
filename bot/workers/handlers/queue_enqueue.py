@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import asyncio
 from contextlib import nullcontext
 from typing import Any
@@ -879,7 +880,7 @@ async def enleech(event, args: str, client, direct=False):
                                 (user_id, None),
                                 (
                                     cust_v or facade.get_v(),
-                                    cust_fil or facade.get_f(),
+                                    cust_fil or await file_io(facade.get_f),
                                     ("aria2", mode),
                                     force_name,
                                     (anilist, uri),
@@ -996,7 +997,7 @@ async def enleech(event, args: str, client, direct=False):
                     (user_id, None),
                     (
                         cust_v or facade.get_v(),
-                        cust_fil or facade.get_f(),
+                        cust_fil or await file_io(facade.get_f),
                         ("yt-dlp" if yt_requested else "aria2", mode),
                         force_name,
                         (anilist, uri),
@@ -1295,7 +1296,7 @@ async def enleech2(event, args: str, client, direct=False):
                             chat_id,
                             event2.id,
                             cust_v or facade.get_v(),
-                            cust_fil or facade.get_f(),
+                            cust_fil or await file_io(facade.get_f),
                             user=user_id,
                             select_all=flag.y,
                             defer_save=True,
@@ -1319,7 +1320,7 @@ async def enleech2(event, args: str, client, direct=False):
                             (user_id, None),
                             (
                                 cust_v or facade.get_v(),
-                                cust_fil or facade.get_f(),
+                                cust_fil or await file_io(facade.get_f),
                                 ("qbit", item_mode),
                                 item_force_name,
                                 (anilist, uri),
@@ -1433,7 +1434,7 @@ async def enleech2(event, args: str, client, direct=False):
                 chat_id,
                 event.id,
                 cust_v or facade.get_v(),
-                cust_fil or facade.get_f(),
+                cust_fil or await file_io(facade.get_f),
                 user=user_id,
                 select_all=flag.y,
                 defer_save=True,
@@ -1451,7 +1452,7 @@ async def enleech2(event, args: str, client, direct=False):
                 (user_id, None),
                 (
                     cust_v or facade.get_v(),
-                    cust_fil or facade.get_f(),
+                    cust_fil or await file_io(facade.get_f),
                     ("qbit", mode),
                     force_name,
                     (anilist, uri),
@@ -1960,7 +1961,7 @@ async def pencode(
                     (sender_id, None),
                     (
                         cust_v or facade.get_v(),
-                        cust_fil or facade.get_f(),
+                        cust_fil or await file_io(facade.get_f),
                         ("tg", "None"),
                         force_name,
                         (anilist, uri),
@@ -2338,7 +2339,7 @@ async def ladder_cmd(event, args, client):
             (user_id, None),
             (
                 facade.get_v(),
-                facade.get_f(),
+                await file_io(facade.get_f),
                 ("aria2", "None"),
                 None,
                 (True, clean_url),
@@ -2369,7 +2370,7 @@ async def ladder_cmd(event, args, client):
             (user_id, None),
             (
                 facade.get_v(),
-                facade.get_f(),
+                await file_io(facade.get_f),
                 ("tg", "None"),
                 None,
                 (True, None),

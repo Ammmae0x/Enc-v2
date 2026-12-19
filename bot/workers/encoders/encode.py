@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import asyncio
 import os
 import shutil
@@ -1311,7 +1312,7 @@ class Encoder:
             self._input_bytes = 0
             if dl:
                 try:
-                    self._input_bytes = int(os.path.getsize(dl))
+                    self._input_bytes = int(await file_io(os.path.getsize, dl))
                 except OSError:
                     self._input_bytes = 0
             if stime:
@@ -1336,7 +1337,7 @@ class Encoder:
             self._init_buttons(wah)
 
             # If total duration not yet determined, probe from dl
-            if (self._total_duration is None or self._total_duration <= 0) and dl and Path(dl).is_file():
+            if (self._total_duration is None or self._total_duration <= 0) and dl and await file_io(Path(dl).is_file):
                 try:
                     self._total_duration = await get_file_duration(dl)
                 except Exception:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 from typing import Any
 
 QUIET_MILESTONE_INTERVAL = 25
@@ -123,7 +124,7 @@ async def _build_effective_job_caption(
     from bot.utils.media_profile import probe_media_profile
 
     out_prof = None
-    if out and facade.file_exists(out):
+    if out and await file_io(facade.file_exists, out):
         try:
             out_prof = await facade.asyncio.wait_for(
                 probe_media_profile(out, timeout=20.0), timeout=25.0
@@ -133,21 +134,21 @@ async def _build_effective_job_caption(
 
     low_tmpl = cap_tmpl.lower()
     crc_val = ""
-    if "crc32" in low_tmpl and out and facade.file_exists(out):
+    if "crc32" in low_tmpl and out and await file_io(facade.file_exists, out):
         try:
             crc_val = str(await _calc_crc32(out) or "")
         except Exception:
             crc_val = ""
 
     mi_link = ""
-    if "mediainfo_link" in low_tmpl and out and facade.file_exists(out):
+    if "mediainfo_link" in low_tmpl and out and await file_io(facade.file_exists, out):
         try:
             mi_link = str(await facade.info(out) or "")
         except Exception:
             mi_link = ""
 
     cap_chapters = None
-    if "chapters" in low_tmpl and out and facade.file_exists(out):
+    if "chapters" in low_tmpl and out and await file_io(facade.file_exists, out):
         try:
             from bot.utils.frame_selection import extract_video_chapters
 

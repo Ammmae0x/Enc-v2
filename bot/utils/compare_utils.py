@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import math
 import os
 import re
@@ -385,7 +386,7 @@ async def _extract_single_frame_png(
         argv.extend(["-vf", vf])
     argv.append(out_png)
     rc, _, _ = await run_subprocess_exec(_wrap_helper_ffmpeg_priority(argv), timeout=timeout)
-    return rc == 0 and os.path.isfile(out_png) and os.path.getsize(out_png) > 0
+    return rc == 0 and await file_io(os.path.isfile, out_png) and await file_io(os.path.getsize, out_png) > 0
 
 
 def _load_compare_font(size: int):
@@ -704,9 +705,9 @@ async def run_quality_comparison(
     """
     from bot.workers.encoders.encode import apply_ffmpeg_nice_args
 
-    os.makedirs(work_dir, exist_ok=True)
+    await file_io(os.makedirs, work_dir, exist_ok=True)
     clips_dir = os.path.join(work_dir, f"cmp_clips_{uuid.uuid4().hex[:8]}")
-    os.makedirs(clips_dir, exist_ok=True)
+    await file_io(os.makedirs, clips_dir, exist_ok=True)
 
     try:
         src_meta = await probe_media_details(src_path)

@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import asyncio
 import os
 import shutil
@@ -16,7 +17,7 @@ h_sticker = "CAACAgEAAxkBAAI0aWKx36P2GY9Fq6xvN0SBU1V2xZYIAAKXAgACJ_hhR9HcWzoditT
 
 
 async def dumpdl(dl, name, thum, user, message):
-    os.makedirs("dump", exist_ok=True)
+    await file_io(os.makedirs, "dump", exist_ok=True)
     dmp = safe_join_under("dump", (path_split(dl))[1])
     dump_header_msg = None
     dump_ = conf.DUMP_CHANNEL or None
@@ -46,7 +47,7 @@ async def dumpdl(dl, name, thum, user, message):
         if not reply:
             return
         await asyncio.sleep(2)
-        if int(_dmp.stat().st_size) > 2126000000:
+        if int((await file_io(_dmp.stat)).st_size) > 2126000000:
             dp = await tg_gate.execute(
                 reply.reply,
                 "**File too large to dump, Aborting…**",
@@ -124,7 +125,7 @@ async def dumpdl(dl, name, thum, user, message):
     except Exception as exc:
         await logger(exc)
     finally:
-        s_remove(dmp)
+        await file_io(s_remove, dmp)
         if u_id:
             while u_id in u_cancelled():
                 u_cancelled().remove(u_id)

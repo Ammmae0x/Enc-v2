@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import asyncio
 import json
 import math
@@ -214,6 +215,10 @@ def kill_process(process):
 
 
 async def qclean():
+    await file_io(_clean_workspace)
+
+
+def _clean_workspace():
     try:
         try:
             if file_exists(ffmpeg_file):
@@ -221,7 +226,7 @@ async def qclean():
                     content = file.read().strip()
                 if content:
                     ffmpeg_bin = content.split()[0]
-                    await sync_to_async(kill_process, ffmpeg_bin)
+                    kill_process(ffmpeg_bin)
         except Exception as e:
             log(e=f"qclean: Failed to kill ffmpeg processes: {e}")
         dirs = ["downloads", "downloads2", "encode", "mux", "minfo", "temp"]
@@ -296,11 +301,11 @@ async def updater(msg=None):
     try:
         from bot.utils.bot_utils import safe_read_text
 
-        ver = safe_read_text(version_file, "Unknown") or "Unknown"
+        ver = await file_io(safe_read_text, version_file, "Unknown") or "Unknown"
         await _graceful_restart_drain()
         Path("update").touch()
         bashrun([sys.executable, "update.py"])
-        ver2 = safe_read_text(version_file, "Unknown") or "Unknown"
+        ver2 = await file_io(safe_read_text, version_file, "Unknown") or "Unknown"
 
         if ver != ver2:
             vmsg = True
@@ -808,7 +813,7 @@ def safe_join_under(base_dir, candidate) -> str:
 
 
 async def get_stream_duration(file):
-    if not file or not Path(file).is_file():
+    if not file or not await file_io(Path(file).is_file):
         return 0
     if getattr(enshell, "__module__", None) == __name__:
         try:
@@ -852,7 +857,7 @@ async def get_video_metadata(file):
     Accounts for stream rotation (e.g. smartphone vertical videos).
     Returns (duration: int, width: int, height: int).
     """
-    if not file or not Path(file).is_file():
+    if not file or not await file_io(Path(file).is_file):
         return 0, 0, 0
     duration = 0
     width = 0
@@ -1288,7 +1293,7 @@ async def select_best_video_thumbnail(
 
         out_abs = os.path.abspath(str(output or "thumb2.jpg"))
         out_dir = os.path.dirname(out_abs)
-        base_tmp = out_dir if out_dir and os.path.isdir(out_dir) else None
+        base_tmp = out_dir if out_dir and await file_io(os.path.isdir, out_dir) else None
         tmp_dir = tempfile.mkdtemp(prefix="sthumb_", dir=base_tmp)
 
         best_path = None
@@ -1336,9 +1341,9 @@ async def select_best_video_thumbnail(
                             timeout=30.0,
                         )
                     except TimeoutError:
-                        s_remove(dest)
+                        await file_io(s_remove, dest)
                         return False
-                    return file_exists(dest)
+                    return await file_io(file_exists, dest)
 
                 from .frame_selection import select_frame
 
@@ -1350,31 +1355,31 @@ async def select_best_video_thumbnail(
                 if score is not None:
                     if best_score is None or score > best_score:
                         if best_path and best_path != cand_path:
-                            s_remove(best_path)
+                            await file_io(s_remove, best_path)
                         best_path = cand_path
                         best_score = score
                         best_ts = chosen_ts
                         if fallback_path and fallback_path != best_path:
-                            s_remove(fallback_path)
+                            await file_io(s_remove, fallback_path)
                             fallback_path = None
                             fallback_ts = None
                     else:
-                        s_remove(cand_path)
+                        await file_io(s_remove, cand_path)
                 else:
                     if best_path is None and fallback_path is None:
                         fallback_path = cand_path
                         fallback_ts = chosen_ts
                     else:
-                        s_remove(cand_path)
+                        await file_io(s_remove, cand_path)
 
             chosen = best_path or fallback_path
             winning_ts = best_ts if best_path is not None else fallback_ts
-            if chosen and file_exists(chosen):
+            if chosen and await file_io(file_exists, chosen):
                 if out_dir:
-                    os.makedirs(out_dir, exist_ok=True)
-                shutil.copyfile(chosen, output)
-                if file_exists(output):
-                    if os.path.getsize(output) > 200 * 1024:
+                    await file_io(os.makedirs, out_dir, exist_ok=True)
+                await file_io(shutil.copyfile, chosen, output)
+                if await file_io(file_exists, output):
+                    if await file_io(os.path.getsize, output) > 200 * 1024:
                         await resize_thumbnail_file(output)
                     _record_thumb_timestamp(output, winning_ts)
                     if with_dur and with_timestamp:
@@ -1385,7 +1390,7 @@ async def select_best_video_thumbnail(
                         return (output, winning_ts)
                     return output
         finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+            await file_io(shutil.rmtree, tmp_dir, ignore_errors=True)
     except Exception as exc:
         await logger(exc)
 
@@ -1504,7 +1509,7 @@ async def get_video_thumbnail(
             except TimeoutError:
                 continue
 
-            if file_exists(output):
+            if await file_io(file_exists, output):
                 extracted_any = True
                 last_ts = float(ts)
                 if not await sync_to_async(is_image_blank_or_black, output):
@@ -1519,7 +1524,7 @@ async def get_video_thumbnail(
                     return output
 
         # If all candidates produced dark/blank frames but an image was extracted, use it
-        if extracted_any and file_exists(output):
+        if extracted_any and await file_io(file_exists, output):
             _record_thumb_timestamp(output, last_ts)
             if with_dur and with_timestamp:
                 return (output, dur, last_ts)
@@ -1558,7 +1563,7 @@ async def get_video_thumbnail(
         except TimeoutError:
             pass
 
-        if not file_exists(output):
+        if not await file_io(file_exists, output):
             return None
         _record_thumb_timestamp(output, float(fallback_ts))
         if with_dur and with_timestamp:
@@ -1579,7 +1584,7 @@ async def resize_thumbnail_file(input_path, output_path="thumb2.jpg", max_size=3
     saving as an optimized JPEG.
     Uses Pillow if available, falling back to FFmpeg.
     """
-    if not file_exists(input_path):
+    if not await file_io(file_exists, input_path):
         return None
     try:
         if Image is not None:
@@ -1610,12 +1615,12 @@ async def resize_thumbnail_file(input_path, output_path="thumb2.jpg", max_size=3
             str(output_path),
             "-y",
         ])
-        if file_exists(output_path):
+        if await file_io(file_exists, output_path):
             return output_path
     except Exception:
         pass
 
-    return input_path if file_exists(input_path) else None
+    return input_path if await file_io(file_exists, input_path) else None
 
 
 async def prepare_thumbnail(
@@ -1677,7 +1682,7 @@ async def prepare_hd_video_cover(
     import uuid
 
     try:
-        if thum and file_exists(thum):
+        if thum and await file_io(file_exists, thum):
             dims = await sync_to_async(_probe_image_dimensions, thum)
             if dims and max(dims) > 320:
                 normalized = await sync_to_async(
@@ -1690,13 +1695,13 @@ async def prepare_hd_video_cover(
                     max_bytes=8 * 1024 * 1024,
                     qualities=(94, 90, 85),
                 )
-                if normalized and file_exists(normalized):
+                if normalized and await file_io(file_exists, normalized):
                     return normalized
             # If caller explicitly passed a poster/image file (not a video), never invoke ffmpeg on it
             if str(thum).lower().endswith((".jpg", ".jpeg", ".png", ".webp")) and str(filepath or "") == str(thum):
                 return None
 
-        if not filepath or not file_exists(filepath):
+        if not filepath or not await file_io(file_exists, filepath):
             return None
 
         target_ts: float | None = None
@@ -1720,7 +1725,7 @@ async def prepare_hd_video_cover(
                     dur = float(await get_stream_duration(filepath) or 0)
             target_ts = round(dur * 0.5, 2) if dur > 0 else 0.0
 
-        os.makedirs(os.path.dirname(os.path.abspath(output)) or ".", exist_ok=True)
+        await file_io(os.makedirs, os.path.dirname(os.path.abspath(output)) or ".", exist_ok=True)
         raw_frame = f"{output}.{uuid.uuid4().hex[:8]}.raw.jpg"
         threads = min(2, max(1, _helper_ffmpeg_threads()))
         try:
@@ -1751,7 +1756,7 @@ async def prepare_hd_video_cover(
                 ),
                 timeout=30.0,
             )
-            if not file_exists(raw_frame):
+            if not await file_io(file_exists, raw_frame):
                 return None
             if Image is not None:
                 normalized = await sync_to_async(
@@ -1764,13 +1769,13 @@ async def prepare_hd_video_cover(
                     max_bytes=8 * 1024 * 1024,
                     qualities=(94, 90, 85),
                 )
-                return normalized if (normalized and file_exists(normalized)) else None
-            os.replace(raw_frame, output)
-            return output if file_exists(output) else None
+                return normalized if (normalized and await file_io(file_exists, normalized)) else None
+            await file_io(os.replace, raw_frame, output)
+            return output if await file_io(file_exists, output) else None
         except TimeoutError:
             return None
         finally:
-            s_remove(raw_frame)
+            await file_io(s_remove, raw_frame)
     except Exception as _exc:
         await logger(_exc)
         return None
@@ -1780,9 +1785,9 @@ async def get_stream_info(file):
     a_lang = ""
     s_lang = ""
     try:
-        if not file or not Path(file).is_file():
+        if not file or not await file_io(Path(file).is_file):
             return None, None
-        if Path(str(file) + ".aria2").is_file():
+        if await file_io(Path(str(file) + ".aria2").is_file):
             return None, None
         details = None
         if getattr(enshell, "__module__", None) == __name__:
@@ -1838,7 +1843,7 @@ async def pos_in_stm(file, lang1="eng", lang2="eng-us", get="both"):
     a_pos = ""
     s_pos = ""
     try:
-        if not (Path(file)).is_file():
+        if not await file_io((Path(file)).is_file):
             return None if get.casefold() in ("a", "audio", "s", "sub") else (None, None)
         _ainfo, _sinfo = await get_stream_info(file)
         if _ainfo is None and _sinfo is None:
@@ -1898,9 +1903,9 @@ async def validate_input_file(file, *, upload_contract=None, checkpoint=False):
             raise ValueError(reason)
         return True, None
     try:
-        if not file_exists(file):
+        if not await file_io(file_exists, file):
             return False, f"Input file does not exist: {file}"
-        file_size = size_of(file)
+        file_size = await file_io(size_of, file)
         if file_size == 0:
             return False, f"Input file is empty: {file}"
         if file_size < 1024:
@@ -1932,9 +1937,9 @@ async def validate_output_file(file, input_file=None, input_duration=0, *, contr
         ok=await asyncio.to_thread(probe_checkpoint_media,file)
         return ok,None if ok else "Invalid checkpoint media"
     try:
-        if not file_exists(file):
+        if not await file_io(file_exists, file):
             return False, f"Output file does not exist: {file}"
-        fsize = size_of(file)
+        fsize = await file_io(size_of, file)
         if fsize == 0:
             return False, f"Output file is empty (0 bytes): {file}"
         if contract is not None:
@@ -1942,7 +1947,7 @@ async def validate_output_file(file, input_file=None, input_duration=0, *, contr
             from bot.utils.quality_utils import sanity
 
             need_audio = contract.get("need_audio", False)
-            if input_file and file_exists(input_file) and not contract.get("strip_audio"):
+            if input_file and await file_io(file_exists, input_file) and not contract.get("strip_audio"):
                 source = await probe_media_profile(input_file, raise_on_error=True)
                 need_audio = source["has_audio"]
                 contract["need_audio"] = need_audio
@@ -1995,7 +2000,7 @@ def _parse_tag_duration(val) -> float:
 async def get_file_duration(file):
     """Get duration of a media file in seconds via unified cached MediaProfile. Returns float or 0."""
     try:
-        if not Path(file).is_file():
+        if not await file_io(Path(file).is_file):
             return 0
         from bot.utils.media_profile import probe_media_profile
 

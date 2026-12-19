@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import asyncio
 import json
 import os
@@ -351,14 +352,14 @@ class Downloader:
                     await self.clean_download()
                     self.un_register()
                     return None
-                if not download_task or not file_exists(download_task) or os.path.getsize(download_task) == 0:
+                if not download_task or not await file_io(file_exists, download_task) or await file_io(os.path.getsize, download_task) == 0:
                     if not self.is_cancelled:
                         self.download_error = self.download_error or "Telegram download failed or timed out."
                     LOGS.warning(f"[download] Download incomplete or empty | file={os.path.basename(dl)} | error={self.download_error}")
                     await self.clean_download()
                     self.un_register()
                     return None
-                dl_size = os.path.getsize(download_task)
+                dl_size = await file_io(os.path.getsize, download_task)
                 tg_gate.media_gate.log_download_complete(
                     os.path.basename(download_task), dl_size, dl_elapsed, dl_snap
                 )
@@ -478,7 +479,7 @@ class Downloader:
 
         base_folder = self.dl_folder or "downloads/"
         target_path = safe_join_under(base_folder, dl)
-        os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
+        await file_io(os.makedirs, os.path.dirname(target_path) or ".", exist_ok=True)
         tmp_path = f"{target_path}.part"
         self.path = target_path
         session = await get_http_session()
@@ -526,7 +527,7 @@ class Downloader:
                             await out_fh.write(chunk)
                     if done <= 0:
                         raise RuntimeError("HTTP download returned empty body")
-                    os.replace(tmp_path, target_path)
+                    await file_io(os.replace, tmp_path, target_path)
                     self.path = target_path
                     return SimpleNamespace(
                         is_complete=True,
@@ -537,9 +538,9 @@ class Downloader:
                     )
             raise RuntimeError("Too many redirects")
         except BaseException:
-            if os.path.exists(tmp_path):
+            if await file_io(os.path.exists, tmp_path):
                 try:
-                    os.remove(tmp_path)
+                    await file_io(os.remove, tmp_path)
                 except OSError:
                     pass
             raise
@@ -735,7 +736,7 @@ class Downloader:
             try:
                 percentage = current * 100 / total if total > 0 else 0
                 status = "downloads" + "/status.json"
-                if os.path.exists(status):
+                if await file_io(os.path.exists, status):
                     try:
                         async with aiofiles.open(status, mode="r") as f:
                             statusMsg = json.loads(await f.read())

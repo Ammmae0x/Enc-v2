@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import asyncio
 import copy
 import itertools
@@ -155,12 +156,12 @@ async def discap(event, args, client):
     if no == 1:
         low_arg = args.casefold()
         if low_arg == "caption":
-            if file_exists(caption_file):
+            if await file_io(file_exists, caption_file):
                 reply = "Parse by caption is disabled."
             else:
                 reply = "Parse by caption is enabled."
         elif low_arg == "anilist":
-            if file_exists(parse_file):
+            if await file_io(file_exists, parse_file):
                 reply = "__Anilist disabled.__"
             else:
                 reply = "__Anilist enabled.__"
@@ -178,41 +179,37 @@ async def discap(event, args, client):
             reply = f"**Unknown argument:** `{args}`"
         return await event.reply(reply)
 
+    from bot.workers.handlers.settings import persist_setting
+
     arg1, arg2 = args.split(maxsplit=1)
     if arg1.casefold() in ("bloat_guard", "bloat"):
-        from bot.workers.handlers.settings import update_runtime_setting
-
         if arg2.casefold() in ("on", "enable", "true"):
-            update_runtime_setting("bloat_guard", True)
+            await persist_setting("bloat_guard", True)
             ratio = float(getattr(_bot, "max_output_ratio", getattr(conf, "MAX_OUTPUT_RATIO", 0.98)) or 0.98)
             reply = f"**Successfully enabled Size-Bloat Guard** (ratio threshold `{ratio:.2f}x`)."
         elif arg2.casefold() in ("off", "disable", "false"):
-            update_runtime_setting("bloat_guard", False)
+            await persist_setting("bloat_guard", False)
             reply = "**Successfully disabled Size-Bloat Guard.**"
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
         return await msg_sleep_delete(event, reply, time=20, del_rep=True)
     if arg1.casefold() in ("smart_remux", "remux"):
-        from bot.workers.handlers.settings import update_runtime_setting
-
         if arg2.casefold() in ("on", "enable", "true"):
-            update_runtime_setting("smart_remux", True)
+            await persist_setting("smart_remux", True)
             reply = "**Successfully enabled Smart Remux (opt-in when codec matches).**"
         elif arg2.casefold() in ("off", "disable", "false"):
-            update_runtime_setting("smart_remux", False)
+            await persist_setting("smart_remux", False)
             reply = "**Successfully disabled Smart Remux.**"
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
         return await msg_sleep_delete(event, reply, time=20, del_rep=True)
 
     if arg1.casefold() in ("hw_fallback", "fallback"):
-        from bot.workers.handlers.settings import update_runtime_setting
-
         if arg2.casefold() in ("on", "enable", "true"):
-            update_runtime_setting("hw_sw_fallback", True)
+            await persist_setting("hw_sw_fallback", True)
             reply = "**Successfully enabled HW-to-SW encoder auto-fallback.**"
         elif arg2.casefold() in ("off", "disable", "false"):
-            update_runtime_setting("hw_sw_fallback", False)
+            await persist_setting("hw_sw_fallback", False)
             reply = "**Successfully disabled HW-to-SW encoder auto-fallback.**"
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
@@ -220,40 +217,34 @@ async def discap(event, args, client):
 
     if arg1.casefold() == "caption":
         if arg2.casefold() in ("on", "enable"):
-            if file_exists(caption_file):
-                s_remove(caption_file)
+            if await file_io(file_exists, caption_file):
                 reply = "**Successfully enabled parsing caption as filename**"
             else:
                 reply = "__Parsing captions as filename is already enabled__"
-            _persist_runtime_setting("use_caption", True)
+            await persist_setting("use_caption", True)
         elif arg2.casefold() in ("off", "disable"):
-            if file_exists(caption_file):
+            if await file_io(file_exists, caption_file):
                 reply = "__Parsing captions as filename is already disabled__"
             else:
-                with open(caption_file, "w"):
-                    pass
                 reply = "**Successfully disabled parse by caption**"
-            _persist_runtime_setting("use_caption", False)
+            await persist_setting("use_caption", False)
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
         await msg_sleep_delete(event, reply, time=20, del_rep=True)
 
     elif arg1.casefold() == "anilist":
         if arg2.casefold() in ("on", "enable"):
-            if file_exists(parse_file):
-                s_remove(parse_file)
+            if await file_io(file_exists, parse_file):
                 reply = "**Successfully enabled anilist parsing & auto-thumbnail**"
             else:
                 reply = "__Anilist has already been enabled__"
-            _persist_runtime_setting("use_anilist", True)
+            await persist_setting("use_anilist", True)
         elif arg2.casefold() in ("off", "disable"):
-            if file_exists(parse_file):
+            if await file_io(file_exists, parse_file):
                 reply = "__Anilist is already disabled__"
             else:
-                with open(parse_file, "w"):
-                    pass
                 reply = "**Successfully disabled anilist parsing & auto-thumbnail**"
-            _persist_runtime_setting("use_anilist", False)
+            await persist_setting("use_anilist", False)
         else:
             reply = f"Invalid argument for `{arg1}`: `{arg2}`"
         await msg_sleep_delete(event, reply, time=20, del_rep=True)
@@ -331,9 +322,9 @@ async def v_auto_rename(event, args, client):
     """View all name filters."""
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
-    if not file_exists(rename_file):
+    if not await file_io(file_exists, rename_file):
         return await reply_message(event, "<b>🏷 Name Filters:</b> <i>Nothing configured yet.</i>", quote=True, parse_mode="html")
-    r_file = (safe_read_text(rename_file, "") or "").rstrip()
+    r_file = (await file_io(safe_read_text, rename_file, "") or "").rstrip()
     if not r_file:
         return await reply_message(event, "<b>🏷 Name Filters:</b> <i>Nothing configured yet.</i>", quote=True, parse_mode="html")
     lines = [f"{idx}. {line}" for idx, line in enumerate(r_file.split("\n")) if line.strip()]
@@ -466,9 +457,9 @@ async def vfilter(event, args, client):
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
     try:
-        if not file_exists(filter_file):
+        if not await file_io(file_exists, filter_file):
             return await event.reply("`❌ No Filters Found!`")
-        raw_fil = safe_read_text(filter_file, None)
+        raw_fil = await file_io(safe_read_text, filter_file, None)
         if raw_fil is None:
             return await event.reply("`❌ No Filters Found!`")
         fil = raw_fil.strip("\n").split("\n")
@@ -510,20 +501,20 @@ async def rmfilter(event, args, client):
 async def _atomic_download_replace(download_fn, dest_path: str) -> str | None:
     """Download media into a sibling temp file, verify non-empty, and atomically replace `dest_path`."""
     parent = os.path.dirname(os.path.abspath(dest_path)) or "."
-    os.makedirs(parent, exist_ok=True)
+    await file_io(os.makedirs, parent, exist_ok=True)
     tmp_path = os.path.join(parent, f".{os.path.basename(dest_path)}.{uuid.uuid4().hex[:8]}.tmp")
     try:
         res = await download_fn(tmp_path)
-        actual = str(res) if isinstance(res, str) and os.path.isfile(res) else tmp_path
-        if not os.path.isfile(actual) or os.path.getsize(actual) <= 0:
+        actual = str(res) if isinstance(res, str) and await file_io(os.path.isfile, res) else tmp_path
+        if not await file_io(os.path.isfile, actual) or await file_io(os.path.getsize, actual) <= 0:
             return None
         if os.path.abspath(actual) != os.path.abspath(dest_path):
-            os.replace(actual, dest_path)
+            await file_io(os.replace, actual, dest_path)
         return dest_path
     finally:
-        if os.path.exists(tmp_path):
+        if await file_io(os.path.exists, tmp_path):
             try:
-                os.remove(tmp_path)
+                await file_io(os.remove, tmp_path)
             except OSError:
                 pass
 
@@ -570,8 +561,8 @@ async def del_thumb(event, args, client):
     """Delete custom default thumbnail and persist deletion across restarts."""
     if not user_is_owner(event.sender_id):
         return await try_delete(event)
-    had_thumb = bool(thumb and file_exists(thumb))
-    s_remove(thumb)
+    had_thumb = bool(thumb and await file_io(file_exists, thumb))
+    await file_io(s_remove, thumb)
     persisted = False
     try:
         import bot.utils.db_utils as _db_utils

@@ -875,6 +875,20 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
     return html, buttons
 
 
+async def persist_setting(key, value):
+    """Save one Telegram setting. False is a valid setting value."""
+    from bot.utils.backup_utils import change_config
+
+    def apply():
+        result = update_runtime_setting(key, value, persist=False)
+        if save_settings_store() is False:
+            raise RuntimeError("Failed to save settings")
+        return (result,)
+
+    result, = await change_config("settings", apply)
+    return result
+
+
 async def settings_cmd(event, args, client=None):
     """Open interactive `/settings` v2 live control panel, or `export` / `import <json>` (owner-only)."""
     if not user_is_owner(event.sender_id):
@@ -904,7 +918,8 @@ async def settings_cmd(event, args, client=None):
         try:
             if sub == "profile" or (sub == "reset" and key == "intel"):
                 name = key if sub == "profile" else "safe_default"
-                apply_profile(name)
+                from bot.utils.backup_utils import change_config
+                await change_config("settings", apply_profile, name)
                 return await event.reply(f"Applied {name}.")
             if key not in ALLOWLISTED_SETTING_KEYS or (sub == "set" and len(pair) != 2):
                 raise ValueError("Use /settings set KEY VALUE or /settings reset KEY")
@@ -917,7 +932,7 @@ async def settings_cmd(event, args, client=None):
                     else (_startup_defaults or snapshot_runtime_settings())[key]
                 )
             )
-            applied = update_runtime_setting(key, value)
+            applied = await persist_setting(key, value)
         except (ValueError, TypeError, KeyError) as exc:
             return await event.reply(str(exc))
         return await event.reply(f"{key} = {applied}"[:3500])
@@ -1000,9 +1015,15 @@ async def settings_cmd(event, args, client=None):
                 quote=True,
                 parse_mode="html",
             )
-        applied, ignored = apply_settings_dict(parsed)
-        if applied:
-            save_settings_store()
+        from bot.utils.backup_utils import change_config
+
+        def import_settings():
+            applied, ignored = apply_settings_dict(parsed)
+            if applied and save_settings_store() is False:
+                raise RuntimeError("Failed to save settings")
+            return applied, ignored
+
+        applied, ignored = await change_config("settings", import_settings)
         ign_txt = f"\n• <b>Ignored:</b> <code>{html_escape(', '.join(ignored[:10]))}</code>" if ignored else ""
         return await reply_message(
             event,
@@ -1254,7 +1275,8 @@ async def handle_settings_callback(client, query):
     if not user_is_owner(user_id):
         return await safe_callback_answer(query, "Owner only!", show_alert=True)
 
-    toast, html, btns = handle_settings_callback_action(data)
+    from bot.utils.backup_utils import change_config
+    toast, html, btns = await change_config("settings", handle_settings_callback_action, data)
     await safe_callback_answer(query, toast)
     if html is not None:
         await edit_message(

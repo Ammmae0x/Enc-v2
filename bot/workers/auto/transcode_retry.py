@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 from typing import Any
 
 
@@ -577,7 +578,7 @@ async def _prepare_retry_state(
     reusable_dl = bool(
         download_ready
         and dl
-        and facade.file_exists(dl)
+        and await file_io(facade.file_exists, dl)
         and (
             (
                 download is not None

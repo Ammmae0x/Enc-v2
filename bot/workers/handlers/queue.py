@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import copy
 import hashlib
 import os
@@ -786,7 +787,7 @@ async def cancel_active_encode_cmd(event, args=None, client=None):
                     pass
             out_f = getattr(enc, "_output_file", None)
             if out_f:
-                s_remove(out_f)
+                await file_io(s_remove, out_f)
             cancelled_names.append(os.path.basename(str(out_f or getattr(enc, "_input_file", None) or "encode")))
 
         uw_note = ""

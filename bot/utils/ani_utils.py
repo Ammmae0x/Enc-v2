@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import asyncio
 import copy
 import difflib
@@ -9,6 +10,7 @@ import time as _time
 from collections import OrderedDict
 from datetime import datetime
 
+import aiofiles
 import aiohttp
 import anitopy
 import country_converter as coco
@@ -216,8 +218,8 @@ async def fetch_anilist_hd_poster(
 
     eff_timeout = min(10.0, max(1.0, float(timeout or 10.0)))
     eff_cap = min(8_000_000, max(65536, int(max_bytes or 8_000_000)))
-    base_dir = output_dir if (output_dir and os.path.isdir(output_dir)) else "temp"
-    os.makedirs(base_dir, exist_ok=True)
+    base_dir = output_dir if (output_dir and await file_io(os.path.isdir, output_dir)) else "temp"
+    await file_io(os.makedirs, base_dir, exist_ok=True)
     raw_path = os.path.join(base_dir, f"anilist_raw_{_uuid.uuid4().hex[:10]}.img")
     norm_path = os.path.join(base_dir, f"anilist_cover_{_uuid.uuid4().hex[:10]}.jpg")
 
@@ -231,27 +233,27 @@ async def fetch_anilist_hd_poster(
             if cl and cl.isdigit() and int(cl) > eff_cap:
                 return None
             written = 0
-            with open(raw_path, "wb") as fh:
+            async with aiofiles.open(raw_path, "wb") as fh:
                 async for chunk in resp.content.iter_chunked(65536):
                     if not chunk:
                         continue
                     written += len(chunk)
                     if written > eff_cap:
                         return None
-                    fh.write(chunk)
+                    await fh.write(chunk)
         if written <= 0:
             return None
         normalized = await prepare_hd_video_cover(
             raw_path, thum=raw_path, output=norm_path
         )
-        if normalized and file_exists(normalized):
+        if normalized and await file_io(file_exists, normalized):
             return normalized
         return None
     except Exception:
-        s_remove(norm_path)
+        await file_io(s_remove, norm_path)
         return None
     finally:
-        s_remove(raw_path)
+        await file_io(s_remove, raw_path)
 
 
 async def get_ani_info(title=None, query=anime_query, var=None):
@@ -525,8 +527,8 @@ async def filter_name(name, _filter):
         fil = None
         if _filter:
             fil = str(_filter).strip("\n")
-        elif file_exists(filter_file):
-            raw_fil = safe_read_text(filter_file, None)
+        elif await file_io(file_exists, filter_file):
+            raw_fil = await file_io(safe_read_text, filter_file, None)
             if raw_fil is None:
                 return name, fil2, fil3
             fil = raw_fil.strip("\n")
@@ -763,7 +765,7 @@ async def parse(
         con = None
 
         try:
-            if file_exists(parse_file) or not anilist:
+            if await file_io(file_exists, parse_file) or not anilist:
                 raise Exception("Anilist parsing Turned off")
             json = await get_ani_info(title)
             if (
@@ -896,7 +898,7 @@ async def dynamicthumb(name, thum="thumb2.jpg", anilist=True, _filter=None):
         anilist = False if not tparse else anilist
         title = title_
 
-        if file_exists(parse_file) or not anilist:
+        if await file_io(file_exists, parse_file) or not anilist:
             raise Exception("Parsing turned off")
         t_title = title
         matched_ani = False
@@ -1025,7 +1027,7 @@ async def custcap(
         cap_info = cust_type if cust_type else cap_info
         te = None
         try:
-            if file_exists(parse_file) or not anilist:
+            if await file_io(file_exists, parse_file) or not anilist:
                 raise Exception("Parsing turned off")
             json = await get_ani_info(title)
             if (
@@ -1055,7 +1057,7 @@ async def custcap(
         ar = txt_to_str(rename_file)
         title = await auto_rename(title, or_title, ar, caption=True)
         crc32s, mi = None, None
-        if file_exists(out):
+        if await file_io(file_exists, out):
             crc32s, mi = await asyncio.gather(crc32(out), info(out))
 
         caption = f"**{ccd} Title:** `{title}`\n"
@@ -1180,7 +1182,7 @@ async def simplecap(
         encr = encoder.replace("@", "", 1) if encoder else ""
         te = None
         try:
-            if file_exists(parse_file) or not anilist:
+            if await file_io(file_exists, parse_file) or not anilist:
                 raise Exception("Parsing turned off")
             json = await get_ani_info(title)
             if (
@@ -1211,7 +1213,7 @@ async def simplecap(
         ar = txt_to_str(rename_file)
         title = await auto_rename(title, or_title, ar, caption=True)
         crc32s, mi = None, None
-        if file_exists(out):
+        if await file_io(file_exists, out):
             crc32s, mi = await asyncio.gather(crc32(out), info(out))
         caption = ""
         caption += release_name_b
@@ -1324,7 +1326,7 @@ async def f_post(
         codec = fcodec if fcodec else await get_codecs(_codec_pending)
 
         try:
-            if file_exists(parse_file) or not anilist or direct:
+            if await file_io(file_exists, parse_file) or not anilist or direct:
                 raise Exception("Parsing turned off")
             json = await get_ani_info(title)
             if (

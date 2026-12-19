@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import asyncio
 import inspect
 import signal
@@ -66,8 +67,8 @@ async def onrestart():
             s = sys.argv[1].split()[1]
             if s == "True":
                 try:
-                    with open(version_file, "r", encoding="utf-8", errors="replace") as file:
-                        v = file.read().strip() or "Unknown"
+                    from pathlib import Path
+                    v = (await file_io(Path(version_file).read_text, encoding="utf-8", errors="replace")).strip() or "Unknown"
                 except Exception:
                     v = "Unknown"
                 msg = f"**Updated to >>>** `{v}`"

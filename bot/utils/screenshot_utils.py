@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import asyncio
 import os
 import tempfile
@@ -325,7 +326,7 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
             LOGS.error(f"[screenshot_utils] FFmpeg process timed out at {ts:.3f}s")
             return False
 
-        if proc.returncode != 0 or not os.path.exists(out_jpg) or os.path.getsize(out_jpg) == 0:
+        if proc.returncode != 0 or not await file_io(os.path.exists, out_jpg) or await file_io(os.path.getsize, out_jpg) == 0:
             if proc.returncode != 0 and stderr_bytes:
                 LOGS.warning(
                     f"[screenshot_utils] FFmpeg error at {ts:.3f}s: "
@@ -476,7 +477,7 @@ async def generate_screenshots(
     5. Returns chronologically sorted [(timestamp, filepath)].
     """
     is_remote = _is_http_url(video_path)
-    if not is_remote and not os.path.exists(video_path):
+    if not is_remote and not await file_io(os.path.exists, video_path):
         LOGS.error(f"[screenshot_utils] Video file does not exist: {video_path}")
         return []
 
@@ -511,15 +512,15 @@ async def generate_screenshots(
         safe_stem = os.path.splitext(sanitize_filename(os.path.basename(video_path), default="video"))[0][:40]
         folder = os.path.join("downloads", f"ss_{safe_stem}_{int(dur)}_{uuid.uuid4().hex[:8]}")
 
-    existed_before = os.path.exists(folder)
+    existed_before = await file_io(os.path.exists, folder)
     has_prior_contents = False
-    if existed_before and os.path.isdir(folder) and not os.path.islink(folder):
+    if existed_before and await file_io(os.path.isdir, folder) and not await file_io(os.path.islink, folder):
         try:
-            has_prior_contents = bool(os.listdir(folder))
+            has_prior_contents = bool(await file_io(os.listdir, folder))
         except OSError:
             has_prior_contents = True
 
-    os.makedirs(folder, exist_ok=True)
+    await file_io(os.makedirs, folder, exist_ok=True)
     canon_owned_dir: str | None = None
     if (not existed_before or not has_prior_contents) and not _is_protected_directory(
         folder

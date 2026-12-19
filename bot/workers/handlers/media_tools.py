@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import asyncio
 import copy
 import os
@@ -198,7 +199,7 @@ async def _acquire_media_source(
 
     Returns `(source_path_or_url, display_name, downloader_instance_or_None, pyro_reply_target)`.
     """
-    os.makedirs(work_dir, exist_ok=True)
+    await file_io(os.makedirs, work_dir, exist_ok=True)
     pyro_client = client or pyro
     sender_id = _get_sender_id(event)
     chat_id = extract_chat_id(event)
@@ -251,7 +252,7 @@ async def _acquire_media_source(
         if user_is_owner(sender_id):
             try:
                 resolved = safe_resolve_under(".", candidate)
-                if os.path.isfile(str(resolved)):
+                if await file_io(os.path.isfile, str(resolved)):
                     reply_target = await _get_pyro_reply_target(event, pyro_client, rep_event)
                     return str(resolved), os.path.basename(str(resolved)), None, reply_target
             except ValueError:
@@ -680,9 +681,9 @@ async def quiet_cmd(event, args, client):
         )
 
     if tokens[0] in ("on", "1", "true", "enable"):
-        from bot.workers.handlers.settings import update_runtime_setting
+        from bot.workers.handlers.settings import persist_setting
 
-        update_runtime_setting("quiet_mode", True)
+        await persist_setting("quiet_mode", True)
         if not isinstance(getattr(_bot, "quiet_stats", None), dict):
             _bot.quiet_stats = {
                 "ok": 0,
@@ -704,9 +705,9 @@ async def quiet_cmd(event, args, client):
         )
 
     if tokens[0] in ("off", "0", "false", "disable"):
-        from bot.workers.handlers.settings import update_runtime_setting
+        from bot.workers.handlers.settings import persist_setting
 
-        update_runtime_setting("quiet_mode", False)
+        await persist_setting("quiet_mode", False)
         return await reply_message(
             event,
             _render_quiet_status("<b>🔔 Quiet Mode disabled.</b> Full per-file progress cards restored."),
@@ -716,11 +717,11 @@ async def quiet_cmd(event, args, client):
         )
 
     if tokens[0] in ("dashboard", "dash") and len(tokens) >= 2:
-        from bot.workers.handlers.settings import update_runtime_setting
+        from bot.workers.handlers.settings import persist_setting
 
         sub = tokens[1]
         if sub in ("on", "1", "true", "enable"):
-            update_runtime_setting("quiet_dashboard", True)
+            await persist_setting("quiet_dashboard", True)
             return await reply_message(
                 event,
                 _render_quiet_status("<b>📌 Quiet Pinned Dashboard enabled.</b>"),
@@ -729,7 +730,7 @@ async def quiet_cmd(event, args, client):
                 disable_preview=True,
             )
         if sub in ("off", "0", "false", "disable"):
-            update_runtime_setting("quiet_dashboard", False)
+            await persist_setting("quiet_dashboard", False)
             return await reply_message(
                 event,
                 _render_quiet_status(

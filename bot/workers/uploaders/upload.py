@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import inspect
 import json
 import os
@@ -98,7 +99,7 @@ async def _resolve_upload_thumb(filepath: str, thum, temp_thumb: str, *, duratio
         try:
             from bot.utils.local_db_utils import is_local_thumb_deleted
 
-            if file_exists("thumb.jpg") and not await asyncio.to_thread(is_local_thumb_deleted):
+            if await file_io(file_exists, "thumb.jpg") and not await asyncio.to_thread(is_local_thumb_deleted):
                 return "thumb.jpg"
         except Exception:
             pass
@@ -107,7 +108,7 @@ async def _resolve_upload_thumb(filepath: str, thum, temp_thumb: str, *, duratio
         if duration and float(duration) > 0
         else await prepare_thumbnail(filepath, output=temp_thumb)
     )
-    if not final_thumb and thum and file_exists(thum):
+    if not final_thumb and thum and await file_io(file_exists, thum):
         return thum
     return final_thumb
 
@@ -169,8 +170,8 @@ class Uploader:
                 if parse_mode is not None
                 else {}
             )
-            if not thum or not (thum and file_exists(thum)):
-                if not file_exists(thumb):
+            if not thum or not (thum and await file_io(file_exists, thum)):
+                if not await file_io(file_exists, thumb):
                     thum = None
                 else:
                     thum = thumb
@@ -262,7 +263,7 @@ class Uploader:
                                 )
                         decode(self.id, pop=True)
                         try:
-                            _fsize = os.path.getsize(filepath) if os.path.isfile(filepath) else 0
+                            _fsize = await file_io(os.path.getsize, filepath) if await file_io(os.path.isfile, filepath) else 0
                             tg_gate.media_gate.log_upload_complete(
                                 os.path.basename(str(filepath)), _fsize, time.time() - u_start
                             )
@@ -341,7 +342,7 @@ class Uploader:
                         return None
                 return None
             finally:
-                s_remove(temp_thumb)
+                await file_io(s_remove, temp_thumb)
         except asyncio.CancelledError:
             self.upload_error = "Upload was cancelled"
             self.is_cancelled = True
@@ -396,13 +397,13 @@ class Uploader:
             dur, width, height = await get_video_metadata(filepath)
             final_thumb = await _resolve_upload_thumb(filepath, thum, temp_thumb, duration=dur)
             thumb_ts = pop_last_thumbnail_timestamp(temp_thumb)
-            if video_cover_override and file_exists(video_cover_override):
+            if video_cover_override and await file_io(file_exists, video_cover_override):
                 hd_cover = video_cover_override
             elif bool(getattr(_bot, "hd_video_cover", True)):
                 try:
                     cover_src_thum = (
                         "thumb.jpg"
-                        if (final_thumb == "thumb.jpg" and file_exists("thumb.jpg"))
+                        if (final_thumb == "thumb.jpg" and await file_io(file_exists, "thumb.jpg"))
                         else None
                     )
                     hd_cover = await prepare_hd_video_cover(
@@ -479,7 +480,7 @@ class Uploader:
                             )
                     decode(self.id, pop=True)
                     try:
-                        _fsize = os.path.getsize(filepath) if os.path.isfile(filepath) else 0
+                        _fsize = await file_io(os.path.getsize, filepath) if await file_io(os.path.isfile, filepath) else 0
                         tg_gate.media_gate.log_upload_complete(
                             os.path.basename(str(filepath)), _fsize, time.time() - u_start
                         )
@@ -517,7 +518,7 @@ class Uploader:
                                 )
                             decode(self.id, pop=True)
                             try:
-                                _fsize = os.path.getsize(filepath) if os.path.isfile(filepath) else 0
+                                _fsize = await file_io(os.path.getsize, filepath) if await file_io(os.path.isfile, filepath) else 0
                                 tg_gate.media_gate.log_upload_complete(
                                     os.path.basename(str(filepath)), _fsize, time.time() - u_start
                                 )
@@ -581,10 +582,10 @@ class Uploader:
                 and hd_cover != thum
                 and hd_cover != video_cover_override
             ):
-                s_remove(hd_cover)
-            elif os.path.exists(temp_cover):
-                s_remove(temp_cover)
-            s_remove(temp_thumb)
+                await file_io(s_remove, hd_cover)
+            elif await file_io(os.path.exists, temp_cover):
+                await file_io(s_remove, temp_cover)
+            await file_io(s_remove, temp_thumb)
             decode(self.id, pop=True)
 
     async def progress_for_pyrogram(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io, temporary_directory
 import asyncio
 import json
 import os
@@ -487,7 +488,6 @@ async def validate_ffmpeg_template(
 
     Returns `(ok, elapsed_seconds, summary_or_error)`.
     """
-    import tempfile
 
     from bot.utils.sample_utils import get_media_tool_semaphore, run_subprocess_exec
     from bot.workers.encoders.encode import (
@@ -527,7 +527,7 @@ async def validate_ffmpeg_template(
         return False, 0.0, unsafe_reason
 
     t0 = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="enc_testcmd_") as td:
+    async with temporary_directory(prefix="enc_testcmd_") as td:
         test_in = os.path.join(td, "synthetic_in.mkv")
         test_out = os.path.join(td, "synthetic_out.mkv")
 
@@ -590,7 +590,7 @@ async def validate_ffmpeg_template(
                 g_rc, _, g_err = await run_subprocess_exec(gen_argv, timeout=min(8.0, timeout_s))
             except TimeoutError:
                 return False, round(time.monotonic() - t0, 2), "Synthetic test-input generation timed out."
-            if g_rc != 0 or not os.path.isfile(test_in):
+            if g_rc != 0 or not await file_io(os.path.isfile, test_in):
                 return False, round(time.monotonic() - t0, 2), f"Synthetic test-input generation failed: {g_err.strip()[:220]}"
 
             t_run = time.monotonic()
@@ -600,7 +600,7 @@ async def validate_ffmpeg_template(
                 elapsed = round(time.monotonic() - t_run, 2)
                 return False, elapsed, f"Dry-run timed out after {elapsed:.1f}s (template too slow or hung)."
         elapsed = round(time.monotonic() - t_run, 2)
-        if rc == 0 and os.path.isfile(test_out) and os.path.getsize(test_out) > 0:
+        if rc == 0 and await file_io(os.path.isfile, test_out) and await file_io(os.path.getsize, test_out) > 0:
             summary = summarize_preset_command(raw)
             return True, elapsed, f"Validated in {elapsed:.2f}s ({summary})"
 

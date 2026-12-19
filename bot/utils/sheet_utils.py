@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import asyncio
 import os
 import re
@@ -343,7 +344,7 @@ async def generate_contact_sheet(
     prefetched_frames: list[tuple[float, str]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Extract `rows * cols` frames (or reuse `prefetched_frames`) and render a contact sheet inside `work_dir`."""
-    os.makedirs(work_dir, exist_ok=True)
+    await file_io(os.makedirs, work_dir, exist_ok=True)
     meta = prefetched_meta or await probe_media_details(video_path)
     duration = float(meta.get("duration") or 0.0)
     if duration <= 0:
@@ -362,7 +363,7 @@ async def generate_contact_sheet(
         if prefetched_frames:
             frame_items = sorted(prefetched_frames)[:total_slots]
         else:
-            os.makedirs(frames_dir, exist_ok=True)
+            await file_io(os.makedirs, frames_dir, exist_ok=True)
             async with get_sheet_frame_semaphore():
                 frame_items = await generate_screenshots(
                     video_path=video_path,
@@ -460,7 +461,7 @@ async def upload_contact_sheet(
             ReplyParameters = None
 
     photo_mode = get_hd_photo_mode()
-    send_as_doc = as_doc or (photo_mode == "document") or (os.path.getsize(sheet_path) > _TG_PHOTO_MAX_BYTES)
+    send_as_doc = as_doc or (photo_mode == "document") or (await file_io(os.path.getsize, sheet_path) > _TG_PHOTO_MAX_BYTES)
     if not send_as_doc and Image is not None:
         try:
             def _exceeds_tg_photo_dims(path: str) -> bool:
@@ -479,7 +480,7 @@ async def upload_contact_sheet(
     if not send_as_doc:
         try:
             norm = await sync_to_async(prepare_hd_photo, sheet_path, mode=photo_mode)
-            if norm and os.path.isfile(norm):
+            if norm and await file_io(os.path.isfile, norm):
                 upload_path = norm
                 if os.path.abspath(norm) != os.path.abspath(sheet_path):
                     temp_prepared = norm
@@ -530,8 +531,8 @@ async def upload_contact_sheet(
                 LOGS.error(f"[sheet_utils] Upload rejected: {exc}")
                 raise
     finally:
-        if temp_prepared and os.path.exists(temp_prepared):
+        if temp_prepared and await file_io(os.path.exists, temp_prepared):
             try:
-                os.remove(temp_prepared)
+                await file_io(os.remove, temp_prepared)
             except OSError:
                 pass

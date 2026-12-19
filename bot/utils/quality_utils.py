@@ -1,11 +1,11 @@
 """Post-encode contracts and optional bounded comparisons."""
 
+from bot.utils.file_io import file_io, temporary_directory
 import asyncio
 import inspect
 import logging
 import math
 import os
-import tempfile
 from html import escape
 from pathlib import Path
 from statistics import mean
@@ -22,7 +22,7 @@ async def sanity(out, expected, need_audio):
 
     tolerance = getattr(_bot, "sanity_duration_tol_pct", 2.5) / 100
     try:
-        if os.stat(out).st_size <= 0:
+        if (await file_io(os.stat, out)).st_size <= 0:
             return False, "Empty output"
         invalidate_media_profile(out)
         p = await probe_media_profile(out, raise_on_error=True)
@@ -173,7 +173,7 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
         )
         info.setdefault("retry_old_ssim", info["ssim"])
         info.setdefault("retry_old_crf", crf[1])
-        with tempfile.TemporaryDirectory(dir=Path(out).parent) as tmp:
+        async with temporary_directory(dir=Path(out).parent) as tmp:
             candidate = str(Path(tmp) / Path(out).name)
             args = replace_crf_in_command(cmd, value)
             args[args.index(out)] = candidate
@@ -185,7 +185,7 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
                 continue
             new = await metrics(src, candidate, d, offset)
             if new["ssim"] > info["ssim"]:
-                os.replace(candidate, out)
+                await file_io(os.replace, candidate, out)
                 invalidate_media_profile(out)
                 LOG.info(
                     "Quality retry %s %g → %g, SSIM %.4f → %.4f",
@@ -259,7 +259,7 @@ async def min_ssim_guard(
             "below_threshold": True,
         }
 
-    if not src or not os.path.isfile(str(src)):
+    if not src or not await file_io(os.path.isfile, str(src)):
         return {
             "triggered": True,
             "retried": False,
@@ -334,7 +334,7 @@ async def min_ssim_guard(
     info.setdefault("retry_old_crf", crf[1])
 
     kept_retry = False
-    with tempfile.TemporaryDirectory(dir=Path(out).parent) as tmp:
+    async with temporary_directory(dir=Path(out).parent) as tmp:
         candidate = str(Path(tmp) / Path(out).name)
         args = replace_crf_in_command(cmd, new_crf)
         args[args.index(out)] = candidate
@@ -355,7 +355,7 @@ async def min_ssim_guard(
                 src_tonemap=info.get("hdr_tonemap"),
             )
             if float(new_m["ssim"]) > float(initial_ssim):
-                os.replace(candidate, out)
+                await file_io(os.replace, candidate, out)
                 invalidate_media_profile(out)
                 LOG.info(
                     "[quality_guard] Kept retry %s %g -> %g (SSIM %.4f -> %.4f)",
@@ -441,7 +441,7 @@ async def send_strip(
 async def visual(src, out, d, info, client, requester, conf, s):
     from PIL import Image, ImageDraw
 
-    with tempfile.TemporaryDirectory() as tmp:
+    async with temporary_directory() as tmp:
         width = 480 if s.get("visual_diff_hd") else 320
         height = width * 9 // 16
         count = s.get("visual_diff_frames", 3)
@@ -477,7 +477,7 @@ async def visual(src, out, d, info, client, requester, conf, s):
             from bot.web.media import save_midpoint
 
             await save_midpoint(src, out, d, midpoint)
-        savings = 100 * (1 - os.stat(out).st_size / max(1, os.stat(src).st_size))
+        savings = 100 * (1 - (await file_io(os.stat, out)).st_size / max(1, (await file_io(os.stat, src)).st_size))
         draw.text(
             (5, canvas.height - 29),
             f"Savings {savings:.1f}%   SSIM {info.get('ssim', '-')}",

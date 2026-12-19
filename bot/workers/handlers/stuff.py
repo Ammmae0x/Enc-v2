@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import os
 import shutil
 import time
@@ -68,7 +69,7 @@ async def status(event, args, client):
         return await event.delete()
     branch = _bot.repo_branch or "?"
     last_commit = "UNAVAILABLE"
-    if os.path.exists(".git"):
+    if await file_io(os.path.exists, ".git"):
         proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -91,15 +92,15 @@ async def status(event, args, client):
                 except Exception:
                     pass
 
-    if file_exists(version_file):
-        with open(version_file, "r") as file:
-            vercheck = file.read().strip()
+    if await file_io(file_exists, version_file):
+        from pathlib import Path
+        vercheck = (await file_io(Path(version_file).read_text)).strip()
     else:
         vercheck = "Unknown"
     currentTime = tf(time.time() - botStartTime)
     ostime = tf(time.time() - psutil.boot_time())
     swap = psutil.swap_memory()
-    total_b, used_b, free_b = shutil.disk_usage(".")
+    total_b, used_b, free_b = await file_io(shutil.disk_usage, ".")
     disk_pct = ((used_b / total_b) * 100.0) if total_b > 0 else psutil.disk_usage("/").percent
     total = get_readable_file_size(total_b)
     used = get_readable_file_size(used_b)

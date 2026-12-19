@@ -54,17 +54,17 @@ async def sample_cmd(event, args, client):
     if opts.auto_action is not None:
         if not facade.user_is_owner(sender_id):
             return await facade.reply_message(event, "`Only the owner can toggle auto-sample.`")
-        from bot.workers.handlers.settings import update_runtime_setting
+        from bot.workers.handlers.settings import persist_setting
 
         if opts.auto_action == "min":
             if opts.auto_min_duration == -1:
-                update_runtime_setting("auto_sample_min_duration", None)
+                await persist_setting("auto_sample_min_duration", None)
                 eff_min = facade.get_effective_auto_sample_min_duration()
                 return await facade.reply_message(
                     event,
                     f"**Auto-Sample minimum duration reset to default:** `{eff_min}s`",
                 )
-            saved_min = update_runtime_setting(
+            saved_min = await persist_setting(
                 "auto_sample_min_duration", int(opts.auto_min_duration)
             )
             return await facade.reply_message(
@@ -82,9 +82,9 @@ async def sample_cmd(event, args, client):
                 f"**Default Args:** `{facade.conf.AUTO_SAMPLE_ARGS}`",
             )
         enabled = opts.auto_action == "on"
-        from bot.workers.handlers.settings import update_runtime_setting
+        from bot.workers.handlers.settings import persist_setting
 
-        update_runtime_setting("auto_sample", enabled)
+        await persist_setting("auto_sample", enabled)
         eff_min = facade.get_effective_auto_sample_min_duration()
         return await facade.reply_message(
             event,

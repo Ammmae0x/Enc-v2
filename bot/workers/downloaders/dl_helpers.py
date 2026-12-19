@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import hashlib
 import json
 import shutil
@@ -500,7 +501,7 @@ async def download2(
     stage_path = _prefetch_stage_path(dl, target_qid, run_token)
     ready_target = PrefetchManager.ready_path(dl, target_qid) if (stage_as_ready and target_qid is not None) else dl
     try:
-        os.makedirs(os.path.dirname(stage_path), exist_ok=True)
+        await file_io(os.makedirs, os.path.dirname(stage_path), exist_ok=True)
     except OSError:
         stage_path = dl
     try:
@@ -547,9 +548,9 @@ async def download2(
                                     )
                             except asyncio.CancelledError:
                                 # Clean our isolated staging file BEFORE releasing _dl_semaphore
-                                s_remove(my_stage, f"{my_stage}.temp")
+                                await file_io(s_remove, my_stage, f"{my_stage}.temp")
                                 if not tg_gate.media_gate.has_foreground_download():
-                                    s_remove(f"{dl}.temp")
+                                    await file_io(s_remove, f"{dl}.temp")
                                 if _cache_run_token == my_token and not prefetch_manager.ready:
                                     _bot.cached = False
                                 raise
@@ -567,16 +568,16 @@ async def download2(
                 if (
                     _cache_run_token == my_token
                     and actual_path
-                    and os.path.isfile(actual_path)
-                    and os.path.getsize(actual_path) > 0
+                    and await file_io(os.path.isfile, actual_path)
+                    and await file_io(os.path.getsize, actual_path) > 0
                 ):
                     final_path = my_ready
                     if os.path.abspath(actual_path) != os.path.abspath(my_ready):
-                        os.makedirs(os.path.dirname(os.path.abspath(my_ready)) or ".", exist_ok=True)
-                        os.replace(actual_path, my_ready)
+                        await file_io(os.makedirs, os.path.dirname(os.path.abspath(my_ready)) or ".", exist_ok=True)
+                        await file_io(os.replace, actual_path, my_ready)
                     else:
                         final_path = actual_path
-                    fsize = os.path.getsize(final_path)
+                    fsize = await file_io(os.path.getsize, final_path)
                     if stage_as_ready and target_qid is not None:
                         prefetch_manager.register_ready(target_qid, final_path, dl, fsize)
                         should_cascade = (
@@ -594,23 +595,23 @@ async def download2(
                     return final_path
                 if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
-                s_remove(my_stage, f"{my_stage}.temp")
+                await file_io(s_remove, my_stage, f"{my_stage}.temp")
                 if not tg_gate.media_gate.has_foreground_download():
-                    s_remove(f"{dl}.temp")
+                    await file_io(s_remove, f"{dl}.temp")
                 return None
             except asyncio.CancelledError:
                 if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
-                s_remove(my_stage, f"{my_stage}.temp")
+                await file_io(s_remove, my_stage, f"{my_stage}.temp")
                 if not tg_gate.media_gate.has_foreground_download():
-                    s_remove(f"{dl}.temp")
+                    await file_io(s_remove, f"{dl}.temp")
                 raise
             except Exception as exc:
                 if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
-                s_remove(my_stage, f"{my_stage}.temp")
+                await file_io(s_remove, my_stage, f"{my_stage}.temp")
                 if not tg_gate.media_gate.has_foreground_download():
-                    s_remove(f"{dl}.temp")
+                    await file_io(s_remove, f"{dl}.temp")
                 await logger(exc)
                 return None
             finally:
@@ -661,7 +662,7 @@ async def download2(
             _cache_dl_path = None
             _cache_stage_path = None
             _cache_run_token = None
-        s_remove(stage_path, f"{stage_path}.temp")
+        await file_io(s_remove, stage_path, f"{stage_path}.temp")
         await logger(exc)
         return None
 
@@ -967,7 +968,7 @@ async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
         try:
             percentage = (current * 100 / total) if total > 0 else 0
             status = "downloads" + "/status.json"
-            if os.path.exists(status):
+            if await file_io(os.path.exists, status):
                 try:
                     async with aiofiles.open(status, mode="r") as f:
                         statusMsg = json.loads(await f.read())

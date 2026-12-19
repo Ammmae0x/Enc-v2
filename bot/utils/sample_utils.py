@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import asyncio
 import json
 import math
@@ -233,7 +234,7 @@ async def probe_media_details(src: str, timeout: float = 30.0) -> dict[str, Any]
 
     Local files reuse the unified `media_profile.probe_media_profile` LRU cache.
     """
-    if not is_http_url(src) and os.path.isfile(src):
+    if not is_http_url(src) and await file_io(os.path.isfile, src):
         try:
             from bot.utils.media_profile import probe_media_profile
 
@@ -266,9 +267,9 @@ async def probe_media_details(src: str, timeout: float = 30.0) -> dict[str, Any]
     height = int(_parse_positive_float(v0.get("height"))) if v0 else 0
 
     size_bytes = int(_parse_positive_float(fmt.get("size")))
-    if size_bytes <= 0 and not is_http_url(src) and os.path.isfile(src):
+    if size_bytes <= 0 and not is_http_url(src) and await file_io(os.path.isfile, src):
         try:
-            size_bytes = os.path.getsize(src)
+            size_bytes = await file_io(os.path.getsize, src)
         except OSError:
             size_bytes = 0
 
@@ -790,7 +791,7 @@ async def generate_sample_montage(
 
     Returns `(out_path, segments, drawtext_fallback_used)`.
     """
-    os.makedirs(work_dir, exist_ok=True)
+    await file_io(os.makedirs, work_dir, exist_ok=True)
     async with get_media_tool_semaphore():
         meta = prefetched_meta if prefetched_meta is not None else await probe_media_details(src)
         duration = meta["duration"]
@@ -805,7 +806,7 @@ async def generate_sample_montage(
         src_height = int(meta["height"] or 720)
         threads = _sample_ffmpeg_threads()
 
-        allow_drawtext = bool(opts.stamp and opts.font_path and os.path.isfile(opts.font_path) and not opts.fast)
+        allow_drawtext = bool(opts.stamp and opts.font_path and await file_io(os.path.isfile, opts.font_path) and not opts.fast)
         drawtext_fallback_used = bool(opts.stamp and not opts.fast and not allow_drawtext)
 
         seg_paths: list[str] = []
@@ -827,7 +828,7 @@ async def generate_sample_montage(
                 threads=threads,
             )
             rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(argv), timeout=180.0)
-            if (rc != 0 or not os.path.isfile(seg_path) or os.path.getsize(seg_path) == 0) and allow_drawtext and is_drawtext_error(err_txt):
+            if (rc != 0 or not await file_io(os.path.isfile, seg_path) or await file_io(os.path.getsize, seg_path) == 0) and allow_drawtext and is_drawtext_error(err_txt):
                 LOGS.warning("[sample_utils] drawtext failed at runtime; retrying segment without overlay: %s", err_txt.strip())
                 allow_drawtext = False
                 drawtext_fallback_used = True
@@ -844,7 +845,7 @@ async def generate_sample_montage(
                 )
                 rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(argv_retry), timeout=180.0)
 
-            if rc != 0 or not os.path.isfile(seg_path) or os.path.getsize(seg_path) == 0:
+            if rc != 0 or not await file_io(os.path.isfile, seg_path) or await file_io(os.path.getsize, seg_path) == 0:
                 raise RuntimeError(f"Sample segment {idx + 1} failed: {err_txt.strip() or f'exit {rc}'}")
             seg_paths.append(seg_path)
 
@@ -862,13 +863,13 @@ async def generate_sample_montage(
                 f"file '{os.path.abspath(sp).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'"
                 for sp in seg_paths
             ]
-            Path(list_file).write_text("\n".join(lines) + "\n", encoding="utf-8")
+            await file_io(Path(list_file).write_text, "\n".join(lines) + "\n", encoding="utf-8")
 
             if on_status:
                 await on_status("🎞 Stitching highlight clips into streaming MP4…")
             concat_argv = build_concat_args(list_file, out_path)
             rc, _, err_txt = await run_subprocess_exec(_wrap_sample_ffmpeg_priority(concat_argv), timeout=180.0)
-            if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
+            if rc != 0 or not await file_io(os.path.isfile, out_path) or await file_io(os.path.getsize, out_path) == 0:
                 raise RuntimeError(f"Sample concat failed: {err_txt.strip() or f'exit {rc}'}")
             return out_path, segments, drawtext_fallback_used
 
@@ -888,7 +889,7 @@ async def generate_sample_montage(
                 remux_copy.extend(["-an", "-c:v", "copy"])
             remux_copy.extend(["-movflags", "+faststart", out_path])
             rc, _, _ = await run_subprocess_exec(remux_copy, timeout=120.0)
-            if rc == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+            if rc == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
                 return out_path, segments, drawtext_fallback_used
             if has_audio and not opts.mute:
                 remux_aac = [
@@ -898,7 +899,7 @@ async def generate_sample_montage(
                     "-movflags", "+faststart", out_path,
                 ]
                 rc, _, _ = await run_subprocess_exec(remux_aac, timeout=120.0)
-                if rc == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                if rc == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
                     return out_path, segments, drawtext_fallback_used
             _move_or_copy(seg_paths[0], out_mkv)
             return out_mkv, segments, drawtext_fallback_used
@@ -908,13 +909,13 @@ async def generate_sample_montage(
             f"file '{os.path.abspath(sp).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'"
             for sp in seg_paths
         ]
-        Path(list_file).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        await file_io(Path(list_file).write_text, "\n".join(lines) + "\n", encoding="utf-8")
 
         if on_status:
             await on_status("🎞 Stitching highlight clips into streaming MP4…")
         concat_argv = build_concat_args(list_file, out_path)
         rc, _, err_txt = await run_subprocess_exec(concat_argv, timeout=180.0)
-        if rc == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+        if rc == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
             return out_path, segments, drawtext_fallback_used
         if has_audio and not opts.mute:
             concat_aac = [
@@ -924,11 +925,11 @@ async def generate_sample_montage(
                 "-movflags", "+faststart", out_path,
             ]
             rc_aac, _, _ = await run_subprocess_exec(concat_aac, timeout=180.0)
-            if rc_aac == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+            if rc_aac == 0 and await file_io(os.path.isfile, out_path) and await file_io(os.path.getsize, out_path) > 0:
                 return out_path, segments, drawtext_fallback_used
 
         rc_mkv, _, err_mkv = await run_subprocess_exec(build_concat_args(list_file, out_mkv), timeout=180.0)
-        if rc_mkv != 0 or not os.path.isfile(out_mkv) or os.path.getsize(out_mkv) == 0:
+        if rc_mkv != 0 or not await file_io(os.path.isfile, out_mkv) or await file_io(os.path.getsize, out_mkv) == 0:
             raise RuntimeError(f"Sample concat failed: {err_mkv.strip() or err_txt.strip() or f'exit {rc_mkv}'}")
         return out_mkv, segments, drawtext_fallback_used
 
@@ -1192,7 +1193,7 @@ async def run_crftest(
     on_status: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Run multi-point sample CRF test and project full-file sizes."""
-    os.makedirs(work_dir, exist_ok=True)
+    await file_io(os.makedirs, work_dir, exist_ok=True)
     async with get_media_tool_semaphore():
         meta = await probe_media_details(src)
         duration = meta["duration"]
@@ -1261,7 +1262,7 @@ async def run_crftest(
                 part_path,
             ])
             rc, _, err_txt = await run_subprocess_exec(argv, timeout=120.0)
-            if rc != 0 or not os.path.isfile(part_path) or os.path.getsize(part_path) == 0:
+            if rc != 0 or not await file_io(os.path.isfile, part_path) or await file_io(os.path.getsize, part_path) == 0:
                 raise RuntimeError(f"Sample slice extraction failed: {err_txt.strip() or f'exit {rc}'}")
             slice_parts.append(part_path)
             part_dur = 0.0
@@ -1277,7 +1278,7 @@ async def run_crftest(
             master_slice = slice_parts[0]
         else:
             list_path = os.path.join(work_dir, "slices.txt")
-            Path(list_path).write_text(
+            await file_io(Path(list_path).write_text,
                 "\n".join(
                     "file '" + os.path.abspath(p).replace("'", r"'\''") + "'"
                     for p in slice_parts
@@ -1285,7 +1286,7 @@ async def run_crftest(
                 encoding="utf-8",
             )
             rc, _, err_txt = await run_subprocess_exec(build_concat_args(list_path, master_slice), timeout=120.0)
-            if rc != 0 or not os.path.isfile(master_slice) or os.path.getsize(master_slice) == 0:
+            if rc != 0 or not await file_io(os.path.isfile, master_slice) or await file_io(os.path.getsize, master_slice) == 0:
                 raise RuntimeError(f"Sample slice concat failed: {err_txt.strip() or f'exit {rc}'}")
 
         if actual_sample_dur <= 0:
@@ -1328,7 +1329,7 @@ async def run_crftest(
             rc, _, err_txt = await run_subprocess_exec(argv, timeout=300.0)
             elapsed_s = max(0.1, time.monotonic() - t0)
             if (
-                (rc != 0 or not os.path.isfile(test_out) or os.path.getsize(test_out) == 0)
+                (rc != 0 or not await file_io(os.path.isfile, test_out) or await file_io(os.path.getsize, test_out) == 0)
                 and hw_pair is not None
                 and not fell_back_to_sw
                 and detect_hw_encoder_failure(err_txt, None, argv)
@@ -1352,10 +1353,10 @@ async def run_crftest(
                 t0 = time.monotonic()
                 rc, _, err_txt = await run_subprocess_exec(argv, timeout=300.0)
                 elapsed_s = max(0.1, time.monotonic() - t0)
-            if rc != 0 or not os.path.isfile(test_out) or os.path.getsize(test_out) == 0:
+            if rc != 0 or not await file_io(os.path.isfile, test_out) or await file_io(os.path.getsize, test_out) == 0:
                 raise RuntimeError(f"CRF {crf_val} test encode failed: {err_txt.strip() or f'exit {rc}'}")
 
-            sample_bytes = os.path.getsize(test_out)
+            sample_bytes = await file_io(os.path.getsize, test_out)
             video_bps = (sample_bytes * 8.0) / actual_sample_dur
             proj_video_bytes = int((sample_bytes / actual_sample_dur) * duration)
             proj_total_bytes = proj_video_bytes + proj_audio_bytes
@@ -1430,7 +1431,7 @@ async def run_compression_estimator(
     on_status: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Run a low-RAM sequential 3x2s multi-profile projection for `/crftest est`."""
-    os.makedirs(work_dir, exist_ok=True)
+    await file_io(os.makedirs, work_dir, exist_ok=True)
     async with get_media_tool_semaphore():
         meta = await probe_media_details(src)
         duration = float(meta.get("duration") or 0.0)
@@ -1438,9 +1439,9 @@ async def run_compression_estimator(
             raise ValueError("Could not determine video duration for estimator.")
 
         source_size = int(meta.get("size_bytes") or 0)
-        if source_size <= 0 and os.path.isfile(src):
+        if source_size <= 0 and await file_io(os.path.isfile, src):
             try:
-                source_size = os.path.getsize(src)
+                source_size = await file_io(os.path.getsize, src)
             except OSError:
                 source_size = 0
         src_height = int(meta.get("height") or 0)
@@ -1509,7 +1510,7 @@ async def run_compression_estimator(
 
         results: list[dict[str, Any]] = []
         probe_dir = os.path.join(work_dir, f"est_{uuid.uuid4().hex[:8]}")
-        os.makedirs(probe_dir, exist_ok=True)
+        await file_io(os.makedirs, probe_dir, exist_ok=True)
         try:
             total_steps = len(specs)
             for idx, spec in enumerate(specs, start=1):
@@ -1580,7 +1581,7 @@ async def run_compression_estimator(
                     "is_copy": False,
                 })
         finally:
-            shutil.rmtree(probe_dir, ignore_errors=True)
+            await file_io(shutil.rmtree, probe_dir, ignore_errors=True)
 
         return {
             "source_duration": duration,
@@ -1833,7 +1834,7 @@ async def run_trim_clip(
     crf: int = 23,
     has_audio: bool = True,
 ) -> str:
-    os.makedirs(work_dir, exist_ok=True)
+    await file_io(os.makedirs, work_dir, exist_ok=True)
     out_path = os.path.join(work_dir, sanitize_filename(out_filename))
     argv = build_trim_ffmpeg_args(
         src,
@@ -1846,7 +1847,7 @@ async def run_trim_clip(
     )
     async with get_media_tool_semaphore():
         rc, _, err_txt = await run_subprocess_exec(argv, timeout=600.0)
-    if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
+    if rc != 0 or not await file_io(os.path.isfile, out_path) or await file_io(os.path.getsize, out_path) == 0:
         raise RuntimeError(f"Trim failed: {err_txt.strip() or f'exit {rc}'}")
     return out_path
 
@@ -1865,9 +1866,9 @@ async def split_file_for_telegram_limit(
     _max_depth: int = 2,
 ) -> list[str]:
     """Losslessly split a video exceeding Telegram's 2 GiB bot limit into keyframe-aligned parts."""
-    if not os.path.isfile(filepath):
+    if not await file_io(os.path.isfile, filepath):
         raise FileNotFoundError(f"Cannot split missing file: {filepath}")
-    total_bytes = os.path.getsize(filepath)
+    total_bytes = await file_io(os.path.getsize, filepath)
     if total_bytes <= max_part_bytes:
         return [filepath]
 
@@ -1878,7 +1879,7 @@ async def split_file_for_telegram_limit(
     if dur <= 0.0:
         raise RuntimeError("Cannot auto-split file > 1.95 GiB without valid video duration.")
 
-    os.makedirs(work_dir, exist_ok=True)
+    await file_io(os.makedirs, work_dir, exist_ok=True)
     src_path = Path(filepath)
     stem = sanitize_filename(src_path.stem or "video")[:80]
     ext = src_path.suffix or ".mkv"
@@ -1927,19 +1928,22 @@ async def split_file_for_telegram_limit(
         raise RuntimeError(f"Auto-split failed (rc={rc}): {err_txt.strip() or 'ffmpeg segment error'}")
 
     valid_prefixes = (f"{stem} [Part ", f"{ffmpeg_stem} [Part ")
-    parts = sorted(
-        os.path.join(work_dir, fn)
-        for fn in os.listdir(work_dir)
-        if fn.startswith(valid_prefixes) and fn.endswith(ext)
-        and os.path.getsize(os.path.join(work_dir, fn)) > 0
-    )
+    def list_parts():
+        return sorted(
+            os.path.join(work_dir, fn)
+            for fn in os.listdir(work_dir)
+            if fn.startswith(valid_prefixes) and fn.endswith(ext)
+            and os.path.getsize(os.path.join(work_dir, fn)) > 0
+        )
+
+    parts = await file_io(list_parts)
     if not parts:
         raise RuntimeError("Auto-split produced no output parts.")
 
     # Verify no VBR segment exceeded hard 1990 MiB limit; if one did, sub-split with bounded recursion
     final_parts: list[str] = []
     for p in parts:
-        if os.path.getsize(p) <= TG_BOT_HARD_PART_LIMIT_BYTES or _depth >= _max_depth:
+        if await file_io(os.path.getsize, p) <= TG_BOT_HARD_PART_LIMIT_BYTES or _depth >= _max_depth:
             final_parts.append(p)
             continue
         p_meta = await probe_media_details(p)
@@ -1961,19 +1965,19 @@ async def split_file_for_telegram_limit(
             for sp in sub_parts:
                 if sp != p:
                     try:
-                        os.remove(sp)
+                        await file_io(os.remove, sp)
                     except OSError:
                         pass
             try:
-                if os.path.isdir(sub_dir) and not os.listdir(sub_dir):
-                    os.rmdir(sub_dir)
+                if await file_io(os.path.isdir, sub_dir) and not await file_io(os.listdir, sub_dir):
+                    await file_io(os.rmdir, sub_dir)
             except OSError:
                 pass
             final_parts.append(p)
             continue
         final_parts.extend(sub_parts)
         try:
-            os.remove(p)
+            await file_io(os.remove, p)
         except OSError:
             pass
     return final_parts

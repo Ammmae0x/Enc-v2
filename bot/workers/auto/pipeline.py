@@ -12,6 +12,7 @@ Architecture:
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import asyncio
 import copy
 import os
@@ -620,7 +621,7 @@ class UploadPipelineManager:
         for ctx in unfinished:
             cleanup_video_cover(ctx.video_cover_override)
             if ctx.thumb_path:
-                s_remove(ctx.thumb_path)
+                await file_io(s_remove, ctx.thumb_path)
 
         my_queue = self._queue
         if my_queue is not None:
@@ -747,7 +748,7 @@ class UploadPipelineManager:
             except Exception as exc:
                 LOGS.debug(f"[pipeline] dl_client.clean_download warning: {exc}")
         elif ctx.dl_to_clean:
-            _tc.s_remove(ctx.dl_to_clean, f"{ctx.dl_to_clean}.temp")
+            await file_io(_tc.s_remove, ctx.dl_to_clean, f"{ctx.dl_to_clean}.temp")
         if ctx.queue_id is not None:
             if ctx.used_prefetch or ctx.resumed_stage:
                 try:
@@ -864,7 +865,7 @@ class UploadPipelineManager:
                 up_extra["caption_parse_mode"] = ctx.caption_parse_mode
             if ctx.cancel_token and ctx.cancel_token != ctx.enc_id:
                 up_extra["cancel_token"] = ctx.cancel_token
-            if ctx.video_cover_override and file_exists(ctx.video_cover_override):
+            if ctx.video_cover_override and await file_io(file_exists, ctx.video_cover_override):
                 up_extra["video_cover_override"] = ctx.video_cover_override
 
             upload_stage = await _tc.upload_to_all(
@@ -946,7 +947,7 @@ class UploadPipelineManager:
                             _up_mid,
                             src_chat_id=ctx.chat_id,
                             src_msg_id=_src_mid,
-                            src_path=ctx.dl_to_clean if (ctx.dl_to_clean and file_exists(ctx.dl_to_clean)) else None,
+                            src_path=ctx.dl_to_clean if (ctx.dl_to_clean and await file_io(file_exists, ctx.dl_to_clean)) else None,
                             src_name=ctx.name,
                             enc_name=ctx.fname,
                             src_uri=_http_src_uri,
@@ -983,7 +984,7 @@ class UploadPipelineManager:
                 )
                 if can_retry_upload:
                     preserve_for_retry = True
-                    _tc.s_remove(ctx.thumb_path)
+                    await file_io(_tc.s_remove, ctx.thumb_path)
                     attempt_num = _tc._job_attempts[ctx.queue_id]
                     LOGS.warning(
                         f"[pipeline] Retryable upload failure (attempt {attempt_num}/{_tc.MAX_JOB_RETRIES}): {err_detail}"
@@ -1077,9 +1078,9 @@ class UploadPipelineManager:
                             pass
 
             org_s = ctx.org_size or (
-                _tc.size_of(ctx.dl_to_clean) if (ctx.dl_to_clean and file_exists(ctx.dl_to_clean)) else 0
+                await file_io(_tc.size_of, ctx.dl_to_clean) if (ctx.dl_to_clean and await file_io(file_exists, ctx.dl_to_clean)) else 0
             )
-            out_s = _tc.size_of(ctx.out) if (ctx.out and file_exists(ctx.out)) else ctx.out_size
+            out_s = await file_io(_tc.size_of, ctx.out) if (ctx.out and await file_io(file_exists, ctx.out)) else ctx.out_size
             pe = (100 - ((out_s / org_s) * 100)) if org_s > 0 else 0.0
             per = f"{pe:.2f}%"
             detail_notes: list[str] = []
@@ -1176,13 +1177,13 @@ class UploadPipelineManager:
             mi = ctx.sminfo
             eff_fc = conf.FCHANNEL if ctx.fchannel is None else ctx.fchannel
             need_mi = bool(up) and (not ctx.quiet_mode or bool(eff_fc))
-            want_dl_mi = bool(need_mi and not mi and ctx.dl_to_clean and file_exists(ctx.dl_to_clean))
+            want_dl_mi = bool(need_mi and not mi and ctx.dl_to_clean and await file_io(file_exists, ctx.dl_to_clean))
             mi_fetched = bool(mi)
 
             if up:
                 async def _fetch_dl_mi() -> None:
                     nonlocal mi, mi_fetched
-                    if mi_fetched or not (ctx.dl_to_clean and file_exists(ctx.dl_to_clean)):
+                    if mi_fetched or not (ctx.dl_to_clean and await file_io(file_exists, ctx.dl_to_clean)):
                         return
                     mi_fetched = True
                     try:
@@ -1219,7 +1220,7 @@ class UploadPipelineManager:
                                     for i in range(pick_count)
                                 ]
                             gal_owned_dir = safe_join_under("temp", f"gal_{uuid.uuid4().hex[:10]}")
-                            os.makedirs(gal_owned_dir, exist_ok=True)
+                            await file_io(os.makedirs, gal_owned_dir, exist_ok=True)
                             dur_ref = float((out_profile or {}).get("duration") or ctx.input_duration or 0.0)
                             gal_sem = asyncio.Semaphore(2)
 
@@ -1259,7 +1260,7 @@ class UploadPipelineManager:
                         LOGS.error(f"[pipeline] Screenshot gallery stage failed: {exc}")
                     finally:
                         if gal_owned_dir:
-                            _tc.s_remove(gal_owned_dir, folders=True)
+                            await file_io(_tc.s_remove, gal_owned_dir, folders=True)
                         elif ss_items:
                             try:
                                 from bot.utils.screenshot_utils import (
@@ -1350,7 +1351,7 @@ class UploadPipelineManager:
                         LOGS.error(f"[AutoSample] Stage failed (non-fatal): {as_exc}")
                     finally:
                         if sample_dir:
-                            _tc.s_remove(sample_dir, folders=True)
+                            await file_io(_tc.s_remove, sample_dir, folders=True)
 
                 async def _run_auto_sheet() -> None:
                     sheet_dir = None
@@ -1409,9 +1410,9 @@ class UploadPipelineManager:
                         LOGS.error(f"[AutoSheet] Stage failed (non-fatal): {sh_exc}")
                     finally:
                         if sheet_dir:
-                            _tc.s_remove(sheet_dir, folders=True)
+                            await file_io(_tc.s_remove, sheet_dir, folders=True)
 
-                if file_exists(ctx.out) and not ctx.quiet_mode:
+                if await file_io(file_exists, ctx.out) and not ctx.quiet_mode:
                     want_sample = bool(getattr(_bot, "auto_sample", conf.AUTO_SAMPLE))
                     want_sheet = bool(getattr(_bot, "auto_sheet", getattr(conf, "AUTO_SHEET", False)))
                     if out_profile is None:
@@ -1432,7 +1433,7 @@ class UploadPipelineManager:
                                 )
 
                                 shared_pool_dir = safe_join_under("temp", f"fpool_{uuid.uuid4().hex[:10]}")
-                                os.makedirs(shared_pool_dir, exist_ok=True)
+                                await file_io(os.makedirs, shared_pool_dir, exist_ok=True)
                                 async with get_sheet_frame_semaphore():
                                     shared_pool_frames = await asyncio.wait_for(
                                         generate_screenshots(
@@ -1464,7 +1465,7 @@ class UploadPipelineManager:
                             await asyncio.gather(*post_tasks)
                     finally:
                         if shared_pool_dir:
-                            _tc.s_remove(shared_pool_dir, folders=True)
+                            await file_io(_tc.s_remove, shared_pool_dir, folders=True)
 
                 if want_dl_mi and not mi_fetched:
                     await _fetch_dl_mi()
@@ -1515,7 +1516,7 @@ class UploadPipelineManager:
                 from bot.utils.media_profile import probe_media_profile
                 from bot.utils.ui_utils import format_encode_diff
 
-                if out_profile is None and ctx.out and file_exists(ctx.out):
+                if out_profile is None and ctx.out and await file_io(file_exists, ctx.out):
                     try:
                         out_profile = await asyncio.wait_for(
                             probe_media_profile(ctx.out, timeout=15.0), timeout=20.0
@@ -1523,7 +1524,7 @@ class UploadPipelineManager:
                     except Exception:
                         out_profile = dict(ctx.out_profile) if ctx.out_profile is not None else None
                 src_meta_dict = dict(ctx.src_meta) if ctx.src_meta is not None else None
-                if src_meta_dict is None and ctx.dl_to_clean and file_exists(ctx.dl_to_clean):
+                if src_meta_dict is None and ctx.dl_to_clean and await file_io(file_exists, ctx.dl_to_clean):
                     try:
                         src_meta_dict = await asyncio.wait_for(
                             probe_media_profile(ctx.dl_to_clean, timeout=15.0), timeout=20.0
@@ -1686,7 +1687,7 @@ class UploadPipelineManager:
                 )
             if forward_task and not forward_task.done():
                 forward_task.cancel()
-            _tc.s_remove(ctx.thumb_path)
+            await file_io(_tc.s_remove, ctx.thumb_path)
             if preserve_for_retry and _still_queued:
                 self._ensure_checkpoint_preserved(ctx)
             raise
@@ -1696,7 +1697,7 @@ class UploadPipelineManager:
             if await _tc.schedule_retry(ctx.queue_id, type(exc).__name__):
                 preserve_for_retry = True
                 self._ensure_checkpoint_preserved(ctx)
-                _tc.s_remove(ctx.thumb_path)
+                await file_io(_tc.s_remove, ctx.thumb_path)
                 LOGS.warning(
                     f"[pipeline] Preserving Stage 3 job {ctx.queue_id} & ENCODED checkpoint after error: {exc}"
                 )
@@ -1734,7 +1735,7 @@ class UploadPipelineManager:
             self._cleanup_cancel_markers(ctx)
             if not preserve_for_retry and not retirement_pending:
                 try:
-                    _tc.s_remove(ctx.thumb_path, ctx.out)
+                    await file_io(_tc.s_remove, ctx.thumb_path, ctx.out)
                 except Exception:
                     pass
                 await self._cleanup_download_source(ctx, _tc)

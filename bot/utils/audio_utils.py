@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot.utils.file_io import file_io
 import json
 import math
 import os
@@ -243,7 +244,7 @@ async def analyze_loudness(
     timeout: float = 240.0,
 ) -> dict[str, Any] | None:
     """Run FFmpeg EBU R128 Pass-1 analysis (`loudnorm=...:print_format=json`) on `src_path`."""
-    if not src_path or (not is_http_url(src_path) and not os.path.isfile(src_path)):
+    if not src_path or (not is_http_url(src_path) and not await file_io(os.path.isfile, src_path)):
         return None
 
     from bot.workers.encoders.encode import apply_ffmpeg_nice_args
@@ -695,7 +696,7 @@ async def normalize_audio_remux(
     from bot.workers.encoders.encode import apply_ffmpeg_nice_args
 
     eff_opts = opts or NormOptions()
-    os.makedirs(work_dir, exist_ok=True)
+    await file_io(os.makedirs, work_dir, exist_ok=True)
 
     meta = await probe_media_details(src_path)
     if not meta.get("has_audio"):
@@ -739,7 +740,7 @@ async def normalize_audio_remux(
         argv = build_standalone_norm_argv(src_path, out_path, stats, eff_opts)
         argv = apply_ffmpeg_nice_args(argv)
         rc, _, err_txt = await run_subprocess_exec(argv, timeout=timeout)
-        if rc != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) <= 0:
+        if rc != 0 or not await file_io(os.path.isfile, out_path) or await file_io(os.path.getsize, out_path) <= 0:
             raise RuntimeError(
                 f"FFmpeg loudnorm Pass-2 failed (rc={rc}): {(err_txt or '').strip()[-300:]}"
             )

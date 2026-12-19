@@ -1041,6 +1041,10 @@ async def auto_rename(
 
 async def text_filter():
     """Read three filter (.txt) files and returns the contents"""
+    return await asyncio.to_thread(_read_filters)
+
+
+def _read_filters():
     return tuple(
         safe_read_text(str(p), None, strip=True)
         for p in (

@@ -81,9 +81,9 @@ async def sheet_cmd(event, args, client):
                 parse_mode="html",
             )
         enabled = opts.auto_action == "on"
-        from bot.workers.handlers.settings import update_runtime_setting
+        from bot.workers.handlers.settings import persist_setting
 
-        update_runtime_setting("auto_sheet", enabled)
+        await persist_setting("auto_sheet", enabled)
         return await facade.reply_message(
             event,
             f"<b>🖼 Auto Contact Sheet after encode turned</b> <code>{'ON' if enabled else 'OFF'}</code>.",
@@ -552,7 +552,7 @@ async def abtest_cmd(event, args, client):
     """Compare existing presets without admitting work to the encode queue."""
     from . import media_tools as facade
 
-    import tempfile
+    from bot.utils.file_io import temporary_directory
 
     from bot.utils.media_sampling import compare_presets
     from bot.utils.preset_utils import get_preset
@@ -602,7 +602,7 @@ async def abtest_cmd(event, args, client):
     facade._bot.abtest_active = True
     try:
         async with facade.asyncio.timeout(300):
-            with tempfile.TemporaryDirectory() as tmp:
+            async with temporary_directory() as tmp:
                 status = await facade.reply_message(event, "Comparing presets…")
                 dl = facade.downloader(
                     sender=sender,

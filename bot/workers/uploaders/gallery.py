@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import asyncio
 import os
 
@@ -55,7 +56,7 @@ async def upload_screenshot_gallery(
     first_caption = clamp_telegram_caption(f"📸 Screenshots — `{clean_title}`", 1024)
     media_group = []
     for idx, (ts, img_path) in enumerate(sorted_items):
-        if not img_path or not os.path.exists(img_path) or os.path.getsize(img_path) == 0:
+        if not img_path or not await file_io(os.path.exists, img_path) or await file_io(os.path.getsize, img_path) == 0:
             continue
         # Caption only on the first valid item to present a single clean album caption
         caption = first_caption if not media_group else None
@@ -65,7 +66,7 @@ async def upload_screenshot_gallery(
         prepared_path = img_path
         try:
             norm = await sync_to_async(prepare_hd_photo, img_path, img_path, mode=photo_mode)
-            if norm and os.path.exists(norm):
+            if norm and await file_io(os.path.exists, norm):
                 prepared_path = norm
         except Exception:
             prepared_path = img_path

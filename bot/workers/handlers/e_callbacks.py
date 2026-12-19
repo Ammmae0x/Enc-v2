@@ -1,3 +1,4 @@
+from bot.utils.file_io import file_io
 import functools
 import os
 import re
@@ -336,7 +337,7 @@ async def pres(client, e=None):
         queue = get_queue()
         length = len(queue)
         ansa = ""
-        if file_exists("thumb2.jpg"):
+        if await file_io(file_exists, "thumb2.jpg"):
             ansa += "\n\nAnilist thumbnail:\nYes"
 
         if length > 0:
@@ -433,7 +434,7 @@ async def _skip_impl(client, e=None, skip_jobs=False):
         except Exception:
             pass
 
-    s_remove(en)
+    await file_io(s_remove, en)
     enc_canceller().update({_id: user_id})
     return
 
@@ -576,12 +577,12 @@ async def stats(client, e=None):
         if not is_owner_or_allowed:
             return await safe_callback_answer(e, "You're not allowed to do this!", show_alert=True)
         active_encoder = resolved_enc or get_active_encoder(_id) or getattr(process, "_encoder", None)
-        ot = hbs(int(Path(out).stat().st_size)) if out and Path(out).is_file() else "0B"
-        ov = hbs(int(Path(dl).stat().st_size)) if dl and Path(dl).is_file() else "0B"
+        ot = hbs(int((await file_io(Path(out).stat)).st_size)) if out and await file_io(Path(out).is_file) else "0B"
+        ov = hbs(int((await file_io(Path(dl).stat)).st_size)) if dl and await file_io(Path(dl).is_file) else "0B"
         _dir, name = os.path.split(dl)
         input_name = (name[:45] + "…") if len(name) > 45 else name
         currentTime = time_formatter(time.time() - botStartTime)
-        total, used, free = shutil.disk_usage(".")
+        total, used, free = await file_io(shutil.disk_usage, ".")
         total = hbs(total)
         used = hbs(used)
         free = hbs(free)
@@ -607,7 +608,7 @@ async def stats(client, e=None):
     except Exception as exc:
         await logger(exc)
         currentTime = time_formatter(time.time() - botStartTime)
-        total, used, free = shutil.disk_usage(".")
+        total, used, free = await file_io(shutil.disk_usage, ".")
         total = hbs(total)
         info = f"Error 506: An unknown error occurred ({exc}).\n\nOther Info\n═══════════\nBot Uptime: {currentTime}\n\nTotal Disk Space: {total}"
         await safe_callback_answer(e, info, show_alert=True)
@@ -635,16 +636,16 @@ async def dl_stat(client, query):
         if not (user_is_allowed(user_id) or _same_user(user_id, getattr(d, "sender", None))):
             return await safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
         dl = getattr(d, "path", "")
-        if file_exists(dl):
+        if await file_io(file_exists, dl):
             dls = dl
-        elif file_exists(dls := (dl + ".!qB")):
+        elif await file_io(file_exists, dls := (dl + ".!qB")):
             pass
         else:
             dls = f"{dl}.temp"
 
         raw_fname = getattr(d, "file_name", "") or ""
         file_name = (os.path.split(raw_fname))[1]
-        ov = hbs(int(Path(dls).stat().st_size)) if file_exists(dls) else "0B"
+        ov = hbs(int((await file_io(Path(dls).stat)).st_size)) if await file_io(file_exists, dls) else "0B"
         queue = get_queue()
         if queue:
             active_key = getattr(einfo, "queue_id", None)

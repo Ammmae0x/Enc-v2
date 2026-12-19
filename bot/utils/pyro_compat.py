@@ -328,3 +328,13 @@ class PyroEventAdapter:
 
     async def get_chat(self):
         return self.chat
+
+    async def pin(self, **kwargs):
+        if self._client is None:
+            return None
+        return await self._client.pin_chat_message(self.chat_id, self.id, **kwargs)
+
+    async def unpin(self, **kwargs):
+        if self._client is None:
+            return None
+        return await self._client.unpin_chat_message(self.chat_id, self.id, **kwargs)

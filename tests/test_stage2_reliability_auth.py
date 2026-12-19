@@ -258,7 +258,8 @@ async def test_rem06_clearqueue_key_batch_cleanup_and_active_protection():
 
     with patch("bot.workers.handlers.queue.user_is_owner", return_value=True), \
          patch("bot.workers.handlers.queue.user_is_allowed", return_value=True), \
-         patch("bot.workers.handlers.queue.save2db", AsyncMock()), \
+         patch("bot.workers.handlers.queue.save2db", AsyncMock(return_value=True)), \
+         patch("bot.workers.handlers.queue.save2db_queue_and_batches", AsyncMock(return_value=True)), \
          patch("bot.workers.handlers.queue.try_delete", AsyncMock()), \
          patch("bot.workers.handlers.queue.asyncio.sleep", AsyncMock()):
         # Attempt to clear active job at index 1 must fail safely

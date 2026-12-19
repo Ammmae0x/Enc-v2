@@ -225,7 +225,8 @@ async def test_nuke_clean_clear_all_confirmations_and_force_bypass():
         ok_q.answer = AsyncMock()
         with (
             patch.object(e_callbacks, "user_is_allowed", return_value=True),
-            patch.object(queue_handler, "save2db", AsyncMock()),
+            patch.object(queue_handler, "save2db", AsyncMock(return_value=True)),
+            patch.object(queue_handler, "save2db_queue_and_batches", AsyncMock(return_value=True)),
             patch.object(queue_handler, "clean_batch", AsyncMock()),
             patch("bot.workers.downloaders.dl_helpers.cancel_prefetch"),
         ):
@@ -238,7 +239,8 @@ async def test_nuke_clean_clear_all_confirmations_and_force_bypass():
         with (
             patch.object(manage, "user_is_owner", return_value=True),
             patch.object(manage, "reply_message", AsyncMock()) as m_rep_clean,
-            patch.object(manage, "save2db", AsyncMock()),
+            patch.object(manage, "save2db", AsyncMock(return_value=True)),
+            patch.object(manage, "save2db_queue_and_batches", AsyncMock(return_value=True)),
             patch.object(manage, "qclean", AsyncMock()),
             patch.object(manage, "clean_all_aria2", AsyncMock()),
             patch.object(manage, "clean_all_qb", AsyncMock()),

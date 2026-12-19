@@ -39,7 +39,7 @@ from bot.utils.bot_utils import enc_canceller as e_cancel
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.bot_utils import encode_job as ejob
 from bot.utils.bot_utils import time_formatter as tf
-from bot.utils.db_utils import save2db, schedule_mongo_mirror
+from bot.utils.db_utils import save2db, save2db_queue_and_batches, schedule_mongo_mirror
 from bot.utils.history_utils import record_encode_history
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
@@ -409,8 +409,7 @@ async def thing():
             if name is None:
                 einfo.batch = None
                 skip(queue_id, force=True)
-                await save2db()
-                await save2db("batches")
+                await save2db_queue_and_batches()
                 await asyncio.sleep(2)
                 return
 
@@ -437,8 +436,7 @@ async def thing():
                     skip(queue_id, force=True)
                     _clear_ckpt_early(queue_id)
                     mark_file_as_done(einfo.select, queue_id)
-                    await save2db()
-                    await save2db("batches")
+                    await save2db_queue_and_batches()
                     return
             _pass_idx = _compute_pass_index(ejob)
             _ckpt = load_valid_checkpoint(
@@ -492,8 +490,7 @@ async def thing():
                 )
                 skip(queue_id, force=True)
                 mark_file_as_done(einfo.select, queue_id)
-                await save2db()
-                await save2db("batches")
+                await save2db_queue_and_batches()
                 await asyncio.sleep(2)
                 return
             message = None
@@ -530,9 +527,8 @@ async def thing():
                 if delivered:
                     skip(queue_id, force=True)
                     mark_file_as_done(einfo.select, queue_id)
-                    saved_queue = await save2db()
-                    saved_batches = await save2db("batches")
-                    if saved_queue is False or saved_batches is False:
+                    saved_both = await save2db_queue_and_batches()
+                    if saved_both is False:
                         LOGS.critical("[thing] Could not persist cached delivery retirement for %s", queue_id)
                     _bot.reused_variants = getattr(_bot, "reused_variants", 0) + 1
                     LOGS.info("[thing] Reused variant for %s · avoided %s input bytes and %.1fs encoding",
@@ -619,8 +615,7 @@ async def thing():
             )
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
-            await save2db()
-            await save2db("batches")
+            await save2db_queue_and_batches()
             await asyncio.sleep(2)
             return
 
@@ -791,8 +786,7 @@ async def thing():
                         _record_quiet_job_outcome(ok=False)
                     skip(queue_id, force=True)
                     mark_file_as_done(einfo.select, queue_id)
-                    await save2db()
-                    await save2db("batches")
+                    await save2db_queue_and_batches()
                     await asyncio.sleep(2)
                     return
                 dl = download.path
@@ -855,16 +849,14 @@ async def thing():
                     _job_attempts.pop(queue_id, None)
                     skip(queue_id, force=True)
                     mark_file_as_done(einfo.select, queue_id)
-                    await save2db()
-                    await save2db("batches")
+                    await save2db_queue_and_batches()
                 return
             download_ready = True
         except Exception as _exc:
             await logger(_exc)
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
-            await save2db()
-            await save2db("batches")
+            await save2db_queue_and_batches()
             if download and conf.COMP_MODE:
                 download.un_register(True)
             return
@@ -889,12 +881,28 @@ async def thing():
 
         policies = intel_settings.snapshot(_bot)
         policy_hash = ""
-        if video_intel.enabled(policies) or policies["auto_quality_check"] or policies.get("quality_guard_enabled"):
+        if (
+            video_intel.enabled(policies)
+            or policies["auto_quality_check"]
+            or policies.get("quality_guard_enabled")
+            or str(policies.get("visual_restore", "off") or "off").strip().lower() != "off"
+            or str(policies.get("smart_audio_mode", "off") or "off").strip().lower() != "off"
+            or not bool(policies.get("hd_video_cover", True))
+            or bool(policies.get("anilist_video_cover"))
+        ):
             policy_hash = json.dumps(
                 {
                     k: v
                     for k, v in policies.items()
                     if k in video_intel.TRANSFORMS
+                    or k in (
+                        "visual_restore",
+                        "smart_audio_mode",
+                        "quality_guard_enabled",
+                        "min_ssim_threshold",
+                        "hd_video_cover",
+                        "anilist_video_cover",
+                    )
                     or k.startswith(
                         (
                             "classifier_",
@@ -1035,8 +1043,7 @@ async def thing():
             _record_quiet_job_outcome(ok=False)
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
-            await save2db()
-            await save2db("batches")
+            await save2db_queue_and_batches()
             return
 
         # Capture input duration for output validation later
@@ -1338,8 +1345,20 @@ async def thing():
                     _vr_cat = decisions.get("category") or (
                         _qmeta_cur.get("category") if isinstance(_qmeta_cur, dict) else None
                     )
+                    if not _vr_cat and _vr_mode == "auto":
+                        try:
+                            from bot.utils.content_classifier import classify
+
+                            if _src_meta is None:
+                                _src_meta = await probe_media_details(dl)
+                            _vr_cat, _ = classify(
+                                name, _src_meta, overrides=getattr(_bot, "classifier_overrides", None)
+                            )
+                            decisions["category"] = _vr_cat
+                        except Exception:
+                            pass
                     cmd, visual_restore_note = apply_visual_restore(
-                        cmd, mode=_vr_mode, category=_vr_cat
+                        cmd, mode=_vr_mode, category=_vr_cat, hdr_passthrough=not bool(hdr_note) and str(_eff_hdr_mode or "").lower() == "preserve"
                     )
                     if visual_restore_note:
                         LOGS.info(f"[visual_restore] Applied {visual_restore_note} to {dl}")
@@ -1479,8 +1498,10 @@ async def thing():
                     cmd = video_intel.tracks(cmd[:pos], profile, dict(policies, subtitle_hygiene=False), split_ext(out)[1]) + cmd[pos:]
                     decisions["audio_selected"] = True
 
+            _is_ladder_job = bool((_qmeta_job or {}).get("ladder"))
             if (
-                not any(policies[k] for k in ("auto_deinterlace", "auto_edge_trim", "auto_rotation_fix", "smart_fps_cap", "sample_crf_tuner"))
+                not _is_ladder_job
+                and not any(policies[k] for k in ("auto_deinterlace", "auto_edge_trim", "auto_rotation_fix", "smart_fps_cap", "sample_crf_tuner"))
                 and not target_size_note
                 and not watermark_note
                 and not autocrop_note
@@ -1635,7 +1656,7 @@ async def thing():
                             meta=_src_meta,
                             target_bytes=_target_sz,
                         )
-                        if _acrf_res.get("action") == "skip_original" and dl and file_exists(dl):
+                        if not _is_ladder_job and _acrf_res.get("action") == "skip_original" and dl and file_exists(dl):
                             _skip_encode = True
                             out = dl
                             file_name = path_split(out)[1]
@@ -1671,12 +1692,13 @@ async def thing():
                 try:
                     prepared = dict(decisions)
                     effective = dict(policies)
-                    if target_size_note or hdr_note or watermark_note or hardsub_note:
+                    if _is_ladder_job or target_size_note or hdr_note or watermark_note or hardsub_note:
                         effective.update(smart_low_bitrate_bypass=False, sample_crf_tuner=False)
                     if hdr_note:
                         effective["preserve_color_tags"] = False
                     if target_size_note:
                         policies["auto_quality_retry"] = False
+                        policies["quality_guard_enabled"] = False
                     cmd = await video_intel.prepare(cmd, dl, out, name, effective, prepared)
                     decisions = prepared
                     if decisions.get("bypass_reason"):
@@ -1715,36 +1737,46 @@ async def thing():
                     if _src_meta is None:
                         _src_meta = await probe_media_details(dl)
                     _lad_src_h = int((_src_meta or {}).get("height") or 0)
-                    _lad_done = list((_ckpt or {}).get("ladder_completed") or [])
-                    _lad_chat = extract_chat_id(msg_t, fallback=chat_id)
-                    _lad_base_cap, _lad_cap_ctx, _lad_cap_tmpl, _ = await _build_effective_job_caption(
-                        name=name,
-                        fname=path_split(out)[1],
-                        out=out,
-                        title=title,
-                        sn=sn,
-                        epi=epi,
-                        ani=ani,
-                        v=v,
-                        f=f,
-                        n=n,
-                        param_file=param_file,
-                        parse_extra=_parse_extra,
-                        src_meta=_src_meta,
-                        input_bytes=size_of(dl) if (dl and file_exists(dl)) else 0,
-                        output_bytes=0,
-                        encode_seconds=0.0,
-                        preset_name=_job_preset_name,
-                        nani=nani,
-                        smart_remuxed=False,
-                        decisions=decisions,
-                        return_out_profile=True,
+                    _lad_done = (
+                        list((_ckpt or {}).get("ladder_completed") or [])
+                        if (_ckpt or {}).get("template_hash") == _tpl_hash
+                        else []
                     )
-                    _lad_pm = None
-                    if _lad_cap_tmpl:
-                        from bot.utils.caption_template import template_uses_html
+                    _lad_chat = extract_chat_id(msg_t, fallback=chat_id)
 
-                        _lad_pm = "html" if template_uses_html(_lad_cap_tmpl) else "disabled"
+                    async def _lad_caption_for_rung(rung_out, _rung_h):
+                        nonlocal _lad_pm
+                        cap_s, _, cap_tmpl, _ = await _build_effective_job_caption(
+                            name=name,
+                            fname=path_split(rung_out)[1],
+                            out=rung_out,
+                            title=title,
+                            sn=sn,
+                            epi=epi,
+                            ani=ani,
+                            v=v,
+                            f=f,
+                            n=n,
+                            param_file=param_file,
+                            parse_extra=_parse_extra,
+                            src_meta=_src_meta,
+                            input_bytes=size_of(dl) if (dl and file_exists(dl)) else 0,
+                            output_bytes=size_of(rung_out) if (rung_out and file_exists(rung_out)) else 0,
+                            encode_seconds=max(0.0, time.time() - _set),
+                            preset_name=_job_preset_name,
+                            nani=nani,
+                            smart_remuxed=False,
+                            decisions=decisions,
+                            return_out_profile=True,
+                        )
+                        if cap_tmpl:
+                            from bot.utils.caption_template import template_uses_html
+
+                            _lad_pm = "html" if template_uses_html(cap_tmpl) else "disabled"
+                        return cap_s
+
+                    _lad_pm = None
+                    _lad_base_cap = ""
 
                     async def _lad_encode(rung_cmd, rung_out, rung_h):
                         r_enc, *_ = await execute_encode_with_fallback(
@@ -1764,6 +1796,12 @@ async def thing():
                         if r_enc.is_cancelled:
                             return "cancelled"
                         if r_enc.process and r_enc.process.returncode == 0 and file_exists(rung_out):
+                            val_ok, val_err = await validate_output_file(
+                                rung_out, input_duration=input_duration
+                            )
+                            if not val_ok:
+                                LOGS.warning(f"[ladder] Rung {rung_h}p output validation failed: {val_err}")
+                                return "failed"
                             return "ok"
                         return "failed"
 
@@ -1785,10 +1823,18 @@ async def thing():
                             title=f"[{rung_h}p] {name}",
                             **up_kw,
                         )
-                        ok_lad = bool(getattr(st, "overall_success", False))
-                        if not ok_lad:
-                            await cleanup_split_upload_state(_id, rung_out, _lad_chat)
-                        return ok_lad
+                        if getattr(_bot, "shutting_down", False):
+                            return "shutdown"
+                        if bool(getattr(st, "overall_success", False)):
+                            return "ok"
+                        await cleanup_split_upload_state(_id, rung_out, _lad_chat)
+                        tg_res = getattr(st, "telegram", None)
+                        tg_state = str(getattr(tg_res, "state", "") or "").upper()
+                        if tg_state == "CANCELLED":
+                            return "cancelled"
+                        if tg_state in ("RETRYABLE", "TRANSIENT") or bool(getattr(st, "retryable", False)):
+                            return "upload_retryable"
+                        return "upload_failed"
 
                     def _lad_checkpoint(done_list, _rung_idx):
                         try:
@@ -1817,12 +1863,20 @@ async def thing():
                         checkpoint_fn=_lad_checkpoint,
                         completed_rungs=_lad_done,
                         parse_mode=_lad_pm,
+                        caption_fn=_lad_caption_for_rung,
                     )
                     if lad_res.get("status") == "shutdown":
                         keep_cached_download = True
                         keep_journal_ckpt = True
                         keep_job_map = True
                         return
+                    if lad_res.get("status") == "upload_retryable":
+                        if defer_retry(queue_id, f"Ladder rung {lad_res.get('failed_rung')}p upload retryable", scope="job"):
+                            keep_cached_download = True
+                            keep_journal_ckpt = True
+                            keep_job_map = True
+                            await save2db_queue_and_batches()
+                            return
                     if lad_res.get("status") == "cancelled":
                         if msg_p:
                             await edit_message(msg_p, f"`Ladder job {name} was cancelled.`", buttons=[], force=True, min_interval=0.0)
@@ -1848,8 +1902,7 @@ async def thing():
                         )
                     skip(queue_id, force=True)
                     mark_file_as_done(einfo.select, queue_id)
-                    await save2db()
-                    await save2db("batches")
+                    await save2db_queue_and_batches()
                     return
 
                 exe_prefix = cmd[0] if isinstance(cmd, list) and cmd else str(ffmpeg_tmpl).split(maxsplit=1)[0]
@@ -1956,8 +2009,7 @@ async def thing():
                     skip(queue_id, force=True)
                     mark_file_as_done(einfo.select, queue_id)
                     e_cancel().pop(_id) if e_cancel().get(_id) else None
-                    await save2db()
-                    await save2db("batches")
+                    await save2db_queue_and_batches()
                     return
                 eet = time.time()
                 etime = tf(eet - _set)
@@ -2001,8 +2053,7 @@ async def thing():
                     _record_quiet_job_outcome(ok=False)
                     skip(queue_id, force=True)
                     mark_file_as_done(einfo.select, queue_id)
-                    await save2db()
-                    await save2db("batches")
+                    await save2db_queue_and_batches()
                     return
 
                 if (policies["auto_quality_check"] or policies.get("quality_guard_enabled")) and not smart_remuxed:
@@ -2020,9 +2071,13 @@ async def thing():
                         if retried.is_cancelled:
                             decisions["retry_cancelled"] = True
                             return
-                        if retried.process.returncode:
+                        if retried.process is None or retried.process.returncode:
                             raise RuntimeError("Quality retry failed")
                     try:
+                        if autocrop_note:
+                            decisions["autocrop_filter"] = autocrop_note
+                        if hdr_note:
+                            decisions["hdr_tonemap"] = hdr_note
                         decisions["need_audio"] = not decisions.get("strip_audio") and (await probe_media_profile(dl))["has_audio"]
                         if policies["auto_quality_check"]:
                             await quality_utils.measure_and_retry(dl, out, input_duration, decisions, policies, cmd, retry_quality)
@@ -2046,8 +2101,7 @@ async def thing():
                             s_remove(out)
                             skip(queue_id, force=True)
                             mark_file_as_done(einfo.select, queue_id)
-                            await save2db()
-                            await save2db("batches")
+                            await save2db_queue_and_batches()
                             return
                         if decisions.get("quality_retry"):
                             eet = time.time()
@@ -2190,8 +2244,7 @@ async def thing():
                 skip(queue_id, force=True)
                 mark_file_as_done(einfo.select, queue_id)
                 e_cancel().pop(_id) if e_cancel().get(_id) else None
-                await save2db()
-                await save2db("batches")
+                await save2db_queue_and_batches()
                 return
             s_remove(o_out)
 
@@ -2255,8 +2308,7 @@ async def thing():
             _record_quiet_job_outcome(ok=False)
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
-            await save2db()
-            await save2db("batches")
+            await save2db_queue_and_batches()
             return
 
         if mux_args is not None:
@@ -2349,8 +2401,7 @@ async def thing():
                     keep_ejob_state = False
                     keep_cached_download = False
                     mark_file_as_done(einfo.select, queue_id)
-                await save2db()
-                await save2db("batches")
+                await save2db_queue_and_batches()
                 return
 
         sut = time.time()
@@ -2522,8 +2573,25 @@ async def thing():
             except Exception:
                 _avg_fps_snap = 0.0
 
+            _pipe_anilist_cover = None
+            if policies.get("anilist_video_cover"):
+                try:
+                    from .transcode_delivery import resolve_anilist_video_cover_for_job
+
+                    _pipe_cat = decisions.get("category") or (
+                        _qmeta_job.get("category") if isinstance(_qmeta_job, dict) else None
+                    )
+                    _pipe_anilist_cover = await resolve_anilist_video_cover_for_job(
+                        name=name, title=title, category=_pipe_cat, enabled=True
+                    )
+                except Exception:
+                    _pipe_anilist_cover = None
+
             ctx = UploadJobContext(
                 variant_fp=_variant_fp,
+                video_cover_override=_pipe_anilist_cover,
+                visual_restore_note=visual_restore_note,
+                quality_below_threshold=bool(decisions.get("quality_below_threshold", False)),
                 queue_id=queue_id,
                 chat_id=chat_id,
                 target_chat_id=extract_chat_id(msg_t, fallback=chat_id),
@@ -2768,8 +2836,7 @@ async def thing():
                 )
             skip(queue_id, force=True)
             mark_file_as_done(einfo.select, queue_id)
-            await save2db()
-            await save2db("batches")
+            await save2db_queue_and_batches()
             s_remove(thumb2)
             if not kept_original_path and not (dl and os.path.abspath(out) == os.path.abspath(dl)):
                 s_remove(out)
@@ -2848,8 +2915,7 @@ async def thing():
                 )
                 if keep_journal_ckpt:
                     keep_cached_download = True
-                await save2db()
-                await save2db("batches")
+                await save2db_queue_and_batches()
                 return
             await cleanup_split_upload_state(_id, out, target_chat_id)
             s_remove(thumb2)
@@ -2889,8 +2955,7 @@ async def thing():
             mark_file_as_done(einfo.select, queue_id)
             if _id:
                 e_cancel().pop(_id, None)
-            await save2db()
-            await save2db("batches")
+            await save2db_queue_and_batches()
             return
 
         if msg_p:
@@ -3344,6 +3409,9 @@ async def thing():
                         post_tasks.append(_fetch_dl_mi())
                     if len(post_tasks) == 1:
                         await post_tasks[0]
+                    elif getattr(conf, "IS_RAILWAY", False):
+                        for _pt in post_tasks:
+                            await _pt
                     else:
                         await asyncio.gather(*post_tasks)
                 finally:
@@ -3542,6 +3610,16 @@ async def thing():
                     )
                 except Exception:
                     pass
+            elif log_channel:
+                try:
+                    await pyro.send_message(
+                        log_channel,
+                        stats_html,
+                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                        disable_web_page_preview=True,
+                    )
+                except Exception:
+                    pass
 
         _job_attempts.pop(queue_id, None)
         (_bot.queue_meta.get(queue_id) or {}).pop("retry", None)
@@ -3596,8 +3674,7 @@ async def thing():
             keep_cached_download = False
             keep_journal_ckpt = False
             mark_file_as_done(einfo.select, queue_id)
-        await save2db()
-        await save2db("batches")
+        await save2db_queue_and_batches()
         try:
             s_remove(thumb2)
             _out_is_dl = bool(kept_original_path or (dl and out and os.path.abspath(out) == os.path.abspath(dl)))
@@ -3667,7 +3744,7 @@ async def thing():
         # Classify error: only pause on truly critical/fatal errors.
         _exc_lower = str(_exc).lower()
         _is_flood = any(x in _exc_lower for x in ['floodwait', 'flood_wait', 'flood'])
-        _critical = any(x in _exc_lower for x in [
+        _critical = isinstance(_exc, MemoryError) or any(x in _exc_lower for x in [
             'pickle', 'database', 'mongodb',
             'permission denied', 'memoryerror',
             'out of memory', 'cannot allocate',
@@ -3706,8 +3783,7 @@ async def thing():
             try:
                 if _e_id:
                     e_cancel().pop(_e_id, None)
-                await save2db()
-                await save2db("batches")
+                await save2db_queue_and_batches()
             except Exception:
                 pass
             error = (
@@ -3756,8 +3832,7 @@ async def thing():
                 try:
                     if _e_id:
                         e_cancel().pop(_e_id, None)
-                    await save2db()
-                    await save2db("batches")
+                    await save2db_queue_and_batches()
                 except Exception:
                     pass
             else:
@@ -3782,8 +3857,7 @@ async def thing():
                         mark_file_as_done(einfo.select, _q_id)
                     if _e_id:
                         e_cancel().pop(_e_id, None)
-                    await save2db()
-                    await save2db("batches")
+                    await save2db_queue_and_batches()
                 except Exception:
                     pass
                 if msg_t:

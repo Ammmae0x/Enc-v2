@@ -112,17 +112,38 @@ async def status(event, args, client):
     p_cores = psutil.cpu_count(logical=False)
     t_cores = psutil.cpu_count(logical=True)
     memory = psutil.virtual_memory()
+    mem_used_b = memory.used
+    mem_total_b = memory.total
+    mem_free_b = memory.available
+    mem_pct = memory.percent
+    cpu_label = f"{p_cores} physical / {t_cores} logical"
+    try:
+        from bot.utils.telemetry import collect_health_snapshot
+
+        snap = collect_health_snapshot()
+        if isinstance(snap, dict):
+            s_mem = snap.get("memory") or {}
+            if s_mem.get("limit_bytes"):
+                mem_total_b = int(s_mem["limit_bytes"])
+                mem_used_b = int(s_mem.get("used_bytes") or 0)
+                mem_free_b = int(s_mem.get("free_bytes") or max(0, mem_total_b - mem_used_b))
+                mem_pct = float(s_mem.get("pct") or (mem_used_b * 100.0 / mem_total_b if mem_total_b else 0.0))
+            s_cpu = snap.get("cpu") or {}
+            if s_cpu.get("vcpu_limit"):
+                cpu_label = f"{s_cpu['vcpu_limit']:.2f} vCPU (cgroup) | host {p_cores}p/{t_cores}l"
+    except Exception:
+        pass
 
     cpu_bar = render_progress_bar(cpuUsage, width=8)
-    ram_bar = render_progress_bar(memory.percent, width=8)
+    ram_bar = render_progress_bar(mem_pct, width=8)
     disk_bar = render_progress_bar(disk_pct, width=8)
 
     ext_details = "\n".join(
         [
             f"Version: {vercheck} ({branch}) | Commit: {last_commit}",
             f"Docker: {'Yes' if _bot.docker_deployed else 'No'} | System Uptime: {ostime}",
-            f"Cores: {p_cores} physical / {t_cores} logical",
-            f"RAM: {get_readable_file_size(memory.used)} / {get_readable_file_size(memory.total)} ({get_readable_file_size(memory.available)} free)",
+            f"Cores: {cpu_label}",
+            f"RAM: {get_readable_file_size(mem_used_b)} / {get_readable_file_size(mem_total_b)} ({get_readable_file_size(mem_free_b)} free)",
             f"Swap: {get_readable_file_size(swap.total)} ({swap.percent}% used)",
             f"Disk: {used} used / {total} total ({free} free)",
             f"Net I/O: ↑ {sent} | ↓ {recv}",
@@ -149,12 +170,12 @@ async def status(event, args, client):
         f"<b>🖥 Bot &amp; Server Status</b>\n\n"
         f"<pre><code>"
         f"CPU  {cpu_bar} {cpuUsage:.1f}%\n"
-        f"RAM  {ram_bar} {memory.percent:.1f}%\n"
+        f"RAM  {ram_bar} {mem_pct:.1f}%\n"
         f"DISK {disk_bar} {disk_pct:.1f}%"
         f"</code></pre>\n"
         f"<b>⏱ Bot Uptime:</b> <code>{html_escape(currentTime)}</code>\n"
         f"<b>💾 Free Disk:</b> <code>{html_escape(free)}</code> | "
-        f"<b>🧠 Free RAM:</b> <code>{html_escape(get_readable_file_size(memory.available))}</code>"
+        f"<b>🧠 Free RAM:</b> <code>{html_escape(get_readable_file_size(mem_free_b))}</code>"
         f"{queue_line}\n"
         f"{expandable_quote(ext_details)}"
     )

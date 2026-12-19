@@ -1119,6 +1119,7 @@ def apply_smart_audio_policy(
                 inject_args.extend([f"-b:a:{rel_i}", "224k"])
             if needs_mf:
                 inject_args.extend([f"-mapping_family:a:{rel_i}", "1"])
+                inject_args.extend([f"-filter:a:{rel_i}", "aformat=channel_layouts=7.1|5.1|stereo|mono"])
         tokens = tokens[:out_pos] + inject_args + tokens[out_pos:]
         if copied_rel:
             note_parts.append(f"copy:{','.join(str(i) for i in copied_rel)}")
@@ -1162,7 +1163,11 @@ def _stream_kbps_and_channels(stream: dict[str, Any]) -> tuple[str, float, int]:
     if raw_bps is None:
         raw_bps = stream.get("bit_rate")
     if raw_bps is None and isinstance(stream.get("tags"), dict):
-        raw_bps = stream["tags"].get("BPS") or stream["tags"].get("BPS-eng")
+        for tk, tv in stream["tags"].items():
+            tk_u = str(tk).upper()
+            if tk_u == "BPS" or tk_u.startswith("BPS-"):
+                raw_bps = tv
+                break
     kbps = 0.0
     if raw_bps is not None:
         try:
@@ -1210,6 +1215,10 @@ def optimize_audio_args(
     low_tokens = [t.strip().lower() for t in tokens]
     if "-an" in low_tokens or "-af" in low_tokens or "-filter:a" in low_tokens:
         return tokens, None
+    for idx_t, tok_t in enumerate(low_tokens):
+        if tok_t in ("-filter_complex", "-lavfi") and idx_t + 1 < len(tokens):
+            if _find_audio_fc_pad(str(tokens[idx_t + 1])) is not None:
+                return tokens, None
 
     primary = next((s for s in audio_streams if isinstance(s, dict)), None)
     if primary is None:
@@ -1256,15 +1265,29 @@ def optimize_audio_args(
     if out_pos is None or out_pos <= 0:
         out_pos = len(tokens) - 1 if len(tokens) > 1 else len(tokens)
 
+    last_in_end = 0
+    for idx_in, tok_in in enumerate(tokens):
+        if tok_in.strip().lower() == "-i" and idx_in + 1 < len(tokens):
+            last_in_end = idx_in + 2
+
     cleaned: list[str] = []
     idx = 0
     while idx < out_pos:
         low = tokens[idx].strip().lower()
-        if low in _AUDIO_TRANSCODE_PAIR_FLAGS and idx + 1 < out_pos:
+        is_stream_audio_flag = (
+            idx >= last_in_end
+            and (
+                low in _AUDIO_TRANSCODE_PAIR_FLAGS
+                or low.startswith(("-c:a:", "-codec:a:", "-b:a:", "-q:a:", "-profile:a:", "-mapping_family:a:"))
+            )
+        )
+        if is_stream_audio_flag and idx + 1 < out_pos:
             idx += 2
             continue
         cleaned.append(tokens[idx])
         idx += 1
 
     rewritten = cleaned + replacement + tokens[out_pos:]
+    if is_surround and eff_mode in ("auto", "opus"):
+        rewritten = list(inject_af_filter(rewritten, "aformat=channel_layouts=7.1|5.1|stereo|mono"))
     return rewritten, note

@@ -129,6 +129,7 @@ async def test_ladder_multi_rung_uses_upload_stage_overall_success(tmp_path, mon
                         AsyncMock(return_value=('ffmpeg -i "{}" -c:v libx265 "{}" -y', None, None)),
                     ),
                     patch.object(transcode_mod, "validate_input_file", AsyncMock(return_value=(True, None))),
+                    patch.object(transcode_mod, "validate_output_file", AsyncMock(return_value=(True, None))),
                     patch.object(transcode_mod, "get_file_duration", AsyncMock(return_value=30.0)),
                     patch.object(
                         transcode_mod,
@@ -143,6 +144,7 @@ async def test_ladder_multi_rung_uses_upload_stage_overall_success(tmp_path, mon
                     ),
                     patch.object(transcode_mod, "upload_to_all", _fake_upload_to_all),
                     patch.object(transcode_mod, "save2db", AsyncMock(return_value=True)),
+                    patch.object(transcode_mod, "save2db_queue_and_batches", AsyncMock(return_value=True)),
                     patch("bot.utils.journal_utils.record_checkpoint"),
                     patch("bot.utils.journal_utils.clear_checkpoint"),
                 ):
@@ -402,8 +404,8 @@ async def test_shutdown_flush_state_logs_error_when_queue_save_returns_false(mon
     after_mod._terminating = False
     after_mod._queue_worker_task = None
 
-    async def _fake_save2db(db="queue", *_a, **_kw):
-        return db != "queue"
+    async def _fake_save_both(*_a, **_kw):
+        return False
 
     err_mock = MagicMock()
     try:
@@ -415,7 +417,8 @@ async def test_shutdown_flush_state_logs_error_when_queue_save_returns_false(mon
                 patch.object(after_mod.pyro, "stop", AsyncMock()),
                 patch.object(after_mod.tele, "disconnect", AsyncMock()),
                 patch.object(after_mod.LOGS, "error", err_mock),
-                patch("bot.utils.db_utils.save2db", _fake_save2db),
+                patch("bot.utils.db_utils.save2db_queue_and_batches", _fake_save_both),
+                patch("bot.utils.db_utils.save2db2", AsyncMock(return_value=True)),
                 patch("bot.utils.db_utils.flush_mongo_mirrors", AsyncMock(return_value=None)),
                 patch("bot.workers.handlers.settings.save_settings_store", MagicMock()),
             ):
@@ -427,7 +430,7 @@ async def test_shutdown_flush_state_logs_error_when_queue_save_returns_false(mon
         assert any(
             "failed to flush" in str(call.args[0])
             and len(call.args) >= 3
-            and call.args[1] == "queue"
+            and call.args[1] == "queue_and_batches"
             and call.args[2] is False
             for call in err_mock.call_args_list
         )
@@ -495,7 +498,7 @@ async def test_download_cancelled_during_transient_retry_forces_unregister_in_co
 
 @pytest.mark.asyncio
 async def test_loop_bound_lock_contextvar_ownership_across_child_task(tmp_path, monkeypatch):
-    """P3: _LoopBoundLock tracks ownership via ContextVar so Python 3.11 wait_for child tasks do not deadlock."""
+    """_LoopBoundLock tracks ownership strictly by current_task() so child tasks cannot inherit ownership."""
     lock = _LoopBoundLock()
     entered_lock = asyncio.Event()
     sibling_owned: list[bool] = []
@@ -513,9 +516,9 @@ async def test_loop_bound_lock_contextvar_ownership_across_child_task(tmp_path, 
     async with lock:
         entered_lock.set()
         assert lock.owned_by_current_task() is True
-        # Simulate Python 3.11 asyncio.wait_for spawning a child task inheriting Context
+        # Spawned child tasks inheriting Context must NOT falsely claim lock ownership
         child_owned = await asyncio.create_task(_child_check())
-        assert child_owned is True
+        assert child_owned is False
         # Sibling created before acquiring lock must NOT appear to own it while held
         await sib
         assert sibling_owned == [False]

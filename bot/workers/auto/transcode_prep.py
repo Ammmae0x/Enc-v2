@@ -1347,10 +1347,21 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
     settings = snapshot_runtime_settings()
     from bot.utils.video_intel import enabled
 
+    jmo = getattr(facade._bot, "job_map_overrides", None) or {}
+    if jmo and (
+        qid in jmo
+        or (isinstance(qid, tuple) and len(qid) == 2 and (f"{qid[0]}:{qid[1]}" in jmo or str(qid) in jmo))
+    ):
+        return None
     if (
         enabled(settings)
         or settings["auto_quality_check"]
         or settings["auto_visual_diff"]
+        or settings.get("quality_guard_enabled")
+        or str(settings.get("visual_restore", "off") or "off").strip().lower() != "off"
+        or str(settings.get("smart_audio_mode", "off") or "off").strip().lower() != "off"
+        or not bool(settings.get("hd_video_cover", True))
+        or bool(settings.get("anilist_video_cover"))
     ):
         return None
     if (
@@ -1359,6 +1370,7 @@ def exact_variant_recipe(qid, job, template, preset, message) -> str | None:
         or any(
             meta.get(k)
             for k in (
+                "ladder",
                 "target_size_bytes",
                 "retry_crf",
                 "norm",

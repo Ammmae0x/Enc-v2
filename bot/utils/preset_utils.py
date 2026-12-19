@@ -453,15 +453,20 @@ async def validate_ffmpeg_template(
     """
     import tempfile
 
-    from bot.utils.sample_utils import run_subprocess_exec
+    from bot.utils.sample_utils import get_media_tool_semaphore, run_subprocess_exec
     from bot.workers.encoders.encode import (
         _find_ffmpeg_token_index,
+        _find_ffmpeg_output_pos,
+        _has_unquoted_shell_ops,
         sanitize_ffmpeg_template,
     )
 
     raw = sanitize_ffmpeg_template(cmd_str)
     if not raw:
         return False, 0.0, "Command template is empty."
+
+    if _has_unquoted_shell_ops(raw) or _has_unsafe_shell_syntax(raw):
+        return False, 0.0, "Command template must not contain shell operators, redirection, or command substitution."
 
     try:
         tokens = shlex.split(raw, posix=True)
@@ -474,11 +479,16 @@ async def validate_ffmpeg_template(
     ff_idx = _find_ffmpeg_token_index(tokens)
     if ff_idx is None:
         return False, 0.0, f"Dry-run validator supports direct `ffmpeg` templates only (got `{tokens[0]}`)."
+    if ff_idx != 0:
+        return False, 0.0, f"Direct `ffmpeg` command must be the first token (wrappers/env assignments rejected: got `{tokens[0]}`)."
 
     if raw.count("{}") < 2:
         return False, 0.0, "Template must include at least two `{}` placeholders for input and output files."
 
     ff_tokens = tokens[ff_idx:]
+    unsafe_reason = _check_unsafe_ffmpeg_template_tokens(ff_tokens, _find_ffmpeg_output_pos(ff_tokens))
+    if unsafe_reason:
+        return False, 0.0, unsafe_reason
 
     t0 = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="enc_testcmd_") as td:
@@ -507,13 +517,6 @@ async def validate_ffmpeg_template(
             "aac",
             test_in,
         ]
-        try:
-            g_rc, _, g_err = await run_subprocess_exec(gen_argv, timeout=min(8.0, timeout_s))
-        except TimeoutError:
-            return False, round(time.monotonic() - t0, 2), "Synthetic test-input generation timed out."
-        if g_rc != 0 or not os.path.isfile(test_in):
-            return False, round(time.monotonic() - t0, 2), f"Synthetic test-input generation failed: {g_err.strip()[:220]}"
-
         replaced: list[str] = []
         placeholder_idx = 0
         idx = 0
@@ -541,15 +544,25 @@ async def validate_ffmpeg_template(
                 replaced.append(val)
             idx += 1
 
+        # Restrict protocols during dry-run while preserving output path position at end.
+        replaced = [replaced[0], "-protocol_whitelist", "file,pipe", *replaced[1:]]
         if "-y" not in replaced:
             replaced.append("-y")
 
-        t_run = time.monotonic()
-        try:
-            rc, _, err_txt = await run_subprocess_exec(replaced, timeout=timeout_s)
-        except TimeoutError:
-            elapsed = round(time.monotonic() - t_run, 2)
-            return False, elapsed, f"Dry-run timed out after {elapsed:.1f}s (template too slow or hung)."
+        async with get_media_tool_semaphore():
+            try:
+                g_rc, _, g_err = await run_subprocess_exec(gen_argv, timeout=min(8.0, timeout_s))
+            except TimeoutError:
+                return False, round(time.monotonic() - t0, 2), "Synthetic test-input generation timed out."
+            if g_rc != 0 or not os.path.isfile(test_in):
+                return False, round(time.monotonic() - t0, 2), f"Synthetic test-input generation failed: {g_err.strip()[:220]}"
+
+            t_run = time.monotonic()
+            try:
+                rc, _, err_txt = await run_subprocess_exec(replaced, timeout=timeout_s)
+            except TimeoutError:
+                elapsed = round(time.monotonic() - t_run, 2)
+                return False, elapsed, f"Dry-run timed out after {elapsed:.1f}s (template too slow or hung)."
         elapsed = round(time.monotonic() - t_run, 2)
         if rc == 0 and os.path.isfile(test_out) and os.path.getsize(test_out) > 0:
             summary = summarize_preset_command(raw)
@@ -578,3 +591,128 @@ async def validate_ffmpeg_template(
             err_lines[-1] if err_lines else f"FFmpeg exited with code {rc}",
         )
         return False, elapsed, reason[:320]
+
+
+_FORBIDDEN_TEMPLATE_FLAGS = frozenset(
+    {
+        "-filter_complex_script",
+        "-filter_script",
+        "-vstats_file",
+        "-passlogfile",
+        "-report",
+        "-sdp_file",
+        "-dump_attachment",
+        "-protocol_whitelist",
+        "-vpre",
+        "-apre",
+        "-spre",
+        "-fpre",
+        "-attach",
+    }
+)
+_FORBIDDEN_TEMPLATE_PREFIXES = (
+    "-filter_complex_script:",
+    "-filter_script:",
+    "-passlogfile:",
+    "-dump_attachment:",
+    "-vstats_file:",
+    "-attach:",
+)
+_DISALLOWED_PROTO_RE = re.compile(
+    r"(?i)(?:^[a-z][a-z0-9+.-]*://|^(?:concat|subfile|file|tcp|udp|http|https|rtmp|rtsp|ftp|sftp|smb|tls|data|pipe|cache|crypto|fd|mmst|mmsh|rtp|srt|gopher):)"
+)
+_SAFE_PROGRESS_TARGETS = frozenset({"pipe:1", "pipe:2", "-"})
+
+
+def _has_unsafe_shell_syntax(cmd_str: str) -> bool:
+    """Reject unquoted `<` redirection and unescaped `$(` or backticks outside single quotes."""
+    text = str(cmd_str or "")
+    quote: str | None = None
+    escaped = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                quote = None
+            elif ch == "`" or text[i : i + 2] == "$(":
+                return True
+            i += 1
+            continue
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if ch == "\\":
+            escaped = True
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if ch in ("<", "`") or text[i : i + 2] == "$(":
+            return True
+        i += 1
+    return quote is not None
+
+
+def _check_unsafe_ffmpeg_template_tokens(ff_tokens: list[str], output_pos: int) -> str | None:
+    """Block file-read/write flags, extra inputs, multiple outputs, and network protocols."""
+    from bot.workers.encoders.encode_cmd import _FFMPEG_STANDALONE_FLAGS
+
+    input_count = 0
+    i = 1
+    n = len(ff_tokens)
+    while i < n:
+        tok = str(ff_tokens[i])
+        low = tok.lower()
+        base_flag = low.split("=", 1)[0]
+        if base_flag in _FORBIDDEN_TEMPLATE_FLAGS or base_flag.startswith(_FORBIDDEN_TEMPLATE_PREFIXES):
+            return f"Forbidden FFmpeg flag in template: `{tok}`."
+        if base_flag == "-progress":
+            val = tok.split("=", 1)[1] if "=" in tok else (str(ff_tokens[i + 1]) if i + 1 < n else "")
+            if val.lower() not in _SAFE_PROGRESS_TARGETS:
+                return "Template `-progress` target must be `pipe:1`, `pipe:2`, or `-`."
+            i += 1 if "=" in tok else 2
+            continue
+        if base_flag == "-f":
+            val = tok.split("=", 1)[1] if "=" in tok else (str(ff_tokens[i + 1]) if i + 1 < n else "")
+            if val.strip().lower() == "tee":
+                return "Forbidden FFmpeg muxer `tee` in template."
+            i += 1 if "=" in tok else 2
+            continue
+        if low == "-i":
+            input_count += 1
+            if i + 1 >= n:
+                return "Missing input argument after `-i`."
+            in_arg = str(ff_tokens[i + 1])
+            if _DISALLOWED_PROTO_RE.search(in_arg.strip()) or in_arg.strip() != "{}":
+                return "Template `-i` must reference the `{}` input placeholder only."
+            i += 2
+            continue
+        if i < output_pos and not low.startswith("-metadata") and _DISALLOWED_PROTO_RE.search(tok.strip()):
+            return f"Network or file protocol not allowed in template argument: `{tok}`."
+        i += 1
+
+    if input_count != 1:
+        return f"Template must contain exactly one `-i` input placeholder (found {input_count})."
+    if output_pos <= 0 or output_pos >= n:
+        return "Template must end with a single `{}` output placeholder."
+    out_tok = str(ff_tokens[output_pos])
+    if out_tok.strip() != "{}":
+        return "Template output target must be the `{}` placeholder."
+    for tail in ff_tokens[output_pos + 1 :]:
+        if str(tail).lower() not in _FFMPEG_STANDALONE_FLAGS:
+            return f"Multiple output files or trailing arguments not allowed in template (got `{tail}`)."
+    return None

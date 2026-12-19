@@ -237,7 +237,12 @@ async def rss_editor(event, args, client):
             return await event.reply("'-c': arguement must start with '/'")
         data["command"] = arg.c
     if arg.l:
-        data["link"] = arg.l
+        from bot.web.intake import validate_public_http_url
+
+        try:
+            data["link"] = validate_public_http_url(arg.l)
+        except Exception as exc:
+            return await event.reply(f"Invalid RSS URL: {exc}")
     if arg.chat:
         _default = False
         data["chat"] = []
@@ -376,7 +381,12 @@ async def rss_sub(event, args, client):
     )
     if not (arg.c and arg.t and args):
         return await event.reply(f"`{facade.rss_sub.__doc__}`")
-    feed_link = args
+    from bot.web.intake import validate_public_http_url
+
+    try:
+        feed_link = validate_public_http_url(args)
+    except Exception as exc:
+        return await event.reply(f"Invalid RSS URL: {exc}")
     title = arg.t
     if not arg.c.startswith("/"):
         return await event.reply("'-c': arguement must start with '/'")
@@ -494,7 +504,7 @@ async def rss_sub(event, args, client):
         )
     except (IndexError, AttributeError) as e:
         emsg = f"The link: {feed_link} doesn't seem to be a RSS feed or it's region-blocked!"
-        await facade.avoid_flood(event.reply, emsg + "\nError: " + str(e))
+        return await facade.avoid_flood(event.reply, emsg + "\nError: " + str(e))
     except Exception as e:
         await facade.logger(e)
         return await facade.avoid_flood(event.reply, str(e))

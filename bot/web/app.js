@@ -273,8 +273,8 @@
  ];
  const S = {
   view: "overview", seq: 0, timer: null, pollMs: 5000, backoffMs: 5000, ramRing: [],
-  es: null, sseLive: false, sseRetryTimer: null, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
-  qSearch: "", qAddOpen: false, rssAddOpen: false, preEdit: null, preForm: false, opsSearch: "",
+  es: null, sseLive: false, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
+  qSearch: "", qAddOpen: false, qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, opsSearch: "",
   hist: { page: 1, q: "", preset: "", codec: "", category: "", sort: "newest" },
   setCat: "general", setSearch: "", pending: {},
  };
@@ -366,7 +366,7 @@
   $("bottom-nav").append(more);
   $("more-close").addEventListener("click", () => { $("more-sheet").hidden = true; });
   $("more-sheet").addEventListener("click", (e) => { if (e.target === $("more-sheet")) $("more-sheet").hidden = true; });
-  const logout = () => req("/logout", {}).then(() => location.replace("/login")).catch((e) => toast(e.message, "err"));
+  const logout = () => { closeSSE(); return req("/logout", {}).then(() => location.replace("/login")).catch((e) => toast(e.message, "err")); };
   $("logout-btn").addEventListener("click", logout);
   $("mb-logout-btn").addEventListener("click", logout);
  })();
@@ -383,6 +383,7 @@
   }
   pSel.addEventListener("change", () => {
    S.pollMs = Number(pSel.value);
+   S.backoffMs = S.pollMs || 5000;
    try { localStorage.setItem("enc_poll_ms", String(S.pollMs)); } catch (_) {}
    schedulePoll();
   });
@@ -459,17 +460,22 @@
   }, "btn sm danger");
   clearBtn.disabled = !idleN;
   $("view-actions").replaceChildren(addToggle, clearBtn);
-  const wasFocused = document.activeElement && document.activeElement.dataset.role === "q-search";
-  const selPos = wasFocused ? document.activeElement.selectionStart : null;
+  const activeRole = document.activeElement && document.activeElement.dataset.role;
+  const wasFocused = activeRole === "q-search" || activeRole === "q-url" || activeRole === "q-rename";
+  const selPos = wasFocused && typeof document.activeElement.selectionStart === "number" ? document.activeElement.selectionStart : null;
   const nodes = [];
   if (S.qAddOpen) {
    const fc = el("section", "card spacer-bot");
    fc.append(el("div", "card-label", "Enqueue Direct HTTP/HTTPS Media URL"));
-   const uIn = el("input"); uIn.type = "url"; uIn.placeholder = "https://cdn.example.com/media/episode01.mkv";
-   const rIn = el("input"); rIn.type = "text"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)";
+   const uIn = el("input"); uIn.type = "url"; uIn.dataset.role = "q-url"; uIn.placeholder = "https://cdn.example.com/media/episode01.mkv"; uIn.value = S.qDraft.url;
+   const rIn = el("input"); rIn.type = "text"; rIn.dataset.role = "q-rename"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)"; rIn.value = S.qDraft.rename;
    const pSel = el("select"); pSel.setAttribute("aria-label", "Preset override");
    pSel.add(new Option("Default active preset", ""));
    for (const p of presets) pSel.add(new Option(p, p));
+   pSel.value = S.qDraft.preset;
+   uIn.addEventListener("input", () => { S.qDraft.url = uIn.value; });
+   rIn.addEventListener("input", () => { S.qDraft.rename = rIn.value; });
+   pSel.addEventListener("change", () => { S.qDraft.preset = pSel.value; });
    const f1 = el("div", "field"); f1.append(el("label", "", "Direct Media URL (http/https)"), uIn);
    const gr = el("div", "form-grid");
    const f2 = el("div", "field"); f2.append(el("label", "", "Preset (optional)"), pSel);
@@ -485,10 +491,11 @@
      if (rIn.value.trim()) payload.rename = rIn.value.trim();
      const res = await req("/api/queue/enqueue", payload);
      S.qAddOpen = false;
+     S.qDraft = { url: "", preset: "", rename: "" };
      toast(`Queued ${res.name || "direct URL"}`, "ok");
      await refresh();
     }, "btn primary"),
-    btn("Cancel", () => { S.qAddOpen = false; renderQueue(d); }, "btn ghost")
+    btn("Cancel", () => { S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(d); }, "btn ghost")
    );
    fc.append(f1, gr, fa);
    nodes.push(fc);
@@ -556,7 +563,10 @@
   draw();
   nodes.push(bar, host);
   $("view-root").replaceChildren(...nodes);
-  if (wasFocused) { search.focus(); if (selPos != null) search.setSelectionRange(selPos, selPos); }
+  if (wasFocused && activeRole) {
+   const targetEl = $("view-root").querySelector(`[data-role="${activeRole}"]`);
+   if (targetEl) { targetEl.focus(); if (selPos != null && targetEl.setSelectionRange) targetEl.setSelectionRange(selPos, selPos); }
+  }
  }
  function renderPresets(d) {
   const active = d.active || {}, cat = d.catalog || [];
@@ -674,6 +684,7 @@
  }
  function renderRss(d) {
   const items = d.items || [], presets = d.presets || [];
+  S.rssRunning = Boolean(d.running);
   const addB = btn(S.rssAddOpen ? "Hide Form" : "Add Feed", () => { S.rssAddOpen = !S.rssAddOpen; renderRss(d); }, "btn sm primary");
   const chkB = btn(d.running ? "Checking…" : "Check Feeds Now", async () => {
    const res = await req("/api/rss/check", {});
@@ -743,7 +754,7 @@
     le.append(el("div", "", it.last_title || "—"));
     if (it.last_feed) le.append(el("div", "kpi-meta mono", it.last_feed));
     bx.append(
-     btn(it.paused ? "Resume" : "Pause", () => mutate("/api/rss/toggle", { title: it.title }, it.paused ? `Resumed ${it.title}` : `Paused ${it.title}`), it.paused ? "btn xs primary" : "btn xs"),
+     btn(it.paused ? "Resume" : "Pause", async () => { const res = await mutate("/api/rss/toggle", { title: it.title }); toast(res.paused ? `Paused ${it.title}` : `Resumed ${it.title}`, "ok"); }, it.paused ? "btn xs primary" : "btn xs"),
      btn("Delete", async () => {
       if (await confirmDialog({ title: `Delete RSS feed "${it.title}"?`, body: it.link, confirmText: "Delete", danger: true })) {
        await mutate("/api/rss/delete", { title: it.title, confirm: true }, `Deleted ${it.title}`);
@@ -759,7 +770,11 @@
  }
  function exportCsv(items) {
   const cols = ["name", "preset", "codec", "category", "input_bytes", "output_bytes", "saved_pct", "ssim", "encode_seconds", "media_seconds", "remuxed", "fallback", "timestamp"];
-  const esc = (v) => { const s = v == null ? "" : String(v); return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
+  const esc = (v) => {
+   let s = v == null ? "" : String(v);
+   if (s && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+   return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  };
   const blob = new Blob([[cols.join(","), ...items.map((r) => cols.map((c) => esc(r[c])).join(","))].join("\r\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = `enc-v2-history-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -896,8 +911,8 @@
   acts.append(
    btn("Clear Live Logs", async () => {
     if (await confirmDialog({ title: "Clear live log ring?", body: "Clear all in-memory INFO/WARN/ERROR log entries?", confirmText: "Clear logs", danger: true })) {
-     S.liveLogs = [];
      await mutate("/api/ops/clear_logs", {}, "Live log ring cleared");
+     S.liveLogs = [];
     }
    }, "btn sm ghost"),
    btn("Clear Error Ring", async () => {
@@ -923,7 +938,7 @@
   const host = el("div");
   const draw = () => {
    const q = S.opsSearch.trim().toLowerCase(), lv = S.opsLevel;
-   const src = S.liveLogs.length ? S.liveLogs : (d.errors || []);
+   const src = S.liveLogs;
    const rows = src.filter((r) => {
     const rl = String(r.level || "INFO").toUpperCase();
     if (lv === "WARN" && rl !== "WARNING") return false;
@@ -1038,7 +1053,11 @@
     } else if (typeof orig === "number") {
      const inp = el("input"); inp.type = "number"; inp.step = "any"; inp.value = String(cur);
      if (lim) { inp.min = String(k === "prefetch_max_ram_pct" ? 0 : lim.min); inp.max = String(lim.max); }
-     inp.addEventListener("change", () => { const p = Number(inp.value); setV(Number.isFinite(p) ? p : inp.value); });
+     inp.addEventListener("change", () => {
+      if (inp.value.trim() === "") { setV(""); return; }
+      const p = Number(inp.value);
+      setV(Number.isFinite(p) ? p : inp.value);
+     });
      ctrl.append(inp);
     } else {
      const inp = el("input"); inp.type = "text"; inp.value = String(cur ?? "");
@@ -1073,8 +1092,9 @@
    S.es = es;
    es.addEventListener("open", () => {
     S.sseLive = true;
+    S.sseErrs = 0;
     S.backoffMs = S.pollMs || 5000;
-    clearTimeout(S.timer); S.timer = null;
+    if (S.view === "overview") { clearTimeout(S.timer); S.timer = null; }
    });
    es.addEventListener("overview", (ev) => {
     try {
@@ -1098,7 +1118,9 @@
    });
    es.addEventListener("error", () => {
     closeSSE();
-    schedulePoll();
+    S.sseErrs += 1;
+    if (S.sseErrs >= 2) req("/api/overview").catch(() => {});
+    schedulePoll(true);
     if (!document.hidden && S.pollMs) {
      S.backoffMs = Math.min(Math.max(S.backoffMs * 2, 5000), 60000);
      S.sseRetryTimer = setTimeout(connectSSE, S.backoffMs);
@@ -1108,11 +1130,11 @@
    closeSSE();
   }
  }
- function schedulePoll() {
+ function schedulePoll(skipSSE = false) {
   clearTimeout(S.timer); S.timer = null;
   if (!S.pollMs) { closeSSE(); return; }
-  if (!document.hidden && !S.es) connectSSE();
-  if (!document.hidden && S.pollMs && ((S.view === "overview" && !S.sseLive) || S.view === "queue")) {
+  if (!skipSSE && !document.hidden && !S.es && !S.sseRetryTimer) connectSSE();
+  if (!document.hidden && S.pollMs && ((S.view === "overview" && !S.sseLive) || S.view === "queue" || (S.view === "rss" && S.rssRunning))) {
    S.timer = setTimeout(refresh, S.backoffMs);
   }
  }

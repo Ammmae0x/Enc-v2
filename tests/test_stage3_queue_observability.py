@@ -487,6 +487,7 @@ async def test_qfilter_qbulk_and_qundo_lifecycle():
         save_mock = AsyncMock()
         ev = _make_owner_event()
         with patch("bot.workers.handlers.queue.save2db", new=save_mock), \
+             patch("bot.workers.handlers.queue.save2db_queue_and_batches", new=save_mock), \
              patch("bot.workers.handlers.queue.clean_batch", new=AsyncMock()), \
              patch("bot.workers.handlers.queue.reply_message", new=AsyncMock()) as rep_mock, \
              patch("bot.workers.handlers.queue.edit_message", new=AsyncMock()):
@@ -497,13 +498,13 @@ async def test_qfilter_qbulk_and_qundo_lifecycle():
             assert _btn_data(qf_btns[0]).startswith("qf_top_")
             assert _btn_data(qf_btns[1]).startswith("qf_del_")
 
-            # /qbulk del Frieren -> removes (1,1) & (1,2) in single save2db, preserves active (1,0)!
+            # /qbulk del Frieren -> removes (1,1) & (1,2) in single atomic save2db_queue_and_batches, preserves active (1,0)!
             save_mock.reset_mock()
             await qbulk_cmd(ev, "del Frieren")
             assert (1, 0) in _bot.queue
             assert (1, 1) not in _bot.queue and (1, 2) not in _bot.queue
             assert len(_bot.queue) == 3
-            assert save_mock.await_count == 2  # once for queue, once for batches
+            assert save_mock.await_count == 1  # single atomic queue+batches commit
 
             # /qundo restores deleted Frieren jobs + their metadata cleanly!
             save_mock.reset_mock()

@@ -64,16 +64,32 @@ async def sanity(out, expected, need_audio):
         return False, f"Output probe failed: {exc}"
 
 
-async def metrics(src, out, d, offset=0, windows=(0.15, 0.5, 0.85)):
+async def metrics(
+    src,
+    out,
+    d,
+    offset=0,
+    windows=(0.15, 0.5, 0.85),
+    *,
+    src_crop: str | None = None,
+    src_tonemap: str | None = None,
+):
     if d <= 0:
         raise ValueError("Missing duration")
     scores = []
+    src_pre = ""
+    if src_crop and str(src_crop).strip().lower().startswith("crop="):
+        src_pre += f"{str(src_crop).strip()},"
+    if src_tonemap:
+        tm_low = str(src_tonemap).lower()
+        algo = "mobius" if "mobius" in tm_low else ("reinhard" if "reinhard" in tm_low else "hable")
+        src_pre += f"zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap={algo}:desat=0,zscale=t=bt709:m=bt709:r=tv,"
     async with asyncio.timeout(60):
         for f in windows:
             length = min(5, d)
             t = min(d - length, d * f)
             normalize = "setpts=PTS-STARTPTS,fps=12,scale=480:270:flags=bilinear,setsar=1,format=yuv420p,split"
-            graph = f"[0:v]{normalize}[a][b];[1:v]{normalize}[c][d];[a][c]ssim=shortest=1[s];[b][d]psnr=shortest=1[p]"
+            graph = f"[0:V:0]{src_pre}{normalize}[a][b];[1:V:0]{normalize}[c][d];[a][c]ssim=shortest=1[s];[b][d]psnr=shortest=1[p]"
             log = await run(
                 "-ss",
                 t + offset,
@@ -116,7 +132,16 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
     from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command
 
     offset = info.get("source_offset", info.get("trim", (0, 0))[0])
-    info.update(await metrics(src, out, d, offset))
+    info.update(
+        await metrics(
+            src,
+            out,
+            d,
+            offset,
+            src_crop=info.get("autocrop_filter"),
+            src_tonemap=info.get("hdr_tonemap"),
+        )
+    )
     if info["ssim"] >= s["quality_ssim_threshold"]:
         return
     LOG.warning("Low SSIM %.4f for %s", info["ssim"], out)
@@ -201,7 +226,16 @@ async def min_ssim_guard(
     offset = info.get("source_offset", info.get("trim", (0, 0))[0])
     threshold = float(s.get("min_ssim_threshold", 0.93))
     if info.get("ssim") is None:
-        info.update(await metrics(src, out, d, offset))
+        info.update(
+            await metrics(
+                src,
+                out,
+                d,
+                offset,
+                src_crop=info.get("autocrop_filter"),
+                src_tonemap=info.get("hdr_tonemap"),
+            )
+        )
 
     initial_ssim = info.get("ssim")
     if initial_ssim is None or float(initial_ssim) >= threshold:
@@ -296,9 +330,6 @@ async def min_ssim_guard(
     new_crf = int(new_crf_val) if float(new_crf_val).is_integer() else round(new_crf_val, 1)
 
     info["quality_guard_attempted"] = True
-    info["quality_retry"] = True
-    info["quality_attempts"] = int(info.get("quality_attempts") or 0) + 1
-    info["retry_last_crf"] = new_crf
     info.setdefault("retry_old_ssim", float(initial_ssim))
     info.setdefault("retry_old_crf", crf[1])
 
@@ -312,7 +343,17 @@ async def min_ssim_guard(
             return {"triggered": True, "retried": True, "cancelled": True}
         valid, _ = await sanity(candidate, d, info.get("need_audio"))
         if valid:
-            new_m = await metrics(src, candidate, d, offset)
+            info["quality_retry"] = True
+            info["quality_attempts"] = int(info.get("quality_attempts") or 0) + 1
+            info["retry_last_crf"] = new_crf
+            new_m = await metrics(
+                src,
+                candidate,
+                d,
+                offset,
+                src_crop=info.get("autocrop_filter"),
+                src_tonemap=info.get("hdr_tonemap"),
+            )
             if float(new_m["ssim"]) > float(initial_ssim):
                 os.replace(candidate, out)
                 invalidate_media_profile(out)

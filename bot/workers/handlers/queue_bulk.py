@@ -581,8 +581,7 @@ async def _execute_bulk_queue_action(
                 await facade.clean_batch(key=k)
             except Exception:
                 pass
-        await facade.save2db()
-        await facade.save2db("batches")
+        await facade.save2db_queue_and_batches()
     else:
         if slot1_changed and old_next_key is not None:
             cancel_prefetch(target_qid=old_next_key, preserve_ready=True)

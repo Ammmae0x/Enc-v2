@@ -44,7 +44,7 @@ from bot.utils.callback_protocol import (
     extract_callback_identity,
     safe_callback_answer,
 )
-from bot.utils.db_utils import save2db
+from bot.utils.db_utils import save2db, save2db_queue_and_batches
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
     edit_message,
@@ -233,7 +233,37 @@ async def clearqueue(event, args, client):
                 pre_clear_backup_path, _ = save_pre_clear_backup(payload=_snap_payload)
             except Exception as _bk_exc:
                 await logger(_bk_exc)
+        def _snapshot_queue_state_locked():
+            from bot.workers.auto import transcode as _tc
+
+            return (
+                copy.deepcopy(queue),
+                copy.deepcopy(getattr(_bot, "queue_meta", None) or {}),
+                copy.deepcopy(getattr(_bot, "batch_queue", None) or {}),
+                copy.deepcopy(getattr(_bot, "job_map_overrides", None) or {}),
+                copy.deepcopy(_tc._job_attempts),
+            )
+
+        def _restore_queue_state_locked(snap):
+            from bot.workers.auto import transcode as _tc
+
+            q_s, qm_s, b_s, jmo_s, ja_s = snap
+            queue.clear()
+            queue.update(q_s)
+            _bot.queue_meta.clear()
+            _bot.queue_meta.update(qm_s)
+            _bot.batch_queue.clear()
+            _bot.batch_queue.update(b_s)
+            _bot.job_map_overrides.clear()
+            _bot.job_map_overrides.update(jmo_s)
+            _tc._job_attempts.clear()
+            _tc._job_attempts.update(ja_s)
+            sync_active_queue_uids()
+            bump_queue_version()
+
+        persist_failed = False
         async with queue_lock:
+            snap_all = _snapshot_queue_state_locked()
             for key, idx_n in zip(list(queue.keys()), itertools.count(start=1)):
                 val = queue.get(key)
                 if not val:
@@ -247,10 +277,24 @@ async def clearqueue(event, args, client):
                 queue.pop(key, None)
                 cleared_keys.append(key)
             _cleanup_cleared_job_state(cleared_keys)
-        for key in cleared_keys:
-            await clean_batch(key=key)
-        await save2db()
-        await save2db("batches")
+            for key in cleared_keys:
+                await clean_batch(key=key)
+            if cleared_keys:
+                try:
+                    ok = await save2db_queue_and_batches()
+                except asyncio.CancelledError:
+                    _restore_queue_state_locked(snap_all)
+                    raise
+                except Exception as _sv_exc:
+                    _restore_queue_state_locked(snap_all)
+                    await logger(_sv_exc)
+                    persist_failed = True
+                else:
+                    if ok is False:
+                        _restore_queue_state_locked(snap_all)
+                        persist_failed = True
+        if persist_failed:
+            return "<b>⚠️ Failed to persist queue clear.</b> Queue was rolled back unchanged.", 0, False
         if not cleared_lines:
             return "<b>ℹ️ Nothing was cleared</b> (only active or unowned jobs remained).", 0, False
         summary = f"<b>🧹 Cleared <code>{len(cleared_lines)}</code> job(s) from queue:</b>\n"
@@ -292,6 +336,34 @@ async def clearqueue(event, args, client):
         q_len = len(queue)
     if q_len == 0:
         return await event.reply("`No Queued items.`")
+    def _snap_clear_state():
+        from bot.workers.auto import transcode as _tc
+
+        return (
+            copy.deepcopy(queue),
+            copy.deepcopy(getattr(_bot, "queue_meta", None) or {}),
+            copy.deepcopy(getattr(_bot, "batch_queue", None) or {}),
+            copy.deepcopy(getattr(_bot, "job_map_overrides", None) or {}),
+            copy.deepcopy(_tc._job_attempts),
+        )
+
+    def _restore_clear_state(snap):
+        from bot.workers.auto import transcode as _tc
+
+        q_s, qm_s, b_s, jmo_s, ja_s = snap
+        queue.clear()
+        queue.update(q_s)
+        _bot.queue_meta.clear()
+        _bot.queue_meta.update(qm_s)
+        _bot.batch_queue.clear()
+        _bot.batch_queue.update(b_s)
+        _bot.job_map_overrides.clear()
+        _bot.job_map_overrides.update(jmo_s)
+        _tc._job_attempts.clear()
+        _tc._job_attempts.update(ja_s)
+        sync_active_queue_uids()
+        bump_queue_version()
+
     if args.isdigit():
         i = int(args)
         err_msg = None
@@ -309,14 +381,26 @@ async def clearqueue(event, args, client):
                 elif not user_is_owner(user) and user != adder[0]:
                     err_msg = "You didn't add this to queue so you can't remove it!"
                 else:
+                    snap_one = _snap_clear_state()
                     queue.pop(key, None)
                     _cleanup_cleared_job_state([key])
+                    await clean_batch(key=key)
+                    try:
+                        saved = await save2db_queue_and_batches()
+                    except asyncio.CancelledError:
+                        _restore_clear_state(snap_one)
+                        raise
+                    except Exception as _sv_exc:
+                        _restore_clear_state(snap_one)
+                        await logger(_sv_exc)
+                        err_msg = "`Failed to persist queue removal. Queue unchanged.`"
+                    else:
+                        if saved is False:
+                            _restore_clear_state(snap_one)
+                            err_msg = "`Failed to persist queue removal. Queue unchanged.`"
         if err_msg:
             return await event.reply(err_msg)
-        await clean_batch(key=key)
-        await event.reply(f"`{q_values[0]}` has been removed from queue")
-        await save2db()
-        return await save2db("batches")
+        return await event.reply(f"`{q_values[0]}` has been removed from queue")
     if "-" in args and not valid_range(args):
         return await event.reply("Send a valid range of numbers")
     elif "-" in args:
@@ -330,6 +414,7 @@ async def clearqueue(event, args, client):
             if x < 0 or y < x or x >= len(keys_list) or y >= len(keys_list):
                 range_err = "Given range is more than total items on queue "
             else:
+                snap_rng = _snap_clear_state()
                 for key, i in zip(keys_list[x : y + 1], itertools.count(start=1)):
                     val = queue.get(key)
                     if not val:
@@ -344,10 +429,24 @@ async def clearqueue(event, args, client):
                     queue.pop(key, None)
                     cleared_keys.append(key)
                 _cleanup_cleared_job_state(cleared_keys)
+                for key in cleared_keys:
+                    await clean_batch(key=key)
+                if cleared_keys:
+                    try:
+                        saved = await save2db_queue_and_batches()
+                    except asyncio.CancelledError:
+                        _restore_clear_state(snap_rng)
+                        raise
+                    except Exception as _sv_exc:
+                        _restore_clear_state(snap_rng)
+                        await logger(_sv_exc)
+                        range_err = "`Failed to persist queue removal. Queue unchanged.`"
+                    else:
+                        if saved is False:
+                            _restore_clear_state(snap_rng)
+                            range_err = "`Failed to persist queue removal. Queue unchanged.`"
         if range_err:
             return await event.reply(range_err)
-        for key in cleared_keys:
-            await clean_batch(key=key)
         if not cleared_items:
             if skipped_active:
                 return await event.reply("`Cannot clear the currently executing job.`")
@@ -404,8 +503,6 @@ async def clearqueue(event, args, client):
             "`Pass a number/range/all for an item/items on queue to be removed.`"
         )
 
-    await save2db()
-    await save2db("batches")
     await asyncio.sleep(7)
     await try_delete(event)
     if msg and not keep_msg:
@@ -553,8 +650,7 @@ async def edit_queue(event, args, client):
                 }
             )
             bump_queue_version()
-        await save2db()
-        await save2db("batches")
+        await save2db_queue_and_batches()
         await event.reply("`Edited queued item successfully.`")
     except Exception as e:
         await event.reply(f"An error occurred\n  - {e!s}")

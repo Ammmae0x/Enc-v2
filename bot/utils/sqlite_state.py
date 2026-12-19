@@ -2,6 +2,9 @@
 
 import base64
 import json
+import logging
+import math
+import os
 import pickle
 import sqlite3
 import threading
@@ -63,8 +66,12 @@ def pack(x):
         return [type(x).__name__, x.isoformat()]
     if isinstance(x, timedelta):
         return ["timedelta", [x.days, x.seconds, x.microseconds]]
+    if isinstance(x, float) and not math.isfinite(x):
+        return None
     if isinstance(x, complex):
-        return ["complex", [x.real, x.imag]]
+        real = x.real if math.isfinite(x.real) else 0.0
+        imag = x.imag if math.isfinite(x.imag) else 0.0
+        return ["complex", [real, imag]]
     return x
 
 
@@ -162,6 +169,7 @@ class State:
             db.execute("PRAGMA foreign_keys=ON")
             if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
                 raise ValueError("SQLite integrity check failed")
+            migrated_sources: list[Path] = []
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -198,16 +206,29 @@ class State:
                             self._replace(name, data)
                             if encode(self.read(name)) != encode(data):
                                 raise ValueError("Round-trip mismatch")
+                            migrated_sources.append(source)
                         except Exception as exc:
                             raise ValueError(
                                 f"Migration aborted for {source}: {exc}. Repair or restore snapshot."
                             ) from exc
+            for source in migrated_sources:
+                dest = source.with_name(source.name + ".migrated")
+                try:
+                    os.replace(source, dest)
+                except OSError as exc:
+                    logging.getLogger(__name__).warning(
+                        "Could not retire migrated legacy snapshot %s: %s", source, exc
+                    )
         except BaseException:
             self.close()
             raise
 
     def close(self):
         with self.lock:
+            try:
+                self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
             self.db.close()
 
     def read(self, name, default=None):

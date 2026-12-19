@@ -233,8 +233,7 @@ async def _execute_clean_queue() -> str:
         sync_active_queue_uids()
         bump_queue_version()
 
-    await facade.save2db()
-    await facade.save2db("batches")
+    await facade.save2db_queue_and_batches()
     if protected_qids:
         return (
             f"<b>🧹 Cleared pending queued items</b> (<code>{count}</code> removed, "
@@ -264,8 +263,7 @@ async def _execute_clean_all() -> str:
         transcode._job_attempts.clear()
         sync_active_queue_uids()
         bump_queue_version()
-    await facade.save2db()
-    await facade.save2db("batches")
+    await facade.save2db_queue_and_batches()
     await facade.qclean()
     await facade.clean_all_aria2()
     try:

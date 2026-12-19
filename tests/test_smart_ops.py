@@ -57,7 +57,7 @@ async def test_svt_oom(enabled, monkeypatch):
         assert {
             "libx265",
             "yuv420p10le",
-            "pools=2:frame-threads=1:rc-lookahead=12",
+            "pools=1:frame-threads=1:rc-lookahead=12",
             "a b",
             "0:a?",
         } <= set(calls[-1])

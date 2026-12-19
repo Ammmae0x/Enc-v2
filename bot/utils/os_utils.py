@@ -609,18 +609,21 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
         try:
             with os.scandir("temp") as it:
                 for entry in it:
-                    if (
-                        entry.name.startswith(("pytest-", "bot_state.sqlite3"))
-                        or entry.name == "backups"
-                        or entry.is_dir(follow_symlinks=False)
-                        or _owned(entry.path, protected)
-                    ):
+                    if entry.name.startswith(("pytest-", "bot_state.sqlite3")) or entry.name == "backups":
+                        continue
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                    if is_dir and not entry.name.startswith(("tgsplit_", "sub_stage_")):
+                        continue
+                    if _owned(entry.path, protected):
                         continue
                     try:
                         st = entry.stat(follow_symlinks=False)
                         if max_age_s > 0 and (now - st.st_mtime) < max_age_s:
                             continue
-                        ok, sz = _remove_fs_entry(entry, stat_obj=st)
+                        if is_dir:
+                            ok, sz = _remove_fs_entry(entry, stat_obj=st)
+                        else:
+                            ok, sz = _remove_fs_entry(entry, stat_obj=st)
                         if ok:
                             removed += 1
                             reclaimed += sz
@@ -636,7 +639,7 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
                     continue
                 nm = entry.name
                 is_temp_thumb = (
-                    nm.startswith("thumb_")
+                    (nm.startswith("thumb_") or nm.startswith("cover_"))
                     and nm.endswith(".jpg")
                     and nm not in ("thumb.jpg", "thumb2.jpg", "thumb3.jpg")
                 )
@@ -1433,15 +1436,15 @@ async def get_video_thumbnail(
             pass
     try:
         try:
-            dur = int(float(duration or 0))
+            dur = round(float(duration or 0), 2)
         except (ValueError, TypeError):
-            dur = 0
+            dur = 0.0
         if dur <= 0:
             dur, width, height = await get_video_metadata(file)
             if not dur:
                 dur = await get_stream_duration(file)
         if not dur or dur < 0:
-            dur = 0
+            dur = 0.0
 
         # Scale BEFORE thumbnail=30 so FFmpeg buffers 30 tiny <=320px frames (~2.5 MB)
         # instead of 30 raw 4K 10-bit frames (~747 MB) during active Stage 2 encoding.
@@ -1449,7 +1452,26 @@ async def get_video_thumbnail(
         fallback_scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
         threads = _helper_ffmpeg_threads()
 
+        excluded_ranges: list[tuple[float, float]] = []
+        try:
+            from bot.config import _bot as _b
+            from bot.utils.frame_selection import (
+                extract_video_chapters,
+                get_excluded_chapter_ranges,
+            )
+
+            if dur > 0 and bool(getattr(_b, "chapter_skip_frames", True)):
+                _ch = await extract_video_chapters(file)
+                excluded_ranges = get_excluded_chapter_ranges(_ch, dur)
+        except Exception:
+            excluded_ranges = []
         candidates = get_candidate_thumbnail_timestamps(dur)
+        if excluded_ranges:
+            filtered = [
+                ts for ts in candidates if not any(s <= ts <= e for s, e in excluded_ranges)
+            ]
+            if filtered:
+                candidates = filtered
         extracted_any = False
         last_ts = None
 
@@ -1670,6 +1692,9 @@ async def prepare_hd_video_cover(
                 )
                 if normalized and file_exists(normalized):
                     return normalized
+            # If caller explicitly passed a poster/image file (not a video), never invoke ffmpeg on it
+            if str(thum).lower().endswith((".jpg", ".jpeg", ".png", ".webp")) and str(filepath or "") == str(thum):
+                return None
 
         if not filepath or not file_exists(filepath):
             return None

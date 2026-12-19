@@ -129,7 +129,6 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
 
     if primary_video is None and fallback_video is not None:
         primary_video = fallback_video
-        video_streams.append(fallback_video)
 
     def _parse_fps_fraction(val: Any) -> float:
         raw = str(val or "").strip()
@@ -154,9 +153,11 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
         except (TypeError, ValueError):
             pass
         pf = str(vstream.get("pix_fmt") or "").lower()
-        if any(tok in pf for tok in ("12le", "12be", "p12", "12")):
+        import re as _re
+
+        if _re.search(r"(?:p12|12le|12be)", pf):
             return 12
-        if any(tok in pf for tok in ("10le", "10be", "p10", "10")):
+        if _re.search(r"(?:p10|10le|10be)", pf):
             return 10
         if pf:
             return 8
@@ -286,15 +287,29 @@ async def probe_media_profile(
     use_cache: bool = True,
     raise_on_error: bool = False,
 ) -> dict[str, Any]:
-    """Run a single comprehensive ffprobe and cache result by (realpath, size, mtime_ns)."""
-    if not path or not Path(path).is_file():
-        return parse_ffprobe_payload({}, str(path or ""))
+    """Run a single comprehensive ffprobe and cache local files by (realpath, size, mtime_ns)."""
+    raw_path = str(path or "").strip()
+    is_url = raw_path.lower().startswith(("http://", "https://"))
+    if is_url:
+        from bot.web.intake import resolve_and_validate_public_http_url
+
+        try:
+            raw_path = await resolve_and_validate_public_http_url(
+                raw_path, fail_closed_on_dns_error=True
+            )
+        except Exception as exc:
+            if raise_on_error:
+                raise
+            LOGS.debug(f"[media_profile] Blocked probe URL {raw_path}: {exc}")
+            return parse_ffprobe_payload({}, raw_path)
+    elif not raw_path or not Path(raw_path).is_file():
+        return parse_ffprobe_payload({}, raw_path)
 
     from bot.utils import os_utils as _os_utils
 
     _enshell = getattr(_os_utils, "enshell", None)
     _probe_tag = 0 if getattr(_enshell, "__module__", None) == _os_utils.__name__ else id(_enshell)
-    key = _cache_key(path, _probe_tag) if use_cache else None
+    key = _cache_key(raw_path, _probe_tag) if (use_cache and not is_url) else None
     if key is not None and key in _PROFILE_CACHE:
         _PROFILE_CACHE.move_to_end(key)
         return _PROFILE_CACHE[key]
@@ -311,7 +326,7 @@ async def probe_media_profile(
         "-show_format",
         "-show_streams",
         "-show_chapters",
-        str(path),
+        raw_path,
     ]
     try:
         import asyncio
@@ -324,10 +339,10 @@ async def probe_media_profile(
     except Exception as exc:
         if raise_on_error:
             raise
-        LOGS.debug(f"[media_profile] ffprobe failed for {path}: {exc}")
-        return parse_ffprobe_payload({}, str(path))
+        LOGS.debug(f"[media_profile] ffprobe failed for {raw_path}: {exc}")
+        return parse_ffprobe_payload({}, raw_path)
 
-    profile = parse_ffprobe_payload(payload, str(path))
+    profile = parse_ffprobe_payload(payload, raw_path)
     if key is not None and (profile["duration"] > 0.0 or profile["streams"]):
         _PROFILE_CACHE[key] = profile
         _PROFILE_CACHE.move_to_end(key)
@@ -417,7 +432,11 @@ def _format_inspection_html(report: dict[str, Any]) -> str:
     if report["audio"]:
         aud_parts = []
         for a in report["audio"][:6]:
-            ch_lbl = "5.1" if a["channels"] >= 6 else ("2.0" if a["channels"] == 2 else f"{a['channels']}ch")
+            ch_lbl = (
+                "7.1"
+                if a["channels"] >= 8
+                else ("5.1" if a["channels"] >= 6 else ("2.0" if a["channels"] == 2 else f"{a['channels']}ch"))
+            )
             br = f" {a['bitrate_kbps']}k" if a.get("bitrate_kbps") else ""
             aud_parts.append(f"{a['codec']}/{ch_lbl}/{a['language']}{br}")
         lines.append(f"<b>🔊 Audio ({len(report['audio'])}):</b> <code>{html_escape(', '.join(aud_parts))}</code>")
@@ -457,7 +476,11 @@ async def build_media_inspection(
     from bot.utils.frame_selection import _EXCLUDED_CHAPTER_RE, extract_video_chapters
     from bot.utils.video_filters import is_hdr_profile
 
-    prof = profile if isinstance(profile, dict) else await probe_media_profile(filepath)
+    prof = (
+        profile
+        if isinstance(profile, dict)
+        else await probe_media_profile(filepath, raise_on_error=True)
+    )
     disp_name = str(filename or os.path.basename(str(filepath or "")) or "media")
 
     vstreams = prof.get("video_streams") or []
@@ -508,7 +531,8 @@ async def build_media_inspection(
         if chapters is not None
         else (
             list(prof.get("chapters") or [])
-            or (await extract_video_chapters(filepath) if os.path.isfile(str(filepath or "")) else [])
+            if "chapters" in prof
+            else (await extract_video_chapters(filepath) if os.path.isfile(str(filepath or "")) else [])
         )
     )
     op_ed = [

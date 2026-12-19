@@ -38,6 +38,7 @@ def source_job(monkeypatch, tmp_path):
     monkeypatch.setattr(transcode.tg_gate, "get_cached_user", AsyncMock(return_value=None))
     monkeypatch.setattr(transcode.asyncio, "sleep", AsyncMock())
     monkeypatch.setattr(transcode, "save2db", AsyncMock(return_value=True))
+    monkeypatch.setattr(transcode, "save2db_queue_and_batches", AsyncMock(return_value=True))
     monkeypatch.setattr(transcode, "skip", Mock(wraps=transcode.skip))
     monkeypatch.setattr(transcode, "mark_file_as_done", Mock())
     monkeypatch.setattr(transcode, "downloader", Mock())
@@ -90,7 +91,7 @@ async def test_confirmed_missing_media_retires_job(source_job, empty):
 
     assert QID not in _bot.queue
     transcode.skip.assert_called_once_with(QID, force=True)
-    assert transcode.save2db.await_args_list == [call(), call("batches")]
+    assert transcode.save2db_queue_and_batches.await_args_list == [call()]
 
 
 @pytest.mark.asyncio
@@ -195,11 +196,11 @@ async def test_stage3_retirement_preserves_files_until_persisted(monkeypatch, tm
         assert out.is_file()
         assert journal_utils.load_valid_checkpoint(QID)
         saves.append(db)
-        if db == "queue" and failure == "exception":
+        if failure == "exception":
             raise OSError("persist failed")
-        if db == "batches" and failure == "cancel":
+        if failure == "cancel":
             raise asyncio.CancelledError
-        return failure != db
+        return failure is None
 
     async def upload(**kwargs):
         result = UploadResult("telegram", upload_state == "SUCCESS", upload_state)
@@ -208,7 +209,7 @@ async def test_stage3_retirement_preserves_files_until_persisted(monkeypatch, tm
         return UploadStageResult(telegram=result)
 
     monkeypatch.setattr(transcode, "upload_to_all", upload)
-    monkeypatch.setattr(transcode, "save2db", save)
+    monkeypatch.setattr(transcode, "save2db_queue_and_batches", save)
     monkeypatch.setattr(transcode, "record_encode_history", AsyncMock())
     monkeypatch.setattr(transcode, "_update_quiet_dashboard", AsyncMock())
     manager = pipeline.UploadPipelineManager()
@@ -220,7 +221,7 @@ async def test_stage3_retirement_preserves_files_until_persisted(monkeypatch, tm
     else:
         await manager._process_job(ctx)
 
-    assert saves == (["queue"] if failure == "exception" else ["queue", "batches"])
+    assert saves == ["queue"]
     checkpoint = journal_utils.load_valid_checkpoint(QID)
     if failure:
         assert out.is_file() and src.is_file()

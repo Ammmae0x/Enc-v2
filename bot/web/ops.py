@@ -320,12 +320,15 @@ async def preset_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             norm_name = preset_utils.normalize_preset_name(name)
         except ValueError as exc:
             raise APIError(str(exc), 400) from None
-        ok, _elapsed, detail = await preset_utils.validate_ffmpeg_template(command)
+        from bot.workers.encoders.encode import sanitize_ffmpeg_template
+
+        norm_cmd = sanitize_ffmpeg_template(command)
+        ok, _elapsed, detail = await preset_utils.validate_ffmpeg_template(norm_cmd)
         if not ok:
             raise APIError(detail, 400)
         try:
             entry = preset_utils.save_preset(
-                norm_name, command, description=description.strip()
+                norm_name, norm_cmd, description=description.strip()
             )
         except ValueError as exc:
             raise APIError(str(exc), 400) from None
@@ -436,6 +439,8 @@ async def quarantine_action(action: str, data: dict[str, Any]) -> dict[str, Any]
             else ["quarantine", "clear", "all", "confirm"]
         )
         result = await quarantine_utils.command(args)
+        if str(result).startswith("Queue save failed"):
+            raise APIError(result, 503)
         return {"ok": True, "message": result}
 
     if action not in ("replay", "clear"):
@@ -452,6 +457,8 @@ async def quarantine_action(action: str, data: dict[str, Any]) -> dict[str, Any]
         else ["quarantine", "clear", target]
     )
     result = await quarantine_utils.command(args)
+    if str(result).startswith("Queue save failed"):
+        raise APIError(result, 503)
     if target in quarantine_utils.held_rows():
         raise web.HTTPConflict()
     return {"message": result}
@@ -521,13 +528,16 @@ async def ops_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
 
 async def build_gzip_backup() -> tuple[bytes, str]:
     global _last_backup_at
-    payload = await db_utils.export_portable_backup()
+    if maintenance._backup_lock.locked():
+        raise APIError("Backup generation already in progress", 409)
+    async with maintenance._backup_lock:
+        payload = await db_utils.export_portable_backup()
 
-    def _pack(data: dict[str, Any]) -> bytes:
-        raw = backup_utils.serialize_backup_json(data).encode("utf-8")
-        return gzip.compress(raw, compresslevel=5)
+        def _pack(data: dict[str, Any]) -> bytes:
+            raw = backup_utils.serialize_backup_json(data).encode("utf-8")
+            return gzip.compress(raw, compresslevel=5)
 
-    compressed = await asyncio.to_thread(_pack, payload)
-    stamp = datetime.now(UTC)
-    _last_backup_at = stamp.isoformat()
-    return compressed, f"enc-v2-backup-{stamp:%Y%m%d-%H%M%S}.json.gz"
+        compressed = await asyncio.to_thread(_pack, payload)
+        stamp = datetime.now(UTC)
+        _last_backup_at = stamp.isoformat()
+        return compressed, f"enc-v2-backup-{stamp:%Y%m%d-%H%M%S}.json.gz"

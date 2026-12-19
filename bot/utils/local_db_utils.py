@@ -52,6 +52,7 @@ _local_db_file_locks: dict[str, threading.Lock] = {}
 
 
 _state = None
+_sqlite_closed = False
 
 
 def snapshot_paths():
@@ -68,7 +69,7 @@ def snapshot_paths():
 
 
 def init_local_db(path=None):
-    global _state
+    global _state, _sqlite_closed
     with _local_db_lock:
         if _state is None:
             target = path or Path(local_qdb).with_name("bot_state.sqlite3")
@@ -78,6 +79,7 @@ def init_local_db(path=None):
                     snapshot_paths()
                     | {"overrides": Path(target).with_name(".overrides.pkl")},
                 )
+                _sqlite_closed = False
             except Exception:
                 LOGS.exception(
                     "Cannot initialize %s. Check disk space and restore damaged state before restarting.",
@@ -89,16 +91,33 @@ def init_local_db(path=None):
 
 @atexit.register
 def close_local_db():
-    global _state
+    global _state, _sqlite_closed
     with _local_db_lock:
         if _state is not None:
             _state.close()
             _state = None
+            _sqlite_closed = True
+
+
+def _get_state_status():
+    with _local_db_lock:
+        return _state, _sqlite_closed
 
 
 def _commit(**stores):
+    state, closed = _get_state_status()
+    if state is None:
+        if closed:
+            LOGS.error(
+                "Refusing to commit %s after local SQLite DB was closed.", list(stores)
+            )
+        return False
     try:
-        _state.write(**stores)
+        with _local_db_lock:
+            cur = _state
+            if cur is None:
+                return False
+            cur.write(**stores)
         return True
     except Exception:
         LOGS.exception(
@@ -160,9 +179,15 @@ def is_deleted_override_sentinel(value) -> bool:
 
 def is_local_thumb_deleted(path: str | None = None) -> bool:
     """Return True when local persistence recorded an explicit thumbnail deletion sentinel."""
-    if _state is not None and path is None:
-        value = _state.read("thumb", False)
-        return value is None or is_deleted_override_sentinel(value)
+    if path is None:
+        with _local_db_lock:
+            cur = _state
+            closed = _sqlite_closed
+            if cur is not None:
+                value = cur.read("thumb", False)
+                return value is None or is_deleted_override_sentinel(value)
+        if closed:
+            return False
     target = local_tdb if path is None else path
     if not target or not file_exists(target):
         return False
@@ -177,8 +202,12 @@ def is_local_thumb_deleted(path: str | None = None) -> bool:
 
 def clear_local_thumb_deleted(path: str | None = None) -> bool:
     """Remove local thumbnail deletion sentinel marker when a custom thumbnail is saved/restored."""
-    if _state is not None and path is None:
-        return _commit(thumb=False)
+    if path is None:
+        cur, closed = _get_state_status()
+        if cur is not None:
+            return _commit(thumb=False)
+        if closed:
+            return False
     target = local_tdb if path is None else path
     if not target:
         return True
@@ -267,8 +296,14 @@ def _atomic_pickle_dump(obj, filepath) -> bool:
 
 
 def load_local_db():
-    if _state is not None:
-        return _restore_state()
+    cur, closed = _get_state_status()
+    if cur is not None:
+        with _local_db_lock:
+            if _state is not None:
+                return _restore_state()
+    if closed:
+        LOGS.error("[local_db] Refusing legacy .pkl load after SQLite DB was closed.")
+        return
     if file_exists(local_qdb):
         try:
             with open(local_qdb, "rb") as file:
@@ -359,7 +394,8 @@ def load_local_db():
 
 
 def save2db_lcl(db=None, data=None, meta_data=None) -> bool:
-    if _state is not None:
+    cur, closed = _get_state_status()
+    if cur is not None:
         if db == "batches":
             return _commit(batches=data if data is not None else _bot.batch_queue)
         if db == "queue_meta":
@@ -371,6 +407,9 @@ def save2db_lcl(db=None, data=None, meta_data=None) -> bool:
         if db is None:
             stores["batches"] = _bot.batch_queue
         return _commit(**stores)
+    if closed:
+        LOGS.error("[local_db] Refusing legacy .pkl write after SQLite DB was closed (%s).", db or "queue")
+        return False
     writes = []
     if db is None:
         writes.append(_atomic_pickle_dump(dict(_bot.queue), local_qdb))
@@ -414,8 +453,12 @@ def save_queue_and_batches_lcl(
     q_data = queue_snap if queue_snap is not None else _bot.queue
     qm_data = meta_snap if meta_snap is not None else _bot.queue_meta
     b_data = batches_snap if batches_snap is not None else _bot.batch_queue
-    if _state is not None:
+    cur, closed = _get_state_status()
+    if cur is not None:
         return _commit(queue=q_data, queue_meta=qm_data, batches=b_data)
+    if closed:
+        LOGS.error("[local_db] Refusing legacy .pkl write after SQLite DB was closed (queue+batches).")
+        return False
     writes = [
         _atomic_pickle_dump(dict(q_data), local_qdb),
         _atomic_pickle_dump(dict(b_data), local_qdb2),
@@ -429,7 +472,8 @@ def save_queue_and_batches_lcl(
 
 
 def save2db_lcl2(db, data=None) -> bool:
-    if _state is not None:
+    cur, closed = _get_state_status()
+    if cur is not None:
         if db is None:
             return _commit(
                 users=list_to_str(data if data is not None else _bot.temp_users)
@@ -451,12 +495,26 @@ def save2db_lcl2(db, data=None) -> bool:
                 else False
             )
         if db in ("ffmpeg", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
-            with _state.lock:
-                return _commit(
-                    overrides=_state.read("overrides", {})
-                    | {db: data if data is not None else DELETED_OVERRIDE_SENTINEL}
-                )
+            with _local_db_lock:
+                state = _state
+                if state is None:
+                    return False
+                try:
+                    with state.lock:
+                        state.write(
+                            overrides=state.read("overrides", {})
+                            | {db: data if data is not None else DELETED_OVERRIDE_SENTINEL}
+                        )
+                    return True
+                except Exception:
+                    LOGS.exception("Cannot commit override %s.", db)
+                    return False
+        if db in OVERRIDE_STORES and (data is None or is_deleted_override_sentinel(data)):
+            return _commit(**{db: dict(DELETED_OVERRIDE_SENTINEL)}) if db in ("cus_rename", "thumb") else True
         return True
+    if closed:
+        LOGS.error("[local_db] Refusing legacy .pkl write after SQLite DB was closed (%s).", db or "t_users")
+        return False
     ok = True
     if db is None:
         users = data if data is not None else list(_bot.temp_users)

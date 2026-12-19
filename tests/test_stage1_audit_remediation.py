@@ -418,7 +418,8 @@ async def test_t6_on_termination_fast_budget_flushes_db_and_stops_loop():
             patch.object(after_mod.tele, "send_message", side_effect=slow_send),
             patch.object(after_mod.pyro, "stop", AsyncMock()),
             patch.object(after_mod.tele, "disconnect", AsyncMock()),
-            patch("bot.utils.db_utils.save2db", m_save2db),
+            patch("bot.utils.db_utils.save2db_queue_and_batches", m_save2db),
+            patch("bot.utils.db_utils.save2db2", AsyncMock(return_value=True)),
             patch("bot.workers.handlers.settings.save_settings_store", m_save_settings),
             patch.object(loop, "call_soon", side_effect=spy_call_soon),
         ):
@@ -426,7 +427,7 @@ async def test_t6_on_termination_fast_budget_flushes_db_and_stops_loop():
         elapsed = time.monotonic() - t0
         assert elapsed < 4.5, f"on_termination took too long: {elapsed:.2f}s"
         assert _bot.shutting_down is True
-        assert m_save2db.await_count == 2
+        assert m_save2db.await_count == 1
         m_save_settings.assert_called_once()
         m_loop_stop.assert_called_once()
     finally:
@@ -773,8 +774,12 @@ async def test_t13_validator_and_history_analytics_edge_cases(tmp_path):
         return 0, "", ""
 
     with patch.object(sample_utils, "run_subprocess_exec", side_effect=fake_run):
-        ok, _elapsed, _detail = await preset_utils.validate_ffmpeg_template(
+        ok_wrap, _e_wrap, d_wrap = await preset_utils.validate_ffmpeg_template(
             'nice -n 10 ffmpeg -i {} -c:v libx265 -disposition:a auto -metadata title="This Episode" {}'
+        )
+        assert ok_wrap is False and "first token" in d_wrap.lower()
+        ok, _elapsed, _detail = await preset_utils.validate_ffmpeg_template(
+            'ffmpeg -i {} -c:v libx265 -disposition:a auto -metadata title="This Episode" {}'
         )
     assert ok is True
     assert len(seen) == 2

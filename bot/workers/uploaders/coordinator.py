@@ -34,8 +34,21 @@ from bot.workers.uploaders.upload import Uploader as TelegramUploader
 _SPLIT_UPLOAD_STATES: dict[tuple[str, str, str], dict[str, Any]] = {}
 
 
-def _split_state_key(_id: str, filepath: str, chat_id: Any) -> tuple[str, str, str]:
-    return (str(_id), os.path.abspath(filepath), str(chat_id))
+def _split_state_key(
+    _id: str,
+    filepath: str,
+    chat_id: Any,
+    file_fp: tuple[int, int | None] | None = None,
+) -> tuple[str, str, str]:
+    abs_p = os.path.abspath(filepath)
+    if file_fp is None and filepath and os.path.isfile(filepath):
+        try:
+            _st = os.stat(filepath)
+            file_fp = (_st.st_size, _st.st_mtime_ns)
+        except OSError:
+            file_fp = None
+    fp_tok = f"{file_fp[0]}:{file_fp[1]}" if file_fp is not None else str(_id)
+    return (abs_p, str(chat_id), fp_tok)
 
 
 async def cleanup_split_upload_state(
@@ -44,13 +57,23 @@ async def cleanup_split_upload_state(
     chat_id: Any = None,
 ) -> None:
     """Remove preserved split-upload temp directory and cached part state after completion, cancel, or exhaustion."""
-    if not _id:
+    if not _id and not filepath:
         return
     if filepath:
-        target_key = _split_state_key(_id, filepath, chat_id)
-        keys = [target_key] if target_key in _SPLIT_UPLOAD_STATES else []
+        abs_p = os.path.abspath(filepath)
+        chat_s = str(chat_id)
+        keys = [
+            k
+            for k, st in list(_SPLIT_UPLOAD_STATES.items())
+            if (k[0] == abs_p and k[1] == chat_s)
+            or (isinstance(st, dict) and _id and st.get("owner_id") == str(_id))
+        ]
     else:
-        keys = [k for k in list(_SPLIT_UPLOAD_STATES) if k[0] == str(_id)]
+        keys = [
+            k
+            for k, st in list(_SPLIT_UPLOAD_STATES.items())
+            if k[0] == str(_id) or (isinstance(st, dict) and st.get("owner_id") == str(_id))
+        ]
     dirs_to_rm: list[str] = []
     for k in keys:
         st = _SPLIT_UPLOAD_STATES.pop(k, None)
@@ -357,8 +380,9 @@ async def _upload_telegram(
             if split_state is not None:
                 state = split_state
             elif _id:
-                managed_key = _split_state_key(_id, filepath, chat_id)
+                managed_key = _split_state_key(_id, filepath, chat_id, file_fp=file_fp)
                 state = _SPLIT_UPLOAD_STATES.setdefault(managed_key, {})
+                state["owner_id"] = str(_id)
 
             existing_dir = state.get("split_dir") if state is not None else None
             existing_parts = state.get("parts") if state is not None else None

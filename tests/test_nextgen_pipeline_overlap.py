@@ -176,7 +176,7 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
         patch("bot.workers.auto.transcode.encoder", side_effect=_enc_factory),
         patch("bot.workers.auto.transcode.upload_to_all", side_effect=_fake_upload_to_all),
         patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
-        patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+        patch("bot.workers.auto.transcode.save2db_queue_and_batches", AsyncMock(return_value=True)),
         patch("bot.workers.auto.transcode.info", AsyncMock(return_value="http://mi")),
         patch("bot.workers.auto.transcode.forward_", AsyncMock()),
         patch("bot.workers.auto.transcode.record_encode_history", AsyncMock()),
@@ -420,7 +420,7 @@ async def test_upload_job_context_immutability_and_einfo_ejob_isolation(tmp_path
         patch("bot.workers.auto.transcode.record_encode_history", side_effect=_fake_history),
         patch("bot.workers.auto.transcode.forward_", AsyncMock()),
         patch("bot.workers.auto.transcode.info", AsyncMock(return_value="http://mi")),
-        patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+        patch("bot.workers.auto.transcode.save2db_queue_and_batches", AsyncMock(return_value=True)),
         patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
         patch("bot.workers.auto.transcode.tg_gate.safe_edit_message", AsyncMock()),
         patch("bot.workers.auto.transcode.tg_gate.execute", AsyncMock()),
@@ -515,7 +515,7 @@ async def test_cancel_and_skip_isolate_stage2_from_stage3_and_upload_cancel_butt
         patch("bot.workers.auto.transcode.record_encode_history", AsyncMock()),
         patch("bot.workers.auto.transcode.forward_", AsyncMock()),
         patch("bot.workers.auto.transcode.info", AsyncMock(return_value=None)),
-        patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+        patch("bot.workers.auto.transcode.save2db_queue_and_batches", AsyncMock(return_value=True)),
         patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
         patch("bot.workers.auto.transcode.tg_gate.safe_edit_message", AsyncMock()),
         patch("bot.workers.auto.transcode.tg_gate.execute", AsyncMock()),
@@ -645,7 +645,8 @@ async def test_sigterm_on_termination_preserves_stage3_encoded_checkpoint_and_fa
             patch.object(after_mod.tele, "send_message", AsyncMock()),
             patch.object(after_mod.pyro, "stop", AsyncMock()),
             patch.object(after_mod.tele, "disconnect", AsyncMock()),
-            patch("bot.utils.db_utils.save2db", m_save2db),
+            patch("bot.utils.db_utils.save2db_queue_and_batches", m_save2db),
+            patch("bot.utils.db_utils.save2db2", AsyncMock(return_value=True)),
             patch("bot.workers.handlers.settings.save_settings_store", m_save_settings),
         ):
             await upload_pipeline.enqueue(ctx1)
@@ -657,7 +658,7 @@ async def test_sigterm_on_termination_preserves_stage3_encoded_checkpoint_and_fa
 
         assert elapsed < 4.5, f"on_termination exceeded budget: {elapsed:.2f}s"
         assert _bot.shutting_down is True
-        assert m_save2db.await_count == 2
+        assert m_save2db.await_count == 1
         m_save_settings.assert_called_once()
 
         # Unfinished Stage 3 job MUST remain in _bot.queue with files & valid ENCODED checkpoint intact!
@@ -714,7 +715,7 @@ async def test_retryable_vs_permanent_stage3_upload_failure(tmp_path, monkeypatc
     with (
         patch("bot.workers.auto.transcode.upload_to_all", AsyncMock(return_value=retry_res)),
         patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
-        patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+        patch("bot.workers.auto.transcode.save2db_queue_and_batches", AsyncMock(return_value=True)),
         patch("bot.workers.auto.transcode._update_quiet_dashboard", AsyncMock()),
     ):
         await upload_pipeline.enqueue(ctx_retry)
@@ -735,7 +736,7 @@ async def test_retryable_vs_permanent_stage3_upload_failure(tmp_path, monkeypatc
     with (
         patch("bot.workers.auto.transcode.upload_to_all", AsyncMock(return_value=perm_res)),
         patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
-        patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+        patch("bot.workers.auto.transcode.save2db_queue_and_batches", AsyncMock(return_value=True)),
         patch("bot.workers.auto.transcode._update_quiet_dashboard", AsyncMock()),
     ):
         await upload_pipeline.enqueue(ctx_retry)
@@ -818,7 +819,7 @@ async def test_pipeline_overlap_false_preserves_exact_legacy_serial_flow(tmp_pat
         patch("bot.workers.auto.transcode.encoder", return_value=enc_mock),
         patch("bot.workers.auto.transcode.upload_to_all", side_effect=_serial_upload),
         patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
-        patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+        patch("bot.workers.auto.transcode.save2db_queue_and_batches", AsyncMock(return_value=True)),
         patch("bot.workers.auto.transcode.info", AsyncMock(return_value="http://mi")),
         patch("bot.workers.auto.transcode.forward_", AsyncMock()),
         patch("bot.workers.auto.transcode.record_encode_history", AsyncMock()),
@@ -1051,7 +1052,7 @@ async def test_low_disk_guard_end_to_end_in_thing_waits_for_stage3_idle(tmp_path
         patch("bot.workers.auto.transcode.encoder", return_value=enc_mock),
         patch("bot.workers.auto.transcode.upload_to_all", side_effect=_stage3_upload),
         patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
-        patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+        patch("bot.workers.auto.transcode.save2db_queue_and_batches", AsyncMock(return_value=True)),
         patch("bot.workers.auto.transcode.info", AsyncMock(return_value="http://mi")),
         patch("bot.workers.auto.transcode.forward_", AsyncMock()),
         patch("bot.workers.auto.transcode.record_encode_history", AsyncMock()),
@@ -1149,7 +1150,7 @@ async def test_multipass_pass1_stays_serial_when_overlap_enabled(tmp_path, monke
         patch("bot.workers.auto.transcode.encoder", return_value=enc_mock),
         patch("bot.workers.auto.transcode.upload_to_all", AsyncMock(return_value=up_res)),
         patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
-        patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+        patch("bot.workers.auto.transcode.save2db_queue_and_batches", AsyncMock(return_value=True)),
         patch("bot.workers.auto.transcode.info", AsyncMock(return_value="http://mi")),
         patch("bot.workers.auto.transcode.forward_", AsyncMock()),
         patch("bot.workers.auto.transcode.record_encode_history", AsyncMock()),
@@ -1214,7 +1215,7 @@ async def test_stage3_cancelled_result_cleans_up_and_sigterm_preserves_both_acti
     with (
         patch("bot.workers.auto.transcode.upload_to_all", AsyncMock(return_value=cancel_res)),
         patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
-        patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+        patch("bot.workers.auto.transcode.save2db_queue_and_batches", AsyncMock(return_value=True)),
         patch("bot.workers.auto.transcode._update_quiet_dashboard", AsyncMock()),
     ):
         await upload_pipeline.enqueue(ctx_c)
@@ -1392,7 +1393,7 @@ async def test_same_filename_dl_and_out_path_collision_waits_for_stage3_idle(tmp
         patch("bot.workers.auto.transcode.encoder", return_value=enc_mock),
         patch("bot.workers.auto.transcode.upload_to_all", side_effect=_stage3_upload),
         patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
-        patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+        patch("bot.workers.auto.transcode.save2db_queue_and_batches", AsyncMock(return_value=True)),
         patch("bot.workers.auto.transcode.info", AsyncMock(return_value="http://mi")),
         patch("bot.workers.auto.transcode.forward_", AsyncMock()),
         patch("bot.workers.auto.transcode.record_encode_history", AsyncMock()),
@@ -1492,7 +1493,7 @@ async def test_sigterm_race_before_and_during_enqueue_preserves_out_and_cleans_t
         patch("bot.workers.auto.transcode.custcap", side_effect=_custcap_triggers_shutdown),
         patch("bot.workers.auto.transcode.encoder", return_value=enc_mock),
         patch("bot.workers.auto.transcode.edit_message", AsyncMock()),
-        patch("bot.workers.auto.transcode.save2db", AsyncMock()),
+        patch("bot.workers.auto.transcode.save2db_queue_and_batches", AsyncMock(return_value=True)),
     ]
 
     with contextlib.ExitStack() as stack:

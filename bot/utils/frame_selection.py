@@ -13,7 +13,7 @@ from PIL import Image, ImageStat
 from bot.config import _bot
 
 _EXCLUDED_CHAPTER_RE = re.compile(
-    r"\b(op|opening|ed|ending|intro|outro|credits|preview|next\s+episode|recap|sponsor)\b",
+    r"\b(op\d*|opening|ed\d*|ending|ncop\d*|nced\d*|intro|outro|credits|preview|next\s+episode|recap|sponsor)\b",
     re.IGNORECASE,
 )
 

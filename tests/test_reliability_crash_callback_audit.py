@@ -203,7 +203,7 @@ async def test_r1_04_pipeline_cancel_after_persist_does_not_preserve_checkpoint(
             patch.object(tc_mod, "upload_to_all", side_effect=_upload_all),
             patch("bot.utils.media_profile.probe_media_profile", AsyncMock(return_value={})),
             patch.object(tc_mod, "record_encode_history"),
-            patch.object(tc_mod, "save2db", save),
+            patch.object(tc_mod, "save2db_queue_and_batches", save),
             patch.object(mgr, "_maybe_send_quiet_followups", AsyncMock(side_effect=asyncio.CancelledError())),
             patch.object(tc_mod, "mark_file_as_done"),
             patch("bot.utils.journal_utils.clear_checkpoint") as m_clr,
@@ -216,7 +216,7 @@ async def test_r1_04_pipeline_cancel_after_persist_does_not_preserve_checkpoint(
 
         # Once both stores are committed, cancelling follow-ups can release the artifacts.
         assert qid not in _bot.queue
-        assert [entry.args for entry in save.await_args_list] == [(), ("batches",)]
+        assert [entry.args for entry in save.await_args_list] == [()]
         m_preserve.assert_not_called()
         m_clr.assert_called_with(qid)
         m_clean_src.assert_awaited_once()

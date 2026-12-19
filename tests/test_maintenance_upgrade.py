@@ -217,8 +217,14 @@ def test_cleanup_protects_parents(tmp_path, monkeypatch):
     assert child.exists() and (root / "link").is_symlink()
 
 
-async def test_streaming_atomic_replace_and_limits(tmp_path, aiohttp_server):
+async def test_streaming_atomic_replace_and_limits(tmp_path, aiohttp_server, monkeypatch):
     from aiohttp import web
+    from bot.web import intake
+
+    async def _allow_local(url, **_kw):
+        return str(url)
+
+    monkeypatch.setattr(intake, "resolve_and_validate_public_http_url", _allow_local)
 
     async def response(request):
         return web.Response(body=b"new-data")

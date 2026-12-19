@@ -36,6 +36,49 @@ def _read_first_line(path: str) -> str | None:
         return None
 
 
+def _read_cgroup_stat_value(path: str, key: str) -> int:
+    try:
+        if not os.path.isfile(path):
+            return 0
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) >= 2 and parts[0] == key:
+                    return max(0, int(parts[1]))
+    except (OSError, ValueError, TypeError):
+        pass
+    return 0
+
+
+def _resolve_self_cgroup_dirs(default_v2: str, default_v1: str) -> tuple[str, str]:
+    """Resolve the container's own cgroup v2/v1 directory from `/proc/self/cgroup` when available."""
+    v2_dir = default_v2
+    v1_dir = default_v1
+    if default_v2 == "/sys/fs/cgroup" or default_v1 == "/sys/fs/cgroup/memory":
+        try:
+            if os.path.isfile("/proc/self/cgroup"):
+                with open("/proc/self/cgroup", "r", encoding="utf-8") as fh:
+                    for line in fh:
+                        parts = line.strip().split(":", 2)
+                        if len(parts) != 3:
+                            continue
+                        _hier, controllers, rel_path = parts
+                        rel = rel_path.lstrip("/")
+                        if not rel:
+                            continue
+                        if not controllers and default_v2 == "/sys/fs/cgroup":
+                            cand = os.path.join("/sys/fs/cgroup", rel)
+                            if os.path.isfile(os.path.join(cand, "memory.current")):
+                                v2_dir = cand
+                        elif "memory" in controllers.split(",") and default_v1 == "/sys/fs/cgroup/memory":
+                            cand = os.path.join("/sys/fs/cgroup/memory", rel)
+                            if os.path.isfile(os.path.join(cand, "memory.usage_in_bytes")):
+                                v1_dir = cand
+        except OSError:
+            pass
+    return v2_dir, v1_dir
+
+
 def read_container_memory(
     *,
     cgroup_v2_dir: str = "/sys/fs/cgroup",
@@ -47,12 +90,18 @@ def read_container_memory(
     host_used = max(0, int(getattr(vm, "used", 0) or 0))
     host_avail = max(0, int(getattr(vm, "available", max(0, host_total - host_used)) or 0))
 
-    # 1. cgroup v2: memory.current & memory.max
+    cgroup_v2_dir, cgroup_v1_dir = _resolve_self_cgroup_dirs(cgroup_v2_dir, cgroup_v1_dir)
+
+    # 1. cgroup v2: memory.current - inactive_file (reclaimable page cache) & memory.max
     v2_cur_raw = _read_first_line(os.path.join(cgroup_v2_dir, "memory.current"))
     v2_max_raw = _read_first_line(os.path.join(cgroup_v2_dir, "memory.max"))
     if v2_cur_raw is not None and v2_max_raw is not None:
         try:
-            used_b = max(0, int(v2_cur_raw))
+            raw_used_b = max(0, int(v2_cur_raw))
+            inactive_file = _read_cgroup_stat_value(
+                os.path.join(cgroup_v2_dir, "memory.stat"), "inactive_file"
+            )
+            used_b = max(0, raw_used_b - inactive_file)
             if v2_max_raw.lower() == "max":
                 limit_b = host_total
             else:
@@ -71,12 +120,16 @@ def read_container_memory(
         except (ValueError, TypeError):
             pass
 
-    # 2. cgroup v1: memory.usage_in_bytes & memory.limit_in_bytes
+    # 2. cgroup v1: memory.usage_in_bytes - total_inactive_file & memory.limit_in_bytes
     v1_cur_raw = _read_first_line(os.path.join(cgroup_v1_dir, "memory.usage_in_bytes"))
     v1_max_raw = _read_first_line(os.path.join(cgroup_v1_dir, "memory.limit_in_bytes"))
     if v1_cur_raw is not None and v1_max_raw is not None:
         try:
-            used_b = max(0, int(v1_cur_raw))
+            raw_used_b = max(0, int(v1_cur_raw))
+            inactive_file = _read_cgroup_stat_value(
+                os.path.join(cgroup_v1_dir, "memory.stat"), "total_inactive_file"
+            )
+            used_b = max(0, raw_used_b - inactive_file)
             parsed_lim = int(v1_max_raw)
             limit_b = parsed_lim if (0 < parsed_lim < _UNLIMITED_MEM_THRESHOLD) else host_total
             limit_b = max(1, min(limit_b, host_total) if limit_b >= host_total else limit_b)

@@ -346,14 +346,17 @@ def build_metrics_argv(
         src_meta=src_meta,
         enc_meta=enc_meta,
     )
+    from .os_utils import _helper_ffmpeg_threads
+
+    ht = str(_helper_ffmpeg_threads())
     argv: list[str] = ["ffmpeg", "-hide_banner", "-nostats"]
     if is_http_url(enc_path):
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
-    argv.extend(["-ss", f"{max(0.0, float(start_s)):.3f}", "-t", f"{float(clip_s):.3f}", "-i", str(enc_path)])
+    argv.extend(["-threads", ht, "-ss", f"{max(0.0, float(start_s)):.3f}", "-t", f"{float(clip_s):.3f}", "-i", str(enc_path)])
     if is_http_url(src_path):
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
-    argv.extend(["-ss", f"{max(0.0, float(start_s)):.3f}", "-t", f"{float(clip_s):.3f}", "-i", str(src_path)])
-    argv.extend(["-an", "-sn", "-dn", "-filter_complex", fc, "-map", "[out_ssim]", "-f", "null", "-"])
+    argv.extend(["-threads", ht, "-ss", f"{max(0.0, float(start_s)):.3f}", "-t", f"{float(clip_s):.3f}", "-i", str(src_path)])
+    argv.extend(["-filter_complex_threads", ht, "-an", "-sn", "-dn", "-filter_complex", fc, "-map", "[out_ssim]", "-f", "null", "-"])
     return argv
 
 

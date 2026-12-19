@@ -23,6 +23,8 @@ from bot.utils.queue_utils import bump_queue_version, get_protected_qids
 from .ops import APIError
 
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_NAT64_NET = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL_NET = ipaddress.ip_network("64:ff9b:1::/48")
 _BLOCKED_HOSTS = frozenset(
     {
         "localhost",
@@ -49,12 +51,17 @@ _rss_check_task: asyncio.Task[Any] | None = None
 
 
 def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if (
-        isinstance(ip_obj, ipaddress.IPv6Address)
-        and ip_obj.ipv4_mapped is not None
-        and _is_forbidden_ip(ip_obj.ipv4_mapped)
-    ):
-        return True
+    if isinstance(ip_obj, ipaddress.IPv6Address):
+        if ip_obj.ipv4_mapped is not None and _is_forbidden_ip(ip_obj.ipv4_mapped):
+            return True
+        if ip_obj.sixtofour is not None and _is_forbidden_ip(ip_obj.sixtofour):
+            return True
+        if ip_obj.teredo is not None:
+            server_ip, client_ip = ip_obj.teredo
+            if _is_forbidden_ip(server_ip) or _is_forbidden_ip(client_ip):
+                return True
+        if ip_obj in _NAT64_NET or ip_obj in _NAT64_LOCAL_NET:
+            return True
     if (
         ip_obj.is_private
         or ip_obj.is_loopback
@@ -76,6 +83,8 @@ def validate_public_http_url(raw_url: Any) -> str:
         raise APIError("A valid HTTP/HTTPS URL is required", 400)
     if any(ch.isspace() or ord(ch) < 32 for ch in url):
         raise APIError("URL must not contain whitespace or control characters", 400)
+    if "\\" in url:
+        raise APIError("URL must not contain backslashes", 400)
 
     try:
         parsed = urlsplit(url)
@@ -86,10 +95,14 @@ def validate_public_http_url(raw_url: Any) -> str:
     scheme = (parsed.scheme or "").lower()
     if scheme not in ("http", "https"):
         raise APIError("Only http:// and https:// URLs are allowed", 400)
+    if parsed.username is not None or parsed.password is not None or "@" in (parsed.netloc or ""):
+        raise APIError("URLs with embedded credentials are not allowed", 400)
 
     raw_host = parsed.hostname
     if not raw_host:
         raise APIError("URL must include a hostname", 400)
+    if any(ord(ch) > 127 for ch in raw_host):
+        raise APIError("Non-ASCII hostnames are not allowed", 400)
     host = raw_host.strip().lower().rstrip(".")
     if not host:
         raise APIError("URL must include a hostname", 400)
@@ -123,6 +136,70 @@ def validate_public_http_url(raw_url: Any) -> str:
         raise APIError("URL hostname must be a public domain or public IP", 400)
 
     return url
+
+
+async def resolve_and_validate_public_http_url(
+    raw_url: Any,
+    *,
+    fail_closed_on_dns_error: bool = False,
+) -> str:
+    """Validate URL syntax and resolve A/AAAA records off the blocking path to block SSRF rebinding."""
+    url = validate_public_http_url(raw_url)
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    try:
+        ipaddress.ip_address(host)
+        return url
+    except ValueError:
+        pass
+    try:
+        socket.inet_aton(host)
+        return url
+    except OSError:
+        pass
+
+    port = parsed.port or (443 if (parsed.scheme or "").lower() == "https" else 80)
+    try:
+        infos = await asyncio.wait_for(
+            asyncio.get_running_loop().getaddrinfo(
+                host, port, type=socket.SOCK_STREAM
+            ),
+            timeout=3.0,
+        )
+    except (OSError, TimeoutError) as exc:
+        if fail_closed_on_dns_error:
+            raise APIError(f"Hostname resolution failed: {host}", 400) from exc
+        return url
+
+    if fail_closed_on_dns_error and not infos:
+        raise APIError(f"Hostname resolved to no addresses: {host}", 400)
+
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        addr_str = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            ip_obj = ipaddress.ip_address(addr_str)
+        except ValueError:
+            if fail_closed_on_dns_error:
+                raise APIError("Hostname resolved to an invalid IP address", 400) from None
+            continue
+        if _is_forbidden_ip(ip_obj):
+            raise APIError("Hostname resolves to a private, loopback, or link-local IP address", 400)
+    return url
+
+
+def _resume_rss_scheduler() -> None:
+    rss_chat = str(getattr(conf, "RSS_CHAT", "") or "").strip()
+    if not rss_chat or rss_chat == "0":
+        return
+    sched = rss_utils.scheduler
+    if sched.state == 2:
+        sched.resume()
+    elif not sched.running:
+        rss_utils.schedule_rss()
+        sched.start()
 
 
 def _primary_owner_id() -> int:
@@ -181,29 +258,42 @@ def _rollback_enqueued_job_locked(qid: tuple[int, str]) -> None:
         bump_queue_version()
 
 
+async def _persist_rss_locked_or_rollback(
+    rss_snapshot_copy: dict[str, Any],
+    *,
+    title: str,
+    previous: dict[str, Any] | None,
+) -> None:
+    def _restore() -> None:
+        if previous is None:
+            _bot.rss_dict.pop(title, None)
+        else:
+            _bot.rss_dict[title] = previous
+
+    try:
+        res = await db_utils.save2db2(rss_snapshot_copy, "rss")
+    except asyncio.CancelledError:
+        _restore()
+        raise
+    except Exception as exc:
+        _restore()
+        raise web.HTTPServiceUnavailable() from exc
+
+    if res is False:
+        _restore()
+        raise web.HTTPServiceUnavailable()
+
+
 async def _persist_rss_or_rollback(
     rss_snapshot_copy: dict[str, Any],
     *,
     title: str,
     previous: dict[str, Any] | None,
 ) -> None:
-    try:
-        res = await db_utils.save2db2(rss_snapshot_copy, "rss")
-    except Exception as exc:
-        async with rss_dict_lock:
-            if previous is None:
-                _bot.rss_dict.pop(title, None)
-            else:
-                _bot.rss_dict[title] = previous
-        raise web.HTTPServiceUnavailable() from exc
-
-    if res is False:
-        async with rss_dict_lock:
-            if previous is None:
-                _bot.rss_dict.pop(title, None)
-            else:
-                _bot.rss_dict[title] = previous
-        raise web.HTTPServiceUnavailable()
+    async with rss_dict_lock:
+        await _persist_rss_locked_or_rollback(
+            rss_snapshot_copy, title=title, previous=previous
+        )
 
 
 async def enqueue_direct_url(
@@ -213,7 +303,7 @@ async def enqueue_direct_url(
     save_fn,
 ) -> dict[str, Any]:
     """Validate and enqueue a direct HTTP(S) media URL into `_bot.queue` and `_bot.queue_meta`."""
-    clean_url = validate_public_http_url(data.get("url"))
+    clean_url = await resolve_and_validate_public_http_url(data.get("url"))
 
     raw_preset = data.get("preset")
     if raw_preset is not None and not isinstance(raw_preset, str):
@@ -267,6 +357,9 @@ async def enqueue_direct_url(
 
         try:
             saved = await save_fn()
+        except asyncio.CancelledError:
+            _rollback_enqueued_job_locked(qid)
+            raise
         except Exception as exc:
             _rollback_enqueued_job_locked(qid)
             raise web.HTTPServiceUnavailable() from exc
@@ -369,7 +462,7 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
         if len(title) > 80 or any(ord(ch) < 32 for ch in title):
             raise APIError("Feed title must be 1-80 printable characters", 400)
 
-        clean_url = validate_public_http_url(data.get("url") or data.get("link"))
+        clean_url = await resolve_and_validate_public_http_url(data.get("url") or data.get("link"))
 
         raw_cmd = data.get("command")
         if raw_cmd is None or (isinstance(raw_cmd, str) and not raw_cmd.strip()):
@@ -393,7 +486,7 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             low = wanted_pre.lower()
             if low not in available:
                 raise APIError(f"Unknown preset {wanted_pre!r}", 400)
-            if "-pre" not in cmd.split():
+            if _extract_command_preset(cmd) is None:
                 cmd = f"{cmd} -pre {low}"
 
         inf_lists = _parse_filter_expr(data.get("inf"))
@@ -415,6 +508,8 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             "inf": inf_lists,
             "exf": exf_lists,
             "paused": paused,
+            "init_cursor_only": True,
+            "allow_rss_spam": False,
         }
 
         async with rss_dict_lock:
@@ -422,8 +517,11 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
                 raise APIError(f"RSS feed {title!r} already exists", 409)
             _bot.rss_dict[title] = entry
             rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
-
-        await _persist_rss_or_rollback(rss_snapshot_copy, title=title, previous=None)
+            await _persist_rss_locked_or_rollback(
+                rss_snapshot_copy, title=title, previous=None
+            )
+        if not paused:
+            _resume_rss_scheduler()
         return {"ok": True, "title": title, "feed": _serialize_rss_feed(title, entry)}
 
     if action == "delete":
@@ -439,9 +537,9 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             prev_entry = copy.deepcopy(_bot.rss_dict[title])
             _bot.rss_dict.pop(title, None)
             rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
-        await _persist_rss_or_rollback(
-            rss_snapshot_copy, title=title, previous=prev_entry
-        )
+            await _persist_rss_locked_or_rollback(
+                rss_snapshot_copy, title=title, previous=prev_entry
+            )
         return {"ok": True, "title": title}
 
     if action == "toggle":
@@ -464,9 +562,11 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             )
             feed["paused"] = new_paused
             rss_snapshot_copy = copy.deepcopy(_bot.rss_dict)
-        await _persist_rss_or_rollback(
-            rss_snapshot_copy, title=title, previous=prev_entry
-        )
+            await _persist_rss_locked_or_rollback(
+                rss_snapshot_copy, title=title, previous=prev_entry
+            )
+        if not new_paused:
+            _resume_rss_scheduler()
         return {"ok": True, "title": title, "paused": new_paused}
 
     if action == "check":

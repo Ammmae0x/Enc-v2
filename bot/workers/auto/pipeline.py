@@ -245,6 +245,9 @@ class UploadJobContext:
     cancel_token: str | None = None
 
     variant_fp: str | None = None
+    video_cover_override: str | None = None
+    visual_restore_note: str | None = None
+    quality_below_threshold: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "meta", _freeze_mapping(self.meta) or MappingProxyType({}))
@@ -766,8 +769,7 @@ class UploadPipelineManager:
                 _tc.skip(ctx.queue_id, force=True, touch_ejob=False)
             _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
             try:
-                queue_saved = await _tc.save2db()
-                batches_saved = await _tc.save2db("batches")
+                both_saved = await _tc.save2db_queue_and_batches()
             except Exception:
                 LOGS.critical(
                     "[pipeline] Queue retirement failed for %s. Retaining checkpoint and artifacts.",
@@ -775,7 +777,7 @@ class UploadPipelineManager:
                     exc_info=True,
                 )
                 return False
-            if queue_saved is False or batches_saved is False:
+            if both_saved is False:
                 LOGS.critical(
                     "[pipeline] Queue retirement incomplete for %s. Retaining checkpoint and artifacts.",
                     ctx.queue_id,
@@ -843,6 +845,8 @@ class UploadPipelineManager:
                 up_extra["caption_parse_mode"] = ctx.caption_parse_mode
             if ctx.cancel_token and ctx.cancel_token != ctx.enc_id:
                 up_extra["cancel_token"] = ctx.cancel_token
+            if ctx.video_cover_override and file_exists(ctx.video_cover_override):
+                up_extra["video_cover_override"] = ctx.video_cover_override
 
             upload_stage = await _tc.upload_to_all(
                 filepath=ctx.out,
@@ -987,8 +991,7 @@ class UploadPipelineManager:
                             )
                     except Exception:
                         pass
-                    await _tc.save2db()
-                    await _tc.save2db("batches")
+                    await _tc.save2db_queue_and_batches()
                     return
 
                 from bot.workers.uploaders.coordinator import (
@@ -1434,6 +1437,9 @@ class UploadPipelineManager:
                             post_tasks.append(_fetch_dl_mi())
                         if len(post_tasks) == 1:
                             await post_tasks[0]
+                        elif getattr(conf, "IS_RAILWAY", False):
+                            for _pt in post_tasks:
+                                await _pt
                         else:
                             await asyncio.gather(*post_tasks)
                     finally:
@@ -1625,17 +1631,13 @@ class UploadPipelineManager:
                 if forward_task:
                     await forward_task
                     forward_task = None
-            elif ctx.op:
+            elif ctx.log_channel:
                 try:
-                    await _tc.reply_message(
-                        ctx.op,
+                    await _tc.pyro.send_message(
+                        ctx.log_channel,
                         stats_html,
-                        quote=True,
-                        parse_mode="html",
-                        disable_preview=True,
-                        max_retries=2,
-                        max_wait=5.0,
-                        raise_on_flood=False,
+                        parse_mode=normalize_parse_mode("html", is_pyrogram=True),
+                        disable_web_page_preview=True,
                     )
                 except Exception:
                     pass

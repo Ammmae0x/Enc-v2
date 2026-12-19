@@ -192,65 +192,7 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
             except Exception as exc:
                 LOGS.warning(f"[shutdown] Error stopping {sched_name}: {exc}")
 
-        # Phase 2 (<=2.0s): flush persistent queue, batches, settings store, and pending MongoDB mirrors
-        async def _flush_state() -> bool:
-            global _shutdown_flush_failed
-            import bot.utils.db_utils as _db_utils
-            from bot.workers.handlers.settings import save_settings_store
-
-            failed = False
-            try:
-                save_settings_store()
-            except Exception as exc:
-                LOGS.warning(f"[shutdown] Error saving settings store: {exc}")
-            flush_tasks = [
-                ("queue", _db_utils.save2db("queue")),
-                ("batches", _db_utils.save2db("batches")),
-            ]
-            flush_mirrors = getattr(_db_utils, "flush_mongo_mirrors", None)
-            if callable(flush_mirrors):
-                flush_tasks.append(("mongo_mirrors", flush_mirrors(timeout=1.5)))
-            results = await asyncio.gather(
-                *(coro for _, coro in flush_tasks), return_exceptions=True
-            )
-            for (name, _), res in zip(flush_tasks, results):
-                if isinstance(res, BaseException) or res is False:
-                    failed = True
-                    LOGS.error(
-                        "[shutdown] CRITICAL: failed to flush %s state before exit: %r",
-                        name,
-                        res,
-                    )
-            if failed:
-                _shutdown_flush_failed = True
-                _bot.shutdown_flush_failed = True
-            return not failed
-
-        try:
-            await asyncio.wait_for(_flush_state(), timeout=2.0)
-        except Exception as exc:
-            _shutdown_flush_failed = True
-            _bot.shutdown_flush_failed = True
-            LOGS.error(
-                "[shutdown] CRITICAL: timed out or failed flushing DB state before exit: %r",
-                exc,
-            )
-
-        # Phase 3 (<=1.5s): cancel remaining background tasks
-        try:
-            await cancel_background_tasks(timeout=1.5)
-        except asyncio.CancelledError:
-            pass
-        except Exception as exc:
-            LOGS.warning(f"[shutdown] Error draining background tasks: {exc}")
-    finally:
-        from bot.utils.local_db_utils import close_local_db
-
-        try:
-            await asyncio.to_thread(close_local_db)
-        except (Exception,asyncio.CancelledError) as exc:
-            LOGS.warning("Could not close local state: %s",exc)
-        # Phase 4: send goodbye before stopping the clients and pool.
+        # Phase 2: stop incoming client traffic before draining & final state flush so no handler races close_local_db().
         async def _send_goodbye():
             dead_msg = f"**I'm {enquip2()} {enmoji2()}**"
             if conf.LOG_CHANNEL:
@@ -319,6 +261,81 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
             )
         except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - shutdown must finish
             LOGS.debug("Client shutdown interrupted: %s", exc)
+
+        # Phase 3 (<=1.5s): cancel remaining background tasks before flushing & closing DB
+        try:
+            await cancel_background_tasks(timeout=1.5)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            LOGS.warning(f"[shutdown] Error draining background tasks: {exc}")
+
+        # Phase 4 (<=2.0s): flush all persistent stores atomically before closing SQLite
+        async def _flush_state() -> bool:
+            global _shutdown_flush_failed
+            import bot.utils.db_utils as _db_utils
+            from bot.workers.handlers.settings import save_settings_store
+
+            failed = False
+            try:
+                save_settings_store()
+            except Exception as exc:
+                LOGS.warning(f"[shutdown] Error saving settings store: {exc}")
+            flush_tasks = [
+                ("queue_and_batches", _db_utils.save2db_queue_and_batches()),
+                ("rss", _db_utils.save2db2(_bot.rss_dict, "rss")),
+                ("history", _db_utils.save2db2(_bot.encode_history, "history")),
+                ("temp_users", _db_utils.save2db2(False)),
+            ]
+            if getattr(_bot, "quarantine", None) is not None:
+                try:
+                    from bot.utils import quarantine_utils
+
+                    quarantine_utils.commit(_bot.quarantine, mirror=bool(conf.DATABASE_URL))
+                except Exception as exc:
+                    LOGS.warning(f"[shutdown] Error saving quarantine store: {exc}")
+            if getattr(_bot, "failed_jobs", None) is not None:
+                try:
+                    from bot.workers.auto.transcode import persist_failed_jobs
+
+                    persist_failed_jobs()
+                except Exception as exc:
+                    LOGS.warning(f"[shutdown] Error saving failed_jobs store: {exc}")
+            flush_mirrors = getattr(_db_utils, "flush_mongo_mirrors", None)
+            if callable(flush_mirrors):
+                flush_tasks.append(("mongo_mirrors", flush_mirrors(timeout=1.5)))
+            results = await asyncio.gather(
+                *(coro for _, coro in flush_tasks), return_exceptions=True
+            )
+            for (name, _), res in zip(flush_tasks, results):
+                if isinstance(res, BaseException) or res is False:
+                    failed = True
+                    LOGS.error(
+                        "[shutdown] CRITICAL: failed to flush %s state before exit: %r",
+                        name,
+                        res,
+                    )
+            if failed:
+                _shutdown_flush_failed = True
+                _bot.shutdown_flush_failed = True
+            return not failed
+
+        try:
+            await asyncio.wait_for(_flush_state(), timeout=2.0)
+        except Exception as exc:
+            _shutdown_flush_failed = True
+            _bot.shutdown_flush_failed = True
+            LOGS.error(
+                "[shutdown] CRITICAL: timed out or failed flushing DB state before exit: %r",
+                exc,
+            )
+    finally:
+        from bot.utils.local_db_utils import close_local_db
+
+        try:
+            await asyncio.to_thread(close_local_db)
+        except (Exception, asyncio.CancelledError) as exc:
+            LOGS.warning("Could not close local state: %s", exc)
 
         if exit_process:
             try:

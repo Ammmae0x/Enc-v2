@@ -13,7 +13,42 @@ from bot.utils.os_utils import s_remove
 from bot.utils.video_filters import _split_top_level_commas, inject_vf_filter
 
 _HEIGHT_TOKEN_RE = re.compile(r"^(\d{3,4})p?$", re.IGNORECASE)
-_SCALE_SEG_RE = re.compile(r"^scale(?:=|[:_]|$)", re.IGNORECASE)
+_SCALE_SEG_RE = re.compile(r"^scale(?:=|:|$)", re.IGNORECASE)
+
+
+def _is_resolution_scale_segment(seg: str) -> bool:
+    s = seg.strip()
+    if not _SCALE_SEG_RE.match(s):
+        return False
+    low = s.lower()
+    # Preserve SAR normalization filters like scale=trunc(iw*sar/2)*2:ih
+    if "iw*sar" in low or "ih*sar" in low or "sar*" in low:
+        return False
+    return True
+
+
+def _replace_scale_in_filtergraph(fg_str: str, scale_expr: str) -> tuple[str, bool]:
+    """Replace resolution scale segments inside a `-vf` or `-filter_complex` string."""
+    chains = str(fg_str or "").split(";")
+    replaced = False
+    new_chains: list[str] = []
+    for chain in chains:
+        # Preserve optional leading [pad] labels and trailing [pad] labels
+        m_lead = re.match(r"^((?:\s*\[[^\]]+\]\s*)*)(.*)$", chain)
+        lead_pads, body = m_lead.groups() if m_lead else ("", chain)
+        m_trail = re.match(r"^(.*?)((?:\s*\[[^\]]+\]\s*)*)$", body)
+        core, trail_pads = m_trail.groups() if m_trail else (body, "")
+        parts = _split_top_level_commas(core)
+        new_parts: list[str] = []
+        for seg in parts:
+            if _is_resolution_scale_segment(seg):
+                if not replaced:
+                    new_parts.append(scale_expr)
+                    replaced = True
+            else:
+                new_parts.append(seg)
+        new_chains.append(f"{lead_pads}{','.join(new_parts)}{trail_pads}")
+    return ";".join(new_chains), replaced
 
 
 def parse_ladder_heights(spec: str) -> list[int]:
@@ -89,17 +124,20 @@ def apply_ladder_height_to_cmd(
         return cmd
 
     vf_idx = None
+    fc_idx = None
     for idx, tok in enumerate(tokens):
-        if str(tok).strip().lower() in ("-vf", "-filter:v") and idx + 1 < len(tokens):
+        low = str(tok).strip().lower()
+        if low in ("-vf", "-filter:v") and idx + 1 < len(tokens) and vf_idx is None:
             vf_idx = idx
-            break
+        elif low in ("-filter_complex", "-lavfi") and idx + 1 < len(tokens) and fc_idx is None:
+            fc_idx = idx
 
     if vf_idx is not None:
         parts = _split_top_level_commas(str(tokens[vf_idx + 1]))
         replaced = False
         new_parts: list[str] = []
         for seg in parts:
-            if _SCALE_SEG_RE.match(seg.strip()):
+            if _is_resolution_scale_segment(seg):
                 if not replaced:
                     new_parts.append(scale_expr)
                     replaced = True
@@ -108,6 +146,12 @@ def apply_ladder_height_to_cmd(
         if not replaced:
             new_parts.append(scale_expr)
         tokens[vf_idx + 1] = ",".join(new_parts)
+    elif fc_idx is not None:
+        updated_fc, replaced_fc = _replace_scale_in_filtergraph(str(tokens[fc_idx + 1]), scale_expr)
+        if replaced_fc:
+            tokens[fc_idx + 1] = updated_fc
+        else:
+            tokens[fc_idx + 1] = f"{tokens[fc_idx + 1]},{scale_expr}"
     else:
         tokens = list(inject_vf_filter(tokens, scale_expr, before_scale=False))
 
@@ -133,15 +177,17 @@ async def run_ladder_job(
     base_out: str,
     base_caption: str | None,
     encode_fn: Callable[[Any, str, int], Awaitable[str]],
-    deliver_fn: Callable[[str, str, int], Awaitable[bool]],
+    deliver_fn: Callable[[str, str, int], Awaitable[bool | str]],
     checkpoint_fn: Callable[[list[int], int], Any] | None = None,
     completed_rungs: list[int] | set[int] | None = None,
     parse_mode: Any = None,
+    caption_fn: Callable[[str, int], Awaitable[str]] | None = None,
 ) -> dict[str, Any]:
     """Execute a multi-resolution ladder job sequentially over a single downloaded source.
 
     `encode_fn(rung_cmd, rung_out, height)` must return `"ok"`, `"cancelled"`, `"shutdown"`, or `"failed"`.
-    `deliver_fn(rung_out, rung_caption, height)` must return True on successful upload.
+    `deliver_fn(rung_out, rung_caption, height)` may return `True`, `False`, or a status string
+    (`"ok"`, `"shutdown"`, `"cancelled"`, `"upload_retryable"`, `"upload_failed"`).
     """
     effective_rungs = filter_ladder_rungs(requested_rungs, src_height)
     completed: set[int] = {int(h) for h in (completed_rungs or []) if int(h) > 0}
@@ -155,36 +201,43 @@ async def run_ladder_job(
         rung_cmd = apply_ladder_height_to_cmd(
             base_cmd, rung_h, old_out=base_out, new_out=rung_out
         )
-        outcome = await encode_fn(rung_cmd, rung_out, rung_h)
-        if outcome in ("cancelled", "shutdown"):
-            if outcome == "cancelled":
-                s_remove(rung_out)
-            return {
-                "effective_rungs": effective_rungs,
-                "completed_rungs": sorted(completed),
-                "delivered_rungs": delivered_rungs,
-                "all_done": False,
-                "status": outcome,
-            }
-        if outcome != "ok":
-            s_remove(rung_out)
-            return {
-                "effective_rungs": effective_rungs,
-                "completed_rungs": sorted(completed),
-                "delivered_rungs": delivered_rungs,
-                "all_done": False,
-                "status": "failed",
-                "failed_rung": rung_h,
-            }
-
-        rung_caption = format_ladder_caption(base_caption, rung_h, parse_mode=parse_mode)
         try:
-            ok_del = await deliver_fn(rung_out, rung_caption, rung_h)
+            outcome = await encode_fn(rung_cmd, rung_out, rung_h)
+            if outcome in ("cancelled", "shutdown"):
+                return {
+                    "effective_rungs": effective_rungs,
+                    "completed_rungs": sorted(completed),
+                    "delivered_rungs": delivered_rungs,
+                    "all_done": False,
+                    "status": outcome,
+                }
+            if outcome != "ok":
+                return {
+                    "effective_rungs": effective_rungs,
+                    "completed_rungs": sorted(completed),
+                    "delivered_rungs": delivered_rungs,
+                    "all_done": False,
+                    "status": "failed",
+                    "failed_rung": rung_h,
+                }
+
+            eff_base_cap = await caption_fn(rung_out, rung_h) if caption_fn is not None else base_caption
+            rung_caption = format_ladder_caption(eff_base_cap, rung_h, parse_mode=parse_mode)
+            del_res = await deliver_fn(rung_out, rung_caption, rung_h)
         finally:
             if rung_out and os.path.abspath(rung_out) != os.path.abspath(dl_path):
                 s_remove(rung_out)
 
-        if not ok_del:
+        if del_res in ("shutdown", "cancelled", "upload_retryable"):
+            return {
+                "effective_rungs": effective_rungs,
+                "completed_rungs": sorted(completed),
+                "delivered_rungs": delivered_rungs,
+                "all_done": False,
+                "status": str(del_res),
+                "failed_rung": rung_h,
+            }
+        if not del_res:
             return {
                 "effective_rungs": effective_rungs,
                 "completed_rungs": sorted(completed),

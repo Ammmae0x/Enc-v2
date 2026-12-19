@@ -119,6 +119,30 @@ class _LiveLogRingHandler(logging.Handler):
             pass
 
 
+class _SecretScrubFilter(logging.Filter):
+    """Scrub secrets from root log records before file/stdout handlers emit them."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            rendered = record.getMessage()
+            scrubbed = scrub_log_secrets(rendered)
+            if scrubbed != rendered:
+                record.msg = scrubbed
+                record.args = ()
+        except Exception:
+            pass
+        return True
+
+
+def install_log_scrub_filter() -> None:
+    root_logger = logging.getLogger()
+    for handler in root_logger.handlers:
+        if isinstance(handler, (_ErrorRingHandler, _LiveLogRingHandler)):
+            continue
+        if not any(isinstance(flt, _SecretScrubFilter) for flt in handler.filters):
+            handler.addFilter(_SecretScrubFilter())
+
+
 def _install_error_ring_handler() -> None:
     root_logger = logging.getLogger()
     has_err = any(isinstance(h, _ErrorRingHandler) for h in root_logger.handlers)
@@ -127,6 +151,7 @@ def _install_error_ring_handler() -> None:
         root_logger.addHandler(_ErrorRingHandler())
     if not has_live:
         root_logger.addHandler(_LiveLogRingHandler())
+    install_log_scrub_filter()
 
 
 _install_error_ring_handler()

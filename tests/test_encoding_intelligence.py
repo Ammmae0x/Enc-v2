@@ -209,16 +209,20 @@ def test_classification(profile, name, category):
     profile.update(width=1280, height=720)
     assert content_classifier.classify(name, profile)[0] == category
     a = cmd("-x265-params", "aq-mode=1")
-    assert (
-        vi.transform(
-            a,
-            "test.mp4",
-            profile,
-            options(content_classifier_mode="auto_tune"),
-            {"category": category},
-        )
-        == a
+    res = vi.transform(
+        a,
+        "test.mp4",
+        profile,
+        options(content_classifier_mode="auto_tune"),
+        {"category": category},
     )
+    if category == "general":
+        assert res == a
+    else:
+        db = str(vi.RULES[category][2])
+        if "," not in db:
+            db += "," + db
+        assert res == cmd("-x265-params", f"aq-mode=1:deblock={db}")
 
 
 async def test_probes_and_tuner(monkeypatch):

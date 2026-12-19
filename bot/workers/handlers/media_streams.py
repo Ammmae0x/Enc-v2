@@ -607,9 +607,13 @@ async def hardsub_cmd(event, args, client):
         sub_stage_dir = facade.os.path.join("temp", f"sub_stage_{facade.uuid.uuid4().hex[:10]}")
         facade.os.makedirs(sub_stage_dir, exist_ok=True)
         safe_sub_name = facade.sanitize_filename(rep_doc_name)
-        saved_sub = await facade._download_pyro_doc_to_path(
-            pyro_client, pyro_rep, facade.os.path.join(sub_stage_dir, safe_sub_name)
-        )
+        try:
+            saved_sub = await facade._download_pyro_doc_to_path(
+                pyro_client, pyro_rep, facade.os.path.join(sub_stage_dir, safe_sub_name)
+            )
+        except BaseException:
+            await facade.async_rmtree(sub_stage_dir)
+            raise
         if not saved_sub:
             await facade.async_rmtree(sub_stage_dir)
             return await facade.reply_message(event, "`Failed to download replied subtitle file.`")

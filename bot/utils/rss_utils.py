@@ -25,6 +25,8 @@ async def rss_monitor():
     """
     An asynchronous function to get rss links
     """
+    from bot.web.intake import validate_public_http_url
+
     if not conf.RSS_CHAT or str(conf.RSS_CHAT).strip() == "0":
         log(e="RSS_CHAT not added! Shutting down rss scheduler...")
         scheduler.shutdown(wait=False)
@@ -41,7 +43,8 @@ async def rss_monitor():
             try:
                 if data.get("paused"):
                     continue
-                html = await get_html(data["link"])
+                feed_url = validate_public_http_url(data.get("link"))
+                html = await get_html(feed_url)
                 if not html:
                     all_paused = False
                     continue
@@ -56,6 +59,26 @@ async def rss_monitor():
                 finally:
                     all_paused = False
                 last_title = rss_d.entries[0].get("title", "")
+
+                async def _persist_rss_cursor(cur_link, cur_title):
+                    snap = None
+                    async with rss_dict_lock:
+                        if title in _bot.rss_dict:
+                            _bot.rss_dict[title].update(
+                                {
+                                    "allow_rss_spam": False,
+                                    "init_cursor_only": False,
+                                    "last_feed": cur_link,
+                                    "last_title": cur_title,
+                                }
+                            )
+                            snap = copy.deepcopy(_bot.rss_dict)
+                    if snap is not None:
+                        await save2db2(snap, "rss")
+
+                if data.get("init_cursor_only"):
+                    await _persist_rss_cursor(last_link, last_title)
+                    continue
                 if data.get("last_feed") == last_link or data.get("last_title") == last_title:
                     continue
                 allow_spam = bool(data.get("allow_rss_spam") or not _bot.rss_ran_once)
@@ -82,6 +105,11 @@ async def rss_monitor():
                     if not url:
                         feed_count += 1
                         continue
+                    safe_url = _validate_rss_entry_link(url, validate_public_http_url)
+                    if not safe_url:
+                        log(e=f"Skipped unsafe RSS entry link in feed {title}")
+                        feed_count += 1
+                        continue
                     title_low = str(item_title or "").lower()
                     parse = True
                     for flist in data.get("inf") or []:
@@ -97,27 +125,12 @@ async def rss_monitor():
                         feed_count += 1
                         continue
                     cmd = data["command"].split(maxsplit=1)
-                    cmd.insert(1, str(url))
+                    cmd.insert(1, safe_url)
                     feed_msg = " ".join(cmd)
                     if not feed_msg.startswith("/"):
                         feed_msg = f"/{feed_msg}"
-                    feed_list.append((url, item_title, feed_msg))
+                    feed_list.append((safe_url, item_title, feed_msg))
                     feed_count += 1
-
-                async def _persist_rss_cursor(cur_link, cur_title):
-                    snap = None
-                    async with rss_dict_lock:
-                        if title in _bot.rss_dict:
-                            _bot.rss_dict[title].update(
-                                {
-                                    "allow_rss_spam": False,
-                                    "last_feed": cur_link,
-                                    "last_title": cur_title,
-                                }
-                            )
-                            snap = copy.deepcopy(_bot.rss_dict)
-                    if snap is not None:
-                        await save2db2(snap, "rss")
 
                 for entry_link, entry_title, feed_msg in reversed(feed_list):
                     event = await send_rss(feed_msg, data["chat"])
@@ -155,6 +168,20 @@ async def fake_event_handler(event):
     elif check_cmds(command, "/ql", "/qbleech"):
         track_background_task(enleech2(event, args, pyro, True), name="rss_enleech2")
     await asyncio.sleep(3)
+
+
+def _validate_rss_entry_link(raw_url, validate_http_fn) -> str | None:
+    if not isinstance(raw_url, str):
+        return None
+    url = raw_url.strip()
+    if not url or url.startswith("-") or any(ch.isspace() or ord(ch) < 32 for ch in url):
+        return None
+    if url.lower().startswith("magnet:?"):
+        return url
+    try:
+        return validate_http_fn(url)
+    except Exception:
+        return None
 
 
 def schedule_rss():

@@ -2300,7 +2300,7 @@ async def ladder_cmd(event, args, client):
         qid = (chat_id, media.id)
         entry = [
             file_name,
-            (user_id, media),
+            (user_id, None),
             (
                 facade.get_v(),
                 facade.get_f(),
@@ -2315,6 +2315,7 @@ async def ladder_cmd(event, args, client):
     async with facade.queue_lock:
         if qid in queue:
             qid = (chat_id, f"{qid[1]}_lad_{facade.secrets.token_hex(2)}")
+        prev_meta = facade.copy.deepcopy(facade._bot.queue_meta.get(qid)) if qid in facade._bot.queue_meta else None
         queue[qid] = entry
         meta = dict(facade._bot.queue_meta.get(qid) or {})
         meta["ladder"] = list(rungs)
@@ -2326,7 +2327,30 @@ async def ladder_cmd(event, args, client):
         facade._bot.queue_meta[qid] = meta
         facade.bump_queue_version()
 
-    await facade.save2db()
+        def _rollback_ladder() -> None:
+            queue.pop(qid, None)
+            if prev_meta is None:
+                facade._bot.queue_meta.pop(qid, None)
+            else:
+                facade._bot.queue_meta[qid] = prev_meta
+            facade.bump_queue_version()
+
+        try:
+            saved = await facade.save2db()
+        except asyncio.CancelledError:
+            _rollback_ladder()
+            raise
+        except Exception as exc:
+            _rollback_ladder()
+            return await facade.reply_message(
+                event, f"`Failed to persist ladder job: {exc}`", quote=True
+            )
+        if saved is False:
+            _rollback_ladder()
+            return await facade.reply_message(
+                event, "`Failed to persist ladder job. Queue unchanged.`", quote=True
+            )
+
     rungs_lbl = ", ".join(f"{h}p" for h in rungs)
     pre_lbl = f" · preset <code>{facade.html_escape(preset_name)}</code>" if preset_name else ""
     return await facade.reply_message(

@@ -115,6 +115,7 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
     orig_smart_thumb = getattr(conf, "SMART_THUMB", False)
     orig_clean_metadata = getattr(conf, "CLEAN_METADATA", False)
 
+    monkeypatch.setattr(local_db_utils, "_sqlite_closed", False)
     for attr in ("local_qdb", "local_qdb2", "local_qmdb", "local_rdb", "local_udb", "local_hdb", "local_cdb", "local_tdb"):
         orig = getattr(local_db_utils, attr, None)
         if isinstance(orig, str) and orig:

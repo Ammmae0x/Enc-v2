@@ -92,9 +92,15 @@ async def save2db(db="queue", retries=3) -> bool:
     snap_key = f"save2db:{store}"
     _pending_write_data[snap_key] = (my_seq, (snap, meta_snap))
 
+    def _clear_pending(upto_seq: int) -> None:
+        cur = _pending_write_data.get(snap_key)
+        if cur is not None and cur[0] <= upto_seq:
+            _pending_write_data.pop(snap_key, None)
+
     async with _get_db_write_lock(store):
         target_seq = _db_write_seq.get(store, 0)
         if _db_written_seq.get(store, 0) >= target_seq:
+            _clear_pending(target_seq)
             return True
         pending = _pending_write_data.get(snap_key)
         if pending is not None and pending[0] == target_seq:
@@ -102,27 +108,39 @@ async def save2db(db="queue", retries=3) -> bool:
         else:
             latest_snap, latest_meta = snap, meta_snap
         if not database:
-            if not await sync_to_async(save2db_lcl, db, latest_snap, latest_meta):
+            try:
+                ok = await sync_to_async(save2db_lcl, db, latest_snap, latest_meta)
+            except BaseException:
+                _clear_pending(target_seq)
+                raise
+            if not ok:
+                _clear_pending(target_seq)
                 return False
             _db_written_seq[store] = target_seq
+            _clear_pending(target_seq)
             return True
         _raw_update = {db: latest_snap}
         if latest_meta is not None:
             _raw_update["queue_meta"] = latest_meta
-        _update = await asyncio.to_thread(_pickle_fields, _raw_update)
-        rem = max(1, retries)
-        while rem:
-            try:
-                await sync_to_async(
-                    queuedb.update_one, _filter, {"$set": _update}, upsert=True
-                )
-                break
-            except ServerSelectionTimeoutError as e:
-                rem -= 1
-                if not rem:
-                    raise e
-                await asyncio.sleep(0.5)
+        try:
+            _update = await asyncio.to_thread(_pickle_fields, _raw_update)
+            rem = max(1, retries)
+            while rem:
+                try:
+                    await sync_to_async(
+                        queuedb.update_one, _filter, {"$set": _update}, upsert=True
+                    )
+                    break
+                except ServerSelectionTimeoutError as e:
+                    rem -= 1
+                    if not rem:
+                        raise e
+                    await asyncio.sleep(0.5)
+        except BaseException:
+            _clear_pending(target_seq)
+            raise
         _db_written_seq[store] = target_seq
+        _clear_pending(target_seq)
         return True
 
 
@@ -133,6 +151,10 @@ async def save2db_queue_and_batches(retries=3) -> bool:
     # Snapshot strictly in queue_lock -> batch_lock -> _db_write_lock("queue") -> _db_write_lock("batches") order.
     q_owned = getattr(queue_lock, "owned_by_current_task", lambda: False)()
     b_owned = getattr(batch_lock, "owned_by_current_task", lambda: False)()
+    if b_owned and not q_owned:
+        raise RuntimeError(
+            "Lock order violation: queue_lock must be acquired before batch_lock"
+        )
     if q_owned:
         q_snap = copy.deepcopy(_bot.queue)
         meta_snap = copy.deepcopy(_bot.queue_meta)
@@ -145,16 +167,21 @@ async def save2db_queue_and_batches(retries=3) -> bool:
         async with queue_lock:
             q_snap = copy.deepcopy(_bot.queue)
             meta_snap = copy.deepcopy(_bot.queue_meta)
-            if b_owned:
+            async with batch_lock:
                 b_snap = copy.deepcopy(_bot.batch_queue)
-            else:
-                async with batch_lock:
-                    b_snap = copy.deepcopy(_bot.batch_queue)
 
     q_seq = _next_write_seq("queue")
     b_seq = _next_write_seq("batches")
     _pending_write_data["save2db:queue"] = (q_seq, (q_snap, meta_snap))
     _pending_write_data["save2db:batches"] = (b_seq, (b_snap, None))
+
+    def _clear_both(t_q: int, t_b: int) -> None:
+        cq = _pending_write_data.get("save2db:queue")
+        if cq is not None and cq[0] <= t_q:
+            _pending_write_data.pop("save2db:queue", None)
+        cb = _pending_write_data.get("save2db:batches")
+        if cb is not None and cb[0] <= t_b:
+            _pending_write_data.pop("save2db:batches", None)
 
     async with _get_db_write_lock("queue"), _get_db_write_lock("batches"):
         target_q_seq = _db_write_seq.get("queue", 0)
@@ -163,6 +190,7 @@ async def save2db_queue_and_batches(retries=3) -> bool:
             _db_written_seq.get("queue", 0) >= target_q_seq
             and _db_written_seq.get("batches", 0) >= target_b_seq
         ):
+            _clear_both(target_q_seq, target_b_seq)
             return True
         pending_q = _pending_write_data.get("save2db:queue")
         if pending_q is not None and pending_q[0] == target_q_seq:
@@ -178,12 +206,19 @@ async def save2db_queue_and_batches(retries=3) -> bool:
             latest_b = b_snap
 
         if not database:
-            if not await sync_to_async(
-                save_queue_and_batches_lcl, latest_q, latest_meta, latest_b
-            ):
+            try:
+                ok = await sync_to_async(
+                    save_queue_and_batches_lcl, latest_q, latest_meta, latest_b
+                )
+            except BaseException:
+                _clear_both(target_q_seq, target_b_seq)
+                raise
+            if not ok:
+                _clear_both(target_q_seq, target_b_seq)
                 return False
             _db_written_seq["queue"] = target_q_seq
             _db_written_seq["batches"] = target_b_seq
+            _clear_both(target_q_seq, target_b_seq)
             return True
 
         _raw_update = {
@@ -191,90 +226,111 @@ async def save2db_queue_and_batches(retries=3) -> bool:
             "queue_meta": latest_meta,
             "batches": latest_b,
         }
-        _update = await asyncio.to_thread(_pickle_fields, _raw_update)
-        rem = max(1, retries)
-        while rem:
-            try:
-                await sync_to_async(
-                    queuedb.update_one, _filter, {"$set": _update}, upsert=True
-                )
-                break
-            except ServerSelectionTimeoutError as e:
-                rem -= 1
-                if not rem:
-                    raise e
-                await asyncio.sleep(0.5)
+        try:
+            _update = await asyncio.to_thread(_pickle_fields, _raw_update)
+            rem = max(1, retries)
+            while rem:
+                try:
+                    await sync_to_async(
+                        queuedb.update_one, _filter, {"$set": _update}, upsert=True
+                    )
+                    break
+                except ServerSelectionTimeoutError as e:
+                    rem -= 1
+                    if not rem:
+                        raise e
+                    await asyncio.sleep(0.5)
+        except BaseException:
+            _clear_both(target_q_seq, target_b_seq)
+            raise
         _db_written_seq["queue"] = target_q_seq
         _db_written_seq["batches"] = target_b_seq
+        _clear_both(target_q_seq, target_b_seq)
         return True
 
 
-async def save2db2(data: dict | str | None = False, db: str = None):
+async def save2db2(data: dict | str | None = False, db: str = None) -> bool:
     store = "t_users" if data is False else str(db or "default")
-    my_seq = _next_write_seq(store)
+    # Snapshot mutable stores BEFORE acquiring _get_db_write_lock(store) to avoid AB-BA deadlocks.
     if data is False:
-        pending_data = False
+        pending_data = list(_bot.temp_users)
+    elif db == "rss":
+        if getattr(rss_dict_lock, "owned_by_current_task", lambda: False)():
+            if data is _bot.rss_dict or not isinstance(data, dict):
+                pending_data = copy.deepcopy(_bot.rss_dict)
+            else:
+                pending_data = copy.deepcopy(data)
+        else:
+            async with rss_dict_lock:
+                if data is _bot.rss_dict or not isinstance(data, dict):
+                    pending_data = copy.deepcopy(_bot.rss_dict)
+                else:
+                    pending_data = copy.deepcopy(data)
     elif data is None and db in OVERRIDE_STORES:
         pending_data = dict(DELETED_OVERRIDE_SENTINEL)
-    elif isinstance(data, dict) and db != "rss":
+    elif isinstance(data, dict):
         pending_data = copy.deepcopy(data)
     else:
         pending_data = data
-    _pending_write_data[store] = (my_seq, pending_data)
+
+    is_t_users = data is False
+    my_seq = _next_write_seq(store)
+    _pending_write_data[store] = (my_seq, (is_t_users, pending_data))
+
+    def _clear_pending(upto_seq: int) -> None:
+        cur = _pending_write_data.get(store)
+        if cur is not None and cur[0] <= upto_seq:
+            _pending_write_data.pop(store, None)
 
     async with _get_db_write_lock(store):
-        latest_seq, latest_data = _pending_write_data.get(store, (my_seq, pending_data))
+        latest_seq, payload_pair = _pending_write_data.get(
+            store, (my_seq, (is_t_users, pending_data))
+        )
         if _db_written_seq.get(store, 0) >= latest_seq:
-            return
-        if latest_data is False:
-            snap = list(_bot.temp_users)
+            _clear_pending(latest_seq)
+            return True
+        latest_is_t_users, snap = payload_pair
+        try:
+            if latest_is_t_users:
+                if not database:
+                    if not await sync_to_async(save2db_lcl2, db, snap):
+                        _clear_pending(latest_seq)
+                        return False
+                    _db_written_seq[store] = latest_seq
+                    _clear_pending(latest_seq)
+                    return True
+                tusers = list_to_str(snap)
+                _update = await asyncio.to_thread(_pickle_fields, {"t_users": tusers})
+                await sync_to_async(userdb.update_one, _filter, {"$set": _update}, upsert=True)
+                _db_written_seq[store] = latest_seq
+                _clear_pending(latest_seq)
+                return True
+
             if not database:
-                if not await sync_to_async(save2db_lcl2, db, snap):
+                if db in ("rss", "cus_rename", "history", "thumb", "ffmpeg", "ffmpeg2", "ffmpeg3", "ffmpeg4") and not await sync_to_async(save2db_lcl2, db, snap):
+                    _clear_pending(latest_seq)
                     return False
                 _db_written_seq[store] = latest_seq
-                return
-            tusers = list_to_str(snap)
-            _update = await asyncio.to_thread(_pickle_fields, {"t_users": tusers})
-            await sync_to_async(userdb.update_one, _filter, {"$set": _update}, upsert=True)
-            _db_written_seq[store] = latest_seq
-            return
+                _clear_pending(latest_seq)
+                return True
 
-        if db == "rss":
-            async with rss_dict_lock:
-                if latest_data is _bot.rss_dict or not isinstance(latest_data, dict):
-                    snap = copy.deepcopy(_bot.rss_dict)
-                else:
-                    snap = copy.deepcopy(latest_data)
-        elif latest_data is None and db in OVERRIDE_STORES:
-            snap = dict(DELETED_OVERRIDE_SENTINEL)
-        elif isinstance(latest_data, dict):
-            snap = copy.deepcopy(latest_data)
-        else:
-            snap = latest_data
-
-        if not database:
-            if db in ("rss", "cus_rename", "history", "thumb","ffmpeg","ffmpeg2","ffmpeg3","ffmpeg4") and not await sync_to_async(save2db_lcl2, db, snap):
-                return False
+            _update = await asyncio.to_thread(_pickle_fields, {db: snap})
+            if db in ("ffmpeg", "mux_args", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
+                await sync_to_async(
+                    ffmpegdb.update_one, _filter, {"$set": _update}, upsert=True
+                )
+            elif db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings", "watermark", "failed_jobs", "quarantine", "autorules", "thumb"):
+                await sync_to_async(
+                    filterdb.update_one, _filter, {"$set": _update}, upsert=True
+                )
+            elif db == "rss":
+                await sync_to_async(rssdb.update_one, _filter, {"$set": _update}, upsert=True)
             _db_written_seq[store] = latest_seq
-            return
-
-        _update = await asyncio.to_thread(_pickle_fields, {db: snap})
-        if db in ("ffmpeg", "mux_args", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
-            await sync_to_async(
-                ffmpegdb.update_one, _filter, {"$set": _update}, upsert=True
-            )
-            _db_written_seq[store] = latest_seq
-            return
-        if db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings", "watermark", "failed_jobs", "quarantine", "autorules", "thumb"):
-            await sync_to_async(
-                filterdb.update_one, _filter, {"$set": _update}, upsert=True
-            )
-            _db_written_seq[store] = latest_seq
-            return
-        if db == "rss":
-            await sync_to_async(rssdb.update_one, _filter, {"$set": _update}, upsert=True)
-            _db_written_seq[store] = latest_seq
-            return
+            _clear_pending(latest_seq)
+            return True
+        except BaseException:
+            _clear_pending(latest_seq)
+            raise
 
 
 def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:

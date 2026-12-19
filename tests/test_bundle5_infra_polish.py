@@ -617,8 +617,14 @@ def test_f69_expired_undo_snapshot_is_cleared():
 
 
 @pytest.mark.asyncio
-async def test_f69_get_html_reuses_http_pool_session(aiohttp_server):
+async def test_f69_get_html_reuses_http_pool_session(aiohttp_server, monkeypatch):
     from bot.utils import bot_utils, http_pool
+    from bot.web import intake
+
+    async def _allow_local(url, **_kw):
+        return str(url)
+
+    monkeypatch.setattr(intake, "resolve_and_validate_public_http_url", _allow_local)
 
     async def _page_handler(_req):
         return web.Response(text="<html>ok-pooled</html>")

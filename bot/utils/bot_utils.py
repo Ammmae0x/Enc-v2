@@ -635,28 +635,69 @@ def get_readable_file_size(size_in_bytes: int) -> str:
         return "File too large"
 
 
+_MAX_HTML_BYTES = 5 * 1024 * 1024
+_MAX_HTML_REDIRECTS = 5
+
+
+async def _read_bounded_text(res, limit: int = _MAX_HTML_BYTES) -> str:
+    content = getattr(res, "content", None)
+    if content is None or not hasattr(content, "iter_chunked"):
+        text = await res.text()
+        if len(text.encode("utf-8", errors="ignore")) > limit:
+            raise ValueError(f"HTML response exceeded {limit} byte limit")
+        return text
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in content.iter_chunked(65536):
+        total += len(chunk)
+        if total > limit:
+            raise ValueError(f"HTML response exceeded {limit} byte limit")
+        chunks.append(chunk)
+    charset = getattr(res, "charset", None) or "utf-8"
+    return b"".join(chunks).decode(charset, errors="replace")
+
+
 async def get_html(link, timeout: float = 30.0):
-    target_url = replace_proxy(link)
+    from urllib.parse import urljoin
+
+    from bot.web.intake import resolve_and_validate_public_http_url
+
+    target_url = str(replace_proxy(str(link)))
     req_timeout = ClientTimeout(total=timeout, connect=min(10.0, timeout))
     if ClientSession is not aiohttp.ClientSession:
+        target_url = await resolve_and_validate_public_http_url(
+            target_url, fail_closed_on_dns_error=True
+        )
         async with ClientSession(trust_env=True, timeout=req_timeout) as session:
             async with session.get(target_url) as res:
-                return await res.text()
+                return await _read_bounded_text(res)
 
     from bot.utils.http_pool import get_http_session
 
     session = await get_http_session()
-    req_kwargs = {"timeout": req_timeout}
-    if not getattr(session, "trust_env", False):
-        try:
-            proxy_url, proxy_auth = get_env_proxy_for_url(URL(target_url))
-            req_kwargs["proxy"] = proxy_url
-            if proxy_auth is not None:
-                req_kwargs["proxy_auth"] = proxy_auth
-        except (LookupError, Exception):
-            pass
-    async with session.get(target_url, **req_kwargs) as res:
-        return await res.text()
+    current_url = target_url
+    for _hop in range(_MAX_HTML_REDIRECTS + 1):
+        current_url = await resolve_and_validate_public_http_url(
+            current_url, fail_closed_on_dns_error=True
+        )
+        req_kwargs = {"timeout": req_timeout, "allow_redirects": False}
+        if not getattr(session, "trust_env", False):
+            try:
+                proxy_url, proxy_auth = get_env_proxy_for_url(URL(current_url))
+                req_kwargs["proxy"] = proxy_url
+                if proxy_auth is not None:
+                    req_kwargs["proxy_auth"] = proxy_auth
+            except (LookupError, Exception):
+                pass
+        async with session.get(current_url, **req_kwargs) as res:
+            if res.status in (301, 302, 303, 307, 308):
+                loc = res.headers.get("Location")
+                if not loc or _hop >= _MAX_HTML_REDIRECTS:
+                    raise ValueError("Too many or invalid redirects")
+                current_url = urljoin(current_url, loc)
+                continue
+            return await _read_bounded_text(res)
+    raise ValueError("Too many redirects")
 
 
 def create_api_token(retries=10):

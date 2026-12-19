@@ -48,7 +48,7 @@ from bot.utils.callback_protocol import (
     extract_callback_identity,
     safe_callback_answer,
 )
-from bot.utils.db_utils import save2db, save2db2
+from bot.utils.db_utils import save2db, save2db2, save2db_queue_and_batches
 from bot.utils.log_utils import logger
 from bot.utils.msg_utils import (
     avoid_flood,
@@ -694,6 +694,7 @@ __all__ = [
     "safe_read_text",
     "save2db",
     "save2db2",
+    "save2db_queue_and_batches",
     "save_preset",
     "save_thumb",
     "schedule_rss",

@@ -2,7 +2,9 @@
 
 import asyncio
 import hmac
+import ipaddress
 import json
+import os
 import secrets
 import time
 from collections import OrderedDict
@@ -48,6 +50,63 @@ async def json_body(request):
     return data
 
 
+def _trust_forwarded_headers(request) -> bool:
+    raw = os.environ.get("TRUSTED_PROXIES", "").strip()
+    if not raw:
+        return True
+    remote = (request.remote or "").strip()
+    if not remote:
+        return False
+    try:
+        rem_ip = ipaddress.ip_address(remote)
+    except ValueError:
+        return False
+    for part in raw.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        try:
+            if "/" in item:
+                if rem_ip in ipaddress.ip_network(item, strict=False):
+                    return True
+            elif rem_ip == ipaddress.ip_address(item):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _railway_public_host() -> str:
+    raw = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip().lower()
+    if not raw:
+        return ""
+    if "://" in raw:
+        raw = raw.split("://", 1)[1]
+    return raw.split("/", 1)[0].strip().rstrip(".")
+
+
+def _forwarded_proto(request) -> str:
+    if not _trust_forwarded_headers(request):
+        return ""
+    proto = request.headers.get("X-Forwarded-Proto", "").split(",", 1)[0].strip().lower()
+    return proto if proto in ("http", "https") else ""
+
+
+def _is_secure_request(request) -> bool:
+    xf_proto = _forwarded_proto(request)
+    if xf_proto:
+        return xf_proto == "https"
+    if request.secure:
+        return True
+    host = (request.url.host or "").strip().lower().rstrip(".")
+    rw_host = _railway_public_host()
+    if rw_host and (host == rw_host or request.host.lower().startswith(rw_host)):
+        return True
+    if host.endswith(".railway.app"):
+        return True
+    return False
+
+
 def _allowed_origins(request):
     hosts = set()
     for raw in (request.host, request.url.host):
@@ -56,20 +115,26 @@ def _allowed_origins(request):
             hosts.add(host)
             if ":" in host and not host.startswith("[") and host.count(":") > 1:
                 hosts.add(f"[{host}]")
-    forwarded = (
-        request.headers.get("X-Forwarded-Host", "").split(",", 1)[0].strip().lower()
-    )
-    if forwarded:
-        hosts.add(forwarded)
-        if forwarded.startswith("["):
-            end = forwarded.find("]")
-            if end != -1 and len(forwarded) > end + 1 and forwarded[end + 1] == ":":
-                hosts.add(forwarded[: end + 1])
-        elif forwarded.count(":") == 1:
-            host_only = forwarded.split(":", 1)[0].strip()
-            if host_only:
-                hosts.add(host_only)
-    return {f"{scheme}://{host}" for host in hosts for scheme in ("https", "http")}
+    rw_host = _railway_public_host()
+    if rw_host:
+        hosts.add(rw_host)
+    if _trust_forwarded_headers(request):
+        forwarded = (
+            request.headers.get("X-Forwarded-Host", "").split(",", 1)[0].strip().lower()
+        )
+        if forwarded:
+            hosts.add(forwarded)
+            if forwarded.startswith("["):
+                end = forwarded.find("]")
+                if end != -1 and len(forwarded) > end + 1 and forwarded[end + 1] == ":":
+                    hosts.add(forwarded[: end + 1])
+            elif forwarded.count(":") == 1:
+                host_only = forwarded.split(":", 1)[0].strip()
+                if host_only:
+                    hosts.add(host_only)
+    xf_proto = _forwarded_proto(request)
+    schemes = (xf_proto,) if xf_proto else ("https", "http")
+    return {f"{scheme}://{host}" for host in hosts for scheme in schemes}
 
 
 def create_app(token):
@@ -78,20 +143,52 @@ def create_app(token):
     secret = token.encode()
     sessions = OrderedDict()
     attempts = OrderedDict()
-    active_streams: set[asyncio.Event] = set()
+    bearer_attempts = OrderedDict()
+    active_streams: dict[asyncio.Event, str] = {}
     shutdown_event = asyncio.Event()
 
     def matches(value):
         return isinstance(value, str) and hmac.compare_digest(value.encode(), secret)
 
+    def _record_failure(bucket: OrderedDict, key: str, now: float) -> bool:
+        since, count = bucket.get(key, (now, 0))
+        if now - since >= 60:
+            since, count = now, 0
+        if count >= 5:
+            bucket.move_to_end(key)
+            return True
+        bucket[key] = (since, count + 1)
+        bucket.move_to_end(key)
+        if len(bucket) > 1024:
+            bucket.popitem(last=False)
+        return False
+
+    def _is_rate_limited(bucket: OrderedDict, key: str, now: float) -> bool:
+        since, count = bucket.get(key, (now, 0))
+        return now - since < 60 and count >= 5
+
     @web.middleware
     async def security(request, handler):
         try:
             auth = request.headers.get("Authorization", "")
-            bearer = auth.startswith("Bearer ") and matches(auth[7:])
+            has_bearer_hdr = auth.startswith("Bearer ")
+            bearer = False
+            key = request.remote or "unknown"
+            now = time.monotonic()
+            if has_bearer_hdr:
+                if _is_rate_limited(bearer_attempts, key, now):
+                    raise web.HTTPTooManyRequests()
+                if matches(auth[7:]):
+                    bearer = True
+                    bearer_attempts.pop(key, None)
+                else:
+                    if _record_failure(bearer_attempts, key, now):
+                        raise web.HTTPTooManyRequests()
+                    if request.path not in PUBLIC_PATHS:
+                        raise web.HTTPUnauthorized()
             sid = request.cookies.get(COOKIE, "")
             public = request.path in PUBLIC_PATHS
-            if not public and not bearer and sessions.get(sid, 0) <= time.monotonic():
+            if not public and not bearer and sessions.get(sid, 0) <= now:
                 if (
                     request.method == "GET"
                     and request.path == "/"
@@ -117,7 +214,13 @@ def create_app(token):
         except api.APIError as exc:
             response = web.json_response({"error": exc.message}, status=exc.status)
         except web.HTTPException as exc:
-            response = web.json_response({"error": exc.reason}, status=exc.status)
+            extra_headers = {}
+            for hdr in ("Allow", "Retry-After", "WWW-Authenticate"):
+                if hdr in exc.headers:
+                    extra_headers[hdr] = exc.headers[hdr]
+            response = web.json_response(
+                {"error": exc.reason}, status=exc.status, headers=extra_headers
+            )
         except (ValueError, TypeError, KeyError, OverflowError):
             response = web.json_response({"error": "Invalid request"}, status=400)
         except (RuntimeError, OSError):
@@ -130,26 +233,28 @@ def create_app(token):
         return web.json_response({"status": "ok"})
 
     async def login(request):
-        key = request.remote
+        key = request.remote or "unknown"
         now = time.monotonic()
-        since, count = attempts.get(key, (now, 0))
-        if now - since >= 60:
-            since, count = now, 0
-        if count >= 5:
+        if _record_failure(attempts, key, now):
             raise web.HTTPTooManyRequests()
-        attempts[key] = (since, count + 1)
-        if len(attempts) > 1024:
-            attempts.popitem(last=False)
         form = request.content_type == "application/x-www-form-urlencoded"
         body = await request.post() if form else await json_body(request)
         if not matches(body.get("token")):
             raise web.HTTPUnauthorized()
         attempts.pop(key, None)
         sid = secrets.token_urlsafe(32)
-        sessions.pop(request.cookies.get(COOKIE), None)
+        old_sid = request.cookies.get(COOKIE)
+        sessions.pop(old_sid, None)
+        if old_sid:
+            for ev, stream_sid in list(active_streams.items()):
+                if stream_sid == old_sid:
+                    ev.set()
         sessions[sid] = now + 28800
         if len(sessions) > 64:
-            sessions.popitem(last=False)
+            evicted_sid, _ = sessions.popitem(last=False)
+            for ev, stream_sid in list(active_streams.items()):
+                if stream_sid == evicted_sid:
+                    ev.set()
         wants_json = "application/json" in request.headers.get("Accept", "").lower()
         response = (
             web.Response(status=303, headers={"Location": "/"})
@@ -162,15 +267,24 @@ def create_app(token):
             httponly=True,
             samesite="Strict",
             max_age=28800,
-            secure=request.secure
-            or request.url.host not in ("localhost", "127.0.0.1", "::1"),
+            secure=_is_secure_request(request),
         )
         return response
 
     async def logout(request):
-        sessions.pop(request.cookies.get(COOKIE), None)
+        sid = request.cookies.get(COOKIE)
+        sessions.pop(sid, None)
+        if sid:
+            for ev, stream_sid in list(active_streams.items()):
+                if stream_sid == sid:
+                    ev.set()
         response = web.json_response({"ok": True})
-        response.del_cookie(COOKIE)
+        response.del_cookie(
+            COOKIE,
+            httponly=True,
+            samesite="Strict",
+            secure=_is_secure_request(request),
+        )
         return response
 
     async def mutation(request):
@@ -192,8 +306,11 @@ def create_app(token):
         max_streams = int(request.app.get(MAX_SSE_STREAMS_KEY, MAX_SSE_STREAMS))
         if shutdown_event.is_set() or len(active_streams) >= max_streams:
             raise web.HTTPTooManyRequests()
+        auth = request.headers.get("Authorization", "")
+        is_bearer = auth.startswith("Bearer ") and matches(auth[7:])
+        sid = "" if is_bearer else request.cookies.get(COOKIE, "")
         close_ev = asyncio.Event()
-        active_streams.add(close_ev)
+        active_streams[close_ev] = sid
         interval = max(0.05, float(request.app.get(SSE_INTERVAL_KEY, 2.0)))
         keepalive = max(0.2, float(request.app.get(SSE_KEEPALIVE_KEY, 15.0)))
         headers = {
@@ -217,19 +334,21 @@ def create_app(token):
             async def _send(event_name: str, payload) -> None:
                 nonlocal last_write
                 frame = f"event: {event_name}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
-                await response.write(frame.encode("utf-8"))
+                await asyncio.wait_for(response.write(frame.encode("utf-8")), timeout=5.0)
                 last_write = time.monotonic()
 
             ov = api.overview()
             last_ov_key = _ov_fingerprint(ov)
             await _send("overview", ov)
-            init_logs, last_log_seq = ops.live_logs_since(0, limit=100)
+            init_logs, last_log_seq = ops.live_logs_since(0, limit=250)
             await _send("logs", {"entries": init_logs, "seq": last_log_seq, "reset": True})
 
             if request.query.get("once") == "1":
                 return response
 
             while not shutdown_event.is_set() and not close_ev.is_set():
+                if not is_bearer and sessions.get(sid, 0) <= time.monotonic():
+                    break
                 if request.transport is None or request.transport.is_closing():
                     break
                 try:
@@ -244,6 +363,8 @@ def create_app(token):
                     or request.transport.is_closing()
                 ):
                     break
+                if not is_bearer and sessions.get(sid, 0) <= time.monotonic():
+                    break
                 ov = api.overview()
                 ov_key = _ov_fingerprint(ov)
                 wrote = False
@@ -257,15 +378,15 @@ def create_app(token):
                     await _send("logs", {"entries": new_logs, "seq": next_seq, "reset": False})
                     wrote = True
                 if not wrote and time.monotonic() - last_write >= keepalive:
-                    await response.write(b": keepalive\n\n")
+                    await asyncio.wait_for(response.write(b": keepalive\n\n"), timeout=5.0)
                     last_write = time.monotonic()
-        except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError, OSError):
+        except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError, TimeoutError, OSError):
             pass
         finally:
-            active_streams.discard(close_ev)
+            active_streams.pop(close_ev, None)
             if response.prepared:
                 try:
-                    await response.write_eof()
+                    await asyncio.wait_for(response.write_eof(), timeout=5.0)
                 except Exception:  # noqa: BLE001, S110
                     pass
         return response
@@ -282,6 +403,7 @@ def create_app(token):
         active_streams.clear()
         sessions.clear()
         attempts.clear()
+        bearer_attempts.clear()
 
     app = web.Application(middlewares=[security], client_max_size=32768)
     app.on_shutdown.append(on_shutdown)

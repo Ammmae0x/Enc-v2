@@ -391,19 +391,19 @@ class Uploader:
             if eff_part_label
             else f"**{conf.CAP_DECO} Uploading…**"
         )
+        hd_cover = None
         try:
             dur, width, height = await get_video_metadata(filepath)
             final_thumb = await _resolve_upload_thumb(filepath, thum, temp_thumb, duration=dur)
             thumb_ts = pop_last_thumbnail_timestamp(temp_thumb)
-            hd_cover = None
             if video_cover_override and file_exists(video_cover_override):
                 hd_cover = video_cover_override
             elif bool(getattr(_bot, "hd_video_cover", True)):
                 try:
                     cover_src_thum = (
                         "thumb.jpg"
-                        if final_thumb == "thumb.jpg"
-                        else (thum if (thum and file_exists(thum)) else None)
+                        if (final_thumb == "thumb.jpg" and file_exists("thumb.jpg"))
+                        else None
                     )
                     hd_cover = await prepare_hd_video_cover(
                         filepath,
@@ -592,13 +592,13 @@ class Uploader:
     ):
         filename = file_info[1] if isinstance(file_info, (list, tuple)) and len(file_info) > 1 else None
         transfer("upload", filename, current, total, start=start)
+        if self.is_cancelled:
+            app.stop_transmission()
+            return
         if not message or tg_gate.is_flooded():
             return
         now = time.time()
         diff = now - start
-        if self.is_cancelled:
-            app.stop_transmission()
-            return
 
         interval = float(getattr(conf, "PROGRESS_UPDATE_INTERVAL", 30.0))
         if (now - self._last_progress_edit >= interval or current == total) and not self._progress_editing:

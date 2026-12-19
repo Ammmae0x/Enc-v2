@@ -90,11 +90,17 @@ def format_timestamp(seconds: float, duration: float) -> str:
     return f"{minutes:02d}:{secs:02d}"
 
 
+import threading as _threading
+
+_BADGE_SEM = _threading.BoundedSemaphore(2)
+
+
 def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | None = None) -> bool:
     """
     Render a subtle, readable timestamp badge on the bottom-right corner of the image.
 
     Guarantees:
+    - Bounded RAM: uses JPEG draft decoding, limits concurrency to 2, and composites only the pill crop in RGBA.
     - Atomic file replacement: failure during Pillow processing leaves the
       original extracted JPEG untouched and valid.
     - Preserves orientation via ImageOps.exif_transpose.
@@ -104,97 +110,96 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | No
 
     tmp_overlay_path = f"{image_path}.badge.jpg"
     try:
-        with Image.open(image_path) as raw_img:
-            work_img = ImageOps.exif_transpose(raw_img) if ImageOps else raw_img
-            rgba_img = None
-            overlay = None
-            final_img = None
-            try:
+        with _BADGE_SEM:
+            with Image.open(image_path) as raw_img:
                 photo_mode = get_hd_photo_mode()
                 max_edge = 1280 if photo_mode == "off" else 2560
-                # Cap badge compositing input edge to keep RGBA RAM bounded on Railway
-                if max(work_img.width, work_img.height) > max_edge:
-                    scale = max_edge / float(max(work_img.width, work_img.height))
-                    new_w = max(2, int(round(work_img.width * scale)))
-                    new_h = max(2, int(round(work_img.height * scale)))
-                    resampling = getattr(Image, "Resampling", Image).LANCZOS
-                    resized = work_img.resize((new_w, new_h), resampling)
-                    if work_img is not raw_img:
-                        work_img.close()
-                    work_img = resized
-                rgba_img = work_img.convert("RGBA")
-                w, h = rgba_img.size
-
-                overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-                draw = ImageDraw.Draw(overlay)
-
-                # Font size proportional to image resolution
-                font_size = max(16, min(40, int(h * 0.04)))
-                font = None
-
-                font_candidates = [
-                    "fonts/Imprima_Love.ttf",
-                    "fonts/evolve.otf",
-                    "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
-                    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                ]
-                for fc in font_candidates:
-                    if os.path.exists(fc):
-                        try:
-                            font = ImageFont.truetype(fc, font_size)
-                            break
-                        except Exception:
-                            pass
-
-                if not font:
-                    font = ImageFont.load_default()
-
-                badge_text = timestamp_str
-
                 try:
-                    bbox = draw.textbbox((0, 0), badge_text, font=font)
-                    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+                    if hasattr(raw_img, "draft"):
+                        raw_img.draft("RGB", (max_edge, max_edge))
                 except Exception:
-                    tw, th = font_size * len(badge_text) * 0.6, font_size
-
-                pad_x = int(font_size * 0.45)
-                pad_y = int(font_size * 0.25)
-                margin = int(min(w, h) * 0.03)
-
-                x1 = w - tw - (pad_x * 2) - margin
-                y1 = h - th - (pad_y * 2) - margin
-                x2 = x1 + tw + (pad_x * 2)
-                y2 = y1 + th + (pad_y * 2)
-
-                # Rounded rectangle background pill (semi-transparent dark)
-                draw.rounded_rectangle([x1, y1, x2, y2], radius=int(font_size * 0.3), fill=(0, 0, 0, 185))
-
-                # Crisp white text
-                draw.text((x1 + pad_x, y1 + pad_y), badge_text, font=font, fill=(255, 255, 255, 245))
-
-                composited = Image.alpha_composite(rgba_img, overlay)
+                    pass
+                work_img = ImageOps.exif_transpose(raw_img) if ImageOps else raw_img
+                pill_base = None
+                overlay = None
+                composited = None
+                final_img = None
                 try:
-                    final_img = composited.convert("RGB")
+                    # Cap badge compositing input edge to keep RAM bounded on Railway
+                    if max(work_img.width, work_img.height) > max_edge:
+                        scale = max_edge / float(max(work_img.width, work_img.height))
+                        new_w = max(2, int(round(work_img.width * scale)))
+                        new_h = max(2, int(round(work_img.height * scale)))
+                        resampling = getattr(Image, "Resampling", Image).LANCZOS
+                        resized = work_img.resize((new_w, new_h), resampling)
+                        if work_img is not raw_img:
+                            work_img.close()
+                        work_img = resized
+                    final_img = work_img.convert("RGB") if work_img.mode != "RGB" else work_img.copy()
+                    w, h = final_img.size
+
+                    font_size = max(16, min(40, int(h * 0.04)))
+                    font = None
+                    font_candidates = [
+                        "fonts/Imprima_Love.ttf",
+                        "fonts/evolve.otf",
+                        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+                        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                    ]
+                    for fc in font_candidates:
+                        if os.path.exists(fc):
+                            try:
+                                font = ImageFont.truetype(fc, font_size)
+                                break
+                            except Exception:
+                                pass
+                    if not font:
+                        font = ImageFont.load_default()
+
+                    badge_text = timestamp_str
+                    dummy_draw = ImageDraw.Draw(final_img)
+                    try:
+                        bbox = dummy_draw.textbbox((0, 0), badge_text, font=font)
+                        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+                    except Exception:
+                        tw, th = int(font_size * len(badge_text) * 0.6), font_size
+
+                    pad_x = int(font_size * 0.45)
+                    pad_y = int(font_size * 0.25)
+                    margin = int(min(w, h) * 0.03)
+                    x1 = max(0, int(w - tw - (pad_x * 2) - margin))
+                    y1 = max(0, int(h - th - (pad_y * 2) - margin))
+                    x2 = min(w, int(x1 + tw + (pad_x * 2)))
+                    y2 = min(h, int(y1 + th + (pad_y * 2)))
+
+                    if x2 > x1 and y2 > y1:
+                        pw, ph = x2 - x1, y2 - y1
+                        pill_base = final_img.crop((x1, y1, x2, y2)).convert("RGBA")
+                        overlay = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+                        draw = ImageDraw.Draw(overlay)
+                        draw.rounded_rectangle([0, 0, pw, ph], radius=int(font_size * 0.3), fill=(0, 0, 0, 185))
+                        draw.text((pad_x, pad_y), badge_text, font=font, fill=(255, 255, 255, 245))
+                        composited = Image.alpha_composite(pill_base, overlay)
+                        final_img.paste(composited.convert("RGB"), (x1, y1))
+
+                    if photo_mode == "off":
+                        final_img.save(tmp_overlay_path, "JPEG", quality=85, optimize=True)
+                    else:
+                        final_img.save(
+                            tmp_overlay_path, "JPEG", quality=95, subsampling=0, optimize=True
+                        )
                 finally:
-                    composited.close()
-                if photo_mode == "off":
-                    final_img.save(tmp_overlay_path, "JPEG", quality=85, optimize=True)
-                else:
-                    final_img.save(
-                        tmp_overlay_path, "JPEG", quality=95, subsampling=0, optimize=True
-                    )
-            finally:
-                for _im in (final_img, overlay, rgba_img):
-                    if _im is not None:
+                    for _im in (composited, final_img, overlay, pill_base):
+                        if _im is not None:
+                            try:
+                                _im.close()
+                            except Exception:
+                                pass
+                    if work_img is not raw_img:
                         try:
-                            _im.close()
+                            work_img.close()
                         except Exception:
                             pass
-                if work_img is not raw_img:
-                    try:
-                        work_img.close()
-                    except Exception:
-                        pass
 
         # Atomic replacement ensures original JPEG is never corrupted
         if os.path.exists(tmp_overlay_path) and os.path.getsize(tmp_overlay_path) > 0:

@@ -307,7 +307,10 @@ def build_oom_hevc_command(cmd):
     if isinstance(cmd, str) and _has_unquoted_shell_ops(cmd):
         return None
     argv = _cmd_tokens(cmd)
-    codecs = [i for i, v in enumerate(argv[:-1]) if v in ("-c:v", "-codec:v", "-vcodec")]
+    codecs = [
+        i for i, v in enumerate(argv[:-1])
+        if v in ("-c:v", "-codec:v", "-vcodec") or str(v).lower().startswith(("-c:v:", "-codec:v:"))
+    ]
     if len(codecs) != 1 or argv[codecs[0]+1] != "libsvtav1" or _find_ffmpeg_token_index(argv) is None:
         return None
     result = []
@@ -316,8 +319,8 @@ def build_oom_hevc_command(cmd):
     i = 0
     while i < len(argv):
         if i == codecs[0]:
-            result.extend(["-c:v", "libx265", "-preset", "fast", "-crf", "28", "-pix_fmt",
-                           "yuv420p10le", "-x265-params", "pools=2:frame-threads=1:rc-lookahead=12"])
+            result.extend(["-threads", "2", "-c:v", "libx265", "-preset", "fast", "-crf", "28", "-pix_fmt",
+                           "yuv420p10le", "-x265-params", "pools=1:frame-threads=1:rc-lookahead=12"])
             i += 2
         elif argv[i] in skip:
             i += 2
@@ -518,7 +521,7 @@ def apply_cgroup_tune(
     svt_idx: int | None = None
     for idx, tok in enumerate(tokens):
         low = tok.lower()
-        if idx >= last_in_end and low in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
+        if idx >= last_in_end and (low in ("-c:v", "-codec:v", "-vcodec") or low.startswith(("-c:v:", "-codec:v:"))) and idx + 1 < len(tokens):
             target_vcodec = tokens[idx + 1].lower()
         elif low == "-threads" and idx + 1 < len(tokens):
             thread_val_indices.append(idx + 1)
@@ -548,7 +551,10 @@ def apply_cgroup_tune(
 
     vcpus = max(1, int(math.floor(float(cgroup_vcpus or 1.0))))
     mem_b = max(0, int(cgroup_mem_bytes or 0))
-    low_ram_or_4k = (0 < mem_b <= (4 * (1024**3))) or int(src_height or 0) >= 2160 or int(src_width or 0) >= 3840
+    ultra_low_ram = 0 < mem_b <= (1024**3)
+    if ultra_low_ram:
+        vcpus = min(vcpus, 2)
+    low_ram_or_4k = ultra_low_ram or (0 < mem_b <= (4 * (1024**3))) or int(src_height or 0) >= 2160 or int(src_width or 0) >= 3840
 
     rewritten = list(tokens)
     notes: list[str] = []
@@ -598,32 +604,36 @@ def apply_cgroup_tune(
         notes.append(f"filter_complex_threads={flt_t}")
 
     if "x265" in target_vcodec:
-        frame_threads = min(2, vcpus)
+        frame_threads = 1 if ultra_low_ram else min(2, vcpus)
+        pools = 1 if ultra_low_ram else vcpus
+        cap_map = {"pools": pools}
+        x265_defaults = [("pools", str(pools))]
+        if ultra_low_ram:
+            cap_map["frame-threads"] = 1
+            cap_map["rc-lookahead"] = 12
+            x265_defaults.extend([("frame-threads", "1"), ("rc-lookahead", "12")])
+        elif low_ram_or_4k:
+            x265_defaults.append(("frame-threads", str(frame_threads)))
         if x265_idx is not None and x265_idx + 1 < len(rewritten):
             cur_x265 = rewritten[x265_idx + 1]
-            capped_x265, capped_parts = _cap_colon_param_ints(cur_x265, {"pools": vcpus})
+            capped_x265, capped_parts = _cap_colon_param_ints(cur_x265, cap_map)
             if capped_parts:
                 rewritten[x265_idx + 1] = capped_x265
                 notes.append(f"x265:{':'.join(capped_parts)}")
-            x265_defaults = [("pools", str(vcpus))]
-            if low_ram_or_4k:
-                x265_defaults.append(("frame-threads", str(frame_threads)))
             merged, added = _merge_colon_params(rewritten[x265_idx + 1], x265_defaults)
             if added:
                 rewritten[x265_idx + 1] = merged
                 notes.append(f"x265:{':'.join(added)}")
         else:
-            if low_ram_or_4k:
-                inject.extend(["-x265-params", f"pools={vcpus}:frame-threads={frame_threads}"])
-                notes.append(f"x265:pools={vcpus}:frame-threads={frame_threads}")
-            else:
-                inject.extend(["-x265-params", f"pools={vcpus}"])
-                notes.append(f"x265:pools={vcpus}")
+            params_str = ":".join(f"{k}={v}" for k, v in x265_defaults)
+            inject.extend(["-x265-params", params_str])
+            notes.append(f"x265:{params_str}")
 
     if "svtav1" in target_vcodec:
-        svt_defaults = [("lp", str(vcpus))]
+        svt_lp = 1 if ultra_low_ram else vcpus
+        svt_defaults = [("lp", str(svt_lp))]
         if svt_idx is not None and svt_idx + 1 < len(rewritten):
-            capped_svt, capped_parts = _cap_colon_param_ints(rewritten[svt_idx + 1], {"lp": vcpus})
+            capped_svt, capped_parts = _cap_colon_param_ints(rewritten[svt_idx + 1], {"lp": svt_lp})
             if capped_parts:
                 rewritten[svt_idx + 1] = capped_svt
                 notes.append(f"svtav1:{':'.join(capped_parts)}")
@@ -632,8 +642,8 @@ def apply_cgroup_tune(
                 rewritten[svt_idx + 1] = merged
                 notes.append(f"svtav1:{':'.join(added)}")
         else:
-            inject.extend(["-svtav1-params", f"lp={vcpus}"])
-            notes.append(f"svtav1:lp={vcpus}")
+            inject.extend(["-svtav1-params", f"lp={svt_lp}"])
+            notes.append(f"svtav1:lp={svt_lp}")
 
     if not notes:
         return (sanitize_ffmpeg_template(cmd) if not is_list else cmd), None
@@ -847,11 +857,14 @@ def apply_visual_restore(
     *,
     mode: str = "off",
     category: str | None = None,
+    hdr_passthrough: bool = False,
 ) -> tuple[Any, str | None]:
     """Wire content-aware visual restoration filter (`gradfun` / `hqdn3d`) into FFmpeg `-vf`."""
     from bot.utils.video_filters import apply_visual_restore_to_cmd
 
-    return apply_visual_restore_to_cmd(cmd, mode=mode, category=category)
+    return apply_visual_restore_to_cmd(
+        cmd, mode=mode, category=category, hdr_passthrough=hdr_passthrough
+    )
 
 
 def apply_smart_audio_mode(

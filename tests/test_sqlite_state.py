@@ -64,7 +64,8 @@ def test_migration_incremental_restart(tmp_path):
         s.write(queue={}, queue_meta={})
     with closing(State(db, paths)) as s:
         assert not s.read("queue")
-    assert paths["queue"].read_bytes() == original
+    assert not paths["queue"].exists()
+    assert paths["queue"].with_name("queue.pkl.migrated").read_bytes() == original
 
 
 def test_bad_snapshot_rolls_back(tmp_path):

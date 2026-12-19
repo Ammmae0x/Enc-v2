@@ -775,7 +775,10 @@ async def test_res08_rss_locking_timeout_pause_release_and_rss_sub_flag():
         async def __aexit__(self, *a):
             pass
 
-    with patch("bot.utils.bot_utils.ClientSession", _FakeSession):
+    with (
+        patch("bot.utils.bot_utils.ClientSession", _FakeSession),
+        patch("bot.web.intake.resolve_and_validate_public_http_url", AsyncMock(side_effect=lambda u, **_kw: str(u))),
+    ):
         assert await bot_utils.get_html("https://example.com/feed", timeout=15.0) == "<rss/>"
     assert len(captured_timeouts) == 1 and captured_timeouts[0].total == 15.0
 

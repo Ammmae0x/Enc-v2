@@ -341,6 +341,7 @@ async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_re
             patch.object(transcode, "file_exists", side_effect=lambda p: bool(p) and p != transcode.mux_file and os.path.exists(p)),
             patch.object(transcode, "upload_to_all", AsyncMock(return_value=retryable_fail)),
             patch.object(transcode, "save2db", m_save2db),
+            patch.object(transcode, "save2db_queue_and_batches", m_save2db),
             patch.object(transcode.asyncio, "sleep", AsyncMock()),
         ):
             stack.enter_context(p)
@@ -397,6 +398,7 @@ async def test_f8_single_pass_pipeline_overlap_false_retry_preserves_ckpt_and_re
             patch.object(transcode, "forward_", AsyncMock()),
             patch.object(transcode, "info", AsyncMock(return_value=None)),
             patch.object(transcode, "save2db", m_save2db),
+            patch.object(transcode, "save2db_queue_and_batches", m_save2db),
             patch.object(transcode.asyncio, "sleep", AsyncMock()),
         ):
             stack.enter_context(p)
@@ -487,7 +489,8 @@ async def test_f29_two_pass_used_prefetch_retains_dl_after_pass1(tmp_path, monke
             patch.object(transcode, "upload_to_all", AsyncMock(return_value=upload_ok)),
             patch.object(transcode, "forward_", AsyncMock()),
             patch.object(transcode, "info", AsyncMock(return_value=None)),
-            patch.object(transcode, "save2db", AsyncMock()),
+            patch.object(transcode, "save2db", AsyncMock(return_value=True)),
+            patch.object(transcode, "save2db_queue_and_batches", AsyncMock(return_value=True)),
             patch.object(transcode.asyncio, "sleep", AsyncMock()),
         ):
             stack.enter_context(p)

@@ -266,8 +266,10 @@ async def _run_probe_slices(
     timeout_per_slice: float = 25.0,
 ) -> int:
     """Encode distributed short slices at `crf_val` and return total video bytes."""
+    from bot.utils.os_utils import _helper_ffmpeg_threads
     from bot.workers.encoders.encode import apply_ffmpeg_nice_args
 
+    ht = str(_helper_ffmpeg_threads())
     total_bytes = 0
     for idx, (st_s, dur_s) in enumerate(slices):
         out_p = os.path.join(work_dir, f"probe_{tag}_{idx}.mkv")
@@ -277,6 +279,8 @@ async def _run_probe_slices(
             "-loglevel",
             "error",
             "-y",
+            "-threads",
+            ht,
             "-ss",
             f"{st_s:.3f}",
             "-i",

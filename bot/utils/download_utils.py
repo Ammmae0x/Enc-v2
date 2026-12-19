@@ -4,7 +4,7 @@ import asyncio
 import os
 import tempfile
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import aiofiles
 import aiohttp
@@ -13,43 +13,65 @@ from bot import LOGS
 
 from .http_pool import get_http_session
 
+_MAX_REDIRECTS = 5
+
 
 async def download_atomic(url, target, *, limit=32 * 1024 * 1024, replace=True):
+    from bot.web.intake import resolve_and_validate_public_http_url
+
     path = Path(target)
     tmp = None
     try:
-        if urlsplit(url).scheme not in {"http", "https"}:
+        current_url = str(url)
+        if urlsplit(current_url).scheme not in {"http", "https"}:
             return False
         if not replace and path.exists() and path.stat().st_size:
             return False
         path.parent.mkdir(parents=True, exist_ok=True)
         session = await get_http_session()
-        async with session.get(
-            url, timeout=aiohttp.ClientTimeout(total=20, connect=5)
-        ) as response:
-            response.raise_for_status()
-            if response.status != 200 or (response.content_length or 0) > limit:
-                return False
-            with tempfile.NamedTemporaryFile(
-                dir=path.parent, delete=False, suffix=".tmp"
-            ) as f:
-                tmp = Path(f.name)
-            size = 0
-            async with aiofiles.open(tmp, "wb") as dest:
-                async for chunk in response.content.iter_chunked(65536):
-                    size += len(chunk)
-                    if size > limit:
+        timeout = aiohttp.ClientTimeout(total=20, connect=5)
+        for hop in range(_MAX_REDIRECTS + 1):
+            current_url = await resolve_and_validate_public_http_url(
+                current_url, fail_closed_on_dns_error=True
+            )
+            async with session.get(
+                current_url, timeout=timeout, allow_redirects=False
+            ) as response:
+                if response.status in (301, 302, 303, 307, 308):
+                    loc = response.headers.get("Location")
+                    if not loc or hop >= _MAX_REDIRECTS:
                         return False
-                    await dest.write(chunk)
-        if not size:
-            return False
-        if not replace and path.exists() and path.stat().st_size:
-            return False
-        os.replace(tmp, path)
-        return True
+                    current_url = urljoin(current_url, loc)
+                    continue
+                response.raise_for_status()
+                if response.status != 200 or (response.content_length or 0) > limit:
+                    return False
+                with tempfile.NamedTemporaryFile(
+                    dir=path.parent, delete=False, suffix=".tmp"
+                ) as f:
+                    tmp = Path(f.name)
+                size = 0
+                async with aiofiles.open(tmp, "wb") as dest:
+                    async for chunk in response.content.iter_chunked(65536):
+                        size += len(chunk)
+                        if size > limit:
+                            return False
+                        await dest.write(chunk)
+                if not size:
+                    return False
+                if not replace and path.exists() and path.stat().st_size:
+                    return False
+                os.replace(tmp, path)
+                return True
+        return False
     except (aiohttp.ClientError, OSError, ValueError, TimeoutError) as error:
         LOGS.warning("Download of %s failed (%s)", path.name, type(error).__name__)
         return False
+    except Exception as error:
+        if type(error).__name__ == "APIError":
+            LOGS.warning("Download of %s blocked (%s)", path.name, error)
+            return False
+        raise
     finally:
         if tmp:
             tmp.unlink(missing_ok=True)

@@ -412,7 +412,7 @@ def build_backup_payload(
         "queue_meta": qm_items,
         "batch_queue": bq_items,
         "failed_jobs": _sanitize_failed_jobs(list(fj_src)),
-        **({"quarantine": _json_safe(_bot.quarantine)} if _bot.quarantine else {}),
+        "quarantine": _json_safe(dict(_bot.quarantine or {})),
         "presets": _load_presets_raw(path=presets_path),
         "autorules": _load_autorules_raw(path=autorules_path),
         "settings": _json_safe(settings_snap),
@@ -1093,9 +1093,14 @@ async def restore_backup_payload(
                 save_settings_store(path=settings_path)
 
     if bundle.get("quarantine") is not None:
-        from bot.utils.quarantine_utils import commit
         rows = {} if eff_mode == "replace" else dict(_bot.quarantine)
-        commit({**bundle["quarantine"], **rows}, mirror=persist_db)
+        merged_q = {**bundle["quarantine"], **rows}
+        if persist_db:
+            from bot.utils.quarantine_utils import commit
+
+            commit(merged_q, mirror=True)
+        else:
+            _bot.quarantine = merged_q
     if persist_db:
         _apply_config_stores()
     else:

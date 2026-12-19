@@ -22,7 +22,18 @@ AUTH = {"Authorization": "Bearer " + SECRET}
 
 
 @pytest.fixture
-async def client():
+async def client(monkeypatch):
+    import socket
+
+    loop = asyncio.get_running_loop()
+    orig_getaddrinfo = loop.getaddrinfo
+
+    async def _fake_getaddrinfo(host, port, *args, **kwargs):
+        if str(host).endswith("example.com") or str(host).endswith("example.org"):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", int(port or 443)))]
+        return await orig_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(loop, "getaddrinfo", _fake_getaddrinfo)
     async with TestClient(TestServer(create_app(SECRET))) as c:
         yield c
 
@@ -721,7 +732,8 @@ async def test_real_save2db_does_not_deadlock_when_queue_lock_held(
     ]
 
     async with queue_lock:
-        ok_q = await asyncio.wait_for(db_utils.save2db("queue"), timeout=2.0)
-        ok_b = await asyncio.wait_for(db_utils.save2db("batches"), timeout=2.0)
+        async with asyncio.timeout(2.0):
+            ok_q = await db_utils.save2db("queue")
+            ok_b = await db_utils.save2db("batches")
     assert ok_q is True
     assert ok_b is True

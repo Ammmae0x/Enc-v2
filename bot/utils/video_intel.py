@@ -261,12 +261,13 @@ def transform(cmd, out, p, s, info):
             filters.append("bwdif=mode=0:parity=-1:deint=1")
         if s["auto_rotation_fix"] and "-noautorotate" not in a:
             # FFmpeg already autorotates and inverts SAR for quarter turns.
+            sar_filters: list[str] = []
             if (
                 v.get("sample_aspect_ratio") not in (None, "0:1", "1:1", "N/A")
                 and "setsar" not in vf
             ):
-                filters += ["scale=trunc(iw*sar/2)*2:ih", "setsar=1"]
-            if (p["rotation"] % 180 or "setsar=1" in filters) and "scale=" in vf:
+                sar_filters = ["scale=trunc(iw*sar/2)*2:ih", "setsar=1"]
+            if (p["rotation"] % 180 or sar_filters) and "scale=" in vf:
                 vf = re.sub(
                     r"scale=(\d+):(\d+)(?=,|$)",
                     lambda m: (
@@ -276,6 +277,20 @@ def transform(cmd, out, p, s, info):
                     ),
                     vf,
                 )
+            if sar_filters:
+                # Insert SAR normalization AFTER any leading crop= filter and BEFORE target scale=.
+                if vf:
+                    from bot.utils.video_filters import _split_top_level_commas
+
+                    parts = _split_top_level_commas(vf)
+                    insert_at = 0
+                    for idx_p, seg in enumerate(parts):
+                        if seg.strip().lower().startswith("crop="):
+                            insert_at = idx_p + 1
+                    parts[insert_at:insert_at] = sar_filters
+                    vf = ",".join(parts)
+                else:
+                    filters += sar_filters
         if vf:
             filters.append(vf)
         if (
@@ -315,7 +330,6 @@ def transform(cmd, out, p, s, info):
                 info.get("category", "general") != "general"
                 or "general" in s.get("classifier_overrides", {})
             )
-            and "-x265-params" not in a
             and "-tune" not in a
         ):
             category = info.get("category", "general")
@@ -325,7 +339,17 @@ def transform(cmd, out, p, s, info):
             db = str(profile.get("deblock", db))
             if "," not in db:
                 db += "," + db
-            a += ["-x265-params", f"aq-mode={aq}:deblock={db}"]
+            if "-x265-params" in a:
+                p_idx = a.index("-x265-params")
+                if p_idx + 1 < len(a):
+                    from bot.workers.encoders.encode_cmd import _merge_colon_params
+
+                    merged_x265, _ = _merge_colon_params(
+                        str(a[p_idx + 1]), [("aq-mode", str(aq)), ("deblock", db)]
+                    )
+                    a[p_idx + 1] = merged_x265
+            else:
+                a += ["-x265-params", f"aq-mode={aq}:deblock={db}"]
         if (
             s["content_classifier_mode"] == "auto_tune"
             and not info.get("explicit_preset")

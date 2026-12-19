@@ -707,7 +707,8 @@ def ensure_compatible_output_container(
         if (low in ("-c:s", "-codec:s", "-scodec") or low.startswith(("-c:s:", "-codec:s:"))) and nxt == "copy" or any(low.startswith(p) and low.split("=", 1)[-1] == "copy" for p in ("-c:s=", "-codec:s=", "-scodec=")):
             uses_sub_copy = True
 
-    uses_opus_copy = False
+    uses_opus_or_lossless_copy = False
+    _MP4_INCOMPAT_AUDIO = ("opus", "flac", "truehd", "dts", "dca")
     if isinstance(src_meta, dict) and (global_acodec_copy or any(v == "copy" for v in per_acodec_overrides.values())):
         from bot.utils.audio_utils import (
             _norm_audio_codec_name,
@@ -717,16 +718,16 @@ def ensure_compatible_output_container(
         mapped = _resolve_mapped_audio_streams(tokens, src_meta)
         for rel_i, st in enumerate(mapped):
             src_c = _norm_audio_codec_name(st.get("codec") or st.get("codec_name") or "")
-            if src_c != "opus":
+            if src_c not in _MP4_INCOMPAT_AUDIO and not src_c.startswith("pcm_"):
                 continue
             eff_c = per_acodec_overrides.get(rel_i)
             if eff_c == "copy" or (eff_c is None and global_acodec_copy):
-                uses_opus_copy = True
+                uses_opus_or_lossless_copy = True
                 break
 
     incompatible = (
-        (ext_low in INCOMPATIBLE_OPUS_SUB_EXTS and (uses_libopus or uses_sub_copy or uses_opus_copy))
-        or (ext_low == ".mp4" and uses_opus_copy)
+        (ext_low in INCOMPATIBLE_OPUS_SUB_EXTS and (uses_libopus or uses_sub_copy or uses_opus_or_lossless_copy))
+        or (ext_low == ".mp4" and uses_opus_or_lossless_copy)
     )
     if not incompatible:
         return cmd, out_path, None
@@ -873,6 +874,8 @@ def apply_visual_restore_to_cmd(
     cmd: Any,
     mode: Any = "off",
     category: Any = None,
+    *,
+    hdr_passthrough: bool = False,
 ) -> tuple[Any, str | None]:
     """Inject visual restore filter into `-vf` / `-filter_complex` without duplicating existing filters."""
     flt = build_visual_restore_filter(mode, category=category)
@@ -889,6 +892,16 @@ def apply_visual_restore_to_cmd(
         return cmd, None
 
     tokens = list(_cmd_tokens(cmd))
+    # Avoid crushing 10-bit/12-bit or HDR precision through 8-bit `gradfun`
+    if flt.startswith("gradfun"):
+        if hdr_passthrough:
+            return cmd, None
+        for idx, tok in enumerate(tokens):
+            if str(tok).strip().lower() == "-pix_fmt" and idx + 1 < len(tokens):
+                pf = str(tokens[idx + 1]).strip().lower()
+                if any(m in pf for m in ("10le", "10be", "p010", "p012", "12le", "12be", "16")):
+                    return cmd, None
+
     for idx, tok in enumerate(tokens):
         low = str(tok).strip().lower()
         if low in ("-vf", "-filter:v", "-filter_complex", "-lavfi") and idx + 1 < len(tokens):

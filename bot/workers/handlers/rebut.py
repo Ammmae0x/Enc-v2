@@ -615,7 +615,7 @@ async def en_rename(event, args, client):
         downloaded = await download.start(loc, 0, message, e)
         if download.is_cancelled or download.download_error:
             return await report_failed_download(download, e, __out, user)
-        loc = safe_join_under(work_folder, loc)
+        loc = download.path or safe_join_under(work_folder, loc)
         loc_cleanup = loc
         await edit_message(
             e,

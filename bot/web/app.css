@@ -43,8 +43,8 @@ body{overflow-x:hidden}
 .view-sub{margin:3px 0 0;color:var(--muted);font-size:13px}
 .view-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 
-.btn,select,input[type="text"],input[type="search"],input[type="number"],textarea{font:inherit;color:var(--ink);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2)}
-select,input[type="text"],input[type="search"],input[type="number"],textarea{padding:8px 11px;max-width:100%}
+.btn,select,input[type="text"],input[type="url"],input[type="search"],input[type="number"],textarea{font:inherit;color:var(--ink);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2)}
+select,input[type="text"],input[type="url"],input[type="search"],input[type="number"],textarea{padding:8px 11px;max-width:100%}
 select:focus,input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
 textarea{width:100%;min-height:90px;resize:vertical;font-family:var(--mono);font-size:12.5px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 13px;font-weight:550;font-size:13px;cursor:pointer;transition:background .14s,border-color .14s,opacity .14s;white-space:nowrap}

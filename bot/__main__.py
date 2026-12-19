@@ -554,6 +554,24 @@ def main():
         except (OSError, RuntimeError, ValueError):
             LOGS.exception("Unable to start wzgram")
             raise
+        try:
+            from .workers.handlers.settings import init_settings_on_startup
+
+            init_settings_on_startup()
+        except Exception as exc:
+            LOGS.warning(f"[startup] Failed to initialize settings before handlers: {exc}")
+        try:
+            from .utils.quarantine_utils import load as load_quarantine
+
+            load_quarantine()
+        except Exception as exc:
+            LOGS.warning(f"[startup] Failed to load quarantine before handlers: {exc}")
+        try:
+            from .workers.auto.schedule import init_encode_window_on_startup
+
+            init_encode_window_on_startup()
+        except Exception as exc:
+            LOGS.warning(f"[startup] Failed to load encode window before handlers: {exc}")
         register_handlers(pyro, identity)
         LOGS.info(f"{getattr(me, 'first_name', 'Bot')} has started.")
         loop.run_until_complete(on_startup())

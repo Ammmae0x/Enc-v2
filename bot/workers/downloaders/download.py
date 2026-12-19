@@ -395,7 +395,12 @@ class Downloader:
                         )
                     except Exception:
                         pass
-                await asyncio.sleep(wait_sec + 1)
+                try:
+                    await asyncio.sleep(wait_sec + 1)
+                except asyncio.CancelledError:
+                    await self.clean_download()
+                    self.un_register(force=True)
+                    raise
                 curr_attempt += 1
                 continue
 
@@ -421,7 +426,12 @@ class Downloader:
                         f"| attempt={curr_attempt}/{max_attempts} | retrying in {backoff:.1f}s"
                     )
                     await self.clean_download()
-                    await asyncio.sleep(backoff)
+                    try:
+                        await asyncio.sleep(backoff)
+                    except asyncio.CancelledError:
+                        await self.clean_download()
+                        self.un_register(force=True)
+                        raise
                     if self.is_cancelled:
                         await self.clean_download()
                         self.un_register(force=True)
@@ -450,12 +460,84 @@ class Downloader:
         self.un_register()
         return None
 
+    async def _download_http_direct(self, dl, e):
+        """SSRF-safe streaming HTTP(S) fallback when aria2 is offline (e.g. Railway containers)."""
+        from types import SimpleNamespace
+        from urllib.parse import urljoin
+
+        import aiohttp
+
+        from bot.utils.http_pool import get_http_session
+        from bot.web.intake import resolve_and_validate_public_http_url
+
+        if not self.uri or not str(self.uri).lower().startswith(("http://", "https://")):
+            self.download_error = "E404: Aria2 is currently not available."
+            raise Exception(self.download_error)
+
+        base_folder = self.dl_folder or "downloads/"
+        target_path = safe_join_under(base_folder, dl)
+        os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
+        tmp_path = f"{target_path}.part"
+        self.path = target_path
+        session = await get_http_session()
+        timeout = aiohttp.ClientTimeout(total=3600, connect=15, sock_read=120)
+        current_url = str(self.uri)
+        try:
+            for hop in range(6):
+                current_url = await resolve_and_validate_public_http_url(
+                    current_url, fail_closed_on_dns_error=True
+                )
+                async with session.get(
+                    current_url, timeout=timeout, allow_redirects=False
+                ) as resp:
+                    if resp.status in (301, 302, 303, 307, 308):
+                        loc = resp.headers.get("Location")
+                        if not loc or hop >= 5:
+                            raise RuntimeError("Too many or invalid redirects")
+                        current_url = urljoin(current_url, loc)
+                        continue
+                    resp.raise_for_status()
+                    if resp.status != 200:
+                        raise RuntimeError(f"HTTP download returned status {resp.status}")
+                    total = int(resp.content_length or 0)
+                    done = 0
+                    async with aiofiles.open(tmp_path, "wb") as out_fh:
+                        async for chunk in resp.content.iter_chunked(262_144):
+                            if self.is_cancelled:
+                                raise asyncio.CancelledError()
+                            done += len(chunk)
+                            await out_fh.write(chunk)
+                    if done <= 0:
+                        raise RuntimeError("HTTP download returned empty body")
+                    os.replace(tmp_path, target_path)
+                    self.path = target_path
+                    return SimpleNamespace(
+                        is_complete=True,
+                        name=os.path.basename(target_path),
+                        total_length=total or done,
+                        files=[SimpleNamespace(path=target_path)],
+                        gid=None,
+                    )
+            raise RuntimeError("Too many redirects")
+        except BaseException:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
+
     async def start2(self, dl, file, message, e):
         try:
             await self.log_download()
             self.time = ttt = time.time()
             await asyncio.sleep(3)
             if not self.aria2:
+                if str(self.uri or "").lower().startswith(("http://", "https://")):
+                    dl_res = await self._download_http_direct(dl, e)
+                    await self.wait()
+                    self.un_register()
+                    return dl_res
                 self.download_error = "E404: Aria2 is currently not available."
                 raise Exception(self.download_error)
             dl_base = str(safe_resolve_under(".", self.dl_folder or "downloads/"))
@@ -483,7 +565,7 @@ class Downloader:
             self.download_error = "Download was cancelled"
             self.is_cancelled = True
             await self.clean_download()
-            self.un_register()
+            self.un_register(force=True)
             raise
 
         except Exception as err:
@@ -601,7 +683,7 @@ class Downloader:
             self.download_error = "Download was cancelled"
             self.is_cancelled = True
             await self.clean_download()
-            self.un_register()
+            self.un_register(force=True)
             raise
 
         except Exception as err:
@@ -613,13 +695,13 @@ class Downloader:
 
     async def progress_for_pyrogram(self, current, total, app, ud_type, message, start):
         transfer("download", self.file_name, current, total, start=start)
+        if self.is_cancelled:
+            app.stop_transmission()
+            return
         if not message or tg_gate.is_flooded():
             return
         now = time.time()
         diff = now - start
-        if self.is_cancelled:
-            app.stop_transmission()
-            return
 
         interval = float(getattr(conf, "PROGRESS_UPDATE_INTERVAL", 30.0))
         if (now - self._last_progress_edit >= interval or current == total) and not self._progress_editing:

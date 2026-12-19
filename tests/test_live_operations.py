@@ -425,3 +425,14 @@ async def test_cancel_dashboard_config_waits_for_file_rollback(monkeypatch, tmp_
     with pytest.raises(asyncio.CancelledError):
         await task
     assert target.read_text() == "{}" and not config_lock.locked()
+
+
+@pytest.mark.parametrize("size,status", [(65536, 200), (7 << 20, 200), (8 << 20, 413)])
+async def test_multipart_has_a_route_specific_limit(client, size, status):
+    body = aiohttp.FormData()
+    raw = b'{"version":1,"queue":[]}' + b" " * size
+    body.add_field("file", raw, filename="backup.json")
+    response = await client.post("/api/backup/restore", headers=AUTH, data=body)
+    assert response.status == status
+    if status == 200:
+        assert (await response.json())["dry_run"] is True

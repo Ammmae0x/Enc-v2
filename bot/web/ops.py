@@ -577,7 +577,8 @@ async def restore_upload(request):
         raise web.HTTPUnsupportedMediaType()
     if request.content_length is None or request.content_length > _MAX_BACKUP:
         raise APIError("Provide an upload of at most 8 MiB", 413)
-    reader = await request.multipart()
+    # aiohttp also applies the app-wide JSON limit to each multipart body part.
+    reader = await request.clone(client_max_size=_MAX_BACKUP).multipart()
     fields = {}
     while part := await reader.next():
         if part.name not in ("file", "mode", "dry_run", "confirm") or part.name in fields:

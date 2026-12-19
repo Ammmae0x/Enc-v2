@@ -503,13 +503,15 @@ async def download2(
     try:
         await file_io(os.makedirs, os.path.dirname(stage_path), exist_ok=True)
     except OSError:
-        stage_path = dl
+        # Never fall back to a foreground download path.
+        return None
     try:
         async def _run_download(my_token: str, my_stage: str, my_ready: str):
             global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token
             max_attempts = 2
             curr_attempt = 1
             should_cascade = False
+            stage_cleaned = False
             try:
                 res = None
                 dl_t0 = time.monotonic()
@@ -548,9 +550,11 @@ async def download2(
                                     )
                             except asyncio.CancelledError:
                                 # Clean our isolated staging file BEFORE releasing _dl_semaphore
-                                await file_io(s_remove, my_stage, f"{my_stage}.temp")
+                                paths = [my_stage, f"{my_stage}.temp"]
                                 if not tg_gate.media_gate.has_foreground_download():
-                                    await file_io(s_remove, f"{dl}.temp")
+                                    paths.append(f"{dl}.temp")
+                                await file_io(s_remove, *paths)
+                                stage_cleaned = True
                                 if _cache_run_token == my_token and not prefetch_manager.ready:
                                     _bot.cached = False
                                 raise
@@ -596,22 +600,17 @@ async def download2(
                 if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
                 await file_io(s_remove, my_stage, f"{my_stage}.temp")
-                if not tg_gate.media_gate.has_foreground_download():
-                    await file_io(s_remove, f"{dl}.temp")
                 return None
             except asyncio.CancelledError:
                 if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
-                await file_io(s_remove, my_stage, f"{my_stage}.temp")
-                if not tg_gate.media_gate.has_foreground_download():
-                    await file_io(s_remove, f"{dl}.temp")
+                if not stage_cleaned:
+                    await file_io(s_remove, my_stage, f"{my_stage}.temp")
                 raise
             except Exception as exc:
                 if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
                 await file_io(s_remove, my_stage, f"{my_stage}.temp")
-                if not tg_gate.media_gate.has_foreground_download():
-                    await file_io(s_remove, f"{dl}.temp")
                 await logger(exc)
                 return None
             finally:

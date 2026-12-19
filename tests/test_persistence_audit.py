@@ -586,3 +586,41 @@ async def test_bulk_target_refresh(monkeypatch, jobs):
     assert (await queue._execute_bulk_queue_action("target", "ep3", action_arg="200MB", actor_id=OWNER))[0]
     assert _bot.queue_meta[QID].get("target_size", "200MB") == "200MB"
     assert _bot.queue_meta[QID]["target_size_bytes"] == 200 * 1024**2
+
+
+@pytest.mark.parametrize("route", ["remove", "clear_idle", "manager", "clear"])
+async def test_qundo_removal_paths(monkeypatch, jobs, route):
+    from bot.web import api
+
+    for module in (db_utils, api, queue):
+        monkeypatch.setattr(module, "save2db_queue_and_batches", AsyncMock(return_value=True))
+    monkeypatch.setattr("bot.utils.msg_utils.edit_message", AsyncMock())
+    monkeypatch.setattr(queue_utils, "safe_callback_answer", AsyncMock())
+    monkeypatch.setattr(queue, "try_delete", AsyncMock())
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    assert (await queue._execute_bulk_queue_action("del", "ep3", actor_id=OWNER))[0]
+    snap = queue_query.peek_queue_undo_snapshot()
+    assert QID not in queue_query.get_completed_qids_since_snapshot(snap)
+    _bot.queue[QID] = entry(3)
+    if route == "manager":
+        token = queue_utils.register_qm_key(QID)
+        query = NS(sender_id=OWNER, chat_id=1, message_id=5, data=f"qm_del_{token}_1_new".encode())
+        await queue_utils.handle_queue_manage_callback(None, query)
+    elif route == "clear":
+        await queue.clearqueue(NS(sender_id=OWNER, reply=AsyncMock()), "2", None)
+    else:
+        await api.queue_action(route, dict(id=api.identity(QID), confirm=True, revision=_bot.queue_version))
+    assert QID not in _bot.queue
+    assert QID in queue_query.get_completed_qids_since_snapshot(snap)
+    await queue.qundo_cmd(NS(sender_id=OWNER), "")
+    assert QID not in _bot.queue
+
+
+async def test_prefetch_requires_isolated_staging(monkeypatch):
+    async def denied(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(dl_helpers, "file_io", denied)
+    monkeypatch.setattr(dl_helpers.pyro, "download_media", AsyncMock())
+    assert await dl_helpers.download2("downloads/test.mkv", "file-id", target_qid=QID) is None
+    dl_helpers.pyro.download_media.assert_not_awaited()

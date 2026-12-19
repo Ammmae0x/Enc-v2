@@ -546,6 +546,7 @@ async def _execute_bulk_queue_action(
         elif act == "target":
             for k in matched_keys:
                 m = dict(meta_map.get(k) or {})
+                m.pop("target_size", None)
                 if clear_target:
                     m.pop("target_size_bytes", None)
                     m.pop("target_size_label", None)
@@ -582,6 +583,7 @@ async def _execute_bulk_queue_action(
         save_queue_undo_snapshot(
             before.queue, before.meta, label_str,
             batches=before.batches, deleted_keys=deleted_keys,
+            action=act, matched_keys=matched_keys,
         )
         if deleted_keys:
             facade._finish_removals(deleted_keys)
@@ -737,7 +739,7 @@ async def qundo_cmd(event, args, client=None):
         removed = get_completed_qids_since_snapshot(snap) | snap["removed_again"]
         # A live key previously removed and re-enqueued belongs to a new job.
         snap_pending = [
-            (k, v) for k, v in snap_items
+            (k, queue.get(k, v)) for k, v in snap_items
             if k not in pinned_keys and k not in removed
             and ((k in queue) != (k in deleted))
         ]
@@ -745,7 +747,6 @@ async def qundo_cmd(event, args, client=None):
         new_since_snap = [
             (k, v) for k, v in cur_items if k not in pinned_keys and k not in restored
         ]
-        new_since_keys = {k for k, _ in new_since_snap}
         rebuilt = pinned + snap_pending + new_since_snap
         before = QueueSnapshot(batches=True)
         for key in restored & deleted:
@@ -754,21 +755,46 @@ async def qundo_cmd(event, args, client=None):
         queue.clear()
         queue.update(rebuilt)
 
-        cur_meta = getattr(facade._bot, "queue_meta", None)
-        if not isinstance(cur_meta, dict):
-            cur_meta = {}
-            facade._bot.queue_meta = cur_meta
-        keep_live_meta_keys = pinned_keys | new_since_keys
-        preserved_meta = {
-            k: facade.copy.deepcopy(cur_meta[k])
-            for k in keep_live_meta_keys
-            if k in cur_meta
-        }
-        cur_meta.clear()
-        for k, m in snap_meta.items():
-            if k in queue and k not in keep_live_meta_keys:
-                cur_meta[k] = facade.copy.deepcopy(m)
-        cur_meta.update(preserved_meta)
+        cur_meta = facade._bot.queue_meta
+        for key in snap_meta.keys() - queue.keys():
+            cur_meta.pop(key, None)
+        detached = 0
+        for key in restored & deleted:
+            if key in snap_meta:
+                meta = facade.copy.deepcopy(snap_meta[key])
+                # Committed deletions already discarded the uploaded file.
+                if meta.pop("web_subtitle", None):
+                    meta.pop("subtitle_mode", None)
+                    detached += 1
+                cur_meta[key] = meta
+
+        # Undo only the fields the bulk action owned. Keep later studio edits.
+        action = snap["action"]
+        fields = {
+            "pri": ("priority",),
+            "preset": ("preset",),
+            "target": ("target_size", "target_size_bytes", "target_size_label"),
+        }.get(action)
+        if fields:
+            for key in restored & snap["matched_keys"]:
+                old = snap_meta.get(key) or {}
+                meta = dict(cur_meta.get(key) or {})
+                for field in fields:
+                    if field in old:
+                        meta[field] = old[field]
+                    else:
+                        meta.pop(field, None)
+                explicit = set(meta.get("explicit_fields") or ())
+                if action not in (old.get("explicit_fields") or ()):
+                    explicit.discard(action)
+                if explicit or "explicit_fields" in old:
+                    meta["explicit_fields"] = sorted(explicit)
+                else:
+                    meta.pop("explicit_fields", None)
+                if meta or key in snap_meta:
+                    cur_meta[key] = meta
+                else:
+                    cur_meta.pop(key, None)
 
         saved = await before.persist(facade.save2db_queue_and_batches)
         if saved:
@@ -783,11 +809,12 @@ async def qundo_cmd(event, args, client=None):
         cancel_prefetch(target_qid=old_next_key, preserve_ready=True)
 
     label = str(snap.get("label") or "bulk operation")
+    note = f"\nRe-upload subtitles for {detached} restored job(s)." if detached else ""
     return await facade.reply_message(
         event,
         f"<b>↩️ Queue Undo Complete</b>\n"
         f"• <b>Reverted:</b> <code>{facade.html_escape(label)}</code>\n"
-        f"• <b>Queue Size:</b> <code>{restored_count}</code> item(s)",
+        f"• <b>Queue Size:</b> <code>{restored_count}</code> item(s){note}",
         quote=True,
         parse_mode="html",
     )

@@ -54,7 +54,8 @@ def load():
 
 def commit(rows, mirror=True):
     payload = json.dumps(rows, ensure_ascii=False)
-    atomic_write_text(str(STORE), payload + "\n")
+    if atomic_write_text(str(STORE), payload + "\n") is False:
+        raise OSError("Quarantine persistence failed")
     _bot.quarantine = rows
     if mirror:
         from bot.utils.db_utils import schedule_mongo_mirror
@@ -121,6 +122,13 @@ def success(qid):
             commit({k: v for k, v in _bot.quarantine.items() if k != token})
         except OSError:
             LOG.exception("Could not reset quarantine counter")
+
+
+async def record_success(qid):
+    from bot.utils.backup_utils import change_config
+
+    if _bot.quarantine:
+        await change_config("quarantine", success, qid)
 
 
 def error_group(record):
@@ -236,7 +244,15 @@ async def panel_action(data):
 
 
 async def command(tokens):
-    from bot import queue_lock
+    from bot import config_lock, queue_lock
+
+    async with queue_lock, config_lock:
+        return await _command_locked(tokens)
+
+
+async def _command_locked(tokens):
+    from bot.utils.backup_utils import change_config_locked
+    from bot.utils.queue_utils import QueueSnapshot
     from bot.utils.db_utils import save2db
     from bot.workers.auto.transcode import _deserialize_failed_job_record
     from bot.workers.handlers.queue import (
@@ -271,33 +287,34 @@ async def command(tokens):
     if clear:
         if target == "all" and tokens[3:] != ["confirm"]:
             return "Confirm with /failed quarantine clear all confirm"
-        commit({k: v for k, v in _bot.quarantine.items() if k not in selected})
+        await change_config_locked(
+            "quarantine", commit, {k: v for k, v in _bot.quarantine.items() if k not in selected}
+        )
         return f"Cleared {len(selected)} quarantined jobs."
     queued = []
-    async with queue_lock:
-        for token, row in selected.items():
-            item = _deserialize_failed_job_record(row["record"])
-            qid = item["queue_id"]
-            if not item["job_entry"]:
-                continue
-            if qid in _bot.queue:
-                # Recover a replay interrupted after queue insertion but before commit.
-                if _bot.queue[qid][0] == item["job_entry"][0]:
-                    queued.append(token)
-                continue
-            meta = dict(item["queue_meta"] or {})
-            _bot.queue_meta[qid] = meta
-            _insert_queue_item_with_priority(
-                _bot.queue,
-                qid,
-                item["job_entry"],
-                meta.get("priority", 1),
-                _bot.queue_meta,
-            )
-            queued.append(token)
-        sync_active_queue_uids()
+    before = QueueSnapshot()
+    for token, row in selected.items():
+        item = _deserialize_failed_job_record(row["record"])
+        qid = item["queue_id"]
+        if not item["job_entry"]:
+            continue
+        if qid in _bot.queue:
+            # Recover a replay interrupted after queue insertion but before commit.
+            if _bot.queue[qid][0] == item["job_entry"][0]:
+                queued.append(token)
+            continue
+        meta = dict(item["queue_meta"] or {})
+        _bot.queue_meta[qid] = meta
+        _insert_queue_item_with_priority(
+            _bot.queue,
+            qid,
+            item["job_entry"],
+            meta.get("priority", 1),
+            _bot.queue_meta,
+        )
+        queued.append(token)
     if queued:
-        if not await save2db():
+        if not await before.persist(save2db):
             return (
                 "Queue save failed. Quarantine records retained. Retry /failed replay."
             )
@@ -305,5 +322,12 @@ async def command(tokens):
         for token in queued:
             if updated.get(token) is selected[token]:
                 updated[token] = dict(selected[token], held=False)
-        commit(updated)
+        try:
+            await change_config_locked("quarantine", commit, updated)
+        except BaseException:
+            before.restore()
+            if await save2db() is False:
+                raise RuntimeError("Could not persist replay rollback")
+            raise
+        sync_active_queue_uids()
     return f"Requeued {len(queued)} quarantined jobs."

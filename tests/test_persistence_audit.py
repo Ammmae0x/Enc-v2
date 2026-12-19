@@ -457,3 +457,132 @@ async def test_owner_config_rollback(monkeypatch, tmp_path, operation, failure):
     assert _bot.custom_rename == "original"
     assert _bot.temp_users == original
     assert path.read_bytes() == b"original\r\n"
+
+
+async def test_batch_edit_rollback(monkeypatch, jobs, failure):
+    from bot.utils import batch_utils
+
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    event = NS(sender_id=OWNER, reply=AsyncMock(return_value=NS(delete=AsyncMock())))
+    verify = failed_save(monkeypatch, batch_utils, "save2db", failure, batches=True)
+    torrent = NS(file_list=["episode.mkv"])
+    _bot.batch_queue[QID] = [torrent, {0: 2}]
+    result = await attempt(batch_utils.batch_preview(
+        event, torrent, *QID, "", "", reuse=True, select_all=True
+    ), failure)
+    verify()
+    assert not result and _bot.batch_queue[QID] == [torrent, {0: 2}]
+
+
+async def test_batch_reply_cancel(monkeypatch):
+    from bot.utils import batch_utils
+
+    monkeypatch.setattr(_bot, "batch_ing", [])
+    event = NS(sender_id=OWNER, reply=AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await batch_utils.batch_preview(event, NS(file_list=[]), *QID, "", "")
+    assert not _bot.batch_ing
+
+
+async def test_qundo_preserves_later_studio_edits(monkeypatch, jobs):
+    monkeypatch.setattr(queue, "save2db", AsyncMock(return_value=True))
+    monkeypatch.setattr(queue, "save2db_queue_and_batches", AsyncMock(return_value=True))
+    assert (await queue._execute_bulk_queue_action("pri", "ep3", action_arg="high", actor_id=OWNER))[0]
+    _bot.queue_meta[QID].update(web_subtitle="later.srt", subtitle_mode="softsub")
+    _bot.queue[QID] = entry(33)
+    await queue.qundo_cmd(NS(sender_id=OWNER), "")
+    assert _bot.queue[QID] == entry(33)
+    assert _bot.queue_meta[QID]["web_subtitle"] == "later.srt"
+    assert "priority" not in _bot.queue_meta[QID]
+
+
+async def test_qundo_deleted_subtitle(monkeypatch, jobs, tmp_path):
+    from bot.utils import web_subs
+
+    monkeypatch.chdir(tmp_path)
+    path = "temp/web_subs/" + "a" * 32 + ".srt"
+    web_subs.store(path, b"text")
+    _bot.queue_meta[QID].update(web_subtitle=path, subtitle_mode="softsub")
+    monkeypatch.setattr(queue, "save2db_queue_and_batches", AsyncMock(return_value=True))
+    assert (await queue._execute_bulk_queue_action("del", "ep3", actor_id=OWNER))[0]
+    await queue.qundo_cmd(NS(sender_id=OWNER), "")
+    assert not (tmp_path / path).exists()
+    assert "web_subtitle" not in _bot.queue_meta[QID]
+    assert "subtitle_mode" not in _bot.queue_meta[QID]
+
+
+async def test_replace_backup_subtitle_cleanup(monkeypatch, jobs, tmp_path):
+    from bot.utils import web_subs
+
+    monkeypatch.chdir(tmp_path)
+    path = "temp/web_subs/" + "b" * 32 + ".srt"
+    web_subs.store(path, b"text")
+    _bot.queue_meta[QID].update(web_subtitle=path, subtitle_mode="softsub")
+    bundle = {"_validated": True, "queue": []}
+    await backup_utils.restore_backup_payload(bundle, mode="replace", dry_run=True)
+    assert (tmp_path / path).exists()
+    monkeypatch.setattr(db_utils, "save2db_queue_and_batches", AsyncMock(return_value=True))
+    await backup_utils.restore_backup_payload(bundle, mode="replace")
+    assert QID not in _bot.queue and not (tmp_path / path).exists()
+
+
+async def test_configure_batch_isolation(monkeypatch, jobs):
+    from bot.web import api
+    from aiohttp import web
+
+    async def fail():
+        async with batch_lock:
+            _bot.batch_queue[1, 2] = ["new", {1: 2}]
+        return False
+
+    monkeypatch.setattr(api, "save2db", fail)
+    with pytest.raises(web.HTTPServiceUnavailable):
+        await api.configure(dict(id=api.identity(QID), revision=_bot.queue_version, rename="new"))
+    assert (1, 2) in _bot.batch_queue
+
+
+async def test_rss_add_dns_failure(monkeypatch):
+    from bot.web import intake
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", AsyncMock(side_effect=OSError))
+    monkeypatch.setattr(db_utils, "save2db2", AsyncMock(return_value=True))
+    with pytest.raises(intake.APIError):
+        await intake.rss_action("add", {"title": "feed", "url": "https://feeds.example.org/rss"})
+    db_utils.save2db2.assert_not_awaited()
+
+
+async def test_quarantine_replay_rollback(monkeypatch, tmp_path, failure):
+    from bot.utils import quarantine_utils as store
+
+    monkeypatch.setattr(store, "STORE", tmp_path / "held.json")
+    monkeypatch.setattr(_bot, "quarantine", {})
+    monkeypatch.setattr(_bot, "quarantine_max_failures", 1)
+    transcode._record_failed_job(QID, "ep3", "corrupt", job_val=entry(3), err_type="INPUT_INVALID")
+    verify = failed_save(monkeypatch, db_utils, "save2db", failure)
+    await attempt(store.command(["replay", "all"]), failure)
+    verify()
+    assert QID not in _bot.queue and QID not in _bot.queue_meta
+    assert store.held_rows()
+
+
+async def test_quarantine_file_failure(monkeypatch, tmp_path):
+    from bot.utils import quarantine_utils as store
+
+    monkeypatch.setattr(store, "STORE", tmp_path / "held.json")
+    monkeypatch.setattr(_bot, "quarantine", {})
+    monkeypatch.setattr(_bot, "quarantine_max_failures", 1)
+    transcode._record_failed_job(QID, "ep3", "corrupt", job_val=entry(3), err_type="INPUT_INVALID")
+    monkeypatch.setattr(db_utils, "save2db", AsyncMock(return_value=True))
+    monkeypatch.setattr(store, "atomic_write_text", Mock(return_value=False))
+    with pytest.raises(OSError):
+        await store.command(["replay", "all"])
+    assert db_utils.save2db.await_count == 2
+    assert QID not in _bot.queue and store.held_rows()
+
+
+async def test_bulk_target_refresh(monkeypatch, jobs):
+    monkeypatch.setattr(queue, "save2db", AsyncMock(return_value=True))
+    _bot.queue_meta[QID]["target_size"] = "100MB"
+    assert (await queue._execute_bulk_queue_action("target", "ep3", action_arg="200MB", actor_id=OWNER))[0]
+    assert _bot.queue_meta[QID].get("target_size", "200MB") == "200MB"
+    assert _bot.queue_meta[QID]["target_size_bytes"] == 200 * 1024**2

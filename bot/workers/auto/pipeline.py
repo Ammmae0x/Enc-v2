@@ -1132,12 +1132,12 @@ class UploadPipelineManager:
                     and ctx.dl_to_clean
                     and os.path.abspath(ctx.out) == os.path.abspath(ctx.dl_to_clean)
                 )
-                from bot.utils.quarantine_utils import success
+                from bot.utils.quarantine_utils import record_success
                 from bot.workers.uploaders.coordinator import make_delivery_receipt
 
                 from bot.utils.webhook_utils import emit
                 emit("encode_completed", name=ctx.name, input_bytes=org_s, output_bytes=out_s)
-                success(ctx.queue_id)
+                await record_success(ctx.queue_id)
                 await _tc.record_encode_history(
                     name=path_split(ctx.out)[1] if ctx.out else ctx.name,
                     input_bytes=org_s,

@@ -1139,6 +1139,16 @@ async def restore_backup_payload(
                             raise RuntimeError("Could not persist backup rollback")
                 raise
         if eff_mode == "replace":
+            from bot.utils.queue_query import clear_queue_undo_snapshot
+            from bot.utils.web_subs import discard
+
+            clear_queue_undo_snapshot()
+            retained = {m.get("web_subtitle") for m in meta_map.values()
+                        if isinstance(m, dict) and isinstance(m.get("web_subtitle"), str)}
+            for old in prev_meta.values():
+                path = old.get("web_subtitle") if isinstance(old, dict) else None
+                if isinstance(path, str) and path not in retained:
+                    await asyncio.to_thread(discard, old)
             try:
                 from bot.workers.downloaders.dl_helpers import (
                     cancel_prefetch,
@@ -1256,17 +1266,22 @@ def _config_undo(bundle, presets_path, autorules_path, settings_path):
 async def change_config(section, operation, *args, **kwargs):
     """Serialize dashboard file writes with restore and settle the thread before undo."""
     async with config_lock:
-        undo = await asyncio.to_thread(_config_undo, {section: True}, None, None, None)
-        writer = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
-        try:
-            result = await asyncio.shield(writer)
-            if result is False:
-                raise RuntimeError("Configuration persistence failed")
-            return result
-        except BaseException:
-            await asyncio.gather(writer, return_exceptions=True)
-            await asyncio.to_thread(undo)
-            raise
+        return await change_config_locked(section, operation, *args, **kwargs)
+
+
+async def change_config_locked(section, operation, *args, **kwargs):
+    """For multi-store transactions that already hold config_lock."""
+    undo = await asyncio.to_thread(_config_undo, {section: True}, None, None, None)
+    writer = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
+    try:
+        result = await asyncio.shield(writer)
+        if result is False:
+            raise RuntimeError("Configuration persistence failed")
+        return result
+    except BaseException:
+        await asyncio.gather(writer, return_exceptions=True)
+        await asyncio.to_thread(undo)
+        raise
 
 
 def _preview_diff(bundle, mode, queue, batches, final_queue, final_batches, protected,

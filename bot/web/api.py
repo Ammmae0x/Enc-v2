@@ -730,10 +730,11 @@ async def configure(data):
         if maps:
             configure_maps(meta, data)
         meta["explicit_fields"] = sorted(explicit)
-        before = QueueSnapshot(deleting=True)
+        before = QueueSnapshot()
         _bot.queue[key] = entry
         _bot.queue_meta[key] = meta
         if maps:
+            before.snapshots.append((_bot.job_map_overrides, _bot.job_map_overrides.copy()))
             _bot.job_map_overrides.pop(key, None)
             if meta.get("map_args"):
                 _bot.job_map_overrides[key] = meta["map_args"]

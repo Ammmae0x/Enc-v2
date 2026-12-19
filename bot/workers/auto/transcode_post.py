@@ -621,10 +621,10 @@ async def deliver(ctx: tc.TranscodeJob):
                     _seq_avg_fps = (float(ctx.input_duration) * _seq_src_fps) / max(0.1, ctx.eet - ctx._set)
         except Exception:
             _seq_avg_fps = 0.0
-        from bot.utils.quarantine_utils import success
+        from bot.utils.quarantine_utils import record_success
         from bot.workers.uploaders.coordinator import make_delivery_receipt
 
-        await tc.asyncio.to_thread(success, ctx.queue_id)
+        await record_success(ctx.queue_id)
         await tc.record_encode_history(
             name=tc.path_split(ctx.out)[1] if ctx.out else ctx.name,
             input_bytes=org_s,

@@ -187,21 +187,24 @@ async def batch_preview(
         global STATUS_START, PAGE_NO
         STATUS_START = 0
         PAGE_NO = 1
-    event2 = await event.reply("…")
+    event2 = None
     preview_queue = {} if select_all else get_preview()
     preview_list = [] if select_all else get_preview(list=True)
     result = None
     try:
+        event2 = await event.reply("…")
         preview_list.extend(torrent.file_list)
         if not reuse:
             for file, no in zip(torrent.file_list, itertools.count()):
                 state = 1 if select_all else None
                 preview_queue.update({no: state if is_video_file(file) else 3})
         else:
-            batch_db = get_bqueue().get((chat_id, e_id))
-            if not batch_db:
-                return None
-            preview_queue.update(batch_db[1])
+            async with batch_lock:
+                batch_db = get_bqueue().get((chat_id, e_id))
+                if not batch_db:
+                    return None
+                original = dict(batch_db[1])
+                preview_queue.update(original)
         await asyncio.sleep(3)
         while True:
             if select_all:
@@ -245,11 +248,21 @@ async def batch_preview(
         if defer_save:
             # Enqueue publishes the selection together with the parent job.
             return [torrent, pre_queue]
-        async with batch_lock:
+        from .queue_utils import QueueSnapshot, bump_queue_version
+
+        async with queue_lock, batch_lock:
+            key = (chat_id, e_id)
             batch_queue = get_bqueue()
-            batch_queue.update({(chat_id, e_id): [torrent, pre_queue]})
-        result = 1
-        await save2db("batches")
+            if reuse and (
+                key not in get_queue() or batch_queue.get(key) is not batch_db
+                or batch_db[1] != original
+            ):
+                return None
+            before = QueueSnapshot(batches=True)
+            batch_queue[key] = [torrent, pre_queue]
+            if await before.persist(lambda: save2db("batches")):
+                bump_queue_version()
+                result = 1
     except Exception as _exc:
         await logger(_exc)
     finally:
@@ -262,7 +275,8 @@ async def batch_preview(
                 except ValueError:
                     pass
         try:
-            await event2.delete()
+            if event2 is not None:
+                await event2.delete()
         except Exception:
             pass
     return result

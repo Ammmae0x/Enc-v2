@@ -449,7 +449,9 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
         if len(title) > 80 or any(ord(ch) < 32 for ch in title):
             raise APIError("Feed title must be 1-80 printable characters", 400)
 
-        clean_url = await resolve_and_validate_public_http_url(data.get("url") or data.get("link"))
+        clean_url = await resolve_and_validate_public_http_url(
+            data.get("url") or data.get("link"), fail_closed_on_dns_error=True
+        )
 
         raw_cmd = data.get("command")
         if raw_cmd is None or (isinstance(raw_cmd, str) and not raw_cmd.strip()):

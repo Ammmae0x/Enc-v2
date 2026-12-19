@@ -260,6 +260,8 @@ def save_queue_undo_snapshot(
     *,
     batches=None,
     deleted_keys=(),
+    action=None,
+    matched_keys=(),
     now: float | None = None,
 ) -> dict[str, Any]:
     """Store a single 10-minute undo snapshot before a destructive/bulk queue mutation."""
@@ -271,6 +273,8 @@ def save_queue_undo_snapshot(
         "seq": _LEDGER_SEQ,
         "label": str(label or "bulk operation"),
         "deleted_keys": set(deleted_keys),
+        "action": action,
+        "matched_keys": set(matched_keys),
         "removed_again": set(),
         "batches": copy.deepcopy(batches or {}),
         "queue_items": copy.deepcopy(list((queue or {}).items())),

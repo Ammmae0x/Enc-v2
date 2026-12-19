@@ -221,3 +221,33 @@ async def test_stats_alias_selects_requested_window(monkeypatch):
     monkeypatch.setattr(media_tools, "reply_message", reply)
     await media_tools.history_cmd(event, "7d", None)
     assert reply.await_args.args == (event, "7d")
+
+
+async def test_terminal_failure_dispatches_on_event_loop(monkeypatch, store):
+    import threading
+
+    from bot.utils import quarantine_utils
+    from bot.workers.auto import transcode
+
+    loop_thread = threading.get_ident()
+    writes = []
+    delivered = []
+
+    def persist():
+        writes.append(threading.get_ident())
+
+    async def deliver(hook, event):
+        assert threading.get_ident() == loop_thread
+        delivered.append(event["event"])
+        return True
+
+    monkeypatch.setattr(transcode, "persist_failed_jobs", persist)
+    monkeypatch.setattr(quarantine_utils, "record", lambda item: True)
+    monkeypatch.setattr(hooks, "deliver", deliver)
+    await hooks.change("save", dict(ROW, events=["encode_failed", "quarantined"]))
+    await transcode.record_failure(
+        (1, 91), "Show", "unsupported codec", err_type="ENCODE"
+    )
+    await asyncio.wait_for(hooks._pending.join(), 2)
+    assert writes and writes[0] != loop_thread
+    assert delivered == ["encode_failed", "quarantined"]

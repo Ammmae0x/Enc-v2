@@ -152,6 +152,7 @@ from .transcode_retry import (
     _job_failure_scopes,
     _prepare_retry_state,
     _record_failed_job,
+    record_failure,
     _retry_number,
     _retry_record,
     _serialize_failed_job_record,
@@ -239,10 +240,11 @@ async def update_metadata(qid, **values):
             LOGS.warning("Rolled back metadata for %s", qid)
 
 
-async def schedule_retry(qid, reason, *, scope="job"):
+async def schedule_retry(qid, reason, *, scope="job", include_batches=False):
+    from bot import batch_lock
     from bot.utils.queue_utils import QueueSnapshot
 
-    async with queue_lock:
+    async with queue_lock, batch_lock:
         before = QueueSnapshot(deleting=True)
         for mapping in (_scope_cooldowns, _scope_reentry):
             before.snapshots.append((mapping, mapping.copy()))
@@ -251,7 +253,7 @@ async def schedule_retry(qid, reason, *, scope="job"):
         if not defer_retry(qid, reason, scope=scope):
             before.restore()
             return False
-        if not await before.persist(save2db):
+        if not await before.persist(save2db_queue_and_batches if include_batches else save2db):
             raise RuntimeError("Database refused retry")
         return True
 
@@ -636,7 +638,7 @@ async def thing():
                     if _q_id is not None:
                         _q_entry = get_queue().get(_q_id)
                         _j_name = _q_entry[0] if isinstance(_q_entry, (list, tuple)) and _q_entry else str(_q_id)
-                        _record_failed_job(
+                        await record_failure(
                             _q_id,
                             _j_name,
                             f"{type(_exc).__name__}: {_exc}",

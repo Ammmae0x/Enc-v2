@@ -979,7 +979,7 @@ class UploadPipelineManager:
                     bool(active_results)
                     and any(getattr(r, "retryable", False) for r in active_results)
                     and ctx.queue_id is not None
-                    and _tc.defer_retry(ctx.queue_id, err_detail, scope=_tc.upload_retry_scope(active_results))
+                    and await _tc.schedule_retry(ctx.queue_id, err_detail, scope=_tc.upload_retry_scope(active_results), include_batches=True)
                 )
                 if can_retry_upload:
                     preserve_for_retry = True
@@ -1010,7 +1010,6 @@ class UploadPipelineManager:
                             )
                     except Exception:
                         pass
-                    await _tc.save2db_queue_and_batches()
                     return
 
                 from bot.workers.uploaders.coordinator import (
@@ -1021,7 +1020,7 @@ class UploadPipelineManager:
                     ctx.cancel_token or ctx.enc_id, ctx.out, ctx.target_chat_id
                 )
                 LOGS.error(f"[pipeline] ALL UPLOADS FAILED | {err_detail}")
-                _tc._record_failed_job(
+                await _tc.record_failure(
                     ctx.queue_id,
                     ctx.name,
                     err_detail or "Upload failed",
@@ -1694,16 +1693,15 @@ class UploadPipelineManager:
 
         except Exception as exc:
             await _tc.logger(exc)
-            if _tc.defer_retry(ctx.queue_id, type(exc).__name__):
+            if await _tc.schedule_retry(ctx.queue_id, type(exc).__name__):
                 preserve_for_retry = True
                 self._ensure_checkpoint_preserved(ctx)
                 _tc.s_remove(ctx.thumb_path)
-                await _tc.save2db()
                 LOGS.warning(
                     f"[pipeline] Preserving Stage 3 job {ctx.queue_id} & ENCODED checkpoint after error: {exc}"
                 )
             else:
-                _tc._record_failed_job(
+                await _tc.record_failure(
                     ctx.queue_id,
                     ctx.name,
                     f"{type(exc).__name__}: {exc}",

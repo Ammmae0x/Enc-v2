@@ -201,12 +201,15 @@ def emit(event, **details):
 
 
 async def stop():
+    global _pending
     for task in tuple(_workers):
         task.cancel()
     await asyncio.gather(*_workers, return_exceptions=True)
     while not _pending.empty():
         _pending.get_nowait()
         _pending.task_done()
+    # Queue.join binds its completion event to the previous loop.
+    _pending = asyncio.Queue(maxsize=128)
 
 
 async def webhook_cmd(event, args, client=None):

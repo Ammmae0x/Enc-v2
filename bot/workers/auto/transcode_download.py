@@ -45,7 +45,7 @@ async def acquire(ctx: tc.TranscodeJob):
     ctx.ani = au[0]
     tc.einfo.uri = au[1]
     if tc.ejob.busy and getattr(tc.ejob, "owner_qid", None) not in (None, ctx.queue_id):
-        tc.ejob.reset(force=True)
+        await tc.asyncio.to_thread(tc.ejob.reset, force=True)
     if not tc.ejob.busy:
         await tc.asyncio.to_thread(tc.ejob.capture_snapshots)
         tc.ejob.owner_qid = ctx.queue_id
@@ -80,14 +80,14 @@ async def acquire(ctx: tc.TranscodeJob):
     if direct_telegram and can_lookup_source and (ctx.lookup_error or ctx.message is None):
         ctx.lookup_error = True
         ctx.keep_journal_ckpt = ctx.keep_job_map = True
-        tc.ejob.reset(force=True)
+        await tc.asyncio.to_thread(tc.ejob.reset, force=True)
         tc.LOGS.warning(
             "[thing] Transient Telegram lookup failure for queue_id=%s; preserving job in queue",
             ctx.queue_id,
         )
         reason = "Transient Telegram source lookup failure"
         if not await tc.schedule_retry(ctx.queue_id, reason, scope=f"source_chat:{ctx.chat_id}"):
-            tc._record_failed_job(ctx.queue_id, ctx.name, reason, job_val=ctx.job_val, err_type="TRANSIENT_NET")
+            await tc.record_failure(ctx.queue_id, ctx.name, reason, job_val=ctx.job_val, err_type="TRANSIENT_NET")
             await tc.retire_job(ctx)
         return
     if direct_telegram and ctx.message is not None:
@@ -466,7 +466,7 @@ async def acquire(ctx: tc.TranscodeJob):
                         if await tc.schedule_retry(ctx.queue_id, reason, scope=scope):
                             ctx.keep_job_map = True
                             return
-                    tc._record_failed_job(
+                    await tc.record_failure(
                         ctx.queue_id,
                         ctx.name,
                         getattr(ctx.download, "download_error", None) or "Download failed or empty file",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import shlex
@@ -244,7 +245,7 @@ async def run_ladder_job(
             del_res = await deliver_fn(rung_out, rung_caption, rung_h)
         finally:
             if rung_out and os.path.abspath(rung_out) != os.path.abspath(dl_path):
-                s_remove(rung_out)
+                await asyncio.to_thread(s_remove, rung_out)
 
         if del_res is not True and del_res != "ok":
             return {
@@ -260,7 +261,7 @@ async def run_ladder_job(
         completed.add(rung_h)
         delivered_rungs.append(rung_h)
         if checkpoint_fn is not None:
-            checkpoint_fn(sorted(completed), idx)
+            await asyncio.to_thread(checkpoint_fn, sorted(completed), idx)
 
     return {
         "effective_rungs": effective_rungs,

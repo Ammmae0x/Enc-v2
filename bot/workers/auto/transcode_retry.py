@@ -220,6 +220,27 @@ def load_failed_jobs_from_disk(path: str | None = None) -> int:
         return 0
 
 
+async def record_failure(*args, **kwargs):
+    """Serialize file-backed failure records with restore, returning callbacks to the event loop."""
+    import asyncio
+    from bot import config_lock
+    from . import transcode as facade
+
+    async with config_lock:
+        callbacks = []
+        task = asyncio.create_task(asyncio.to_thread(
+            facade._record_failed_job, *args, **kwargs, _callbacks=callbacks
+        ))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await asyncio.gather(task, return_exceptions=True)
+            raise
+        finally:
+            for callback in callbacks:
+                callback()
+
+
 def _record_failed_job(
     queue_id: Any,
     name: str,
@@ -228,6 +249,7 @@ def _record_failed_job(
     job_val: Any = None,
     err_type: str = "ERROR",
     notices=(),
+    _callbacks=None,
 ) -> dict | None:
     """Record a categorized failed job entry in `_bot.failed_jobs` and persist to disk/Mongo."""
     from . import transcode as facade
@@ -284,29 +306,35 @@ def _record_failed_job(
     from bot.utils.smart_ops import outcome
 
     item = failed_list[-1]
-    if err_type not in ("SHUTDOWN", "CANCELLED"):
-        outcome(True)
-    from bot.utils.webhook_utils import emit
-    if err_type not in ("SHUTDOWN", "CANCELLED"):
-        emit("encode_failed", name=item["name"], category=cat)
-    if record(item):
-        emit("quarantined", name=item["name"], category=cat)
+    held = record(item)
+    if held:
         failed_list.pop()
         item = None
-    elif snapshot and err_type not in ("CANCELLED", "SHUTDOWN", "BLOAT_GUARD") and (
-        notices or not is_trans or cat == "OOM" or err_type == "ENCODE"
-    ):
+
+    def notify():
         import asyncio
+        from bot.utils.webhook_utils import emit
 
-        from bot.utils.bot_utils import track_background_task
-        from bot.workers.handlers.e_callbacks import retry_notice
-
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            pass
-        else:
+        if err_type not in ("SHUTDOWN", "CANCELLED"):
+            outcome(True)
+            emit("encode_failed", name=str(name or "unknown"), category=cat)
+        if held:
+            emit("quarantined", name=str(name or "unknown"), category=cat)
+        elif snapshot and err_type not in ("CANCELLED", "SHUTDOWN", "BLOAT_GUARD") and (
+            notices or not is_trans or cat == "OOM" or err_type == "ENCODE"
+        ):
+            from bot.utils.bot_utils import track_background_task
+            from bot.workers.handlers.e_callbacks import retry_notice
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return
             track_background_task(retry_notice(item, notices), name="owner_retry_notice")
+
+    if _callbacks is None:
+        notify()
+    else:
+        _callbacks.append(notify)
     if len(failed_list) > facade._MAX_FAILED_JOBS:
         del failed_list[: len(failed_list) - facade._MAX_FAILED_JOBS]
     facade.persist_failed_jobs()

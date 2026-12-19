@@ -174,7 +174,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 )
         except Exception:
             pass
-        tc._record_failed_job(
+        await tc.record_failure(
             ctx.queue_id,
             ctx.name,
             val_err or "Input validation failed",
@@ -1016,6 +1016,8 @@ async def encode_media(ctx: tc.TranscodeJob):
                     if ctx.msg_p:
                         await tc.edit_message(ctx.msg_p, f"`Ladder job {ctx.name} was cancelled.`", buttons=[], force=True, min_interval=0.0)
                 elif lad_res.get("all_done"):
+                    from bot.utils.webhook_utils import emit
+                    emit("encode_completed", name=ctx.name, ladder=lad_res["effective_rungs"])
                     rungs_done_lbl = ", ".join(f"{h}p" for h in lad_res["effective_rungs"])
                     if ctx.msg_p:
                         await tc.edit_message(
@@ -1028,7 +1030,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         )
                 else:
                     _fr = lad_res.get("failed_rung")
-                    tc._record_failed_job(
+                    await tc.record_failure(
                         ctx.queue_id,
                         ctx.name,
                         f"Ladder rung {_fr}p failed ({lad_res.get('status')})",
@@ -1126,7 +1128,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 )
                 await tc.asyncio.to_thread(tc.s_remove, ctx.out)
                 if not ctx.encode.is_cancelled:
-                    tc._record_failed_job(
+                    await tc.record_failure(
                         ctx.queue_id,
                         ctx.name,
                         err_detail or f"FFmpeg exited with code {ctx.encode.process.returncode}",
@@ -1174,7 +1176,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 except Exception:
                     pass
                 await tc.asyncio.to_thread(tc.s_remove, ctx.out)
-                tc._record_failed_job(
+                await tc.record_failure(
                     ctx.queue_id,
                     ctx.name,
                     out_err or "Output validation failed",
@@ -1359,7 +1361,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             )
             await tc.asyncio.to_thread(tc.s_remove, ctx.o_out, ctx.out, ctx._out)
             if not ctx.encode.is_cancelled:
-                tc._record_failed_job(
+                await tc.record_failure(
                     ctx.queue_id,
                     ctx.name,
                     mux_err_detail or f"FFmpeg mux exited with code {ctx.encode.process.returncode}",
@@ -1422,7 +1424,7 @@ async def encode_media(ctx: tc.TranscodeJob):
         except Exception:
             pass
         await tc.asyncio.to_thread(tc.s_remove, ctx.out)
-        tc._record_failed_job(
+        await tc.record_failure(
             ctx.queue_id,
             ctx.name,
             final_err or "Output validation failed",
@@ -1473,7 +1475,7 @@ async def encode_media(ctx: tc.TranscodeJob):
 
             if "crf" in ctx.decisions:
                 await tc.update_metadata(ctx.queue_id, crf=ctx.decisions["crf"])
-            failure = tc._record_failed_job(
+            failure = await tc.record_failure(
                 ctx.queue_id,
                 ctx.name,
                 _bloat_reason,

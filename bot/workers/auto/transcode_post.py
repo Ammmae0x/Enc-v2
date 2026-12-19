@@ -303,14 +303,14 @@ async def deliver(ctx: tc.TranscodeJob):
     # --- Multi-destination upload via coordinator ---
     ctx.target_chat_id = tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id)
 
-    def _on_upload_target_done(dest_name: str, _res_obj):
+    async def _on_upload_target_done(dest_name: str, _res_obj):
         if ctx.queue_id is None:
             return
         try:
             _dest_low = str(dest_name).lower()
             ctx.resume.delivered.add(_dest_low)
             _stage_lbl = "UPLOADED_TG" if _dest_low == "telegram" else f"UPLOADED_{_dest_low.upper()}"
-            record_checkpoint(
+            await tc.asyncio.to_thread(record_checkpoint,
                 ctx.queue_id,
                 _stage_lbl,
                 pass_index=ctx._pass_idx,
@@ -482,7 +482,7 @@ async def deliver(ctx: tc.TranscodeJob):
         if not ctx.kept_original_path and not (ctx.dl and tc.os.path.abspath(ctx.out) == tc.os.path.abspath(ctx.dl)):
             await tc.asyncio.to_thread(tc.s_remove, ctx.out)
         tc.LOGS.error(f"[thing] ALL UPLOADS FAILED | {_err_detail}")
-        tc._record_failed_job(
+        await tc.record_failure(
             ctx.queue_id,
             ctx.name,
             _err_detail or "Upload failed",
@@ -1323,7 +1323,7 @@ async def cleanup(ctx: tc.TranscodeJob):
     if not ctx.keep_ejob_state:
         if ctx.queue_id is not None:
             tc._prev_pass_dl_paths.pop(ctx.queue_id, None)
-        tc.ejob.reset(force=True)
+        await tc.asyncio.to_thread(tc.ejob.reset, force=True)
     if (
         not ctx.handed_off_to_pipeline
         and not ctx.lookup_error

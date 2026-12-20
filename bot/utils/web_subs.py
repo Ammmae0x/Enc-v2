@@ -38,15 +38,25 @@ def discard(meta):
             return
 
 
-def inject(cmd, meta):
+def inject(cmd, meta, profile=None):
     from bot.utils.sub_utils import inject_hardsub_into_ffmpeg_cmd
     from bot.workers.encoders.encode import _cmd_tokens, _has_unquoted_shell_ops
 
     path = checked(meta["web_subtitle"])
     if meta["subtitle_mode"] == "hardsub":
-        updated, note = inject_hardsub_into_ffmpeg_cmd(cmd, sub_path=path)
+        indices = [st["index"] for st in (profile or {}).get("subtitle_streams", []) if "index" in st]
+        updated, note = inject_hardsub_into_ffmpeg_cmd(
+            cmd, sub_path=path, subtitle_stream_indices=indices
+        )
         if not note:
             raise ValueError("Cannot burn subtitles with this preset")
+        # Also exclude absolute maps when called without a probe profile.
+        if not profile:
+            tokens = list(_cmd_tokens(updated))
+            if "-sn" not in tokens and "-map" in tokens:
+                pos = max(i for i, t in enumerate(tokens) if t == "-map") + 2
+                tokens[pos:pos] = ["-map", "-0:s?"]
+                updated = shlex.join(tokens) if isinstance(cmd, str) else tokens
         return updated, note
     if isinstance(cmd, str) and _has_unquoted_shell_ops(cmd):
         raise ValueError("Cannot add subtitles to shell pipelines")
@@ -69,10 +79,16 @@ def inject(cmd, meta):
         for i in range(len(tokens))
     )
     mapping = [] if has_map else ["-map", "0"]
-    if disabled:
-        mapping.extend(["-map", "-0:s?"])
     if is_mp4 and (not has_map or has_map_all):
         mapping.extend(["-map", "-0:t?", "-map", "-0:d?"])
+    if disabled or (is_mp4 and not profile):
+        mapping.extend(["-map", "-0:s?"])
+    elif is_mp4:
+        from bot.utils.video_intel import BITMAP
+
+        for stream in profile.get("subtitle_streams", []):
+            if stream.get("codec_name") in BITMAP:
+                mapping.extend(["-map", f"-0:{stream['index']}?"])
     mapping.extend(["-map", f"{count}:s:0"])
     if is_mp4:
         mapping.extend(["-c:s", "mov_text"])

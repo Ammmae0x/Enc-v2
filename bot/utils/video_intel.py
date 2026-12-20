@@ -161,7 +161,9 @@ def tracks(args, p, s, ext, *, audio_selected=False):
                 )
                 continue
             args += ["-map", f"0:{st['index']}"]
-            if codec in ("mov_text", "subrip", "srt", "text", "webvtt") or (
+            if codec in BITMAP:
+                args += [f"-c:s:{n}", "copy"]
+            elif codec in ("mov_text", "subrip", "srt", "text", "webvtt") or (
                 codec in ("ass", "ssa") and ext in MP4
             ):
                 args += [f"-c:s:{n}", "mov_text" if ext in MP4 else "srt"]
@@ -376,7 +378,8 @@ def transform(cmd, out, p, s, info):
             and low_rate(p, s)
             and ext in MP4 | {".mkv"}
             and (
-                ext not in {".mov", ".m4v"} or p["vcodec"] in {"h264", "hevc", "mpeg4"}
+                (ext != ".mov" or p["vcodec"] in {"h264", "hevc", "mpeg4"})
+                and (ext != ".m4v" or p["vcodec"] in {"h264", "mpeg4"})
             )
             and not filters
             and not any(

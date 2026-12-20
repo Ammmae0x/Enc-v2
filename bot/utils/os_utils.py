@@ -1957,7 +1957,7 @@ async def validate_output_file(file, input_file=None, input_duration=0, *, contr
             from bot.utils.quality_utils import sanity
 
             need_audio = contract.get("need_audio", False)
-            if input_file and await file_io(file_exists, input_file) and not contract.get("strip_audio"):
+            if "need_audio" not in contract and input_file and not contract.get("strip_audio") and await file_io(file_exists, input_file):
                 source = await probe_media_profile(input_file, raise_on_error=True)
                 need_audio = source["has_audio"]
                 contract["need_audio"] = need_audio

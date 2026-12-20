@@ -457,6 +457,11 @@ def inject_af_filter(
     return " ".join(shlex.quote(t) for t in rewritten)
 
 
+# Let FFmpeg negotiate independently for each encoded stream. libopus accepts
+# Vorbis channel order, but rejects layouts such as 5.1(side) and 3.0(back).
+_OPUS_LAYOUTS = "aformat=channel_layouts=mono|stereo|3.0|quad|5.0|5.1|6.1|7.1"
+
+
 def apply_loudnorm_to_ffmpeg_cmd(
     cmd: Any,
     stats: dict[str, Any] | None,
@@ -537,6 +542,8 @@ def apply_loudnorm_to_ffmpeg_cmd(
             rewritten[out_pos:out_pos] = ["-c:a", eff_codec, *extras]
         codec_note = f" → {eff_codec} 2ch"
 
+    if "libopus" in rewritten:
+        ln_filter += "," + _OPUS_LAYOUTS
     final_tokens = inject_af_filter(
         rewritten, ln_filter, audio_stream_indices=audio_stream_indices
     )
@@ -885,8 +892,15 @@ def _resolve_mapped_audio_streams(
     for spec in map_specs:
         clean = spec.rstrip("?").strip()
         low = clean.lower()
-        if low.startswith("-0:a"):
+        if low in ("-0", "-0:a"):
             selected.clear()
+            continue
+        if low.startswith("-0:"):
+            index = low.rsplit(":", 1)[-1]
+            if index.isdecimal():
+                i = int(index)
+                removed = streams[i:i+1] if low.startswith("-0:a:") else [by_abs.get(i)]
+                selected = [s for s in selected if s not in removed]
             continue
         if low == "0" or low == "0:a":
             selected.extend(streams)
@@ -903,6 +917,21 @@ def _resolve_mapped_audio_streams(
             if a_idx in by_abs:
                 selected.append(by_abs[a_idx])
     return selected
+
+
+def output_needs_audio(cmd, profile):
+    from bot.workers.encoders.encode import _cmd_tokens
+
+    tokens = list(_cmd_tokens(cmd))
+    if "-an" in tokens:
+        return False
+    if "-map" not in tokens:
+        return bool(profile.get("has_audio") or profile.get("audio_streams"))
+    if _resolve_mapped_audio_streams(tokens, profile):
+        return True
+    indices = [s["index"] for s in profile.get("audio_streams", []) if "index" in s]
+    return any(_find_audio_fc_pad(tokens[i + 1], audio_stream_indices=indices)
+               for i, flag in enumerate(tokens[:-1]) if flag == "-filter_complex")
 
 
 def apply_smart_audio_policy(
@@ -1292,6 +1321,6 @@ def optimize_audio_args(
         idx += 1
 
     rewritten = cleaned + replacement + tokens[out_pos:]
-    if is_surround and eff_mode in ("auto", "opus"):
-        rewritten = list(inject_af_filter(rewritten, "aformat=channel_layouts=7.1|5.1|stereo|mono"))
+    if "libopus" in replacement:
+        rewritten = list(inject_af_filter(rewritten, _OPUS_LAYOUTS))
     return rewritten, note

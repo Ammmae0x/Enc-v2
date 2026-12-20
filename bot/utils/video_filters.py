@@ -479,7 +479,7 @@ async def detect_consensus_crop(
 # G1 / G3: Corrupt VFR OOM Guard & Output Container Compatibility Guard
 # ======================================================================
 
-INCOMPATIBLE_OPUS_SUB_EXTS = frozenset({".mov", ".avi", ".flv", ".wmv", ".3gp"})
+INCOMPATIBLE_OPUS_SUB_EXTS = frozenset({".m4v", ".mov", ".avi", ".flv", ".wmv", ".3gp"})
 
 
 def _parse_fps_value(raw: Any) -> float:
@@ -726,9 +726,17 @@ def ensure_compatible_output_container(
                 uses_opus_or_lossless_copy = True
                 break
 
+    if ext_low == ".m4v":
+        codec = _detect_cmd_video_target(cmd)[0]
+        if codec in ("libx265", "hevc", "libsvtav1", "libaom-av1") or (
+            codec == "copy" and (src_meta or {}).get("vcodec") in ("hevc", "av1")
+        ):
+            new_out = f"{stem}.mkv"
+            return _replace_ffmpeg_output_path(cmd, out_path, new_out), new_out, ".m4v→.mkv"
+
     incompatible = (
         (ext_low in INCOMPATIBLE_OPUS_SUB_EXTS and (uses_libopus or uses_sub_copy or uses_opus_or_lossless_copy))
-        or (ext_low == ".mp4" and uses_opus_or_lossless_copy)
+        or (ext_low == ".mp4" and (uses_opus_or_lossless_copy or (uses_sub_copy and "-sn" not in scan)))
     )
     if not incompatible:
         return cmd, out_path, None
@@ -825,12 +833,23 @@ def apply_clean_metadata_flags(
             if not sub_map_specs:
                 mapped_subs = sub_streams
             else:
-                has_explicit_s = any(":s" in m for m in sub_map_specs)
-                if has_explicit_s:
-                    mapped_subs = sub_streams
-                else:
-                    by_idx = {str(s.get("index")): s for s in sub_streams if s.get("index") is not None}
-                    mapped_subs = [by_idx[m.split(":")[-1].rstrip("?")] for m in sub_map_specs if m.split(":")[-1].rstrip("?") in by_idx]
+                mapped_subs = []
+                by_idx = {str(st["index"]): st for st in sub_streams if "index" in st}
+                for spec in sub_map_specs:
+                    key = spec.lstrip("-").rstrip("?")
+                    if key in ("0", "0:s"):
+                        selected = sub_streams
+                    elif re.fullmatch(r"0:s:\d+", key):
+                        idx = int(key.split(":")[-1])
+                        selected = sub_streams[idx:idx + 1]
+                    elif key.startswith("0:") and key[2:] in by_idx:
+                        selected = [by_idx[key[2:]]]
+                    else:
+                        continue
+                    if spec.startswith("-"):
+                        mapped_subs = [st for st in mapped_subs if st not in selected]
+                    else:
+                        mapped_subs.extend(selected)
             for rel_i, st in enumerate(mapped_subs):
                 spec = f"-metadata:s:s:{rel_i}"
                 if spec in existing_stream_meta:
@@ -869,6 +888,17 @@ def build_visual_restore_filter(mode: Any, category: Any = None) -> str | None:
     if cat in ("live_action", "film", "movie"):
         return "hqdn3d=1.5:1.5:6:6"
     return None
+
+
+def preserve_source_depth(cmd, profile, tonemapped):
+    from bot.workers.encoders.encode import _cmd_tokens
+
+    tokens = list(_cmd_tokens(cmd))
+    if tonemapped or "-pix_fmt" in tokens:
+        return False
+    return (int(profile.get("bit_depth") or 0) > 8
+            or bool(re.search(r"10|12|16", str(profile.get("pix_fmt") or "")))
+            or profile.get("color_transfer") in ("smpte2084", "arib-std-b67"))
 
 
 def apply_visual_restore_to_cmd(

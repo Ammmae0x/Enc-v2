@@ -184,6 +184,7 @@ def is_watermark_configured(cfg: dict[str, Any] | None) -> bool:
 def apply_watermark_to_ffmpeg_cmd(
     cmd: list[str] | str,
     cfg: dict[str, Any] | None,
+    profile: dict[str, Any] | None = None,
 ) -> tuple[list[str] | str, str | None]:
     """Inject PNG overlay or drawtext watermark cleanly into a list-form FFmpeg command.
 
@@ -256,6 +257,8 @@ def apply_watermark_to_ffmpeg_cmd(
         # Rewire any `-map 0:v` / `-map 0:v:0` (or `-map 0:0` only when no explicit video map exists)
         from bot.workers.encoders.encode import _find_ffmpeg_output_pos
 
+        video_index = next((st["index"] for st in (profile or {}).get("video_streams", [])
+                            if "index" in st and not (st.get("disposition") or {}).get("attached_pic")), 0)
         has_explicit_v_map = any(
             str(out_cmd[i]).lower() == "-map"
             and i + 1 < len(out_cmd)
@@ -278,7 +281,7 @@ def apply_watermark_to_ffmpeg_cmd(
                 if (
                     low_map == "0:v"
                     or low_map.startswith("0:v:")
-                    or (low_map == "0:0" and not has_explicit_v_map)
+                    or (low_map == f"0:{video_index}" and not has_explicit_v_map)
                 ):
                     out_cmd[i + 1] = "[vout]"
                     rewired = True

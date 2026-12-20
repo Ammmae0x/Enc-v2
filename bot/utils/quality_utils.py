@@ -83,7 +83,10 @@ async def metrics(
     if src_tonemap:
         tm_low = str(src_tonemap).lower()
         algo = "mobius" if "mobius" in tm_low else ("reinhard" if "reinhard" in tm_low else "hable")
-        src_pre += f"zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap={algo}:desat=0,zscale=t=bt709:m=bt709:r=tv,"
+        from bot.utils.video_filters import _resolve_hdr_zscale_input_params
+
+        params = _resolve_hdr_zscale_input_params(await probe_media_profile(src))
+        src_pre += f"zscale=t=linear:npl=100{params},format=gbrpf32le,zscale=p=bt709,tonemap=tonemap={algo}:desat=0,zscale=t=bt709:m=bt709:r=tv,"
     async with asyncio.timeout(60):
         for f in windows:
             length = min(5, d)
@@ -183,7 +186,10 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
             valid, _ = await sanity(candidate, d, info.get("need_audio"))
             if not valid:
                 continue
-            new = await metrics(src, candidate, d, offset)
+            new = await metrics(
+                src, candidate, d, offset, src_crop=info.get("autocrop_filter"),
+                src_tonemap=info.get("hdr_tonemap"),
+            )
             if new["ssim"] > info["ssim"]:
                 await file_io(os.replace, candidate, out)
                 invalidate_media_profile(out)

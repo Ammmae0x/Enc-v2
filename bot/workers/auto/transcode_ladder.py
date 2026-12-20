@@ -29,28 +29,41 @@ def _is_resolution_scale_segment(seg: str) -> bool:
     return True
 
 
-def _replace_scale_in_filtergraph(fg_str: str, scale_expr: str) -> tuple[str, bool]:
-    """Replace resolution scale segments inside a `-vf` or `-filter_complex` string."""
-    chains = _split_top_level_semicolons(fg_str)
-    replaced = False
-    new_chains: list[str] = []
-    for chain in chains:
-        # Preserve optional leading [pad] labels and trailing [pad] labels
-        m_lead = re.match(r"^((?:\s*\[[^\]]+\]\s*)*)(.*)$", chain)
-        lead_pads, body = m_lead.groups() if m_lead else ("", chain)
-        m_trail = re.match(r"^(.*?)((?:\s*\[[^\]]+\]\s*)*)$", body)
-        core, trail_pads = m_trail.groups() if m_trail else (body, "")
-        parts = _split_top_level_commas(core)
-        new_parts: list[str] = []
-        for seg in parts:
-            if _is_resolution_scale_segment(seg):
-                if not replaced:
-                    new_parts.append(scale_expr)
-                    replaced = True
-            else:
-                new_parts.append(seg)
-        new_chains.append(f"{lead_pads}{','.join(new_parts)}{trail_pads}")
-    return ";".join(new_chains), replaced
+def _scale_video_graph(graph, scale_expr, mapped):
+    """Follow the main video through scale2ref and overlays, leaving side inputs intact."""
+    chains = _split_top_level_semicolons(graph)
+    pads = {"[0:v]", "[0:v:0]", "[0:V]", "[0:V:0]", "[0:0]"}
+    label = r"(?<!\\)\[[^\[\]\\]+\]"
+    active = None
+    for i, chain in enumerate(chains):
+        inputs = re.match(rf"^(?:\s*{label})*", chain).group()
+        outputs = re.search(rf"(?:\s*{label})*\s*$", chain).group()
+        sources = re.findall(label, inputs)
+        targets = re.findall(label, outputs)
+        if not (pads.intersection(sources) or not sources or (
+            sources and re.fullmatch(r"\[0:\d+\]", sources[-1]) and
+            ("scale2ref" in chain or len(sources) == 1)
+        )):
+            continue
+        if "scale2ref" in chain and len(targets) > 1:
+            pads.add(targets[-1])
+            continue
+        pads.update(targets)
+        active = (i, inputs, outputs)
+        if mapped.intersection(targets):
+            break
+    if active is None:
+        return graph
+    i, inputs, outputs = active
+    core = chains[i][len(inputs):len(chains[i]) - len(outputs)]
+    parts = _split_top_level_commas(core)
+    scales = [j for j, part in enumerate(parts) if _is_resolution_scale_segment(part)]
+    if scales:
+        parts[scales[-1]] = scale_expr
+    else:
+        parts.append(scale_expr)
+    chains[i] = inputs + ",".join(parts) + outputs
+    return ";".join(chains)
 
 
 def parse_ladder_heights(spec: str) -> list[int]:
@@ -149,25 +162,8 @@ def apply_ladder_height_to_cmd(
             new_parts.append(scale_expr)
         tokens[vf_idx + 1] = ",".join(new_parts)
     elif fc_idx is not None:
-        updated_fc, replaced_fc = _replace_scale_in_filtergraph(str(tokens[fc_idx + 1]), scale_expr)
-        if replaced_fc:
-            tokens[fc_idx + 1] = updated_fc
-        else:
-            # Follow the primary video stream through named intermediate pads.
-            chains = _split_top_level_semicolons(tokens[fc_idx + 1]) or [""]
-            video_pads = {"[0:v]", "[0:v:0]", "[0:V]", "[0:V:0]", "[0:0]"}
-            active = 0
-            for i, chain in enumerate(chains):
-                inputs = re.match(r"^(?:\s*\[[^]]+\])*", chain).group()
-                if video_pads.intersection(re.findall(r"\[[^]]+\]", inputs)) or not inputs.strip():
-                    active = i
-                    outputs = re.search(r"(?:\s*\[[^]]+\])+\s*$", chain)
-                    if outputs:
-                        video_pads.update(re.findall(r"\[[^]]+\]", outputs.group()))
-            chain = chains[active]
-            tail = re.search(r"(?:\s*\[[^]]+\])*\s*$", chain).start()
-            chains[active] = f"{chain[:tail]},{scale_expr}{chain[tail:]}" if chain else scale_expr
-            tokens[fc_idx + 1] = ";".join(chains)
+        mapped = {tokens[i + 1] for i, token in enumerate(tokens[:-1]) if token == "-map"}
+        tokens[fc_idx + 1] = _scale_video_graph(tokens[fc_idx + 1], scale_expr, mapped)
     else:
         tokens = list(inject_vf_filter(tokens, scale_expr, before_scale=False))
 

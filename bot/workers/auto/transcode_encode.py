@@ -9,6 +9,61 @@ def _read_mux_args():
         return file.read().rstrip()
 
 
+async def _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job):
+    """Decide remux eligibility and track order before tuning or tagging."""
+    from bot.utils import video_intel
+
+    try:
+        prepared = dict(ctx.decisions)
+        effective = dict(ctx.policies)
+        if uploaded or _is_ladder_job or ctx.target_size_note or ctx.hdr_note or ctx.watermark_note or ctx.hardsub_note:
+            effective.update(smart_low_bitrate_bypass=False, sample_crf_tuner=False)
+        if ctx.hdr_note:
+            effective["preserve_color_tags"] = False
+        if ctx.target_size_note:
+            ctx.policies["auto_quality_retry"] = False
+            ctx.policies["quality_guard_enabled"] = False
+        cmd = await video_intel.prepare(cmd, ctx.dl, ctx.out, ctx.name, effective, prepared)
+        ctx.decisions = prepared
+        if ctx.decisions.get("bypass_reason"):
+            ctx.smart_remuxed = True
+            ctx.smart_remux_note = ctx.decisions["bypass_reason"]
+        if ctx.decisions.get("trim"):
+            ctx.input_duration -= sum(ctx.decisions["trim"])
+            ctx.decisions["source_offset"] = ctx.decisions["trim"][0]
+    except Exception as intel_err:  # noqa: BLE001 - isolate optional analysis from primary upload
+        tc.LOGS.exception("Optional media policy skipped: %s", intel_err)
+    if not ctx.smart_remuxed and getattr(tc._bot, "auto_cgroup_tune", getattr(tc.conf, "AUTO_CGROUP_TUNE", True)):
+        try:
+            if ctx._src_meta is None:
+                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+            _sw = int((ctx._src_meta or {}).get("width") or 0)
+            _sh = int((ctx._src_meta or {}).get("height") or 0)
+            cmd, _cg_note = await tc.asyncio.to_thread(tc.apply_cgroup_tune, cmd, src_width=_sw, src_height=_sh)
+            if _cg_note:
+                tc.LOGS.info(f"[cgroup_tune] Applied proactive bounds: {_cg_note}")
+        except Exception as _cg_exc:
+            tc.LOGS.debug(f"[cgroup_tune] Skipped (non-fatal): {_cg_exc}")
+
+    if getattr(tc._bot, "clean_metadata", getattr(tc.conf, "CLEAN_METADATA", False)):
+        try:
+            from bot.utils.caption_template import (
+                clean_filename as _clean_meta_fn,
+            )
+            from bot.utils.video_filters import apply_clean_metadata_flags
+
+            if ctx._src_meta is None:
+                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+            _cm_title = tc.os.path.splitext(_clean_meta_fn(ctx.name or ctx.file_name or ""))[0].strip()
+            cmd, _cm_note = apply_clean_metadata_flags(
+                cmd, clean_title=_cm_title, src_meta=ctx._src_meta
+            )
+        except Exception as _cm_exc:
+            tc.LOGS.debug(f"[clean_metadata] Skipped (non-fatal): {_cm_exc}")
+
+    return cmd
+
+
 async def encode_media(ctx: tc.TranscodeJob):
     """Prepare, encode and verify a local delivery artifact."""
     from bot.workers.auto.pipeline import (
@@ -497,8 +552,15 @@ async def encode_media(ctx: tc.TranscodeJob):
                         ctx.decisions["category"] = _vr_cat
                     except Exception:
                         pass
+                from bot.utils.video_filters import preserve_source_depth
+
+                if ctx._src_meta is None:
+                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
                 cmd, ctx.visual_restore_note = apply_visual_restore(
-                    cmd, mode=_vr_mode, category=_vr_cat, hdr_passthrough=not bool(ctx.hdr_note) and str(_eff_hdr_mode or "").lower() == "preserve"
+                    cmd, mode=_vr_mode, category=_vr_cat, hdr_passthrough=(
+                        (not ctx.hdr_note and str(_eff_hdr_mode or "").lower() == "preserve")
+                        or preserve_source_depth(cmd, ctx._src_meta or {}, ctx.hdr_note)
+                    )
                 )
                 if ctx.visual_restore_note:
                     tc.LOGS.info(f"[visual_restore] Applied {ctx.visual_restore_note} to {ctx.dl}")
@@ -555,7 +617,9 @@ async def encode_media(ctx: tc.TranscodeJob):
         uploaded = bool((_qmeta_cur or {}).get("web_subtitle"))
         if uploaded and _qmeta_cur.get("subtitle_mode") == "hardsub":
             from bot.utils.web_subs import inject
-            cmd, ctx.hardsub_note = await tc.asyncio.to_thread(inject, cmd, _qmeta_cur)
+            if ctx._src_meta is None:
+                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+            cmd, ctx.hardsub_note = await tc.asyncio.to_thread(inject, cmd, _qmeta_cur, ctx._src_meta)
 
         # Optional E-16 Watermark overlay (applied after autocrop, tonemap & text hardsub so scaling aligns cleanly)
         _wm_requested = False
@@ -569,7 +633,9 @@ async def encode_media(ctx: tc.TranscodeJob):
             _per_job_wm = _qmeta_cur.get("watermark") if isinstance(_qmeta_cur, dict) else None
             _wm_requested = bool(_per_job_wm is True or (_per_job_wm is None and _wm_cfg.get("enabled")))
             if _wm_requested:
-                cmd, ctx.watermark_note = await tc.asyncio.to_thread(apply_watermark_to_ffmpeg_cmd, cmd, _wm_cfg)
+                if ctx._src_meta is None:
+                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                cmd, ctx.watermark_note = await tc.asyncio.to_thread(apply_watermark_to_ffmpeg_cmd, cmd, _wm_cfg, ctx._src_meta)
                 if ctx.watermark_note:
                     tc.LOGS.info(f"[watermark] Applied {ctx.watermark_note} to {ctx.dl}")
         except Exception as _wm_exc:
@@ -668,18 +734,6 @@ async def encode_media(ctx: tc.TranscodeJob):
             except Exception as _vfr_exc:
                 tc.LOGS.debug(f"[vfr_guard] Skipped (non-fatal): {_vfr_exc}")
 
-        if not ctx.smart_remuxed and getattr(tc._bot, "auto_cgroup_tune", getattr(tc.conf, "AUTO_CGROUP_TUNE", True)):
-            try:
-                if ctx._src_meta is None:
-                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
-                _sw = int((ctx._src_meta or {}).get("width") or 0)
-                _sh = int((ctx._src_meta or {}).get("height") or 0)
-                cmd, _cg_note = tc.apply_cgroup_tune(cmd, src_width=_sw, src_height=_sh)
-                if _cg_note:
-                    tc.LOGS.info(f"[cgroup_tune] Applied proactive bounds: {_cg_note}")
-            except Exception as _cg_exc:
-                tc.LOGS.debug(f"[cgroup_tune] Skipped (non-fatal): {_cg_exc}")
-
         if not ctx.smart_remuxed:
             try:
                 from bot.utils.audio_utils import (
@@ -743,22 +797,6 @@ async def encode_media(ctx: tc.TranscodeJob):
                 tc.einfo.current = ctx.file_name
         except Exception as _cg_cnt_exc:
             tc.LOGS.debug(f"[container_guard] Skipped (non-fatal): {_cg_cnt_exc}")
-
-        if getattr(tc._bot, "clean_metadata", getattr(tc.conf, "CLEAN_METADATA", False)):
-            try:
-                from bot.utils.caption_template import (
-                    clean_filename as _clean_meta_fn,
-                )
-                from bot.utils.video_filters import apply_clean_metadata_flags
-
-                if ctx._src_meta is None:
-                    ctx._src_meta = await tc.probe_media_details(ctx.dl)
-                _cm_title = tc.os.path.splitext(_clean_meta_fn(ctx.name or ctx.file_name or ""))[0].strip()
-                cmd, _cm_note = apply_clean_metadata_flags(
-                    cmd, clean_title=_cm_title, src_meta=ctx._src_meta
-                )
-            except Exception as _cm_exc:
-                tc.LOGS.debug(f"[clean_metadata] Skipped (non-fatal): {_cm_exc}")
 
         if not ctx.smart_remuxed and not (_target_sz and int(_target_sz) > 0):
             try:
@@ -829,30 +867,11 @@ async def encode_media(ctx: tc.TranscodeJob):
         if not _skip_encode:
             await tc._wait_if_paused_for_encode(ctx.msg_p or ctx.op)
 
-            try:
-                prepared = dict(ctx.decisions)
-                effective = dict(ctx.policies)
-                if uploaded or _is_ladder_job or ctx.target_size_note or ctx.hdr_note or ctx.watermark_note or ctx.hardsub_note:
-                    effective.update(smart_low_bitrate_bypass=False, sample_crf_tuner=False)
-                if ctx.hdr_note:
-                    effective["preserve_color_tags"] = False
-                if ctx.target_size_note:
-                    ctx.policies["auto_quality_retry"] = False
-                    ctx.policies["quality_guard_enabled"] = False
-                cmd = await video_intel.prepare(cmd, ctx.dl, ctx.out, ctx.name, effective, prepared)
-                ctx.decisions = prepared
-                if ctx.decisions.get("bypass_reason"):
-                    ctx.smart_remuxed = True
-                    ctx.smart_remux_note = ctx.decisions["bypass_reason"]
-                if ctx.decisions.get("trim"):
-                    ctx.input_duration -= sum(ctx.decisions["trim"])
-                    ctx.decisions["source_offset"] = ctx.decisions["trim"][0]
-            except Exception as intel_err:  # noqa: BLE001 - isolate optional analysis from primary upload
-                tc.LOGS.exception("Optional media policy skipped: %s", intel_err)
+            cmd = await _finalize_media_policy(ctx, cmd, uploaded, _is_ladder_job)
             if uploaded and _qmeta_cur.get("subtitle_mode") != "hardsub":
                 from bot.utils.web_subs import inject
 
-                cmd, _ = await tc.asyncio.to_thread(inject, cmd, _qmeta_cur)
+                cmd, _ = await tc.asyncio.to_thread(inject, cmd, _qmeta_cur, ctx._src_meta)
             if isinstance(cmd, list):
                 ctx.decisions["strip_audio"] = "-an" in cmd
                 if not ctx.decisions.get("trim") and any(x in cmd for x in ("-ss", "-t", "-to")):
@@ -867,8 +886,12 @@ async def encode_media(ctx: tc.TranscodeJob):
                     if clipped:
                         ctx.input_duration = min(ctx.input_duration, clipped) if ctx.input_duration else clipped
             ctx.decisions["expected_duration"] = ctx.input_duration
-            if isinstance(ctx._src_meta, dict) and not ctx.decisions.get("strip_audio"):
-                ctx.decisions["need_audio"] = bool(ctx._src_meta.get("has_audio") or ctx._src_meta.get("audio_streams"))
+            from bot.utils.audio_utils import output_needs_audio
+
+            # Only override the sanity gate's source check with a known stream map.
+            profile = ctx._src_meta or await probe_media_profile(ctx.dl)
+            if profile and (profile.get("streams") or profile.get("audio_streams")):
+                ctx.decisions["need_audio"] = output_needs_audio(cmd, profile)
             if isinstance(tc._bot.queue_meta.get(ctx.queue_id), dict):
                 await tc.update_metadata(ctx.queue_id, **{k: ctx.decisions[k] for k in ("category", "bypass_reason", "crf") if k in ctx.decisions})
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("retry_crf") is not None:
@@ -1220,7 +1243,8 @@ async def encode_media(ctx: tc.TranscodeJob):
                         ctx.decisions["autocrop_filter"] = ctx.autocrop_note
                     if ctx.hdr_note:
                         ctx.decisions["hdr_tonemap"] = ctx.hdr_note
-                    ctx.decisions["need_audio"] = not ctx.decisions.get("strip_audio") and (await probe_media_profile(ctx.dl))["has_audio"]
+                    if "need_audio" not in ctx.decisions:
+                        ctx.decisions["need_audio"] = output_needs_audio(cmd, await probe_media_profile(ctx.dl))
                     if ctx.policies["auto_quality_check"]:
                         await quality_utils.measure_and_retry(ctx.dl, ctx.out, ctx.input_duration, ctx.decisions, ctx.policies, cmd, retry_quality)
                     if (

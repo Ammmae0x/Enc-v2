@@ -189,7 +189,8 @@ def movie(monkeypatch):
         ("bytes=0-0", 206, b"0"),
         ("bytes=-500", 206, b"0123456789"),
         ("bytes=-00", 416, None),
-        ("bytes=0-1,5-9", 416, None),
+        ("bytes=0-1,5-9", 200, b"0123456789"),
+        ("items=0-5", 200, b"0123456789"),
         ("bytes=" + "9" * 150 + "-", 416, None),
         ("bytes=-2", 206, b"89"),
         ("bytes=4-", 206, b"456789"),
@@ -208,7 +209,9 @@ async def test_ranges(client, movie, span, status, data):
             res.headers["Accept-Ranges"] == "bytes" and res.content_type == "video/mp4"
         )
         assert res.headers["Content-Disposition"].startswith("attachment")
-    if span:
+    if status == 200:
+        assert "Content-Range" not in res.headers
+    else:
         assert res.headers["Content-Range"].endswith("/10")
 
 
@@ -1014,7 +1017,7 @@ async def test_compare_cache_invalidates_on_file_replace_and_preserves_saved(
     r_saved = await client.get("/api/encode/compare?saved=1")
     assert r_saved.status == 200
     assert r_saved.headers["Cache-Control"] == expected_cc
-    assert await r_saved.json() == fourth
+    assert await r_saved.json() == initial
 
 
 async def test_backup_export_warns_on_omitted_subtitles_and_preview(

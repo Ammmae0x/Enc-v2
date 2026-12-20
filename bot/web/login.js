@@ -30,32 +30,45 @@
   const otp = document.getElementById("otp");
   const remember = document.getElementById("remember");
   const send = document.getElementById("send");
-  let timer;
-  async function post(path, data) {
-    const res = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json", "X-Enc-Dashboard":"1"}, body:JSON.stringify(data)});
+  let timer, challenge;
+  async function post(path, data, signal) {
+    const res = await fetch(path, {signal, method:"POST", headers:{"Content-Type":"application/json", "X-Enc-Dashboard":"1"}, body:JSON.stringify(data)});
     if (!res.ok) throw new Error(res.status === 429 ? "Please wait before trying again." : "Sign-in failed. Request a fresh code or check your credentials.");
     return res.json();
   }
   send.onclick = async () => {
+    challenge?.abort();
+    const ctrl = challenge = new AbortController();
     clearTimeout(timer);
+    showError("");
     send.disabled = true;
     try {
-      const {challenge_id} = await post("/login/request_code", {});
+      const {challenge_id} = await post("/login/request_code", {}, ctrl.signal);
+      if (ctrl.signal.aborted) return;
       send.textContent = "Check Telegram to approve or enter the code";
       otp.focus();
       async function poll() {
         try {
-          const res = await fetch("/login/poll?" + new URLSearchParams({challenge_id, remember:remember.checked}));
+          const res = await fetch("/login/poll?" + new URLSearchParams({challenge_id, remember:remember.checked}), {signal:ctrl.signal});
+          if (ctrl.signal.aborted) return;
           if (res.status === 202) timer = setTimeout(poll, 2500);
           else if (res.ok) location.replace("/");
           else showError("Request expired or rejected.");
-        } catch (_) { showError("Connection lost. Enter the code manually."); }
+        } catch (_) { if (!ctrl.signal.aborted) showError("Connection lost. Enter the code manually."); }
       }
       timer = setTimeout(poll, 2500);
-    } catch (e) { showError(e.message); }
-    finally { setTimeout(() => { send.disabled=false; send.textContent="Send Code to Telegram"; },30000); }
+    } catch (e) { if (!ctrl.signal.aborted) showError(e.message); }
+    finally {
+      setTimeout(() => {
+        if (challenge !== ctrl) return;
+        send.disabled = false;
+        send.textContent = "Send Code to Telegram";
+      }, 30000);
+    }
   };
   async function login(code) {
+    challenge?.abort();
+    clearTimeout(timer);
     submitBtn.disabled = true;
     try {
       await post("/login", {code, token:code ? "" : input?.value.trim(), remember:remember.checked});

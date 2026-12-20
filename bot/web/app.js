@@ -184,7 +184,11 @@
  $("modal-cancel").addEventListener("click", () => closeModal(false));
  $("modal-confirm").addEventListener("click", () => closeModal(true));
  $("confirm-modal").addEventListener("click", (e) => { if (e.target === $("confirm-modal")) closeModal(false); });
- const closeInspect = () => { $("inspect-modal").hidden = true; };
+ let inspectController;
+ const closeInspect = () => {
+  inspectController?.abort();
+  $("inspect-modal").hidden = true;
+ };
  $("inspect-close").addEventListener("click", closeInspect);
  $("inspect-modal").addEventListener("click", (e) => { if (e.target === $("inspect-modal")) closeInspect(); });
  document.addEventListener("keydown", (e) => {
@@ -195,11 +199,14 @@
   }
  });
  async function openInspectModal(jobId) {
+  inspectController?.abort();
+  const ctrl = inspectController = new AbortController();
   $("inspect-title").textContent = "Inspecting media…";
   $("inspect-body").replaceChildren(el("div", "kpi-meta", "Loading probe metadata…"));
   $("inspect-modal").hidden = false;
   try {
-   const res = await req("/api/queue/inspect?id=" + encodeURIComponent(jobId));
+   const res = await req("/api/queue/inspect?id=" + encodeURIComponent(jobId), undefined, ctrl.signal);
+   if (ctrl.signal.aborted) return;
    const ins = res.inspection || {}, v = ins.video || {}, ch = ins.chapters || {}, cls = ins.classification || {}, rec = ins.recommendation || {};
    $("inspect-title").textContent = res.name || "Media Inspector";
    const nodes = [];
@@ -237,6 +244,7 @@
    nodes.push(mkBox("Chapters & Container", [`Duration: ${fmtDur(ins.duration)} · Size: ${fmtBytes(ins.size_bytes)}`, ...chLines]));
    $("inspect-body").replaceChildren(...nodes);
   } catch (e) {
+   if (ctrl.signal.aborted) return;
    $("inspect-body").replaceChildren(el("div", "empty-state", e.message || "Inspection failed"));
   }
  }
@@ -288,8 +296,9 @@
   if (lp !== null && [0, 3000, 5000, 10000].includes(Number(lp))) S.liveIntervalMs = Number(lp);
  } catch (_) {}
  // HTTP Client
- async function req(path, body) {
+ async function req(path, body, signal) {
   const opts = body instanceof FormData ? { method: "POST", headers: { "X-Enc-Dashboard": "1" }, body } : body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Enc-Dashboard": "1" }, body: JSON.stringify(body) } : {};
+  if (signal) opts.signal = signal;
   const res = await fetch(path, opts);
   if (res.status === 401) { location.replace("/login"); throw new Error("Session expired"); }
   let data = null;
@@ -438,6 +447,7 @@
    };
    before.addEventListener("load", syncAspect);
    after.addEventListener("load", syncAspect);
+   if (before.complete || after.complete) syncAspect();
 
    const divider = el("div", "split-divider");
    divider.setAttribute("aria-hidden", "true");
@@ -482,7 +492,7 @@
    let dragging = false;
    let flipDownAt = 0;
    let flipPrev = "encoded";
-   let flipHeld = false;
+   let flipPointer = null;
 
    const setSplit = (val) => {
     splitPct = Math.max(0, Math.min(100, Number.isFinite(val) ? val : 50));
@@ -507,7 +517,7 @@
     mode = next;
     for (const [k, b] of Object.entries(modeBtns)) b.setAttribute("aria-pressed", String(k === mode));
     dragging = false;
-    flipHeld = false;
+    flipPointer = null;
     stage.classList.remove("is-dragging");
     stage.classList.toggle("is-flip", mode === "flip");
     stage.hidden = mode === "stacked";
@@ -543,15 +553,16 @@
     if (rect.width > 0) setSplit(((clientX - rect.left) / rect.width) * 100);
    };
    const startFlipPress = (target, e) => {
-    flipHeld = true;
+    if (flipPointer !== null) return;
+    flipPointer = e.pointerId;
     flipDownAt = Date.now();
     flipPrev = flipSide;
     try { target.setPointerCapture?.(e.pointerId); } catch (_) {}
     applyFlip(flipPrev === "original" ? "encoded" : "original");
    };
    const endFlipPress = (target, e, cancelled = false) => {
-    if (!flipHeld) return;
-    flipHeld = false;
+    if (flipPointer !== e.pointerId) return;
+    flipPointer = null;
     try { target.releasePointerCapture?.(e.pointerId); } catch (_) {}
     if (cancelled || Date.now() - flipDownAt >= 220) applyFlip(flipPrev);
    };
@@ -588,6 +599,9 @@
    });
    flipBtn.addEventListener("pointerup", (e) => endFlipPress(flipBtn, e, false));
    flipBtn.addEventListener("pointercancel", (e) => endFlipPress(flipBtn, e, true));
+   for (const target of [stage, flipBtn]) {
+    target.addEventListener("lostpointercapture", (e) => endFlipPress(target, e, true));
+   }
    flipBtn.addEventListener("click", (e) => {
     if (e.detail === 0) applyFlip(flipSide === "original" ? "encoded" : "original");
    });
@@ -727,21 +741,17 @@
    nextUrl = URL.createObjectURL(blob);
    const loader = new Image();
    loader.src = nextUrl;
+   const waitForImage = () => new Promise((resolve, reject) => {
+    const failed = () => reject(new Error("Frame decode failed"));
+    if (loader.complete) return loader.naturalWidth > 0 ? resolve() : failed();
+    loader.onload = resolve;
+    loader.onerror = failed;
+   });
    if (typeof loader.decode === "function") {
-    try {
-     await loader.decode();
-    } catch (_) {
-     await new Promise((resolve, reject) => {
-      if (loader.complete && loader.naturalWidth > 0) return resolve();
-      loader.onload = () => resolve();
-      loader.onerror = () => reject(new Error("Frame decode failed"));
-     });
-    }
+    try { await loader.decode(); }
+    catch (_) { await waitForImage(); }
    } else {
-    await new Promise((resolve, reject) => {
-     loader.onload = () => resolve();
-     loader.onerror = () => reject(new Error("Frame decode failed"));
-    });
+    await waitForImage();
    }
    if (ctrl.signal.aborted || LIVE.gen !== myGen || S.view !== "live" || !LIVE.mounted || LIVE.jobId !== myJobId) {
     URL.revokeObjectURL(nextUrl);

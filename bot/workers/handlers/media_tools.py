@@ -817,7 +817,8 @@ async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, in
                     qmeta = item.get("queue_meta")
                     pri_val = 1
                     if isinstance(qmeta, dict) and qmeta:
-                        _bot.queue_meta[qid] = copy.deepcopy(qmeta)
+                        from bot.utils.web_subs import retry_metadata
+                        _bot.queue_meta[qid] = await asyncio.to_thread(retry_metadata, copy.deepcopy(qmeta))
                         pri_val = _get_item_priority(_bot.queue_meta, qid)
                     _insert_queue_item_with_priority(
                         queue,

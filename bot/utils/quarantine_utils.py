@@ -1,5 +1,6 @@
 """Durable permanent failure counters and replayable quarantined entries."""
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -303,7 +304,8 @@ async def _command_locked(tokens):
             if _bot.queue[qid][0] == item["job_entry"][0]:
                 queued.append(token)
             continue
-        meta = dict(item["queue_meta"] or {})
+        from bot.utils.web_subs import retry_metadata
+        meta = await asyncio.to_thread(retry_metadata, item["queue_meta"])
         _bot.queue_meta[qid] = meta
         _insert_queue_item_with_priority(
             _bot.queue,

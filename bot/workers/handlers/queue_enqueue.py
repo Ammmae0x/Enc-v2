@@ -691,6 +691,22 @@ def enqueue_pencode_message(message) -> None:
         )
 
 
+def _available_link_qid(queue, chat_id, source_id, command_id):
+    """Allocate under queue_lock, preserving the source ID when still available."""
+    import secrets
+    from bot.config import _bot
+    from bot.utils.queue_utils import get_protected_qids
+
+    active = get_protected_qids(queue)
+    qid = (chat_id, source_id)
+    while qid in queue or qid in active or qid in _bot.batch_queue:
+        if qid[1] == source_id and source_id != command_id:
+            qid = (chat_id, f"{source_id}_{command_id}")
+        else:
+            qid = (chat_id, f"{source_id}_{secrets.token_hex(6)}")
+    return qid
+
+
 async def enleech(event, args: str, client, direct=False):
     """
     Adds a link or torrent link to encoding queue:
@@ -744,6 +760,7 @@ async def enleech(event, args: str, client, direct=False):
     mode = "None"
     o_args = None
     queue = facade.get_queue()
+    or_event = event
     topic_id = None
     invalid_msg = "`Invalid torrent/direct link`"
     no_uri_msg = (
@@ -792,7 +809,7 @@ async def enleech(event, args: str, client, direct=False):
         anilist = flag.da
         cust_v = flag.v
         force_name = flag.n
-        preset_name, pre_err = facade._resolve_preset_flag_name(flag)
+        preset_name, pre_err = await file_io(facade._resolve_preset_flag_name, flag)
         if pre_err:
             return await event.reply(pre_err)
         target_size_bytes, target_size_label, t_err = facade._resolve_target_size_flag(
@@ -874,7 +891,7 @@ async def enleech(event, args: str, client, direct=False):
                                 pause_token = facade.acquire_pause_lease(
                                     facade.dl_pause
                                 )
-                            _l_qid = (chat_id, event2.id)
+                            _l_qid = _available_link_qid(queue, chat_id, event2.id, or_event.id)
                             _l_entry = [
                                 file.name,
                                 (user_id, None),
@@ -991,7 +1008,7 @@ async def enleech(event, args: str, client, direct=False):
                     already_in_queue = True
                     break
             if not already_in_queue:
-                _l_qid = (chat_id, event.id)
+                _l_qid = _available_link_qid(queue, chat_id, event.id, or_event.id)
                 _l_entry = [
                     file.name,
                     (user_id, None),
@@ -1177,7 +1194,7 @@ async def enleech2(event, args: str, client, direct=False):
         anilist = flag.da
         cust_v = flag.v
         force_name = flag.n
-        preset_name, pre_err = facade._resolve_preset_flag_name(flag)
+        preset_name, pre_err = await file_io(facade._resolve_preset_flag_name, flag)
         if pre_err:
             return await event.reply(pre_err)
         target_size_bytes, target_size_label, t_err = facade._resolve_target_size_flag(
@@ -1314,7 +1331,7 @@ async def enleech2(event, args: str, client, direct=False):
                     ):
                         if pause_token is None:
                             pause_token = facade.acquire_pause_lease(facade.dl_pause)
-                        _ql_qid = (chat_id, event2.id)
+                        _ql_qid = _available_link_qid(queue, chat_id, event2.id, or_event.id)
                         _ql_entry = [
                             file.name,
                             (user_id, None),
@@ -1446,7 +1463,7 @@ async def enleech2(event, args: str, client, direct=False):
             facade.queue_lock,
             (batch_lock if batch_entry else nullcontext()),
         ):
-            _ql_qid = (chat_id, event.id)
+            _ql_qid = _available_link_qid(queue, chat_id, event.id, or_event.id)
             _ql_entry = [
                 file.name,
                 (user_id, None),
@@ -1753,7 +1770,7 @@ async def pencode(
             anilist = flag.da
             cust_v = flag.v
             force_name = flag.n
-            preset_name, pre_err = facade._resolve_preset_flag_name(flag)
+            preset_name, pre_err = await file_io(facade._resolve_preset_flag_name, flag)
             if pre_err:
                 if xxx:
                     await facade.edit_message(
@@ -2303,7 +2320,7 @@ async def ladder_cmd(event, args, client):
         )
 
     flag, rest = facade.get_args("-pre", to_parse=raw_args, get_unknown=True)
-    preset_name, pre_err = facade._resolve_preset_flag_name(flag)
+    preset_name, pre_err = await file_io(facade._resolve_preset_flag_name, flag)
     if pre_err:
         return await facade.reply_message(event, pre_err, quote=True)
 
@@ -2391,6 +2408,7 @@ async def ladder_cmd(event, args, client):
             meta["size_bytes"] = size_bytes
         if preset_name:
             meta["preset"] = preset_name
+            meta["explicit_fields"] = sorted(set(meta.get("explicit_fields") or ()) | {"preset"})
         facade._bot.queue_meta[qid] = meta
         facade.bump_queue_version()
 

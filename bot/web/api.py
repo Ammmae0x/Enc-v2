@@ -373,8 +373,14 @@ async def queue_action(action, data):
     if action == "configure":
         return await configure(data)
     if action == "sort":
-        from bot.workers.handlers.queue_bulk import sort_pending
-        return await sort_pending(data.get("mode"), data.get("revision"))
+        from bot.workers.handlers.queue_bulk import QueueRevisionConflict, sort_pending
+
+        if type(data.get("revision")) is not int:
+            raise web.HTTPConflict()
+        try:
+            return await sort_pending(data.get("mode"), data["revision"])
+        except QueueRevisionConflict as exc:
+            raise web.HTTPConflict() from exc
     if action == "probe_url":
         return await intake.probe_url(data)
     if action == "enqueue":
@@ -510,11 +516,14 @@ async def queue_action(action, data):
             if resolved_preset:
                 meta = dict(_bot.queue_meta.get(key) or {})
                 meta["preset"] = resolved_preset
+                meta["explicit_fields"] = sorted(set(meta.get("explicit_fields") or ()) | {"preset"})
                 _bot.queue_meta[key] = meta
             else:
                 meta = _bot.queue_meta.get(key)
                 if isinstance(meta, dict):
                     meta.pop("preset", None)
+                    if "explicit_fields" in meta:
+                        meta["explicit_fields"] = sorted(set(meta["explicit_fields"] or ()) - {"preset"})
         elif action == "remove":
             jobs.pop(key)
             _bot.queue_meta.pop(key, None)

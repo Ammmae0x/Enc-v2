@@ -35,6 +35,7 @@ NO_CACHE_HEADERS = {
 }
 preview_cache = None
 comparison = None
+live_comparison = None
 last_pair = None
 
 
@@ -45,8 +46,13 @@ def history_id(row):
         ).hexdigest()[:24]
 
 
+def _single_byte_range(request):
+    value = request.headers.get("Range", "")
+    return value.startswith("bytes=") and "," not in value
+
+
 def byte_range(request, size):
-    if "Range" not in request.headers:
+    if not _single_byte_range(request):
         return 0, size
     try:
         span = request.http_range
@@ -151,7 +157,7 @@ async def telegram(request, *, session=None):
             "Content-Type": mime,
             "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(name)}",
         }
-        partial = "Range" in request.headers
+        partial = _single_byte_range(request)
         if partial:
             headers["Content-Range"] = f"bytes {start}-{stop - 1}/{size}"
         response = web.StreamResponse(status=206 if partial else 200, headers=headers)
@@ -252,9 +258,10 @@ async def preview(request):
         except (TypeError, ValueError):
             num_sec = 0.0
         processed_sec = max(0, round(num_sec)) if math.isfinite(num_sec) else 0
-        key = (id(encoder), encoder._input_file, processed_sec)
+        fingerprint = await asyncio.to_thread(_file_fingerprint, encoder._input_file)
+        key = (id(encoder), encoder._input_file, processed_sec, fingerprint)
         now = time.monotonic()
-        same_job = bool(preview_cache and preview_cache[0][:2] == key[:2])
+        same_job = bool(preview_cache and preview_cache[0][:2] == key[:2] and preview_cache[0][3] == fingerprint)
         if same_job:
             cached_key, expires_at, extracted_at, cached_data = preview_cache
             if fresh:
@@ -337,7 +344,7 @@ def remember_pair(ctx, *, fp=None):
 
 
 async def compare(request):
-    global comparison
+    global live_comparison
     async with frame_lock:
         if request.query.get("saved") == "1":
             if not comparison:
@@ -360,14 +367,13 @@ async def compare(request):
             raise web.HTTPNotFound()
         src, out, duration, tag = pair[0], pair[1], float(pair[2] or 0), pair[-1]
         fp = await _pair_fingerprint(src, out)
-        cache_key = (src, out, duration, fp, tag)
-        if comparison and comparison[0] in (
-            cache_key,
-            (src, out, duration, fp, "report"),
-        ):
+        cache_key = (src, out, duration, fp, None if all(fp) else tag)
+        if comparison and comparison[0] == (src, out, duration, fp, "report"):
             return web.json_response(comparison[1], headers=NO_CACHE_HEADERS)
+        if live_comparison and live_comparison[0] == cache_key:
+            return web.json_response(live_comparison[1], headers=NO_CACHE_HEADERS)
         images = {}
         for label, path in zip(("before", "after"), (src, out)):
             images[label] = _image_url(await frame(path, duration / 2))
-        comparison = (cache_key, images)
+        live_comparison = (cache_key, images)
         return web.json_response(images, headers=NO_CACHE_HEADERS)

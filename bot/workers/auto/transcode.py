@@ -223,7 +223,12 @@ async def retire_job(ctx, *, force=True):
         finally:
             _retiring.reset(token)
         if qid in before.queue and qid not in _bot.queue:
-            _finish_skip(qid, (before.meta.get(qid) or {}).get("file_unique_id"))
+            retired = before.meta.get(qid) or {}
+            _finish_skip(qid, retired.get("file_unique_id"))
+            if retired.get("web_subtitle"):
+                from bot.utils.web_subs import discard
+
+                await asyncio.to_thread(discard, retired)
 
 
 async def update_metadata(qid, **values):

@@ -264,7 +264,7 @@ async def forward_(
         cur_nm = current_name if current_name is not None else facade.einfo._current
         if bqueue.get(active_qid):
             name, _none, v_f = queue[active_qid]
-            blist = await facade.get_batch_list(cur_nm, 1, v_f[0], v_f[1], parse=False)
+            blist = await facade.get_batch_list(cur_nm, 1, v_f[0], v_f[1], parse=False, queue_id=active_qid)
             if blist:
                 _pname = await facade.qparse_t(cur_nm, v_f[0], v_f[1])
                 _pname2 = await facade.qparse_t(blist[0], v_f[0], v_f[1])

@@ -990,7 +990,8 @@ async def retry_job(user, chat, mid, data):
             or _bot.shutting_down or not any(i is item for i in _bot.failed_jobs)
         ):
             return stale
-        meta = copy.deepcopy(item.get("queue_meta") or {})
+        from bot.utils.web_subs import retry_metadata
+        meta = await asyncio.to_thread(retry_metadata, copy.deepcopy(item.get("queue_meta") or {}))
         for key in ("retry", "skip", "retry_crf", "target_size", "target_size_bytes"):
             meta.pop(key, None)
         if action == "c":

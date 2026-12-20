@@ -357,7 +357,7 @@ async def test_episode_sort_undo(monkeypatch, via_api):
     monkeypatch.setattr(queue, "reply_message", AsyncMock())
     event = SimpleNamespace(sender_id=JOB[0], reply=AsyncMock())
     if via_api:
-        await api.change("/api/queue/sort", {"mode": "natural"})
+        await api.change("/api/queue/sort", {"mode": "natural", "revision": _bot.queue_version})
     else:
         await queue.qbulk_cmd(event, "sort episode")
     assert list(_bot.queue) == [1, 4, 3, 2]

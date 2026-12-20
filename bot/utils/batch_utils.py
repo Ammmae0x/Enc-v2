@@ -283,14 +283,21 @@ async def batch_preview(
 
 
 async def get_batch_list(
-    exclude=None, limit=6, v=None, f=None, get_nleft=False, parse=True
+    exclude=None, limit=6, v=None, f=None, get_nleft=False, parse=True, *, queue_id=None
 ):
     try:
         async with batch_lock:
             bqueue = get_bqueue()
             if not bqueue:
                 return ([], None) if get_nleft else []
-            first_entry = list(bqueue.values())[0]
+            from bot.utils.bot_utils import encode_info
+
+            active = queue_id if queue_id is not None else encode_info.queue_id
+            if active is None:
+                active = next(iter(get_queue()), None)
+            first_entry = bqueue.get(active)
+            if not first_entry:
+                return ([], None) if get_nleft else []
             q_batch = dict(first_entry[1])
             q_list = list(first_entry[0].file_list)
         allwd_list = []

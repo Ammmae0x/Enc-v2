@@ -154,7 +154,9 @@ async def rss_monitor():
 
                 for entry_link, entry_title, feed_msg in reversed(feed_list):
                     event = await send_rss(feed_msg, data["chat"])
-                    if event and data.get("direct", True):
+                    if not event:
+                        raise RuntimeError("RSS delivery failed, retaining previous cursor")
+                    if data.get("direct", True):
                         await fake_event_handler(event)
                     await _persist_rss_cursor(entry_link, entry_title)
                     await asyncio.sleep(1)

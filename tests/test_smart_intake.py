@@ -40,7 +40,7 @@ async def test_sort_persistence(monkeypatch, result):
 
     monkeypatch.setattr(queue, "save2db_queue_and_batches", persist)
     if result is True:
-        await api.change("/api/queue/sort", {"mode": "natural"})
+        await api.change("/api/queue/sort", {"mode": "natural", "revision": _bot.queue_version})
         assert list(_bot.queue) == [1, 3, 2] and list(_bot.batch_queue[2][1]) == [1, 0]
     else:
         with pytest.raises((RuntimeError, asyncio.CancelledError)):

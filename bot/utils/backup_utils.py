@@ -1084,7 +1084,7 @@ async def restore_backup_payload(
             from bot.utils.bot_utils import Qbit_c
 
             for bqid, brec in inc_batches:
-                if bqid in skipped_uid_qids or bqid in bqueue:
+                if bqid not in queue or bqid in skipped_uid_qids or bqid in bqueue:
                     continue
                 if not isinstance(brec, dict):
                     continue

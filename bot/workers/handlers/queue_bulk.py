@@ -808,6 +808,15 @@ async def qundo_cmd(event, args, client=None):
                 else:
                     cur_meta.pop(key, None)
 
+        # Restore metadata first so the lane helper sees the pre-bulk priorities.
+        if new_since_snap:
+            for key, _ in new_since_snap:
+                queue.pop(key)
+            for key, entry in new_since_snap:
+                facade._insert_queue_item_with_priority(
+                    queue, key, entry, facade._get_item_priority(cur_meta, key), cur_meta
+                )
+
         saved = await before.persist(facade.save2db_queue_and_batches)
         if saved:
             pop_queue_undo_snapshot()
@@ -832,6 +841,10 @@ async def qundo_cmd(event, args, client=None):
     )
 
 
+class QueueRevisionConflict(ValueError):
+    """The queue changed since the caller loaded its rows."""
+
+
 async def sort_pending(mode, revision=None):
     """Keep protected positions and torrent indices stable. Reorder only pending selections."""
     from bot.utils.queue_utils import get_protected_qids, natural_episode_sort_key
@@ -841,7 +854,7 @@ async def sort_pending(mode, revision=None):
         raise ValueError("Invalid sort mode")
     async with facade.queue_lock, batch_lock:
         if revision is not None and revision != facade._bot.queue_version:
-            raise ValueError("Queue changed, refresh before sorting")
+            raise QueueRevisionConflict("Queue changed, refresh before sorting")
         queue = facade.get_queue()
         pinned = get_protected_qids(queue, include_slot_zero=not facade._bot.paused)
         meta = facade._bot.queue_meta

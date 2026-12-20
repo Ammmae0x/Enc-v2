@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import gzip
+import io
 import math
 import time
 from datetime import UTC, datetime, timedelta
@@ -18,6 +20,7 @@ from bot.utils import (
     autorule_utils,
     backup_utils,
     db_utils,
+    history_utils,
     log_utils,
     os_utils,
     preset_utils,
@@ -71,10 +74,152 @@ def active_preset_info() -> dict[str, Any]:
     return {"name": matched, "command": cmd, "summary": summary}
 
 
+HISTORY_CSV_COLUMNS = (
+    "name",
+    "preset",
+    "codec",
+    "category",
+    "input_bytes",
+    "output_bytes",
+    "saved_pct",
+    "ssim",
+    "encode_seconds",
+    "media_seconds",
+    "remuxed",
+    "fallback",
+    "timestamp",
+)
+
+
+def _saved_pct(rec: dict[str, Any]) -> float:
+    val = _finite_float(rec.get("saved_pct"))
+    if val is not None:
+        return val
+    in_b = _nonneg_int(rec.get("input_bytes"))
+    out_b = _nonneg_int(rec.get("output_bytes"))
+    return ((in_b - out_b) * 100.0 / in_b) if in_b > 0 else 0.0
+
+
+def _filter_sort_history(records: list[dict[str, Any]], query) -> list[dict[str, Any]]:
+    term = query.get("q", "").strip().casefold()[:128]
+    f_preset = query.get("preset", "").strip().casefold()[:64]
+    f_codec = query.get("codec", "").strip().casefold()[:64]
+    f_category = query.get("category", "").strip().casefold()[:64]
+    sort_by = query.get("sort", "newest").strip().lower()
+
+    matches = []
+    for r in reversed(records):
+        if term and not any(
+            term in str(r.get(k, "")).casefold()
+            for k in ("name", "preset", "category", "codec")
+        ):
+            continue
+        if f_preset and str(r.get("preset") or "").strip().casefold() != f_preset:
+            continue
+        if f_codec and str(r.get("codec") or "").strip().casefold() != f_codec:
+            continue
+        if f_category and str(r.get("category") or "").strip().casefold() != f_category:
+            continue
+        matches.append(r)
+
+    if sort_by == "saved_pct":
+        matches.sort(key=_saved_pct, reverse=True)
+    elif sort_by == "size":
+        matches.sort(key=lambda r: _nonneg_int(r.get("input_bytes")), reverse=True)
+    elif sort_by == "ssim":
+        matches.sort(
+            key=lambda r: (
+                _finite_float(r.get("ssim")) is not None,
+                _finite_float(r.get("ssim")) or -1.0,
+            ),
+            reverse=True,
+        )
+    else:
+        matches.sort(key=lambda r: _finite_float(r.get("timestamp")) or 0.0, reverse=True)
+    return matches
+
+
+def _build_lifetime_summary(
+    history: dict[str, Any], records: list[dict[str, Any]]
+) -> dict[str, int]:
+    lr = history.get("lifetime_records") if isinstance(history.get("lifetime_records"), dict) else {}
+    retained_count = len(records)
+    raw_total_jobs = history.get("total_jobs")
+    raw_total_in = history.get("total_input_bytes")
+    raw_total_out = history.get("total_output_bytes")
+    has_totals = (
+        raw_total_jobs is not None
+        or raw_total_in is not None
+        or raw_total_out is not None
+    )
+    if has_totals:
+        life_jobs = max(
+            _nonneg_int(raw_total_jobs),
+            _nonneg_int(lr.get("lifetime_jobs")),
+            retained_count,
+        )
+        life_in = (
+            _nonneg_int(raw_total_in)
+            if raw_total_in is not None
+            else _nonneg_int(lr.get("lifetime_in_bytes"))
+        )
+        life_out = (
+            _nonneg_int(raw_total_out)
+            if raw_total_out is not None
+            else _nonneg_int(lr.get("lifetime_out_bytes"))
+        )
+    elif lr:
+        life_jobs = max(_nonneg_int(lr.get("lifetime_jobs")), retained_count)
+        life_in = _nonneg_int(lr.get("lifetime_in_bytes"))
+        life_out = _nonneg_int(lr.get("lifetime_out_bytes"))
+    else:
+        life_jobs = retained_count
+        life_in = 0
+        life_out = 0
+    if life_in == 0 and life_out == 0 and retained_count > 0:
+        life_in = sum(_nonneg_int(r.get("input_bytes")) for r in records)
+        life_out = sum(_nonneg_int(r.get("output_bytes")) for r in records)
+    return {
+        "total_jobs": life_jobs,
+        "total_input_bytes": life_in,
+        "total_output_bytes": life_out,
+        "total_saved_bytes": life_in - life_out,
+        "retained_records": retained_count,
+        "max_records": history_utils.get_max_history_records(),
+    }
+
+
+def _csv_safe_cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        text = "true" if value else "false"
+    else:
+        text = str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        text = "'" + text
+    return text
+
+
+def history_export_csv(query) -> tuple[bytes, str, int]:
+    """Serialize all matching filtered history records to formula-safe UTF-8 CSV."""
+    history = _bot.encode_history or {}
+    records = list(history.get("records") or [])
+    matches = _filter_sort_history(records, query)
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL)
+    writer.writerow(HISTORY_CSV_COLUMNS)
+    for rec in matches:
+        writer.writerow([_csv_safe_cell(rec.get(col)) for col in HISTORY_CSV_COLUMNS])
+    filename = f"enc-v2-history-{datetime.now(UTC):%Y-%m-%d}.csv"
+    return buf.getvalue().encode("utf-8"), filename, len(matches)
+
+
 def daily_series(
     records: list[dict[str, Any]],
     daily_meta: Any = None,
     *,
+    daily_history: Any = None,
     days: int = 14,
 ) -> list[dict[str, Any]]:
     """Build an ordered `days`-length daily compression series ending today."""
@@ -115,7 +260,9 @@ def daily_series(
         d_out = _nonneg_int(entry.get("output_bytes"))
         d_saved = entry.get("saved_bytes")
         d_jobs = _nonneg_int(entry.get("jobs"))
-        if d_in > bucket["input_bytes"]:
+        if d_in > bucket["input_bytes"] or (
+            d_in == bucket["input_bytes"] and d_jobs > bucket["jobs"]
+        ):
             bucket["input_bytes"] = d_in
             bucket["output_bytes"] = d_out
         elif d_saved is not None and bucket["input_bytes"] == 0:
@@ -124,6 +271,11 @@ def daily_series(
                 bucket["input_bytes"] = sb
                 bucket["output_bytes"] = 0
         bucket["jobs"] = max(bucket["jobs"], d_jobs)
+
+    if isinstance(daily_history, dict):
+        for d_key, entry in daily_history.items():
+            if isinstance(entry, dict):
+                _merge_day(str(d_key), entry)
 
     if isinstance(daily_meta, dict):
         if "midnight" in daily_meta:
@@ -152,19 +304,35 @@ def daily_series(
     return result
 
 
-def today_summary(records: list[dict[str, Any]], daily_meta: Any = None) -> dict[str, Any]:
+def today_summary(
+    records: list[dict[str, Any]],
+    daily_meta: Any = None,
+    *,
+    daily_history: Any = None,
+) -> dict[str, Any]:
     totals = daily_totals(records, daily_meta)
     midnight = totals["midnight"]
+    today_key = datetime.fromtimestamp(midnight, tz=get_display_tz()).date().isoformat()
     today_recs = [r for r in records if (_finite_float(r.get("timestamp")) or 0) >= midnight]
     in_b = _nonneg_int(totals.get("input_bytes"))
     out_b = _nonneg_int(totals.get("output_bytes"))
-    saved_b = in_b - out_b
     meta_jobs = (
         _nonneg_int(daily_meta.get("jobs"))
         if isinstance(daily_meta, dict) and daily_meta.get("midnight") == midnight
         else 0
     )
     jobs = max(len(today_recs), meta_jobs)
+    if isinstance(daily_history, dict):
+        dh_entry = daily_history.get(today_key)
+        if isinstance(dh_entry, dict):
+            dh_in = _nonneg_int(dh_entry.get("input_bytes"))
+            dh_out = _nonneg_int(dh_entry.get("output_bytes"))
+            dh_jobs = _nonneg_int(dh_entry.get("jobs"))
+            if dh_in > in_b or (dh_in == in_b and dh_jobs > jobs):
+                in_b = dh_in
+                out_b = dh_out
+            jobs = max(jobs, dh_jobs)
+    saved_b = in_b - out_b
     avg_pct = round(saved_b * 100.0 / in_b, 1) if in_b > 0 else None
     return {
         "jobs": jobs,
@@ -177,13 +345,9 @@ def today_summary(records: list[dict[str, Any]], daily_meta: Any = None) -> dict
 
 def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
     from .media import history_id
+
     history = _bot.encode_history or {}
     records = list(history.get("records") or [])
-    term = query.get("q", "").strip().casefold()[:128]
-    f_preset = query.get("preset", "").strip().casefold()[:64]
-    f_codec = query.get("codec", "").strip().casefold()[:64]
-    f_category = query.get("category", "").strip().casefold()[:64]
-    sort_by = query.get("sort", "newest").strip().lower()
     page = max(1, int(query.get("page", 1)))
 
     facets = {
@@ -192,43 +356,7 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
         "categories": sorted({str(r.get("category") or "").strip() for r in records if str(r.get("category") or "").strip()}),
     }
 
-    matches = []
-    for r in reversed(records):
-        if term and not any(
-            term in str(r.get(k, "")).casefold()
-            for k in ("name", "preset", "category", "codec")
-        ):
-            continue
-        if f_preset and str(r.get("preset") or "").strip().casefold() != f_preset:
-            continue
-        if f_codec and str(r.get("codec") or "").strip().casefold() != f_codec:
-            continue
-        if f_category and str(r.get("category") or "").strip().casefold() != f_category:
-            continue
-        matches.append(r)
-
-    def _saved_pct(rec: dict[str, Any]) -> float:
-        val = _finite_float(rec.get("saved_pct"))
-        if val is not None:
-            return val
-        in_b = _nonneg_int(rec.get("input_bytes"))
-        out_b = _nonneg_int(rec.get("output_bytes"))
-        return ((in_b - out_b) * 100.0 / in_b) if in_b > 0 else 0.0
-
-    if sort_by == "saved_pct":
-        matches.sort(key=_saved_pct, reverse=True)
-    elif sort_by == "size":
-        matches.sort(key=lambda r: _nonneg_int(r.get("input_bytes")), reverse=True)
-    elif sort_by == "ssim":
-        matches.sort(
-            key=lambda r: (
-                _finite_float(r.get("ssim")) is not None,
-                _finite_float(r.get("ssim")) or -1.0,
-            ),
-            reverse=True,
-        )
-    else:
-        matches.sort(key=lambda r: _finite_float(r.get("timestamp")) or 0.0, reverse=True)
+    matches = _filter_sort_history(records, query)
 
     total_in = sum(_nonneg_int(r.get("input_bytes")) for r in matches)
     total_out = sum(_nonneg_int(r.get("output_bytes")) for r in matches)
@@ -261,7 +389,13 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
             for r in matches[(page - 1) * 50 : page * 50]
         ],
         "summary": summary,
-        "daily": daily_series(records, history.get("daily"), days=14),
+        "lifetime": _build_lifetime_summary(history, records),
+        "daily": daily_series(
+            records,
+            history.get("daily"),
+            daily_history=history.get("daily_history"),
+            days=14,
+        ),
         "facets": facets,
     }
 

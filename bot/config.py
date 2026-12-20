@@ -403,6 +403,13 @@ class Config:
                 )
             except (ValueError, TypeError):
                 self.INTER_JOB_COOLDOWN_SEC = _default_cooldown
+            try:
+                _raw_max_hist = str(config("MAX_HISTORY_RECORDS", default=2000)).strip()
+                self.MAX_HISTORY_RECORDS = (
+                    max(200, min(10000, int(_raw_max_hist))) if _raw_max_hist else 2000
+                )
+            except (ValueError, TypeError):
+                self.MAX_HISTORY_RECORDS = 2000
 
             # Validation & Diagnostics
             if "turbo" in self.UPLOAD_TARGETS and not self.TURBO_API_KEY:

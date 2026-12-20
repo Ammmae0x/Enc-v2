@@ -22,7 +22,6 @@ from bot.utils.batch_utils import clean_batch
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.db_utils import save2db, save2db_queue_and_batches
 from bot.utils.preset_utils import load_presets
-from bot.utils.queue_intel import daily_totals
 from bot.utils.queue_utils import bump_queue_version, get_protected_qids
 from bot.utils.telemetry import read_container_memory
 from bot.workers.auto import job_control
@@ -100,7 +99,8 @@ def overview():
     history = _bot.encode_history or {}
     records = list(history.get("records") or [])
     daily_meta = history.get("daily")
-    totals = daily_totals(records, daily_meta)
+    daily_hist = history.get("daily_history")
+    today_info = ops.today_summary(records, daily_meta, daily_history=daily_hist)
     stages = {
         "download": latest("download"),
         "encode": None,
@@ -165,9 +165,11 @@ def overview():
         "paused": bool(_bot.paused),
         "draining": _bot.draining,
         "queue_length": len(_bot.queue),
-        "daily_saved_bytes": totals["input_bytes"] - totals["output_bytes"],
-        "today": ops.today_summary(records, daily_meta),
-        "daily": ops.daily_series(records, daily_meta, days=14),
+        "daily_saved_bytes": today_info["saved_bytes"],
+        "today": today_info,
+        "daily": ops.daily_series(
+            records, daily_meta, daily_history=daily_hist, days=14
+        ),
         "active_preset": {
             "name": active_pre["name"],
             "summary": active_pre["summary"],

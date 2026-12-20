@@ -39,6 +39,7 @@ async def test_dashboard_login(client):
         "/api/presets",
         "/api/quarantine",
         "/api/history",
+        "/api/history/export",
     ]:
         response = await client.get(path)
         assert response.status == 401

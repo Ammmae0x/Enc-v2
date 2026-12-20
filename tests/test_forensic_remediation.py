@@ -136,9 +136,11 @@ async def test_web_bearer_rate_limit_405_allow_and_origin_null():
 
 def test_app_js_security_and_sse_backoff():
     js = Path("bot/web/app.js").read_text(encoding="utf-8")
+    ops_py = Path("bot/web/ops.py").read_text(encoding="utf-8")
     assert "innerHTML" not in js and "outerHTML" not in js and "eval(" not in js
     assert "schedulePoll(true)" in js
-    assert "^[=+\\-@\\t\\r]" in js
+    assert "/api/history/export" in js
+    assert '("=", "+", "-", "@", "\\t", "\\r")' in ops_py
 
 
 def test_root_log_scrub_filter_redacts_secrets():

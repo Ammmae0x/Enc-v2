@@ -396,6 +396,20 @@ def create_app(token=""):
             headers=headers,
         )
 
+    async def history_export(request):
+        data, filename, count = await asyncio.to_thread(
+            ops.history_export_csv, request.query
+        )
+        return web.Response(
+            body=data,
+            content_type="text/csv",
+            charset="utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "X-Export-Count": str(count),
+            },
+        )
+
     async def stream(request):
         max_streams = int(request.app.get(MAX_SSE_STREAMS_KEY, MAX_SSE_STREAMS))
         if shutdown_event.is_set() or len(active_streams) >= max_streams:
@@ -532,6 +546,7 @@ def create_app(token=""):
     app.router.add_post("/logout", logout)
     app.router.add_post("/api/backup/restore", restore)
     app.router.add_get("/api/backup/download", backup_download)
+    app.router.add_get("/api/history/export", history_export)
     app.router.add_get("/api/stream", stream)
     for url, filename, mime in [
         ("/", "index.html", "text/html"),

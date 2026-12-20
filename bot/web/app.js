@@ -1655,24 +1655,27 @@
   }
   $("view-root").replaceChildren(...nodes);
  }
- function exportCsv(items) {
-  const cols = ["name", "preset", "codec", "category", "input_bytes", "output_bytes", "saved_pct", "ssim", "encode_seconds", "media_seconds", "remuxed", "fallback", "timestamp"];
-  const esc = (v) => {
-   let s = v == null ? "" : String(v);
-   if (s && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-   return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
-  };
-  const blob = new Blob([[cols.join(","), ...items.map((r) => cols.map((c) => esc(r[c])).join(","))].join("\r\n")], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob), a = document.createElement("a");
-  a.href = url; a.download = `enc-v2-history-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.append(a); a.click(); a.remove();
+ async function exportHistoryCsv(fallbackCount = 0) {
+  const res = await fetch("/api/history/export?" + historyQueryParams(false).toString(), {
+   credentials: "same-origin",
+  });
+  if (res.status === 401) { location.replace("/login"); return; }
+  if (!res.ok) throw new Error(`CSV export failed (${res.status})`);
+  const m = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+  const fname = m ? m[1] : `enc-v2-history-${new Date().toISOString().slice(0, 10)}.csv`;
+  const url = URL.createObjectURL(await res.blob()), a = document.createElement("a");
+  a.href = url; a.download = fname; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast(`Exported ${items.length} row(s) to CSV`, "ok");
+  const rawCount = res.headers.get("X-Export-Count");
+  const parsedCount = rawCount != null && rawCount !== "" ? Number(rawCount) : NaN;
+  const count = Number.isFinite(parsedCount) && parsedCount >= 0 ? parsedCount : fallbackCount;
+  toast(`Exported ${count} row(s) to CSV`, "ok");
  }
  function renderHistory(d) {
-  const sum = d.summary || {}, fac = d.facets || {}, items = d.items || [];
-  const expBtn = btn("Export CSV", () => exportCsv(items), "btn sm");
-  expBtn.disabled = !items.length;
+  const sum = d.summary || {}, fac = d.facets || {}, items = d.items || [], life = d.lifetime || {};
+  const totalCount = d.total ?? items.length;
+  const expBtn = btn("Export CSV", () => exportHistoryCsv(totalCount), "btn sm");
+  expBtn.disabled = !totalCount;
   $("view-actions").replaceChildren(expBtn);
   const kpi = el("section", "kpi-grid");
   kpi.append(
@@ -1681,6 +1684,15 @@
    kpiCard("Net Saved", fmtBytes(sum.total_saved_bytes), sum.avg_savings_pct != null ? `Avg ${sum.avg_savings_pct.toFixed(1)}% reduction` : "—"),
    kpiCard("Avg SSIM", sum.avg_ssim != null ? Number(sum.avg_ssim).toFixed(4) : "—", "Measured encodes")
   );
+  const nodes = [kpi];
+  if (Number(life.total_jobs || 0) > Number(life.retained_records || 0)) {
+   const parts = [
+    `Retained window: ${life.retained_records} of ${life.total_jobs} lifetime jobs (max ${life.max_records ?? 2000})`,
+   ];
+   if (life.total_input_bytes != null) parts.push(`Lifetime processed: ${fmtBytes(life.total_input_bytes)}`);
+   if (life.total_saved_bytes != null) parts.push(`Lifetime saved: ${fmtBytes(life.total_saved_bytes)}`);
+   nodes.push(el("div", "kpi-meta num spacer-bot", parts.join(" · ")));
+  }
   const chartCard = el("section", "card");
   chartCard.append(el("div", "card-label", "14-Day Daily Savings (GB)"), svgDailyChart(d.daily));
   const bar = el("div", "toolbar spacer-top"), qIn = el("input", "grow");
@@ -1734,7 +1746,8 @@
   prev.disabled = d.page <= 1; next.disabled = d.page >= pages;
   pb.append(prev, next);
   pager.append(el("span", "kpi-meta num", `Page ${d.page} of ${pages} (${d.total || 0} total)`), pb);
-  $("view-root").replaceChildren(kpi, chartCard, ...(d.analytics ? [analyticsCard(d.analytics)] : []), bar, tbl, pager);
+  nodes.push(chartCard, ...(d.analytics ? [analyticsCard(d.analytics)] : []), bar, tbl, pager);
+  $("view-root").replaceChildren(...nodes);
  }
  function renderQuarantine(d) {
   const items = d.items || [];
@@ -1974,12 +1987,16 @@
  }
  // Polling & Lifecycle
  const RENDERERS = { overview: renderOverview, live: renderLive, queue: renderQueue, presets: renderPresets, autorules: renderAutorules, rss: renderRss, history: renderHistory, quarantine: renderQuarantine, ops: renderOps, settings: renderSettings };
+ const historyQueryParams = (includePage = true) => {
+  const p = new URLSearchParams({ sort: S.hist.sort });
+  if (includePage) p.set("page", String(S.hist.page));
+  for (const k of ["q", "preset", "codec", "category"]) if (S.hist[k].trim()) p.set(k, S.hist[k].trim());
+  return p;
+ };
  const endpoint = () => {
   if (S.view === "live") return "/api/overview";
   if (S.view !== "history") return "/api/" + S.view;
-  const p = new URLSearchParams({ page: String(S.hist.page), sort: S.hist.sort });
-  for (const k of ["q", "preset", "codec", "category"]) if (S.hist[k].trim()) p.set(k, S.hist[k].trim());
-  return "/api/history?" + p.toString();
+  return "/api/history?" + historyQueryParams(true).toString();
  };
  // SSE Real-Time Stream + Fallback Polling
  function closeSSE() {

@@ -2,21 +2,185 @@
 
 from __future__ import annotations
 
-import copy
+import math
+import os
 import time
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from bot import LOGS, asyncio
-from bot.config import _bot
+from bot.config import _bot, conf
 from bot.utils.bot_utils import hbs, time_formatter
 from bot.utils.db_utils import save2db2
+from bot.utils.time_utils import get_display_tz
 from bot.utils.ui_utils import expandable_quote, html_escape
 
-MAX_HISTORY_RECORDS = 200
+DEFAULT_MAX_HISTORY_RECORDS = 2000
+MIN_HISTORY_RECORDS = 200
+MAX_HISTORY_RECORDS_LIMIT = 10000
+MAX_DAILY_HISTORY_DAYS = 90
 MAX_SEEN_UNIQUE_IDS = 5000
 MAX_SPEED_EWMA_KEYS = 128
 _SPEED_EWMA_ALPHA = 0.25
 _history_lock: tuple[Any, asyncio.Lock] | None = None
+
+
+def resolve_max_history_records(raw: Any = None) -> int:
+    """Parse and clamp MAX_HISTORY_RECORDS to [200, 10000], falling back to 2000."""
+    if raw is None or isinstance(raw, bool):
+        return DEFAULT_MAX_HISTORY_RECORDS
+    text = str(raw).strip()
+    if not text:
+        return DEFAULT_MAX_HISTORY_RECORDS
+    try:
+        value = int(text)
+    except (ValueError, TypeError, OverflowError):
+        return DEFAULT_MAX_HISTORY_RECORDS
+    return max(MIN_HISTORY_RECORDS, min(MAX_HISTORY_RECORDS_LIMIT, value))
+
+
+MAX_HISTORY_RECORDS = resolve_max_history_records(
+    os.environ["MAX_HISTORY_RECORDS"]
+    if "MAX_HISTORY_RECORDS" in os.environ
+    else getattr(conf, "MAX_HISTORY_RECORDS", DEFAULT_MAX_HISTORY_RECORDS)
+)
+
+
+def get_max_history_records() -> int:
+    """Return the active history retention limit (clamped >= 1 for runtime overrides)."""
+    try:
+        val = int(MAX_HISTORY_RECORDS)
+    except (ValueError, TypeError, OverflowError):
+        return DEFAULT_MAX_HISTORY_RECORDS
+    return max(1, val)
+
+
+def _normalize_day_key(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if len(text) != 10:
+        return None
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return None
+    return text
+
+
+def day_key_for_timestamp(ts: float | None = None) -> str | None:
+    """Convert a UNIX timestamp to a YYYY-MM-DD key in the configured display timezone."""
+    if ts is None or isinstance(ts, bool):
+        return None
+    try:
+        val = float(ts)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if not math.isfinite(val) or val <= 0.0:
+        return None
+    try:
+        return datetime.fromtimestamp(val, tz=get_display_tz()).date().isoformat()
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
+def prune_daily_history(
+    daily_history: dict[Any, Any],
+    *,
+    now_ts: float | None = None,
+    keep_days: int = MAX_DAILY_HISTORY_DAYS,
+) -> dict[str, dict[str, int]]:
+    """Normalize daily_history entries and prune to the most recent `keep_days` calendar days."""
+    tz = get_display_tz()
+    ref_dt = (
+        datetime.fromtimestamp(now_ts, tz=tz)
+        if now_ts is not None
+        else datetime.now(tz)
+    )
+    span = max(1, int(keep_days))
+    cutoff = (ref_dt.date() - timedelta(days=span - 1)).isoformat()
+    cleaned: dict[str, dict[str, int]] = {}
+    for raw_k, raw_v in daily_history.items():
+        key = _normalize_day_key(raw_k)
+        if not key or not isinstance(raw_v, dict) or key < cutoff:
+            continue
+        cleaned[key] = {
+            "jobs": _coerce_nonneg_int(raw_v.get("jobs")),
+            "input_bytes": _coerce_nonneg_int(raw_v.get("input_bytes")),
+            "output_bytes": _coerce_nonneg_int(raw_v.get("output_bytes")),
+        }
+    if len(cleaned) > span:
+        for old_key in sorted(cleaned)[:-span]:
+            cleaned.pop(old_key, None)
+    return cleaned
+
+
+def _backfill_daily_history(
+    records: list[dict[str, Any]],
+    legacy_daily: Any = None,
+    *,
+    now_ts: float | None = None,
+) -> dict[str, dict[str, int]]:
+    """Backfill compact per-day rollups from existing records and legacy `daily` totals."""
+    rollup: dict[str, dict[str, int]] = {}
+    for rec in records:
+        key = day_key_for_timestamp(rec.get("timestamp"))
+        if not key:
+            continue
+        entry = rollup.get(key)
+        if entry is None:
+            entry = {"jobs": 0, "input_bytes": 0, "output_bytes": 0}
+            rollup[key] = entry
+        entry["jobs"] += 1
+        entry["input_bytes"] += _coerce_nonneg_int(rec.get("input_bytes"))
+        entry["output_bytes"] += _coerce_nonneg_int(rec.get("output_bytes"))
+
+    def _merge_legacy_day(key: str, raw_entry: dict[str, Any]) -> None:
+        norm = _normalize_day_key(key)
+        if not norm:
+            return
+        d_in = _coerce_nonneg_int(raw_entry.get("input_bytes"))
+        d_out = _coerce_nonneg_int(raw_entry.get("output_bytes"))
+        d_jobs = _coerce_nonneg_int(raw_entry.get("jobs"))
+        entry = rollup.get(norm)
+        if entry is None:
+            entry = {"jobs": 0, "input_bytes": 0, "output_bytes": 0}
+            rollup[norm] = entry
+        if d_in > entry["input_bytes"] or (d_in == entry["input_bytes"] and d_jobs > entry["jobs"]):
+            entry["input_bytes"] = d_in
+            entry["output_bytes"] = d_out
+        entry["jobs"] = max(entry["jobs"], d_jobs)
+
+    if isinstance(legacy_daily, dict):
+        if "midnight" in legacy_daily:
+            key = day_key_for_timestamp(legacy_daily.get("midnight"))
+            if key:
+                _merge_legacy_day(key, legacy_daily)
+        else:
+            for d_key, d_entry in legacy_daily.items():
+                if isinstance(d_entry, dict):
+                    _merge_legacy_day(str(d_key), d_entry)
+
+    return prune_daily_history(rollup, now_ts=now_ts)
+
+
+def _snapshot_history(hist: dict[str, Any]) -> dict[str, Any]:
+    """Build a thread/async-safe structural copy without deep-copying thousands of dicts."""
+    snap = dict(hist)
+    snap["records"] = list(hist.get("records") or ())
+    if isinstance(hist.get("daily"), dict):
+        snap["daily"] = dict(hist["daily"])
+    if isinstance(hist.get("daily_history"), dict):
+        snap["daily_history"] = {
+            k: dict(v) for k, v in hist["daily_history"].items() if isinstance(v, dict)
+        }
+    if isinstance(hist.get("speed_ewma"), dict):
+        snap["speed_ewma"] = dict(hist["speed_ewma"])
+    if isinstance(hist.get("seen_unique_ids"), dict):
+        snap["seen_unique_ids"] = dict(hist["seen_unique_ids"])
+    if isinstance(hist.get("lifetime_records"), dict):
+        snap["lifetime_records"] = dict(hist["lifetime_records"])
+    return snap
 
 
 def res_bucket_for_height(height: Any) -> str:
@@ -140,7 +304,7 @@ def _update_lifetime_records_for_job(
             }
 
 
-def ensure_history_dict() -> dict[str, Any]:
+def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
     hist = getattr(_bot, "encode_history", None)
     if not isinstance(hist, dict):
         hist = {}
@@ -154,6 +318,13 @@ def ensure_history_dict() -> dict[str, Any]:
         hist["records"] = [r for r in raw_records if isinstance(r, dict)]
     else:
         hist["records"] = []
+    raw_dh = hist.get("daily_history")
+    if isinstance(raw_dh, dict) and (raw_dh or (not hist["records"] and not isinstance(hist.get("daily"), dict))):
+        hist["daily_history"] = prune_daily_history(raw_dh, now_ts=now_ts)
+    else:
+        hist["daily_history"] = _backfill_daily_history(
+            hist["records"], hist.get("daily"), now_ts=now_ts
+        )
     raw_ewma = hist.get("speed_ewma")
     if isinstance(raw_ewma, dict):
         cleaned_ewma = {}
@@ -238,17 +409,39 @@ async def record_encode_history(
     saved_pct = ((in_b - out_b) / in_b) * 100.0 if in_b > 0 else 0.0
 
     async with _get_history_lock():
-        hist = ensure_history_dict()
+        now_ts = time.time()
+        hist = ensure_history_dict(now_ts=now_ts)
         hist["total_jobs"] = _coerce_nonneg_int(hist.get("total_jobs")) + 1
         hist["total_input_bytes"] = _coerce_nonneg_int(hist.get("total_input_bytes")) + in_b
         hist["total_output_bytes"] = _coerce_nonneg_int(hist.get("total_output_bytes")) + out_b
         hist["total_elapsed_s"] = _coerce_nonneg_float(hist.get("total_elapsed_s")) + dur_s
-        now_ts = time.time()
+
+        day_key = day_key_for_timestamp(now_ts)
+        day_entry: dict[str, int] | None = None
+        if day_key:
+            daily_hist = hist["daily_history"]
+            prev_day = daily_hist.get(day_key) or {}
+            day_entry = {
+                "jobs": _coerce_nonneg_int(prev_day.get("jobs")) + 1,
+                "input_bytes": _coerce_nonneg_int(prev_day.get("input_bytes")) + in_b,
+                "output_bytes": _coerce_nonneg_int(prev_day.get("output_bytes")) + out_b,
+            }
+            daily_hist[day_key] = day_entry
+            hist["daily_history"] = prune_daily_history(daily_hist, now_ts=now_ts)
+
         from bot.utils.queue_intel import daily_totals
 
         daily = daily_totals(hist["records"], hist.get("daily"), now_ts)
-        daily["input_bytes"] += in_b
-        daily["output_bytes"] += out_b
+        daily_in_after = _coerce_nonneg_int(daily.get("input_bytes")) + in_b
+        daily_out_after = _coerce_nonneg_int(daily.get("output_bytes")) + out_b
+        daily_jobs_after = _coerce_nonneg_int(daily.get("jobs")) + 1
+        if day_entry is not None and day_entry["input_bytes"] >= daily_in_after:
+            daily["input_bytes"] = day_entry["input_bytes"]
+            daily["output_bytes"] = day_entry["output_bytes"]
+        else:
+            daily["input_bytes"] = daily_in_after
+            daily["output_bytes"] = daily_out_after
+        daily["jobs"] = max(daily_jobs_after, day_entry["jobs"] if day_entry else 0)
         hist["daily"] = daily
         hist["records"].append(
             {
@@ -269,8 +462,9 @@ async def record_encode_history(
                 "timestamp": now_ts,
             }
         )
-        if len(hist["records"]) > MAX_HISTORY_RECORDS:
-            hist["records"] = hist["records"][-MAX_HISTORY_RECORDS:]
+        max_records = get_max_history_records()
+        if len(hist["records"]) > max_records:
+            hist["records"] = hist["records"][-max_records:]
 
         _update_lifetime_records_for_job(
             hist["lifetime_records"],
@@ -339,7 +533,7 @@ async def record_encode_history(
                 oldest_uid = next(iter(seen_map))
                 seen_map.pop(oldest_uid, None)
 
-        snapshot = copy.deepcopy(hist)
+        snapshot = _snapshot_history(hist)
         try:
             await save2db2(snapshot, "history")
         except Exception as exc:
@@ -463,11 +657,12 @@ async def clear_encode_history() -> None:
             "total_output_bytes": 0,
             "total_elapsed_s": 0.0,
             "records": [],
+            "daily_history": {},
             "speed_ewma": {},
             "seen_unique_ids": {},
             "lifetime_records": _empty_lifetime_records(),
         }
-        snapshot = copy.deepcopy(_bot.encode_history)
+        snapshot = _snapshot_history(_bot.encode_history)
         try:
             await save2db2(snapshot, "history")
         except Exception as exc:

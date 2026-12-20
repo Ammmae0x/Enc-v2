@@ -35,6 +35,7 @@ class Auth:
         self.pending = {}
         self.sessions = {}
         self.streams = {}
+        self.media_requests = {}
         self.lock = asyncio.Lock()
         self.next_request = 0
 
@@ -44,7 +45,14 @@ class Auth:
         self.db = state or await asyncio.to_thread(
             State, Path(local_db_utils.local_qdb).with_name("bot_state.sqlite3"), {}
         )
-        self.sessions = await asyncio.to_thread(self.db.read, "web_sessions", {})
+        try:
+            self.sessions = await asyncio.to_thread(self.db.read, "web_sessions", {})
+            if len(self.live()) != len(self.sessions):
+                async with self.lock:
+                    await self.commit(self.live())
+        except BaseException:
+            await self.close(app)
+            raise
 
     async def close(self, app):
         if self.owns_db:
@@ -143,10 +151,17 @@ class Auth:
         for event, key in self.streams.items():
             if revoke_all or (key and key not in rows):
                 event.set()
+        for task, (key, transport) in list(self.media_requests.items()):
+            if revoke_all or (key and key not in rows):
+                if transport is not None:
+                    transport.close()
+                task.cancel()
 
     async def touch(self, sid):
         async with self.lock:
             if not self.valid(sid):
+                if sid in self.sessions:
+                    await self.commit(self.live())
                 return False
             row = self.sessions[sid]
             if time.time() - row["last_seen"] >= 60:

@@ -20,8 +20,13 @@ def checked(path):
 def store(path, data):
     target = Path(checked(path))
     target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("xb") as handle:
-        handle.write(data)
+    handle = target.open("xb")
+    try:
+        with handle:
+            handle.write(data)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
 
 
 def discard(meta):
@@ -46,10 +51,14 @@ def inject(cmd, meta):
     if isinstance(cmd, str) and _has_unquoted_shell_ops(cmd):
         raise ValueError("Cannot add subtitles to shell pipelines")
     tokens = list(_cmd_tokens(cmd))
+    disabled = "-sn" in tokens
+    tokens = [token for token in tokens if token != "-sn"]
     index = max(i for i, t in enumerate(tokens) if t == "-i") + 2
     count = tokens.count("-i")
     tokens[index:index] = ["-i", path]
     mapping = [] if "-map" in tokens else ["-map", "0"]
+    if disabled:
+        mapping.extend(["-map", "-0:s?"])
     mapping.extend(["-map", f"{count}:s:0"])
     output = len(tokens) - 1
     while output >= 0 and tokens[output] in ("-y", "-n", "-nostdin", "-hide_banner"):

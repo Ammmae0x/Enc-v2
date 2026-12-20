@@ -733,6 +733,10 @@ async def qundo_cmd(event, args, client=None):
                         pinned.append((k, v))
                         pinned_keys.add(k)
 
+        if snap["action"] == "sort":
+            from bot.utils.queue_utils import get_protected_qids
+
+            pinned_keys = get_protected_qids(queue, include_slot_zero=not facade._bot.paused)
         snap_items = snap.get("queue_items") or []
         snap_meta = snap.get("queue_meta") or {}
         deleted = snap["deleted_keys"]
@@ -749,6 +753,14 @@ async def qundo_cmd(event, args, client=None):
         ]
         rebuilt = pinned + snap_pending + new_since_snap
         before = QueueSnapshot(batches=True)
+        if snap["action"] == "sort":
+            # Keep protected and newly inserted jobs at their current positions.
+            pending = iter(snap_pending)
+            rebuilt = [next(pending) if k in restored else (k, v) for k, v in cur_items]
+            for key in restored & snap["batches"].keys() & before.batches.keys():
+                info, flags = before.batches[key]
+                order = dict.fromkeys([*snap["batches"][key], *flags])
+                facade._bot.batch_queue[key] = [info, {i: flags[i] for i in order if i in flags}]
         for key in restored & deleted:
             if key in snap["batches"]:
                 facade._bot.batch_queue[key] = facade.copy.deepcopy(snap["batches"][key])
@@ -859,6 +871,13 @@ async def sort_pending(mode, revision=None):
         batches.update(selected)
         if not await before.persist(facade.save2db_queue_and_batches if selected else facade.save2db):
             raise RuntimeError(QUEUE_SAVE_ERROR)
+        from bot.utils.queue_query import save_queue_undo_snapshot
+
+        # Sorting owns only order. Avoid snapshotting live Telegram handles or later edits.
+        save_queue_undo_snapshot(
+            dict.fromkeys(pending), {}, f"sort {mode}", action="sort",
+            batches={key: list(before.batches[key][1]) for key in selected},
+        )
         facade.bump_queue_version()
     if pending != order:
         from bot.workers.downloaders.dl_helpers import cancel_prefetch

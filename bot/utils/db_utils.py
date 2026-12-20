@@ -465,18 +465,14 @@ async def export_portable_backup() -> dict[str, Any]:
     """Snapshot queue, queue_meta, batch_queue, failed_jobs, presets, autorules, and settings into a versioned UTF-8 dict."""
     from bot.utils.backup_utils import build_backup_payload, sanitize_queue_snapshot
 
-    async with queue_lock:
-        q_snap = sanitize_queue_snapshot(_bot.queue)
-        qm_snap = copy.deepcopy(_bot.queue_meta)
-        fj_snap = copy.deepcopy(list(getattr(_bot, "failed_jobs", None) or []))
-    async with batch_lock:
-        bq_snap = copy.deepcopy(getattr(_bot, "batch_queue", None) or {})
-    return build_backup_payload(
-        queue=q_snap,
-        queue_meta=qm_snap,
-        batch_queue=bq_snap,
-        failed_jobs=fj_snap,
-    )
+    async with queue_lock, batch_lock:
+        return await asyncio.to_thread(
+            build_backup_payload,
+            queue=sanitize_queue_snapshot(_bot.queue),
+            queue_meta=copy.deepcopy(_bot.queue_meta),
+            batch_queue=copy.deepcopy(getattr(_bot, "batch_queue", None) or {}),
+            failed_jobs=copy.deepcopy(list(getattr(_bot, "failed_jobs", None) or [])),
+        )
 
 
 async def import_portable_backup(raw_payload: dict[str, Any], *, mode: str = "merge") -> dict[str, Any]:

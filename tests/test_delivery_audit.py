@@ -157,9 +157,16 @@ async def test_media_commands_reject_private_link(monkeypatch, handler, tmp_path
 async def test_http_disk_guard(monkeypatch, tmp_path, length):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(conf, "DISK_MIN_FREE_GB", 1)
-    monkeypatch.setattr(
-        shutil, "disk_usage", Mock(side_effect=[NS(free=(1 << 30) + (9 << 20)), NS(free=1)])
-    )
+    import threading
+
+    loop_thread = threading.get_ident()
+    space = iter([(1 << 30) + (9 << 20), 1])
+
+    def free_space(_folder):
+        assert threading.get_ident() != loop_thread
+        return NS(free=next(space))
+
+    monkeypatch.setattr(shutil, "disk_usage", Mock(side_effect=free_space))
 
     async def chunks(size):
         for _ in range(33):

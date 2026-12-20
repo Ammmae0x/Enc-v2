@@ -1294,7 +1294,11 @@ async def select_best_video_thumbnail(
         out_abs = os.path.abspath(str(output or "thumb2.jpg"))
         out_dir = os.path.dirname(out_abs)
         base_tmp = out_dir if out_dir and await file_io(os.path.isdir, out_dir) else None
-        tmp_dir = tempfile.mkdtemp(prefix="sthumb_", dir=base_tmp)
+        tmp_dir = None
+
+        def create_thumbnail_dir():
+            nonlocal tmp_dir
+            tmp_dir = tempfile.mkdtemp(prefix="sthumb_", dir=base_tmp)
 
         best_path = None
         best_score = None
@@ -1302,6 +1306,7 @@ async def select_best_video_thumbnail(
         fallback_path = None
         fallback_ts = None
         try:
+            await file_io(create_thumbnail_dir)
             for idx, ts in enumerate(candidates):
                 cand_path = os.path.join(tmp_dir, f"cand_{idx}.jpg")
                 if remaining <= 0:
@@ -1390,7 +1395,8 @@ async def select_best_video_thumbnail(
                         return (output, winning_ts)
                     return output
         finally:
-            await file_io(shutil.rmtree, tmp_dir, ignore_errors=True)
+            if tmp_dir:
+                await file_io(shutil.rmtree, tmp_dir, ignore_errors=True)
     except Exception as exc:
         await logger(exc)
 

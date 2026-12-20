@@ -86,6 +86,27 @@ class QueueSnapshot:
             mapping.update(previous)
         bump_queue_version()
 
+    async def persist_retry(self, save, retried_ids):
+        """Commit retry insertion and failed-job retirement under queue and config locks."""
+        from bot.utils.backup_utils import change_config_locked
+        from bot.workers.auto.transcode import persist_failed_jobs
+
+        if not await self.persist(save):
+            return False
+        previous = list(_bot.failed_jobs)
+        _bot.failed_jobs[:] = [item for item in previous if id(item) not in retried_ids]
+        try:
+            await change_config_locked("failed_jobs", persist_failed_jobs)
+        except BaseException as exc:
+            _bot.failed_jobs[:] = previous
+            self.restore()
+            if await save() is False:
+                raise RuntimeError("Could not persist retry rollback") from exc
+            if not isinstance(exc, Exception):
+                raise
+            return False
+        return True
+
     async def persist(self, save):
         try:
             saved = await save() is not False

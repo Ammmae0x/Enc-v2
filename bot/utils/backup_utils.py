@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import copy
 import json
 import os
@@ -10,10 +11,12 @@ import secrets
 import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from bot import LOGS, batch_lock, config_lock, queue_lock
 from bot.config import _bot
+from bot.utils import web_subs
 from bot.utils.bot_utils import atomic_write_text, get_queue
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.ui_utils import html_escape
@@ -344,6 +347,88 @@ def _sanitize_failed_jobs(failed_list: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
+# Leave room for base64 expansion and queue/config data under the dashboard's 8 MiB limit.
+_SUB_FILE_LIMIT = 5 << 20
+_SUB_TOTAL_LIMIT = 5 << 20
+
+
+def _export_subtitles(items):
+    embedded = {}
+    remaining = _SUB_TOTAL_LIMIT
+    for item in items:
+        path = item["meta"].get("web_subtitle")
+        if not isinstance(path, str) or path in embedded or not remaining:
+            continue
+        try:
+            source = Path(web_subs.checked(path))
+            if not source.is_file():
+                continue
+            limit = min(remaining, _SUB_FILE_LIMIT)
+            with source.open("rb") as handle:
+                data = handle.read(limit + 1)
+        except (OSError, ValueError):
+            continue
+        if 0 < len(data) <= limit:
+            embedded[path] = base64.b64encode(data).decode("ascii")
+            remaining -= len(data)
+    return embedded
+
+
+def _decode_subtitles(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid web_subtitles map")
+    decoded = {}
+    remaining = _SUB_TOTAL_LIMIT
+    for path, value in raw.items():
+        if not isinstance(value, str) or len(value) > 4 * ((min(remaining, _SUB_FILE_LIMIT) + 2) // 3):
+            raise ValueError("Invalid or oversized subtitle")
+        data = base64.b64decode(value, validate=True)
+        if not data or len(data) > min(remaining, _SUB_FILE_LIMIT):
+            raise ValueError("Invalid or oversized subtitle")
+        remaining -= len(data)
+        decoded[path] = data
+    return decoded
+
+
+def _restore_subtitles(jobs, embedded, created, warnings, reserved):
+    remaining = _SUB_TOTAL_LIMIT
+    for qid, meta in jobs.items():
+        path = meta["web_subtitle"]
+        try:
+            if not isinstance(path, str) or meta.get("subtitle_mode") not in ("softsub", "hardsub"):
+                raise ValueError
+            target = Path(web_subs.checked(path))
+            data = embedded.get(path)
+            if data is None and not target.is_file():
+                raise ValueError
+            if path in reserved or (data is not None and target.exists()):
+                # Each job owns its file and can unlink it independently.
+                if data is None:
+                    with target.open("rb") as source:
+                        data = source.read(_SUB_FILE_LIMIT + 1)
+                    if not data or len(data) > _SUB_FILE_LIMIT:
+                        raise ValueError
+                path = f"{web_subs.ROOT}/{secrets.token_hex(16)}{target.suffix}"
+        except ValueError:
+            meta.pop("web_subtitle", None)
+            meta.pop("subtitle_mode", None)
+            warnings.append(f"Job {qid!r}: missing or unsafe uploaded subtitle removed.")
+            continue
+        if data is not None:
+            remaining -= len(data)
+            if remaining < 0:
+                raise ValueError("Restored subtitle files exceed the total size limit")
+            web_subs.store(path, data)
+            created.append(path)
+            meta["web_subtitle"] = path
+        reserved.add(path)
+
+
+def _remove_created(paths):
+    for path in paths:
+        web_subs.discard({"web_subtitle": path})
+
+
 def build_backup_payload(
     *,
     queue: dict[Any, Any] | None = None,
@@ -412,6 +497,7 @@ def build_backup_payload(
         "exported_ts": round(now_ts, 3),
         "queue": q_items,
         "queue_meta": qm_items,
+        "web_subtitles": _export_subtitles(qm_items),
         "batch_queue": bq_items,
         "failed_jobs": _sanitize_failed_jobs(list(fj_src)),
         "quarantine": _json_safe(dict(_bot.quarantine or {})),
@@ -504,6 +590,10 @@ def save_pre_clear_backup(
     return path, data
 
 
+class _ValidatedBackup(dict):
+    """An in-process normalization result. A JSON field cannot confer this type."""
+
+
 def validate_backup_payload(
     raw: Any,
 ) -> tuple[bool, str | None, dict[str, Any] | None]:
@@ -531,6 +621,11 @@ def validate_backup_payload(
     known_sections = ("queue", "queue_meta", "batch_queue", "failed_jobs", "presets", "autorules", "settings")
     if not any(sec in raw for sec in known_sections):
         return False, "Backup contains none of the recognized sections (queue, presets, autorules, settings).", None
+
+    try:
+        subtitles = _decode_subtitles(raw.get("web_subtitles", {}))
+    except ValueError:
+        return False, "Invalid or oversized embedded subtitle data.", None
 
     # 1. Validate & normalize queue_meta first so we can map by decoded queue_id
     raw_qm = raw.get("queue_meta")
@@ -650,18 +745,19 @@ def validate_backup_payload(
             return False, "'settings' must be an object.", None
         norm_settings = copy.deepcopy(raw_set)
 
-    return True, None, {
+    return True, None, _ValidatedBackup({
         "_validated": True,
         "version": ver,
         "queue": norm_queue,
         "queue_meta": meta_by_qid,
+        "web_subtitles": subtitles,
         "batch_queue": norm_batches,
         "quarantine": raw.get("quarantine"),
         "failed_jobs": norm_failed if raw_fj is not None else None,
         "presets": norm_presets,
         "autorules": norm_autorules,
         "settings": norm_settings,
-    }
+    })
 
 
 def _restore_presets(
@@ -801,7 +897,7 @@ async def restore_backup_payload(
         raise ValueError(f"Invalid import mode {mode!r}. Use 'merge' or 'replace'.")
 
     # Only skip validation when given an explicitly tagged normalized bundle from validate_backup_payload()
-    if not isinstance(raw_or_bundle, dict) or not raw_or_bundle.get("_validated"):
+    if not isinstance(raw_or_bundle, _ValidatedBackup):
         ok, err, bundle = validate_backup_payload(raw_or_bundle)
         if not ok or bundle is None:
             raise ValueError(err or "Invalid backup payload.")
@@ -811,7 +907,7 @@ async def restore_backup_payload(
     from bot.utils.db_utils import save2db, save2db_queue_and_batches
     from bot.utils.queue_utils import bump_queue_version
     from bot.workers.auto.transcode import _MAX_FAILED_JOBS, persist_failed_jobs
-    from bot.workers.handlers.queue import sync_active_queue_uids
+    from bot.workers.handlers.queue import _get_item_priority, _insert_queue_item_with_priority, sync_active_queue_uids
     from bot.workers.handlers.settings import apply_settings_dict, save_settings_store
 
     queue_added = 0
@@ -928,6 +1024,9 @@ async def restore_backup_payload(
                 if uid:
                     seen_uids.add(uid)
 
+        subtitle_jobs = {}
+        reserved = {m["web_subtitle"] for m in meta_map.values()
+                    if isinstance(m, dict) and isinstance(m.get("web_subtitle"), str)}
         skipped_uid_qids: set[Any] = set()
         for qid, entry, meta in (bundle.get("queue") or []):
             if qid in seen_qids:
@@ -947,9 +1046,13 @@ async def restore_backup_payload(
                 queue_skipped_uid += 1
                 skipped_uid_qids.add(qid)
                 continue
-            queue[qid] = copy.deepcopy(entry)
             if isinstance(meta, dict) and meta:
                 meta_map[qid] = copy.deepcopy(meta)
+                if "web_subtitle" in meta:
+                    subtitle_jobs[qid] = dict(meta_map[qid])
+            _insert_queue_item_with_priority(
+                queue, qid, copy.deepcopy(entry), _get_item_priority(meta_map, qid), meta_map
+            )
             seen_qids.add(qid)
             if uid:
                 seen_uids.add(uid)
@@ -1010,7 +1113,7 @@ async def restore_backup_payload(
                 if len(cur_failed) > _MAX_FAILED_JOBS:
                     del cur_failed[: len(cur_failed) - _MAX_FAILED_JOBS]
 
-        def _rollback_queue_state_locked() -> None:
+        async def _rollback_queue_state_locked() -> None:
             queue.clear()
             queue.update(prev_queue)
             meta_map.clear()
@@ -1040,6 +1143,22 @@ async def restore_backup_payload(
                     pass
             sync_active_queue_uids()
             bump_queue_version()
+            if created:
+                await asyncio.to_thread(_remove_created, created)
+
+        created = []
+        warnings = []
+        if subtitle_jobs:
+            writer = asyncio.create_task(asyncio.to_thread(
+                _restore_subtitles, subtitle_jobs, bundle.get("web_subtitles", {}), created, warnings, reserved
+            ))
+            try:
+                await asyncio.shield(writer)
+                meta_map.update(subtitle_jobs)
+            except BaseException:
+                await asyncio.gather(writer, return_exceptions=True)
+                await _rollback_queue_state_locked()
+                raise
 
         if persist_db:
             batches_modified = batches_restored > 0 or batches_pruned > 0
@@ -1051,17 +1170,17 @@ async def restore_backup_payload(
                     else await save2db()
                 )
             except asyncio.CancelledError:
-                _rollback_queue_state_locked()
+                await _rollback_queue_state_locked()
                 raise
             except Exception as exc:
-                _rollback_queue_state_locked()
+                await _rollback_queue_state_locked()
                 label = "queue and batch queue" if batches_modified else "queue"
                 raise RuntimeError(
                     f"Backup restore failed: unable to persist {label} state to database ({exc})"
                 ) from exc
 
             if not saved:
-                _rollback_queue_state_locked()
+                await _rollback_queue_state_locked()
                 label = "queue and batch queue" if batches_modified else "queue"
                 raise RuntimeError(
                     f"Backup restore failed: unable to persist {label} state to database"
@@ -1128,7 +1247,7 @@ async def restore_backup_payload(
                     await asyncio.gather(writer, return_exceptions=True)
                     raise
             except BaseException:
-                _rollback_queue_state_locked()
+                await _rollback_queue_state_locked()
                 try:
                     if undo:
                         await asyncio.to_thread(undo)
@@ -1171,6 +1290,7 @@ async def restore_backup_payload(
 
     return {
         "mode": eff_mode,
+        "warnings": warnings,
         "queue_added": queue_added,
         "queue_skipped_qid": queue_skipped_qid,
         "queue_skipped_uid": queue_skipped_uid,
@@ -1223,13 +1343,14 @@ def format_backup_restore_html(summary: dict[str, Any]) -> str:
         f"<b>Auto-Rules:</b> <code>{summary.get('autorules_restored', 0)}</code>\n"
         f"• <b>Settings Applied:</b> <code>{len(summary.get('settings_applied') or [])}</code>"
         f"{active_note}"
+        + "".join(f"\n⚠️ {html_escape(w)}" for w in summary.get("warnings", [])[:5])
     )
 
 
 def _config_undo(bundle, presets_path, autorules_path, settings_path):
     from pathlib import Path
 
-    from bot.utils import autorule_utils, preset_utils, quarantine_utils
+    from bot.utils import autorule_utils, preset_utils, quarantine_utils, watermark_utils
     from bot.workers.auto import transcode
     from bot.workers.handlers import settings
 
@@ -1239,6 +1360,7 @@ def _config_undo(bundle, presets_path, autorules_path, settings_path):
         "settings": settings_path or settings.SETTINGS_FILE,
         "quarantine": quarantine_utils.STORE,
         "failed_jobs": transcode.FAILED_JOBS_FILE,
+        "watermark": watermark_utils.WATERMARK_FILE,
     }
     files = {}
     for section, path in paths.items():

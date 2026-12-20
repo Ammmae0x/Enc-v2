@@ -18,7 +18,7 @@ from aiohttp import web
 from bot import LOGS, queue_lock, rss_dict_lock
 from bot.config import _bot, conf
 from bot.utils import bot_utils, db_utils, os_utils, preset_utils, rss_utils
-from bot.utils.queue_utils import bump_queue_version, get_protected_qids
+from bot.utils.queue_utils import QueueSnapshot, bump_queue_version
 
 from .ops import APIError
 
@@ -245,17 +245,12 @@ def _derive_url_filename(url: str) -> str:
     return f"direct_{secrets.token_hex(4)}.mkv"
 
 
-def _rollback_enqueued_job_locked(qid: tuple[int, str]) -> None:
-    protected = get_protected_qids(_bot.queue, include_slot_zero=False)
-    removed = False
-    if qid in _bot.queue and qid not in protected:
-        _bot.queue.pop(qid, None)
-        removed = True
-    if removed or (qid in _bot.queue_meta and qid not in _bot.queue):
-        _bot.queue_meta.pop(qid, None)
-        removed = True
-    if removed:
-        bump_queue_version()
+def _insert_normal_job(key, entry, meta):
+    from bot.workers.handlers.queue import _insert_queue_item_with_priority
+
+    _insert_queue_item_with_priority(_bot.queue, key, entry, 1, _bot.queue_meta)
+    _bot.queue_meta[key] = meta
+    bump_queue_version()
 
 
 async def enqueue_direct_url(
@@ -338,21 +333,9 @@ async def enqueue_direct_url(
                 stem, ext = posixpath.splitext(name)
                 name = f"{stem}_{secrets.token_hex(2)}{ext}"
                 entry[0] = name
-        _bot.queue[qid] = entry
-        _bot.queue_meta[qid] = meta
-        bump_queue_version()
-
-        try:
-            saved = await save_fn()
-        except asyncio.CancelledError:
-            _rollback_enqueued_job_locked(qid)
-            raise
-        except Exception as exc:
-            _rollback_enqueued_job_locked(qid)
-            raise web.HTTPServiceUnavailable() from exc
-
-        if not saved:
-            _rollback_enqueued_job_locked(qid)
+        before = QueueSnapshot()
+        _insert_normal_job(qid, entry, meta)
+        if not await before.persist(save_fn):
             raise web.HTTPServiceUnavailable()
 
         rev = _bot.queue_version
@@ -702,8 +685,6 @@ def torrent_backend():
 
 
 async def enqueue_torrent(filename, data):
-    from bot.utils.queue_utils import QueueSnapshot
-
     from . import api
 
     uri = await asyncio.to_thread(torrent_magnet, data)
@@ -724,9 +705,7 @@ async def enqueue_torrent(filename, data):
     ]
     async with queue_lock:
         before = QueueSnapshot()
-        _bot.queue[key] = entry
-        _bot.queue_meta[key] = {"source": "web", "source_chat_id": owner, "priority": 1}
-        bump_queue_version()
+        _insert_normal_job(key, entry, {"source": "web", "source_chat_id": owner, "priority": 1})
         if not await before.persist(api.save2db):
             raise web.HTTPServiceUnavailable()
         return {"ok": True, "id": api.identity(key), "revision": _bot.queue_version}
@@ -748,7 +727,6 @@ async def attach_subtitle(fields, ext, data):
     import uuid
 
     from bot.utils import web_subs
-    from bot.utils.queue_utils import QueueSnapshot
 
     from . import api
 

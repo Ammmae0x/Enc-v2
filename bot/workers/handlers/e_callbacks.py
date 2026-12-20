@@ -966,10 +966,9 @@ async def retry_notice(item, notices=()):
 async def retry_job(user, chat, mid, data):
     import copy
 
-    from bot import queue_lock
+    from bot import config_lock, queue_lock
     from bot.utils.db_utils import save2db
     from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version, get_protected_qids
-    from bot.workers.auto.transcode import persist_failed_jobs
     from bot.workers.handlers.queue import (
         _insert_queue_item_with_priority,
         sync_active_queue_uids,
@@ -979,7 +978,7 @@ async def retry_job(user, chat, mid, data):
         return "Owner only."
     _, action, token = (data.split("_", 2) + ["", ""])[:3]
     stale = "Expired or stale retry."
-    async with queue_lock:
+    async with queue_lock, config_lock:
         saved = _retry_tokens.get(token)
         if not saved or saved[0] <= time.monotonic() or not mid or not chat or saved[1:3] != (chat, mid):
             return stale
@@ -1009,13 +1008,11 @@ async def retry_job(user, chat, mid, data):
         before = QueueSnapshot()
         _bot.queue_meta[qid] = meta
         _insert_queue_item_with_priority(queue, qid, copy.deepcopy(entry), meta.get("priority", 1), _bot.queue_meta)
-        if not await before.persist(save2db):
+        if not await before.persist_retry(save2db, {id(item)}):
             return QUEUE_SAVE_ERROR
-        _bot.failed_jobs[:] = [failed for failed in _bot.failed_jobs if failed is not item]
         _retry_tokens.pop(token, None)
         sync_active_queue_uids()
         bump_queue_version()
-        persist_failed_jobs()
     return "Retry queued."
 
 

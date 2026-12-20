@@ -244,7 +244,15 @@ def create_app(token=""):
                     # Custom headers require a successful CORS preflight from foreign origins.
                     if not public and request.headers.get("X-Enc-Dashboard") != "1":
                         raise web.HTTPForbidden()
-                response = await handler(request)
+                if handler is media.telegram:
+                    task = asyncio.current_task()
+                    state.media_requests[task] = ("" if bearer else sid, request.transport)
+                    try:
+                        response = await handler(request)
+                    finally:
+                        state.media_requests.pop(task, None)
+                else:
+                    response = await handler(request)
         except api.APIError as exc:
             response = web.json_response({"error": exc.message}, status=exc.status)
         except web.HTTPException as exc:

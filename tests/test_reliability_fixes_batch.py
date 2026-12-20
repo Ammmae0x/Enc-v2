@@ -24,7 +24,8 @@ from bot.workers.uploaders import coordinator as coord_mod
 
 
 @pytest.mark.asyncio
-async def test_ladder_multi_rung_uses_upload_stage_overall_success(tmp_path, monkeypatch):
+@pytest.mark.parametrize("softsub", [False, True])
+async def test_ladder_multi_rung_uses_upload_stage_overall_success(tmp_path, monkeypatch, softsub):
     """P0: /ladder _lad_deliver reads UploadStageResult.overall_success (no AttributeError on missing any_success)."""
     dl_dir = tmp_path / "downloads"
     enc_dir = tmp_path / "encode"
@@ -50,6 +51,24 @@ async def test_ladder_multi_rung_uses_upload_stage_overall_success(tmp_path, mon
         ("v1", "norm", ("tg", "None"), None, (False, None)),
     ]
     _bot.queue_meta[qid] = {"ladder": [720, 480]}
+    if softsub:
+        from bot.utils import web_subs
+
+        monkeypatch.chdir(tmp_path)
+        path = "temp/web_subs/" + "b" * 32 + ".srt"
+        web_subs.store(path, b"1\n00:00:00,000 --> 00:00:00,900\nUploaded\n")
+        _bot.queue_meta[qid].update(web_subtitle=path, subtitle_mode="softsub")
+        monkeypatch.setattr(_bot, "audio_lang_filter", "jpn")
+        monkeypatch.setattr(_bot, "subtitle_hygiene", True)
+        monkeypatch.setattr(_bot, "subtitle_lang_filter", "eng")
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=s=320x240:d=1",
+            "-f", "lavfi", "-i", "anullsrc=d=1", "-i", path,
+            "-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "2:s",
+            "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn",
+            "-metadata:s:s:0", "language=fra", "-c:s", "srt", str(src_file),
+        )
+        assert await proc.wait() == 0
     monkeypatch.setattr(conf, "PIPELINE_OVERLAP", False)
 
     dl_obj = MagicMock(
@@ -76,6 +95,19 @@ async def test_ladder_multi_rung_uses_upload_stage_overall_success(tmp_path, mon
     async def _fake_exec_encode(*, rung_out=None, out=None, **_kw):
         target = rung_out or out
         encoded_outputs.append(os.path.basename(target))
+        if softsub:
+            import json
+
+            process = await asyncio.create_subprocess_exec(*_kw["cmd"], stderr=asyncio.subprocess.DEVNULL)
+            assert await process.wait() == 0
+            probe = await asyncio.create_subprocess_exec(
+                "ffprobe", "-v", "error", "-show_streams", "-of", "json", target,
+                stdout=asyncio.subprocess.PIPE,
+            )
+            streams = json.loads((await probe.communicate())[0])["streams"]
+            assert [st["codec_type"] for st in streams] == ["video", "audio", "subtitle"]
+            assert streams[1]["tags"]["language"] == "jpn"
+            return _FakeLadderEncoder(), 0, b"", b""
         with open(target, "wb") as fh:
             fh.write(b"R" * 512)
         return _FakeLadderEncoder(), 0, b"", b""
@@ -126,7 +158,7 @@ async def test_ladder_multi_rung_uses_upload_stage_overall_success(tmp_path, mon
                     patch.object(
                         transcode_mod,
                         "another",
-                        AsyncMock(return_value=('ffmpeg -i "{}" -c:v libx265 "{}" -y', None, None)),
+                        AsyncMock(return_value=('ffmpeg -i "{}" -c:v libx264 -preset ultrafast "{}" -y', None, None)),
                     ),
                     patch.object(transcode_mod, "validate_input_file", AsyncMock(return_value=(True, None))),
                     patch.object(transcode_mod, "validate_output_file", AsyncMock(return_value=(True, None))),

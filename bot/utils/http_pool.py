@@ -18,8 +18,11 @@ async def get_http_session() -> aiohttp.ClientSession:
     if _session is not None and not _session.closed and _session_loop is loop:
         return _session
 
+    from .public_http import PublicResolver
+
     old_sess, old_loop = _session, _session_loop
     connector = aiohttp.TCPConnector(
+        resolver=PublicResolver(),
         limit=16,
         ttl_dns_cache=300,
         keepalive_timeout=60,

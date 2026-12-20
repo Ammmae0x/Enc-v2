@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+from io import BytesIO
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
 
@@ -357,7 +358,7 @@ async def test_upload(queued, client, tmp_path, monkeypatch, filename, payload, 
     monkeypatch.setattr(intake, "torrent_backend", lambda: "aria2")
     body = FormData()
     body.add_field("job_id", queued["id"])
-    body.add_field("file", payload, filename=filename)
+    body.add_field("file", BytesIO(payload), filename=filename)
     res = await client.post("/api/queue/upload_aux", data=body)
     assert res.status == status
     if status == 200 and filename.endswith(".torrent"):
@@ -562,3 +563,53 @@ async def test_stalled_thumbnail_releases_slot(client, movie, monkeypatch):
     async with asyncio.timeout(1):
         result = await client.get(movie.replace("/stream/", "/thumb/"))
     assert result.status == 504 and closed.is_set() and media.slots._value == 2
+
+
+@pytest.mark.parametrize("scope", ["session", "all"])
+async def test_revoke_stalled_media(movie, monkeypatch, scope):
+    closed = asyncio.Event()
+
+    async def stalled(*args, **kwargs):
+        try:
+            yield b"0123"
+            await asyncio.Event().wait()
+        finally:
+            closed.set()
+
+    monkeypatch.setattr(media.pyro, "stream_media", stalled)
+    async with TestClient(TestServer(server.create_app(TOKEN))) as c:
+        res = await c.post("/login", json={"token": TOKEN})
+        sid = res.cookies[server.COOKIE].value
+        c.session.cookie_jar.update_cookies({server.COOKIE: sid})
+        response = await c.get(movie)
+        assert await response.content.readexactly(4) == b"0123"
+        data = {"session_id": auth.digest(sid)[:16]} if scope == "session" else {"all": True}
+        result = await c.post("/api/auth/revoke", json=data, headers=HEAD)
+        assert result.status == 200
+        try:
+            await asyncio.wait_for(closed.wait(), 1)
+            assert not c.app[auth.KEY].sessions
+        finally:
+            response.close()
+
+
+async def test_expired_session_pruned_on_restart():
+    async with TestClient(TestServer(server.create_app())) as c:
+        await c.app[auth.KEY].commit({"expired": {"expires_at": 1}})
+    async with TestClient(TestServer(server.create_app())) as c:
+        state = c.app[auth.KEY]
+        assert not state.sessions
+        assert not await asyncio.to_thread(state.db.read, "web_sessions")
+
+
+@pytest.mark.parametrize("oversize", [True, False])
+async def test_gzip_restore_rejection(client, oversize):
+    import gzip
+
+    content = gzip.compress(b" " * ((8 << 20) + 1)) if oversize else b"broken"
+    body = FormData()
+    body.add_field("file", content, filename="backup.json.gz")
+    body.add_field("dry_run", "true")
+    res = await client.post("/api/backup/restore", data=body)
+    assert res.status == (413 if oversize else 400)
+    assert not _bot.queue

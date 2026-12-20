@@ -508,7 +508,7 @@ class Downloader:
                     def available_bytes():
                         return shutil.disk_usage(base_folder).free - reserve
 
-                    remaining = available_bytes()
+                    remaining = await file_io(available_bytes)
                     if total > remaining:
                         raise RuntimeError("Insufficient disk space for HTTP download")
                     done = since_check = 0
@@ -517,7 +517,7 @@ class Downloader:
                             if self.is_cancelled:
                                 raise asyncio.CancelledError()
                             if since_check >= 8 << 20:
-                                remaining = available_bytes()
+                                remaining = await file_io(available_bytes)
                                 since_check = 0
                             if len(chunk) > remaining:
                                 raise RuntimeError("Insufficient disk space during HTTP download")

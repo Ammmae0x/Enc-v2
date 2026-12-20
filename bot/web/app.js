@@ -582,7 +582,9 @@
     titleCase(key) + " · " + row.added + " new, " + row.replaced + " replaced, " + row.skipped + " skipped, " + row.removed + " removed").join("\n");
    if (await confirmDialog({ title: "Restore preview · " + selected, body, confirmText: "Confirm Restore", danger: true })) {
     const { summary } = await send(false);
-    toast("Restore complete · " + summary.queue_total + " queued", "ok");
+    const count = summary.warnings?.length || 0;
+    toast("Restore complete · " + summary.queue_total + " queued" +
+      (count ? " · " + count + " missing or unsafe subtitles removed" : ""), count ? "warn" : "ok");
     await refresh();
    }
   }, "btn primary"));

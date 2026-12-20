@@ -13,8 +13,6 @@ import aiohttp
 import anitopy
 import requests
 from aiohttp import ClientSession, ClientTimeout
-from aiohttp.helpers import get_env_proxy_for_url
-from yarl import URL
 
 from bot import (
     LOGS,
@@ -681,14 +679,6 @@ async def get_html(link, timeout: float = 30.0):
             current_url, fail_closed_on_dns_error=True
         )
         req_kwargs = {"timeout": req_timeout, "allow_redirects": False}
-        if not getattr(session, "trust_env", False):
-            try:
-                proxy_url, proxy_auth = get_env_proxy_for_url(URL(current_url))
-                req_kwargs["proxy"] = proxy_url
-                if proxy_auth is not None:
-                    req_kwargs["proxy_auth"] = proxy_auth
-            except (LookupError, Exception):
-                pass
         async with session.get(current_url, **req_kwargs) as res:
             if res.status in (301, 302, 303, 307, 308):
                 loc = res.headers.get("Location")

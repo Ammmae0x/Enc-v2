@@ -38,7 +38,11 @@ async def _finish_cancel(job, requeue):
             return False
         before = QueueSnapshot(deleting=True)
         if requeue:
-            _bot.queue[qid] = _bot.queue.pop(qid)
+            from bot.workers.handlers.queue import _get_item_priority, _insert_queue_item_with_priority
+
+            _insert_queue_item_with_priority(
+                _bot.queue, qid, _bot.queue.pop(qid), _get_item_priority(_bot.queue_meta, qid), _bot.queue_meta
+            )
         else:
             tc.skip(qid, touch_ejob=False, defer_completion=True)
         if not await before.persist(tc.save2db_queue_and_batches):

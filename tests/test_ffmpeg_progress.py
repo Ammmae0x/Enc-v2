@@ -861,16 +861,19 @@ async def test_real_ffmpeg_with_stderr_progress_fallback():
     with patch("bot.workers.encoders.encode.prepare_ffmpeg_command", side_effect=lambda c: c):
         await encoder.start(cmd)
 
-    # Allow FFmpeg to run and emit stderr stats
-    await asyncio.sleep(1.8)
+    # Under CPU contention process startup can exceed the first stats interval.
+    try:
+        async with asyncio.timeout(8):
+            while encoder._progress_state.get_processed_seconds() <= 0.5:
+                await asyncio.sleep(0.05)
 
-    assert encoder._progress_state.source == "stderr"
-    assert encoder._progress_state.frame is not None
-    assert encoder._progress_state.frame > 0
-    assert encoder._progress_state.get_processed_seconds() > 0.5
+        assert encoder._progress_state.source == "stderr"
+        assert encoder._progress_state.frame is not None
+        assert encoder._progress_state.frame > 0
+        assert encoder._progress_state.get_processed_seconds() > 0.5
 
-    event_text, _ = encoder._format_progress_messages()
-    assert "Starting FFmpeg..." not in event_text
-    assert "<i>Encoding</i>" in event_text
-
-    await encoder.await_completion()
+        event_text, _ = encoder._format_progress_messages()
+        assert "Starting FFmpeg..." not in event_text
+        assert "<i>Encoding</i>" in event_text
+    finally:
+        await encoder.await_completion()

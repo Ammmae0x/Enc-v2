@@ -551,7 +551,9 @@ async def encode_media(ctx: tc.TranscodeJob):
         except Exception as _hs_exc:
             tc.LOGS.warning(f"[hardsub] Skipped due to error: {_hs_exc}")
 
-        if (_qmeta_cur or {}).get("web_subtitle"):
+        # Burn before overlays. Mux only after single-input analysis and container selection.
+        uploaded = bool((_qmeta_cur or {}).get("web_subtitle"))
+        if uploaded and _qmeta_cur.get("subtitle_mode") == "hardsub":
             from bot.utils.web_subs import inject
             cmd, ctx.hardsub_note = await tc.asyncio.to_thread(inject, cmd, _qmeta_cur)
 
@@ -560,15 +562,14 @@ async def encode_media(ctx: tc.TranscodeJob):
         try:
             from bot.utils.watermark_utils import (
                 apply_watermark_to_ffmpeg_cmd,
-                is_watermark_configured,
                 load_watermark_config,
             )
 
-            _wm_cfg = load_watermark_config()
+            _wm_cfg = await tc.asyncio.to_thread(load_watermark_config)
             _per_job_wm = _qmeta_cur.get("watermark") if isinstance(_qmeta_cur, dict) else None
             _wm_requested = bool(_per_job_wm is True or (_per_job_wm is None and _wm_cfg.get("enabled")))
-            if _wm_requested and is_watermark_configured(_wm_cfg):
-                cmd, ctx.watermark_note = apply_watermark_to_ffmpeg_cmd(cmd, _wm_cfg)
+            if _wm_requested:
+                cmd, ctx.watermark_note = await tc.asyncio.to_thread(apply_watermark_to_ffmpeg_cmd, cmd, _wm_cfg)
                 if ctx.watermark_note:
                     tc.LOGS.info(f"[watermark] Applied {ctx.watermark_note} to {ctx.dl}")
         except Exception as _wm_exc:
@@ -644,7 +645,7 @@ async def encode_media(ctx: tc.TranscodeJob):
 
         _is_ladder_job = bool((ctx._qmeta_job or {}).get("ladder"))
         if (
-            not _is_ladder_job
+            not _is_ladder_job and not uploaded
             and not any(ctx.policies[k] for k in ("auto_deinterlace", "auto_edge_trim", "auto_rotation_fix", "smart_fps_cap", "sample_crf_tuner"))
             and tc._allow_smart_remux(ctx.target_size_note, ctx.watermark_note, ctx.autocrop_note, ctx.hdr_note, ctx.hardsub_note)
         ):
@@ -795,7 +796,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         meta=ctx._src_meta,
                         target_bytes=_target_sz,
                     )
-                    if not _is_ladder_job and _acrf_res.get("action") == "skip_original" and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+                    if not _is_ladder_job and not uploaded and _acrf_res.get("action") == "skip_original" and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
                         _skip_encode = True
                         ctx.out = ctx.dl
                         ctx.file_name = tc.path_split(ctx.out)[1]
@@ -831,7 +832,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             try:
                 prepared = dict(ctx.decisions)
                 effective = dict(ctx.policies)
-                if _is_ladder_job or ctx.target_size_note or ctx.hdr_note or ctx.watermark_note or ctx.hardsub_note:
+                if uploaded or _is_ladder_job or ctx.target_size_note or ctx.hdr_note or ctx.watermark_note or ctx.hardsub_note:
                     effective.update(smart_low_bitrate_bypass=False, sample_crf_tuner=False)
                 if ctx.hdr_note:
                     effective["preserve_color_tags"] = False
@@ -848,6 +849,10 @@ async def encode_media(ctx: tc.TranscodeJob):
                     ctx.decisions["source_offset"] = ctx.decisions["trim"][0]
             except Exception as intel_err:  # noqa: BLE001 - isolate optional analysis from primary upload
                 tc.LOGS.exception("Optional media policy skipped: %s", intel_err)
+            if uploaded and _qmeta_cur.get("subtitle_mode") != "hardsub":
+                from bot.utils.web_subs import inject
+
+                cmd, _ = await tc.asyncio.to_thread(inject, cmd, _qmeta_cur)
             if isinstance(cmd, list):
                 ctx.decisions["strip_audio"] = "-an" in cmd
                 if not ctx.decisions.get("trim") and any(x in cmd for x in ("-ss", "-t", "-to")):
@@ -1541,7 +1546,10 @@ async def encode_media(ctx: tc.TranscodeJob):
             ctx.size_guard_note = "♻️ Kept original (resumed)"
     else:
         _sg_pol = getattr(tc._bot, "larger_output_policy", getattr(tc.conf, "LARGER_OUTPUT_POLICY", "warn"))
-        _sg_res = tc.evaluate_larger_output_policy(
+        if (ctx._qmeta_job or {}).get("web_subtitle") and _sg_pol == "upload_original":
+            _sg_pol = "warn"
+        _sg_res = await tc.asyncio.to_thread(
+            tc.evaluate_larger_output_policy,
             _sg_in_b,
             _sg_out_b,
             policy=_sg_pol,

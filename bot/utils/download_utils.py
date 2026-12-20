@@ -47,10 +47,12 @@ async def download_atomic(url, target, *, limit=32 * 1024 * 1024, replace=True):
                 response.raise_for_status()
                 if response.status != 200 or (response.content_length or 0) > limit:
                     return False
-                with tempfile.NamedTemporaryFile(
-                    dir=path.parent, delete=False, suffix=".tmp"
-                ) as f:
-                    tmp = Path(f.name)
+                def create_temp():
+                    nonlocal tmp
+                    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".tmp") as handle:
+                        tmp = Path(handle.name)
+
+                await file_io(create_temp)
                 size = 0
                 async with aiofiles.open(tmp, "wb") as dest:
                     async for chunk in response.content.iter_chunked(65536):

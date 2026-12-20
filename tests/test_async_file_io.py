@@ -20,7 +20,8 @@ def test_direct_disk_calls_outside_event_loop():
         "open os.stat os.remove os.listdir os.path.exists os.path.isfile os.makedirs "
         "os.path.getsize os.replace os.unlink os.path.isdir os.path.islink os.rmdir "
         "file_exists s_remove shutil.rmtree shutil.move shutil.copyfile shutil.copy "
-        "shutil.copy2 shutil.disk_usage".split()
+        "shutil.copy2 shutil.disk_usage tempfile.NamedTemporaryFile tempfile.mkdtemp "
+        "load_watermark_config is_watermark_configured save_watermark_config apply_watermark_to_ffmpeg_cmd".split()
     )
 
     class Check(ast.NodeVisitor):

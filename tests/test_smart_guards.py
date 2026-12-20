@@ -191,7 +191,15 @@ def test_g2_settings_panel_cycle_and_persistence_roundtrip(tmp_path, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out(tmp_path, monkeypatch):
+@pytest.mark.parametrize("uploaded", [False, True])
+async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out(tmp_path, monkeypatch, uploaded):
+    if uploaded:
+        from bot.utils import web_subs
+
+        monkeypatch.chdir(tmp_path)
+        path = "temp/web_subs/" + "c" * 32 + ".srt"
+        web_subs.store(path, b"1\n00:00:00,000 --> 00:00:00,900\nUploaded\n")
+        _bot.queue_meta[7, 77] = {"web_subtitle": path, "subtitle_mode": "softsub"}
     dl_dir = tmp_path / "downloads"
     enc_dir = tmp_path / "encode"
     dl_dir.mkdir()
@@ -286,8 +294,8 @@ async def test_g2_transcode_upload_original_swaps_upload_and_removes_bloated_out
             await transcode_mod.thing()
 
     assert len(upload_calls) == 1
-    assert upload_calls[0]["filepath"] == str(src_file)
-    assert "♻️ Kept original" in upload_calls[0]["caption"]
+    assert upload_calls[0]["filepath"] == str(out_file if uploaded else src_file)
+    assert ("♻️ Kept original" in upload_calls[0]["caption"]) == (not uploaded)
     assert not out_file.exists()
 
 

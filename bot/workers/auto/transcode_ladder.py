@@ -155,7 +155,7 @@ def apply_ladder_height_to_cmd(
         else:
             # Follow the primary video stream through named intermediate pads.
             chains = _split_top_level_semicolons(tokens[fc_idx + 1]) or [""]
-            video_pads = {"[0:v]", "[0:v:0]", "[0:0]"}
+            video_pads = {"[0:v]", "[0:v:0]", "[0:V]", "[0:V:0]", "[0:0]"}
             active = 0
             for i, chain in enumerate(chains):
                 inputs = re.match(r"^(?:\s*\[[^]]+\])*", chain).group()

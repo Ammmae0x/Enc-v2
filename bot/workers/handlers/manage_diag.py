@@ -690,14 +690,14 @@ async def watermark_cmd(event, args, client=None):
         save_watermark_config,
     )
 
-    cfg = load_watermark_config()
+    cfg = await file_io(load_watermark_config)
     raw = str(args or "").strip()
     parts = raw.split(maxsplit=1) if raw else []
     sub = parts[0].lower() if parts else ""
     rest = parts[1].strip() if len(parts) > 1 else ""
 
     if sub in ("on", "enable", "true", "1"):
-        if not is_watermark_configured(cfg):
+        if not await file_io(is_watermark_configured, cfg):
             return await facade.reply_message(
                 event,
                 "<b>⚠️ No watermark configured yet.</b>\n"
@@ -706,12 +706,12 @@ async def watermark_cmd(event, args, client=None):
                 parse_mode="html",
             )
         cfg["enabled"] = True
-        save_watermark_config(cfg)
+        await change_config("watermark", save_watermark_config, cfg)
         return await facade.reply_message(event, "<b>💧 Watermark:</b> <code>🟢 ON</code>", quote=True, parse_mode="html")
 
     if sub in ("off", "disable", "false", "0"):
         cfg["enabled"] = False
-        save_watermark_config(cfg)
+        await change_config("watermark", save_watermark_config, cfg)
         return await facade.reply_message(event, "<b>💧 Watermark:</b> <code>🔴 OFF</code>", quote=True, parse_mode="html")
 
     if sub in ("clear", "reset", "del", "delete"):
@@ -720,15 +720,15 @@ async def watermark_cmd(event, args, client=None):
         cfg["text"] = ""
         cfg["mode"] = "text"
         cfg["image_path"] = WATERMARK_IMG_PATH
-        save_watermark_config(cfg)
+        await change_config("watermark", save_watermark_config, cfg)
         fonts_dir = facade.os.path.dirname(facade.os.path.abspath(WATERMARK_IMG_PATH))
         candidates = {WATERMARK_IMG_PATH}
         if old_img and facade.os.path.dirname(facade.os.path.abspath(old_img)) == fonts_dir:
             candidates.add(old_img)
         for img_p in candidates:
-            if img_p and facade.os.path.isfile(img_p):
+            if img_p and await file_io(facade.os.path.isfile, img_p):
                 try:
-                    facade.os.remove(img_p)
+                    await file_io(facade.os.remove, img_p)
                 except OSError:
                     pass
         return await facade.reply_message(event, "<b>🗑 Watermark cleared and disabled.</b>", quote=True, parse_mode="html")
@@ -738,7 +738,7 @@ async def watermark_cmd(event, args, client=None):
             return await facade.reply_message(event, "<b>Usage:</b> <code>/wm text YourLabel</code>", quote=True, parse_mode="html")
         cfg["mode"] = "text"
         cfg["text"] = rest[:60]
-        save_watermark_config(cfg)
+        await change_config("watermark", save_watermark_config, cfg)
         return await facade.reply_message(
             event,
             f"<b>💧 Text Watermark Saved:</b> <code>{facade.html_escape(cfg['text'])}</code>\n"
@@ -757,7 +757,7 @@ async def watermark_cmd(event, args, client=None):
                 parse_mode="html",
             )
         cfg["position"] = p_val
-        save_watermark_config(cfg)
+        await change_config("watermark", save_watermark_config, cfg)
         return await facade.reply_message(
             event,
             f"<b>💧 Watermark Position:</b> <code>{facade.html_escape(p_val)}</code>",
@@ -778,7 +778,7 @@ async def watermark_cmd(event, args, client=None):
                 parse_mode="html",
             )
         cfg["opacity"] = round(op_v, 2)
-        save_watermark_config(cfg)
+        await change_config("watermark", save_watermark_config, cfg)
         return await facade.reply_message(
             event,
             f"<b>💧 Watermark Opacity:</b> <code>{cfg['opacity']}</code>",
@@ -811,11 +811,11 @@ async def watermark_cmd(event, args, client=None):
                 quote=True,
                 parse_mode="html",
             )
-        if not dl_res or not facade.os.path.isfile(dl_res):
+        if not dl_res or not await file_io(facade.os.path.isfile, dl_res):
             return await facade.reply_message(event, "<b>⚠️ Replied message does not contain an image.</b>", quote=True, parse_mode="html")
         cfg["mode"] = "image"
         cfg["image_path"] = str(dl_res)
-        save_watermark_config(cfg)
+        await change_config("watermark", save_watermark_config, cfg)
         return await facade.reply_message(
             event,
             f"<b>💧 Image Watermark Saved</b> (<code>{facade.html_escape(str(dl_res))}</code>)\n"
@@ -825,7 +825,7 @@ async def watermark_cmd(event, args, client=None):
         )
 
     # Default: status card
-    configured = is_watermark_configured(cfg)
+    configured = await file_io(is_watermark_configured, cfg)
     mode_desc = (
         f"Image (<code>{facade.html_escape(cfg['image_path'])}</code>)"
         if cfg.get("mode") == "image"

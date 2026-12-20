@@ -518,7 +518,7 @@ async def test_replace_backup_subtitle_cleanup(monkeypatch, jobs, tmp_path):
     path = "temp/web_subs/" + "b" * 32 + ".srt"
     web_subs.store(path, b"text")
     _bot.queue_meta[QID].update(web_subtitle=path, subtitle_mode="softsub")
-    bundle = {"_validated": True, "queue": []}
+    bundle = {"version": 1, "queue": []}
     await backup_utils.restore_backup_payload(bundle, mode="replace", dry_run=True)
     assert (tmp_path / path).exists()
     monkeypatch.setattr(db_utils, "save2db_queue_and_batches", AsyncMock(return_value=True))

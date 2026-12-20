@@ -2323,10 +2323,10 @@ async def ladder_cmd(event, args, client):
 
     queue = facade.get_queue()
     if url_token:
-        from bot.web.intake import validate_public_http_url
+        from bot.web.intake import resolve_and_validate_public_http_url
 
         try:
-            clean_url = validate_public_http_url(url_token)
+            clean_url = await resolve_and_validate_public_http_url(url_token, fail_closed_on_dns_error=True)
         except Exception as exc:
             return await facade.reply_message(event, f"`{exc}`", quote=True)
         leaf = posixpath.basename(unquote(urlsplit(clean_url).path or "")).strip()
@@ -2383,7 +2383,7 @@ async def ladder_cmd(event, args, client):
         if qid in queue:
             qid = (chat_id, f"{qid[1]}_lad_{facade.secrets.token_hex(2)}")
         prev_meta = facade.copy.deepcopy(facade._bot.queue_meta.get(qid)) if qid in facade._bot.queue_meta else None
-        queue[qid] = entry
+        facade._insert_queue_item_with_priority(queue, qid, entry, 1, facade._bot.queue_meta)
         meta = dict(facade._bot.queue_meta.get(qid) or {})
         meta["ladder"] = list(rungs)
         meta["source_chat_id"] = chat_id

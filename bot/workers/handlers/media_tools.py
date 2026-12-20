@@ -787,20 +787,20 @@ class QueueRetryError(RuntimeError):
 async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, int, int]:
     """Re-insert retryable failed job snapshots back into `_bot.queue` and save DB."""
     from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version
-    from bot.workers.auto.transcode import persist_failed_jobs
+    from bot import config_lock
     from bot.workers.handlers.queue import sync_active_queue_uids
 
     requeued = 0
     already = 0
     unretryable = 0
 
-    async with queue_lock:
+    async with queue_lock, config_lock:
         queue = get_queue()
         failed_list = getattr(_bot, "failed_jobs", None)
         if not isinstance(failed_list, list) or not failed_list:
             return 0, 0, 0
 
-        from bot.workers.handlers.queue import _insert_queue_item_with_priority
+        from bot.workers.handlers.queue import _get_item_priority, _insert_queue_item_with_priority
 
         before = QueueSnapshot()
         retried_ids = set()
@@ -818,7 +818,7 @@ async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, in
                     pri_val = 1
                     if isinstance(qmeta, dict) and qmeta:
                         _bot.queue_meta[qid] = copy.deepcopy(qmeta)
-                        pri_val = int(qmeta.get("priority", 1) or 1)
+                        pri_val = _get_item_priority(_bot.queue_meta, qid)
                     _insert_queue_item_with_priority(
                         queue,
                         qid,
@@ -831,13 +831,10 @@ async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, in
             else:
                 unretryable += 1
         if requeued:
-            if not await before.persist(save2db):
+            if not await before.persist_retry(save2db, retried_ids):
                 raise QueueRetryError(QUEUE_SAVE_ERROR)
-            # New failures can arrive during the DB await. Keep those, too.
-            failed_list[:] = [item for item in failed_list if id(item) not in retried_ids]
             sync_active_queue_uids()
             bump_queue_version()
-            persist_failed_jobs()
 
     return requeued, already, unretryable
 

@@ -32,7 +32,7 @@
   const send = document.getElementById("send");
   let timer;
   async function post(path, data) {
-    const res = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)});
+    const res = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json", "X-Enc-Dashboard":"1"}, body:JSON.stringify(data)});
     if (!res.ok) throw new Error(res.status === 429 ? "Please wait before trying again." : "Sign-in failed. Request a fresh code or check your credentials.");
     return res.json();
   }

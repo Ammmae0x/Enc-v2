@@ -244,23 +244,23 @@ async def clearqueue(event, args, client):
                 pre_clear_batches = copy.deepcopy(_bot.batch_queue)
                 pre_clear_q_snap = sanitize_queue_snapshot(queue)
                 pre_clear_qm_snap = copy.deepcopy(getattr(_bot, "queue_meta", None) or {})
-        if pre_clear_q_snap is not None:
-            try:
-                from bot.utils.backup_utils import (
-                    build_backup_payload,
-                    save_pre_clear_backup,
-                )
+            if pre_clear_q_snap is not None:
+                try:
+                    from bot.utils.backup_utils import (
+                        build_backup_payload,
+                        save_pre_clear_backup,
+                    )
 
-                _snap_payload = build_backup_payload(
-                    queue=pre_clear_q_snap,
-                    queue_meta=pre_clear_qm_snap,
-                    batch_queue=pre_clear_batches,
-                )
-                pre_clear_backup_path, _ = save_pre_clear_backup(payload=_snap_payload)
-            except Exception as _bk_exc:
-                await logger(_bk_exc)
+                    _snap_payload = await asyncio.to_thread(
+                        build_backup_payload,
+                        queue=pre_clear_q_snap,
+                        queue_meta=pre_clear_qm_snap,
+                        batch_queue=pre_clear_batches,
+                    )
+                    pre_clear_backup_path, _ = await asyncio.to_thread(save_pre_clear_backup, payload=_snap_payload)
+                except Exception as _bk_exc:
+                    await logger(_bk_exc)
 
-        async with queue_lock, batch_lock:
             for key, idx_n in zip(list(queue.keys()), itertools.count(start=1)):
                 val = queue.get(key)
                 if not val:

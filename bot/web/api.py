@@ -31,7 +31,7 @@ from bot.workers.downloaders.dl_helpers import cancel_prefetch
 from bot.workers.encoders.encode import get_all_active_encoders
 from bot.workers.handlers import queue, settings
 
-from . import intake, ops
+from . import intake, media, ops
 from .ops import APIError, build_gzip_backup
 from .progress import latest
 
@@ -126,11 +126,15 @@ def overview():
             "codec": codec,
         }
         row = stages["encode"]
+        elapsed_num = ops._finite_float(elapsed)
+        duration_num = ops._finite_float(duration)
         projected = (getattr(state, "total_size", 0) or 0) * 100 / (row["progress"] or 100)
         row.update(
             stage="encode", progress_pct=row["progress"], fps=ops._finite_float(getattr(state, "fps", None)),
             bitrate=getattr(state, "bitrate", None), eta_seconds=row["eta"],
             elapsed_seconds=round(encoder._get_active_elapsed_seconds()),
+            processed_seconds=round(max(0.0, elapsed_num), 1) if elapsed_num is not None else None,
+            duration_seconds=round(duration_num, 1) if duration_num and duration_num > 0 else None,
             is_paused=bool(getattr(encoder, "_is_paused", False)),
             input_mb=round((getattr(encoder, "_input_bytes", 0) or 0) / 1048576, 2) or None,
             est_output_mb=round(projected / 1048576, 2) if row["progress"] else None,
@@ -173,6 +177,7 @@ def overview():
         "uptime_seconds": round(max(0.0, time.time() - botStartTime), 1),
         "stages": stages,
         "active_job": active,
+        "has_saved_comparison": media.comparison is not None,
     }
 
 

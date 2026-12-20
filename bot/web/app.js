@@ -41,6 +41,7 @@
  };
  const ICONS = {
   overview: "M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z",
+  live: "M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   queue: "M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h10v2H4v-2zm13 0l4 2.5-4 2.5v-5z",
   presets: "M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M2 14h4m4-6h4m4 8h4",
   autorules: "M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6m0 0l-3-3m3 3l3-3M6 3L3 6m3-3l3 3",
@@ -51,7 +52,7 @@
   settings: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm8.9 4a7 7 0 0 0-.1-1.2l2-1.5-2-3.5-2.4 1a7.4 7.4 0 0 0-2-1.2L16 3h-4l-.4 2.6a7.4 7.4 0 0 0-2 1.2l-2.4-1-2 3.5 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.5 2.4-1a7.4 7.4 0 0 0 2 1.2L12 21h4l.4-2.6a7.4 7.4 0 0 0 2-1.2l2.4 1 2-3.5-2-1.5c.1-.4.1-.8.1-1.2z",
   more: "M5 12h.01M12 12h.01M19 12h.01",
  };
- const STROKE_ICONS = new Set(["presets", "autorules", "rss", "history", "quarantine", "ops", "settings", "more"]);
+ const STROKE_ICONS = new Set(["live", "presets", "autorules", "rss", "history", "quarantine", "ops", "settings", "more"]);
  const icon = (name) => {
   const st = STROKE_ICONS.has(name);
   const s = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
@@ -256,6 +257,7 @@
  // Views & Setting Categories
  const VIEWS = [
   { id: "overview", label: "Overview", sub: "Live container telemetry & pipeline control", p: 1 },
+  { id: "live", label: "Live Preview", mb: "Live", sub: "Real-time encode frame preview & telemetry", p: 1 },
   { id: "queue", label: "Queue", sub: "Reorder, assign presets, or clear idle jobs", p: 1 },
   { id: "presets", label: "Presets", sub: "FFmpeg preset studio & performance benchmarks", p: 0 },
   { id: "autorules", label: "Autorules", sub: "Declarative matcher-to-action routing rules", p: 0 },
@@ -273,7 +275,7 @@
   { id: "maintenance", label: "Maintenance & Backups", keys: ["prefetch_max_ram_pct", "auto_backup_enabled", "auto_backup_interval_hours", "orphan_cleanup_interval_hours"] },
  ];
  const S = {
-  view: "overview", seq: 0, timer: null, pollMs: 5000, backoffMs: 5000, ramRing: [],
+  view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, ramRing: [],
   es: null, sseLive: false, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
   qSearch: "", qAddOpen: false, qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, opsSearch: "",
   hist: { page: 1, q: "", preset: "", codec: "", category: "", sort: "newest" },
@@ -282,6 +284,8 @@
  try {
   const sp = Number(localStorage.getItem("enc_poll_ms"));
   if ([0, 3000, 5000, 15000].includes(sp)) S.pollMs = sp;
+  const lp = localStorage.getItem("enc_live_interval_ms");
+  if (lp !== null && [0, 3000, 5000, 10000].includes(Number(lp))) S.liveIntervalMs = Number(lp);
  } catch (_) {}
  // HTTP Client
  async function req(path, body) {
@@ -337,7 +341,13 @@
   const mb = document.querySelector('[data-nav="__more"]');
   if (mb) mb.setAttribute("aria-current", String(!m.p));
  };
- const go = (id) => { S.view = id; $("more-sheet").hidden = true; syncNav(); refresh(); };
+ const go = (id) => {
+  if (S.view === "live" && id !== "live") teardownLive();
+  S.view = id;
+  $("more-sheet").hidden = true;
+  syncNav();
+  refresh();
+ };
  (() => {
   for (const v of VIEWS) {
    const it = el("button", "nav-item");
@@ -349,7 +359,8 @@
    if (v.p) {
     const mb = el("button", "bnav-btn");
     mb.type = "button"; mb.dataset.nav = v.id;
-    mb.append(icon(v.id), el("span", "", v.label));
+    mb.setAttribute("aria-label", v.label);
+    mb.append(icon(v.id), el("span", "", v.mb || v.label));
     mb.addEventListener("click", () => go(v.id));
     $("bottom-nav").append(mb);
    } else {
@@ -421,30 +432,403 @@
    if (!saved) dialog.append(btn("Last saved comparison", () => { dialog.close(); return compareFrames(true); }));
   }
  }
- let previewJob, previewImage, previewTimer, autoPreview = false;
- function addFrame(card, actions, id) {
-  if (previewJob !== id || !previewImage) {
-   previewJob = id;
-   previewImage = el("img", "live-frame");
-   previewImage.alt = "Current frame";
-   previewImage.onload = () => { previewImage.hidden = false; };
-   previewImage.onerror = () => { previewImage.hidden = true; };
-   previewImage.src = "/api/encode/preview";
+ const LIVE = {
+  mounted: false,
+  jobId: null,
+  active: false,
+  paused: false,
+  hasSavedComparison: false,
+  timer: null,
+  ctrl: null,
+  inFlight: false,
+  gen: 0,
+  pendingManual: false,
+  objectUrl: null,
+  lastFrameSec: null,
+  lastUpdatedAt: null,
+  errorState: null,
+  hasFrame: false,
+  els: null,
+ };
+ const clearLiveTimer = () => {
+  clearTimeout(LIVE.timer);
+  LIVE.timer = null;
+ };
+ const abortLiveFetch = () => {
+  LIVE.gen += 1;
+  LIVE.inFlight = false;
+  if (LIVE.ctrl) {
+   const c = LIVE.ctrl;
+   LIVE.ctrl = null;
+   c.abort();
   }
-  const load = () => { previewImage.src = "/api/encode/preview?t=" + Date.now(); };
-  const toggle = el("input");
-  toggle.type = "checkbox"; toggle.checked = autoPreview;
-  const schedule = () => {
-   clearInterval(previewTimer);
-   if (autoPreview) previewTimer = setInterval(() => {
-    if (!previewImage.isConnected) clearInterval(previewTimer);
-    else if (!document.hidden) load();
-   }, 10000);
+ };
+ const revokeLiveUrl = () => {
+  if (LIVE.objectUrl) {
+   URL.revokeObjectURL(LIVE.objectUrl);
+   LIVE.objectUrl = null;
+  }
+ };
+ const resetLiveFrame = (placeholderText = "Loading frame…") => {
+  abortLiveFetch();
+  LIVE.pendingManual = false;
+  revokeLiveUrl();
+  LIVE.hasFrame = false;
+  LIVE.lastFrameSec = null;
+  LIVE.lastUpdatedAt = null;
+  LIVE.errorState = null;
+  if (LIVE.els) {
+   LIVE.els.img.hidden = true;
+   LIVE.els.img.removeAttribute("src");
+   LIVE.els.placeholder.textContent = placeholderText;
+   LIVE.els.placeholder.hidden = false;
+   updateLiveFrameMeta();
+  }
+ };
+ const shouldAutoRefreshLive = () => (
+  S.view === "live" &&
+  LIVE.mounted &&
+  LIVE.active &&
+  !LIVE.paused &&
+  !document.hidden &&
+  S.liveIntervalMs > 0
+ );
+ const setLiveBadge = (label, cls = "") => {
+  if (!LIVE.els) return;
+  LIVE.els.frameBadge.textContent = label;
+  LIVE.els.frameBadge.className = "pill" + (cls ? " " + cls : "");
+ };
+ const fmtClockHMS = (d) => (
+  d instanceof Date && !Number.isNaN(d.getTime())
+   ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
+   : "—"
+ );
+ const updateLiveFrameMeta = () => {
+  if (!LIVE.els) return;
+  LIVE.els.framePos.textContent = LIVE.lastFrameSec != null ? `Frame @ ${fmtDur(LIVE.lastFrameSec)}` : "Frame @ —";
+  LIVE.els.frameUpdated.textContent = LIVE.lastUpdatedAt ? `Updated ${fmtClockHMS(LIVE.lastUpdatedAt)}` : "Not updated yet";
+ };
+ const scheduleLiveTimer = () => {
+  clearLiveTimer();
+  if (!shouldAutoRefreshLive() || LIVE.inFlight) return;
+  LIVE.timer = setTimeout(() => {
+   LIVE.timer = null;
+   if (shouldAutoRefreshLive()) fetchLiveFrame(false);
+  }, S.liveIntervalMs);
+ };
+ async function fetchLiveFrame(manual = false) {
+  if (S.view !== "live" || !LIVE.mounted || !LIVE.active) return;
+  if (LIVE.inFlight) {
+   if (manual) {
+    LIVE.pendingManual = true;
+    setLiveBadge("Refreshing…", "info");
+   }
+   return;
+  }
+  LIVE.inFlight = true;
+  clearLiveTimer();
+  const ctrl = new AbortController();
+  LIVE.ctrl = ctrl;
+  const myGen = ++LIVE.gen;
+  const myJobId = LIVE.jobId;
+  if (manual || !LIVE.hasFrame) setLiveBadge(LIVE.hasFrame ? "Refreshing…" : "Loading frame…", "info");
+  let nextUrl = null;
+  try {
+   const url = "/api/encode/preview?t=" + Date.now() + (manual ? "&fresh=1" : "");
+   const res = await fetch(url, {
+    cache: "no-store",
+    credentials: "same-origin",
+    signal: ctrl.signal,
+   });
+   if (res.status === 401) {
+    LIVE.active = false;
+    clearLiveTimer();
+    closeSSE();
+    location.replace("/login");
+    return;
+   }
+   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+   const secHdr = res.headers.get("X-Frame-Seconds");
+   const parsedSec = secHdr != null && secHdr !== "" && Number.isFinite(Number(secHdr)) ? Number(secHdr) : null;
+   const blob = await res.blob();
+   if (ctrl.signal.aborted || LIVE.gen !== myGen || S.view !== "live" || !LIVE.mounted || LIVE.jobId !== myJobId) return;
+   nextUrl = URL.createObjectURL(blob);
+   const loader = new Image();
+   loader.src = nextUrl;
+   if (typeof loader.decode === "function") {
+    try {
+     await loader.decode();
+    } catch (_) {
+     await new Promise((resolve, reject) => {
+      if (loader.complete && loader.naturalWidth > 0) return resolve();
+      loader.onload = () => resolve();
+      loader.onerror = () => reject(new Error("Frame decode failed"));
+     });
+    }
+   } else {
+    await new Promise((resolve, reject) => {
+     loader.onload = () => resolve();
+     loader.onerror = () => reject(new Error("Frame decode failed"));
+    });
+   }
+   if (ctrl.signal.aborted || LIVE.gen !== myGen || S.view !== "live" || !LIVE.mounted || LIVE.jobId !== myJobId) {
+    URL.revokeObjectURL(nextUrl);
+    nextUrl = null;
+    return;
+   }
+   const prevUrl = LIVE.objectUrl;
+   LIVE.objectUrl = nextUrl;
+   nextUrl = null;
+   LIVE.els.img.src = LIVE.objectUrl;
+   LIVE.els.img.hidden = false;
+   LIVE.els.placeholder.hidden = true;
+   LIVE.hasFrame = true;
+   if (prevUrl) URL.revokeObjectURL(prevUrl);
+   LIVE.lastFrameSec = parsedSec;
+   LIVE.lastUpdatedAt = new Date();
+   LIVE.errorState = null;
+   setLiveBadge(LIVE.paused ? "Paused" : "Live", LIVE.paused ? "warn" : "ok");
+   updateLiveFrameMeta();
+  } catch (err) {
+   if (nextUrl) { URL.revokeObjectURL(nextUrl); nextUrl = null; }
+   if (err && err.name === "AbortError") return;
+   if (LIVE.gen !== myGen || S.view !== "live" || !LIVE.mounted || LIVE.jobId !== myJobId) return;
+   LIVE.errorState = "retrying";
+   setLiveBadge("Retrying…", "warn");
+   if (!LIVE.hasFrame && LIVE.els) {
+    LIVE.els.placeholder.textContent = "Waiting for next preview frame (retrying…)";
+    LIVE.els.placeholder.hidden = false;
+   }
+  } finally {
+   if (LIVE.gen === myGen) {
+    if (LIVE.ctrl === ctrl) LIVE.ctrl = null;
+    LIVE.inFlight = false;
+    if (LIVE.pendingManual && S.view === "live" && LIVE.mounted && LIVE.active) {
+     LIVE.pendingManual = false;
+     fetchLiveFrame(true);
+    } else {
+     scheduleLiveTimer();
+    }
+   }
+  }
+ }
+ function teardownLive() {
+  clearLiveTimer();
+  abortLiveFetch();
+  LIVE.pendingManual = false;
+  revokeLiveUrl();
+  LIVE.mounted = false;
+  LIVE.active = false;
+  LIVE.paused = false;
+  LIVE.jobId = null;
+  LIVE.hasFrame = false;
+  LIVE.lastFrameSec = null;
+  LIVE.lastUpdatedAt = null;
+  LIVE.errorState = null;
+  LIVE.els = null;
+ }
+ function mountLive() {
+  const refreshBtn = btn("Refresh Now", () => fetchLiveFrame(true), "btn sm primary");
+  const intervalSel = el("select");
+  intervalSel.setAttribute("aria-label", "Live preview auto-refresh interval");
+  for (const [v, l] of [[3000, "Auto: 3s"], [5000, "Auto: 5s"], [10000, "Auto: 10s"], [0, "Auto: Off"]]) {
+   const o = new Option(l, String(v));
+   o.selected = S.liveIntervalMs === v;
+   intervalSel.add(o);
+  }
+  intervalSel.addEventListener("change", () => {
+   const prev = S.liveIntervalMs;
+   S.liveIntervalMs = Number(intervalSel.value);
+   try { localStorage.setItem("enc_live_interval_ms", String(S.liveIntervalMs)); } catch (_) {}
+   clearLiveTimer();
+   if (S.liveIntervalMs > 0 && shouldAutoRefreshLive()) {
+    if (prev === 0) fetchLiveFrame(false);
+    else scheduleLiveTimer();
+   }
+  });
+  const compareBtn = btn("Compare frames", () => compareFrames(false), "btn sm");
+  const toggleBtn = btn("Pause encode", async () => {
+   if (!LIVE.jobId) return;
+   const action = LIVE.paused ? "resume" : "pause";
+   await mutate("/api/encode/" + action, { id: LIVE.jobId }, action === "pause" ? "Encode paused" : "Encode resumed");
+  }, "btn sm");
+  $("view-actions").replaceChildren(refreshBtn, intervalSel, compareBtn, toggleBtn);
+
+  const root = el("div", "live-view");
+  const layout = el("div", "live-layout");
+
+  const vpCard = el("section", "card live-viewport-card");
+  const vpHead = el("div", "card-label");
+  const frameBadge = el("span", "pill info", "Loading frame…");
+  vpHead.append(el("span", "", "Live Frame"), frameBadge);
+  const stage = el("div", "live-stage");
+  const img = el("img", "live-frame-xl");
+  img.alt = "Current encoded video frame";
+  img.hidden = true;
+  const placeholder = el("div", "live-placeholder", "Loading frame…");
+  stage.append(img, placeholder);
+  const frameMeta = el("div", "live-frame-meta num");
+  const framePos = el("span", "", "Frame @ —");
+  const frameUpdated = el("span", "", "Not updated yet");
+  frameMeta.append(framePos, frameUpdated);
+  vpCard.append(vpHead, stage, frameMeta);
+
+  const telCard = el("section", "card live-telemetry-card");
+  const telHead = el("div", "card-label");
+  const stateBadge = el("span", "pill ok", "Encoding");
+  telHead.append(el("span", "", "Encode Telemetry"), stateBadge);
+  const jobHead = el("div", "live-job-head");
+  const presetName = el("div", "live-preset-name", "Active Encode");
+  const codecBadge = el("span", "pill mono");
+  codecBadge.hidden = true;
+  jobHead.append(presetName, codecBadge);
+  const pctRow = el("div", "live-pct-row num");
+  const pctVal = el("div", "live-pct", "—");
+  const videoTs = el("div", "live-ts", "— / —");
+  pctRow.append(pctVal, videoTs);
+  const pbar = svgBar(0, true);
+  const pbarFill = pbar.querySelector(".pbar-fill");
+  const mkMetric = (label) => {
+   const box = el("div", "live-metric");
+   const val = el("strong", "num", "—");
+   box.append(el("span", "", label), val);
+   return { box, val };
   };
-  toggle.onchange = () => { autoPreview = toggle.checked; schedule(); };
-  if (autoPreview && !previewImage.isConnected) schedule();
-  actions.append(btn("Refresh Frame", load, "btn sm"), field("Auto-Refresh (10s)", toggle));
-  card.append(previewImage);
+  const mFps = mkMetric("FPS");
+  const mSpeed = mkMetric("Speed");
+  const mBitrate = mkMetric("Bitrate");
+  const mEta = mkMetric("ETA");
+  const metricsGrid = el("div", "live-metrics-grid");
+  metricsGrid.append(mFps.box, mSpeed.box, mBitrate.box, mEta.box);
+  const metaList = el("div", "live-meta-list num");
+  const elapsedRow = el("div", "live-meta-row");
+  const elapsedVal = el("strong", "", "—");
+  elapsedRow.append(el("span", "", "Elapsed"), elapsedVal);
+  const sizeRow = el("div", "live-meta-row");
+  const sizeVal = el("strong", "", "—");
+  sizeRow.append(el("span", "", "Size"), sizeVal);
+  sizeRow.hidden = true;
+  metaList.append(elapsedRow, sizeRow);
+  telCard.append(telHead, jobHead, pctRow, pbar, metricsGrid, metaList);
+
+  layout.append(vpCard, telCard);
+
+  const idleCard = el("section", "card live-idle-card");
+  const idleBadge = el("span", "pill", "Idle");
+  const idleTitle = el("h2", "", "No active encode running");
+  const idleText = el("p", "", "Live frames appear automatically when an encode job starts. Downloads and uploads are tracked on Overview.");
+  const idleActions = el("div", "live-idle-actions");
+  const idleOverviewBtn = btn("Open Overview", () => go("overview"), "btn sm ghost");
+  const idleCompareBtn = btn("Last saved comparison", () => compareFrames(true), "btn sm primary");
+  idleCompareBtn.hidden = true;
+  idleActions.append(idleOverviewBtn, idleCompareBtn);
+  idleCard.append(idleBadge, idleTitle, idleText, idleActions);
+
+  root.append(layout, idleCard);
+  $("view-root").replaceChildren(root);
+
+  LIVE.els = {
+   root, layout, idleCard, idleCompareBtn,
+   refreshBtn, intervalSel, compareBtn, toggleBtn,
+   frameBadge, img, placeholder, framePos, frameUpdated,
+   stateBadge, presetName, codecBadge, pctVal, videoTs, pbar, pbarFill,
+   fps: mFps.val, speed: mSpeed.val, bitrate: mBitrate.val, eta: mEta.val,
+   elapsedVal, sizeRow, sizeVal,
+  };
+  LIVE.mounted = true;
+ }
+ function updateLive(ov) {
+  if (!ov) return;
+  updateChrome(ov);
+  if (!LIVE.mounted || !LIVE.els || !LIVE.els.root.isConnected) mountLive();
+  const e = LIVE.els;
+  const job = ov.active_job && ov.active_job.stage === "encode" ? ov.active_job : null;
+  const wasActive = LIVE.active;
+  const wasPaused = LIVE.paused;
+  const prevJobId = LIVE.jobId;
+  LIVE.hasSavedComparison = Boolean(ov.has_saved_comparison);
+
+  if (!job) {
+   if (wasActive || LIVE.hasFrame || LIVE.inFlight) {
+    clearLiveTimer();
+    resetLiveFrame("No active encode running");
+   }
+   LIVE.active = false;
+   LIVE.paused = false;
+   LIVE.jobId = null;
+   e.layout.hidden = true;
+   e.idleCard.hidden = false;
+   e.idleCompareBtn.hidden = !LIVE.hasSavedComparison;
+   e.refreshBtn.disabled = true;
+   e.compareBtn.hidden = true;
+   e.toggleBtn.hidden = true;
+   return;
+  }
+
+  LIVE.active = true;
+  LIVE.paused = Boolean(job.is_paused);
+  LIVE.jobId = job.id || null;
+  e.layout.hidden = false;
+  e.idleCard.hidden = true;
+  e.refreshBtn.disabled = false;
+  e.compareBtn.hidden = false;
+  e.toggleBtn.hidden = false;
+  e.toggleBtn.textContent = LIVE.paused ? "Resume encode" : "Pause encode";
+  e.toggleBtn.className = LIVE.paused ? "btn sm primary" : "btn sm";
+
+  e.stateBadge.textContent = LIVE.paused ? "Paused" : "Encoding";
+  e.stateBadge.className = "pill " + (LIVE.paused ? "warn" : "ok");
+  e.presetName.textContent = job.name || job.preset || "Active Encode";
+  if (job.codec) {
+   e.codecBadge.textContent = job.codec;
+   e.codecBadge.hidden = false;
+  } else {
+   e.codecBadge.hidden = true;
+  }
+
+  const pctNum = job.progress_pct != null && Number.isFinite(Number(job.progress_pct))
+   ? Math.max(0, Math.min(100, Number(job.progress_pct)))
+   : null;
+  e.pctVal.textContent = pctNum != null ? `${pctNum.toFixed(1)}%` : "—";
+  const procStr = job.processed_seconds != null ? fmtDur(job.processed_seconds) : "—";
+  const durStr = job.duration_seconds != null ? fmtDur(job.duration_seconds) : "—";
+  e.videoTs.textContent = `${procStr} / ${durStr}`;
+  e.pbar.setAttribute("aria-valuenow", String(pctNum ?? 0));
+  e.pbarFill.setAttribute("width", (pctNum ?? 0).toFixed(1));
+  e.pbarFill.setAttribute("class", !LIVE.paused ? "pbar-fill active" : "pbar-fill");
+
+  e.fps.textContent = job.fps != null ? fmtNum(job.fps, "", 1) : "—";
+  e.speed.textContent = job.speed || "—";
+  e.bitrate.textContent = job.bitrate || "—";
+  e.eta.textContent = job.eta_seconds != null ? fmtDur(job.eta_seconds) : "—";
+  e.elapsedVal.textContent = fmtDur(job.elapsed_seconds);
+  if (job.input_mb) {
+   e.sizeVal.textContent = `${fmtNum(job.input_mb, " MiB", 1)} → ${fmtNum(job.est_output_mb, " MiB est.", 1)}`;
+   e.sizeRow.hidden = false;
+  } else {
+   e.sizeRow.hidden = true;
+  }
+
+  const jobChanged = !wasActive || prevJobId !== LIVE.jobId;
+  if (jobChanged) {
+   resetLiveFrame("Loading frame…");
+   setLiveBadge("Loading frame…", "info");
+   fetchLiveFrame(false);
+  } else if (LIVE.paused && !wasPaused) {
+   clearLiveTimer();
+   if (!LIVE.inFlight && LIVE.errorState !== "retrying") setLiveBadge("Paused", "warn");
+  } else if (!LIVE.paused && wasPaused) {
+   if (!LIVE.inFlight && LIVE.errorState !== "retrying") setLiveBadge(LIVE.hasFrame ? "Live" : "Loading frame…", LIVE.hasFrame ? "ok" : "info");
+   if (shouldAutoRefreshLive()) fetchLiveFrame(false);
+  } else {
+   if (!LIVE.inFlight && LIVE.errorState !== "retrying" && LIVE.hasFrame) {
+    setLiveBadge(LIVE.paused ? "Paused" : "Live", LIVE.paused ? "warn" : "ok");
+   }
+   scheduleLiveTimer();
+  }
+ }
+ function renderLive(ov) {
+  updateLive(ov);
  }
  function choices(options, value) {
   const select = el("select");
@@ -540,7 +924,10 @@
   const actions = el("div", "cell-actions");
   if (job.stage === "encode") {
    const action = job.is_paused ? "resume" : "pause";
-   actions.append(btn(titleCase(action) + " encode", () => mutate("/api/encode/" + action, { id: job.id }), "btn sm primary"));
+   actions.append(
+    btn("Open Live Preview", () => go("live"), "btn sm"),
+    btn(titleCase(action) + " encode", () => mutate("/api/encode/" + action, { id: job.id }), "btn sm primary")
+   );
   }
   for (const requeue of [false, true]) {
    const label = requeue ? "Cancel & requeue" : "Cancel job";
@@ -550,7 +937,6 @@
     }
    }, requeue ? "btn sm" : "btn sm danger"));
   }
-  if (job.stage === "encode") addFrame(card, actions, job.id);
   card.append(head, svgBar(job.progress_pct, !job.is_paused), metrics);
   if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));
   card.append(actions);
@@ -1393,8 +1779,9 @@
   $("view-root").replaceChildren(tabs, bar, profHost, fHost, uHost);
  }
  // Polling & Lifecycle
- const RENDERERS = { overview: renderOverview, queue: renderQueue, presets: renderPresets, autorules: renderAutorules, rss: renderRss, history: renderHistory, quarantine: renderQuarantine, ops: renderOps, settings: renderSettings };
+ const RENDERERS = { overview: renderOverview, live: renderLive, queue: renderQueue, presets: renderPresets, autorules: renderAutorules, rss: renderRss, history: renderHistory, quarantine: renderQuarantine, ops: renderOps, settings: renderSettings };
  const endpoint = () => {
+  if (S.view === "live") return "/api/overview";
   if (S.view !== "history") return "/api/" + S.view;
   const p = new URLSearchParams({ page: String(S.hist.page), sort: S.hist.sort });
   for (const k of ["q", "preset", "codec", "category"]) if (S.hist[k].trim()) p.set(k, S.hist[k].trim());
@@ -1415,13 +1802,14 @@
     S.sseLive = true;
     S.sseErrs = 0;
     S.backoffMs = S.pollMs || 5000;
-    if (S.view === "overview") { clearTimeout(S.timer); S.timer = null; }
+    if (S.view === "overview" || S.view === "live") { clearTimeout(S.timer); S.timer = null; }
    });
    es.addEventListener("overview", (ev) => {
     try {
      const ov = JSON.parse(ev.data);
      S.sseLive = true;
      if (S.view === "overview") renderOverview(ov);
+     else if (S.view === "live") updateLive(ov);
      else updateChrome(ov);
     } catch (_) {}
    });
@@ -1455,7 +1843,7 @@
   clearTimeout(S.timer); S.timer = null;
   if (!S.pollMs) { closeSSE(); return; }
   if (!skipSSE && !document.hidden && !S.es && !S.sseRetryTimer) connectSSE();
-  if (!document.hidden && S.pollMs && ((S.view === "overview" && !S.sseLive) || (S.view === "queue" && !S.qAddOpen) || (S.view === "rss" && S.rssRunning))) {
+  if (!document.hidden && S.pollMs && (((S.view === "overview" || S.view === "live") && !S.sseLive) || (S.view === "queue" && !S.qAddOpen) || (S.view === "rss" && S.rssRunning))) {
    S.timer = setTimeout(refresh, S.backoffMs);
   }
  }
@@ -1463,8 +1851,9 @@
   clearTimeout(S.timer); S.timer = null;
   const id = ++S.seq, view = S.view;
   if (view !== "ops") S.opsLogDraw = null;
+  if (view !== "live" && LIVE.mounted) teardownLive();
   try {
-   const [data, ov] = await Promise.all([req(endpoint()), view === "overview" ? Promise.resolve(null) : req("/api/overview").catch(() => null)]);
+   const [data, ov] = await Promise.all([req(endpoint()), view === "overview" || view === "live" ? Promise.resolve(null) : req("/api/overview").catch(() => null)]);
    if (view === "history") data.analytics = await req("/api/analytics");
    if (view === "ops") data.webhooks = await req("/api/webhooks");
    if (S.seq !== id) return;
@@ -1480,9 +1869,10 @@
  }
  document.addEventListener("visibilitychange", () => {
   clearTimeout(S.timer); S.timer = null;
-  if (document.hidden) { closeSSE(); return; }
+  if (document.hidden) { closeSSE(); clearLiveTimer(); abortLiveFetch(); return; }
   connectSSE();
-  if (S.view === "overview" || S.view === "queue" || S.view === "ops") refresh();
+  if (S.view === "overview" || S.view === "live" || S.view === "queue" || S.view === "ops") refresh();
+  if (S.view === "live" && shouldAutoRefreshLive()) fetchLiveFrame(false);
  });
  syncNav();
  connectSSE();

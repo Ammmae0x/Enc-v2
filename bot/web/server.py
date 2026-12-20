@@ -38,7 +38,7 @@ SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 }
 
 
@@ -268,7 +268,8 @@ def create_app(token=""):
         except (RuntimeError, OSError):
             response = web.json_response({"error": "Operation unavailable"}, status=503)
         if not response.prepared:
-            response.headers.update(SECURITY_HEADERS)
+            for hdr, val in SECURITY_HEADERS.items():
+                response.headers.setdefault(hdr, val)
         return response
 
     async def health(request):

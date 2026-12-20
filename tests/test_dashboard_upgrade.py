@@ -613,3 +613,162 @@ async def test_gzip_restore_rejection(client, oversize):
     res = await client.post("/api/backup/restore", data=body)
     assert res.status == (413 if oversize else 400)
     assert not _bot.queue
+
+
+async def test_preview_headers_advance_and_fresh_throttle(client, monkeypatch):
+    clock = {"now": 100.0}
+    pos = {"sec": 12.4}
+    monkeypatch.setattr(media.time, "monotonic", lambda: clock["now"])
+    encoder = NS(
+        _input_file="input",
+        _progress_state=NS(get_processed_seconds=lambda: pos["sec"]),
+    )
+    active = [encoder]
+    monkeypatch.setattr(media, "get_all_active_encoders", lambda: active)
+    monkeypatch.setattr(
+        media,
+        "frame",
+        AsyncMock(side_effect=lambda path, sec: f"jpeg-{sec}-{clock['now']}".encode()),
+    )
+    monkeypatch.setattr(media, "preview_cache", None)
+
+    expected_cc = "no-store, no-cache, must-revalidate, max-age=0"
+
+    # Initial extraction rounds processed seconds and emits no-cache headers
+    r1 = await client.get("/api/encode/preview")
+    assert r1.status == 200
+    assert r1.content_type == "image/jpeg"
+    assert r1.headers["Cache-Control"] == expected_cc
+    assert r1.headers["Pragma"] == "no-cache"
+    assert r1.headers["X-Frame-Seconds"] == "12"
+    b1 = await r1.read()
+    assert media.frame.await_count == 1
+    media.frame.assert_awaited_with("input", 12)
+
+    # Same processed_seconds within 2.0s TTL serves cached frame
+    clock["now"] = 100.5
+    r2 = await client.get("/api/encode/preview")
+    assert await r2.read() == b1
+    assert r2.headers["X-Frame-Seconds"] == "12"
+    assert r2.headers["Cache-Control"] == expected_cc
+    assert media.frame.await_count == 1
+
+    # Advancing processed_seconds invalidates cache immediately even within 2.0s TTL
+    pos["sec"] = 25.0
+    clock["now"] = 100.8
+    r3 = await client.get("/api/encode/preview")
+    b3 = await r3.read()
+    assert b3 != b1
+    assert r3.headers["X-Frame-Seconds"] == "25"
+    assert media.frame.await_count == 2
+    media.frame.assert_awaited_with("input", 25)
+
+    # ?fresh=1 within < 1.0s of last extraction is throttled and reports cached position
+    pos["sec"] = 26.0
+    clock["now"] = 101.4
+    r4 = await client.get("/api/encode/preview?fresh=1")
+    assert await r4.read() == b3
+    assert r4.headers["X-Frame-Seconds"] == "25"
+    assert media.frame.await_count == 2
+
+    # ?fresh=1 after >= 1.0s bypasses 2.0s TTL and refreshes frame
+    pos["sec"] = 25.0
+    clock["now"] = 101.9
+    r5 = await client.get("/api/encode/preview?fresh=1")
+    b5 = await r5.read()
+    assert b5 != b3
+    assert r5.headers["X-Frame-Seconds"] == "25"
+    assert media.frame.await_count == 3
+
+    # After 2.0s TTL expires, non-fresh request re-extracts even at same position
+    clock["now"] = 104.0
+    r6 = await client.get("/api/encode/preview")
+    assert await r6.read() != b5
+    assert media.frame.await_count == 4
+
+    # When encode stops, cache is cleared and 404 is returned
+    active.clear()
+    r7 = await client.get("/api/encode/preview")
+    assert r7.status == 404
+    assert media.preview_cache is None
+
+
+async def test_overview_live_telemetry_and_saved_comparison_flag(client, monkeypatch):
+    state = NS(
+        get_processed_seconds=lambda: 12.6,
+        fps=24.0,
+        speed_str="1.5x",
+        total_size=4 << 20,
+        bitrate="500k",
+    )
+    enc = NS(
+        _progress_state=state,
+        _total_duration=100.0,
+        _input_bytes=20 << 20,
+        _output_file="secret-movie.mkv",
+        _compute_eta_seconds=lambda *_: 58,
+        _get_active_elapsed_seconds=lambda: 9,
+        _is_paused=False,
+    )
+    monkeypatch.setattr(api, "get_all_active_encoders", lambda: [enc])
+    monkeypatch.setattr(media, "comparison", None)
+    ov1 = await (await client.get("/api/overview")).json()
+    assert ov1["has_saved_comparison"] is False
+    assert ov1["active_job"]["processed_seconds"] == 12.6
+    assert ov1["active_job"]["duration_seconds"] == 100.0
+    assert "filename" not in ov1["active_job"]
+    assert "secret-movie" not in repr(ov1)
+
+    monkeypatch.setattr(media, "comparison", (("a", "b", 10.0, "report"), {"before": "x", "after": "y"}))
+    ov2 = await (await client.get("/api/overview")).json()
+    assert ov2["has_saved_comparison"] is True
+
+
+def test_live_preview_frontend_contract():
+    from pathlib import Path
+
+    web_root = Path(server.__file__).parent
+    app_js = (web_root / "app.js").read_text(encoding="utf-8")
+    app_css = (web_root / "app.css").read_text(encoding="utf-8")
+
+    # Dedicated "live" view, icon, and nav wiring
+    assert '{ id: "live", label: "Live Preview"' in app_js
+    assert "live: renderLive" in app_js
+    assert "live: " in app_js and '"live"' in app_js.split("STROKE_ICONS", 1)[1].split(";", 1)[0]
+    assert 'if (S.view === "live") return "/api/overview";' in app_js
+
+    # Old inline preview removed from Overview liveCard(); Open Live Preview button added
+    live_card_src = app_js.split("function liveCard(job)", 1)[1].split("function field(", 1)[0]
+    assert "addFrame" not in live_card_src
+    assert "live-frame" not in live_card_src
+    assert "Open Live Preview" in live_card_src
+    assert 'go("live")' in live_card_src
+    assert "autoPreview = false" not in app_js
+    assert "function addFrame(" not in app_js
+
+    # Flicker-free double-buffered live preview mechanics
+    for needle in (
+        'enc_live_interval_ms',
+        'liveIntervalMs: 5000',
+        'cache: "no-store"',
+        'credentials: "same-origin"',
+        '&fresh=1',
+        'X-Frame-Seconds',
+        'URL.revokeObjectURL',
+        'AbortController',
+        'loader.decode()',
+        'No active encode running',
+        'Last saved comparison',
+        'Retrying…',
+    ):
+        assert needle in app_js, f"Missing {needle!r} in bot/web/app.js"
+
+    # Strict CSP: zero forbidden DOM sinks
+    for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert sink not in app_js, f"Forbidden DOM sink {sink!r} found in bot/web/app.js"
+
+    # CSP allows blob: object URLs for double-buffered frame swaps
+    assert "img-src 'self' data: blob:;" in server.SECURITY_HEADERS["Content-Security-Policy"]
+
+    # Mobile bottom nav accommodates all 6 primary slots including Live Preview
+    assert "repeat(6,minmax(0,1fr))" in app_css

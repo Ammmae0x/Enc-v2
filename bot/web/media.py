@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import hashlib
+import math
 import os
 import re
 import time
@@ -26,6 +27,8 @@ STREAM_TIMEOUT = 30
 slots = asyncio.BoundedSemaphore(MAX_MEDIA_STREAMS)
 thumbs = OrderedDict()
 frame_lock = asyncio.Lock()
+PREVIEW_TTL = 2.0
+PREVIEW_FRESH_MIN_INTERVAL = 1.0
 preview_cache = None
 comparison = None
 last_pair = None
@@ -233,19 +236,43 @@ async def frame(path, seconds):
 
 async def preview(request):
     global preview_cache
+    fresh = request.query.get("fresh") == "1"
     async with frame_lock:
         encoder = next(iter(get_all_active_encoders()), None)
         if not encoder:
+            preview_cache = None
             raise web.HTTPNotFound()
-        key = (id(encoder), encoder._input_file)
-        if (
-            not preview_cache
-            or preview_cache[0] != key
-            or preview_cache[1] <= time.monotonic()
-        ):
-            data = await frame(key[1], encoder._progress_state.get_processed_seconds())
-            preview_cache = (key, time.monotonic() + 5, data)
-        return web.Response(body=preview_cache[2], content_type="image/jpeg")
+        raw_sec = encoder._progress_state.get_processed_seconds()
+        try:
+            num_sec = float(raw_sec or 0)
+        except (TypeError, ValueError):
+            num_sec = 0.0
+        processed_sec = max(0, round(num_sec)) if math.isfinite(num_sec) else 0
+        key = (id(encoder), encoder._input_file, processed_sec)
+        now = time.monotonic()
+        same_job = bool(preview_cache and preview_cache[0][:2] == key[:2])
+        if same_job:
+            cached_key, expires_at, extracted_at, cached_data = preview_cache
+            if fresh:
+                use_cache = (now - extracted_at) < PREVIEW_FRESH_MIN_INTERVAL
+            else:
+                use_cache = cached_key == key and expires_at > now
+        else:
+            use_cache = False
+        if not use_cache:
+            data = await frame(key[1], processed_sec)
+            done_at = time.monotonic()
+            preview_cache = (key, done_at + PREVIEW_TTL, done_at, data)
+        cached_key, _, _, cached_data = preview_cache
+        return web.Response(
+            body=cached_data,
+            content_type="image/jpeg",
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "X-Frame-Seconds": str(cached_key[2]),
+            },
+        )
 
 
 def _image_url(data):

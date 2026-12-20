@@ -416,17 +416,185 @@
  }
  async function compareFrames(saved = false) {
   const dialog = studio("Before vs. After"), status = el("p", "kpi-meta", "Extracting midpoint frames…");
+  dialog.classList.add("compare-dialog");
   dialog.append(status);
   try {
    const pair = await req("/api/encode/compare" + (saved ? "?saved=1" : ""));
-   const stage = el("div", "split-view"), before = el("img"), after = el("img"), range = el("input");
-   before.alt = "Original"; after.alt = "Encoded";
-   before.src = pair.before; after.src = pair.after;
-   range.type = "range"; range.value = "50";
-   range.setAttribute("aria-label", "Before vs. After");
-   range.oninput = () => { before.style.clipPath = "inset(0 " + (100 - range.value) + "% 0 0)"; };
-   stage.append(after, before);
-   status.replaceWith(stage, range, el("div", "card-label", "Original on the left · Encoded on the right"));
+   const modes = el("div", "split-modes");
+   modes.setAttribute("role", "group");
+   modes.setAttribute("aria-label", "Comparison view mode");
+   const modeBtns = {};
+
+   const stage = el("div", "split-view");
+   const after = el("img", "split-img split-after");
+   const before = el("img", "split-img split-before");
+   after.alt = "Encoded"; before.alt = "Original";
+   after.draggable = before.draggable = false;
+   after.src = pair.after; before.src = pair.before;
+   const syncAspect = () => {
+    const w = before.naturalWidth || after.naturalWidth;
+    const h = before.naturalHeight || after.naturalHeight;
+    if (w > 0 && h > 0) stage.style.aspectRatio = `${w} / ${h}`;
+   };
+   before.addEventListener("load", syncAspect);
+   after.addEventListener("load", syncAspect);
+
+   const divider = el("div", "split-divider");
+   divider.setAttribute("aria-hidden", "true");
+   const handle = el("span", "split-handle");
+   const grip = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+   grip.append(svg("path", { d: "M9 7l-5 5 5 5M15 7l5 5-5 5", fill: "none", stroke: "currentColor", "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+   handle.append(grip);
+   divider.append(handle);
+
+   const badgeLeft = el("span", "split-badge split-badge-left", "Original");
+   const badgeRight = el("span", "split-badge split-badge-right", "Encoded");
+   stage.append(after, before, divider, badgeLeft, badgeRight);
+
+   const range = el("input", "split-range");
+   range.type = "range"; range.min = "0"; range.max = "100"; range.step = "0.5"; range.value = "50";
+   range.setAttribute("aria-label", "Before vs. After split position");
+
+   const flipBtn = el("button", "btn sm split-flip-btn", "Showing Encoded · Tap or hold for Original");
+   flipBtn.type = "button";
+   flipBtn.hidden = true;
+
+   const stacked = el("div", "split-stacked");
+   stacked.hidden = true;
+   const mkStackItem = (label, src, alt) => {
+    const wrap = el("figure", "split-stack-item");
+    const cap = el("figcaption", "split-stack-label", label);
+    const pic = el("img");
+    pic.alt = alt; pic.src = src; pic.draggable = false;
+    wrap.append(cap, pic);
+    return wrap;
+   };
+   stacked.append(
+    mkStackItem("Original", pair.before, "Original"),
+    mkStackItem("Encoded", pair.after, "Encoded")
+   );
+
+   const hint = el("div", "card-label split-hint", "Drag the image or slider · Original left · Encoded right");
+
+   let mode = "slider";
+   let splitPct = 50;
+   let flipSide = "encoded";
+   let dragging = false;
+   let flipDownAt = 0;
+   let flipPrev = "encoded";
+   let flipHeld = false;
+
+   const setSplit = (val) => {
+    splitPct = Math.max(0, Math.min(100, Number.isFinite(val) ? val : 50));
+    if (mode === "slider") {
+     before.style.clipPath = `inset(0 ${(100 - splitPct).toFixed(2)}% 0 0)`;
+    }
+    divider.style.left = `${splitPct.toFixed(2)}%`;
+    range.value = String(splitPct);
+   };
+   const applyFlip = (side) => {
+    flipSide = side === "original" ? "original" : "encoded";
+    const showOrig = flipSide === "original";
+    before.style.clipPath = showOrig ? "inset(0 0 0 0)" : "inset(0 100% 0 0)";
+    badgeLeft.hidden = !showOrig;
+    badgeRight.hidden = showOrig;
+    flipBtn.textContent = showOrig
+     ? "Showing Original · Tap or release for Encoded"
+     : "Showing Encoded · Tap or hold for Original";
+    flipBtn.setAttribute("aria-pressed", String(showOrig));
+   };
+   const setMode = (next) => {
+    mode = next;
+    for (const [k, b] of Object.entries(modeBtns)) b.setAttribute("aria-pressed", String(k === mode));
+    dragging = false;
+    flipHeld = false;
+    stage.classList.remove("is-dragging");
+    stage.classList.toggle("is-flip", mode === "flip");
+    stage.hidden = mode === "stacked";
+    stacked.hidden = mode !== "stacked";
+    divider.hidden = mode !== "slider";
+    range.hidden = mode !== "slider";
+    flipBtn.hidden = mode !== "flip";
+    if (mode === "slider") {
+     badgeLeft.hidden = false;
+     badgeRight.hidden = false;
+     setSplit(splitPct);
+     hint.textContent = "Drag the image or slider · Original left · Encoded right";
+    } else if (mode === "flip") {
+     applyFlip(flipSide);
+     hint.textContent = "Tap to toggle or press and hold to peek";
+    } else {
+     hint.textContent = "Original above · Encoded below";
+    }
+   };
+
+   for (const [id, lbl] of [["slider", "Slider"], ["flip", "Flip"], ["stacked", "Stacked"]]) {
+    const mb = el("button", "split-mode-btn", lbl);
+    mb.type = "button";
+    mb.dataset.mode = id;
+    mb.setAttribute("aria-pressed", String(id === mode));
+    mb.addEventListener("click", () => setMode(id));
+    modeBtns[id] = mb;
+    modes.append(mb);
+   }
+
+   const updateFromClientX = (clientX) => {
+    const rect = stage.getBoundingClientRect();
+    if (rect.width > 0) setSplit(((clientX - rect.left) / rect.width) * 100);
+   };
+   const startFlipPress = (target, e) => {
+    flipHeld = true;
+    flipDownAt = Date.now();
+    flipPrev = flipSide;
+    try { target.setPointerCapture?.(e.pointerId); } catch (_) {}
+    applyFlip(flipPrev === "original" ? "encoded" : "original");
+   };
+   const endFlipPress = (target, e, cancelled = false) => {
+    if (!flipHeld) return;
+    flipHeld = false;
+    try { target.releasePointerCapture?.(e.pointerId); } catch (_) {}
+    if (cancelled || Date.now() - flipDownAt >= 220) applyFlip(flipPrev);
+   };
+
+   stage.addEventListener("pointerdown", (e) => {
+    if (e.button != null && e.pointerType === "mouse" && e.button !== 0) return;
+    if (mode === "slider") {
+     dragging = true;
+     stage.classList.add("is-dragging");
+     try { stage.setPointerCapture?.(e.pointerId); } catch (_) {}
+     updateFromClientX(e.clientX);
+    } else if (mode === "flip") {
+     startFlipPress(stage, e);
+    }
+   });
+   stage.addEventListener("pointermove", (e) => {
+    if (mode === "slider" && dragging) updateFromClientX(e.clientX);
+   });
+   const stopStagePointer = (e, cancelled) => {
+    if (mode === "slider" && dragging) {
+     dragging = false;
+     stage.classList.remove("is-dragging");
+     try { stage.releasePointerCapture?.(e.pointerId); } catch (_) {}
+    } else if (mode === "flip") {
+     endFlipPress(stage, e, cancelled);
+    }
+   };
+   stage.addEventListener("pointerup", (e) => stopStagePointer(e, false));
+   stage.addEventListener("pointercancel", (e) => stopStagePointer(e, true));
+
+   flipBtn.addEventListener("pointerdown", (e) => {
+    if (e.button != null && e.pointerType === "mouse" && e.button !== 0) return;
+    startFlipPress(flipBtn, e);
+   });
+   flipBtn.addEventListener("pointerup", (e) => endFlipPress(flipBtn, e, false));
+   flipBtn.addEventListener("pointercancel", (e) => endFlipPress(flipBtn, e, true));
+   flipBtn.addEventListener("click", (e) => {
+    if (e.detail === 0) applyFlip(flipSide === "original" ? "encoded" : "original");
+   });
+
+   range.addEventListener("input", () => setSplit(Number(range.value)));
+   setMode("slider");
+   status.replaceWith(modes, stage, range, flipBtn, stacked, hint);
   } catch (_) {
    status.textContent = saved ? "No comparison is saved yet." : "Comparison requires both files. Try again during upload.";
    if (!saved) dialog.append(btn("Last saved comparison", () => { dialog.close(); return compareFrames(true); }));

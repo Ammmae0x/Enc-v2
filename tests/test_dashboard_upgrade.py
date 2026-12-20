@@ -785,3 +785,56 @@ def test_live_preview_frontend_contract():
     assert "clearLiveTimer()" not in steady_branch
     assert "scheduleLiveTimer(true);" in app_js.split("async function fetchLiveFrame", 1)[1].split("function teardownLive", 1)[0]
     assert "scheduleLiveTimer(true);" in app_js.split("function mountLive()", 1)[1].split("function updateLive", 1)[0]
+
+
+def test_compare_frames_mobile_contract():
+    from pathlib import Path
+
+    web_root = Path(server.__file__).parent
+    app_js = (web_root / "app.js").read_text(encoding="utf-8")
+    app_css = (web_root / "app.css").read_text(encoding="utf-8")
+
+    compare_src = app_js.split("async function compareFrames(", 1)[1].split("const LIVE =", 1)[0]
+    for needle in (
+        "split-modes",
+        "split-divider",
+        "split-handle",
+        "split-badge-left",
+        "split-badge-right",
+        "split-range",
+        "split-flip-btn",
+        "split-stacked",
+        "setPointerCapture",
+        "releasePointerCapture",
+        'addEventListener("pointerdown"',
+        'addEventListener("pointermove"',
+        'addEventListener("pointerup"',
+        'addEventListener("pointercancel"',
+        '"Slider"',
+        '"Flip"',
+        '"Stacked"',
+        "Original",
+        "Encoded",
+    ):
+        assert needle in compare_src, f"Missing {needle!r} in compareFrames()"
+
+    for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert sink not in compare_src, f"Forbidden DOM sink {sink!r} in compareFrames()"
+
+    for css_needle in (
+        "touch-action:none",
+        "user-select:none",
+        "object-fit:contain",
+        ".split-divider",
+        ".split-handle",
+        ".split-badge",
+        ".split-range::-webkit-slider-thumb",
+        ".split-range::-moz-range-thumb",
+        "width:26px;height:26px",
+        "max-height:55dvh",
+        "max-height:62vh",
+        "width:min(96vw,880px)",
+        "max-height:92dvh",
+        "padding:12px 14px",
+    ):
+        assert css_needle in app_css, f"Missing {css_needle!r} in bot/web/app.css"

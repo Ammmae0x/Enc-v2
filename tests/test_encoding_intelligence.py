@@ -80,6 +80,16 @@ def options(**kwargs):
     return dict(intel_settings.DEFAULTS, **kwargs)
 
 
+@pytest.mark.parametrize("error", [TypeError, ValueError])
+async def test_restart_uninspectable_handler(monkeypatch, error):
+    term = AsyncMock()
+    monkeypatch.setattr(type(term), "__signature__", property(Mock(side_effect=error)), raising=False)
+    monkeypatch.setattr(after, "on_termination", term)
+    monkeypatch.setattr(os_utils, "clean_inactive_workspace_dirs", Mock())
+    await os_utils._graceful_restart_drain()
+    term.assert_awaited_once_with(exit_process=False, send_goodbye=False)
+
+
 async def test_cancelled_restart(monkeypatch):
     term = AsyncMock(side_effect=asyncio.CancelledError)
     clean = Mock()

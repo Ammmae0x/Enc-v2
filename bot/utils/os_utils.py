@@ -260,13 +260,17 @@ async def _graceful_restart_drain() -> None:
 
         from bot.startup.after import on_termination
 
-        params = inspect.signature(on_termination).parameters
-        kwargs = (
-            {"send_goodbye": False}
-            if "send_goodbye" in params
-            or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-            else {}
-        )
+        try:
+            params = inspect.signature(on_termination).parameters
+        except (TypeError, ValueError):
+            kwargs = {"send_goodbye": False}
+        else:
+            kwargs = (
+                {"send_goodbye": False}
+                if "send_goodbye" in params
+                or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+                else {}
+            )
         await on_termination(exit_process=False, **kwargs)
     except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - restart must survive disconnect
         log(e=f"_graceful_restart_drain: Graceful shutdown failed: {exc}")

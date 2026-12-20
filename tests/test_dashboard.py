@@ -64,7 +64,8 @@ async def test_login_limit(client):
     assert (await client.post("/login", json={"token": "bad"})).status == 429
 
 
-async def test_login_origin_reverse_proxy(client):
+async def test_login_origin_reverse_proxy(client, monkeypatch):
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
     assert (
         await client.post(
             "/login",

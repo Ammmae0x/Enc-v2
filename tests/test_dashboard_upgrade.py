@@ -1101,3 +1101,24 @@ async def test_backup_export_warns_on_omitted_subtitles_and_preview(
     assert res.headers.get("X-Backup-Warnings") == "3"
     dl_payload = json.loads(gzip.decompress(await res.read()).decode("utf-8"))
     assert dl_payload["export_warnings"] == ew
+
+
+async def test_stream_stops_on_session_expiry(movie, monkeypatch):
+    import aiohttp
+
+    sent = []
+    async def stream(*args, **kwargs):
+        yield b"0123"
+        monkeypatch.setattr(auth.Auth, "valid", lambda *_: False)
+        sent.append(1)
+        yield b"4567"
+        sent.append(2)
+        yield b"89"
+
+    monkeypatch.setattr(media.pyro, "stream_media", stream)
+    async with TestClient(TestServer(server.create_app(TOKEN))) as c:
+        assert (await c.post("/login", json={"token": TOKEN})).status == 200
+        response = await c.get(movie)
+        with pytest.raises(aiohttp.ClientPayloadError):
+            await response.read()
+        assert sent == [1]

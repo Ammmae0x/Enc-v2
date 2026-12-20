@@ -594,7 +594,7 @@ async def probe_url(data):
                 async with request("GET", url, headers=headers) as response:
                     if response.status not in (200, 206) or (start and response.status != 206):
                         raise APIError("Media range unavailable")
-                    await file.seek(start)
+                    # Content-Range offsets are remote only. Append at most two bounded chunks.
                     left = limit
                     async for chunk in response.content.iter_chunked(131072):
                         await file.write(chunk[:left])

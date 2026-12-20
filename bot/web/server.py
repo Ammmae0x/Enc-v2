@@ -54,41 +54,46 @@ async def json_body(request):
     return data
 
 
-def _trust_forwarded_headers(request) -> bool:
-    raw = os.environ.get("TRUSTED_PROXIES", "").strip()
-    if not raw:
+_RAILWAY_PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
+
+
+def _trusted_hop(ip):
+    railway = os.environ.get("RAILWAY_PUBLIC_DOMAIN") or os.environ.get("RAILWAY_ENVIRONMENT")
+    peer = getattr(ip, "ipv4_mapped", None) or ip
+    if railway and (peer.is_loopback or any(peer in net for net in _RAILWAY_PRIVATE_NETWORKS)):
         return True
-    remote = (request.remote or "").strip()
-    if not remote:
-        return False
-    try:
-        rem_ip = ipaddress.ip_address(remote)
-    except ValueError:
-        return False
-    for part in raw.split(","):
-        item = part.strip()
-        if not item:
-            continue
+    for item in os.environ.get("TRUSTED_PROXIES", "").split(","):
         try:
-            if "/" in item:
-                if rem_ip in ipaddress.ip_network(item, strict=False):
-                    return True
-            elif rem_ip == ipaddress.ip_address(item):
+            if ip in ipaddress.ip_network(item.strip(), strict=False):
                 return True
         except ValueError:
             continue
     return False
 
 
+def _trust_forwarded_headers(request) -> bool:
+    try:
+        return _trusted_hop(ipaddress.ip_address(request.remote or ""))
+    except ValueError:
+        return False
+
+
 def _client_rate_limit_key(request) -> str:
     if _trust_forwarded_headers(request):
-        for hop in request.headers.get("X-Forwarded-For", "").split(","):
-            if "%" in hop:  # Zone identifiers aren't client addresses.
-                continue
+        headers = request.headers
+        chain = ",".join(headers.getall("X-Forwarded-For", [])) if hasattr(headers, "getall") else headers.get("X-Forwarded-For", "")
+        for hop in reversed(chain.split(",")):
+            if "%" in hop:
+                break
             try:
-                return str(ipaddress.ip_address(hop.strip()))
+                address = ipaddress.ip_address(hop.strip())
             except ValueError:
-                continue
+                break
+            if not _trusted_hop(address):
+                return str(address)
     return request.remote or "unknown"
 
 
@@ -248,7 +253,7 @@ def create_app(token=""):
                     task = asyncio.current_task()
                     state.media_requests[task] = ("" if bearer else sid, request.transport)
                     try:
-                        response = await handler(request)
+                        response = await handler(request, session=None if bearer else (state, sid))
                     finally:
                         state.media_requests.pop(task, None)
                 else:

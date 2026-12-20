@@ -605,7 +605,9 @@ async def hardsub_cmd(event, args, client):
     rep_doc_name = getattr(rep_doc, "file_name", "") or "" if rep_doc is not None else ""
     if rep_doc is not None and is_external_subtitle_file(rep_doc_name):
         sub_stage_dir = facade.os.path.join("temp", f"sub_stage_{facade.uuid.uuid4().hex[:10]}")
-        facade.os.makedirs(sub_stage_dir, exist_ok=True)
+        from bot.utils.queue_utils import protect_temp_path
+        protect_temp_path(sub_stage_dir)
+        await facade.asyncio.to_thread(facade.os.makedirs, sub_stage_dir, exist_ok=True)
         safe_sub_name = facade.sanitize_filename(rep_doc_name)
         try:
             saved_sub = await facade._download_pyro_doc_to_path(
@@ -620,7 +622,7 @@ async def hardsub_cmd(event, args, client):
 
         # If no video URL/path was passed alongside, stage it for the next video reply
         if not pos:
-            set_pending_hardsub_file(
+            await facade.asyncio.to_thread(set_pending_hardsub_file,
                 sender_id,
                 chat_id,
                 saved_sub,
@@ -717,10 +719,13 @@ async def hardsub_cmd(event, args, client):
 
         # Pop any staged external subtitle only after source acquisition succeeds so failures do not discard it.
         if ext_sub_path is None and opts.selector is None:
-            staged = pop_pending_hardsub_file(sender_id, chat_id)
+            staged = await facade.asyncio.to_thread(pop_pending_hardsub_file, sender_id, chat_id)
             if staged:
                 ext_sub_path = staged["path"]
                 ext_sub_owned_dir = staged.get("dir")
+                if ext_sub_owned_dir:
+                    from bot.utils.queue_utils import protect_temp_path
+                    protect_temp_path(ext_sub_owned_dir)
 
         async def _status_cb(text: str):
             await facade.edit_message(status_msg, f"📝 `{text}`")

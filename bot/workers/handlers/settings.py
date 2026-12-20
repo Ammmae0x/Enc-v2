@@ -531,14 +531,14 @@ def apply_settings_dict(
     return applied, ignored
 
 
-def save_settings_store(path: str | None = None) -> dict[str, Any]:
+def save_settings_store(path: str | None = None, *, mirror=True) -> dict[str, Any]:
     store = SETTINGS_FILE if path is None else path
     snap = snapshot_runtime_settings()
     serialized = json.dumps(snap, indent=2, sort_keys=True) + "\n"
     with _settings_lock:
         if atomic_write_text(store, serialized) is False:
             raise RuntimeError('Failed to save settings')
-    if path is None or store == SETTINGS_FILE:
+    if mirror and (path is None or store == SETTINGS_FILE):
         try:
             from bot.utils.db_utils import schedule_mongo_mirror
 

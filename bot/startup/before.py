@@ -305,7 +305,9 @@ except Exception as _fj_exc:
 try:
     from bot.utils.journal_utils import prune_orphaned_checkpoints
 
-    _pruned_j = prune_orphaned_checkpoints(_bot.queue.keys())
+    from bot.utils.queue_utils import get_protected_qids
+
+    _pruned_j = prune_orphaned_checkpoints(_bot.queue.keys() | get_protected_qids())
     if _pruned_j:
         LOGS.info(f"[journal] Pruned {_pruned_j} orphaned crash-recovery checkpoint(s) on boot.")
 except Exception as _j_exc:

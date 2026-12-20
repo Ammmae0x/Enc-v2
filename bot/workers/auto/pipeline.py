@@ -399,7 +399,7 @@ class UploadPipelineManager:
             ctxs.append(self._active_ctx)
         ctxs.extend(self._queued_ctxs)
         for ctx in ctxs:
-            for p in (ctx.dl_to_clean, ctx.out, getattr(ctx,"thumb_path",None)):
+            for p in (ctx.dl_to_clean, ctx.out, getattr(ctx, "thumb_path", None), getattr(ctx, "video_cover_override", None)):
                 norm = self._norm_path(p)
                 if norm:
                     paths.add(norm)

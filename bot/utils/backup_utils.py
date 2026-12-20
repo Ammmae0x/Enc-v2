@@ -9,7 +9,6 @@ import json
 import os
 import secrets
 import time
-from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -420,7 +419,7 @@ def _decode_subtitles(raw):
 
 
 def _restore_subtitles(jobs, embedded, created, warnings, reserved):
-    remaining = _SUB_TOTAL_LIMIT
+    # _decode_subtitles enforces the aggregate limit per unique embedded path.
     for qid, meta in jobs.items():
         path = meta["web_subtitle"]
         try:
@@ -444,9 +443,6 @@ def _restore_subtitles(jobs, embedded, created, warnings, reserved):
             warnings.append(f"Job {qid!r}: missing or unsafe uploaded subtitle removed.")
             continue
         if data is not None:
-            remaining -= len(data)
-            if remaining < 0:
-                raise ValueError("Restored subtitle files exceed the total size limit")
             web_subs.store(path, data)
             created.append(path)
             meta["web_subtitle"] = path
@@ -905,25 +901,6 @@ def _restore_autorules(
     return added
 
 
-@contextmanager
-def _suppress_mongo_mirror():
-    """Temporarily disable `db_utils.schedule_mongo_mirror` during `persist_db=False` restores."""
-    try:
-        from bot.utils import db_utils
-    except Exception:
-        yield
-        return
-    orig = getattr(db_utils, "schedule_mongo_mirror", None)
-    if orig is None:
-        yield
-        return
-    db_utils.schedule_mongo_mirror = lambda *_a, **_kw: None
-    try:
-        yield
-    finally:
-        db_utils.schedule_mongo_mirror = orig
-
-
 async def restore_backup_payload(
     raw_or_bundle: dict[str, Any],
     *,
@@ -1251,7 +1228,7 @@ async def restore_backup_payload(
             if bundle.get("settings") is not None:
                 settings_applied, settings_ignored = apply_settings_dict(bundle["settings"])
                 if settings_applied:
-                    if save_settings_store(path=settings_path) is False:
+                    if save_settings_store(path=settings_path, mirror=persist_db) is False:
                         raise RuntimeError("Settings persistence failed")
 
             if presets_restored is False or autorules_restored is False:
@@ -1268,11 +1245,7 @@ async def restore_backup_payload(
                         raise RuntimeError("Quarantine persistence failed")
                 else:
                     _bot.quarantine = merged_q
-            if persist_db:
-                _apply_config_stores()
-            else:
-                with _suppress_mongo_mirror():
-                    _apply_config_stores()
+            _apply_config_stores()
 
             if persist_db and bundle.get("failed_jobs") is not None:
                 if persist_failed_jobs() is False:
@@ -1284,9 +1257,15 @@ async def restore_backup_payload(
             try:
                 undo = await asyncio.to_thread(_config_undo, bundle, presets_path, autorules_path, settings_path)
                 # A cancelled to_thread waiter must not race a still-running file writer.
-                writer = asyncio.create_task(asyncio.to_thread(_commit_config))
+                from bot.utils import db_utils
+
+                mirrors = []
+                writer = asyncio.create_task(asyncio.to_thread(db_utils.buffered_config_write, mirrors, _commit_config))
                 try:
                     await asyncio.shield(writer)
+                    if persist_db:
+                        for payload, store in mirrors:
+                            db_utils.schedule_mongo_mirror(payload, store)
                 except asyncio.CancelledError:
                     await asyncio.gather(writer, return_exceptions=True)
                     raise
@@ -1449,11 +1428,16 @@ async def change_config(section, operation, *args, **kwargs):
 async def change_config_locked(section, operation, *args, **kwargs):
     """For multi-store transactions that already hold config_lock."""
     undo = await asyncio.to_thread(_config_undo, {section: True}, None, None, None)
-    writer = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
+    from bot.utils import db_utils
+
+    mirrors = []
+    writer = asyncio.create_task(asyncio.to_thread(db_utils.buffered_config_write, mirrors, operation, *args, **kwargs))
     try:
         result = await asyncio.shield(writer)
         if result is False:
             raise RuntimeError("Configuration persistence failed")
+        for payload, store in mirrors:
+            db_utils.schedule_mongo_mirror(payload, store)
         return result
     except BaseException:
         await asyncio.gather(writer, return_exceptions=True)

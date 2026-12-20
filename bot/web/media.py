@@ -62,7 +62,7 @@ def byte_range(request, size):
     return start, stop
 
 
-async def telegram(request):
+async def telegram(request, *, session=None):
     key = request.match_info["history_id"]
     row = next(
         (
@@ -169,7 +169,7 @@ async def telegram(request):
                 while remaining:
                     async with asyncio.timeout(STREAM_TIMEOUT):
                         chunk = await anext(chunks, None)
-                        if not chunk:
+                        if not chunk or (session and not session[0].valid(session[1])):
                             break
                         part = chunk[skip : skip + remaining]
                         skip = 0

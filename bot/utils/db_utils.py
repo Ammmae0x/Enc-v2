@@ -3,6 +3,7 @@ import copy
 import os
 import pickle
 import time
+from contextvars import ContextVar
 from typing import Any
 
 from pymongo.errors import ServerSelectionTimeoutError
@@ -119,56 +120,50 @@ async def save2db(db="queue", retries=3) -> bool:
     snap_key = f"save2db:{store}"
     _pending_write_data[snap_key] = (my_seq, (snap, meta_snap))
 
-    def _clear_pending(upto_seq: int) -> None:
-        cur = _pending_write_data.get(snap_key)
-        if cur is not None and cur[0] <= upto_seq:
-            _pending_write_data.pop(snap_key, None)
-
     async with _get_db_write_lock(store):
-        target_seq = _db_write_seq.get(store, 0)
-        if _db_written_seq.get(store, 0) >= target_seq:
-            _clear_pending(target_seq)
+        pending = _pending_write_data.get(snap_key, (my_seq, (snap, meta_snap)))
+        actual_seq, (latest_snap, latest_meta) = pending
+        if _db_written_seq.get(store, 0) >= actual_seq:
             return True
-        pending = _pending_write_data.get(snap_key)
-        if pending is not None and pending[0] == target_seq:
-            latest_snap, latest_meta = pending[1]
-        else:
-            latest_snap, latest_meta = snap, meta_snap
         if not database:
-            try:
-                ok = await _save_local(save2db_lcl, db, latest_snap, latest_meta)
-            except BaseException:
-                _clear_pending(target_seq)
-                raise
-            if not ok:
-                _clear_pending(target_seq)
+            if not await _save_local(save2db_lcl, db, latest_snap, latest_meta):
                 return False
-            _db_written_seq[store] = target_seq
-            _clear_pending(target_seq)
-            return True
-        _raw_update = {db: latest_snap}
-        if latest_meta is not None:
-            _raw_update["queue_meta"] = latest_meta
-        try:
-            _update = await asyncio.to_thread(_pickle_fields, _raw_update)
-            rem = max(1, retries)
-            while rem:
-                try:
-                    await sync_to_async(
-                        queuedb.update_one, _filter, {"$set": _update}, upsert=True
-                    )
-                    break
-                except ServerSelectionTimeoutError as e:
-                    rem -= 1
-                    if not rem:
-                        raise e
-                    await asyncio.sleep(0.5)
-        except BaseException:
-            _clear_pending(target_seq)
-            raise
-        _db_written_seq[store] = target_seq
-        _clear_pending(target_seq)
+        else:
+            update = {db: latest_snap}
+            if latest_meta is not None:
+                update["queue_meta"] = latest_meta
+            await _write_queue_mongo(update, retries)
+        _ack_snapshot(store, actual_seq)
         return True
+
+
+def _ack_snapshot(store, actual_seq):
+    _db_written_seq[store] = max(_db_written_seq.get(store, 0), actual_seq)
+    key = f"save2db:{store}"
+    pending = _pending_write_data.get(key)
+    if pending is not None and pending[0] <= actual_seq:
+        _pending_write_data.pop(key)
+
+
+async def _write_queue_mongo(fields, retries):
+    update = await asyncio.to_thread(_pickle_fields, fields)
+    for remaining in range(max(1, retries), 0, -1):
+        try:
+            # Cancelling the await cannot stop a Mongo worker already in flight.
+            # Keep the store lock until it settles so it cannot overwrite a retry.
+            worker = asyncio.create_task(
+                sync_to_async(queuedb.update_one, _filter, {"$set": update}, upsert=True)
+            )
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                await asyncio.gather(worker, return_exceptions=True)
+                raise
+            return
+        except ServerSelectionTimeoutError:
+            if remaining == 1:
+                raise
+            await asyncio.sleep(0.5)
 
 
 async def save2db_queue_and_batches(retries=3) -> bool:
@@ -202,77 +197,35 @@ async def save2db_queue_and_batches(retries=3) -> bool:
     _pending_write_data["save2db:queue"] = (q_seq, (q_snap, meta_snap))
     _pending_write_data["save2db:batches"] = (b_seq, (b_snap, None))
 
-    def _clear_both(t_q: int, t_b: int) -> None:
-        cq = _pending_write_data.get("save2db:queue")
-        if cq is not None and cq[0] <= t_q:
-            _pending_write_data.pop("save2db:queue", None)
-        cb = _pending_write_data.get("save2db:batches")
-        if cb is not None and cb[0] <= t_b:
-            _pending_write_data.pop("save2db:batches", None)
-
     async with _get_db_write_lock("queue"), _get_db_write_lock("batches"):
-        target_q_seq = _db_write_seq.get("queue", 0)
-        target_b_seq = _db_write_seq.get("batches", 0)
-        if (
-            _db_written_seq.get("queue", 0) >= target_q_seq
-            and _db_written_seq.get("batches", 0) >= target_b_seq
-        ):
-            _clear_both(target_q_seq, target_b_seq)
+        actual_q, (queue, meta) = _pending_write_data.get(
+            "save2db:queue", (q_seq, (q_snap, meta_snap))
+        )
+        actual_b, (batches, _) = _pending_write_data.get(
+            "save2db:batches", (b_seq, (b_snap, None))
+        )
+        # A standalone writer may already have committed one side while we waited.
+        write_q = actual_q > _db_written_seq.get("queue", 0)
+        write_b = actual_b > _db_written_seq.get("batches", 0)
+        if not (write_q or write_b):
             return True
-        pending_q = _pending_write_data.get("save2db:queue")
-        if pending_q is not None and pending_q[0] == target_q_seq:
-            latest_q, latest_meta = pending_q[1]
-        else:
-            latest_q, latest_meta = q_snap, meta_snap
-        if latest_meta is None:
-            latest_meta = {}
-        pending_b = _pending_write_data.get("save2db:batches")
-        if pending_b is not None and pending_b[0] == target_b_seq:
-            latest_b, _ = pending_b[1]
-        else:
-            latest_b = b_snap
-
-        if not database:
-            try:
-                ok = await _save_local(
-                    save_queue_and_batches_lcl, latest_q, latest_meta, latest_b
-                )
-            except BaseException:
-                _clear_both(target_q_seq, target_b_seq)
-                raise
-            if not ok:
-                _clear_both(target_q_seq, target_b_seq)
+        if database:
+            fields = {"queue": queue, "queue_meta": meta} if write_q else {}
+            if write_b:
+                fields["batches"] = batches
+            await _write_queue_mongo(fields, retries)
+        elif write_q and write_b:
+            if not await _save_local(save_queue_and_batches_lcl, queue, meta, batches):
                 return False
-            _db_written_seq["queue"] = target_q_seq
-            _db_written_seq["batches"] = target_b_seq
-            _clear_both(target_q_seq, target_b_seq)
-            return True
-
-        _raw_update = {
-            "queue": latest_q,
-            "queue_meta": latest_meta,
-            "batches": latest_b,
-        }
-        try:
-            _update = await asyncio.to_thread(_pickle_fields, _raw_update)
-            rem = max(1, retries)
-            while rem:
-                try:
-                    await sync_to_async(
-                        queuedb.update_one, _filter, {"$set": _update}, upsert=True
-                    )
-                    break
-                except ServerSelectionTimeoutError as e:
-                    rem -= 1
-                    if not rem:
-                        raise e
-                    await asyncio.sleep(0.5)
-        except BaseException:
-            _clear_both(target_q_seq, target_b_seq)
-            raise
-        _db_written_seq["queue"] = target_q_seq
-        _db_written_seq["batches"] = target_b_seq
-        _clear_both(target_q_seq, target_b_seq)
+        elif write_q:
+            if not await _save_local(save2db_lcl, "queue", queue, meta):
+                return False
+        elif not await _save_local(save2db_lcl, "batches", batches, None):
+            return False
+        if write_q:
+            _ack_snapshot("queue", actual_q)
+        if write_b:
+            _ack_snapshot("batches", actual_b)
         return True
 
 
@@ -362,9 +315,25 @@ async def save2db2(data: dict | str | None = False, db: str = None, *, users=Non
             raise
 
 
+_mirror_buffer = ContextVar("mongo_mirror_buffer", default=None)
+
+
+def buffered_config_write(buffer, operation, *args, **kwargs):
+    """Collect mirror requests in this worker only until the transaction commits."""
+    token = _mirror_buffer.set(buffer)
+    try:
+        return operation(*args, **kwargs)
+    finally:
+        _mirror_buffer.reset(token)
+
+
 def schedule_mongo_mirror(data: dict | str | None, db: str) -> None:
     """Fire-and-forget mirror of local config files (presets/window/settings/thumb) to MongoDB when configured."""
     if not database:
+        return
+    buffer = _mirror_buffer.get()
+    if buffer is not None:
+        buffer.append((copy.deepcopy(data), db))
         return
     try:
         asyncio.get_running_loop()

@@ -839,7 +839,22 @@ async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, in
     return requeued, already, unretryable
 
 
-def _clear_failed_jobs(*, only_permanent: bool = False) -> int:
+async def _clear_failed_jobs(*, only_permanent: bool = False) -> int:
+    from bot import config_lock
+    from bot.utils.backup_utils import change_config_locked
+
+    async with config_lock:
+        jobs = _bot.failed_jobs
+        previous = list(jobs or [])
+        try:
+            return await change_config_locked("failed_jobs", _clear_failed_locked, only_permanent)
+        except BaseException:
+            if isinstance(jobs, list):
+                jobs[:] = previous
+            raise
+
+
+def _clear_failed_locked(only_permanent):
     """Clear all or only permanent failed job records and persist."""
     from bot.workers.auto.transcode import persist_failed_jobs
 
@@ -859,8 +874,8 @@ def _clear_failed_jobs(*, only_permanent: bool = False) -> int:
             else:
                 cleared += 1
         fl[:] = kept
-    if cleared > 0:
-        persist_failed_jobs()
+    if cleared > 0 and persist_failed_jobs() is False:
+        raise RuntimeError("Failed job persistence failed")
     return cleared
 
 
@@ -992,7 +1007,7 @@ async def failed_cmd(event, args, client):
                 event, "<b>🔒 Only the owner can clear failed jobs.</b>", quote=True, parse_mode="html"
             )
         only_perm = sub2 in ("perm", "permanent")
-        cleared = _clear_failed_jobs(only_permanent=only_perm)
+        cleared = await _clear_failed_jobs(only_permanent=only_perm)
         scope_lbl = "permanent " if only_perm else ""
         return await reply_message(
             event,
@@ -1058,7 +1073,7 @@ async def failed_callback(client, query):
                 query, "Only the owner can clear failed jobs!", show_alert=True
             )
         only_perm = data == "fail_clr_perm"
-        cleared = _clear_failed_jobs(only_permanent=only_perm)
+        cleared = await _clear_failed_jobs(only_permanent=only_perm)
         scope_lbl = "permanent " if only_perm else ""
         note = f"🧹 Cleared <code>{cleared}</code> {scope_lbl}failed job record(s)."
         await safe_callback_answer(query, f"Cleared {cleared} {scope_lbl}record(s).")

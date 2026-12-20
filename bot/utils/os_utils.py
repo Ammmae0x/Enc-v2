@@ -592,7 +592,7 @@ def _remove_fs_entry(entry, stat_obj=None) -> tuple[bool, int]:
 
 
 def _owned(path, protected):
-    path = os.path.normcase(os.path.abspath(path))
+    path = os.path.normcase(os.path.realpath(path))
     return any(
         path == p or path.startswith(p + os.sep) or p.startswith(path + os.sep)
         for p in protected
@@ -657,7 +657,7 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
                     continue
                 try:
                     st = entry.stat(follow_symlinks=False)
-                    if max_age_s > 0 and (now - st.st_mtime) < min(max_age_s, 300.0):
+                    if max_age_s > 0 and (now - st.st_mtime) < max_age_s:
                         continue
                     ok, sz = _remove_fs_entry(entry, stat_obj=st)
                     if ok:

@@ -205,6 +205,8 @@ class Uploader:
             max_retries = getattr(self, "max_retries", 3) or 3
             curr_attempt = attempt
             temp_thumb = f"thumb_{uuid.uuid4().hex[:8]}.jpg"
+            from bot.utils.queue_utils import protect_temp_path
+            release_temp = protect_temp_path(temp_thumb)
             upload_header = f"🔺 Uploading {eff_part_label}…" if eff_part_label else "🔺Uploading🔺"
             ud_title = (
                 f"**{conf.CAP_DECO} Uploading {eff_part_label}…**"
@@ -342,6 +344,7 @@ class Uploader:
                         return None
                 return None
             finally:
+                release_temp()
                 await file_io(s_remove, temp_thumb)
         except asyncio.CancelledError:
             self.upload_error = "Upload was cancelled"
@@ -385,7 +388,9 @@ class Uploader:
         max_retries = getattr(self, "max_retries", 3) or 3
         curr_attempt = attempt
         temp_thumb = f"thumb_{uuid.uuid4().hex[:8]}.jpg"
+        from bot.utils.queue_utils import protect_temp_path
         temp_cover = f"cover_{uuid.uuid4().hex[:8]}.jpg"
+        release_temp = protect_temp_path(temp_thumb, temp_cover)
         upload_header = f"🔺 Uploading {eff_part_label}…" if eff_part_label else "🔺Uploading🔺"
         ud_title = (
             f"**{conf.CAP_DECO} Uploading {eff_part_label}…**"
@@ -576,6 +581,7 @@ class Uploader:
                     return None
             return None
         finally:
+            release_temp()
             if (
                 hd_cover
                 and hd_cover != thumb

@@ -84,13 +84,15 @@ async def status(event, args, client):
             stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
             if proc.returncode == 0:
                 last_commit = stdout.decode(errors="replace").strip() or last_commit
-        except Exception:
+        except BaseException as exc:
             if proc is not None and proc.returncode is None:
                 try:
                     proc.kill()
-                    await proc.wait()
+                    await proc.communicate()
                 except Exception:
-                    pass
+                    await proc.wait()
+            if not isinstance(exc, Exception):
+                raise
 
     if await file_io(file_exists, version_file):
         from pathlib import Path

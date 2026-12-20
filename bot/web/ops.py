@@ -615,7 +615,7 @@ async def restore_upload(request):
         raise APIError("Confirm the restore first")
     bundle = fields["file"]
     for _, entry, _ in bundle["queue"]:
-        url = entry[2][4][1]
+        url = str(entry[2][4][1] or "").strip()
         if url and str(url).lower().startswith(("http:", "https:")):
             from .intake import resolve_and_validate_public_http_url
             await resolve_and_validate_public_http_url(url, fail_closed_on_dns_error=True)

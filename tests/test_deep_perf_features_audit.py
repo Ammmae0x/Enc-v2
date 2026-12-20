@@ -907,6 +907,7 @@ async def test_b14_duplicate_token_preserves_flag_and_strips_countdown():
 
 @pytest.mark.asyncio
 async def test_b15_rss_case_insensitive_null_url_allowlist_gallery_and_manage(monkeypatch, tmp_path):
+    monkeypatch.setattr("bot.web.intake.resolve_and_validate_public_http_url", AsyncMock(side_effect=lambda url, **kw: url))
     from bot.workers.handlers import manage, media_tools, settings
     from bot.workers.uploaders import gallery
 

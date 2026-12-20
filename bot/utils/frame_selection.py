@@ -46,13 +46,15 @@ async def extract_video_chapters(
         if proc.returncode != 0 or not stdout:
             return []
         payload = json.loads(stdout.decode("utf-8", errors="replace"))
-    except Exception:
+    except BaseException as exc:
         if proc is not None and proc.returncode is None:
             try:
                 proc.kill()
-                await proc.wait()
+                await proc.communicate()
             except Exception:
-                pass
+                await proc.wait()
+        if not isinstance(exc, Exception):
+            raise
         return []
 
     raw_chapters = payload.get("chapters") if isinstance(payload, dict) else None

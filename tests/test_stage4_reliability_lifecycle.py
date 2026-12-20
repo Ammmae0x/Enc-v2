@@ -299,7 +299,8 @@ async def test_new07_dump_task_cancelled_before_clean_download():
 
 
 @pytest.mark.asyncio
-async def test_p1_a7_rss_zero_chat_empty_feed_and_no_double_increment():
+async def test_p1_a7_rss_zero_chat_empty_feed_and_no_double_increment(monkeypatch):
+    monkeypatch.setattr("bot.web.intake.resolve_and_validate_public_http_url", AsyncMock(side_effect=lambda url, **kw: url))
     # 1. RSS_CHAT = "0" must shut down scheduler
     with patch.object(conf, "RSS_CHAT", "0"), \
          patch("bot.utils.rss_utils.scheduler") as mock_sched:

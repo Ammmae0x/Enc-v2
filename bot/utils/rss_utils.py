@@ -45,7 +45,7 @@ async def rss_monitor():
     """
     An asynchronous function to get rss links
     """
-    from bot.web.intake import validate_public_http_url
+    from bot.web.intake import APIError, resolve_and_validate_public_http_url, validate_public_http_url
 
     if not conf.RSS_CHAT or str(conf.RSS_CHAT).strip() == "0":
         log(e="RSS_CHAT not added! Shutting down rss scheduler...")
@@ -119,6 +119,13 @@ async def rss_monitor():
                         feed_count += 1
                         continue
                     safe_url = _validate_rss_entry_link(url, validate_public_http_url)
+                    if safe_url and not safe_url.lower().startswith("magnet:?"):
+                        try:
+                            safe_url = await resolve_and_validate_public_http_url(
+                                safe_url, fail_closed_on_dns_error=True
+                            )
+                        except (ValueError, APIError):
+                            safe_url = None
                     if not safe_url:
                         log(e=f"Skipped unsafe RSS entry link in feed {title}")
                         feed_count += 1

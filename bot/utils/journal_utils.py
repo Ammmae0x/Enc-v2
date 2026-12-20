@@ -327,7 +327,8 @@ def prune_orphaned_checkpoints(
         keep: dict[str, dict[str, Any]] = {}
         for k, entry in data.items():
             if k in valid_keys and (
-                _matches_stat(entry, "dl") or _matches_stat(entry, "out")
+                (entry.get("stage") == "PASS_DONE" and not entry.get("dl_path") and not entry.get("out_path"))
+                or _matches_stat(entry, "dl") or _matches_stat(entry, "out")
             ):
                 keep[k] = entry
             else:

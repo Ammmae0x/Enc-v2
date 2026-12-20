@@ -348,6 +348,7 @@ async def _upload_telegram(
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
     split_dir = None
+    release_split = None
     cleanup_split = True
     state: dict[str, Any] | None = None
     managed_key: tuple[str, str, str] | None = None
@@ -426,7 +427,9 @@ async def _upload_telegram(
                     f"[coordinator] Output {os.path.basename(filepath)} ({fsize} bytes) exceeds 1.95 GiB TG bot limit; "
                     f"splitting losslessly into keyframe-aligned parts…"
                 )
-                split_dir = safe_join_under("temp", f"tgsplit_{uuid.uuid4().hex[:10]}")
+                split_dir = await file_io(safe_join_under, "temp", f"tgsplit_{uuid.uuid4().hex[:10]}")
+                from bot.utils.queue_utils import protect_temp_path
+                release_split = protect_temp_path(split_dir)
                 parts = await split_file_for_telegram_limit(filepath, split_dir)
                 if state is not None:
                     state["split_dir"] = split_dir
@@ -557,6 +560,8 @@ async def _upload_telegram(
             retryable=_retryable,
         )
     finally:
+        if release_split:
+            release_split()
         if cleanup_split:
             if state is not None:
                 state.pop("split_dir", None)

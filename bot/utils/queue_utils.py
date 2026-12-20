@@ -236,6 +236,23 @@ def get_first_pending_slot(
     return None, None
 
 
+_active_temp_paths = set()
+
+
+def protect_temp_path(*paths):
+    """Release on explicit cleanup or, for short-lived handlers, on task exit."""
+    task = asyncio.current_task()
+    _active_temp_paths.update(paths)
+
+    def release(done=None):
+        _active_temp_paths.difference_update(paths)
+        if done is None:
+            task.remove_done_callback(release)
+
+    task.add_done_callback(release)
+    return release
+
+
 def get_protected_runtime_paths(
     valid_queue_ids: Iterable[Any] | None = None,
     *,
@@ -248,7 +265,13 @@ def get_protected_runtime_paths(
     from bot.workers.downloaders.dl_helpers import prefetch_manager
     from bot.workers.encoders.encode import get_all_active_encoders
 
+    from bot.utils.sub_utils import _PENDING_EXTERNAL_SUBS
+    from bot.workers.uploaders.coordinator import _SPLIT_UPLOAD_STATES
+
     paths = set(upload_pipeline.active_paths())
+    paths.update(_active_temp_paths.copy())
+    paths.update(st.get("split_dir") for st in list(_SPLIT_UPLOAD_STATES.values()))
+    paths.update(st.get("dir") or st.get("path") for st in list(_PENDING_EXTERNAL_SUBS.values()))
     paths.update(m["web_subtitle"] for m in list(_bot.queue_meta.values()) if isinstance(m, dict) and m.get("web_subtitle"))
     if include_journal:
         from bot.utils.journal_utils import get_protected_journal_paths
@@ -273,7 +296,7 @@ def get_protected_runtime_paths(
             paths.add(obj.workspace_root)
     if get_all_active_encoders() or encode_job.busy or encode_info.queue_id is not None:
         paths.update(("downloads", "encode", "mux", "temp"))
-    return {os.path.normcase(os.path.abspath(p)) for p in paths if p}
+    return {os.path.normcase(os.path.realpath(p)) for p in paths if p}
 
 
 def resolve_qm_token(

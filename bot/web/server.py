@@ -381,11 +381,14 @@ def create_app(token=""):
         return web.json_response(await api.snapshot(request.path, request.query))
 
     async def backup_download(request):
-        data, filename = await api.build_gzip_backup()
+        data, filename, warnings = await ops.build_gzip_backup_with_warnings()
+        headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+        if warnings:
+            headers["X-Backup-Warnings"] = str(len(warnings))
         return web.Response(
             body=data,
             content_type="application/gzip",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers=headers,
         )
 
     async def stream(request):

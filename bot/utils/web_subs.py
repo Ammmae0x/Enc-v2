@@ -56,16 +56,25 @@ def inject(cmd, meta):
     index = max(i for i, t in enumerate(tokens) if t == "-i") + 2
     count = tokens.count("-i")
     tokens[index:index] = ["-i", path]
-    mapping = [] if "-map" in tokens else ["-map", "0"]
-    if disabled:
-        mapping.extend(["-map", "-0:s?"])
-    mapping.extend(["-map", f"{count}:s:0"])
     output = len(tokens) - 1
     while output >= 0 and tokens[output] in ("-y", "-n", "-nostdin", "-hide_banner"):
         output -= 1
     if output < index + 2:
         raise ValueError("Missing subtitle output")
-    if tokens[output].lower().endswith((".mp4", ".mov", ".m4v")):
+    is_mp4 = tokens[output].lower().endswith((".mp4", ".mov", ".m4v"))
+    has_map = any(t == "-map" or t.startswith("-map=") for t in tokens)
+    has_map_all = any(
+        (tokens[i] == "-map" and i + 1 < len(tokens) and tokens[i + 1].rstrip("?") == "0")
+        or (tokens[i].startswith("-map=") and tokens[i].split("=", 1)[1].rstrip("?") == "0")
+        for i in range(len(tokens))
+    )
+    mapping = [] if has_map else ["-map", "0"]
+    if disabled:
+        mapping.extend(["-map", "-0:s?"])
+    if is_mp4 and (not has_map or has_map_all):
+        mapping.extend(["-map", "-0:t?", "-map", "-0:d?"])
+    mapping.extend(["-map", f"{count}:s:0"])
+    if is_mp4:
         mapping.extend(["-c:s", "mov_text"])
     tokens[output:output] = mapping
     return (shlex.join(tokens) if isinstance(cmd, str) else tokens), None

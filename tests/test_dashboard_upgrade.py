@@ -838,3 +838,266 @@ def test_compare_frames_mobile_contract():
         "padding:12px 14px",
     ):
         assert css_needle in app_css, f"Missing {css_needle!r} in bot/web/app.css"
+
+
+async def test_mkv_with_font_to_mp4_web_subs_and_video_intel(queued, tmp_path, monkeypatch):
+    import json
+    import shutil
+
+    from bot.utils import video_intel
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg/ffprobe not available")
+
+    monkeypatch.chdir(tmp_path)
+    font_file = tmp_path / "dummy.ttf"
+    font_file.write_bytes(b"\x00\x01\x00\x00" + b"FONT" * 64)
+    src_mkv = tmp_path / "with_font.mkv"
+
+    # Build a real MKV containing video, audio, and an attached .ttf font stream
+    mk = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-v", "error", "-y",
+        "-f", "lavfi", "-i", "color=c=blue:s=320x240:d=1",
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+        "-t", "1",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-c:a", "aac",
+        "-metadata:s:a:0", "language=eng",
+        "-attach", str(font_file),
+        "-metadata:s:t", "mimetype=application/x-truetype-font",
+        str(src_mkv),
+    )
+    assert await mk.wait() == 0
+
+    await intake.attach_subtitle(
+        {"job_id": queued["id"], "mode": "softsub"},
+        ".srt",
+        b"1\n00:00:00,000 --> 00:00:00,800\nHello MP4\n",
+    )
+    meta = _bot.queue_meta[JOB]
+
+    # Part A: web_subs.inject with NO -map targeting MP4 excludes 0:t and 0:d
+    out_mp4 = tmp_path / "out_websub.mp4"
+    cmd_no_map, _ = await asyncio.to_thread(
+        web_subs.inject,
+        ["ffmpeg", "-v", "error", "-y", "-i", str(src_mkv), "-c:v", "libx264", "-c:a", "aac", str(out_mp4)],
+        meta,
+    )
+    assert cmd_no_map[cmd_no_map.index("-map") : cmd_no_map.index("-map") + 6] == [
+        "-map", "0", "-map", "-0:t?", "-map", "-0:d?"
+    ]
+    p_a = await asyncio.create_subprocess_exec(*cmd_no_map)
+    assert await p_a.wait() == 0
+
+    # Probe resulting MP4: video + audio + mov_text subtitle, NO attachment/data
+    pr = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "error", "-print_format", "json", "-show_streams", str(out_mp4),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    pr_out, _ = await pr.communicate()
+    assert pr.returncode == 0
+    streams = json.loads(pr_out.decode())["streams"]
+    ctypes = {s["codec_type"] for s in streams}
+    assert {"video", "audio", "subtitle"}.issubset(ctypes)
+    assert "attachment" not in ctypes and "data" not in ctypes
+    assert any(s["codec_type"] == "subtitle" and s["codec_name"] == "mov_text" for s in streams)
+
+    # Part B: web_subs.inject with explicit -map 0 targeting MP4 excludes 0:t and 0:d
+    out_map0 = tmp_path / "out_map0.mp4"
+    cmd_map0, _ = await asyncio.to_thread(
+        web_subs.inject,
+        ["ffmpeg", "-v", "error", "-y", "-i", str(src_mkv), "-map", "0", "-c:v", "libx264", "-c:a", "aac", str(out_map0)],
+        meta,
+    )
+    assert "-0:t?" in cmd_map0 and "-0:d?" in cmd_map0
+    p_b = await asyncio.create_subprocess_exec(*cmd_map0)
+    assert await p_b.wait() == 0
+
+    # Part C: MKV output does not strip attachments
+    cmd_mkv, _ = await asyncio.to_thread(
+        web_subs.inject,
+        ["ffmpeg", "-i", str(src_mkv), str(tmp_path / "out.mkv")],
+        meta,
+    )
+    assert "-0:t?" not in cmd_mkv and "-0:d?" not in cmd_mkv
+
+    # Part D: video_intel.tracks with spec == "0" and ext in MP4 excludes 0:t and 0:d
+    out_intel = tmp_path / "out_intel.mp4"
+    profile = {
+        "audio_streams": [{"index": 1, "codec_name": "aac", "tags": {"language": "eng"}}],
+        "subtitle_streams": [],
+    }
+    intel_args = video_intel.tracks(
+        ["ffmpeg", "-v", "error", "-y", "-i", str(src_mkv), "-map", "0", "-c:v", "libx264", "-c:a", "aac"],
+        profile,
+        {"audio_lang_filter": "eng", "subtitle_hygiene": True, "subtitle_lang_filter": ""},
+        ".mp4",
+    )
+    assert "-0:t?" in intel_args and "-0:d?" in intel_args
+    p_d = await asyncio.create_subprocess_exec(*intel_args, str(out_intel))
+    assert await p_d.wait() == 0
+    pr_d = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "error", "-print_format", "json", "-show_streams", str(out_intel),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    pr_d_out, _ = await pr_d.communicate()
+    d_types = {s["codec_type"] for s in json.loads(pr_d_out.decode())["streams"]}
+    assert {"video", "audio"}.issubset(d_types)
+    assert "attachment" not in d_types and "data" not in d_types
+
+
+async def test_compare_cache_invalidates_on_file_replace_and_preserves_saved(
+    client, tmp_path, monkeypatch
+):
+    from PIL import Image
+
+    src = tmp_path / "src.mp4"
+    out = tmp_path / "out.mp4"
+    src.write_bytes(b"source-v1")
+    out.write_bytes(b"output-v1")
+
+    expected_cc = "no-store, no-cache, must-revalidate, max-age=0"
+    monkeypatch.setattr(media, "comparison", None)
+    monkeypatch.setattr(media, "last_pair", None)
+    monkeypatch.setattr(media, "upload_pipeline", NS(active_context=None))
+    monkeypatch.setattr(media.job_control, "active", None)
+
+    red = Image.new("RGB", (20, 20), "red")
+    blue = Image.new("RGB", (20, 20), "blue")
+    await media.save_midpoint(str(src), str(out), 10.0, [red, blue])
+    media.remember_pair(NS(dl=str(src), out=str(out), input_duration=10.0))
+
+    # Same file fingerprints -> hits saved report frames with no-cache headers
+    calls = []
+
+    async def fake_frame(path, sec):
+        calls.append((path, sec))
+        return f"frame:{path}:{len(calls)}".encode()
+
+    monkeypatch.setattr(media, "frame", fake_frame)
+    r1 = await client.get("/api/encode/compare")
+    assert r1.status == 200
+    assert r1.headers["Cache-Control"] == expected_cc
+    assert r1.headers["Pragma"] == "no-cache"
+    initial = await r1.json()
+    assert calls == []
+
+    # Replace files at exact same paths and duration -> must invalidate cache
+    src.write_bytes(b"source-v2-different-size")
+    out.write_bytes(b"output-v2-different-size")
+    r2 = await client.get("/api/encode/compare")
+    assert r2.status == 200
+    assert r2.headers["Cache-Control"] == expected_cc
+    second = await r2.json()
+    assert second != initial
+    assert len(calls) == 2
+
+    # Same active job while output grows on disk -> must re-extract fresh frames
+    job = NS(dl=str(src), out=str(out), input_duration=10.0)
+    monkeypatch.setattr(media.job_control, "active", NS(stage="encode", job=job))
+    r3 = await client.get("/api/encode/compare")
+    assert r3.status == 200
+    third = await r3.json()
+    assert third == second  # unchanged file fingerprints -> cache hit
+    assert len(calls) == 2
+
+    out.write_bytes(b"output-v3-grown-further-on-disk")
+    r4 = await client.get("/api/encode/compare")
+    assert r4.status == 200
+    fourth = await r4.json()
+    assert fourth != third
+    assert len(calls) == 4
+
+    # Even after temp files are deleted, ?saved=1 still returns the last saved comparison
+    src.unlink()
+    out.unlink()
+    r_saved = await client.get("/api/encode/compare?saved=1")
+    assert r_saved.status == 200
+    assert r_saved.headers["Cache-Control"] == expected_cc
+    assert await r_saved.json() == fourth
+
+
+async def test_backup_export_warns_on_omitted_subtitles_and_preview(
+    client, tmp_path, monkeypatch
+):
+    import gzip
+    import json
+
+    from bot.utils import backup_utils, db_utils, web_subs
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(backup_utils, "AUTORULES_FILE", str(tmp_path / "ar.json"))
+
+    sub1 = f"{web_subs.ROOT}/{'1' * 32}.srt"
+    sub2 = f"{web_subs.ROOT}/{'2' * 32}.srt"
+    sub_big = f"{web_subs.ROOT}/{'3' * 32}.srt"
+    sub_missing = f"{web_subs.ROOT}/{'4' * 32}.srt"
+
+    web_subs.store(sub1, b"a" * (3 << 20))
+    web_subs.store(sub2, b"b" * (3 << 20))
+    web_subs.store(sub_big, b"c" * ((5 << 20) + 1))
+
+    q = {
+        (1, 1): ["ep1.mkv", (1, None), ("", "", ("tg", "None"), None, (True, None))],
+        (1, 2): ["ep2.mkv", (1, None), ("", "", ("tg", "None"), None, (True, None))],
+        (1, 3): ["ep3.mkv", (1, None), ("", "", ("tg", "None"), None, (True, None))],
+        (1, 4): ["ep4.mkv", (1, None), ("", "", ("tg", "None"), None, (True, None))],
+    }
+    qm = {
+        (1, 1): {"web_subtitle": sub1, "subtitle_mode": "softsub"},
+        (1, 2): {"web_subtitle": sub2, "subtitle_mode": "softsub"},
+        (1, 3): {"web_subtitle": sub_big, "subtitle_mode": "softsub"},
+        (1, 4): {"web_subtitle": sub_missing, "subtitle_mode": "softsub"},
+    }
+    monkeypatch.setattr(_bot, "queue", q)
+    monkeypatch.setattr(_bot, "queue_meta", qm)
+
+    payload = await asyncio.to_thread(
+        backup_utils.build_backup_payload,
+        queue=q,
+        queue_meta=qm,
+        presets_path=str(tmp_path / "presets.json"),
+        autorules_path=str(tmp_path / "ar.json"),
+        settings_dict={},
+    )
+    assert sub1 in payload["web_subtitles"]
+    assert sub2 not in payload["web_subtitles"]
+    assert sub_big not in payload["web_subtitles"]
+    assert sub_missing not in payload["web_subtitles"]
+
+    ew = payload["export_warnings"]
+    assert len(ew) == 3
+    assert any(sub2 in w and "aggregate 5 MiB limit exceeded" in w for w in ew)
+    assert any(sub_big in w and "single-file 5 MiB limit exceeded" in w for w in ew)
+    assert any(sub_missing in w and "file missing" in w for w in ew)
+
+    # Caption surfaces export warnings (HTML-escaped)
+    cap = backup_utils.format_backup_export_caption(payload)
+    assert "Export warnings (3):" in cap
+
+    # Validation accepts optional export_warnings and rejects malformed values
+    ok, err, bundle = backup_utils.validate_backup_payload(payload)
+    assert ok and err is None and bundle["export_warnings"] == ew
+    bad = dict(payload, export_warnings="not-a-list")
+    assert backup_utils.validate_backup_payload(bad)[0] is False
+
+    # Backward compatibility: payload without export_warnings still validates
+    legacy = {k: v for k, v in payload.items() if k != "export_warnings"}
+    ok_legacy, _, bundle_legacy = backup_utils.validate_backup_payload(legacy)
+    assert ok_legacy and bundle_legacy["export_warnings"] == []
+
+    # Dry-run restore preview surfaces omitted/unembedded subtitle warnings
+    monkeypatch.setattr(_bot, "queue", {})
+    monkeypatch.setattr(_bot, "queue_meta", {})
+    preview = await backup_utils.preview_portable_backup(bundle, mode="merge")
+    assert "warnings" in preview
+    assert any(sub2 in w for w in preview["warnings"])
+    assert any(sub_missing in w and "not embedded" in w for w in preview["warnings"])
+
+    # /api/backup/download returns X-Backup-Warnings header and embeds export_warnings
+    monkeypatch.setattr(db_utils, "export_portable_backup", AsyncMock(return_value=payload))
+    res = await client.get("/api/backup/download")
+    assert res.status == 200
+    assert res.headers.get("X-Backup-Warnings") == "3"
+    dl_payload = json.loads(gzip.decompress(await res.read()).decode("utf-8"))
+    assert dl_payload["export_warnings"] == ew

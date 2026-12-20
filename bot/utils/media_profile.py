@@ -311,7 +311,7 @@ async def probe_media_profile(
 
     _enshell = getattr(_os_utils, "enshell", None)
     _probe_tag = 0 if getattr(_enshell, "__module__", None) == _os_utils.__name__ else id(_enshell)
-    key = _cache_key(raw_path, _probe_tag) if (use_cache and not is_url) else None
+    key = await file_io(_cache_key, raw_path, _probe_tag) if (use_cache and not is_url) else None
     if key is not None and key in _PROFILE_CACHE:
         _PROFILE_CACHE.move_to_end(key)
         return _PROFILE_CACHE[key]

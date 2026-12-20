@@ -1136,8 +1136,14 @@
     return req("/api/backup/restore", form);
    };
    const { preview } = await send(true);
-   const body = Object.entries(preview).map(([key, row]) =>
-    titleCase(key) + " · " + row.added + " new, " + row.replaced + " replaced, " + row.skipped + " skipped, " + row.removed + " removed").join("\n");
+   const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+   const counts = Object.entries(preview)
+    .filter(([key]) => key !== "warnings")
+    .map(([key, row]) => titleCase(key) + " · " + row.added + " new, " + row.replaced + " replaced, " + row.skipped + " skipped, " + row.removed + " removed")
+    .join("\n");
+   const body = warnings.length
+    ? counts + "\n\nWarnings:\n" + warnings.map((w) => "• " + w).join("\n")
+    : counts;
    if (await confirmDialog({ title: "Restore preview · " + selected, body, confirmText: "Confirm Restore", danger: true })) {
     const { summary } = await send(false);
     const count = summary.warnings?.length || 0;
@@ -1764,7 +1770,13 @@
   const url = URL.createObjectURL(await res.blob()), a = document.createElement("a");
   a.href = url; a.download = fname; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast(`Downloaded ${fname}`, "ok");
+  const warnCount = Number(res.headers.get("X-Backup-Warnings") || 0);
+  toast(
+   warnCount > 0
+    ? `Downloaded ${fname} (${warnCount} warning${warnCount === 1 ? "" : "s"})`
+    : `Downloaded ${fname}`,
+   warnCount > 0 ? "warn" : "ok"
+  );
   await refresh();
  }
  function renderOps(d) {

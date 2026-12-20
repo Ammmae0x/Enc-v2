@@ -41,6 +41,13 @@ async def send_backup(owner, client=None):
         raise RuntimeError("Backup already running")
     async with _backup_lock, asyncio.timeout(180):
         payload = await export_portable_backup()
+        export_warnings = list(payload.get("export_warnings") or [])
+        if export_warnings:
+            LOGS.warning(
+                "[backup] Scheduled/DM backup generated with %d warning(s): %s",
+                len(export_warnings),
+                "; ".join(export_warnings[:3]),
+            )
         data = await asyncio.to_thread(_compress, payload)
         stamp = datetime.now(UTC)
         caption = (

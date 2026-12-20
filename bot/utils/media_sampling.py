@@ -154,10 +154,13 @@ async def frame(src, t, path, width=320):
         1,
         path,
     )
-    from PIL import Image
+    def _load_rgb():
+        from PIL import Image
 
-    with Image.open(path) as im:
-        return im.convert("RGB")
+        with Image.open(path) as im:
+            return im.convert("RGB")
+
+    return await file_io(_load_rgb)
 
 
 async def sample(cmd, out, dest, start, length):

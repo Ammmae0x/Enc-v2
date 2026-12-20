@@ -25,6 +25,7 @@ async def qexport_cmd(event, args, client=None):
     import uuid as _uuid
     from datetime import datetime as _dt
 
+    from bot import LOGS
     from bot.utils.backup_utils import format_backup_export_caption, write_backup_file
     from bot.utils.db_utils import export_portable_backup
     from bot.utils.tg_gate import normalize_parse_mode
@@ -52,8 +53,15 @@ async def qexport_cmd(event, args, client=None):
     chat_id = facade.extract_chat_id(event)
     work_dir = facade.os.path.join("temp", f"qexport_{_uuid.uuid4().hex[:8]}")
     try:
-        facade.os.makedirs(work_dir, exist_ok=True)
+        await facade.asyncio.to_thread(facade.os.makedirs, work_dir, exist_ok=True)
         payload = await export_portable_backup()
+        export_warnings = list(payload.get("export_warnings") or [])
+        if export_warnings:
+            LOGS.warning(
+                "[backup] /qexport generated with %d warning(s): %s",
+                len(export_warnings),
+                "; ".join(export_warnings[:3]),
+            )
         stamp = _dt.now(tz=UTC).strftime("%Y%m%d_%H%M%S")
         out_path = facade.os.path.join(work_dir, f"enc_backup_{stamp}.json")
         await facade.asyncio.to_thread(write_backup_file, out_path, payload=payload)
@@ -132,7 +140,7 @@ async def qimport_cmd(event, args, client=None):
 
     tokens = [t.strip().lower() for t in str(args or "").split() if t.strip()]
     if tokens and tokens[0] in ("list", "backups") and len(tokens) == 1:
-        snaps = list_pre_clear_backups()
+        snaps = await facade.asyncio.to_thread(list_pre_clear_backups)
         if not snaps:
             return await facade.reply_message(
                 event,
@@ -157,7 +165,10 @@ async def qimport_cmd(event, args, client=None):
             except (ValueError, OSError, EOFError):
                 q_cnt_str = "unreadable"
             try:
-                mt = _dt.fromtimestamp(facade.os.path.getmtime(sp), tz=UTC).strftime(
+                mt = _dt.fromtimestamp(
+                    await facade.asyncio.to_thread(facade.os.path.getmtime, sp),
+                    tz=UTC,
+                ).strftime(
                     "%Y-%m-%d %H:%M UTC"
                 )
             except OSError:
@@ -272,7 +283,7 @@ async def qimport_cmd(event, args, client=None):
                     quote=True,
                     parse_mode="html",
                 )
-            facade.os.makedirs(work_dir, exist_ok=True)
+            await facade.asyncio.to_thread(facade.os.makedirs, work_dir, exist_ok=True)
             dl_target = facade.os.path.join(work_dir, "import_backup.json")
             if pyro_rep is not None and hasattr(cli, "download_media"):
                 curr_dl_try = 1
@@ -297,7 +308,9 @@ async def qimport_cmd(event, args, client=None):
                 saved_p = await rep_ev.download_media(file=dl_target)
             else:
                 saved_p = None
-            if not saved_p or not facade.os.path.isfile(str(saved_p)):
+            if not saved_p or not await facade.asyncio.to_thread(
+                facade.os.path.isfile, str(saved_p)
+            ):
                 return await facade.reply_message(
                     event,
                     "<b>⚠️ Failed to download replied backup document.</b>",

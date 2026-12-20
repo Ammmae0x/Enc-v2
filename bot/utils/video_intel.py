@@ -122,6 +122,8 @@ def tracks(args, p, s, ext, *, audio_selected=False):
         return args
     maps = [args[i + 1].rstrip("?") for i, x in enumerate(args) if x == "-map"]
     known = {"0", "0:a", "0:v", "0:s", "0:t", "0:d", "0:v:0"}
+    if ext in MP4:
+        known.update(("-0:t", "-0:d"))
     if audio_selected:
         known.add("-0:a")
         known.update(f"0:{st['index']}" for st in p["audio_streams"])
@@ -132,12 +134,17 @@ def tracks(args, p, s, ext, *, audio_selected=False):
         i = args.index("-map")
         del args[i : i + 2]
     maps = maps or ["0:v:0", "0:a"]
+    has_map_all = "0" in maps
     for spec in maps:
         if spec == "0":
             args += ["-map", "0"]
             for flag, kind in ((audio, "a"), (subs, "s")):
                 if flag:
                     args += ["-map", f"-0:{kind}?"]
+            if ext in MP4:
+                args += ["-map", "-0:t?", "-map", "-0:d?"]
+        elif ext in MP4 and has_map_all and spec in ("-0:t", "-0:d"):
+            continue
         elif not ((audio and spec == "0:a") or (subs and spec == "0:s")):
             args += ["-map", spec + "?"]
     if audio:

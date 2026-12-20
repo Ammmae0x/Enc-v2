@@ -530,7 +530,7 @@ async def ops_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
     raise web.HTTPNotFound()
 
 
-async def build_gzip_backup() -> tuple[bytes, str]:
+async def build_gzip_backup_with_warnings() -> tuple[bytes, str, list[str]]:
     global _last_backup_at
     if maintenance._backup_lock.locked():
         raise APIError("Backup generation already in progress", 409)
@@ -544,7 +544,23 @@ async def build_gzip_backup() -> tuple[bytes, str]:
         compressed = await asyncio.to_thread(_pack, payload)
         stamp = datetime.now(UTC)
         _last_backup_at = stamp.isoformat()
-        return compressed, f"enc-v2-backup-{stamp:%Y%m%d-%H%M%S}.json.gz"
+        filename = f"enc-v2-backup-{stamp:%Y%m%d-%H%M%S}.json.gz"
+        warnings = list(payload.get("export_warnings") or [])
+        if warnings:
+            from bot import LOGS
+
+            LOGS.warning(
+                "[backup] Exported %s with %d warning(s): %s",
+                filename,
+                len(warnings),
+                "; ".join(warnings[:3]),
+            )
+        return compressed, filename, warnings
+
+
+async def build_gzip_backup() -> tuple[bytes, str]:
+    compressed, filename, _ = await build_gzip_backup_with_warnings()
+    return compressed, filename
 
 
 _MAX_BACKUP = 8 << 20

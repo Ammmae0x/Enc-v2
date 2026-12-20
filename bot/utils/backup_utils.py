@@ -352,23 +352,52 @@ _SUB_FILE_LIMIT = 5 << 20
 _SUB_TOTAL_LIMIT = 5 << 20
 
 
-def _export_subtitles(items):
+def _export_subtitles(items, warnings: list[str] | None = None):
     embedded = {}
     remaining = _SUB_TOTAL_LIMIT
+
+    def _warn(qid, path, reason):
+        msg = f"Job {qid!r}: subtitle {path!r} omitted ({reason})."
+        if warnings is not None:
+            warnings.append(msg)
+        LOGS.warning("[backup] %s", msg)
+
     for item in items:
-        path = item["meta"].get("web_subtitle")
-        if not isinstance(path, str) or path in embedded or not remaining:
+        meta = item.get("meta") or {}
+        if "web_subtitle" not in meta:
+            continue
+        qid = item.get("queue_id")
+        path = meta.get("web_subtitle")
+        if not isinstance(path, str):
+            _warn(qid, path, "invalid subtitle path reference")
+            continue
+        if path in embedded:
+            continue
+        if not remaining:
+            _warn(qid, path, "aggregate 5 MiB limit exceeded")
             continue
         try:
             source = Path(web_subs.checked(path))
             if not source.is_file():
+                _warn(qid, path, "file missing")
                 continue
             limit = min(remaining, _SUB_FILE_LIMIT)
             with source.open("rb") as handle:
+                file_size = os.fstat(handle.fileno()).st_size
                 data = handle.read(limit + 1)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            _warn(qid, path, f"unreadable or unsafe file: {exc}")
             continue
-        if 0 < len(data) <= limit:
+        if not data:
+            _warn(qid, path, "file empty")
+        elif len(data) > limit:
+            reason = (
+                "single-file 5 MiB limit exceeded"
+                if file_size > _SUB_FILE_LIMIT
+                else "aggregate 5 MiB limit exceeded"
+            )
+            _warn(qid, path, reason)
+        else:
             embedded[path] = base64.b64encode(data).decode("ascii")
             remaining -= len(data)
     return embedded
@@ -490,14 +519,16 @@ def build_backup_payload(
         )
 
     now_ts = time.time()
-    return {
+    export_warnings: list[str] = []
+    web_subtitles = _export_subtitles(qm_items, warnings=export_warnings)
+    payload = {
         "schema": BACKUP_SCHEMA_NAME,
         "version": BACKUP_SCHEMA_VERSION,
         "exported_at": datetime.fromtimestamp(now_ts, tz=UTC).isoformat(),
         "exported_ts": round(now_ts, 3),
         "queue": q_items,
         "queue_meta": qm_items,
-        "web_subtitles": _export_subtitles(qm_items),
+        "web_subtitles": web_subtitles,
         "batch_queue": bq_items,
         "failed_jobs": _sanitize_failed_jobs(list(fj_src)),
         "quarantine": _json_safe(dict(_bot.quarantine or {})),
@@ -505,6 +536,9 @@ def build_backup_payload(
         "autorules": _load_autorules_raw(path=autorules_path),
         "settings": _json_safe(settings_snap),
     }
+    if export_warnings:
+        payload["export_warnings"] = export_warnings
+    return payload
 
 
 def serialize_backup_json(payload: dict[str, Any]) -> str:
@@ -745,12 +779,21 @@ def validate_backup_payload(
             return False, "'settings' must be an object.", None
         norm_settings = copy.deepcopy(raw_set)
 
+    # 7. Validate optional export_warnings metadata
+    raw_ew = raw.get("export_warnings")
+    norm_export_warnings: list[str] = []
+    if raw_ew is not None:
+        if not isinstance(raw_ew, list) or not all(isinstance(w, str) for w in raw_ew):
+            return False, "'export_warnings' must be a list of strings.", None
+        norm_export_warnings = [w for w in raw_ew if w.strip()]
+
     return True, None, _ValidatedBackup({
         "_validated": True,
         "version": ver,
         "queue": norm_queue,
         "queue_meta": meta_by_qid,
         "web_subtitles": subtitles,
+        "export_warnings": norm_export_warnings,
         "batch_queue": norm_batches,
         "quarantine": raw.get("quarantine"),
         "failed_jobs": norm_failed if raw_fj is not None else None,
@@ -1085,6 +1128,7 @@ async def restore_backup_payload(
                 _preview_diff, bundle, eff_mode, prev_queue, prev_bqueue,
                 set(queue), set(bqueue), protected_all if eff_mode == "replace" else set(),
                 queue_added, batches_restored, presets_path, autorules_path,
+                subtitle_jobs,
             )
         sync_active_queue_uids()
         bump_queue_version()
@@ -1314,12 +1358,23 @@ def format_backup_export_caption(payload: dict[str, Any]) -> str:
     ar_cnt = len(payload.get("autorules") or [])
     set_cnt = len(payload.get("settings") or {})
     ver = int(payload.get("version") or BACKUP_SCHEMA_VERSION)
+    warnings = list(payload.get("export_warnings") or [])
+    warn_block = ""
+    if warnings:
+        shown = "".join(f"\n⚠️ {html_escape(str(w)[:140])}" for w in warnings[:3])
+        extra = (
+            f"\n<i>…and {len(warnings) - 3} more warning(s) in export_warnings.</i>"
+            if len(warnings) > 3
+            else ""
+        )
+        warn_block = f"\n<b>Export warnings ({len(warnings)}):</b>{shown}{extra}"
     return (
         f"<b>📦 Portable Queue &amp; Config Backup</b> (<code>v{ver}</code>)\n"
         f"• <b>Queue:</b> <code>{q_cnt}</code> | <b>Failed:</b> <code>{fj_cnt}</code>\n"
         f"• <b>Custom Presets:</b> <code>{pre_cnt}</code> | <b>Auto-Rules:</b> <code>{ar_cnt}</code> | "
         f"<b>Settings:</b> <code>{set_cnt}</code>\n"
         f"<i>Reply to this file with <code>/qimport merge</code> or <code>/qimport replace</code> to restore.</i>"
+        f"{warn_block}"
     )
 
 
@@ -1406,8 +1461,34 @@ async def change_config_locked(section, operation, *args, **kwargs):
         raise
 
 
+def _collect_subtitle_preview_warnings(subtitle_jobs, embedded, export_warnings):
+    warnings = list(export_warnings or [])
+    seen = set(warnings)
+    for qid, meta in (subtitle_jobs or {}).items():
+        path = meta.get("web_subtitle")
+        try:
+            if not isinstance(path, str) or meta.get("subtitle_mode") not in ("softsub", "hardsub"):
+                raise ValueError("invalid subtitle reference or mode")
+            target = Path(web_subs.checked(path))
+            if path not in embedded and not target.is_file():
+                msg = (
+                    f"Job {qid!r}: uploaded subtitle {path!r} is not embedded "
+                    "in backup and missing on disk."
+                )
+                if msg not in seen:
+                    warnings.append(msg)
+                    seen.add(msg)
+        except ValueError:
+            msg = f"Job {qid!r}: missing or unsafe uploaded subtitle reference ({path!r})."
+            if msg not in seen:
+                warnings.append(msg)
+                seen.add(msg)
+    return warnings
+
+
 def _preview_diff(bundle, mode, queue, batches, final_queue, final_batches, protected,
-                  num_queue, num_batches, presets_path, autorules_path):
+                  num_queue, num_batches, presets_path, autorules_path,
+                  subtitle_jobs=None):
     from bot.utils import autorule_utils, preset_utils
     from bot.workers.handlers import settings
 
@@ -1435,7 +1516,7 @@ def _preview_diff(bundle, mode, queue, batches, final_queue, final_batches, prot
     valid = [_autorule_semantic_key(r) for item in rules if (r := autorule_utils._normalize_loaded_rule(item))]
     wanted = bundle.get("settings") or {}
     known = wanted.keys() & settings.ALLOWLISTED_SETTING_KEYS
-    return {
+    preview = {
         "queue": jobs("queue", queue, final_queue, num_queue),
         "batches": jobs("batch_queue", batches, final_batches, num_batches),
         "presets": counts(len(incoming), len(names), len(names & custom.keys()),
@@ -1445,6 +1526,14 @@ def _preview_diff(bundle, mode, queue, batches, final_queue, final_batches, prot
                             len(existing - set(valid)) if replace and bundle.get("autorules") is not None else 0),
         "settings": counts(len(wanted), len(known), len(known)),
     }
+    warnings = _collect_subtitle_preview_warnings(
+        subtitle_jobs,
+        bundle.get("web_subtitles") or {},
+        bundle.get("export_warnings") or [],
+    )
+    if warnings:
+        preview["warnings"] = warnings
+    return preview
 
 
 async def preview_portable_backup(bundle, *, mode="merge"):

@@ -29,6 +29,10 @@ thumbs = OrderedDict()
 frame_lock = asyncio.Lock()
 PREVIEW_TTL = 2.0
 PREVIEW_FRESH_MIN_INTERVAL = 1.0
+NO_CACHE_HEADERS = {
+    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+    "Pragma": "no-cache",
+}
 preview_cache = None
 comparison = None
 last_pair = None
@@ -268,8 +272,7 @@ async def preview(request):
             body=cached_data,
             content_type="image/jpeg",
             headers={
-                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-                "Pragma": "no-cache",
+                **NO_CACHE_HEADERS,
                 "X-Frame-Seconds": str(cached_key[2]),
             },
         )
@@ -290,6 +293,23 @@ def _report_frames(images):
     return result
 
 
+def _file_fingerprint(path):
+    if not path:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+async def _pair_fingerprint(src, out):
+    return (
+        await asyncio.to_thread(_file_fingerprint, src),
+        await asyncio.to_thread(_file_fingerprint, out),
+    )
+
+
 async def save_midpoint(src, out, duration, images):
     """Retain the latest quality report's original frames after temporary files expire."""
     global comparison
@@ -298,14 +318,21 @@ async def save_midpoint(src, out, duration, images):
     except (ValueError, OSError):
         return
     if frames:
-        comparison = ((src, out, float(duration or 0), "report"), frames)
+        fp = await _pair_fingerprint(src, out)
+        comparison = ((src, out, float(duration or 0), fp, "report"), frames)
 
 
-def remember_pair(ctx):
+def remember_pair(ctx, *, fp=None):
     global last_pair
     paths = (ctx.dl, ctx.out, float(ctx.input_duration or 0))
-    last_pair = (*paths, time.monotonic())
-    if comparison and comparison[0] == (*paths, "report"):
+    last_pair = (*paths, fp, time.monotonic())
+    if (
+        comparison
+        and len(comparison[0]) == 5
+        and comparison[0][:3] == paths
+        and comparison[0][4] == "report"
+        and (fp is None or comparison[0][3] == fp)
+    ):
         last_pair = comparison[0]
 
 
@@ -315,7 +342,7 @@ async def compare(request):
         if request.query.get("saved") == "1":
             if not comparison:
                 raise web.HTTPNotFound()
-            return web.json_response(comparison[1])
+            return web.json_response(comparison[1], headers=NO_CACHE_HEADERS)
         active = job_control.active
         pair = last_pair
         uploading = upload_pipeline.active_context
@@ -331,10 +358,16 @@ async def compare(request):
             pair = (job.dl, job.out, float(job.input_duration or 0), id(job))
         if not pair:
             raise web.HTTPNotFound()
-        if comparison and comparison[0] in (pair, (*pair[:3], "report")):
-            return web.json_response(comparison[1])
+        src, out, duration, tag = pair[0], pair[1], float(pair[2] or 0), pair[-1]
+        fp = await _pair_fingerprint(src, out)
+        cache_key = (src, out, duration, fp, tag)
+        if comparison and comparison[0] in (
+            cache_key,
+            (src, out, duration, fp, "report"),
+        ):
+            return web.json_response(comparison[1], headers=NO_CACHE_HEADERS)
         images = {}
-        for label, path in zip(("before", "after"), pair[:2]):
-            images[label] = _image_url(await frame(path, pair[2] / 2))
-        comparison = (pair, images)
-        return web.json_response(images)
+        for label, path in zip(("before", "after"), (src, out)):
+            images[label] = _image_url(await frame(path, duration / 2))
+        comparison = (cache_key, images)
+        return web.json_response(images, headers=NO_CACHE_HEADERS)

@@ -508,9 +508,13 @@
   LIVE.els.framePos.textContent = LIVE.lastFrameSec != null ? `Frame @ ${fmtDur(LIVE.lastFrameSec)}` : "Frame @ —";
   LIVE.els.frameUpdated.textContent = LIVE.lastUpdatedAt ? `Updated ${fmtClockHMS(LIVE.lastUpdatedAt)}` : "Not updated yet";
  };
- const scheduleLiveTimer = () => {
-  clearLiveTimer();
-  if (!shouldAutoRefreshLive() || LIVE.inFlight) return;
+ const scheduleLiveTimer = (reset = false) => {
+  if (reset) clearLiveTimer();
+  if (!shouldAutoRefreshLive() || LIVE.inFlight) {
+   clearLiveTimer();
+   return;
+  }
+  if (LIVE.timer) return;
   LIVE.timer = setTimeout(() => {
    LIVE.timer = null;
    if (shouldAutoRefreshLive()) fetchLiveFrame(false);
@@ -607,7 +611,7 @@
      LIVE.pendingManual = false;
      fetchLiveFrame(true);
     } else {
-     scheduleLiveTimer();
+     scheduleLiveTimer(true);
     }
    }
   }
@@ -643,7 +647,7 @@
    clearLiveTimer();
    if (S.liveIntervalMs > 0 && shouldAutoRefreshLive()) {
     if (prev === 0) fetchLiveFrame(false);
-    else scheduleLiveTimer();
+    else scheduleLiveTimer(true);
    }
   });
   const compareBtn = btn("Compare frames", () => compareFrames(false), "btn sm");
@@ -824,7 +828,7 @@
    if (!LIVE.inFlight && LIVE.errorState !== "retrying" && LIVE.hasFrame) {
     setLiveBadge(LIVE.paused ? "Paused" : "Live", LIVE.paused ? "warn" : "ok");
    }
-   scheduleLiveTimer();
+   scheduleLiveTimer(false);
   }
  }
  function renderLive(ov) {

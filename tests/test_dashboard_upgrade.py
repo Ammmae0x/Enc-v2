@@ -772,3 +772,16 @@ def test_live_preview_frontend_contract():
 
     # Mobile bottom nav accommodates all 6 primary slots including Live Preview
     assert "repeat(6,minmax(0,1fr))" in app_css
+
+    # Timer-starvation regression: steady-state SSE/poll updates must preserve pending LIVE.timer
+    sched_src = app_js.split("const scheduleLiveTimer =", 1)[1].split("async function fetchLiveFrame", 1)[0]
+    assert "(reset = false)" in sched_src
+    assert "if (reset) clearLiveTimer();" in sched_src
+    assert "if (LIVE.timer) return;" in sched_src
+    update_live_src = app_js.split("function updateLive(ov)", 1)[1].split("function renderLive(", 1)[0]
+    steady_branch = update_live_src.split("} else {", 3)[-1]
+    assert "scheduleLiveTimer(false);" in steady_branch
+    assert "scheduleLiveTimer(true)" not in steady_branch
+    assert "clearLiveTimer()" not in steady_branch
+    assert "scheduleLiveTimer(true);" in app_js.split("async function fetchLiveFrame", 1)[1].split("function teardownLive", 1)[0]
+    assert "scheduleLiveTimer(true);" in app_js.split("function mountLive()", 1)[1].split("function updateLive", 1)[0]

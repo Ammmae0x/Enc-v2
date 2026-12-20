@@ -229,7 +229,10 @@ def build_loudnorm_filter(
         f"offset={off:.2f}:linear={lin}:print_format=summary"
     )
     if sample_rate and int(sample_rate) > 0:
-        expr = f"{expr},aresample={int(sample_rate)}"
+        # FFmpeg 5/6 can fail to negotiate the AAC layout when aresample
+        # follows loudnorm directly. Constrain only the rate, leaving channels free.
+        rate = int(sample_rate)
+        expr = f"{expr},aformat=sample_rates={rate},aresample={rate}"
     return expr
 
 

@@ -370,6 +370,55 @@ async def test_episode_sort_undo(monkeypatch, via_api):
     assert _bot.queue_meta[2] == META
 
 
+LOUDNORM_STATS = {
+    "input_i": -24,
+    "input_tp": -2,
+    "input_lra": 7,
+    "input_thresh": -34,
+    "target_offset": 0.5,
+    "target_i": -16,
+    "target_tp": -1.5,
+    "target_lra": 11,
+}
+
+
+@pytest.mark.parametrize("layout,channels", [("stereo", 2), ("3.0", 3), ("5.1", 6), ("7.1", 8)])
+def test_real_loudnorm_preserves_channels(tmp_path, layout, channels):
+    from bot.utils.audio_utils import build_loudnorm_filter
+
+    out = tmp_path / "audio.m4a"
+    subprocess.check_call(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=duration=1,aformat=channel_layouts={layout}",
+            "-af",
+            build_loudnorm_filter(LOUDNORM_STATS),
+            "-c:a",
+            "aac",
+            out,
+        ]
+    )
+    audio = json.loads(
+        subprocess.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_streams",
+                "-of",
+                "json",
+                out,
+            ]
+        )
+    )["streams"][0]
+    assert (audio["channels"], audio["sample_rate"]) == (channels, "48000")
+
+
 @pytest.mark.parametrize("mode", ["softsub", "hardsub"])
 def test_real_ladder_image_overlay(tmp_path, monkeypatch, mode):
     from PIL import Image
@@ -441,16 +490,7 @@ def test_real_ladder_image_overlay(tmp_path, monkeypatch, mode):
     )
     cmd, norm = apply_loudnorm_to_ffmpeg_cmd(
         cmd,
-        {
-            "input_i": -24,
-            "input_tp": -2,
-            "input_lra": 7,
-            "input_thresh": -34,
-            "target_offset": 0.5,
-            "target_i": -16,
-            "target_tp": -1.5,
-            "target_lra": 11,
-        },
+        LOUDNORM_STATS,
         audio_stream_indices=[1],
     )
     assert tone and restore and watermark and norm
@@ -461,6 +501,8 @@ def test_real_ladder_image_overlay(tmp_path, monkeypatch, mode):
     streams = json.loads(
         run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", out])
     )["streams"]
+    audio = next(st for st in streams if st["codec_type"] == "audio")
+    assert (audio["codec_name"], audio["channels"], audio["sample_rate"]) == ("aac", 1, "48000")
     assert next(st["height"] for st in streams if st["codec_type"] == "video") == 144
     assert sorted(st["codec_type"] for st in streams) == (
         ["audio", "subtitle", "video"] if mode == "softsub" else ["audio", "video"]

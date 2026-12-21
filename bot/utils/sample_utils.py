@@ -2022,7 +2022,9 @@ async def split_file_for_telegram_limit(
             continue
         p_meta = await probe_media_details(p)
         p_dur = float(p_meta.get("duration") or 0.0)
-        if p_dur <= 2.0:
+        # A short VBR segment can still contain several usable keyframes.
+        # Let the bounded split attempt decide whether a lossless cut exists.
+        if not math.isfinite(p_dur) or p_dur <= 0.0:
             final_parts.append(p)
             continue
         sub_dir = os.path.join(work_dir, f"sub_{uuid.uuid4().hex[:6]}")

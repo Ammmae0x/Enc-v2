@@ -873,16 +873,37 @@ async def encode_media(ctx: tc.TranscodeJob):
 
                 cmd, _ = await tc.asyncio.to_thread(inject, cmd, _qmeta_cur, ctx._src_meta)
             if isinstance(cmd, list):
-                ctx.decisions["strip_audio"] = "-an" in cmd
-                if not ctx.decisions.get("trim") and any(x in cmd for x in ("-ss", "-t", "-to")):
+                low_cmd = [str(x).strip().lower() for x in cmd]
+                ctx.decisions["strip_audio"] = "-an" in low_cmd
+                if not ctx.decisions.get("trim") and any(x in low_cmd for x in ("-ss", "-t", "-to")):
                     from bot.utils.media_profile import _parse_duration_any
 
-                    offset = _parse_duration_any(video_intel.option(cmd, "-ss"))
+                    in_ss = 0.0
+                    out_ss = 0.0
+                    out_t = 0.0
+                    out_to = 0.0
+                    saw_to = False
+                    seen_input = False
+                    for idx_c, tok_c in enumerate(low_cmd):
+                        if tok_c == "-i" and idx_c + 1 < len(cmd):
+                            seen_input = True
+                        elif tok_c == "-ss" and idx_c + 1 < len(cmd):
+                            val = _parse_duration_any(cmd[idx_c + 1])
+                            if seen_input:
+                                out_ss = val
+                            else:
+                                in_ss = val
+                        elif tok_c == "-t" and idx_c + 1 < len(cmd) and seen_input:
+                            out_t = _parse_duration_any(cmd[idx_c + 1])
+                        elif tok_c == "-to" and idx_c + 1 < len(cmd) and seen_input:
+                            saw_to = True
+                            out_to = _parse_duration_any(cmd[idx_c + 1])
+                    offset = in_ss + out_ss
                     ctx.decisions["source_offset"] = offset
                     ctx.input_duration = max(0, ctx.input_duration - offset)
-                    clipped = _parse_duration_any(video_intel.option(cmd, "-t"))
-                    if "-to" in cmd:
-                        clipped = max(0, _parse_duration_any(video_intel.option(cmd, "-to")) - offset)
+                    clipped = out_t
+                    if saw_to:
+                        clipped = max(0, out_to - out_ss)
                     if clipped:
                         ctx.input_duration = min(ctx.input_duration, clipped) if ctx.input_duration else clipped
             ctx.decisions["expected_duration"] = ctx.input_duration
@@ -1233,7 +1254,6 @@ async def encode_media(ctx: tc.TranscodeJob):
                         )
                 except Exception:
                     pass
-                await tc.asyncio.to_thread(tc.s_remove, ctx.out)
                 await tc.record_failure(
                     ctx.queue_id,
                     ctx.name,
@@ -1243,6 +1263,12 @@ async def encode_media(ctx: tc.TranscodeJob):
                 )
                 tc._record_quiet_job_outcome(ok=False)
                 await tc.retire_job(ctx)
+                if (
+                    ctx.out
+                    and not ctx.kept_original_path
+                    and (not ctx.dl or tc.os.path.abspath(ctx.out) != tc.os.path.abspath(ctx.dl))
+                ):
+                    await tc.asyncio.to_thread(tc.s_remove, ctx.out)
                 return
 
             if (ctx.policies["auto_quality_check"] or ctx.policies.get("quality_guard_enabled")) and not ctx.smart_remuxed:
@@ -1482,7 +1508,6 @@ async def encode_media(ctx: tc.TranscodeJob):
                 )
         except Exception:
             pass
-        await tc.asyncio.to_thread(tc.s_remove, ctx.out)
         await tc.record_failure(
             ctx.queue_id,
             ctx.name,
@@ -1492,6 +1517,12 @@ async def encode_media(ctx: tc.TranscodeJob):
         )
         tc._record_quiet_job_outcome(ok=False)
         await tc.retire_job(ctx)
+        if (
+            ctx.out
+            and not ctx.kept_original_path
+            and (not ctx.dl or tc.os.path.abspath(ctx.out) != tc.os.path.abspath(ctx.dl))
+        ):
+            await tc.asyncio.to_thread(tc.s_remove, ctx.out)
         return
 
     if ctx.mux_args is not None:

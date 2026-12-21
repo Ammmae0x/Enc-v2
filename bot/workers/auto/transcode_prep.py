@@ -311,7 +311,7 @@ def _ensure_nonblocking_ffmpeg_args(argv: list[str]) -> list[str]:
 def _quote_unquoted_shell_arg(value: str) -> str:
     from . import transcode as facade
 
-    s = str(value).replace("\x00", "").replace("\r", " ").replace("\n", " ")
+    s = str(value).replace("\x00", "")
     return (
         facade.shlex.quote(s)
         if facade.os.name != "nt"
@@ -322,12 +322,7 @@ def _quote_unquoted_shell_arg(value: str) -> str:
 def _format_shell_placeholder_value(value: str, quote_ctx: str) -> str:
     from . import transcode as facade
 
-    clean = (
-        str(value if value is not None else "")
-        .replace("\x00", "")
-        .replace("\r", " ")
-        .replace("\n", " ")
-    )
+    clean = str(value if value is not None else "").replace("\x00", "")
     if quote_ctx == "single":
         return clean.replace("'", "'\\''")
     if quote_ctx == "double":
@@ -738,9 +733,33 @@ def _extract_map_kept_stream_indices(
             continue
 
         saw_map = True
-        if spec.startswith("-"):
-            continue
         clean = spec.rstrip("?")
+        if clean.startswith("-"):
+            neg = clean[1:]
+            if neg == "0":
+                kept_a.clear()
+                kept_s.clear()
+            elif neg == "0:a":
+                kept_a.clear()
+            elif neg == "0:s":
+                kept_s.clear()
+            elif neg.startswith("0:a:") and neg[4:].isdigit():
+                rel = int(neg[4:])
+                if 0 <= rel < len(src_a):
+                    tgt = int(src_a[rel]["index"])
+                    kept_a = [x for x in kept_a if x != tgt]
+            elif neg.startswith("0:s:") and neg[4:].isdigit():
+                rel = int(neg[4:])
+                if 0 <= rel < len(src_s):
+                    tgt = int(src_s[rel]["index"])
+                    kept_s = [x for x in kept_s if x != tgt]
+            elif neg.startswith("0:") and neg[2:].isdigit():
+                abs_i = int(neg[2:])
+                if abs_i in a_by_abs:
+                    kept_a = [x for x in kept_a if x != abs_i]
+                elif abs_i in s_by_abs:
+                    kept_s = [x for x in kept_s if x != abs_i]
+            continue
         if clean == "0":
             kept_a.extend(int(s["index"]) for s in src_a)
             kept_s.extend(int(s["index"]) for s in src_s)

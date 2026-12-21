@@ -207,19 +207,23 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
                     per_stream_abps[s_idx] = parsed
             except (ValueError, IndexError):
                 pass
-        elif low in ("-c:a", "-acodec") and nxt.lower() == "copy":
+        elif low in ("-c:a", "-acodec", "-codec:a", "-c:a:0", "-codec:a:0", "-c", "-codec") and nxt.lower() == "copy":
             is_audio_copy = True
 
     total_bps = 0.0
     for out_i, src_i in enumerate(mapped_audio_indices):
         st = audio_streams[src_i] if src_i < len(audio_streams) and isinstance(audio_streams[src_i], dict) else {}
+        raw_ch = st.get("channels")
+        try:
+            ch = int(float(raw_ch)) if raw_ch not in (None, "", "N/A") and not isinstance(raw_ch, bool) else 2
+        except (TypeError, ValueError):
+            ch = 2
         if is_audio_copy:
             try:
                 st_bps = float(st.get("bit_rate") or 0)
             except (TypeError, ValueError):
                 st_bps = 0.0
             if st_bps <= 0:
-                ch = int(st.get("channels") or 2)
                 st_bps = 384_000.0 if ch >= 6 else 192_000.0
             total_bps += st_bps
         elif out_i in per_stream_abps:
@@ -227,18 +231,27 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
         elif global_abps > 0:
             total_bps += global_abps
         else:
-            ch = int(st.get("channels") or 2)
             total_bps += 192_000.0 if ch >= 6 else 128_000.0
 
     return int(round((total_bps * duration) / 8.0))
 
 
+def _extract_vcodec_token(args: list[str]) -> str:
+    low_args = [str(x).strip().lower() for x in args]
+    for i, tok in enumerate(low_args):
+        if tok in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") and i + 1 < len(low_args):
+            return low_args[i + 1]
+        if any(tok.startswith(p) for p in ("-c:v=", "-codec:v=", "-vcodec=", "-c:v:0=", "-codec:v:0=")):
+            return tok.split("=", 1)[1].strip()
+    return ""
+
+
 def _detect_crf_bounds(enc_args: list[str]) -> tuple[float, float, float, float]:
     """Return `(probe_crf_1, probe_crf_2, min_crf, max_crf)` tuned to the active video codec."""
-    joined = " ".join(str(x).lower() for x in enc_args)
-    if "svtav1" in joined or "libaom" in joined or "av1" in joined:
+    vcodec = _extract_vcodec_token(enc_args)
+    if "svtav1" in vcodec or "libaom" in vcodec or "av1" in vcodec:
         return 28.0, 38.0, 18.0, 52.0
-    if "nvenc" in joined or "vaapi" in joined or "qsv" in joined:
+    if "nvenc" in vcodec or "vaapi" in vcodec or "qsv" in vcodec:
         return 23.0, 30.0, 16.0, 42.0
     return 22.0, 28.0, 14.0, 38.0
 
@@ -289,7 +302,7 @@ async def _run_probe_slices(
             "-t",
             f"{dur_s:.3f}",
             "-map",
-            "0:v:0",
+            "0:V:0",
             "-an",
             "-sn",
             "-dn",
@@ -465,9 +478,9 @@ def replace_crf_in_command(cmd: Any, new_crf: float) -> Any:
         return cmd
     if isinstance(cmd, (list, tuple)):
         tokens = [str(t) for t in cmd]
-        joined_low = " ".join(tokens).lower()
-        supports_fractional = ("libx264" in joined_low or "libx265" in joined_low) and not any(
-            hw in joined_low for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
+        vcodec = _extract_vcodec_token(tokens)
+        supports_fractional = ("libx264" in vcodec or "libx265" in vcodec) and not any(
+            hw in vcodec for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
         )
         crf_f = float(new_crf)
         if supports_fractional and abs(crf_f - round(crf_f)) > 1e-6:

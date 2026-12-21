@@ -215,13 +215,16 @@ async def run_ffprobe_json(src: str, timeout: float = 30.0) -> dict[str, Any]:
     argv = ["ffprobe", "-hide_banner", "-loglevel", "error"]
     if is_http_url(src):
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+    src_arg = str(src)
+    if not is_http_url(src_arg) and src_arg.startswith("-"):
+        src_arg = f"./{src_arg}"
     argv.extend([
         "-show_format",
         "-show_streams",
         "-show_chapters",
         "-print_format",
         "json",
-        str(src),
+        src_arg,
     ])
     rc, stdout_txt, stderr_txt = await run_subprocess_exec(argv, timeout=timeout)
     if rc != 0:
@@ -719,7 +722,7 @@ def build_sample_segment_args(
     if threads and threads > 0:
         argv.extend(["-threads", str(threads)])
 
-    argv.extend(["-map", "0:v:0"])
+    argv.extend(["-map", "0:V:0"])
     if has_audio and not opts.mute:
         argv.extend(["-map", "0:a:0?"])
 
@@ -881,7 +884,7 @@ async def generate_sample_montage(
                 await on_status("🎞 Packaging fast highlight clip…")
             remux_copy = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                "-i", seg_paths[0], "-map", "0:v:0",
+                "-i", seg_paths[0], "-map", "0:V:0",
             ]
             if has_audio and not opts.mute:
                 remux_copy.extend(["-map", "0:a:0?", "-c", "copy"])
@@ -894,7 +897,7 @@ async def generate_sample_montage(
             if has_audio and not opts.mute:
                 remux_aac = [
                     "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                    "-i", seg_paths[0], "-map", "0:v:0", "-map", "0:a:0?",
+                    "-i", seg_paths[0], "-map", "0:V:0", "-map", "0:a:0?",
                     "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
                     "-movflags", "+faststart", out_path,
                 ]
@@ -1110,8 +1113,10 @@ def build_crf_updated_template(template: str, new_crf: float) -> str:
         return src
     crf_f = float(new_crf)
     low_src = src.lower()
-    supports_fractional = ("libx264" in low_src or "libx265" in low_src) and not any(
-        hw in low_src for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
+    vcodec_m = re.search(r"(?:^|\s)-(?:c:v(?::0)?|codec:v(?::0)?|vcodec)(?:\s+|=)(\S+)", low_src)
+    vcodec = vcodec_m.group(1) if vcodec_m else ""
+    supports_fractional = ("libx264" in vcodec or "libx265" in vcodec) and not any(
+        hw in vcodec for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
     )
     if supports_fractional and abs(crf_f - round(crf_f)) > 1e-6:
         crf_str = f"{round(crf_f, 1):g}"
@@ -1258,7 +1263,7 @@ async def run_crftest(
                 argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
             argv.extend([
                 "-ss", f"{st_s:.3f}", "-i", str(src), "-t", f"{dur_s:.3f}",
-                "-map", "0:v:0", "-c:v", "copy", "-an", "-sn", "-avoid_negative_ts", "make_zero",
+                "-map", "0:V:0", "-c:v", "copy", "-an", "-sn", "-avoid_negative_ts", "make_zero",
                 part_path,
             ])
             rc, _, err_txt = await run_subprocess_exec(argv, timeout=120.0)
@@ -1301,7 +1306,7 @@ async def run_crftest(
             cmd_argv = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                 "-i", master_slice,
-                "-map", "0:v:0",
+                "-map", "0:V:0",
                 "-c:v", str(cur_settings["vcodec"]),
                 "-preset", str(cur_settings["preset"]),
                 str(cur_settings["rc_flag"]), str(crf_val),
@@ -1753,7 +1758,7 @@ def build_trim_ffmpeg_args(
             "-ss", f"{start_s:.3f}",
             "-i", str(src),
             "-t", f"{clip_dur:.3f}",
-            "-map", "0:v:0",
+            "-map", "0:V:0",
             "-map", "0:a:0?",
             "-map", "0:s:0?",
             "-c", "copy",
@@ -1768,7 +1773,7 @@ def build_trim_ffmpeg_args(
             argv.extend(["-ss", f"{post_seek:.3f}"])
         argv.extend([
             "-t", f"{clip_dur:.3f}",
-            "-map", "0:v:0",
+            "-map", "0:V:0",
         ])
         if has_audio:
             argv.extend(["-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k"])

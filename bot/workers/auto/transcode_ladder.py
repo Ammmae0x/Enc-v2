@@ -29,23 +29,55 @@ def _is_resolution_scale_segment(seg: str) -> bool:
     return True
 
 
-def _scale_video_graph(graph, scale_expr, mapped):
+_NON_VIDEO_SOURCE_RE = re.compile(
+    r"^\s*(?:a?movie|anullsrc|aevalsrc|sine|anoisesrc|color|nullsrc|testsrc|smptebars|rgbtestsrc|lavfi)\b",
+    re.IGNORECASE,
+)
+_AUDIO_FILTER_MARKERS = (
+    "aresample", "loudnorm", "aformat", "amix", "amerge", "pan=", "atempo",
+    "volume=", "dynaudnorm", "acompressor", "anull", "apad", "asplit", "channelmap",
+)
+
+
+def _scale_video_graph(
+    graph,
+    scale_expr,
+    mapped,
+    *,
+    video_stream_indices: Any | None = None,
+):
     """Follow the main video through scale2ref and overlays, leaving side inputs intact."""
     chains = _split_top_level_semicolons(graph)
-    pads = {"[0:v]", "[0:v:0]", "[0:V]", "[0:V:0]", "[0:0]"}
+    pads = {"[0:v]", "[0:v:0]", "[0:V]", "[0:V:0]"}
+    if video_stream_indices is not None:
+        for idx in video_stream_indices:
+            if not isinstance(idx, bool):
+                pads.add(f"[0:{int(idx)}]")
+    else:
+        pads.add("[0:0]")
     label = r"(?<!\\)\[[^\[\]\\]+\]"
     active = None
     for i, chain in enumerate(chains):
         inputs = re.match(rf"^(?:\s*{label})*", chain).group()
         outputs = re.search(rf"(?:\s*{label})*\s*$", chain).group()
+        core = chain[len(inputs):len(chain) - len(outputs)]
         sources = re.findall(label, inputs)
         targets = re.findall(label, outputs)
-        if not (pads.intersection(sources) or not sources or (
-            sources and re.fullmatch(r"\[0:\d+\]", sources[-1]) and
-            ("scale2ref" in chain or len(sources) == 1)
-        )):
+        low_core = core.lower()
+        if not sources:
+            if _NON_VIDEO_SOURCE_RE.match(core) or any(ak in low_core for ak in _AUDIO_FILTER_MARKERS):
+                continue
+        elif not pads.intersection(sources):
+            if not (
+                video_stream_indices is None
+                and re.fullmatch(r"\[0:\d+\]", sources[-1])
+                and ("scale2ref" in low_core or len(sources) == 1)
+                and not any(ak in low_core for ak in _AUDIO_FILTER_MARKERS)
+            ):
+                continue
+        elif any(ak in low_core for ak in _AUDIO_FILTER_MARKERS) and "overlay" not in low_core and "scale" not in low_core:
             continue
-        if "scale2ref" in chain and len(targets) > 1:
+        if "scale2ref" in low_core and len(targets) > 1:
             pads.add(targets[-1])
             continue
         pads.update(targets)
@@ -89,13 +121,20 @@ def parse_ladder_heights(spec: str) -> list[int]:
     return ordered
 
 
+def _even_height(h: int) -> int:
+    val = int(h or 0)
+    if val < 2:
+        return val
+    return val - (val % 2)
+
+
 def filter_ladder_rungs(requested: list[int], src_height: int) -> list[int]:
-    """Drop rungs strictly above `src_height` (never upscale); fallback to `[src_height]` if all exceed."""
-    unique_desc = sorted({int(h) for h in requested if int(h) > 0}, reverse=True)
+    """Drop rungs strictly above `src_height` (never upscale); fallback to even `[src_height]` if all exceed."""
+    unique_desc = sorted({_even_height(int(h)) for h in requested if int(h) >= 2}, reverse=True)
+    src_h = _even_height(int(src_height or 0))
     if not unique_desc:
-        return [int(src_height)] if int(src_height or 0) > 0 else []
-    src_h = int(src_height or 0)
-    if src_h <= 0:
+        return [src_h] if src_h >= 2 else []
+    if src_h < 2:
         return unique_desc
     kept = [h for h in unique_desc if h <= src_h]
     return kept if kept else [src_h]
@@ -127,11 +166,12 @@ def apply_ladder_height_to_cmd(
     *,
     old_out: str | None = None,
     new_out: str | None = None,
+    video_stream_indices: Any | None = None,
 ) -> Any:
     """Adjust `-vf` to `scale=-2:<target_height>` (replacing existing scale or injecting cleanly)."""
     from bot.workers.encoders.encode import _cmd_tokens, _find_ffmpeg_output_pos
 
-    h = max(144, int(target_height))
+    h = max(2, _even_height(int(target_height)))
     scale_expr = f"scale=-2:{h}"
     is_list = isinstance(cmd, (list, tuple))
     tokens = list(_cmd_tokens(cmd))
@@ -163,9 +203,21 @@ def apply_ladder_height_to_cmd(
         tokens[vf_idx + 1] = ",".join(new_parts)
     elif fc_idx is not None:
         mapped = {tokens[i + 1] for i, token in enumerate(tokens[:-1]) if token == "-map"}
-        tokens[fc_idx + 1] = _scale_video_graph(tokens[fc_idx + 1], scale_expr, mapped)
+        tokens[fc_idx + 1] = _scale_video_graph(
+            tokens[fc_idx + 1],
+            scale_expr,
+            mapped,
+            video_stream_indices=video_stream_indices,
+        )
     else:
-        tokens = list(inject_vf_filter(tokens, scale_expr, before_scale=False))
+        tokens = list(
+            inject_vf_filter(
+                tokens,
+                scale_expr,
+                before_scale=False,
+                video_stream_indices=video_stream_indices,
+            )
+        )
 
     if new_out:
         if old_out and old_out in tokens:

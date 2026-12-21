@@ -245,13 +245,13 @@ def apply_watermark_to_ffmpeg_cmd(
                 f"{v_in}{existing_vf}[vbase];"
                 f"[1:v][vbase]scale2ref=w=main_w*{scale_frac:.2f}:h=-1[wmr][vref];"
                 f"[wmr]format=rgba,colorchannelmixer=aa={opacity:.2f}[wm];"
-                f"[vref][wm]overlay={coords}[vout]"
+                f"[vref][wm]overlay={coords}:format=auto[vout]"
             )
         else:
             fc = (
                 f"[1:v]{v_in}scale2ref=w=main_w*{scale_frac:.2f}:h=-1[wmr][vref];"
                 f"[wmr]format=rgba,colorchannelmixer=aa={opacity:.2f}[wm];"
-                f"[vref][wm]overlay={coords}[vout]"
+                f"[vref][wm]overlay={coords}:format=auto[vout]"
             )
 
         # Rewire any `-map 0:v` / `-map 0:v:0` (or `-map 0:0` only when no explicit video map exists)

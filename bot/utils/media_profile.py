@@ -210,13 +210,18 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
             disp = st.get("disposition") if isinstance(st.get("disposition"), dict) else {}
             lang = str(tags.get("language") or tags.get("LANGUAGE") or "und").strip().lower() or "und"
             title = str(tags.get("title") or tags.get("TITLE") or "").strip()
+            raw_ch = st.get("channels")
+            try:
+                ch_val = int(float(raw_ch)) if raw_ch not in (None, "", "N/A") and not isinstance(raw_ch, bool) else 0
+            except (TypeError, ValueError):
+                ch_val = 0
             out_tracks.append({
                 "index": int(st.get("index") if st.get("index") is not None else rel_i),
                 "rel_index": rel_i,
                 "codec_name": str(st.get("codec_name") or "").lower(),
                 "language": lang,
                 "title": title,
-                "channels": int(st.get("channels") or 0),
+                "channels": ch_val,
                 "bit_rate": _parse_pos_float(st.get("bit_rate")),
                 "disposition": {
                     "default": bool(disp.get("default")),
@@ -318,6 +323,7 @@ async def probe_media_profile(
 
     enshell = _enshell
 
+    probe_arg = f"./{raw_path}" if str(raw_path).startswith("-") else raw_path
     cmd = [
         "ffprobe",
         "-v",
@@ -328,7 +334,7 @@ async def probe_media_profile(
         "-show_format",
         "-show_streams",
         "-show_chapters",
-        raw_path,
+        probe_arg,
     ]
     try:
         import asyncio
@@ -643,10 +649,13 @@ def build_queue_meta_inspection(
 
 async def inspect_local_media(path):
     """Probe bounded metadata from a local file without following playlists or remote URLs."""
+    probe_arg = str(path)
+    if probe_arg.startswith("-"):
+        probe_arg = f"./{probe_arg}"
     proc = await asyncio.create_subprocess_exec(
         "ffprobe", "-v", "error", "-protocol_whitelist", "file",
         "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,mpeg,avi,flv,asf,ogg,mp3,aac,flac,wav",
-        "-show_format", "-show_streams", "-show_chapters", "-of", "json", str(path),
+        "-show_format", "-show_streams", "-show_chapters", "-of", "json", probe_arg,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
     try:

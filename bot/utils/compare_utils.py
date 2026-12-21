@@ -269,53 +269,76 @@ def build_metrics_filtergraph(
     enc_meta: dict[str, Any] | None = None,
 ) -> str:
     """Build single-pass aligned FFmpeg filtergraph computing SSIM + PSNR (+ optional libvmaf)."""
+    def _parse_sar_ratio(meta: dict[str, Any] | None) -> float:
+        if not isinstance(meta, dict):
+            return 1.0
+        raw_sar = str(meta.get("sample_aspect_ratio") or "").strip()
+        if not raw_sar or raw_sar in ("0:1", "1:1", "N/A"):
+            streams = meta.get("video_streams") or []
+            for st in streams:
+                if isinstance(st, dict) and not (st.get("disposition") or {}).get("attached_pic"):
+                    raw_sar = str(st.get("sample_aspect_ratio") or "").strip()
+                    break
+        if ":" in raw_sar:
+            parts = raw_sar.split(":", 1)
+            try:
+                num, den = float(parts[0]), float(parts[1])
+                if num > 0 and den > 0:
+                    return num / den
+            except ValueError:
+                pass
+        return 1.0
+
+    src_sar = _parse_sar_ratio(src_meta)
+    enc_sar = _parse_sar_ratio(enc_meta)
     src_crop_prefix = ""
     enc_scale_prefix = ""
+    sar_norm = "setsar=1," if (abs(src_sar - 1.0) > 0.01 or abs(enc_sar - 1.0) > 0.01) else ""
     if src_width > 0 and src_height > 0 and enc_width > 0 and enc_height > 0:
-        src_ar = src_width / float(src_height)
-        enc_ar = enc_width / float(enc_height)
+        src_ar = (src_width * src_sar) / float(src_height)
+        enc_ar = (enc_width * enc_sar) / float(enc_height)
         ar_diff = abs(src_ar - enc_ar) / max(src_ar, enc_ar)
         if ar_diff > 0.03:
             # Aspect ratio diverged (e.g. -autocrop removed letterbox/pillarbox bars):
             # center-crop source to match encoded AR instead of stretching encoded frames.
             if enc_ar > src_ar:
                 target_w = int(src_width)
-                target_h = max(2, min(int(src_height), (int(round(src_width / enc_ar)) // 2) * 2))
+                target_h = max(2, min(int(src_height), (int(round((src_width * src_sar) / enc_ar)) // 2) * 2))
                 crop_x = 0
                 crop_y = max(0, ((int(src_height) - target_h) // 4) * 2)
             else:
                 target_h = int(src_height)
-                target_w = max(2, min(int(src_width), (int(round(src_height * enc_ar)) // 2) * 2))
+                target_w = max(2, min(int(src_width), (int(round((src_height * enc_ar) / max(src_sar, 1e-6))) // 2) * 2))
                 crop_x = max(0, ((int(src_width) - target_w) // 4) * 2)
                 crop_y = 0
             src_crop_prefix = f"crop={target_w}:{target_h}:{crop_x}:{crop_y},"
-            if enc_width != target_w or enc_height != target_h:
-                enc_scale_prefix = f"scale={target_w}:{target_h}:flags=bicubic,"
-        elif enc_width != src_width or enc_height != src_height:
-            enc_scale_prefix = f"scale={int(src_width)}:{int(src_height)}:flags=bicubic,"
-    elif src_width > 0 and src_height > 0 and (enc_width != src_width or enc_height != src_height):
-        enc_scale_prefix = f"scale={int(src_width)}:{int(src_height)}:flags=bicubic,"
+            if enc_width != target_w or enc_height != target_h or sar_norm:
+                enc_scale_prefix = f"scale={target_w}:{target_h}:flags=bicubic,{sar_norm}"
+        elif enc_width != src_width or enc_height != src_height or sar_norm:
+            enc_scale_prefix = f"scale={int(src_width)}:{int(src_height)}:flags=bicubic,{sar_norm}"
+    elif src_width > 0 and src_height > 0 and (enc_width != src_width or enc_height != src_height or sar_norm):
+        enc_scale_prefix = f"scale={int(src_width)}:{int(src_height)}:flags=bicubic,{sar_norm}"
 
-    src_fmt_chain = f"{src_crop_prefix}format=yuv420p,"
+    src_fmt_chain = f"{src_crop_prefix}{sar_norm}format=yuv420p,"
     if src_meta:
         from bot.utils.video_filters import build_hdr_tonemap_filter, is_hdr_profile
 
         if is_hdr_profile(src_meta) and not is_hdr_profile(enc_meta):
             tm_flt = build_hdr_tonemap_filter("hable", src_profile=src_meta)
-            src_fmt_chain = f"{src_crop_prefix}{tm_flt},"
+            src_fmt_chain = f"{src_crop_prefix}{sar_norm}{tm_flt},"
 
     if use_vmaf:
         eff_threads = _default_libvmaf_threads() if vmaf_threads is None else max(1, min(4, int(vmaf_threads)))
         return (
-            f"[0:v]{enc_scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=3[e0][e1][e2];"
-            f"[1:v]{src_fmt_chain}settb=AVTB,setpts=PTS-STARTPTS,split=3[s0][s1][s2];"
+            f"[0:V]{enc_scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=3[e0][e1][e2];"
+            f"[1:V]{src_fmt_chain}settb=AVTB,setpts=PTS-STARTPTS,split=3[s0][s1][s2];"
             f"[e0][s0]ssim[out_ssim];"
             f"[e1][s1]psnr,nullsink;"
             f"[e2][s2]libvmaf=n_threads={eff_threads},nullsink"
         )
     return (
-        f"[0:v]{enc_scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[e0][e1];"
-        f"[1:v]{src_fmt_chain}settb=AVTB,setpts=PTS-STARTPTS,split=2[s0][s1];"
+        f"[0:V]{enc_scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[e0][e1];"
+        f"[1:V]{src_fmt_chain}settb=AVTB,setpts=PTS-STARTPTS,split=2[s0][s1];"
         f"[e0][s0]ssim[out_ssim];"
         f"[e1][s1]psnr,nullsink"
     )
@@ -787,9 +810,7 @@ async def run_quality_comparison(
                         timeout=timeout_per_clip,
                         max_stderr=131_072,
                     )
-                    if _is_permanent_libvmaf_error(vmaf_err_txt) or (
-                        rc == 0 and parse_ssim_stderr(stderr_txt) is not None
-                    ):
+                    if _is_permanent_libvmaf_error(vmaf_err_txt):
                         global _LIBVMAF_AVAILABLE
                         _LIBVMAF_AVAILABLE = False
 

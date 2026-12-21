@@ -467,7 +467,7 @@ async def visual(src, out, d, info, client, requester, conf, s):
                 f"{label} {p['width']}x{p['height']}  {p['size_bytes'] / 1e6:.1f} MB  {p['bitrate_bps'] / 1000:.0f} kb/s",
             )
             for row in range(count):
-                f = 0.15 + 0.70 * row / (count - 1)
+                f = 0.5 if count <= 1 else 0.15 + 0.70 * row / (count - 1)
                 t = d * f + (
                     0 if col else info.get("source_offset", info.get("trim", (0, 0))[0])
                 )

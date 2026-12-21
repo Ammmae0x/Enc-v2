@@ -478,8 +478,12 @@ def strip_subtitle_maps_and_codecs(
             if spec in ("0", "0?"):
                 has_map_all = True
 
-        if low in ("-c:s", "-codec:s", "-scodec") and nxt is not None:
-            i += 2
+        if low in ("-c:s", "-codec:s", "-scodec") or low.startswith(("-c:s:", "-codec:s:")):
+            i += 2 if nxt is not None else 1
+            continue
+
+        if any(low.startswith(p) for p in ("-c:s=", "-codec:s=", "-scodec=")):
+            i += 1
             continue
 
         if low in ("-disposition:s",) or low.startswith("-disposition:s:"):
@@ -489,7 +493,7 @@ def strip_subtitle_maps_and_codecs(
         cleaned.append(tok)
         i += 1
 
-    if not has_sn and (has_map_all or not any(t.lower() == "-map" for t in cleaned)):
+    if not has_sn and (has_map_all or not any(t.lower() == "-map" or t.lower().startswith("-map=") for t in cleaned)):
         out_pos = _find_ffmpeg_output_pos(cleaned)
         cleaned = cleaned[:out_pos] + ["-sn"] + cleaned[out_pos:]
     return cleaned
@@ -515,6 +519,8 @@ def _inject_bitmap_sub_overlay(
 
     vid_idx_set: set[int] = set()
     for val in (video_stream_indices or ()):
+        if isinstance(val, bool):
+            continue
         try:
             vid_idx_set.add(int(val))
         except (TypeError, ValueError):
@@ -544,13 +550,16 @@ def _inject_bitmap_sub_overlay(
                     out_cmd[idx + 1] = "[vsub]"
             return out_cmd
 
-        # Existing custom filter_complex without [vout]: match [0:v], [0:v:0], [0:0], or probed [0:<vid_idx>]
+        # Existing custom filter_complex without [vout]: match [0:v], [0:v:0], or probed [0:<vid_idx>]
         n = 1
         while f"[vsub{n}]" in raw_fc:
             n += 1
         vsub = f"[vsub{n}]"
-        extra_pads = "".join(f"|{v}" for v in sorted(vid_idx_set) if v != 0)
-        pad_re = re.compile(rf"\[0:(?:v(?::0)?|0{extra_pads})\]", re.IGNORECASE)
+        if vid_idx_set:
+            idx_alts = "".join(f"|{v}" for v in sorted(vid_idx_set))
+            pad_re = re.compile(rf"\[0:(?:v(?::0)?{idx_alts})\]", re.IGNORECASE)
+        else:
+            pad_re = re.compile(r"\[0:(?:v(?::0)?|0)\]", re.IGNORECASE)
         m = pad_re.search(raw_fc)
         if m:
             matched_pad = m.group(0)

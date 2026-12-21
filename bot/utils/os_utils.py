@@ -892,7 +892,7 @@ async def get_video_metadata(file):
             "-show_format",
             "-print_format",
             "json",
-            str(file),
+            f"./{file}" if str(file).startswith("-") else str(file),
         ])
         details = json.loads(out[1])
         streams = details.get("streams", [])
@@ -921,14 +921,14 @@ async def get_video_metadata(file):
             tags = video_stream.get("tags", {})
             if "rotate" in tags:
                 try:
-                    rotate = int(tags["rotate"])
+                    rotate = int(float(tags["rotate"]))
                 except (ValueError, TypeError):
                     rotate = 0
             if not rotate:
                 for sd in video_stream.get("side_data_list", []):
                     if "rotation" in sd:
                         try:
-                            rotate = int(sd["rotation"])
+                            rotate = int(float(sd["rotation"]))
                             break
                         except (ValueError, TypeError):
                             rotate = 0

@@ -677,12 +677,14 @@ async def encode_media(ctx: tc.TranscodeJob):
                     analyze_loudness,
                     apply_loudnorm_to_ffmpeg_cmd,
                     parse_norm_flag,
+                    single_direct_audio_map,
                 )
                 from bot.workers.encoders.encode import _cmd_tokens
 
                 _norm_cfg = parse_norm_flag(_norm_raw)
                 if _norm_cfg:
-                    _a_state = _detect_audio_cmd_state(_cmd_tokens(cmd))
+                    _norm_tokens = _cmd_tokens(cmd)
+                    _a_state = _detect_audio_cmd_state(_norm_tokens)
                     _can_norm = (
                         not _a_state["has_an"]
                         and "loudnorm=" not in _a_state["existing_filters"]
@@ -692,12 +694,25 @@ async def encode_media(ctx: tc.TranscodeJob):
                         from bot.utils.audio_utils import DEFAULT_TARGET_I
 
                         _ln_target_i = float(_norm_cfg.get("target_i") or DEFAULT_TARGET_I)
+                        _ln_source = ctx._src_meta or {}
+                        if not (_ln_source.get("audio_streams") or _ln_source.get("audio_tracks")) and any(
+                            token == "-map" or token.startswith("-map=") for token in _norm_tokens
+                        ):
+                            try:
+                                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                                _ln_source = ctx._src_meta or {}
+                            except Exception:
+                                pass
                         _ln_audio_indices = [
                             int(s["index"])
-                            for s in ((ctx._src_meta or {}).get("audio_streams") or [])
+                            for s in (_ln_source.get("audio_streams") or _ln_source.get("audio_tracks") or [])
                             if isinstance(s, dict) and s.get("index") is not None
                         ] or None
-                        _ln_stats = await analyze_loudness(ctx.dl, target_i=_ln_target_i)
+                        _ln_spec = single_direct_audio_map(_norm_tokens, _ln_audio_indices)
+                        _ln_stats = await analyze_loudness(
+                            ctx.dl, target_i=_ln_target_i,
+                            **({"stream_spec": _ln_spec} if _ln_spec else {}),
+                        )
                         if _ln_stats:
                             cmd, ctx.loudnorm_note = apply_loudnorm_to_ffmpeg_cmd(
                                 cmd,

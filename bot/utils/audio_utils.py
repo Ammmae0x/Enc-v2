@@ -288,6 +288,32 @@ async def analyze_loudness(
     )
 
 
+def single_direct_audio_map(
+    tokens: list[str], audio_stream_indices: Iterable[int] | None = None
+) -> str | None:
+    """Return a single explicit source audio map, or None when it is ambiguous."""
+    indices = set(audio_stream_indices) if audio_stream_indices is not None else None
+    audio_specs = []
+    for idx, token in enumerate(tokens):
+        low = token.lower()
+        if low == "-map" and idx + 1 < len(tokens):
+            spec = tokens[idx + 1].strip().removesuffix("?")
+        elif low.startswith("-map="):
+            spec = token[5:].strip().removesuffix("?")
+        else:
+            continue
+        if re.fullmatch(r"0:a:\d+", spec):
+            audio_specs.append(spec)
+        elif re.fullmatch(r"0:[vVsdt](?::\d+)?", spec):
+            continue
+        elif (absolute := re.fullmatch(r"0:(\d+)", spec)) is not None and indices is not None:
+            if int(absolute[1]) in indices:
+                audio_specs.append(spec)
+        else:
+            return None
+    return audio_specs[0] if len(audio_specs) == 1 else None
+
+
 def _detect_audio_cmd_state(tokens: list[str]) -> dict[str, Any]:
     """Inspect FFmpeg argv tokens for audio codec(s), `-an`, and existing audio filters."""
     acodec = ""

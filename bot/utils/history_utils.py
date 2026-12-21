@@ -317,20 +317,20 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
         hist["total_output_bytes"] = _coerce_nonneg_int(hist.get("total_output_bytes"))
         hist["total_elapsed_s"] = _coerce_nonneg_float(hist.get("total_elapsed_s"))
         raw_records = hist.get("records")
-        if isinstance(raw_records, list):
-            cleaned_recs = [r for r in raw_records if isinstance(r, dict)]
-            max_recs = get_max_history_records()
-            if len(cleaned_recs) > max_recs:
-                cleaned_recs = cleaned_recs[-max_recs:]
-            hist["records"] = cleaned_recs
-        else:
-            hist["records"] = []
+        cleaned_recs = (
+            [r for r in raw_records if isinstance(r, dict)]
+            if isinstance(raw_records, list)
+            else []
+        )
+        # Build missing legacy aggregates before older detail rows are discarded.
+        max_recs = get_max_history_records()
+        hist["records"] = cleaned_recs[-max_recs:] if len(cleaned_recs) > max_recs else cleaned_recs
         raw_dh = hist.get("daily_history")
         if isinstance(raw_dh, dict) and (raw_dh or (not hist["records"] and not isinstance(hist.get("daily"), dict))):
             hist["daily_history"] = prune_daily_history(raw_dh, now_ts=now_ts)
         else:
             hist["daily_history"] = _backfill_daily_history(
-                hist["records"], hist.get("daily"), now_ts=now_ts
+                cleaned_recs, hist.get("daily"), now_ts=now_ts
             )
         raw_ewma = hist.get("speed_ewma")
         if isinstance(raw_ewma, dict):
@@ -361,13 +361,13 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
             for k in ("best_savings_pct", "best_savings_bytes", "fastest_fps", "largest_input_bytes"):
                 if isinstance(raw_lr.get(k), dict):
                     lr[k] = dict(raw_lr[k])
-        elif hist["total_jobs"] > 0 or hist["records"]:
+        elif hist["total_jobs"] > 0 or cleaned_recs:
             # One-time backfill from existing history aggregates + records
             lr["lifetime_jobs"] = hist["total_jobs"]
             lr["lifetime_in_bytes"] = hist["total_input_bytes"]
             lr["lifetime_out_bytes"] = hist["total_output_bytes"]
             lr["lifetime_saved_bytes"] = max(0, hist["total_input_bytes"] - hist["total_output_bytes"])
-            for rec in hist["records"]:
+            for rec in cleaned_recs:
                 r_in = _coerce_nonneg_int(rec.get("input_bytes"))
                 r_out = _coerce_nonneg_int(rec.get("output_bytes"))
                 r_pct = ((r_in - r_out) / r_in) * 100.0 if r_in > 0 else float(rec.get("saved_pct") or 0.0)

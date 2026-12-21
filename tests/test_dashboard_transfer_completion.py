@@ -8,7 +8,7 @@ def test_dashboard_keeps_almost_complete_transfer_until_it_really_finishes(monke
     monkeypatch.setattr(progress.conf, "WEB_DASHBOARD_ENABLED", True)
     monkeypatch.setattr(progress, "_samples", {})
     clock = [100.0]
-    monkeypatch.setattr(progress, "time", SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(progress, "time", SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
 
     progress.transfer("upload", "Movie.mkv", 9996, 10000, speed=8)
     assert progress.latest("upload")["progress"] == 99.9

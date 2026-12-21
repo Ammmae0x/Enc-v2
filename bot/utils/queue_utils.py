@@ -107,7 +107,7 @@ class QueueSnapshot:
             return False
         return True
 
-    async def persist(self, save):
+    async def persist(self, save, *, finalize_removals=True):
         try:
             saved = await save() is not False
         except asyncio.CancelledError:
@@ -117,18 +117,24 @@ class QueueSnapshot:
             LOGS.exception("Queue persistence failed")
             saved = False
         if saved:
-            from .queue_query import record_completed_qid
-            from .web_subs import discard
-            removed = self.queue.keys() - _bot.queue.keys()
-            for key in removed:
-                record_completed_qid(key)
-            for key in removed:
-                meta = self.meta.get(key)
-                if isinstance(meta, dict) and meta.get("web_subtitle"):
-                    await asyncio.to_thread(discard, meta)
+            if finalize_removals:
+                await self.publish_removals()
             return True
         self.restore()
         return False
+
+    async def publish_removals(self):
+        """Publish irreversible removal effects once all stores have committed."""
+        from .queue_query import record_completed_qid
+        from .web_subs import discard
+
+        removed = self.queue.keys() - _bot.queue.keys()
+        for key in removed:
+            record_completed_qid(key)
+        for key in removed:
+            meta = self.meta.get(key)
+            if isinstance(meta, dict) and meta.get("web_subtitle"):
+                await asyncio.to_thread(discard, meta)
 
 
 def bump_queue_version() -> int:

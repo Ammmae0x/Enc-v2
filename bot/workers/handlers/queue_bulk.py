@@ -56,6 +56,15 @@ def _series_sort_key(fname: str) -> tuple:
     title = str(parsed.get("anime_title") or raw).strip().casefold()
     season_raw = parsed.get("anime_season")
     ep_raw = parsed.get("episode_number")
+    from bot.utils.queue_utils import parse_tagged_episode
+
+    tagged = parse_tagged_episode(raw)
+    if tagged is not None:
+        title_prefix, tagged_season, ep_raw = tagged
+        season_raw = tagged_season or season_raw
+        if title_prefix and parse_tagged_episode(title) is not None:
+            bare_title = facade.re.sub(r"^(?:\s*\[[^\]]+\])+\s*", "", title_prefix)
+            title = (bare_title or title_prefix).strip().casefold()
     if season_raw is None:
         m_s = facade.re.search(
             r"\bS(\d{1,2})(?:E\d+|\b)", raw, flags=facade.re.IGNORECASE

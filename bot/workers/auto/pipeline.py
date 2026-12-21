@@ -1285,6 +1285,7 @@ class UploadPipelineManager:
                     sample_dir = None
                     try:
                         from bot.utils.sample_utils import (
+                            _visual_sampling_interval,
                             build_auto_sample_options,
                             format_auto_sample_caption,
                             generate_sample_montage,
@@ -1302,7 +1303,7 @@ class UploadPipelineManager:
                         meta_d = valid_out_profile or await asyncio.wait_for(
                             _tc.probe_media_details(ctx.out, timeout=20.0), timeout=25.0
                         )
-                        dur = meta_d.get("duration") if isinstance(meta_d, dict) else None
+                        dur = _visual_sampling_interval(meta_d)[1] if isinstance(meta_d, dict) else None
                         min_dur = get_effective_auto_sample_min_duration()
                         s_opts, plan = build_auto_sample_options(
                             dur,

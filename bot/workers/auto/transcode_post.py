@@ -786,6 +786,7 @@ async def deliver(ctx: tc.TranscodeJob):
             _sample_dir = None
             try:
                 from bot.utils.sample_utils import (
+                    _visual_sampling_interval,
                     build_auto_sample_options,
                     format_auto_sample_caption,
                     generate_sample_montage,
@@ -801,7 +802,7 @@ async def deliver(ctx: tc.TranscodeJob):
                 _meta = _valid_out_profile or await tc.asyncio.wait_for(
                     tc.probe_media_details(ctx.out, timeout=20.0), timeout=25.0
                 )
-                _dur = _meta.get("duration") if isinstance(_meta, dict) else None
+                _dur = _visual_sampling_interval(_meta)[1] if isinstance(_meta, dict) else None
                 _min_dur = get_effective_auto_sample_min_duration()
                 _s_opts, _plan = build_auto_sample_options(
                     _dur,

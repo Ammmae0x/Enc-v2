@@ -182,7 +182,7 @@ async def test_transcode_auto_sample_skips_short_and_runs_with_gallery_nonfatall
     dl_file = tmp_path / "downloads" / "ep.mkv"
     dl_file.write_bytes(b"DL")
 
-    def _base_patches(q_key, probed_dur, sample_mock, gallery_mock, up_cls_mock=None):
+    def _base_patches(q_key, probed_dur, sample_mock, gallery_mock, up_cls_mock=None, *, video_duration=None):
         ok_msg = MagicMock(id=777, reply=AsyncMock(return_value=MagicMock(copy=AsyncMock())), copy=AsyncMock())
         stage = UploadStageResult(
             telegram=UploadResult(destination="telegram", success=True, message=ok_msg),
@@ -205,6 +205,7 @@ async def test_transcode_auto_sample_skips_short_and_runs_with_gallery_nonfatall
         patches = [
             patch("bot.workers.auto.transcode.get_next_processable_job", side_effect=lambda q: (q_key, q[q_key]) if q_key in q else (None, None)),
             patch("bot.workers.auto.transcode.get_var", return_value=False),
+            patch("bot.workers.auto.transcode.get_disk_guard_status", return_value={"ok": True, "free_gb": 50.0}),
             patch("bot.workers.auto.transcode.asyncio.sleep", AsyncMock()),
             patch("bot.workers.auto.transcode.tg_gate.send_status_message", AsyncMock(return_value=MagicMock(chat=SimpleNamespace(id=-1001), id=55, delete=AsyncMock()))),
             patch("bot.workers.auto.transcode.tg_gate.get_cached_user", AsyncMock(return_value=SimpleNamespace(id=123456789, first_name="Owner", mention=lambda **k: "@o"))),
@@ -226,7 +227,7 @@ async def test_transcode_auto_sample_skips_short_and_runs_with_gallery_nonfatall
             patch("bot.workers.auto.transcode.forward_", AsyncMock()),
             patch("bot.workers.auto.transcode.size_of", return_value=1000),
             patch("bot.workers.auto.transcode.file_exists", side_effect=_fake_file_exists),
-            patch("bot.workers.auto.transcode.probe_media_details", AsyncMock(return_value={"duration": probed_dur, "width": 1920, "height": 1080, "has_audio": True, "audio_streams": [], "size_bytes": 1000, "chapters": []})),
+            patch("bot.workers.auto.transcode.probe_media_details", AsyncMock(return_value={"duration": probed_dur, "video_streams": [{"duration": video_duration or probed_dur}], "width": 1920, "height": 1080, "has_audio": True, "audio_streams": [], "size_bytes": 1000, "chapters": []})),
             patch("bot.utils.screenshot_utils.generate_screenshots", AsyncMock(return_value=[SimpleNamespace(path=str(tmp_path / "s.jpg"), timestamp_str="00:01:00")])),
             patch("bot.workers.uploaders.gallery.upload_screenshot_gallery", gallery_mock),
             patch("bot.utils.sample_utils.generate_sample_montage", sample_mock),
@@ -239,7 +240,7 @@ async def test_transcode_auto_sample_skips_short_and_runs_with_gallery_nonfatall
         _bot.auto_sample = True
         _bot.auto_sample_min_duration = 90
 
-        # Case 1: 45s video (< 90s min) -> gallery runs, auto-sample skipped cleanly without FFmpeg
+        # Case 1: 45s video plus an audio-only tail -> gallery runs, auto-sample skips the short video.
         transcode.ejob.reset(force=True)
         _bot.queue.clear()
         q1 = (-1001, 301)
@@ -247,7 +248,7 @@ async def test_transcode_auto_sample_skips_short_and_runs_with_gallery_nonfatall
         m_sample1 = AsyncMock()
         m_gallery1 = AsyncMock(return_value=[])
         with contextlib.ExitStack() as stack:
-            for p in _base_patches(q1, 45.0, m_sample1, m_gallery1):
+            for p in _base_patches(q1, 180.0, m_sample1, m_gallery1, video_duration=45.0):
                 stack.enter_context(p)
             await transcode.thing()
         m_gallery1.assert_awaited_once()

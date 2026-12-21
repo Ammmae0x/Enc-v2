@@ -1809,9 +1809,11 @@ def compute_split_ranges(
         for idx, ch in enumerate(chapters, start=1):
             st = float(ch.get("start", 0.0))
             en = float(ch.get("end", 0.0))
+            if duration > 0:
+                en = min(en, duration)
             if en > st + 0.2:
                 title = sanitize_filename(str(ch.get("title") or f"Chapter_{idx}"))
-                ranges.append((st, min(en, duration) if duration > 0 else en, f"Ch{idx:02d}_{title}"))
+                ranges.append((st, en, f"Ch{idx:02d}_{title}"))
         return ranges
 
     if duration <= 0 or not chunk_seconds or chunk_seconds <= 0:

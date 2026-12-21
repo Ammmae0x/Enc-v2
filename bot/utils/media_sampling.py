@@ -150,6 +150,8 @@ async def frame(src, t, path, width=320):
         max(t, 0),
         "-i",
         src,
+        "-map",
+        "0:V:0",
         "-frames:v",
         1,
         "-vf",

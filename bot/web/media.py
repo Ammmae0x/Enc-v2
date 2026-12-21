@@ -204,6 +204,8 @@ async def frame(path, seconds):
         "1",
         "-i",
         str(path),
+        "-map",
+        "0:V:0",
         "-frames:v",
         "1",
         "-vf",

@@ -1753,7 +1753,7 @@ def build_trim_ffmpeg_args(
     has_audio: bool = True,
 ) -> list[str]:
     """Build safe FFmpeg argv for cutting `[start_s, end_s]` cleanly."""
-    clip_dur = max(0.1, end_s - start_s)
+    clip_dur = max(0.001, end_s - start_s)
     argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
     http_flags = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"] if is_http_url(src) else []
 

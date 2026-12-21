@@ -349,7 +349,7 @@ async def tracks_callback(client, query):
 
             selected_streams = [st for st in (sess.get("streams") or []) if st.get("selected")]
             has_video = (
-                any(str(st.get("codec_type") or "").lower() == "video" for st in selected_streams)
+                any(str(st.get("type") or st.get("codec_type") or "").lower() == "video" for st in selected_streams)
                 if selected_streams
                 else any(":v" in str(m).lower() or str(m).strip() == "0" for m in map_args)
             )

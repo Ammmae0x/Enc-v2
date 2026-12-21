@@ -508,13 +508,13 @@ def _build_mission_recap_card(
         f"• <b>Elapsed Time:</b> <code>{facade.html_escape(elapsed_str)}</code>",
     ]
     if total_in_b > 0:
-        net_saved = max(0, total_in_b - total_out_b)
-        pct = (net_saved / total_in_b) * 100.0
+        from bot.utils.history_utils import format_storage_change_html
+
         lines.append(
             f"• <b>Volume:</b> <code>{facade.html_escape(facade.hbs(total_in_b) or '0 B')} → "
-            f"{facade.html_escape(facade.hbs(total_out_b) or '0 B')}</code> "
-            f"(Saved <code>{facade.html_escape(facade.hbs(net_saved) or '0 B')}</code> · <code>{pct:.1f}%</code>)"
+            f"{facade.html_escape(facade.hbs(total_out_b) or '0 B')}</code>"
         )
+        lines.append(format_storage_change_html(total_in_b, total_out_b, savings_label="Space Saved"))
     else:
         lines.append(
             f"• <b>Net Space Saved:</b> <code>{facade.html_escape(facade.hbs(saved_b) or '0 B')}</code>"
@@ -543,6 +543,32 @@ def _build_mission_recap_card(
             [facade.ui_button("📜 View Failed Jobs", data="fail_list", style="default")]
         )
     return "\n".join(lines), btns
+
+
+async def _send_final_recap(chat_id, text, buttons, session) -> bool:
+    """Serialize final recap delivery and require a Telegram message receipt."""
+    from . import transcode as facade
+    from bot.utils.msg_utils import convert_buttons_to_telethon
+
+    if session.get("recap_sending"):
+        return False
+    session["recap_sending"] = True
+    try:
+        receipt = await facade.tg_gate.execute(
+            facade.tele.send_message,
+            chat_id,
+            text,
+            buttons=convert_buttons_to_telethon(buttons) if buttons else None,
+            parse_mode="html",
+            max_retries=1,
+            max_wait=3.0,
+            raise_on_flood=False,
+        )
+        return bool(receipt)
+    except Exception:
+        return False
+    finally:
+        session.pop("recap_sending", None)
 
 
 async def _maybe_send_quiet_digest(chat_id: Any) -> None:
@@ -578,30 +604,9 @@ async def _maybe_send_quiet_digest(chat_id: Any) -> None:
         auto_healed=int(rs.get("auto_healed_count") or 0),
         storm_events=int(rs.get("storm_events_count") or 0),
     )
+    if not await _send_final_recap(chat_id, digest_html, btns, rs):
+        return
     dash_msg = st.get("dashboard_msg")
-    try:
-        if dash_msg is not None and hasattr(dash_msg, "unpin"):
-            try:
-                await facade.tg_gate.execute(
-                    dash_msg.unpin, max_retries=1, raise_on_flood=False
-                )
-            except Exception:
-                pass
-        from bot.utils.msg_utils import convert_buttons_to_telethon
-
-        tele_btns = convert_buttons_to_telethon(btns) if btns else None
-        await facade.tg_gate.execute(
-            facade.tele.send_message,
-            chat_id,
-            digest_html,
-            buttons=tele_btns,
-            parse_mode="html",
-            max_retries=1,
-            max_wait=3.0,
-            raise_on_flood=False,
-        )
-    except Exception:
-        pass
     st["ok"] = 0
     st["failed"] = 0
     st["saved_bytes"] = 0
@@ -610,6 +615,12 @@ async def _maybe_send_quiet_digest(chat_id: Any) -> None:
     st["last_dash_edit"] = 0.0
     st["last_milestone_total"] = 0
     facade._reset_run_session()
+
+    if dash_msg is not None and hasattr(dash_msg, "unpin"):
+        try:
+            await facade.tg_gate.execute(dash_msg.unpin, max_retries=1, raise_on_flood=False)
+        except Exception:
+            pass
 
 
 async def _maybe_send_run_recap(chat_id: Any, *, min_jobs: int = 3) -> bool:
@@ -641,22 +652,8 @@ async def _maybe_send_run_recap(chat_id: Any, *, min_jobs: int = 3) -> bool:
         auto_healed=int(rs.get("auto_healed_count") or 0),
         storm_events=int(rs.get("storm_events_count") or 0),
     )
-    try:
-        from bot.utils.msg_utils import convert_buttons_to_telethon
-
-        tele_btns = convert_buttons_to_telethon(btns) if btns else None
-        await facade.tg_gate.execute(
-            facade.tele.send_message,
-            chat_id,
-            recap_html,
-            buttons=tele_btns,
-            parse_mode="html",
-            max_retries=1,
-            max_wait=3.0,
-            raise_on_flood=False,
-        )
-    except Exception:
-        pass
+    if not await _send_final_recap(chat_id, recap_html, btns, rs):
+        return False
     facade._reset_run_session()
     return True
 

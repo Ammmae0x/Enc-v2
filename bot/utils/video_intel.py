@@ -7,7 +7,7 @@ from pathlib import Path
 
 from bot.utils import media_sampling as sampling
 from bot.utils.content_classifier import RULES, detect
-from bot.utils.media_profile import probe_media_profile
+from bot.utils.media_profile import probe_media_profile, visual_track_duration, visual_track_start_offset
 from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command
 
 LOG = logging.getLogger(__name__)
@@ -453,10 +453,13 @@ async def prepare(cmd, src, out, name, s, info):
         except (OSError, ValueError, RuntimeError, TimeoutError):
             info["category"] = "general"
     if s["auto_deinterlace"] and d:
-        try:
-            info["interlaced"] = await sampling.idet(src, d)
-        except (ValueError, RuntimeError, OSError) as e:
-            LOG.warning("idet skipped: %s", e)
+        video_start = visual_track_start_offset(p)
+        video_duration = min(visual_track_duration(p), d - video_start)
+        if video_duration > 0:
+            try:
+                info["interlaced"] = await sampling.idet(src, video_duration, start_time=video_start)
+            except (ValueError, RuntimeError, OSError) as e:
+                LOG.warning("idet skipped: %s", e)
     if (
         s["auto_edge_trim"]
         and len(p["audio_streams"]) == 1

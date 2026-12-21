@@ -68,12 +68,15 @@ def series(name):
     return title, int(m[2] or 0), number
 
 
-def night(state):
+def night(state) -> bool | None:
     from bot.workers.auto.schedule import is_within_window, parse_window_spec
 
-    return is_within_window(
-        datetime.now(get_display_tz()), *parse_window_spec(state.night_window)
-    )
+    try:
+        window = parse_window_spec(getattr(state, "night_window", "01:00-08:00"))
+    except ValueError:
+        # A malformed deployment setting must not stop the queue scheduler.
+        return None
+    return is_within_window(datetime.now(get_display_tz()), *window)
 
 
 def choose(items, state, *, claim=False):
@@ -114,7 +117,8 @@ def choose(items, state, *, claim=False):
         if getattr(state, "day_night_size_split", False):
             heavy = getattr(state, "day_night_heavy_mb", 1024) * 1024**2
             prefer = night(state)
-            lane = [x for x in lane if (size(x) >= heavy) == prefer] or lane
+            if prefer is not None:
+                lane = [x for x in lane if (size(x) >= heavy) == prefer] or lane
         chosen = next((x for x in lane if quick and size(x) <= cap), lane[0])
     if claim and grouping:
         series_key = series(chosen[1][0])
@@ -249,7 +253,9 @@ def forecast(rows, records, state=None, detail=False):
                 ("Series Grouping", "series_grouping_enabled"),
             )
         )
-        text += "\nNight Window " + ("active" if night(state) else "inactive")
+        is_night = night(state)
+        window_status = "unavailable (invalid schedule)" if is_night is None else ("active" if is_night else "inactive")
+        text += f"\nNight Window {window_status}"
     if top:
         text += "\nLongest estimates\n" + "\n".join(
             f"{n}. {name} · {mb:.0f} MB · {cost / 60:.1f} min"

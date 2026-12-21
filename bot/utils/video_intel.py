@@ -129,6 +129,13 @@ def tracks(args, p, s, ext, *, audio_selected=False):
         known.update(f"0:{st['index']}" for st in p["audio_streams"])
     if any(x not in known for x in maps):
         return args
+    if maps and "0" not in maps:
+        # Explicitly mapped presets choose which stream types to output.
+        # Language handling may narrow a requested type, not reintroduce it.
+        audio = audio and "0:a" in maps
+        subs = subs and "0:s" in maps
+        if not (audio or subs):
+            return args
     original = list(args)
     while "-map" in args:
         i = args.index("-map")

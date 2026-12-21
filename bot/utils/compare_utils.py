@@ -17,6 +17,7 @@ from bot import LOGS
 from bot.utils.bot_utils import hbs, sync_to_async
 from bot.utils.os_utils import sanitize_filename
 from bot.utils.sample_utils import (
+    _visual_sampling_interval,
     format_hms,
     get_media_tool_semaphore,
     is_http_url,
@@ -355,6 +356,7 @@ def build_metrics_argv(
     enc_width: int,
     enc_height: int,
     use_vmaf: bool = False,
+    enc_start_s: float | None = None,
     vmaf_threads: int | None = None,
     src_meta: dict[str, Any] | None = None,
     enc_meta: dict[str, Any] | None = None,
@@ -374,9 +376,10 @@ def build_metrics_argv(
 
     ht = str(_helper_ffmpeg_threads())
     argv: list[str] = ["ffmpeg", "-hide_banner", "-nostats"]
+    enc_start_s = start_s if enc_start_s is None else enc_start_s
     if is_http_url(enc_path):
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
-    argv.extend(["-threads", ht, "-ss", f"{max(0.0, float(start_s)):.3f}", "-t", f"{float(clip_s):.3f}", "-i", str(enc_path)])
+    argv.extend(["-threads", ht, "-ss", f"{max(0.0, float(enc_start_s)):.3f}", "-t", f"{float(clip_s):.3f}", "-i", str(enc_path)])
     if is_http_url(src_path):
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
     argv.extend(["-threads", ht, "-ss", f"{max(0.0, float(start_s)):.3f}", "-t", f"{float(clip_s):.3f}", "-i", str(src_path)])
@@ -737,10 +740,8 @@ async def run_quality_comparison(
         src_meta = await probe_media_details(src_path)
         enc_meta = await probe_media_details(enc_path)
 
-        from bot.utils.media_profile import visual_track_duration
-
-        src_dur = visual_track_duration(src_meta)
-        enc_dur = visual_track_duration(enc_meta)
+        src_offset, src_dur = _visual_sampling_interval(src_meta)
+        enc_offset, enc_dur = _visual_sampling_interval(enc_meta)
         eff_dur = min(src_dur, enc_dur) if (src_dur > 0 and enc_dur > 0) else max(src_dur, enc_dur)
         if eff_dur <= 0.0:
             raise ValueError("Could not determine video duration for comparison.")
@@ -766,7 +767,7 @@ async def run_quality_comparison(
             for idx, (start_s, dur_s, pct) in enumerate(windows, start=1):
                 if on_status:
                     res = on_status(
-                        f"Comparing clip {idx}/{len(windows)} ({pct}% @ {format_hms(start_s)})…"
+                        f"Comparing clip {idx}/{len(windows)} ({pct}% @ {format_hms(src_offset + start_s)})…"
                     )
                     if hasattr(res, "__await__"):
                         await res
@@ -774,7 +775,8 @@ async def run_quality_comparison(
                 argv = build_metrics_argv(
                     src_path,
                     enc_path,
-                    start_s=start_s,
+                    start_s=src_offset + start_s,
+                    enc_start_s=enc_offset + start_s,
                     clip_s=dur_s,
                     src_width=src_w,
                     src_height=src_h,
@@ -798,7 +800,8 @@ async def run_quality_comparison(
                     fb_argv = build_metrics_argv(
                         src_path,
                         enc_path,
-                        start_s=start_s,
+                        start_s=src_offset + start_s,
+                        enc_start_s=enc_offset + start_s,
                         clip_s=dur_s,
                         src_width=src_w,
                         src_height=src_h,
@@ -828,7 +831,7 @@ async def run_quality_comparison(
                 clip_results.append(
                     {
                         "pct": pct,
-                        "start_s": start_s,
+                        "start_s": round(src_offset + start_s, 3),
                         "duration_s": dur_s,
                         "ssim": ssim_val,
                         "psnr": psnr_val,
@@ -847,10 +850,10 @@ async def run_quality_comparison(
                     # If the midpoint misses it, retry both videos at the same start time.
                     frame_times = (mid_ts, start_s) if dur_s < 0.5 else (mid_ts,)
                     for frame_ts in frame_times:
-                        ok_s = await _extract_single_frame_png(src_path, frame_ts, src_png, vf=src_frame_vf)
-                        ok_e = await _extract_single_frame_png(enc_path, frame_ts, enc_png)
+                        ok_s = await _extract_single_frame_png(src_path, src_offset + frame_ts, src_png, vf=src_frame_vf)
+                        ok_e = await _extract_single_frame_png(enc_path, enc_offset + frame_ts, enc_png)
                         if ok_s and ok_e:
-                            frame_pairs.append((frame_ts, pct, src_png, enc_png))
+                            frame_pairs.append((src_offset + frame_ts, pct, src_png, enc_png))
                             break
 
             if len(frame_pairs) < 2 and len(windows) >= 3:
@@ -858,10 +861,10 @@ async def run_quality_comparison(
                 fb_mid = fb_start + (fb_dur * 0.5)
                 src_png = os.path.join(clips_dir, "src_2.png")
                 enc_png = os.path.join(clips_dir, "enc_2.png")
-                ok_s = await _extract_single_frame_png(src_path, fb_mid, src_png, vf=src_frame_vf)
-                ok_e = await _extract_single_frame_png(enc_path, fb_mid, enc_png)
+                ok_s = await _extract_single_frame_png(src_path, src_offset + fb_mid, src_png, vf=src_frame_vf)
+                ok_e = await _extract_single_frame_png(enc_path, enc_offset + fb_mid, enc_png)
                 if ok_s and ok_e:
-                    frame_pairs.append((fb_mid, fb_pct, src_png, enc_png))
+                    frame_pairs.append((src_offset + fb_mid, fb_pct, src_png, enc_png))
                     frame_pairs.sort(key=lambda item: item[0])
 
         ssim_vals = [c["ssim"] for c in clip_results if c["ssim"] is not None]

@@ -127,6 +127,12 @@ def get_excluded_chapter_ranges(
     return merged
 
 
+def timestamp_in_excluded_chapters(
+    timestamp: float, excluded_ranges: list[tuple[float, float]]
+) -> bool:
+    return any(start <= timestamp <= end for start, end in excluded_ranges)
+
+
 def filter_timestamps_by_chapters(
     timestamps: list[float],
     duration: float,
@@ -139,10 +145,7 @@ def filter_timestamps_by_chapters(
     if not timestamps or not excluded_ranges or dur <= 0.0:
         return list(timestamps)
 
-    def _is_excluded(t: float) -> bool:
-        return any(s <= t <= e for s, e in excluded_ranges)
-
-    if not any(_is_excluded(float(t)) for t in timestamps):
+    if not any(timestamp_in_excluded_chapters(float(t), excluded_ranges) for t in timestamps):
         return list(timestamps)
 
     # Build allowed intervals: [0, dur] \ excluded_ranges
@@ -180,6 +183,18 @@ def filter_timestamps_by_chapters(
         picked.append(round(max(0.0, min(dur, chosen)), 3))
 
     return picked
+
+
+def plan_chapter_safe_timestamps(
+    timestamps: list[float], duration: float, excluded_ranges: list[tuple[float, float]]
+) -> tuple[list[float], list[tuple[float, float]]]:
+    """Return selected times and effective exclusions for follow-up seeks."""
+    planned = filter_timestamps_by_chapters(timestamps, duration, excluded_ranges)
+    # The filter deliberately falls back to original times if there is too
+    # little usable footage. In that case retries should also be unrestricted.
+    if any(timestamp_in_excluded_chapters(ts, excluded_ranges) for ts in planned):
+        return planned, []
+    return planned, excluded_ranges
 
 
 def format_chapters_token(

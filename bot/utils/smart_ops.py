@@ -6,6 +6,7 @@ from statistics import mean
 
 from bot import LOGS, pyro, pyro_errors
 from bot.config import _bot, conf
+from bot.utils.analytics_utils import number
 from bot.utils.bot_utils import track_background_task
 from bot.utils.tg_gate import tg_gate
 
@@ -14,9 +15,10 @@ _failures = 0
 
 
 def speed(row):
-    media, elapsed = row.get("media_seconds"), row.get("encode_seconds")
-    if not row.get("remuxed") and media and elapsed and elapsed > 0 and media > 0:
-        return media / elapsed
+    media = number(row.get("media_seconds"))
+    elapsed = number(row.get("encode_seconds"))
+    if not row.get("remuxed") and elapsed > 0 and media > 0:
+        return number(media / elapsed, None)
     return None
 
 
@@ -75,11 +77,18 @@ def outcome(failed):
 def benchmarks(records):
     groups = {}
     for row in records:
-        groups.setdefault(row.get("preset") or "default", []).append(row)
+        groups.setdefault(str(row.get("preset") or "default"), []).append(row)
 
     def average(values):
-        valid = [v for v in values if isinstance(v, (int, float)) and math.isfinite(v)]
+        valid = [n for v in values if (n := number(v, None)) is not None]
         return mean(valid) if valid else None
+
+    def measured_savings(row):
+        size_in = number(row.get("input_bytes"), None)
+        size_out = number(row.get("output_bytes"), None)
+        if size_in is None or size_out is None or size_in < 0 or size_out < 0:
+            return 0.0
+        return size_in - size_out
 
     return [
         {
@@ -87,13 +96,10 @@ def benchmarks(records):
             "jobs": len(rows),
             "speed": average(speed(r) for r in rows),
             "savings": average(
-                r.get("saved_pct") for r in rows if r.get("input_bytes")
+                r.get("saved_pct") for r in rows if number(r.get("input_bytes")) > 0
             ),
             "ssim": average(r.get("ssim") for r in rows),
-            "saved_gb": sum(
-                (r.get("input_bytes") or 0) - (r.get("output_bytes") or 0) for r in rows
-            )
-            / 1e9,
+            "saved_gb": sum(map(measured_savings, rows)) / 1e9,
         }
         for name, rows in sorted(groups.items())
     ]

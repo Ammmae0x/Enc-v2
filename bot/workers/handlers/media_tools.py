@@ -1189,6 +1189,7 @@ async def window_cmd(event, args, client):
 async def digest_cmd(event, args, client=None):
     """Configure or trigger the Cairo daily 24h compression & health digest (`/digest [HH:MM|off|now]`)."""
     from bot.workers.auto.schedule import (
+        DigestScheduleSaveError,
         build_daily_digest_html,
         configure_daily_digest,
         disable_daily_digest,
@@ -1225,17 +1226,14 @@ async def digest_cmd(event, args, client=None):
         html = await sync_to_async(build_daily_digest_html)
         return await reply_message(event, html, quote=True, parse_mode="html", disable_preview=True)
 
-    if low in ("off", "disable", "none", "stop"):
-        disable_daily_digest(persist=True)
-        return await reply_message(
-            event,
-            "<b>🗞 Daily Cairo Digest disabled.</b>",
-            quote=True,
-            parse_mode="html",
-        )
-
+    disabling = low in ("off", "disable", "none", "stop")
     try:
-        st = configure_daily_digest(tok, persist=True)
+        if disabling:
+            disable_daily_digest(persist=True)
+        else:
+            st = configure_daily_digest(tok, persist=True)
+    except DigestScheduleSaveError:
+        return await reply_message(event, "Could not save the daily digest. Schedule not changed.", quote=True)
     except ValueError as exc:
         return await reply_message(
             event,
@@ -1244,6 +1242,14 @@ async def digest_cmd(event, args, client=None):
             quote=True,
             parse_mode="html",
         )
+    if disabling:
+        return await reply_message(
+            event,
+            "<b>🗞 Daily Cairo Digest disabled.</b>",
+            quote=True,
+            parse_mode="html",
+        )
+
     return await reply_message(
         event,
         f"<b>🗞 Daily Cairo Digest Scheduled</b>\n"

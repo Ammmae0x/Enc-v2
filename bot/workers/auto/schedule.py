@@ -459,9 +459,27 @@ async def send_daily_digest() -> bool:
         return False
 
 
+class DigestScheduleSaveError(OSError):
+    """The digest setting could not be persisted before scheduling."""
+
+
+def _persist_daily_digest_time(value: str) -> None:
+    from bot.workers.handlers.settings import update_runtime_setting
+
+    previous = getattr(_bot, "digest_time", ""), getattr(_bot, "digest_disabled", False)
+    try:
+        update_runtime_setting("digest_time", value, persist=True, sync_runtime=False)
+    except (OSError, RuntimeError) as exc:
+        _bot.digest_time, _bot.digest_disabled = previous
+        raise DigestScheduleSaveError("Could not save the daily digest") from exc
+
+
 def configure_daily_digest(spec: str, *, persist: bool = True) -> dict[str, Any]:
     """Schedule daily Cairo digest at `HH:MM` on `window_scheduler`."""
     h, m = parse_digest_time(spec)
+    hhmm = f"{h:02d}:{m:02d}"
+    if persist:
+        _persist_daily_digest_time(hhmm)
     tz = get_display_tz()
     if not window_scheduler.running:
         window_scheduler.configure(timezone=tz)
@@ -475,29 +493,21 @@ def configure_daily_digest(spec: str, *, persist: bool = True) -> dict[str, Any]
         replace_existing=True,
     )
     _ensure_window_scheduler_started()
-    hhmm = f"{h:02d}:{m:02d}"
     _bot.digest_time = hhmm
     _bot.digest_disabled = False
-    if persist:
-        from bot.workers.handlers.settings import update_runtime_setting
-
-        update_runtime_setting("digest_time", hhmm, persist=True, sync_runtime=False)
     return {"enabled": True, "time_24h": hhmm, "time_12h": format_window_12h((h, m)), "timezone": str(tz)}
 
 
 def disable_daily_digest(*, persist: bool = True) -> bool:
     had = bool(getattr(_bot, "digest_time", ""))
+    if persist:
+        _persist_daily_digest_time("off")
     try:
         window_scheduler.remove_job(_DIGEST_JOB_ID)
         had = True
     except Exception:
         pass
     _bot.digest_time = ""
-    if persist:
-        _bot.digest_disabled = True
-        from bot.workers.handlers.settings import update_runtime_setting
-
-        update_runtime_setting("digest_time", "off", persist=True, sync_runtime=False)
     return had
 
 

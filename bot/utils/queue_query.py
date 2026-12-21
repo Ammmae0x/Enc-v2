@@ -133,6 +133,17 @@ def compile_safe_regex(pattern: str, flags: int = re.IGNORECASE, *, max_len: int
     return re.compile(pat, flags)
 
 
+def _target_spec_bytes(value: str) -> int:
+    from bot.utils.target_size import parse_target_size_spec
+
+    # Older queue snapshots may only have the formatted Telegram target label.
+    spec = "tg2g" if value.endswith(" (tg2g)") else value
+    try:
+        return parse_target_size_spec(spec)[0]
+    except OverflowError:
+        raise ValueError("Invalid target size.") from None
+
+
 def parse_queue_filter(expr: str) -> list[dict[str, Any]]:
     """Parse `/qfilter` / `/qbulk` query expression into AND-combined filter clauses."""
     raw = str(expr or "").strip()
@@ -164,7 +175,8 @@ def parse_queue_filter(expr: str) -> list[dict[str, Any]]:
 
         if low.startswith("target:"):
             val = tok.split(":", 1)[1].strip().lower()
-            clauses.append({"kind": "target", "value": val, "raw": tok})
+            threshold = None if val in ("none", "off", "-", "any", "*") else _target_spec_bytes(val)
+            clauses.append({"kind": "target", "value": val, "bytes": threshold, "raw": tok})
             continue
 
         if low.startswith("spoiler:"):
@@ -227,13 +239,23 @@ def _item_matches_clause(
             return bool(cur)
         return cur == want
     if kind == "target":
-        cur = str(meta.get("target_size_label") or "").strip().lower()
+        label = str(meta.get("target_size_label") or "").strip().lower()
         want = clause["value"]
+        try:
+            size = int(meta.get("target_size_bytes") or 0)
+        except (TypeError, ValueError, OverflowError):
+            size = 0
+        present = size > 0 or bool(label)
         if want in ("none", "off", "-"):
-            return not cur
+            return not present
         if want in ("any", "*"):
-            return bool(cur)
-        return want in cur
+            return present
+        if size <= 0 and label:
+            try:
+                size = _target_spec_bytes(label)
+            except ValueError:
+                return False
+        return size == clause["bytes"]
     if kind == "spoiler":
         return bool(meta.get("spoiler", False)) is bool(clause["value"])
     if kind == "priority":

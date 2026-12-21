@@ -54,3 +54,8 @@ async def test_benchmark_ignores_unusable_legacy_rows(monkeypatch):
     assert row["jobs"] == 1
     assert row["speed"] == 3
     assert "profile" in "\n".join(smart_ops.stats_pages(records))
+
+
+@pytest.mark.parametrize("records", [[], [None, "unfinished", []]])
+def test_preset_stats_sends_an_empty_state_when_no_usable_records_exist(records):
+    assert list(smart_ops.stats_pages(records)) == ["No completed jobs in history."]

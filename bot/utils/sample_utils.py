@@ -802,7 +802,9 @@ async def generate_sample_montage(
     await file_io(os.makedirs, work_dir, exist_ok=True)
     async with get_media_tool_semaphore():
         meta = prefetched_meta if prefetched_meta is not None else await probe_media_details(src)
-        duration = meta["duration"]
+        from bot.utils.media_profile import visual_track_duration
+
+        duration = visual_track_duration(meta)
         if duration <= 0:
             raise ValueError("Could not determine video duration for sample generation.")
 

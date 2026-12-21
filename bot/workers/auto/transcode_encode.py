@@ -924,7 +924,13 @@ async def encode_media(ctx: tc.TranscodeJob):
 
                 if ctx._src_meta is None:
                     ctx._src_meta = await tc.probe_media_details(ctx.dl)
-                _lad_src_h = int((ctx._src_meta or {}).get("height") or 0)
+                _lad_src = ctx._src_meta or {}
+                _lad_src_h = int(_lad_src.get("height") or 0)
+                _lad_video_indices = [
+                    stream["index"]
+                    for stream in (_lad_src.get("video_streams") or [])
+                    if isinstance(stream, dict) and type(stream.get("index")) is int
+                ] or None
                 _lad_ckpt = ctx._ckpt or {}
                 if _lad_ckpt.get("template_hash") != ctx._tpl_hash:
                     _lad_ckpt = {}
@@ -1045,6 +1051,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                     checkpoint_fn=_lad_checkpoint,
                     completed_rungs=_lad_ckpt.get("ladder_completed"),
                     completed_rung_bytes=_lad_ckpt.get("ladder_rung_bytes"),
+                    video_stream_indices=_lad_video_indices,
                     caption_fn=_lad_caption_for_rung,
                 )
                 # Preserve shutdown checkpoints and the retry policy for incomplete deliveries.

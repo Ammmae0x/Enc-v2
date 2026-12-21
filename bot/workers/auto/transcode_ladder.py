@@ -6,7 +6,7 @@ import asyncio
 import os
 import re
 import shlex
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
 from bot import LOGS
@@ -264,6 +264,7 @@ async def run_ladder_job(
     checkpoint_fn: Callable[[list[int], int, dict[int, int]], Any] | None = None,
     completed_rungs: list[int] | set[int] | None = None,
     completed_rung_bytes: dict[int | str, int] | None = None,
+    video_stream_indices: Collection[int] | None = None,
     parse_mode: Any = None,
     caption_fn: Callable[[str, int], Awaitable[str | tuple[str, Any]]] | None = None,
 ) -> dict[str, Any]:
@@ -289,7 +290,8 @@ async def run_ladder_job(
             continue
         rung_out = build_ladder_output_path(base_out, rung_h)
         rung_cmd = apply_ladder_height_to_cmd(
-            base_cmd, rung_h, old_out=base_out, new_out=rung_out
+            base_cmd, rung_h, old_out=base_out, new_out=rung_out,
+            video_stream_indices=video_stream_indices,
         )
         try:
             outcome = await encode_fn(rung_cmd, rung_out, rung_h)

@@ -207,14 +207,17 @@ async def tracks_callback(client, query):
             pass
         return
 
-    if action == "t":
-        if len(parts) < 4 or not parts[3].isdigit():
-            return await facade.safe_callback_answer(query, "Invalid stream index.", show_alert=True)
-        target_idx = int(parts[3])
-        for st in sess.get("streams") or []:
-            if int(st["index"]) == target_idx:
-                st["selected"] = not bool(st.get("selected"))
-                break
+    if action in ("p", "t"):
+        if len(parts) != 4 or not parts[3].isascii() or not parts[3].isdigit():
+            return await facade.safe_callback_answer(query, "Invalid page or stream.", show_alert=True)
+        index = int(parts[3])
+        if action == "p":
+            sess["page"] = index
+        else:
+            for st in sess.get("streams") or []:
+                if int(st["index"]) == index:
+                    st["selected"] = not bool(st.get("selected"))
+                    break
         await facade.safe_callback_answer(query)
         await facade.edit_message(
             query,

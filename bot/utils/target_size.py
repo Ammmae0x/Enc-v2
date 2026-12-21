@@ -554,15 +554,18 @@ async def evaluate_adaptive_crf(
         enc_args.extend(["-threads", "2"])
 
     profile = meta or await probe_media_profile(src_path)
+    video_duration = min(duration, visual_track_duration(profile) or duration)
+    if video_duration < _ACRF_MIN_DURATION_S:
+        return {"action": "noop"}
     audio_bytes = _estimate_audio_bytes(tmpl_str, duration, profile)
 
     slices = [
-        (duration * 0.20, 2.0),
-        (duration * 0.50, 2.0),
-        (duration * 0.80, 2.0),
+        (video_duration * 0.20, 2.0),
+        (video_duration * 0.50, 2.0),
+        (video_duration * 0.80, 2.0),
     ]
     sampled_s = sum(d for _, d in slices)
-    scale_factor = max(1.0, duration / max(0.5, sampled_s))
+    scale_factor = max(1.0, video_duration / max(0.5, sampled_s))
 
     probe_dir = os.path.join(work_dir, f"acrf_{uuid.uuid4().hex[:8]}")
     await file_io(os.makedirs, probe_dir, exist_ok=True)

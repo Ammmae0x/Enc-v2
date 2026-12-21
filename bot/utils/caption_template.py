@@ -452,6 +452,11 @@ _CODEC_FAMILY_PATTERNS: dict[str, re.Pattern[str]] = {
     "legacy": re.compile(r"(?<![A-Za-z0-9])(?:xvid|divx|mpeg4)(?![A-Za-z0-9])", re.IGNORECASE),
 }
 
+# Keep the decimal in explicitly tagged episodes, not a dotted year or 1080p suffix.
+_EPISODE_DECIMAL_RE = re.compile(
+    r"(?<![^\s._(\[-])((?:s\d+[ ._-]*)?e(?:p(?:isode)?)?[ ._-]*)(\d+\.\d{1,3})(?=$|[ ._\[\]()-])",
+    re.IGNORECASE,
+)
 _PROTECTED_DOT_RE = re.compile(r"(?<!\d)(?:[1-9]\.[01])(?!\d)|(?<![A-Za-z0-9])(?:v\d+\.\d+)(?!\d)", re.IGNORECASE)
 
 
@@ -475,12 +480,13 @@ def _strip_dots_preserving_decimals(stem: str) -> str:
     s = re.sub(r"\.{2,}", " ", stem)
     placeholders: list[tuple[str, str]] = []
 
-    def _hold(m: re.Match[str]) -> str:
+    def _hold(value: str) -> str:
         tok = f"\x01DOT{len(placeholders)}\x02"
-        placeholders.append((tok, m.group(0)))
+        placeholders.append((tok, value))
         return tok
 
-    protected = _PROTECTED_DOT_RE.sub(_hold, s)
+    protected = _EPISODE_DECIMAL_RE.sub(lambda m: m[1] + _hold(m[2]), s)
+    protected = _PROTECTED_DOT_RE.sub(lambda m: _hold(m[0]), protected)
     dot_count = protected.count(".")
     if dot_count >= 2 or (dot_count == 1 and " " not in protected):
         protected = protected.replace(".", " ")

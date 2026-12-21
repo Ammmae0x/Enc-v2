@@ -385,7 +385,7 @@ def probe_checkpoint_media(filename):
                     "-v",
                     "error",
                     "-select_streams",
-                    "v:0",
+                    "V:0",
                     *args,
                     "-of",
                     "json",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import threading
@@ -173,7 +174,7 @@ def read_container_vcpus(
                 quota = int(parts[0])
                 period = int(parts[1])
                 if quota > 0 and period > 0:
-                    return max(1.0, round(quota / period, 2))
+                    return quota / period
             except (ValueError, TypeError):
                 pass
 
@@ -185,7 +186,7 @@ def read_container_vcpus(
             quota = int(v1_quota)
             period = int(v1_period)
             if quota > 0 and period > 0:
-                return max(1.0, round(quota / period, 2))
+                return quota / period
         except (ValueError, TypeError):
             pass
 
@@ -230,6 +231,8 @@ def read_container_cpu_percent(
 ) -> float:
     """Sample container cgroup CPU% (`usage_usec` delta vs monotonic clock & vCPU quota), with primed psutil fallback."""
     eff_vcpus = float(vcpus) if vcpus is not None else read_container_vcpus(cgroup_v2_dir=cgroup_v2_dir)
+    if not math.isfinite(eff_vcpus) or eff_vcpus <= 0:
+        eff_vcpus = 1.0
     usage_usec = _read_cgroup_cpu_usage_usec(cgroup_v2_dir=cgroup_v2_dir, cgroup_v1_dir=cgroup_v1_dir)
     if usage_usec is not None:
         now = time.monotonic()
@@ -241,7 +244,7 @@ def read_container_cpu_percent(
             prev_usec, prev_ts = prev
             dt = now - prev_ts
             if dt >= 0.001 and usage_usec >= prev_usec:
-                pct = ((usage_usec - prev_usec) / (dt * 1_000_000.0 * max(1.0, eff_vcpus))) * 100.0
+                pct = ((usage_usec - prev_usec) / (dt * 1_000_000.0 * eff_vcpus)) * 100.0
                 return round(min(100.0, max(0.0, pct)), 1)
             if usage_usec < prev_usec:
                 return 0.0

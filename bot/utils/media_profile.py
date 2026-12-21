@@ -44,6 +44,27 @@ def _parse_duration_any(val: Any) -> float:
     return 0.0
 
 
+def visual_track_duration(meta: dict[str, Any]) -> float:
+    """Prefer the primary video stream length to a longer audio-only tail."""
+    container = _parse_duration_any(meta.get("duration"))
+    for stream in meta.get("video_streams") or []:
+        if not isinstance(stream, dict) or (stream.get("disposition") or {}).get("attached_pic"):
+            continue
+        duration = _parse_duration_any(stream.get("duration"))
+        if not duration:
+            tags = stream.get("tags")
+            if isinstance(tags, dict):
+                for key, value in tags.items():
+                    if str(key).upper().startswith("DURATION"):
+                        duration = _parse_duration_any(value)
+                        if duration:
+                            break
+        if duration:
+            return min(duration, container) if container else duration
+        break
+    return container
+
+
 def _cache_key(path: str, probe_tag: int = 0) -> _MediaCacheKey | None:
     try:
         st = os.stat(path)

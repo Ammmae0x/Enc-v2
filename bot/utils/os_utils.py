@@ -886,11 +886,12 @@ async def get_stream_duration(file):
     return result
 
 
-async def get_video_metadata(file, *, precise_duration: bool = False):
+async def get_video_metadata(file, *, precise_duration: bool = False, video_track_only: bool = False):
     """
     Extract duration, width, and height from a media file via ffprobe.
     Accounts for stream rotation (e.g. smartphone vertical videos).
     Returns (duration, width, height); duration is rounded unless precision is requested.
+    Set video_track_only for frame sampling that should ignore audio-only tails.
     """
     if not file or not await file_io(Path(file).is_file):
         return 0, 0, 0
@@ -900,11 +901,11 @@ async def get_video_metadata(file, *, precise_duration: bool = False):
     # Route through unified MediaProfile cache in normal execution (preserve direct enshell path if mocked in tests)
     if getattr(enshell, "__module__", None) == __name__:
         try:
-            from bot.utils.media_profile import probe_media_profile
+            from bot.utils.media_profile import probe_media_profile, visual_track_duration
 
             prof = await probe_media_profile(str(file))
             if isinstance(prof, dict):
-                p_dur = _parse_positive_float(prof.get("duration"))
+                p_dur = visual_track_duration(prof) if video_track_only else _parse_positive_float(prof.get("duration"))
                 p_w = int(_parse_positive_float(prof.get("width")))
                 p_h = int(_parse_positive_float(prof.get("height")))
                 if p_dur > 0 or p_w > 0 or p_h > 0:
@@ -942,6 +943,10 @@ async def get_video_metadata(file, *, precise_duration: bool = False):
                 dur = _parse_positive_float(st.get("duration"))
                 if dur > 0:
                     break
+        if video_track_only:
+            from bot.utils.media_profile import visual_track_duration
+
+            dur = visual_track_duration({"duration": dur, "video_streams": video_streams})
         duration = dur if precise_duration else round(dur)
 
         if video_stream:

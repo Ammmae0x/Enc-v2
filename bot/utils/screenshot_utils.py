@@ -484,7 +484,7 @@ async def generate_screenshots(
 
     dur = float(duration) if (duration is not None and float(duration) > 0) else 0.0
     if not dur or dur <= 0:
-        dur, _, _ = await get_video_metadata(video_path, precise_duration=True)
+        dur, _, _ = await get_video_metadata(video_path, precise_duration=True, video_track_only=True)
         if not dur or dur <= 0:
             dur = await get_stream_duration(video_path)
 

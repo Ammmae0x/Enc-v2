@@ -261,6 +261,12 @@ async def batch_preview(
                 break
 
         pre_queue = copy.deepcopy(preview_queue)
+        if not reuse and not select_all and not any(
+            state == 1 and _valid_file_id(file_id, len(torrent.file_list))
+            for file_id, state in pre_queue.items()
+        ):
+            await event.reply("No video files were selected. Batch not added.")
+            return None
         if defer_save:
             # Enqueue publishes the selection together with the parent job.
             return [torrent, pre_queue]

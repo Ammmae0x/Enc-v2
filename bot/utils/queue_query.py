@@ -219,6 +219,17 @@ def parse_queue_filter(expr: str) -> list[dict[str, Any]]:
     return clauses
 
 
+def queue_item_size_bytes(meta: dict[str, Any]) -> int:
+    """Return a known positive byte count, or zero for unavailable metadata."""
+    value = meta.get("size_bytes")
+    if isinstance(value, bool):
+        return 0
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _item_matches_clause(
     idx: int,
     name: str,
@@ -267,10 +278,7 @@ def _item_matches_clause(
     if kind == "range":
         return int(clause["start"]) <= idx <= int(clause["end"])
     if kind == "size":
-        try:
-            sz = int(meta.get("size_bytes") or 0)
-        except (ValueError, TypeError):
-            sz = 0
+        sz = queue_item_size_bytes(meta)
         if sz <= 0:
             return False
         op = clause["op"]

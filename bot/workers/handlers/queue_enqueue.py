@@ -86,7 +86,8 @@ def _format_age_short(ts: float) -> str:
 
 
 def _register_dup_force_token(
-    chat_id: Any, msg_id: Any, args: Any, sender_id: Any, flag: Any = None
+    chat_id: Any, msg_id: Any, args: Any, sender_id: Any, flag: Any = None,
+    *, track_map: list[str] | None = None,
 ) -> str:
     from . import queue as facade
 
@@ -107,6 +108,8 @@ def _register_dup_force_token(
         "sender_id": sender_id,
         "ts": now,
     }
+    if track_map:
+        facade._DUP_FORCE_TOKENS[tok]["track_map"] = list(track_map)
     while len(facade._DUP_FORCE_TOKENS) > facade._DUP_FORCE_CAP:
         facade._DUP_FORCE_TOKENS.popitem(last=False)
     return tok
@@ -1663,7 +1666,8 @@ async def enselect(event, args, client):
 
 
 async def pencode(
-    message, args=None, sender_id=None, flag=None, *, force_dup: bool = False
+    message, args=None, sender_id=None, flag=None, *, force_dup: bool = False,
+    track_map: list[str] | None = None,
 ):
     from . import queue as facade
 
@@ -1856,14 +1860,14 @@ async def pencode(
                 else "both"
             )
             if (
-                scope == "history_only"
+                (scope == "history_only" or track_map)
                 and qid in queue
                 and not force_dup
                 and not is_duplicate
             ):
                 is_duplicate = True
                 tok = facade._register_dup_force_token(
-                    chat_id, message.id, args, sender_id, flag=flag
+                    chat_id, message.id, args, sender_id, flag=flag, track_map=track_map
                 )
                 dup_card_html = "This message is already queued."
                 dup_buttons = [
@@ -1888,7 +1892,7 @@ async def pencode(
                         dup_pos = q_keys.index(existing_qid)
                         is_duplicate = True
                         tok = facade._register_dup_force_token(
-                            chat_id, message.id, args, sender_id, flag=flag
+                            chat_id, message.id, args, sender_id, flag=flag, track_map=track_map
                         )
                         dup_card_html = (
                             f"<b>♻️ Already Queued</b>\n"
@@ -1917,7 +1921,7 @@ async def pencode(
                             age_str = facade._format_age_short(hist_hit.get("ts", 0.0))
                             prev_nm = str(hist_hit.get("name") or raw_name)
                             tok = facade._register_dup_force_token(
-                                chat_id, message.id, args, sender_id, flag=flag
+                                chat_id, message.id, args, sender_id, flag=flag, track_map=track_map
                             )
                             dup_card_html = (
                                 f"<b>♻️ Already Encoded</b>\n"
@@ -1961,7 +1965,7 @@ async def pencode(
                 ):
                     is_duplicate = True
                     tok = facade._register_dup_force_token(
-                        chat_id, message.id, args, sender_id, flag=flag
+                        chat_id, message.id, args, sender_id, flag=flag, track_map=track_map
                     )
                     dup_card_html = f"Possible duplicate by title, duration and size: {facade.html_escape(name)}"
                     dup_buttons = [
@@ -2062,6 +2066,9 @@ async def pencode(
                     explicit_fields=explicit_ar_fields,
                     force_dup=is_forced_dup,
                 )
+                if track_map:
+                    facade._bot.queue_meta.setdefault(qid, {})["map_args"] = list(track_map)
+
                 from bot.workers.auto.transcode import telegram_media_dc
 
                 dc_id = telegram_media_dc(message)
@@ -2213,6 +2220,7 @@ async def dup_force_callback(client, query):
             entry.get("sender_id") or user_id,
             flag=entry.get("flag"),
             force_dup=True,
+            **({"track_map": entry["track_map"]} if entry.get("track_map") else {}),
         )
         status_txt = (
             "<b>✅ Force-enqueued into queue.</b>"

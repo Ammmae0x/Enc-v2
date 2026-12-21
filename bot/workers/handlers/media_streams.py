@@ -261,13 +261,11 @@ async def tracks_callback(client, query):
                     return await facade.safe_callback_answer(
                         query, "Original media message could not be fetched.", show_alert=True
                     )
-                facade._bot.job_map_overrides[(r_cid, int(r_mid))] = list(map_args)
-                queued_res = await pencode(media, None, user_id)
+                queued_res = await pencode(media, None, user_id, track_map=map_args)
                 is_queued = queued_res is not False and (
                     not isinstance(queued_res, bool) or (r_cid, int(r_mid)) in facade.get_queue()
                 )
                 if not is_queued:
-                    facade._bot.job_map_overrides.pop((r_cid, int(r_mid)), None)
                     await facade.safe_callback_answer(
                         query,
                         "Could not queue encode (duplicate, unsupported file, or groupenc disabled).",
@@ -287,7 +285,6 @@ async def tracks_callback(client, query):
                 )
                 return
             except Exception as exc:
-                facade._bot.job_map_overrides.pop((r_cid, int(r_mid)), None)
                 await facade.logger(exc)
                 return await facade.safe_callback_answer(query, f"Failed to queue: {exc}", show_alert=True)
 

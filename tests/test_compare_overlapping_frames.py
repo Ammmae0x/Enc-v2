@@ -38,6 +38,21 @@ async def test_quality_comparison_only_scores_overlapping_decoded_frames(tmp_pat
         "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
         "-c:v", "ffv1", encoded,
     )
+    # Keep exercising the comparison's EOF guard even when the probe would
+    # normally find a trustworthy canonical tag in this synthetic container.
+    probe = compare_utils.probe_media_details
+
+    async def probe_with_stale_reference_duration(path):
+        meta = await probe(path)
+        if path == reference:
+            video_streams = []
+            for video in meta["video_streams"]:
+                stale_tags = {k: v for k, v in video["tags"].items() if k.upper() != "DURATION"}
+                video_streams.append({**video, "duration": None, "tags": stale_tags})
+            return {**meta, "video_streams": video_streams}
+        return meta
+
+    monkeypatch.setattr(compare_utils, "probe_media_details", probe_with_stale_reference_duration)
     monkeypatch.setattr(compare_utils, "check_libvmaf_available", AsyncMock(return_value=False))
     result = await compare_utils.run_quality_comparison(reference, encoded, str(tmp_path))
     assert result["metrics"]["ssim"] == pytest.approx(1.0)

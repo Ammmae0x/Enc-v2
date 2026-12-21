@@ -44,21 +44,28 @@ def _parse_duration_any(val: Any) -> float:
     return 0.0
 
 
+def _tagged_duration(tags: Any) -> float:
+    if not isinstance(tags, dict):
+        return 0.0
+    fallback = 0.0
+    for key, value in tags.items():
+        name = str(key).upper()
+        if name == "DURATION":
+            duration = _parse_duration_any(value)
+            if duration:
+                return duration
+        elif not fallback and name.startswith("DURATION"):
+            fallback = _parse_duration_any(value)
+    return fallback
+
+
 def visual_track_duration(meta: dict[str, Any]) -> float:
     """Prefer the primary video stream length to a longer audio-only tail."""
     container = _parse_duration_any(meta.get("duration"))
     for stream in meta.get("video_streams") or []:
         if not isinstance(stream, dict) or (stream.get("disposition") or {}).get("attached_pic"):
             continue
-        duration = _parse_duration_any(stream.get("duration"))
-        if not duration:
-            tags = stream.get("tags")
-            if isinstance(tags, dict):
-                for key, value in tags.items():
-                    if str(key).upper().startswith("DURATION"):
-                        duration = _parse_duration_any(value)
-                        if duration:
-                            break
+        duration = _parse_duration_any(stream.get("duration")) or _tagged_duration(stream.get("tags"))
         if duration:
             return min(duration, container) if container else duration
         break
@@ -116,14 +123,7 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
     streams = payload.get("streams") if isinstance(payload.get("streams"), list) else []
     raw_chapters = payload.get("chapters") if isinstance(payload.get("chapters"), list) else []
 
-    duration = _parse_duration_any(fmt.get("duration"))
-    if duration <= 0.0:
-        fmt_tags = fmt.get("tags") if isinstance(fmt.get("tags"), dict) else {}
-        for tk, tv in fmt_tags.items():
-            if str(tk).upper().startswith("DURATION"):
-                duration = _parse_duration_any(tv)
-                if duration > 0.0:
-                    break
+    duration = _parse_duration_any(fmt.get("duration")) or _tagged_duration(fmt.get("tags"))
 
     width = 0
     height = 0
@@ -151,14 +151,7 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
         disp = s.get("disposition") if isinstance(s.get("disposition"), dict) else {}
         is_attached_pic = stype == "video" and disp.get("attached_pic") == 1
         if duration <= 0.0:
-            sdur = _parse_duration_any(s.get("duration"))
-            if sdur <= 0.0:
-                s_tags = s.get("tags") if isinstance(s.get("tags"), dict) else {}
-                for tk, tv in s_tags.items():
-                    if str(tk).upper().startswith("DURATION"):
-                        sdur = _parse_duration_any(tv)
-                        if sdur > 0.0:
-                            break
+            sdur = _parse_duration_any(s.get("duration")) or _tagged_duration(s.get("tags"))
             if stype in ("video", "audio") and not is_attached_pic:
                 media_duration = max(media_duration, sdur)
             elif fallback_duration <= 0.0:

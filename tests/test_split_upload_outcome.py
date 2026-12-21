@@ -3,19 +3,28 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from bot.utils.sample_utils import TrimNoVideoFramesError
 from bot.workers.handlers import media_tools, media_trim
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("receipts", "summary"),
+    ("receipts", "no_video_parts", "summary"),
     [
-        ([True, True, True], "✅ `Split completed: uploaded 3/3 parts.`"),
-        ([False, True, False], "⚠️ `Split incomplete: uploaded 1/3 parts. Failed parts: 1, 3.`"),
-        ([False, False, False], "❌ `Split upload failed: uploaded 0/3 parts. Failed parts: 1, 2, 3.`"),
+        ([True, True, True], [], "✅ `Split completed: uploaded 3/3 parts.`"),
+        ([False, True, False], [], "⚠️ `Split incomplete: uploaded 1/3 parts. Failed parts: 1, 3.`"),
+        ([False, False, False], [], "❌ `Split upload failed: uploaded 0/3 parts. Failed parts: 1, 2, 3.`"),
+        (
+            [True, False], [1],
+            "⚠️ `Split incomplete: uploaded 1/3 parts. Failed parts: 1, 3. No video frames in parts: 1.`",
+        ),
+        (
+            [], [1, 2, 3],
+            "❌ `Split failed: uploaded 0/3 parts. Failed parts: 1, 2, 3. No video frames in parts: 1, 2, 3.`",
+        ),
     ],
 )
-async def test_split_status_reports_the_parts_that_were_delivered(monkeypatch, receipts, summary):
+async def test_split_status_reports_the_parts_that_were_delivered(monkeypatch, receipts, no_video_parts, summary):
     event = SimpleNamespace(id=1)
     status = SimpleNamespace(id=2)
     editor = AsyncMock()
@@ -38,7 +47,10 @@ async def test_split_status_reports_the_parts_that_were_delivered(monkeypatch, r
     monkeypatch.setattr(
         media_tools,
         "run_trim_clip",
-        AsyncMock(side_effect=["part1.mp4", "part2.mp4", "part3.mp4"]),
+        AsyncMock(side_effect=[
+            TrimNoVideoFramesError("no video frames") if n in no_video_parts else f"part{n}.mp4"
+            for n in range(1, 4)
+        ]),
     )
     monkeypatch.setattr(media_tools, "extract_chat_id", lambda _msg: 5)
     monkeypatch.setattr(
@@ -50,5 +62,5 @@ async def test_split_status_reports_the_parts_that_were_delivered(monkeypatch, r
 
     await media_trim.split_cmd(event, "-m 1", None)
 
-    assert upload.await_count == 3
+    assert upload.await_count == len(receipts)
     assert editor.await_args.args == (status, summary)

@@ -613,6 +613,14 @@ def _hbs0(val: Any) -> str:
     return hbs(_coerce_nonneg_int(val)) or "0 B"
 
 
+def format_storage_change_html(input_bytes: int, output_bytes: int, *, savings_label: str) -> str:
+    """Show net savings or growth with consistent byte and percentage signs."""
+    change = input_bytes - output_bytes if input_bytes > 0 else 0
+    pct = (abs(change) / input_bytes) * 100.0 if input_bytes > 0 else 0.0
+    label = "Storage Growth" if change < 0 else savings_label
+    return f"• <b>{html_escape(label)}:</b> <code>{html_escape(_hbs0(abs(change)))}</code> (<code>{pct:.1f}%</code>)"
+
+
 def compute_speed_averages() -> tuple[float | None, float, float | None]:
     """Compute `(avg_rtf, avg_overhead_s, avg_job_elapsed_s)` once for O(N) queue ETA."""
     hist = ensure_history_dict()
@@ -712,15 +720,13 @@ def format_history_report(limit: int = 10) -> str:
     if total_jobs <= 0 and not records:
         return "<b>📊 Encode History</b>\n\n<i>No completed encodes recorded yet.</i>"
 
-    saved_bytes = total_in - total_out
-    saved_pct = (saved_bytes / total_in) * 100.0 if total_in > 0 else 0.0
     avg_time = time_formatter(total_elapsed / max(1, total_jobs))
 
     lines = [
         "<b>📊 Encode Ledger &amp; Compression Stats</b>",
         f"• <b>Completed Jobs:</b> <code>{total_jobs}</code>",
         f"• <b>Total Processed:</b> <code>{html_escape(_hbs0(total_in))} → {html_escape(_hbs0(total_out))}</code>",
-        f"• <b>Net Space Saved:</b> <code>{html_escape(_hbs0(max(0, saved_bytes)))}</code> (<code>{saved_pct:.1f}%</code>)",
+        format_storage_change_html(total_in, total_out, savings_label="Net Space Saved"),
         f"• <b>Avg Encode Time:</b> <code>{html_escape(avg_time)}</code>",
         "",
         f"<b>Recent Encodes (Last {min(limit, len(records))}):</b>",
@@ -885,7 +891,7 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
         f"• <b>Jobs:</b> <code>{st['count']}</code> | <b>Avg Speed:</b> <code>{speed_txt}</code> | "
         f"<b>Avg Time:</b> <code>{html_escape(time_formatter(st['avg_encode_s']))}</code>",
         f"• <b>Volume:</b> <code>{html_escape(_hbs0(st['total_in']))} → {html_escape(_hbs0(st['total_out']))}</code>",
-        f"• <b>Net Saved:</b> <code>{html_escape(_hbs0(st['saved_bytes']))}</code> (<code>{st['saved_pct']:.1f}%</code>)",
+        format_storage_change_html(st["total_in"], st["total_out"], savings_label="Net Saved"),
     ]
     if st["best"]:
         b = st["best"]

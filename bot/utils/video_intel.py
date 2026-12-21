@@ -489,7 +489,11 @@ async def prepare(cmd, src, out, name, s, info):
         and "-b:v" not in cmd
     ):
         try:
-            delta = await sampling.crf_delta(cmd, out, d, p["bitrate_bps"], s)
+            video_start = visual_track_start_offset(p)
+            video_duration = min(visual_track_duration(p), d - video_start)
+            delta = await sampling.crf_delta(
+                cmd, out, video_duration, p["bitrate_bps"], s, start_time=video_start,
+            )
             if delta:
                 vcodec_opt = option(cmd, "-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0").lower()
                 ceiling = 63 if "av1" in vcodec_opt else 51

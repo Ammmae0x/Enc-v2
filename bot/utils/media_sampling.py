@@ -200,14 +200,18 @@ async def sample(cmd, out, dest, start, length):
     return (await file_io(os.stat, dest)).st_size * 8 / length
 
 
-async def crf_delta(cmd, out, d, rate, settings=None):
+async def crf_delta(cmd, out, d, rate, settings=None, *, start_time=0.0):
     s = settings or {}
-    if d < s.get("sample_crf_min_duration", 120) or not rate:
+    if d <= 0 or d < s.get("sample_crf_min_duration", 120) or not rate:
         return 0
+    length = min(5, d)
     async with temporary_directory() as tmp:
         async with asyncio.timeout(90):
             dest = Path(tmp) / ("sample" + Path(out).suffix)
-            rates = [await sample(cmd, out, dest, d * f, 5) for f in (0.15, 0.50, 0.85)]
+            rates = [
+                await sample(cmd, out, dest, start_time + min(d * f, d - length), length)
+                for f in (0.15, 0.50, 0.85)
+            ]
     ratio = mean(rates) / rate
     low, mid, high, very_high = {
         "balanced": (0.25, 0.4, 0.8, 1),

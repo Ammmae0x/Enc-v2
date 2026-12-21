@@ -672,6 +672,7 @@ async def split_cmd(event, args, client):
         stem = facade.Path(facade.sanitize_filename(disp_name or "video")).stem
         total_parts = len(ranges)
         uploaded_count = 0
+        failed_parts: list[int] = []
 
         for idx, (st_s, en_s, label) in enumerate(ranges, start=1):
             part_name = f"{stem}_{label}{out_ext}"
@@ -709,15 +710,23 @@ async def split_cmd(event, args, client):
                     return await facade.edit_message(status_msg, "`Split upload cancelled.`", force=True, min_interval=0.0)
                 if sent:
                     uploaded_count += 1
+                else:
+                    failed_parts.append(idx)
             finally:
                 try:
                     facade.os.remove(part_path)
                 except OSError:
                     pass
 
+        if not failed_parts:
+            summary = f"✅ `Split completed: uploaded {uploaded_count}/{total_parts} parts.`"
+        else:
+            failed = ", ".join(map(str, failed_parts))
+            label = "⚠️ `Split incomplete" if uploaded_count else "❌ `Split upload failed"
+            summary = f"{label}: uploaded {uploaded_count}/{total_parts} parts. Failed parts: {failed}.`"
         await facade.edit_message(
             status_msg,
-            f"✅ `Split completed: uploaded {uploaded_count}/{total_parts} parts.`",
+            summary,
             force=True,
             min_interval=0.0,
         )

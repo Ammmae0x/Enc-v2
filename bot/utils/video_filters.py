@@ -255,28 +255,28 @@ def _detect_cmd_video_target(cmd: Any) -> tuple[str, str, str]:
             last_in_end = idx + 2
 
     vcodec = ""
-    global_codec = ""
     pix_fmt = ""
     filters: list[str] = []
     for idx, tok in enumerate(tokens):
         low = tok.lower()
         nxt = tokens[idx + 1].strip().lower() if idx + 1 < len(tokens) else ""
         if idx >= last_in_end:
+            # FFmpeg uses the last matching codec option for this stream.
             if low in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") and nxt:
                 vcodec = nxt
             elif any(low.startswith(p) for p in ("-c:v=", "-codec:v=", "-vcodec=", "-c:v:0=", "-codec:v:0=")):
                 vcodec = low.split("=", 1)[1].strip()
             elif low in ("-c", "-codec") and nxt:
-                global_codec = nxt
+                vcodec = nxt
             elif low in ("-c=", "-codec=") or low.startswith(("-c=", "-codec=")):
-                global_codec = low.split("=", 1)[1].strip()
+                vcodec = low.split("=", 1)[1].strip()
             elif low in ("-pix_fmt", "-pix_fmt:v", "-pix_fmt:v:0") and nxt:
                 pix_fmt = nxt
             elif any(low.startswith(p) for p in ("-pix_fmt=", "-pix_fmt:v=", "-pix_fmt:v:0=")):
                 pix_fmt = low.split("=", 1)[1].strip()
         if low in ("-vf", "-filter:v", "-filter_complex", "-lavfi") and idx + 1 < len(tokens):
             filters.append(tokens[idx + 1].lower())
-    return (vcodec or global_codec), pix_fmt, " ".join(filters)
+    return vcodec, pix_fmt, " ".join(filters)
 
 
 def is_8bit_target_cmd(cmd: Any) -> bool:

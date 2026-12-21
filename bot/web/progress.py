@@ -22,11 +22,15 @@ def transfer(stage, filename, current, total, *, start=None, speed=None):
         )
     if speed is None:
         speed = current / (now - start) if now > start else None
+    percent = None
+    if total and total > 0:
+        # Rounding must not mark an unfinished sample complete and shorten its lifetime.
+        percent = 100.0 if current >= total else min(99.9, max(0.0, round(100 * current / total, 1)))
     _samples[stage] = (
         now,
         start,
         {
-            "progress": round(100 * current / total, 1) if total else None,
+            "progress": percent,
             "speed": f"{speed / 1048576:.2f} MiB/s" if speed else None,
             "eta": int(max(0, total - current) / speed) if speed and total else None,
         },

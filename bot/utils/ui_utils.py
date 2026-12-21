@@ -86,7 +86,9 @@ def render_transfer_card(
         if (pct is not None and math.isfinite(float(pct)))
         else None
     )
-    pct_str = f"{pct_val:.1f}%" if pct_val is not None else "N/A"
+    # Do not display completion while the progress bar is still incomplete.
+    display_pct = min(pct_val, 99.9) if pct_val is not None and pct_val < 100.0 else pct_val
+    pct_str = f"{display_pct:.1f}%" if display_pct is not None else "N/A"
     bar = render_progress_bar(pct_val, width=10)
     lines.append("")
     lines.append(f"<pre><code>{bar} {pct_str}</code></pre>")

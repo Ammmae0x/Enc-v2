@@ -208,12 +208,19 @@ class PrefetchManager:
         rp = info.get("ready_path")
         if not rp or not os.path.isfile(rp):
             return None
-        os.makedirs(os.path.dirname(os.path.abspath(target_dl)) or ".", exist_ok=True)
-        if os.path.abspath(rp) != os.path.abspath(target_dl):
-            try:
-                os.replace(rp, target_dl)
-            except OSError:
-                shutil.move(rp, target_dl)
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(target_dl)) or ".", exist_ok=True)
+            if os.path.abspath(rp) != os.path.abspath(target_dl):
+                try:
+                    os.replace(rp, target_dl)
+                except OSError:
+                    shutil.move(rp, target_dl)
+        except OSError:
+            # Leave a still-complete cached file available for a retry. Do
+            # not overwrite a newer entry registered while the move ran.
+            if os.path.isfile(rp):
+                self.ready.setdefault(qid, info)
+            raise
         return target_dl
 
     def discard(self, target_qid=None, *, force: bool = False) -> bool:

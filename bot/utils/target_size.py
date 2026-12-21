@@ -131,11 +131,10 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
                         pass
                 rel_cnt += 1
 
-    # Determine which audio tracks the template maps (supports 0, 0:a, 0:a:<rel>, 0:<abs>, and negative -0:...)
+    # FFmpeg applies maps in order. Negative maps remove existing matches,
+    # while later positive maps can re-add them or duplicate an output track.
     mapped_audio_indices: list[int] = []
-    excluded_audio_indices: set[int] = set()
     saw_map = False
-    map_all_audio = False
     for i, tok in enumerate(tokens):
         low = tok.lower()
         spec_raw: str | None = None
@@ -149,66 +148,52 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
         saw_map = True
         spec = spec_raw.strip().rstrip("?")
         is_neg = spec.startswith("-")
-        if is_neg:
-            spec = spec[1:]
+        spec = spec.removeprefix("-")
 
         if spec in ("0", "0:a"):
-            if is_neg:
-                map_all_audio = False
-                mapped_audio_indices.clear()
-            else:
-                map_all_audio = True
-        elif spec.startswith("0:a:"):
-            try:
-                idx_a = int(spec.split(":")[2])
-                if 0 <= idx_a < n_src_audio:
-                    if is_neg:
-                        excluded_audio_indices.add(idx_a)
-                    elif idx_a not in mapped_audio_indices:
-                        mapped_audio_indices.append(idx_a)
-            except (ValueError, IndexError):
-                pass
+            matching = list(range(n_src_audio))
+        elif (rel := re.fullmatch(r"0:a:(\d+)", spec)) is not None:
+            idx_a = int(rel.group(1))
+            matching = [idx_a] if idx_a < n_src_audio else []
+        elif (absolute := re.fullmatch(r"0:(\d+)", spec)) is not None:
+            idx_a = abs_to_rel_audio.get(int(absolute.group(1)))
+            matching = [idx_a] if idx_a is not None else []
         else:
-            m_abs = re.fullmatch(r"0:(\d+)", spec)
-            if m_abs:
-                abs_idx = int(m_abs.group(1))
-                if abs_idx in abs_to_rel_audio:
-                    rel_a = abs_to_rel_audio[abs_idx]
-                    if is_neg:
-                        excluded_audio_indices.add(rel_a)
-                    elif rel_a not in mapped_audio_indices:
-                        mapped_audio_indices.append(rel_a)
-
-    if map_all_audio or not saw_map:
-        mapped_audio_indices = [idx for idx in range(n_src_audio) if idx not in excluded_audio_indices]
-    else:
-        mapped_audio_indices = [idx for idx in mapped_audio_indices if idx not in excluded_audio_indices]
-        if not mapped_audio_indices:
-            # Explicit -map flags with no audio mapped -> 0 audio bytes
-            return 0
-
-    global_abps = 0.0
-    per_stream_abps: dict[int, float] = {}
-    is_audio_copy = False
-    for i, tok in enumerate(tokens):
-        low = tok.lower()
-        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        if not nxt:
             continue
+
+        if is_neg:
+            removed = set(matching)
+            mapped_audio_indices = [idx for idx in mapped_audio_indices if idx not in removed]
+        else:
+            mapped_audio_indices.extend(matching)
+
+    if not saw_map:
+        mapped_audio_indices = list(range(n_src_audio))
+    elif not mapped_audio_indices:
+        return 0
+
+    # For each output stream, FFmpeg uses the last matching codec/bitrate option.
+    track_count = len(mapped_audio_indices)
+    copy_audio = [False] * track_count
+    audio_bps = [0.0] * track_count
+    for i, tok in enumerate(tokens[:-1]):
+        low = tok.lower()
+        value = tokens[i + 1]
         if low in ("-b:a", "-ab"):
-            parsed = _parse_bps_token(nxt)
+            parsed = _parse_bps_token(value)
             if parsed > 0:
-                global_abps = parsed
-        elif low.startswith("-b:a:"):
-            try:
-                s_idx = int(low.split(":")[2])
-                parsed = _parse_bps_token(nxt)
-                if parsed > 0:
-                    per_stream_abps[s_idx] = parsed
-            except (ValueError, IndexError):
-                pass
-        elif low in ("-c:a", "-acodec", "-codec:a", "-c:a:0", "-codec:a:0", "-c", "-codec") and nxt.lower() == "copy":
-            is_audio_copy = True
+                audio_bps = [parsed] * track_count
+        elif low in ("-c", "-codec", "-c:a", "-codec:a", "-acodec"):
+            copy_audio = [value.lower() == "copy"] * track_count
+        elif (rate := re.fullmatch(r"-b:a:(\d+)", low)) is not None:
+            idx = int(rate.group(1))
+            parsed = _parse_bps_token(value)
+            if idx < track_count and parsed > 0:
+                audio_bps[idx] = parsed
+        elif (codec := re.fullmatch(r"-(?:c|codec):a:(\d+)", low)) is not None:
+            idx = int(codec.group(1))
+            if idx < track_count:
+                copy_audio[idx] = value.lower() == "copy"
 
     total_bps = 0.0
     for out_i, src_i in enumerate(mapped_audio_indices):
@@ -218,7 +203,7 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
             ch = int(float(raw_ch)) if raw_ch not in (None, "", "N/A") and not isinstance(raw_ch, bool) else 2
         except (TypeError, ValueError):
             ch = 2
-        if is_audio_copy:
+        if copy_audio[out_i]:
             try:
                 st_bps = float(st.get("bit_rate") or 0)
             except (TypeError, ValueError):
@@ -226,10 +211,8 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
             if st_bps <= 0:
                 st_bps = 384_000.0 if ch >= 6 else 192_000.0
             total_bps += st_bps
-        elif out_i in per_stream_abps:
-            total_bps += per_stream_abps[out_i]
-        elif global_abps > 0:
-            total_bps += global_abps
+        elif audio_bps[out_i] > 0:
+            total_bps += audio_bps[out_i]
         else:
             total_bps += 192_000.0 if ch >= 6 else 128_000.0
 

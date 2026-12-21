@@ -303,6 +303,8 @@ async def _run_probe_slices(
             "-loglevel",
             "error",
             "-y",
+            "-abort_on",
+            "empty_output",
             "-threads",
             ht,
             "-ss",
@@ -325,7 +327,10 @@ async def _run_probe_slices(
         rc, _, err = await run_subprocess_exec(argv, timeout=timeout_per_slice)
         if rc != 0 or not await file_io(os.path.isfile, out_p):
             raise RuntimeError(f"CRF probe slice {idx} failed (rc={rc}): {err[-180:]}")
-        total_bytes += await file_io(os.path.getsize, out_p)
+        sample_bytes = await file_io(os.path.getsize, out_p)
+        if sample_bytes <= 0:
+            raise RuntimeError(f"CRF probe slice {idx} produced no sample bytes")
+        total_bytes += sample_bytes
     return total_bytes
 
 

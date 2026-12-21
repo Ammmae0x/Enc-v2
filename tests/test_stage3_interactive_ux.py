@@ -139,6 +139,8 @@ async def test_e16_spoiler_applies_to_photo_and_gallery_but_never_send_document(
         assert "has_spoiler" not in m_doc.await_args.kwargs
 
     # 2. Gallery album -> InputMediaPhoto receives has_spoiler=True
+    second_img = tmp_path / "second.jpg"
+    Image.new("RGB", (640, 360), (90, 90, 90)).save(second_img)
     captured_media = []
     async def _fake_mg(_fn, _cid, media=None, **_kw):
         captured_media.extend(media or [])
@@ -148,9 +150,11 @@ async def test_e16_spoiler_applies_to_photo_and_gallery_but_never_send_document(
         patch.object(gallery.tg_gate, "execute_media_group", AsyncMock(side_effect=_fake_mg)),
         patch.object(gallery, "cleanup_screenshots"),
     ):
-        await gallery.upload_screenshot_gallery(123, [(10.0, str(img))], title="Ep01", has_spoiler=True)
-    assert len(captured_media) == 1
-    assert getattr(captured_media[0], "has_spoiler", False) is True
+        await gallery.upload_screenshot_gallery(
+            123, [(10.0, str(img)), (20.0, str(second_img))], title="Ep01", has_spoiler=True
+        )
+    assert len(captured_media) == 2
+    assert all(getattr(item, "has_spoiler", False) is True for item in captured_media)
 
 
 def test_e16_watermark_text_and_image_filter_injection(tmp_path):

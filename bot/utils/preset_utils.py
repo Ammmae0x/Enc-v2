@@ -332,13 +332,21 @@ async def persist_override(path, value, store, save):
     return True
 
 
-async def activate_preset(name: Any, path: str | None = None) -> dict[str, Any]:
-    """Activate preset `name` into `ffmpeg.txt` + persistent DB."""
+class PresetChangedError(ValueError):
+    """The preset no longer matches what an interactive preview used."""
+
+
+async def activate_preset(
+    name: Any, path: str | None = None, *, expected_command: str | None = None,
+) -> dict[str, Any]:
+    """Activate a preset, optionally checking the previewed command under the same lock."""
     from bot.utils.bot_utils import encode_job as ejob
     from bot.utils.db_utils import save2db2
 
     async with config_lock:
         entry = await asyncio.to_thread(get_preset, name, path=path)
+        if expected_command is not None and (not entry or entry.get("command") != expected_command):
+            raise PresetChangedError(f"Preset {name!r} changed since comparison.")
         if entry is None:
             raise KeyError(f"Preset {name!r} not found.")
         if not await persist_override(ffmpeg_file, entry["command"], "ffmpeg", save2db2):

@@ -103,10 +103,13 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
 
     primary_video: dict[str, Any] | None = None
     fallback_video: dict[str, Any] | None = None
+    media_duration = fallback_duration = 0.0
     for s in streams:
         if not isinstance(s, dict):
             continue
         stype = str(s.get("codec_type") or "").lower()
+        disp = s.get("disposition") if isinstance(s.get("disposition"), dict) else {}
+        is_attached_pic = stype == "video" and disp.get("attached_pic") == 1
         if duration <= 0.0:
             sdur = _parse_duration_any(s.get("duration"))
             if sdur <= 0.0:
@@ -116,12 +119,12 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
                         sdur = _parse_duration_any(tv)
                         if sdur > 0.0:
                             break
-            if sdur > 0.0:
-                duration = sdur
+            if stype in ("video", "audio") and not is_attached_pic:
+                media_duration = max(media_duration, sdur)
+            elif fallback_duration <= 0.0:
+                fallback_duration = sdur
 
         if stype == "video":
-            disp = s.get("disposition") if isinstance(s.get("disposition"), dict) else {}
-            is_attached_pic = bool(disp.get("attached_pic") == 1)
             if not is_attached_pic:
                 video_streams.append(s)
                 if primary_video is None:
@@ -132,6 +135,11 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
             audio_streams.append(s)
         elif stype == "subtitle":
             subtitle_streams.append(s)
+
+    # Without a container duration, a shorter first track (or a subtitle)
+    # must not determine the length of the actual audio/video.
+    if duration <= 0.0:
+        duration = media_duration or fallback_duration
 
     if primary_video is None and fallback_video is not None:
         primary_video = fallback_video

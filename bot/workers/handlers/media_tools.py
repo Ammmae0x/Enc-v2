@@ -1149,24 +1149,29 @@ async def window_cmd(event, args, client):
             event, "<b>🔒 Only the owner can modify the encode window.</b>", quote=True, parse_mode="html"
         )
 
-    if low in ("off", "disable", "clear", "reset"):
-        disable_encode_window()
-        return await reply_message(
-            event,
-            _format_window_status_html("<b>🛑 Encode window disabled.</b> 24/7 encoding restored."),
-            quote=True,
-            parse_mode="html",
-            disable_preview=True,
-        )
-
+    disabling = low in ("off", "disable", "clear", "reset")
     try:
-        win = configure_encode_window(raw)
+        if disabling:
+            disable_encode_window()
+        else:
+            win = configure_encode_window(raw)
+    except OSError:
+        return await reply_message(event, "Could not save the encode window. Schedule not changed.", quote=True)
     except ValueError as exc:
         return await reply_message(
             event,
             f"<b>🚨 Invalid window specification:</b> <code>{html_escape(str(exc))}</code>",
             quote=True,
             parse_mode="html",
+        )
+
+    if disabling:
+        return await reply_message(
+            event,
+            _format_window_status_html("<b>🛑 Encode window disabled.</b> 24/7 encoding restored."),
+            quote=True,
+            parse_mode="html",
+            disable_preview=True,
         )
 
     badge = "open now" if win.get("active") else f"paused until {win['start_12h']}"

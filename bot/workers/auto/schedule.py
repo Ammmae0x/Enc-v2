@@ -213,6 +213,10 @@ def configure_encode_window(
     """Configure recurring Cairo-time encode window and apply current pause state immediately."""
     store_path = WINDOW_FILE if path is None else path
     start_hm, end_hm = parse_window_spec(spec)
+    spec_val = f"{format_window_hm(start_hm)}-{format_window_hm(end_hm)}"
+    if persist and store_path:
+        if atomic_write_text(store_path, f"{spec_val}\n") is False:
+            raise OSError("Could not save encode window")
     tz = get_display_tz()
     window_scheduler.configure(timezone=tz) if not window_scheduler.running else None
 
@@ -259,16 +263,13 @@ def configure_encode_window(
     _bot.encode_window = state_obj
     apply_window_state(active=is_open)
 
-    if persist and store_path:
-        spec_val = f"{state_obj['start']}-{state_obj['end']}"
-        atomic_write_text(store_path, f"{spec_val}\n")
-        if path is None or store_path == WINDOW_FILE:
-            try:
-                from bot.utils.db_utils import schedule_mongo_mirror
+    if persist and store_path and (path is None or store_path == WINDOW_FILE):
+        try:
+            from bot.utils.db_utils import schedule_mongo_mirror
 
-                schedule_mongo_mirror(spec_val, "window")
-            except Exception:
-                pass
+            schedule_mongo_mirror(spec_val, "window")
+        except Exception:
+            pass
 
     return dict(_bot.encode_window)
 
@@ -277,6 +278,16 @@ def disable_encode_window(*, remove_file: bool = True, path: str | None = None) 
     """Disable scheduled encode window and release any window-owned pause immediately."""
     store_path = WINDOW_FILE if path is None else path
     had_window = bool(getattr(_bot, "encode_window", None) or _window_pause_token)
+    if remove_file and store_path:
+        env_default = str(getattr(conf, "ENCODE_WINDOW", "") or "").strip()
+        if env_default:
+            if atomic_write_text(store_path, f"{_WINDOW_OFF_SENTINEL}\n") is False:
+                raise OSError("Could not save disabled encode window")
+        else:
+            try:
+                os.remove(store_path)
+            except FileNotFoundError:
+                pass
     for jid in (_WINDOW_OPEN_JOB_ID, _WINDOW_CLOSE_JOB_ID, _WINDOW_RECONCILE_JOB_ID):
         try:
             window_scheduler.remove_job(jid)
@@ -284,24 +295,13 @@ def disable_encode_window(*, remove_file: bool = True, path: str | None = None) 
             pass
     apply_window_state(active=True)
     _bot.encode_window = None
-    if remove_file and store_path:
-        local_ok = True
-        env_default = str(getattr(conf, "ENCODE_WINDOW", "") or "").strip()
-        if env_default:
-            if atomic_write_text(store_path, f"{_WINDOW_OFF_SENTINEL}\n") is False:
-                local_ok = False
-        elif os.path.isfile(store_path):
-            try:
-                os.remove(store_path)
-            except OSError:
-                local_ok = False
-        if local_ok and (path is None or store_path == WINDOW_FILE):
-            try:
-                from bot.utils.db_utils import schedule_mongo_mirror
+    if remove_file and store_path and (path is None or store_path == WINDOW_FILE):
+        try:
+            from bot.utils.db_utils import schedule_mongo_mirror
 
-                schedule_mongo_mirror(_WINDOW_OFF_SENTINEL, "window")
-            except Exception:
-                pass
+            schedule_mongo_mirror(_WINDOW_OFF_SENTINEL, "window")
+        except Exception:
+            pass
     return had_window
 
 

@@ -669,6 +669,11 @@ async def get_queue_msg(page: int | None = None):
         if not body:
             return None, None
         msg = header + body + footer
+        manager_btn = (
+            ui_button("🛠 Manage Queue", data="qm_open_1", style="primary")
+            if cur_page == 1
+            else ui_button("🛠 Manage Queue", data=f"qm_open_1_{cur_page}", style="primary")
+        )
         if total_pending > STATUS_LIMIT:
             prev_p = pages if cur_page <= 1 else cur_page - 1
             next_p = 1 if cur_page >= pages else cur_page + 1
@@ -679,14 +684,14 @@ async def get_queue_msg(page: int | None = None):
                 [btn_prev, btn_info, btn_next],
                 [
                     ui_button("🔄 Refresh", data=f"qpage_{cur_page}", style="default"),
-                    ui_button("🛠 Manage Queue", data="qm_open_1", style="primary"),
+                    manager_btn,
                 ],
             ]
         elif i > 1:
             button = [
                 [
                     ui_button("🔄 Refresh", data=f"qpage_{cur_page}", style="default"),
-                    ui_button("🛠 Manage Queue", data="qm_open_1", style="primary"),
+                    manager_btn,
                 ]
             ]
 
@@ -945,20 +950,28 @@ async def handle_queue_manage_callback(client, query):
     if not isinstance(manage_set, set):
         manage_set = set()
         _bot.queue_manage_msgs = manage_set
-    if len(manage_set) > 200:
+    return_pages = getattr(_bot, "queue_manage_return_pages", None)
+    if not isinstance(return_pages, dict):
+        return_pages = {}
+        _bot.queue_manage_return_pages = return_pages
+    if len(manage_set) > 200 or len(return_pages) > 200:
         manage_set.clear()
+        return_pages.clear()
 
+    message_key = (chat_id, msg_id)
     raw = str(data or "").strip()
     if raw == "qm_close":
-        manage_set.discard((chat_id, msg_id))
+        manage_set.discard(message_key)
+        return_pages.pop(message_key, None)
         await safe_callback_answer(query, "Closed.")
         await edit_message(query, "<b>🛠 Queue Manager Closed.</b>", buttons=[], force=True, min_interval=0.0, parse_mode="html")
         return
 
     if raw == "qm_back":
-        manage_set.discard((chat_id, msg_id))
+        manage_set.discard(message_key)
+        return_page = return_pages.pop(message_key, None)
         await safe_callback_answer(query, "Back to queue.")
-        q_msg, q_btns = await get_queue_msg()
+        q_msg, q_btns = await get_queue_msg(page=return_page)
         await edit_message(
             query,
             q_msg or "<b>📋 Queue is empty.</b>",
@@ -971,11 +984,18 @@ async def handle_queue_manage_callback(client, query):
         return
 
     if raw.startswith("qm_open_") or raw.startswith("qm_p_"):
-        manage_set.add((chat_id, msg_id))
+        manage_set.add(message_key)
+        parts = raw.split("_")
         try:
-            page = int(raw.rsplit("_", 1)[1])
+            page = int(parts[2])
         except (ValueError, IndexError):
             page = 1
+        if raw.startswith("qm_open_"):
+            try:
+                origin_page = max(1, int(parts[3]))
+            except (ValueError, IndexError):
+                origin_page = 1
+            return_pages[message_key] = origin_page
         async with queue_lock:
             snap = list((_bot.queue or {}).items())
         html, btns = render_queue_manager_page(page, items=snap)

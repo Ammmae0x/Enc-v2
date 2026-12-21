@@ -1201,6 +1201,21 @@ async def handle_queue_manage_callback(client, query):
     await safe_callback_answer(query, "Unknown queue action.")
 
 
+def parse_tagged_episode(filename: str) -> tuple[str, str | None, str] | None:
+    """Read a complete explicit tag such as S01E12.25 before heuristic parsing."""
+    import re
+
+    match = re.search(
+        r"(?:^|[ ._\-])(?:s(\d+)[ ._-]*)?e(?:p(?:isode)?)?[ ._-]*(\d+(?:\.\d+)?)(?=$|[ ._\-\[\]()])",
+        filename,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return None
+    season, episode = match.groups()
+    return filename[:match.start()].strip(), season, episode
+
+
 def natural_episode_sort_key(filename):
     """Group by title and order episodes numerically, even with mixed release tags."""
     import re
@@ -1217,10 +1232,9 @@ def natural_episode_sort_key(filename):
         info = anitopy.parse(raw) or {}
     except (ValueError, TypeError, IndexError):
         info = {}
-    match = re.search(r"(?:^|[ ._\-])(?:s(\d+)[ ._-]*)?e(?:p(?:isode)?)?[ ._-]*(\d+(?:\.\d+)?)", raw)
-    if match:
-        title = raw[:match.start()].strip()
-        season, ep = match.groups()
+    tagged = parse_tagged_episode(raw)
+    if tagged is not None:
+        title, season, ep = tagged
     else:
         title = str(info.get("anime_title") or raw)
         season, ep = info.get("anime_season"), info.get("episode_number")

@@ -348,6 +348,7 @@ async def test_quiet_mode_dashboard_digest_and_failed_retry():
         async def _cap_exec(fn, *args, **kwargs):
             if fn == transcode.tele.send_message:
                 digest_calls.append((args, kwargs))
+                return SimpleNamespace(id=1001)
 
         with patch.object(transcode.tg_gate, "execute", side_effect=_cap_exec):
             await transcode._maybe_send_quiet_digest(-1001)

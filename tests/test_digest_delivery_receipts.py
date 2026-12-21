@@ -70,3 +70,58 @@ async def test_cancelled_quiet_milestone_can_retry(monkeypatch, quiet_milestone)
         await transcode._maybe_send_quiet_milestone_digest(123456)
     assert _bot.quiet_stats["last_milestone_total"] == 0
     assert await transcode._maybe_send_quiet_milestone_digest(123456) is True
+
+
+@pytest.mark.parametrize("quiet", [True, False])
+@pytest.mark.parametrize("failure", [None, OSError("not delivered")])
+async def test_final_recap_preserves_counts_until_delivery_is_confirmed(monkeypatch, quiet, failure):
+    monkeypatch.setattr(_bot, "quiet_mode", quiet)
+    monkeypatch.setattr(_bot, "quiet_stats", {"ok": 3, "failed": 1})
+    monkeypatch.setattr(_bot, "run_session", {"completed_count": 3, "failed_count": 1})
+    monkeypatch.setattr(transcode, "get_queue", lambda: {})
+    send = AsyncMock(side_effect=[failure, NS(id=12)])
+    monkeypatch.setattr(transcode.tg_gate, "execute", send)
+    handler = transcode._maybe_send_quiet_digest if quiet else transcode._maybe_send_run_recap
+
+    assert not await handler(123456)
+    assert _bot.run_session["completed_count"] == 3
+    if quiet:
+        assert _bot.quiet_stats["failed"] == 1
+
+    await handler(123456)
+    assert _bot.run_session["completed_count"] == 0
+    if quiet:
+        assert _bot.quiet_stats["failed"] == 0
+    await handler(123456)
+    assert send.await_count == 2
+
+
+async def test_final_recap_is_not_sent_twice_while_acknowledgement_is_pending(monkeypatch):
+    monkeypatch.setattr(_bot, "quiet_mode", False)
+    monkeypatch.setattr(_bot, "run_session", {"completed_count": 3})
+    monkeypatch.setattr(transcode, "get_queue", lambda: {})
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def send(*_args, **_kwargs):
+        entered.set()
+        await finish.wait()
+        return NS(id=13)
+
+    sender = AsyncMock(side_effect=send)
+    monkeypatch.setattr(transcode.tg_gate, "execute", sender)
+    first = asyncio.create_task(transcode._maybe_send_run_recap(123456))
+    try:
+        await entered.wait()
+        assert await asyncio.wait_for(transcode._maybe_send_run_recap(123456), 0.2) is False
+    finally:
+        finish.set()
+        assert await first is True
+    sender.assert_awaited_once()
+
+
+def test_mission_recap_reports_growth_instead_of_zero_savings():
+    html, _ = transcode._build_mission_recap_card(
+        title="Run", ok_cnt=3, fail_cnt=0, started_ts=transcode.time.time(),
+        total_in_b=16 * 1024, total_out_b=24 * 1024, saved_b=0,
+    )
+    assert "<b>Storage Growth:</b> <code>8.0 KB</code> (<code>50.0%</code>)" in html

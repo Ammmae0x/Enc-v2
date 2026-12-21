@@ -2517,6 +2517,7 @@ class TelegramGate:
         self._pacer_lock = asyncio.Lock()
         self._next_allowed_time = 0.0
         self._last_request_time = 0.0
+        self._last_dispatch_time = float("-inf")
         self._last_flood_time = 0.0
         self._flood_count = 0
 
@@ -2724,6 +2725,7 @@ class TelegramGate:
         self._last_flood_time = 0.0
         self._next_allowed_time = 0.0
         self._last_request_time = 0.0
+        self._last_dispatch_time = float("-inf")
         self._last_flood_log_time = 0.0
         self._last_skip_log_time = 0.0
         self._last_pause_log_time = 0.0
@@ -2873,6 +2875,17 @@ class TelegramGate:
             if mono_now - self._last_flood_log_time >= 5.0:
                 self._last_flood_log_time = mono_now
                 LOGS.warning(f"[TelegramPacer] FloodWait scoped to {cat}: {seconds:.0f}s (method={method})")
+
+    def _minimum_dispatch_spacing(self, priority: int) -> float:
+        interval = self._current_interval
+        if interval <= 0:
+            return 0.0
+        if priority <= PRIORITY_CRITICAL:
+            interval = min(interval, max(0.05, self._baseline_interval * 0.1))
+        elif priority <= PRIORITY_IMPORTANT:
+            interval = min(interval, max(0.2, self._baseline_interval * 0.5))
+        # Keep the shortest interval already permitted by the jitter policy.
+        return max(0.05, interval - self._jitter)
 
     async def _acquire_pacing_slot(
         self,
@@ -3107,11 +3120,14 @@ class TelegramGate:
         rpc_attempt = 0
         cooldown_waits = 0
         max_cooldown_waits = 8
+        pacing_reserved = False
+        pacing_started = 0.0
 
         while rpc_attempt < max_attempts:
             # 1. Pre-semaphore check: avoid queueing or hoarding semaphore slots during FloodWait
             rem = self.get_flood_wait_remaining(method=cat, chat_id=chat_id, msg_id=msg_id)
             if rem > 0:
+                pacing_reserved = False
                 if priority >= PRIORITY_P3_PROGRESS or (max_wait is not None and rem > max_wait) or rem > self._max_flood_sleep:
                     self._stats["throttled_requests"] += 1
                     self._stats["requests_coalesced"] += 1
@@ -3137,12 +3153,16 @@ class TelegramGate:
                     return None
 
             # 2. Control-Plane Request Pacing BEFORE acquiring concurrency semaphore
-            allowed = await self._acquire_pacing_slot(priority=priority, max_wait=max_wait)
-            if not allowed:
-                self._stats["throttled_requests"] += 1
-                return None
+            if not pacing_reserved:
+                pacing_started = time.monotonic()
+                allowed = await self._acquire_pacing_slot(priority=priority, max_wait=max_wait)
+                if not allowed:
+                    self._stats["throttled_requests"] += 1
+                    return None
+                pacing_reserved = True
 
             wait_outside_sem = None
+            dispatch_delay = 0.0
             rpc_exc = None
             async with active_sem:
                 # 3. Fast in-semaphore FloodWait check (never sleep while holding active_sem)
@@ -3159,19 +3179,39 @@ class TelegramGate:
                         return None
                     wait_outside_sem = rem
                 else:
-                    rpc_attempt += 1
-                    self._stats["total_requests"] += 1
-                    self._stats["requests_total"] += 1
-                    pfunc = partial(func, *args, **kwargs)
-                    try:
-                        res = pfunc()
-                        if asyncio.iscoroutine(res):
-                            res = await res
-                        return res
-                    except Exception as e:
-                        rpc_exc = e
-                    finally:
-                        self._last_request_time = time.monotonic()
+                    now = time.monotonic()
+                    dispatch_delay = self._last_dispatch_time + self._minimum_dispatch_spacing(priority) - now
+                    if dispatch_delay <= 0:
+                        self._last_dispatch_time = now
+                        rpc_attempt += 1
+                        self._stats["total_requests"] += 1
+                        self._stats["requests_total"] += 1
+                        pfunc = partial(func, *args, **kwargs)
+                        try:
+                            res = pfunc()
+                            if asyncio.iscoroutine(res):
+                                res = await res
+                            return res
+                        except Exception as e:
+                            rpc_exc = e
+                        finally:
+                            self._last_request_time = time.monotonic()
+
+            # Reserved slots can expire together while tasks wait for the
+            # event loop or the semaphore. Space actual starts too, but let
+            # go of the concurrency slot before sleeping.
+            if dispatch_delay > 0:
+                if priority >= PRIORITY_P3_PROGRESS:
+                    budget = max_wait if max_wait is not None else 0.0
+                    if time.monotonic() - pacing_started + dispatch_delay > budget:
+                        self._stats["coalesced_edits"] += 1
+                        self._stats["requests_coalesced"] += 1
+                        self._stats["progress_updates_dropped"] += 1
+                        self._stats["throttled_requests"] += 1
+                        return None
+                await asyncio.sleep(dispatch_delay)
+                continue
+            pacing_reserved = False
 
             if wait_outside_sem is not None:
                 cooldown_waits += 1

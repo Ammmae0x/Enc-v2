@@ -325,8 +325,18 @@ def apply_watermark_to_ffmpeg_cmd(
     if any(str(t).lower() in ("-filter_complex", "-lavfi") for t in out_cmd):
         from bot.utils.video_filters import inject_vf_filter
 
-        spliced = inject_vf_filter(out_cmd, dt_filter, before_scale=False)
-        return list(spliced), f"Text '{cfg.get('text')}' ({pos})"
+        indices = [
+            str(st["index"]) for st in (profile or {}).get("video_streams", [])
+            if isinstance(st, dict) and str(st.get("index", "")).isascii()
+            and str(st.get("index", "")).isdigit()
+            and not (st.get("disposition") or {}).get("attached_pic")
+        ]
+        spliced = list(inject_vf_filter(
+            out_cmd, dt_filter, before_scale=False, video_stream_indices=indices or None,
+        ))
+        if spliced == out_cmd:
+            return cmd, None
+        return spliced, f"Text '{cfg.get('text')}' ({pos})"
     if vf_idx is not None:
         out_cmd[vf_idx + 1] = f"{out_cmd[vf_idx + 1]},{dt_filter}"
     else:

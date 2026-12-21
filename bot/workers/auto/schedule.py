@@ -285,15 +285,17 @@ def disable_encode_window(*, remove_file: bool = True, path: str | None = None) 
     apply_window_state(active=True)
     _bot.encode_window = None
     if remove_file and store_path:
+        local_ok = True
         env_default = str(getattr(conf, "ENCODE_WINDOW", "") or "").strip()
         if env_default:
-            atomic_write_text(store_path, f"{_WINDOW_OFF_SENTINEL}\n")
+            if atomic_write_text(store_path, f"{_WINDOW_OFF_SENTINEL}\n") is False:
+                local_ok = False
         elif os.path.isfile(store_path):
             try:
                 os.remove(store_path)
             except OSError:
-                pass
-        if path is None or store_path == WINDOW_FILE:
+                local_ok = False
+        if local_ok and (path is None or store_path == WINDOW_FILE):
             try:
                 from bot.utils.db_utils import schedule_mongo_mirror
 

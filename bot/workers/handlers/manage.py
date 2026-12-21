@@ -548,10 +548,12 @@ async def save_thumb(event, args, client):
 
         save_thumb_fn = getattr(_db_utils, "save_thumb_store", None)
         if callable(save_thumb_fn):
-            if _db_utils.database:
-                save_thumb_fn(thumb)
-            else:
-                await asyncio.to_thread(save_thumb_fn,thumb)
+            th_mirrors: list = []
+            await asyncio.to_thread(
+                _db_utils.buffered_config_write, th_mirrors, save_thumb_fn, thumb
+            )
+            for m_data, m_db in th_mirrors:
+                _db_utils.schedule_mongo_mirror(m_data, m_db)
     except Exception as _th_exc:
         LOGS.debug(f"[thumb] Mongo mirror skipped: {_th_exc}")
     await event.reply("**Thumbnail Saved Successfully.**")
@@ -569,11 +571,13 @@ async def del_thumb(event, args, client):
 
         del_thumb_fn = getattr(_db_utils, "delete_thumb_store", None)
         if callable(del_thumb_fn):
-            if _db_utils.database:
-                del_thumb_fn()
-            else:
-                await asyncio.to_thread(del_thumb_fn)
-            persisted = True
+            th_mirrors: list = []
+            res = await asyncio.to_thread(
+                _db_utils.buffered_config_write, th_mirrors, del_thumb_fn
+            )
+            for m_data, m_db in th_mirrors:
+                _db_utils.schedule_mongo_mirror(m_data, m_db)
+            persisted = res is not False
     except Exception as _th_exc:
         LOGS.debug(f"[thumb] Deletion store sync skipped: {_th_exc}")
     if had_thumb:

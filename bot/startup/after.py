@@ -281,8 +281,11 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
 
             failed = False
             try:
-                save_settings_store()
+                if await asyncio.to_thread(save_settings_store) is False:
+                    failed = True
+                    LOGS.error("[shutdown] CRITICAL: save_settings_store returned False")
             except Exception as exc:
+                failed = True
                 LOGS.warning(f"[shutdown] Error saving settings store: {exc}")
             flush_tasks = [
                 ("queue_and_batches", _db_utils.save2db_queue_and_batches()),
@@ -294,15 +297,36 @@ async def on_termination(exit_process: bool = True, *, send_goodbye: bool = True
                 try:
                     from bot.utils import quarantine_utils
 
-                    quarantine_utils.commit(_bot.quarantine, mirror=bool(conf.DATABASE_URL))
+                    q_mirrors: list = []
+                    await asyncio.to_thread(
+                        _db_utils.buffered_config_write,
+                        q_mirrors,
+                        quarantine_utils.commit,
+                        _bot.quarantine,
+                        bool(conf.DATABASE_URL),
+                    )
+                    for m_data, m_db in q_mirrors:
+                        _db_utils.schedule_mongo_mirror(m_data, m_db)
                 except Exception as exc:
+                    failed = True
                     LOGS.warning(f"[shutdown] Error saving quarantine store: {exc}")
             if getattr(_bot, "failed_jobs", None) is not None:
                 try:
                     from bot.workers.auto.transcode import persist_failed_jobs
 
-                    persist_failed_jobs()
+                    fj_mirrors: list = []
+                    fj_res = await asyncio.to_thread(
+                        _db_utils.buffered_config_write,
+                        fj_mirrors,
+                        persist_failed_jobs,
+                    )
+                    for m_data, m_db in fj_mirrors:
+                        _db_utils.schedule_mongo_mirror(m_data, m_db)
+                    if fj_res is False:
+                        failed = True
+                        LOGS.error("[shutdown] CRITICAL: persist_failed_jobs returned False")
                 except Exception as exc:
+                    failed = True
                     LOGS.warning(f"[shutdown] Error saving failed_jobs store: {exc}")
             flush_mirrors = getattr(_db_utils, "flush_mongo_mirrors", None)
             if callable(flush_mirrors):

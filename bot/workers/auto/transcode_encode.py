@@ -1051,7 +1051,30 @@ async def encode_media(ctx: tc.TranscodeJob):
                         await tc.edit_message(ctx.msg_p, f"`Ladder job {ctx.name} was cancelled.`", buttons=[], force=True, min_interval=0.0)
                 elif lad_res.get("all_done"):
                     from bot.utils.webhook_utils import emit
+                    from bot.utils.quarantine_utils import record_success
                     emit("encode_completed", name=ctx.name, ladder=lad_res["effective_rungs"])
+                    try:
+                        await record_success(ctx.queue_id)
+                    except Exception:
+                        pass
+                    try:
+                        _lad_in_b = int(lad_res.get("input_bytes") or 0)
+                        if _lad_in_b <= 0 and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+                            _lad_in_b = int(await tc.asyncio.to_thread(tc.size_of, ctx.dl))
+                        _lad_out_b = int(lad_res.get("total_output_bytes") or 0)
+                        _lad_dur = max(0.0, tc.time.time() - float(getattr(ctx, "st", tc.time.time()) or tc.time.time()))
+                        await tc.record_encode_history(
+                            name=ctx.name,
+                            input_bytes=_lad_in_b,
+                            output_bytes=_lad_out_b,
+                            elapsed_s=_lad_dur,
+                            codec="ladder",
+                            preset=f"ladder:{len(lad_res['effective_rungs'])}",
+                            height=max(lad_res["effective_rungs"]) if lad_res.get("effective_rungs") else 0,
+                        )
+                    except Exception:
+                        pass
+                    tc._record_quiet_job_outcome(ok=True)
                     rungs_done_lbl = ", ".join(f"{h}p" for h in lad_res["effective_rungs"])
                     if ctx.msg_p:
                         await tc.edit_message(
@@ -1071,6 +1094,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         job_val=ctx.job_val,
                         err_type="ENCODE_ERR",
                     )
+                    tc._record_quiet_job_outcome(ok=False)
                 await tc.retire_job(ctx)
                 return
 
@@ -1555,7 +1579,25 @@ async def encode_media(ctx: tc.TranscodeJob):
                     )
                 )
                 if ctx.keep_cached_download:
+                    if ctx.queue_id is not None and ctx.dl:
+                        tc._prev_pass_dl_paths[ctx.queue_id] = ctx.dl
                     await tc.cache_dl(cached=True, active_queue_id=ctx.queue_id)
+                if ctx.queue_id is not None:
+                    try:
+                        _dl_ok = bool(ctx.keep_cached_download and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl))
+                        await tc.asyncio.to_thread(
+                            record_checkpoint,
+                            ctx.queue_id,
+                            "DOWNLOADED" if _dl_ok else "PASS_DONE",
+                            pass_index=ctx._pass_idx + 1,
+                            dl_path=ctx.dl if _dl_ok else None,
+                            batch_select=tc.einfo.select,
+                            source_name=ctx.name,
+                            completed_passes=[ctx._pass_idx],
+                        )
+                        ctx.keep_journal_ckpt = True
+                    except Exception:
+                        pass
             else:
                 ctx.keep_ejob_state = False
                 ctx.keep_cached_download = False

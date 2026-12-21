@@ -310,24 +310,24 @@ async def snapshot(path, query):
     if path == "/api/queue/inspect":
         return await inspect_queue_job(query)
     if path == "/api/quarantine":
-        return ops.quarantine_snapshot()
+        return await asyncio.to_thread(ops.quarantine_snapshot)
     if path == "/api/webhooks":
         from bot.utils.webhook_utils import snapshot as webhooks_snapshot
-        return webhooks_snapshot()
+        return await asyncio.to_thread(webhooks_snapshot)
     if path == "/api/analytics":
         from bot.utils.analytics_utils import analytics
-        return analytics()
+        return await asyncio.to_thread(analytics)
     if path == "/api/history":
-        return ops.history_snapshot(query, HISTORY_KEYS)
+        return await asyncio.to_thread(ops.history_snapshot, query, HISTORY_KEYS)
     if path == "/api/presets":
-        records = (_bot.encode_history or {}).get("records", [])
+        records = list((_bot.encode_history or {}).get("records") or [])
         return await asyncio.to_thread(ops.presets_snapshot, records)
     if path == "/api/autorules":
         return await asyncio.to_thread(ops.autorules_snapshot)
     if path == "/api/rss":
         return await intake.rss_snapshot()
     if path == "/api/ops":
-        return ops.ops_snapshot()
+        return await asyncio.to_thread(ops.ops_snapshot)
     if path == "/api/settings":
         return {
             "values": await asyncio.to_thread(current_settings),

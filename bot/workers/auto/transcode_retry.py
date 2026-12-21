@@ -222,15 +222,22 @@ def load_failed_jobs_from_disk(path: str | None = None) -> int:
 
 
 async def record_failure(*args, **kwargs):
-    """Serialize file-backed failure records with restore, returning callbacks to the event loop."""
+    """Serialize file-backed failure records with restore, returning callbacks and Mongo mirrors to the event loop."""
     import asyncio
     from bot import config_lock
+    from bot.utils import db_utils
     from . import transcode as facade
 
     async with config_lock:
         callbacks = []
+        mirrors = []
         task = asyncio.create_task(asyncio.to_thread(
-            facade._record_failed_job, *args, **kwargs, _callbacks=callbacks
+            db_utils.buffered_config_write,
+            mirrors,
+            facade._record_failed_job,
+            *args,
+            **kwargs,
+            _callbacks=callbacks,
         ))
         try:
             return await asyncio.shield(task)
@@ -238,6 +245,8 @@ async def record_failure(*args, **kwargs):
             await asyncio.gather(task, return_exceptions=True)
             raise
         finally:
+            for data, db in mirrors:
+                db_utils.schedule_mongo_mirror(data, db)
             for callback in callbacks:
                 callback()
 

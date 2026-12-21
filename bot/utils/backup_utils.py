@@ -6,6 +6,7 @@ import asyncio
 import base64
 import copy
 import json
+import math
 import os
 import secrets
 import time
@@ -402,12 +403,21 @@ def _export_subtitles(items, warnings: list[str] | None = None):
     return embedded
 
 
+_MAX_SUB_ENTRIES = 200
+_SUB_EXPANDED_LIMIT = 25 << 20
+_SUB_PATH_RE = __import__("re").compile(r"temp/web_subs/[a-f0-9]{32}\.(srt|ass|ssa|vtt)")
+
+
 def _decode_subtitles(raw):
     if not isinstance(raw, dict):
         raise ValueError("Invalid web_subtitles map")
+    if len(raw) > _MAX_SUB_ENTRIES:
+        raise ValueError("Too many embedded subtitle entries")
     decoded = {}
     remaining = _SUB_TOTAL_LIMIT
     for path, value in raw.items():
+        if not isinstance(path, str) or not _SUB_PATH_RE.fullmatch(path):
+            raise ValueError("Invalid subtitle path")
         if not isinstance(value, str) or len(value) > 4 * ((min(remaining, _SUB_FILE_LIMIT) + 2) // 3):
             raise ValueError("Invalid or oversized subtitle")
         data = base64.b64decode(value, validate=True)
@@ -419,7 +429,8 @@ def _decode_subtitles(raw):
 
 
 def _restore_subtitles(jobs, embedded, created, warnings, reserved):
-    # _decode_subtitles enforces the aggregate limit per unique embedded path.
+    # Enforce aggregate post-expansion byte quota (25 MiB) across all restored job copies.
+    remaining_disk = _SUB_EXPANDED_LIMIT
     for qid, meta in jobs.items():
         path = meta["web_subtitle"]
         try:
@@ -437,6 +448,11 @@ def _restore_subtitles(jobs, embedded, created, warnings, reserved):
                     if not data or len(data) > _SUB_FILE_LIMIT:
                         raise ValueError
                 path = f"{web_subs.ROOT}/{secrets.token_hex(16)}{target.suffix}"
+            if data is not None and len(data) > remaining_disk:
+                meta.pop("web_subtitle", None)
+                meta.pop("subtitle_mode", None)
+                warnings.append(f"Job {qid!r}: subtitle skipped (expanded restore quota exceeded).")
+                continue
         except ValueError:
             meta.pop("web_subtitle", None)
             meta.pop("subtitle_mode", None)
@@ -444,6 +460,7 @@ def _restore_subtitles(jobs, embedded, created, warnings, reserved):
             continue
         if data is not None:
             web_subs.store(path, data)
+            remaining_disk -= len(data)
             created.append(path)
             meta["web_subtitle"] = path
         reserved.add(path)
@@ -473,10 +490,13 @@ def build_backup_payload(
     fj_src = (getattr(_bot, "failed_jobs", None) or []) if failed_jobs is None else failed_jobs
     settings_snap = snapshot_runtime_settings() if settings_dict is None else dict(settings_dict)
 
+    now_ts = time.time()
+    export_warnings: list[str] = []
     q_items: list[dict[str, Any]] = []
     for qid, val in list((q_src or {}).items()):
         san_entry = _sanitize_queue_entry(val)
         if san_entry is None:
+            export_warnings.append(f"Skipped malformed queue entry {qid!r}.")
             continue
         enc_qid, is_tup = _encode_qid(qid)
         q_items.append(
@@ -489,7 +509,10 @@ def build_backup_payload(
 
     qm_items: list[dict[str, Any]] = []
     for qid, meta in list((qm_src or {}).items()):
-        if not isinstance(meta, dict) or not meta:
+        if not isinstance(meta, dict):
+            export_warnings.append(f"Skipped non-object queue_meta entry {qid!r}.")
+            continue
+        if not meta:
             continue
         enc_qid, is_tup = _encode_qid(qid)
         qm_items.append(
@@ -504,6 +527,7 @@ def build_backup_payload(
     for qid, bval in list((bq_src or {}).items()):
         san_batch = _sanitize_batch_entry(bval)
         if san_batch is None:
+            export_warnings.append(f"Skipped malformed batch_queue entry {qid!r}.")
             continue
         enc_qid, is_tup = _encode_qid(qid)
         bq_items.append(
@@ -514,8 +538,6 @@ def build_backup_payload(
             }
         )
 
-    now_ts = time.time()
-    export_warnings: list[str] = []
     web_subtitles = _export_subtitles(qm_items, warnings=export_warnings)
     payload = {
         "schema": BACKUP_SCHEMA_NAME,
@@ -752,12 +774,28 @@ def validate_backup_payload(
             del_b = raw_pre.get("deleted_builtins") or []
             if not isinstance(del_b, list):
                 return False, "'presets.deleted_builtins' must be a list.", None
-            norm_presets = {
-                "presets": copy.deepcopy(raw_pre["presets"]),
-                "deleted_builtins": [str(x).strip().lower() for x in del_b if x],
-            }
+            presets_map = raw_pre["presets"]
+            deleted_list = [str(x).strip().lower() for x in del_b if x]
         else:
-            norm_presets = {"presets": copy.deepcopy(raw_pre), "deleted_builtins": []}
+            presets_map = raw_pre
+            deleted_list = []
+        for pk, pv in presets_map.items():
+            if isinstance(pv, dict):
+                if "command" in pv and pv["command"] is not None and not isinstance(pv["command"], str):
+                    return False, f"Preset {pk!r} 'command' must be a string.", None
+                if "updated_at" in pv and pv["updated_at"] is not None:
+                    if isinstance(pv["updated_at"], bool):
+                        return False, f"Preset {pk!r} 'updated_at' must be numeric.", None
+                    try:
+                        u_val = float(pv["updated_at"])
+                        if not math.isfinite(u_val):
+                            raise ValueError("non-finite")
+                    except (TypeError, ValueError):
+                        return False, f"Preset {pk!r} 'updated_at' must be a finite number.", None
+        norm_presets = {
+            "presets": copy.deepcopy(presets_map),
+            "deleted_builtins": deleted_list,
+        }
 
     # 5. Validate autorules
     raw_ar = raw.get("autorules")

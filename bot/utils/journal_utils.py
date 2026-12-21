@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -457,16 +458,19 @@ async def verify_checkpoint_integrity(entry, *, path=None, validator=None):
     if validator is None:
         from .os_utils import validate_output_file as validator
     key = entry["queue_id"]
-    with _journal_lock:
-        original = _read_journal(path, strict=True).get(key)
+    def _load_orig():
+        with _journal_lock:
+            return _read_journal(path, strict=True).get(key)
+
+    original = await asyncio.to_thread(_load_orig)
     if original and original.get("updated_at") != entry.get("updated_at"):
         raise CheckpointDeferred("Newer checkpoint exists")
 
     async def valid(prefix):
-        if not _matches_stat(entry, prefix):
+        if not await asyncio.to_thread(_matches_stat, entry, prefix):
             return False
         ok, _ = await validator(entry[prefix + "_path"], checkpoint=True)
-        if not _matches_stat(entry, prefix):
+        if not await asyncio.to_thread(_matches_stat, entry, prefix):
             raise CheckpointDeferred("File changed during probe")
         return ok
 

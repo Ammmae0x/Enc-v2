@@ -291,26 +291,56 @@ async def _command_locked(tokens):
         await change_config_locked(
             "quarantine", commit, {k: v for k, v in _bot.quarantine.items() if k not in selected}
         )
+        # If a cleared quarantined job is somehow still present in _bot.queue, retire it so it cannot silently run.
+        stranded_qids = []
+        for row in selected.values():
+            rec = row.get("record") or {}
+            valid, qid = __import__("bot.utils.backup_utils", fromlist=["_decode_and_validate_qid"])._decode_and_validate_qid(
+                rec.get("queue_id"), rec.get("queue_id_is_tuple", False)
+            )
+            if valid and qid in _bot.queue:
+                stranded_qids.append(qid)
+        if stranded_qids:
+            before = QueueSnapshot(deleting=True)
+            for qid in stranded_qids:
+                _bot.queue.pop(qid, None)
+                _bot.queue_meta.pop(qid, None)
+            await before.persist(save2db)
+            sync_active_queue_uids()
         return f"Cleared {len(selected)} quarantined jobs."
     queued = []
+    skipped_batch = 0
     before = QueueSnapshot()
     for token, row in selected.items():
         item = _deserialize_failed_job_record(row["record"])
         qid = item["queue_id"]
         if not item["job_entry"]:
             continue
+        job_entry = item["job_entry"]
+        if (
+            isinstance(job_entry, (list, tuple))
+            and len(job_entry) >= 2
+            and isinstance(job_entry[1], (list, tuple))
+            and len(job_entry[1]) >= 2
+            and str(job_entry[1][1] or "").startswith("batch.")
+            and qid not in (getattr(_bot, "batch_queue", None) or {})
+        ):
+            skipped_batch += 1
+            continue
         if qid in _bot.queue:
             # Recover a replay interrupted after queue insertion but before commit.
-            if _bot.queue[qid][0] == item["job_entry"][0]:
+            if _bot.queue[qid][0] == job_entry[0]:
                 queued.append(token)
             continue
         from bot.utils.web_subs import retry_metadata
         meta = await asyncio.to_thread(retry_metadata, item["queue_meta"])
+        for stale_key in ("retry", "skip", "retry_crf", "target_size", "target_size_bytes"):
+            meta.pop(stale_key, None)
         _bot.queue_meta[qid] = meta
         _insert_queue_item_with_priority(
             _bot.queue,
             qid,
-            item["job_entry"],
+            job_entry,
             meta.get("priority", 1),
             _bot.queue_meta,
         )
@@ -332,4 +362,9 @@ async def _command_locked(tokens):
                 raise RuntimeError("Could not persist replay rollback")
             raise
         sync_active_queue_uids()
-    return f"Requeued {len(queued)} quarantined jobs."
+    if skipped_batch and not queued:
+        return f"Skipped {skipped_batch} batch job(s) missing batch metadata."
+    msg = f"Requeued {len(queued)} quarantined jobs."
+    if skipped_batch:
+        msg += f" Skipped {skipped_batch} batch job(s) missing batch metadata."
+    return msg

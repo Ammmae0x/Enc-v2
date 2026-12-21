@@ -415,7 +415,7 @@ async def extract_subtitle_and_fonts(
             f"Failed to extract subtitle track s:{rel_idx} ({codec}): {(err_txt or '').strip()[-240:]}"
         )
     try:
-        _stage_utf8_subtitle_file(sub_out, sub_out)
+        await asyncio.to_thread(_stage_utf8_subtitle_file, sub_out, sub_out)
     except Exception:
         pass
     return sub_out, fonts_dir

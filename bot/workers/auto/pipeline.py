@@ -470,11 +470,19 @@ class UploadPipelineManager:
         try:
             await my_queue.put(ctx)
             if self._shutting_down or getattr(_bot, "shutting_down", False):
+                kept = []
                 while not my_queue.empty():
                     try:
-                        my_queue.get_nowait()
+                        item = my_queue.get_nowait()
                         my_queue.task_done()
+                        if item is not ctx:
+                            kept.append(item)
                     except asyncio.QueueEmpty:
+                        break
+                for item in kept:
+                    try:
+                        my_queue.put_nowait(item)
+                    except asyncio.QueueFull:
                         break
                 if self._preserve_checkpoints_on_cancel:
                     self._ensure_checkpoint_preserved(ctx)
@@ -618,10 +626,12 @@ class UploadPipelineManager:
         if preserve_checkpoints:
             for ctx in unfinished:
                 self._ensure_checkpoint_preserved(ctx)
-        for ctx in unfinished:
-            cleanup_video_cover(ctx.video_cover_override)
-            if ctx.thumb_path:
-                await file_io(s_remove, ctx.thumb_path)
+        worker_stopped = task is None or task.done()
+        if worker_stopped:
+            for ctx in unfinished:
+                cleanup_video_cover(ctx.video_cover_override)
+                if ctx.thumb_path:
+                    await file_io(s_remove, ctx.thumb_path)
 
         my_queue = self._queue
         if my_queue is not None:
@@ -1694,7 +1704,14 @@ class UploadPipelineManager:
 
         except Exception as exc:
             await _tc.logger(exc)
-            if await _tc.schedule_retry(ctx.queue_id, type(exc).__name__):
+            if retirement_pending or str(exc) == "Database refused retry":
+                preserve_for_retry = True
+                if self._preserve_checkpoints_on_cancel:
+                    self._ensure_checkpoint_preserved(ctx)
+                LOGS.warning(
+                    f"[pipeline] Preserving Stage 3 job {ctx.queue_id} after post-upload/retry-DB error: {exc}"
+                )
+            elif await _tc.schedule_retry(ctx.queue_id, type(exc).__name__, include_batches=True):
                 preserve_for_retry = True
                 self._ensure_checkpoint_preserved(ctx)
                 await file_io(_tc.s_remove, ctx.thumb_path)
@@ -1741,7 +1758,7 @@ class UploadPipelineManager:
                 await self._cleanup_download_source(ctx, _tc)
                 if ctx.queue_id is not None:
                     try:
-                        clear_checkpoint(ctx.queue_id)
+                        await asyncio.to_thread(clear_checkpoint, ctx.queue_id)
                     except Exception:
                         pass
                     try:

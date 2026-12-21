@@ -71,12 +71,19 @@ async def run(job, name, operation):
                 return result
         if job.dump_task:
             job.dump_task.cancel()
+            try:
+                await asyncio.wait_for(asyncio.gather(job.dump_task, return_exceptions=True), timeout=0.5)
+            except TimeoutError:
+                pass
         from . import transcode as tc
 
-        for path in (job.out, job.o_out, job._out):
-            if path and path != job.dl:
-                await asyncio.to_thread(tc.s_remove, path)
-        current.receipt.set_result(await _finish_cancel(job, current.requeue))
+        committed = await _finish_cancel(job, current.requeue)
+        if committed:
+            dl_abs = tc.os.path.abspath(job.dl) if getattr(job, "dl", None) else None
+            for path in (job.out, job.o_out, job._out):
+                if path and (dl_abs is None or tc.os.path.abspath(path) != dl_abs):
+                    await asyncio.to_thread(tc.s_remove, path)
+        current.receipt.set_result(committed)
         return False
     finally:
         if current.receipt is not None and not current.receipt.done():

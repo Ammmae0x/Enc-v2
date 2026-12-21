@@ -47,7 +47,10 @@ class _EgyptRuleTZ(tzinfo):
         if dt.tzinfo is self:
             last_fri_apr = _last_weekday_of_month(naive.year, 4, 4)
             last_thu_oct = _last_weekday_of_month(naive.year, 10, 3)
-            start_local = datetime(naive.year, 4, last_fri_apr, 0, 0)
+            # Clocks jump 00:00 -> 01:00 on the last Friday of April; treat
+            # nonexistent 00:00-00:59 wall times as pre-transition EET (+02:00)
+            # to match ZoneInfo("Africa/Cairo") / PEP 495.
+            start_local = datetime(naive.year, 4, last_fri_apr, 1, 0)
             end_fold_start = datetime(naive.year, 10, last_thu_oct, 23, 0)
             end_local = datetime(naive.year, 10, last_thu_oct, 0, 0) + timedelta(days=1)
             if getattr(dt, "fold", 0) == 1 and naive >= end_fold_start:

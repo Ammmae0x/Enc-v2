@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 import time
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -23,6 +24,7 @@ MAX_SEEN_UNIQUE_IDS = 5000
 MAX_SPEED_EWMA_KEYS = 128
 _SPEED_EWMA_ALPHA = 0.25
 _history_lock: tuple[Any, asyncio.Lock] | None = None
+_history_thread_lock = threading.RLock()
 
 
 def resolve_max_history_records(raw: Any = None) -> int:
@@ -305,77 +307,82 @@ def _update_lifetime_records_for_job(
 
 
 def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
-    hist = getattr(_bot, "encode_history", None)
-    if not isinstance(hist, dict):
-        hist = {}
-        _bot.encode_history = hist
-    hist["total_jobs"] = _coerce_nonneg_int(hist.get("total_jobs"))
-    hist["total_input_bytes"] = _coerce_nonneg_int(hist.get("total_input_bytes"))
-    hist["total_output_bytes"] = _coerce_nonneg_int(hist.get("total_output_bytes"))
-    hist["total_elapsed_s"] = _coerce_nonneg_float(hist.get("total_elapsed_s"))
-    raw_records = hist.get("records")
-    if isinstance(raw_records, list):
-        hist["records"] = [r for r in raw_records if isinstance(r, dict)]
-    else:
-        hist["records"] = []
-    raw_dh = hist.get("daily_history")
-    if isinstance(raw_dh, dict) and (raw_dh or (not hist["records"] and not isinstance(hist.get("daily"), dict))):
-        hist["daily_history"] = prune_daily_history(raw_dh, now_ts=now_ts)
-    else:
-        hist["daily_history"] = _backfill_daily_history(
-            hist["records"], hist.get("daily"), now_ts=now_ts
-        )
-    raw_ewma = hist.get("speed_ewma")
-    if isinstance(raw_ewma, dict):
-        cleaned_ewma = {}
-        for k, v in raw_ewma.items():
-            try:
-                fv = float(v)
-                if fv > 0.0:
-                    cleaned_ewma[str(k)] = fv
-            except (ValueError, TypeError):
-                continue
-        hist["speed_ewma"] = cleaned_ewma
-    else:
-        hist["speed_ewma"] = {}
-    raw_uids = hist.get("seen_unique_ids")
-    if isinstance(raw_uids, dict):
-        hist["seen_unique_ids"] = {
-            str(k): v for k, v in raw_uids.items() if k and isinstance(v, dict)
-        }
-    else:
-        hist["seen_unique_ids"] = {}
+    with _history_thread_lock:
+        hist = getattr(_bot, "encode_history", None)
+        if not isinstance(hist, dict):
+            hist = {}
+            _bot.encode_history = hist
+        hist["total_jobs"] = _coerce_nonneg_int(hist.get("total_jobs"))
+        hist["total_input_bytes"] = _coerce_nonneg_int(hist.get("total_input_bytes"))
+        hist["total_output_bytes"] = _coerce_nonneg_int(hist.get("total_output_bytes"))
+        hist["total_elapsed_s"] = _coerce_nonneg_float(hist.get("total_elapsed_s"))
+        raw_records = hist.get("records")
+        if isinstance(raw_records, list):
+            cleaned_recs = [r for r in raw_records if isinstance(r, dict)]
+            max_recs = get_max_history_records()
+            if len(cleaned_recs) > max_recs:
+                cleaned_recs = cleaned_recs[-max_recs:]
+            hist["records"] = cleaned_recs
+        else:
+            hist["records"] = []
+        raw_dh = hist.get("daily_history")
+        if isinstance(raw_dh, dict) and (raw_dh or (not hist["records"] and not isinstance(hist.get("daily"), dict))):
+            hist["daily_history"] = prune_daily_history(raw_dh, now_ts=now_ts)
+        else:
+            hist["daily_history"] = _backfill_daily_history(
+                hist["records"], hist.get("daily"), now_ts=now_ts
+            )
+        raw_ewma = hist.get("speed_ewma")
+        if isinstance(raw_ewma, dict):
+            cleaned_ewma = {}
+            for k, v in raw_ewma.items():
+                try:
+                    fv = float(v)
+                    if fv > 0.0:
+                        cleaned_ewma[str(k)] = fv
+                except (ValueError, TypeError):
+                    continue
+            hist["speed_ewma"] = cleaned_ewma
+        else:
+            hist["speed_ewma"] = {}
+        raw_uids = hist.get("seen_unique_ids")
+        if isinstance(raw_uids, dict):
+            hist["seen_unique_ids"] = {
+                str(k): v for k, v in raw_uids.items() if k and isinstance(v, dict)
+            }
+        else:
+            hist["seen_unique_ids"] = {}
 
-    raw_lr = hist.get("lifetime_records")
-    lr = _empty_lifetime_records()
-    if isinstance(raw_lr, dict):
-        for k in ("lifetime_jobs", "lifetime_in_bytes", "lifetime_out_bytes", "lifetime_saved_bytes"):
-            lr[k] = _coerce_nonneg_int(raw_lr.get(k))
-        for k in ("best_savings_pct", "best_savings_bytes", "fastest_fps", "largest_input_bytes"):
-            if isinstance(raw_lr.get(k), dict):
-                lr[k] = dict(raw_lr[k])
-    elif hist["total_jobs"] > 0 or hist["records"]:
-        # One-time backfill from existing history aggregates + records
-        lr["lifetime_jobs"] = hist["total_jobs"]
-        lr["lifetime_in_bytes"] = hist["total_input_bytes"]
-        lr["lifetime_out_bytes"] = hist["total_output_bytes"]
-        lr["lifetime_saved_bytes"] = max(0, hist["total_input_bytes"] - hist["total_output_bytes"])
-        for rec in hist["records"]:
-            r_in = _coerce_nonneg_int(rec.get("input_bytes"))
-            r_out = _coerce_nonneg_int(rec.get("output_bytes"))
-            r_pct = ((r_in - r_out) / r_in) * 100.0 if r_in > 0 else float(rec.get("saved_pct") or 0.0)
-            r_saved = max(0, r_in - r_out)
-            r_ts = _coerce_nonneg_float(rec.get("timestamp"))
-            r_name = str(rec.get("name") or "output")[:120]
-            if r_in > 0:
-                if not lr["best_savings_pct"] or r_pct > float(lr["best_savings_pct"].get("value", -9999.0)):
-                    lr["best_savings_pct"] = {"value": round(r_pct, 2), "name": r_name, "in_bytes": r_in, "out_bytes": r_out, "ts": r_ts}
-                if not lr["largest_input_bytes"] or r_in > _coerce_nonneg_int(lr["largest_input_bytes"].get("value")):
-                    lr["largest_input_bytes"] = {"value": r_in, "name": r_name, "out_bytes": r_out, "ts": r_ts}
-            if r_saved > 0 and (not lr["best_savings_bytes"] or r_saved > _coerce_nonneg_int(lr["best_savings_bytes"].get("value"))):
-                lr["best_savings_bytes"] = {"value": r_saved, "name": r_name, "pct": round(r_pct, 2), "ts": r_ts}
-    hist["lifetime_records"] = lr
-    return hist
+        raw_lr = hist.get("lifetime_records")
+        lr = _empty_lifetime_records()
+        if isinstance(raw_lr, dict):
+            for k in ("lifetime_jobs", "lifetime_in_bytes", "lifetime_out_bytes", "lifetime_saved_bytes"):
+                lr[k] = _coerce_nonneg_int(raw_lr.get(k))
+            for k in ("best_savings_pct", "best_savings_bytes", "fastest_fps", "largest_input_bytes"):
+                if isinstance(raw_lr.get(k), dict):
+                    lr[k] = dict(raw_lr[k])
+        elif hist["total_jobs"] > 0 or hist["records"]:
+            # One-time backfill from existing history aggregates + records
+            lr["lifetime_jobs"] = hist["total_jobs"]
+            lr["lifetime_in_bytes"] = hist["total_input_bytes"]
+            lr["lifetime_out_bytes"] = hist["total_output_bytes"]
+            lr["lifetime_saved_bytes"] = max(0, hist["total_input_bytes"] - hist["total_output_bytes"])
+            for rec in hist["records"]:
+                r_in = _coerce_nonneg_int(rec.get("input_bytes"))
+                r_out = _coerce_nonneg_int(rec.get("output_bytes"))
+                r_pct = ((r_in - r_out) / r_in) * 100.0 if r_in > 0 else float(rec.get("saved_pct") or 0.0)
+                r_saved = max(0, r_in - r_out)
+                r_ts = _coerce_nonneg_float(rec.get("timestamp"))
+                r_name = str(rec.get("name") or "output")[:120]
+                if r_in > 0:
+                    if not lr["best_savings_pct"] or r_pct > float(lr["best_savings_pct"].get("value", -9999.0)):
+                        lr["best_savings_pct"] = {"value": round(r_pct, 2), "name": r_name, "in_bytes": r_in, "out_bytes": r_out, "ts": r_ts}
+                    if not lr["largest_input_bytes"] or r_in > _coerce_nonneg_int(lr["largest_input_bytes"].get("value")):
+                        lr["largest_input_bytes"] = {"value": r_in, "name": r_name, "out_bytes": r_out, "ts": r_ts}
+                if r_saved > 0 and (not lr["best_savings_bytes"] or r_saved > _coerce_nonneg_int(lr["best_savings_bytes"].get("value"))):
+                    lr["best_savings_bytes"] = {"value": r_saved, "name": r_name, "pct": round(r_pct, 2), "ts": r_ts}
+        hist["lifetime_records"] = lr
+        return hist
 
 
 async def record_encode_history(
@@ -409,135 +416,149 @@ async def record_encode_history(
     saved_pct = ((in_b - out_b) / in_b) * 100.0 if in_b > 0 else 0.0
 
     async with _get_history_lock():
-        now_ts = time.time()
-        hist = ensure_history_dict(now_ts=now_ts)
-        hist["total_jobs"] = _coerce_nonneg_int(hist.get("total_jobs")) + 1
-        hist["total_input_bytes"] = _coerce_nonneg_int(hist.get("total_input_bytes")) + in_b
-        hist["total_output_bytes"] = _coerce_nonneg_int(hist.get("total_output_bytes")) + out_b
-        hist["total_elapsed_s"] = _coerce_nonneg_float(hist.get("total_elapsed_s")) + dur_s
+        with _history_thread_lock:
+            now_ts = time.time()
+            hist = ensure_history_dict(now_ts=now_ts)
+            prev_hist = _snapshot_history(hist)
+            hist["total_jobs"] = _coerce_nonneg_int(hist.get("total_jobs")) + 1
+            hist["total_input_bytes"] = _coerce_nonneg_int(hist.get("total_input_bytes")) + in_b
+            hist["total_output_bytes"] = _coerce_nonneg_int(hist.get("total_output_bytes")) + out_b
+            hist["total_elapsed_s"] = _coerce_nonneg_float(hist.get("total_elapsed_s")) + dur_s
 
-        day_key = day_key_for_timestamp(now_ts)
-        day_entry: dict[str, int] | None = None
-        if day_key:
-            daily_hist = hist["daily_history"]
-            prev_day = daily_hist.get(day_key) or {}
-            day_entry = {
-                "jobs": _coerce_nonneg_int(prev_day.get("jobs")) + 1,
-                "input_bytes": _coerce_nonneg_int(prev_day.get("input_bytes")) + in_b,
-                "output_bytes": _coerce_nonneg_int(prev_day.get("output_bytes")) + out_b,
-            }
-            daily_hist[day_key] = day_entry
-            hist["daily_history"] = prune_daily_history(daily_hist, now_ts=now_ts)
+            day_key = day_key_for_timestamp(now_ts)
+            day_entry: dict[str, int] | None = None
+            if day_key:
+                daily_hist = hist["daily_history"]
+                prev_day = daily_hist.get(day_key) or {}
+                day_entry = {
+                    "jobs": _coerce_nonneg_int(prev_day.get("jobs")) + 1,
+                    "input_bytes": _coerce_nonneg_int(prev_day.get("input_bytes")) + in_b,
+                    "output_bytes": _coerce_nonneg_int(prev_day.get("output_bytes")) + out_b,
+                }
+                daily_hist[day_key] = day_entry
+                hist["daily_history"] = prune_daily_history(daily_hist, now_ts=now_ts)
 
-        from bot.utils.queue_intel import daily_totals
+            from bot.utils.queue_intel import daily_totals
 
-        daily = daily_totals(hist["records"], hist.get("daily"), now_ts)
-        daily_in_after = _coerce_nonneg_int(daily.get("input_bytes")) + in_b
-        daily_out_after = _coerce_nonneg_int(daily.get("output_bytes")) + out_b
-        daily_jobs_after = _coerce_nonneg_int(daily.get("jobs")) + 1
-        if day_entry is not None and day_entry["input_bytes"] >= daily_in_after:
-            daily["input_bytes"] = day_entry["input_bytes"]
-            daily["output_bytes"] = day_entry["output_bytes"]
-        else:
-            daily["input_bytes"] = daily_in_after
-            daily["output_bytes"] = daily_out_after
-        daily["jobs"] = max(daily_jobs_after, day_entry["jobs"] if day_entry else 0)
-        hist["daily"] = daily
-        hist["records"].append(
-            {
-                **(lineage or {}),
-                "name": str(name or "output"),
-                "input_bytes": in_b,
-                "output_bytes": out_b,
-                "saved_pct": round(saved_pct, 2),
-                "encode_seconds": round(dur_s, 2),
-                "media_seconds": round(m_s, 2),
-                "dl_seconds": round(dl_s, 2),
-                "up_seconds": round(up_s, 2),
-                "codec": str(codec or ""),
-                "preset": str(preset or ""),
-                "height": h_px,
-                "remuxed": bool(remuxed),
-                "fallback": bool(fallback),
-                "timestamp": now_ts,
-            }
-        )
-        max_records = get_max_history_records()
-        if len(hist["records"]) > max_records:
-            hist["records"] = hist["records"][-max_records:]
+            daily = daily_totals(hist["records"], hist.get("daily"), now_ts)
+            daily_in_after = _coerce_nonneg_int(daily.get("input_bytes")) + in_b
+            daily_out_after = _coerce_nonneg_int(daily.get("output_bytes")) + out_b
+            daily_jobs_after = _coerce_nonneg_int(daily.get("jobs")) + 1
+            if day_entry is not None and day_entry["input_bytes"] >= daily_in_after:
+                daily["input_bytes"] = day_entry["input_bytes"]
+                daily["output_bytes"] = day_entry["output_bytes"]
+            else:
+                daily["input_bytes"] = daily_in_after
+                daily["output_bytes"] = daily_out_after
+            daily["jobs"] = max(daily_jobs_after, day_entry["jobs"] if day_entry else 0)
+            hist["daily"] = daily
+            hist["records"].append(
+                {
+                    **(lineage or {}),
+                    "name": str(name or "output"),
+                    "input_bytes": in_b,
+                    "output_bytes": out_b,
+                    "saved_pct": round(saved_pct, 2),
+                    "encode_seconds": round(dur_s, 2),
+                    "media_seconds": round(m_s, 2),
+                    "dl_seconds": round(dl_s, 2),
+                    "up_seconds": round(up_s, 2),
+                    "codec": str(codec or ""),
+                    "preset": str(preset or ""),
+                    "height": h_px,
+                    "remuxed": bool(remuxed),
+                    "fallback": bool(fallback),
+                    "timestamp": now_ts,
+                }
+            )
+            max_records = get_max_history_records()
+            if len(hist["records"]) > max_records:
+                hist["records"] = hist["records"][-max_records:]
 
-        _update_lifetime_records_for_job(
-            hist["lifetime_records"],
-            name=name,
-            in_b=in_b,
-            out_b=out_b,
-            saved_pct=saved_pct,
-            media_s=m_s,
-            enc_s=dur_s,
-            avg_fps=avg_fps,
-            remuxed=bool(remuxed),
-            ts=now_ts,
-        )
+            _update_lifetime_records_for_job(
+                hist["lifetime_records"],
+                name=name,
+                in_b=in_b,
+                out_b=out_b,
+                saved_pct=saved_pct,
+                media_s=m_s,
+                enc_s=dur_s,
+                avg_fps=avg_fps,
+                remuxed=bool(remuxed),
+                ts=now_ts,
+            )
 
-        from bot.utils.smart_ops import check_speed, outcome, speed
+            from bot.utils.smart_ops import check_speed, outcome, speed
 
-        outcome(False)
-        if getattr(_bot, "anomaly_alerts_enabled", False):
-            check_speed(speed(hist["records"][-1]), hist["records"][:-1])
+            outcome(False)
+            if getattr(_bot, "anomaly_alerts_enabled", False):
+                check_speed(speed(hist["records"][-1]), hist["records"][:-1])
 
-        # Update per-codec/preset/resolution EWMA real-time-factor (encode_s / media_s)
-        if m_s > 5.0 and dur_s > 0.5 and not remuxed:
-            sample_rtf = max(0.01, min(50.0, dur_s / m_s))
-            ewma = hist["speed_ewma"]
-            label = str(preset or codec or "default").strip().lower() or "default"
-            bucket = res_bucket_for_height(h_px)
-            keys_to_update = [f"{label}:{bucket}"]
-            if bucket != "any":
-                keys_to_update.append(f"{label}:any")
-            if not preset and label != "default":
-                keys_to_update.append(f"default:{bucket}")
+            # Update per-codec/preset/resolution EWMA real-time-factor (encode_s / media_s)
+            if m_s > 5.0 and dur_s > 0.5 and not remuxed:
+                sample_rtf = max(0.01, min(50.0, dur_s / m_s))
+                ewma = hist["speed_ewma"]
+                label = str(preset or codec or "default").strip().lower() or "default"
+                bucket = res_bucket_for_height(h_px)
+                keys_to_update = [f"{label}:{bucket}"]
                 if bucket != "any":
-                    keys_to_update.append("default:any")
-            for ek in keys_to_update:
-                prev_v = ewma.get(ek)
-                if isinstance(prev_v, (int, float)) and prev_v > 0.0:
-                    new_v = (_SPEED_EWMA_ALPHA * sample_rtf) + ((1.0 - _SPEED_EWMA_ALPHA) * float(prev_v))
-                else:
-                    new_v = sample_rtf
-                # Refresh recency order
-                ewma.pop(ek, None)
-                ewma[ek] = round(new_v, 4)
-            while len(ewma) > MAX_SPEED_EWMA_KEYS:
-                oldest_k = next(iter(ewma))
-                ewma.pop(oldest_k, None)
+                    keys_to_update.append(f"{label}:any")
+                if not preset and label != "default":
+                    keys_to_update.append(f"default:{bucket}")
+                    if bucket != "any":
+                        keys_to_update.append("default:any")
+                for ek in keys_to_update:
+                    prev_v = ewma.get(ek)
+                    if isinstance(prev_v, (int, float)) and prev_v > 0.0:
+                        new_v = (_SPEED_EWMA_ALPHA * sample_rtf) + ((1.0 - _SPEED_EWMA_ALPHA) * float(prev_v))
+                    else:
+                        new_v = sample_rtf
+                    # Refresh recency order
+                    ewma.pop(ek, None)
+                    ewma[ek] = round(new_v, 4)
+                while len(ewma) > MAX_SPEED_EWMA_KEYS:
+                    oldest_k = next(iter(ewma))
+                    ewma.pop(oldest_k, None)
 
-        # Record Telegram file_unique_id in bounded 5,000-entry O(1) dedup ledger
-        if uid_str:
-            seen_map = hist["seen_unique_ids"]
-            previous = seen_map.pop(uid_str, {})
-            variants = dict(previous.get("variants") or {})
-            if delivery_receipt and delivery_receipt.get("recipe_fp") and not delivery_receipt.get("is_split"):
-                fp = delivery_receipt["recipe_fp"]
-                variants.pop(fp, None)
-                variants[fp] = dict(delivery_receipt)
-                if len(variants) > 4:
-                    variants.pop(next(iter(variants)))
-            seen_map[uid_str] = {
-                "name": str(name or "output"),
-                "ts": now_ts,
-                "size": in_b,
-            }
-            if variants:
-                seen_map[uid_str]["variants"] = variants
-            while len(seen_map) > MAX_SEEN_UNIQUE_IDS:
-                oldest_uid = next(iter(seen_map))
-                seen_map.pop(oldest_uid, None)
+            # Record Telegram file_unique_id in bounded 5,000-entry O(1) dedup ledger
+            if uid_str:
+                seen_map = hist["seen_unique_ids"]
+                previous = seen_map.pop(uid_str, {})
+                variants = dict(previous.get("variants") or {})
+                if delivery_receipt and delivery_receipt.get("recipe_fp") and not delivery_receipt.get("is_split"):
+                    fp = delivery_receipt["recipe_fp"]
+                    variants.pop(fp, None)
+                    rec_copy = dict(delivery_receipt)
+                    if isinstance(rec_copy.get("caption"), str) and len(rec_copy["caption"]) > 256:
+                        rec_copy["caption"] = rec_copy["caption"][:256]
+                    variants[fp] = rec_copy
+                    if len(variants) > 4:
+                        variants.pop(next(iter(variants)))
+                seen_map[uid_str] = {
+                    "name": str(name or "output"),
+                    "ts": now_ts,
+                    "size": in_b,
+                }
+                if variants:
+                    seen_map[uid_str]["variants"] = variants
+                while len(seen_map) > MAX_SEEN_UNIQUE_IDS:
+                    oldest_uid = next(iter(seen_map))
+                    seen_map.pop(oldest_uid, None)
 
-        snapshot = _snapshot_history(hist)
+            snapshot = _snapshot_history(hist)
         try:
-            await save2db2(snapshot, "history")
+            try:
+                saved = await save2db2(snapshot, "history", _pre_snapshotted=True)
+            except TypeError:
+                saved = await save2db2(snapshot, "history")
+            if saved is False:
+                with _history_thread_lock:
+                    _bot.encode_history = prev_hist
+                LOGS.error("[history_utils] Database refused encode history save; rolled back in-memory state.")
         except Exception as exc:
-            LOGS.warning("[history_utils] Failed to persist encode history: %s", exc)
+            with _history_thread_lock:
+                _bot.encode_history = prev_hist
+            LOGS.warning("[history_utils] Failed to persist encode history (rolled back): %s", exc)
 
 
 def _get_history_mapping_fast(field: str) -> dict[str, Any]:
@@ -651,22 +672,33 @@ def estimate_job_seconds(
 
 async def clear_encode_history() -> None:
     async with _get_history_lock():
-        _bot.encode_history = {
-            "total_jobs": 0,
-            "total_input_bytes": 0,
-            "total_output_bytes": 0,
-            "total_elapsed_s": 0.0,
-            "records": [],
-            "daily_history": {},
-            "speed_ewma": {},
-            "seen_unique_ids": {},
-            "lifetime_records": _empty_lifetime_records(),
-        }
-        snapshot = _snapshot_history(_bot.encode_history)
+        with _history_thread_lock:
+            prev_hist = _snapshot_history(ensure_history_dict())
+            _bot.encode_history = {
+                "total_jobs": 0,
+                "total_input_bytes": 0,
+                "total_output_bytes": 0,
+                "total_elapsed_s": 0.0,
+                "records": [],
+                "daily_history": {},
+                "speed_ewma": {},
+                "seen_unique_ids": {},
+                "lifetime_records": _empty_lifetime_records(),
+            }
+            snapshot = _snapshot_history(_bot.encode_history)
         try:
-            await save2db2(snapshot, "history")
+            try:
+                saved = await save2db2(snapshot, "history", _pre_snapshotted=True)
+            except TypeError:
+                saved = await save2db2(snapshot, "history")
+            if saved is False:
+                with _history_thread_lock:
+                    _bot.encode_history = prev_hist
+                LOGS.error("[history_utils] Database refused clearing encode history; rolled back.")
         except Exception as exc:
-            LOGS.warning("[history_utils] Failed to persist cleared encode history: %s", exc)
+            with _history_thread_lock:
+                _bot.encode_history = prev_hist
+            LOGS.warning("[history_utils] Failed to persist cleared encode history (rolled back): %s", exc)
 
 
 def format_history_report(limit: int = 10) -> str:

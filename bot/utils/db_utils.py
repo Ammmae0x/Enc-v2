@@ -124,6 +124,7 @@ async def save2db(db="queue", retries=3) -> bool:
         pending = _pending_write_data.get(snap_key, (my_seq, (snap, meta_snap)))
         actual_seq, (latest_snap, latest_meta) = pending
         if _db_written_seq.get(store, 0) >= actual_seq:
+            _ack_snapshot(store, actual_seq)
             return True
         if not database:
             if not await _save_local(save2db_lcl, db, latest_snap, latest_meta):
@@ -145,14 +146,14 @@ def _ack_snapshot(store, actual_seq):
         _pending_write_data.pop(key)
 
 
-async def _write_queue_mongo(fields, retries):
+async def _write_mongo_shielded(coll, fields, retries=1):
     update = await asyncio.to_thread(_pickle_fields, fields)
     for remaining in range(max(1, retries), 0, -1):
         try:
             # Cancelling the await cannot stop a Mongo worker already in flight.
             # Keep the store lock until it settles so it cannot overwrite a retry.
             worker = asyncio.create_task(
-                sync_to_async(queuedb.update_one, _filter, {"$set": update}, upsert=True)
+                sync_to_async(coll.update_one, _filter, {"$set": update}, upsert=True)
             )
             try:
                 await asyncio.shield(worker)
@@ -164,6 +165,10 @@ async def _write_queue_mongo(fields, retries):
             if remaining == 1:
                 raise
             await asyncio.sleep(0.5)
+
+
+async def _write_queue_mongo(fields, retries):
+    await _write_mongo_shielded(queuedb, fields, retries)
 
 
 async def save2db_queue_and_batches(retries=3) -> bool:
@@ -208,6 +213,8 @@ async def save2db_queue_and_batches(retries=3) -> bool:
         write_q = actual_q > _db_written_seq.get("queue", 0)
         write_b = actual_b > _db_written_seq.get("batches", 0)
         if not (write_q or write_b):
+            _ack_snapshot("queue", actual_q)
+            _ack_snapshot("batches", actual_b)
             return True
         if database:
             fields = {"queue": queue, "queue_meta": meta} if write_q else {}
@@ -229,7 +236,60 @@ async def save2db_queue_and_batches(retries=3) -> bool:
         return True
 
 
-async def save2db2(data: dict | str | None = False, db: str = None, *, users=None) -> bool:
+_MAX_MONGO_HISTORY_BYTES = 10 * 1024 * 1024
+
+
+def _trim_history_for_mongo(hist: dict[str, Any]) -> dict[str, Any]:
+    """Ensure pickled `history` fits safely inside the shared MongoDB `filterdb` document."""
+    try:
+        raw = _pickle_fields({"history": hist})["history"]
+    except Exception:
+        return hist
+    if len(raw) <= _MAX_MONGO_HISTORY_BYTES:
+        return hist
+    trimmed = dict(hist)
+    seen = dict(trimmed.get("seen_unique_ids") or {})
+    records = list(trimmed.get("records") or [])
+    # First drop bulky caption payloads from delivery receipts in seen_unique_ids.
+    for uid, entry in list(seen.items()):
+        if isinstance(entry, dict) and isinstance(entry.get("variants"), dict):
+            new_vars = {}
+            for fp, rec in entry["variants"].items():
+                if isinstance(rec, dict) and "caption" in rec:
+                    rec_copy = dict(rec)
+                    rec_copy.pop("caption", None)
+                    new_vars[fp] = rec_copy
+                else:
+                    new_vars[fp] = rec
+            seen[uid] = dict(entry, variants=new_vars)
+    trimmed["seen_unique_ids"] = seen
+    trimmed["records"] = records
+    if len(_pickle_fields({"history": trimmed})["history"]) <= _MAX_MONGO_HISTORY_BYTES:
+        return trimmed
+    while len(records) > 200 and len(_pickle_fields({"history": trimmed})["history"]) > _MAX_MONGO_HISTORY_BYTES:
+        cut = max(1, len(records) // 4)
+        records = records[cut:]
+        trimmed["records"] = records
+    while seen and len(_pickle_fields({"history": trimmed})["history"]) > _MAX_MONGO_HISTORY_BYTES:
+        drop_n = max(1, len(seen) // 4)
+        for k in list(seen)[:drop_n]:
+            seen.pop(k, None)
+        trimmed["seen_unique_ids"] = seen
+    LOGS.warning(
+        "[db_utils] Trimmed encode_history for MongoDB BSON limit (records=%d, seen=%d)",
+        len(records),
+        len(seen),
+    )
+    return trimmed
+
+
+async def save2db2(
+    data: dict | str | None = False,
+    db: str = None,
+    *,
+    users=None,
+    _pre_snapshotted: bool = False,
+) -> bool:
     store = "t_users" if data is False else str(db or "default")
     # Snapshot mutable stores BEFORE acquiring _get_db_write_lock(store) to avoid AB-BA deadlocks.
     if data is False:
@@ -249,7 +309,10 @@ async def save2db2(data: dict | str | None = False, db: str = None, *, users=Non
     elif data is None and db in OVERRIDE_STORES:
         pending_data = dict(DELETED_OVERRIDE_SENTINEL)
     elif isinstance(data, dict):
-        pending_data = copy.deepcopy(data)
+        if _pre_snapshotted:
+            pending_data = data
+        else:
+            pending_data = await asyncio.to_thread(copy.deepcopy, data)
     else:
         pending_data = data
 
@@ -282,8 +345,7 @@ async def save2db2(data: dict | str | None = False, db: str = None, *, users=Non
                     _clear_pending(latest_seq)
                     return True
                 tusers = list_to_str(snap)
-                _update = await asyncio.to_thread(_pickle_fields, {"t_users": tusers})
-                await sync_to_async(userdb.update_one, _filter, {"$set": _update}, upsert=True)
+                await _write_mongo_shielded(userdb, {"t_users": tusers})
                 _db_written_seq[store] = latest_seq
                 _clear_pending(latest_seq)
                 return True
@@ -296,17 +358,14 @@ async def save2db2(data: dict | str | None = False, db: str = None, *, users=Non
                 _clear_pending(latest_seq)
                 return True
 
-            _update = await asyncio.to_thread(_pickle_fields, {db: snap})
+            if db == "history" and isinstance(snap, dict):
+                snap = await asyncio.to_thread(_trim_history_for_mongo, snap)
             if db in ("ffmpeg", "mux_args", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
-                await sync_to_async(
-                    ffmpegdb.update_one, _filter, {"$set": _update}, upsert=True
-                )
+                await _write_mongo_shielded(ffmpegdb, {db: snap})
             elif db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings", "watermark", "failed_jobs", "quarantine", "autorules", "thumb"):
-                await sync_to_async(
-                    filterdb.update_one, _filter, {"$set": _update}, upsert=True
-                )
+                await _write_mongo_shielded(filterdb, {db: snap})
             elif db == "rss":
-                await sync_to_async(rssdb.update_one, _filter, {"$set": _update}, upsert=True)
+                await _write_mongo_shielded(rssdb, {db: snap})
             _db_written_seq[store] = latest_seq
             _clear_pending(latest_seq)
             return True
@@ -421,13 +480,18 @@ def save_thumb_store(thumb_path: str = "thumb.jpg") -> bool:
         return False
 
 
-def delete_thumb_store() -> None:
+def delete_thumb_store() -> bool:
     """Persist explicit deletion sentinel for custom `thumb.jpg` locally and in `filterdb['thumb']`."""
     try:
-        save2db_lcl2("thumb", dict(DELETED_OVERRIDE_SENTINEL))
+        res = save2db_lcl2("thumb", dict(DELETED_OVERRIDE_SENTINEL))
     except Exception as exc:
         LOGS.warning(f"[thumb] Failed persisting local thumb deletion sentinel: {exc}")
+        return False
+    if res is False:
+        LOGS.warning("[thumb] Local thumb deletion sentinel returned False; skipping Mongo mirror.")
+        return False
     schedule_mongo_mirror(dict(DELETED_OVERRIDE_SENTINEL), "thumb")
+    return True
 
 
 async def export_portable_backup() -> dict[str, Any]:

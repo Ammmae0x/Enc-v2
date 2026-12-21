@@ -660,17 +660,18 @@ def build_queue_meta_inspection(
     """Build an inspection payload from queued metadata when the file is not yet downloaded locally."""
     from bot.config import _bot
     from bot.utils.content_classifier import classify
+    from bot.utils.history_utils import _coerce_nonneg_int
 
     m = dict(meta or {})
-    height = int(m.get("height") or 0)
-    width = int(m.get("width") or 0)
+    height = _coerce_nonneg_int(m.get("height"))
+    width = _coerce_nonneg_int(m.get("width"))
     resolution = f"{width}x{height}" if (width > 0 and height > 0) else (f"{height}p" if height > 0 else "pending probe")
     cat = str(m.get("category") or "").strip().lower()
     conf_score = 1.0 if cat else 0.0
     if not cat:
         cat, conf_score = classify(
             str(name or ""),
-            {"width": width, "height": height, "fps": float(m.get("fps") or 0.0), "format": {}},
+            {"width": width, "height": height, "fps": _parse_pos_float(m.get("fps")), "format": {}},
             overrides=getattr(_bot, "classifier_overrides", None),
         )
     rec = _recommend_preset_for_inspection(cat, height=height, is_hdr=bool(m.get("is_hdr")))
@@ -681,18 +682,18 @@ def build_queue_meta_inspection(
 
     report: dict[str, Any] = {
         "filename": str(name or "queued_media"),
-        "duration": round(float(m.get("media_seconds") or 0.0), 2),
-        "size_bytes": int(m.get("size_bytes") or 0),
+        "duration": round(_parse_pos_float(m.get("media_seconds")), 2),
+        "size_bytes": _coerce_nonneg_int(m.get("size_bytes")),
         "video": {
             "codec": str(m.get("vcodec") or m.get("codec") or "pending"),
             "width": width,
             "height": height,
             "resolution": resolution,
-            "fps": float(m.get("fps") or 0.0),
-            "bit_depth": int(m.get("bit_depth") or 0),
+            "fps": _parse_pos_float(m.get("fps")),
+            "bit_depth": _coerce_nonneg_int(m.get("bit_depth")),
             "is_hdr": bool(m.get("is_hdr")),
             "hdr_label": "HDR" if m.get("is_hdr") else "Pending",
-            "bitrate_kbps": int(m.get("bitrate_kbps") or 0),
+            "bitrate_kbps": _coerce_nonneg_int(m.get("bitrate_kbps")),
             "interlaced_hint": False,
         },
         "audio": [],

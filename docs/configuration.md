@@ -1,0 +1,214 @@
+# Configuration reference
+
+[← Back to Enc-v2](../README.md) · [Commands](commands.md) · [Deployment and operations](operations.md)
+
+Copy [`.env.sample`](../.env.sample) to `.env` for local deployment, or set the same values under your hosting service’s variables. Keep bot tokens, API credentials, and webhook URLs private. Owner-only runtime preferences can also be changed through `/settings`.
+
+## Required Variables
+
+| Variable | Description |
+|----------|-------------|
+| `APP_ID` | Telegram API ID from [my.telegram.org](https://my.telegram.org) |
+| `API_HASH` | Telegram API Hash from [my.telegram.org](https://my.telegram.org) |
+| `BOT_TOKEN` | Telegram bot token from [@BotFather](https://t.me/botfather) |
+| `OWNER` | Space-separated user IDs of bot owners (at least one required) |
+
+## Upload destinations
+
+```dotenv
+UPLOAD_TARGETS=telegram
+# Or: UPLOAD_TARGETS=turbo
+# Or: UPLOAD_TARGETS=telegram,turbo
+```
+
+When using TurboViPlay, add `TURBO_API_KEY` and optionally `TURBO_FOLDER_ID`. The legacy `UPLOAD_MODE=telegram|turbo|both` setting is accepted when `UPLOAD_TARGETS` is unset. Destinations are handled independently, and TurboViPlay uploads stream from disk.
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `UPLOAD_TARGETS` | str | `telegram` | Comma-separated list of upload destinations (`telegram`, `turbo`) |
+| `TURBO_API_KEY` | str | None | TurboViPlay API key (**required** if `turbo` is in `UPLOAD_TARGETS`) |
+| `TURBO_FOLDER_ID` | str | None | TurboViPlay folder ID / name |
+| `UPLOAD_AS_VIDEO` | bool | False | Force Telegram upload as video (not document) |
+| `UPLOAD_VIDEO_AS_SPOILER` | bool | False | Mark video uploads as spoiler |
+
+## Database and persistence
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `DATABASE_URL` | str | None | MongoDB connection URL (if not set, uses local SQLite) |
+| `DBNAME` | str | `ENC` | MongoDB database name |
+
+Without `DATABASE_URL`, `python -m bot` opens `bot_state.sqlite3` in the working directory. Use a persistent, writable local volume with SQLite file locking. On Railway, files on the ephemeral filesystem can disappear during redeploys. With MongoDB configured, queue persistence continues to use MongoDB. The settings, quarantine and job journal files retain their existing formats.
+
+The first local startup imports each legacy store once in a single transaction. Supported inputs include `.local_queue.pkl`, `.local_bqueue.pkl`, `.local_qmeta.pkl`, `.local_rssdb.pkl`, `.t_users.pkl`, `.crf.pkl`, `.encode_history.pkl`, `.thumb_override.pkl` and corresponding `.pickle` files. Originals are left in place. An empty initialized queue stays empty. If migration fails, stop the bot, check free space and permissions, and repair the reported snapshot from a trusted backup before retrying.
+
+### Recovery
+
+1. Stop the bot. Keep a copy of the database, any matching `-wal` and `-shm` files, original snapshots, configuration files and job journal together. Never discard a live WAL.
+2. To export current SQLite data for a legacy installation, use the configured bot environment and run `python -m scripts.export_local_state recovery --database bot_state.sqlite3` from the repository root. The destination must be new. Keep it private. The export includes hidden pickle files and stored FFmpeg text overrides.
+3. For rollback, copy the exported files into a clean, stopped legacy installation with its configuration. For a fresh SQLite import, use a clean working directory containing the verified snapshots and no previous database. Copy media and the journal separately if resuming work. Never import snapshots from untrusted sources.
+
+### Maintenance and backups
+
+Use `/settings maintenance` or the Maintenance button. Profiles retain the first three preferences below. Use `/settings set KEY VALUE` or `/settings reset KEY` to change one preference.
+
+| Key | Default | Effect |
+|---|---|---|
+| `auto_backup_enabled` | off | Send scheduled gzip JSON backups to the first configured owner by DM |
+| `auto_backup_interval_hours` | 24 | Delivery interval from 6 to 168 hours |
+| `orphan_cleanup_interval_hours` | 6 | Scan every 1–72 hours, or set 0 to disable. Periodic cleanup skips directories and protects active and journaled paths. It uses a 24-hour minimum age for workspace files. |
+| `smart_frame_avoid_black` | on | In the Video tab, retry dark frames at +3 and +6 seconds within the extraction budget |
+
+Owners can use `/qexport dm` for a private snapshot or `/qexport` for ordinary JSON in the current chat. Start the bot privately first so it can send DMs. Reply to the document with `/qimport merge` or `/qimport replace`. Compressed and expanded inputs are each limited to 25 MiB. Portable backups include queue entries, metadata, batches, failed jobs, settings, presets, autorules and quarantine. Media files, credentials and the full SQLite database are separate.
+
+## Encoding, media tools and fallback
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `AUTO_SAMPLE` | bool | `False` | Auto-generate & upload a screenshot-synced highlight reel after completed encodes |
+| `AUTO_SAMPLE_MIN_DURATION` | int | `90` | Minimum video duration (seconds) required to trigger `AUTO_SAMPLE` (shorter videos skip cleanly) |
+| `AUTO_SAMPLE_ARGS` | str | `-res 720 -q 26` | Style/quality flags (`-res`, `-q`, `-mute`, `-fast`, `-nostamp`) passed to smart auto-sample generation |
+| `AUTO_SHEET` | bool | `False` | Auto-generate & upload a `4x4` tiled contact sheet photo after completed encodes |
+| `AUTO_SPLIT_2GB` | bool | `True` | Automatically split Telegram uploads > `1.95 GiB` into lossless keyframe-aligned parts (Turbo still receives full file) |
+| `STALL_TIMEOUT_SEC` | int | `300` | Alert with Retry/Skip/Snooze buttons if active FFmpeg has zero CPU/output progress for N seconds (`0` disables) |
+| `FFMPEG_NICE` | int | `10` | POSIX `nice -n <val>` priority increment for FFmpeg (`0`–`19`; `0` disables; safely ignored on Windows) |
+| `INTER_JOB_COOLDOWN_SEC` | float | `0` | Optional breathing cooldown (seconds, `0`–`300`, e.g. `15`–`30` on Railway) between consecutive queued jobs |
+| `HW_SW_FALLBACK` | bool | `True` | Auto-retry with software encoder (`libx265`/`libx264`/`libsvtav1`) if HW encoder fails at startup (`0` frames) |
+| `SMART_REMUX_IF_MATCH` | bool | `False` | Opt-in: swap `-c:v` to `copy` if input matches target codec, within bitrate/height ceilings, and no active video transform applies |
+| `SMART_REMUX_MAX_KBPS` | int | `2500` | Maximum source video bitrate (kbps) eligible for Smart Remux v2 (`0` disables bitrate ceiling) |
+| `SMART_REMUX_MAX_HEIGHT` | int | `1080` | Maximum source video height (px) eligible for Smart Remux v2 (`0` disables height ceiling) |
+| `AUTO_CGROUP_TUNE` | bool | `True` | Proactively cap FFmpeg `-threads`, `libx265` pools/frame-threads, and `libsvtav1` LP to real container cgroup RAM/vCPU limits |
+| `PIPELINE_OVERLAP` | bool | `False` | Opt-in 3-stage overlapped pipeline: upload validated Job N in background while Stage 2 encodes Job N+1 (disk-safe, live `/settings` toggle) |
+| `HDR_MODE` | str | `auto` | Auto HDR10/HLG → SDR tonemapping guard (`auto`, `hable`, `mobius`, `preserve`, `off`; overridable per job via `-tonemap`) |
+| `AUTO_CROP` | bool | `False` | Enable 3-point consensus black-bar auto-cropping globally (overridable per job via `-autocrop`) |
+
+## User Management
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `TEMP_USERS` | str | "" | Space-separated user IDs with temporary access |
+| `NO_TEMP_PM` | bool | False | Restrict temporary users to group usage only |
+| `DEV` | int | 0 | Developer user ID (special dev commands access) |
+
+## Captions and naming
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `CUSTOM_RENAME` | str | None | Custom file renaming pattern |
+| `FILENAME_AS_CAPTION` | bool | False | Use filename as caption |
+| `CAP_DECO` | str | `✧` | Emoji/symbol decorator before captions |
+| `C_LINK` | str | `@ANi_MiNE` | Channel/group link in captions |
+| `RELEASER` | str | `A-M\|ANi-MiNE` | Release group name(s) |
+| `USE_CAPTION` | bool | True | Enable caption generation |
+| `EXTENDED_CAPTIONS` | bool | True | Enable extended caption formatting |
+| `MI_IN_CAPTION` | bool | True | Include MediaInfo in captions |
+| `NO_BANNER` | bool | False | Disable banner in captions |
+
+## Download Configuration
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `CACHE_DL` | bool | False | Cache downloads ahead using disk-aware `CACHE_DL` v2 prefetcher |
+| `CACHE_DL_MAX_ITEMS` | int | 2 | Max queued items prefetched ahead when `CACHE_DL=True` (`1`–`5`; disk-aware) |
+| `DUMP_LEECH` | bool | True | Auto-dump leeched files to bot PM/log channel |
+| `DUMP_CHANNEL` | int | 0 | Channel ID for dumping leeched files |
+| `DL_STUFF` | str | None | Comma-separated links to auto-download on startup |
+| `ARIA2_PORT` | int | 6800 | Aria2 RPC port |
+| `ARIA2_DL_TIMEOUT` | int | 0 | Aria2 download timeout (seconds, 0=unlimited) |
+| `QBIT_PORT` | int | 8090 | qBittorrent primary port |
+| `QBIT_PORT2` | int | 9090 | qBittorrent secondary port |
+| `QBIT_DL_TIMEOUT` | int | 0 | qBittorrent download timeout (seconds, 0=unlimited) |
+| `QBIT_TIMEOUT` | int | 20 | qBittorrent connection timeout |
+| `TG_DL_CLIENT` | str | `wzgram` | Legacy setting. Downloads share the wzgram client. |
+| `TG_UL_CLIENT` | str | `wzgram` | Legacy setting. Uploads share the wzgram client. |
+| `MAX_CONCURRENT_TRANSMISSIONS` | int | `2` | Maximum concurrent file transmissions for client MTProto transfers (allowed: 1-16; safe baseline: 1-3) |
+| `TELEGRAM_GETFILE_CONCURRENCY` | int | `2` | Low-level `upload.GetFile` RPC concurrency ceiling (allowed: 1-8; safe limit: 1-2; uploads bypass) |
+| `TELEGRAM_GETFILE_MIN_INTERVAL` | float | `0.08` | Base pacing interval (seconds) between successive `upload.GetFile` RPCs (0.0-2.0) |
+| `TELEGRAM_GETFILE_ADAPTIVE` | bool | `True` | Enable AIMD dynamic concurrency & pacing backoff on `upload.GetFile` FloodWaits/disconnects |
+| `TELEGRAM_GETFILE_MAX_INTERVAL` | float | `1.5` | Upper cap (seconds) for dynamic `upload.GetFile` AIMD pacing interval during backoff |
+| `TELEGRAM_GETFILE_RECOVERY_STREAK` | int | `20` | Consecutive clean `upload.GetFile` RPCs required before stepping AIMD pacing/concurrency back up |
+| `TELEGRAM_DOWNLOAD_CONCURRENCY` | int | `1` | Bounded file-level simultaneous Telegram download tasks (allowed: 1-10; foreground preempts `CACHE_DL`) |
+| `TELEGRAM_UPLOAD_CONCURRENCY` | int | `2` | Bounded file-level simultaneous Telegram upload tasks (allowed: 1-10; unthrottled by `GetFile` AIMD) |
+
+## Forward Channel
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `FCHANNEL` | int | 0 | Channel ID for auto-forwarding encoded videos |
+| `FCHANNEL_STAT` | int | 0 | Message ID in forward channel for live status updates |
+| `FCODEC` | str | None | Codec info to display in forwarded posts |
+| `FSTICKER` | str | None | Sticker file ID for forwarded channel posts |
+| `FBANNER` | bool | False | Increase banner frequency in forward channel |
+
+## RSS
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `RSS_CHAT` | str | `0` | RSS destination chat ID(s) |
+| `RSS_DELAY` | int | 60 | RSS polling interval (seconds) |
+| `RSS_DIRECT` | bool | True | Auto-process RSS items directly |
+
+## AniList and metadata
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `USE_ANILIST` | bool | True | Enable AniList metadata fetching |
+| `THUMBNAIL` | str | None | URL for default thumbnail |
+
+## Logging, limits and display controls
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `REPORT_FAILED` | bool | True | Enable failure reporting (enables both DL and ENC) |
+| `REPORT_FAILED_DL` | bool | False | Report failed downloads |
+| `REPORT_FAILED_ENC` | bool | False | Report failed encodes |
+| `LOG_LEVEL` | str | `INFO` | Bot logging level (`INFO`, `DEBUG`, `WARNING`, `ERROR`) |
+| `LOG_VERBOSE` | bool | False | Enable verbose third-party MTProto/HTTP library logs |
+| `DISPLAY_TIMEZONE` | str | `Africa/Cairo` | IANA timezone for local 12-hour completion clocks (`Ends ~03:05 PM`) |
+| `SHOW_FINISH_CLOCK` | bool | True | Append predicted finish clock to progress & queue ETAs |
+| `DISK_MIN_FREE_GB` | float | `2.0` | Minimum free disk space (GB) before pausing pre-download & active FFmpeg (`0` disables) |
+| `QUIET_MODE` | bool | False | Suppress per-file progress/upload cards and post a single batch digest |
+| `QUIET_DASHBOARD` | bool | True | Pin and refresh a single live Quiet Mode summary message (`<= 1` edit / 60s) |
+| `BLOAT_GUARD` | bool | False | Abort upload & mark failed when encoded size >= `MAX_OUTPUT_RATIO` of source |
+| `MAX_OUTPUT_RATIO` | float | `0.98` | Maximum allowed output/input ratio when `BLOAT_GUARD=True` |
+| `ENCODE_WINDOW` | str | `""` | Daily active encode window in Cairo time (`HH:MM-HH:MM`, e.g. `01:00-09:00`) |
+| `DAILY_DIGEST_TIME` | str | `""` | Optional daily Cairo-time 24h digest schedule (`HH:MM`, e.g. `09:00`; configure live via `/digest`) |
+
+## Telegram API
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `FLOOD_SLEEP_THRESHOLD` | int | 600 | Telegram flood wait threshold (seconds) |
+| `TELEGRAPH_API` | str | `https://api.telegra.ph` | Telegraph API URL |
+| `TELEGRAPH_AUTHOR` | str | None | Telegraph author (format: `name\|url`) |
+
+## Updates
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `ALWAYS_DEPLOY_LATEST` | bool | False | Auto-update from upstream on startup |
+| `ALWAYS_UPDATE_PY_REQ` | bool | False | Reinstall Python requirements during update |
+| `UPSTREAM_REPO` | str | `https://github.com/Nubuki-all/Enc` | Upstream repository URL |
+| `UPSTREAM_BRANCH` | str | `main` | Upstream branch |
+
+## Advanced
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `COMPATIBILITY_MODE` | bool | True | Enable compatibility mode for downloads |
+| `PAUSE_ON_DL_INFO` | bool | True | Pause to display download info |
+| `FINISHED_PROGRESS_STR` | str | `█` | Progress bar completed character |
+| `UN_FINISHED_PROGRESS_STR` | str | `░` | Progress bar incomplete character |
+| `TELEGRAM_MESSAGE_EDIT_MIN_INTERVAL` | float | `30.0` | Minimum interval (seconds) between background progress edits |
+| `PROGRESS_UPDATE_INTERVAL` | float | `30.0` | Periodic FFmpeg/upload progress edit cadence (seconds) |
+| `PROGRESS_MIN_PERCENT_DIFF` | float | `1.0` | Minimum percentage delta to emit progress updates |
+| `OVR` | str | None | Legacy override parameter (unused) |
+| `DYNO` | str | None | Legacy Heroku dyno identifier (unused) |
+
+## Memory and retry controls
+
+Under `/settings` → Maintenance, `prefetch_max_ram_pct` defaults to 80 (50–95 or 0 to disable). Prefetch waits while an encoder is active and RAM is at or above that percentage. SVT-AV1 gets a capped retry after an OOM. Enable `oom_codec_fallback` to allow a final 10-bit HEVC attempt. Enable `anomaly_alerts_enabled` for owner DMs after three failures or a drop below half the previous ten encodes’ average speed. Each alert type has a 30-minute cooldown.
+
+Use `/preset stats` to compare retained history. Try `-pre hevc720_railway` for low-memory 720p HEVC. Owners can retry failed jobs with +2 CRF, copy mode or the Railway preset for 30 minutes. Quarantined entries remain under `/failed`.
+
+Caption templates also support `{category}`, `{ssim}`, `{psnr}`, `{crf}`, `{fps}` and `{remux}`. Use `{?ssim}SSIM {ssim}{/ssim}` to omit unavailable scores.

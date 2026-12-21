@@ -1,0 +1,89 @@
+# Deployment and operations
+
+[← Back to Enc-v2](../README.md) · [Configuration](configuration.md) · [Commands](commands.md)
+
+- [Local / VPS deployment](#local--vps-deployment)
+- [Railway deployment](#railway-deployment)
+- [Web dashboard](#web-dashboard)
+- [Live controls and smart intake](#live-controls-and-smart-intake)
+- [Persistence and upgrades](#persistence-and-upgrades)
+- [Troubleshooting](#troubleshooting)
+
+## Local / VPS deployment
+
+Start with the [Docker or Python quick start](../README.md#quick-start). The repository’s CI tests Python 3.13. A native install needs `ffmpeg`, `ffprobe`, and MediaInfo on the system path. For torrent jobs, configure the aria2 or qBittorrent service you intend to use and install the corresponding Python client if needed:
+
+```bash
+python -m pip install aria2p qbittorrent-api
+```
+
+On a local or VPS install, `python -m bot` starts the bot directly. The repository also provides `bash run.sh` and `bash srun.sh`. Outside Railway, the normal launcher checks the optional self-update settings before starting the bot. Review [update settings](configuration.md#updates) before enabling self-updates.
+
+With Docker, restarting the same container is not the same as replacing it. Before removing or recreating a container, back up its state and use a persistent working directory for SQLite, or configure MongoDB for queue persistence.
+
+## Railway deployment
+
+1. Create a Railway project and connect your fork as a service.
+2. Let Railway build the repository’s [Dockerfile](../Dockerfile). It installs FFmpeg and starts the bot with `bash run.sh`; the launcher skips runtime Git self-updates on Railway.
+3. In **Service → Variables**, set `APP_ID`, `API_HASH`, `BOT_TOKEN` and `OWNER`.
+4. Choose [upload destinations](configuration.md#upload-destinations). Telegram is the default. Add `TURBO_API_KEY` when you select `turbo`.
+5. Decide where persistent state lives before deploying. An ephemeral working directory can lose SQLite, remembered browser sessions, settings, and queued work on redeploy.
+
+MongoDB persists the queue when `DATABASE_URL` is configured. It does not make the container’s media workspace or local settings files persistent. Keep those on a writable volume when they need to survive; see [backup and recovery](configuration.md#recovery).
+
+With the dashboard enabled, use `/healthz` for the service health check. If the dashboard is disabled, do not configure a health check against that port.
+
+## Web dashboard
+
+The dashboard starts unless `WEB_DASHBOARD_ENABLED=false`. It listens on `WEB_DASHBOARD_PORT` when set, otherwise Railway’s `PORT` or 8080. The dashboard is at `/`; `/healthz` is the public health endpoint. A port conflict is logged without stopping the bot.
+
+- Send `/web` to the bot privately for a single-use link and a five-minute sign-in code. Approve only sign-ins you initiated. `/web status` lists session counts and `/web revoke` revokes sessions.
+- Keep a publicly reachable dashboard behind HTTPS. The local Docker example binds only to loopback. An optional `WEB_DASHBOARD_TOKEN` enables token sign-in and Bearer API authentication; revoking browser sessions does not rotate that token.
+- Browser sessions normally last eight hours; remembered sessions last up to 30 days. Persist `bot_state.sqlite3` if sessions must survive a redeploy.
+- History playback streams linked Telegram messages. Frame comparison is available while the relevant files are still on disk.
+- API clients use `Authorization: Bearer <token>`. Browser writes use same-origin requests with `X-Enc-Dashboard: 1`. Refresh after a queue revision conflict before trying the action again.
+
+## Live controls and smart intake
+
+**Overview** shows the active job, progress, speed, bitrate and ETA. Pause and Resume control the running FFmpeg process. Cancel stops the current download or encode. Choose **Cancel & requeue** to move it to the end and keep its settings.
+
+**Queue** accepts direct media URLs. Use **Probe First** to inspect the streams and suggested preset before enqueueing. The probe reads up to 8 MiB from each end of a range-capable file. Files with metadata outside the sampled ranges may need a local probe. You can set a rename, a ladder such as `720p,480p`, or a target such as `150MB`.
+
+- Use `/l -yt -q 720 URL` or the yt-dlp selector for a public video page. The height limit defaults to 1080p. The isolated downloader accepts a single combined stream, including native HLS. Live streams, external downloaders, JS runtimes and separate video/audio merges are disabled. Availability depends on the provider and its available formats.
+- Use `/qbulk sort episode` or **Sort Episodes** for natural episode order. This preserves priority lanes, protected jobs and the original torrent file indices.
+- Use `/stats 7d`, `/stats 30d` or `/stats all` for a Telegram summary. **Analytics** ranks presets and codecs from retained history and failure records. Efficiency weights savings at 50%, SSIM at 30% and speed at 20%, then applies the success rate. Missing SSIM uses 0.90 for scoring. Recommendations use installed presets with at least two similar completed jobs, falling back to media profile rules.
+
+**Operations** accepts trusted `.json` and `.json.gz` backups. Both the multipart request and expanded JSON are limited to 8 MiB. Select merge or replace, review the dry run and confirm to apply. Replace preserves active and in-flight jobs. Review any custom FFmpeg templates before importing.
+
+### Webhook delivery
+
+Keep `bot_state.sqlite3` on persistent storage for named subscriptions. In **Operations**, choose JSON, Discord or Slack, select events, save and run a test. Use the dashboard for signing secrets. The list masks endpoint paths and secrets. Changing the URL clears the previous signing secret unless you provide a new one.
+
+The owner can also use `/webhook save NAME FORMAT URL [events,csv]`, `/webhook list`, or `/webhook test NAME`. Use `enable`, `disable` or `delete` in place of `test` to manage a subscription. Treat webhook URLs as credentials. Avoid posting them in group chats.
+
+Events include `encode_completed`, `encode_failed`, `quarantined`, `queue_drained` and `disk_guard`. JSON receivers can verify `X-Enc-Signature` against `sha256=` followed by the lowercase hexadecimal HMAC-SHA256 of the exact request bytes with the UTF-8 secret. Delivery is best effort with four workers, 128 pending deliveries, a ten-second timeout and up to two retries. Pending notifications can be lost on restart or when the queue fills.
+
+## Persistence and upgrades
+
+- Use [`/qexport` and `/qimport`](configuration.md#maintenance-and-backups) for portable queue and configuration snapshots. They are not replacements for media files, credentials, or full database backups.
+- For an upgrade, stop or [drain](commands.md#encoding-controls-and-maintenance) the worker first. For SQLite, keep the database and any matching WAL/SHM files together. Do not discard a live WAL.
+- Start with one storage backend and verify the queue source before migrating. When moving from legacy snapshots, follow the [recovery procedure](configuration.md#recovery) and import only trusted files.
+
+## Troubleshooting
+
+| Symptom | What to check first |
+| --- | --- |
+| Bot does not answer | Check the bot token, numeric `OWNER`, Telegram access to the chat, and `LOCK_ON_STARTUP` or `/pause`. |
+| Queue state disappears | Check the working directory, writable persistent storage for SQLite, or `DATABASE_URL` for MongoDB. |
+| Encode fails or is slow | Check `/failed` and `/logs -err`. Verify FFmpeg is available, the chosen preset supports the source, and `/health` shows enough memory and disk space. |
+| Telegram upload fails | Confirm the bot can send files in the destination. Oversized uploads can be split when enabled and when the source has useful split points. |
+| TurboViPlay upload fails | Check `TURBO_API_KEY`, the optional folder ID, and the account’s upload limits. Review the destination error in the log. |
+| Dashboard is unavailable | Check the port mapping, `WEB_DASHBOARD_ENABLED`, the container’s logs, and `/healthz`. Use `/web` to start a new login. |
+| Torrent does not download | Check the chosen downloader’s service, connection settings, and the availability of peers. |
+
+## Limitations
+
+- TurboViPlay and Telegram have separate upload limits. A Telegram split can preserve the video bitstream only if the source has suitable keyframes. TurboViPlay receives the unsplit file when both targets are selected.
+- Public video page intake uses a single combined stream when available. It does not use cookies, external downloaders, or separate audio/video stream merging.
+- Custom or hardware FFmpeg presets depend on your installed FFmpeg build and hardware. Start with a software preset if hardware support is uncertain.
+- The bot uses one [wzgram](https://github.com/rjriajul/wzgram) bot session for Telegram commands, callbacks, and transfers. Existing `tele.session` files do not start a separate client.

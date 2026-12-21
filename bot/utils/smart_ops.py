@@ -107,9 +107,13 @@ def benchmarks(records):
 
 
 def stats_pages(records):
+    rows = benchmarks(records or [])
+    if not rows:
+        yield "No completed jobs in history."
+        return
     header = "Preset                 Jobs     x    Save%   SSIM    GB"
     lines = [header]
-    for row in benchmarks(records):
+    for row in rows:
 
         def fmt(v, digits=2):
             return "—" if v is None else f"{v:.{digits}f}"
@@ -120,5 +124,5 @@ def stats_pages(records):
         if len(lines) >= 42:
             yield "\n".join(lines)
             lines = [header]
-    if len(lines) > 1 or not records:
-        yield "\n".join(lines) if records else "No completed jobs in history."
+    if len(lines) > 1:
+        yield "\n".join(lines)

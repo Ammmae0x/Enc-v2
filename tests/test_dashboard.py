@@ -2,7 +2,6 @@ import gzip
 import json
 import logging
 import socket
-import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -555,8 +554,25 @@ async def test_presets_studio_endpoints(client, monkeypatch, tmp_path):
     ).status == 404
 
 
-async def test_history_filters_sorting_and_analytics(client, monkeypatch):
-    now = time.time()
+@pytest.mark.parametrize("after_midnight", [False, True])
+async def test_history_filters_sorting_and_analytics(client, monkeypatch, after_midnight):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from bot.web import ops
+
+    cairo = ZoneInfo("Africa/Cairo")
+    fixed = (datetime(2026, 12, 22, 0, 1, 30, tzinfo=cairo) if after_midnight
+             else datetime(2026, 12, 22, 12, tzinfo=cairo))
+
+    class HistoryClock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return fixed.astimezone(tz)
+
+    monkeypatch.setattr(ops, "datetime", HistoryClock)
+    monkeypatch.setattr(ops, "get_display_tz", lambda: cairo)
+    now = fixed.timestamp()
     records = [
         {
             "name": "Anime EP01.mkv",
@@ -590,8 +606,10 @@ async def test_history_filters_sorting_and_analytics(client, monkeypatch):
     all_data = await (await client.get("/api/history", headers=AUTH)).json()
     assert all_data["total"] == 2
     assert len(all_data["daily"]) == 14
-    assert all_data["daily"][-1]["jobs"] == 2
-    assert all_data["daily"][-1]["saved_gb"] == pytest.approx(1.5, abs=0.01)
+    assert all_data["daily"][-1]["jobs"] == (1 if after_midnight else 2)
+    assert all_data["daily"][-1]["saved_gb"] == pytest.approx(0.9 if after_midnight else 1.5)
+    assert all_data["daily"][-2]["jobs"] == (1 if after_midnight else 0)
+    assert all_data["daily"][-2]["saved_gb"] == pytest.approx(0.6 if after_midnight else 0.0)
     assert all_data["summary"]["total_jobs"] == 2
     assert all_data["summary"]["remux_count"] == 1
     assert all_data["summary"]["fallback_count"] == 1

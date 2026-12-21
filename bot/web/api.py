@@ -21,7 +21,9 @@ from bot.utils import (
 from bot.utils.batch_utils import clean_batch
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.db_utils import save2db, save2db_queue_and_batches
+from bot.utils.history_utils import _coerce_nonneg_float, _coerce_nonneg_int
 from bot.utils.preset_utils import load_presets
+from bot.utils.queue_query import queue_item_size_bytes
 from bot.utils.queue_utils import bump_queue_version, get_protected_qids
 from bot.utils.telemetry import read_container_memory
 from bot.workers.auto import job_control
@@ -227,12 +229,12 @@ def _queue_item_view(position, qid, value, protected):
         "active": qid in protected,
         "preset": meta.get("preset"),
         "priority": meta.get("priority", 1),
-        "size_bytes": meta.get("size_bytes"),
-        "media_seconds": meta.get("media_seconds"),
+        "size_bytes": queue_item_size_bytes(meta) or None,
+        "media_seconds": _coerce_nonneg_float(meta.get("media_seconds")) or None,
         "category": meta.get("category"),
         "target_size_label": meta.get("target_size_label"),
         "codec": meta.get("vcodec") or meta.get("codec"),
-        "height": meta.get("height"),
+        "height": _coerce_nonneg_int(meta.get("height")) or None,
         "ladder": list(meta["ladder"])
         if isinstance(meta.get("ladder"), list)
         else None,

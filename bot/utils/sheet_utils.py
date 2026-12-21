@@ -14,7 +14,6 @@ from typing import Any
 
 from bot import LOGS, pyro, pyro_errors
 from bot.utils.bot_utils import hbs, sync_to_async
-from bot.utils.media_profile import visual_track_duration, visual_track_start_offset
 from bot.utils.os_utils import (
     _parse_positive_float,
     get_hd_photo_mode,
@@ -22,6 +21,7 @@ from bot.utils.os_utils import (
     sanitize_filename,
 )
 from bot.utils.sample_utils import (
+    _visual_sampling_interval,
     format_hms,
     probe_media_details,
 )
@@ -347,10 +347,7 @@ async def generate_contact_sheet(
     """Extract `rows * cols` frames (or reuse `prefetched_frames`) and render a contact sheet inside `work_dir`."""
     await file_io(os.makedirs, work_dir, exist_ok=True)
     meta = prefetched_meta or await probe_media_details(video_path)
-    duration = visual_track_duration(meta)
-    start_time = visual_track_start_offset(meta)
-    if start_time and meta.get("duration"):
-        duration = min(duration, meta["duration"] - start_time)
+    start_time, duration = _visual_sampling_interval(meta)
     if duration <= 0:
         raise ValueError("Could not determine video duration for /sheet.")
 
@@ -422,7 +419,8 @@ def format_sheet_caption(filename: str, opts: SheetOptions, meta: dict[str, Any]
         else "-"
     )
     codec = (meta.get("vcodec") or "video").upper()
-    dur = format_hms(float(meta.get("duration") or 0.0))
+    _, duration = _visual_sampling_interval(meta)
+    dur = format_hms(duration)
     size_str = hbs(int(meta.get("size_bytes") or 0)) if meta.get("size_bytes") else "-"
     header = f"<b>🖼 Contact Sheet ({opts.rows}x{opts.cols})</b>\n<code>"
     footer = (

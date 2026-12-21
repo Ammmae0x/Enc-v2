@@ -148,19 +148,25 @@ async def test_p0_03_cache_dl_nonblocking_and_get_cached_stale_temp_abort(tmp_pa
         await release_dl.wait()
         raise RuntimeError("Simulated background prefetch failure")
 
-    with patch("bot.workers.downloaders.dl_helpers.pyro.download_media", side_effect=fake_download_media):
-        await dl_helpers.cache_dl()
-        # Prefetch must NOT block and must NOT set _bot.cached = True prematurely
-        assert _bot.cached is False
-        await gate_entered.wait()
-        assert await dl_helpers.cache_dl(check=True) is True  # task still running
+    # This regression is about background scheduling, not available host disk.
+    ample_disk = SimpleNamespace(free=64 * 1024**3)
+    with (
+        patch.object(dl_helpers.shutil, "disk_usage", return_value=ample_disk),
+        patch("bot.workers.downloaders.dl_helpers.pyro.download_media", side_effect=fake_download_media),
+    ):
+        try:
+            await dl_helpers.cache_dl()
+            # Prefetch must NOT block and must NOT set _bot.cached = True prematurely.
+            assert _bot.cached is False
+            await asyncio.wait_for(gate_entered.wait(), timeout=3.0)
+            assert await dl_helpers.cache_dl(check=True) is True
 
-        # Simulate stale .temp left behind when task fails
-        temp_file = tmp_path / "next.mkv.temp"
-        temp_file.write_bytes(b"partial")
-
-        release_dl.set()
-        await dl_helpers._cache_task
+            # Simulate stale .temp left behind when task fails.
+            temp_file = tmp_path / "next.mkv.temp"
+            temp_file.write_bytes(b"partial")
+        finally:
+            release_dl.set()
+        await asyncio.wait_for(dl_helpers._cache_task, timeout=3.0)
         assert _bot.cached is False
 
     # Orphaned .temp with no active _cache_task must NOT spin forever in get_cached()

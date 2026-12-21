@@ -259,7 +259,8 @@ async def preview(request):
             num_sec = float(raw_sec or 0)
         except (TypeError, ValueError):
             num_sec = 0.0
-        processed_sec = max(0, round(num_sec)) if math.isfinite(num_sec) else 0
+        # Keep whole-second cache keys without seeking past the processed position.
+        processed_sec = max(0, math.floor(num_sec)) if math.isfinite(num_sec) else 0
         fingerprint = await asyncio.to_thread(_file_fingerprint, encoder._input_file)
         key = (id(encoder), encoder._input_file, processed_sec, fingerprint)
         now = time.monotonic()

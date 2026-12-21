@@ -15,7 +15,7 @@ def _natural_tokens(text: str) -> tuple:
     for p in parts:
         if not p:
             continue
-        if p.isdigit():
+        if p.isdecimal() and len(p) < 20:
             out.append((0, int(p), ""))
         else:
             out.append((1, 0, p.casefold()))

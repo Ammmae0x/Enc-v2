@@ -101,8 +101,9 @@ def overview():
     daily_meta = history.get("daily")
     daily_hist = history.get("daily_history")
     today_info = ops.today_summary(records, daily_meta, daily_history=daily_hist)
+    foreground_download = latest("download")
     stages = {
-        "download": latest("download"),
+        "download": foreground_download or latest("prefetch"),
         "encode": None,
         "upload": latest("upload"),
     }
@@ -143,7 +144,7 @@ def overview():
     active = stages["encode"]
     current = job_control.active
     if not active and current and current.stage == "download" and current.job.download:
-        transfer = stages["download"] or {}
+        transfer = foreground_download or {}
         active = dict(transfer, stage="download",
                       progress_pct=transfer.get("progress"), eta_seconds=transfer.get("eta"),
                       elapsed_seconds=int(time.time() - (current.job.sdt or time.time())),

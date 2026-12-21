@@ -266,3 +266,52 @@ async def test_getlogs_summary_and_tail_fix(tmp_path):
         sum_html = mock_reply.await_args.args[1]
         assert "Bot Log Summary" in sum_html
         assert "WARN:</b> <code>1</code>" in sum_html
+
+
+@pytest.mark.parametrize(
+    ("month", "day", "expected"),
+    [(4, 23, "Tomorrow 2:30 AM"), (10, 29, "Tomorrow 12:30 AM")],
+)
+def test_overnight_encode_window_eta_counts_real_hours_across_clock_change(month, day, expected):
+    tz = ZoneInfo("Africa/Cairo")
+    now = datetime(2026, month, day, 22, 30, tzinfo=tz)
+    assert time_utils.project_finish_clock_with_window(
+        3 * 3600, now=now, tz=tz, window_cfg={"start": "21:00", "end": "05:00"}
+    ) == expected
+
+
+def test_encode_window_eta_opens_at_clock_jump_over_nonexistent_start():
+    tz = ZoneInfo("Africa/Cairo")
+    now = datetime(2026, 4, 23, 23, 30, tzinfo=tz)
+    assert time_utils.project_finish_clock_with_window(
+        15 * 60, now=now, tz=tz, window_cfg={"start": "00:30", "end": "02:30"}
+    ) == "Tomorrow 1:15 AM"
+
+
+def test_encode_window_eta_uses_both_occurrences_of_repeated_hour():
+    tz = ZoneInfo("Africa/Cairo")
+    now = datetime(2026, 10, 29, 23, 20, tzinfo=tz, fold=0)
+    assert time_utils.project_finish_clock_with_window(
+        30 * 60, now=now, tz=tz, window_cfg={"start": "23:00", "end": "23:30"}
+    ) == "11:20 PM"
+
+
+@pytest.mark.parametrize(
+    ("month", "day", "expected"),
+    [(4, 23, "ETA 2026-04-24 02:30 EEST"), (10, 29, "ETA 2026-10-30 00:30 EET")],
+)
+def test_queue_forecast_adds_elapsed_time_across_clock_change(monkeypatch, month, day, expected):
+    from bot.utils import queue_intel
+
+    tz = ZoneInfo("Africa/Cairo")
+    now = datetime(2026, month, day, 22, 30, tzinfo=tz)
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, requested_tz):
+            return now.astimezone(requested_tz)
+
+    monkeypatch.setattr(queue_intel, "datetime", FixedClock)
+    monkeypatch.setattr(queue_intel, "get_display_tz", lambda: tz)
+    rows = [{"media_seconds": 3 * 3600, "size_bytes": 1000}]
+    assert expected in queue_intel.forecast(rows, [])

@@ -1,7 +1,7 @@
 """Queue ordering, duplicate matching and read-only forecasts."""
 
 import re
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from bot.utils.time_utils import get_display_tz
@@ -214,7 +214,8 @@ def forecast(rows, records, state=None, detail=False):
         + total / ratio("input_bytes", "dl_seconds", 5e6)
         + out / ratio("output_bytes", "up_seconds", 3e6)
     )
-    eta = datetime.now(get_display_tz()) + timedelta(seconds=min(seconds, 1e10))
+    tz = get_display_tz()
+    eta = (datetime.now(UTC) + timedelta(seconds=min(seconds, 1e10))).astimezone(tz)
     text = (
         f"Estimated queue plan · {len(rows)} jobs\nDownload {total / 1e9:.2f} GB · Output {out / 1e9:.2f} GB\n"
         f"Saved {(total - out) / 1e9:.2f} GB · ETA {eta:%Y-%m-%d %H:%M %Z}\n"

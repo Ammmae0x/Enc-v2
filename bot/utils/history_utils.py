@@ -272,7 +272,8 @@ def _update_lifetime_records_for_job(
 
     if in_b > 0:
         cur_pct = lr.get("best_savings_pct")
-        if not isinstance(cur_pct, dict) or saved_pct > float(cur_pct.get("value", -9999.0)):
+        cur_pct_value = _parse_finite_float(cur_pct.get("value")) if isinstance(cur_pct, dict) else None
+        if cur_pct_value is None or saved_pct > cur_pct_value:
             lr["best_savings_pct"] = {
                 "value": round(saved_pct, 2),
                 "name": short_name,
@@ -1003,25 +1004,28 @@ def format_history_records_report() -> tuple[str, list[list[Any]]]:
     ]
 
     best_pct = lr.get("best_savings_pct")
-    if isinstance(best_pct, dict):
+    if isinstance(best_pct, dict) and (pct_value := _parse_finite_float(best_pct.get("value"))) is not None:
         lines.append(
-            f"• <b>🥇 Best Compression Ratio:</b> <code>{float(best_pct.get('value') or 0.0):.1f}%</code> "
+            f"• <b>🥇 Best Compression Ratio:</b> <code>{pct_value:.1f}%</code> "
             f"— <code>{html_escape(str(best_pct.get('name') or 'file')[:36])}</code> "
             f"<i>({html_escape(_fmt_record_date(best_pct.get('ts')))})</i>"
         )
     best_sb = lr.get("best_savings_bytes")
     if isinstance(best_sb, dict):
+        byte_pct = _parse_finite_float(best_sb.get("pct"))
+        pct_part = f"(<code>{byte_pct:.1f}%</code>) " if byte_pct is not None else ""
         lines.append(
             f"• <b>💎 Largest Byte Reduction:</b> <code>{html_escape(_hbs0(best_sb.get('value')))}</code> "
-            f"(<code>{float(best_sb.get('pct') or 0.0):.1f}%</code>) "
+            f"{pct_part}"
             f"— <code>{html_escape(str(best_sb.get('name') or 'file')[:36])}</code> "
             f"<i>({html_escape(_fmt_record_date(best_sb.get('ts')))})</i>"
         )
     fast = lr.get("fastest_fps")
-    if isinstance(fast, dict):
-        spd_part = f" · {float(fast.get('speed_x') or 0.0):.2f}x" if float(fast.get("speed_x") or 0.0) > 0 else ""
+    if isinstance(fast, dict) and (fps := _coerce_nonneg_float(fast.get("value"))) > 0:
+        speed = _coerce_nonneg_float(fast.get("speed_x"))
+        spd_part = f" · {speed:.2f}x" if speed > 0 else ""
         lines.append(
-            f"• <b>⚡ Fastest Encode:</b> <code>{float(fast.get('value') or 0.0):.1f} fps{html_escape(spd_part)}</code> "
+            f"• <b>⚡ Fastest Encode:</b> <code>{fps:.1f} fps{html_escape(spd_part)}</code> "
             f"— <code>{html_escape(str(fast.get('name') or 'file')[:36])}</code> "
             f"<i>({html_escape(_fmt_record_date(fast.get('ts')))})</i>"
         )

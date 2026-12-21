@@ -235,11 +235,12 @@ def select_subtitle_stream(
         if ent["language"] == low or (want_lang and _canon_lang(ent["language"]) == want_lang)
     ]
     if lang_matches:
-        # Prefer default non-forced text sub among language matches
+        # A language request should prefer full subtitles over forced signs.
+        # Automatic/default and explicit title/index selection remain unchanged.
         lang_matches.sort(
             key=lambda e: (
-                0 if e["default"] else 1,
                 0 if not e["forced"] else 1,
+                0 if e["default"] else 1,
                 0 if e["is_text"] else 1,
                 e["sub_rel_index"],
             )

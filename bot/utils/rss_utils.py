@@ -71,6 +71,17 @@ async def persist_rss_locked(title, entry, save):
             _bot.rss_dict.update(previous)
 
 
+def _matches_rss_cursor(last_feed, last_title, entry_link, entry_title) -> bool:
+    """Match an entry against the saved cursor by link first, falling back to title only when link is missing."""
+    lf = str(last_feed or "").strip()
+    el = str(entry_link or "").strip()
+    if lf and el:
+        return lf == el
+    lt = str(last_title or "").strip()
+    et = str(entry_title or "").strip()
+    return bool(lt and et and lt == et)
+
+
 async def rss_monitor():
     """
     An asynchronous function to get rss links
@@ -119,7 +130,9 @@ async def rss_monitor():
                 if data.get("init_cursor_only"):
                     await _persist_rss_cursor(last_link, last_title)
                     continue
-                if data.get("last_feed") == last_link or data.get("last_title") == last_title:
+                if _matches_rss_cursor(
+                    data.get("last_feed"), data.get("last_title"), last_link, last_title
+                ):
                     continue
                 allow_spam = bool(data.get("allow_rss_spam") or not _bot.rss_ran_once)
                 feed_count = 0
@@ -132,7 +145,9 @@ async def rss_monitor():
                             url = entry["links"][1]["href"]
                         except (IndexError, KeyError, TypeError):
                             url = entry.get("link")
-                        if data.get("last_feed") == url or data.get("last_title") == item_title:
+                        if _matches_rss_cursor(
+                            data.get("last_feed"), data.get("last_title"), url, item_title
+                        ):
                             break
                     except IndexError:
                         log(
@@ -184,7 +199,9 @@ async def rss_monitor():
                     if not event:
                         raise RuntimeError("RSS delivery failed, retaining previous cursor")
                     if data.get("direct", True):
-                        await fake_event_handler(event)
+                        enqueued = await fake_event_handler(event)
+                        if enqueued is False:
+                            raise RuntimeError("RSS enqueue failed, retaining previous cursor")
                     await _persist_rss_cursor(entry_link, entry_title)
                     await asyncio.sleep(1)
 
@@ -205,18 +222,23 @@ async def rss_monitor():
 
 async def fake_event_handler(event):
     """
-    Passes the rss message to the bot as a new event.
+    Passes the rss message to the bot as a new event and awaits enqueue confirmation.
         Args:
             event (telethon.events): _description_
     """
     command, args = event.text.split(maxsplit=1)
     if not check_cmds(command, "/l", "/ql", "/qbleech", "/leech"):
-        return
+        return False
     if check_cmds(command, "/l", "/leech"):
-        track_background_task(enleech(event, args, pyro, True), name="rss_enleech")
+        task = track_background_task(enleech(event, args, pyro, True), name="rss_enleech")
     elif check_cmds(command, "/ql", "/qbleech"):
-        track_background_task(enleech2(event, args, pyro, True), name="rss_enleech2")
-    await asyncio.sleep(3)
+        task = track_background_task(enleech2(event, args, pyro, True), name="rss_enleech2")
+    else:
+        return False
+    result = await task
+    if result is False:
+        raise RuntimeError("RSS enqueue failed")
+    return True
 
 
 def _validate_rss_entry_link(raw_url, validate_http_fn) -> str | None:

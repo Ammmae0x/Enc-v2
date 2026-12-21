@@ -734,10 +734,15 @@ async def enleech(event, args: str, client, direct=False):
     user_id = event.sender_id
     if not (facade.user_is_allowed(user_id) or direct):
         return
+
+    async def _fail_reply(msg):
+        res = await event.reply(msg)
+        return False if direct else res
+
     yt_requested = "-yt" in str(args or "").split()
     yt_height = None
     if not facade._bot.sas and not yt_requested:
-        return await event.reply(
+        return await _fail_reply(
             "⚠️ **Direct link and torrent processing is currently disabled on this backend.**\n"
             "Please upload or forward media files directly."
         )
@@ -773,12 +778,12 @@ async def enleech(event, args: str, client, direct=False):
             args
         )
         if studio_err:
-            return await event.reply(studio_err)
+            return await _fail_reply(studio_err)
         args, sa_flag, acrf_flag, intel_err = facade._extract_preencode_intel_flags(
             args
         )
         if intel_err:
-            return await event.reply(intel_err)
+            return await _fail_reply(intel_err)
         flag, args = facade.get_args(
             ["-yt", "store_true"],
             "-q",
@@ -811,18 +816,18 @@ async def enleech(event, args: str, client, direct=False):
         force_name = flag.n
         preset_name, pre_err = await file_io(facade._resolve_preset_flag_name, flag)
         if pre_err:
-            return await event.reply(pre_err)
+            return await _fail_reply(pre_err)
         target_size_bytes, target_size_label, t_err = facade._resolve_target_size_flag(
             flag
         )
         if t_err:
-            return await event.reply(t_err)
+            return await _fail_reply(t_err)
         priority_val, pri_err = facade._resolve_priority_flag(flag)
         if pri_err:
-            return await event.reply(pri_err)
+            return await _fail_reply(pri_err)
         tonemap_flag, tm_err = facade._resolve_tonemap_flag(flag)
         if tm_err:
-            return await event.reply(tm_err)
+            return await _fail_reply(tm_err)
         if getattr(flag, "autocrop", False):
             autocrop_flag = True
         if getattr(flag, "spoiler", False):
@@ -980,9 +985,9 @@ async def enleech(event, args: str, client, direct=False):
             uri = args
 
         if not uri:
-            return await event.reply(no_uri_msg)
+            return await _fail_reply(no_uri_msg)
         if not (facade.is_url(uri) or facade.is_magnet(uri)):
-            return await event.reply(invalid_msg)
+            return await _fail_reply(invalid_msg)
         if yt_requested:
             from types import SimpleNamespace
             from bot.utils.ytdlp_utils import validate
@@ -990,14 +995,14 @@ async def enleech(event, args: str, client, direct=False):
             try:
                 uri, yt_height = await validate(uri, yt_height)
             except (ValueError, APIError) as error:
-                return await event.reply(str(error))
+                return await _fail_reply(str(error))
             file = SimpleNamespace(name=f"video_{event.id}.mkv", error=None)
         else:
             file = await facade.get_leech_name(uri)
         if file.error:
-            return await event.reply(f"`{file.error}`")
+            return await _fail_reply(f"`{file.error}`")
         if not facade.is_video_file(file.name):
-            return await event.reply(no_dl_spt_msg)
+            return await _fail_reply(no_dl_spt_msg)
         already_in_queue = False
         async with (
             report_cancelled_queue_save(lambda: event.reply(QUEUE_SAVE_ERROR)),
@@ -1072,7 +1077,7 @@ async def enleech(event, args: str, client, direct=False):
         if already_in_queue:
             return await event.reply("**THIS TORRENT HAS ALREADY BEEN ADDED TO QUEUE**")
         if not saved:
-            return await event.reply(QUEUE_SAVE_ERROR)
+            return await _fail_reply(QUEUE_SAVE_ERROR)
         if len(queue) > 1 or facade.bot_is_paused():
             msg = await event.reply(
                 f"**Torrent added To Queue ⏰, POS:** `{l_pos}`\n`Please Wait , Encode will start soon`"
@@ -1085,7 +1090,7 @@ async def enleech(event, args: str, client, direct=False):
     except Exception as e:
         await facade.logger(e)
         facade.release_pause_lease_now(pause_token)
-        return await event.reply(f"An error Occurred:\n - {e}")
+        return await _fail_reply(f"An error Occurred:\n - {e}")
     finally:
         facade.release_pause_lease_now(pause_token)
 
@@ -1122,8 +1127,13 @@ async def enleech2(event, args: str, client, direct=False):
     user_id = event.sender_id
     if not (facade.user_is_allowed(user_id) or direct):
         return
+
+    async def _fail_reply(msg):
+        res = await event.reply(msg)
+        return False if direct else res
+
     if not facade._bot.sqs:
-        return await event.reply(
+        return await _fail_reply(
             "⚠️ **Torrent processing (qBittorrent) is currently disabled on this backend.**\n"
             "Please upload or forward media files directly."
         )
@@ -1158,12 +1168,12 @@ async def enleech2(event, args: str, client, direct=False):
             args
         )
         if studio_err:
-            return await event.reply(studio_err)
+            return await _fail_reply(studio_err)
         args, sa_flag, acrf_flag, intel_err = facade._extract_preencode_intel_flags(
             args
         )
         if intel_err:
-            return await event.reply(intel_err)
+            return await _fail_reply(intel_err)
         flag, args = facade.get_args(
             "-d",
             "-f",
@@ -1196,18 +1206,18 @@ async def enleech2(event, args: str, client, direct=False):
         force_name = flag.n
         preset_name, pre_err = await file_io(facade._resolve_preset_flag_name, flag)
         if pre_err:
-            return await event.reply(pre_err)
+            return await _fail_reply(pre_err)
         target_size_bytes, target_size_label, t_err = facade._resolve_target_size_flag(
             flag
         )
         if t_err:
-            return await event.reply(t_err)
+            return await _fail_reply(t_err)
         priority_val, pri_err = facade._resolve_priority_flag(flag)
         if pri_err:
-            return await event.reply(pri_err)
+            return await _fail_reply(pri_err)
         tonemap_flag, tm_err = facade._resolve_tonemap_flag(flag)
         if tm_err:
-            return await event.reply(tm_err)
+            return await _fail_reply(tm_err)
         if getattr(flag, "autocrop", False):
             autocrop_flag = True
         if getattr(flag, "spoiler", False):
@@ -1218,7 +1228,7 @@ async def enleech2(event, args: str, client, direct=False):
             flag, norm=norm_flag, hardsub=hardsub_flag
         )
         if flag.s and not flag.s.isdigit():
-            return await event.reply("`Value for '-s' arg has to be digit.`")
+            return await _fail_reply("`Value for '-s' arg has to be digit.`")
     if getattr(event.reply_to, "forum_topic", None):
         topic_id = (
             top if (top := event.reply_to.reply_to_top_id) else event.reply_to_msg_id
@@ -1411,30 +1421,30 @@ async def enleech2(event, args: str, client, direct=False):
             uri = args
 
         if not uri:
-            return await event.reply(no_uri_msg)
+            return await _fail_reply(no_uri_msg)
         if not (facade.is_url(uri) or facade.is_magnet(uri)):
-            return await event.reply(invalid_msg)
+            return await _fail_reply(invalid_msg)
         file = await facade.get_torrent(uri)
         if file.error:
-            return await event.reply(f"`{file.error}`")
+            return await _fail_reply(f"`{file.error}`")
         if flag and flag.b and file.count > 1:
             file.name = flag.d or file.name
             mode = "Batch."
             force_name = None
         elif flag and flag.s and file.count > 1:
             if (ind := int(flag.s)) > (file.count - 1):
-                return await event.reply(
+                return await _fail_reply(
                     f"'-s': `{flag.s} is more than last file_id :- {file.count - 1}\n"
                     f"Total files in folder :- {file.count}`"
                 )
             if not facade.is_video_file(file.file_list[ind]):
-                return await event.reply("'-s': " + no_fl_spt_msg)
+                return await _fail_reply("'-s': " + no_fl_spt_msg)
             mode = f"Select. {flag.s}"
             file.name = flag.d or (file.file_list[ind].split("/"))[-1]
         elif file.count > 1:
-            return await event.reply(no_bt_spt_msg)
+            return await _fail_reply(no_bt_spt_msg)
         elif not facade.is_video_file(file.name):
-            return await event.reply(no_fl_spt_msg)
+            return await _fail_reply(no_fl_spt_msg)
         already_in_queue = False
         async with facade.queue_lock:
             for item in queue.values():
@@ -1457,7 +1467,8 @@ async def enleech2(event, args: str, client, direct=False):
                 defer_save=True,
             )
             if not batch_entry:
-                return await or_event.delete()
+                res = await or_event.delete()
+                return False if direct else res
         async with (
             report_cancelled_queue_save(lambda: event.reply(QUEUE_SAVE_ERROR)),
             facade.queue_lock,
@@ -1524,7 +1535,7 @@ async def enleech2(event, args: str, client, direct=False):
             save = facade.save2db_queue_and_batches if batch_entry else facade.save2db
             saved = await before.persist(save)
         if not saved:
-            return await event.reply(QUEUE_SAVE_ERROR)
+            return await _fail_reply(QUEUE_SAVE_ERROR)
         if len(queue) > 1 or facade.bot_is_paused():
             msg = await event.reply(
                 f"**Torrent added To Queue ⏰, POS:** `{ql_pos}`\n`Please Wait , Encode will start soon`"
@@ -1537,7 +1548,7 @@ async def enleech2(event, args: str, client, direct=False):
     except Exception as e:
         await facade.logger(e)
         facade.release_pause_lease_now(pause_token)
-        return await event.reply(f"An error Occurred.\n - {e}")
+        return await _fail_reply(f"An error Occurred.\n - {e}")
     finally:
         facade.release_pause_lease_now(pause_token)
 

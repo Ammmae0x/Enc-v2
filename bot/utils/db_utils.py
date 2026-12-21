@@ -41,6 +41,7 @@ _db_write_locks: dict[str, tuple[Any, Any]] = {}
 _db_write_seq: dict[str, int] = {}
 _db_written_seq: dict[str, int] = {}
 _pending_write_data: dict[str, tuple[int, Any]] = {}
+_pending_copy_tasks: dict[str, tuple[int, bool, Any]] = {}
 _PENDING_MIRRORS: set[Any] = set()
 
 
@@ -59,6 +60,13 @@ def _next_write_seq(store: str) -> int:
     nxt = _db_write_seq.get(store, 0) + 1
     _db_write_seq[store] = nxt
     return nxt
+
+
+def _publish_pending_write(key: str, seq: int, payload: Any) -> None:
+    """Publish a pending snapshot only if its sequence strictly advances the current slot."""
+    cur = _pending_write_data.get(key)
+    if cur is None or seq > cur[0]:
+        _pending_write_data[key] = (seq, payload)
 
 
 def _pickle_fields(raw_fields: dict) -> dict[str, bytes]:
@@ -98,27 +106,34 @@ async def save2db(db="queue", retries=3) -> bool:
     if store != "batches":
         _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
 
-    # Capture snapshot BEFORE acquiring _get_db_write_lock(store) so lock order is strictly
-    # queue_lock -> batch_lock -> _db_write_lock (preventing self-deadlock and AB/BA inversion).
+    # Capture snapshot, allocate seq, and publish BEFORE releasing queue_lock/batch_lock so
+    # lock order stays queue_lock -> batch_lock -> _db_write_lock and stale snapshots cannot
+    # acquire a newer sequence number after a concurrent cancel/mutation.
+    snap_key = f"save2db:{store}"
     if db == "batches":
         if getattr(batch_lock, "owned_by_current_task", lambda: False)():
             snap = copy.deepcopy(_bot.batch_queue)
+            meta_snap = None
+            my_seq = _next_write_seq(store)
+            _publish_pending_write(snap_key, my_seq, (snap, meta_snap))
         else:
             async with batch_lock:
                 snap = copy.deepcopy(_bot.batch_queue)
-        meta_snap = None
+                meta_snap = None
+                my_seq = _next_write_seq(store)
+                _publish_pending_write(snap_key, my_seq, (snap, meta_snap))
     else:
         if getattr(queue_lock, "owned_by_current_task", lambda: False)():
             snap = _queue_snapshot()
             meta_snap = copy.deepcopy(_bot.queue_meta)
+            my_seq = _next_write_seq(store)
+            _publish_pending_write(snap_key, my_seq, (snap, meta_snap))
         else:
             async with queue_lock:
                 snap = _queue_snapshot()
                 meta_snap = copy.deepcopy(_bot.queue_meta)
-
-    my_seq = _next_write_seq(store)
-    snap_key = f"save2db:{store}"
-    _pending_write_data[snap_key] = (my_seq, (snap, meta_snap))
+                my_seq = _next_write_seq(store)
+                _publish_pending_write(snap_key, my_seq, (snap, meta_snap))
 
     async with _get_db_write_lock(store):
         pending = _pending_write_data.get(snap_key, (my_seq, (snap, meta_snap)))
@@ -187,20 +202,27 @@ async def save2db_queue_and_batches(retries=3) -> bool:
         meta_snap = copy.deepcopy(_bot.queue_meta)
         if b_owned:
             b_snap = copy.deepcopy(_bot.batch_queue)
+            q_seq = _next_write_seq("queue")
+            b_seq = _next_write_seq("batches")
+            _publish_pending_write("save2db:queue", q_seq, (q_snap, meta_snap))
+            _publish_pending_write("save2db:batches", b_seq, (b_snap, None))
         else:
             async with batch_lock:
                 b_snap = copy.deepcopy(_bot.batch_queue)
+                q_seq = _next_write_seq("queue")
+                b_seq = _next_write_seq("batches")
+                _publish_pending_write("save2db:queue", q_seq, (q_snap, meta_snap))
+                _publish_pending_write("save2db:batches", b_seq, (b_snap, None))
     else:
         async with queue_lock:
             q_snap = _queue_snapshot()
             meta_snap = copy.deepcopy(_bot.queue_meta)
             async with batch_lock:
                 b_snap = copy.deepcopy(_bot.batch_queue)
-
-    q_seq = _next_write_seq("queue")
-    b_seq = _next_write_seq("batches")
-    _pending_write_data["save2db:queue"] = (q_seq, (q_snap, meta_snap))
-    _pending_write_data["save2db:batches"] = (b_seq, (b_snap, None))
+                q_seq = _next_write_seq("queue")
+                b_seq = _next_write_seq("batches")
+                _publish_pending_write("save2db:queue", q_seq, (q_snap, meta_snap))
+                _publish_pending_write("save2db:batches", b_seq, (b_snap, None))
 
     async with _get_db_write_lock("queue"), _get_db_write_lock("batches"):
         actual_q, (queue, meta) = _pending_write_data.get(
@@ -291,39 +313,66 @@ async def save2db2(
     _pre_snapshotted: bool = False,
 ) -> bool:
     store = "t_users" if data is False else str(db or "default")
-    # Snapshot mutable stores BEFORE acquiring _get_db_write_lock(store) to avoid AB-BA deadlocks.
+    is_t_users = data is False
+    # Snapshot mutable stores and allocate sequence numbers monotonically BEFORE acquiring
+    # _get_db_write_lock(store) (and before releasing rss_dict_lock) to avoid AB-BA deadlocks
+    # and prevent concurrent deepcopy worker threads from inverting write order.
     if data is False:
         pending_data = list(_bot.temp_users if users is None else users)
+        my_seq = _next_write_seq(store)
+        _publish_pending_write(store, my_seq, (is_t_users, pending_data))
     elif db == "rss":
         if getattr(rss_dict_lock, "owned_by_current_task", lambda: False)():
             if data is _bot.rss_dict or not isinstance(data, dict):
                 pending_data = copy.deepcopy(_bot.rss_dict)
             else:
                 pending_data = copy.deepcopy(data)
+            my_seq = _next_write_seq(store)
+            _publish_pending_write(store, my_seq, (is_t_users, pending_data))
         else:
             async with rss_dict_lock:
                 if data is _bot.rss_dict or not isinstance(data, dict):
                     pending_data = copy.deepcopy(_bot.rss_dict)
                 else:
                     pending_data = copy.deepcopy(data)
+                my_seq = _next_write_seq(store)
+                _publish_pending_write(store, my_seq, (is_t_users, pending_data))
     elif data is None and db in OVERRIDE_STORES:
         pending_data = dict(DELETED_OVERRIDE_SENTINEL)
+        my_seq = _next_write_seq(store)
+        _publish_pending_write(store, my_seq, (is_t_users, pending_data))
     elif isinstance(data, dict):
+        my_seq = _next_write_seq(store)
         if _pre_snapshotted:
             pending_data = data
+            _publish_pending_write(store, my_seq, (is_t_users, pending_data))
         else:
-            pending_data = await asyncio.to_thread(copy.deepcopy, data)
+            copy_task = asyncio.create_task(asyncio.to_thread(copy.deepcopy, data))
+            copy_task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+            cur_copy = _pending_copy_tasks.get(store)
+            if cur_copy is None or my_seq > cur_copy[0]:
+                _pending_copy_tasks[store] = (my_seq, is_t_users, copy_task)
+            try:
+                pending_data = await asyncio.shield(copy_task)
+            except BaseException:
+                cur_copy = _pending_copy_tasks.get(store)
+                if cur_copy is not None and cur_copy[0] == my_seq:
+                    _pending_copy_tasks.pop(store, None)
+                raise
+            if _db_written_seq.get(store, 0) < my_seq:
+                _publish_pending_write(store, my_seq, (is_t_users, pending_data))
     else:
         pending_data = data
-
-    is_t_users = data is False
-    my_seq = _next_write_seq(store)
-    _pending_write_data[store] = (my_seq, (is_t_users, pending_data))
+        my_seq = _next_write_seq(store)
+        _publish_pending_write(store, my_seq, (is_t_users, pending_data))
 
     def _clear_pending(upto_seq: int) -> None:
         cur = _pending_write_data.get(store)
         if cur is not None and cur[0] <= upto_seq:
             _pending_write_data.pop(store, None)
+        cur_copy = _pending_copy_tasks.get(store)
+        if cur_copy is not None and cur_copy[0] <= upto_seq:
+            _pending_copy_tasks.pop(store, None)
 
     # SQLite keeps all FFmpeg overrides in one row.
     lock_name = "overrides" if not database and store in ("ffmpeg", "ffmpeg2", "ffmpeg3", "ffmpeg4") else store
@@ -331,6 +380,25 @@ async def save2db2(
         latest_seq, payload_pair = _pending_write_data.get(
             store, (my_seq, (is_t_users, pending_data))
         )
+        while True:
+            pc = _pending_copy_tasks.get(store)
+            if pc is None or pc[0] <= latest_seq or pc[0] <= _db_written_seq.get(store, 0):
+                break
+            c_seq, c_is_tu, c_task = pc
+            try:
+                c_snap = await asyncio.shield(c_task)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                if _pending_copy_tasks.get(store) is pc:
+                    _pending_copy_tasks.pop(store, None)
+                break
+            _publish_pending_write(store, c_seq, (c_is_tu, c_snap))
+            latest_seq, payload_pair = _pending_write_data.get(
+                store, (c_seq, (c_is_tu, c_snap))
+            )
+            if _pending_copy_tasks.get(store) is pc:
+                break
         if _db_written_seq.get(store, 0) >= latest_seq:
             _clear_pending(latest_seq)
             return True

@@ -814,15 +814,20 @@ def compute_history_analytics(
         out_b = _coerce_nonneg_int(r.get("output_bytes"))
         pct = ((in_b - out_b) / in_b) * 100.0 if in_b > 0 else float(r.get("saved_pct") or 0.0)
         if best_rec is None or pct > best_rec["saved_pct"]:
-            best_rec = {"name": str(r.get("name") or "file"), "saved_pct": round(pct, 1), "in_b": in_b, "out_b": out_b}
+            best_rec = {"name": str(r.get("name") or "file"), "saved_pct": pct, "in_b": in_b, "out_b": out_b}
         if worst_rec is None or pct < worst_rec["saved_pct"]:
-            worst_rec = {"name": str(r.get("name") or "file"), "saved_pct": round(pct, 1), "in_b": in_b, "out_b": out_b}
+            worst_rec = {"name": str(r.get("name") or "file"), "saved_pct": pct, "in_b": in_b, "out_b": out_b}
 
         grp_key = str(r.get("preset") or r.get("codec") or ("remux" if r.get("remuxed") else "default")).strip() or "default"
         g = groups.setdefault(grp_key, {"label": grp_key, "count": 0, "in_bytes": 0, "out_bytes": 0})
         g["count"] += 1
         g["in_bytes"] += in_b
         g["out_bytes"] += out_b
+
+    # Compare the exact percentages above; round only for display.
+    for record in (best_rec, worst_rec):
+        if record is not None:
+            record["saved_pct"] = round(record["saved_pct"], 1)
 
     group_list = []
     for g in groups.values():

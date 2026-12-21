@@ -96,6 +96,23 @@ def _sort_key_metric(key, val, meta_map: dict, mode: str, descending: bool):
     return (0, -num if descending else num, str(val[0] or "").casefold())
 
 
+def _protected_telegram_slots(items: list[tuple[Any, Any]]) -> set[Any]:
+    from . import queue as facade
+
+    pinned = set(facade._get_in_flight_upload_qids())
+    active = getattr(facade.einfo, "queue_id", None)
+    if active is not None:
+        pinned.add(active)
+    if items:
+        pinned.add(items[0][0])
+    return pinned
+
+
+def _fill_pending_slots(items, pinned, ordered_pending):
+    pending = iter(ordered_pending)
+    return [item if item[0] in pinned else next(pending) for item in items]
+
+
 async def sort_queue(event, args, client=None):
     """
     Sort pending queue items without disturbing index 0 or the active job.
@@ -163,16 +180,7 @@ async def sort_queue(event, args, client=None):
                 parse_mode="html",
             )
 
-        active_id = getattr(facade.einfo, "queue_id", None)
-        in_flight_uploads = facade._get_in_flight_upload_qids()
-        pinned = [items[0]]
-        pinned_keys = {items[0][0]}
-        for k, v in items[1:]:
-            if (active_id is not None and k == active_id) or k in in_flight_uploads:
-                if k not in pinned_keys:
-                    pinned.append((k, v))
-                    pinned_keys.add(k)
-
+        pinned_keys = _protected_telegram_slots(items)
         pending = [(k, v) for k, v in items if k not in pinned_keys]
         if len(pending) < 2:
             return await facade.reply_message(
@@ -182,9 +190,7 @@ async def sort_queue(event, args, client=None):
                 parse_mode="html",
             )
         meta_map = dict(getattr(facade._bot, "queue_meta", None) or {})
-        from bot.utils.queue_utils import get_first_pending_slot
-
-        _, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
+        old_next_key = pending[0][0]
 
         # Sort independently inside each priority tier so HIGH -> NORMAL -> LOW lanes stay intact
         tiers: dict[int, list[tuple[Any, Any]]] = {2: [], 1: [], 0: []}
@@ -212,13 +218,12 @@ async def sort_queue(event, args, client=None):
                 )
             sorted_pending.extend(bucket)
 
-        rebuilt = pinned + sorted_pending
+        rebuilt = _fill_pending_slots(items, pinned_keys, sorted_pending)
         before = QueueSnapshot()
         queue.clear()
         queue.update(rebuilt)
         facade.bump_queue_version()
-        _, new_next_key = get_first_pending_slot(rebuilt, include_slot_zero=True)
-        slot1_changed = old_next_key != new_next_key
+        slot1_changed = old_next_key != sorted_pending[0][0]
         pending_count = len(sorted_pending)
         top_preview = [
             f"{i}. {kv[1][0]}" for i, kv in enumerate(sorted_pending[:5], start=1)
@@ -277,25 +282,10 @@ async def move_queue(event, args, client=None):
                 event, "<b>ℹ️ Queue is empty.</b>", quote=True, parse_mode="html"
             )
         items = list(queue.items())
-        active_id = getattr(facade.einfo, "queue_id", None)
-        in_flight_uploads = facade._get_in_flight_upload_qids()
-        if (
-            src_idx == 0
-            or dst_idx == 0
-            or (
-                0 <= src_idx < len(items)
-                and (
-                    items[src_idx][0] == active_id
-                    or items[src_idx][0] in in_flight_uploads
-                )
-            )
-            or (
-                0 <= dst_idx < len(items)
-                and (
-                    items[dst_idx][0] == active_id
-                    or items[dst_idx][0] in in_flight_uploads
-                )
-            )
+        pinned_keys = _protected_telegram_slots(items)
+        if any(
+            0 <= index < len(items) and items[index][0] in pinned_keys
+            for index in (src_idx, dst_idx)
         ):
             return await facade.reply_message(
                 event,
@@ -319,17 +309,17 @@ async def move_queue(event, args, client=None):
                 parse_mode="html",
             )
 
-        from bot.utils.queue_utils import get_first_pending_slot
-
-        _, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
-        moved_item = items.pop(src_idx)
-        items.insert(dst_idx, moved_item)
+        slots = [idx for idx, (qid, _) in enumerate(items) if qid not in pinned_keys]
+        pending = [items[idx] for idx in slots]
+        old_next_key = pending[0][0]
+        moved_item = pending.pop(slots.index(src_idx))
+        pending.insert(slots.index(dst_idx), moved_item)
+        rebuilt = _fill_pending_slots(items, pinned_keys, pending)
         before = QueueSnapshot()
         queue.clear()
-        queue.update(items)
+        queue.update(rebuilt)
         facade.bump_queue_version()
-        _, new_next_key = get_first_pending_slot(items, include_slot_zero=True)
-        slot1_changed = old_next_key != new_next_key
+        slot1_changed = old_next_key != pending[0][0]
         moved_name = moved_item[1][0]
 
         saved = await before.persist(facade.save2db)

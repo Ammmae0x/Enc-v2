@@ -365,7 +365,9 @@ def build_daily_digest_html(*, now_ts: float | None = None) -> str:
     import time as _time
 
     from bot.utils.bot_utils import get_readable_file_size, hbs
-    from bot.utils.history_utils import _coerce_nonneg_float, _coerce_nonneg_int, ensure_history_dict
+    from bot.utils.history_utils import (
+        _coerce_nonneg_float, _coerce_nonneg_int, ensure_history_dict, format_storage_change_html,
+    )
     from bot.utils.telemetry import collect_health_snapshot
     from bot.utils.ui_utils import html_escape
 
@@ -386,8 +388,6 @@ def build_daily_digest_html(*, now_ts: float | None = None) -> str:
     jobs_24h = len(recent_24h)
     in_24h = sum(_coerce_nonneg_int(r.get("input_bytes")) for r in recent_24h)
     out_24h = sum(_coerce_nonneg_int(r.get("output_bytes")) for r in recent_24h)
-    saved_24h = max(0, in_24h - out_24h)
-    saved_pct = ((in_24h - out_24h) / in_24h) * 100.0 if in_24h > 0 else 0.0
     med_24h = sum(safe_seconds(r.get("media_seconds")) for r in recent_24h)
     enc_24h = sum(safe_seconds(r.get("encode_seconds")) for r in recent_24h)
     avg_spd = f"{med_24h / enc_24h:.2f}x" if (med_24h > 0 and enc_24h > 0) else "N/A"
@@ -413,7 +413,7 @@ def build_daily_digest_html(*, now_ts: float | None = None) -> str:
         "<b>📊 Last 24 Hours:</b>",
         f"• <b>Completed:</b> <code>{jobs_24h}</code> job(s) | <b>Avg Speed:</b> <code>{avg_spd}</code>",
         f"• <b>Volume:</b> <code>{html_escape(hbs(in_24h) or '0 B')} → {html_escape(hbs(out_24h) or '0 B')}</code>",
-        f"• <b>Space Saved:</b> <code>{html_escape(hbs(saved_24h) or '0 B')}</code> (<code>{saved_pct:.1f}%</code>)",
+        format_storage_change_html(in_24h, out_24h, savings_label="Space Saved"),
         "",
         "<b>🩺 Live Queue &amp; Container Health:</b>",
         f"• <b>Queue:</b> <code>{html_escape(q_line)}</code>",

@@ -14,6 +14,7 @@ from typing import Any
 
 from bot import LOGS, pyro, pyro_errors
 from bot.utils.bot_utils import hbs, sync_to_async
+from bot.utils.media_profile import visual_track_duration
 from bot.utils.os_utils import (
     _parse_positive_float,
     get_hd_photo_mode,
@@ -346,7 +347,7 @@ async def generate_contact_sheet(
     """Extract `rows * cols` frames (or reuse `prefetched_frames`) and render a contact sheet inside `work_dir`."""
     await file_io(os.makedirs, work_dir, exist_ok=True)
     meta = prefetched_meta or await probe_media_details(video_path)
-    duration = float(meta.get("duration") or 0.0)
+    duration = visual_track_duration(meta)
     if duration <= 0:
         raise ValueError("Could not determine video duration for /sheet.")
 

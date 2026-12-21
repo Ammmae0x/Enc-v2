@@ -584,16 +584,21 @@ def list_pre_clear_backups(backup_dir: str | None = None) -> list[str]:
     if not target_dir or not os.path.isdir(target_dir):
         return []
     try:
-        candidates = [
-            os.path.join(target_dir, fn)
-            for fn in os.listdir(target_dir)
-            if fn.startswith("pre_clear_") and fn.endswith(".json") and os.path.isfile(os.path.join(target_dir, fn))
-        ]
-        candidates.sort(
-            key=lambda p: (os.path.getmtime(p), os.path.basename(p)),
-            reverse=True,
-        )
-        return candidates
+        candidates = []
+        for name in os.listdir(target_dir):
+            if not name.startswith("pre_clear_") or not name.endswith(".json"):
+                continue
+            path = os.path.join(target_dir, name)
+            if not os.path.isfile(path):
+                continue
+            try:
+                mtime = os.path.getmtime(path)
+            except FileNotFoundError:
+                # Another backup may have rotated this snapshot since listing.
+                continue
+            candidates.append((mtime, name, path))
+        candidates.sort(reverse=True)
+        return [path for _, _, path in candidates]
     except OSError:
         return []
 

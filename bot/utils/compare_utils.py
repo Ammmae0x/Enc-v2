@@ -328,20 +328,21 @@ def build_metrics_filtergraph(
             tm_flt = build_hdr_tonemap_filter("hable", src_profile=src_meta)
             src_fmt_chain = f"{src_crop_prefix}{sar_norm}{tm_flt},"
 
+    # End each metric with the shorter decoded stream instead of freezing a tail.
     if use_vmaf:
         eff_threads = _default_libvmaf_threads() if vmaf_threads is None else max(1, min(4, int(vmaf_threads)))
         return (
             f"[0:V]{enc_scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=3[e0][e1][e2];"
             f"[1:V]{src_fmt_chain}settb=AVTB,setpts=PTS-STARTPTS,split=3[s0][s1][s2];"
-            f"[e0][s0]ssim[out_ssim];"
-            f"[e1][s1]psnr,nullsink;"
-            f"[e2][s2]libvmaf=n_threads={eff_threads},nullsink"
+            f"[e0][s0]ssim=shortest=1[out_ssim];"
+            f"[e1][s1]psnr=shortest=1,nullsink;"
+            f"[e2][s2]libvmaf=n_threads={eff_threads}:shortest=1,nullsink"
         )
     return (
         f"[0:V]{enc_scale_prefix}format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[e0][e1];"
         f"[1:V]{src_fmt_chain}settb=AVTB,setpts=PTS-STARTPTS,split=2[s0][s1];"
-        f"[e0][s0]ssim[out_ssim];"
-        f"[e1][s1]psnr,nullsink"
+        f"[e0][s0]ssim=shortest=1[out_ssim];"
+        f"[e1][s1]psnr=shortest=1,nullsink"
     )
 
 
@@ -844,12 +845,12 @@ async def run_quality_comparison(
                 # extracted as a fallback if one endpoint fails).
                 if idx == 1 or idx == len(windows):
                     mid_ts = start_s + (dur_s * 0.5)
-                    src_png = os.path.join(clips_dir, f"src_{idx}.png")
-                    enc_png = os.path.join(clips_dir, f"enc_{idx}.png")
-                    # A very short clip may have only a frame at its start.
-                    # If the midpoint misses it, retry both videos at the same start time.
-                    frame_times = (mid_ts, start_s) if dur_s < 0.5 else (mid_ts,)
-                    for frame_ts in frame_times:
+                    # If the midpoint has no matching frames, retry both inputs
+                    # at the same start time. Paths are unique to each attempt.
+                    for attempt, frame_ts in enumerate((mid_ts, start_s)):
+                        suffix = "_retry" if attempt else ""
+                        src_png = os.path.join(clips_dir, f"src_{idx}{suffix}.png")
+                        enc_png = os.path.join(clips_dir, f"enc_{idx}{suffix}.png")
                         ok_s = await _extract_single_frame_png(src_path, src_offset + frame_ts, src_png, vf=src_frame_vf)
                         ok_e = await _extract_single_frame_png(enc_path, enc_offset + frame_ts, enc_png)
                         if ok_s and ok_e:

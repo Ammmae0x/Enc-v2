@@ -1899,7 +1899,8 @@ async def split_file_for_telegram_limit(
     ext_low = ext.lower()
 
     num_parts = max(2, int(math.ceil(total_bytes / float(max_part_bytes * 0.94))))
-    seg_time = max(10.0, dur / float(num_parts))
+    # Even a clip shorter than ten seconds can exceed the upload budget.
+    seg_time = max(0.1, dur / float(num_parts))
     # Escape literal '%' for FFmpeg's segment muxer strftime/printf template parser
     ffmpeg_stem = stem.replace("%", "%%")
     pattern = os.path.join(work_dir, f"{ffmpeg_stem} [Part %02d]{ext}")

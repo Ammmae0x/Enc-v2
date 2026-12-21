@@ -361,28 +361,35 @@ def parse_digest_time(spec: str) -> tuple[int, int]:
 
 def build_daily_digest_html(*, now_ts: float | None = None) -> str:
     """Build 24h Cairo daily compression, queue ETA, and container health digest card."""
+    import math
     import time as _time
 
     from bot.utils.bot_utils import get_readable_file_size, hbs
-    from bot.utils.history_utils import ensure_history_dict
+    from bot.utils.history_utils import _coerce_nonneg_float, _coerce_nonneg_int, ensure_history_dict
     from bot.utils.telemetry import collect_health_snapshot
     from bot.utils.ui_utils import html_escape
+
+    def safe_seconds(value):
+        result = _coerce_nonneg_float(value)
+        return result if math.isfinite(result) else 0.0
 
     ref_now = _time.time() if now_ts is None else float(now_ts)
     cutoff = ref_now - 86400.0
     hist = ensure_history_dict()
-    recent_24h = [
-        r for r in (hist.get("records") or [])
-        if isinstance(r, dict) and float(r.get("timestamp") or 0.0) >= cutoff
-    ]
+    recent_24h = []
+    for record in hist.get("records") or []:
+        if isinstance(record, dict):
+            timestamp = safe_seconds(record.get("timestamp"))
+            if timestamp > 0 and cutoff <= timestamp <= ref_now:
+                recent_24h.append(record)
 
     jobs_24h = len(recent_24h)
-    in_24h = sum(max(0, int(r.get("input_bytes") or 0)) for r in recent_24h)
-    out_24h = sum(max(0, int(r.get("output_bytes") or 0)) for r in recent_24h)
+    in_24h = sum(_coerce_nonneg_int(r.get("input_bytes")) for r in recent_24h)
+    out_24h = sum(_coerce_nonneg_int(r.get("output_bytes")) for r in recent_24h)
     saved_24h = max(0, in_24h - out_24h)
     saved_pct = ((in_24h - out_24h) / in_24h) * 100.0 if in_24h > 0 else 0.0
-    med_24h = sum(max(0.0, float(r.get("media_seconds") or 0.0)) for r in recent_24h)
-    enc_24h = sum(max(0.0, float(r.get("encode_seconds") or 0.0)) for r in recent_24h)
+    med_24h = sum(safe_seconds(r.get("media_seconds")) for r in recent_24h)
+    enc_24h = sum(safe_seconds(r.get("encode_seconds")) for r in recent_24h)
     avg_spd = f"{med_24h / enc_24h:.2f}x" if (med_24h > 0 and enc_24h > 0) else "N/A"
 
     snap = collect_health_snapshot()

@@ -1693,6 +1693,7 @@
   toast(`Exported ${count} row(s) to CSV`, "ok");
  }
  function renderHistory(d) {
+  S.hist.page = d.page;
   const sum = d.summary || {}, fac = d.facets || {}, items = d.items || [], life = d.lifetime || {};
   const totalCount = d.total ?? items.length;
   const frozenQs = historyQueryParams(false).toString();

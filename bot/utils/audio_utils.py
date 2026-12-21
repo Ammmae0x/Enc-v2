@@ -30,6 +30,7 @@ DEFAULT_TARGET_TP = -1.5
 DEFAULT_TARGET_LRA = 11.0
 DEFAULT_NORM_CODEC = "aac"
 DEFAULT_NORM_BITRATE = "192k"
+_STEREO_DOWNMIX = "aformat=channel_layouts=stereo"
 
 _CODEC_ALIASES: dict[str, tuple[str, str]] = {
     "aac": ("aac", "192k"),
@@ -245,6 +246,7 @@ async def analyze_loudness(
     target_lra: float = DEFAULT_TARGET_LRA,
     audio_stream: int | str | None = None,
     stream_spec: str | None = None,
+    stereo: bool = False,
     timeout: float = 240.0,
 ) -> dict[str, Any] | None:
     """Run FFmpeg EBU R128 Pass-1 analysis (`loudnorm=...:print_format=json`) on `src_path`."""
@@ -267,6 +269,8 @@ async def analyze_loudness(
             argv.extend(["-map", spec if spec.startswith("0:") else f"0:{spec}"])
         else:
             argv.extend(["-map", f"0:a:{int(audio_stream)}"])
+    if stereo:
+        flt = f"{_STEREO_DOWNMIX},{flt}"
     argv.extend(["-af", flt, "-f", "null", "-"])
     argv = apply_ffmpeg_nice_args(argv)
 
@@ -705,6 +709,8 @@ def build_standalone_norm_argv(
             target_lra=opts.target_lra,
             linear=True,
         )
+        if opts.channels == 2:
+            filt = f"{_STEREO_DOWNMIX},{filt}"
         return f"{filt},{_OPUS_LAYOUTS}" if is_opus else filt
 
     filters: list[str] = []
@@ -790,6 +796,7 @@ async def normalize_audio_remux(
                 target_lra=eff_opts.target_lra,
                 timeout=remaining if track_count > 1 else analysis_budget,
                 **({"audio_stream": index} if track_count > 1 else {}),
+                **({"stereo": True} if eff_opts.channels == 2 else {}),
             )
         stats = next((item for item in track_stats if item is not None), None)
         if stats is None:

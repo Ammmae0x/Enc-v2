@@ -13,26 +13,31 @@ def clean(name):
     return " ".join(re.findall(r"\w+", Path(name).stem.casefold().replace("_", " ")))
 
 
+def _positive(value):
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return number if number > 0 and math.isfinite(number) else 0.0
+
 def duplicate(name, duration, size, queue, meta, history, state=None):
     scope = getattr(state, "queue_dedup_scope", "both")
     tolerance = getattr(state, "queue_dedup_size_tol_pct", 1.0) / 100
     seconds = getattr(state, "queue_dedup_dur_tol_sec", 2)
-    if (
-        not isinstance(duration, (int, float))
-        or not isinstance(size, (int, float))
-        or min(duration, size) <= 0
-    ):
+    if not isinstance(duration, (int, float)) or not isinstance(size, (int, float)):
+        return False
+    duration, size = _positive(duration), _positive(size)
+    if not duration or not size:
         return False
     key = clean(name)
 
     def matches(title, d, b):
+        d, b = _positive(d), _positive(b)
         return bool(
-            key
-            and d
-            and b
-            and abs(duration - d) <= seconds
-            and abs(size - b) <= b * tolerance
-            and clean(title) == key
+            key and d and b and abs(duration - d) <= seconds
+            and abs(size - b) <= b * tolerance and isinstance(title, str) and clean(title) == key
         )
 
     for qid, item in queue.items() if scope != "history_only" else ():
@@ -184,25 +189,16 @@ def forecast(rows, records, state=None, detail=False):
     history = [record for record in (records or ()) if isinstance(record, dict)]
     uses_history = False
 
-    def positive(value):
-        if isinstance(value, bool):
-            return 0.0
-        try:
-            number = float(value)
-        except (TypeError, ValueError, OverflowError):
-            return 0.0
-        return number if number > 0 and math.isfinite(number) else 0.0
-
     def ratio(key, denom, default):
         nonlocal uses_history
         numerator = denominator = 0.0
         for record in history:
-            value = positive(record.get(key))
-            base = positive(record.get(denom))
+            value = _positive(record.get(key))
+            base = _positive(record.get(denom))
             if value and base:
                 numerator += value
                 denominator += base
-        rate = positive(numerator / denominator) if denominator else 0.0
+        rate = _positive(numerator / denominator) if denominator else 0.0
         if rate:
             uses_history = True
         return rate or default
@@ -220,8 +216,8 @@ def forecast(rows, records, state=None, detail=False):
     upload_rate = ratio("output_bytes", "up_seconds", 3e6)
     transfer = 1 / download_rate + output_ratio / upload_rate
     for row in rows:
-        size = positive(row.get("size_bytes"))
-        d = positive(row.get("media_seconds"))
+        size = _positive(row.get("size_bytes"))
+        d = _positive(row.get("media_seconds"))
         if not size or not d:
             fallback += 1
         size = size or (d or 600) * source_rate

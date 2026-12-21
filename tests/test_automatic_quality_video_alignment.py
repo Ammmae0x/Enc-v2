@@ -69,3 +69,26 @@ async def test_automatic_visual_report_uploads_matching_video_frames(
     before, after = save.await_args.args[3]
     assert before.size == after.size
     assert before.tobytes() == after.tobytes()
+
+
+@pytest.mark.asyncio
+async def test_dashboard_live_pair_uses_matching_midpoints_without_a_saved_report(
+    differently_delayed_clips, monkeypatch,
+):
+    import json
+    from types import SimpleNamespace
+
+    from bot.web import media
+
+    src, out = differently_delayed_clips
+    monkeypatch.setattr(media, "comparison", None)
+    monkeypatch.setattr(media, "live_comparison", None)
+    monkeypatch.setattr(media, "last_pair", None)
+    monkeypatch.setattr(media.job_control, "active", None)
+    monkeypatch.setattr(media, "upload_pipeline", SimpleNamespace(active_context=None))
+
+    media.remember_pair(SimpleNamespace(dl=src, out=out, input_duration=12.0))
+    response = await media.compare(SimpleNamespace(query={}))
+    images = json.loads(response.text)
+    assert images["before"].startswith("data:image/jpeg;base64,")
+    assert images["before"] == images["after"]

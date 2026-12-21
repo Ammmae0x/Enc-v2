@@ -540,7 +540,8 @@ def compute_auto_sample_plan(
         usable_window = dur
 
     max_total = min(usable_window * 0.85, dur * 0.25)
-    if max_total <= 0.5:
+    # Screenshot-synced highlights need at least one second per clip.
+    if max_total < 1.0:
         return None
 
     if num_clips * clip_sec > max_total:
@@ -554,6 +555,9 @@ def compute_auto_sample_plan(
     if num_clips * clip_sec >= usable_window:
         clip_sec = round(max(0.5, (usable_window * 0.85) / num_clips), 2)
 
+    # Nearest-centisecond rounding can otherwise exceed the montage budget.
+    if round(num_clips * clip_sec, 6) > max_total:
+        clip_sec = math.floor((max_total / num_clips) * 100) / 100
     return int(num_clips), float(clip_sec)
 
 

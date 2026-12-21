@@ -502,7 +502,7 @@ async def test_compare_vmaf_threads_src_uri_persistence_and_vmaf_cache(tmp_path)
         src_width=1920, src_height=1080, enc_width=1920, enc_height=1080,
         use_vmaf=True, vmaf_threads=3,
     )
-    assert "libvmaf=n_threads=3,nullsink" in fg
+    assert "libvmaf=n_threads=3:shortest=1,nullsink" in fg
 
     # 2. src_uri persistence in record_compare_pair + lookup_compare_source + compare_cmd
     orig_pairs = dict(compare_utils._COMPARE_PAIRS)

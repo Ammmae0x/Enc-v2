@@ -374,7 +374,7 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
     from .media import history_id
 
     history = _bot.encode_history or {}
-    records = list(history.get("records") or [])
+    records = [row for row in (history.get("records") or ()) if isinstance(row, dict)]
     page = max(1, int(query.get("page", 1)))
 
     facets = {

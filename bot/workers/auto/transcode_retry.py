@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from bot.utils.file_io import file_io
 from typing import Any
 
@@ -357,7 +358,13 @@ def _retry_record(meta) -> dict:
 
 
 def _retry_number(value) -> float:
-    return float(value) if type(value) in (int, float) else 0.0
+    if type(value) not in (int, float):
+        return 0.0
+    try:
+        deadline = float(value)
+    except OverflowError:
+        return 0.0
+    return deadline if math.isfinite(deadline) and deadline > 0 else 0.0
 
 
 def retry_attempts(qid) -> int:

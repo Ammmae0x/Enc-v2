@@ -223,11 +223,12 @@ async def crf_delta(cmd, out, d, rate, settings=None):
 async def compare_presets(src, presets, tmp, duration=30, at=35):
     import time
 
-    from bot.utils.media_profile import probe_media_profile
+    from bot.utils.media_profile import probe_media_profile, visual_track_duration
     from bot.utils.quality_utils import metrics
     from bot.workers.auto.transcode import _build_ffmpeg_exec
 
-    d = (await probe_media_profile(src, raise_on_error=True))["duration"]
+    profile = await probe_media_profile(src, raise_on_error=True)
+    d = visual_track_duration(profile)
     if d <= 0:
         raise ValueError("Missing video duration")
     if not 2 <= len(presets) <= 4 or not 10 <= duration <= 60 or not 5 <= at <= 90:
@@ -250,7 +251,7 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
         clip,
         timeout=30,
     )
-    length = min(length, (await probe_media_profile(str(clip)))["duration"])
+    length = min(length, visual_track_duration(await probe_media_profile(str(clip))))
     if length <= 0:
         raise ValueError("Missing clip duration")
     rows = []
@@ -288,7 +289,7 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
                 f"{score['ssim']:.4f}",
                 f"{speed:.2f}x",
                 f"{rate / 1000:.0f}",
-                f"{rate * d / 8e6:.1f}",
+                f"{rate * (profile.get('duration') or d) / 8e6:.1f}",
             ]
         )
     if not winners:

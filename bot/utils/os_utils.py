@@ -1582,8 +1582,19 @@ async def get_video_thumbnail(
                 return (output, last_ts)
             return output
 
-        # Fallback: simple midpoint seek without thumbnail filter
+        # Only probe the visual track after all candidates miss. An explicit
+        # duration must keep the normal thumbnail path free of extra probing.
         fallback_ts = dur // 2 if dur > 0 else 0
+        video_dur, _, _ = await get_video_metadata(file, precise_duration=True, video_track_only=True)
+        if 0 < video_dur and (not dur or video_dur < dur):
+            # The container midpoint may be after the last video frame.
+            candidates = get_candidate_thumbnail_timestamps(video_dur)
+            fallback_ts = next(
+                (ts for ts in candidates if not timestamp_in_excluded_chapters(ts, excluded_ranges)),
+                None,
+            )
+            if fallback_ts is None:
+                return None
         try:
             await asyncio.wait_for(
                 enshell(_wrap_helper_ffmpeg_priority([

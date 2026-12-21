@@ -717,7 +717,8 @@ def build_standalone_norm_argv(
                 filters.extend([f"-filter:a:{index}", filt])
 
     subtitle_codecs = ["-c:s", "copy"]
-    if str(out_path).lower().endswith(".mkv"):
+    is_mkv = str(out_path).lower().endswith(".mkv")
+    if is_mkv:
         for index, stream in enumerate(subtitle_streams or []):
             if str(stream.get("codec_name") or "").lower() == "mov_text":
                 # Matroska cannot copy MP4 timed text. Convert that track only.
@@ -731,6 +732,7 @@ def build_standalone_norm_argv(
         "-map", "0:v?",
         "-map", "0:a",
         "-map", "0:s?",
+        *(["-map", "0:t?", "-c:t", "copy"] if is_mkv else []),
         "-c:v", "copy",
         *subtitle_codecs,
         *filters,

@@ -34,3 +34,11 @@ def test_queue_forecast_uses_valid_numeric_history_and_queue_values():
     )
     assert "Download 0.30 GB · Output 0.15 GB" in result
     assert "Incomplete metadata: 1 · historical estimates" in result
+
+
+def test_queue_plan_does_not_measure_encoding_from_stream_copies():
+    rows = [{"name": "new-encode.mkv", "size_bytes": 1_000_000, "media_seconds": 120}]
+    history = [{"media_seconds": 120, "encode_seconds": 240}]
+    history += [{"media_seconds": 120, "encode_seconds": 1, "remuxed": True}] * 8
+    result = forecast(rows, history, detail=True)
+    assert "new-encode.mkv · 1 MB · 4.0 min" in result

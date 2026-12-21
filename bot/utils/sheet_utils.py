@@ -14,7 +14,7 @@ from typing import Any
 
 from bot import LOGS, pyro, pyro_errors
 from bot.utils.bot_utils import hbs, sync_to_async
-from bot.utils.media_profile import visual_track_duration
+from bot.utils.media_profile import visual_track_duration, visual_track_start_offset
 from bot.utils.os_utils import (
     _parse_positive_float,
     get_hd_photo_mode,
@@ -348,6 +348,9 @@ async def generate_contact_sheet(
     await file_io(os.makedirs, work_dir, exist_ok=True)
     meta = prefetched_meta or await probe_media_details(video_path)
     duration = visual_track_duration(meta)
+    start_time = visual_track_start_offset(meta)
+    if start_time and meta.get("duration"):
+        duration = min(duration, meta["duration"] - start_time)
     if duration <= 0:
         raise ValueError("Could not determine video duration for /sheet.")
 
@@ -373,6 +376,7 @@ async def generate_contact_sheet(
                     work_dir=frames_dir,
                     overlay_timestamps=False,
                     duration=duration,
+                    **({"start_time": start_time} if start_time else {}),
                 )
         if not frame_items:
             raise RuntimeError("Failed to extract frames for contact sheet.")

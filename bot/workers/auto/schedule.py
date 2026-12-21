@@ -441,7 +441,7 @@ async def send_daily_digest() -> bool:
 
     html = await sync_to_async(build_daily_digest_html)
     try:
-        await tg_gate.execute(
+        sent = await tg_gate.execute(
             tele.send_message,
             target_chat,
             html,
@@ -450,6 +450,9 @@ async def send_daily_digest() -> bool:
             max_wait=5.0,
             raise_on_flood=False,
         )
+        if not sent:
+            LOGS.warning("[DailyDigest] Telegram did not acknowledge delivery")
+            return False
         return True
     except Exception as exc:
         LOGS.warning(f"[DailyDigest] Delivery failed: {exc}")

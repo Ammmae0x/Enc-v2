@@ -802,7 +802,7 @@ def compute_history_analytics(
     for rec in records:
         if cutoff_delta is not None:
             ts = _coerce_nonneg_float(rec.get("timestamp"))
-            if ts <= 0 or (ref_now - ts) > cutoff_delta:
+            if ts <= 0 or not ref_now - cutoff_delta <= ts <= ref_now:
                 continue
         filtered.append(rec)
 

@@ -1204,6 +1204,7 @@ async def handle_queue_manage_callback(client, query):
 def natural_episode_sort_key(filename):
     """Group by title and order episodes numerically, even with mixed release tags."""
     import re
+    from decimal import Decimal
     import anitopy
 
     raw = str(filename or "").casefold()
@@ -1223,4 +1224,9 @@ def natural_episode_sort_key(filename):
     else:
         title = str(info.get("anime_title") or raw)
         season, ep = info.get("anime_season"), info.get("episode_number")
-    return chunks(title), chunks(str(season or 1)), chunks(str(ep or "")), chunks(raw)
+    episode = str(ep if ep is not None else "")
+    if len(episode) < 40 and re.fullmatch(r"\d+(?:\.\d+)?", episode):
+        episode_key = ((0, Decimal(episode)),)
+    else:
+        episode_key = chunks(episode)
+    return chunks(title), chunks(str(season or 1)), episode_key, chunks(raw)

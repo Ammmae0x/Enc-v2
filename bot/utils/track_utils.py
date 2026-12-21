@@ -790,9 +790,9 @@ def build_map_from_track_policy(
         args.extend(["-map", f"0:{int(s['index'])}"])
 
     if def_a and chosen_a and normalize_lang_code(chosen_a[0].get("lang")) == def_a:
-        args.extend(["-disposition:a", "0", "-disposition:a:0", "default"])
+        args.extend(["-disposition:a", "-default", "-disposition:a:0", "+default"])
     if def_s and chosen_s and normalize_lang_code(chosen_s[0].get("lang")) == def_s:
-        args.extend(["-disposition:s", "0", "-disposition:s:0", "default"])
+        args.extend(["-disposition:s", "-default", "-disposition:s:0", "+default"])
 
     a_lbl = ",".join(str(s.get("lang", "UND")).lower() for s in chosen_a) or "none"
     s_lbl = ",".join(str(s.get("lang", "UND")).lower() for s in chosen_s) or "none"

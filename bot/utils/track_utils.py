@@ -669,24 +669,31 @@ def _is_commentary_stream(st: dict[str, Any]) -> bool:
     return any(kw in title for kw in _COMMENTARY_KEYWORDS)
 
 
-def _detect_cmd_sub_codec(cmd: Any) -> str:
+def _subtitle_codec_switches(cmd: Any) -> list[tuple[int | None, str]]:
     if not cmd:
-        return ""
+        return []
     from bot.workers.encoders.encode import _cmd_tokens
 
     tokens = _cmd_tokens(cmd)
-    global_c = ""
-    sub_c = ""
-    for i, tok in enumerate(tokens):
+    last_input = max((i for i, tok in enumerate(tokens) if tok == "-i"), default=-2)
+    tokens = tokens[last_input + 2 :]
+    switches = []
+    for tok, value in zip(tokens, tokens[1:]):
         low = tok.lower()
-        nxt = tokens[i + 1].strip().lower() if i + 1 < len(tokens) else ""
-        if not nxt:
-            continue
-        if low in ("-c:s", "-codec:s", "-scodec") or low.startswith(("-c:s:", "-codec:s:")):
-            sub_c = nxt
-        elif low in ("-c", "-codec"):
-            global_c = nxt
-    return sub_c or global_c
+        if low in ("-c", "-codec", "-c:s", "-codec:s", "-scodec"):
+            switches.append((None, value.lower()))
+        elif match := re.fullmatch(r"-(?:c|codec):s:([0-9]+)", low):
+            number = match[1].lstrip("0") or "0"
+            if len(number) <= 9:
+                switches.append((int(number), value.lower()))
+    return switches
+
+
+def _subtitle_codec_at(switches: list[tuple[int | None, str]], output_index: int) -> str:
+    return next(
+        (codec for idx, codec in reversed(switches) if idx is None or idx == output_index),
+        "",
+    )
 
 
 def build_map_from_track_policy(
@@ -754,14 +761,21 @@ def build_map_from_track_policy(
     # 3. Subtitle filtering
     chosen_s = list(s_streams)
     is_mp4_like = str(out_ext or "").lower() in (".mp4", ".m4v", ".mov")
+    indexed_sub_codecs = []
     if is_mp4_like:
         if pol["drop_pgs_on_mp4"]:
             chosen_s = [
                 s for s in chosen_s
                 if str(s.get("codec") or "").lower() not in _BITMAP_SUB_CODECS
             ]
-        eff_sub_codec = (sub_codec or "").strip().lower() or _detect_cmd_sub_codec(cmd)
-        if eff_sub_codec not in ("mov_text", "tx3g"):
+        eff_sub_codec = (sub_codec or "").strip().lower()
+        if not eff_sub_codec:
+            switches = _subtitle_codec_switches(cmd)
+            if any(idx is not None for idx, _ in switches):
+                indexed_sub_codecs = switches
+            else:
+                eff_sub_codec = _subtitle_codec_at(switches, 0)
+        if not indexed_sub_codecs and eff_sub_codec not in ("mov_text", "tx3g"):
             chosen_s = [
                 s for s in chosen_s
                 if str(s.get("codec") or "").lower() not in _MP4_INCOMPAT_TEXT_SUB_CODECS
@@ -789,6 +803,18 @@ def build_map_from_track_policy(
             if normalize_lang_code(s.get("lang")) == def_s:
                 chosen_s.insert(0, chosen_s.pop(idx))
                 break
+
+    if indexed_sub_codecs:
+        # Output indexes follow the policy order and do not include skipped tracks.
+        compatible = []
+        for sub in chosen_s:
+            codec = _subtitle_codec_at(indexed_sub_codecs, len(compatible))
+            if (
+                str(sub.get("codec") or "").lower() not in _MP4_INCOMPAT_TEXT_SUB_CODECS
+                or codec in ("mov_text", "tx3g")
+            ):
+                compatible.append(sub)
+        chosen_s = compatible
 
     args: list[str] = []
     for s in chosen_v + chosen_a + chosen_s:

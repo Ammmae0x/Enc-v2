@@ -339,6 +339,19 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
     }
 
 
+async def cached_media_profile(path: str) -> dict[str, Any] | None:
+    """Read an existing local profile without starting a new FFprobe."""
+    raw_path = str(path or "").strip()
+    if not raw_path or raw_path.lower().startswith(("http://", "https://")):
+        return None
+    from bot.utils import os_utils as _os_utils
+
+    runner = getattr(_os_utils, "enshell", None)
+    tag = 0 if getattr(runner, "__module__", None) == _os_utils.__name__ else id(runner)
+    key = await file_io(_cache_key, raw_path, tag)
+    return _PROFILE_CACHE.get(key) if key is not None else None
+
+
 async def probe_media_profile(
     path: str,
     *,

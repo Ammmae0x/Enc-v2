@@ -386,7 +386,72 @@ def _insert_map_tokens(cleaned: list[str], map_args: list[str]) -> list[str]:
     return [*cleaned[:out_pos], *map_args, *cleaned[out_pos:]]
 
 
-def apply_map_override(cmd: Any, map_args: list[str]) -> Any:
+def _one_source_index(
+    spec: str, streams: list[dict[str, Any]], *, graph_input: bool = False
+) -> int | None:
+    spec = spec.removesuffix("?")
+    if (absolute := re.fullmatch(r"0:(\d+)", spec)) is not None:
+        return int(absolute[1])
+    typed = re.fullmatch(r"0:([vVas])(?::(\d+))?", spec)
+    if not typed:
+        return None
+    stream_type = {"v": "video", "a": "audio", "s": "subtitle"}[typed[1].lower()]
+    matches = [
+        int(stream["index"]) for stream in streams
+        if isinstance(stream, dict) and stream.get("codec_type") == stream_type
+        and str(stream.get("index")).isdigit()
+        and not (typed[1] == "V" and (stream.get("disposition") or {}).get("attached_pic"))
+    ]
+    if typed[2] is not None:
+        position = int(typed[2])
+        return matches[position] if position < len(matches) else None
+    return matches[0] if matches and (graph_input or len(matches) == 1) else None
+
+
+def _keep_simple_filtered_output(
+    tokens: list[str], map_args: list[str], source_streams: list[dict[str, Any]]
+) -> list[str]:
+    """Use the filtered output when the override selects its exact input stream.
+
+    Only handle a single, explicitly linked filter chain. A graph with splits,
+    several inputs, or ambiguous stream selections needs its own mapping plan.
+    """
+    graph_args = [
+        tokens[i + 1] for i, value in enumerate(tokens[:-1])
+        if value.lower() in ("-filter_complex", "-lavfi")
+    ]
+    if len(graph_args) != 1:
+        return map_args
+    graph = re.fullmatch(
+        r"\s*\[(0:[^\[\];]+)\]\s*[^\[\];]+\[([\w.-]+)\]\s*", graph_args[0]
+    )
+    if graph is None:
+        return map_args
+    label = f"[{graph[2]}]"
+    if not any(
+        (option.lower() == "-map" and tokens[i + 1] == label)
+        or option.lower().startswith("-map=") and option[5:] == label
+        for i, option in enumerate(tokens[:-1])
+    ):
+        return map_args
+    graph_index = _one_source_index(graph[1], source_streams, graph_input=True)
+    if graph_index is None:
+        return map_args
+    matches = [
+        i + 1 for i, option in enumerate(map_args[:-1])
+        if option.lower() == "-map"
+        and _one_source_index(map_args[i + 1], source_streams) == graph_index
+    ]
+    if len(matches) != 1:
+        return map_args
+    mapped = list(map_args)
+    mapped[matches[0]] = label
+    return mapped
+
+
+def apply_map_override(
+    cmd: Any, map_args: list[str], *, source_streams: list[dict[str, Any]] | None = None
+) -> Any:
     """Replace existing `-map <spec>` pairs in `cmd` with user-chosen `map_args` cleanly."""
     if not map_args:
         return cmd
@@ -399,7 +464,8 @@ def apply_map_override(cmd: Any, map_args: list[str]) -> Any:
         cleaned = _strip_existing_map_and_disp(
             tokens, strip_disp_a=strip_disp_a, strip_disp_s=strip_disp_s
         )
-        return _insert_map_tokens(cleaned, map_args)
+        mapped = _keep_simple_filtered_output(tokens, map_args, source_streams or [])
+        return _insert_map_tokens(cleaned, mapped)
 
     # String shell command path: tokenize via shlex instead of fragile substring search
     from bot.workers.encoders.encode import (
@@ -415,7 +481,8 @@ def apply_map_override(cmd: Any, map_args: list[str]) -> Any:
         cleaned = _strip_existing_map_and_disp(
             tokens, strip_disp_a=strip_disp_a, strip_disp_s=strip_disp_s
         )
-        res_tokens = _insert_map_tokens(cleaned, map_args)
+        mapped = _keep_simple_filtered_output(tokens, map_args, source_streams or [])
+        res_tokens = _insert_map_tokens(cleaned, mapped)
         return " ".join(shlex.quote(t) if t != "{}" else '"{}"' for t in res_tokens)
     except ValueError:
         stripped = re.sub(r"(?:^|\s)-map(?:\s+\S+|=\S+)", "", cmd_str).strip()

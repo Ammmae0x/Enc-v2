@@ -437,6 +437,14 @@ async def encode_media(ctx: tc.TranscodeJob):
             except Exception as _tp_exc:
                 tc.LOGS.debug(f"[tracks_rule] Skipped (non-fatal): {_tp_exc}")
 
+        if _resolved_map_args and not (ctx._src_meta or {}).get("streams") and any(
+            opt in str(ffmpeg_tmpl or ctx.nani) for opt in ("-filter_complex", "-lavfi")
+        ):
+            try:
+                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+            except Exception:
+                pass
+
         # Optional E-05 Smart Target-Size 2-point CRF probe
         _qmeta_cur = ctx._qmeta_job
         _target_sz = _qmeta_cur.get("target_size_bytes") if isinstance(_qmeta_cur, dict) else None
@@ -457,7 +465,9 @@ async def encode_media(ctx: tc.TranscodeJob):
                     except Exception:
                         pass
                 _ts_template = (
-                    tc.apply_map_override(ctx.nani, _resolved_map_args)
+                    tc.apply_map_override(
+                        ctx.nani, _resolved_map_args, source_streams=(ctx._src_meta or {}).get("streams")
+                    )
                     if _resolved_map_args
                     else ctx.nani
                 )
@@ -484,7 +494,9 @@ async def encode_media(ctx: tc.TranscodeJob):
                 except Exception:
                     pass
             cmd = tc._reconcile_track_dispositions_for_map(cmd, _resolved_map_args, ctx._src_meta)
-            cmd = tc.apply_map_override(cmd, _resolved_map_args)
+            cmd = tc.apply_map_override(
+                cmd, _resolved_map_args, source_streams=(ctx._src_meta or {}).get("streams")
+            )
 
         # Canonical filter order: crop -> tonemap -> scale -> text hardsub -> image watermark -> bitmap hardsub
         # Optional P8 Multi-point consensus `-autocrop` (global or per-job `-autocrop`)

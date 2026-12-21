@@ -121,7 +121,7 @@ def tracks(args, p, s, ext, *, audio_selected=False):
     if not (audio or subs):
         return args
     maps = [args[i + 1].rstrip("?") for i, x in enumerate(args) if x == "-map"]
-    known = {"0", "0:a", "0:v", "0:s", "0:t", "0:d", "0:v:0"}
+    known = {"0", "0:a", "0:v", "0:V", "0:s", "0:t", "0:d", "0:v:0", "0:V:0"}
     if ext in MP4:
         known.update(("-0:t", "-0:d"))
     if audio_selected:

@@ -146,7 +146,7 @@ def test_f09_thumb_and_window_mirrors_skip_on_local_failure(tmp_path, monkeypatc
     win_file = tmp_path / ".window.txt"
     win_file.write_text("01:00-08:00\n", encoding="utf-8")
     monkeypatch.setattr(schedule, "WINDOW_FILE", str(win_file))
-    with patch("os.remove", side_effect=OSError("ro fs")):
+    with patch("os.remove", side_effect=OSError("ro fs")), pytest.raises(OSError):
         schedule.disable_encode_window(path=str(win_file))
     assert mirrored == []
 

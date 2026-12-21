@@ -254,14 +254,15 @@ async def panel_action(data):
 
 
 async def command(tokens):
-    from bot import config_lock, queue_lock
+    from bot import batch_lock, config_lock, queue_lock
 
-    async with queue_lock, config_lock:
+    async with queue_lock, batch_lock, config_lock:
         return await _command_locked(tokens)
 
 
 async def _command_locked(tokens):
     from bot.utils.backup_utils import change_config_locked
+    from bot.utils.batch_utils import retry_needs_batch_selection
     from bot.utils.queue_utils import QueueSnapshot
     from bot.utils.db_utils import save2db
     from bot.workers.auto.transcode import _deserialize_failed_job_record
@@ -326,14 +327,7 @@ async def _command_locked(tokens):
         if not item["job_entry"]:
             continue
         job_entry = item["job_entry"]
-        if (
-            isinstance(job_entry, (list, tuple))
-            and len(job_entry) >= 2
-            and isinstance(job_entry[1], (list, tuple))
-            and len(job_entry[1]) >= 2
-            and str(job_entry[1][1] or "").startswith("batch.")
-            and qid not in (getattr(_bot, "batch_queue", None) or {})
-        ):
+        if retry_needs_batch_selection(qid, job_entry):
             skipped_batch += 1
             continue
         if qid in _bot.queue:
@@ -372,8 +366,8 @@ async def _command_locked(tokens):
             raise
         sync_active_queue_uids()
     if skipped_batch and not queued:
-        return f"Skipped {skipped_batch} batch job(s) missing batch metadata."
+        return f"Skipped {skipped_batch} batch job(s) without pending file selections. Re-add the torrent to select files."
     msg = f"Requeued {len(queued)} quarantined jobs."
     if skipped_batch:
-        msg += f" Skipped {skipped_batch} batch job(s) missing batch metadata."
+        msg += f" Skipped {skipped_batch} batch job(s) without pending file selections. Re-add the torrent to select files."
     return msg

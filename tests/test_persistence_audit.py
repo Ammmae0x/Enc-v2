@@ -561,7 +561,7 @@ async def test_quarantine_replay_rollback(monkeypatch, tmp_path, failure):
     monkeypatch.setattr(_bot, "quarantine", {})
     monkeypatch.setattr(_bot, "quarantine_max_failures", 1)
     transcode._record_failed_job(QID, "ep3", "corrupt", job_val=entry(3), err_type="INPUT_INVALID")
-    verify = failed_save(monkeypatch, db_utils, "save2db", failure)
+    verify = failed_save(monkeypatch, db_utils, "save2db", failure, batches=True)
     await attempt(store.command(["replay", "all"]), failure)
     verify()
     assert QID not in _bot.queue and QID not in _bot.queue_meta

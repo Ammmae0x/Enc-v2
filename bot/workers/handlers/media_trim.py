@@ -7,6 +7,7 @@ from typing import Any
 
 from bot import config_lock
 from bot.utils.preset_utils import persist_override
+from bot.utils.sample_utils import TrimNoVideoFramesError
 
 
 def _get_active_ffmpeg_template() -> str:
@@ -580,6 +581,7 @@ async def trim_cmd(event, args, client):
             reencode=opts.reencode,
             crf=opts.crf,
             has_audio=bool(meta["has_audio"]),
+            media_details=meta,
         )
 
         cap = (
@@ -673,6 +675,7 @@ async def split_cmd(event, args, client):
         total_parts = len(ranges)
         uploaded_count = 0
         failed_parts: list[int] = []
+        no_video_parts: list[int] = []
 
         for idx, (st_s, en_s, label) in enumerate(ranges, start=1):
             part_name = f"{stem}_{label}{out_ext}"
@@ -680,16 +683,22 @@ async def split_cmd(event, args, client):
                 status_msg,
                 f"✂️ `Splitting & uploading part {idx}/{total_parts} ({facade.format_hms(st_s)} → {facade.format_hms(en_s)})…`",
             )
-            part_path = await facade.run_trim_clip(
-                src,
-                work_dir,
-                st_s,
-                en_s,
-                out_filename=part_name,
-                reencode=opts.reencode,
-                crf=opts.crf,
-                has_audio=bool(meta["has_audio"]),
-            )
+            try:
+                part_path = await facade.run_trim_clip(
+                    src,
+                    work_dir,
+                    st_s,
+                    en_s,
+                    out_filename=part_name,
+                    reencode=opts.reencode,
+                    crf=opts.crf,
+                    has_audio=bool(meta["has_audio"]),
+                    media_details=meta,
+                )
+            except TrimNoVideoFramesError:
+                failed_parts.append(idx)
+                no_video_parts.append(idx)
+                continue
             try:
                 cap = (
                     f"📦 **Part {idx}/{total_parts}** — `{part_name}`\n"
@@ -722,8 +731,17 @@ async def split_cmd(event, args, client):
             summary = f"✅ `Split completed: uploaded {uploaded_count}/{total_parts} parts.`"
         else:
             failed = ", ".join(map(str, failed_parts))
-            label = "⚠️ `Split incomplete" if uploaded_count else "❌ `Split upload failed"
-            summary = f"{label}: uploaded {uploaded_count}/{total_parts} parts. Failed parts: {failed}.`"
+            if uploaded_count:
+                label = "⚠️ `Split incomplete"
+            elif no_video_parts:
+                label = "❌ `Split failed"
+            else:
+                label = "❌ `Split upload failed"
+            detail = ""
+            if no_video_parts:
+                without_video = ", ".join(map(str, no_video_parts))
+                detail = f" No video frames in parts: {without_video}."
+            summary = f"{label}: uploaded {uploaded_count}/{total_parts} parts. Failed parts: {failed}.{detail}`"
         await facade.edit_message(
             status_msg,
             summary,

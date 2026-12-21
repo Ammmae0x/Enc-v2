@@ -1769,7 +1769,7 @@ def build_trim_ffmpeg_args(
 ) -> list[str]:
     """Build safe FFmpeg argv for cutting `[start_s, end_s]` cleanly."""
     clip_dur = max(0.001, end_s - start_s)
-    argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-nostats", "-progress", "pipe:1"]
     http_flags = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"] if is_http_url(src) else []
 
     if not reencode:
@@ -1851,6 +1851,10 @@ def compute_split_ranges(
     return ranges
 
 
+class TrimNoVideoFramesError(RuntimeError):
+    """The requested cut did not produce any frames from the primary video."""
+
+
 async def run_trim_clip(
     src: str,
     work_dir: str,
@@ -1861,7 +1865,28 @@ async def run_trim_clip(
     reencode: bool = False,
     crf: int = 23,
     has_audio: bool = True,
+    media_details: dict[str, Any] | None = None,
 ) -> str:
+    meta = media_details if media_details is not None else await probe_media_details(src)
+    primary = next(
+        (
+            track for track in meta.get("video_streams") or ()
+            if isinstance(track, dict) and not (track.get("disposition") or {}).get("attached_pic")
+        ),
+        {},
+    )
+    # Stream copy can seek back to a keyframe and produce stale video even
+    # when the requested interval has no overlap with the primary stream.
+    # Do not infer an exact boundary from Matroska duration tags.
+    video_length = _parse_positive_float(primary.get("duration"))
+    if video_length:
+        try:
+            video_start = float(primary.get("start_time")) - float((meta.get("format") or {}).get("start_time"))
+        except (TypeError, ValueError, OverflowError):
+            pass
+        else:
+            if math.isfinite(video_start) and (start_s >= video_start + video_length or end_s <= video_start):
+                raise TrimNoVideoFramesError("Selected range produced no video frames.")
     await file_io(os.makedirs, work_dir, exist_ok=True)
     out_path = os.path.join(work_dir, sanitize_filename(out_filename))
     argv = build_trim_ffmpeg_args(
@@ -1874,9 +1899,13 @@ async def run_trim_clip(
         has_audio=has_audio,
     )
     async with get_media_tool_semaphore():
-        rc, _, err_txt = await run_subprocess_exec(argv, timeout=600.0)
+        rc, progress, err_txt = await run_subprocess_exec(argv, timeout=600.0)
     if rc != 0 or not await file_io(os.path.isfile, out_path) or await file_io(os.path.getsize, out_path) == 0:
         raise RuntimeError(f"Trim failed: {err_txt.strip() or f'exit {rc}'}")
+    # FFmpeg can exit successfully after writing only audio or container headers.
+    # The progress count checks the mapped video without probing the output again.
+    if not re.search(r"(?m)^frame= *[1-9][0-9]* *$", progress):
+        raise TrimNoVideoFramesError("Selected range produced no video frames.")
     return out_path
 
 

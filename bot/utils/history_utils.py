@@ -642,7 +642,7 @@ def compute_speed_averages() -> tuple[float | None, float, float | None]:
         med_s = _coerce_nonneg_float(rec.get("media_seconds"))
         dl_s = _coerce_nonneg_float(rec.get("dl_seconds"))
         up_s = _coerce_nonneg_float(rec.get("up_seconds"))
-        if med_s > 5.0 and enc_s > 0.5:
+        if med_s > 5.0 and enc_s > 0.5 and not rec.get("remuxed"):
             rtf_samples.append(enc_s / med_s)
         if dl_s > 0 or up_s > 0:
             overhead_samples.append(dl_s + up_s)
@@ -656,7 +656,7 @@ def compute_speed_averages() -> tuple[float | None, float, float | None]:
 
 
 def estimate_job_seconds(
-    media_seconds: float | None = None,
+    media_seconds: float | str | None = None,
     *,
     preset: str | None = None,
     codec: str | None = None,
@@ -671,13 +671,14 @@ def estimate_job_seconds(
     avg_rtf, avg_overhead, avg_job = (
         _precomputed if _precomputed is not None else compute_speed_averages()
     )
-    if media_seconds is not None and media_seconds > 0:
+    duration = 0.0 if isinstance(media_seconds, bool) else _coerce_nonneg_float(media_seconds)
+    if duration > 0.0:
         ewma_rtf = lookup_speed_ewma_rtf(preset=preset, codec=codec, height=height)
         if ewma_rtf is not None:
-            return max(10.0, (float(media_seconds) * ewma_rtf) + avg_overhead), False
+            return max(10.0, (duration * ewma_rtf) + avg_overhead), False
         if avg_rtf is not None:
-            return max(10.0, (float(media_seconds) * avg_rtf) + avg_overhead), False
-        return max(15.0, (float(media_seconds) * 0.85) + avg_overhead), True
+            return max(10.0, (duration * avg_rtf) + avg_overhead), False
+        return max(15.0, (duration * 0.85) + avg_overhead), True
 
     if avg_job is not None:
         return max(15.0, avg_job + avg_overhead), True

@@ -1551,6 +1551,7 @@ async def run_compression_estimator(
             })
 
         results: list[dict[str, Any]] = []
+        failed_profiles: dict[str, str] = {}
         probe_dir = os.path.join(work_dir, f"est_{uuid.uuid4().hex[:8]}")
         await file_io(os.makedirs, probe_dir, exist_ok=True)
         try:
@@ -1589,19 +1590,26 @@ async def run_compression_estimator(
                 crf_val = float(crf_info[1]) if crf_info is not None else 28.0
 
                 audio_bytes = _estimate_audio_bytes(tmpl, source_duration, meta)
-                slice_video_bytes = await asyncio.wait_for(
-                    _run_probe_slices(
-                        src,
-                        enc_args,
-                        rc_flag,
-                        slices,
-                        crf_val,
-                        probe_dir,
-                        spec["key"],
-                        timeout_per_slice=25.0,
-                    ),
-                    timeout=60.0,
-                )
+                try:
+                    slice_video_bytes = await asyncio.wait_for(
+                        _run_probe_slices(
+                            src,
+                            enc_args,
+                            rc_flag,
+                            slices,
+                            crf_val,
+                            probe_dir,
+                            spec["key"],
+                            timeout_per_slice=25.0,
+                        ),
+                        timeout=60.0,
+                    )
+                    if slice_video_bytes <= 0:
+                        raise RuntimeError("Empty compression sample")
+                except (OSError, RuntimeError, TimeoutError) as exc:
+                    failed_profiles[spec["key"]] = spec["label"]
+                    LOGS.debug("Compression probe unavailable for %s: %s", spec["key"], exc)
+                    continue
                 est_video_bytes = int(round(slice_video_bytes * scale_factor))
                 overhead = int(round((est_video_bytes + audio_bytes) * 0.02))
                 proj_total = est_video_bytes + audio_bytes + overhead
@@ -1625,7 +1633,10 @@ async def run_compression_estimator(
         finally:
             await file_io(shutil.rmtree, probe_dir, ignore_errors=True)
 
+        if not any(not row["is_copy"] for row in results):
+            raise RuntimeError("No compression profile could be measured.")
         return {
+            "failed_profiles": failed_profiles,
             "source_duration": source_duration,
             "source_size": source_size,
             "slices": slices,
@@ -1657,6 +1668,9 @@ def format_estimator_report(report: dict[str, Any], filename: str) -> str:
         eta_str = "0s" if item.get("is_copy") or eta_s <= 0 else f"~{format_hms(eta_s)}"
         rows.append(f"{lbl:<19} {proj_str:<10} {sav_str:<9} {eta_str}")
 
+    for label in (report.get("failed_profiles") or {}).values():
+        rows.append(f"{str(label)[:19]:<19} Unavailable")
+
     table_txt = "\n".join(rows)
     src_b = int(report.get("source_size") or 0)
     lines = [
@@ -1666,7 +1680,9 @@ def format_estimator_report(report: dict[str, Any], filename: str) -> str:
         f"<b>Probe:</b> <code>{len(report.get('slices') or [])}×2s</code>",
         "",
         f"<pre><code>{html_escape(table_txt)}</code></pre>",
-        "<i>Tap a button below to queue this video with that preset or skip.</i>",
+        "<i>Tap a button below to queue this video with that preset or skip.</i>"
+        if any(row.get("key") in {"fast", "10bit"} for row in report.get("results") or [])
+        else "<i>No measured queue preset is available for this file.</i>",
     ]
     return "\n".join(lines)
 

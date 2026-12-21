@@ -873,7 +873,14 @@ async def sort_pending(mode, revision=None):
             for qid in pending:
                 if mode == "natural" and qid in batches:
                     info, flags = batches[qid]
-                    indices = sorted(flags, key=lambda idx: natural_episode_sort_key(info.file_list[idx]))
+                    files = getattr(info, "file_list", None)
+                    # Legacy batches can retain selections without file names.
+                    # Preserve their selection and let the remaining queue sort.
+                    if not isinstance(files, (list, tuple)) or any(
+                        type(idx) is not int or not 0 <= idx < len(files) for idx in flags
+                    ):
+                        continue
+                    indices = sorted(flags, key=lambda idx: natural_episode_sort_key(files[idx]))
                     selected[qid] = [info, {idx: flags[idx] for idx in indices}]
             return order, selected
 

@@ -227,6 +227,37 @@ def iter_encode_window_segments(
         cursor = boundary
 
 
+def project_finish_datetime_with_window(
+    eta_s: float,
+    *,
+    now: datetime,
+    window_cfg: dict[str, Any] | None = None,
+) -> datetime:
+    """Project a dated local ETA using the same recurring run-window boundaries."""
+    tz_obj = now.tzinfo or get_display_tz()
+    cur = now if now.tzinfo is not None else now.replace(tzinfo=tz_obj)
+    remaining = max(0.0, float(eta_s or 0.0))
+    cfg = window_cfg if isinstance(window_cfg, dict) else {}
+    start_hm = _parse_hhmm_pair(cfg.get("start"))
+    end_hm = _parse_hhmm_pair(cfg.get("end"))
+    if not remaining:
+        return cur
+    if start_hm is None or end_hm is None or start_hm == end_hm:
+        return (cur.astimezone(UTC) + timedelta(seconds=remaining)).astimezone(tz_obj)
+
+    cursor = cur.astimezone(UTC)
+    for opened, closed, is_open in iter_encode_window_segments(cur, tz_obj, start_hm, end_hm):
+        cursor = opened
+        if is_open:
+            avail_s = (closed - opened).total_seconds()
+            if remaining <= avail_s:
+                break
+            remaining -= avail_s
+        cursor = closed
+
+    return (cursor + timedelta(seconds=remaining)).astimezone(tz_obj)
+
+
 def project_finish_clock_with_window(
     eta_s: float,
     *,
@@ -251,22 +282,8 @@ def project_finish_clock_with_window(
     else:
         cur = now.astimezone(tz_obj)
 
-    remaining = max(0.0, float(eta_s or 0.0))
-    if remaining <= 0.0:
-        return format_finish_clock(0, now=cur, tz=tz_obj)
-
-    cursor = cur.astimezone(UTC)
+    sim = project_finish_datetime_with_window(eta_s, now=cur, window_cfg=window_cfg)
     start_date = cur.date()
-    for opened, closed, is_open in iter_encode_window_segments(cur, tz_obj, start_hm, end_hm):
-        cursor = opened
-        if is_open:
-            avail_s = (closed - opened).total_seconds()
-            if remaining <= avail_s:
-                break
-            remaining -= avail_s
-        cursor = closed
-
-    sim = (cursor + timedelta(seconds=remaining)).astimezone(tz_obj)
     days = (sim.date() - start_date).days
     clock = sim.strftime("%I:%M %p").lstrip("0")
     if days <= 0:

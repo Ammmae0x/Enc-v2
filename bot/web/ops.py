@@ -377,6 +377,8 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
     }
 
     matches = _filter_sort_history(records, query)
+    page_size = 50
+    page = min(page, max(1, (len(matches) + page_size - 1) // page_size))
 
     total_in = sum(_nonneg_int(r.get("input_bytes")) for r in matches)
     total_out = sum(_nonneg_int(r.get("output_bytes")) for r in matches)
@@ -406,7 +408,7 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
         "page": page,
         "items": [
             {k: r.get(k) for k in history_keys} | {"history_id": history_id(r)}
-            for r in matches[(page - 1) * 50 : page * 50]
+            for r in matches[(page - 1) * page_size : page * page_size]
         ],
         "summary": summary,
         "lifetime": _build_lifetime_summary(history, records),

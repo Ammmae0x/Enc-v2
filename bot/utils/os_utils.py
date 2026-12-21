@@ -886,11 +886,11 @@ async def get_stream_duration(file):
     return result
 
 
-async def get_video_metadata(file):
+async def get_video_metadata(file, *, precise_duration: bool = False):
     """
     Extract duration, width, and height from a media file via ffprobe.
     Accounts for stream rotation (e.g. smartphone vertical videos).
-    Returns (duration: int, width: int, height: int).
+    Returns (duration, width, height); duration is rounded unless precision is requested.
     """
     if not file or not await file_io(Path(file).is_file):
         return 0, 0, 0
@@ -909,7 +909,7 @@ async def get_video_metadata(file):
                 p_h = int(_parse_positive_float(prof.get("height")))
                 if p_dur > 0 or p_w > 0 or p_h > 0:
                     return (
-                        round(p_dur) if p_dur > 0 else 0,
+                        p_dur if precise_duration else round(p_dur),
                         p_w,
                         p_h,
                     )
@@ -942,7 +942,7 @@ async def get_video_metadata(file):
                 dur = _parse_positive_float(st.get("duration"))
                 if dur > 0:
                     break
-        duration = round(dur) if dur > 0 else 0
+        duration = dur if precise_duration else round(dur)
 
         if video_stream:
             width = int(_parse_positive_float(video_stream.get("width")))

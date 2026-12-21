@@ -614,6 +614,21 @@ def normalize_lang_code(code: Any) -> str:
     primary = re.split(r"[-_]", raw, maxsplit=1)[0].strip()
     if primary in _LANG_ALIASES:
         return _LANG_ALIASES[primary]
+    if primary:
+        from pycountry import languages
+
+        if len(primary) == 2:
+            # An exact code wins over a language with the same name (ga, for example).
+            lang = languages.get(alpha_2=primary)
+        elif len(primary) == 3:
+            lang = languages.get(alpha_3=primary) or languages.get(bibliographic=primary)
+        else:
+            try:
+                lang = languages.lookup(primary)
+            except LookupError:
+                lang = None
+        if lang is not None:
+            return getattr(lang, "bibliographic", lang.alpha_3)
     return (primary or raw)[:3]
 
 

@@ -80,11 +80,14 @@ EXTRA = {
 EDITABLE = (set(intel_settings.DEFAULTS) - {"classifier_overrides"}) | EXTRA
 
 
-def _encode_stage_meta():
+def _encode_stage_meta(encoder):
     active_qid = getattr(einfo, "queue_id", None)
     meta = (_bot.queue_meta.get(active_qid) or {}) if active_qid is not None else {}
     active_pre = ops.active_preset_info()
     preset_name = meta.get("preset") or active_pre["name"]
+    actual_codec = getattr(encoder, "dashboard_output_codec", None)
+    if actual_codec:
+        return preset_name, actual_codec
     cmd = None
     if preset_name:
         entry = preset_utils.get_preset(preset_name)
@@ -120,7 +123,7 @@ def overview():
         state = encoder._progress_state
         elapsed = state.get_processed_seconds()
         duration = encoder._total_duration
-        preset_name, codec = _encode_stage_meta()
+        preset_name, codec = _encode_stage_meta(encoder)
         elapsed_num = ops._finite_float(elapsed)
         duration_num = ops._finite_float(duration)
         fraction = None

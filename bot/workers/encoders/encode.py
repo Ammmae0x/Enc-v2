@@ -1,6 +1,7 @@
 from bot.utils.file_io import file_io
 import asyncio
 import os
+import re
 import shutil
 import signal
 import sys
@@ -204,6 +205,7 @@ class Encoder:
         self._progress_parser = FFmpegProgressParser()
         self._stderr_parser = StderrProgressParser()
         self._progress_state = FFmpegProgressState()
+        self.dashboard_output_codec: str | None = None
         self._stdout_chunks_count = 0
         self._stderr_chunks_count = 0
         self._stderr_progress_count = 0
@@ -291,10 +293,17 @@ class Encoder:
         return False
 
     async def start(self, cmd):
+        self.dashboard_output_codec = None
         # Execute argument lists directly via execve (immune to shell injection);
         # preserve string command path for legacy callers / shell pipelines.
         if isinstance(cmd, (list, tuple)):
             actual_args = prepare_ffmpeg_args(cmd)
+            if actual_args and os.path.basename(str(actual_args[0])) == "ffmpeg":
+                from bot.utils.video_filters import _detect_cmd_video_target
+
+                codec, _, _ = _detect_cmd_video_target(actual_args)
+                if re.fullmatch(r"[a-z0-9_-]{1,40}", codec):
+                    self.dashboard_output_codec = codec
             progress_injected = "-progress" in actual_args
             exec_args = apply_ffmpeg_ionice_args(apply_ffmpeg_nice_args(actual_args))
             LOGS.debug(f"[Encoder] START raw_cmd: enc_id={self.enc_id} raw_cmd={_sanitize_cmd(cmd)}")

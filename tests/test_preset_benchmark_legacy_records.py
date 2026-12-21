@@ -44,3 +44,13 @@ async def test_legacy_numeric_strings_and_unknown_values_in_preset_stats(monkeyp
         "saved_gb": 1,
     }
     assert "0.960" in "\n".join(smart_ops.stats_pages(records))
+
+
+async def test_benchmark_ignores_unusable_legacy_rows(monkeypatch):
+    records = [None, "unfinished", {"preset": "profile", "media_seconds": 36, "encode_seconds": 12}, []]
+    monkeypatch.setattr(_bot, "encode_history", {"records": records})
+    data = await api.snapshot("/api/presets", {})
+    row = next(item for item in data["items"] if item["preset"] == "profile")
+    assert row["jobs"] == 1
+    assert row["speed"] == 3
+    assert "profile" in "\n".join(smart_ops.stats_pages(records))

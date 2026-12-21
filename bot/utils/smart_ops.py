@@ -77,7 +77,8 @@ def outcome(failed):
 def benchmarks(records):
     groups = {}
     for row in records:
-        groups.setdefault(str(row.get("preset") or "default"), []).append(row)
+        if isinstance(row, dict):
+            groups.setdefault(str(row.get("preset") or "default"), []).append(row)
 
     def average(values):
         valid = [n for v in values if (n := number(v, None)) is not None]

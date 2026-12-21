@@ -254,7 +254,12 @@ async def probe_media_details(src: str, timeout: float = 30.0) -> dict[str, Any]
     streams = details.get("streams", []) or []
     chapters_raw = details.get("chapters", []) or []
 
-    video_streams = [s for s in streams if s.get("codec_type") == "video"]
+    non_cover_streams = [
+        s for s in streams
+        if s.get("codec_type") != "video"
+        or not (s.get("disposition") or {}).get("attached_pic")
+    ]
+    video_streams = [s for s in non_cover_streams if s.get("codec_type") == "video"]
     audio_streams = [s for s in streams if s.get("codec_type") == "audio"]
     subtitle_streams = [s for s in streams if s.get("codec_type") == "subtitle"]
 
@@ -263,7 +268,7 @@ async def probe_media_details(src: str, timeout: float = 30.0) -> dict[str, Any]
     if duration <= 0 and v0:
         duration = _parse_positive_float(v0.get("duration"))
     if duration <= 0:
-        for s in streams:
+        for s in non_cover_streams:
             sd = _parse_positive_float(s.get("duration"))
             if sd > 0:
                 duration = sd

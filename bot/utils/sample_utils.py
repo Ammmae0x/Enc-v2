@@ -1825,7 +1825,7 @@ def compute_split_ranges(
     ranges = []
     cur = 0.0
     part = 1
-    while cur < duration - 0.5:
+    while cur < duration:
         nxt = min(duration, cur + chunk_seconds)
         if duration - nxt < 3.0:
             nxt = duration

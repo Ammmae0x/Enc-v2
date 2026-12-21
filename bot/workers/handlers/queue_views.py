@@ -186,7 +186,7 @@ async def listqueuep(event, args, client):
 async def qfilter_cmd(event, args, client=None):
     """Filter pending queue items with rich expressions and 1-tap bulk actions (`/qfilter <expr>`)."""
     from bot.utils.history_utils import compute_speed_averages, estimate_job_seconds
-    from bot.utils.queue_query import match_queue_items, register_qfilter_token
+    from bot.utils.queue_query import match_queue_items, queue_item_size_bytes, register_qfilter_token
     from bot.utils.time_utils import _format_stdr
 
     from . import queue as facade
@@ -255,7 +255,8 @@ async def qfilter_cmd(event, args, client=None):
     preview_lines: list[str] = []
     for idx, key, entry in matches:
         m = meta_snap.get(key) if isinstance(meta_snap.get(key), dict) else {}
-        total_bytes += int(m.get("size_bytes") or 0)
+        size_bytes = queue_item_size_bytes(m)
+        total_bytes += size_bytes
         est_s, _ = estimate_job_seconds(
             m.get("media_seconds"),
             preset=m.get("preset"),
@@ -274,8 +275,8 @@ async def qfilter_cmd(event, args, client=None):
                 tags.append("🔻LOW")
             if m.get("preset"):
                 tags.append(f"[{m['preset']}]")
-            if m.get("size_bytes"):
-                tags.append(facade.hbs(int(m["size_bytes"])))
+            if size_bytes:
+                tags.append(facade.hbs(size_bytes))
             t_str = f" ({' · '.join(tags)})" if tags else ""
             preview_lines.append(f"#{idx}. {short_fn}{t_str}")
 

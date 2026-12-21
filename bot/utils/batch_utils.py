@@ -34,6 +34,7 @@ PAGES = 1
 PAGE_NO = 1
 STATUS_LIMIT = 12
 PARSE_STATUS = False
+_preview_reservation = asyncio.Lock()
 
 
 async def clean_batch(args=None, key=None):
@@ -174,12 +175,14 @@ async def preview_actions(event):
 async def batch_preview(
     event, torrent, chat_id, e_id, v, f, reuse=False, user=None, select_all=False, *, defer_save=False
 ):
-    if _bot.batch_ing and not select_all:
+    if not select_all and (_bot.batch_ing or _preview_reservation.locked()):
         await event.reply("`Cannot edit two batches simultaneously.`")
         return
     user = user or event.sender_id
     acquired_batch_ing = False
     if not select_all:
+        # Done and Cancel clear batch_ing before this coroutine copies or clears the selection.
+        await _preview_reservation.acquire()
         _bot.batch_ing.append(user)
         acquired_batch_ing = True
         global STATUS_START, PAGE_NO
@@ -272,6 +275,7 @@ async def batch_preview(
                     _bot.batch_ing.remove(user)
                 except ValueError:
                     pass
+                _preview_reservation.release()
         try:
             if event2 is not None:
                 await event2.delete()

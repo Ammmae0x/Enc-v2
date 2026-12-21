@@ -39,3 +39,6 @@ async def test_screenshots_and_sheet_seek_after_video_starts_and_respect_chapter
     assert out and info["duration"] == pytest.approx(12)
     assert all(6.2 < ts < 9 for ts, _ in render.call_args.args[0])
     assert render.call_args.kwargs["duration"] == pytest.approx(4)
+    caption = sheet_utils.format_sheet_caption(source.name, sheet_utils.SheetOptions(rows=2, cols=2), info)
+    assert "<code>00:00:04</code>" in caption
+    assert "<code>00:00:12</code>" not in caption

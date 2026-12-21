@@ -175,6 +175,10 @@ def record_checkpoint(
         if out_path:
             out_stat = _stat_file(out_path)
             if out_stat:
+                previous_output = (entry.get("out_path"), entry.get("out_size"), entry.get("out_mtime_ns"))
+                if out_stat != previous_output:
+                    # An earlier artifact's deliveries do not cover this output.
+                    entry.pop("uploaded_targets", None)
                 entry["out_path"], entry["out_size"], entry["out_mtime_ns"] = out_stat
         if uploaded_target:
             tgt_norm = str(uploaded_target).strip().lower()

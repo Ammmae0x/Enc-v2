@@ -95,8 +95,31 @@ def _parse_bps_token(raw: str) -> float:
     return val * (1_000_000.0 if unit == "m" else (1000.0 if unit == "k" else 1.0))
 
 
+def _audio_channels(stream: dict[str, Any], default: int = 0) -> int:
+    raw = stream.get("channels")
+    if isinstance(raw, bool):
+        return default
+    try:
+        return max(0, int(float(raw)))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _auto_audio_index(audio_streams: list[dict[str, Any]]) -> int:
+    def score(index: int) -> tuple[bool, int]:
+        stream = audio_streams[index]
+        if not isinstance(stream, dict):
+            return False, 0
+        disposition = stream.get("disposition")
+        is_default = isinstance(disposition, dict) and disposition.get("default") in (True, "1")
+        return is_default, _audio_channels(stream)
+
+    # The first stream wins equal scores. A default stream outranks channel count.
+    return max(range(len(audio_streams)), key=score, default=0)
+
+
 def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) -> int:
-    """Estimate output audio + subtitle footprint in bytes for multi-track target-size budgeting."""
+    """Estimate output audio bytes for the target-size budget."""
     if not meta.get("has_audio") or duration <= 0:
         return 0
     from bot.workers.encoders.encode import sanitize_ffmpeg_template
@@ -110,7 +133,10 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
     if any(t.lower() == "-an" for t in tokens):
         return 0
 
-    audio_streams = list(meta.get("audio_streams") or [])
+    audio_streams = list(meta.get("audio_streams") or meta.get("audio_tracks") or [
+        stream for stream in (meta.get("streams") or [])
+        if isinstance(stream, dict) and stream.get("codec_type") == "audio"
+    ])
     n_src_audio = max(1, len(audio_streams))
 
     abs_to_rel_audio: dict[int, int] = {}
@@ -168,7 +194,12 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
             mapped_audio_indices.extend(matching)
 
     if not saw_map:
-        mapped_audio_indices = list(range(n_src_audio))
+        options = [token.lower().split("=", 1)[0] for token in tokens]
+        simple_auto = options.count("-i") == 1 and not any(
+            option in ("-filter_complex", "-filter_complex_script", "-lavfi", "-discard")
+            or option.startswith("-discard:") for option in options
+        )
+        mapped_audio_indices = [_auto_audio_index(audio_streams)] if simple_auto else list(range(n_src_audio))
     elif not mapped_audio_indices:
         return 0
 
@@ -198,11 +229,7 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
     total_bps = 0.0
     for out_i, src_i in enumerate(mapped_audio_indices):
         st = audio_streams[src_i] if src_i < len(audio_streams) and isinstance(audio_streams[src_i], dict) else {}
-        raw_ch = st.get("channels")
-        try:
-            ch = int(float(raw_ch)) if raw_ch not in (None, "", "N/A") and not isinstance(raw_ch, bool) else 2
-        except (TypeError, ValueError):
-            ch = 2
+        ch = _audio_channels(st, default=2)
         if copy_audio[out_i]:
             try:
                 st_bps = float(st.get("bit_rate") or 0)

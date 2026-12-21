@@ -519,7 +519,9 @@ async def encode_media(ctx: tc.TranscodeJob):
                         ctx._src_meta = await tc.probe_media_details(ctx.dl)
                     _cw = int((ctx._src_meta or {}).get("width") or 0)
                     _ch = int((ctx._src_meta or {}).get("height") or 0)
-                    _crop_flt = await detect_consensus_crop(ctx.dl, float(ctx.input_duration or 0.0), width=_cw, height=_ch)
+                    _crop_flt = await detect_consensus_crop(
+                        ctx.dl, float(ctx.input_duration or 0.0), width=_cw, height=_ch, meta=ctx._src_meta
+                    )
                     if _crop_flt:
                         cmd = inject_vf_filter(cmd, _crop_flt, before_scale=True)
                         ctx.autocrop_note = _crop_flt

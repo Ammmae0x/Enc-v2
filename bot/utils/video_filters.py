@@ -447,6 +447,8 @@ async def _probe_crop_at_timestamp(filepath: str, ts_sec: float, timeout: float 
         str(filepath),
         "-t",
         "1.5",
+        "-map",
+        "0:V:0",
         "-an",
         "-sn",
         "-dn",
@@ -484,6 +486,7 @@ async def detect_consensus_crop(
     width: int,
     height: int,
     timeout: float = 15.0,
+    meta: dict[str, Any] | None = None,
 ) -> str | None:
     """Run 3-point keyframe-seek `cropdetect` (20%/50%/80%) and return consensus `crop=W:H:X:Y` or None."""
     if not filepath or not await file_io(os.path.isfile, filepath):
@@ -492,7 +495,16 @@ async def detect_consensus_crop(
     if dur <= 10.0 or int(width or 0) < 128 or int(height or 0) < 128:
         return None
 
-    timestamps = [dur * 0.20, dur * 0.50, dur * 0.80]
+    from bot.utils.media_profile import cached_media_profile, visual_track_duration, visual_track_start_offset
+
+    profile = meta or await cached_media_profile(filepath)
+    start = visual_track_start_offset(profile) if profile else 0.0
+    if profile:
+        available = dur - start
+        dur = min(available, visual_track_duration(profile) or available)
+        if dur <= 10.0:
+            return None
+    timestamps = [start + dur * fraction for fraction in (0.20, 0.50, 0.80)]
     samples: list[tuple[int, int, int, int]] = []
     for ts in timestamps:
         res = await _probe_crop_at_timestamp(filepath, ts, timeout=timeout)

@@ -16,6 +16,8 @@ from bot.workers.encoders.encode_fallback import _split_top_level_semicolons
 
 _HEIGHT_TOKEN_RE = re.compile(r"^(\d{3,4})p?$", re.IGNORECASE)
 _SCALE_SEG_RE = re.compile(r"^scale(?:=|:|$)", re.IGNORECASE)
+_TYPED_VIDEO_PAD_RE = re.compile(r"\[0:[vV](?::\d+)?\]")
+_SIMPLE_VIDEO_FILTER_RE = re.compile(r"(?:-vf|-filter:v)(?::\d+)?")
 
 
 def _is_resolution_scale_segment(seg: str) -> bool:
@@ -48,7 +50,7 @@ def _scale_video_graph(
 ):
     """Follow the main video through scale2ref and overlays, leaving side inputs intact."""
     chains = _split_top_level_semicolons(graph)
-    pads = {"[0:v]", "[0:v:0]", "[0:V]", "[0:V:0]"}
+    pads = set()
     if video_stream_indices is not None:
         for idx in video_stream_indices:
             if not isinstance(idx, bool):
@@ -67,7 +69,7 @@ def _scale_video_graph(
         if not sources:
             if _NON_VIDEO_SOURCE_RE.match(core) or any(ak in low_core for ak in _AUDIO_FILTER_MARKERS):
                 continue
-        elif not pads.intersection(sources):
+        elif not (pads.intersection(sources) or any(_TYPED_VIDEO_PAD_RE.fullmatch(pad) for pad in sources)):
             if not (
                 video_stream_indices is None
                 and re.fullmatch(r"\[0:\d+\]", sources[-1])
@@ -178,29 +180,30 @@ def apply_ladder_height_to_cmd(
     if not tokens:
         return cmd
 
-    vf_idx = None
+    vf_indices = []
     fc_idx = None
     for idx, tok in enumerate(tokens):
         low = str(tok).strip().lower()
-        if low in ("-vf", "-filter:v") and idx + 1 < len(tokens) and vf_idx is None:
-            vf_idx = idx
+        if _SIMPLE_VIDEO_FILTER_RE.fullmatch(low) and idx + 1 < len(tokens):
+            vf_indices.append(idx)
         elif low in ("-filter_complex", "-lavfi") and idx + 1 < len(tokens) and fc_idx is None:
             fc_idx = idx
 
-    if vf_idx is not None:
-        parts = _split_top_level_commas(str(tokens[vf_idx + 1]))
-        replaced = False
-        new_parts: list[str] = []
-        for seg in parts:
-            if _is_resolution_scale_segment(seg):
-                if not replaced:
-                    new_parts.append(scale_expr)
-                    replaced = True
-            else:
-                new_parts.append(seg)
-        if not replaced:
-            new_parts.append(scale_expr)
-        tokens[vf_idx + 1] = ",".join(new_parts)
+    if vf_indices:
+        for vf_idx in vf_indices:
+            parts = _split_top_level_commas(str(tokens[vf_idx + 1]))
+            replaced = False
+            new_parts: list[str] = []
+            for seg in parts:
+                if _is_resolution_scale_segment(seg):
+                    if not replaced:
+                        new_parts.append(scale_expr)
+                        replaced = True
+                else:
+                    new_parts.append(seg)
+            if not replaced:
+                new_parts.append(scale_expr)
+            tokens[vf_idx + 1] = ",".join(new_parts)
     elif fc_idx is not None:
         mapped = {tokens[i + 1] for i, token in enumerate(tokens[:-1]) if token == "-map"}
         tokens[fc_idx + 1] = _scale_video_graph(

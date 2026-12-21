@@ -144,7 +144,7 @@ async def test_tracks_callbacks_toggle_save_queue_remux_and_cleanup(tmp_path):
          patch("bot.workers.handlers.media_tools.edit_message", AsyncMock()):
         await e_callbacks.tracks_picker_callback(fake_pyro, q_queue)
         m_pencode.assert_awaited_once()
-    assert track_utils.pop_effective_job_map((-100999, 55)) == ["-map", "0:0", "-map", "0:2"]
+        assert m_pencode.await_args.kwargs["track_map"] == ["-map", "0:0", "-map", "0:2"]
     assert not work_dir2.exists()
 
 

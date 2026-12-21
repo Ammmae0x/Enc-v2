@@ -65,6 +65,7 @@ def normalize_preset_name(name: Any) -> str:
 
 def summarize_preset_command(cmd: str) -> str:
     """Return concise human summary such as `libx265 | crf=22 | slow`."""
+    from bot.utils.video_filters import _detect_cmd_video_target
     from bot.workers.encoders.encode import sanitize_ffmpeg_template
 
     raw = sanitize_ffmpeg_template(cmd)
@@ -75,7 +76,7 @@ def summarize_preset_command(cmd: str) -> str:
     except ValueError:
         tokens = raw.split()
 
-    vcodec = None
+    vcodec, _, _ = _detect_cmd_video_target(tokens)
     preset = None
     quality = None
     scale_tag = None
@@ -84,10 +85,6 @@ def summarize_preset_command(cmd: str) -> str:
     while i < len(tokens):
         tok = tokens[i].lower()
         nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        if tok in ("-c:v", "-codec:v", "-vcodec") and nxt:
-            vcodec = nxt
-            i += 2
-            continue
         if tok in ("-preset", "-quality") and nxt:
             preset = nxt
             i += 2

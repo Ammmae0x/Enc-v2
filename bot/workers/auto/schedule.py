@@ -361,19 +361,14 @@ def parse_digest_time(spec: str) -> tuple[int, int]:
 
 def build_daily_digest_html(*, now_ts: float | None = None) -> str:
     """Build 24h Cairo daily compression, queue ETA, and container health digest card."""
-    import math
     import time as _time
 
     from bot.utils.bot_utils import get_readable_file_size, hbs
     from bot.utils.history_utils import (
-        _coerce_nonneg_float, _coerce_nonneg_int, ensure_history_dict, format_storage_change_html,
+        _coerce_nonneg_float, _coerce_nonneg_int, average_encode_speed, ensure_history_dict, format_storage_change_html,
     )
     from bot.utils.telemetry import collect_health_snapshot
     from bot.utils.ui_utils import html_escape
-
-    def safe_seconds(value):
-        result = _coerce_nonneg_float(value)
-        return result if math.isfinite(result) else 0.0
 
     ref_now = _time.time() if now_ts is None else float(now_ts)
     cutoff = ref_now - 86400.0
@@ -381,16 +376,15 @@ def build_daily_digest_html(*, now_ts: float | None = None) -> str:
     recent_24h = []
     for record in hist.get("records") or []:
         if isinstance(record, dict):
-            timestamp = safe_seconds(record.get("timestamp"))
+            timestamp = _coerce_nonneg_float(record.get("timestamp"))
             if timestamp > 0 and cutoff <= timestamp <= ref_now:
                 recent_24h.append(record)
 
     jobs_24h = len(recent_24h)
     in_24h = sum(_coerce_nonneg_int(r.get("input_bytes")) for r in recent_24h)
     out_24h = sum(_coerce_nonneg_int(r.get("output_bytes")) for r in recent_24h)
-    med_24h = sum(safe_seconds(r.get("media_seconds")) for r in recent_24h)
-    enc_24h = sum(safe_seconds(r.get("encode_seconds")) for r in recent_24h)
-    avg_spd = f"{med_24h / enc_24h:.2f}x" if (med_24h > 0 and enc_24h > 0) else "N/A"
+    speed_24h = average_encode_speed(recent_24h)
+    avg_spd = f"{speed_24h:.2f}x" if speed_24h > 0.0 else "N/A"
 
     snap = collect_health_snapshot()
     mem = snap["memory"]

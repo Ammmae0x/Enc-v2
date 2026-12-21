@@ -6,6 +6,7 @@ import math
 import os
 import threading
 import time
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -786,6 +787,22 @@ def normalize_stats_window(window: str | None) -> str:
     return "all"
 
 
+def average_encode_speed(records: Iterable[dict[str, Any]]) -> float:
+    """Return media seconds per encode second from complete, non-remux samples."""
+    media_total = elapsed_total = 0.0
+    for record in records:
+        if record.get("remuxed"):
+            continue
+        media = _coerce_nonneg_float(record.get("media_seconds"))
+        elapsed = _coerce_nonneg_float(record.get("encode_seconds"))
+        if media > 0.0 and elapsed > 0.0:
+            media_total += media
+            elapsed_total += elapsed
+    if not (math.isfinite(media_total) and math.isfinite(elapsed_total)) or not elapsed_total:
+        return 0.0
+    return _coerce_nonneg_float(media_total / elapsed_total)
+
+
 def compute_history_analytics(
     window: str = "all",
     *,
@@ -809,10 +826,8 @@ def compute_history_analytics(
     total_in = sum(_coerce_nonneg_int(r.get("input_bytes")) for r in filtered)
     total_out = sum(_coerce_nonneg_int(r.get("output_bytes")) for r in filtered)
     total_enc_s = sum(_coerce_nonneg_float(r.get("encode_seconds")) for r in filtered)
-    total_med_s = sum(_coerce_nonneg_float(r.get("media_seconds")) for r in filtered)
     saved_b = max(0, total_in - total_out)
     saved_pct = ((total_in - total_out) / total_in) * 100.0 if total_in > 0 else 0.0
-    avg_speed_x = (total_med_s / total_enc_s) if (total_med_s > 0 and total_enc_s > 0) else 0.0
 
     groups: dict[str, dict[str, Any]] = {}
     best_rec = None
@@ -855,7 +870,7 @@ def compute_history_analytics(
         "saved_bytes": saved_b,
         "saved_pct": round(saved_pct, 1),
         "avg_encode_s": (total_enc_s / len(filtered)) if filtered else 0.0,
-        "avg_speed_x": round(avg_speed_x, 2),
+        "avg_speed_x": round(average_encode_speed(filtered), 2),
         "best": best_rec,
         "worst": worst_rec,
         "groups": group_list,

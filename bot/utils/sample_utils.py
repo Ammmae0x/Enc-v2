@@ -1774,14 +1774,19 @@ def build_trim_ffmpeg_args(
 
     if not reencode:
         is_mkv = str(out_path).lower().endswith(".mkv")
+        is_native_mp4 = (
+            str(out_path).lower().endswith(".mp4")
+            and str(src).split("?", 1)[0].lower().endswith(".mp4")
+        )
+        keep_language_tracks = is_mkv or is_native_mp4
         argv.extend(http_flags)
         argv.extend([
             "-ss", f"{start_s:.3f}",
             "-i", str(src),
             "-t", f"{clip_dur:.3f}",
             "-map", "0:V:0",
-            "-map", "0:a?" if is_mkv else "0:a:0?",
-            "-map", "0:s?" if is_mkv else "0:s:0?",
+            "-map", "0:a?" if keep_language_tracks else "0:a:0?",
+            "-map", "0:s?" if keep_language_tracks else "0:s:0?",
             *(["-map", "0:t?"] if is_mkv else []),
             "-c", "copy",
             "-avoid_negative_ts", "make_zero",

@@ -14,7 +14,8 @@ from typing import Any
 from bot import LOGS
 
 _CACHE_MAX = 64
-_PROFILE_CACHE: OrderedDict[tuple[str, int, int, int], dict[str, Any]] = OrderedDict()
+_MediaCacheKey = tuple[str, int, int, int, int, int, int]
+_PROFILE_CACHE: OrderedDict[_MediaCacheKey, dict[str, Any]] = OrderedDict()
 
 
 def _parse_pos_float(val: Any) -> float:
@@ -43,10 +44,13 @@ def _parse_duration_any(val: Any) -> float:
     return 0.0
 
 
-def _cache_key(path: str, probe_tag: int = 0) -> tuple[str, int, int, int] | None:
+def _cache_key(path: str, probe_tag: int = 0) -> _MediaCacheKey | None:
     try:
         st = os.stat(path)
-        return (os.path.realpath(path), int(st.st_size), int(st.st_mtime_ns), int(probe_tag))
+        return (
+            os.path.realpath(path), st.st_dev, st.st_ino,
+            st.st_size, st.st_mtime_ns, st.st_ctime_ns, int(probe_tag),
+        )
     except OSError:
         return None
 
@@ -294,7 +298,7 @@ async def probe_media_profile(
     use_cache: bool = True,
     raise_on_error: bool = False,
 ) -> dict[str, Any]:
-    """Run a single comprehensive ffprobe and cache local files by (realpath, size, mtime_ns)."""
+    """Run a single comprehensive ffprobe and cache local files by identity, size, and change timestamps."""
     raw_path = str(path or "").strip()
     is_url = raw_path.lower().startswith(("http://", "https://"))
     if is_url:

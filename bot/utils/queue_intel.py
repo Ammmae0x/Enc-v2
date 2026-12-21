@@ -170,15 +170,22 @@ def daily_totals(records, daily=None, timestamp=None):
 
 
 def hud(records, daily=None):
+    from bot.utils.history_utils import _coerce_nonneg_int
+
     totals = daily_totals(records, daily)
-    speeds = [
-        r["media_seconds"] / r["encode_seconds"]
-        for r in records
-        if r.get("media_seconds") and r.get("encode_seconds") and not r.get("remuxed")
-    ][-10:]
-    total = totals["input_bytes"]
-    saved = total - totals["output_bytes"]
-    speed = f"{sum(speeds) / len(speeds):.2f}×" if speeds else "n/a"
+    speeds = []
+    for r in records:
+        if not isinstance(r, dict) or r.get("remuxed"):
+            continue
+        media = _positive(r.get("media_seconds"))
+        encoded = _positive(r.get("encode_seconds"))
+        if media and encoded and (speed := _positive(media / encoded)):
+            speeds.append(speed)
+    recent = speeds[-10:]
+    average = _positive(sum(recent) / len(recent)) if recent else 0.0
+    total = _coerce_nonneg_int(totals.get("input_bytes"))
+    saved = total - _coerce_nonneg_int(totals.get("output_bytes"))
+    speed = f"{average:.2f}×" if average else "n/a"
     return f"Last 10 speed {speed} · Saved today {saved / 1e9:.2f} GB ({saved * 100 / max(1, total):.1f}%)"
 
 

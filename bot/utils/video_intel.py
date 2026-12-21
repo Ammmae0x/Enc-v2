@@ -115,7 +115,7 @@ def select(streams, codes, audio=False):
     return found
 
 
-def tracks(args, p, s, ext, *, audio_selected=False):
+def tracks(args, p, s, ext, *, audio_selected=False, preserve_implicit_subtitles=True):
     audio = bool(s["audio_lang_filter"]) and "-an" not in args and not audio_selected
     subs = s["subtitle_hygiene"] and "-sn" not in args
     if not (audio or subs):
@@ -140,7 +140,16 @@ def tracks(args, p, s, ext, *, audio_selected=False):
     while "-map" in args:
         i = args.index("-map")
         del args[i : i + 2]
-    maps = maps or ["0:v:0", "0:a"]
+    if not maps:
+        maps = ["0:v:0", "0:a"]
+        # Audio filtering replaces implicit FFmpeg maps. Retain the single
+        # text subtitle that FFmpeg would otherwise select for Matroska.
+        if preserve_implicit_subtitles and audio and not subs and "-sn" not in args and ext.lower() == ".mkv":
+            from bot.utils.sub_utils import TEXT_SUB_CODECS
+
+            subtitles = p.get("subtitle_streams") or []
+            if len(subtitles) == 1 and subtitles[0].get("codec_name") in TEXT_SUB_CODECS:
+                maps.append("0:s:0")
     _MP4_INCOMPAT_EXTRA_SUBS = {
         "ttml", "eia_608", "eia_708", "arib_caption", "jacosub", "sami",
         "realtext", "microdvd", "mpl2", "subviewer", "subviewer1",

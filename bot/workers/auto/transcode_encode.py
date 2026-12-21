@@ -735,7 +735,13 @@ async def encode_media(ctx: tc.TranscodeJob):
             profile = await probe_media_profile(ctx.dl)
             if profile.get("audio_streams"):
                 pos = cmd.index(ctx.out)
-                cmd = video_intel.tracks(cmd[:pos], profile, dict(ctx.policies, subtitle_hygiene=False), tc.split_ext(ctx.out)[1]) + cmd[pos:]
+                cmd = video_intel.tracks(
+                    cmd[:pos], profile, dict(ctx.policies, subtitle_hygiene=False),
+                    tc.split_ext(ctx.out)[1],
+                    preserve_implicit_subtitles=not (
+                        uploaded or ctx.hardsub_note or ctx.policies["subtitle_hygiene"]
+                    ),
+                ) + cmd[pos:]
                 ctx.decisions["audio_selected"] = True
 
         _is_ladder_job = bool((ctx._qmeta_job or {}).get("ladder"))

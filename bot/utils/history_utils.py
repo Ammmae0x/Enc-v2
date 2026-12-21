@@ -787,15 +787,21 @@ def normalize_stats_window(window: str | None) -> str:
     return "all"
 
 
+def _encode_timing(record: dict[str, Any]) -> tuple[float, float] | None:
+    if record.get("remuxed"):
+        return None
+    media = _coerce_nonneg_float(record.get("media_seconds"))
+    elapsed = _coerce_nonneg_float(record.get("encode_seconds"))
+    return (media, elapsed) if media > 0.0 and elapsed > 0.0 else None
+
+
 def average_encode_speed(records: Iterable[dict[str, Any]]) -> float:
     """Return media seconds per encode second from complete, non-remux samples."""
     media_total = elapsed_total = 0.0
     for record in records:
-        if record.get("remuxed"):
-            continue
-        media = _coerce_nonneg_float(record.get("media_seconds"))
-        elapsed = _coerce_nonneg_float(record.get("encode_seconds"))
-        if media > 0.0 and elapsed > 0.0:
+        timing = _encode_timing(record)
+        if timing:
+            media, elapsed = timing
             media_total += media
             elapsed_total += elapsed
     if not (math.isfinite(media_total) and math.isfinite(elapsed_total)) or not elapsed_total:
@@ -1188,15 +1194,24 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
     all_rates = []
     ratios = []
     for row in history_entries:
-        if row.get("timestamp", now) < now - 7 * 86400:
+        if not isinstance(row, dict):
             continue
-        media, elapsed = row.get("media_seconds") or 0, row.get("encode_seconds") or 0
-        if media > 0 and elapsed > 0:
-            rate = elapsed / media
-            cohort.setdefault(row.get("preset", ""), []).append(rate)
-            all_rates.append(rate)
-        if row.get("input_bytes", 0) > 0 and row.get("output_bytes", 0) > 0:
-            ratios.append(row["output_bytes"] / row["input_bytes"])
+        timestamp = _parse_finite_float(row.get("timestamp", now))
+        if timestamp is None or not now - 7 * 86400 <= timestamp <= now:
+            continue
+        timing = _encode_timing(row)
+        if timing:
+            media, elapsed = timing
+            rate = _coerce_nonneg_float(elapsed / media)
+            if rate:
+                cohort.setdefault(str(row.get("preset") or ""), []).append(rate)
+                all_rates.append(rate)
+        in_bytes = _coerce_nonneg_float(row.get("input_bytes"))
+        out_bytes = _coerce_nonneg_float(row.get("output_bytes"))
+        if in_bytes and out_bytes:
+            ratio_sample = _coerce_nonneg_float(out_bytes / in_bytes)
+            if ratio_sample:
+                ratios.append(ratio_sample)
     typical_rate = median(all_rates) if all_rates else .85
     ratio = median(ratios) if ratios else .65
     cohort_rates = {key: median(values) for key, values in cohort.items()}

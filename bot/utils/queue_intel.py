@@ -104,14 +104,14 @@ def choose(items, state, *, claim=False):
         lane = [(k, v) for _, k, v in heads]
 
     def size(row):
-        return (meta.get(row[0]) or {}).get("size_bytes") or float("inf")
+        return _positive((meta.get(row[0]) or {}).get("size_bytes")) or float("inf")
 
     quick = getattr(state, "quick_wins_first", False)
     cap = getattr(state, "quick_wins_max_mb", 150) * 1024**2
-    streak = getattr(state, "quick_streak", 0)
+    streak = int(_positive(getattr(state, "quick_streak", 0)))
     if quick and not streak:
         streak = max(
-            (int((meta.get(k) or {}).get("quick_streak", 0)) for k, _ in lane),
+            (int(_positive((meta.get(k) or {}).get("quick_streak"))) for k, _ in lane),
             default=0,
         )
     large = [x for x in lane if size(x) > cap]

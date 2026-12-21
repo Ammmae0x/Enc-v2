@@ -292,3 +292,39 @@ async def test_sample_auto_toggle_and_temp_cleanup_on_failure(tmp_path, monkeypa
         assert leftover == []
     finally:
         _bot.auto_sample = orig_auto
+
+
+@pytest.mark.parametrize(
+    ("duration", "arguments", "expected"),
+    [
+        (20.0, "-t 16 -n 4 -trim 10", [(2.0, 4.0), (6.0, 4.0), (10.0, 4.0), (14.0, 4.0)]),
+        (12.0, "-t 60 -n 6 -trim 0", [(float(i), 2.0) for i in range(0, 12, 2)]),
+    ],
+)
+def test_sample_segments_reserve_room_for_every_clip(duration, arguments, expected):
+    opts, _ = sample_utils.parse_sample_args(arguments)
+    assert sample_utils.compute_sample_segments(duration, opts) == expected
+
+
+@pytest.mark.asyncio
+async def test_sample_montage_preserves_available_duration_with_ffmpeg(tmp_path):
+    import shutil
+    import subprocess
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg tools not installed")
+    source = tmp_path / "source.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64:r=12:d=12",
+            "-c:v", "libx264", "-threads", "1", str(source),
+        ],
+        check=True,
+        timeout=30,
+    )
+    opts, _ = sample_utils.parse_sample_args("-t 60 -n 6 -trim 0 -nostamp -nofade")
+    result, _, _ = await sample_utils.generate_sample_montage(
+        str(source), str(tmp_path / "montage"), opts
+    )
+    meta = await sample_utils.probe_media_details(result)
+    assert meta["duration"] == pytest.approx(12.0, abs=0.1)

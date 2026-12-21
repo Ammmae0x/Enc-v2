@@ -227,7 +227,11 @@ async def crf_delta(cmd, out, d, rate, settings=None):
 async def compare_presets(src, presets, tmp, duration=30, at=35):
     import time
 
-    from bot.utils.media_profile import probe_media_profile, visual_track_duration
+    from bot.utils.media_profile import (
+        probe_media_profile,
+        visual_track_duration,
+        visual_track_start_offset,
+    )
     from bot.utils.quality_utils import metrics
     from bot.workers.auto.transcode import _build_ffmpeg_exec
 
@@ -241,7 +245,7 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
     clip = tmp / "reference.mkv"
     await run(
         "-ss",
-        min(at / 100 * d, d - length),
+        visual_track_start_offset(profile) + min(at / 100 * d, d - length),
         "-i",
         src,
         "-t",

@@ -115,10 +115,15 @@ def overview():
         elapsed = state.get_processed_seconds()
         duration = encoder._total_duration
         preset_name, codec = _encode_stage_meta()
+        elapsed_num = ops._finite_float(elapsed)
+        duration_num = ops._finite_float(duration)
+        fraction = None
+        percent = None
+        if elapsed_num is not None and duration_num and duration_num > 0:
+            fraction = min(1.0, max(0.0, elapsed_num / duration_num))
+            percent = 100.0 if fraction == 1.0 else min(99.9, round(fraction * 100, 1))
         stages["encode"] = {
-            "progress": min(100, round(elapsed * 100 / duration, 1))
-            if duration
-            else None,
+            "progress": percent,
             "speed": state.speed_str,
             "eta": encoder._compute_eta_seconds(
                 elapsed, encoder._get_active_elapsed_seconds()
@@ -127,9 +132,12 @@ def overview():
             "codec": codec,
         }
         row = stages["encode"]
-        elapsed_num = ops._finite_float(elapsed)
-        duration_num = ops._finite_float(duration)
-        projected = (getattr(state, "total_size", 0) or 0) * 100 / (row["progress"] or 100)
+        total_size = ops._finite_float(getattr(state, "total_size", None))
+        projected_mb = (
+            round(total_size / 1048576 / fraction, 2)
+            if fraction is not None and fraction >= 0.02 and total_size and total_size > 0
+            else None
+        )
         row.update(
             stage="encode", progress_pct=row["progress"], fps=ops._finite_float(getattr(state, "fps", None)),
             bitrate=getattr(state, "bitrate", None), eta_seconds=row["eta"],
@@ -138,7 +146,7 @@ def overview():
             duration_seconds=round(duration_num, 1) if duration_num and duration_num > 0 else None,
             is_paused=bool(getattr(encoder, "_is_paused", False)),
             input_mb=round((getattr(encoder, "_input_bytes", 0) or 0) / 1048576, 2) or None,
-            est_output_mb=round(projected / 1048576, 2) if row["progress"] else None,
+            est_output_mb=projected_mb,
         )
         break
     active = stages["encode"]

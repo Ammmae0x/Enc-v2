@@ -251,18 +251,20 @@ def _get_latest_caption_preview_context() -> tuple[dict[str, str], str]:
     hist = getattr(_bot, "encode_history", None)
     records = hist.get("records") if isinstance(hist, dict) else None
     if isinstance(records, list) and records and isinstance(records[-1], dict):
+        from bot.utils.history_utils import _coerce_nonneg_float, _coerce_nonneg_int
+
         rec = records[-1]
         ctx = build_caption_context(
             filename=str(rec.get("name") or ""),
             output_filename=str(rec.get("name") or ""),
             out_profile={
-                "height": int(rec.get("height") or 0),
+                "height": _coerce_nonneg_int(rec.get("height")),
                 "vcodec": str(rec.get("codec") or ""),
-                "duration": float(rec.get("media_seconds") or 0.0),
+                "duration": _coerce_nonneg_float(rec.get("media_seconds")),
             },
-            input_bytes=int(rec.get("input_bytes") or 0),
-            output_bytes=int(rec.get("output_bytes") or 0),
-            encode_seconds=float(rec.get("encode_seconds") or 0.0),
+            input_bytes=_coerce_nonneg_int(rec.get("input_bytes")),
+            output_bytes=_coerce_nonneg_int(rec.get("output_bytes")),
+            encode_seconds=_coerce_nonneg_float(rec.get("encode_seconds")),
             preset=str(rec.get("preset") or ""),
             decisions=rec, remuxed=bool(rec.get("remuxed")),
         )

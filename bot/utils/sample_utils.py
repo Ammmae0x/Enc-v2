@@ -1446,12 +1446,15 @@ async def run_compression_estimator(
     on_status: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Run a low-RAM sequential 3x2s multi-profile projection for `/crftest est`."""
+    from bot.utils.media_profile import visual_track_duration
+
     await file_io(os.makedirs, work_dir, exist_ok=True)
     async with get_media_tool_semaphore():
         meta = await probe_media_details(src)
-        duration = float(meta.get("duration") or 0.0)
+        duration = visual_track_duration(meta)
         if duration <= 0:
             raise ValueError("Could not determine video duration for estimator.")
+        source_duration = meta.get("duration") or duration
 
         source_size = int(meta.get("size_bytes") or 0)
         if source_size <= 0 and await file_io(os.path.isfile, src):
@@ -1472,9 +1475,9 @@ async def run_compression_estimator(
         from bot.workers.encoders.encode import rewrite_hw_to_sw_command
 
         if duration >= 8.0:
-            slices = [(duration * 0.20, 2.0), (duration * 0.50, 2.0), (duration * 0.80, 2.0)]
+            slices = [(min(duration * position, duration - 2.0), 2.0) for position in (0.20, 0.50, 0.80)]
         else:
-            slice_d = max(0.5, min(2.0, duration / 2.0))
+            slice_d = min(duration, max(0.5, min(2.0, duration / 2.0)))
             slices = [(0.0, slice_d)]
         sampled_s = sum(d for _, d in slices)
         scale_factor = max(1.0, duration / max(0.5, sampled_s))
@@ -1561,7 +1564,7 @@ async def run_compression_estimator(
                 crf_info = _extract_numeric_crf(tmpl)
                 crf_val = float(crf_info[1]) if crf_info is not None else 28.0
 
-                audio_bytes = _estimate_audio_bytes(tmpl, duration, meta)
+                audio_bytes = _estimate_audio_bytes(tmpl, source_duration, meta)
                 slice_video_bytes = await asyncio.wait_for(
                     _run_probe_slices(
                         src,
@@ -1599,7 +1602,7 @@ async def run_compression_estimator(
             await file_io(shutil.rmtree, probe_dir, ignore_errors=True)
 
         return {
-            "source_duration": duration,
+            "source_duration": source_duration,
             "source_size": source_size,
             "slices": slices,
             "sample_duration": sampled_s,

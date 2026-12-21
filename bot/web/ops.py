@@ -242,7 +242,9 @@ def daily_series(
 ) -> list[dict[str, Any]]:
     """Build an ordered `days`-length daily compression series ending today."""
     tz = get_display_tz()
-    today = datetime.now(tz).date()
+    now = datetime.now(tz)
+    today = now.date()
+    end = now.timestamp()
     buckets: dict[str, dict[str, Any]] = {}
     for offset in range(days - 1, -1, -1):
         d_str = (today - timedelta(days=offset)).isoformat()
@@ -259,7 +261,7 @@ def daily_series(
         if not isinstance(rec, dict):
             continue
         ts = _finite_float(rec.get("timestamp"))
-        if not ts or ts <= 0:
+        if not ts or ts <= 0 or ts > end:
             continue
         try:
             d_str = datetime.fromtimestamp(ts, tz=tz).date().isoformat()
@@ -330,10 +332,15 @@ def today_summary(
     *,
     daily_history: Any = None,
 ) -> dict[str, Any]:
-    totals = daily_totals(records, daily_meta)
+    tz = get_display_tz()
+    end = datetime.now(tz).timestamp()
+    totals = daily_totals(records, daily_meta, timestamp=end)
     midnight = totals["midnight"]
-    today_key = datetime.fromtimestamp(midnight, tz=get_display_tz()).date().isoformat()
-    today_recs = [r for r in records if (_finite_float(r.get("timestamp")) or 0) >= midnight]
+    today_key = datetime.fromtimestamp(midnight, tz=tz).date().isoformat()
+    today_recs = [
+        r for r in records
+        if isinstance(r, dict) and midnight <= (_finite_float(r.get("timestamp")) or 0) <= end
+    ]
     in_b = _nonneg_int(totals.get("input_bytes"))
     out_b = _nonneg_int(totals.get("output_bytes"))
     meta_jobs = (

@@ -1,6 +1,7 @@
 from bot.utils.file_io import file_io
 import asyncio
 import os
+import stat
 
 try:
     from wzgram.types import InputMediaDocument, InputMediaPhoto
@@ -56,8 +57,14 @@ async def upload_screenshot_gallery(
     clean_title = (title or "Video Release").replace("`", "")
     first_caption = clamp_telegram_caption(f"📸 Screenshots — `{clean_title}`", 1024)
     media_group = []
-    for idx, (ts, img_path) in enumerate(sorted_items):
-        if not img_path or not await file_io(os.path.exists, img_path) or await file_io(os.path.getsize, img_path) == 0:
+    for _, img_path in sorted_items:
+        if not img_path:
+            continue
+        try:
+            info = await file_io(os.stat, img_path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
             continue
         # Caption only on the first valid item to present a single clean album caption
         caption = first_caption if not media_group else None

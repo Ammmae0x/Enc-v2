@@ -633,6 +633,13 @@ def _format_media_duration(seconds: float) -> str:
     return f"{mins:02d}:{s:02d}"
 
 
+def _raw_track_language(track: dict[str, Any]) -> Any:
+    language = track.get("language")
+    if not language and isinstance(track.get("tags"), dict):
+        language = track["tags"].get("language")
+    return language
+
+
 def _format_track_langs(tracks: Any) -> str:
     if not isinstance(tracks, list) or not tracks:
         return ""
@@ -641,7 +648,7 @@ def _format_track_langs(tracks: Any) -> str:
     for t in tracks:
         if not isinstance(t, dict):
             continue
-        lang = str(t.get("language") or "und").strip().lower() or "und"
+        lang = str(_raw_track_language(t) or "und").strip().lower() or "und"
         if lang not in seen:
             seen.append(lang)
         if lang != "und" and lang not in non_und:
@@ -689,10 +696,7 @@ def format_track_badges(media_profile: dict[str, Any] | None) -> str:
         for t in tracks:
             if not isinstance(t, dict):
                 continue
-            raw_lang = t.get("language")
-            if not raw_lang and isinstance(t.get("tags"), dict):
-                raw_lang = t["tags"].get("language")
-            norm = normalize_lang_code(raw_lang)
+            norm = normalize_lang_code(_raw_track_language(t))
             if not norm or norm in ("und", "none"):
                 continue
             lbl = _TRACK_BADGE_SHORT.get(norm, norm.upper())

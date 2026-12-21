@@ -193,14 +193,17 @@ async def run_subprocess_exec(
 
     t_out = asyncio.create_task(_read_stdout())
     t_err = asyncio.create_task(_read_stderr())
+    readers_and_exit = asyncio.gather(t_out, t_err, proc.wait())
     try:
-        await asyncio.wait_for(asyncio.gather(t_out, t_err, proc.wait()), timeout=timeout)
+        await asyncio.wait_for(readers_and_exit, timeout=timeout)
     except (TimeoutError, asyncio.CancelledError):
         _kill_proc_tree(proc)
         for task in (t_out, t_err):
             if not task.done():
                 task.cancel()
-        await asyncio.gather(t_out, t_err, proc.wait(), return_exceptions=True)
+        # Observe the original group as well as its tasks; the outer wait
+        # may have raised before consuming the group's cancellation result.
+        await asyncio.gather(readers_and_exit, t_out, t_err, proc.wait(), return_exceptions=True)
         raise
 
     return (

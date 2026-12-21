@@ -1106,11 +1106,11 @@ class Downloader:
             elif self.yt_height is not None:
                 if self.path:
                     await asyncio.to_thread(s_remove, self.path)
-            elif self.uri:
+            elif self.uri and self.uri_gid:
                 await sync_to_async(rm_leech_file, self.uri_gid)
             else:
                 if self.path:
-                    await sync_to_async(s_remove, self.path, f"{self.path}.temp")
+                    await sync_to_async(s_remove, self.path, f"{self.path}.temp", f"{self.path}.part")
         except Exception as _exc:
             log(_exc)
 

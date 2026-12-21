@@ -265,9 +265,16 @@ def create_app(token=""):
                     ):
                         raise web.HTTPForbidden()
                     # Custom headers require a successful CORS preflight from foreign origins.
-                    if (not public or request.path == "/login/request_code") and request.headers.get("X-Enc-Dashboard") != "1":
-                        if not (request.path == "/login/request_code" and origin_lower and origin_lower in _allowed_origins(request)):
-                            raise web.HTTPForbidden()
+                    if (
+                        (not public or request.path == "/login/request_code")
+                        and request.headers.get("X-Enc-Dashboard") != "1"
+                        and not (
+                            request.path == "/login/request_code"
+                            and origin_lower
+                            and origin_lower in _allowed_origins(request)
+                        )
+                    ):
+                        raise web.HTTPForbidden()
                 if handler is media.telegram:
                     task = asyncio.current_task()
                     state.media_requests[task] = ("" if bearer else sid, request.transport)

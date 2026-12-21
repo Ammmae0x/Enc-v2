@@ -41,5 +41,12 @@ async def request(method, url, *, timeout=10, **kwargs):
                 location = response.headers.get("Location")
                 if not location:
                     raise ValueError("Missing redirect target")
-                url = urljoin(url, location)
+                next_url = urljoin(url, location)
+                if method.upper() not in ("GET", "HEAD"):
+                    await resolve_and_validate_public_http_url(
+                        next_url, fail_closed_on_dns_error=True
+                    )
+                    yield response
+                    return
+                url = next_url
         raise ValueError("Too many redirects")

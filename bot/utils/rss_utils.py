@@ -9,16 +9,46 @@ from bot.workers.auto.schedule import addjob, scheduler
 from bot.workers.handlers.queue import enleech, enleech2
 
 from .bot_utils import (
+    acquire_pause_lease,
     check_cmds,
     get_html,
-    pause,
-    rm_pause,
+    release_pause_lease,
     sync_to_async,
     track_background_task,
 )
 from .db_utils import save2db2
 from .log_utils import log
 from .msg_utils import send_rss
+
+RSS_JOB_ID = "0"
+
+
+def pause_rss_job() -> None:
+    try:
+        if hasattr(scheduler, "pause_job"):
+            scheduler.pause_job(RSS_JOB_ID)
+    except Exception:
+        pass
+
+
+def remove_rss_job() -> None:
+    try:
+        if hasattr(scheduler, "remove_job"):
+            scheduler.remove_job(RSS_JOB_ID)
+    except Exception:
+        pass
+
+
+def resume_rss_job() -> None:
+    try:
+        if hasattr(scheduler, "get_job") and scheduler.get_job(RSS_JOB_ID) is not None:
+            scheduler.resume_job(RSS_JOB_ID)
+        else:
+            schedule_rss()
+        if not getattr(scheduler, "running", False) and hasattr(scheduler, "start"):
+            scheduler.start()
+    except Exception:
+        pass
 
 
 async def persist_rss_locked(title, entry, save):
@@ -48,36 +78,33 @@ async def rss_monitor():
     from bot.web.intake import APIError, resolve_and_validate_public_http_url, validate_public_http_url
 
     if not conf.RSS_CHAT or str(conf.RSS_CHAT).strip() == "0":
-        log(e="RSS_CHAT not added! Shutting down rss scheduler...")
-        scheduler.shutdown(wait=False)
+        log(e="RSS_CHAT not added! Removing RSS monitor job (keeping shared scheduler alive)...")
+        remove_rss_job()
         return
     async with rss_dict_lock:
         feed_items = copy.deepcopy(list(_bot.rss_dict.items()))
     if len(feed_items) == 0:
-        scheduler.pause()
+        pause_rss_job()
         return
-    pause(status="rss")
+    pause_tok = acquire_pause_lease(status="rss")
     all_paused = True
     try:
         for title, data in feed_items:
             try:
                 if data.get("paused"):
                     continue
+                all_paused = False
                 feed_url = validate_public_http_url(data.get("link"))
                 html = await get_html(feed_url)
                 if not html:
-                    all_paused = False
                     continue
                 rss_d = await sync_to_async(feedparse, html)
                 if not rss_d or not getattr(rss_d, "entries", None):
-                    all_paused = False
                     continue
                 try:
                     last_link = rss_d.entries[0]["links"][1]["href"]
                 except (IndexError, KeyError, TypeError):
                     last_link = rss_d.entries[0].get("link")
-                finally:
-                    all_paused = False
                 last_title = rss_d.entries[0].get("title", "")
 
                 async def _persist_rss_cursor(cur_link, cur_title):
@@ -168,10 +195,10 @@ async def rss_monitor():
                 log(e=f"{e} - Feed Name: {title} - Feed Link: {data['link']}")
                 continue
     finally:
-        await rm_pause("rss")
+        await release_pause_lease(pause_tok)
     if all_paused:
-        scheduler.pause()
-        log(e="No active rss feed\nRss Monitor has been paused!")
+        pause_rss_job()
+        log(e="No active rss feed\nRss Monitor job has been paused!")
     elif not _bot.rss_ran_once:
         _bot.rss_ran_once = True
 

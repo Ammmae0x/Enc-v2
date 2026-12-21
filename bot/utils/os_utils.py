@@ -40,13 +40,24 @@ from .log_utils import log, logger
 
 async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
     """Run shell or exec command with concurrent pipe reading, bounded memory, and cancellation cleanup."""
+    import signal
+
+    popen_kw = {"start_new_session": True} if os.name != "nt" else {}
     if isinstance(cmd, (list, tuple)):
         process = await asyncio.create_subprocess_exec(
-            *[str(a) for a in cmd], stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            *[str(a) for a in cmd],
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **popen_kw,
         )
     else:
         process = await asyncio.create_subprocess_shell(
-            cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            cmd,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **popen_kw,
         )
     stdout_chunks = []
     stdout_total = 0
@@ -93,9 +104,27 @@ async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
                 t.cancel()
         if process.returncode is None:
             try:
-                process.kill()
+                pid = getattr(process, "pid", None)
+                if (
+                    os.name != "nt"
+                    and isinstance(pid, int)
+                    and not isinstance(pid, bool)
+                    and pid > 1
+                    and hasattr(os, "getpgid")
+                    and hasattr(os, "killpg")
+                ):
+                    pgid = os.getpgid(pid)
+                    if pgid > 1 and pgid != os.getpgrp():
+                        os.killpg(pgid, signal.SIGKILL)
+                    else:
+                        process.kill()
+                else:
+                    process.kill()
             except Exception:
-                pass
+                try:
+                    process.kill()
+                except Exception:
+                    pass
         for t in (stdout_task, stderr_task):
             try:
                 await t
@@ -621,7 +650,9 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
                     if entry.name.startswith(("pytest-", "bot_state.sqlite3")) or entry.name == "backups":
                         continue
                     is_dir = entry.is_dir(follow_symlinks=False)
-                    if is_dir and not entry.name.startswith(("tgsplit_", "sub_stage_")):
+                    if is_dir and not entry.name.startswith(
+                        ("tgsplit_", "sub_stage_", "gal_", "sample_", "sheet_", "fpool_", "hs_job_", "cmp_", "owner_backup_")
+                    ):
                         continue
                     if _owned(entry.path, protected):
                         continue
@@ -723,10 +754,7 @@ def clean_inactive_workspace_dirs(
                             or _owned(entry.path, protected)
                         ):
                             continue
-                        if min_age and (
-                            entry.is_dir(follow_symlinks=False)
-                            or entry.stat(follow_symlinks=False).st_mtime > cutoff
-                        ):
+                        if min_age and entry.stat(follow_symlinks=False).st_mtime > cutoff:
                             continue
                     except OSError:
                         continue

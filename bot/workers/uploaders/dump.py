@@ -2,6 +2,7 @@ from bot.utils.file_io import file_io
 import asyncio
 import os
 import shutil
+import uuid
 from os.path import split as path_split
 
 from bot import LOGS, Path, pyro, pyro_errors
@@ -18,7 +19,7 @@ h_sticker = "CAACAgEAAxkBAAI0aWKx36P2GY9Fq6xvN0SBU1V2xZYIAAKXAgACJ_hhR9HcWzoditT
 
 async def dumpdl(dl, name, thum, user, message):
     await file_io(os.makedirs, "dump", exist_ok=True)
-    dmp = safe_join_under("dump", (path_split(dl))[1])
+    dmp = safe_join_under("dump", f"{uuid.uuid4().hex[:8]}_{path_split(dl)[1]}")
     dump_header_msg = None
     dump_ = conf.DUMP_CHANNEL or None
     sticker = conf.FSTICKER or h_sticker

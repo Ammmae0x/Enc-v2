@@ -2889,10 +2889,11 @@ class TelegramGate:
 
         now = time.monotonic()
         async with self._pacer_lock:
-            # Check for adaptive backoff recovery after quiet period
+            # Check for adaptive backoff recovery after quiet period (at most once per quiet window)
             if self._flood_count > 0 and (now - self._last_flood_time > self._recovery_quiet_period):
                 old_interval = self._current_interval
                 self._current_interval = max(self._baseline_interval, self._current_interval * 0.7)
+                self._last_flood_time = now
                 if self._current_interval <= self._baseline_interval * 1.05:
                     self._current_interval = self._baseline_interval
                     self._flood_count = 0

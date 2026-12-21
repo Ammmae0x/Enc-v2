@@ -21,11 +21,11 @@ _HTML_TOKEN_RE = re.compile(
 _VOID_HTML_TAGS = frozenset({"br", "hr", "img", "wbr"})
 
 
-def html_escape(value: Any) -> str:
+def html_escape(value: Any, *, quote: bool = False) -> str:
     """Escape dynamic text safely for Telegram HTML parse_mode."""
     if value is None:
         return ""
-    return html.escape(str(value), quote=False)
+    return html.escape(str(value), quote=quote)
 
 
 def expandable_quote(

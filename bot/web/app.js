@@ -75,16 +75,18 @@
   return h > 0 ? `${p(h)}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
  };
  const fmtTime = (v) => {
-  if (!v) return "—";
-  const d = typeof v === "number" ? new Date(v * 1000) : new Date(v);
+  if (v == null || v === "") return "—";
+  const num = typeof v === "number" ? v : (typeof v === "string" && /^\d+(?:\.\d+)?$/.test(v.trim()) ? Number(v.trim()) : NaN);
+  const d = Number.isFinite(num) ? new Date(num * 1000) : new Date(v);
   return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
  };
  const fmtNum = (v, suf = "", dig = 2) => (v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(dig) + suf);
  const titleCase = (s) => String(s || "").replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
  const tone = (pct) => (pct >= 88 ? "tone-crit" : pct >= 75 ? "tone-warn" : "tone-ok");
+ const safePct = (pct) => { const n = Number(pct); return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0; };
  // Pure SVG Charts & Gauges
  const svgGauge = (pct) => {
-  const val = Math.max(0, Math.min(100, Number(pct || 0))), r = 24, c = 2 * Math.PI * r;
+  const val = safePct(pct), r = 24, c = 2 * Math.PI * r;
   const s = svg("svg", { viewBox: "0 0 64 64", class: "gauge-svg", role: "img", "aria-label": `${val.toFixed(1)}%` });
   s.append(
    svg("circle", { cx: 32, cy: 32, r, class: "gauge-track" }),
@@ -97,11 +99,13 @@
  };
  const svgSpark = (vals, cur) => {
   const s = svg("svg", { viewBox: "0 0 200 34", preserveAspectRatio: "none", class: "spark-svg", "aria-hidden": "true" });
-  const pts = vals.length >= 2 ? vals : [cur || 0, cur || 0];
+  const cleanCur = Number.isFinite(Number(cur)) ? Number(cur) : 0;
+  const cleanVals = (Array.isArray(vals) ? vals : []).map(Number).filter(Number.isFinite);
+  const pts = cleanVals.length >= 2 ? cleanVals : [cleanCur, cleanCur];
   const maxV = Math.max(100, ...pts), minV = Math.min(0, ...pts), span = Math.max(1, maxV - minV);
   const step = 200 / Math.max(1, pts.length - 1);
   const coords = pts.map((v, i) => `${(i * step).toFixed(1)},${(31 - ((v - minV) / span) * 27).toFixed(1)}`);
-  const tn = tone(cur || 0);
+  const tn = tone(cleanCur);
   s.append(
    svg("polygon", { class: "spark-area " + tn, points: `0,33 ${coords.join(" ")} 200,33` }),
    svg("polyline", { class: "spark-line " + tn, points: coords.join(" ") })
@@ -109,7 +113,7 @@
   return s;
  };
  const svgBar = (pct, active) => {
-  const w = Math.max(0, Math.min(100, Number(pct || 0)));
+  const w = safePct(pct);
   const s = svg("svg", { viewBox: "0 0 100 9", preserveAspectRatio: "none", class: "stage-pbar", role: "progressbar", "aria-valuenow": w, "aria-valuemin": 0, "aria-valuemax": 100 });
   s.append(
    svg("rect", { x: 0, y: 0, width: 100, height: 9, rx: 4.5, class: "pbar-bg" }),
@@ -122,12 +126,13 @@
   const rows = Array.isArray(daily) && daily.length ? daily : [];
   if (!rows.length) { wrap.append(el("div", "empty-state", "No daily compression data yet.")); return wrap; }
   const W = 560, H = 168, top = 20, bot = 138, plotH = bot - top;
-  const maxGB = Math.max(0.1, ...rows.map((d) => Math.max(0, Number(d.saved_gb || 0))));
+  const maxGB = Math.max(0.1, ...rows.map((d) => { const n = Number(d && d.saved_gb); return Number.isFinite(n) ? Math.max(0, n) : 0; }));
   const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart-svg", role: "img", "aria-label": "14-day daily savings in GB" });
   for (let g = 0; g <= 3; g++) s.append(svg("line", { x1: 8, y1: (top + (plotH * g) / 3).toFixed(1), x2: W - 8, y2: (top + (plotH * g) / 3).toFixed(1), class: "chart-grid" }));
   const slotW = (W - 20) / rows.length, barW = Math.max(10, slotW - 10);
   rows.forEach((d, i) => {
-   const gb = Math.max(0, Number(d.saved_gb || 0));
+   const rawGb = Number(d && d.saved_gb);
+   const gb = Number.isFinite(rawGb) ? Math.max(0, rawGb) : 0;
    const bh = gb > 0 ? Math.max(4, (gb / maxGB) * plotH) : 3;
    const x = 10 + i * slotW + (slotW - barW) / 2, y = bot - bh;
    const rect = svg("rect", { x: x.toFixed(1), y: y.toFixed(1), width: barW.toFixed(1), height: bh.toFixed(1), rx: 4, class: gb > 0 ? "chart-bar" : "chart-bar empty" });
@@ -283,7 +288,7 @@
   { id: "maintenance", label: "Maintenance & Backups", keys: ["prefetch_max_ram_pct", "auto_backup_enabled", "auto_backup_interval_hours", "orphan_cleanup_interval_hours"] },
  ];
  const S = {
-  view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, ramRing: [],
+  view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
   es: null, sseLive: false, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
   qSearch: "", qAddOpen: false, qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, opsSearch: "",
   hist: { page: 1, q: "", preset: "", codec: "", category: "", sort: "newest" },
@@ -424,11 +429,14 @@
   });
  }
  async function compareFrames(saved = false) {
+  const ac = new AbortController();
   const dialog = studio("Before vs. After"), status = el("p", "kpi-meta", "Extracting midpoint frames…");
   dialog.classList.add("compare-dialog");
+  dialog.addEventListener("close", () => ac.abort(), { once: true });
   dialog.append(status);
   try {
-   const pair = await req("/api/encode/compare" + (saved ? "?saved=1" : ""));
+   const pair = await req("/api/encode/compare" + (saved ? "?saved=1" : ""), undefined, ac.signal);
+   if (ac.signal.aborted) return;
    const modes = el("div", "split-modes");
    modes.setAttribute("role", "group");
    modes.setAttribute("aria-label", "Comparison view mode");
@@ -445,8 +453,8 @@
     const h = before.naturalHeight || after.naturalHeight;
     if (w > 0 && h > 0) stage.style.aspectRatio = `${w} / ${h}`;
    };
-   before.addEventListener("load", syncAspect);
-   after.addEventListener("load", syncAspect);
+   before.addEventListener("load", syncAspect, { signal: ac.signal });
+   after.addEventListener("load", syncAspect, { signal: ac.signal });
    if (before.complete || after.complete) syncAspect();
 
    const divider = el("div", "split-divider");
@@ -490,6 +498,7 @@
    let splitPct = 50;
    let flipSide = "encoded";
    let dragging = false;
+   let dragPointer = null;
    let flipDownAt = 0;
    let flipPrev = "encoded";
    let flipPointer = null;
@@ -517,6 +526,7 @@
     mode = next;
     for (const [k, b] of Object.entries(modeBtns)) b.setAttribute("aria-pressed", String(k === mode));
     dragging = false;
+    dragPointer = null;
     flipPointer = null;
     stage.classList.remove("is-dragging");
     stage.classList.toggle("is-flip", mode === "flip");
@@ -543,7 +553,7 @@
     mb.type = "button";
     mb.dataset.mode = id;
     mb.setAttribute("aria-pressed", String(id === mode));
-    mb.addEventListener("click", () => setMode(id));
+    mb.addEventListener("click", () => setMode(id), { signal: ac.signal });
     modeBtns[id] = mb;
     modes.append(mb);
    }
@@ -570,46 +580,55 @@
    stage.addEventListener("pointerdown", (e) => {
     if (e.button != null && e.pointerType === "mouse" && e.button !== 0) return;
     if (mode === "slider") {
+     if (dragging) return;
      dragging = true;
+     dragPointer = e.pointerId;
      stage.classList.add("is-dragging");
      try { stage.setPointerCapture?.(e.pointerId); } catch (_) {}
      updateFromClientX(e.clientX);
     } else if (mode === "flip") {
      startFlipPress(stage, e);
     }
-   });
+   }, { signal: ac.signal });
    stage.addEventListener("pointermove", (e) => {
-    if (mode === "slider" && dragging) updateFromClientX(e.clientX);
-   });
+    if (mode === "slider" && dragging && e.pointerId === dragPointer) updateFromClientX(e.clientX);
+   }, { signal: ac.signal });
    const stopStagePointer = (e, cancelled) => {
-    if (mode === "slider" && dragging) {
-     dragging = false;
-     stage.classList.remove("is-dragging");
-     try { stage.releasePointerCapture?.(e.pointerId); } catch (_) {}
+    if (mode === "slider") {
+     if (dragging && e.pointerId === dragPointer) {
+      dragging = false;
+      dragPointer = null;
+      stage.classList.remove("is-dragging");
+      try { stage.releasePointerCapture?.(e.pointerId); } catch (_) {}
+     }
     } else if (mode === "flip") {
      endFlipPress(stage, e, cancelled);
     }
    };
-   stage.addEventListener("pointerup", (e) => stopStagePointer(e, false));
-   stage.addEventListener("pointercancel", (e) => stopStagePointer(e, true));
+   stage.addEventListener("pointerup", (e) => stopStagePointer(e, false), { signal: ac.signal });
+   stage.addEventListener("pointercancel", (e) => stopStagePointer(e, true), { signal: ac.signal });
 
    flipBtn.addEventListener("pointerdown", (e) => {
     if (e.button != null && e.pointerType === "mouse" && e.button !== 0) return;
     startFlipPress(flipBtn, e);
-   });
-   flipBtn.addEventListener("pointerup", (e) => endFlipPress(flipBtn, e, false));
-   flipBtn.addEventListener("pointercancel", (e) => endFlipPress(flipBtn, e, true));
+   }, { signal: ac.signal });
+   flipBtn.addEventListener("pointerup", (e) => endFlipPress(flipBtn, e, false), { signal: ac.signal });
+   flipBtn.addEventListener("pointercancel", (e) => endFlipPress(flipBtn, e, true), { signal: ac.signal });
    for (const target of [stage, flipBtn]) {
-    target.addEventListener("lostpointercapture", (e) => endFlipPress(target, e, true));
+    target.addEventListener("lostpointercapture", (e) => {
+     if (target === stage && mode === "slider") stopStagePointer(e, true);
+     else endFlipPress(target, e, true);
+    }, { signal: ac.signal });
    }
    flipBtn.addEventListener("click", (e) => {
     if (e.detail === 0) applyFlip(flipSide === "original" ? "encoded" : "original");
-   });
+   }, { signal: ac.signal });
 
-   range.addEventListener("input", () => setSplit(Number(range.value)));
+   range.addEventListener("input", () => setSplit(Number(range.value)), { signal: ac.signal });
    setMode("slider");
    status.replaceWith(modes, stage, range, flipBtn, stacked, hint);
-  } catch (_) {
+  } catch (e) {
+   if (ac.signal.aborted || (e && e.name === "AbortError")) return;
    status.textContent = saved ? "No comparison is saved yet." : "Comparison requires both files. Try again during upload.";
    if (!saved) dialog.append(btn("Last saved comparison", () => { dialog.close(); return compareFrames(true); }));
   }
@@ -1655,8 +1674,9 @@
   }
   $("view-root").replaceChildren(...nodes);
  }
- async function exportHistoryCsv(fallbackCount = 0) {
-  const res = await fetch("/api/history/export?" + historyQueryParams(false).toString(), {
+ async function exportHistoryCsv(fallbackCount = 0, frozenQs = null) {
+  const qs = frozenQs != null ? frozenQs : historyQueryParams(false).toString();
+  const res = await fetch("/api/history/export?" + qs, {
    credentials: "same-origin",
   });
   if (res.status === 401) { location.replace("/login"); return; }
@@ -1666,15 +1686,17 @@
   const url = URL.createObjectURL(await res.blob()), a = document.createElement("a");
   a.href = url; a.download = fname; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  const rawCount = res.headers.get("X-Export-Count");
-  const parsedCount = rawCount != null && rawCount !== "" ? Number(rawCount) : NaN;
+  const rawHeader = res.headers.get("X-Export-Count");
+  const rawCount = rawHeader != null ? rawHeader.trim() : "";
+  const parsedCount = rawCount !== "" ? Number(rawCount) : NaN;
   const count = Number.isFinite(parsedCount) && parsedCount >= 0 ? parsedCount : fallbackCount;
   toast(`Exported ${count} row(s) to CSV`, "ok");
  }
  function renderHistory(d) {
   const sum = d.summary || {}, fac = d.facets || {}, items = d.items || [], life = d.lifetime || {};
   const totalCount = d.total ?? items.length;
-  const expBtn = btn("Export CSV", () => exportHistoryCsv(totalCount), "btn sm");
+  const frozenQs = historyQueryParams(false).toString();
+  const expBtn = btn("Export CSV", () => exportHistoryCsv(totalCount, frozenQs), "btn sm");
   expBtn.disabled = !totalCount;
   $("view-actions").replaceChildren(expBtn);
   const kpi = el("section", "kpi-grid");
@@ -2012,7 +2034,7 @@
    es.addEventListener("open", () => {
     S.sseLive = true;
     S.sseErrs = 0;
-    S.backoffMs = S.pollMs || 5000;
+    S.sseBackoffMs = S.pollMs || 5000;
     if (S.view === "overview" || S.view === "live") { clearTimeout(S.timer); S.timer = null; }
    });
    es.addEventListener("overview", (ev) => {
@@ -2042,8 +2064,8 @@
     if (S.sseErrs >= 2) req("/api/overview").catch(() => {});
     schedulePoll(true);
     if (!document.hidden && S.pollMs) {
-     S.backoffMs = Math.min(Math.max(S.backoffMs * 2, 5000), 60000);
-     S.sseRetryTimer = setTimeout(connectSSE, S.backoffMs);
+     S.sseBackoffMs = Math.min(Math.max(S.sseBackoffMs * 2, 5000), 60000);
+     S.sseRetryTimer = setTimeout(connectSSE, S.sseBackoffMs);
     }
    });
   } catch (_) {
@@ -2060,21 +2082,30 @@
  }
  async function refresh() {
   clearTimeout(S.timer); S.timer = null;
+  if (S.refreshCtrl) { try { S.refreshCtrl.abort(); } catch (_) {} }
+  const ctrl = new AbortController();
+  S.refreshCtrl = ctrl;
   const id = ++S.seq, view = S.view;
   if (view !== "ops") S.opsLogDraw = null;
   if (view !== "live" && LIVE.mounted) teardownLive();
   try {
-   const [data, ov] = await Promise.all([req(endpoint()), view === "overview" || view === "live" ? Promise.resolve(null) : req("/api/overview").catch(() => null)]);
-   if (view === "history") data.analytics = await req("/api/analytics");
-   if (view === "ops") data.webhooks = await req("/api/webhooks");
-   if (S.seq !== id) return;
+   const [data, ov] = await Promise.all([
+    req(endpoint(), undefined, ctrl.signal),
+    view === "overview" || view === "live" ? Promise.resolve(null) : req("/api/overview", undefined, ctrl.signal).catch(() => null),
+   ]);
+   if (S.seq !== id || ctrl.signal.aborted) return;
+   if (view === "history") data.analytics = await req("/api/analytics", undefined, ctrl.signal);
+   if (view === "ops") data.webhooks = await req("/api/webhooks", undefined, ctrl.signal);
+   if (S.seq !== id || ctrl.signal.aborted) return;
    if (ov) updateChrome(ov);
    (RENDERERS[view] || renderOverview)(data);
    S.backoffMs = S.pollMs || 5000;
   } catch (e) {
-   if (S.seq !== id) return;
+   if (S.seq !== id || ctrl.signal.aborted || (e && e.name === "AbortError")) return;
    if (e.message !== "Session expired") { updateChrome(null, true); toast(e.message || "Network error", "err"); }
    S.backoffMs = Math.min(Math.max(S.backoffMs * 2, 5000), 60000);
+  } finally {
+   if (S.refreshCtrl === ctrl) S.refreshCtrl = null;
   }
   schedulePoll();
  }

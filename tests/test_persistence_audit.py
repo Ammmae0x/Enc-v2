@@ -102,6 +102,7 @@ async def test_manager_rollback(monkeypatch, jobs, failure, action):
         batches=deleting,
     )
     monkeypatch.setattr(queue_utils, "safe_callback_answer", AsyncMock())
+    monkeypatch.setattr("bot.utils.preset_utils.load_presets", lambda: {"new": {"cmd": "-c copy"}})
     token = queue_utils.register_qm_key(QID)
     query = NS(sender_id=OWNER, chat_id=1, message_id=5, data=f"qm_{action}_{token}_1_new".encode())
     await attempt(queue_utils.handle_queue_manage_callback(None, query), failure)

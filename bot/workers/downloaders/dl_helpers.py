@@ -479,7 +479,7 @@ def get_download_heartbeat(target_qid=None, stage_path: str | None = None) -> in
 
 
 async def _prefetch_progress_cb(current, total, target_qid=None, stage_path=None):
-    transfer("download", _cache_dl_path, current, total)
+    transfer("download", stage_path or _cache_dl_path, current, total)
     record_download_heartbeat(target_qid=target_qid, stage_path=stage_path)
 
 

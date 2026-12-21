@@ -966,7 +966,8 @@ async def retry_notice(item, notices=()):
 async def retry_job(user, chat, mid, data):
     import copy
 
-    from bot import config_lock, queue_lock
+    from bot import batch_lock, config_lock, queue_lock
+    from bot.utils.batch_utils import retry_needs_batch_selection
     from bot.utils.db_utils import save2db
     from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version, get_protected_qids
     from bot.workers.handlers.queue import (
@@ -978,7 +979,7 @@ async def retry_job(user, chat, mid, data):
         return "Owner only."
     _, action, token = (data.split("_", 2) + ["", ""])[:3]
     stale = "Expired or stale retry."
-    async with queue_lock, config_lock:
+    async with queue_lock, batch_lock, config_lock:
         saved = _retry_tokens.get(token)
         if not saved or saved[0] <= time.monotonic() or not mid or not chat or saved[1:3] != (chat, mid):
             return stale
@@ -990,6 +991,8 @@ async def retry_job(user, chat, mid, data):
             or _bot.shutting_down or not any(i is item for i in _bot.failed_jobs)
         ):
             return stale
+        if retry_needs_batch_selection(qid, entry):
+            return "Batch file selection is missing. Re-add the torrent and select its files."
         from bot.utils.web_subs import retry_metadata
         meta = await asyncio.to_thread(retry_metadata, copy.deepcopy(item.get("queue_meta") or {}))
         for key in ("retry", "skip", "retry_crf", "target_size", "target_size_bytes"):

@@ -124,14 +124,14 @@ async def test_run_ladder_job_single_download_and_checkpoint_resume(tmp_path):
         delivered.append((rung_h, rung_cap))
         return True
 
-    def checkpoint_fn(done_list, _idx):
+    def checkpoint_fn(done_list, _idx, rung_bytes):
         journal_utils.record_checkpoint(
             qid,
             "DOWNLOADED",
             pass_index=0,
             dl_path=str(dl),
             source_name="source.mkv",
-            extra={"ladder_completed": list(done_list)},
+            extra={"ladder_completed": list(done_list), "ladder_rung_bytes": rung_bytes},
             path=journal_path,
         )
 
@@ -160,6 +160,7 @@ async def test_run_ladder_job_single_download_and_checkpoint_resume(tmp_path):
     )
     assert ckpt is not None
     assert ckpt["ladder_completed"] == [1080]
+    assert ckpt["ladder_rung_bytes"] == {"1080": 1024}
 
     resumed_rungs: list[int] = []
 
@@ -179,8 +180,10 @@ async def test_run_ladder_job_single_download_and_checkpoint_resume(tmp_path):
         deliver_fn=deliver_fn,
         checkpoint_fn=checkpoint_fn,
         completed_rungs=ckpt["ladder_completed"],
+        completed_rung_bytes=ckpt["ladder_rung_bytes"],
     )
     assert second["status"] == "ok"
+    assert second["total_output_bytes"] == 3072
     assert second["all_done"] is True
     assert resumed_rungs == [720, 480]
     assert second["completed_rungs"] == [480, 720, 1080]

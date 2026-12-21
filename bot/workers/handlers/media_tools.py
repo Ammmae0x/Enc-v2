@@ -787,14 +787,15 @@ class QueueRetryError(RuntimeError):
 async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, int, int]:
     """Re-insert retryable failed job snapshots back into `_bot.queue` and save DB."""
     from bot.utils.queue_utils import QUEUE_SAVE_ERROR, QueueSnapshot, bump_queue_version
-    from bot import config_lock
+    from bot import batch_lock, config_lock
+    from bot.utils.batch_utils import retry_needs_batch_selection
     from bot.workers.handlers.queue import sync_active_queue_uids
 
     requeued = 0
     already = 0
     unretryable = 0
 
-    async with queue_lock, config_lock:
+    async with queue_lock, batch_lock, config_lock:
         queue = get_queue()
         failed_list = getattr(_bot, "failed_jobs", None)
         if not isinstance(failed_list, list) or not failed_list:
@@ -813,6 +814,8 @@ async def _requeue_failed_jobs(*, only_transient: bool = False) -> tuple[int, in
             if qid is not None and isinstance(entry, (list, tuple)) and len(entry) >= 3:
                 if qid in queue:
                     already += 1
+                elif retry_needs_batch_selection(qid, entry):
+                    unretryable += 1
                 else:
                     qmeta = item.get("queue_meta")
                     pri_val = 1
@@ -882,6 +885,8 @@ def _clear_failed_locked(only_permanent):
 
 def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
     """Format recorded failed jobs in HTML with category tags and smart Retry/Clear actions."""
+    from bot.utils.batch_utils import retry_needs_batch_selection
+
     jobs = list(getattr(_bot, "failed_jobs", []) or [])
     total = len(jobs)
     retryable_all = 0
@@ -893,6 +898,7 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
             item.get("queue_id") is not None
             and isinstance(item.get("job_entry"), (list, tuple))
             and len(item.get("job_entry")) >= 3
+            and not retry_needs_batch_selection(item["queue_id"], item["job_entry"])
         )
         if is_ret:
             retryable_all += 1
@@ -919,7 +925,13 @@ def _build_failed_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
             cat, is_trans = _failed_item_category(item)
             cat_icon = _FAIL_CAT_ICONS.get(cat, "⚠️")
             raw_ts = _format_failed_ts(item.get("timestamp"))
-            retry_tag = "🔁 Retryable" if isinstance(item.get("job_entry"), (list, tuple)) else "⚠️ No snapshot"
+            entry = item.get("job_entry")
+            if retry_needs_batch_selection(item.get("queue_id"), entry):
+                retry_tag = "⚠️ Re-add torrent to select files"
+            elif isinstance(entry, (list, tuple)) and len(entry) >= 3:
+                retry_tag = "🔁 Retryable"
+            else:
+                retry_tag = "⚠️ No snapshot"
             raw_reason = str(item.get("reason") or "Unknown error").strip() or "Unknown error"
             if len(raw_reason) > 160:
                 raw_reason = raw_reason[:159] + "…"
@@ -1031,7 +1043,7 @@ async def failed_cmd(event, args, client):
         scope_lbl = "transient " if only_trans else ""
         note = (
             f"🔁 Re-queued <code>{requeued}</code> {scope_lbl}job(s)"
-            f" (already queued: <code>{already}</code>, no snapshot: <code>{unretryable}</code>)."
+            f" (already queued: <code>{already}</code>, not retryable: <code>{unretryable}</code>)."
         )
 
     text, buttons = _build_failed_view(note=note)
@@ -1065,7 +1077,7 @@ async def failed_callback(client, query):
         scope_lbl = "transient " if only_trans else ""
         note = (
             f"🔁 Re-queued <code>{requeued}</code> {scope_lbl}job(s)"
-            f" (already queued: <code>{already}</code>, no snapshot: <code>{unretryable}</code>)."
+            f" (already queued: <code>{already}</code>, not retryable: <code>{unretryable}</code>)."
         )
         await safe_callback_answer(query, f"Re-queued {requeued} {scope_lbl}job(s).")
     elif data in ("fail_clr", "fail_clr_perm"):

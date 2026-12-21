@@ -214,7 +214,7 @@ def compute_compare_timestamps(
     target_clip = max(0.5, float(clip_seconds or DEFAULT_CLIP_SECONDS))
 
     if dur <= target_clip * 1.25:
-        return [(0.0, max(0.5, min(dur, target_clip)), 50)]
+        return [(0.0, min(dur, target_clip), 50)]
 
     eff_clip = min(target_clip, max(1.0, dur / (len(fractions) + 0.5)))
     max_start = max(0.0, dur - eff_clip)
@@ -840,10 +840,15 @@ async def run_quality_comparison(
                     mid_ts = start_s + (dur_s * 0.5)
                     src_png = os.path.join(clips_dir, f"src_{idx}.png")
                     enc_png = os.path.join(clips_dir, f"enc_{idx}.png")
-                    ok_s = await _extract_single_frame_png(src_path, mid_ts, src_png, vf=src_frame_vf)
-                    ok_e = await _extract_single_frame_png(enc_path, mid_ts, enc_png)
-                    if ok_s and ok_e:
-                        frame_pairs.append((mid_ts, pct, src_png, enc_png))
+                    # A very short clip may have only a frame at its start.
+                    # If the midpoint misses it, retry both videos at the same start time.
+                    frame_times = (mid_ts, start_s) if dur_s < 0.5 else (mid_ts,)
+                    for frame_ts in frame_times:
+                        ok_s = await _extract_single_frame_png(src_path, frame_ts, src_png, vf=src_frame_vf)
+                        ok_e = await _extract_single_frame_png(enc_path, frame_ts, enc_png)
+                        if ok_s and ok_e:
+                            frame_pairs.append((frame_ts, pct, src_png, enc_png))
+                            break
 
             if len(frame_pairs) < 2 and len(windows) >= 3:
                 fb_start, fb_dur, fb_pct = windows[1]

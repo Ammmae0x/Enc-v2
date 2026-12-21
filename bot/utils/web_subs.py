@@ -58,8 +58,13 @@ def inject(cmd, meta, profile=None):
     path = checked(meta["web_subtitle"])
     if meta["subtitle_mode"] == "hardsub":
         indices = [st["index"] for st in (profile or {}).get("subtitle_streams", []) if "index" in st]
+        video_indices = [
+            stream["index"] for stream in (profile or {}).get("video_streams", [])
+            if isinstance(stream, dict) and type(stream.get("index")) is int
+        ] or None
         updated, note = inject_hardsub_into_ffmpeg_cmd(
-            cmd, sub_path=path, subtitle_stream_indices=indices
+            cmd, sub_path=path, subtitle_stream_indices=indices,
+            video_stream_indices=video_indices,
         )
         if not note:
             raise ValueError("Cannot burn subtitles with this preset")

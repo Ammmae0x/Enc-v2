@@ -667,7 +667,9 @@ def inject_hardsub_into_ffmpeg_cmd(
         from bot.utils.video_filters import inject_vf_filter
 
         flt = build_text_sub_filter(str(sub_path), fonts_dir=fonts_dir)
-        rewritten = inject_vf_filter(tokens, flt, before_scale=False)
+        rewritten = inject_vf_filter(
+            tokens, flt, before_scale=False, video_stream_indices=video_stream_indices
+        )
         rewritten = strip_subtitle_maps_and_codecs(
             list(rewritten),
             subtitle_stream_indices=subtitle_stream_indices,

@@ -310,6 +310,17 @@ async def probe_media_details(src: str, timeout: float = 30.0) -> dict[str, Any]
     }
 
 
+def _visual_sampling_interval(meta: dict[str, Any]) -> tuple[float, float]:
+    from bot.utils.media_profile import visual_track_duration, visual_track_start_offset
+
+    start = visual_track_start_offset(meta)
+    duration = visual_track_duration(meta)
+    full_duration = _parse_positive_float(meta.get("duration"))
+    if start and full_duration:
+        duration = min(duration, full_duration - start)
+    return start, duration
+
+
 def _strip_audio_for_estimate(src_streams: list[dict[str, Any]]) -> float:
     """Estimate total audio bitrate (bps) from source audio streams for full-size projection."""
     total_audio_bps = 0.0
@@ -803,13 +814,11 @@ async def generate_sample_montage(
     await file_io(os.makedirs, work_dir, exist_ok=True)
     async with get_media_tool_semaphore():
         meta = prefetched_meta if prefetched_meta is not None else await probe_media_details(src)
-        from bot.utils.media_profile import visual_track_duration
-
-        duration = visual_track_duration(meta)
+        video_start, duration = _visual_sampling_interval(meta)
         if duration <= 0:
             raise ValueError("Could not determine video duration for sample generation.")
 
-        segments = compute_sample_segments(duration, opts)
+        segments = [(video_start + seek, length) for seek, length in compute_sample_segments(duration, opts)]
         if not segments:
             raise ValueError("No valid timestamps could be calculated for this video.")
 
@@ -1206,12 +1215,10 @@ async def run_crftest(
     on_status: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Run multi-point sample CRF test and project full-file sizes."""
-    from bot.utils.media_profile import visual_track_duration
-
     await file_io(os.makedirs, work_dir, exist_ok=True)
     async with get_media_tool_semaphore():
         meta = await probe_media_details(src)
-        duration = visual_track_duration(meta)
+        video_start, duration = _visual_sampling_interval(meta)
         if duration <= 0:
             raise ValueError("Could not determine video duration for CRF test.")
         source_duration = meta["duration"] or duration
@@ -1261,7 +1268,7 @@ async def run_crftest(
             stamp=False,
             resolution=0,
         )
-        segments = compute_sample_segments(duration, sample_opts)
+        segments = [(video_start + seek, length) for seek, length in compute_sample_segments(duration, sample_opts)]
         if not segments:
             raise ValueError("Unable to compute test sample segments.")
 
@@ -1447,16 +1454,11 @@ async def run_compression_estimator(
     on_status: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Run a low-RAM sequential 3x2s multi-profile projection for `/crftest est`."""
-    from bot.utils.media_profile import visual_track_duration, visual_track_start_offset
-
     await file_io(os.makedirs, work_dir, exist_ok=True)
     async with get_media_tool_semaphore():
         meta = await probe_media_details(src)
-        duration = visual_track_duration(meta)
+        video_start, duration = _visual_sampling_interval(meta)
         source_duration = meta.get("duration") or duration
-        video_start = visual_track_start_offset(meta)
-        if video_start:
-            duration = min(duration, source_duration - video_start)
         if duration <= 0:
             raise ValueError("Could not determine video duration for estimator.")
 

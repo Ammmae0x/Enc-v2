@@ -87,7 +87,7 @@ def format_timestamp(seconds: float, duration: float) -> str:
     hours = total_sec // 3600
     minutes = (total_sec % 3600) // 60
     secs = total_sec % 60
-    if duration >= 3600:
+    if duration >= 3600 or hours:
         return f"{hours:02d}:{minutes:02d}:{secs:02d}"
     return f"{minutes:02d}:{secs:02d}"
 
@@ -574,11 +574,19 @@ async def generate_screenshots(
         )
 
         failed_timestamps: list[float] = []
-        for ts_val, out_path in primary_outcomes:
-            if out_path:
+        used_timestamps: set[float] = set()
+        # A black-frame search can land on another slot's frame. Prefer the
+        # slot that originally asked for that time, then retry duplicate slots.
+        candidates = sorted(zip(target_timestamps, primary_outcomes), key=lambda item: item[0] != item[1][0])
+        for requested_ts, (ts_val, out_path) in candidates:
+            key = round(ts_val, 3)
+            if out_path and key not in used_timestamps:
+                used_timestamps.add(key)
                 results.append((ts_val, out_path))
             else:
-                failed_timestamps.append(ts_val)
+                if out_path:
+                    await file_io(_remove_file_quiet, out_path)
+                failed_timestamps.append(requested_ts)
 
         # Phase 2: bounded replacement fallback for any failed/blank frames
         for ts in failed_timestamps:
@@ -609,6 +617,10 @@ async def generate_screenshots(
                         alt_jpg,
                     )
                 if alt_success:
+                    # The frame picker can seek again after our pre-check.
+                    if any(abs(alt_ts - existing_ts) < 0.15 for existing_ts, _ in results):
+                        await file_io(_remove_file_quiet, alt_jpg)
+                        continue
                     _register_owned_file(canon_owned_dir, alt_jpg)
                     LOGS.info(
                         f"[screenshot_utils] Replacement succeeded at {alt_ts:.3f}s (offset {delta:+.2f}s)"

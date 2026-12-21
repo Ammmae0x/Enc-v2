@@ -27,7 +27,7 @@ from .bot_utils import (
 from .callback_protocol import extract_callback_identity, safe_callback_answer
 from .db_utils import save2db
 from .log_utils import log, logger
-from .msg_utils import edit_message, user_is_owner
+from .msg_utils import edit_message, extract_chat_id, extract_message_id, user_is_owner
 from .tg_gate import tg_gate
 from .ui_utils import clamp_telegram_caption
 
@@ -37,6 +37,8 @@ PAGE_NO = 1
 STATUS_LIMIT = 12
 PARSE_STATUS = False
 _preview_reservation = asyncio.Lock()
+_preview_starting = object()
+_preview_message = None
 
 
 async def clean_batch(args=None, key=None):
@@ -134,7 +136,7 @@ async def get_preview_msg(file_list, batch_queue, ver=None, fil=None):
 
 async def preview_actions(event):
     try:
-        user_id, _, _, cb_data = extract_callback_identity(event)
+        user_id, chat_id, msg_id, cb_data = extract_callback_identity(event)
         if not (user_is_owner(user_id) or (user_id is not None and user_id == get_previewer())):
             return await safe_callback_answer(
                 event, "You're not allowed to do this!", show_alert=True
@@ -150,6 +152,19 @@ async def preview_actions(event):
 
         global STATUS_START, PAGE_NO, PARSE_STATUS
         async with batch_lock:
+            if _preview_message is _preview_starting:
+                return await safe_callback_answer(
+                    event, "Batch preview expired or finished.", show_alert=True
+                )
+            if _preview_message is not None:
+                preview_chat, preview_id = _preview_message
+                if (
+                    not _bot.batch_ing or str(msg_id) != str(preview_id)
+                    or (preview_chat is not None and str(chat_id) != str(preview_chat))
+                ):
+                    return await safe_callback_answer(
+                        event, "Batch preview expired or finished.", show_alert=True
+                    )
             if not get_preview(list=True) and not _bot.batch_ing:
                 return await safe_callback_answer(
                     event, "Batch preview expired or finished.", show_alert=True
@@ -190,6 +205,7 @@ async def preview_actions(event):
 async def batch_preview(
     event, torrent, chat_id, e_id, v, f, reuse=False, user=None, select_all=False, *, defer_save=False
 ):
+    global _preview_message
     if not select_all and (_bot.batch_ing or _preview_reservation.locked()):
         await event.reply("`Cannot edit two batches simultaneously.`")
         return
@@ -198,6 +214,7 @@ async def batch_preview(
     if not select_all:
         # Done and Cancel clear batch_ing before this coroutine copies or clears the selection.
         await _preview_reservation.acquire()
+        _preview_message = _preview_starting
         _bot.batch_ing.append(user)
         acquired_batch_ing = True
         global STATUS_START, PAGE_NO
@@ -209,6 +226,11 @@ async def batch_preview(
     result = None
     try:
         event2 = await event.reply("…")
+        if not select_all:
+            preview_id = extract_message_id(event2)
+            _preview_message = (
+                (extract_chat_id(event2, fallback=chat_id), preview_id) if preview_id is not None else None
+            )
         preview_list.extend(torrent.file_list)
         if not reuse:
             for file, no in zip(torrent.file_list, itertools.count()):
@@ -296,6 +318,7 @@ async def batch_preview(
                     _bot.batch_ing.remove(user)
                 except ValueError:
                     pass
+                _preview_message = None
                 _preview_reservation.release()
         try:
             if event2 is not None:

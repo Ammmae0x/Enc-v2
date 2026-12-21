@@ -49,7 +49,7 @@ def _finite_float(val: Any) -> float | None:
         return None
     try:
         num = float(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return num if math.isfinite(num) else None
 
@@ -59,7 +59,7 @@ def _nonneg_int(val: Any) -> int:
         return 0
     try:
         return max(0, int(val))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -414,7 +414,10 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
         "total": len(matches),
         "page": page,
         "items": [
-            {k: r.get(k) for k in history_keys} | {"history_id": history_id(r)}
+            {
+                k: None if isinstance(value := r.get(k), float) and not math.isfinite(value) else value
+                for k in history_keys
+            } | {"history_id": history_id(r)}
             for r in matches[(page - 1) * page_size : page * page_size]
         ],
         "summary": summary,

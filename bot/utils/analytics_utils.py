@@ -40,7 +40,7 @@ def _summary(label, rows):
     for r in good:
         elapsed = number(r.get("encode_seconds", r.get("encode_sec")))
         duration = number(r.get("media_seconds", r.get("duration")))
-        if elapsed > 0 and duration > 0:
+        if not r.get("remuxed") and elapsed > 0 and duration > 0:
             speeds.append(number(duration / elapsed))
         ssim = number(r.get("ssim"), -1)
         if 0 <= ssim <= 1:
@@ -161,6 +161,7 @@ def recommend(category, height, hdr, available):
         r
         for r in _records()
         if _category(r) == category
+        and not r.get("remuxed")
         and r.get("preset") in available
         and (not r.get("height") or res_bucket_for_height(r["height"]) == bucket)
         and bool(r.get("is_hdr") or r.get("hdr_tonemap")) == hdr

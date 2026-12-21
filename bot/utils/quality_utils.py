@@ -11,7 +11,12 @@ from pathlib import Path
 from statistics import mean
 
 from bot.utils.compare_utils import parse_psnr_stderr, parse_ssim_stderr
-from bot.utils.media_profile import invalidate_media_profile, probe_media_profile
+from bot.utils.media_profile import (
+    invalidate_media_profile,
+    probe_media_profile,
+    visual_track_duration,
+    visual_track_start_offset,
+)
 from bot.utils.media_sampling import frame, run
 
 LOG = logging.getLogger(__name__)
@@ -76,6 +81,23 @@ async def metrics(
 ):
     if d <= 0:
         raise ValueError("Missing duration")
+    source_profile, output_profile = await asyncio.gather(
+        probe_media_profile(src), probe_media_profile(out)
+    )
+    # Treat trim as a lower bound in the source timeline. When video starts
+    # later, align the first picture with the first picture in the output
+    # instead of treating unrelated audio lead-in as a video offset.
+    source_picture = visual_track_start_offset(source_profile)
+    source_start = max(source_picture, offset)
+    output_start = visual_track_start_offset(output_profile)
+    source_length = visual_track_duration(source_profile)
+    output_length = visual_track_duration(output_profile)
+    if source_length:
+        d = min(d, source_picture + source_length - source_start)
+    if output_length:
+        d = min(d, output_length)
+    if d <= 0:
+        raise ValueError("No overlapping video for quality sampling")
     scores = []
     src_pre = ""
     if src_crop and str(src_crop).strip().lower().startswith("crop="):
@@ -85,7 +107,7 @@ async def metrics(
         algo = "mobius" if "mobius" in tm_low else ("reinhard" if "reinhard" in tm_low else "hable")
         from bot.utils.video_filters import _resolve_hdr_zscale_input_params
 
-        params = _resolve_hdr_zscale_input_params(await probe_media_profile(src))
+        params = _resolve_hdr_zscale_input_params(source_profile)
         src_pre += f"zscale=t=linear:npl=100{params},format=gbrpf32le,zscale=p=bt709,tonemap=tonemap={algo}:desat=0,zscale=t=bt709:m=bt709:r=tv,"
     async with asyncio.timeout(60):
         for f in windows:
@@ -95,13 +117,13 @@ async def metrics(
             graph = f"[0:V:0]{src_pre}{normalize}[a][b];[1:V:0]{normalize}[c][d];[a][c]ssim=shortest=1[s];[b][d]psnr=shortest=1[p]"
             log = await run(
                 "-ss",
-                t + offset,
+                t + source_start,
                 "-t",
                 length,
                 "-i",
                 src,
                 "-ss",
-                t,
+                t + output_start,
                 "-t",
                 length,
                 "-threads",

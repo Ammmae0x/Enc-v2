@@ -2,6 +2,7 @@ from bot.utils.file_io import file_io
 import hashlib
 import json
 import shutil
+import stat
 import uuid
 from collections import OrderedDict
 
@@ -110,12 +111,19 @@ class PrefetchManager:
         return usable >= need
 
     def prune_missing(self) -> None:
-        for qid in list(self.ready.keys()):
-            rp = self.ready[qid].get("ready_path")
-            if not rp or not os.path.isfile(rp) or os.path.getsize(rp) <= 0:
+        for qid, info in list(self.ready.items()):
+            rp = info.get("ready_path")
+            try:
+                entry = os.stat(rp) if rp else None
+            except OSError:
+                entry = None
+            if (
+                (entry is None or not stat.S_ISREG(entry.st_mode) or entry.st_size <= 0)
+                and self.ready.get(qid) is info
+            ):
                 self.ready.pop(qid, None)
         for qid, t in list(self.in_flight.items()):
-            if t is None or t.done():
+            if (t is None or t.done()) and self.in_flight.get(qid) is t:
                 self.in_flight.pop(qid, None)
 
     def has_ready(self, qid) -> bool:

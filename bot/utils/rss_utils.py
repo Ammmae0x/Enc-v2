@@ -93,14 +93,14 @@ async def rss_monitor():
         remove_rss_job()
         return
     async with rss_dict_lock:
-        feed_items = copy.deepcopy(list(_bot.rss_dict.items()))
+        feed_items = [(title, entry, copy.deepcopy(entry)) for title, entry in _bot.rss_dict.items()]
     if len(feed_items) == 0:
         pause_rss_job()
         return
     pause_tok = acquire_pause_lease(status="rss")
     all_paused = True
     try:
-        for title, data in feed_items:
+        for title, expected, data in feed_items:
             try:
                 if data.get("paused"):
                     continue
@@ -118,14 +118,22 @@ async def rss_monitor():
                     last_link = rss_d.entries[0].get("link")
                 last_title = rss_d.entries[0].get("title", "")
 
-                async def _persist_rss_cursor(cur_link, cur_title):
+                async def _persist_rss_cursor(cur_link, cur_title, *, delivered=False):
+                    nonlocal expected
                     async with rss_dict_lock:
                         current = _bot.rss_dict.get(title)
-                        if current is not None and current.get("link") == data.get("link"):
-                            entry = dict(current, allow_rss_spam=False, init_cursor_only=False,
-                                         last_feed=cur_link, last_title=cur_title)
-                            if not await persist_rss_locked(title, entry, save2db2):
-                                raise RuntimeError("Failed to persist RSS cursor")
+                        if current is not expected:
+                            # Preserve progress for a delivery already in flight when paused.
+                            if not delivered or current != dict(expected, paused=True):
+                                return False
+                        elif current.get("paused") and not delivered:
+                            return False
+                        entry = dict(current, allow_rss_spam=False, init_cursor_only=False,
+                                     last_feed=cur_link, last_title=cur_title)
+                        if not await persist_rss_locked(title, entry, save2db2):
+                            raise RuntimeError("Failed to persist RSS cursor")
+                        expected = entry
+                        return not entry.get("paused")
 
                 if data.get("init_cursor_only"):
                     await _persist_rss_cursor(last_link, last_title)
@@ -195,6 +203,9 @@ async def rss_monitor():
                     feed_count += 1
 
                 for entry_link, entry_title, feed_msg in reversed(feed_list):
+                    async with rss_dict_lock:
+                        if _bot.rss_dict.get(title) is not expected or expected.get("paused"):
+                            break
                     event = await send_rss(feed_msg, data["chat"])
                     if not event:
                         raise RuntimeError("RSS delivery failed, retaining previous cursor")
@@ -202,12 +213,13 @@ async def rss_monitor():
                         enqueued = await fake_event_handler(event)
                         if enqueued is False:
                             raise RuntimeError("RSS enqueue failed, retaining previous cursor")
-                    await _persist_rss_cursor(entry_link, entry_title)
+                    if not await _persist_rss_cursor(entry_link, entry_title, delivered=True):
+                        break
                     await asyncio.sleep(1)
-
-                await _persist_rss_cursor(last_link, last_title)
-                log(e=f"Feed Name: {title}")
-                log(e=f"Last item: {last_link}")
+                else:
+                    if await _persist_rss_cursor(last_link, last_title):
+                        log(e=f"Feed Name: {title}")
+                        log(e=f"Last item: {last_link}")
             except Exception as e:
                 log(e=f"{e} - Feed Name: {title} - Feed Link: {data['link']}")
                 continue

@@ -235,14 +235,26 @@ def build_map_args_from_selection(streams: list[dict[str, Any]]) -> list[str]:
     return args
 
 
+TRACK_PICKER_PAGE_SIZE = 12
+
+
+def _track_picker_page(sess: dict[str, Any]) -> tuple[list[dict[str, Any]], int, int]:
+    streams = sess.get("streams") or []
+    pages = max(1, (len(streams) + TRACK_PICKER_PAGE_SIZE - 1) // TRACK_PICKER_PAGE_SIZE)
+    page = max(0, min(int(sess.get("page") or 0), pages - 1))
+    start = page * TRACK_PICKER_PAGE_SIZE
+    return streams[start : start + TRACK_PICKER_PAGE_SIZE], page, pages
+
+
 def build_tracks_text(sess: dict[str, Any]) -> str:
     from bot.utils.ui_utils import expandable_quote, html_escape
 
     streams = sess.get("streams") or []
+    visible, page, pages = _track_picker_page(sess)
     header = f"<b>🎛 Track Inspector —</b> <code>{html_escape(sess.get('display_name', 'video'))}</code>\n"
     icons = {"video": "🎬", "audio": "🔊", "subtitle": "💬"}
     lines: list[str] = []
-    for st in streams[:18]:
+    for st in visible:
         mark = "✅" if st.get("selected") else "⬜"
         icon = icons.get(st["type"], "•")
         short_t = st["type"][0].upper()
@@ -250,10 +262,11 @@ def build_tracks_text(sess: dict[str, Any]) -> str:
         lines.append(
             f"{mark} {icon} {short_t}{st['rel_index']} (#{st['index']}): {st['lang']} {st['codec']}{extra}"
         )
-    if len(streams) > 18:
-        lines.append(f"Showing first 18 of {len(streams)} streams.")
+    if pages > 1:
+        start = page * TRACK_PICKER_PAGE_SIZE
+        lines.append(f"Showing streams {start + 1}–{start + len(visible)} of {len(streams)}.")
 
-    if len(streams) > 8:
+    if len(visible) > 8:
         body = expandable_quote("\n".join(lines))
     else:
         body = "\n".join(
@@ -263,18 +276,21 @@ def build_tracks_text(sess: dict[str, Any]) -> str:
             for line in lines
         )
     map_args = build_map_args_from_selection(streams)
-    map_preview = " ".join(map_args) if map_args else "(none selected!)"
+    max_preview_args = 2 * TRACK_PICKER_PAGE_SIZE
+    map_preview = " ".join(map_args[:max_preview_args]) if map_args else "(none selected!)"
+    if len(map_args) > max_preview_args:
+        map_preview += f" (+{(len(map_args) - max_preview_args) // 2} more selected)"
     return f"{header}\n{body}\n\n<b>Active Map:</b> <code>{html_escape(map_preview)}</code>"
 
 
 def build_tracks_keyboard(token: str, sess: dict[str, Any]) -> list[list[Any]]:
     from bot.utils.ui_utils import ui_button
 
-    streams = sess.get("streams") or []
+    visible, page, pages = _track_picker_page(sess)
     rows: list[list[Any]] = []
     row: list[Any] = []
     icons = {"video": "V", "audio": "A", "subtitle": "S"}
-    for st in streams[:12]:
+    for st in visible:
         mark = "✅" if st.get("selected") else "⬜"
         tag = f"{icons.get(st['type'], 'T')}{st['rel_index']}"
         lbl = f"{mark} {tag}: {st['lang']} {st['codec']}"[:26]
@@ -290,6 +306,14 @@ def build_tracks_keyboard(token: str, sess: dict[str, Any]) -> list[list[Any]]:
             row = []
     if row:
         rows.append(row)
+
+    navigation = []
+    if page > 0:
+        navigation.append(ui_button("‹ Previous", data=f"trk_p_{token}_{page - 1}"))
+    if page + 1 < pages:
+        navigation.append(ui_button("Next ›", data=f"trk_p_{token}_{page + 1}"))
+    if navigation:
+        rows.append(navigation)
 
     rows.append([
         ui_button("✂️ Remux Selected Now", data=f"trk_m_{token}", style="success"),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from functools import lru_cache
 from typing import Any
@@ -178,34 +179,13 @@ def _parse_hhmm_pair(val: Any) -> tuple[int, int] | None:
     return h, m
 
 
-def project_finish_clock_with_window(
-    eta_s: float,
-    *,
-    now: datetime | None = None,
-    window_cfg: dict[str, Any] | None = None,
-    tz: tzinfo | None = None,
-) -> str:
-    """Project local finish wall-clock time accounting for recurring `/window` open/closed pauses."""
-    if not isinstance(window_cfg, dict):
-        return format_finish_clock(eta_s, now=now, tz=tz)
-
-    start_hm = _parse_hhmm_pair(window_cfg.get("start"))
-    end_hm = _parse_hhmm_pair(window_cfg.get("end"))
-    if start_hm is None or end_hm is None or start_hm == end_hm:
-        return format_finish_clock(eta_s, now=now, tz=tz)
-
-    tz_obj = tz or get_display_tz()
-    if now is None:
-        cur = datetime.now(tz_obj)
-    elif now.tzinfo is None:
-        cur = now.replace(tzinfo=tz_obj)
-    else:
-        cur = now.astimezone(tz_obj)
-
-    remaining = max(0.0, float(eta_s or 0.0))
-    if remaining <= 0.0:
-        return format_finish_clock(0, now=cur, tz=tz_obj)
-
+def iter_encode_window_segments(
+    start: datetime,
+    tz_obj: tzinfo,
+    start_hm: tuple[int, int],
+    end_hm: tuple[int, int],
+) -> Iterator[tuple[datetime, datetime, bool]]:
+    """Yield UTC segments whose local clock remains inside or outside the window."""
     start_min = start_hm[0] * 60 + start_hm[1]
     end_min = end_hm[0] * 60 + end_hm[1]
     overnight = start_min > end_min
@@ -213,8 +193,7 @@ def project_finish_clock_with_window(
     # Window edges are wall times, but encoding consumes elapsed UTC seconds.
     # Include both folds for repeated wall times and split at any offset jump
     # before the next edge (the jump itself may open or close the window).
-    cursor = cur.astimezone(UTC)
-    start_date = cur.date()
+    cursor = start.astimezone(UTC)
     for _ in range(366):
         local = cursor.astimezone(tz_obj)
         candidates = []
@@ -244,12 +223,48 @@ def project_finish_clock_with_window(
             if overnight
             else start_min <= cur_min < end_min
         )
+        yield cursor, boundary, is_open
+        cursor = boundary
+
+
+def project_finish_clock_with_window(
+    eta_s: float,
+    *,
+    now: datetime | None = None,
+    window_cfg: dict[str, Any] | None = None,
+    tz: tzinfo | None = None,
+) -> str:
+    """Project local finish wall-clock time accounting for recurring `/window` open/closed pauses."""
+    if not isinstance(window_cfg, dict):
+        return format_finish_clock(eta_s, now=now, tz=tz)
+
+    start_hm = _parse_hhmm_pair(window_cfg.get("start"))
+    end_hm = _parse_hhmm_pair(window_cfg.get("end"))
+    if start_hm is None or end_hm is None or start_hm == end_hm:
+        return format_finish_clock(eta_s, now=now, tz=tz)
+
+    tz_obj = tz or get_display_tz()
+    if now is None:
+        cur = datetime.now(tz_obj)
+    elif now.tzinfo is None:
+        cur = now.replace(tzinfo=tz_obj)
+    else:
+        cur = now.astimezone(tz_obj)
+
+    remaining = max(0.0, float(eta_s or 0.0))
+    if remaining <= 0.0:
+        return format_finish_clock(0, now=cur, tz=tz_obj)
+
+    cursor = cur.astimezone(UTC)
+    start_date = cur.date()
+    for opened, closed, is_open in iter_encode_window_segments(cur, tz_obj, start_hm, end_hm):
+        cursor = opened
         if is_open:
-            avail_s = (boundary - cursor).total_seconds()
+            avail_s = (closed - opened).total_seconds()
             if remaining <= avail_s:
                 break
             remaining -= avail_s
-        cursor = boundary
+        cursor = closed
 
     sim = (cursor + timedelta(seconds=remaining)).astimezone(tz_obj)
     days = (sim.date() - start_date).days

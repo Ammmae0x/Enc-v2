@@ -615,9 +615,17 @@ async def download2(
                 return None
             finally:
                 if target_qid is not None:
-                    prefetch_manager.in_flight.pop(target_qid, None)
-                    prefetch_manager.stage_paths.pop(target_qid, None)
-                    _prefetch_heartbeats.pop(target_qid, None)
+                    tracked_task = prefetch_manager.in_flight.get(target_qid)
+                    tracked_stage = prefetch_manager.stage_paths.get(target_qid)
+                    # Cancellation cleanup may finish after the same queue
+                    # item has already started a new prefetch.
+                    if (
+                        (tracked_task is None or tracked_task is asyncio.current_task())
+                        and tracked_stage in (None, my_stage)
+                    ):
+                        prefetch_manager.in_flight.pop(target_qid, None)
+                        prefetch_manager.stage_paths.pop(target_qid, None)
+                        _prefetch_heartbeats.pop(target_qid, None)
                 if my_stage:
                     _prefetch_heartbeats.pop(my_stage, None)
                 if _cache_run_token == my_token:

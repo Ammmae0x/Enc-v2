@@ -1766,6 +1766,7 @@ def build_trim_ffmpeg_args(
             "-map", "0:V:0",
             "-map", "0:a:0?",
             "-map", "0:s:0?",
+            *(["-map", "0:t?"] if str(out_path).lower().endswith(".mkv") else []),
             "-c", "copy",
             "-avoid_negative_ts", "make_zero",
         ])

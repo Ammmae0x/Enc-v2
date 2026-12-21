@@ -710,6 +710,29 @@ def _mean_finite(vals: list[float]) -> float | None:
     return sum(vals) / len(vals)
 
 
+def _comparison_video_duration(meta: dict[str, Any]) -> float:
+    """Prefer the primary video stream length to a longer audio-only tail."""
+    from bot.utils.media_profile import _parse_duration_any
+
+    container = _parse_duration_any(meta.get("duration"))
+    for stream in meta.get("video_streams") or []:
+        if not isinstance(stream, dict) or (stream.get("disposition") or {}).get("attached_pic"):
+            continue
+        duration = _parse_duration_any(stream.get("duration"))
+        if not duration:
+            tags = stream.get("tags")
+            if isinstance(tags, dict):
+                for key, value in tags.items():
+                    if str(key).upper().startswith("DURATION"):
+                        duration = _parse_duration_any(value)
+                        if duration:
+                            break
+        if duration:
+            return min(duration, container) if container else duration
+        break
+    return container
+
+
 async def run_quality_comparison(
     src_path: str,
     enc_path: str,
@@ -736,8 +759,8 @@ async def run_quality_comparison(
         src_meta = await probe_media_details(src_path)
         enc_meta = await probe_media_details(enc_path)
 
-        src_dur = float(src_meta.get("duration") or 0.0)
-        enc_dur = float(enc_meta.get("duration") or 0.0)
+        src_dur = _comparison_video_duration(src_meta)
+        enc_dur = _comparison_video_duration(enc_meta)
         eff_dur = min(src_dur, enc_dur) if (src_dur > 0 and enc_dur > 0) else max(src_dur, enc_dur)
         if eff_dur <= 0.0:
             raise ValueError("Could not determine video duration for comparison.")

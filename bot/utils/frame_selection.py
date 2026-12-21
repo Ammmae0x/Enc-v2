@@ -84,9 +84,12 @@ async def extract_video_chapters(
 def get_excluded_chapter_ranges(
     chapters: list[dict[str, Any]] | None,
     duration: float,
+    *,
+    start_time: float = 0.0,
 ) -> list[tuple[float, float]]:
     """Return merged `[start, end]` ranges for OP/ED/Intro/Outro/Credits/Preview/Recap/Sponsor chapters.
 
+    Times are relative to the sampling window starting at `start_time`.
     Safety fallback: returns `[]` when no chapters exist, `duration <= 0`, or excluded chapters
     cover >= 85% of the video duration.
     """
@@ -102,8 +105,8 @@ def get_excluded_chapter_ranges(
         if not title or not _EXCLUDED_CHAPTER_RE.search(title):
             continue
         try:
-            start = max(0.0, float(ch.get("start", ch.get("start_time", 0.0)) or 0.0))
-            end = min(dur, float(ch.get("end", ch.get("end_time", 0.0)) or 0.0))
+            start = max(0.0, float(ch.get("start", ch.get("start_time", 0.0)) or 0.0) - start_time)
+            end = min(dur, float(ch.get("end", ch.get("end_time", 0.0)) or 0.0) - start_time)
         except (TypeError, ValueError):
             continue
         if end > start:

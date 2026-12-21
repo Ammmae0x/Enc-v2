@@ -466,6 +466,7 @@ async def generate_screenshots(
     *,
     overlay_timestamps: bool = True,
     duration: float | None = None,
+    start_time: float = 0.0,
 ) -> list[tuple[float, str]]:
     """
     Extract screenshots from the final video file with guaranteed bounded fallback
@@ -484,11 +485,20 @@ async def generate_screenshots(
         LOGS.error(f"[screenshot_utils] Video file does not exist: {video_path}")
         return []
 
+    start_time = max(0.0, float(start_time or 0.0))
     dur = float(duration) if (duration is not None and float(duration) > 0) else 0.0
     if not dur or dur <= 0:
         dur, _, _ = await get_video_metadata(video_path, precise_duration=True, video_track_only=True)
         if not dur or dur <= 0:
             dur = await get_stream_duration(video_path)
+        elif not is_remote and not start_time:
+            # The normal metadata lookup above has already primed the local profile cache.
+            from bot.utils.media_profile import probe_media_profile, visual_track_start_offset
+
+            profile = await probe_media_profile(video_path)
+            start_time = visual_track_start_offset(profile)
+            if start_time and profile.get("duration"):
+                dur = min(dur, profile["duration"] - start_time)
 
     if not dur or dur <= 0:
         LOGS.warning(f"[screenshot_utils] Unable to determine video duration for {video_path}")
@@ -502,7 +512,7 @@ async def generate_screenshots(
     if dur > 0 and bool(getattr(_bot, "chapter_skip_frames", True)):
         try:
             chapters = await extract_video_chapters(str(video_path))
-            excluded = get_excluded_chapter_ranges(chapters, dur)
+            excluded = get_excluded_chapter_ranges(chapters, dur, start_time=start_time)
             if excluded:
                 target_timestamps, excluded = plan_chapter_safe_timestamps(
                     target_timestamps, dur, excluded
@@ -513,7 +523,7 @@ async def generate_screenshots(
     async def extract_allowed(ts: float, output: str) -> bool:
         if timestamp_in_excluded_chapters(ts, excluded):
             return False
-        return await _extract_frame(video_path, ts, output)
+        return await _extract_frame(video_path, ts + start_time, output)
 
     if work_dir:
         folder = work_dir
@@ -561,7 +571,7 @@ async def generate_screenshots(
             if ok:
                 _register_owned_file(canon_owned_dir, out_jpg)
                 if overlay_timestamps:
-                    ts_str = format_timestamp(ts_val, dur)
+                    ts_str = format_timestamp(ts_val + start_time, dur + start_time)
                     await sync_to_async(
                         overlay_timestamp_badge, out_jpg, ts_str, title=title
                     )
@@ -628,7 +638,7 @@ async def generate_screenshots(
                         f"[screenshot_utils] Replacement succeeded at {alt_ts:.3f}s (offset {delta:+.2f}s)"
                     )
                     if overlay_timestamps:
-                        alt_ts_str = format_timestamp(alt_ts, dur)
+                        alt_ts_str = format_timestamp(alt_ts + start_time, dur + start_time)
                         await sync_to_async(
                             overlay_timestamp_badge, alt_jpg, alt_ts_str, title=title
                         )
@@ -652,7 +662,7 @@ async def generate_screenshots(
         # Strictly guarantee chronological ordering
         results.sort(key=lambda x: x[0])
         completed = True
-        return results
+        return [(round(ts + start_time, 3), path) for ts, path in results] if start_time else results
     finally:
         if not completed:
             cleanup_screenshots(results, owned_dir=folder if canon_owned_dir else None)

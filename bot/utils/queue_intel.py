@@ -3,6 +3,7 @@
 import math
 import re
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 from bot.utils.time_utils import get_display_tz
@@ -50,18 +51,18 @@ def duplicate(name, duration, size, queue, meta, history, state=None):
 def series(name):
     raw = re.sub(r"\.(mkv|mp4|webm|avi|mov|m4v|ts)$", "", name, flags=re.IGNORECASE)
     m = re.match(
-        r"(.+?)(?:[\s._-]+(?:s(\d+)[ ._-]*e|part|pt|ep|episode|vol(?:ume)?|cd|disc)[ ._-]*|#|\[|\s+-\s+)(\d{1,4})(?![^\W_])",
+        r"(.+?)(?:[\s._-]+(?:s(\d+)[ ._-]*e|part|pt|ep|episode|vol(?:ume)?|cd|disc)[ ._-]*|#|\[|\s+-\s+)(\d{1,4}(?:[.٫]\d+)?)(?![^\W_])",
         raw,
         re.IGNORECASE,
     )
     if not m:
         return None
     title = " ".join(re.findall(r"[^\W_]+", m[1].casefold()))
-    number = int(m[3])
+    number = Decimal(m[3].replace("٫", "."))
     if (
         not title
         or number in (480, 720, 1080, 1440, 2160, 4320)
-        or 2020 <= number <= 2029
+        or 2020 <= number < 2030
     ):
         return None
     return title, int(m[2] or 0), number

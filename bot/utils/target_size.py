@@ -14,7 +14,7 @@ from typing import Any
 
 from bot import LOGS
 from bot.utils.bot_utils import hbs
-from bot.utils.media_profile import probe_media_profile
+from bot.utils.media_profile import probe_media_profile, visual_track_duration
 from bot.utils.sample_utils import (
     build_crf_updated_template,
     extract_base_encoder_settings,
@@ -349,6 +349,7 @@ async def estimate_crf_for_target_size(
     if duration <= 0:
         raise ValueError("Cannot run target-size CRF probe without known media duration.")
 
+    video_duration = min(duration, visual_track_duration(profile) or duration)
     audio_bytes = _estimate_audio_bytes(ffmpeg_template, duration, profile)
     container_overhead = int(target_bytes * 0.02)
     raw_video_budget = int(target_bytes - audio_bytes - container_overhead)
@@ -361,18 +362,18 @@ async def estimate_crf_for_target_size(
     enc_args, rc_flag = _build_probe_video_args(settings)
     crf1, crf2, min_crf, max_crf = _detect_crf_bounds(enc_args)
 
-    if duration <= 20.0:
-        slice_dur = min(duration, max(1.0, min(6.0, duration * 0.5)))
-        slices = [(max(0.0, (duration - slice_dur) * 0.5), slice_dur)]
+    if video_duration <= 20.0:
+        slice_dur = min(video_duration, max(1.0, min(6.0, video_duration * 0.5)))
+        slices = [(max(0.0, (video_duration - slice_dur) * 0.5), slice_dur)]
     else:
         slice_dur = 4.0
         slices = [
-            (duration * 0.18, slice_dur),
-            (duration * 0.50, slice_dur),
-            (duration * 0.80, slice_dur),
+            (video_duration * 0.18, slice_dur),
+            (video_duration * 0.50, slice_dur),
+            (video_duration * 0.80, slice_dur),
         ]
     sampled_total_s = sum(d for _, d in slices)
-    scale_factor = max(1.0, duration / max(0.5, sampled_total_s))
+    scale_factor = max(1.0, video_duration / max(0.5, sampled_total_s))
 
     probe_dir = os.path.join(work_dir, f"tsize_{uuid.uuid4().hex[:8]}")
     await file_io(os.makedirs, probe_dir, exist_ok=True)

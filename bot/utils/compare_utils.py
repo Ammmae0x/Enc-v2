@@ -401,6 +401,7 @@ async def _extract_single_frame_png(
     argv.extend([
         "-ss", f"{max(0.0, float(ts_sec)):.3f}",
         "-i", str(video_path),
+        "-map", "0:V:0",
         "-frames:v", "1",
         "-threads", str(_helper_ffmpeg_threads()),
         "-an", "-sn", "-dn",

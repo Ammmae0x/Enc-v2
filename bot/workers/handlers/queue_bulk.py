@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from contextlib import nullcontext
 from typing import Any
 
@@ -98,9 +99,9 @@ def _sort_key_metric(key, val, meta_map: dict, mode: str, descending: bool):
     raw_val = meta.get("size_bytes") if mode == "size" else meta.get("media_seconds")
     try:
         num = float(raw_val or 0.0)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         num = 0.0
-    if num <= 0:
+    if not math.isfinite(num) or num <= 0:
         return (1, 0.0, str(val[0] or "").casefold())
     return (0, -num if descending else num, str(val[0] or "").casefold())
 

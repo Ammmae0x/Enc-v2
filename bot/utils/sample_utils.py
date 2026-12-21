@@ -648,17 +648,19 @@ def compute_sample_segments(duration: float, opts: SampleOptions) -> list[tuple[
 
     span_for_starts = max(0.0, usable_span - c)
     segments = []
-    prev_end = 0.0
+    prev_end = usable_start
     for idx in range(n):
         frac = (idx + 0.5) / n
-        t = usable_start + frac * span_for_starts
-        t = max(prev_end, min(usable_end - c, t))
-        clip_len = min(c, max(0.5, duration - t))
-        t_round = round(t, 3)
-        clip_round = round(clip_len, 3)
+        desired = usable_start + frac * span_for_starts
+        # Leave a full clip for every later segment inside the trimmed range.
+        latest_start = usable_end - (n - idx) * c
+        start = max(prev_end, min(latest_start, desired))
+        end = min(usable_end, start + c)
+        start_round = round(start, 3)
+        clip_round = round(round(end, 3) - start_round, 3)
         if clip_round >= 0.5:
-            segments.append((t_round, clip_round))
-            prev_end = t_round + clip_round
+            segments.append((start_round, clip_round))
+            prev_end = end
     if not segments and duration > 0:
         return [(0.0, round(min(duration, c), 3))]
     return segments

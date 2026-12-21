@@ -27,7 +27,7 @@ def transfer(stage, filename, current, total, *, start=None, speed=None):
         # Rounding must not mark an unfinished sample complete and shorten its lifetime.
         percent = 100.0 if current >= total else min(99.9, max(0.0, round(100 * current / total, 1)))
     _samples[stage] = (
-        now,
+        time.monotonic(),
         start,
         {
             "progress": percent,
@@ -41,6 +41,6 @@ def transfer(stage, filename, current, total, *, start=None, speed=None):
 
 def latest(stage):
     row = _samples.get(stage)
-    if row and time.time() - row[0] < (2 if row[2]["progress"] == 100 else 45):
+    if row and time.monotonic() - row[0] < (2 if row[2]["progress"] == 100 else 45):
         return row[2]
     return None

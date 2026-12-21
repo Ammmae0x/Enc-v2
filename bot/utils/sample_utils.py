@@ -301,6 +301,7 @@ async def probe_media_details(src: str, timeout: float = 30.0) -> dict[str, Any]
         "bitrate_bps": bitrate_bps,
         "vcodec": (v0.get("codec_name") or "").lower() if v0 else None,
         "has_audio": bool(audio_streams),
+        "format": fmt,
         "streams": streams,
         "video_streams": video_streams,
         "audio_streams": audio_streams,
@@ -1446,15 +1447,18 @@ async def run_compression_estimator(
     on_status: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Run a low-RAM sequential 3x2s multi-profile projection for `/crftest est`."""
-    from bot.utils.media_profile import visual_track_duration
+    from bot.utils.media_profile import visual_track_duration, visual_track_start_offset
 
     await file_io(os.makedirs, work_dir, exist_ok=True)
     async with get_media_tool_semaphore():
         meta = await probe_media_details(src)
         duration = visual_track_duration(meta)
+        source_duration = meta.get("duration") or duration
+        video_start = visual_track_start_offset(meta)
+        if video_start:
+            duration = min(duration, source_duration - video_start)
         if duration <= 0:
             raise ValueError("Could not determine video duration for estimator.")
-        source_duration = meta.get("duration") or duration
 
         source_size = int(meta.get("size_bytes") or 0)
         if source_size <= 0 and await file_io(os.path.isfile, src):
@@ -1479,6 +1483,7 @@ async def run_compression_estimator(
         else:
             slice_d = min(duration, max(0.5, min(2.0, duration / 2.0)))
             slices = [(0.0, slice_d)]
+        slices = [(video_start + seek, length) for seek, length in slices]
         sampled_s = sum(d for _, d in slices)
         scale_factor = max(1.0, duration / max(0.5, sampled_s))
 

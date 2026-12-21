@@ -65,6 +65,25 @@ def visual_track_duration(meta: dict[str, Any]) -> float:
     return container
 
 
+def visual_track_start_offset(meta: dict[str, Any]) -> float:
+    """FFmpeg input-seek offset of a primary video with explicit start and duration."""
+    fmt = meta.get("format")
+    if not isinstance(fmt, dict):
+        return 0.0
+    for track in meta.get("video_streams") or ():
+        if not isinstance(track, dict) or (track.get("disposition") or {}).get("attached_pic"):
+            continue
+        # A duration tag alone may contain a track ending timestamp rather than a length.
+        if not _parse_pos_float(track.get("duration")):
+            break
+        try:
+            delta = float(track.get("start_time")) - float(fmt.get("start_time"))
+        except (TypeError, ValueError, OverflowError):
+            break
+        return delta if math.isfinite(delta) and delta > 0 else 0.0
+    return 0.0
+
+
 def _cache_key(path: str, probe_tag: int = 0) -> _MediaCacheKey | None:
     try:
         st = os.stat(path)

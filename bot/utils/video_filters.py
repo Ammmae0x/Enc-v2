@@ -855,13 +855,13 @@ def apply_clean_metadata_flags(
     has_map_meta = any(t == "-map_metadata" or t.startswith("-map_metadata=") for t in low_scan)
     has_map_chapters = any(t == "-map_chapters" or t.startswith("-map_chapters=") for t in low_scan)
     has_title_meta = False
-    existing_stream_meta: set[str] = set()
+    explicit_language: set[str] = set()
     for i, t in enumerate(low_scan):
         nxt = str(scan[i + 1]).strip() if i + 1 < len(scan) else ""
         if t == "-metadata" and nxt.lower().startswith("title="):
             has_title_meta = True
-        elif t.startswith("-metadata:s:"):
-            existing_stream_meta.add(t)
+        elif (t == "-metadata:s" or t.startswith("-metadata:s:")) and nxt.lower().startswith("language="):
+            explicit_language.add(t)
 
     insert_args: list[str] = []
     if not has_map_meta:
@@ -880,7 +880,7 @@ def apply_clean_metadata_flags(
         mapped_audio = _resolve_mapped_audio_streams(tokens[:out_pos], src_meta)
         for rel_i, st in enumerate(mapped_audio):
             spec = f"-metadata:s:a:{rel_i}"
-            if spec in existing_stream_meta:
+            if explicit_language.intersection((spec, "-metadata:s:a", "-metadata:s")):
                 continue
             lang = str(st.get("language") or (st.get("tags") or {}).get("language") or "").strip().lower()
             if lang and lang != "und":
@@ -919,7 +919,7 @@ def apply_clean_metadata_flags(
                         mapped_subs.extend(selected)
             for rel_i, st in enumerate(mapped_subs):
                 spec = f"-metadata:s:s:{rel_i}"
-                if spec in existing_stream_meta:
+                if explicit_language.intersection((spec, "-metadata:s:s", "-metadata:s")):
                     continue
                 lang = str(st.get("language") or (st.get("tags") or {}).get("language") or "").strip().lower()
                 if lang and lang != "und":

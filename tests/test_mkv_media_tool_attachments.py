@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from bot.utils import audio_utils, media_profile, sample_utils
+from bot.utils import audio_utils, media_profile, sample_utils, track_utils
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["normalize", "trim"])
+@pytest.mark.parametrize("operation", ["normalize", "trim", "tracks", "tracks_without_subtitles"])
 async def test_mkv_tool_keeps_embedded_subtitle_font(tmp_path, operation):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg tools not installed")
@@ -34,12 +34,29 @@ async def test_mkv_tool_keeps_embedded_subtitle_font(tmp_path, operation):
         out, _ = await audio_utils.normalize_audio_remux(
             str(original), str(tmp_path / "normalized"), timeout=30,
         )
-    else:
+    elif operation == "trim":
         out = await sample_utils.run_trim_clip(
             str(original), str(tmp_path / "trimmed"), 0, 2.5, out_filename="clip.mkv",
         )
+    else:
+        out = tmp_path / "tracks.mkv"
+        streams = await track_utils.probe_streams(str(original))
+        for stream in streams:
+            if stream["type"] == "subtitle" and operation == "tracks_without_subtitles":
+                stream["selected"] = False
+        args = track_utils.build_map_args_from_selection(streams)
+        command = track_utils.build_remux_selected_argv(
+            str(original), str(out), args,
+            keep_subtitle_attachments=any(
+                stream["type"] == "subtitle" and stream["selected"] for stream in streams
+            ),
+        )
+        subprocess.run(command, check=True, timeout=25)
     profile = await media_profile.probe_media_profile(out, raise_on_error=True)
-    assert profile["subtitle_tracks"][0]["codec_name"] == "ass"
     attachments = [s for s in profile["streams"] if s.get("codec_type") == "attachment"]
+    if operation == "tracks_without_subtitles":
+        assert not profile["subtitle_tracks"] and not attachments
+        return
+    assert profile["subtitle_tracks"][0]["codec_name"] == "ass"
     assert len(attachments) == 1
     assert attachments[0]["tags"]["filename"] == font.name

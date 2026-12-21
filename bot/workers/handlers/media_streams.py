@@ -325,7 +325,14 @@ async def tracks_callback(client, query):
                 min_interval=0.0,
                 parse_mode="html",
             )
-            argv = facade.build_remux_selected_argv(sess["src"], out_path, map_args)
+            selected_streams = [st for st in (sess.get("streams") or []) if st.get("selected")]
+            keep_attachments = any(
+                str(st.get("type") or st.get("codec_type") or "").lower() == "subtitle"
+                for st in selected_streams
+            )
+            argv = facade.build_remux_selected_argv(
+                sess["src"], out_path, map_args, keep_subtitle_attachments=keep_attachments,
+            )
             async with facade.get_media_tool_semaphore():
                 rc, _, err_txt = await facade.run_subprocess_exec(argv, timeout=600.0)
             if rc != 0 or not facade.os.path.isfile(out_path) or facade.os.path.getsize(out_path) == 0:
@@ -347,7 +354,6 @@ async def tracks_callback(client, query):
                 else None
             )
 
-            selected_streams = [st for st in (sess.get("streams") or []) if st.get("selected")]
             has_video = (
                 any(str(st.get("type") or st.get("codec_type") or "").lower() == "video" for st in selected_streams)
                 if selected_streams

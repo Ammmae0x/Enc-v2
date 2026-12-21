@@ -329,11 +329,16 @@ def build_tracks_keyboard(token: str, sess: dict[str, Any]) -> list[list[Any]]:
     return rows
 
 
-def build_remux_selected_argv(src: str, out_path: str, map_args: list[str]) -> list[str]:
+def build_remux_selected_argv(
+    src: str, out_path: str, map_args: list[str], *, keep_subtitle_attachments: bool = False
+) -> list[str]:
     argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
     if is_http_url(src):
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
-    argv.extend(["-i", str(src), *map_args, "-c", "copy"])
+    argv.extend(["-i", str(src), *map_args])
+    if keep_subtitle_attachments and str(out_path).lower().endswith(".mkv"):
+        argv.extend(["-map", "0:t?"])
+    argv.extend(["-c", "copy"])
     if str(out_path).lower().endswith(".mp4"):
         argv.extend(["-movflags", "+faststart"])
     argv.append(str(out_path))

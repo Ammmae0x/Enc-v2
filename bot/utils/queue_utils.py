@@ -18,7 +18,7 @@ from .time_utils import (
     format_finish_clock,
     project_finish_clock_with_window,
 )
-from .ui_utils import html_escape, ui_button
+from .ui_utils import html_escape, ui_button, utf16_len
 
 STATUS_START = 1
 PAGES = 1
@@ -545,7 +545,9 @@ async def get_queue_msg(page: int | None = None):
         footer = f"\n<b>📌 Tip:</b> Use <code>/clear{html_escape(cmd_s)} &lt;queue number&gt;</code> or tap <b>Manage Queue</b>."
         if total_pending <= STATUS_LIMIT:
             footer = f"<b>• Pending Tasks:</b> <code>{total_pending}</code>\n" + footer
-        max_body_chars = 3850 - len(header) - len(footer)
+        max_body_units = 3850 - utf16_len(header) - utf16_len(footer)
+        compact_note = "<i>Compact page. Use Manage Queue for details.</i>\n"
+        compact_line_budget = (max_body_units - utf16_len(compact_note)) // max(1, len(page_pairs))
 
         # Precompute cumulative ETA & wall-clock finish per pending item (#8)
         meta_map_q = getattr(_bot, "queue_meta", None) or {}
@@ -605,7 +607,8 @@ async def get_queue_msg(page: int | None = None):
         except Exception:
             cum_eta_by_qid = {}
 
-        body = ""
+        detailed_rows = []
+        compact_rows = []
         for _no, (chat_id, msg_id), file in page_pairs:
             file_name, u_msg, ver_fil = file
             user_id, message = u_msg
@@ -661,11 +664,16 @@ async def get_queue_msg(page: int | None = None):
                 f"  ├ <b>Filter:</b> <code>{html_escape(fil_disp)}</code> | <b>Ver:</b> <code>{html_escape(ver)}</code>\n"
                 f"  └ <b>Added by:</b> {user_link}{eta_suffix}\n\n"
             )
-            if len(body) + len(entry_txt) > max_body_chars:
-                body += "<i>… (page truncated to fit Telegram limit)</i>\n"
-                break
-            body += entry_txt
+            detailed_rows.append(entry_txt)
+            prefix, suffix = f"<b>{_no}.</b> <code>", "</code>\n"
+            # A character in the filename can take up to six units once HTML-escaped.
+            name_budget = max(1, min(48, (compact_line_budget - utf16_len(prefix + suffix)) // 6))
+            short_name = disp_fn if len(disp_fn) <= name_budget else disp_fn[:name_budget - 1] + "…"
+            compact_rows.append(prefix + html_escape(short_name) + suffix)
 
+        body = "".join(detailed_rows)
+        if utf16_len(body) > max_body_units:
+            body = compact_note + "".join(compact_rows)
         if not body:
             return None, None
         msg = header + body + footer

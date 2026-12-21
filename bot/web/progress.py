@@ -7,12 +7,19 @@ from bot.config import conf
 _samples = {}
 
 
-def transfer(stage, filename, current, total, *, start=None, speed=None):
+class TransferSlot:
+    """Last sample for a caller-owned individual transfer."""
+
+    def __init__(self):
+        self.sample = None
+
+
+def transfer(stage, filename, current, total, *, start=None, speed=None, slot=None):
     if not conf.WEB_DASHBOARD_ENABLED:
         return
     now = time.monotonic()
     identity = str(filename or "").removeprefix("File: ")
-    prior = _samples.get(stage)
+    prior = slot.sample if slot is not None else _samples.get(stage)
     wall_start = start or None
     if (
         prior and prior[4] == identity and prior[3] <= current
@@ -28,7 +35,7 @@ def transfer(stage, filename, current, total, *, start=None, speed=None):
     if total and total > 0:
         # Rounding must not mark an unfinished sample complete and shorten its lifetime.
         percent = 100.0 if current >= total else min(99.9, max(0.0, round(100 * current / total, 1)))
-    _samples[stage] = (
+    sample = (
         now,
         began,
         {
@@ -40,10 +47,13 @@ def transfer(stage, filename, current, total, *, start=None, speed=None):
         identity,  # Private transfer identity for timing. Only the metrics reach Overview.
         wall_start,
     )
+    _samples[stage] = sample
+    if slot is not None:
+        slot.sample = sample
 
 
-def latest(stage):
-    row = _samples.get(stage)
+def latest(stage, *, slot=None):
+    row = slot.sample if slot is not None else _samples.get(stage)
     if row and time.monotonic() - row[0] < (2 if row[2]["progress"] == 100 else 45):
         return row[2]
     return None

@@ -101,7 +101,13 @@ def overview():
     daily_meta = history.get("daily")
     daily_hist = history.get("daily_history")
     today_info = ops.today_summary(records, daily_meta, daily_history=daily_hist)
-    foreground_download = latest("download")
+    current = job_control.active
+    download_slot = (
+        getattr(current.job.download, "dashboard_progress", None)
+        if current and current.stage == "download"
+        else None
+    )
+    foreground_download = latest("download", slot=download_slot)
     stages = {
         "download": foreground_download or latest("prefetch"),
         "encode": None,
@@ -150,7 +156,6 @@ def overview():
         )
         break
     active = stages["encode"]
-    current = job_control.active
     if not active and current and current.stage == "download" and current.job.download:
         transfer = foreground_download or {}
         active = dict(transfer, stage="download",

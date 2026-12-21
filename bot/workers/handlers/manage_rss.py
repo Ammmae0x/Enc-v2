@@ -160,22 +160,23 @@ async def rss_get(event, args, client):
         feed_url = await facade.asyncio.to_thread(validate_public_http_url, data.get("link"))
         html = await facade.get_html(feed_url)
         rss_d = await facade.sync_to_async(facade.feedparse, html)
+        entries = rss_d.entries[:count]
+        if not entries:
+            return await facade.avoid_flood(
+                imsg.edit, f"No items found in <b>{title_esc}</b>.", parse_mode="html"
+            )
         item_info = ""
-        for item_num in range(count):
-            link = rss_entry_link(rss_d.entries[item_num])
-            item_info += f"<b>Name: </b><code>{facade.html_escape(rss_d.entries[item_num]['title'])}</code>\n"
+        for entry in entries:
+            link = rss_entry_link(entry)
+            item_info += f"<b>Name: </b><code>{facade.html_escape(entry['title'])}</code>\n"
             item_info += f"<b>Link: </b><code>{facade.html_escape(link)}</code>\n\n"
         for msg in await facade.split_text(item_info, "\n\n"):
             pre_event = await facade.avoid_flood(pre_event.reply, msg, parse_mode="html")
             await facade.asyncio.sleep(2)
         await facade.avoid_flood(
             imsg.edit,
-            f"Here are the last <b>{count}</b> item(s) from {title_esc}:",
+            f"Here are the last <b>{len(entries)}</b> item(s) from {title_esc}:",
             parse_mode="html",
-        )
-    except IndexError:
-        await facade.avoid_flood(
-            imsg.edit, "Parse depth exceeded. Try again with a lower value."
         )
     except Exception as e:
         await facade.logger(e)

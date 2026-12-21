@@ -62,19 +62,20 @@ async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
             **popen_kw,
         )
     stdout_chunks = []
-    stdout_total = 0
+    stdout_kept = 0
     stderr_buf = bytearray()
 
     async def _read_stdout():
-        nonlocal stdout_total
+        nonlocal stdout_kept
         try:
             while True:
                 chunk = await process.stdout.read(8192)
                 if not chunk:
                     break
-                stdout_total += len(chunk)
-                if stdout_total <= max_stdout:
-                    stdout_chunks.append(chunk)
+                if stdout_kept < max_stdout:
+                    take = min(len(chunk), max_stdout - stdout_kept)
+                    stdout_chunks.append(chunk[:take])
+                    stdout_kept += take
         except asyncio.CancelledError:
             raise
         except Exception:

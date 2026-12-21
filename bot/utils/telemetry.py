@@ -379,7 +379,7 @@ def collect_health_snapshot() -> dict[str, Any]:
         pass
 
     # DB & Window & Failed & FloodWait Storm Cushion
-    db_mode = "MongoDB" if getattr(conf, "DATABASE_URL", None) else "Local Pickle"
+    db_mode = "MongoDB" if getattr(conf, "DATABASE_URL", None) else "SQLite / Local"
     win_cfg = getattr(_bot, "encode_window", None)
     failed_raw = getattr(_bot, "failed_jobs", None)
     failed_count = len(list(failed_raw) if failed_raw else ())

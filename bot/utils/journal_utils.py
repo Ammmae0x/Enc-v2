@@ -104,6 +104,19 @@ def _identity_mismatches(
     return False
 
 
+def _saved_pass_index(value: Any) -> int | None:
+    """Read an exact legacy pass number without treating booleans as passes."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    try:
+        index = int(value)
+    except (ValueError, OverflowError):
+        return None
+    return index if index >= 0 else None
+
+
 def record_checkpoint(
     queue_id: Any,
     stage: str,
@@ -131,11 +144,9 @@ def record_checkpoint(
             entry, batch_select=batch_select, source_name=source_name
         ):
             entry = {}
-        prev_pass = entry.get("pass_index")
+        prev_pass = _saved_pass_index(entry.get("pass_index", pass_index))
         norm_stage = str(stage).upper()
-        if (
-            prev_pass is not None and int(prev_pass) != int(pass_index)
-        ) or norm_stage == "DOWNLOADED":
+        if prev_pass != int(pass_index) or norm_stage == "DOWNLOADED":
             for stale_k in ("out_path", "out_size", "out_mtime_ns", "uploaded_targets"):
                 entry.pop(stale_k, None)
         entry["queue_id"] = key
@@ -149,17 +160,11 @@ def record_checkpoint(
             prev_cp = entry.get("completed_passes")
             merged: set[int] = set()
             for item in prev_cp if isinstance(prev_cp, list) else []:
-                try:
-                    merged.add(int(item))
-                except (TypeError, ValueError):
-                    pass
+                if (idx := _saved_pass_index(item)) is not None:
+                    merged.add(idx)
             for item in completed_passes:
-                try:
-                    val = int(item)
-                    if val >= 0:
-                        merged.add(val)
-                except (TypeError, ValueError):
-                    pass
+                if (idx := _saved_pass_index(item)) is not None:
+                    merged.add(idx)
             entry["completed_passes"] = sorted(merged)
         if template_hash:
             entry["template_hash"] = str(template_hash)
@@ -246,7 +251,7 @@ def load_valid_checkpoint(
             downgraded.pop(stale_k, None)
         return downgraded
 
-    if int(entry.get("pass_index", 0)) != int(pass_index):
+    if _saved_pass_index(entry.get("pass_index", 0)) != int(pass_index):
         if dl_ok and stage in (
             "DOWNLOADED",
             "PASS_DONE",
@@ -294,15 +299,7 @@ def get_completed_passes(
     raw_cp = entry.get("completed_passes")
     if not isinstance(raw_cp, list):
         return []
-    out: list[int] = []
-    for item in raw_cp:
-        try:
-            idx = int(item)
-            if idx >= 0 and idx not in out:
-                out.append(idx)
-        except (TypeError, ValueError):
-            pass
-    return sorted(out)
+    return sorted({idx for item in raw_cp if (idx := _saved_pass_index(item)) is not None})
 
 
 def clear_checkpoint(queue_id: Any, *, path: str | None = None) -> bool:

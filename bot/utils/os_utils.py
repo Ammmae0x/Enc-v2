@@ -34,6 +34,8 @@ from .frame_selection import (  # noqa: F401
     extract_video_chapters,
     filter_timestamps_by_chapters,
     get_excluded_chapter_ranges,
+    plan_chapter_safe_timestamps,
+    timestamp_in_excluded_chapters,
 )
 from .log_utils import log, logger
 
@@ -1307,19 +1309,17 @@ async def select_best_video_thumbnail(
         scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
         threads = min(2, max(1, _helper_ffmpeg_threads()))
         candidates = get_smart_thumbnail_timestamps(dur)
+        excluded: list[tuple[float, float]] = []
         if dur > 0 and bool(getattr(_bot, "chapter_skip_frames", True)):
             try:
                 chapters = await extract_video_chapters(str(file))
                 excluded = get_excluded_chapter_ranges(chapters, float(dur))
                 if excluded:
-                    candidates = [
-                        int(round(t))
-                        for t in filter_timestamps_by_chapters(
-                            [float(c) for c in candidates], float(dur), excluded
-                        )
-                    ]
+                    candidates, excluded = plan_chapter_safe_timestamps(
+                        candidates, float(dur), excluded
+                    )
             except Exception:
-                pass
+                excluded = []
         # Keep the existing process budget even when a fade consumes extra seeks.
         remaining = len(candidates)
 
@@ -1346,7 +1346,7 @@ async def select_best_video_thumbnail(
 
                 async def extract(at, dest):
                     nonlocal remaining
-                    if remaining <= 0:
+                    if remaining <= 0 or timestamp_in_excluded_chapters(at, excluded):
                         return False
                     remaining -= 1
                     try:

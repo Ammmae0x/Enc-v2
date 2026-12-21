@@ -10,9 +10,10 @@ from bot.config import _bot
 from bot.utils.bot_utils import sync_to_async
 from bot.utils.frame_selection import (
     extract_video_chapters,
-    filter_timestamps_by_chapters,
     get_excluded_chapter_ranges,
+    plan_chapter_safe_timestamps,
     select_frame,
+    timestamp_in_excluded_chapters,
 )
 from bot.utils.os_utils import (
     get_hd_photo_mode,
@@ -495,16 +496,22 @@ async def generate_screenshots(
     if not target_timestamps:
         return []
 
+    excluded: list[tuple[float, float]] = []
     if dur > 0 and bool(getattr(_bot, "chapter_skip_frames", True)):
         try:
             chapters = await extract_video_chapters(str(video_path))
             excluded = get_excluded_chapter_ranges(chapters, dur)
             if excluded:
-                target_timestamps = filter_timestamps_by_chapters(
-                    target_timestamps, dur, excluded, count=len(target_timestamps)
+                target_timestamps, excluded = plan_chapter_safe_timestamps(
+                    target_timestamps, dur, excluded
                 )
         except Exception:
-            pass
+            excluded = []
+
+    async def extract_allowed(ts: float, output: str) -> bool:
+        if timestamp_in_excluded_chapters(ts, excluded):
+            return False
+        return await _extract_frame(video_path, ts, output)
 
     if work_dir:
         folder = work_dir
@@ -544,7 +551,7 @@ async def generate_screenshots(
             out_jpg = os.path.join(folder, f"screenshot_{slot_idx:03d}.jpg")
             async with extract_sem:
                 ok, ts_val = await select_frame(
-                    lambda at, dest: _extract_frame(video_path, at, dest),
+                    extract_allowed,
                     ts_val,
                     dur,
                     out_jpg,
@@ -584,7 +591,7 @@ async def generate_screenshots(
                 alt_ts = round(ts + delta, 3)
                 if not (margin <= alt_ts <= dur - margin):
                     continue
-                if alt_ts in tried_timestamps:
+                if alt_ts in tried_timestamps or timestamp_in_excluded_chapters(alt_ts, excluded):
                     continue
                 # Ensure safe distance from already captured timestamps
                 if any(abs(alt_ts - existing_ts) < 0.15 for existing_ts, _ in results):
@@ -596,7 +603,7 @@ async def generate_screenshots(
 
                 async with extract_sem:
                     alt_success, alt_ts = await select_frame(
-                        lambda at, dest: _extract_frame(video_path, at, dest),
+                        extract_allowed,
                         alt_ts,
                         dur,
                         alt_jpg,

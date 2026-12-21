@@ -328,7 +328,7 @@ def _detect_audio_cmd_state(tokens: list[str]) -> dict[str, Any]:
     af_idx: int | None = None
     fc_idx: int | None = None
     acodec_indices: list[int] = []
-    acodec_copy_indices: list[int] = []
+    audio_copy_flags: dict[str, int] = {}
     global_codec_idx: int | None = None
     filter_texts: list[str] = []
 
@@ -344,11 +344,19 @@ def _detect_audio_cmd_state(tokens: list[str]) -> dict[str, Any]:
             val = nxt.strip().lower()
             acodec = val
             acodec_indices.append(idx)
+            # Broad codec options replace all earlier audio choices; indexed
+            # options only replace an earlier choice for the same selector.
+            selector = low.partition(":a:")[2]
+            if not selector:
+                audio_copy_flags.clear()
             if val == "copy":
-                acodec_copy_indices.append(idx)
+                audio_copy_flags[selector] = idx
+            else:
+                audio_copy_flags.pop(selector, None)
         elif low in ("-c", "-codec") and nxt is not None:
             global_codec = nxt.strip().lower()
             global_codec_idx = idx
+            audio_copy_flags.clear()
         elif low == "-ac" and nxt is not None:
             has_ac = True
         elif low in ("-b:a", "-ab") and nxt is not None:
@@ -360,8 +368,12 @@ def _detect_audio_cmd_state(tokens: list[str]) -> dict[str, Any]:
             fc_idx = idx
             filter_texts.append(nxt.lower())
 
-    eff_codec = acodec or global_codec
-    is_copy = bool(acodec_copy_indices) or (not acodec_indices and global_codec == "copy")
+    global_applies_last = global_codec_idx is not None and (
+        not acodec_indices or global_codec_idx > acodec_indices[-1]
+    )
+    eff_codec = global_codec if global_applies_last else acodec
+    acodec_copy_indices = sorted(audio_copy_flags.values())
+    is_copy = bool(acodec_copy_indices) or (global_applies_last and global_codec == "copy")
     return {
         "acodec": acodec,
         "global_codec": global_codec,

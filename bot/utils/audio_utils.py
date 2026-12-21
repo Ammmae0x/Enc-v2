@@ -690,6 +690,7 @@ def build_standalone_norm_argv(
     opts: NormOptions,
     *,
     track_stats: list[dict[str, Any] | None] | None = None,
+    subtitle_streams: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """Build FFmpeg argv for fast `-c:v copy` + 2-pass linear `loudnorm` audio remux."""
     is_opus = str(opts.codec or "").strip().lower() in _OPUS_FAMILY_CODECS
@@ -715,6 +716,13 @@ def build_standalone_norm_argv(
             if filt:
                 filters.extend([f"-filter:a:{index}", filt])
 
+    subtitle_codecs = ["-c:s", "copy"]
+    if str(out_path).lower().endswith(".mkv"):
+        for index, stream in enumerate(subtitle_streams or []):
+            if str(stream.get("codec_name") or "").lower() == "mov_text":
+                # Matroska cannot copy MP4 timed text. Convert that track only.
+                subtitle_codecs.extend([f"-c:s:{index}", "ass"])
+
     argv: list[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
     if is_http_url(src_path):
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
@@ -724,7 +732,7 @@ def build_standalone_norm_argv(
         "-map", "0:a",
         "-map", "0:s?",
         "-c:v", "copy",
-        "-c:s", "copy",
+        *subtitle_codecs,
         *filters,
         "-c:a", opts.codec,
     ])
@@ -807,6 +815,7 @@ async def normalize_audio_remux(
         argv = build_standalone_norm_argv(
             src_path, out_path, stats, eff_opts,
             track_stats=track_stats if track_count > 1 else None,
+            subtitle_streams=meta.get("subtitle_streams") or meta.get("subtitle_tracks"),
         )
         argv = apply_ffmpeg_nice_args(argv)
         rc, _, err_txt = await run_subprocess_exec(argv, timeout=timeout)

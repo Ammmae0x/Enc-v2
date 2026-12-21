@@ -41,6 +41,7 @@ _db_write_locks: dict[str, tuple[Any, Any]] = {}
 _db_write_seq: dict[str, int] = {}
 _db_written_seq: dict[str, int] = {}
 _pending_write_data: dict[str, tuple[int, Any]] = {}
+_pending_copy_tasks: dict[str, tuple[int, bool, Any]] = {}
 _PENDING_MIRRORS: set[Any] = set()
 
 
@@ -59,6 +60,13 @@ def _next_write_seq(store: str) -> int:
     nxt = _db_write_seq.get(store, 0) + 1
     _db_write_seq[store] = nxt
     return nxt
+
+
+def _publish_pending_write(key: str, seq: int, payload: Any) -> None:
+    """Publish a pending snapshot only if its sequence strictly advances the current slot."""
+    cur = _pending_write_data.get(key)
+    if cur is None or seq > cur[0]:
+        _pending_write_data[key] = (seq, payload)
 
 
 def _pickle_fields(raw_fields: dict) -> dict[str, bytes]:
@@ -98,32 +106,33 @@ async def save2db(db="queue", retries=3) -> bool:
     if store != "batches":
         _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
 
-    # Capture snapshot BEFORE acquiring _get_db_write_lock(store) so lock order is strictly
-    # queue_lock -> batch_lock -> _db_write_lock (preventing self-deadlock and AB/BA inversion).
-    if db == "batches":
-        if getattr(batch_lock, "owned_by_current_task", lambda: False)():
-            snap = copy.deepcopy(_bot.batch_queue)
-        else:
-            async with batch_lock:
-                snap = copy.deepcopy(_bot.batch_queue)
-        meta_snap = None
-    else:
-        if getattr(queue_lock, "owned_by_current_task", lambda: False)():
-            snap = _queue_snapshot()
-            meta_snap = copy.deepcopy(_bot.queue_meta)
-        else:
-            async with queue_lock:
-                snap = _queue_snapshot()
-                meta_snap = copy.deepcopy(_bot.queue_meta)
-
-    my_seq = _next_write_seq(store)
+    # A caller holding the state lock may still roll back its mutation. Its
+    # snapshot belongs to this write alone: a coalescing writer must not commit it.
+    state_lock = batch_lock if store == "batches" else queue_lock
+    owned = getattr(state_lock, "owned_by_current_task", lambda: False)()
     snap_key = f"save2db:{store}"
-    _pending_write_data[snap_key] = (my_seq, (snap, meta_snap))
+
+    def capture():
+        if store == "batches":
+            payload = (copy.deepcopy(_bot.batch_queue), None)
+        else:
+            payload = (_queue_snapshot(), copy.deepcopy(_bot.queue_meta))
+        seq = _next_write_seq(store)
+        if not owned:
+            _publish_pending_write(snap_key, seq, payload)
+        return seq, payload
+
+    if owned:
+        snapshot = capture()
+    else:
+        async with state_lock:
+            snapshot = capture()
 
     async with _get_db_write_lock(store):
-        pending = _pending_write_data.get(snap_key, (my_seq, (snap, meta_snap)))
+        pending = snapshot if owned else _pending_write_data.get(snap_key, snapshot)
         actual_seq, (latest_snap, latest_meta) = pending
         if _db_written_seq.get(store, 0) >= actual_seq:
+            _ack_snapshot(store, actual_seq)
             return True
         if not database:
             if not await _save_local(save2db_lcl, db, latest_snap, latest_meta):
@@ -145,14 +154,14 @@ def _ack_snapshot(store, actual_seq):
         _pending_write_data.pop(key)
 
 
-async def _write_queue_mongo(fields, retries):
+async def _write_mongo_shielded(coll, fields, retries=1):
     update = await asyncio.to_thread(_pickle_fields, fields)
     for remaining in range(max(1, retries), 0, -1):
         try:
             # Cancelling the await cannot stop a Mongo worker already in flight.
             # Keep the store lock until it settles so it cannot overwrite a retry.
             worker = asyncio.create_task(
-                sync_to_async(queuedb.update_one, _filter, {"$set": update}, upsert=True)
+                sync_to_async(coll.update_one, _filter, {"$set": update}, upsert=True)
             )
             try:
                 await asyncio.shield(worker)
@@ -166,6 +175,10 @@ async def _write_queue_mongo(fields, retries):
             await asyncio.sleep(0.5)
 
 
+async def _write_queue_mongo(fields, retries):
+    await _write_mongo_shielded(queuedb, fields, retries)
+
+
 async def save2db_queue_and_batches(retries=3) -> bool:
     """Persist queue (+ queue_meta) and batches atomically inside one SQLite/MongoDB write."""
     _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
@@ -177,37 +190,38 @@ async def save2db_queue_and_batches(retries=3) -> bool:
         raise RuntimeError(
             "Lock order violation: queue_lock must be acquired before batch_lock"
         )
-    if q_owned:
-        q_snap = _queue_snapshot()
-        meta_snap = copy.deepcopy(_bot.queue_meta)
-        if b_owned:
-            b_snap = copy.deepcopy(_bot.batch_queue)
-        else:
-            async with batch_lock:
-                b_snap = copy.deepcopy(_bot.batch_queue)
-    else:
-        async with queue_lock:
-            q_snap = _queue_snapshot()
-            meta_snap = copy.deepcopy(_bot.queue_meta)
-            async with batch_lock:
-                b_snap = copy.deepcopy(_bot.batch_queue)
+    def capture():
+        queue = (_queue_snapshot(), copy.deepcopy(_bot.queue_meta))
+        batches = (copy.deepcopy(_bot.batch_queue), None)
+        q_seq = _next_write_seq("queue")
+        b_seq = _next_write_seq("batches")
+        if not q_owned:
+            _publish_pending_write("save2db:queue", q_seq, queue)
+            _publish_pending_write("save2db:batches", b_seq, batches)
+        return (q_seq, queue), (b_seq, batches)
 
-    q_seq = _next_write_seq("queue")
-    b_seq = _next_write_seq("batches")
-    _pending_write_data["save2db:queue"] = (q_seq, (q_snap, meta_snap))
-    _pending_write_data["save2db:batches"] = (b_seq, (b_snap, None))
+    if b_owned:
+        q_snapshot, b_snapshot = capture()
+    elif q_owned:
+        async with batch_lock:
+            q_snapshot, b_snapshot = capture()
+    else:
+        async with queue_lock, batch_lock:
+            q_snapshot, b_snapshot = capture()
 
     async with _get_db_write_lock("queue"), _get_db_write_lock("batches"):
-        actual_q, (queue, meta) = _pending_write_data.get(
-            "save2db:queue", (q_seq, (q_snap, meta_snap))
+        actual_q, (queue, meta) = (
+            q_snapshot if q_owned else _pending_write_data.get("save2db:queue", q_snapshot)
         )
-        actual_b, (batches, _) = _pending_write_data.get(
-            "save2db:batches", (b_seq, (b_snap, None))
+        actual_b, (batches, _) = (
+            b_snapshot if q_owned else _pending_write_data.get("save2db:batches", b_snapshot)
         )
         # A standalone writer may already have committed one side while we waited.
         write_q = actual_q > _db_written_seq.get("queue", 0)
         write_b = actual_b > _db_written_seq.get("batches", 0)
         if not (write_q or write_b):
+            _ack_snapshot("queue", actual_q)
+            _ack_snapshot("batches", actual_b)
             return True
         if database:
             fields = {"queue": queue, "queue_meta": meta} if write_q else {}
@@ -229,38 +243,121 @@ async def save2db_queue_and_batches(retries=3) -> bool:
         return True
 
 
-async def save2db2(data: dict | str | None = False, db: str = None, *, users=None) -> bool:
+_MAX_MONGO_HISTORY_BYTES = 10 * 1024 * 1024
+
+
+def _trim_history_for_mongo(hist: dict[str, Any]) -> dict[str, Any]:
+    """Ensure pickled `history` fits safely inside the shared MongoDB `filterdb` document."""
+    try:
+        raw = _pickle_fields({"history": hist})["history"]
+    except Exception:
+        return hist
+    if len(raw) <= _MAX_MONGO_HISTORY_BYTES:
+        return hist
+    trimmed = dict(hist)
+    seen = dict(trimmed.get("seen_unique_ids") or {})
+    records = list(trimmed.get("records") or [])
+    # First drop bulky caption payloads from delivery receipts in seen_unique_ids.
+    for uid, entry in list(seen.items()):
+        if isinstance(entry, dict) and isinstance(entry.get("variants"), dict):
+            new_vars = {}
+            for fp, rec in entry["variants"].items():
+                if isinstance(rec, dict) and "caption" in rec:
+                    rec_copy = dict(rec)
+                    rec_copy.pop("caption", None)
+                    new_vars[fp] = rec_copy
+                else:
+                    new_vars[fp] = rec
+            seen[uid] = dict(entry, variants=new_vars)
+    trimmed["seen_unique_ids"] = seen
+    trimmed["records"] = records
+    if len(_pickle_fields({"history": trimmed})["history"]) <= _MAX_MONGO_HISTORY_BYTES:
+        return trimmed
+    while len(records) > 200 and len(_pickle_fields({"history": trimmed})["history"]) > _MAX_MONGO_HISTORY_BYTES:
+        cut = max(1, len(records) // 4)
+        records = records[cut:]
+        trimmed["records"] = records
+    while seen and len(_pickle_fields({"history": trimmed})["history"]) > _MAX_MONGO_HISTORY_BYTES:
+        drop_n = max(1, len(seen) // 4)
+        for k in list(seen)[:drop_n]:
+            seen.pop(k, None)
+        trimmed["seen_unique_ids"] = seen
+    LOGS.warning(
+        "[db_utils] Trimmed encode_history for MongoDB BSON limit (records=%d, seen=%d)",
+        len(records),
+        len(seen),
+    )
+    return trimmed
+
+
+async def save2db2(
+    data: dict | str | None = False,
+    db: str = None,
+    *,
+    users=None,
+    _pre_snapshotted: bool = False,
+) -> bool:
     store = "t_users" if data is False else str(db or "default")
-    # Snapshot mutable stores BEFORE acquiring _get_db_write_lock(store) to avoid AB-BA deadlocks.
+    is_t_users = data is False
+    # Snapshot mutable stores and allocate sequence numbers monotonically BEFORE acquiring
+    # _get_db_write_lock(store) (and before releasing rss_dict_lock) to avoid AB-BA deadlocks
+    # and prevent concurrent deepcopy worker threads from inverting write order.
     if data is False:
         pending_data = list(_bot.temp_users if users is None else users)
+        my_seq = _next_write_seq(store)
+        _publish_pending_write(store, my_seq, (is_t_users, pending_data))
     elif db == "rss":
         if getattr(rss_dict_lock, "owned_by_current_task", lambda: False)():
             if data is _bot.rss_dict or not isinstance(data, dict):
                 pending_data = copy.deepcopy(_bot.rss_dict)
             else:
                 pending_data = copy.deepcopy(data)
+            my_seq = _next_write_seq(store)
+            _publish_pending_write(store, my_seq, (is_t_users, pending_data))
         else:
             async with rss_dict_lock:
                 if data is _bot.rss_dict or not isinstance(data, dict):
                     pending_data = copy.deepcopy(_bot.rss_dict)
                 else:
                     pending_data = copy.deepcopy(data)
+                my_seq = _next_write_seq(store)
+                _publish_pending_write(store, my_seq, (is_t_users, pending_data))
     elif data is None and db in OVERRIDE_STORES:
         pending_data = dict(DELETED_OVERRIDE_SENTINEL)
+        my_seq = _next_write_seq(store)
+        _publish_pending_write(store, my_seq, (is_t_users, pending_data))
     elif isinstance(data, dict):
-        pending_data = copy.deepcopy(data)
+        my_seq = _next_write_seq(store)
+        if _pre_snapshotted:
+            pending_data = data
+            _publish_pending_write(store, my_seq, (is_t_users, pending_data))
+        else:
+            copy_task = asyncio.create_task(asyncio.to_thread(copy.deepcopy, data))
+            copy_task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+            cur_copy = _pending_copy_tasks.get(store)
+            if cur_copy is None or my_seq > cur_copy[0]:
+                _pending_copy_tasks[store] = (my_seq, is_t_users, copy_task)
+            try:
+                pending_data = await asyncio.shield(copy_task)
+            except BaseException:
+                cur_copy = _pending_copy_tasks.get(store)
+                if cur_copy is not None and cur_copy[0] == my_seq:
+                    _pending_copy_tasks.pop(store, None)
+                raise
+            if _db_written_seq.get(store, 0) < my_seq:
+                _publish_pending_write(store, my_seq, (is_t_users, pending_data))
     else:
         pending_data = data
-
-    is_t_users = data is False
-    my_seq = _next_write_seq(store)
-    _pending_write_data[store] = (my_seq, (is_t_users, pending_data))
+        my_seq = _next_write_seq(store)
+        _publish_pending_write(store, my_seq, (is_t_users, pending_data))
 
     def _clear_pending(upto_seq: int) -> None:
         cur = _pending_write_data.get(store)
         if cur is not None and cur[0] <= upto_seq:
             _pending_write_data.pop(store, None)
+        cur_copy = _pending_copy_tasks.get(store)
+        if cur_copy is not None and cur_copy[0] <= upto_seq:
+            _pending_copy_tasks.pop(store, None)
 
     # SQLite keeps all FFmpeg overrides in one row.
     lock_name = "overrides" if not database and store in ("ffmpeg", "ffmpeg2", "ffmpeg3", "ffmpeg4") else store
@@ -268,6 +365,25 @@ async def save2db2(data: dict | str | None = False, db: str = None, *, users=Non
         latest_seq, payload_pair = _pending_write_data.get(
             store, (my_seq, (is_t_users, pending_data))
         )
+        while True:
+            pc = _pending_copy_tasks.get(store)
+            if pc is None or pc[0] <= latest_seq or pc[0] <= _db_written_seq.get(store, 0):
+                break
+            c_seq, c_is_tu, c_task = pc
+            try:
+                c_snap = await asyncio.shield(c_task)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                if _pending_copy_tasks.get(store) is pc:
+                    _pending_copy_tasks.pop(store, None)
+                break
+            _publish_pending_write(store, c_seq, (c_is_tu, c_snap))
+            latest_seq, payload_pair = _pending_write_data.get(
+                store, (c_seq, (c_is_tu, c_snap))
+            )
+            if _pending_copy_tasks.get(store) is pc:
+                break
         if _db_written_seq.get(store, 0) >= latest_seq:
             _clear_pending(latest_seq)
             return True
@@ -282,8 +398,7 @@ async def save2db2(data: dict | str | None = False, db: str = None, *, users=Non
                     _clear_pending(latest_seq)
                     return True
                 tusers = list_to_str(snap)
-                _update = await asyncio.to_thread(_pickle_fields, {"t_users": tusers})
-                await sync_to_async(userdb.update_one, _filter, {"$set": _update}, upsert=True)
+                await _write_mongo_shielded(userdb, {"t_users": tusers})
                 _db_written_seq[store] = latest_seq
                 _clear_pending(latest_seq)
                 return True
@@ -296,17 +411,14 @@ async def save2db2(data: dict | str | None = False, db: str = None, *, users=Non
                 _clear_pending(latest_seq)
                 return True
 
-            _update = await asyncio.to_thread(_pickle_fields, {db: snap})
+            if db == "history" and isinstance(snap, dict):
+                snap = await asyncio.to_thread(_trim_history_for_mongo, snap)
             if db in ("ffmpeg", "mux_args", "ffmpeg2", "ffmpeg3", "ffmpeg4"):
-                await sync_to_async(
-                    ffmpegdb.update_one, _filter, {"$set": _update}, upsert=True
-                )
+                await _write_mongo_shielded(ffmpegdb, {db: snap})
             elif db in ("autoname", "cus_rename", "filter", "history", "presets", "window", "settings", "watermark", "failed_jobs", "quarantine", "autorules", "thumb"):
-                await sync_to_async(
-                    filterdb.update_one, _filter, {"$set": _update}, upsert=True
-                )
+                await _write_mongo_shielded(filterdb, {db: snap})
             elif db == "rss":
-                await sync_to_async(rssdb.update_one, _filter, {"$set": _update}, upsert=True)
+                await _write_mongo_shielded(rssdb, {db: snap})
             _db_written_seq[store] = latest_seq
             _clear_pending(latest_seq)
             return True
@@ -421,13 +533,18 @@ def save_thumb_store(thumb_path: str = "thumb.jpg") -> bool:
         return False
 
 
-def delete_thumb_store() -> None:
+def delete_thumb_store() -> bool:
     """Persist explicit deletion sentinel for custom `thumb.jpg` locally and in `filterdb['thumb']`."""
     try:
-        save2db_lcl2("thumb", dict(DELETED_OVERRIDE_SENTINEL))
+        res = save2db_lcl2("thumb", dict(DELETED_OVERRIDE_SENTINEL))
     except Exception as exc:
         LOGS.warning(f"[thumb] Failed persisting local thumb deletion sentinel: {exc}")
+        return False
+    if res is False:
+        LOGS.warning("[thumb] Local thumb deletion sentinel returned False; skipping Mongo mirror.")
+        return False
     schedule_mongo_mirror(dict(DELETED_OVERRIDE_SENTINEL), "thumb")
+    return True
 
 
 async def export_portable_backup() -> dict[str, Any]:

@@ -1,7 +1,8 @@
 """Queue ordering, duplicate matching and read-only forecasts."""
 
+import math
 import re
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from bot.utils.time_utils import get_display_tz
@@ -144,11 +145,17 @@ def daily_totals(records, daily=None, timestamp=None):
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     if isinstance(daily, dict) and daily.get("midnight") == midnight:
         return dict(daily)
-    today = [r for r in records if r.get("timestamp", 0) >= midnight]
+    today = [
+        r for r in records
+        if isinstance(r, dict)
+        and isinstance(r.get("timestamp"), (int, float))
+        and not isinstance(r.get("timestamp"), bool)
+        and r["timestamp"] >= midnight
+    ]
     return {
         "midnight": midnight,
-        "input_bytes": sum(r.get("input_bytes", 0) for r in today),
-        "output_bytes": sum(r.get("output_bytes", 0) for r in today),
+        "input_bytes": sum(r.get("input_bytes", 0) or 0 for r in today),
+        "output_bytes": sum(r.get("output_bytes", 0) or 0 for r in today),
     }
 
 
@@ -169,13 +176,31 @@ def forecast(rows, records, state=None, detail=False):
     if not rows:
         return "Queue is empty."
 
+    history = [record for record in (records or ()) if isinstance(record, dict)]
+    uses_history = False
+
+    def positive(value):
+        if isinstance(value, bool):
+            return 0.0
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+        return number if number > 0 and math.isfinite(number) else 0.0
+
     def ratio(key, denom, default):
-        valid = [r for r in records if r.get(key, 0) > 0 and r.get(denom, 0) > 0]
-        return (
-            sum(r[key] for r in valid) / sum(r[denom] for r in valid)
-            if valid
-            else default
-        )
+        nonlocal uses_history
+        numerator = denominator = 0.0
+        for record in history:
+            value = positive(record.get(key))
+            base = positive(record.get(denom))
+            if value and base:
+                numerator += value
+                denominator += base
+        rate = positive(numerator / denominator) if denominator else 0.0
+        if rate:
+            uses_history = True
+        return rate or default
 
     source_rate = ratio("input_bytes", "media_seconds", 1e6)
     fallback = 0
@@ -185,12 +210,13 @@ def forecast(rows, records, state=None, detail=False):
     quick = getattr(state, "quick_wins_max_mb", 150)
     heavy = getattr(state, "day_night_heavy_mb", 1024)
     encode = ratio("encode_seconds", "media_seconds", 1)
-    transfer = 1 / ratio("input_bytes", "dl_seconds", 5e6) + ratio(
-        "output_bytes", "input_bytes", 0.5
-    ) / ratio("output_bytes", "up_seconds", 3e6)
+    download_rate = ratio("input_bytes", "dl_seconds", 5e6)
+    output_ratio = ratio("output_bytes", "input_bytes", 0.5)
+    upload_rate = ratio("output_bytes", "up_seconds", 3e6)
+    transfer = 1 / download_rate + output_ratio / upload_rate
     for row in rows:
-        size = row.get("size_bytes")
-        d = row.get("media_seconds")
+        size = positive(row.get("size_bytes"))
+        d = positive(row.get("media_seconds"))
         if not size or not d:
             fallback += 1
         size = size or (d or 600) * source_rate
@@ -202,17 +228,14 @@ def forecast(rows, records, state=None, detail=False):
             top = sorted(top, reverse=True)[:5]
         total += size
         duration += d or size / source_rate
-    out = total * ratio("output_bytes", "input_bytes", 0.5)
-    seconds = (
-        duration * ratio("encode_seconds", "media_seconds", 1)
-        + total / ratio("input_bytes", "dl_seconds", 5e6)
-        + out / ratio("output_bytes", "up_seconds", 3e6)
-    )
-    eta = datetime.now(get_display_tz()) + timedelta(seconds=min(seconds, 1e10))
+    out = total * output_ratio
+    seconds = duration * encode + total / download_rate + out / upload_rate
+    tz = get_display_tz()
+    eta = (datetime.now(UTC) + timedelta(seconds=min(seconds, 1e10))).astimezone(tz)
     text = (
         f"Estimated queue plan · {len(rows)} jobs\nDownload {total / 1e9:.2f} GB · Output {out / 1e9:.2f} GB\n"
         f"Saved {(total - out) / 1e9:.2f} GB · ETA {eta:%Y-%m-%d %H:%M %Z}\n"
-        f"Incomplete metadata: {fallback} · {'historical estimates' if records else 'fallback estimates'}"
+        f"Incomplete metadata: {fallback} · {'historical estimates' if uses_history else 'fallback estimates'}"
     )
 
     text += f"\nQuick ≤{quick} MB · {tiers[0]} | Medium · {tiers[1]} | Heavy ≥{heavy} MB · {tiers[2]}"

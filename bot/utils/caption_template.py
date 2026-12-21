@@ -208,6 +208,33 @@ def _validate_telegram_html(raw: str) -> str | None:
     return None
 
 
+def _validate_html_branch_balance(nodes: list[Any], open_stack: list[str] | None = None) -> str | None:
+    """Validate that every conditional block is HTML-tag-balanced on its own when omitted or included."""
+    for node in nodes:
+        if node[0] != "cond":
+            continue
+        _cond_key, children = node[1], node[2]
+        inner_lit = _flatten_nodes_for_html_check(children)
+        if _TG_HTML_TAG_RE.search(inner_lit) or "<" in re.sub(r"\{[^{}]*\}", "", inner_lit):
+            err = _validate_telegram_html(inner_lit)
+            if err:
+                return f"Conditional block '{{{{#{_cond_key}}}}}' must balance its own HTML tags: {err}"
+        sub_err = _validate_html_branch_balance(children, open_stack)
+        if sub_err:
+            return sub_err
+    return None
+
+
+def _flatten_nodes_for_html_check(nodes: list[Any]) -> str:
+    parts: list[str] = []
+    for node in nodes:
+        if node[0] == "lit":
+            parts.append(node[1])
+        elif node[0] == "cond":
+            parts.append(_flatten_nodes_for_html_check(node[2]))
+    return "".join(parts)
+
+
 def validate_caption_template(template: str) -> tuple[bool, list[str], str | None]:
     """Validate caption template syntax, HTML tag balance, and token names.
 
@@ -219,12 +246,16 @@ def validate_caption_template(template: str) -> tuple[bool, list[str], str | Non
     if utf16_len(raw) > 2048:
         return False, [], "Template is too long (maximum 2048 UTF-16 units)."
     try:
-        _, unknown = _parse_template_ast(raw, strict=True)
+        nodes, unknown = _parse_template_ast(raw, strict=True)
     except TemplateSyntaxError as exc:
         return False, [], str(exc)
     html_err = _validate_telegram_html(raw)
     if html_err:
         return False, unknown, html_err
+    if template_uses_html(raw):
+        branch_err = _validate_html_branch_balance(nodes)
+        if branch_err:
+            return False, unknown, branch_err
     return True, unknown, None
 
 
@@ -246,6 +277,36 @@ def _eval_nodes(nodes: list[Any], ctx: dict[str, str]) -> str:
     return "".join(out)
 
 
+_OMIT_FILLER_CHARS = frozenset(_OMIT_SENTINEL + "|·/-,: \t")
+
+
+def _strip_empty_omission_brackets(s: str, open_ch: str, close_ch: str) -> str:
+    """Linear-time replacement of brackets containing only omission sentinels and separators."""
+    out: list[str] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        if s[i] == open_ch:
+            j = i + 1
+            has_omit = False
+            all_filler = True
+            while j < n and s[j] != close_ch and s[j] != open_ch:
+                ch = s[j]
+                if ch == _OMIT_SENTINEL:
+                    has_omit = True
+                elif ch not in _OMIT_FILLER_CHARS:
+                    all_filler = False
+                    break
+                j += 1
+            if j < n and s[j] == close_ch and has_omit and all_filler:
+                out.append(_OMIT_SENTINEL)
+                i = j + 1
+                continue
+        out.append(s[i])
+        i += 1
+    return "".join(out)
+
+
 def _cleanup_line_omissions(line: str) -> str | None:
     """Clean dangling separators/brackets left by omitted tokens or conditional blocks.
 
@@ -255,9 +316,9 @@ def _cleanup_line_omissions(line: str) -> str | None:
         return line.rstrip()
 
     s = line
-    # Remove empty brackets/parens that only contained omitted tokens/separators
-    s = re.sub(r"\[\s*(?:\x00|[|·/\-,:\s])*\x00(?:\x00|[|·/\-,:\s])*\]", _OMIT_SENTINEL, s)
-    s = re.sub(r"\(\s*(?:\x00|[|·/\-,:\s])*\x00(?:\x00|[|·/\-,:\s])*\)", _OMIT_SENTINEL, s)
+    # Remove empty brackets/parens that only contained omitted tokens/separators (linear scan)
+    s = _strip_empty_omission_brackets(s, "[", "]")
+    s = _strip_empty_omission_brackets(s, "(", ")")
 
     # Collapse repeated separators around omissions (e.g. `1080p | \x00 | AAC` -> `1080p | AAC`)
     prev = None
@@ -307,7 +368,7 @@ def render_caption_template(
             if val is None:
                 norm_ctx[key] = ""
             else:
-                sval = str(val).strip()
+                sval = str(val).replace("\x00", "").strip()
                 norm_ctx[key] = html.escape(sval, quote=True) if (is_html and sval) else sval
 
     nodes, _ = _parse_template_ast(raw_tmpl, strict=False)
@@ -509,6 +570,9 @@ def clean_filename(
 def _normalize_res_label(width: int, height: int) -> str:
     w = max(0, int(width or 0))
     h = max(0, int(height or 0))
+    # Apply the same size tiers to portrait video and its landscape equivalent.
+    if 0 < w < h:
+        w, h = h, w
     if h >= 2000 or w >= 3800:
         return "2160p"
     if h >= 1350 or w >= 2500:
@@ -691,7 +755,7 @@ def build_caption_context(
     parsed_season = str(season).strip() if season not in (None, "") else ""
     parsed_episode = str(episode).strip() if episode not in (None, "") else ""
 
-    if not parsed_title or (not parsed_season and not parsed_episode):
+    if not parsed_title or not parsed_season or not parsed_episode:
         try:
             import anitopy
 

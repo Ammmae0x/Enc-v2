@@ -34,34 +34,48 @@ from .frame_selection import (  # noqa: F401
     extract_video_chapters,
     filter_timestamps_by_chapters,
     get_excluded_chapter_ranges,
+    plan_chapter_safe_timestamps,
+    timestamp_in_excluded_chapters,
 )
 from .log_utils import log, logger
 
 
 async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
     """Run shell or exec command with concurrent pipe reading, bounded memory, and cancellation cleanup."""
+    import signal
+
+    popen_kw = {"start_new_session": True} if os.name != "nt" else {}
     if isinstance(cmd, (list, tuple)):
         process = await asyncio.create_subprocess_exec(
-            *[str(a) for a in cmd], stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            *[str(a) for a in cmd],
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **popen_kw,
         )
     else:
         process = await asyncio.create_subprocess_shell(
-            cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            cmd,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **popen_kw,
         )
     stdout_chunks = []
-    stdout_total = 0
+    stdout_kept = 0
     stderr_buf = bytearray()
 
     async def _read_stdout():
-        nonlocal stdout_total
+        nonlocal stdout_kept
         try:
             while True:
                 chunk = await process.stdout.read(8192)
                 if not chunk:
                     break
-                stdout_total += len(chunk)
-                if stdout_total <= max_stdout:
-                    stdout_chunks.append(chunk)
+                if stdout_kept < max_stdout:
+                    take = min(len(chunk), max_stdout - stdout_kept)
+                    stdout_chunks.append(chunk[:take])
+                    stdout_kept += take
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -93,9 +107,27 @@ async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
                 t.cancel()
         if process.returncode is None:
             try:
-                process.kill()
+                pid = getattr(process, "pid", None)
+                if (
+                    os.name != "nt"
+                    and isinstance(pid, int)
+                    and not isinstance(pid, bool)
+                    and pid > 1
+                    and hasattr(os, "getpgid")
+                    and hasattr(os, "killpg")
+                ):
+                    pgid = os.getpgid(pid)
+                    if pgid > 1 and pgid != os.getpgrp():
+                        os.killpg(pgid, signal.SIGKILL)
+                    else:
+                        process.kill()
+                else:
+                    process.kill()
             except Exception:
-                pass
+                try:
+                    process.kill()
+                except Exception:
+                    pass
         for t in (stdout_task, stderr_task):
             try:
                 await t
@@ -621,7 +653,9 @@ def cleanup_safe_temp_files(max_age_s: float = 3600.0) -> tuple[int, int]:
                     if entry.name.startswith(("pytest-", "bot_state.sqlite3")) or entry.name == "backups":
                         continue
                     is_dir = entry.is_dir(follow_symlinks=False)
-                    if is_dir and not entry.name.startswith(("tgsplit_", "sub_stage_")):
+                    if is_dir and not entry.name.startswith(
+                        ("tgsplit_", "sub_stage_", "gal_", "sample_", "sheet_", "fpool_", "hs_job_", "cmp_", "owner_backup_")
+                    ):
                         continue
                     if _owned(entry.path, protected):
                         continue
@@ -723,10 +757,7 @@ def clean_inactive_workspace_dirs(
                             or _owned(entry.path, protected)
                         ):
                             continue
-                        if min_age and (
-                            entry.is_dir(follow_symlinks=False)
-                            or entry.stat(follow_symlinks=False).st_mtime > cutoff
-                        ):
+                        if min_age and entry.stat(follow_symlinks=False).st_mtime > cutoff:
                             continue
                     except OSError:
                         continue
@@ -855,11 +886,11 @@ async def get_stream_duration(file):
     return result
 
 
-async def get_video_metadata(file):
+async def get_video_metadata(file, *, precise_duration: bool = False):
     """
     Extract duration, width, and height from a media file via ffprobe.
     Accounts for stream rotation (e.g. smartphone vertical videos).
-    Returns (duration: int, width: int, height: int).
+    Returns (duration, width, height); duration is rounded unless precision is requested.
     """
     if not file or not await file_io(Path(file).is_file):
         return 0, 0, 0
@@ -878,7 +909,7 @@ async def get_video_metadata(file):
                 p_h = int(_parse_positive_float(prof.get("height")))
                 if p_dur > 0 or p_w > 0 or p_h > 0:
                     return (
-                        round(p_dur) if p_dur > 0 else 0,
+                        p_dur if precise_duration else round(p_dur),
                         p_w,
                         p_h,
                     )
@@ -892,7 +923,7 @@ async def get_video_metadata(file):
             "-show_format",
             "-print_format",
             "json",
-            str(file),
+            f"./{file}" if str(file).startswith("-") else str(file),
         ])
         details = json.loads(out[1])
         streams = details.get("streams", [])
@@ -911,7 +942,7 @@ async def get_video_metadata(file):
                 dur = _parse_positive_float(st.get("duration"))
                 if dur > 0:
                     break
-        duration = round(dur) if dur > 0 else 0
+        duration = dur if precise_duration else round(dur)
 
         if video_stream:
             width = int(_parse_positive_float(video_stream.get("width")))
@@ -921,14 +952,14 @@ async def get_video_metadata(file):
             tags = video_stream.get("tags", {})
             if "rotate" in tags:
                 try:
-                    rotate = int(tags["rotate"])
+                    rotate = int(float(tags["rotate"]))
                 except (ValueError, TypeError):
                     rotate = 0
             if not rotate:
                 for sd in video_stream.get("side_data_list", []):
                     if "rotation" in sd:
                         try:
-                            rotate = int(sd["rotation"])
+                            rotate = int(float(sd["rotation"]))
                             break
                         except (ValueError, TypeError):
                             rotate = 0
@@ -1279,19 +1310,17 @@ async def select_best_video_thumbnail(
         scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
         threads = min(2, max(1, _helper_ffmpeg_threads()))
         candidates = get_smart_thumbnail_timestamps(dur)
+        excluded: list[tuple[float, float]] = []
         if dur > 0 and bool(getattr(_bot, "chapter_skip_frames", True)):
             try:
                 chapters = await extract_video_chapters(str(file))
                 excluded = get_excluded_chapter_ranges(chapters, float(dur))
                 if excluded:
-                    candidates = [
-                        int(round(t))
-                        for t in filter_timestamps_by_chapters(
-                            [float(c) for c in candidates], float(dur), excluded
-                        )
-                    ]
+                    candidates, excluded = plan_chapter_safe_timestamps(
+                        candidates, float(dur), excluded
+                    )
             except Exception:
-                pass
+                excluded = []
         # Keep the existing process budget even when a fade consumes extra seeks.
         remaining = len(candidates)
 
@@ -1318,7 +1347,7 @@ async def select_best_video_thumbnail(
 
                 async def extract(at, dest):
                     nonlocal remaining
-                    if remaining <= 0:
+                    if remaining <= 0 or timestamp_in_excluded_chapters(at, excluded):
                         return False
                     remaining -= 1
                     try:

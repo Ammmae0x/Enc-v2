@@ -43,8 +43,17 @@ def validate(rows):
         )
         if not valid or key(qid) != token or not isinstance(row.get("held"), bool):
             raise ValueError("Invalid quarantine identity")
-        if record.get("job_entry") and not _restore_queue_entry(record["job_entry"]):
-            raise ValueError("Invalid quarantine snapshot")
+        if record.get("job_entry"):
+            restored_e = _restore_queue_entry(record["job_entry"])
+            if not restored_e:
+                raise ValueError("Invalid quarantine snapshot")
+            try:
+                is_url = bool(restored_e[2][4][0])
+                raw_u = str(restored_e[2][4][1] or "").strip() if is_url else ""
+            except (TypeError, IndexError):
+                raw_u = ""
+            if raw_u and not raw_u.lower().startswith(("http://", "https://", "magnet:")):
+                raise ValueError("Disallowed URL scheme in quarantine snapshot")
     return rows
 
 
@@ -245,16 +254,17 @@ async def panel_action(data):
 
 
 async def command(tokens):
-    from bot import config_lock, queue_lock
+    from bot import batch_lock, config_lock, queue_lock
 
-    async with queue_lock, config_lock:
+    async with queue_lock, batch_lock, config_lock:
         return await _command_locked(tokens)
 
 
 async def _command_locked(tokens):
-    from bot.utils.backup_utils import change_config_locked
+    from bot.utils.backup_utils import _decode_and_validate_qid, change_config_locked
+    from bot.utils.batch_utils import retry_needs_batch_selection
     from bot.utils.queue_utils import QueueSnapshot
-    from bot.utils.db_utils import save2db
+    from bot.utils.db_utils import save2db, save2db_queue_and_batches
     from bot.workers.auto.transcode import _deserialize_failed_job_record
     from bot.workers.handlers.queue import (
         _insert_queue_item_with_priority,
@@ -288,29 +298,66 @@ async def _command_locked(tokens):
     if clear:
         if target == "all" and tokens[3:] != ["confirm"]:
             return "Confirm with /failed quarantine clear all confirm"
-        await change_config_locked(
-            "quarantine", commit, {k: v for k, v in _bot.quarantine.items() if k not in selected}
-        )
+        # Keep the hold in place until any stranded queue entry is durably removed.
+        stranded_qids = []
+        for row in selected.values():
+            rec = row.get("record") or {}
+            valid, qid = _decode_and_validate_qid(
+                rec.get("queue_id"), rec.get("queue_id_is_tuple", False)
+            )
+            if valid and qid in _bot.queue:
+                stranded_qids.append(qid)
+
+        before = QueueSnapshot(batches=True) if stranded_qids else None
+        if before is not None:
+            for qid in stranded_qids:
+                _bot.queue.pop(qid, None)
+                _bot.queue_meta.pop(qid, None)
+                _bot.batch_queue.pop(qid, None)
+            if not await before.persist(save2db_queue_and_batches, finalize_removals=False):
+                return "Queue save failed. Quarantine records retained; retry clear."
+
+        try:
+            await change_config_locked(
+                "quarantine", commit, {k: v for k, v in _bot.quarantine.items() if k not in selected}
+            )
+        except BaseException:
+            if before is not None:
+                before.restore()
+                if await save2db_queue_and_batches() is False:
+                    raise RuntimeError("Could not persist quarantine clear rollback")
+            raise
+
+        if before is not None:
+            sync_active_queue_uids()
+            await before.publish_removals()
         return f"Cleared {len(selected)} quarantined jobs."
     queued = []
+    skipped_batch = 0
     before = QueueSnapshot()
     for token, row in selected.items():
         item = _deserialize_failed_job_record(row["record"])
         qid = item["queue_id"]
         if not item["job_entry"]:
             continue
+        job_entry = item["job_entry"]
+        if retry_needs_batch_selection(qid, job_entry):
+            skipped_batch += 1
+            continue
         if qid in _bot.queue:
             # Recover a replay interrupted after queue insertion but before commit.
-            if _bot.queue[qid][0] == item["job_entry"][0]:
+            if _bot.queue[qid][0] == job_entry[0]:
                 queued.append(token)
             continue
         from bot.utils.web_subs import retry_metadata
         meta = await asyncio.to_thread(retry_metadata, item["queue_meta"])
+        for stale_key in ("retry", "skip", "retry_crf", "target_size", "target_size_bytes"):
+            meta.pop(stale_key, None)
         _bot.queue_meta[qid] = meta
         _insert_queue_item_with_priority(
             _bot.queue,
             qid,
-            item["job_entry"],
+            job_entry,
             meta.get("priority", 1),
             _bot.queue_meta,
         )
@@ -332,4 +379,9 @@ async def _command_locked(tokens):
                 raise RuntimeError("Could not persist replay rollback")
             raise
         sync_active_queue_uids()
-    return f"Requeued {len(queued)} quarantined jobs."
+    if skipped_batch and not queued:
+        return f"Skipped {skipped_batch} batch job(s) without pending file selections. Re-add the torrent to select files."
+    msg = f"Requeued {len(queued)} quarantined jobs."
+    if skipped_batch:
+        msg += f" Skipped {skipped_batch} batch job(s) without pending file selections. Re-add the torrent to select files."
+    return msg

@@ -27,8 +27,10 @@ _autorules_lock = threading.RLock()
 
 @functools.lru_cache(maxsize=256)
 def _compile_autorule_regex(pattern: str) -> re.Pattern[str]:
-    """Compile and cache case-insensitive autorule regex patterns."""
-    return re.compile(pattern, re.IGNORECASE)
+    """Compile and cache ReDoS-safe case-insensitive autorule regex patterns."""
+    from bot.utils.queue_query import compile_safe_regex
+
+    return compile_safe_regex(pattern, re.IGNORECASE, max_len=256)
 
 VALID_OPS = (">=", "<=", "==", ">", "<")
 
@@ -1018,7 +1020,7 @@ def _matches_enqueue_conditions(matchers: dict[str, Any], ctx: dict[str, Any]) -
             try:
                 if not _compile_autorule_regex(str(pat)).search(fname):
                     return False
-            except re.error:
+            except (re.error, ValueError):
                 return False
 
     size_conds = matchers.get("size") or []

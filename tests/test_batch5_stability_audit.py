@@ -556,7 +556,7 @@ async def test_uploader_none_message_and_cross_client_handlers(tmp_path):
         with patch.object(conf, "RSS_CHAT", "-100123"), \
              patch("bot.utils.rss_utils.get_html", AsyncMock(return_value="<rss/>")), \
              patch("bot.utils.rss_utils.feedparse", return_value=fake_feed), \
-             patch("bot.utils.rss_utils.rm_pause", AsyncMock()):
+             patch("bot.utils.rss_utils.release_pause_lease", AsyncMock()):
             await rss_utils.rss_monitor()
         assert _bot.rss_dict["Feed"].get("allow_rss_spam") is None
     finally:

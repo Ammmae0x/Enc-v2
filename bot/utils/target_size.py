@@ -95,8 +95,31 @@ def _parse_bps_token(raw: str) -> float:
     return val * (1_000_000.0 if unit == "m" else (1000.0 if unit == "k" else 1.0))
 
 
+def _audio_channels(stream: dict[str, Any], default: int = 0) -> int:
+    raw = stream.get("channels")
+    if isinstance(raw, bool):
+        return default
+    try:
+        return max(0, int(float(raw)))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _auto_audio_index(audio_streams: list[dict[str, Any]]) -> int:
+    def score(index: int) -> tuple[bool, int]:
+        stream = audio_streams[index]
+        if not isinstance(stream, dict):
+            return False, 0
+        disposition = stream.get("disposition")
+        is_default = isinstance(disposition, dict) and disposition.get("default") in (True, "1")
+        return is_default, _audio_channels(stream)
+
+    # The first stream wins equal scores. A default stream outranks channel count.
+    return max(range(len(audio_streams)), key=score, default=0)
+
+
 def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) -> int:
-    """Estimate output audio + subtitle footprint in bytes for multi-track target-size budgeting."""
+    """Estimate output audio bytes for the target-size budget."""
     if not meta.get("has_audio") or duration <= 0:
         return 0
     from bot.workers.encoders.encode import sanitize_ffmpeg_template
@@ -110,7 +133,10 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
     if any(t.lower() == "-an" for t in tokens):
         return 0
 
-    audio_streams = list(meta.get("audio_streams") or [])
+    audio_streams = list(meta.get("audio_streams") or meta.get("audio_tracks") or [
+        stream for stream in (meta.get("streams") or [])
+        if isinstance(stream, dict) and stream.get("codec_type") == "audio"
+    ])
     n_src_audio = max(1, len(audio_streams))
 
     abs_to_rel_audio: dict[int, int] = {}
@@ -131,11 +157,10 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
                         pass
                 rel_cnt += 1
 
-    # Determine which audio tracks the template maps (supports 0, 0:a, 0:a:<rel>, 0:<abs>, and negative -0:...)
+    # FFmpeg applies maps in order. Negative maps remove existing matches,
+    # while later positive maps can re-add them or duplicate an output track.
     mapped_audio_indices: list[int] = []
-    excluded_audio_indices: set[int] = set()
     saw_map = False
-    map_all_audio = False
     for i, tok in enumerate(tokens):
         low = tok.lower()
         spec_raw: str | None = None
@@ -149,96 +174,94 @@ def _estimate_audio_bytes(template: str, duration: float, meta: dict[str, Any]) 
         saw_map = True
         spec = spec_raw.strip().rstrip("?")
         is_neg = spec.startswith("-")
-        if is_neg:
-            spec = spec[1:]
+        spec = spec.removeprefix("-")
 
         if spec in ("0", "0:a"):
-            if is_neg:
-                map_all_audio = False
-                mapped_audio_indices.clear()
-            else:
-                map_all_audio = True
-        elif spec.startswith("0:a:"):
-            try:
-                idx_a = int(spec.split(":")[2])
-                if 0 <= idx_a < n_src_audio:
-                    if is_neg:
-                        excluded_audio_indices.add(idx_a)
-                    elif idx_a not in mapped_audio_indices:
-                        mapped_audio_indices.append(idx_a)
-            except (ValueError, IndexError):
-                pass
+            matching = list(range(n_src_audio))
+        elif (rel := re.fullmatch(r"0:a:(\d+)", spec)) is not None:
+            idx_a = int(rel.group(1))
+            matching = [idx_a] if idx_a < n_src_audio else []
+        elif (absolute := re.fullmatch(r"0:(\d+)", spec)) is not None:
+            idx_a = abs_to_rel_audio.get(int(absolute.group(1)))
+            matching = [idx_a] if idx_a is not None else []
         else:
-            m_abs = re.fullmatch(r"0:(\d+)", spec)
-            if m_abs:
-                abs_idx = int(m_abs.group(1))
-                if abs_idx in abs_to_rel_audio:
-                    rel_a = abs_to_rel_audio[abs_idx]
-                    if is_neg:
-                        excluded_audio_indices.add(rel_a)
-                    elif rel_a not in mapped_audio_indices:
-                        mapped_audio_indices.append(rel_a)
-
-    if map_all_audio or not saw_map:
-        mapped_audio_indices = [idx for idx in range(n_src_audio) if idx not in excluded_audio_indices]
-    else:
-        mapped_audio_indices = [idx for idx in mapped_audio_indices if idx not in excluded_audio_indices]
-        if not mapped_audio_indices:
-            # Explicit -map flags with no audio mapped -> 0 audio bytes
-            return 0
-
-    global_abps = 0.0
-    per_stream_abps: dict[int, float] = {}
-    is_audio_copy = False
-    for i, tok in enumerate(tokens):
-        low = tok.lower()
-        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        if not nxt:
             continue
+
+        if is_neg:
+            removed = set(matching)
+            mapped_audio_indices = [idx for idx in mapped_audio_indices if idx not in removed]
+        else:
+            mapped_audio_indices.extend(matching)
+
+    if not saw_map:
+        options = [token.lower().split("=", 1)[0] for token in tokens]
+        simple_auto = options.count("-i") == 1 and not any(
+            option in ("-filter_complex", "-filter_complex_script", "-lavfi", "-discard")
+            or option.startswith("-discard:") for option in options
+        )
+        mapped_audio_indices = [_auto_audio_index(audio_streams)] if simple_auto else list(range(n_src_audio))
+    elif not mapped_audio_indices:
+        return 0
+
+    # For each output stream, FFmpeg uses the last matching codec/bitrate option.
+    track_count = len(mapped_audio_indices)
+    copy_audio = [False] * track_count
+    audio_bps = [0.0] * track_count
+    for i, tok in enumerate(tokens[:-1]):
+        low = tok.lower()
+        value = tokens[i + 1]
         if low in ("-b:a", "-ab"):
-            parsed = _parse_bps_token(nxt)
+            parsed = _parse_bps_token(value)
             if parsed > 0:
-                global_abps = parsed
-        elif low.startswith("-b:a:"):
-            try:
-                s_idx = int(low.split(":")[2])
-                parsed = _parse_bps_token(nxt)
-                if parsed > 0:
-                    per_stream_abps[s_idx] = parsed
-            except (ValueError, IndexError):
-                pass
-        elif low in ("-c:a", "-acodec") and nxt.lower() == "copy":
-            is_audio_copy = True
+                audio_bps = [parsed] * track_count
+        elif low in ("-c", "-codec", "-c:a", "-codec:a", "-acodec"):
+            copy_audio = [value.lower() == "copy"] * track_count
+        elif (rate := re.fullmatch(r"-b:a:(\d+)", low)) is not None:
+            idx = int(rate.group(1))
+            parsed = _parse_bps_token(value)
+            if idx < track_count and parsed > 0:
+                audio_bps[idx] = parsed
+        elif (codec := re.fullmatch(r"-(?:c|codec):a:(\d+)", low)) is not None:
+            idx = int(codec.group(1))
+            if idx < track_count:
+                copy_audio[idx] = value.lower() == "copy"
 
     total_bps = 0.0
     for out_i, src_i in enumerate(mapped_audio_indices):
         st = audio_streams[src_i] if src_i < len(audio_streams) and isinstance(audio_streams[src_i], dict) else {}
-        if is_audio_copy:
+        ch = _audio_channels(st, default=2)
+        if copy_audio[out_i]:
             try:
                 st_bps = float(st.get("bit_rate") or 0)
             except (TypeError, ValueError):
                 st_bps = 0.0
             if st_bps <= 0:
-                ch = int(st.get("channels") or 2)
                 st_bps = 384_000.0 if ch >= 6 else 192_000.0
             total_bps += st_bps
-        elif out_i in per_stream_abps:
-            total_bps += per_stream_abps[out_i]
-        elif global_abps > 0:
-            total_bps += global_abps
+        elif audio_bps[out_i] > 0:
+            total_bps += audio_bps[out_i]
         else:
-            ch = int(st.get("channels") or 2)
             total_bps += 192_000.0 if ch >= 6 else 128_000.0
 
     return int(round((total_bps * duration) / 8.0))
 
 
+def _extract_vcodec_token(args: list[str]) -> str:
+    low_args = [str(x).strip().lower() for x in args]
+    for i, tok in enumerate(low_args):
+        if tok in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") and i + 1 < len(low_args):
+            return low_args[i + 1]
+        if any(tok.startswith(p) for p in ("-c:v=", "-codec:v=", "-vcodec=", "-c:v:0=", "-codec:v:0=")):
+            return tok.split("=", 1)[1].strip()
+    return ""
+
+
 def _detect_crf_bounds(enc_args: list[str]) -> tuple[float, float, float, float]:
     """Return `(probe_crf_1, probe_crf_2, min_crf, max_crf)` tuned to the active video codec."""
-    joined = " ".join(str(x).lower() for x in enc_args)
-    if "svtav1" in joined or "libaom" in joined or "av1" in joined:
+    vcodec = _extract_vcodec_token(enc_args)
+    if "svtav1" in vcodec or "libaom" in vcodec or "av1" in vcodec:
         return 28.0, 38.0, 18.0, 52.0
-    if "nvenc" in joined or "vaapi" in joined or "qsv" in joined:
+    if "nvenc" in vcodec or "vaapi" in vcodec or "qsv" in vcodec:
         return 23.0, 30.0, 16.0, 42.0
     return 22.0, 28.0, 14.0, 38.0
 
@@ -289,7 +312,7 @@ async def _run_probe_slices(
             "-t",
             f"{dur_s:.3f}",
             "-map",
-            "0:v:0",
+            "0:V:0",
             "-an",
             "-sn",
             "-dn",
@@ -465,9 +488,9 @@ def replace_crf_in_command(cmd: Any, new_crf: float) -> Any:
         return cmd
     if isinstance(cmd, (list, tuple)):
         tokens = [str(t) for t in cmd]
-        joined_low = " ".join(tokens).lower()
-        supports_fractional = ("libx264" in joined_low or "libx265" in joined_low) and not any(
-            hw in joined_low for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
+        vcodec = _extract_vcodec_token(tokens)
+        supports_fractional = ("libx264" in vcodec or "libx265" in vcodec) and not any(
+            hw in vcodec for hw in ("_nvenc", "_qsv", "_vaapi", "_amf", "svtav1", "libaom")
         )
         crf_f = float(new_crf)
         if supports_fractional and abs(crf_f - round(crf_f)) > 1e-6:

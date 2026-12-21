@@ -115,13 +115,19 @@ def _insert_into_vf_chain(vf_str: str, filter_expr: str, *, before_scale: bool =
     return ",".join(parts)
 
 
-def _insert_into_filter_complex(fc_str: str, filter_expr: str, *, before_scale: bool = False) -> str:
+def _insert_into_filter_complex(
+    fc_str: str,
+    filter_expr: str,
+    *,
+    before_scale: bool = False,
+    video_stream_indices: Any | None = None,
+) -> str:
     """Safely splice `filter_expr` into `-filter_complex`.
 
-    - `before_scale=True`: prepends onto the primary `[0:v]` / `[0:v:0]` / `[0:0]` input pad.
+    - `before_scale=True`: prepends onto the primary `[0:v]` / `[0:v:0]` / probed video input pad.
     - `before_scale=False`: inserts right before `[vbase]` / `[vout]` / `[vsub]` output pads
       so post-crop/scale filters (such as `subtitles=` or `drawtext=`) are not clipped,
-      falling back to the primary `[0:v]`/`[0:v:0]`/`[0:0]` input pad when absent.
+      falling back to the primary video input pad when absent.
     """
     raw = str(fc_str or "").strip()
     n = 1
@@ -137,7 +143,13 @@ def _insert_into_filter_complex(fc_str: str, filter_expr: str, *, before_scale: 
             if idx > 0:
                 return f"{raw[:idx]}{pad};{pad}{filter_expr}{out_pad}{raw[idx + len(out_pad):]}"
 
-    m = _FC_VIDEO_IN_PAD_RE.search(raw)
+    if video_stream_indices is not None:
+        vid_set = sorted({int(v) for v in video_stream_indices if not isinstance(v, bool)})
+        extra = "".join(f"|{v}" for v in vid_set)
+        pad_re = re.compile(rf"\[0:(?:v(?::0)?{extra})\]", re.IGNORECASE)
+    else:
+        pad_re = _FC_VIDEO_IN_PAD_RE
+    m = pad_re.search(raw)
     if m:
         matched_pad = m.group(0)
         updated = raw[:m.start()] + pad + raw[m.end():]
@@ -148,7 +160,13 @@ def _insert_into_filter_complex(fc_str: str, filter_expr: str, *, before_scale: 
     return raw
 
 
-def inject_vf_filter(cmd: Any, filter_expr: str, *, before_scale: bool = False) -> Any:
+def inject_vf_filter(
+    cmd: Any,
+    filter_expr: str,
+    *,
+    before_scale: bool = False,
+    video_stream_indices: Any | None = None,
+) -> Any:
     """Inject a video filter string into `-vf` or `-filter_complex` cleanly before output path."""
     expr = str(filter_expr or "").strip()
     if not cmd or not expr:
@@ -183,7 +201,10 @@ def inject_vf_filter(cmd: Any, filter_expr: str, *, before_scale: bool = False) 
         rewritten[vf_idx + 1] = _insert_into_vf_chain(rewritten[vf_idx + 1], expr, before_scale=before_scale)
     elif fc_idx is not None:
         rewritten[fc_idx + 1] = _insert_into_filter_complex(
-            rewritten[fc_idx + 1], expr, before_scale=before_scale
+            rewritten[fc_idx + 1],
+            expr,
+            before_scale=before_scale,
+            video_stream_indices=video_stream_indices,
         )
     else:
         out_pos = _find_ffmpeg_output_pos(rewritten)
@@ -239,14 +260,21 @@ def _detect_cmd_video_target(cmd: Any) -> tuple[str, str, str]:
     filters: list[str] = []
     for idx, tok in enumerate(tokens):
         low = tok.lower()
+        nxt = tokens[idx + 1].strip().lower() if idx + 1 < len(tokens) else ""
         if idx >= last_in_end:
-            if low in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
-                vcodec = tokens[idx + 1].strip().lower()
-            elif low in ("-c", "-codec") and idx + 1 < len(tokens):
-                global_codec = tokens[idx + 1].strip().lower()
-        if low == "-pix_fmt" and idx + 1 < len(tokens):
-            pix_fmt = tokens[idx + 1].strip().lower()
-        elif low in ("-vf", "-filter:v", "-filter_complex", "-lavfi") and idx + 1 < len(tokens):
+            if low in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") and nxt:
+                vcodec = nxt
+            elif any(low.startswith(p) for p in ("-c:v=", "-codec:v=", "-vcodec=", "-c:v:0=", "-codec:v:0=")):
+                vcodec = low.split("=", 1)[1].strip()
+            elif low in ("-c", "-codec") and nxt:
+                global_codec = nxt
+            elif low in ("-c=", "-codec=") or low.startswith(("-c=", "-codec=")):
+                global_codec = low.split("=", 1)[1].strip()
+            elif low in ("-pix_fmt", "-pix_fmt:v", "-pix_fmt:v:0") and nxt:
+                pix_fmt = nxt
+            elif any(low.startswith(p) for p in ("-pix_fmt=", "-pix_fmt:v=", "-pix_fmt:v:0=")):
+                pix_fmt = low.split("=", 1)[1].strip()
+        if low in ("-vf", "-filter:v", "-filter_complex", "-lavfi") and idx + 1 < len(tokens):
             filters.append(tokens[idx + 1].lower())
     return (vcodec or global_codec), pix_fmt, " ".join(filters)
 
@@ -683,6 +711,8 @@ def ensure_compatible_output_container(
     uses_libopus = False
     uses_sub_copy = False
     global_acodec_copy = False
+    global_scodec_copy = False
+    explicit_scodec_noncopy = False
     per_acodec_overrides: dict[int, str] = {}
 
     for idx, tok in enumerate(scan):
@@ -697,6 +727,10 @@ def ensure_compatible_output_container(
             global_acodec_copy = nxt == "copy"
         elif low in ("-c", "-codec") and nxt == "copy":
             global_acodec_copy = True
+            global_scodec_copy = True
+        elif any(low.startswith(p) and low.split("=", 1)[-1] == "copy" for p in ("-c=", "-codec=")):
+            global_acodec_copy = True
+            global_scodec_copy = True
         elif (low.startswith("-c:a:") or low.startswith("-codec:a:")) and nxt:
             try:
                 per_acodec_overrides[int(low.rsplit(":", 1)[-1])] = nxt
@@ -705,8 +739,27 @@ def ensure_compatible_output_container(
         elif any(low.startswith(p) and low.split("=", 1)[-1] == "copy" for p in ("-c:a=", "-codec:a=", "-acodec=")):
             global_acodec_copy = True
 
-        if (low in ("-c:s", "-codec:s", "-scodec") or low.startswith(("-c:s:", "-codec:s:"))) and nxt == "copy" or any(low.startswith(p) and low.split("=", 1)[-1] == "copy" for p in ("-c:s=", "-codec:s=", "-scodec=")):
+        if low in ("-c:s", "-codec:s", "-scodec") and nxt:
+            if nxt == "copy":
+                uses_sub_copy = True
+            else:
+                explicit_scodec_noncopy = True
+        elif low.startswith(("-c:s:", "-codec:s:")) and nxt == "copy":
             uses_sub_copy = True
+        elif any(low.startswith(p) for p in ("-c:s=", "-codec:s=", "-scodec=", "-c:s:0=", "-codec:s:0=")):
+            if low.split("=", 1)[-1] == "copy":
+                uses_sub_copy = True
+            else:
+                explicit_scodec_noncopy = True
+
+    if (
+        global_scodec_copy
+        and not explicit_scodec_noncopy
+        and "-sn" not in [str(t).lower() for t in scan]
+        and isinstance(src_meta, dict)
+        and (src_meta.get("subtitle_streams") or src_meta.get("subtitle_tracks"))
+    ):
+        uses_sub_copy = True
 
     uses_opus_or_lossless_copy = False
     _MP4_INCOMPAT_AUDIO = ("opus", "flac", "truehd", "dts", "dca")
@@ -728,15 +781,17 @@ def ensure_compatible_output_container(
 
     if ext_low == ".m4v":
         codec = _detect_cmd_video_target(cmd)[0]
-        if codec in ("libx265", "hevc", "libsvtav1", "libaom-av1") or (
-            codec == "copy" and (src_meta or {}).get("vcodec") in ("hevc", "av1")
+        if (
+            codec in ("libx265", "hevc", "libsvtav1", "libaom-av1", "av1")
+            or codec.startswith(("hevc_", "av1_"))
+            or (codec == "copy" and (src_meta or {}).get("vcodec") in ("hevc", "av1"))
         ):
             new_out = f"{stem}.mkv"
             return _replace_ffmpeg_output_path(cmd, out_path, new_out), new_out, ".m4v→.mkv"
 
     incompatible = (
         (ext_low in INCOMPATIBLE_OPUS_SUB_EXTS and (uses_libopus or uses_sub_copy or uses_opus_or_lossless_copy))
-        or (ext_low == ".mp4" and (uses_opus_or_lossless_copy or (uses_sub_copy and "-sn" not in scan)))
+        or (ext_low == ".mp4" and (uses_opus_or_lossless_copy or (uses_sub_copy and "-sn" not in [str(t).lower() for t in scan])))
     )
     if not incompatible:
         return cmd, out_path, None

@@ -218,24 +218,23 @@ def apply_watermark_to_ffmpeg_cmd(
         # If command already has -filter_complex, skip to avoid breaking custom graphs
         if any(str(t).lower() in ("-filter_complex", "-lavfi") for t in out_cmd):
             return cmd, None
-        # Insert second input right after the first `-i <src>` pair
-        first_i = None
-        for i, tok in enumerate(out_cmd):
-            if str(tok).lower() == "-i" and i + 1 < len(out_cmd):
-                first_i = i
-                break
-        if first_i is None:
+        # Append the image after existing inputs so their -map indices stay valid.
+        input_options = [
+            i for i, tok in enumerate(out_cmd[:-1]) if str(tok).lower() == "-i"
+        ]
+        if not input_options:
             return cmd, None
 
+        image_index = len(input_options)
+        input_end = input_options[-1] + 2
         existing_vf = ""
         if vf_idx is not None:
             existing_vf = str(out_cmd[vf_idx + 1]).strip()
             del out_cmd[vf_idx : vf_idx + 2]
-            if vf_idx < first_i:
-                first_i -= 2
+            if vf_idx < input_end:
+                input_end -= 2
 
-        out_cmd.insert(first_i + 2, "-i")
-        out_cmd.insert(first_i + 3, img_p)
+        out_cmd[input_end:input_end] = ["-i", img_p]
 
         scale_frac = max(0.05, min(0.40, float(cfg.get("scale_pct", 14)) / 100.0))
         coords = _OVERLAY_COORDS[pos]
@@ -243,15 +242,15 @@ def apply_watermark_to_ffmpeg_cmd(
         if existing_vf:
             fc = (
                 f"{v_in}{existing_vf}[vbase];"
-                f"[1:v][vbase]scale2ref=w=main_w*{scale_frac:.2f}:h=-1[wmr][vref];"
+                f"[{image_index}:v][vbase]scale2ref=w=main_w*{scale_frac:.2f}:h=-1[wmr][vref];"
                 f"[wmr]format=rgba,colorchannelmixer=aa={opacity:.2f}[wm];"
-                f"[vref][wm]overlay={coords}[vout]"
+                f"[vref][wm]overlay={coords}:format=auto[vout]"
             )
         else:
             fc = (
-                f"[1:v]{v_in}scale2ref=w=main_w*{scale_frac:.2f}:h=-1[wmr][vref];"
+                f"[{image_index}:v]{v_in}scale2ref=w=main_w*{scale_frac:.2f}:h=-1[wmr][vref];"
                 f"[wmr]format=rgba,colorchannelmixer=aa={opacity:.2f}[wm];"
-                f"[vref][wm]overlay={coords}[vout]"
+                f"[vref][wm]overlay={coords}:format=auto[vout]"
             )
 
         # Rewire any `-map 0:v` / `-map 0:v:0` (or `-map 0:0` only when no explicit video map exists)
@@ -287,7 +286,7 @@ def apply_watermark_to_ffmpeg_cmd(
                     rewired = True
                 elif low_map == "0":
                     has_map_all = True
-        insert_pos = max(first_i + 4, _find_ffmpeg_output_pos(out_cmd))
+        insert_pos = max(input_end + 2, _find_ffmpeg_output_pos(out_cmd))
         if not rewired:
             if has_map_all:
                 map_inject = ["-map", "-0:v", "-map", "[vout]"]
@@ -296,8 +295,7 @@ def apply_watermark_to_ffmpeg_cmd(
             else:
                 map_inject = ["-map", "[vout]"]
             out_cmd[insert_pos:insert_pos] = map_inject
-        out_cmd.insert(first_i + 4, "-filter_complex")
-        out_cmd.insert(first_i + 5, fc)
+        out_cmd[input_end + 2:input_end + 2] = ["-filter_complex", fc]
         return out_cmd, f"Image ({pos}, {int(round(opacity * 100))}%)"
 
     # Text watermark via drawtext

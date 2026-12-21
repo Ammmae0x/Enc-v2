@@ -53,42 +53,63 @@ def discard(meta):
 
 def inject(cmd, meta, profile=None):
     from bot.utils.sub_utils import inject_hardsub_into_ffmpeg_cmd
-    from bot.workers.encoders.encode import _cmd_tokens, _has_unquoted_shell_ops
+    from bot.workers.encoders.encode import _cmd_tokens, _find_ffmpeg_output_pos, _has_unquoted_shell_ops
 
     path = checked(meta["web_subtitle"])
     if meta["subtitle_mode"] == "hardsub":
         indices = [st["index"] for st in (profile or {}).get("subtitle_streams", []) if "index" in st]
+        video_indices = [
+            stream["index"] for stream in (profile or {}).get("video_streams", [])
+            if isinstance(stream, dict) and type(stream.get("index")) is int
+        ] or None
         updated, note = inject_hardsub_into_ffmpeg_cmd(
-            cmd, sub_path=path, subtitle_stream_indices=indices
+            cmd, sub_path=path, subtitle_stream_indices=indices,
+            video_stream_indices=video_indices,
         )
         if not note:
             raise ValueError("Cannot burn subtitles with this preset")
         # Also exclude absolute maps when called without a probe profile.
         if not profile:
             tokens = list(_cmd_tokens(updated))
-            if "-sn" not in tokens and "-map" in tokens:
-                pos = max(i for i, t in enumerate(tokens) if t == "-map") + 2
+            if "-sn" not in [t.lower() for t in tokens] and any(t.lower() == "-map" for t in tokens):
+                pos = max(i for i, t in enumerate(tokens) if t.lower() == "-map") + 2
                 tokens[pos:pos] = ["-map", "-0:s?"]
                 updated = shlex.join(tokens) if isinstance(cmd, str) else tokens
         return updated, note
     if isinstance(cmd, str) and _has_unquoted_shell_ops(cmd):
         raise ValueError("Cannot add subtitles to shell pipelines")
     tokens = list(_cmd_tokens(cmd))
-    disabled = "-sn" in tokens
-    tokens = [token for token in tokens if token != "-sn"]
-    index = max(i for i, t in enumerate(tokens) if t == "-i") + 2
-    count = tokens.count("-i")
+    disabled = any(t.lower() == "-sn" for t in tokens)
+    tokens = [token for token in tokens if token.lower() != "-sn"]
+    index = max(i for i, t in enumerate(tokens) if t.lower() == "-i") + 2
+    count = sum(1 for t in tokens if t.lower() == "-i")
     tokens[index:index] = ["-i", path]
-    output = len(tokens) - 1
-    while output >= 0 and tokens[output] in ("-y", "-n", "-nostdin", "-hide_banner"):
-        output -= 1
-    if output < index + 2:
+    output = _find_ffmpeg_output_pos(tokens)
+    if output is None or output < index + 2 or output >= len(tokens):
         raise ValueError("Missing subtitle output")
     is_mp4 = tokens[output].lower().endswith((".mp4", ".mov", ".m4v"))
-    has_map = any(t == "-map" or t.startswith("-map=") for t in tokens)
+    if is_mp4:
+        cleaned: list[str] = []
+        i = 0
+        while i < len(tokens):
+            low = tokens[i].lower()
+            nxt = tokens[i + 1].lower() if i + 1 < len(tokens) else ""
+            if i >= index + 2 and i < output:
+                if (low in ("-c:s", "-codec:s", "-scodec") or low.startswith(("-c:s:", "-codec:s:"))) and nxt == "copy":
+                    i += 2
+                    continue
+                if any(low.startswith(p) and low.split("=", 1)[-1] == "copy" for p in ("-c:s=", "-codec:s=", "-scodec=")):
+                    i += 1
+                    continue
+            cleaned.append(tokens[i])
+            i += 1
+        delta = len(tokens) - len(cleaned)
+        tokens = cleaned
+        output -= delta
+    has_map = any(t.lower() == "-map" or t.lower().startswith("-map=") for t in tokens)
     has_map_all = any(
-        (tokens[i] == "-map" and i + 1 < len(tokens) and tokens[i + 1].rstrip("?") == "0")
-        or (tokens[i].startswith("-map=") and tokens[i].split("=", 1)[1].rstrip("?") == "0")
+        (tokens[i].lower() == "-map" and i + 1 < len(tokens) and tokens[i + 1].rstrip("?") == "0")
+        or (tokens[i].lower().startswith("-map=") and tokens[i].split("=", 1)[1].rstrip("?") == "0")
         for i in range(len(tokens))
     )
     mapping = [] if has_map else ["-map", "0"]

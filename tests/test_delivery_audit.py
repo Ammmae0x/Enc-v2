@@ -42,7 +42,8 @@ async def test_ladder_delivery_and_html(tmp_path, result):
     assert deliver.await_args.args[1] == "<b>[480p]</b> <i>Episode</i>"
     if result is True or result == "ok":
         assert report["all_done"] and report["delivered_rungs"] == [480]
-        checkpoint.assert_called_once_with([480, 720], 1)
+        checkpoint.assert_called_once_with([480, 720], 1, {})
+        assert report["total_output_bytes"] is None
     else:
         assert report["status"] == "upload_failed" and report["failed_rung"] == 480
         assert not report["all_done"] and report["completed_rungs"] == [720]
@@ -194,7 +195,7 @@ async def test_http_disk_guard(monkeypatch, tmp_path, length):
 def test_proxy_rate_limit_key(monkeypatch):
     monkeypatch.setenv("TRUSTED_PROXIES", "10.0.0.0/8")
     request = NS(remote="10.2.3.4", headers={"X-Forwarded-For": "bad, 2001:db8::01, 10.1.1.1"})
-    assert server._client_rate_limit_key(request) == "2001:db8::1"
+    assert server._client_rate_limit_key(request) == "2001:db8::/64"
     request.headers["X-Forwarded-For"] = "invalid"
     assert server._client_rate_limit_key(request) == "10.2.3.4"
     request.remote = "192.0.2.1"

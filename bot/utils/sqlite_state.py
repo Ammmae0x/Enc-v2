@@ -41,13 +41,18 @@ ALLOWED = (
 )
 
 
+class _CompatStr(str):
+    def __setstate__(self, state):
+        pass
+
+
 class SnapshotReader(CompatUnpickler):
     def find_class(self, module, name):
         for cls in ALLOWED:
             if (module, name) == (cls.__module__, cls.__name__):
                 return cls
         if module.startswith(("pyrogram.types.", "wzgram.types.")) and name == "Str":
-            return str
+            return _CompatStr
         raise pickle.UnpicklingError(f"Unsupported snapshot class {module}.{name}")
 
 

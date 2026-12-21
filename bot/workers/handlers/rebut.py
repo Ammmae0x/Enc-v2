@@ -1305,8 +1305,10 @@ async def en_upload(event, args, client):
                     )
                 f_jump = event
                 _no = 0
-                for path, subdirs, files in os.walk(file):
-                    subdirs.sort()
+                walked_entries = await asyncio.to_thread(
+                    lambda: [(p, sorted(sd), list(fl)) for p, sd, fl in os.walk(file)]
+                )
+                for path, subdirs, files in walked_entries:
                     if not files:
                         if not await file_io(os.listdir, path):
                             await event.reply(f"`📁 {path} is empty.`")

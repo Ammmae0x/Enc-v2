@@ -1093,7 +1093,7 @@ async def deliver(ctx: tc.TranscodeJob):
     if ctx.rlsgrp:
         _mi_parts.append(f"<b>🏷 Source:</b> <code>[{tc.html_escape(ctx.rlsgrp)}]</code>")
     if mi:
-        _mi_parts.append(f'<b>📊 MediaInfo:</b> <a href="{tc.html_escape(mi)}">View Report</a>')
+        _mi_parts.append(f'<b>📊 MediaInfo:</b> <a href="{tc.html_escape(mi, quote=True)}">View Report</a>')
     mi_html = "\n\n".join(_mi_parts)
 
     if up:

@@ -42,6 +42,7 @@
     clearTimeout(timer);
     showError("");
     send.disabled = true;
+    let failed = false;
     try {
       const {challenge_id} = await post("/login/request_code", {}, ctrl.signal);
       if (ctrl.signal.aborted) return;
@@ -57,13 +58,21 @@
         } catch (_) { if (!ctrl.signal.aborted) showError("Connection lost. Enter the code manually."); }
       }
       timer = setTimeout(poll, 2500);
-    } catch (e) { if (!ctrl.signal.aborted) showError(e.message); }
-    finally {
-      setTimeout(() => {
-        if (challenge !== ctrl) return;
+    } catch (e) {
+      failed = true;
+      if (!ctrl.signal.aborted) {
+        showError(e.message);
         send.disabled = false;
         send.textContent = "Send Code to Telegram";
-      }, 30000);
+      }
+    } finally {
+      if (!failed && !ctrl.signal.aborted) {
+        setTimeout(() => {
+          if (challenge !== ctrl) return;
+          send.disabled = false;
+          send.textContent = "Send Code to Telegram";
+        }, 30000);
+      }
     }
   };
   async function login(code) {

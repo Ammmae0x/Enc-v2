@@ -109,8 +109,10 @@ def _filter_sort_history(records: list[dict[str, Any]], query) -> list[dict[str,
 
     matches = []
     for r in reversed(records):
+        if not isinstance(r, dict):
+            continue
         if term and not any(
-            term in str(r.get(k, "")).casefold()
+            term in str(r.get(k) or "").casefold()
             for k in ("name", "preset", "category", "codec")
         ):
             continue
@@ -127,13 +129,11 @@ def _filter_sort_history(records: list[dict[str, Any]], query) -> list[dict[str,
     elif sort_by == "size":
         matches.sort(key=lambda r: _nonneg_int(r.get("input_bytes")), reverse=True)
     elif sort_by == "ssim":
-        matches.sort(
-            key=lambda r: (
-                _finite_float(r.get("ssim")) is not None,
-                _finite_float(r.get("ssim")) or -1.0,
-            ),
-            reverse=True,
-        )
+        def _ssim_key(r):
+            sv = _finite_float(r.get("ssim"))
+            return (sv is not None, sv if sv is not None else -1.0)
+
+        matches.sort(key=_ssim_key, reverse=True)
     else:
         matches.sort(key=lambda r: _finite_float(r.get("timestamp")) or 0.0, reverse=True)
     return matches
@@ -142,8 +142,9 @@ def _filter_sort_history(records: list[dict[str, Any]], query) -> list[dict[str,
 def _build_lifetime_summary(
     history: dict[str, Any], records: list[dict[str, Any]]
 ) -> dict[str, int]:
+    dict_records = [r for r in records if isinstance(r, dict)]
     lr = history.get("lifetime_records") if isinstance(history.get("lifetime_records"), dict) else {}
-    retained_count = len(records)
+    retained_count = len(dict_records)
     raw_total_jobs = history.get("total_jobs")
     raw_total_in = history.get("total_input_bytes")
     raw_total_out = history.get("total_output_bytes")
@@ -177,8 +178,8 @@ def _build_lifetime_summary(
         life_in = 0
         life_out = 0
     if life_in == 0 and life_out == 0 and retained_count > 0:
-        life_in = sum(_nonneg_int(r.get("input_bytes")) for r in records)
-        life_out = sum(_nonneg_int(r.get("output_bytes")) for r in records)
+        life_in = sum(_nonneg_int(r.get("input_bytes")) for r in dict_records)
+        life_out = sum(_nonneg_int(r.get("output_bytes")) for r in dict_records)
     return {
         "total_jobs": life_jobs,
         "total_input_bytes": life_in,
@@ -189,15 +190,26 @@ def _build_lifetime_summary(
     }
 
 
+_CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@")
+_CSV_LEADING_STRIP = " \t\r\n\x0b\x0c\ufeff\u2028\u2029\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f"
+
+
 def _csv_safe_cell(value: Any) -> str:
     if value is None:
         return ""
     if isinstance(value, bool):
-        text = "true" if value else "false"
-    else:
-        text = str(value)
-    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
-        text = "'" + text
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return ""
+        return str(value)
+    text = str(value)
+    stripped = text.lstrip(_CSV_LEADING_STRIP)
+    if (
+        (text and text[0] in ("\t", "\r", "\n", "\x0b", "\x0c"))
+        or (stripped and stripped[0] in _CSV_FORMULA_TRIGGERS)
+    ):
+        return "'" + text
     return text
 
 
@@ -210,7 +222,13 @@ def history_export_csv(query) -> tuple[bytes, str, int]:
     writer = csv.writer(buf, lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL)
     writer.writerow(HISTORY_CSV_COLUMNS)
     for rec in matches:
-        writer.writerow([_csv_safe_cell(rec.get(col)) for col in HISTORY_CSV_COLUMNS])
+        row = []
+        for col in HISTORY_CSV_COLUMNS:
+            val = rec.get(col)
+            if col == "saved_pct" and val is None:
+                val = round(_saved_pct(rec), 2)
+            row.append(_csv_safe_cell(val))
+        writer.writerow(row)
     filename = f"enc-v2-history-{datetime.now(UTC):%Y-%m-%d}.csv"
     return buf.getvalue().encode("utf-8"), filename, len(matches)
 
@@ -238,6 +256,8 @@ def daily_series(
         }
 
     for rec in records:
+        if not isinstance(rec, dict):
+            continue
         ts = _finite_float(rec.get("timestamp"))
         if not ts or ts <= 0:
             continue
@@ -357,6 +377,8 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
     }
 
     matches = _filter_sort_history(records, query)
+    page_size = 50
+    page = min(page, max(1, (len(matches) + page_size - 1) // page_size))
 
     total_in = sum(_nonneg_int(r.get("input_bytes")) for r in matches)
     total_out = sum(_nonneg_int(r.get("output_bytes")) for r in matches)
@@ -386,7 +408,7 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
         "page": page,
         "items": [
             {k: r.get(k) for k in history_keys} | {"history_id": history_id(r)}
-            for r in matches[(page - 1) * 50 : page * 50]
+            for r in matches[(page - 1) * page_size : page * page_size]
         ],
         "summary": summary,
         "lifetime": _build_lifetime_summary(history, records),
@@ -732,6 +754,8 @@ async def restore_upload(request):
     reader = await request.clone(client_max_size=_MAX_BACKUP).multipart()
     fields = {}
     while part := await reader.next():
+        if not hasattr(part, "filename"):
+            raise APIError("Nested multipart uploads are not supported", 400)
         if part.name not in ("file", "mode", "dry_run", "confirm") or part.name in fields:
             raise APIError("Unexpected upload field")
         if part.name == "file":
@@ -748,11 +772,31 @@ async def restore_upload(request):
     if dry_run == "false" and fields.get("confirm") != "true":
         raise APIError("Confirm the restore first")
     bundle = fields["file"]
+    from .intake import resolve_and_validate_public_http_url
+
+    async def _check_entry_url(entry_obj):
+        try:
+            is_url = bool(entry_obj[2][4][0])
+            raw_url = str(entry_obj[2][4][1] or "").strip() if is_url else ""
+        except (TypeError, IndexError):
+            return
+        if not raw_url:
+            return
+        low_url = raw_url.lower()
+        if low_url.startswith(("http:", "https:")):
+            await resolve_and_validate_public_http_url(raw_url, fail_closed_on_dns_error=True)
+        elif not low_url.startswith("magnet:"):
+            raise APIError("Unsupported URL scheme in backup entry", 400)
+
     for _, entry, _ in bundle["queue"]:
-        url = str(entry[2][4][1] or "").strip()
-        if url and str(url).lower().startswith(("http:", "https:")):
-            from .intake import resolve_and_validate_public_http_url
-            await resolve_and_validate_public_http_url(url, fail_closed_on_dns_error=True)
+        await _check_entry_url(entry)
+    for row in (bundle.get("quarantine") or {}).values():
+        rec = row.get("record") if isinstance(row, dict) else None
+        if isinstance(rec, dict) and rec.get("job_entry"):
+            await _check_entry_url(rec["job_entry"])
+    for rec in (bundle.get("failed_jobs") or []):
+        if isinstance(rec, dict) and rec.get("job_entry"):
+            await _check_entry_url(rec["job_entry"])
     if dry_run == "true":
         preview = await backup_utils.preview_portable_backup(bundle, mode=mode)
         return {"ok": True, "dry_run": True, "mode": mode, "preview": preview}

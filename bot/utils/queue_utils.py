@@ -11,7 +11,7 @@ from bot.config import _bot
 from .callback_protocol import extract_callback_identity, safe_callback_answer
 from .history_utils import compute_speed_averages, estimate_job_seconds
 from .log_utils import logger
-from .msg_utils import user_is_allowed
+from .msg_utils import user_is_allowed, user_is_owner
 from .tg_gate import tg_gate
 from .time_utils import (
     _format_stdr,
@@ -107,7 +107,7 @@ class QueueSnapshot:
             return False
         return True
 
-    async def persist(self, save):
+    async def persist(self, save, *, finalize_removals=True):
         try:
             saved = await save() is not False
         except asyncio.CancelledError:
@@ -117,18 +117,24 @@ class QueueSnapshot:
             LOGS.exception("Queue persistence failed")
             saved = False
         if saved:
-            from .queue_query import record_completed_qid
-            from .web_subs import discard
-            removed = self.queue.keys() - _bot.queue.keys()
-            for key in removed:
-                record_completed_qid(key)
-            for key in removed:
-                meta = self.meta.get(key)
-                if isinstance(meta, dict) and meta.get("web_subtitle"):
-                    await asyncio.to_thread(discard, meta)
+            if finalize_removals:
+                await self.publish_removals()
             return True
         self.restore()
         return False
+
+    async def publish_removals(self):
+        """Publish irreversible removal effects once all stores have committed."""
+        from .queue_query import record_completed_qid
+        from .web_subs import discard
+
+        removed = self.queue.keys() - _bot.queue.keys()
+        for key in removed:
+            record_completed_qid(key)
+        for key in removed:
+            meta = self.meta.get(key)
+            if isinstance(meta, dict) and meta.get("web_subtitle"):
+                await asyncio.to_thread(discard, meta)
 
 
 def bump_queue_version() -> int:
@@ -663,6 +669,11 @@ async def get_queue_msg(page: int | None = None):
         if not body:
             return None, None
         msg = header + body + footer
+        manager_btn = (
+            ui_button("🛠 Manage Queue", data="qm_open_1", style="primary")
+            if cur_page == 1
+            else ui_button("🛠 Manage Queue", data=f"qm_open_1_{cur_page}", style="primary")
+        )
         if total_pending > STATUS_LIMIT:
             prev_p = pages if cur_page <= 1 else cur_page - 1
             next_p = 1 if cur_page >= pages else cur_page + 1
@@ -673,14 +684,14 @@ async def get_queue_msg(page: int | None = None):
                 [btn_prev, btn_info, btn_next],
                 [
                     ui_button("🔄 Refresh", data=f"qpage_{cur_page}", style="default"),
-                    ui_button("🛠 Manage Queue", data="qm_open_1", style="primary"),
+                    manager_btn,
                 ],
             ]
         elif i > 1:
             button = [
                 [
                     ui_button("🔄 Refresh", data=f"qpage_{cur_page}", style="default"),
-                    ui_button("🛠 Manage Queue", data="qm_open_1", style="primary"),
+                    manager_btn,
                 ]
             ]
 
@@ -939,20 +950,28 @@ async def handle_queue_manage_callback(client, query):
     if not isinstance(manage_set, set):
         manage_set = set()
         _bot.queue_manage_msgs = manage_set
-    if len(manage_set) > 200:
+    return_pages = getattr(_bot, "queue_manage_return_pages", None)
+    if not isinstance(return_pages, dict):
+        return_pages = {}
+        _bot.queue_manage_return_pages = return_pages
+    if len(manage_set) > 200 or len(return_pages) > 200:
         manage_set.clear()
+        return_pages.clear()
 
+    message_key = (chat_id, msg_id)
     raw = str(data or "").strip()
     if raw == "qm_close":
-        manage_set.discard((chat_id, msg_id))
+        manage_set.discard(message_key)
+        return_pages.pop(message_key, None)
         await safe_callback_answer(query, "Closed.")
         await edit_message(query, "<b>🛠 Queue Manager Closed.</b>", buttons=[], force=True, min_interval=0.0, parse_mode="html")
         return
 
     if raw == "qm_back":
-        manage_set.discard((chat_id, msg_id))
+        manage_set.discard(message_key)
+        return_page = return_pages.pop(message_key, None)
         await safe_callback_answer(query, "Back to queue.")
-        q_msg, q_btns = await get_queue_msg()
+        q_msg, q_btns = await get_queue_msg(page=return_page)
         await edit_message(
             query,
             q_msg or "<b>📋 Queue is empty.</b>",
@@ -965,17 +984,31 @@ async def handle_queue_manage_callback(client, query):
         return
 
     if raw.startswith("qm_open_") or raw.startswith("qm_p_"):
-        manage_set.add((chat_id, msg_id))
+        manage_set.add(message_key)
+        parts = raw.split("_")
         try:
-            page = int(raw.rsplit("_", 1)[1])
+            page = int(parts[2])
         except (ValueError, IndexError):
             page = 1
+        if raw.startswith("qm_open_"):
+            try:
+                origin_page = max(1, int(parts[3]))
+            except (ValueError, IndexError):
+                origin_page = 1
+            return_pages[message_key] = origin_page
         async with queue_lock:
             snap = list((_bot.queue or {}).items())
         html, btns = render_queue_manager_page(page, items=snap)
         await safe_callback_answer(query, f"Page {page}")
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
         return
+
+    def _can_manage_item(item_entry) -> bool:
+        if user_is_owner(user_id):
+            return True
+        if isinstance(item_entry, (list, tuple)) and len(item_entry) > 1 and isinstance(item_entry[1], (list, tuple)) and item_entry[1]:
+            return item_entry[1][0] == user_id
+        return False
 
     if raw.startswith("qm_sel_"):
         manage_set.add((chat_id, msg_id))
@@ -991,6 +1024,8 @@ async def handle_queue_manage_callback(client, query):
             await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
             await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
             return
+        if not _can_manage_item(snap[idx][1]):
+            return await safe_callback_answer(query, "Only the owner or submitter can manage this job.", show_alert=True)
         html, btns = render_queue_item_actions(register_qm_key(key), page, items=snap)
         await safe_callback_answer(query, f"Job #{idx}")
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
@@ -1009,6 +1044,8 @@ async def handle_queue_manage_callback(client, query):
             await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
             await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
             return
+        if not _can_manage_item(snap[idx][1]):
+            return await safe_callback_answer(query, "Only the owner or submitter can manage this job.", show_alert=True)
         html, btns = render_queue_item_presets(register_qm_key(key), page, items=snap)
         await safe_callback_answer(query, "Select preset")
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
@@ -1024,11 +1061,23 @@ async def handle_queue_manage_callback(client, query):
         tok = parts[2]
         page = int(parts[3]) if parts[3].isdigit() else 1
         chosen = parts[4]
+        if chosen != "-":
+            from bot.utils.preset_utils import load_presets
+
+            avail_presets = await asyncio.to_thread(load_presets)
+            chosen_low = chosen.strip().lower()
+            if chosen_low not in avail_presets:
+                return await safe_callback_answer(query, f"Unknown preset '{chosen}'.", show_alert=True)
+            chosen = chosen_low
         target_tok = None
+        denied = False
         async with report_cancelled_queue_save(persistence_alert), queue_lock:
             items = list(_bot.queue.items())
             idx, key = resolve_qm_token(tok, items, active_id=getattr(einfo, "queue_id", None))
             if idx is None or key is None:
+                snap = items
+            elif not _can_manage_item(items[idx][1]):
+                denied = True
                 snap = items
             else:
                 before = QueueSnapshot()
@@ -1055,6 +1104,8 @@ async def handle_queue_manage_callback(client, query):
                 saved = await before.persist(save2db)
                 target_tok = register_qm_key(key)
                 snap = list(_bot.queue.items())
+        if denied:
+            return await safe_callback_answer(query, "Only the owner or submitter can modify this job.", show_alert=True)
         if target_tok is None:
             html, btns = render_queue_manager_page(page, items=snap)
             await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
@@ -1075,6 +1126,7 @@ async def handle_queue_manage_callback(client, query):
         old_next_key = None
         moved = False
         stale = False
+        denied = False
         moved_idx = None
         async with report_cancelled_queue_save(persistence_alert), queue_lock:
             items = list(_bot.queue.items())
@@ -1082,6 +1134,9 @@ async def handle_queue_manage_callback(client, query):
             idx, key = resolve_qm_token(tok, items, active_id=active_id)
             if idx is None or key is None:
                 stale = True
+                snap = items
+            elif not _can_manage_item(items[idx][1]):
+                denied = True
                 snap = items
             else:
                 dst, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
@@ -1096,6 +1151,8 @@ async def handle_queue_manage_callback(client, query):
                     moved = True
                     moved_idx = idx
                 snap = list(_bot.queue.items())
+        if denied:
+            return await safe_callback_answer(query, "Only the owner or submitter can move this job.", show_alert=True)
         if stale:
             html, btns = render_queue_manager_page(1, items=snap)
             await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
@@ -1122,24 +1179,30 @@ async def handle_queue_manage_callback(client, query):
         page = int(parts[3]) if parts[3].isdigit() else 1
         removed_key = None
         removed_idx = None
+        denied = False
         async with report_cancelled_queue_save(persistence_alert), queue_lock, batch_lock:
             items = list(_bot.queue.items())
             active_id = getattr(einfo, "queue_id", None)
             idx, key = resolve_qm_token(tok, items, active_id=active_id)
             if idx is not None and key is not None:
-                from bot.workers.handlers.queue import _remove_job_metadata, remove_active_queue_uid
+                if not _can_manage_item(items[idx][1]):
+                    denied = True
+                else:
+                    from bot.workers.handlers.queue import _remove_job_metadata, remove_active_queue_uid
 
-                removed_key = key
-                removed_idx = idx
-                before = QueueSnapshot(deleting=True)
-                _bot.queue.pop(key)
-                _remove_job_metadata([key])
-                await clean_batch(key=key)
-                saved = await before.persist(save2db_queue_and_batches)
-                if saved:
-                    remove_active_queue_uid(key)
-                    bump_queue_version()
+                    removed_key = key
+                    removed_idx = idx
+                    before = QueueSnapshot(deleting=True)
+                    _bot.queue.pop(key)
+                    _remove_job_metadata([key])
+                    await clean_batch(key=key)
+                    saved = await before.persist(save2db_queue_and_batches)
+                    if saved:
+                        remove_active_queue_uid(key)
+                        bump_queue_version()
             snap = list(_bot.queue.items())
+        if denied:
+            return await safe_callback_answer(query, "Only the owner or submitter can remove this job.", show_alert=True)
         if removed_key is not None:
             if not saved:
                 return await persistence_alert()
@@ -1158,9 +1221,46 @@ async def handle_queue_manage_callback(client, query):
     await safe_callback_answer(query, "Unknown queue action.")
 
 
+def parse_tagged_episode(
+    filename: str, *, parsed_episode=None
+) -> tuple[str, str | None, str] | None:
+    """Read a complete episode tag or restore a parser-truncated release suffix."""
+    import re
+
+    match = re.search(
+        r"(?:^|[ ._\-])(?:s(\d+)[ ._-]*)?e(?:p(?:isode)?)?[ ._-]*(\d+(?:\.\d+)?)(?=$|[ ._\-\[\]()])",
+        filename,
+        flags=re.IGNORECASE,
+    )
+    if match:
+        season, episode = match.groups()
+        return filename[:match.start()].strip(), season, episode
+
+    # A spaced dash is a common release delimiter. Require corroboration from
+    # the release parser so audio labels or title numbers do not become episodes.
+    if parsed_episode is None:
+        return None
+    suffix = re.search(
+        r"\s+[-–—]\s+(\d+\.\d+)"
+        r"(?=\s*(?:\[[^\]\r\n]+\]\s*|\([^\)\r\n]+\)\s*)*"
+        r"(?:\.(?:mkv|mp4|m4v|avi|webm|mov|ts))?$)",
+        filename,
+        flags=re.IGNORECASE,
+    )
+    if suffix is None:
+        return None
+    episode = suffix[1]
+    if str(parsed_episode) not in (episode, episode.split(".", 1)[0]):
+        return None
+    prefix = filename[:suffix.start()].strip()
+    title = re.sub(r"^(?:\s*\[[^\]]+\])+\s*", "", prefix).strip()
+    return title or prefix, None, episode
+
+
 def natural_episode_sort_key(filename):
     """Group by title and order episodes numerically, even with mixed release tags."""
     import re
+    from decimal import Decimal
     import anitopy
 
     raw = str(filename or "").casefold()
@@ -1173,11 +1273,15 @@ def natural_episode_sort_key(filename):
         info = anitopy.parse(raw) or {}
     except (ValueError, TypeError, IndexError):
         info = {}
-    match = re.search(r"(?:^|[ ._\-])(?:s(\d+)[ ._-]*)?e(?:p(?:isode)?)?[ ._-]*(\d+(?:\.\d+)?)", raw)
-    if match:
-        title = raw[:match.start()].strip()
-        season, ep = match.groups()
+    tagged = parse_tagged_episode(raw, parsed_episode=info.get("episode_number"))
+    if tagged is not None:
+        title, season, ep = tagged
     else:
         title = str(info.get("anime_title") or raw)
         season, ep = info.get("anime_season"), info.get("episode_number")
-    return chunks(title), chunks(str(season or 1)), chunks(str(ep or "")), chunks(raw)
+    episode = str(ep if ep is not None else "")
+    if len(episode) < 40 and re.fullmatch(r"\d+(?:\.\d+)?", episode):
+        episode_key = ((0, Decimal(episode)),)
+    else:
+        episode_key = chunks(episode)
+    return chunks(title), chunks(str(season or 1)), episode_key, chunks(raw)

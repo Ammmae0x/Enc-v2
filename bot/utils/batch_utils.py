@@ -78,17 +78,15 @@ async def get_preview_msg(file_list, batch_queue, ver=None, fil=None):
             globals()["STATUS_START"] = (STATUS_LIMIT * PAGES) - 12
             globals()["PAGE_NO"] = PAGES
 
-        for index_no, _no in zip(
-            list(batch_queue.keys())[STATUS_START : STATUS_LIMIT + STATUS_START],
-            itertools.count(STATUS_START),
-        ):
+        # /select expects the torrent file ID, not the visible row's position.
+        for index_no in list(batch_queue)[STATUS_START : STATUS_LIMIT + STATUS_START]:
             status = batch_queue.get(index_no)
             file_name = file_list[index_no]
             file_name = (os.path.split(file_name))[1]
             if PARSE_STATUS and status != 3:
                 file_name = await qparse(file_name, ver=ver, fil=fil)
 
-            msg += f"{_no}. `{file_name}`\n  └**Status:** `{sdict.get(status)}`\n\n"
+            msg += f"{index_no}. `{file_name}`\n  └**Status:** `{sdict.get(status)}`\n\n"
 
         if not msg:
             return None, None
@@ -283,7 +281,8 @@ async def batch_preview(
 
 
 async def get_batch_list(
-    exclude=None, limit=6, v=None, f=None, get_nleft=False, parse=True, *, queue_id=None
+    exclude=None, limit=6, v=None, f=None, get_nleft=False, parse=True, *,
+    queue_id=None, exclude_index=None,
 ):
     try:
         async with batch_lock:
@@ -302,10 +301,13 @@ async def get_batch_list(
             q_list = list(first_entry[0].file_list)
         allwd_list = []
         rtn_list = []
-        for k in list(q_batch.keys()):
-            if q_batch.get(k) == 1:
-                if (file_name := os.path.split(q_list[k])[1]) != exclude:
-                    allwd_list.append(file_name)
+        for k, state in q_batch.items():
+            if state != 1 or k == exclude_index:
+                continue
+            file_name = os.path.split(q_list[k])[1]
+            if exclude_index is None and file_name == exclude:
+                continue
+            allwd_list.append(file_name)
         length = len(allwd_list)
         for name in allwd_list[:limit]:
             q = await qparse(name, ver=v, fil=f) if parse else name
@@ -332,6 +334,21 @@ def get_downloadable_batch(q_id):
             file_name, name = q_list[k], os.path.split(q_list[k])[1]
             break
     return file_name, k, name
+
+
+def retry_needs_batch_selection(qid, entry):
+    """A retired torrent batch cannot run again without a pending selection."""
+    try:
+        mode = entry[2][2][1]
+    except (IndexError, KeyError, TypeError):
+        return False
+    if str(mode or "").lower() != "batch.":
+        return False
+    try:
+        path, _, name = get_downloadable_batch(qid)
+        return not (path and name)
+    except (AttributeError, IndexError, KeyError, TypeError):
+        return True
 
 
 def mark_file_as_done(file_id, q_id, *, force: bool = False):

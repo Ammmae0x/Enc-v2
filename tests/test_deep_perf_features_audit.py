@@ -917,20 +917,17 @@ async def test_b15_rss_case_insensitive_null_url_allowlist_gallery_and_manage(mo
     # 2. gallery attaches caption to first valid photo even when idx 0 is missing
     valid_img = tmp_path / "frame1.jpg"
     valid_img.write_bytes(b"\xff\xd8\xff\xe0valid")
-    sent_groups = []
-
-    async def _fake_send_media_group(chat_id, media, **kw):
-        sent_groups.append(media)
-        return []
-
-    monkeypatch.setattr(gallery.pyro, "send_media_group", _fake_send_media_group)
+    sent = AsyncMock(return_value=SimpleNamespace(id=2))
+    monkeypatch.setattr(gallery, "get_hd_photo_mode", lambda: "hd")
+    monkeypatch.setattr(gallery.pyro, "send_photo", sent)
     await gallery.upload_screenshot_gallery(
         -1001,
         [(10.0, str(tmp_path / "missing.jpg")), (20.0, str(valid_img))],
         title="My Episode",
     )
-    assert len(sent_groups) == 1 and len(sent_groups[0]) == 1
-    assert sent_groups[0][0].caption and "My Episode" in sent_groups[0][0].caption
+    sent.assert_awaited_once()
+    assert sent.await_args.kwargs["photo"] == str(valid_img)
+    assert "My Episode" in sent.await_args.kwargs["caption"]
 
     # 3. manage.version2 accepts float versions ("2.5")
     monkeypatch.setattr(manage, "user_is_owner", lambda _u: True)

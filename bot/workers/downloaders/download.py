@@ -556,8 +556,15 @@ class Downloader:
                 self.un_register()
                 return self.path
             await asyncio.sleep(3)
-            if not self.aria2:
-                if str(self.uri or "").lower().startswith(("http://", "https://")):
+            is_http_uri = str(self.uri or "").lower().startswith(("http://", "https://"))
+            qmeta = (_bot.queue_meta or {}).get(self.id) if hasattr(_bot, "queue_meta") else None
+            force_direct_public = bool(
+                is_http_uri
+                and isinstance(qmeta, dict)
+                and qmeta.get("source") == "web"
+            )
+            if not self.aria2 or force_direct_public:
+                if is_http_uri:
                     dl_res = await self._download_http_direct(dl, e)
                     await self.wait()
                     self.un_register()
@@ -1099,11 +1106,11 @@ class Downloader:
             elif self.yt_height is not None:
                 if self.path:
                     await asyncio.to_thread(s_remove, self.path)
-            elif self.uri:
+            elif self.uri and self.uri_gid:
                 await sync_to_async(rm_leech_file, self.uri_gid)
             else:
                 if self.path:
-                    await sync_to_async(s_remove, self.path, f"{self.path}.temp")
+                    await sync_to_async(s_remove, self.path, f"{self.path}.temp", f"{self.path}.part")
         except Exception as _exc:
             log(_exc)
 

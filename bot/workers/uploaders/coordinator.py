@@ -628,10 +628,11 @@ def make_delivery_receipt(recipe_fp, result, chat_id, *, saved_bytes, encode_sec
         return None
     if getattr(message, "has_protected_content", False):
         return None
+    safe_caption = caption[:256] if isinstance(caption, str) else ""
     return {
         "recipe_fp": recipe_fp, "tg_chat_id": chat_id, "tg_msg_id": msg_id,
         "tg_file_id": file_id, "bot_id": bot_id, "is_split": False,
-        "saved_bytes": saved_bytes, "encode_sec": encode_sec, "caption": caption,
+        "saved_bytes": saved_bytes, "encode_sec": encode_sec, "caption": safe_caption,
         "parse_mode": parse_mode if isinstance(parse_mode, str) else None,
     }
 

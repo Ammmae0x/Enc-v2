@@ -134,7 +134,10 @@ def tracks(args, p, s, ext, *, audio_selected=False):
         i = args.index("-map")
         del args[i : i + 2]
     maps = maps or ["0:v:0", "0:a"]
-    has_map_all = "0" in maps
+    _MP4_INCOMPAT_EXTRA_SUBS = {
+        "ttml", "eia_608", "eia_708", "arib_caption", "jacosub", "sami",
+        "realtext", "microdvd", "mpl2", "subviewer", "subviewer1",
+    }
     for spec in maps:
         if spec == "0":
             args += ["-map", "0"]
@@ -143,7 +146,7 @@ def tracks(args, p, s, ext, *, audio_selected=False):
                     args += ["-map", f"-0:{kind}?"]
             if ext in MP4:
                 args += ["-map", "-0:t?", "-map", "-0:d?"]
-        elif ext in MP4 and has_map_all and spec in ("-0:t", "-0:d"):
+        elif ext in MP4 and spec in ("0:t", "0:d", "-0:t", "-0:d"):
             continue
         elif not ((audio and spec == "0:a") or (subs and spec == "0:s")):
             args += ["-map", spec + "?"]
@@ -155,9 +158,9 @@ def tracks(args, p, s, ext, *, audio_selected=False):
         n = 0
         for st in kept:
             codec = st.get("codec_name")
-            if ext in MP4 and codec in BITMAP:
+            if ext in MP4 and (codec in BITMAP or codec in _MP4_INCOMPAT_EXTRA_SUBS):
                 LOG.warning(
-                    "Dropping incompatible MP4 bitmap subtitle stream %s", st["index"]
+                    "Dropping incompatible MP4 subtitle stream %s (%s)", st["index"], codec
                 )
                 continue
             args += ["-map", f"0:{st['index']}"]
@@ -244,7 +247,7 @@ def copy_streams(args):
             return None
         i += 2
     if "-map" not in kept:
-        kept += ["-map", "0:v:0", "-map", "0:a?"]
+        kept += ["-map", "0:V:0", "-map", "0:a?"]
     return kept + ["-c", "copy"]
 
 
@@ -275,7 +278,7 @@ def transform(cmd, out, p, s, info):
                 v.get("sample_aspect_ratio") not in (None, "0:1", "1:1", "N/A")
                 and "setsar" not in vf
             ):
-                sar_filters = ["scale=trunc(iw*sar/2)*2:ih", "setsar=1"]
+                sar_filters = ["scale=trunc(iw*sar/2)*2:trunc(ih/2)*2", "setsar=1"]
             if (p["rotation"] % 180 or sar_filters) and "scale=" in vf:
                 vf = re.sub(
                     r"scale=(\d+):(\d+)(?=,|$)",
@@ -478,7 +481,8 @@ async def prepare(cmd, src, out, name, s, info):
         try:
             delta = await sampling.crf_delta(cmd, out, d, p["bitrate_bps"], s)
             if delta:
-                ceiling = 63 if any("av1" in arg for arg in cmd) else 51
+                vcodec_opt = option(cmd, "-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0").lower()
+                ceiling = 63 if "av1" in vcodec_opt else 51
                 cmd = replace_crf_in_command(cmd, max(0, min(ceiling, crf[1] + delta)))
         except (ValueError, RuntimeError, OSError) as e:
             LOG.warning("CRF samples skipped: %s", e)

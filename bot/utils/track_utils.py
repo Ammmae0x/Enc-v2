@@ -235,14 +235,26 @@ def build_map_args_from_selection(streams: list[dict[str, Any]]) -> list[str]:
     return args
 
 
+TRACK_PICKER_PAGE_SIZE = 12
+
+
+def _track_picker_page(sess: dict[str, Any]) -> tuple[list[dict[str, Any]], int, int]:
+    streams = sess.get("streams") or []
+    pages = max(1, (len(streams) + TRACK_PICKER_PAGE_SIZE - 1) // TRACK_PICKER_PAGE_SIZE)
+    page = max(0, min(int(sess.get("page") or 0), pages - 1))
+    start = page * TRACK_PICKER_PAGE_SIZE
+    return streams[start : start + TRACK_PICKER_PAGE_SIZE], page, pages
+
+
 def build_tracks_text(sess: dict[str, Any]) -> str:
     from bot.utils.ui_utils import expandable_quote, html_escape
 
     streams = sess.get("streams") or []
+    visible, page, pages = _track_picker_page(sess)
     header = f"<b>🎛 Track Inspector —</b> <code>{html_escape(sess.get('display_name', 'video'))}</code>\n"
     icons = {"video": "🎬", "audio": "🔊", "subtitle": "💬"}
     lines: list[str] = []
-    for st in streams[:18]:
+    for st in visible:
         mark = "✅" if st.get("selected") else "⬜"
         icon = icons.get(st["type"], "•")
         short_t = st["type"][0].upper()
@@ -250,10 +262,11 @@ def build_tracks_text(sess: dict[str, Any]) -> str:
         lines.append(
             f"{mark} {icon} {short_t}{st['rel_index']} (#{st['index']}): {st['lang']} {st['codec']}{extra}"
         )
-    if len(streams) > 18:
-        lines.append(f"Showing first 18 of {len(streams)} streams.")
+    if pages > 1:
+        start = page * TRACK_PICKER_PAGE_SIZE
+        lines.append(f"Showing streams {start + 1}–{start + len(visible)} of {len(streams)}.")
 
-    if len(streams) > 8:
+    if len(visible) > 8:
         body = expandable_quote("\n".join(lines))
     else:
         body = "\n".join(
@@ -263,18 +276,21 @@ def build_tracks_text(sess: dict[str, Any]) -> str:
             for line in lines
         )
     map_args = build_map_args_from_selection(streams)
-    map_preview = " ".join(map_args) if map_args else "(none selected!)"
+    max_preview_args = 2 * TRACK_PICKER_PAGE_SIZE
+    map_preview = " ".join(map_args[:max_preview_args]) if map_args else "(none selected!)"
+    if len(map_args) > max_preview_args:
+        map_preview += f" (+{(len(map_args) - max_preview_args) // 2} more selected)"
     return f"{header}\n{body}\n\n<b>Active Map:</b> <code>{html_escape(map_preview)}</code>"
 
 
 def build_tracks_keyboard(token: str, sess: dict[str, Any]) -> list[list[Any]]:
     from bot.utils.ui_utils import ui_button
 
-    streams = sess.get("streams") or []
+    visible, page, pages = _track_picker_page(sess)
     rows: list[list[Any]] = []
     row: list[Any] = []
     icons = {"video": "V", "audio": "A", "subtitle": "S"}
-    for st in streams[:12]:
+    for st in visible:
         mark = "✅" if st.get("selected") else "⬜"
         tag = f"{icons.get(st['type'], 'T')}{st['rel_index']}"
         lbl = f"{mark} {tag}: {st['lang']} {st['codec']}"[:26]
@@ -290,6 +306,14 @@ def build_tracks_keyboard(token: str, sess: dict[str, Any]) -> list[list[Any]]:
             row = []
     if row:
         rows.append(row)
+
+    navigation = []
+    if page > 0:
+        navigation.append(ui_button("‹ Previous", data=f"trk_p_{token}_{page - 1}"))
+    if page + 1 < pages:
+        navigation.append(ui_button("Next ›", data=f"trk_p_{token}_{page + 1}"))
+    if navigation:
+        rows.append(navigation)
 
     rows.append([
         ui_button("✂️ Remux Selected Now", data=f"trk_m_{token}", style="success"),
@@ -362,7 +386,72 @@ def _insert_map_tokens(cleaned: list[str], map_args: list[str]) -> list[str]:
     return [*cleaned[:out_pos], *map_args, *cleaned[out_pos:]]
 
 
-def apply_map_override(cmd: Any, map_args: list[str]) -> Any:
+def _one_source_index(
+    spec: str, streams: list[dict[str, Any]], *, graph_input: bool = False
+) -> int | None:
+    spec = spec.removesuffix("?")
+    if (absolute := re.fullmatch(r"0:(\d+)", spec)) is not None:
+        return int(absolute[1])
+    typed = re.fullmatch(r"0:([vVas])(?::(\d+))?", spec)
+    if not typed:
+        return None
+    stream_type = {"v": "video", "a": "audio", "s": "subtitle"}[typed[1].lower()]
+    matches = [
+        int(stream["index"]) for stream in streams
+        if isinstance(stream, dict) and stream.get("codec_type") == stream_type
+        and str(stream.get("index")).isdigit()
+        and not (typed[1] == "V" and (stream.get("disposition") or {}).get("attached_pic"))
+    ]
+    if typed[2] is not None:
+        position = int(typed[2])
+        return matches[position] if position < len(matches) else None
+    return matches[0] if matches and (graph_input or len(matches) == 1) else None
+
+
+def _keep_simple_filtered_output(
+    tokens: list[str], map_args: list[str], source_streams: list[dict[str, Any]]
+) -> list[str]:
+    """Use the filtered output when the override selects its exact input stream.
+
+    Only handle a single, explicitly linked filter chain. A graph with splits,
+    several inputs, or ambiguous stream selections needs its own mapping plan.
+    """
+    graph_args = [
+        tokens[i + 1] for i, value in enumerate(tokens[:-1])
+        if value.lower() in ("-filter_complex", "-lavfi")
+    ]
+    if len(graph_args) != 1:
+        return map_args
+    graph = re.fullmatch(
+        r"\s*\[(0:[^\[\];]+)\]\s*[^\[\];]+\[([\w.-]+)\]\s*", graph_args[0]
+    )
+    if graph is None:
+        return map_args
+    label = f"[{graph[2]}]"
+    if not any(
+        (option.lower() == "-map" and tokens[i + 1] == label)
+        or option.lower().startswith("-map=") and option[5:] == label
+        for i, option in enumerate(tokens[:-1])
+    ):
+        return map_args
+    graph_index = _one_source_index(graph[1], source_streams, graph_input=True)
+    if graph_index is None:
+        return map_args
+    matches = [
+        i + 1 for i, option in enumerate(map_args[:-1])
+        if option.lower() == "-map"
+        and _one_source_index(map_args[i + 1], source_streams) == graph_index
+    ]
+    if len(matches) != 1:
+        return map_args
+    mapped = list(map_args)
+    mapped[matches[0]] = label
+    return mapped
+
+
+def apply_map_override(
+    cmd: Any, map_args: list[str], *, source_streams: list[dict[str, Any]] | None = None
+) -> Any:
     """Replace existing `-map <spec>` pairs in `cmd` with user-chosen `map_args` cleanly."""
     if not map_args:
         return cmd
@@ -375,7 +464,8 @@ def apply_map_override(cmd: Any, map_args: list[str]) -> Any:
         cleaned = _strip_existing_map_and_disp(
             tokens, strip_disp_a=strip_disp_a, strip_disp_s=strip_disp_s
         )
-        return _insert_map_tokens(cleaned, map_args)
+        mapped = _keep_simple_filtered_output(tokens, map_args, source_streams or [])
+        return _insert_map_tokens(cleaned, mapped)
 
     # String shell command path: tokenize via shlex instead of fragile substring search
     from bot.workers.encoders.encode import (
@@ -391,7 +481,8 @@ def apply_map_override(cmd: Any, map_args: list[str]) -> Any:
         cleaned = _strip_existing_map_and_disp(
             tokens, strip_disp_a=strip_disp_a, strip_disp_s=strip_disp_s
         )
-        res_tokens = _insert_map_tokens(cleaned, map_args)
+        mapped = _keep_simple_filtered_output(tokens, map_args, source_streams or [])
+        res_tokens = _insert_map_tokens(cleaned, mapped)
         return " ".join(shlex.quote(t) if t != "{}" else '"{}"' for t in res_tokens)
     except ValueError:
         stripped = re.sub(r"(?:^|\s)-map(?:\s+\S+|=\S+)", "", cmd_str).strip()

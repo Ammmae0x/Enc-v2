@@ -9,16 +9,46 @@ from bot.workers.auto.schedule import addjob, scheduler
 from bot.workers.handlers.queue import enleech, enleech2
 
 from .bot_utils import (
+    acquire_pause_lease,
     check_cmds,
     get_html,
-    pause,
-    rm_pause,
+    release_pause_lease,
     sync_to_async,
     track_background_task,
 )
 from .db_utils import save2db2
 from .log_utils import log
 from .msg_utils import send_rss
+
+RSS_JOB_ID = "0"
+
+
+def pause_rss_job() -> None:
+    try:
+        if hasattr(scheduler, "pause_job"):
+            scheduler.pause_job(RSS_JOB_ID)
+    except Exception:
+        pass
+
+
+def remove_rss_job() -> None:
+    try:
+        if hasattr(scheduler, "remove_job"):
+            scheduler.remove_job(RSS_JOB_ID)
+    except Exception:
+        pass
+
+
+def resume_rss_job() -> None:
+    try:
+        if hasattr(scheduler, "get_job") and scheduler.get_job(RSS_JOB_ID) is not None:
+            scheduler.resume_job(RSS_JOB_ID)
+        else:
+            schedule_rss()
+        if not getattr(scheduler, "running", False) and hasattr(scheduler, "start"):
+            scheduler.start()
+    except Exception:
+        pass
 
 
 async def persist_rss_locked(title, entry, save):
@@ -41,6 +71,17 @@ async def persist_rss_locked(title, entry, save):
             _bot.rss_dict.update(previous)
 
 
+def _matches_rss_cursor(last_feed, last_title, entry_link, entry_title) -> bool:
+    """Match an entry against the saved cursor by link first, falling back to title only when link is missing."""
+    lf = str(last_feed or "").strip()
+    el = str(entry_link or "").strip()
+    if lf and el:
+        return lf == el
+    lt = str(last_title or "").strip()
+    et = str(entry_title or "").strip()
+    return bool(lt and et and lt == et)
+
+
 async def rss_monitor():
     """
     An asynchronous function to get rss links
@@ -48,51 +89,58 @@ async def rss_monitor():
     from bot.web.intake import APIError, resolve_and_validate_public_http_url, validate_public_http_url
 
     if not conf.RSS_CHAT or str(conf.RSS_CHAT).strip() == "0":
-        log(e="RSS_CHAT not added! Shutting down rss scheduler...")
-        scheduler.shutdown(wait=False)
+        log(e="RSS_CHAT not added! Removing RSS monitor job (keeping shared scheduler alive)...")
+        remove_rss_job()
         return
     async with rss_dict_lock:
-        feed_items = copy.deepcopy(list(_bot.rss_dict.items()))
+        feed_items = [(title, entry, copy.deepcopy(entry)) for title, entry in _bot.rss_dict.items()]
     if len(feed_items) == 0:
-        scheduler.pause()
+        pause_rss_job()
         return
-    pause(status="rss")
+    pause_tok = acquire_pause_lease(status="rss")
     all_paused = True
     try:
-        for title, data in feed_items:
+        for title, expected, data in feed_items:
             try:
                 if data.get("paused"):
                     continue
+                all_paused = False
                 feed_url = validate_public_http_url(data.get("link"))
                 html = await get_html(feed_url)
                 if not html:
-                    all_paused = False
                     continue
                 rss_d = await sync_to_async(feedparse, html)
                 if not rss_d or not getattr(rss_d, "entries", None):
-                    all_paused = False
                     continue
                 try:
                     last_link = rss_d.entries[0]["links"][1]["href"]
                 except (IndexError, KeyError, TypeError):
                     last_link = rss_d.entries[0].get("link")
-                finally:
-                    all_paused = False
                 last_title = rss_d.entries[0].get("title", "")
 
-                async def _persist_rss_cursor(cur_link, cur_title):
+                async def _persist_rss_cursor(cur_link, cur_title, *, delivered=False):
+                    nonlocal expected
                     async with rss_dict_lock:
                         current = _bot.rss_dict.get(title)
-                        if current is not None and current.get("link") == data.get("link"):
-                            entry = dict(current, allow_rss_spam=False, init_cursor_only=False,
-                                         last_feed=cur_link, last_title=cur_title)
-                            if not await persist_rss_locked(title, entry, save2db2):
-                                raise RuntimeError("Failed to persist RSS cursor")
+                        if current is not expected:
+                            # Preserve progress for a delivery already in flight when paused.
+                            if not delivered or current != dict(expected, paused=True):
+                                return False
+                        elif current.get("paused") and not delivered:
+                            return False
+                        entry = dict(current, allow_rss_spam=False, init_cursor_only=False,
+                                     last_feed=cur_link, last_title=cur_title)
+                        if not await persist_rss_locked(title, entry, save2db2):
+                            raise RuntimeError("Failed to persist RSS cursor")
+                        expected = entry
+                        return not entry.get("paused")
 
                 if data.get("init_cursor_only"):
                     await _persist_rss_cursor(last_link, last_title)
                     continue
-                if data.get("last_feed") == last_link or data.get("last_title") == last_title:
+                if _matches_rss_cursor(
+                    data.get("last_feed"), data.get("last_title"), last_link, last_title
+                ):
                     continue
                 allow_spam = bool(data.get("allow_rss_spam") or not _bot.rss_ran_once)
                 feed_count = 0
@@ -105,7 +153,9 @@ async def rss_monitor():
                             url = entry["links"][1]["href"]
                         except (IndexError, KeyError, TypeError):
                             url = entry.get("link")
-                        if data.get("last_feed") == url or data.get("last_title") == item_title:
+                        if _matches_rss_cursor(
+                            data.get("last_feed"), data.get("last_title"), url, item_title
+                        ):
                             break
                     except IndexError:
                         log(
@@ -153,43 +203,57 @@ async def rss_monitor():
                     feed_count += 1
 
                 for entry_link, entry_title, feed_msg in reversed(feed_list):
+                    async with rss_dict_lock:
+                        if _bot.rss_dict.get(title) is not expected or expected.get("paused"):
+                            break
                     event = await send_rss(feed_msg, data["chat"])
                     if not event:
                         raise RuntimeError("RSS delivery failed, retaining previous cursor")
                     if data.get("direct", True):
-                        await fake_event_handler(event)
-                    await _persist_rss_cursor(entry_link, entry_title)
+                        enqueued = await fake_event_handler(event)
+                        if enqueued is False:
+                            raise RuntimeError("RSS enqueue failed, retaining previous cursor")
+                    if not await _persist_rss_cursor(entry_link, entry_title, delivered=True):
+                        break
                     await asyncio.sleep(1)
-
-                await _persist_rss_cursor(last_link, last_title)
-                log(e=f"Feed Name: {title}")
-                log(e=f"Last item: {last_link}")
+                else:
+                    if await _persist_rss_cursor(last_link, last_title):
+                        log(e=f"Feed Name: {title}")
+                        log(e=f"Last item: {last_link}")
             except Exception as e:
                 log(e=f"{e} - Feed Name: {title} - Feed Link: {data['link']}")
                 continue
     finally:
-        await rm_pause("rss")
+        await release_pause_lease(pause_tok)
     if all_paused:
-        scheduler.pause()
-        log(e="No active rss feed\nRss Monitor has been paused!")
+        # The paused snapshot may be stale after awaiting lease release.
+        async with rss_dict_lock:
+            if all(entry.get("paused") for entry in _bot.rss_dict.values()):
+                pause_rss_job()
+                log(e="No active rss feed\nRss Monitor job has been paused!")
     elif not _bot.rss_ran_once:
         _bot.rss_ran_once = True
 
 
 async def fake_event_handler(event):
     """
-    Passes the rss message to the bot as a new event.
+    Passes the rss message to the bot as a new event and awaits enqueue confirmation.
         Args:
             event (telethon.events): _description_
     """
     command, args = event.text.split(maxsplit=1)
     if not check_cmds(command, "/l", "/ql", "/qbleech", "/leech"):
-        return
+        return False
     if check_cmds(command, "/l", "/leech"):
-        track_background_task(enleech(event, args, pyro, True), name="rss_enleech")
+        task = track_background_task(enleech(event, args, pyro, True), name="rss_enleech")
     elif check_cmds(command, "/ql", "/qbleech"):
-        track_background_task(enleech2(event, args, pyro, True), name="rss_enleech2")
-    await asyncio.sleep(3)
+        task = track_background_task(enleech2(event, args, pyro, True), name="rss_enleech2")
+    else:
+        return False
+    result = await task
+    if result is False:
+        raise RuntimeError("RSS enqueue failed")
+    return True
 
 
 def _validate_rss_entry_link(raw_url, validate_http_fn) -> str | None:

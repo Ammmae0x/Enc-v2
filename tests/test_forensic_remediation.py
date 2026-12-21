@@ -140,7 +140,7 @@ def test_app_js_security_and_sse_backoff():
     assert "innerHTML" not in js and "outerHTML" not in js and "eval(" not in js
     assert "schedulePoll(true)" in js
     assert "/api/history/export" in js
-    assert '("=", "+", "-", "@", "\\t", "\\r")' in ops_py
+    assert "_CSV_FORMULA_TRIGGERS" in ops_py and "def _csv_safe_cell" in ops_py
 
 
 def test_root_log_scrub_filter_redacts_secrets():
@@ -316,7 +316,7 @@ async def test_real_ffmpeg_51_side_opus_sar_crop_ssim_and_ladder(tmp_path):
         s,
         {},
     )
-    assert t_cmd[t_cmd.index("-vf") + 1].startswith("crop=640:360:0:60,scale=trunc(iw*sar/2)*2:ih,setsar=1,")
+    assert t_cmd[t_cmd.index("-vf") + 1].startswith("crop=640:360:0:60,scale=trunc(iw*sar/2)*2:trunc(ih/2)*2,setsar=1,")
     subprocess.run(
         ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src_crop, "-vf", "crop=640:360:0:60", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", out_crop],
         check=True,

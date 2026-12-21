@@ -47,7 +47,10 @@ class _EgyptRuleTZ(tzinfo):
         if dt.tzinfo is self:
             last_fri_apr = _last_weekday_of_month(naive.year, 4, 4)
             last_thu_oct = _last_weekday_of_month(naive.year, 10, 3)
-            start_local = datetime(naive.year, 4, last_fri_apr, 0, 0)
+            # Clocks jump 00:00 -> 01:00 on the last Friday of April; treat
+            # nonexistent 00:00-00:59 wall times as pre-transition EET (+02:00)
+            # to match ZoneInfo("Africa/Cairo") / PEP 495.
+            start_local = datetime(naive.year, 4, last_fri_apr, 1, 0)
             end_fold_start = datetime(naive.year, 10, last_thu_oct, 23, 0)
             end_local = datetime(naive.year, 10, last_thu_oct, 0, 0) + timedelta(days=1)
             if getattr(dt, "fold", 0) == 1 and naive >= end_fold_start:
@@ -207,39 +210,48 @@ def project_finish_clock_with_window(
     end_min = end_hm[0] * 60 + end_hm[1]
     overnight = start_min > end_min
 
-    # Work in naive local-wall-clock steps converted back via tz_obj to stay clean across midnight
-    sim = cur.replace(tzinfo=None)
+    # Window edges are wall times, but encoding consumes elapsed UTC seconds.
+    # Include both folds for repeated wall times and split at any offset jump
+    # before the next edge (the jump itself may open or close the window).
+    cursor = cur.astimezone(UTC)
     start_date = cur.date()
+    for _ in range(366):
+        local = cursor.astimezone(tz_obj)
+        candidates = []
+        for day in (local, local + timedelta(days=1)):
+            for hour, minute in (start_hm, end_hm):
+                for fold in (0, 1):
+                    edge = day.replace(
+                        hour=hour, minute=minute, second=0, microsecond=0, fold=fold
+                    ).astimezone(UTC)
+                    if edge > cursor:
+                        candidates.append(edge)
+        boundary = min(candidates)
+        offset = local.utcoffset()
+        if boundary.astimezone(tz_obj).utcoffset() != offset:
+            lo, hi = cursor, boundary
+            while hi - lo > timedelta(microseconds=1):
+                mid = lo + (hi - lo) // 2
+                if mid.astimezone(tz_obj).utcoffset() == offset:
+                    lo = mid
+                else:
+                    hi = mid
+            boundary = hi
 
-    def _next_occurrence(ref_naive: datetime, hm: tuple[int, int], *, strict: bool = False) -> datetime:
-        cand = ref_naive.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
-        if cand < ref_naive or (strict and cand <= ref_naive):
-            cand += timedelta(days=1)
-        return cand
+        cur_min = local.hour * 60 + local.minute
+        is_open = (
+            cur_min >= start_min or cur_min < end_min
+            if overnight
+            else start_min <= cur_min < end_min
+        )
+        if is_open:
+            avail_s = (boundary - cursor).total_seconds()
+            if remaining <= avail_s:
+                break
+            remaining -= avail_s
+        cursor = boundary
 
-    for _ in range(180):
-        cur_min = sim.hour * 60 + sim.minute + (sim.second / 60.0)
-        if not overnight:
-            is_open = start_min <= cur_min < end_min
-        else:
-            is_open = cur_min >= start_min or cur_min < end_min
-
-        if not is_open:
-            sim = _next_occurrence(sim, start_hm, strict=False)
-            continue
-
-        close_dt = _next_occurrence(sim, end_hm, strict=True)
-        avail_s = max(1.0, (close_dt - sim).total_seconds())
-        if remaining <= avail_s:
-            sim = sim + timedelta(seconds=remaining)
-            remaining = 0.0
-            break
-        remaining -= avail_s
-        sim = _next_occurrence(close_dt, start_hm, strict=False)
-
-    if remaining > 0.0:
-        sim = sim + timedelta(seconds=remaining)
-
+    sim = (cursor + timedelta(seconds=remaining)).astimezone(tz_obj)
     days = (sim.date() - start_date).days
     clock = sim.strftime("%I:%M %p").lstrip("0")
     if days <= 0:

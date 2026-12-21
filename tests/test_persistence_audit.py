@@ -102,6 +102,7 @@ async def test_manager_rollback(monkeypatch, jobs, failure, action):
         batches=deleting,
     )
     monkeypatch.setattr(queue_utils, "safe_callback_answer", AsyncMock())
+    monkeypatch.setattr("bot.utils.preset_utils.load_presets", lambda: {"new": {"cmd": "-c copy"}})
     token = queue_utils.register_qm_key(QID)
     query = NS(sender_id=OWNER, chat_id=1, message_id=5, data=f"qm_{action}_{token}_1_new".encode())
     await attempt(queue_utils.handle_queue_manage_callback(None, query), failure)
@@ -289,7 +290,9 @@ async def test_failed_retry_rollback(monkeypatch, failure, single):
     item = {"queue_id": QID, "job_entry": entry(3), "queue_meta": {"crf": 28}}
     monkeypatch.setattr(_bot, "failed_jobs", [item])
     monkeypatch.setattr(transcode, "persist_failed_jobs", Mock())
-    verify = failed_save(monkeypatch, db_utils if single else media_tools, "save2db", failure)
+    verify = failed_save(
+        monkeypatch, db_utils if single else media_tools, "save2db", failure, batches=True
+    )
     if single:
         e_callbacks.retry_buttons(item, NS(chat_id=123, id=4))
         token = next(reversed(e_callbacks._retry_tokens))
@@ -558,7 +561,7 @@ async def test_quarantine_replay_rollback(monkeypatch, tmp_path, failure):
     monkeypatch.setattr(_bot, "quarantine", {})
     monkeypatch.setattr(_bot, "quarantine_max_failures", 1)
     transcode._record_failed_job(QID, "ep3", "corrupt", job_val=entry(3), err_type="INPUT_INVALID")
-    verify = failed_save(monkeypatch, db_utils, "save2db", failure)
+    verify = failed_save(monkeypatch, db_utils, "save2db", failure, batches=True)
     await attempt(store.command(["replay", "all"]), failure)
     verify()
     assert QID not in _bot.queue and QID not in _bot.queue_meta

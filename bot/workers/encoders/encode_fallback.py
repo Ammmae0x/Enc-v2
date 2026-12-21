@@ -703,8 +703,14 @@ def maybe_prepare_smart_remux(
     for t in tokens:
         tl = t.lower()
         if (
-            tl in ("-filter_complex", "-lavfi", "-filter_complex_script", "-s", "-r", "-aspect")
-            or tl.startswith(("-filter_script", "-vf:", "-filter:v:"))
+            tl in (
+                "-filter_complex", "-lavfi", "-filter_complex_script",
+                "-s", "-r", "-aspect", "-crop", "-transpose",
+                "-color_primaries", "-color_trc", "-colorspace",
+                "-fps_mode", "-vsync", "-frames:v", "-vframes",
+                "-b:v", "-b:v:0", "-maxrate", "-bufsize",
+            )
+            or tl.startswith(("-filter_script", "-vf:", "-filter:v:", "-pix_fmt:v:", "-s:", "-r:", "-b:v:"))
         ):
             return cmd, False, ""
 
@@ -717,26 +723,46 @@ def maybe_prepare_smart_remux(
 
     src_w = int(src_meta.get("width") or 0)
     src_h = int(src_meta.get("height") or 0)
-    src_bps = float(src_meta.get("vbitrate_bps") or src_meta.get("bitrate_bps") or 0.0)
+    src_bps = float(
+        src_meta.get("vbitrate_bps")
+        or src_meta.get("bitrate_bps")
+        or src_meta.get("bitrate")
+        or 0.0
+    )
     src_kbps = src_bps / 1000.0 if src_bps > 0 else 0.0
+    src_pix_fmt = str(src_meta.get("pix_fmt") or "").strip().lower()
 
     scale_target_h: int | None = None
     strip_vf = False
     for idx in range(last_in_end, len(tokens)):
         tok = tokens[idx]
-        if tok.lower() in ("-vf", "-filter:v") and idx + 1 < len(tokens):
+        low = tok.lower()
+        nxt = tokens[idx + 1].strip().lower() if idx + 1 < len(tokens) else ""
+        if low in ("-vf", "-filter:v") and idx + 1 < len(tokens):
             is_noop, scale_h = _parse_vf_for_smart_remux(tokens[idx + 1], src_w, src_h)
             if not is_noop:
                 return cmd, False, ""
             strip_vf = True
             if scale_h is not None:
                 scale_target_h = scale_h if scale_target_h is None else min(scale_target_h, scale_h)
+        elif low in ("-pix_fmt", "-pix_fmt:v", "-pix_fmt:v:0") and nxt:
+            if not src_pix_fmt or nxt != src_pix_fmt:
+                return cmd, False, ""
+        elif any(low.startswith(p) for p in ("-pix_fmt=", "-pix_fmt:v=", "-pix_fmt:v:0=")):
+            req_pf = low.split("=", 1)[1].strip()
+            if not src_pix_fmt or req_pf != src_pix_fmt:
+                return cmd, False, ""
 
     target_codec = None
+    primary_cv_flags = ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0")
     for idx in range(last_in_end, len(tokens)):
         tok = tokens[idx]
-        if tok.lower() in ("-c:v", "-codec:v", "-vcodec") and idx + 1 < len(tokens):
+        low = tok.lower()
+        if low in primary_cv_flags and idx + 1 < len(tokens):
             target_codec = tokens[idx + 1]
+            break
+        if any(low.startswith(f"{f}=") for f in primary_cv_flags):
+            target_codec = tok.split("=", 1)[1]
             break
 
     if not target_codec or target_codec.lower() == "copy":
@@ -760,7 +786,7 @@ def maybe_prepare_smart_remux(
     if scale_target_h is not None and scale_target_h > 0:
         eff_max_h = min(eff_max_h, scale_target_h) if eff_max_h > 0 else scale_target_h
 
-    if eff_max_kbps > 0 and src_kbps > 0 and src_kbps > eff_max_kbps:
+    if eff_max_kbps > 0 and (src_kbps <= 0 or src_kbps > eff_max_kbps):
         return cmd, False, ""
     if eff_max_h > 0 and src_h > 0 and src_h > eff_max_h:
         return cmd, False, ""
@@ -772,9 +798,13 @@ def maybe_prepare_smart_remux(
         low = tok.lower()
         nxt = tokens[i + 1] if i + 1 < len(tokens) else None
         if i >= last_in_end:
-            if low in ("-c:v", "-codec:v", "-vcodec") and nxt is not None:
+            if low in primary_cv_flags and nxt is not None:
                 rewritten.extend([tok, "copy"])
                 i += 2
+                continue
+            if any(low.startswith(f"{f}=") for f in primary_cv_flags):
+                rewritten.append(f"{tok.split('=', 1)[0]}=copy")
+                i += 1
                 continue
             if strip_vf and low in ("-vf", "-filter:v"):
                 i += 2 if nxt is not None else 1

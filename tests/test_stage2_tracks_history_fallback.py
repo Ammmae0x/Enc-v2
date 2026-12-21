@@ -290,21 +290,25 @@ async def test_smart_remux_and_parse_toggles():
     assert conf.HW_SW_FALLBACK is True
 
     cmd = ["ffmpeg", "-i", "in.mkv", "-preset", "ultrafast", "-c:v", "libx265", "-crf", "27", "-c:a", "aac", "out.mkv", "-y"]
-    # Matches hevc without filters -> swaps to -c:v copy and drops -crf/-preset
-    remuxed_cmd, did, note = maybe_prepare_smart_remux(cmd, {"vcodec": "hevc"})
+    # Matches hevc without filters and within bitrate budget -> swaps to -c:v copy and drops -crf/-preset
+    remuxed_cmd, did, note = maybe_prepare_smart_remux(cmd, {"vcodec": "hevc", "vbitrate_bps": 1_500_000})
     assert did is True
     assert remuxed_cmd[remuxed_cmd.index("-c:v") + 1] == "copy"
     assert "-crf" not in remuxed_cmd
     assert "-preset" not in remuxed_cmd
-    assert "hevc -> copy" in note
+    assert "hevc" in note and "-> copy" in note
+
+    # Missing bitrate fails closed when max_kbps > 0
+    _, did_nobps, _ = maybe_prepare_smart_remux(cmd, {"vcodec": "hevc"})
+    assert did_nobps is False
 
     # Codec mismatch (h264 -> libx265) does NOT remux
-    _, did_mis, _ = maybe_prepare_smart_remux(cmd, {"vcodec": "h264"})
+    _, did_mis, _ = maybe_prepare_smart_remux(cmd, {"vcodec": "h264", "vbitrate_bps": 1_500_000})
     assert did_mis is False
 
     # Video filter present (-vf) refuses remux
     cmd_vf = ["ffmpeg", "-i", "in.mkv", "-vf", "scale=-2:720", "-c:v", "libx265", "out.mkv", "-y"]
-    _, did_vf, _ = maybe_prepare_smart_remux(cmd_vf, {"vcodec": "hevc"})
+    _, did_vf, _ = maybe_prepare_smart_remux(cmd_vf, {"vcodec": "hevc", "vbitrate_bps": 1_500_000})
     assert did_vf is False
 
     # Test /parse smart_remux toggle

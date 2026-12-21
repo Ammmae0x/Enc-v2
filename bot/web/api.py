@@ -310,24 +310,24 @@ async def snapshot(path, query):
     if path == "/api/queue/inspect":
         return await inspect_queue_job(query)
     if path == "/api/quarantine":
-        return ops.quarantine_snapshot()
+        return await asyncio.to_thread(ops.quarantine_snapshot)
     if path == "/api/webhooks":
         from bot.utils.webhook_utils import snapshot as webhooks_snapshot
-        return webhooks_snapshot()
+        return await asyncio.to_thread(webhooks_snapshot)
     if path == "/api/analytics":
         from bot.utils.analytics_utils import analytics
-        return analytics()
+        return await asyncio.to_thread(analytics)
     if path == "/api/history":
-        return ops.history_snapshot(query, HISTORY_KEYS)
+        return await asyncio.to_thread(ops.history_snapshot, query, HISTORY_KEYS)
     if path == "/api/presets":
-        records = (_bot.encode_history or {}).get("records", [])
+        records = list((_bot.encode_history or {}).get("records") or [])
         return await asyncio.to_thread(ops.presets_snapshot, records)
     if path == "/api/autorules":
         return await asyncio.to_thread(ops.autorules_snapshot)
     if path == "/api/rss":
         return await intake.rss_snapshot()
     if path == "/api/ops":
-        return ops.ops_snapshot()
+        return await asyncio.to_thread(ops.ops_snapshot)
     if path == "/api/settings":
         return {
             "values": await asyncio.to_thread(current_settings),
@@ -395,7 +395,8 @@ async def queue_action(action, data):
             raise web.HTTPBadRequest()
         async with queue_lock, batch_lock:
             jobs = _bot.queue
-            if data.get("revision") != _bot.queue_version:
+            rev = data.get("revision")
+            if type(rev) is not int or rev != _bot.queue_version:
                 raise web.HTTPConflict()
             protected = get_protected_qids(jobs, include_slot_zero=not _bot.paused)
             idle_keys = [k for k in list(jobs) if k not in protected]
@@ -463,7 +464,8 @@ async def queue_action(action, data):
         if action == "drain":
             if "maintenance" not in _bot.paused:
                 _bot.draining = True
-                _bot.drain_owner = int(conf.OWNER.split()[0])
+                owners = str(conf.OWNER or "").split()
+                _bot.drain_owner = int(owners[0]) if owners else 0
             return None
         if action == "resume":
             entime.stop_timer()
@@ -474,8 +476,10 @@ async def queue_action(action, data):
         jobs = _bot.queue
         key = next((k for k in jobs if identity(k) == data.get("id")), None)
         protected = get_protected_qids(jobs, include_slot_zero=not _bot.paused)
+        rev = data.get("revision")
         if (
-            data.get("revision") != _bot.queue_version
+            type(rev) is not int
+            or rev != _bot.queue_version
             or key is None
             or key in protected
         ):

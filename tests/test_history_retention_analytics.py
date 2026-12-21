@@ -408,7 +408,7 @@ async def test_history_export_csv_all_filtered_rows_and_formula_safety(client, m
 
     by_in = {int(r["input_bytes"]): r for r in rows}
     assert by_in[1_000_000]["name"] == "'=SUM(1,2)"
-    assert by_in[1_000_000]["saved_pct"] == "'-5.2"
+    assert by_in[1_000_000]["saved_pct"] == "-5.2"
     assert by_in[1_001_000]["name"] == "'+cmd|' /C calc'!A0"
     assert by_in[1_002_000]["name"] == "'-1+1"
     assert by_in[1_003_000]["name"] == "'@IMPORTXML()"
@@ -440,3 +440,45 @@ async def test_clear_encode_history_resets_daily_history(monkeypatch):
         assert _bot.encode_history["total_jobs"] == 0
     finally:
         _bot.encode_history = orig_hist
+
+
+def test_legacy_history_backfills_before_applying_retention_limit(monkeypatch):
+    tz = get_display_tz()
+    now = datetime(2026, 12, 20, 12, tzinfo=tz)
+    yesterday = now - timedelta(days=1)
+    older = {
+        "name": "large.mkv",
+        "timestamp": yesterday.timestamp(),
+        "input_bytes": 1000,
+        "output_bytes": 100,
+    }
+    recent = {
+        "name": "small.mkv",
+        "timestamp": now.timestamp(),
+        "input_bytes": 100,
+        "output_bytes": 50,
+    }
+    monkeypatch.setattr(history_utils, "MAX_HISTORY_RECORDS", 1)
+    monkeypatch.setattr(
+        _bot,
+        "encode_history",
+        {
+            "total_jobs": 2,
+            "total_input_bytes": 1100,
+            "total_output_bytes": 150,
+            "records": [older, recent],
+        },
+    )
+
+    for _ in range(2):
+        history = history_utils.ensure_history_dict(now_ts=now.timestamp())
+        assert history["records"] == [recent]
+        assert history["daily_history"] == {
+            yesterday.date().isoformat(): {"jobs": 1, "input_bytes": 1000, "output_bytes": 100},
+            now.date().isoformat(): {"jobs": 1, "input_bytes": 100, "output_bytes": 50},
+        }
+        lifetime = history["lifetime_records"]
+        assert lifetime["lifetime_jobs"] == 2
+        assert lifetime["best_savings_pct"]["name"] == "large.mkv"
+        assert lifetime["best_savings_bytes"]["value"] == 900
+        assert lifetime["largest_input_bytes"]["value"] == 1000

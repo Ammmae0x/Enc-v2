@@ -21,11 +21,11 @@ _HTML_TOKEN_RE = re.compile(
 _VOID_HTML_TAGS = frozenset({"br", "hr", "img", "wbr"})
 
 
-def html_escape(value: Any) -> str:
+def html_escape(value: Any, *, quote: bool = False) -> str:
     """Escape dynamic text safely for Telegram HTML parse_mode."""
     if value is None:
         return ""
-    return html.escape(str(value), quote=False)
+    return html.escape(str(value), quote=quote)
 
 
 def expandable_quote(
@@ -433,8 +433,7 @@ def clamp_telegram_caption(
     if limit <= 1:
         return "…"[:limit]
     explicit_html = _is_html_parse_mode(parse_mode)
-    use_html = explicit_html if explicit_html is not None else contains_telegram_html(s)
-    if use_html:
+    if explicit_html is True:
         return clamp_html_utf16(s, limit)
     target = limit - 1  # reserve 1 UTF-16 unit for ellipsis
     lo, hi = 0, len(s)

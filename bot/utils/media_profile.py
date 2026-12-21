@@ -14,7 +14,8 @@ from typing import Any
 from bot import LOGS
 
 _CACHE_MAX = 64
-_PROFILE_CACHE: OrderedDict[tuple[str, int, int, int], dict[str, Any]] = OrderedDict()
+_MediaCacheKey = tuple[str, int, int, int, int, int, int]
+_PROFILE_CACHE: OrderedDict[_MediaCacheKey, dict[str, Any]] = OrderedDict()
 
 
 def _parse_pos_float(val: Any) -> float:
@@ -43,10 +44,13 @@ def _parse_duration_any(val: Any) -> float:
     return 0.0
 
 
-def _cache_key(path: str, probe_tag: int = 0) -> tuple[str, int, int, int] | None:
+def _cache_key(path: str, probe_tag: int = 0) -> _MediaCacheKey | None:
     try:
         st = os.stat(path)
-        return (os.path.realpath(path), int(st.st_size), int(st.st_mtime_ns), int(probe_tag))
+        return (
+            os.path.realpath(path), st.st_dev, st.st_ino,
+            st.st_size, st.st_mtime_ns, st.st_ctime_ns, int(probe_tag),
+        )
     except OSError:
         return None
 
@@ -99,10 +103,13 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
 
     primary_video: dict[str, Any] | None = None
     fallback_video: dict[str, Any] | None = None
+    media_duration = fallback_duration = 0.0
     for s in streams:
         if not isinstance(s, dict):
             continue
         stype = str(s.get("codec_type") or "").lower()
+        disp = s.get("disposition") if isinstance(s.get("disposition"), dict) else {}
+        is_attached_pic = stype == "video" and disp.get("attached_pic") == 1
         if duration <= 0.0:
             sdur = _parse_duration_any(s.get("duration"))
             if sdur <= 0.0:
@@ -112,12 +119,12 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
                         sdur = _parse_duration_any(tv)
                         if sdur > 0.0:
                             break
-            if sdur > 0.0:
-                duration = sdur
+            if stype in ("video", "audio") and not is_attached_pic:
+                media_duration = max(media_duration, sdur)
+            elif fallback_duration <= 0.0:
+                fallback_duration = sdur
 
         if stype == "video":
-            disp = s.get("disposition") if isinstance(s.get("disposition"), dict) else {}
-            is_attached_pic = bool(disp.get("attached_pic") == 1)
             if not is_attached_pic:
                 video_streams.append(s)
                 if primary_video is None:
@@ -128,6 +135,11 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
             audio_streams.append(s)
         elif stype == "subtitle":
             subtitle_streams.append(s)
+
+    # Without a container duration, a shorter first track (or a subtitle)
+    # must not determine the length of the actual audio/video.
+    if duration <= 0.0:
+        duration = media_duration or fallback_duration
 
     if primary_video is None and fallback_video is not None:
         primary_video = fallback_video
@@ -210,13 +222,18 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
             disp = st.get("disposition") if isinstance(st.get("disposition"), dict) else {}
             lang = str(tags.get("language") or tags.get("LANGUAGE") or "und").strip().lower() or "und"
             title = str(tags.get("title") or tags.get("TITLE") or "").strip()
+            raw_ch = st.get("channels")
+            try:
+                ch_val = int(float(raw_ch)) if raw_ch not in (None, "", "N/A") and not isinstance(raw_ch, bool) else 0
+            except (TypeError, ValueError):
+                ch_val = 0
             out_tracks.append({
                 "index": int(st.get("index") if st.get("index") is not None else rel_i),
                 "rel_index": rel_i,
                 "codec_name": str(st.get("codec_name") or "").lower(),
                 "language": lang,
                 "title": title,
-                "channels": int(st.get("channels") or 0),
+                "channels": ch_val,
                 "bit_rate": _parse_pos_float(st.get("bit_rate")),
                 "disposition": {
                     "default": bool(disp.get("default")),
@@ -289,7 +306,7 @@ async def probe_media_profile(
     use_cache: bool = True,
     raise_on_error: bool = False,
 ) -> dict[str, Any]:
-    """Run a single comprehensive ffprobe and cache local files by (realpath, size, mtime_ns)."""
+    """Run a single comprehensive ffprobe and cache local files by identity, size, and change timestamps."""
     raw_path = str(path or "").strip()
     is_url = raw_path.lower().startswith(("http://", "https://"))
     if is_url:
@@ -318,6 +335,7 @@ async def probe_media_profile(
 
     enshell = _enshell
 
+    probe_arg = f"./{raw_path}" if str(raw_path).startswith("-") else raw_path
     cmd = [
         "ffprobe",
         "-v",
@@ -328,7 +346,7 @@ async def probe_media_profile(
         "-show_format",
         "-show_streams",
         "-show_chapters",
-        raw_path,
+        probe_arg,
     ]
     try:
         import asyncio
@@ -643,10 +661,13 @@ def build_queue_meta_inspection(
 
 async def inspect_local_media(path):
     """Probe bounded metadata from a local file without following playlists or remote URLs."""
+    probe_arg = str(path)
+    if probe_arg.startswith("-"):
+        probe_arg = f"./{probe_arg}"
     proc = await asyncio.create_subprocess_exec(
         "ffprobe", "-v", "error", "-protocol_whitelist", "file",
         "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,mpeg,avi,flv,asf,ogg,mp3,aac,flac,wav",
-        "-show_format", "-show_streams", "-show_chapters", "-of", "json", str(path),
+        "-show_format", "-show_streams", "-show_chapters", "-of", "json", probe_arg,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
     try:

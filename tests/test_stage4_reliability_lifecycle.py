@@ -301,11 +301,12 @@ async def test_new07_dump_task_cancelled_before_clean_download():
 @pytest.mark.asyncio
 async def test_p1_a7_rss_zero_chat_empty_feed_and_no_double_increment(monkeypatch):
     monkeypatch.setattr("bot.web.intake.resolve_and_validate_public_http_url", AsyncMock(side_effect=lambda url, **kw: url))
-    # 1. RSS_CHAT = "0" must shut down scheduler
+    # 1. RSS_CHAT = "0" must remove only the RSS job (never shut down shared scheduler)
     with patch.object(conf, "RSS_CHAT", "0"), \
          patch("bot.utils.rss_utils.scheduler") as mock_sched:
         await rss_utils.rss_monitor()
-    mock_sched.shutdown.assert_called_once_with(wait=False)
+    mock_sched.remove_job.assert_called_once_with(rss_utils.RSS_JOB_ID)
+    mock_sched.shutdown.assert_not_called()
 
     # 2. Entry failing both inf and exf only increments feed_count once (next item NOT skipped)
     _bot.rss_dict.clear()

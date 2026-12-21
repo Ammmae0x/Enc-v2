@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import os
 from io import BytesIO
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
@@ -99,10 +100,11 @@ async def test_request_and_approval(client, monkeypatch, choice):
     send = AsyncMock()
     monkeypatch.setattr(auth.pyro, "send_message", send)
     path = "/login/request_code"
-    res = await client.post(path, headers=NULL)
+    assert (await client.post(path, headers=NULL)).status == 403
+    res = await client.post(path, headers={"X-Enc-Dashboard": "1"})
     body = await res.json()
     assert set(body) == {"ok", "challenge_id"}
-    assert (await client.post(path)).status == 429
+    assert (await client.post(path, headers={"X-Enc-Dashboard": "1"})).status == 429
     assert send.await_count == 1
     poll = "/login/poll?challenge_id=" + body["challenge_id"]
     assert (await client.get(poll)).status == 202
@@ -949,8 +951,9 @@ async def test_mkv_with_font_to_mp4_web_subs_and_video_intel(queued, tmp_path, m
     assert "attachment" not in d_types and "data" not in d_types
 
 
+@pytest.mark.parametrize("preserve_stat", [False, True])
 async def test_compare_cache_invalidates_on_file_replace_and_preserves_saved(
-    client, tmp_path, monkeypatch
+    client, tmp_path, monkeypatch, preserve_stat
 ):
     from PIL import Image
 
@@ -1004,7 +1007,17 @@ async def test_compare_cache_invalidates_on_file_replace_and_preserves_saved(
     assert third == second  # unchanged file fingerprints -> cache hit
     assert len(calls) == 2
 
-    out.write_bytes(b"output-v3-grown-further-on-disk")
+    if preserve_stat:
+        prior = out.stat()
+        old = out.read_bytes()
+        out.write_bytes(b"X" + old[1:])
+        os.utime(out, ns=(prior.st_atime_ns, prior.st_mtime_ns))
+        new = out.stat()
+        assert (prior.st_ino, prior.st_size, prior.st_mtime_ns) == (
+            new.st_ino, new.st_size, new.st_mtime_ns,
+        )
+    else:
+        out.write_bytes(b"output-v3-grown-further-on-disk")
     r4 = await client.get("/api/encode/compare")
     assert r4.status == 200
     fourth = await r4.json()

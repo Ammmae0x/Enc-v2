@@ -437,6 +437,14 @@ async def encode_media(ctx: tc.TranscodeJob):
             except Exception as _tp_exc:
                 tc.LOGS.debug(f"[tracks_rule] Skipped (non-fatal): {_tp_exc}")
 
+        if _resolved_map_args and not (ctx._src_meta or {}).get("streams") and any(
+            opt in str(ffmpeg_tmpl or ctx.nani) for opt in ("-filter_complex", "-lavfi")
+        ):
+            try:
+                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+            except Exception:
+                pass
+
         # Optional E-05 Smart Target-Size 2-point CRF probe
         _qmeta_cur = ctx._qmeta_job
         _target_sz = _qmeta_cur.get("target_size_bytes") if isinstance(_qmeta_cur, dict) else None
@@ -457,7 +465,9 @@ async def encode_media(ctx: tc.TranscodeJob):
                     except Exception:
                         pass
                 _ts_template = (
-                    tc.apply_map_override(ctx.nani, _resolved_map_args)
+                    tc.apply_map_override(
+                        ctx.nani, _resolved_map_args, source_streams=(ctx._src_meta or {}).get("streams")
+                    )
                     if _resolved_map_args
                     else ctx.nani
                 )
@@ -484,7 +494,9 @@ async def encode_media(ctx: tc.TranscodeJob):
                 except Exception:
                     pass
             cmd = tc._reconcile_track_dispositions_for_map(cmd, _resolved_map_args, ctx._src_meta)
-            cmd = tc.apply_map_override(cmd, _resolved_map_args)
+            cmd = tc.apply_map_override(
+                cmd, _resolved_map_args, source_streams=(ctx._src_meta or {}).get("streams")
+            )
 
         # Canonical filter order: crop -> tonemap -> scale -> text hardsub -> image watermark -> bitmap hardsub
         # Optional P8 Multi-point consensus `-autocrop` (global or per-job `-autocrop`)
@@ -665,12 +677,14 @@ async def encode_media(ctx: tc.TranscodeJob):
                     analyze_loudness,
                     apply_loudnorm_to_ffmpeg_cmd,
                     parse_norm_flag,
+                    single_direct_audio_map,
                 )
                 from bot.workers.encoders.encode import _cmd_tokens
 
                 _norm_cfg = parse_norm_flag(_norm_raw)
                 if _norm_cfg:
-                    _a_state = _detect_audio_cmd_state(_cmd_tokens(cmd))
+                    _norm_tokens = _cmd_tokens(cmd)
+                    _a_state = _detect_audio_cmd_state(_norm_tokens)
                     _can_norm = (
                         not _a_state["has_an"]
                         and "loudnorm=" not in _a_state["existing_filters"]
@@ -680,12 +694,25 @@ async def encode_media(ctx: tc.TranscodeJob):
                         from bot.utils.audio_utils import DEFAULT_TARGET_I
 
                         _ln_target_i = float(_norm_cfg.get("target_i") or DEFAULT_TARGET_I)
+                        _ln_source = ctx._src_meta or {}
+                        if not (_ln_source.get("audio_streams") or _ln_source.get("audio_tracks")) and any(
+                            token == "-map" or token.startswith("-map=") for token in _norm_tokens
+                        ):
+                            try:
+                                ctx._src_meta = await tc.probe_media_details(ctx.dl)
+                                _ln_source = ctx._src_meta or {}
+                            except Exception:
+                                pass
                         _ln_audio_indices = [
                             int(s["index"])
-                            for s in ((ctx._src_meta or {}).get("audio_streams") or [])
+                            for s in (_ln_source.get("audio_streams") or _ln_source.get("audio_tracks") or [])
                             if isinstance(s, dict) and s.get("index") is not None
                         ] or None
-                        _ln_stats = await analyze_loudness(ctx.dl, target_i=_ln_target_i)
+                        _ln_spec = single_direct_audio_map(_norm_tokens, _ln_audio_indices)
+                        _ln_stats = await analyze_loudness(
+                            ctx.dl, target_i=_ln_target_i,
+                            **({"stream_spec": _ln_spec} if _ln_spec else {}),
+                        )
                         if _ln_stats:
                             cmd, ctx.loudnorm_note = apply_loudnorm_to_ffmpeg_cmd(
                                 cmd,
@@ -873,16 +900,37 @@ async def encode_media(ctx: tc.TranscodeJob):
 
                 cmd, _ = await tc.asyncio.to_thread(inject, cmd, _qmeta_cur, ctx._src_meta)
             if isinstance(cmd, list):
-                ctx.decisions["strip_audio"] = "-an" in cmd
-                if not ctx.decisions.get("trim") and any(x in cmd for x in ("-ss", "-t", "-to")):
+                low_cmd = [str(x).strip().lower() for x in cmd]
+                ctx.decisions["strip_audio"] = "-an" in low_cmd
+                if not ctx.decisions.get("trim") and any(x in low_cmd for x in ("-ss", "-t", "-to")):
                     from bot.utils.media_profile import _parse_duration_any
 
-                    offset = _parse_duration_any(video_intel.option(cmd, "-ss"))
+                    in_ss = 0.0
+                    out_ss = 0.0
+                    out_t = 0.0
+                    out_to = 0.0
+                    saw_to = False
+                    seen_input = False
+                    for idx_c, tok_c in enumerate(low_cmd):
+                        if tok_c == "-i" and idx_c + 1 < len(cmd):
+                            seen_input = True
+                        elif tok_c == "-ss" and idx_c + 1 < len(cmd):
+                            val = _parse_duration_any(cmd[idx_c + 1])
+                            if seen_input:
+                                out_ss = val
+                            else:
+                                in_ss = val
+                        elif tok_c == "-t" and idx_c + 1 < len(cmd) and seen_input:
+                            out_t = _parse_duration_any(cmd[idx_c + 1])
+                        elif tok_c == "-to" and idx_c + 1 < len(cmd) and seen_input:
+                            saw_to = True
+                            out_to = _parse_duration_any(cmd[idx_c + 1])
+                    offset = in_ss + out_ss
                     ctx.decisions["source_offset"] = offset
                     ctx.input_duration = max(0, ctx.input_duration - offset)
-                    clipped = _parse_duration_any(video_intel.option(cmd, "-t"))
-                    if "-to" in cmd:
-                        clipped = max(0, _parse_duration_any(video_intel.option(cmd, "-to")) - offset)
+                    clipped = out_t
+                    if saw_to:
+                        clipped = max(0, out_to - out_ss)
                     if clipped:
                         ctx.input_duration = min(ctx.input_duration, clipped) if ctx.input_duration else clipped
             ctx.decisions["expected_duration"] = ctx.input_duration
@@ -899,16 +947,20 @@ async def encode_media(ctx: tc.TranscodeJob):
                 cmd = replace_crf_in_command(cmd, ctx._qmeta_job["retry_crf"])
 
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder"):
-                from bot.workers.auto.transcode_ladder import run_ladder_job
+                from bot.workers.auto.transcode_ladder import ladder_delivery_status, run_ladder_job
 
                 if ctx._src_meta is None:
                     ctx._src_meta = await tc.probe_media_details(ctx.dl)
-                _lad_src_h = int((ctx._src_meta or {}).get("height") or 0)
-                _lad_done = (
-                    list((ctx._ckpt or {}).get("ladder_completed") or [])
-                    if (ctx._ckpt or {}).get("template_hash") == ctx._tpl_hash
-                    else []
-                )
+                _lad_src = ctx._src_meta or {}
+                _lad_src_h = int(_lad_src.get("height") or 0)
+                _lad_video_indices = [
+                    stream["index"]
+                    for stream in (_lad_src.get("video_streams") or [])
+                    if isinstance(stream, dict) and type(stream.get("index")) is int
+                ] or None
+                _lad_ckpt = ctx._ckpt or {}
+                if _lad_ckpt.get("template_hash") != ctx._tpl_hash:
+                    _lad_ckpt = {}
                 _lad_chat = tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id)
 
                 async def _lad_caption_for_rung(rung_out, _rung_h):
@@ -994,18 +1046,12 @@ async def encode_media(ctx: tc.TranscodeJob):
                     )
                     if getattr(tc._bot, "shutting_down", False):
                         return "shutdown"
-                    if bool(getattr(st, "overall_success", False)):
-                        return "ok"
-                    await tc.cleanup_split_upload_state(ctx._id, rung_out, _lad_chat)
-                    tg_res = getattr(st, "telegram", None)
-                    tg_state = str(getattr(tg_res, "state", "") or "").upper()
-                    if tg_state == "CANCELLED":
-                        return "cancelled"
-                    if tg_state in ("RETRYABLE", "TRANSIENT") or bool(getattr(st, "retryable", False)):
-                        return "upload_retryable"
-                    return "upload_failed"
+                    status = ladder_delivery_status(st)
+                    if status != "ok":
+                        await tc.cleanup_split_upload_state(ctx._id, rung_out, _lad_chat)
+                    return status
 
-                def _lad_checkpoint(done_list, _rung_idx):
+                def _lad_checkpoint(done_list, _rung_idx, rung_bytes):
                     try:
                         record_checkpoint(
                             ctx.queue_id,
@@ -1015,7 +1061,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                             template_hash=ctx._tpl_hash,
                             batch_select=tc.einfo.select,
                             source_name=ctx.name,
-                            extra={"ladder_completed": list(done_list)},
+                            extra={"ladder_completed": list(done_list), "ladder_rung_bytes": rung_bytes},
                         )
                     except Exception:
                         pass
@@ -1030,7 +1076,9 @@ async def encode_media(ctx: tc.TranscodeJob):
                     encode_fn=_lad_encode,
                     deliver_fn=_lad_deliver,
                     checkpoint_fn=_lad_checkpoint,
-                    completed_rungs=_lad_done,
+                    completed_rungs=_lad_ckpt.get("ladder_completed"),
+                    completed_rung_bytes=_lad_ckpt.get("ladder_rung_bytes"),
+                    video_stream_indices=_lad_video_indices,
                     caption_fn=_lad_caption_for_rung,
                 )
                 # Preserve shutdown checkpoints and the retry policy for incomplete deliveries.
@@ -1051,7 +1099,33 @@ async def encode_media(ctx: tc.TranscodeJob):
                         await tc.edit_message(ctx.msg_p, f"`Ladder job {ctx.name} was cancelled.`", buttons=[], force=True, min_interval=0.0)
                 elif lad_res.get("all_done"):
                     from bot.utils.webhook_utils import emit
+                    from bot.utils.quarantine_utils import record_success
                     emit("encode_completed", name=ctx.name, ladder=lad_res["effective_rungs"])
+                    try:
+                        await record_success(ctx.queue_id)
+                    except Exception:
+                        pass
+                    _lad_out_b = lad_res.get("total_output_bytes")
+                    if _lad_out_b is not None:
+                        try:
+                            _lad_in_b = int(lad_res.get("input_bytes") or 0)
+                            if _lad_in_b <= 0 and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+                                _lad_in_b = int(await tc.asyncio.to_thread(tc.size_of, ctx.dl))
+                            _lad_dur = max(0.0, tc.time.time() - float(getattr(ctx, "st", tc.time.time()) or tc.time.time()))
+                            await tc.record_encode_history(
+                                name=ctx.name,
+                                input_bytes=_lad_in_b,
+                                output_bytes=_lad_out_b,
+                                elapsed_s=_lad_dur,
+                                codec="ladder",
+                                preset=f"ladder:{len(lad_res['effective_rungs'])}",
+                                height=max(lad_res["effective_rungs"]) if lad_res.get("effective_rungs") else 0,
+                            )
+                        except Exception:
+                            pass
+                    else:
+                        tc.LOGS.info("[ladder] Skipping history entry with unknown completed rung sizes")
+                    tc._record_quiet_job_outcome(ok=True)
                     rungs_done_lbl = ", ".join(f"{h}p" for h in lad_res["effective_rungs"])
                     if ctx.msg_p:
                         await tc.edit_message(
@@ -1071,6 +1145,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         job_val=ctx.job_val,
                         err_type="ENCODE_ERR",
                     )
+                    tc._record_quiet_job_outcome(ok=False)
                 await tc.retire_job(ctx)
                 return
 
@@ -1209,7 +1284,6 @@ async def encode_media(ctx: tc.TranscodeJob):
                         )
                 except Exception:
                     pass
-                await tc.asyncio.to_thread(tc.s_remove, ctx.out)
                 await tc.record_failure(
                     ctx.queue_id,
                     ctx.name,
@@ -1219,6 +1293,12 @@ async def encode_media(ctx: tc.TranscodeJob):
                 )
                 tc._record_quiet_job_outcome(ok=False)
                 await tc.retire_job(ctx)
+                if (
+                    ctx.out
+                    and not ctx.kept_original_path
+                    and (not ctx.dl or tc.os.path.abspath(ctx.out) != tc.os.path.abspath(ctx.dl))
+                ):
+                    await tc.asyncio.to_thread(tc.s_remove, ctx.out)
                 return
 
             if (ctx.policies["auto_quality_check"] or ctx.policies.get("quality_guard_enabled")) and not ctx.smart_remuxed:
@@ -1458,7 +1538,6 @@ async def encode_media(ctx: tc.TranscodeJob):
                 )
         except Exception:
             pass
-        await tc.asyncio.to_thread(tc.s_remove, ctx.out)
         await tc.record_failure(
             ctx.queue_id,
             ctx.name,
@@ -1468,6 +1547,12 @@ async def encode_media(ctx: tc.TranscodeJob):
         )
         tc._record_quiet_job_outcome(ok=False)
         await tc.retire_job(ctx)
+        if (
+            ctx.out
+            and not ctx.kept_original_path
+            and (not ctx.dl or tc.os.path.abspath(ctx.out) != tc.os.path.abspath(ctx.dl))
+        ):
+            await tc.asyncio.to_thread(tc.s_remove, ctx.out)
         return
 
     if ctx.mux_args is not None:
@@ -1555,7 +1640,25 @@ async def encode_media(ctx: tc.TranscodeJob):
                     )
                 )
                 if ctx.keep_cached_download:
+                    if ctx.queue_id is not None and ctx.dl:
+                        tc._prev_pass_dl_paths[ctx.queue_id] = ctx.dl
                     await tc.cache_dl(cached=True, active_queue_id=ctx.queue_id)
+                if ctx.queue_id is not None:
+                    try:
+                        _dl_ok = bool(ctx.keep_cached_download and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl))
+                        await tc.asyncio.to_thread(
+                            record_checkpoint,
+                            ctx.queue_id,
+                            "DOWNLOADED" if _dl_ok else "PASS_DONE",
+                            pass_index=ctx._pass_idx + 1,
+                            dl_path=ctx.dl if _dl_ok else None,
+                            batch_select=tc.einfo.select,
+                            source_name=ctx.name,
+                            completed_passes=[ctx._pass_idx],
+                        )
+                        ctx.keep_journal_ckpt = True
+                    except Exception:
+                        pass
             else:
                 ctx.keep_ejob_state = False
                 ctx.keep_cached_download = False

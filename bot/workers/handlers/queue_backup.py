@@ -153,11 +153,10 @@ async def qimport_cmd(event, args, client=None):
             bn = facade.os.path.basename(sp)
             q_cnt_str = "?"
             try:
-                snap_obj = _json.loads(
-                    await facade.asyncio.to_thread(
-                        read_backup, sp, facade._MAX_QIMPORT_BYTES
-                    )
+                raw_snap = await facade.asyncio.to_thread(
+                    read_backup, sp, facade._MAX_QIMPORT_BYTES
                 )
+                snap_obj = await facade.asyncio.to_thread(_json.loads, raw_snap)
                 if isinstance(snap_obj, dict) and isinstance(
                     snap_obj.get("queue"), list
                 ):
@@ -195,7 +194,7 @@ async def qimport_cmd(event, args, client=None):
                 parse_mode="html",
             )
         mode = other_tokens[0] if other_tokens else "merge"
-        latest = get_latest_pre_clear_backup()
+        latest = await facade.asyncio.to_thread(get_latest_pre_clear_backup)
         if latest is None:
             return await facade.reply_message(
                 event,
@@ -339,8 +338,13 @@ async def qimport_cmd(event, args, client=None):
             )
 
         try:
-            parsed = _json.loads(raw_text)
-        except _json.JSONDecodeError as exc:
+            def _parse_qimport(text: str):
+                obj = _json.loads(text)
+                _json.dumps(obj, allow_nan=False)
+                return obj
+
+            parsed = await facade.asyncio.to_thread(_parse_qimport, raw_text)
+        except (_json.JSONDecodeError, ValueError, RecursionError) as exc:
             return await facade.reply_message(
                 event,
                 f"<b>⚠️ Invalid UTF-8 JSON:</b> <code>{facade.html_escape(str(exc))}</code>",
@@ -348,7 +352,7 @@ async def qimport_cmd(event, args, client=None):
                 parse_mode="html",
             )
 
-        ok, val_err, _ = validate_backup_payload(parsed)
+        ok, val_err, _ = await facade.asyncio.to_thread(validate_backup_payload, parsed)
         if not ok:
             return await facade.reply_message(
                 event,

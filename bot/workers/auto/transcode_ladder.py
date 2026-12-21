@@ -6,7 +6,7 @@ import asyncio
 import os
 import re
 import shlex
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
 from bot import LOGS
@@ -16,6 +16,8 @@ from bot.workers.encoders.encode_fallback import _split_top_level_semicolons
 
 _HEIGHT_TOKEN_RE = re.compile(r"^(\d{3,4})p?$", re.IGNORECASE)
 _SCALE_SEG_RE = re.compile(r"^scale(?:=|:|$)", re.IGNORECASE)
+_TYPED_VIDEO_PAD_RE = re.compile(r"\[0:[vV](?::\d+)?\]")
+_SIMPLE_VIDEO_FILTER_RE = re.compile(r"(?:-vf|-filter:v)(?::\d+)?")
 
 
 def _is_resolution_scale_segment(seg: str) -> bool:
@@ -29,23 +31,55 @@ def _is_resolution_scale_segment(seg: str) -> bool:
     return True
 
 
-def _scale_video_graph(graph, scale_expr, mapped):
+_NON_VIDEO_SOURCE_RE = re.compile(
+    r"^\s*(?:a?movie|anullsrc|aevalsrc|sine|anoisesrc|color|nullsrc|testsrc|smptebars|rgbtestsrc|lavfi)\b",
+    re.IGNORECASE,
+)
+_AUDIO_FILTER_MARKERS = (
+    "aresample", "loudnorm", "aformat", "amix", "amerge", "pan=", "atempo",
+    "volume=", "dynaudnorm", "acompressor", "anull", "apad", "asplit", "channelmap",
+)
+
+
+def _scale_video_graph(
+    graph,
+    scale_expr,
+    mapped,
+    *,
+    video_stream_indices: Any | None = None,
+):
     """Follow the main video through scale2ref and overlays, leaving side inputs intact."""
     chains = _split_top_level_semicolons(graph)
-    pads = {"[0:v]", "[0:v:0]", "[0:V]", "[0:V:0]", "[0:0]"}
+    pads = set()
+    if video_stream_indices is not None:
+        for idx in video_stream_indices:
+            if not isinstance(idx, bool):
+                pads.add(f"[0:{int(idx)}]")
+    else:
+        pads.add("[0:0]")
     label = r"(?<!\\)\[[^\[\]\\]+\]"
     active = None
     for i, chain in enumerate(chains):
         inputs = re.match(rf"^(?:\s*{label})*", chain).group()
         outputs = re.search(rf"(?:\s*{label})*\s*$", chain).group()
+        core = chain[len(inputs):len(chain) - len(outputs)]
         sources = re.findall(label, inputs)
         targets = re.findall(label, outputs)
-        if not (pads.intersection(sources) or not sources or (
-            sources and re.fullmatch(r"\[0:\d+\]", sources[-1]) and
-            ("scale2ref" in chain or len(sources) == 1)
-        )):
+        low_core = core.lower()
+        if not sources:
+            if _NON_VIDEO_SOURCE_RE.match(core) or any(ak in low_core for ak in _AUDIO_FILTER_MARKERS):
+                continue
+        elif not (pads.intersection(sources) or any(_TYPED_VIDEO_PAD_RE.fullmatch(pad) for pad in sources)):
+            if not (
+                video_stream_indices is None
+                and re.fullmatch(r"\[0:\d+\]", sources[-1])
+                and ("scale2ref" in low_core or len(sources) == 1)
+                and not any(ak in low_core for ak in _AUDIO_FILTER_MARKERS)
+            ):
+                continue
+        elif any(ak in low_core for ak in _AUDIO_FILTER_MARKERS) and "overlay" not in low_core and "scale" not in low_core:
             continue
-        if "scale2ref" in chain and len(targets) > 1:
+        if "scale2ref" in low_core and len(targets) > 1:
             pads.add(targets[-1])
             continue
         pads.update(targets)
@@ -89,13 +123,20 @@ def parse_ladder_heights(spec: str) -> list[int]:
     return ordered
 
 
+def _even_height(h: int) -> int:
+    val = int(h or 0)
+    if val < 2:
+        return val
+    return val - (val % 2)
+
+
 def filter_ladder_rungs(requested: list[int], src_height: int) -> list[int]:
-    """Drop rungs strictly above `src_height` (never upscale); fallback to `[src_height]` if all exceed."""
-    unique_desc = sorted({int(h) for h in requested if int(h) > 0}, reverse=True)
+    """Drop rungs strictly above `src_height` (never upscale); fallback to even `[src_height]` if all exceed."""
+    unique_desc = sorted({_even_height(int(h)) for h in requested if int(h) >= 2}, reverse=True)
+    src_h = _even_height(int(src_height or 0))
     if not unique_desc:
-        return [int(src_height)] if int(src_height or 0) > 0 else []
-    src_h = int(src_height or 0)
-    if src_h <= 0:
+        return [src_h] if src_h >= 2 else []
+    if src_h < 2:
         return unique_desc
     kept = [h for h in unique_desc if h <= src_h]
     return kept if kept else [src_h]
@@ -127,45 +168,59 @@ def apply_ladder_height_to_cmd(
     *,
     old_out: str | None = None,
     new_out: str | None = None,
+    video_stream_indices: Any | None = None,
 ) -> Any:
     """Adjust `-vf` to `scale=-2:<target_height>` (replacing existing scale or injecting cleanly)."""
     from bot.workers.encoders.encode import _cmd_tokens, _find_ffmpeg_output_pos
 
-    h = max(144, int(target_height))
+    h = max(2, _even_height(int(target_height)))
     scale_expr = f"scale=-2:{h}"
     is_list = isinstance(cmd, (list, tuple))
     tokens = list(_cmd_tokens(cmd))
     if not tokens:
         return cmd
 
-    vf_idx = None
+    vf_indices = []
     fc_idx = None
     for idx, tok in enumerate(tokens):
         low = str(tok).strip().lower()
-        if low in ("-vf", "-filter:v") and idx + 1 < len(tokens) and vf_idx is None:
-            vf_idx = idx
+        if _SIMPLE_VIDEO_FILTER_RE.fullmatch(low) and idx + 1 < len(tokens):
+            vf_indices.append(idx)
         elif low in ("-filter_complex", "-lavfi") and idx + 1 < len(tokens) and fc_idx is None:
             fc_idx = idx
 
-    if vf_idx is not None:
-        parts = _split_top_level_commas(str(tokens[vf_idx + 1]))
-        replaced = False
-        new_parts: list[str] = []
-        for seg in parts:
-            if _is_resolution_scale_segment(seg):
-                if not replaced:
-                    new_parts.append(scale_expr)
-                    replaced = True
-            else:
-                new_parts.append(seg)
-        if not replaced:
-            new_parts.append(scale_expr)
-        tokens[vf_idx + 1] = ",".join(new_parts)
+    if vf_indices:
+        for vf_idx in vf_indices:
+            parts = _split_top_level_commas(str(tokens[vf_idx + 1]))
+            replaced = False
+            new_parts: list[str] = []
+            for seg in parts:
+                if _is_resolution_scale_segment(seg):
+                    if not replaced:
+                        new_parts.append(scale_expr)
+                        replaced = True
+                else:
+                    new_parts.append(seg)
+            if not replaced:
+                new_parts.append(scale_expr)
+            tokens[vf_idx + 1] = ",".join(new_parts)
     elif fc_idx is not None:
         mapped = {tokens[i + 1] for i, token in enumerate(tokens[:-1]) if token == "-map"}
-        tokens[fc_idx + 1] = _scale_video_graph(tokens[fc_idx + 1], scale_expr, mapped)
+        tokens[fc_idx + 1] = _scale_video_graph(
+            tokens[fc_idx + 1],
+            scale_expr,
+            mapped,
+            video_stream_indices=video_stream_indices,
+        )
     else:
-        tokens = list(inject_vf_filter(tokens, scale_expr, before_scale=False))
+        tokens = list(
+            inject_vf_filter(
+                tokens,
+                scale_expr,
+                before_scale=False,
+                video_stream_indices=video_stream_indices,
+            )
+        )
 
     if new_out:
         if old_out and old_out in tokens:
@@ -180,6 +235,25 @@ def apply_ladder_height_to_cmd(
     return " ".join(shlex.quote(str(t)) for t in tokens)
 
 
+def ladder_delivery_status(stage: Any) -> str:
+    """Use each destination's retry flag; the stage itself has no such flag."""
+    if stage.overall_success:
+        return "ok"
+    telegram = stage.telegram
+    if telegram is not None and telegram.state == "CANCELLED":
+        return "cancelled"
+    if any(result is not None and result.retryable for result in (telegram, stage.turbo)):
+        return "upload_retryable"
+    return "upload_failed"
+
+
+def _output_size(path: str) -> int | None:
+    try:
+        return os.path.getsize(path) or None
+    except OSError:
+        return None
+
+
 async def run_ladder_job(
     *,
     dl_path: str,
@@ -190,8 +264,10 @@ async def run_ladder_job(
     base_caption: str | None,
     encode_fn: Callable[[Any, str, int], Awaitable[str]],
     deliver_fn: Callable[[str, str, int], Awaitable[bool | str]],
-    checkpoint_fn: Callable[[list[int], int], Any] | None = None,
+    checkpoint_fn: Callable[[list[int], int, dict[int, int]], Any] | None = None,
     completed_rungs: list[int] | set[int] | None = None,
+    completed_rung_bytes: dict[int | str, int] | None = None,
+    video_stream_indices: Collection[int] | None = None,
     parse_mode: Any = None,
     caption_fn: Callable[[str, int], Awaitable[str | tuple[str, Any]]] | None = None,
 ) -> dict[str, Any]:
@@ -204,6 +280,12 @@ async def run_ladder_job(
     effective_rungs = filter_ladder_rungs(requested_rungs, src_height)
     completed: set[int] = {int(h) for h in (completed_rungs or []) if int(h) > 0}
     delivered_rungs: list[int] = []
+    saved_sizes = completed_rung_bytes if isinstance(completed_rung_bytes, dict) else {}
+    rung_bytes = {}
+    for height in completed:
+        size = saved_sizes.get(height, saved_sizes.get(str(height)))
+        if type(size) is int and size > 0:
+            rung_bytes[height] = size
 
     for idx, rung_h in enumerate(effective_rungs):
         if rung_h in completed:
@@ -211,7 +293,8 @@ async def run_ladder_job(
             continue
         rung_out = build_ladder_output_path(base_out, rung_h)
         rung_cmd = apply_ladder_height_to_cmd(
-            base_cmd, rung_h, old_out=base_out, new_out=rung_out
+            base_cmd, rung_h, old_out=base_out, new_out=rung_out,
+            video_stream_indices=video_stream_indices,
         )
         try:
             outcome = await encode_fn(rung_cmd, rung_out, rung_h)
@@ -233,6 +316,7 @@ async def run_ladder_job(
                     "failed_rung": rung_h,
                 }
 
+            rung_size = await asyncio.to_thread(_output_size, rung_out)
             eff_base_cap = await caption_fn(rung_out, rung_h) if caption_fn is not None else base_caption
             mode = parse_mode
             if isinstance(eff_base_cap, tuple):
@@ -256,13 +340,20 @@ async def run_ladder_job(
 
         completed.add(rung_h)
         delivered_rungs.append(rung_h)
+        if rung_size is not None:
+            rung_bytes[rung_h] = rung_size
         if checkpoint_fn is not None:
-            await asyncio.to_thread(checkpoint_fn, sorted(completed), idx)
+            await asyncio.to_thread(checkpoint_fn, sorted(completed), idx, dict(rung_bytes))
 
     return {
         "effective_rungs": effective_rungs,
         "completed_rungs": sorted(completed),
         "delivered_rungs": delivered_rungs,
         "all_done": all(h in completed for h in effective_rungs),
+        "total_output_bytes": (
+            sum(rung_bytes[h] for h in effective_rungs)
+            if effective_rungs and all(h in rung_bytes for h in effective_rungs)
+            else None
+        ),
         "status": "ok",
     }

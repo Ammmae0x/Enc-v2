@@ -242,7 +242,7 @@ async def compare_presets(src, presets, tmp, duration=30, at=35):
         "-t",
         length,
         "-map",
-        "0:v:0",
+        "0:V:0",
         "-map",
         "0:a:0?",
         "-c",

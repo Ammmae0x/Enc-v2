@@ -155,7 +155,10 @@ async def rss_get(event, args, client):
             parse_mode="html",
         )
         pre_event = imsg
-        html = await facade.get_html(data["link"])
+        from bot.web.intake import validate_public_http_url
+
+        feed_url = await facade.asyncio.to_thread(validate_public_http_url, data.get("link"))
+        html = await facade.get_html(feed_url)
         rss_d = await facade.sync_to_async(facade.feedparse, html)
         item_info = ""
         for item_num in range(count):
@@ -313,11 +316,9 @@ async def rss_editor(event, args, client):
     if not saved:
         return await event.reply(_RSS_SAVE_ERROR)
     if arg.r and not arg.p:
-        if facade.scheduler.state == 2:
-            facade.scheduler.resume()
-        elif not facade.scheduler.running:
-            facade.schedule_rss()
-            facade.scheduler.start()
+        from bot.utils.rss_utils import resume_rss_job
+
+        resume_rss_job()
     await event.reply(
         f"Edited rss configurations for rss feed with title - `{args}` successfully!"
     )
@@ -533,8 +534,6 @@ async def rss_sub(event, args, client):
         await facade.avoid_flood(event.reply, msg, parse_mode="html")
     if is_paused:
         return
-    if facade.scheduler.state == 2:
-        facade.scheduler.resume()
-    elif not facade.scheduler.running:
-        facade.schedule_rss()
-        facade.scheduler.start()
+    from bot.utils.rss_utils import resume_rss_job
+
+    resume_rss_job()

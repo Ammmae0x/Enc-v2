@@ -467,7 +467,7 @@ async def visual(src, out, d, info, client, requester, conf, s):
                 f"{label} {p['width']}x{p['height']}  {p['size_bytes'] / 1e6:.1f} MB  {p['bitrate_bps'] / 1000:.0f} kb/s",
             )
             for row in range(count):
-                f = 0.15 + 0.70 * row / (count - 1)
+                f = 0.5 if count <= 1 else 0.15 + 0.70 * row / (count - 1)
                 t = d * f + (
                     0 if col else info.get("source_offset", info.get("trim", (0, 0))[0])
                 )
@@ -493,17 +493,22 @@ async def visual(src, out, d, info, client, requester, conf, s):
         photo_mode = str(s.get("hd_photo_mode") or get_hd_photo_mode()).strip().lower()
         if photo_mode not in ("off", "hd", "document"):
             photo_mode = "hd"
-        if photo_mode == "document":
-            result = Path(tmp) / "comparison.png"
-            canvas.save(result, "PNG", optimize=True)
-        else:
+        def _save_canvas():
+            if photo_mode == "document":
+                out_p = Path(tmp) / "comparison.png"
+                canvas.save(out_p, "PNG", optimize=True)
+                canvas.close()
+                return out_p
             raw_result = Path(tmp) / "comparison.png"
             canvas.save(raw_result, "PNG")
-            result = Path(tmp) / "comparison.jpg"
-            prepared = prepare_hd_photo(str(raw_result), str(result), mode=photo_mode)
+            out_p = Path(tmp) / "comparison.jpg"
+            prepared = prepare_hd_photo(str(raw_result), str(out_p), mode=photo_mode)
             if not prepared:
-                canvas.save(result, quality=92 if photo_mode == "hd" else 82)
-        canvas.close()
+                canvas.save(out_p, quality=92 if photo_mode == "hd" else 82)
+            canvas.close()
+            return out_p
+
+        result = await asyncio.to_thread(_save_canvas)
         a, b = profiles
         category = info.get("category") or "general"
         preset = info.get("preset") or "current"

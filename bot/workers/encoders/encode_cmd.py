@@ -307,11 +307,19 @@ def build_oom_hevc_command(cmd):
     if isinstance(cmd, str) and _has_unquoted_shell_ops(cmd):
         return None
     argv = _cmd_tokens(cmd)
+    last_in_end = 0
+    for j, tok in enumerate(argv[:-1]):
+        if str(tok).lower() == "-i":
+            last_in_end = j + 2
     codecs = [
         i for i, v in enumerate(argv[:-1])
-        if v in ("-c:v", "-codec:v", "-vcodec") or str(v).lower().startswith(("-c:v:", "-codec:v:"))
+        if i >= last_in_end
+        and (
+            str(v).lower() in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0")
+            or (str(v).lower().startswith(("-c:v:", "-codec:v:")) and str(argv[i + 1]).lower() != "copy")
+        )
     ]
-    if len(codecs) != 1 or argv[codecs[0]+1] != "libsvtav1" or _find_ffmpeg_token_index(argv) is None:
+    if len(codecs) != 1 or argv[codecs[0] + 1].lower() != "libsvtav1" or _find_ffmpeg_token_index(argv) is None:
         return None
     result = []
     skip = {"-svtav1-params", "-preset", "-crf", "-pix_fmt", "-profile:v", "-tier", "-level:v",
@@ -322,7 +330,7 @@ def build_oom_hevc_command(cmd):
             result.extend(["-threads", "2", "-c:v", "libx265", "-preset", "fast", "-crf", "28", "-pix_fmt",
                            "yuv420p10le", "-x265-params", "pools=1:frame-threads=1:rc-lookahead=12"])
             i += 2
-        elif argv[i] in skip:
+        elif argv[i].lower() in skip:
             i += 2
         else:
             result.append(argv[i])
@@ -354,10 +362,15 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
         tok = tokens[i]
         low = tok.lower()
         nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        if low in ("-c:v", "-codec:v", "-vcodec") and nxt is not None:
+        if low in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0") and nxt is not None:
             target_vcodec = nxt.lower()
             rewritten.extend([tok, nxt])
             i += 2
+            continue
+        if any(low.startswith(p) for p in ("-c:v=", "-codec:v=", "-vcodec=", "-c:v:0=", "-codec:v:0=")):
+            target_vcodec = low.split("=", 1)[1].strip()
+            rewritten.append(tok)
+            i += 1
             continue
         if low == "-threads" and nxt is not None:
             seen_threads = True
@@ -414,7 +427,7 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     if not seen_filter_threads:
         inject.extend(["-filter_threads", "1", "-filter_complex_threads", "1"])
     if target_vcodec == "libsvtav1":
-        positions = [j for j, arg in enumerate(rewritten[:-1]) if arg == "-svtav1-params"]
+        positions = [j for j, arg in enumerate(rewritten[:-1]) if str(arg).lower() == "-svtav1-params"]
         if not positions:
             inject.extend(["-svtav1-params", "lp=1:lookahead=8"])
         for j in positions:
@@ -521,8 +534,16 @@ def apply_cgroup_tune(
     svt_idx: int | None = None
     for idx, tok in enumerate(tokens):
         low = tok.lower()
-        if idx >= last_in_end and (low in ("-c:v", "-codec:v", "-vcodec") or low.startswith(("-c:v:", "-codec:v:"))) and idx + 1 < len(tokens):
+        if (
+            idx >= last_in_end
+            and (low in ("-c:v", "-codec:v", "-vcodec", "-c:v:0", "-codec:v:0"))
+            and idx + 1 < len(tokens)
+        ):
             target_vcodec = tokens[idx + 1].lower()
+        elif idx >= last_in_end and any(
+            low.startswith(p) for p in ("-c:v=", "-codec:v=", "-vcodec=", "-c:v:0=", "-codec:v:0=")
+        ):
+            target_vcodec = low.split("=", 1)[1].strip()
         elif low == "-threads" and idx + 1 < len(tokens):
             thread_val_indices.append(idx + 1)
         elif low == "-filter_threads" and idx + 1 < len(tokens):

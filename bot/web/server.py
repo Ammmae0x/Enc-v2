@@ -81,6 +81,14 @@ def _trust_forwarded_headers(request) -> bool:
         return False
 
 
+def _rate_limit_addr_key(address) -> str:
+    addr = getattr(address, "ipv4_mapped", None) or address
+    if addr.version == 6:
+        net = ipaddress.ip_network(f"{addr}/64", strict=False)
+        return str(net)
+    return str(addr)
+
+
 def _client_rate_limit_key(request) -> str:
     if _trust_forwarded_headers(request):
         headers = request.headers
@@ -93,8 +101,12 @@ def _client_rate_limit_key(request) -> str:
             except ValueError:
                 break
             if not _trusted_hop(address):
-                return str(address)
-    return request.remote or "unknown"
+                return _rate_limit_addr_key(address)
+    raw_remote = request.remote or "unknown"
+    try:
+        return _rate_limit_addr_key(ipaddress.ip_address(raw_remote))
+    except ValueError:
+        return raw_remote
 
 
 def _railway_public_host() -> str:
@@ -122,9 +134,17 @@ def _is_secure_request(request) -> bool:
     if request.secure:
         return True
     host = (request.url.host or "").strip().lower().rstrip(".")
+    req_host = (request.host or "").strip().lower()
+    if req_host.startswith("["):
+        end = req_host.find("]")
+        req_host_only = req_host[: end + 1] if end != -1 else req_host
+    else:
+        req_host_only = req_host.split(":", 1)[0].rstrip(".")
     rw_host = _railway_public_host()
-    if rw_host and (host == rw_host or request.host.lower().startswith(rw_host)):
-        return True
+    if rw_host:
+        rw_host_only = rw_host.split(":", 1)[0].rstrip(".")
+        if host == rw_host_only or req_host == rw_host or req_host_only == rw_host_only:
+            return True
     return bool(host.endswith(".railway.app"))
 
 
@@ -202,7 +222,7 @@ def create_app(token=""):
             # A bearer token must not bypass the WebView exception's path boundary.
             if not (
                 request.method == "POST"
-                and request.path in ("/login", "/login/otp", "/login/request_code")
+                and request.path in ("/login", "/login/otp")
             ) and (request.headers.get("Origin", "").strip().lower() == "null"):
                 raise web.HTTPForbidden()
             auth = request.headers.get("Authorization", "")
@@ -210,19 +230,18 @@ def create_app(token=""):
             bearer = False
             key = _client_rate_limit_key(request)
             now = time.monotonic()
+            public = request.path in PUBLIC_PATHS
             if has_bearer_hdr:
-                if _is_rate_limited(bearer_attempts, key, now):
+                if not public and _is_rate_limited(bearer_attempts, key, now):
                     raise web.HTTPTooManyRequests()
                 if matches(auth[7:]):
                     bearer = True
                     bearer_attempts.pop(key, None)
-                else:
+                elif not public:
                     if _record_failure(bearer_attempts, key, now):
                         raise web.HTTPTooManyRequests()
-                    if request.path not in PUBLIC_PATHS:
-                        raise web.HTTPUnauthorized()
+                    raise web.HTTPUnauthorized()
             sid = current(request)
-            public = request.path in PUBLIC_PATHS
             if not public and not bearer and not await state.touch(sid):
                 if (
                     request.method == "GET"
@@ -239,15 +258,22 @@ def create_app(token=""):
                     if (
                         origin_lower
                         and not (
-                            request.path
-                            in ("/login", "/login/otp", "/login/request_code")
+                            request.path in ("/login", "/login/otp")
                             and origin_lower == "null"
                         )
                         and origin_lower not in _allowed_origins(request)
                     ):
                         raise web.HTTPForbidden()
                     # Custom headers require a successful CORS preflight from foreign origins.
-                    if not public and request.headers.get("X-Enc-Dashboard") != "1":
+                    if (
+                        (not public or request.path == "/login/request_code")
+                        and request.headers.get("X-Enc-Dashboard") != "1"
+                        and not (
+                            request.path == "/login/request_code"
+                            and origin_lower
+                            and origin_lower in _allowed_origins(request)
+                        )
+                    ):
                         raise web.HTTPForbidden()
                 if handler is media.telegram:
                     task = asyncio.current_task()
@@ -296,15 +322,26 @@ def create_app(token=""):
             form,
         )
 
+    ip_code_cooldown: OrderedDict[str, float] = OrderedDict()
+
     async def request_code(request):
         now = time.monotonic()
+        key = _client_rate_limit_key(request)
+        ip_next = ip_code_cooldown.get(key, 0.0)
         if (
-            _record_failure(requests, _client_rate_limit_key(request), now)
+            _record_failure(requests, key, now)
+            or now < ip_next
             or now < state.next_request
         ):
             raise web.HTTPTooManyRequests()
-        state.next_request = now + 30
-        return web.json_response({"ok": True, "challenge_id": await state.send(True)})
+        challenge_id = await state.send(True)
+        done_now = time.monotonic()
+        state.next_request = done_now + 30
+        ip_code_cooldown[key] = done_now + 30
+        ip_code_cooldown.move_to_end(key)
+        if len(ip_code_cooldown) > 1024:
+            ip_code_cooldown.popitem(last=False)
+        return web.json_response({"ok": True, "challenge_id": challenge_id})
 
     async def poll(request):
         # The browser polls 24 times per minute while waiting for approval.
@@ -418,7 +455,6 @@ def create_app(token=""):
         is_bearer = auth.startswith("Bearer ") and matches(auth[7:])
         sid = "" if is_bearer else current(request)
         close_ev = asyncio.Event()
-        active_streams[close_ev] = sid
         interval = max(0.05, float(request.app.get(SSE_INTERVAL_KEY, 2.0)))
         keepalive = max(0.2, float(request.app.get(SSE_KEEPALIVE_KEY, 15.0)))
         headers = {
@@ -430,6 +466,7 @@ def create_app(token=""):
         }
         response = web.StreamResponse(status=200, headers=headers)
         try:
+            active_streams[close_ev] = sid
             await response.prepare(request)
             last_ov_key = ""
             last_log_seq = 0

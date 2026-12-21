@@ -11,6 +11,7 @@ Directly uploads local media files to TurboViPlay using dynamic upload server di
 
 from bot.utils.file_io import file_io
 import asyncio
+import json
 import os
 from dataclasses import dataclass, field
 from typing import Any
@@ -316,10 +317,23 @@ async def upload_to_turbo_direct(
                             ra = resp.headers.get("Retry-After")
                             if ra and str(ra).strip().isdigit():
                                 retry_delay = max(1, min(int(ra.strip()), 30))
+                        raw_chunks = bytearray()
+                        truncated = False
+                        async for chunk in resp.content.iter_chunked(8192):
+                            remaining = 65_536 - len(raw_chunks)
+                            if remaining <= 0:
+                                truncated = True
+                                break
+                            raw_chunks.extend(chunk[:remaining])
+                            if len(chunk) > remaining:
+                                truncated = True
+                                break
+                        body_text = raw_chunks.decode("utf-8", errors="replace")
                         try:
-                            body = await resp.json(content_type=None)
+                            if truncated:
+                                raise ValueError("Response body exceeded 64 KiB")
+                            body = json.loads(body_text)
                         except Exception:
-                            body_text = await resp.text()
                             if is_retryable_status:
                                 last_exc = RuntimeError(f"HTTP {resp.status}: {body_text[:200]}")
                                 LOGS.warning(

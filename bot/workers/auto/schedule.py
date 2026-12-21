@@ -213,6 +213,10 @@ def configure_encode_window(
     """Configure recurring Cairo-time encode window and apply current pause state immediately."""
     store_path = WINDOW_FILE if path is None else path
     start_hm, end_hm = parse_window_spec(spec)
+    spec_val = f"{format_window_hm(start_hm)}-{format_window_hm(end_hm)}"
+    if persist and store_path:
+        if atomic_write_text(store_path, f"{spec_val}\n") is False:
+            raise OSError("Could not save encode window")
     tz = get_display_tz()
     window_scheduler.configure(timezone=tz) if not window_scheduler.running else None
 
@@ -259,16 +263,13 @@ def configure_encode_window(
     _bot.encode_window = state_obj
     apply_window_state(active=is_open)
 
-    if persist and store_path:
-        spec_val = f"{state_obj['start']}-{state_obj['end']}"
-        atomic_write_text(store_path, f"{spec_val}\n")
-        if path is None or store_path == WINDOW_FILE:
-            try:
-                from bot.utils.db_utils import schedule_mongo_mirror
+    if persist and store_path and (path is None or store_path == WINDOW_FILE):
+        try:
+            from bot.utils.db_utils import schedule_mongo_mirror
 
-                schedule_mongo_mirror(spec_val, "window")
-            except Exception:
-                pass
+            schedule_mongo_mirror(spec_val, "window")
+        except Exception:
+            pass
 
     return dict(_bot.encode_window)
 
@@ -277,6 +278,16 @@ def disable_encode_window(*, remove_file: bool = True, path: str | None = None) 
     """Disable scheduled encode window and release any window-owned pause immediately."""
     store_path = WINDOW_FILE if path is None else path
     had_window = bool(getattr(_bot, "encode_window", None) or _window_pause_token)
+    if remove_file and store_path:
+        env_default = str(getattr(conf, "ENCODE_WINDOW", "") or "").strip()
+        if env_default:
+            if atomic_write_text(store_path, f"{_WINDOW_OFF_SENTINEL}\n") is False:
+                raise OSError("Could not save disabled encode window")
+        else:
+            try:
+                os.remove(store_path)
+            except FileNotFoundError:
+                pass
     for jid in (_WINDOW_OPEN_JOB_ID, _WINDOW_CLOSE_JOB_ID, _WINDOW_RECONCILE_JOB_ID):
         try:
             window_scheduler.remove_job(jid)
@@ -284,22 +295,13 @@ def disable_encode_window(*, remove_file: bool = True, path: str | None = None) 
             pass
     apply_window_state(active=True)
     _bot.encode_window = None
-    if remove_file and store_path:
-        env_default = str(getattr(conf, "ENCODE_WINDOW", "") or "").strip()
-        if env_default:
-            atomic_write_text(store_path, f"{_WINDOW_OFF_SENTINEL}\n")
-        elif os.path.isfile(store_path):
-            try:
-                os.remove(store_path)
-            except OSError:
-                pass
-        if path is None or store_path == WINDOW_FILE:
-            try:
-                from bot.utils.db_utils import schedule_mongo_mirror
+    if remove_file and store_path and (path is None or store_path == WINDOW_FILE):
+        try:
+            from bot.utils.db_utils import schedule_mongo_mirror
 
-                schedule_mongo_mirror(_WINDOW_OFF_SENTINEL, "window")
-            except Exception:
-                pass
+            schedule_mongo_mirror(_WINDOW_OFF_SENTINEL, "window")
+        except Exception:
+            pass
     return had_window
 
 
@@ -359,28 +361,35 @@ def parse_digest_time(spec: str) -> tuple[int, int]:
 
 def build_daily_digest_html(*, now_ts: float | None = None) -> str:
     """Build 24h Cairo daily compression, queue ETA, and container health digest card."""
+    import math
     import time as _time
 
     from bot.utils.bot_utils import get_readable_file_size, hbs
-    from bot.utils.history_utils import ensure_history_dict
+    from bot.utils.history_utils import _coerce_nonneg_float, _coerce_nonneg_int, ensure_history_dict
     from bot.utils.telemetry import collect_health_snapshot
     from bot.utils.ui_utils import html_escape
+
+    def safe_seconds(value):
+        result = _coerce_nonneg_float(value)
+        return result if math.isfinite(result) else 0.0
 
     ref_now = _time.time() if now_ts is None else float(now_ts)
     cutoff = ref_now - 86400.0
     hist = ensure_history_dict()
-    recent_24h = [
-        r for r in (hist.get("records") or [])
-        if isinstance(r, dict) and float(r.get("timestamp") or 0.0) >= cutoff
-    ]
+    recent_24h = []
+    for record in hist.get("records") or []:
+        if isinstance(record, dict):
+            timestamp = safe_seconds(record.get("timestamp"))
+            if timestamp > 0 and cutoff <= timestamp <= ref_now:
+                recent_24h.append(record)
 
     jobs_24h = len(recent_24h)
-    in_24h = sum(max(0, int(r.get("input_bytes") or 0)) for r in recent_24h)
-    out_24h = sum(max(0, int(r.get("output_bytes") or 0)) for r in recent_24h)
+    in_24h = sum(_coerce_nonneg_int(r.get("input_bytes")) for r in recent_24h)
+    out_24h = sum(_coerce_nonneg_int(r.get("output_bytes")) for r in recent_24h)
     saved_24h = max(0, in_24h - out_24h)
     saved_pct = ((in_24h - out_24h) / in_24h) * 100.0 if in_24h > 0 else 0.0
-    med_24h = sum(max(0.0, float(r.get("media_seconds") or 0.0)) for r in recent_24h)
-    enc_24h = sum(max(0.0, float(r.get("encode_seconds") or 0.0)) for r in recent_24h)
+    med_24h = sum(safe_seconds(r.get("media_seconds")) for r in recent_24h)
+    enc_24h = sum(safe_seconds(r.get("encode_seconds")) for r in recent_24h)
     avg_spd = f"{med_24h / enc_24h:.2f}x" if (med_24h > 0 and enc_24h > 0) else "N/A"
 
     snap = collect_health_snapshot()
@@ -439,7 +448,7 @@ async def send_daily_digest() -> bool:
 
     html = await sync_to_async(build_daily_digest_html)
     try:
-        await tg_gate.execute(
+        sent = await tg_gate.execute(
             tele.send_message,
             target_chat,
             html,
@@ -448,15 +457,36 @@ async def send_daily_digest() -> bool:
             max_wait=5.0,
             raise_on_flood=False,
         )
+        if not sent:
+            LOGS.warning("[DailyDigest] Telegram did not acknowledge delivery")
+            return False
         return True
     except Exception as exc:
         LOGS.warning(f"[DailyDigest] Delivery failed: {exc}")
         return False
 
 
+class DigestScheduleSaveError(OSError):
+    """The digest setting could not be persisted before scheduling."""
+
+
+def _persist_daily_digest_time(value: str) -> None:
+    from bot.workers.handlers.settings import update_runtime_setting
+
+    previous = getattr(_bot, "digest_time", ""), getattr(_bot, "digest_disabled", False)
+    try:
+        update_runtime_setting("digest_time", value, persist=True, sync_runtime=False)
+    except (OSError, RuntimeError) as exc:
+        _bot.digest_time, _bot.digest_disabled = previous
+        raise DigestScheduleSaveError("Could not save the daily digest") from exc
+
+
 def configure_daily_digest(spec: str, *, persist: bool = True) -> dict[str, Any]:
     """Schedule daily Cairo digest at `HH:MM` on `window_scheduler`."""
     h, m = parse_digest_time(spec)
+    hhmm = f"{h:02d}:{m:02d}"
+    if persist:
+        _persist_daily_digest_time(hhmm)
     tz = get_display_tz()
     if not window_scheduler.running:
         window_scheduler.configure(timezone=tz)
@@ -470,29 +500,21 @@ def configure_daily_digest(spec: str, *, persist: bool = True) -> dict[str, Any]
         replace_existing=True,
     )
     _ensure_window_scheduler_started()
-    hhmm = f"{h:02d}:{m:02d}"
     _bot.digest_time = hhmm
     _bot.digest_disabled = False
-    if persist:
-        from bot.workers.handlers.settings import update_runtime_setting
-
-        update_runtime_setting("digest_time", hhmm, persist=True, sync_runtime=False)
     return {"enabled": True, "time_24h": hhmm, "time_12h": format_window_12h((h, m)), "timezone": str(tz)}
 
 
 def disable_daily_digest(*, persist: bool = True) -> bool:
     had = bool(getattr(_bot, "digest_time", ""))
+    if persist:
+        _persist_daily_digest_time("off")
     try:
         window_scheduler.remove_job(_DIGEST_JOB_ID)
         had = True
     except Exception:
         pass
     _bot.digest_time = ""
-    if persist:
-        _bot.digest_disabled = True
-        from bot.workers.handlers.settings import update_runtime_setting
-
-        update_runtime_setting("digest_time", "off", persist=True, sync_runtime=False)
     return had
 
 

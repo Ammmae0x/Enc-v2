@@ -65,7 +65,12 @@ def _canon_lang(code: str | None) -> str:
     if low in _LANG_CANONICAL:
         return _LANG_CANONICAL[low]
     base = low.split("-", 1)[0].split("_", 1)[0]
-    return _LANG_CANONICAL.get(base, base)
+    if base in _LANG_CANONICAL:
+        return _LANG_CANONICAL[base]
+    from bot.utils.track_utils import normalize_lang_code
+
+    canonical = normalize_lang_code(base, preserve_unknown=True)
+    return _LANG_CANONICAL.get(canonical, canonical)
 
 
 def _stage_utf8_subtitle_file(src_path: str, dst_path: str) -> None:

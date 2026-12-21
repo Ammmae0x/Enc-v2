@@ -665,8 +665,8 @@ async def test_r3_03_carry_over_p2s(tmp_path):
         "display_name": "src.mkv",
         "work_dir": str(tmp_path),
         "streams": [
-            {"index": 0, "codec_type": "video", "selected": False},
-            {"index": 1, "codec_type": "audio", "selected": True},
+            {"index": 1, "type": "video", "selected": False},
+            {"index": 0, "type": "audio", "selected": True},
         ],
     }
     fake_up = SimpleNamespace(
@@ -684,7 +684,7 @@ async def test_r3_03_carry_over_p2s(tmp_path):
     with (
         patch.object(mt, "get_track_session", return_value=sess),
         patch.object(mt, "pop_track_session", return_value=sess),
-        patch.object(mt, "build_map_args_from_selection", return_value=["0:1"]),
+        patch.object(mt, "build_map_args_from_selection", return_value=["-map", "0:0"]),
         patch.object(mt, "build_remux_selected_argv", return_value=["ffmpeg"]),
         patch.object(mt, "run_subprocess_exec", AsyncMock(return_value=(0, "", ""))),
         patch.object(mt, "edit_message", AsyncMock()),
@@ -702,8 +702,8 @@ async def test_r3_03_carry_over_p2s(tmp_path):
     sess_vid = {
         **sess,
         "streams": [
-            {"index": 0, "codec_type": "video", "selected": True},
-            {"index": 1, "codec_type": "audio", "selected": True},
+            {"index": 1, "type": "video", "selected": True},
+            {"index": 0, "type": "audio", "selected": True},
         ],
     }
     fake_up_vid = SimpleNamespace(
@@ -715,7 +715,7 @@ async def test_r3_03_carry_over_p2s(tmp_path):
     with (
         patch.object(mt, "get_track_session", return_value=sess_vid),
         patch.object(mt, "pop_track_session", return_value=sess_vid),
-        patch.object(mt, "build_map_args_from_selection", return_value=["0:0", "0:1"]),
+        patch.object(mt, "build_map_args_from_selection", return_value=["-map", "0:1", "-map", "0:0"]),
         patch.object(mt, "build_remux_selected_argv", return_value=["ffmpeg"]),
         patch.object(mt, "run_subprocess_exec", AsyncMock(return_value=(0, "", ""))),
         patch.object(mt, "edit_message", AsyncMock()),

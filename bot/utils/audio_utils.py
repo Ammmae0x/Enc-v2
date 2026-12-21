@@ -30,7 +30,7 @@ DEFAULT_TARGET_TP = -1.5
 DEFAULT_TARGET_LRA = 11.0
 DEFAULT_NORM_CODEC = "aac"
 DEFAULT_NORM_BITRATE = "192k"
-_STEREO_DOWNMIX = "aformat=channel_layouts=stereo"
+_NORM_CHANNEL_LAYOUTS = {1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"}
 
 _CODEC_ALIASES: dict[str, tuple[str, str]] = {
     "aac": ("aac", "192k"),
@@ -56,6 +56,11 @@ _NORM_FLAG_ALIASES: dict[str, tuple[bool, str | None, str | None]] = {
 }
 
 _JSON_BLOCK_RE = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}", re.DOTALL)
+
+
+def _norm_channel_filter(channels: int | None) -> str:
+    layout = _NORM_CHANNEL_LAYOUTS.get(channels)
+    return f"aformat=channel_layouts={layout}" if layout else ""
 
 
 def _parse_finite_float(val: Any) -> float | None:
@@ -247,6 +252,7 @@ async def analyze_loudness(
     audio_stream: int | str | None = None,
     stream_spec: str | None = None,
     stereo: bool = False,
+    channels: int | None = None,
     timeout: float = 240.0,
 ) -> dict[str, Any] | None:
     """Run FFmpeg EBU R128 Pass-1 analysis (`loudnorm=...:print_format=json`) on `src_path`."""
@@ -269,8 +275,9 @@ async def analyze_loudness(
             argv.extend(["-map", spec if spec.startswith("0:") else f"0:{spec}"])
         else:
             argv.extend(["-map", f"0:a:{int(audio_stream)}"])
-    if stereo:
-        flt = f"{_STEREO_DOWNMIX},{flt}"
+    channel_filter = _norm_channel_filter(channels if channels is not None else (2 if stereo else None))
+    if channel_filter:
+        flt = f"{channel_filter},{flt}"
     argv.extend(["-af", flt, "-f", "null", "-"])
     argv = apply_ffmpeg_nice_args(argv)
 
@@ -630,7 +637,7 @@ def parse_norm_args(args: str | None) -> tuple[NormOptions, list[str]]:
             if nxt is None:
                 raise ValueError(f"Missing value after {tok}.")
             val = float(nxt)
-            if val < -36.0 or val > -5.0:
+            if not -36.0 <= val <= -5.0:
                 raise ValueError("Target integrated loudness (-i) must be between -36 and -5 LUFS.")
             opts.target_i = val
             i += 2
@@ -639,7 +646,7 @@ def parse_norm_args(args: str | None) -> tuple[NormOptions, list[str]]:
             if nxt is None:
                 raise ValueError(f"Missing value after {tok}.")
             val = float(nxt)
-            if val < -9.0 or val > 0.0:
+            if not -9.0 <= val <= 0.0:
                 raise ValueError("True peak (-tp) must be between -9.0 and 0.0 dBTP.")
             opts.target_tp = val
             i += 2
@@ -648,7 +655,7 @@ def parse_norm_args(args: str | None) -> tuple[NormOptions, list[str]]:
             if nxt is None:
                 raise ValueError(f"Missing value after {tok}.")
             val = float(nxt)
-            if val < 1.0 or val > 20.0:
+            if not 1.0 <= val <= 20.0:
                 raise ValueError("Loudness range (-lra) must be between 1 and 20 LU.")
             opts.target_lra = val
             i += 2
@@ -721,8 +728,9 @@ def build_standalone_norm_argv(
             target_lra=opts.target_lra,
             linear=True,
         )
-        if opts.channels == 2:
-            filt = f"{_STEREO_DOWNMIX},{filt}"
+        channel_filter = _norm_channel_filter(opts.channels)
+        if channel_filter:
+            filt = f"{channel_filter},{filt}"
         return f"{filt},{_OPUS_LAYOUTS}" if is_opus else filt
 
     filters: list[str] = []
@@ -808,7 +816,7 @@ async def normalize_audio_remux(
                 target_lra=eff_opts.target_lra,
                 timeout=remaining if track_count > 1 else analysis_budget,
                 **({"audio_stream": index} if track_count > 1 else {}),
-                **({"stereo": True} if eff_opts.channels == 2 else {}),
+                **({"channels": eff_opts.channels} if eff_opts.channels else {}),
             )
         stats = next((item for item in track_stats if item is not None), None)
         if stats is None:

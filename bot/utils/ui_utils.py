@@ -93,11 +93,13 @@ def render_transfer_card(
     lines.append("")
     lines.append(f"<pre><code>{bar} {pct_str}</code></pre>")
     lines.append(
-        f"<b>📦 Data:</b> <code>{html_escape(current_str)} / {html_escape(total_str)}</code>"
+        f"<b>📦 Data:</b> <code>{html_escape(current_str or '0 B')} / {html_escape(total_str or 'Unknown')}</code>"
     )
-    lines.append(f"<b>⚡ Speed:</b> <code>{html_escape(speed_str)}/s</code>")
+    speed = str(speed_str or "").strip()
+    speed_display = f"{speed}/s" if speed.casefold() not in {"", "-", "—", "n/a", "unknown"} else "N/A"
+    lines.append(f"<b>⚡ Speed:</b> <code>{html_escape(speed_display)}</code>")
     if remaining_str is not None:
-        lines.append(f"<b>🗂 Remains:</b> <code>{html_escape(remaining_str)}</code>")
+        lines.append(f"<b>🗂 Remains:</b> <code>{html_escape(remaining_str or '0 B')}</code>")
     lines.append(
         f"<b>⏳ ETA:</b> <code>{html_escape(eta_base)}</code>{html_escape(eta_clock)}"
     )

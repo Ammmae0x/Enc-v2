@@ -62,26 +62,30 @@ async def run(*args, timeout=15, probe=False, required=False):
 
 
 def interlaced(log):
-    m = re.search(
+    summaries = re.findall(
         r"Multi frame detection:\s*TFF:\s*(\d+)\s*BFF:\s*(\d+)\s*Progressive:\s*(\d+)",
         log,
     )
-    if not m:
+    if not summaries:
         return False
-    t, b, p = map(int, m.groups())
+    # FFmpeg can emit an initial empty report while initializing the filter.
+    t, b, p = map(int, summaries[-1])
     return t + b + p >= 30 and t + b >= 0.70 * (t + b + p)
 
 
-async def idet(src, d):
+async def idet(src, d, *, start_time=0.0):
+    seek = d * 0.15
     return interlaced(
         await run(
             "-ss",
-            d * 0.15,
+            start_time + seek,
             "-i",
             src,
+            "-map",
+            "0:V:0",
             "-an",
             "-t",
-            5,
+            min(5, d - seek),
             "-frames:v",
             150,
             "-vf",

@@ -1773,15 +1773,16 @@ def build_trim_ffmpeg_args(
     http_flags = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"] if is_http_url(src) else []
 
     if not reencode:
+        is_mkv = str(out_path).lower().endswith(".mkv")
         argv.extend(http_flags)
         argv.extend([
             "-ss", f"{start_s:.3f}",
             "-i", str(src),
             "-t", f"{clip_dur:.3f}",
             "-map", "0:V:0",
-            "-map", "0:a:0?",
-            "-map", "0:s:0?",
-            *(["-map", "0:t?"] if str(out_path).lower().endswith(".mkv") else []),
+            "-map", "0:a?" if is_mkv else "0:a:0?",
+            "-map", "0:s?" if is_mkv else "0:s:0?",
+            *(["-map", "0:t?"] if is_mkv else []),
             "-c", "copy",
             "-avoid_negative_ts", "make_zero",
         ])

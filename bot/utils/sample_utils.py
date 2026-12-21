@@ -1942,13 +1942,23 @@ async def split_file_for_telegram_limit(
         raise RuntimeError(f"Auto-split failed (rc={rc}): {err_txt.strip() or 'ffmpeg segment error'}")
 
     valid_prefixes = (f"{stem} [Part ", f"{ffmpeg_stem} [Part ")
+    part_suffix = f"]{ext}"
+
     def list_parts():
-        return sorted(
-            os.path.join(work_dir, fn)
-            for fn in os.listdir(work_dir)
-            if fn.startswith(valid_prefixes) and fn.endswith(ext)
-            and os.path.getsize(os.path.join(work_dir, fn)) > 0
-        )
+        numbered_parts = []
+        for name in os.listdir(work_dir):
+            if not name.endswith(part_suffix):
+                continue
+            prefix = next((p for p in valid_prefixes if name.startswith(p)), None)
+            if prefix is None:
+                continue
+            number = name[len(prefix) : -len(part_suffix)]
+            if not number.isascii() or not number.isdecimal():
+                continue
+            path = os.path.join(work_dir, name)
+            if os.path.isfile(path) and os.path.getsize(path) > 0:
+                numbered_parts.append((int(number), path))
+        return [path for _, path in sorted(numbered_parts)]
 
     parts = await file_io(list_parts)
     if not parts:

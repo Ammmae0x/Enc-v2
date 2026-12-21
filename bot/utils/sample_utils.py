@@ -1205,12 +1205,15 @@ async def run_crftest(
     on_status: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Run multi-point sample CRF test and project full-file sizes."""
+    from bot.utils.media_profile import visual_track_duration
+
     await file_io(os.makedirs, work_dir, exist_ok=True)
     async with get_media_tool_semaphore():
         meta = await probe_media_details(src)
-        duration = meta["duration"]
+        duration = visual_track_duration(meta)
         if duration <= 0:
             raise ValueError("Could not determine video duration for CRF test.")
+        source_duration = meta["duration"] or duration
 
         from bot.workers.encoders.encode import (
             _HW_PIX_FMTS,
@@ -1305,7 +1308,7 @@ async def run_crftest(
             actual_sample_dur = sum(d for _, d in segments)
 
         audio_bps = _strip_audio_for_estimate(meta["audio_streams"])
-        proj_audio_bytes = int((audio_bps / 8.0) * duration) if audio_bps > 0 else 0
+        proj_audio_bytes = int((audio_bps / 8.0) * source_duration) if audio_bps > 0 else 0
         source_size = int(meta["size_bytes"] or 0)
         threads = 2 if _active_encode_count() > 0 else None
 
@@ -1377,13 +1380,13 @@ async def run_crftest(
                 "crf": crf_val,
                 "sample_bytes": sample_bytes,
                 "projected_bytes": proj_total_bytes,
-                "est_bitrate_kbps": (video_bps + audio_bps) / 1000.0,
+                "est_bitrate_kbps": (video_bps * duration / source_duration + audio_bps) / 1000.0,
                 "pct_vs_source": pct_vs_source,
                 "elapsed_s": elapsed_s,
             })
 
         return {
-            "source_duration": duration,
+            "source_duration": source_duration,
             "source_size": source_size,
             "sample_duration": actual_sample_dur,
             "segments": segments,

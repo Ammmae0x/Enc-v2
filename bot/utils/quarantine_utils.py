@@ -261,10 +261,10 @@ async def command(tokens):
 
 
 async def _command_locked(tokens):
-    from bot.utils.backup_utils import change_config_locked
+    from bot.utils.backup_utils import _decode_and_validate_qid, change_config_locked
     from bot.utils.batch_utils import retry_needs_batch_selection
     from bot.utils.queue_utils import QueueSnapshot
-    from bot.utils.db_utils import save2db
+    from bot.utils.db_utils import save2db, save2db_queue_and_batches
     from bot.workers.auto.transcode import _deserialize_failed_job_record
     from bot.workers.handlers.queue import (
         _insert_queue_item_with_priority,
@@ -298,25 +298,39 @@ async def _command_locked(tokens):
     if clear:
         if target == "all" and tokens[3:] != ["confirm"]:
             return "Confirm with /failed quarantine clear all confirm"
-        await change_config_locked(
-            "quarantine", commit, {k: v for k, v in _bot.quarantine.items() if k not in selected}
-        )
-        # If a cleared quarantined job is somehow still present in _bot.queue, retire it so it cannot silently run.
+        # Keep the hold in place until any stranded queue entry is durably removed.
         stranded_qids = []
         for row in selected.values():
             rec = row.get("record") or {}
-            valid, qid = __import__("bot.utils.backup_utils", fromlist=["_decode_and_validate_qid"])._decode_and_validate_qid(
+            valid, qid = _decode_and_validate_qid(
                 rec.get("queue_id"), rec.get("queue_id_is_tuple", False)
             )
             if valid and qid in _bot.queue:
                 stranded_qids.append(qid)
-        if stranded_qids:
-            before = QueueSnapshot(deleting=True)
+
+        before = QueueSnapshot(batches=True) if stranded_qids else None
+        if before is not None:
             for qid in stranded_qids:
                 _bot.queue.pop(qid, None)
                 _bot.queue_meta.pop(qid, None)
-            await before.persist(save2db)
+                _bot.batch_queue.pop(qid, None)
+            if not await before.persist(save2db_queue_and_batches, finalize_removals=False):
+                return "Queue save failed. Quarantine records retained; retry clear."
+
+        try:
+            await change_config_locked(
+                "quarantine", commit, {k: v for k, v in _bot.quarantine.items() if k not in selected}
+            )
+        except BaseException:
+            if before is not None:
+                before.restore()
+                if await save2db_queue_and_batches() is False:
+                    raise RuntimeError("Could not persist quarantine clear rollback")
+            raise
+
+        if before is not None:
             sync_active_queue_uids()
+            await before.publish_removals()
         return f"Cleared {len(selected)} quarantined jobs."
     queued = []
     skipped_batch = 0

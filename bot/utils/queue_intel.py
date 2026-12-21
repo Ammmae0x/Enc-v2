@@ -196,10 +196,12 @@ def forecast(rows, records, state=None, detail=False):
     history = [record for record in (records or ()) if isinstance(record, dict)]
     uses_history = False
 
-    def ratio(key, denom, default):
+    def ratio(key, denom, default, *, encoding_only=False):
         nonlocal uses_history
         numerator = denominator = 0.0
         for record in history:
+            if encoding_only and record.get("remuxed"):
+                continue
             value = _positive(record.get(key))
             base = _positive(record.get(denom))
             if value and base:
@@ -217,7 +219,7 @@ def forecast(rows, records, state=None, detail=False):
     top = []
     quick = getattr(state, "quick_wins_max_mb", 150)
     heavy = getattr(state, "day_night_heavy_mb", 1024)
-    encode = ratio("encode_seconds", "media_seconds", 1)
+    encode = ratio("encode_seconds", "media_seconds", 1, encoding_only=True)
     download_rate = ratio("input_bytes", "dl_seconds", 5e6)
     output_ratio = ratio("output_bytes", "input_bytes", 0.5)
     upload_rate = ratio("output_bytes", "up_seconds", 3e6)

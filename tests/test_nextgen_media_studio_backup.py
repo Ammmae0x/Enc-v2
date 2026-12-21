@@ -1276,6 +1276,9 @@ async def test_transcode_thing_wires_hardsub_norm_and_compare_pair(tmp_path, mon
     with contextlib.ExitStack() as stack:
         for p in (
             patch("bot.workers.auto.transcode.get_var", return_value=False),
+            # This fixture tests FFmpeg setup, not the runner's available disk space.
+            patch("bot.workers.auto.transcode.get_disk_guard_status",
+                  return_value={"ok": True, "free_gb": 50.0}),
             patch("bot.workers.auto.transcode.asyncio.sleep", AsyncMock()),
             patch("bot.workers.auto.transcode.tg_gate.send_status_message", AsyncMock(return_value=MagicMock(chat=SimpleNamespace(id=-700), id=60, delete=AsyncMock()))),
             patch("bot.workers.auto.transcode.tg_gate.get_cached_user", AsyncMock(return_value=SimpleNamespace(id=123456789, first_name="Owner", mention=lambda **k: "@o"))),

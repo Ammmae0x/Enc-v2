@@ -226,8 +226,11 @@ async def rss_monitor():
     finally:
         await release_pause_lease(pause_tok)
     if all_paused:
-        pause_rss_job()
-        log(e="No active rss feed\nRss Monitor job has been paused!")
+        # The paused snapshot may be stale after awaiting lease release.
+        async with rss_dict_lock:
+            if all(entry.get("paused") for entry in _bot.rss_dict.values()):
+                pause_rss_job()
+                log(e="No active rss feed\nRss Monitor job has been paused!")
     elif not _bot.rss_ran_once:
         _bot.rss_ran_once = True
 

@@ -41,7 +41,7 @@ from bot.utils.os_utils import (
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import html_escape, render_transfer_card, ui_button
-from bot.web.progress import transfer
+from bot.web.progress import TransferSlot, transfer
 
 from .dl_helpers import (
     get_files_from_torrent,
@@ -134,6 +134,7 @@ class Downloader:
         self.dl_info = dl_info
         self.download_error = None
         self.file_name = None
+        self.dashboard_progress = TransferSlot()
         self.message = None
         self.dl_folder = folder
         self.id = _id
@@ -727,7 +728,7 @@ class Downloader:
             return None
 
     async def progress_for_pyrogram(self, current, total, app, ud_type, message, start):
-        transfer("download", self.file_name, current, total, start=start)
+        transfer("download", self.file_name, current, total, start=start, slot=self.dashboard_progress)
         if self.is_cancelled:
             app.stop_transmission()
             return
@@ -848,7 +849,7 @@ class Downloader:
             total = download.total_length
             current = download.completed_length
             speed = download.download_speed
-            transfer("download", self.file_name, current, total, speed=speed)
+            transfer("download", self.file_name, current, total, speed=speed, slot=self.dashboard_progress)
             now = time.time()
             diff = now - start
 
@@ -978,7 +979,7 @@ class Downloader:
             total = download.size
             current = download.completed
             speed = download.dlspeed
-            transfer("download", self.file_name, current, total, speed=speed)
+            transfer("download", self.file_name, current, total, speed=speed, slot=self.dashboard_progress)
             remaining = total - current
             now = time.time()
             start = self.time or now

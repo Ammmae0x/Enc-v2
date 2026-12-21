@@ -143,11 +143,18 @@ def classify(name, p, motion=None, flat=0, overrides=None):
 
 async def detect(src, name, p, overrides=None, visual=True):
     result = classify(name, p, overrides=overrides)
-    if not visual or result[0] != "general" or not p["duration"]:
+    if not visual or result[0] != "general" or not p.get("duration"):
+        return result
+
+    from bot.utils.media_profile import visual_track_duration, visual_track_start_offset
+
+    start = visual_track_start_offset(p)
+    duration = min(visual_track_duration(p), p["duration"] - start)
+    if duration <= 0:
         return result
     async with temporary_directory() as tmp:
         images = [
-            (await frame(src, p["duration"] * f, Path(tmp) / f"{f}.png", 128)).convert(
+            (await frame(src, start + duration * f, Path(tmp) / f"{f}.png", 128)).convert(
                 "L"
             )
             for f in (0.15, 0.5, 0.85)

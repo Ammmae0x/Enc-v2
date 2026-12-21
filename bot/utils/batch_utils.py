@@ -69,21 +69,26 @@ async def clean_batch(args=None, key=None):
             batch_queue.pop(target_key, None)
 
 
+def _valid_file_id(file_id, file_count):
+    return isinstance(file_id, int) and not isinstance(file_id, bool) and 0 <= file_id < file_count
+
+
 async def get_preview_msg(file_list, batch_queue, ver=None, fil=None):
     msg = ""
     button = []
     cmd_s = conf.CMD_SUFFIX.strip()
-    qn = sum(1 for st in batch_queue.values() if st == 1)
     try:
-        i = len(batch_queue)
+        valid_ids = [file_id for file_id in batch_queue if _valid_file_id(file_id, len(file_list))]
+        qn = sum(batch_queue[file_id] == 1 for file_id in valid_ids)
+        i = len(valid_ids)
         globals()["PAGES"] = (i + STATUS_LIMIT - 1) // STATUS_LIMIT
         if PAGE_NO > PAGES and PAGES != 0:
-            globals()["STATUS_START"] = (STATUS_LIMIT * PAGES) - 12
+            globals()["STATUS_START"] = (PAGES - 1) * STATUS_LIMIT
             globals()["PAGE_NO"] = PAGES
 
         # /select expects the torrent file ID, not the visible row's position.
         basenames = Counter(os.path.basename(name).casefold() for name in file_list)
-        for index_no in list(batch_queue)[STATUS_START : STATUS_LIMIT + STATUS_START]:
+        for index_no in valid_ids[STATUS_START : STATUS_LIMIT + STATUS_START]:
             status = batch_queue.get(index_no)
             folder, file_name = os.path.split(file_list[index_no])
             needs_folder = basenames[file_name.casefold()] > 1
@@ -316,7 +321,7 @@ async def get_batch_list(
         allwd_list = []
         rtn_list = []
         for k, state in q_batch.items():
-            if state != 1 or k == exclude_index:
+            if state != 1 or k == exclude_index or not _valid_file_id(k, len(q_list)):
                 continue
             file_name = os.path.split(q_list[k])[1]
             if exclude_index is None and file_name == exclude:
@@ -337,17 +342,15 @@ async def get_batch_list(
 
 def get_downloadable_batch(q_id):
     bqueue = get_bqueue()
-    file_name = k = name = None
-    value = bqueue.get(q_id, False)
-    if value is False:
+    value = bqueue.get(q_id)
+    if not value:
         return None, None, None
     q_batch = value[1]
     q_list = value[0].file_list
-    for k in list(q_batch.keys()):
-        if q_batch.get(k) == 1:
-            file_name, name = q_list[k], os.path.split(q_list[k])[1]
-            break
-    return file_name, k, name
+    for k, state in q_batch.items():
+        if state == 1 and _valid_file_id(k, len(q_list)):
+            return q_list[k], k, os.path.basename(q_list[k])
+    return None, None, None
 
 
 def retry_needs_batch_selection(qid, entry):

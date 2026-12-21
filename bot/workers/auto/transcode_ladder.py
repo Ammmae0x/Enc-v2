@@ -232,6 +232,25 @@ def apply_ladder_height_to_cmd(
     return " ".join(shlex.quote(str(t)) for t in tokens)
 
 
+def ladder_delivery_status(stage: Any) -> str:
+    """Use each destination's retry flag; the stage itself has no such flag."""
+    if stage.overall_success:
+        return "ok"
+    telegram = stage.telegram
+    if telegram is not None and telegram.state == "CANCELLED":
+        return "cancelled"
+    if any(result is not None and result.retryable for result in (telegram, stage.turbo)):
+        return "upload_retryable"
+    return "upload_failed"
+
+
+def _output_size(path: str) -> int | None:
+    try:
+        return os.path.getsize(path) or None
+    except OSError:
+        return None
+
+
 async def run_ladder_job(
     *,
     dl_path: str,
@@ -242,8 +261,9 @@ async def run_ladder_job(
     base_caption: str | None,
     encode_fn: Callable[[Any, str, int], Awaitable[str]],
     deliver_fn: Callable[[str, str, int], Awaitable[bool | str]],
-    checkpoint_fn: Callable[[list[int], int], Any] | None = None,
+    checkpoint_fn: Callable[[list[int], int, dict[int, int]], Any] | None = None,
     completed_rungs: list[int] | set[int] | None = None,
+    completed_rung_bytes: dict[int | str, int] | None = None,
     parse_mode: Any = None,
     caption_fn: Callable[[str, int], Awaitable[str | tuple[str, Any]]] | None = None,
 ) -> dict[str, Any]:
@@ -256,6 +276,12 @@ async def run_ladder_job(
     effective_rungs = filter_ladder_rungs(requested_rungs, src_height)
     completed: set[int] = {int(h) for h in (completed_rungs or []) if int(h) > 0}
     delivered_rungs: list[int] = []
+    saved_sizes = completed_rung_bytes if isinstance(completed_rung_bytes, dict) else {}
+    rung_bytes = {}
+    for height in completed:
+        size = saved_sizes.get(height, saved_sizes.get(str(height)))
+        if type(size) is int and size > 0:
+            rung_bytes[height] = size
 
     for idx, rung_h in enumerate(effective_rungs):
         if rung_h in completed:
@@ -285,6 +311,7 @@ async def run_ladder_job(
                     "failed_rung": rung_h,
                 }
 
+            rung_size = await asyncio.to_thread(_output_size, rung_out)
             eff_base_cap = await caption_fn(rung_out, rung_h) if caption_fn is not None else base_caption
             mode = parse_mode
             if isinstance(eff_base_cap, tuple):
@@ -308,13 +335,20 @@ async def run_ladder_job(
 
         completed.add(rung_h)
         delivered_rungs.append(rung_h)
+        if rung_size is not None:
+            rung_bytes[rung_h] = rung_size
         if checkpoint_fn is not None:
-            await asyncio.to_thread(checkpoint_fn, sorted(completed), idx)
+            await asyncio.to_thread(checkpoint_fn, sorted(completed), idx, dict(rung_bytes))
 
     return {
         "effective_rungs": effective_rungs,
         "completed_rungs": sorted(completed),
         "delivered_rungs": delivered_rungs,
         "all_done": all(h in completed for h in effective_rungs),
+        "total_output_bytes": (
+            sum(rung_bytes[h] for h in effective_rungs)
+            if effective_rungs and all(h in rung_bytes for h in effective_rungs)
+            else None
+        ),
         "status": "ok",
     }

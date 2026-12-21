@@ -920,16 +920,14 @@ async def encode_media(ctx: tc.TranscodeJob):
                 cmd = replace_crf_in_command(cmd, ctx._qmeta_job["retry_crf"])
 
             if isinstance(ctx._qmeta_job, dict) and ctx._qmeta_job.get("ladder"):
-                from bot.workers.auto.transcode_ladder import run_ladder_job
+                from bot.workers.auto.transcode_ladder import ladder_delivery_status, run_ladder_job
 
                 if ctx._src_meta is None:
                     ctx._src_meta = await tc.probe_media_details(ctx.dl)
                 _lad_src_h = int((ctx._src_meta or {}).get("height") or 0)
-                _lad_done = (
-                    list((ctx._ckpt or {}).get("ladder_completed") or [])
-                    if (ctx._ckpt or {}).get("template_hash") == ctx._tpl_hash
-                    else []
-                )
+                _lad_ckpt = ctx._ckpt or {}
+                if _lad_ckpt.get("template_hash") != ctx._tpl_hash:
+                    _lad_ckpt = {}
                 _lad_chat = tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id)
 
                 async def _lad_caption_for_rung(rung_out, _rung_h):
@@ -1015,18 +1013,12 @@ async def encode_media(ctx: tc.TranscodeJob):
                     )
                     if getattr(tc._bot, "shutting_down", False):
                         return "shutdown"
-                    if bool(getattr(st, "overall_success", False)):
-                        return "ok"
-                    await tc.cleanup_split_upload_state(ctx._id, rung_out, _lad_chat)
-                    tg_res = getattr(st, "telegram", None)
-                    tg_state = str(getattr(tg_res, "state", "") or "").upper()
-                    if tg_state == "CANCELLED":
-                        return "cancelled"
-                    if tg_state in ("RETRYABLE", "TRANSIENT") or bool(getattr(st, "retryable", False)):
-                        return "upload_retryable"
-                    return "upload_failed"
+                    status = ladder_delivery_status(st)
+                    if status != "ok":
+                        await tc.cleanup_split_upload_state(ctx._id, rung_out, _lad_chat)
+                    return status
 
-                def _lad_checkpoint(done_list, _rung_idx):
+                def _lad_checkpoint(done_list, _rung_idx, rung_bytes):
                     try:
                         record_checkpoint(
                             ctx.queue_id,
@@ -1036,7 +1028,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                             template_hash=ctx._tpl_hash,
                             batch_select=tc.einfo.select,
                             source_name=ctx.name,
-                            extra={"ladder_completed": list(done_list)},
+                            extra={"ladder_completed": list(done_list), "ladder_rung_bytes": rung_bytes},
                         )
                     except Exception:
                         pass
@@ -1051,7 +1043,8 @@ async def encode_media(ctx: tc.TranscodeJob):
                     encode_fn=_lad_encode,
                     deliver_fn=_lad_deliver,
                     checkpoint_fn=_lad_checkpoint,
-                    completed_rungs=_lad_done,
+                    completed_rungs=_lad_ckpt.get("ladder_completed"),
+                    completed_rung_bytes=_lad_ckpt.get("ladder_rung_bytes"),
                     caption_fn=_lad_caption_for_rung,
                 )
                 # Preserve shutdown checkpoints and the retry policy for incomplete deliveries.
@@ -1078,23 +1071,26 @@ async def encode_media(ctx: tc.TranscodeJob):
                         await record_success(ctx.queue_id)
                     except Exception:
                         pass
-                    try:
-                        _lad_in_b = int(lad_res.get("input_bytes") or 0)
-                        if _lad_in_b <= 0 and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
-                            _lad_in_b = int(await tc.asyncio.to_thread(tc.size_of, ctx.dl))
-                        _lad_out_b = int(lad_res.get("total_output_bytes") or 0)
-                        _lad_dur = max(0.0, tc.time.time() - float(getattr(ctx, "st", tc.time.time()) or tc.time.time()))
-                        await tc.record_encode_history(
-                            name=ctx.name,
-                            input_bytes=_lad_in_b,
-                            output_bytes=_lad_out_b,
-                            elapsed_s=_lad_dur,
-                            codec="ladder",
-                            preset=f"ladder:{len(lad_res['effective_rungs'])}",
-                            height=max(lad_res["effective_rungs"]) if lad_res.get("effective_rungs") else 0,
-                        )
-                    except Exception:
-                        pass
+                    _lad_out_b = lad_res.get("total_output_bytes")
+                    if _lad_out_b is not None:
+                        try:
+                            _lad_in_b = int(lad_res.get("input_bytes") or 0)
+                            if _lad_in_b <= 0 and ctx.dl and await tc.asyncio.to_thread(tc.file_exists, ctx.dl):
+                                _lad_in_b = int(await tc.asyncio.to_thread(tc.size_of, ctx.dl))
+                            _lad_dur = max(0.0, tc.time.time() - float(getattr(ctx, "st", tc.time.time()) or tc.time.time()))
+                            await tc.record_encode_history(
+                                name=ctx.name,
+                                input_bytes=_lad_in_b,
+                                output_bytes=_lad_out_b,
+                                elapsed_s=_lad_dur,
+                                codec="ladder",
+                                preset=f"ladder:{len(lad_res['effective_rungs'])}",
+                                height=max(lad_res["effective_rungs"]) if lad_res.get("effective_rungs") else 0,
+                            )
+                        except Exception:
+                            pass
+                    else:
+                        tc.LOGS.info("[ladder] Skipping history entry with unknown completed rung sizes")
                     tc._record_quiet_job_outcome(ok=True)
                     rungs_done_lbl = ", ".join(f"{h}p" for h in lad_res["effective_rungs"])
                     if ctx.msg_p:

@@ -290,7 +290,9 @@ async def test_failed_retry_rollback(monkeypatch, failure, single):
     item = {"queue_id": QID, "job_entry": entry(3), "queue_meta": {"crf": 28}}
     monkeypatch.setattr(_bot, "failed_jobs", [item])
     monkeypatch.setattr(transcode, "persist_failed_jobs", Mock())
-    verify = failed_save(monkeypatch, db_utils if single else media_tools, "save2db", failure)
+    verify = failed_save(
+        monkeypatch, db_utils if single else media_tools, "save2db", failure, batches=True
+    )
     if single:
         e_callbacks.retry_buttons(item, NS(chat_id=123, id=4))
         token = next(reversed(e_callbacks._retry_tokens))

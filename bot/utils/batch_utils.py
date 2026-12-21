@@ -334,6 +334,21 @@ def get_downloadable_batch(q_id):
     return file_name, k, name
 
 
+def retry_needs_batch_selection(qid, entry):
+    """A retired torrent batch cannot run again without a pending selection."""
+    try:
+        mode = entry[2][2][1]
+    except (IndexError, KeyError, TypeError):
+        return False
+    if str(mode or "").lower() != "batch.":
+        return False
+    try:
+        path, _, name = get_downloadable_batch(qid)
+        return not (path and name)
+    except (AttributeError, IndexError, KeyError, TypeError):
+        return True
+
+
 def mark_file_as_done(file_id, q_id, *, force: bool = False):
     if file_id is None:
         return

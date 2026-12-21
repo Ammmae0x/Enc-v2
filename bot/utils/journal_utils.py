@@ -418,19 +418,30 @@ def probe_checkpoint_media(filename):
 
     info = probe(
         "-show_entries",
-        "format=duration,format_name,start_time:stream=codec_type,duration",
+        "format=duration,format_name,start_time:stream=codec_type,duration,start_time",
     )
     streams = info.get("streams") or []
     if not streams or streams[0].get("codec_type") != "video":
         return False
     fmt = info.get("format") or {}
-    try:
-        duration = float(streams[0].get("duration") or fmt.get("duration") or 0)
-        start = float(fmt.get("start_time") or 0)
-    except ValueError:
+    video = streams[0]
+
+    def finite_time(value):
+        try:
+            seconds = float(value)
+        except (ValueError, TypeError, OverflowError):
+            return None
+        return seconds if math.isfinite(seconds) else None
+
+    duration = finite_time(video.get("duration"))
+    start = finite_time(video.get("start_time"))
+    if not duration or duration <= 0:
+        duration = finite_time(fmt.get("duration"))
+        start = None
+    if not duration or duration <= 0:
         return False
-    if not math.isfinite(duration) or duration <= 0:
-        return False
+    if start is None:
+        start = finite_time(fmt.get("start_time")) or 0.0
     if duration > 4 and set(fmt.get("format_name", "").split(",")) & {
         "matroska",
         "webm",

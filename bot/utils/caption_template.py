@@ -570,6 +570,9 @@ def clean_filename(
 def _normalize_res_label(width: int, height: int) -> str:
     w = max(0, int(width or 0))
     h = max(0, int(height or 0))
+    # Apply the same size tiers to portrait video and its landscape equivalent.
+    if 0 < w < h:
+        w, h = h, w
     if h >= 2000 or w >= 3800:
         return "2160p"
     if h >= 1350 or w >= 2500:

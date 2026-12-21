@@ -518,14 +518,15 @@ async def flex_callback(client, query):
     from . import media_tools as facade
     import time
 
-    from bot.utils.preset_utils import activate_preset, get_preset
+    from bot.utils.preset_utils import PresetChangedError, activate_preset
     from bot.utils.quarantine_utils import panel_action
 
     user, _, _, data = facade.extract_callback_identity(query)
     if not facade.user_is_owner(user):
         return await facade.safe_callback_answer(query, "Owner only!", show_alert=True)
     if data.startswith("flex_ab_"):
-        choice = facade._ab_choices.pop(data.removeprefix("flex_ab_"), None)
+        token = data.removeprefix("flex_ab_")
+        choice = facade._ab_choices.pop(token, None)
         if not choice or choice[0] < time.monotonic():
             return await facade.safe_callback_answer(
                 query, "Expired comparison. Run /abtest again.", show_alert=True
@@ -539,11 +540,20 @@ async def flex_callback(client, query):
                     show_alert=True,
                 )
         else:
-            if (get_preset(name) or {}).get("command") != command:
+            try:
+                await activate_preset(name, expected_command=command)
+            except PresetChangedError:
                 return await facade.safe_callback_answer(
                     query, "Preset changed. Run /abtest again.", show_alert=True
                 )
-            await activate_preset(name)
+            except (OSError, RuntimeError):
+                if choice[0] > time.monotonic():
+                    facade._ab_choices[token] = choice
+                    while len(facade._ab_choices) > 64:
+                        facade._ab_choices.popitem(last=False)
+                return await facade.safe_callback_answer(
+                    query, "Could not save the preset. Try the button again.", show_alert=True
+                )
         return await facade.safe_callback_answer(query, f"Active preset · {name}")
     try:
         toast, (text, buttons) = await panel_action(data)

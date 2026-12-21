@@ -485,8 +485,16 @@ def parse_abtest(args):
             options[key] = int(tokens[i + 1])
             del tokens[i : i + 2]
     slot = None
-    if len(tokens) > 2 and tokens[-1].lstrip("#").isdecimal():
-        slot = tokens.pop().lstrip("#")
+    if len(tokens) > 2:
+        last = tokens[-1]
+        if last.startswith("#") and last[1:].isdecimal():
+            slot = tokens.pop()[1:]
+        elif last.isdecimal():
+            from bot.utils.preset_utils import get_preset
+
+            # Keep legacy bare slots unless this is a valid numeric preset.
+            if len(tokens) > 4 or get_preset(last) is None:
+                slot = tokens.pop()
     if not 2 <= len(tokens) <= 4 or any(p.startswith("--") for p in tokens):
         raise ValueError(
             "Usage: /abtest presetA presetB [C] [D] [#slot] [--dur 10-60] [--at 5-90]"

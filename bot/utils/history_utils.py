@@ -1110,9 +1110,10 @@ def render_history_chart(out_path: str, window: str = "all", *, now_ts: float | 
 
 def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, window_cfg, now=None, overlap=True) -> dict:
     """Project completions with one lane per stage and a daily encode window."""
-    from datetime import datetime, timedelta
+    from datetime import UTC, datetime
     from statistics import median
 
+    from bot.utils.time_utils import iter_encode_window_segments
     from bot.workers.auto.schedule import get_display_tz, parse_window_spec
 
     now = time.time() if now is None else now
@@ -1124,15 +1125,13 @@ def compute_queue_runway(queue_snapshot, *, throughput_stats, history_entries, w
         window = parse_window_spec(f"{window_cfg['start']}-{window_cfg['end']}")
     openings = []
     if window:
-        local = datetime.fromtimestamp(now, tz)
-        for delta in range(-1, 5):
-            day = local + timedelta(days=delta)
-            (sh, sm), (eh, em) = window
-            start = day.replace(hour=sh, minute=sm, second=0, microsecond=0)
-            end = day.replace(hour=eh, minute=em, second=0, microsecond=0)
-            if end <= start:
-                end += timedelta(days=1)
-            openings.append((start.timestamp() - now, end.timestamp() - now))
+        start = datetime.fromtimestamp(now, UTC)
+        for opened, closed, is_open in iter_encode_window_segments(start, tz, *window):
+            offset = (opened - start).total_seconds()
+            if offset >= 48 * 3600:
+                break
+            if is_open:
+                openings.append((offset, (closed - start).total_seconds()))
 
     def encode_finish(start, duration):
         if not window:

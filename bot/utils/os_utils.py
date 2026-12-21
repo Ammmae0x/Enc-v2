@@ -1292,6 +1292,21 @@ def prepare_hd_photo(src_path: str, dst_path: str | None = None, mode: str = "hd
     )
 
 
+async def _cached_thumbnail_window(file, duration):
+    from bot.utils.media_profile import cached_media_profile, visual_track_duration, visual_track_start_offset
+
+    profile = await cached_media_profile(str(file))
+    if profile:
+        start = visual_track_start_offset(profile)
+        if start:
+            length = visual_track_duration(profile)
+            if duration > 0:
+                length = min(length, duration - start)
+            if length > 0:
+                return start, length
+    return 0.0, float(duration)
+
+
 async def select_best_video_thumbnail(
     file, output="thumb2.jpg", with_dur=False, duration=0, *, with_timestamp=False
 ):
@@ -1312,17 +1327,18 @@ async def select_best_video_thumbnail(
         if not dur or dur < 0:
             dur = 0
 
+        video_start, sample_dur = await _cached_thumbnail_window(file, dur)
         scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
         threads = min(2, max(1, _helper_ffmpeg_threads()))
-        candidates = get_smart_thumbnail_timestamps(dur)
+        candidates = get_smart_thumbnail_timestamps(sample_dur)
         excluded: list[tuple[float, float]] = []
-        if dur > 0 and bool(getattr(_bot, "chapter_skip_frames", True)):
+        if sample_dur > 0 and bool(getattr(_bot, "chapter_skip_frames", True)):
             try:
                 chapters = await extract_video_chapters(str(file))
-                excluded = get_excluded_chapter_ranges(chapters, float(dur))
+                excluded = get_excluded_chapter_ranges(chapters, sample_dur, start_time=video_start)
                 if excluded:
                     candidates, excluded = plan_chapter_safe_timestamps(
-                        candidates, float(dur), excluded
+                        candidates, sample_dur, excluded
                     )
             except Exception:
                 excluded = []
@@ -1365,7 +1381,7 @@ async def select_best_video_thumbnail(
                                         "-loglevel",
                                         "error",
                                         "-ss",
-                                        str(at),
+                                        str(at + video_start),
                                         "-i",
                                         str(file),
                                         "-map",
@@ -1392,7 +1408,7 @@ async def select_best_video_thumbnail(
 
                 from .frame_selection import select_frame
 
-                ok, chosen_ts = await select_frame(extract, ts, dur, cand_path)
+                ok, chosen_ts = await select_frame(extract, ts, sample_dur, cand_path)
                 if not ok:
                     continue
 
@@ -1419,6 +1435,8 @@ async def select_best_video_thumbnail(
 
             chosen = best_path or fallback_path
             winning_ts = best_ts if best_path is not None else fallback_ts
+            if winning_ts is not None:
+                winning_ts += video_start
             if chosen and await file_io(file_exists, chosen):
                 if out_dir:
                     await file_io(os.makedirs, out_dir, exist_ok=True)
@@ -1497,6 +1515,7 @@ async def get_video_thumbnail(
         if not dur or dur < 0:
             dur = 0.0
 
+        video_start, sample_dur = await _cached_thumbnail_window(file, dur)
         # Scale BEFORE thumbnail=30 so FFmpeg buffers 30 tiny <=320px frames (~2.5 MB)
         # instead of 30 raw 4K 10-bit frames (~747 MB) during active Stage 2 encoding.
         scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)',thumbnail=30"
@@ -1511,12 +1530,12 @@ async def get_video_thumbnail(
                 get_excluded_chapter_ranges,
             )
 
-            if dur > 0 and bool(getattr(_b, "chapter_skip_frames", True)):
+            if sample_dur > 0 and bool(getattr(_b, "chapter_skip_frames", True)):
                 _ch = await extract_video_chapters(file)
-                excluded_ranges = get_excluded_chapter_ranges(_ch, dur)
+                excluded_ranges = get_excluded_chapter_ranges(_ch, sample_dur, start_time=video_start)
         except Exception:
             excluded_ranges = []
-        candidates = get_candidate_thumbnail_timestamps(dur)
+        candidates = get_candidate_thumbnail_timestamps(sample_dur)
         if excluded_ranges:
             filtered = [
                 ts for ts in candidates if not any(s <= ts <= e for s, e in excluded_ranges)
@@ -1536,7 +1555,7 @@ async def get_video_thumbnail(
                         "-loglevel",
                         "error",
                         "-ss",
-                        str(ts),
+                        str(ts + video_start),
                         "-i",
                         str(file),
                         "-map",
@@ -1559,7 +1578,7 @@ async def get_video_thumbnail(
 
             if await file_io(file_exists, output):
                 extracted_any = True
-                last_ts = float(ts)
+                last_ts = float(ts + video_start)
                 if not await sync_to_async(is_image_blank_or_black, output):
                     # Found a visually clear and representative frame
                     _record_thumb_timestamp(output, last_ts)
@@ -1584,17 +1603,21 @@ async def get_video_thumbnail(
 
         # Only probe the visual track after all candidates miss. An explicit
         # duration must keep the normal thumbnail path free of extra probing.
-        fallback_ts = dur // 2 if dur > 0 else 0
-        video_dur, _, _ = await get_video_metadata(file, precise_duration=True, video_track_only=True)
-        if 0 < video_dur and (not dur or video_dur < dur):
-            # The container midpoint may be after the last video frame.
-            candidates = get_candidate_thumbnail_timestamps(video_dur)
-            fallback_ts = next(
-                (ts for ts in candidates if not timestamp_in_excluded_chapters(ts, excluded_ranges)),
-                None,
-            )
-            if fallback_ts is None:
-                return None
+        fallback_ts = sample_dur // 2 if sample_dur > 0 else 0
+        if not video_start:
+            video_dur, _, _ = await get_video_metadata(file, precise_duration=True, video_track_only=True)
+            if 0 < video_dur and (not dur or video_dur < dur):
+                # The container midpoint may be after the last video frame.
+                fallback_ts = next(
+                    (ts for ts in get_candidate_thumbnail_timestamps(video_dur)
+                     if not timestamp_in_excluded_chapters(ts, excluded_ranges)),
+                    None,
+                )
+        elif timestamp_in_excluded_chapters(fallback_ts, excluded_ranges):
+            fallback_ts = next((ts for ts in candidates if not timestamp_in_excluded_chapters(ts, excluded_ranges)), None)
+        if fallback_ts is None:
+            return None
+        fallback_ts += video_start
         try:
             await asyncio.wait_for(
                 enshell(_wrap_helper_ffmpeg_priority([

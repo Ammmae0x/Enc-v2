@@ -148,13 +148,21 @@ async def _build_effective_job_caption(
             mi_link = ""
 
     cap_chapters = None
-    if "chapters" in low_tmpl and out and await file_io(facade.file_exists, out):
-        try:
-            from bot.utils.frame_selection import extract_video_chapters
+    if "chapters" in low_tmpl:
+        output_chapters = (out_prof or {}).get("chapters")
+        if isinstance(output_chapters, list) and (
+            output_chapters or out_prof.get("streams") or out_prof.get("duration")
+        ):
+            # A successful output probe is authoritative, even when it found
+            # no chapters. Don't let a redundant probe hide its results.
+            cap_chapters = sorted(output_chapters, key=lambda chapter: chapter["start"])
+        elif out and await file_io(facade.file_exists, out):
+            try:
+                from bot.utils.frame_selection import extract_video_chapters
 
-            cap_chapters = await extract_video_chapters(out)
-        except Exception:
-            cap_chapters = None
+                cap_chapters = await extract_video_chapters(out)
+            except Exception:
+                cap_chapters = None
 
     cap_ctx = build_caption_context(
         decisions=decisions, remuxed=smart_remuxed,

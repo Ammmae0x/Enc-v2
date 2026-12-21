@@ -222,10 +222,12 @@ async def test_upload_screenshot_gallery_floodwait_retry_ownership(tmp_path):
     p = str(tmp_path / "frame_0.jpg")
     with open(p, "wb") as f:
         f.write(b"FAKE_JPEG")
-    items = [(10.0, p)]
+    second = tmp_path / "frame_1.jpg"
+    second.write_bytes(b"FAKE_JPEG")
+    items = [(10.0, p), (20.0, str(second))]
 
     fw = FloodWait(value=0)
-    mock_send = AsyncMock(side_effect=[fw, [MagicMock()]])
+    mock_send = AsyncMock(side_effect=[fw, [MagicMock(), MagicMock()]])
 
     with patch("bot.workers.uploaders.gallery.pyro.send_media_group", mock_send),          patch("asyncio.sleep", new_callable=AsyncMock):
 
@@ -254,7 +256,10 @@ async def test_upload_screenshot_gallery_failure_isolation(tmp_path):
 
     mock_send = AsyncMock(side_effect=BadRequest("MEDIA_INVALID"))
 
-    with patch("bot.workers.uploaders.gallery.pyro.send_media_group", mock_send):
+    with (
+        patch("bot.workers.uploaders.gallery.get_hd_photo_mode", return_value="hd"),
+        patch("bot.workers.uploaders.gallery.pyro.send_photo", mock_send),
+    ):
         result = await upload_screenshot_gallery(
             chat_id=12345,
             screenshot_items=items,
@@ -262,6 +267,7 @@ async def test_upload_screenshot_gallery_failure_isolation(tmp_path):
         )
 
     # Returns None gracefully without crashing
+    mock_send.assert_awaited_once()
     assert result is None
     # Temporary file cleaned up
     assert not os.path.exists(p)

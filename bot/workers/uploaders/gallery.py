@@ -30,8 +30,9 @@ async def upload_screenshot_gallery(
     has_spoiler: bool = False,
 ) -> list | None:
     """
-    Upload 10 video screenshots as a single Telegram media group (album)
-    using Pyrogram / wzgram, coordinated FloodWait retries via tg_gate, and failure isolation.
+    Upload screenshots with coordinated FloodWait retries and failure isolation.
+
+    Send a single surviving image as a message; use a media group for an album.
 
     Constraints satisfied:
     - Ordered strictly from earliest timestamp to latest timestamp.
@@ -90,32 +91,39 @@ async def upload_screenshot_gallery(
         else:
             reply_kw["reply_to_message_id"] = reply_to_message_id
 
+    async def send_gallery(reply):
+        if len(media_group) == 1:
+            item = media_group[0]
+            if photo_mode == "document":
+                method, file_arg = pyro.send_document, {"document": item.media}
+            else:
+                method, file_arg = pyro.send_photo, {"photo": item.media}
+                if getattr(item, "has_spoiler", False):
+                    file_arg["has_spoiler"] = True
+            sent = await tg_gate.execute_media_group(
+                method, chat_id, caption=item.caption, max_retries=max_retries,
+                **file_arg, **reply,
+            )
+            return [sent] if sent else None
+        return await tg_gate.execute_media_group(
+            pyro.send_media_group, chat_id, media=media_group,
+            max_retries=max_retries, **reply,
+        )
+
     try:
         try:
-            LOGS.info(
-                f"[gallery] Uploading screenshot album ({len(media_group)} items) to chat {chat_id}"
-            )
+            LOGS.info(f"[gallery] Uploading {len(media_group)} screenshot(s) to chat {chat_id}")
             try:
-                album_messages = await tg_gate.execute_media_group(
-                    pyro.send_media_group,
-                    chat_id,
-                    media=media_group,
-                    max_retries=max_retries,
-                    **reply_kw,
-                )
+                album_messages = await send_gallery(reply_kw)
             except pyro_errors.BadRequest as br:
                 br_up = str(br or "").upper()
                 if reply_kw and ("MESSAGE_ID_INVALID" in br_up or "REPLY_MESSAGE_NOT_FOUND" in br_up):
-                    LOGS.warning(f"[gallery] Reply parent invalid ({br}); retrying album unquoted.")
-                    album_messages = await tg_gate.execute_media_group(
-                        pyro.send_media_group,
-                        chat_id,
-                        media=media_group,
-                        max_retries=max_retries,
-                    )
+                    LOGS.warning(f"[gallery] Reply parent invalid ({br}); retrying unquoted.")
+                    album_messages = await send_gallery({})
                 else:
                     raise
-            LOGS.info(f"[gallery] Screenshot album successfully sent to {chat_id}")
+            if album_messages:
+                LOGS.info(f"[gallery] Screenshot gallery successfully sent to {chat_id}")
             return album_messages
 
         except asyncio.CancelledError:

@@ -288,6 +288,8 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         f"{ts:.3f}",
         "-i",
         str(video_path),
+        "-map",
+        "0:V:0",
         "-vframes",
         "1",
         "-q:v",

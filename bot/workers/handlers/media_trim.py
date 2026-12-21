@@ -618,6 +618,23 @@ async def trim_cmd(event, args, client):
                 pass
         await facade.async_rmtree(work_dir)
 
+def _split_output_name(stem: str, label: str, extension: str) -> str:
+    """Fit the filename into Linux's byte limit without losing the part number."""
+    stem_bytes = stem.encode("utf-8")
+    label_bytes = label.encode("utf-8")
+    budget = 255 - len(extension.encode("utf-8")) - 1  # Reserve the underscore.
+    if len(stem_bytes) + len(label_bytes) <= budget:
+        return f"{stem}_{label}{extension}"
+    # Give the label any unused stem space, but don't let a long chapter title
+    # crowd out the source name. The chapter/part number is first in the label.
+    short_label = label_bytes[:max(budget // 2, budget - len(stem_bytes))].decode(
+        "utf-8", errors="ignore"
+    ).rstrip()
+    stem_budget = budget - len(short_label.encode("utf-8"))
+    short_stem = stem_bytes[:stem_budget].decode("utf-8", errors="ignore").rstrip()
+    return f"{short_stem}_{short_label}{extension}"
+
+
 async def split_cmd(event, args, client):
     """
     Split a video by duration (-m <minutes>) or chapters (-ch) and upload parts.
@@ -679,7 +696,7 @@ async def split_cmd(event, args, client):
         no_video_parts: list[int] = []
 
         for idx, (st_s, en_s, label) in enumerate(ranges, start=1):
-            part_name = f"{stem}_{label}{out_ext}"
+            part_name = _split_output_name(stem, label, out_ext)
             await facade.edit_message(
                 status_msg,
                 f"✂️ `Splitting & uploading part {idx}/{total_parts} ({facade.format_hms(st_s)} → {facade.format_hms(en_s)})…`",

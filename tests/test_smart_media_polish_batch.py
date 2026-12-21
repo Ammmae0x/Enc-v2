@@ -269,9 +269,9 @@ async def test_crftest_est_command_and_one_tap_queue_callback():
         "source_size": 200 * 1024 * 1024,
         "slices": [(60.0, 2.0), (150.0, 2.0), (240.0, 2.0)],
         "sample_duration": 6.0,
+        "failed_profiles": {"10bit": "10-bit (720p HEVC)"},
         "results": [
             {"key": "fast", "label": "Fast (720p 8-bit)", "preset_name": "hevc720_fast", "projected_bytes": 60_000_000, "saved_pct": 70.0, "eta_seconds": 120.0, "is_copy": False},
-            {"key": "10bit", "label": "10-bit (720p HEVC)", "preset_name": "hevc720_10bit", "projected_bytes": 48_000_000, "saved_pct": 76.0, "eta_seconds": 150.0, "is_copy": False},
             {"key": "copy", "label": "Copy (Original)", "preset_name": None, "projected_bytes": 200 * 1024 * 1024, "saved_pct": 0.0, "eta_seconds": 0.0, "is_copy": True},
         ],
     }
@@ -295,6 +295,8 @@ async def test_crftest_est_command_and_one_tap_queue_callback():
     assert all(len(s.encode("utf-8")) <= 64 for s in cb_strings)
     fast_cb = next(s for s in cb_strings if s.endswith("_fast"))
     assert e_callbacks._resolve_callback_handler(fast_cb) is not None
+    assert not any(data.endswith("_10bit") for data in cb_strings)
+    assert "Unavailable" in edited_calls[0]["text"]
 
     # Click [Fast] one-tap enqueue button
     q_fast = SimpleNamespace(

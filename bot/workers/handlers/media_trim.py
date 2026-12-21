@@ -225,15 +225,16 @@ async def crftest_cmd(event, args, client):
             text = facade.format_estimator_report(report, disp_name or "video")
             tgt_chat_id = facade.extract_chat_id(event)
             tgt_msg_id = getattr(reply_target, "id", None)
-            if tgt_chat_id and tgt_msg_id:
+            measured = {row["key"] for row in report["results"]}
+            available_buttons = [("▶️ Fast", "fast"), ("▶️ 10-bit", "10bit")]
+            available_buttons = [(label, key) for label, key in available_buttons if key in measured]
+            if tgt_chat_id and tgt_msg_id and available_buttons:
                 tok = facade._register_estimator_session(
                     tgt_chat_id, tgt_msg_id, sender_id, disp_name or "video", text
                 )
                 buttons = [
-                    [
-                        facade.ui_button("▶️ Fast", data=f"crfe_{tok}_fast", style="primary"),
-                        facade.ui_button("▶️ 10-bit", data=f"crfe_{tok}_10bit", style="primary"),
-                    ],
+                    [facade.ui_button(label, data=f"crfe_{tok}_{key}", style="primary")
+                     for label, key in available_buttons],
                     [
                         facade.ui_button("⏭️ Skip", data=f"crfe_{tok}_skip", style="default"),
                         facade.ui_button("❌ Close", data="crfd", style="danger"),

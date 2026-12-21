@@ -94,13 +94,29 @@ def _stage_utf8_subtitle_file(src_path: str, dst_path: str) -> None:
         except UnicodeDecodeError:
             decoded = None
     else:
-        try:
-            raw.decode("utf-8")
-            if os.path.abspath(src_path) != os.path.abspath(dst_path):
-                shutil.copy2(src_path, dst_path)
-            return
-        except UnicodeDecodeError:
-            decoded = None
+        # BOM-less ASCII-heavy UTF-16 also decodes as UTF-8, but with NUL
+        # padding. Recognize consistent byte alignment before that fast path.
+        if len(raw) % 2 == 0:
+            prefix = raw[:2048]
+            even_nuls = prefix[::2].count(0)
+            odd_nuls = prefix[1::2].count(0)
+            threshold = max(4, len(prefix) // 8)
+            if max(even_nuls, odd_nuls) >= threshold and max(even_nuls, odd_nuls) > 4 * min(even_nuls, odd_nuls):
+                codec = "utf-16-be" if even_nuls > odd_nuls else "utf-16-le"
+                try:
+                    candidate = raw.decode(codec)
+                    if "\n" in candidate and "\x00" not in candidate:
+                        decoded = candidate
+                except UnicodeDecodeError:
+                    pass
+        if decoded is None:
+            try:
+                raw.decode("utf-8")
+                if os.path.abspath(src_path) != os.path.abspath(dst_path):
+                    shutil.copy2(src_path, dst_path)
+                return
+            except UnicodeDecodeError:
+                pass
 
     if decoded is None:
         try:

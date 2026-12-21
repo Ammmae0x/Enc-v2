@@ -605,7 +605,7 @@ def default_track_policy() -> dict[str, Any]:
     }
 
 
-def normalize_lang_code(code: Any) -> str:
+def normalize_lang_code(code: Any, *, preserve_unknown: bool = False) -> str:
     raw = str(code or "").strip().lower()
     if not raw:
         return ""
@@ -629,7 +629,7 @@ def normalize_lang_code(code: Any) -> str:
                 lang = None
         if lang is not None:
             return getattr(lang, "bibliographic", lang.alpha_3)
-    return (primary or raw)[:3]
+    return (primary or raw) if preserve_unknown else (primary or raw)[:3]
 
 
 def normalize_track_policy(raw: Any) -> dict[str, Any]:

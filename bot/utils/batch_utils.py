@@ -1,4 +1,5 @@
 import copy
+from collections import Counter
 
 from bot import (
     Button,
@@ -28,6 +29,7 @@ from .db_utils import save2db
 from .log_utils import log, logger
 from .msg_utils import edit_message, user_is_owner
 from .tg_gate import tg_gate
+from .ui_utils import clamp_telegram_caption
 
 STATUS_START = 0
 PAGES = 1
@@ -80,13 +82,21 @@ async def get_preview_msg(file_list, batch_queue, ver=None, fil=None):
             globals()["PAGE_NO"] = PAGES
 
         # /select expects the torrent file ID, not the visible row's position.
+        basenames = Counter(os.path.basename(name).casefold() for name in file_list)
         for index_no in list(batch_queue)[STATUS_START : STATUS_LIMIT + STATUS_START]:
             status = batch_queue.get(index_no)
-            file_name = file_list[index_no]
-            file_name = (os.path.split(file_name))[1]
+            folder, file_name = os.path.split(file_list[index_no])
+            needs_folder = basenames[file_name.casefold()] > 1
             if PARSE_STATUS and status != 3:
                 file_name = await qparse(file_name, ver=ver, fil=fil)
-
+            if needs_folder and folder:
+                # Torrent names are relative; only show the immediate folder of any legacy absolute path.
+                folder = os.path.basename(folder) if os.path.isabs(folder) else folder
+                if folder:
+                    folder = clamp_telegram_caption(folder, 96, parse_mode="disabled")
+                    file_name = f"{folder}/{file_name}"
+            # Leave room for all twelve row IDs, statuses and the selection tip.
+            file_name = clamp_telegram_caption(str(file_name), 270, parse_mode="disabled")
             msg += f"{index_no}. `{file_name}`\n  └**Status:** `{sdict.get(status)}`\n\n"
 
         if not msg:

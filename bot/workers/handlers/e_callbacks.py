@@ -350,7 +350,11 @@ async def pres(client, e=None):
                 _dir, name_ = os.path.split(dl)
                 try:
                     nxt_, left = await asyncio.wait_for(
-                        get_batch_list(exclude=name_, limit=2, v=v, f=f, get_nleft=True),
+                        get_batch_list(
+                            exclude=name_, limit=2, v=v, f=f, get_nleft=True,
+                            queue_id=active_key,
+                            exclude_index=getattr(einfo, "select", None) if getattr(einfo, "queue_id", None) == active_key else None,
+                        ),
                         timeout=1.5,
                     )
                 except (asyncio.TimeoutError, Exception):

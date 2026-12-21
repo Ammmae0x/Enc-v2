@@ -19,7 +19,10 @@ from bot.utils.tg_gate import tg_gate
 
 async def batch_status_preview(msg, v, f):
     msg += "  **CURRENTLY QUEUED ITEMS IN BATCH:**\n" f"{lvbar}\n"
-    blist, left = await get_batch_list(encode_info._current, v=v, f=f, get_nleft=True)
+    blist, left = await get_batch_list(
+        encode_info._current, v=v, f=f, get_nleft=True,
+        exclude_index=encode_info.select if encode_info.queue_id is not None else None,
+    )
     for name, i in zip(blist, itertools.count(start=1)):
         msg += f"{i}. `{name}`\n"
     if left:

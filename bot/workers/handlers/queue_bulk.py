@@ -58,7 +58,7 @@ def _series_sort_key(fname: str) -> tuple:
     ep_raw = parsed.get("episode_number")
     from bot.utils.queue_utils import parse_tagged_episode
 
-    tagged = parse_tagged_episode(raw)
+    tagged = parse_tagged_episode(raw, parsed_episode=ep_raw)
     if tagged is not None:
         title_prefix, tagged_season, ep_raw = tagged
         season_raw = tagged_season or season_raw

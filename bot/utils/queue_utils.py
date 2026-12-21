@@ -1201,8 +1201,10 @@ async def handle_queue_manage_callback(client, query):
     await safe_callback_answer(query, "Unknown queue action.")
 
 
-def parse_tagged_episode(filename: str) -> tuple[str, str | None, str] | None:
-    """Read a complete explicit tag such as S01E12.25 before heuristic parsing."""
+def parse_tagged_episode(
+    filename: str, *, parsed_episode=None
+) -> tuple[str, str | None, str] | None:
+    """Read a complete episode tag or restore a parser-truncated release suffix."""
     import re
 
     match = re.search(
@@ -1210,10 +1212,29 @@ def parse_tagged_episode(filename: str) -> tuple[str, str | None, str] | None:
         filename,
         flags=re.IGNORECASE,
     )
-    if not match:
+    if match:
+        season, episode = match.groups()
+        return filename[:match.start()].strip(), season, episode
+
+    # A spaced dash is a common release delimiter. Require corroboration from
+    # the release parser so audio labels or title numbers do not become episodes.
+    if parsed_episode is None:
         return None
-    season, episode = match.groups()
-    return filename[:match.start()].strip(), season, episode
+    suffix = re.search(
+        r"\s+[-–—]\s+(\d+\.\d+)"
+        r"(?=\s*(?:\[[^\]\r\n]+\]\s*|\([^\)\r\n]+\)\s*)*"
+        r"(?:\.(?:mkv|mp4|m4v|avi|webm|mov|ts))?$)",
+        filename,
+        flags=re.IGNORECASE,
+    )
+    if suffix is None:
+        return None
+    episode = suffix[1]
+    if str(parsed_episode) not in (episode, episode.split(".", 1)[0]):
+        return None
+    prefix = filename[:suffix.start()].strip()
+    title = re.sub(r"^(?:\s*\[[^\]]+\])+\s*", "", prefix).strip()
+    return title or prefix, None, episode
 
 
 def natural_episode_sort_key(filename):
@@ -1232,7 +1253,7 @@ def natural_episode_sort_key(filename):
         info = anitopy.parse(raw) or {}
     except (ValueError, TypeError, IndexError):
         info = {}
-    tagged = parse_tagged_episode(raw)
+    tagged = parse_tagged_episode(raw, parsed_episode=info.get("episode_number"))
     if tagged is not None:
         title, season, ep = tagged
     else:

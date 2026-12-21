@@ -300,7 +300,12 @@ async def test_rem06_p1_a12_prefetch_and_status_respect_active_queue_id():
     async def fake_download2(dl, file, message=None, e=None, **kwargs):
         prefetched.append((dl, file, kwargs.get("target_qid")))
 
-    with patch("bot.workers.downloaders.dl_helpers.download2", side_effect=fake_download2):
+    # This test exercises queue ordering, not the developer machine's free space.
+    ample_disk = SimpleNamespace(free=64 * 1024**3)
+    with (
+        patch.object(dl_helpers.shutil, "disk_usage", return_value=ample_disk),
+        patch("bot.workers.downloaders.dl_helpers.download2", side_effect=fake_download2),
+    ):
         await dl_helpers.cache_dl(active_queue_id=k1)
 
     assert prefetched == [("downloads/next_tg.mkv", "FILE_NEXT", k2)]

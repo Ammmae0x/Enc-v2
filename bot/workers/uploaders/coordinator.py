@@ -453,6 +453,7 @@ async def _upload_telegram(
                     )
                     continue
                 part_tag_lbl = f"[Part {idx}/{total_parts}]"
+                part_cap = caption or ""
                 if has_part_tag and caption_context:
                     from bot.utils.caption_template import render_caption_template
 
@@ -463,15 +464,11 @@ async def _upload_telegram(
                         part_ctx,
                         html_mode=html_override,
                     )
-                else:
+                if part_tag_lbl not in part_cap:
+                    # Rendering a long template can clamp away its part number.
                     part_suffix = f"\n{part_tag_lbl}"
                     max_base = max(0, 1024 - (len(part_suffix.encode("utf-16-le")) // 2))
-                    base_cap = (
-                        clamp_telegram_caption(
-                            caption or "", max_base, parse_mode=caption_parse_mode
-                        )
-                        or ""
-                    )
+                    base_cap = clamp_telegram_caption(part_cap, max_base, parse_mode=caption_parse_mode) or ""
                     part_cap = f"{base_cap}{part_suffix}".strip()
                 upload = TelegramUploader(sender_id, _id)
                 upload.part_label = f"Part {idx}/{total_parts}"

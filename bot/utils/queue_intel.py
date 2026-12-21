@@ -2,11 +2,11 @@
 
 import math
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from bot.utils.time_utils import get_display_tz
+from bot.utils.time_utils import get_display_tz, project_finish_datetime_with_window
 
 
 def clean(name):
@@ -241,7 +241,11 @@ def forecast(rows, records, state=None, detail=False):
     out = total * output_ratio
     seconds = duration * encode + total / download_rate + out / upload_rate
     tz = get_display_tz()
-    eta = (datetime.now(UTC) + timedelta(seconds=min(seconds, 1e10))).astimezone(tz)
+    eta = project_finish_datetime_with_window(
+        min(seconds, 1e10),
+        now=datetime.now(tz),
+        window_cfg=getattr(state, "encode_window", None),
+    )
     text = (
         f"Estimated queue plan · {len(rows)} jobs\nDownload {total / 1e9:.2f} GB · Output {out / 1e9:.2f} GB\n"
         f"Saved {(total - out) / 1e9:.2f} GB · ETA {eta:%Y-%m-%d %H:%M %Z}\n"

@@ -224,11 +224,16 @@ def _coerce_nonneg_int(val: Any) -> int:
         return 0
 
 
-def _coerce_nonneg_float(val: Any) -> float:
+def _parse_finite_float(val: Any) -> float | None:
     try:
-        return max(0.0, float(val or 0.0))
+        value = float(val)
     except (ValueError, TypeError, OverflowError):
-        return 0.0
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _coerce_nonneg_float(val: Any) -> float:
+    return max(0.0, _parse_finite_float(val) or 0.0)
 
 
 def _empty_lifetime_records() -> dict[str, Any]:
@@ -370,7 +375,7 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
             for rec in cleaned_recs:
                 r_in = _coerce_nonneg_int(rec.get("input_bytes"))
                 r_out = _coerce_nonneg_int(rec.get("output_bytes"))
-                r_pct = ((r_in - r_out) / r_in) * 100.0 if r_in > 0 else float(rec.get("saved_pct") or 0.0)
+                r_pct = ((r_in - r_out) / r_in) * 100.0 if r_in > 0 else 0.0
                 r_saved = max(0, r_in - r_out)
                 r_ts = _coerce_nonneg_float(rec.get("timestamp"))
                 r_name = str(rec.get("name") or "output")[:120]
@@ -737,10 +742,7 @@ def format_history_report(limit: int = 10) -> str:
         disp = (nm[:42] + "…") if len(nm) > 42 else nm
         in_str = _hbs0(_coerce_nonneg_int(rec.get("input_bytes")))
         out_str = _hbs0(_coerce_nonneg_int(rec.get("output_bytes")))
-        try:
-            pct = float(rec.get("saved_pct") or 0.0)
-        except (ValueError, TypeError):
-            pct = 0.0
+        pct = _parse_finite_float(rec.get("saved_pct")) or 0.0
         dur = time_formatter(_coerce_nonneg_float(rec.get("encode_seconds")))
         badges = []
         if rec.get("category"):
@@ -818,11 +820,12 @@ def compute_history_analytics(
     for r in filtered:
         in_b = _coerce_nonneg_int(r.get("input_bytes"))
         out_b = _coerce_nonneg_int(r.get("output_bytes"))
-        pct = ((in_b - out_b) / in_b) * 100.0 if in_b > 0 else float(r.get("saved_pct") or 0.0)
-        if best_rec is None or pct > best_rec["saved_pct"]:
-            best_rec = {"name": str(r.get("name") or "file"), "saved_pct": pct, "in_b": in_b, "out_b": out_b}
-        if worst_rec is None or pct < worst_rec["saved_pct"]:
-            worst_rec = {"name": str(r.get("name") or "file"), "saved_pct": pct, "in_b": in_b, "out_b": out_b}
+        pct = ((in_b - out_b) / in_b) * 100.0 if in_b > 0 else _parse_finite_float(r.get("saved_pct"))
+        if pct is not None:
+            if best_rec is None or pct > best_rec["saved_pct"]:
+                best_rec = {"name": str(r.get("name") or "file"), "saved_pct": pct, "in_b": in_b, "out_b": out_b}
+            if worst_rec is None or pct < worst_rec["saved_pct"]:
+                worst_rec = {"name": str(r.get("name") or "file"), "saved_pct": pct, "in_b": in_b, "out_b": out_b}
 
         grp_key = str(r.get("preset") or r.get("codec") or ("remux" if r.get("remuxed") else "default")).strip() or "default"
         g = groups.setdefault(grp_key, {"label": grp_key, "count": 0, "in_bytes": 0, "out_bytes": 0})

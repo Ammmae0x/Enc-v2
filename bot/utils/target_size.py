@@ -14,7 +14,7 @@ from typing import Any
 
 from bot import LOGS
 from bot.utils.bot_utils import hbs
-from bot.utils.media_profile import probe_media_profile, visual_track_duration
+from bot.utils.media_profile import probe_media_profile, visual_track_duration, visual_track_start_offset
 from bot.utils.sample_utils import (
     build_crf_updated_template,
     extract_base_encoder_settings,
@@ -334,6 +334,12 @@ async def _run_probe_slices(
     return total_bytes
 
 
+def _video_probe_interval(profile: dict[str, Any], duration: float) -> tuple[float, float]:
+    start = visual_track_start_offset(profile)
+    available = max(0.0, duration - start)
+    return start, min(available, visual_track_duration(profile) or available)
+
+
 async def estimate_crf_for_target_size(
     src_path: str,
     ffmpeg_template: str,
@@ -354,7 +360,9 @@ async def estimate_crf_for_target_size(
     if duration <= 0:
         raise ValueError("Cannot run target-size CRF probe without known media duration.")
 
-    video_duration = min(duration, visual_track_duration(profile) or duration)
+    video_start, video_duration = _video_probe_interval(profile, duration)
+    if video_duration <= 0:
+        raise ValueError("Cannot sample video outside the requested media duration.")
     audio_bytes = _estimate_audio_bytes(ffmpeg_template, duration, profile)
     container_overhead = int(target_bytes * 0.02)
     raw_video_budget = int(target_bytes - audio_bytes - container_overhead)
@@ -377,6 +385,7 @@ async def estimate_crf_for_target_size(
             (video_duration * 0.50, slice_dur),
             (video_duration * 0.80, slice_dur),
         ]
+    slices = [(video_start + seek, length) for seek, length in slices]
     sampled_total_s = sum(d for _, d in slices)
     scale_factor = max(1.0, video_duration / max(0.5, sampled_total_s))
 
@@ -559,7 +568,7 @@ async def evaluate_adaptive_crf(
         enc_args.extend(["-threads", "2"])
 
     profile = meta or await probe_media_profile(src_path)
-    video_duration = min(duration, visual_track_duration(profile) or duration)
+    video_start, video_duration = _video_probe_interval(profile, duration)
     if video_duration < _ACRF_MIN_DURATION_S:
         return {"action": "noop"}
     audio_bytes = _estimate_audio_bytes(tmpl_str, duration, profile)
@@ -569,6 +578,7 @@ async def evaluate_adaptive_crf(
         (video_duration * 0.50, 2.0),
         (video_duration * 0.80, 2.0),
     ]
+    slices = [(video_start + seek, length) for seek, length in slices]
     sampled_s = sum(d for _, d in slices)
     scale_factor = max(1.0, video_duration / max(0.5, sampled_s))
 

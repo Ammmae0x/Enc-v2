@@ -1,0 +1,36 @@
+import pytest
+
+from bot.utils.queue_intel import forecast
+
+
+@pytest.mark.parametrize(
+    "records",
+    [None, [{"input_bytes": None, "media_seconds": "N/A"}], [None, {"input_bytes": float("nan")}]],
+)
+def test_queue_forecast_can_fall_back_when_measurements_are_unknown(records):
+    result = forecast(
+        [
+            {"name": "Unknown", "size_bytes": "N/A", "media_seconds": None},
+            {"name": "Known", "size_bytes": 200_000_000, "media_seconds": 100},
+        ],
+        records, detail=True,
+    )
+    assert "Download 0.80 GB" in result
+    assert "Incomplete metadata: 1 · fallback estimates" in result
+    assert "Longest estimates" in result
+
+
+def test_queue_forecast_uses_valid_numeric_history_and_queue_values():
+    result = forecast(
+        [
+            {"name": "Duration only", "media_seconds": "100"},
+            {"name": "Known", "size_bytes": "100000000", "media_seconds": 50},
+        ],
+        [
+            {"input_bytes": None, "media_seconds": 100},
+            {"input_bytes": "200000000", "media_seconds": "100", "output_bytes": "100000000"},
+        ],
+        detail=True,
+    )
+    assert "Download 0.30 GB · Output 0.15 GB" in result
+    assert "Incomplete metadata: 1 · historical estimates" in result

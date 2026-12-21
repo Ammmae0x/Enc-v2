@@ -74,7 +74,9 @@ def parse_time_to_seconds(expr: str) -> float:
 
     if ":" not in raw:
         val = float(raw)
-        if not (val >= 0.0):
+        if not math.isfinite(val):
+            raise ValueError(f"Invalid timestamp: {expr!r}")
+        if val < 0.0:
             raise ValueError(f"Invalid negative timestamp: {expr!r}")
         return val
 
@@ -82,13 +84,19 @@ def parse_time_to_seconds(expr: str) -> float:
     if len(parts) not in (2, 3):
         raise ValueError(f"Invalid timestamp format: {expr!r}")
     nums = [float(p) for p in parts]
+    if not all(math.isfinite(n) for n in nums):
+        raise ValueError(f"Invalid timestamp: {expr!r}")
     if any(n < 0 for n in nums):
         raise ValueError(f"Negative time component in: {expr!r}")
     if len(nums) == 2:
         mins, secs = nums
-        return mins * 60.0 + secs
-    hrs, mins, secs = nums
-    return hrs * 3600.0 + mins * 60.0 + secs
+        total = mins * 60.0 + secs
+    else:
+        hrs, mins, secs = nums
+        total = hrs * 3600.0 + mins * 60.0 + secs
+    if not math.isfinite(total):
+        raise ValueError(f"Invalid timestamp: {expr!r}")
+    return total
 
 
 def _active_encode_count() -> int:

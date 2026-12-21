@@ -755,7 +755,7 @@ def build_caption_context(
     parsed_season = str(season).strip() if season not in (None, "") else ""
     parsed_episode = str(episode).strip() if episode not in (None, "") else ""
 
-    if not parsed_title or (not parsed_season and not parsed_episode):
+    if not parsed_title or not parsed_season or not parsed_episode:
         try:
             import anitopy
 

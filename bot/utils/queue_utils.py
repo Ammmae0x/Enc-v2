@@ -1236,20 +1236,20 @@ def parse_tagged_episode(
     import re
 
     match = re.search(
-        r"(?:^|[ ._\-])(?:s(\d+)[ ._-]*)?e(?:p(?:isode)?)?[ ._-]*(\d+(?:\.\d+)?)(?=$|[ ._\-\[\]()])",
+        r"(?:^|[ ._\-])(?:s(\d+)[ ._-]*)?e(?:p(?:isode)?)?[ ._-]*(\d+(?:[.٫]\d+)?)(?=$|[ ._\-\[\]()])",
         filename,
         flags=re.IGNORECASE,
     )
     if match:
         season, episode = match.groups()
-        return filename[:match.start()].strip(), season, episode
+        return filename[:match.start()].strip(), season, episode.replace("٫", ".")
 
     # A spaced dash is a common release delimiter. Require corroboration from
     # the release parser so audio labels or title numbers do not become episodes.
     if parsed_episode is None:
         return None
     suffix = re.search(
-        r"\s+[-–—]\s+(\d+\.\d+)"
+        r"\s+[-–—]\s+(\d+[.٫]\d+)"
         r"(?=\s*(?:\[[^\]\r\n]+\]\s*|\([^\)\r\n]+\)\s*)*"
         r"(?:\.(?:mkv|mp4|m4v|avi|webm|mov|ts))?$)",
         filename,
@@ -1257,8 +1257,8 @@ def parse_tagged_episode(
     )
     if suffix is None:
         return None
-    episode = suffix[1]
-    if str(parsed_episode) not in (episode, episode.split(".", 1)[0]):
+    episode = suffix[1].replace("٫", ".")
+    if str(parsed_episode).replace("٫", ".") not in (episode, episode.split(".", 1)[0]):
         return None
     prefix = filename[:suffix.start()].strip()
     title = re.sub(r"^(?:\s*\[[^\]]+\])+\s*", "", prefix).strip()

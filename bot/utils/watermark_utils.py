@@ -236,9 +236,49 @@ def apply_watermark_to_ffmpeg_cmd(
 
         out_cmd[input_end:input_end] = ["-i", img_p]
 
+        # Resolve a single video map before building the overlay graph. Both
+        # relative and probed absolute selectors must feed the same track
+        # that the command asked to place in the output.
+        video_indices = {
+            str(st["index"]) for st in (profile or {}).get("video_streams", [])
+            if "index" in st and not (st.get("disposition") or {}).get("attached_pic")
+        }
+        video_maps = []
+        fallback_numeric_maps = []
+        has_map_all = has_any_map = False
+        for i, tok in enumerate(out_cmd[:-1]):
+            if str(tok).lower() != "-map":
+                continue
+            has_any_map = True
+            spec = str(out_cmd[i + 1]).strip().rstrip("?")
+            low = spec.lower()
+            if low == "0":
+                has_map_all = True
+            elif low == "0:v":
+                if len(video_indices) > 1:
+                    return cmd, None
+                video_maps.append((i + 1, "0:V:0"))
+            elif low.startswith("0:v:"):
+                index = low.removeprefix("0:v:")
+                if not index.isdecimal():
+                    return cmd, None
+                video_maps.append((i + 1, "0:V:0" if index == "0" else spec))
+            elif spec.startswith("0:") and spec[2:] in video_indices:
+                video_maps.append((i + 1, spec))
+            elif not video_indices and spec == "0:0":
+                # Without a probe, 0:0 may instead be audio. A typed video
+                # map is more informative than the default index guess.
+                fallback_numeric_maps.append((i + 1, "0:V:0"))
+        video_maps = video_maps or fallback_numeric_maps
+
+        # One overlay output cannot be mapped twice. Leave complex multi-video
+        # selections untouched instead of changing their tracks or failing.
+        if len(video_maps) > 1 or (video_maps and has_map_all):
+            return cmd, None
+
         scale_frac = max(0.05, min(0.40, float(cfg.get("scale_pct", 14)) / 100.0))
         coords = _OVERLAY_COORDS[pos]
-        v_in = "[0:V:0]"
+        v_in = f"[{video_maps[0][1]}]" if video_maps else "[0:V:0]"
         if existing_vf:
             fc = (
                 f"{v_in}{existing_vf}[vbase];"
@@ -253,41 +293,12 @@ def apply_watermark_to_ffmpeg_cmd(
                 f"[vref][wm]overlay={coords}:format=auto[vout]"
             )
 
-        # Rewire any `-map 0:v` / `-map 0:v:0` (or `-map 0:0` only when no explicit video map exists)
         from bot.workers.encoders.encode import _find_ffmpeg_output_pos
 
-        video_index = next((st["index"] for st in (profile or {}).get("video_streams", [])
-                            if "index" in st and not (st.get("disposition") or {}).get("attached_pic")), 0)
-        has_explicit_v_map = any(
-            str(out_cmd[i]).lower() == "-map"
-            and i + 1 < len(out_cmd)
-            and (
-                str(out_cmd[i + 1]).strip().lower().rstrip("?") == "0:v"
-                or str(out_cmd[i + 1]).strip().lower().rstrip("?").startswith("0:v:")
-            )
-            for i in range(len(out_cmd))
-        )
-        rewired = False
-        has_map_all = False
-        has_any_map = False
-        for i, tok in enumerate(out_cmd):
-            if str(tok).lower() == "-map" and i + 1 < len(out_cmd):
-                has_any_map = True
-                nxt_map = str(out_cmd[i + 1]).strip()
-                low_map = nxt_map.lower().rstrip("?")
-                if low_map.startswith("-"):
-                    continue
-                if (
-                    low_map == "0:v"
-                    or low_map.startswith("0:v:")
-                    or (low_map == f"0:{video_index}" and not has_explicit_v_map)
-                ):
-                    out_cmd[i + 1] = "[vout]"
-                    rewired = True
-                elif low_map == "0":
-                    has_map_all = True
         insert_pos = max(input_end + 2, _find_ffmpeg_output_pos(out_cmd))
-        if not rewired:
+        if video_maps:
+            out_cmd[video_maps[0][0]] = "[vout]"
+        else:
             if has_map_all:
                 map_inject = ["-map", "-0:v", "-map", "[vout]"]
             elif not has_any_map:

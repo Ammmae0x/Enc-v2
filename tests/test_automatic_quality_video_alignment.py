@@ -40,3 +40,32 @@ async def test_automatic_quality_score_aligns_identical_picture_with_different_s
     profile = await probe_media_profile(src)
     result = await quality_utils.metrics(src, out, profile["duration"])
     assert result == {"ssim": 1.0, "psnr": "inf"}
+
+
+@pytest.mark.asyncio
+async def test_automatic_visual_report_uploads_matching_video_frames(
+    differently_delayed_clips, monkeypatch,
+):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from bot.web import media
+
+    src, out = differently_delayed_clips
+    save = AsyncMock()
+    upload = AsyncMock()
+    monkeypatch.setattr(media, "save_midpoint", save)
+    monkeypatch.setattr(quality_utils, "send_strip", upload)
+
+    await quality_utils.visual(
+        src, out, 12.0, {}, SimpleNamespace(), 42,
+        SimpleNamespace(OWNER="42", WEB_DASHBOARD_ENABLED=True),
+        {"visual_diff_frames": 3, "hd_photo_mode": "document"},
+    )
+
+    upload.assert_awaited_once()
+    save.assert_awaited_once()
+    assert save.await_args.args[:3] == (src, out, 12.0)
+    before, after = save.await_args.args[3]
+    assert before.size == after.size
+    assert before.tobytes() == after.tobytes()

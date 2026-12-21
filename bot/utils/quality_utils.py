@@ -69,6 +69,25 @@ async def sanity(out, expected, need_audio):
         return False, f"Output probe failed: {exc}"
 
 
+def _comparison_window(source_profile, output_profile, d, offset):
+    """Return independent seek origins and the duration both pictures share."""
+    # Treat trim as a lower bound in the source timeline. When video starts
+    # later, align the first picture with the first picture in the output
+    # instead of treating unrelated audio lead-in as a video offset.
+    source_picture = visual_track_start_offset(source_profile)
+    source_start = max(source_picture, offset)
+    output_start = visual_track_start_offset(output_profile)
+    source_length = visual_track_duration(source_profile)
+    output_length = visual_track_duration(output_profile)
+    if source_length:
+        d = min(d, source_picture + source_length - source_start)
+    if output_length:
+        d = min(d, output_length)
+    if d <= 0:
+        raise ValueError("No overlapping video for comparison")
+    return source_start, output_start, d
+
+
 async def metrics(
     src,
     out,
@@ -84,20 +103,9 @@ async def metrics(
     source_profile, output_profile = await asyncio.gather(
         probe_media_profile(src), probe_media_profile(out)
     )
-    # Treat trim as a lower bound in the source timeline. When video starts
-    # later, align the first picture with the first picture in the output
-    # instead of treating unrelated audio lead-in as a video offset.
-    source_picture = visual_track_start_offset(source_profile)
-    source_start = max(source_picture, offset)
-    output_start = visual_track_start_offset(output_profile)
-    source_length = visual_track_duration(source_profile)
-    output_length = visual_track_duration(output_profile)
-    if source_length:
-        d = min(d, source_picture + source_length - source_start)
-    if output_length:
-        d = min(d, output_length)
-    if d <= 0:
-        raise ValueError("No overlapping video for quality sampling")
+    source_start, output_start, d = _comparison_window(
+        source_profile, output_profile, d, offset
+    )
     scores = []
     src_pre = ""
     if src_crop and str(src_crop).strip().lower().startswith("crop="):
@@ -474,14 +482,14 @@ async def visual(src, out, d, info, client, requester, conf, s):
         height = width * 9 // 16
         count = s.get("visual_diff_frames", 3)
         midpoint = []
-        profiles = []
+        profiles = await asyncio.gather(probe_media_profile(src), probe_media_profile(out))
+        source_offset = info.get("source_offset", info.get("trim", (0, 0))[0])
+        source_start, output_start, visible_duration = _comparison_window(*profiles, d, source_offset)
         canvas = Image.new(
             "RGB", ((width + 6) * 2, 68 + (height + 12) * count), "#10151b"
         )
         draw = ImageDraw.Draw(canvas)
-        for col, path in enumerate((src, out)):
-            p = await probe_media_profile(path)
-            profiles.append(p)
+        for col, (path, p, start) in enumerate(zip((src, out), profiles, (source_start, output_start))):
             x = col * (width + 6) + 3
             label = "Source" if not col else "Encoded"
             draw.text(
@@ -490,9 +498,7 @@ async def visual(src, out, d, info, client, requester, conf, s):
             )
             for row in range(count):
                 f = 0.5 if count <= 1 else 0.15 + 0.70 * row / (count - 1)
-                t = d * f + (
-                    0 if col else info.get("source_offset", info.get("trim", (0, 0))[0])
-                )
+                t = start + visible_duration * f
                 image = await frame(path, t, Path(tmp) / f"{col}-{row}.png", width)
                 if row * 2 == count - 1 and getattr(conf, "WEB_DASHBOARD_ENABLED", False):
                     midpoint.append(image.copy())

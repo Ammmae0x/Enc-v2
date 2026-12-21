@@ -106,37 +106,30 @@ async def save2db(db="queue", retries=3) -> bool:
     if store != "batches":
         _bot.queue_version = int(getattr(_bot, "queue_version", 0)) + 1
 
-    # Capture snapshot, allocate seq, and publish BEFORE releasing queue_lock/batch_lock so
-    # lock order stays queue_lock -> batch_lock -> _db_write_lock and stale snapshots cannot
-    # acquire a newer sequence number after a concurrent cancel/mutation.
+    # A caller holding the state lock may still roll back its mutation. Its
+    # snapshot belongs to this write alone: a coalescing writer must not commit it.
+    state_lock = batch_lock if store == "batches" else queue_lock
+    owned = getattr(state_lock, "owned_by_current_task", lambda: False)()
     snap_key = f"save2db:{store}"
-    if db == "batches":
-        if getattr(batch_lock, "owned_by_current_task", lambda: False)():
-            snap = copy.deepcopy(_bot.batch_queue)
-            meta_snap = None
-            my_seq = _next_write_seq(store)
-            _publish_pending_write(snap_key, my_seq, (snap, meta_snap))
+
+    def capture():
+        if store == "batches":
+            payload = (copy.deepcopy(_bot.batch_queue), None)
         else:
-            async with batch_lock:
-                snap = copy.deepcopy(_bot.batch_queue)
-                meta_snap = None
-                my_seq = _next_write_seq(store)
-                _publish_pending_write(snap_key, my_seq, (snap, meta_snap))
+            payload = (_queue_snapshot(), copy.deepcopy(_bot.queue_meta))
+        seq = _next_write_seq(store)
+        if not owned:
+            _publish_pending_write(snap_key, seq, payload)
+        return seq, payload
+
+    if owned:
+        snapshot = capture()
     else:
-        if getattr(queue_lock, "owned_by_current_task", lambda: False)():
-            snap = _queue_snapshot()
-            meta_snap = copy.deepcopy(_bot.queue_meta)
-            my_seq = _next_write_seq(store)
-            _publish_pending_write(snap_key, my_seq, (snap, meta_snap))
-        else:
-            async with queue_lock:
-                snap = _queue_snapshot()
-                meta_snap = copy.deepcopy(_bot.queue_meta)
-                my_seq = _next_write_seq(store)
-                _publish_pending_write(snap_key, my_seq, (snap, meta_snap))
+        async with state_lock:
+            snapshot = capture()
 
     async with _get_db_write_lock(store):
-        pending = _pending_write_data.get(snap_key, (my_seq, (snap, meta_snap)))
+        pending = snapshot if owned else _pending_write_data.get(snap_key, snapshot)
         actual_seq, (latest_snap, latest_meta) = pending
         if _db_written_seq.get(store, 0) >= actual_seq:
             _ack_snapshot(store, actual_seq)
@@ -197,39 +190,31 @@ async def save2db_queue_and_batches(retries=3) -> bool:
         raise RuntimeError(
             "Lock order violation: queue_lock must be acquired before batch_lock"
         )
-    if q_owned:
-        q_snap = _queue_snapshot()
-        meta_snap = copy.deepcopy(_bot.queue_meta)
-        if b_owned:
-            b_snap = copy.deepcopy(_bot.batch_queue)
-            q_seq = _next_write_seq("queue")
-            b_seq = _next_write_seq("batches")
-            _publish_pending_write("save2db:queue", q_seq, (q_snap, meta_snap))
-            _publish_pending_write("save2db:batches", b_seq, (b_snap, None))
-        else:
-            async with batch_lock:
-                b_snap = copy.deepcopy(_bot.batch_queue)
-                q_seq = _next_write_seq("queue")
-                b_seq = _next_write_seq("batches")
-                _publish_pending_write("save2db:queue", q_seq, (q_snap, meta_snap))
-                _publish_pending_write("save2db:batches", b_seq, (b_snap, None))
+    def capture():
+        queue = (_queue_snapshot(), copy.deepcopy(_bot.queue_meta))
+        batches = (copy.deepcopy(_bot.batch_queue), None)
+        q_seq = _next_write_seq("queue")
+        b_seq = _next_write_seq("batches")
+        if not q_owned:
+            _publish_pending_write("save2db:queue", q_seq, queue)
+            _publish_pending_write("save2db:batches", b_seq, batches)
+        return (q_seq, queue), (b_seq, batches)
+
+    if b_owned:
+        q_snapshot, b_snapshot = capture()
+    elif q_owned:
+        async with batch_lock:
+            q_snapshot, b_snapshot = capture()
     else:
-        async with queue_lock:
-            q_snap = _queue_snapshot()
-            meta_snap = copy.deepcopy(_bot.queue_meta)
-            async with batch_lock:
-                b_snap = copy.deepcopy(_bot.batch_queue)
-                q_seq = _next_write_seq("queue")
-                b_seq = _next_write_seq("batches")
-                _publish_pending_write("save2db:queue", q_seq, (q_snap, meta_snap))
-                _publish_pending_write("save2db:batches", b_seq, (b_snap, None))
+        async with queue_lock, batch_lock:
+            q_snapshot, b_snapshot = capture()
 
     async with _get_db_write_lock("queue"), _get_db_write_lock("batches"):
-        actual_q, (queue, meta) = _pending_write_data.get(
-            "save2db:queue", (q_seq, (q_snap, meta_snap))
+        actual_q, (queue, meta) = (
+            q_snapshot if q_owned else _pending_write_data.get("save2db:queue", q_snapshot)
         )
-        actual_b, (batches, _) = _pending_write_data.get(
-            "save2db:batches", (b_seq, (b_snap, None))
+        actual_b, (batches, _) = (
+            b_snapshot if q_owned else _pending_write_data.get("save2db:batches", b_snapshot)
         )
         # A standalone writer may already have committed one side while we waited.
         write_q = actual_q > _db_written_seq.get("queue", 0)

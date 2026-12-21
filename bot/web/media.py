@@ -343,6 +343,27 @@ def remember_pair(ctx, *, fp=None):
         last_pair = comparison[0]
 
 
+async def _comparison_midpoints(src, out, duration):
+    from bot.utils.media_profile import cached_media_profile, inspect_local_media
+    from bot.utils.quality_utils import _comparison_window
+
+    async def local_profile(path):
+        try:
+            cached = await cached_media_profile(path)
+            if cached is not None:
+                return cached
+            return await asyncio.wait_for(inspect_local_media(path), timeout=2)
+        except (OSError, RuntimeError, TimeoutError, ValueError):
+            return {}
+
+    source, output = await asyncio.gather(local_profile(src), local_profile(out))
+    try:
+        src_start, out_start, shared = _comparison_window(source, output, duration, 0)
+    except ValueError:
+        return duration / 2, duration / 2
+    return src_start + shared / 2, out_start + shared / 2
+
+
 async def compare(request):
     global live_comparison
     async with frame_lock:
@@ -373,7 +394,8 @@ async def compare(request):
         if live_comparison and live_comparison[0] == cache_key:
             return web.json_response(live_comparison[1], headers=NO_CACHE_HEADERS)
         images = {}
-        for label, path in zip(("before", "after"), (src, out)):
-            images[label] = _image_url(await frame(path, duration / 2))
+        timestamps = await _comparison_midpoints(src, out, duration) if all(fp) else (duration / 2,) * 2
+        for label, path, timestamp in zip(("before", "after"), (src, out), timestamps):
+            images[label] = _image_url(await frame(path, timestamp))
         live_comparison = (cache_key, images)
         return web.json_response(images, headers=NO_CACHE_HEADERS)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 
-from bot.utils.rss_utils import persist_rss_locked
+from bot.utils.rss_utils import persist_rss_locked, rss_entry_link
 
 _RSS_SAVE_ERROR = "Failed to persist RSS changes. Subscriptions unchanged."
 
@@ -162,10 +162,7 @@ async def rss_get(event, args, client):
         rss_d = await facade.sync_to_async(facade.feedparse, html)
         item_info = ""
         for item_num in range(count):
-            try:
-                link = rss_d.entries[item_num]["links"][1]["href"]
-            except IndexError:
-                link = rss_d.entries[item_num]["link"]
+            link = rss_entry_link(rss_d.entries[item_num])
             item_info += f"<b>Name: </b><code>{facade.html_escape(rss_d.entries[item_num]['title'])}</code>\n"
             item_info += f"<b>Link: </b><code>{facade.html_escape(link)}</code>\n\n"
         for msg in await facade.split_text(item_info, "\n\n"):
@@ -477,10 +474,7 @@ async def rss_sub(event, args, client):
         )
         msg += f"\n<b>latest record for </b>{facade.html_escape(rss_d.feed.title)}:"
         msg += f"\nName: <code>{facade.html_escape(last_title)}</code>"
-        try:
-            last_link = rss_d.entries[0]["links"][1]["href"]
-        except IndexError:
-            last_link = rss_d.entries[0]["link"]
+        last_link = rss_entry_link(rss_d.entries[0])
         msg += f"\nLink:- <code>{facade.html_escape(last_link)}</code>"
         msg += f"\n<b>Chat:- </b><code>{facade.html_escape(arg.chat or 'Default')}</code>"
         msg += f"\n<b>Command:- </b><code>{facade.html_escape(arg.c)}</code>"

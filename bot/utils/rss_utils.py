@@ -71,6 +71,16 @@ async def persist_rss_locked(title, entry, save):
             _bot.rss_dict.update(previous)
 
 
+def rss_entry_link(entry) -> str:
+    """Use a downloadable enclosure when present, regardless of link order."""
+    for relation in ("enclosure", "alternate"):
+        for link in entry.get("links") or ():
+            if link.get("rel") == relation and isinstance(link.get("href"), str):
+                if href := link["href"].strip():
+                    return href
+    return str(entry.get("link") or "").strip()
+
+
 def _matches_rss_cursor(last_feed, last_title, entry_link, entry_title) -> bool:
     """Match an entry against the saved cursor by link first, falling back to title only when link is missing."""
     lf = str(last_feed or "").strip()
@@ -80,6 +90,22 @@ def _matches_rss_cursor(last_feed, last_title, entry_link, entry_title) -> bool:
     lt = str(last_title or "").strip()
     et = str(entry_title or "").strip()
     return bool(lt and et and lt == et)
+
+
+def _entry_matches_cursor(data, entry, link, title) -> bool:
+    old_link, old_title = data.get("last_feed"), data.get("last_title")
+    if _matches_rss_cursor(old_link, old_title, link, title):
+        return True
+    # Older versions stored the second href, which may have been the article.
+    # Require that exact legacy href and the same title, not the title alone.
+    links = entry.get("links") or ()
+    if len(links) < 2 or not old_link or not old_title:
+        return False
+    return (
+        bool(link)
+        and str(old_link).strip() == str(links[1].get("href") or "").strip()
+        and str(old_title).strip() == str(title or "").strip()
+    )
 
 
 async def rss_monitor():
@@ -112,11 +138,9 @@ async def rss_monitor():
                 rss_d = await sync_to_async(feedparse, html)
                 if not rss_d or not getattr(rss_d, "entries", None):
                     continue
-                try:
-                    last_link = rss_d.entries[0]["links"][1]["href"]
-                except (IndexError, KeyError, TypeError):
-                    last_link = rss_d.entries[0].get("link")
-                last_title = rss_d.entries[0].get("title", "")
+                latest = rss_d.entries[0]
+                last_link = rss_entry_link(latest)
+                last_title = latest.get("title", "")
 
                 async def _persist_rss_cursor(cur_link, cur_title, *, delivered=False):
                     nonlocal expected
@@ -138,9 +162,7 @@ async def rss_monitor():
                 if data.get("init_cursor_only"):
                     await _persist_rss_cursor(last_link, last_title)
                     continue
-                if _matches_rss_cursor(
-                    data.get("last_feed"), data.get("last_title"), last_link, last_title
-                ):
+                if _entry_matches_cursor(data, latest, last_link, last_title):
                     continue
                 allow_spam = bool(data.get("allow_rss_spam") or not _bot.rss_ran_once)
                 feed_count = 0
@@ -149,13 +171,8 @@ async def rss_monitor():
                     try:
                         entry = rss_d.entries[feed_count]
                         item_title = entry.get("title", "")
-                        try:
-                            url = entry["links"][1]["href"]
-                        except (IndexError, KeyError, TypeError):
-                            url = entry.get("link")
-                        if _matches_rss_cursor(
-                            data.get("last_feed"), data.get("last_title"), url, item_title
-                        ):
+                        url = rss_entry_link(entry)
+                        if _entry_matches_cursor(data, entry, url, item_title):
                             break
                     except IndexError:
                         log(

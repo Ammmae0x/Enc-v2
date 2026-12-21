@@ -672,11 +672,10 @@ async def _maybe_send_quiet_milestone_digest(
     fail_cnt = int(st.get("failed") or 0)
     total_done = ok_cnt + fail_cnt
     last_m = int(st.get("last_milestone_total") or 0)
-    if total_done < (last_m + step):
+    if st.get("milestone_sending") or total_done < (last_m + step):
         return False
 
     milestone = (total_done // step) * step
-    st["last_milestone_total"] = milestone
     elapsed_str = facade.tf(
         max(0.0, facade.time.time() - float(st.get("started_at") or facade.time.time()))
     )
@@ -694,8 +693,9 @@ async def _maybe_send_quiet_milestone_digest(
         f"<b>ETA:</b> <code>{q_pref}{facade.html_escape(q_tot['eta_str'])}</code> "
         f"(~<code>{facade.html_escape(q_tot['finish_clock'])}</code>)"
     )
+    st["milestone_sending"] = True
     try:
-        await facade.tg_gate.execute(
+        sent = await facade.tg_gate.execute(
             facade.tele.send_message,
             chat_id,
             milestone_html,
@@ -704,9 +704,14 @@ async def _maybe_send_quiet_milestone_digest(
             max_wait=3.0,
             raise_on_flood=False,
         )
+        if not sent:
+            return False
+        st["last_milestone_total"] = milestone
         return True
     except Exception:
         return False
+    finally:
+        st.pop("milestone_sending", None)
 
 
 def job_lineage(info, result, chat_id):

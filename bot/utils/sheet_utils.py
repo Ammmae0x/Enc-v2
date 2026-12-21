@@ -360,13 +360,18 @@ async def generate_contact_sheet(
     out_path = os.path.join(work_dir, f"{base_stem}_sheet_{opts.rows}x{opts.cols}{ext}")
 
     frames_dir = os.path.join(work_dir, f"frames_{uuid.uuid4().hex[:8]}")
-    own_frames = not bool(prefetched_frames)
+    own_frames = False
     frame_items: list[tuple[float, str]] = []
     try:
         total_slots = opts.rows * opts.cols
         if prefetched_frames:
-            frame_items = sorted(prefetched_frames)[:total_slots]
-        else:
+            def available_frames() -> list[tuple[float, str]]:
+                existing = [(ts, path) for ts, path in prefetched_frames if path and os.path.isfile(path)]
+                return sorted(existing)[:total_slots]
+
+            frame_items = await file_io(available_frames)
+        if not frame_items:
+            own_frames = True
             await file_io(os.makedirs, frames_dir, exist_ok=True)
             async with get_sheet_frame_semaphore():
                 frame_items = await generate_screenshots(

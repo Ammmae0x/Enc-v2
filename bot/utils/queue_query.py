@@ -70,6 +70,69 @@ def parse_size_bytes(raw_num: str, unit: str = "") -> int:
     return int(round(val * mult))
 
 
+_MAX_SAFE_REGEX_LEN = 256
+
+
+def _ast_has_redos(parsed: Any, *, in_repeat: bool = False) -> bool:
+    """Detect nested quantifiers, backrefs in repeats, and overlapping alternation inside repeats."""
+    import re._constants as rc
+
+    for op, av in parsed:
+        if op in (rc.MAX_REPEAT, rc.MIN_REPEAT):
+            _min_c, max_c, sub = av
+            repeats_many = max_c == rc.MAXREPEAT or max_c > 1
+            if in_repeat and repeats_many:
+                return True
+            if repeats_many and _ast_has_redos(sub, in_repeat=True):
+                return True
+            if not repeats_many and _ast_has_redos(sub, in_repeat=in_repeat):
+                return True
+        elif op == rc.SUBPATTERN:
+            if _ast_has_redos(av[3], in_repeat=in_repeat):
+                return True
+        elif op == rc.BRANCH:
+            branches = av[1]
+            if in_repeat and len(branches) >= 2:
+                if any(not br for br in branches):
+                    return True
+                for br in branches:
+                    if _ast_has_redos(br, in_repeat=True):
+                        return True
+                first_ops = [tuple((sub_op, sub_av) for sub_op, sub_av in br[:1]) for br in branches]
+                if len(first_ops) != len({repr(x) for x in first_ops}):
+                    return True
+                if any(sub_op in (rc.ANY, rc.IN, rc.CATEGORY) for br in branches for sub_op, _ in br[:1]):
+                    return True
+            else:
+                for br in branches:
+                    if _ast_has_redos(br, in_repeat=in_repeat):
+                        return True
+        elif op == rc.GROUPREF and in_repeat:
+            return True
+        elif op in (rc.ASSERT, rc.ASSERT_NOT):
+            if _ast_has_redos(av[1], in_repeat=in_repeat):
+                return True
+    return False
+
+
+def compile_safe_regex(pattern: str, flags: int = re.IGNORECASE, *, max_len: int = _MAX_SAFE_REGEX_LEN) -> re.Pattern[str]:
+    """Compile a user-supplied regex after enforcing length caps and rejecting catastrophic backtracking."""
+    import re._parser as rp
+
+    pat = str(pattern or "")
+    if not pat:
+        raise ValueError("Regex pattern cannot be empty.")
+    if len(pat) > max_len:
+        raise ValueError(f"Regex pattern exceeds {max_len} characters.")
+    try:
+        parsed = rp.parse(pat, flags)
+    except re.error as exc:
+        raise ValueError(f"Invalid regex `{pat}`: {exc}") from exc
+    if _ast_has_redos(parsed):
+        raise ValueError(f"Unsafe regex `{pat}`: nested or ambiguous quantifiers are not allowed.")
+    return re.compile(pat, flags)
+
+
 def parse_queue_filter(expr: str) -> list[dict[str, Any]]:
     """Parse `/qfilter` / `/qbulk` query expression into AND-combined filter clauses."""
     raw = str(expr or "").strip()
@@ -90,10 +153,7 @@ def parse_queue_filter(expr: str) -> list[dict[str, Any]]:
             pat_str = tok[3:]
             if not pat_str:
                 raise ValueError("Regex clause `re:` requires a pattern.")
-            try:
-                compiled = re.compile(pat_str, re.IGNORECASE)
-            except re.error as exc:
-                raise ValueError(f"Invalid regex `{pat_str}`: {exc}") from exc
+            compiled = compile_safe_regex(pat_str, re.IGNORECASE)
             clauses.append({"kind": "regex", "pattern": compiled, "raw": tok})
             continue
 

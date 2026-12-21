@@ -625,6 +625,8 @@ async def qbulk_cmd(event, args, client=None):
 
     raw = str(args or "").strip()
     if raw.casefold() in ("sort episode", "sort natural"):
+        if not facade.user_is_owner(user):
+            return await facade.reply_message(event, "Owner only!", quote=True)
         try:
             result = await sort_pending("natural")
         except RuntimeError:

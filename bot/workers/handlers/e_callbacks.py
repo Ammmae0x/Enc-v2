@@ -1134,6 +1134,8 @@ async def confirm_yes_callback(client, query):
         return
 
     on_confirm = entry.get("on_confirm")
+    if entry.get("user_id") is not None and int(entry["user_id"]) != int(user_id):
+        return await safe_callback_answer(query, "Confirmation requester mismatch.", show_alert=True)
     await safe_callback_answer(query, "Confirmed! Executing…", show_alert=False)
     try:
         if callable(on_confirm):

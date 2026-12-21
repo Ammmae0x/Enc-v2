@@ -63,6 +63,9 @@ async def nuke(event, args, client):
         force, _ = facade._strip_confirm_force_flag(args)
         if not force:
             async def _on_nuke(query, _entry):
+                uid, _, _, _ = facade.extract_callback_identity(query)
+                if not facade.user_is_owner(uid):
+                    return await facade.safe_callback_answer(query, "Owner only!", show_alert=True)
                 await facade._execute_nuke_action(
                     lambda txt: facade.edit_message(query, txt, buttons=[], force=True, min_interval=0.0, parse_mode="html")
                 )
@@ -308,6 +311,9 @@ async def clean(event, args, client):
             if not force:
                 q_count = len(facade.get_queue())
                 async def _on_clean_q(query, _entry):
+                    uid, _, _, _ = facade.extract_callback_identity(query)
+                    if not facade.user_is_owner(uid):
+                        return await facade.safe_callback_answer(query, "Owner only!", show_alert=True)
                     msg = await facade._execute_clean_queue()
                     await facade.edit_message(query, msg, buttons=[], force=True, min_interval=0.0, parse_mode="html")
 
@@ -328,10 +334,21 @@ async def clean(event, args, client):
         if low_arg in ("qbit", "qbittorrent", "qb"):
             await facade.clean_all_qb()
             return await facade.reply_message(event, "<b>🧹 Cleaned up all qBittorrent files.</b>", quote=True, parse_mode="html")
+        if low_arg not in ("", "all"):
+            return await facade.reply_message(
+                event,
+                f"<b>Unknown /clean target:</b> <code>{facade.html_escape(cleaned_arg)}</code>\n"
+                "Use <code>/clean</code>, <code>/clean all</code>, <code>/clean queue</code>, <code>/clean ffmpeg</code>, <code>/clean aria</code>, or <code>/clean qbit</code>.",
+                quote=True,
+                parse_mode="html",
+            )
 
         if not force:
             q_count = len(facade.get_queue())
             async def _on_clean_all(query, _entry):
+                uid, _, _, _ = facade.extract_callback_identity(query)
+                if not facade.user_is_owner(uid):
+                    return await facade.safe_callback_answer(query, "Owner only!", show_alert=True)
                 await facade.edit_message(query, "<b>🧹 Cleaning workspace &amp; stopping encodes…</b>", buttons=[], force=True, min_interval=0.0, parse_mode="html")
                 msg = await facade._execute_clean_all()
                 await facade.edit_message(query, msg, buttons=[], force=True, min_interval=0.0, parse_mode="html")

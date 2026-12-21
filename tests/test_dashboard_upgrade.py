@@ -99,10 +99,11 @@ async def test_request_and_approval(client, monkeypatch, choice):
     send = AsyncMock()
     monkeypatch.setattr(auth.pyro, "send_message", send)
     path = "/login/request_code"
-    res = await client.post(path, headers=NULL)
+    assert (await client.post(path, headers=NULL)).status == 403
+    res = await client.post(path, headers={"X-Enc-Dashboard": "1"})
     body = await res.json()
     assert set(body) == {"ok", "challenge_id"}
-    assert (await client.post(path)).status == 429
+    assert (await client.post(path, headers={"X-Enc-Dashboard": "1"})).status == 429
     assert send.await_count == 1
     poll = "/login/poll?challenge_id=" + body["challenge_id"]
     assert (await client.get(poll)).status == 202

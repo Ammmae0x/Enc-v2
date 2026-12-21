@@ -395,7 +395,8 @@ async def queue_action(action, data):
             raise web.HTTPBadRequest()
         async with queue_lock, batch_lock:
             jobs = _bot.queue
-            if data.get("revision") != _bot.queue_version:
+            rev = data.get("revision")
+            if type(rev) is not int or rev != _bot.queue_version:
                 raise web.HTTPConflict()
             protected = get_protected_qids(jobs, include_slot_zero=not _bot.paused)
             idle_keys = [k for k in list(jobs) if k not in protected]
@@ -463,7 +464,8 @@ async def queue_action(action, data):
         if action == "drain":
             if "maintenance" not in _bot.paused:
                 _bot.draining = True
-                _bot.drain_owner = int(conf.OWNER.split()[0])
+                owners = str(conf.OWNER or "").split()
+                _bot.drain_owner = int(owners[0]) if owners else 0
             return None
         if action == "resume":
             entime.stop_timer()
@@ -474,8 +476,10 @@ async def queue_action(action, data):
         jobs = _bot.queue
         key = next((k for k in jobs if identity(k) == data.get("id")), None)
         protected = get_protected_qids(jobs, include_slot_zero=not _bot.paused)
+        rev = data.get("revision")
         if (
-            data.get("revision") != _bot.queue_version
+            type(rev) is not int
+            or rev != _bot.queue_version
             or key is None
             or key in protected
         ):

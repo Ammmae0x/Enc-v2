@@ -1598,7 +1598,7 @@ class UploadPipelineManager:
             if ctx.rlsgrp:
                 mi_parts.append(f"<b>🏷 Source:</b> <code>[{html_escape(ctx.rlsgrp)}]</code>")
             if mi:
-                mi_parts.append(f'<b>📊 MediaInfo:</b> <a href="{html_escape(mi)}">View Report</a>')
+                mi_parts.append(f'<b>📊 MediaInfo:</b> <a href="{html_escape(mi, quote=True)}">View Report</a>')
             mi_html = "\n\n".join(mi_parts)
 
             if up:

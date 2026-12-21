@@ -341,6 +341,11 @@ async def qfilter_callback(client, query):
             parse_mode="html",
         )
         return
+    tok_owner = info.get("user_id")
+    if not facade.user_is_owner(user_id) and (tok_owner is None or int(tok_owner) != int(user_id)):
+        return await facade.safe_callback_answer(
+            query, "Only the owner or requester can run this filter action!", show_alert=True
+        )
 
     ok, html, cnt = await facade._execute_bulk_queue_action(
         act, info["expr"], actor_id=user_id

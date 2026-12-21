@@ -2157,6 +2157,13 @@ async def dup_force_callback(client, query):
             query, "You're not allowed to do this!", show_alert=True
         )
     tok = str(data or "")[len("dupf_") :].strip()
+    existing = facade._DUP_FORCE_TOKENS.get(tok)
+    if existing:
+        tok_sender = existing.get("sender_id")
+        if not facade.user_is_owner(user_id) and (tok_sender is None or int(tok_sender) != int(user_id)):
+            return await facade.safe_callback_answer(
+                query, "Only the owner or submitter can force-enqueue this file!", show_alert=True
+            )
     entry = facade._DUP_FORCE_TOKENS.pop(tok, None)
     if (
         not entry

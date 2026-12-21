@@ -408,7 +408,7 @@ async def test_history_export_csv_all_filtered_rows_and_formula_safety(client, m
 
     by_in = {int(r["input_bytes"]): r for r in rows}
     assert by_in[1_000_000]["name"] == "'=SUM(1,2)"
-    assert by_in[1_000_000]["saved_pct"] == "'-5.2"
+    assert by_in[1_000_000]["saved_pct"] == "-5.2"
     assert by_in[1_001_000]["name"] == "'+cmd|' /C calc'!A0"
     assert by_in[1_002_000]["name"] == "'-1+1"
     assert by_in[1_003_000]["name"] == "'@IMPORTXML()"

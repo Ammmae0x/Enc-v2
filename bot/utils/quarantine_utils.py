@@ -43,8 +43,17 @@ def validate(rows):
         )
         if not valid or key(qid) != token or not isinstance(row.get("held"), bool):
             raise ValueError("Invalid quarantine identity")
-        if record.get("job_entry") and not _restore_queue_entry(record["job_entry"]):
-            raise ValueError("Invalid quarantine snapshot")
+        if record.get("job_entry"):
+            restored_e = _restore_queue_entry(record["job_entry"])
+            if not restored_e:
+                raise ValueError("Invalid quarantine snapshot")
+            try:
+                is_url = bool(restored_e[2][4][0])
+                raw_u = str(restored_e[2][4][1] or "").strip() if is_url else ""
+            except (TypeError, IndexError):
+                raw_u = ""
+            if raw_u and not raw_u.lower().startswith(("http://", "https://", "magnet:")):
+                raise ValueError("Disallowed URL scheme in quarantine snapshot")
     return rows
 
 

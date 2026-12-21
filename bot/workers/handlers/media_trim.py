@@ -366,8 +366,8 @@ async def apply_crftest_callback(client, query):
 async def dismiss_crftest_callback(client, query):
     from . import media_tools as facade
     user_id, _, _, _ = facade.extract_callback_identity(query)
-    if not facade.user_is_allowed(user_id):
-        return await facade.safe_callback_answer(query, "You're not allowed to do this!", show_alert=True)
+    if not facade.user_is_owner(user_id):
+        return await facade.safe_callback_answer(query, "Owner only!", show_alert=True)
     await facade.safe_callback_answer(query)
     try:
         if hasattr(query, "message") and query.message is not None:
@@ -389,6 +389,12 @@ async def estimator_action_callback(client, query):
     if len(parts) != 3 or parts[0] != "crfe":
         return await facade.safe_callback_answer(query, "Invalid estimator action.", show_alert=True)
     _, tok, action = parts
+
+    existing = facade._ESTIMATOR_SESSIONS.get(tok)
+    if isinstance(existing, dict):
+        sess_owner = existing.get("user_id")
+        if not facade.user_is_owner(user_id) and (sess_owner is None or int(sess_owner) != int(user_id)):
+            return await facade.safe_callback_answer(query, "Only the owner or requester can use this button!", show_alert=True)
 
     if action == "skip":
         sess = facade._ESTIMATOR_SESSIONS.pop(tok, None)
@@ -416,7 +422,7 @@ async def estimator_action_callback(client, query):
     if not preset_name:
         return await facade.safe_callback_answer(query, "Unknown estimator action.", show_alert=True)
 
-    sess = facade._ESTIMATOR_SESSIONS.get(tok)
+    sess = facade._ESTIMATOR_SESSIONS.pop(tok, None)
     if not isinstance(sess, dict):
         return await facade.safe_callback_answer(
             query, "Estimator session expired. Run /crftest est again.", show_alert=True
@@ -449,7 +455,6 @@ async def estimator_action_callback(client, query):
             query, f"Could not enqueue with {preset_name}.", show_alert=True
         )
 
-    facade._ESTIMATOR_SESSIONS.pop(tok, None)
     await facade.safe_callback_answer(query, f"✅ Queued with {preset_name}", show_alert=False)
     target_msg = getattr(query, "message", None) or query
     if target_msg is not None:

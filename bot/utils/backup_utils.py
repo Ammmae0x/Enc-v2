@@ -714,6 +714,13 @@ def validate_backup_payload(
             restored_entry = _restore_queue_entry(item["entry"])
             if restored_entry is None:
                 return False, f"Malformed queue entry payload at index {idx}.", None
+            try:
+                is_url = bool(restored_entry[2][4][0])
+                raw_url = str(restored_entry[2][4][1] or "").strip() if is_url else ""
+            except (TypeError, IndexError):
+                raw_url = ""
+            if raw_url and not raw_url.lower().startswith(("http://", "https://", "magnet:")):
+                return False, f"Disallowed URL scheme in queue entry at index {idx}.", None
             inline_meta = item.get("meta") if isinstance(item.get("meta"), dict) else None
             eff_meta = copy.deepcopy(meta_by_qid.get(qid) or inline_meta or {}) or None
             norm_queue.append((qid, restored_entry, eff_meta))

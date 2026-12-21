@@ -234,6 +234,23 @@ def save_preset(
     cmd = sanitize_ffmpeg_template(command)
     if not cmd:
         raise ValueError("Preset command cannot be empty.")
+    if _has_unsafe_shell_syntax(cmd):
+        raise ValueError("Preset command contains forbidden shell syntax or operators.")
+    from bot.workers.encoders.encode import (
+        _cmd_tokens,
+        _find_ffmpeg_output_pos,
+        _find_ffmpeg_token_index,
+    )
+
+    tokens = _cmd_tokens(cmd)
+    ff_idx = _find_ffmpeg_token_index(tokens)
+    if ff_idx != 0:
+        raise ValueError("Preset command must invoke `ffmpeg` directly as the first token.")
+    if cmd.count("{}") < 2:
+        raise ValueError("Preset command must include `{}` input and output placeholders.")
+    unsafe_reason = _check_unsafe_ffmpeg_template_tokens(tokens, _find_ffmpeg_output_pos(tokens))
+    if unsafe_reason:
+        raise ValueError(unsafe_reason)
 
     with _presets_lock:
         custom, deleted_builtins = _read_raw_store(store_path)
@@ -644,6 +661,8 @@ _FORBIDDEN_TEMPLATE_FLAGS = frozenset(
         "-spre",
         "-fpre",
         "-attach",
+        "-dump_attachment",
+        "-stats_file",
     }
 )
 _FORBIDDEN_TEMPLATE_PREFIXES = (
@@ -653,15 +672,22 @@ _FORBIDDEN_TEMPLATE_PREFIXES = (
     "-dump_attachment:",
     "-vstats_file:",
     "-attach:",
+    "-stats_file:",
+)
+_FORBIDDEN_MUXERS = frozenset(
+    {"tee", "segment", "ssegment", "fifo", "hls", "dash", "image2", "image2pipe", "webm_dash_manifest"}
+)
+_FORBIDDEN_FILTER_KEY_RE = re.compile(
+    r"(?i)(?:^|[,;\s'\":])(?:a?movie|textfile|subtitles|ass|stats_file|csv|sendcmd|asendcmd|psfile|filename)\s*="
 )
 _DISALLOWED_PROTO_RE = re.compile(
-    r"(?i)(?:^[a-z][a-z0-9+.-]*://|^(?:concat|subfile|file|tcp|udp|http|https|rtmp|rtsp|ftp|sftp|smb|tls|data|pipe|cache|crypto|fd|mmst|mmsh|rtp|srt|gopher):)"
+    r"(?i)(?:[a-z][a-z0-9+.-]*://|(?:^|[\s=,'\":;])(?:concat|subfile|file|tcp|udp|http|https|rtmp|rtsp|ftp|sftp|smb|tls|data|pipe|cache|crypto|fd|mmst|mmsh|rtp|srt|gopher):)"
 )
 _SAFE_PROGRESS_TARGETS = frozenset({"pipe:1", "pipe:2", "-"})
 
 
 def _has_unsafe_shell_syntax(cmd_str: str) -> bool:
-    """Reject unquoted `<` redirection and unescaped `$(` or backticks outside single quotes."""
+    """Reject unquoted redirection/separators/newlines and unescaped `$(` or backticks outside single quotes."""
     text = str(cmd_str or "")
     quote: str | None = None
     escaped = False
@@ -669,6 +695,8 @@ def _has_unsafe_shell_syntax(cmd_str: str) -> bool:
     n = len(text)
     while i < n:
         ch = text[i]
+        if ch in ("\n", "\r"):
+            return True
         if quote == "'":
             if ch == "'":
                 quote = None
@@ -697,14 +725,14 @@ def _has_unsafe_shell_syntax(cmd_str: str) -> bool:
             quote = ch
             i += 1
             continue
-        if ch in ("<", "`") or text[i : i + 2] == "$(":
+        if ch in ("<", ">", ";", "|", "&", "`") or text[i : i + 2] == "$(":
             return True
         i += 1
     return quote is not None
 
 
 def _check_unsafe_ffmpeg_template_tokens(ff_tokens: list[str], output_pos: int) -> str | None:
-    """Block file-read/write flags, extra inputs, multiple outputs, and network protocols."""
+    """Block file-read/write flags, dangerous filters/muxers, stray placeholders, extra inputs, and protocols."""
     from bot.workers.encoders.encode_cmd import _FFMPEG_STANDALONE_FLAGS
 
     input_count = 0
@@ -716,6 +744,12 @@ def _check_unsafe_ffmpeg_template_tokens(ff_tokens: list[str], output_pos: int) 
         base_flag = low.split("=", 1)[0]
         if base_flag in _FORBIDDEN_TEMPLATE_FLAGS or base_flag.startswith(_FORBIDDEN_TEMPLATE_PREFIXES):
             return f"Forbidden FFmpeg flag in template: `{tok}`."
+        if base_flag in ("-vf", "-filter:v", "-af", "-filter:a", "-filter_complex", "-lavfi"):
+            fval = tok.split("=", 1)[1] if "=" in tok else (str(ff_tokens[i + 1]) if i + 1 < n else "")
+            if _FORBIDDEN_FILTER_KEY_RE.search(fval):
+                return f"Forbidden file-accessing filter option in `{tok}`."
+            if _DISALLOWED_PROTO_RE.search(fval):
+                return f"Forbidden protocol in filter argument `{tok}`."
         if base_flag == "-progress":
             val = tok.split("=", 1)[1] if "=" in tok else (str(ff_tokens[i + 1]) if i + 1 < n else "")
             if val.lower() not in _SAFE_PROGRESS_TARGETS:
@@ -724,8 +758,8 @@ def _check_unsafe_ffmpeg_template_tokens(ff_tokens: list[str], output_pos: int) 
             continue
         if base_flag == "-f":
             val = tok.split("=", 1)[1] if "=" in tok else (str(ff_tokens[i + 1]) if i + 1 < n else "")
-            if val.strip().lower() == "tee":
-                return "Forbidden FFmpeg muxer `tee` in template."
+            if val.strip().lower() in _FORBIDDEN_MUXERS:
+                return f"Forbidden FFmpeg muxer `{val}` in template."
             i += 1 if "=" in tok else 2
             continue
         if low == "-i":
@@ -737,6 +771,8 @@ def _check_unsafe_ffmpeg_template_tokens(ff_tokens: list[str], output_pos: int) 
                 return "Template `-i` must reference the `{}` input placeholder only."
             i += 2
             continue
+        if "{}" in tok and i != output_pos:
+            return f"Placeholder `{{}}` is only allowed after `-i` or as the output path (got `{tok}`)."
         if i < output_pos and not low.startswith("-metadata") and _DISALLOWED_PROTO_RE.search(tok.strip()):
             return f"Network or file protocol not allowed in template argument: `{tok}`."
         i += 1

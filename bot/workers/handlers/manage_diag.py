@@ -856,7 +856,7 @@ async def testcmd_cmd(event, args, client=None):
     """
     from . import manage as facade
 
-    if not facade.user_is_allowed(event.sender_id):
+    if not facade.user_is_owner(event.sender_id):
         return await facade.try_delete(event)
 
     from bot.utils.preset_utils import (

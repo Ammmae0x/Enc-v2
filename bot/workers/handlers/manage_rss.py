@@ -155,7 +155,10 @@ async def rss_get(event, args, client):
             parse_mode="html",
         )
         pre_event = imsg
-        html = await facade.get_html(data["link"])
+        from bot.utils.public_http import validate_public_http_url
+
+        feed_url = await facade.asyncio.to_thread(validate_public_http_url, data.get("link"))
+        html = await facade.get_html(feed_url)
         rss_d = await facade.sync_to_async(facade.feedparse, html)
         item_info = ""
         for item_num in range(count):

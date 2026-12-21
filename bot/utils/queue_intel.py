@@ -144,11 +144,17 @@ def daily_totals(records, daily=None, timestamp=None):
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     if isinstance(daily, dict) and daily.get("midnight") == midnight:
         return dict(daily)
-    today = [r for r in records if r.get("timestamp", 0) >= midnight]
+    today = [
+        r for r in records
+        if isinstance(r, dict)
+        and isinstance(r.get("timestamp"), (int, float))
+        and not isinstance(r.get("timestamp"), bool)
+        and r["timestamp"] >= midnight
+    ]
     return {
         "midnight": midnight,
-        "input_bytes": sum(r.get("input_bytes", 0) for r in today),
-        "output_bytes": sum(r.get("output_bytes", 0) for r in today),
+        "input_bytes": sum(r.get("input_bytes", 0) or 0 for r in today),
+        "output_bytes": sum(r.get("output_bytes", 0) or 0 for r in today),
     }
 
 

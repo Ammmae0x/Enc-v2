@@ -11,7 +11,7 @@ from bot.config import _bot
 from .callback_protocol import extract_callback_identity, safe_callback_answer
 from .history_utils import compute_speed_averages, estimate_job_seconds
 from .log_utils import logger
-from .msg_utils import user_is_allowed
+from .msg_utils import user_is_allowed, user_is_owner
 from .tg_gate import tg_gate
 from .time_utils import (
     _format_stdr,
@@ -977,6 +977,13 @@ async def handle_queue_manage_callback(client, query):
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
         return
 
+    def _can_manage_item(item_entry) -> bool:
+        if user_is_owner(user_id):
+            return True
+        if isinstance(item_entry, (list, tuple)) and len(item_entry) > 1 and isinstance(item_entry[1], (list, tuple)) and item_entry[1]:
+            return item_entry[1][0] == user_id
+        return False
+
     if raw.startswith("qm_sel_"):
         manage_set.add((chat_id, msg_id))
         parts = raw.split("_")
@@ -991,6 +998,8 @@ async def handle_queue_manage_callback(client, query):
             await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
             await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
             return
+        if not _can_manage_item(snap[idx][1]):
+            return await safe_callback_answer(query, "Only the owner or submitter can manage this job.", show_alert=True)
         html, btns = render_queue_item_actions(register_qm_key(key), page, items=snap)
         await safe_callback_answer(query, f"Job #{idx}")
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
@@ -1009,6 +1018,8 @@ async def handle_queue_manage_callback(client, query):
             await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
             await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
             return
+        if not _can_manage_item(snap[idx][1]):
+            return await safe_callback_answer(query, "Only the owner or submitter can manage this job.", show_alert=True)
         html, btns = render_queue_item_presets(register_qm_key(key), page, items=snap)
         await safe_callback_answer(query, "Select preset")
         await edit_message(query, html, buttons=btns, force=True, min_interval=0.0, parse_mode="html", disable_preview=True)
@@ -1024,11 +1035,23 @@ async def handle_queue_manage_callback(client, query):
         tok = parts[2]
         page = int(parts[3]) if parts[3].isdigit() else 1
         chosen = parts[4]
+        if chosen != "-":
+            from bot.utils.preset_utils import load_presets
+
+            avail_presets = await asyncio.to_thread(load_presets)
+            chosen_low = chosen.strip().lower()
+            if chosen_low not in avail_presets:
+                return await safe_callback_answer(query, f"Unknown preset '{chosen}'.", show_alert=True)
+            chosen = chosen_low
         target_tok = None
+        denied = False
         async with report_cancelled_queue_save(persistence_alert), queue_lock:
             items = list(_bot.queue.items())
             idx, key = resolve_qm_token(tok, items, active_id=getattr(einfo, "queue_id", None))
             if idx is None or key is None:
+                snap = items
+            elif not _can_manage_item(items[idx][1]):
+                denied = True
                 snap = items
             else:
                 before = QueueSnapshot()
@@ -1055,6 +1078,8 @@ async def handle_queue_manage_callback(client, query):
                 saved = await before.persist(save2db)
                 target_tok = register_qm_key(key)
                 snap = list(_bot.queue.items())
+        if denied:
+            return await safe_callback_answer(query, "Only the owner or submitter can modify this job.", show_alert=True)
         if target_tok is None:
             html, btns = render_queue_manager_page(page, items=snap)
             await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
@@ -1075,6 +1100,7 @@ async def handle_queue_manage_callback(client, query):
         old_next_key = None
         moved = False
         stale = False
+        denied = False
         moved_idx = None
         async with report_cancelled_queue_save(persistence_alert), queue_lock:
             items = list(_bot.queue.items())
@@ -1082,6 +1108,9 @@ async def handle_queue_manage_callback(client, query):
             idx, key = resolve_qm_token(tok, items, active_id=active_id)
             if idx is None or key is None:
                 stale = True
+                snap = items
+            elif not _can_manage_item(items[idx][1]):
+                denied = True
                 snap = items
             else:
                 dst, old_next_key = get_first_pending_slot(items, include_slot_zero=True)
@@ -1096,6 +1125,8 @@ async def handle_queue_manage_callback(client, query):
                     moved = True
                     moved_idx = idx
                 snap = list(_bot.queue.items())
+        if denied:
+            return await safe_callback_answer(query, "Only the owner or submitter can move this job.", show_alert=True)
         if stale:
             html, btns = render_queue_manager_page(1, items=snap)
             await safe_callback_answer(query, "Job already started or removed.", show_alert=True)
@@ -1122,24 +1153,30 @@ async def handle_queue_manage_callback(client, query):
         page = int(parts[3]) if parts[3].isdigit() else 1
         removed_key = None
         removed_idx = None
+        denied = False
         async with report_cancelled_queue_save(persistence_alert), queue_lock, batch_lock:
             items = list(_bot.queue.items())
             active_id = getattr(einfo, "queue_id", None)
             idx, key = resolve_qm_token(tok, items, active_id=active_id)
             if idx is not None and key is not None:
-                from bot.workers.handlers.queue import _remove_job_metadata, remove_active_queue_uid
+                if not _can_manage_item(items[idx][1]):
+                    denied = True
+                else:
+                    from bot.workers.handlers.queue import _remove_job_metadata, remove_active_queue_uid
 
-                removed_key = key
-                removed_idx = idx
-                before = QueueSnapshot(deleting=True)
-                _bot.queue.pop(key)
-                _remove_job_metadata([key])
-                await clean_batch(key=key)
-                saved = await before.persist(save2db_queue_and_batches)
-                if saved:
-                    remove_active_queue_uid(key)
-                    bump_queue_version()
+                    removed_key = key
+                    removed_idx = idx
+                    before = QueueSnapshot(deleting=True)
+                    _bot.queue.pop(key)
+                    _remove_job_metadata([key])
+                    await clean_batch(key=key)
+                    saved = await before.persist(save2db_queue_and_batches)
+                    if saved:
+                        remove_active_queue_uid(key)
+                        bump_queue_version()
             snap = list(_bot.queue.items())
+        if denied:
+            return await safe_callback_answer(query, "Only the owner or submitter can remove this job.", show_alert=True)
         if removed_key is not None:
             if not saved:
                 return await persistence_alert()

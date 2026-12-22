@@ -1,8 +1,10 @@
 from bot.utils.file_io import file_io
+import errno
 import hashlib
 import json
 import shutil
 import stat
+import tempfile
 import uuid
 from collections import OrderedDict
 
@@ -214,6 +216,38 @@ class PrefetchManager:
                 return _cache_target_qid, _cache_task, _cache_stage_path
         return qid, None, None
 
+    @staticmethod
+    def _copy_ready_across_devices(source: str, target: str, source_stat) -> None:
+        """Copy to an isolated target-side file, then publish it atomically."""
+        target_dir = os.path.dirname(os.path.abspath(target)) or "."
+        fd, staged = tempfile.mkstemp(
+            dir=target_dir, prefix=".prefetch-promote-", suffix=".part"
+        )
+        os.close(fd)
+
+        def identity(entry):
+            return (entry.st_dev, entry.st_ino, entry.st_size, entry.st_mtime_ns)
+
+        try:
+            shutil.copy2(source, staged)
+            after = os.stat(source)
+            if identity(after) != identity(source_stat) or os.stat(staged).st_size != source_stat.st_size:
+                raise OSError(errno.EIO, "Cached prefetch changed during promotion")
+            os.replace(staged, target)
+        finally:
+            try:
+                os.unlink(staged)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                LOGS.warning(f"[PrefetchManager] Could not clean promotion staging file: {exc}")
+        # The target is already complete. Failure cleaning the original
+        # cache must not turn a verified promotion into a failed download.
+        try:
+            os.unlink(source)
+        except OSError as exc:
+            LOGS.warning(f"[PrefetchManager] Could not clean promoted cache file: {exc}")
+
     def claim_ready(self, qid, target_dl: str) -> str | None:
         """Atomically move a completed `.ready` prefetch into `target_dl` when job starts."""
         self.prune_missing()
@@ -225,15 +259,30 @@ class PrefetchManager:
         if not info:
             return None
         rp = info.get("ready_path")
-        if not rp or not os.path.isfile(rp):
+        try:
+            source_stat = os.stat(rp) if rp else None
+        except FileNotFoundError:
+            return None
+        except OSError:
+            self.ready.setdefault(qid, info)
+            raise
+        if (
+            source_stat is None or not stat.S_ISREG(source_stat.st_mode)
+            or source_stat.st_size <= 0 or source_stat.st_size != info.get("size_bytes")
+        ):
+            LOGS.warning(f"[PrefetchManager] Cached file no longer matches its completed size for qid={qid}")
             return None
         try:
             os.makedirs(os.path.dirname(os.path.abspath(target_dl)) or ".", exist_ok=True)
             if os.path.abspath(rp) != os.path.abspath(target_dl):
                 try:
                     os.replace(rp, target_dl)
-                except OSError:
-                    shutil.move(rp, target_dl)
+                except OSError as exc:
+                    # A rejected rename is not a license to overwrite the
+                    # destination by copying. Only EXDEV needs a real copy.
+                    if exc.errno != errno.EXDEV:
+                        raise
+                    self._copy_ready_across_devices(rp, target_dl, source_stat)
         except OSError:
             # Leave a still-complete cached file available for a retry. Do
             # not overwrite a newer entry registered while the move ran.

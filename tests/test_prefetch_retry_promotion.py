@@ -17,9 +17,11 @@ def test_prefetch_can_retry_claim_after_a_temporary_move_failure(monkeypatch, tm
 
     with monkeypatch.context() as failed:
         failed.setattr(dl_helpers.os, "replace", Mock(side_effect=OSError("move unavailable")))
-        failed.setattr(dl_helpers.shutil, "move", Mock(side_effect=OSError("fallback unavailable")))
-        with pytest.raises(OSError, match="fallback unavailable"):
+        fallback = Mock(side_effect=OSError("fallback unavailable"))
+        failed.setattr(dl_helpers.shutil, "copy2", fallback)
+        with pytest.raises(OSError, match="move unavailable"):
             manager.claim_ready(task, str(output))
+        fallback.assert_not_called()
 
     assert manager.has_ready(task)
     assert ready.read_bytes() == b"complete file"

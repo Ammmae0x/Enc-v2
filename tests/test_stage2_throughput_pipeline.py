@@ -46,8 +46,9 @@ async def test_p2_prefetch_manager_disk_budget_ready_staging_and_reorder_surviva
         for idx in (1, 2, 3):
             rp = pm.ready_path(f"downloads/ep{idx}.mkv", (1, idx))
             Path(rp).parent.mkdir(parents=True, exist_ok=True)
-            Path(rp).write_bytes(f"ep{idx}_payload".encode())
-            pm.register_ready((1, idx), rp, f"downloads/ep{idx}.mkv", 12)
+            payload = f"ep{idx}_payload".encode()
+            Path(rp).write_bytes(payload)
+            pm.register_ready((1, idx), rp, f"downloads/ep{idx}.mkv", len(payload))
 
         # Oldest (1, 1) evicted; (1, 2) and (1, 3) retained
         assert not pm.has_ready((1, 1))

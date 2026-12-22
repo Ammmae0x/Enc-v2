@@ -150,7 +150,7 @@ def choose(items, state, *, claim=False):
 
 
 def daily_totals(records, daily=None, timestamp=None):
-    from bot.utils.history_utils import _coerce_nonneg_int
+    from bot.utils.history_utils import _coerce_nonneg_int, parse_history_timestamp
 
     tz = get_display_tz()
     now = (
@@ -162,7 +162,9 @@ def daily_totals(records, daily=None, timestamp=None):
     end = now.timestamp()
     today = [
         r for r in records
-        if isinstance(r, dict) and midnight <= _positive(r.get("timestamp")) <= end
+        if isinstance(r, dict)
+        and (stamp := parse_history_timestamp(r.get("timestamp"), tz=tz)) is not None
+        and midnight <= stamp <= end
     ]
     return {
         "midnight": midnight,

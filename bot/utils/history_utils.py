@@ -71,18 +71,34 @@ def _normalize_day_key(raw: Any) -> str | None:
     return text
 
 
-def day_key_for_timestamp(ts: float | None = None) -> str | None:
-    """Convert a UNIX timestamp to a YYYY-MM-DD key in the configured display timezone."""
-    if ts is None or isinstance(ts, bool):
+def parse_history_timestamp(raw: Any, *, tz=None) -> float | None:
+    """Accept epoch seconds or legacy ISO dates without rewriting history rows.
+
+    An ISO timestamp with an offset is absolute. A legacy naive ISO string
+    is interpreted in the project's configured display timezone.
+    """
+    if raw is None or isinstance(raw, bool):
+        return None
+    value = _parse_finite_float(raw)
+    if value is None and isinstance(raw, str):
+        try:
+            dt = datetime.fromisoformat(raw.strip())
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=tz if tz is not None else get_display_tz())
+            value = dt.timestamp()
+        except (OSError, OverflowError, ValueError):
+            return None
+    return value if value is not None and math.isfinite(value) and value > 0 else None
+
+
+def day_key_for_timestamp(ts: Any = None) -> str | None:
+    """Convert a valid history timestamp to a date in the configured display timezone."""
+    tz = get_display_tz()
+    val = parse_history_timestamp(ts, tz=tz)
+    if val is None:
         return None
     try:
-        val = float(ts)
-    except (ValueError, TypeError, OverflowError):
-        return None
-    if not math.isfinite(val) or val <= 0.0:
-        return None
-    try:
-        return datetime.fromtimestamp(val, tz=get_display_tz()).date().isoformat()
+        return datetime.fromtimestamp(val, tz=tz).date().isoformat()
     except (OSError, OverflowError, ValueError):
         return None
 
@@ -146,8 +162,8 @@ def _backfill_daily_history(
     utc_floor = datetime.combine(oldest, datetime.min.time(), tzinfo=UTC).timestamp() - 86400
     cutoff = oldest.isoformat()
     for rec in records:
-        stamp = _coerce_nonneg_float(rec.get("timestamp"))
-        if not stamp or stamp > end or stamp < utc_floor:
+        stamp = parse_history_timestamp(rec.get("timestamp"), tz=tz)
+        if stamp is None or stamp > end or stamp < utc_floor:
             continue
         try:
             key = datetime.fromtimestamp(stamp, tz=tz).date().isoformat()
@@ -440,7 +456,7 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
                 r_out = _coerce_nonneg_int(rec.get("output_bytes"))
                 r_pct = ((r_in - r_out) / r_in) * 100.0 if r_in > 0 else 0.0
                 r_saved = max(0, r_in - r_out)
-                r_ts = _coerce_nonneg_float(rec.get("timestamp"))
+                r_ts = parse_history_timestamp(rec.get("timestamp")) or 0.0
                 r_name = str(rec.get("name") or "output")[:120]
                 if r_in > 0:
                     if not lr["best_savings_pct"] or r_pct > float(lr["best_savings_pct"].get("value", -9999.0)):
@@ -888,10 +904,11 @@ def compute_history_analytics(
     ref_now = time.time() if now_ts is None else float(now_ts)
 
     filtered: list[dict[str, Any]] = []
+    tz = get_display_tz() if cutoff_delta is not None else None
     for rec in records:
         if cutoff_delta is not None:
-            ts = _coerce_nonneg_float(rec.get("timestamp"))
-            if ts <= 0 or not ref_now - cutoff_delta <= ts <= ref_now:
+            ts = parse_history_timestamp(rec.get("timestamp"), tz=tz)
+            if ts is None or not ref_now - cutoff_delta <= ts <= ref_now:
                 continue
         filtered.append(rec)
 
@@ -1021,16 +1038,13 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
 
 
 def _fmt_record_date(ts: Any) -> str:
+    tz = get_display_tz()
+    value = parse_history_timestamp(ts, tz=tz)
+    if value is None:
+        return "-"
     try:
-        t = float(ts or 0.0)
-        if t <= 0.0:
-            return "-"
-        from datetime import datetime
-
-        from bot.utils.time_utils import get_display_tz
-
-        return datetime.fromtimestamp(t, tz=get_display_tz()).strftime("%Y-%m-%d")
-    except Exception:
+        return datetime.fromtimestamp(value, tz=tz).strftime("%Y-%m-%d")
+    except (OSError, OverflowError, ValueError):
         return "-"
 
 

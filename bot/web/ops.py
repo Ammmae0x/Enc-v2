@@ -185,7 +185,11 @@ def _filter_sort_history(records: list[dict[str, Any]], query) -> list[dict[str,
 
         matches.sort(key=_ssim_key, reverse=True)
     else:
-        matches.sort(key=lambda r: _finite_float(r.get("timestamp")) or 0.0, reverse=True)
+        tz = get_display_tz()
+        matches.sort(
+            key=lambda r: history_utils.parse_history_timestamp(r.get("timestamp"), tz=tz) or 0.0,
+            reverse=True,
+        )
     return matches
 
 
@@ -315,8 +319,8 @@ def daily_series(
     for rec in records:
         if not isinstance(rec, dict):
             continue
-        ts = _finite_float(rec.get("timestamp"))
-        if not ts or ts <= 0 or ts > end or ts < utc_floor:
+        ts = history_utils.parse_history_timestamp(rec.get("timestamp"), tz=tz)
+        if ts is None or ts > end or ts < utc_floor:
             continue
         try:
             d_str = datetime.fromtimestamp(ts, tz=tz).date().isoformat()
@@ -366,8 +370,8 @@ def daily_series(
 
     if isinstance(daily_meta, dict):
         if "midnight" in daily_meta:
-            mid = _finite_float(daily_meta.get("midnight"))
-            if mid and mid > 0:
+            mid = history_utils.parse_history_timestamp(daily_meta.get("midnight"), tz=tz)
+            if mid is not None:
                 try:
                     d_key = datetime.fromtimestamp(mid, tz=tz).date().isoformat()
                     _merge_day(d_key, daily_meta)

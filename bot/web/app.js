@@ -1494,7 +1494,6 @@
    pSel.add(new Option("Default active preset", ""));
    for (const p of presets) pSel.add(new Option(p, p));
    pSel.value = S.qDraft.preset;
-   uIn.addEventListener("input", () => { S.qDraft.url = uIn.value; });
    rIn.addEventListener("input", () => { S.qDraft.rename = rIn.value; });
    pSel.addEventListener("change", () => { S.qDraft.preset = pSel.value; });
    const f1 = el("div", "field"); f1.append(el("label", "", "Direct Media URL (http/https)"), uIn);
@@ -1511,20 +1510,60 @@
     input.value = S.qDraft[key] || "";
     input.oninput = () => { S.qDraft[key] = input.value; };
    }
-   uIn.addEventListener("input", () => probe.replaceChildren());
    gr.append(f2, f3, field("Resolution ladder", ladder), field("Target size", target), field("Download method", extractor));
    const fa = el("div", "toolbar");
-   const probeBtn = btn("Probe First", async () => {
-     if (S.qAddBusy) return;
-     const url = uIn.value.trim();
-     const { inspection: r } = await req("/api/queue/probe_url", { url });
-     if (uIn.value.trim() !== url) return;
-     const v = r.video, rec = r.recommendation;
-     probe.replaceChildren(el("strong", "", [v.resolution, v.codec, v.hdr_label, fmtDur(r.duration)].join(" · ")),
-      el("div", "", "Audio · " + (r.audio.map(a => [a.language, a.codec, a.channels + "ch"].join(" ")).join(", ") || "None")),
-      el("div", "", "Subtitles · " + (r.subtitles.map(s => s.language + " " + s.codec).join(", ") || "None") + " · " + r.chapters.count + " chapters"),
-      el("div", "kpi-meta", "Recommended · " + rec.preset + " · " + rec.reason));
-    }, "btn");
+   // Queue can refresh when returning to the tab, even with Add Job open.
+   // Keep the metadata request/result on its draft rather than on a detached form.
+   const paintProbe = (panel, button) => {
+    if (!panel || !button) return;
+    const state = S.qDraft.probe;
+    const r = state?.inspection;
+    const pending = Boolean(state && !r);
+    button.disabled = Boolean(S.qAddBusy || pending);
+    button.textContent = pending ? "Probing…" : "Probe First";
+    panel.replaceChildren();
+    if (pending) panel.append(el("div", "kpi-meta", "Inspecting media…"));
+    if (!r) return;
+    const v = r.video, rec = r.recommendation;
+    panel.append(el("strong", "", [v.resolution, v.codec, v.hdr_label, fmtDur(r.duration)].join(" · ")),
+     el("div", "", "Audio · " + (r.audio.map(a => [a.language, a.codec, a.channels + "ch"].join(" ")).join(", ") || "None")),
+     el("div", "", "Subtitles · " + (r.subtitles.map(s => s.language + " " + s.codec).join(", ") || "None") + " · " + r.chapters.count + " chapters"),
+     el("div", "kpi-meta", "Recommended · " + rec.preset + " · " + rec.reason));
+   };
+   const updateMountedProbe = () => {
+    if (S.view === "queue" && S.qAddOpen) {
+     paintProbe(root.querySelector(".probe-result"), root.querySelector('[data-role="q-probe"]'));
+    }
+   };
+   probe.setAttribute("aria-live", "polite");
+   const probeBtn = el("button", "btn", "Probe First");
+   probeBtn.type = "button";
+   probeBtn.addEventListener("click", async () => {
+    const draft = S.qDraft, url = draft.url.trim();
+    if (S.qAddBusy || (draft.probe && !draft.probe.inspection)) return;
+    if (!url) { toast("Enter an HTTP/HTTPS URL first.", "err"); return; }
+    const state = { url, inspection: null };
+    draft.probe = state;
+    updateMountedProbe();
+    try {
+     const { inspection } = await req("/api/queue/probe_url", { url });
+     if (draft !== S.qDraft || draft.probe !== state) return;
+     if (!inspection) throw new Error("No media inspection returned.");
+     state.inspection = inspection;
+    } catch (e) {
+     if (draft !== S.qDraft || draft.probe !== state) return;
+     draft.probe = null;
+     toast(e.message || "Media inspection failed.", "err");
+    } finally {
+     if (draft === S.qDraft) updateMountedProbe();
+    }
+   });
+   probeBtn.dataset.role = "q-probe";
+   uIn.addEventListener("input", () => {
+    S.qDraft.url = uIn.value;
+    if (S.qDraft.probe?.url !== S.qDraft.url.trim()) S.qDraft.probe = null;
+    paintProbe(probe, probeBtn);
+   });
    const submitBtn = btn(S.qAddBusy ? "Queuing…" : "Enqueue URL", async () => {
      if (S.qAddBusy) return;
      const url = uIn.value.trim();
@@ -1554,9 +1593,10 @@
     S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(d); schedulePoll();
    }, "btn ghost");
    fa.append(probeBtn, submitBtn, cancelBtn);
-   for (const control of [uIn, rIn, pSel, ladder, target, extractor, probeBtn, submitBtn, cancelBtn]) {
+   for (const control of [uIn, rIn, pSel, ladder, target, extractor, submitBtn, cancelBtn]) {
     control.disabled = Boolean(S.qAddBusy);
    }
+   paintProbe(probe, probeBtn);
    fc.append(f1, gr, fa, probe);
    nodes.push(fc);
   }

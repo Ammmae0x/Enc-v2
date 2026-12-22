@@ -6,7 +6,7 @@ const app = fs.readFileSync(process.argv[2],"utf8");
 let clock=100, stream, deferOverview=false, pending, nextTimer, deferOps=false, pendingOps;
 let opsDraws=0;
 const requests=[], chrome=[], rendered=[];
-const els={"sb-live":{},"overview-uptime":{},"ops-uptime":{}};
+const els={"sb-live":{},"overview-uptime":{},"ops-uptime":{},"view-root":{querySelector:()=>null}};
 class EventSource {
  constructor(){this.events={};stream=this;}
  addEventListener(name,fn){this.events[name]=fn;}
@@ -20,7 +20,8 @@ const env=vm.createContext({
  clearTimeout:()=>{},setTimeout:fn=>{nextTimer=fn;return 1;}, endpoint:()=>"/api/"+state.view,
  updateChrome:data=>chrome.push(data?.status),
  renderOverview:data=>rendered.push(data.status), updateLive:data=>rendered.push(data.status),
- RENDERERS:{queue:()=>{},overview:data=>rendered.push(data.status)},
+ RENDERERS:{queue:()=>{},overview:data=>rendered.push(data.status),
+  ops:data=>{if(Array.isArray(data.logs))state.liveLogs=data.logs.slice(-250);rendered.push("ops");}},
  req:path=>{requests.push(path);if(path==="/api/overview"&&deferOverview)return new Promise(resolve=>{pending=resolve;});if(path==="/api/ops"){if(deferOps)return new Promise(resolve=>{pendingOps=resolve;});return Promise.resolve({logs:[{seq:3},{seq:4}],uptime_seconds:777});}return Promise.resolve({status:"rest"});},
  toast:()=>{},
 });
@@ -103,5 +104,17 @@ vm.runInContext(app.slice(app.indexOf(" function closeSSE()"),app.indexOf(' wind
  pendingOps({logs:[{seq:999}]});await nav;
  assert.equal(opsDraws,oldDraws,"stale Ops callback must not touch a different view");
  assert.deepEqual(Array.from(state.liveLogs,r=>r.seq),[3,4,5,6]);
+
+ // The same race can occur while manually refreshing the entire Ops view.
+ // A late snapshot must not discard events the already-open stream sent.
+ state.view="ops"; stream.fire("overview",{status:"ops-reconnected"});
+ const wholeView=env.refresh();
+ stream.fire("logs",{reset:false,entries:[{seq:7}]});
+ pendingOps({logs:[{seq:3},{seq:4},{seq:5},{seq:6}],uptime_seconds:10});await wholeView;
+ assert.equal(rendered.at(-1),"ops","the full page still renders its other data");
+ assert.deepEqual(Array.from(state.liveLogs,r=>r.seq),[3,4,5,6,7],"full Ops refresh must retain newer SSE events");
+ // Without a newer event the REST snapshot is authoritative (e.g. ring reset).
+ const manual=env.refresh();pendingOps({logs:[{seq:8}],uptime_seconds:11});await manual;
+ assert.deepEqual(Array.from(state.liveLogs,r=>r.seq),[8],"normal refresh still accepts the current log ring");
 
 })().catch(err=>{console.error(err);process.exitCode=1;});

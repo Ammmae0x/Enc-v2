@@ -371,8 +371,22 @@
   if (mb) mb.setAttribute("aria-current", String(!m.p));
  };
  const go = (id) => {
-  if (S.view === "live" && id !== "live") teardownLive();
-  S.view = id;
+  if (S.view !== id) {
+   S.viewScroll ??= new Map();
+   // Do not replace a previously remembered position with the temporary
+   // loading/error view when a slow navigation is abandoned.
+   if (S.pendingViewScroll?.view !== S.view) S.viewScroll.set(S.view, window.scrollY);
+   if (S.view === "live") teardownLive();
+   S.view = id;
+   S.pendingViewScroll = { view: id, top: S.viewScroll.get(id) ?? 0 };
+   // A new tab title must not leave the old tab's mutation controls clickable.
+   const loading = el("section", "card empty-state",
+    "Loading " + (VIEWS.find(v => v.id === id)?.label || id) + "…");
+   loading.setAttribute("role", "status");
+   $("view-actions").replaceChildren();
+   $("view-root").replaceChildren(loading);
+   window.scrollTo({ left: 0, top: 0, behavior: "instant" });
+  }
   $("more-sheet").hidden = true;
   syncNav();
   refresh();
@@ -2491,8 +2505,8 @@
     try {
      const ov = JSON.parse(ev.data);
      S.sseLive = true;
-     if (S.view === "overview") renderOverview(ov);
-     else if (S.view === "live") updateLive(ov);
+     if (S.view === "overview") { renderOverview(ov); restoreNavigationScroll(S.view); }
+     else if (S.view === "live") { updateLive(ov); restoreNavigationScroll(S.view); }
      else updateChrome(ov);
      updateStreamUptime(ov.uptime_seconds);
      S.sseOverviewAt = performance.now();
@@ -2595,6 +2609,22 @@
    slot.replaceChildren(error);
   }
  }
+ function restoreNavigationScroll(view) {
+  const pending = S.pendingViewScroll;
+  if (!pending || pending.view !== view || S.view !== view) return;
+  S.pendingViewScroll = null;
+  if (Math.abs(window.scrollY - pending.top) > 0.5) {
+   window.scrollTo({ left: 0, top: pending.top, behavior: "instant" });
+  }
+ }
+ function renderNavigationError(view) {
+  if (S.pendingViewScroll?.view !== view || S.view !== view) return;
+  const card = el("section", "card");
+  card.setAttribute("role", "alert");
+  card.append(el("p", "kpi-meta", "Could not load " + (VIEWS.find(v => v.id === view)?.label || view) + "."),
+   btn("Retry", refresh, "btn sm primary"));
+  $("view-root").replaceChildren(card);
+ }
  async function refresh() {
   clearTimeout(S.timer); S.timer = null;
   if (S.refreshCtrl) { try { S.refreshCtrl.abort(); } catch (_) {} }
@@ -2620,7 +2650,10 @@
    const secondary = view === "history" || view === "ops";
    if (secondary) data.secondaryPending = true;
    const newerStream = S.sseOverviewVersion !== streamVersion;
-   if (!primaryOverview || !newerStream) (RENDERERS[view] || renderOverview)(data);
+   if (!primaryOverview || !newerStream) {
+    (RENDERERS[view] || renderOverview)(data);
+    restoreNavigationScroll(view);
+   }
    S.backoffMs = S.pollMs || 5000;
    // Keep the foreground poll cadence even if a secondary request is slow.
    schedulePoll(); scheduled = true;
@@ -2631,7 +2664,11 @@
   } catch (e) {
    if (S.seq !== id || ctrl.signal.aborted || (e && e.name === "AbortError")) return;
    ctrl.abort();
-   if (e.message !== "Session expired") { updateChrome(null, true); toast(e.message || "Network error", "err"); }
+   if (e.message !== "Session expired") {
+    updateChrome(null, true);
+    toast(e.message || "Network error", "err");
+    renderNavigationError(view);
+   }
    S.backoffMs = Math.min(Math.max(S.backoffMs * 2, 5000), 60000);
   } finally {
    if (S.refreshCtrl === ctrl) S.refreshCtrl = null;

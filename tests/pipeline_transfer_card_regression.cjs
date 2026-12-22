@@ -15,6 +15,7 @@ const vars = {
 };
 vm.createContext(vars);
 vm.runInContext(app.slice(app.indexOf(" const fmtBytes"), app.indexOf(" const fmtDur")) +
+ app.slice(app.indexOf(" function nsfwScanLabel("),app.indexOf(" function liveCard(")) +
  app.slice(app.indexOf(" function renderTodayOutput("), app.indexOf(" function queueViewport(")) +
  "\nthis.draw = renderPipelineStage; this.today = renderTodayOutput;",vars);
 const known = walk(vars.draw("download", "01", "Download", {
@@ -97,3 +98,9 @@ assert.ok(waitingActive.some(e=>e.text==="Active"),"unknown active progress must
 assert.ok(waitingActive.some(e=>e.className==="stage-file"&&e.text==="Current.mkv"));
 assert.ok(waitingActive.some(e=>e.tag==="progress"&&e.value===undefined&&e.attributes["aria-label"]==="download progress unknown"));
 assert.ok(!waitingActive.some(e=>e.tag==="svg"&&e.value===null));
+
+const unavailableScan = walk(vars.draw("encode", "02", "Encode", {progress:25,nsfw_scan:{status:"unavailable",reason:"runtime"}}));
+assert.ok(unavailableScan.some(e=>e.text==="NSFW scan unavailable · model runtime"));
+const cleanScan = walk(vars.activeCard({stage:"encode",progress_pct:25,nsfw_scan:{status:"no_flag",samples:8}}));
+assert.ok(cleanScan.some(e=>e.text==="NSFW scan: no flag · 8 frames"));
+assert.ok(!cleanScan.some(e=>/safe/i.test(e.text??"")));

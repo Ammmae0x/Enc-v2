@@ -409,13 +409,27 @@ async def probe_runtime(mode, idle):
             _MEDIA_SLOT.release()
 
 
-async def visual_score(src, profile, mode):
-    """Return an affirmative NSFW score only; None also covers skipped/unknown."""
+async def visual_score(src, profile, mode, *, outcome=None):
+    """Return an affirmative score; optionally capture this attempt's bounded status."""
     global _active_scan
+
+    def record(status, reason=None, samples=None):
+        if outcome is not None:
+            outcome.clear()
+            outcome.update(status=status, mode=mode)
+            if reason:
+                outcome["reason"] = reason
+            if samples is not None:
+                outcome["samples"] = samples
+
+    # A caller timeout or unexpected error should never look like a negative scan.
+    record("unavailable", "incomplete")
     if mode not in ("balanced", "thorough") or sys.platform != "linux":
+        record("skipped", "unsupported")
         return None
     if _SLOT.locked():
         LOG.info("Visual NSFW scan skipped: another scan is active")
+        record("skipped", "busy")
         return None
     if time.monotonic() < _failed_until.get(mode, 0.0):
         if mode == "thorough" and time.monotonic() >= _failed_until.get("balanced", 0.0):
@@ -423,32 +437,40 @@ async def visual_score(src, profile, mode):
             mode = "balanced"
         else:
             LOG.info("Visual NSFW %s scan skipped: retry cooldown", mode)
+            record("skipped", "cooldown")
             return None
     try:
         if not importlib.util.find_spec("onnxruntime"):
             LOG.warning("Visual NSFW scan skipped: ONNX runtime is unavailable")
+            record("unavailable", "runtime")
             return None
         if not isinstance(src, (str, os.PathLike)) or not await asyncio.to_thread(os.path.isfile, src):
             LOG.info("Visual NSFW scan skipped: local source unavailable")
+            record("skipped", "source")
             return None
         stamps, cap = _plan(profile, mode)
     except (OSError, ImportError, TypeError, ValueError, OverflowError):
         LOG.info("Visual NSFW scan skipped: source profile or runtime unavailable")
+        record("unavailable", "source")
         return None
     if not stamps or _SLOT.locked():
         LOG.info("Visual NSFW scan skipped: invalid frame plan or another scan active")
+        record("skipped", "busy" if _SLOT.locked() else "source")
         return None
     async with _SLOT:
         if not _headroom(cap + 128):
             LOG.info("Visual NSFW scan skipped: insufficient container memory headroom")
+            record("skipped", "memory")
             return None
         if not await _acquire_media_slot():
             LOG.info("Visual NSFW scan skipped: media sampler remained busy")
+            record("skipped", "busy")
             return None
         try:
             # RAM may have changed while waiting for another media operation.
             if not _headroom(cap + 128):
                 LOG.info("Visual NSFW scan skipped: insufficient container memory headroom")
+                record("skipped", "memory")
                 return None
             started = time.monotonic()
             _active_scan = (mode, len(stamps))
@@ -507,6 +529,7 @@ async def visual_score(src, profile, mode):
                         if fallback and fallback_cap == cap:
                             LOG.info("Visual NSFW thorough incomplete; attempting bounded balanced fallback")
                             _active_scan = ("balanced", len(fallback))
+                            mode = "balanced"
                             try:
                                 async with asyncio.timeout(remaining):
                                     scores, fallback_failure = await attempt("balanced", fallback, cap)
@@ -514,22 +537,33 @@ async def visual_score(src, profile, mode):
                                 scores, fallback_failure = None, None
                             if scores is None:
                                 cooldown("balanced", fallback_failure)
+                                failure = fallback_failure
             finally:
                 _active_scan = None
             if scores is None:
                 LOG.info("Visual NSFW scan did not complete; using metadata during brief retry cooldown")
+                reason = "incomplete"
+                if failure is not None:
+                    if failure.allocation_failure:
+                        reason = "allocation"
+                    elif failure.reason == "runtime_setup":
+                        reason = "runtime"
+                record("unavailable", reason)
                 return None
             if not isinstance(scores, list) or not scores:
                 # An unreadable/too-short video cannot suppress scans for other files.
                 LOG.info("Visual NSFW scan had no usable frames; using metadata")
+                record("unavailable", "no_frames")
                 return None
             if not _valid_scores(scores):
                 LOG.warning("Visual NSFW scan returned invalid confidence values; using metadata")
+                record("unavailable", "invalid")
                 return None
             score = _positive_score(scores)
             LOG.info("Visual NSFW scan: %d sampled frame(s), max=%.3f, >=0.65=%d, %s",
                      len(scores), max(scores), sum(v >= 0.65 for v in scores),
                      "flagged" if score is not None else "no affirmative result")
+            record("flagged" if score is not None else "no_flag", samples=len(scores))
             return score
         finally:
             _MEDIA_SLOT.release()

@@ -577,6 +577,12 @@ async def prepare(cmd, src, out, name, s, info):
         return cmd
     alternate = _alternate_video_profile(cmd, p)
     if s["content_classifier_mode"] != "off" and "category" not in info:
+        nsfw_mode = s.get("nsfw_visual_mode", "off")
+        scan_options = {}
+        if nsfw_mode != "off":
+            nsfw_outcome = {"status": "unavailable", "reason": "incomplete", "mode": nsfw_mode}
+            info["nsfw_scan"] = nsfw_outcome
+            scan_options = {"nsfw_mode": nsfw_mode, "nsfw_outcome": nsfw_outcome}
         try:
             async with asyncio.timeout(20):
                 info["category"], info["confidence"] = await detect(
@@ -585,8 +591,7 @@ async def prepare(cmd, src, out, name, s, info):
                     p,
                     s.get("classifier_overrides"),
                     s.get("classifier_visual_probe", True),
-                    **({"nsfw_mode": s["nsfw_visual_mode"]}
-                       if s.get("nsfw_visual_mode", "off") != "off" else {}),
+                    **scan_options,
                 )
         except (OSError, ValueError, RuntimeError, TimeoutError):
             info["category"] = "general"

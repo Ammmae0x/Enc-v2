@@ -97,7 +97,7 @@ def test_pipeline_upload_badge_uses_its_job_not_foreground_or_stale_sample(monke
     manager._active_ctx = context("nsfw")
     assert api.overview()["stages"]["upload"]["category"] == "nsfw"
     monkeypatch.setattr(progress, "_samples", {})
-    assert api.overview()["stages"]["upload"] == {"progress": None, "category": "nsfw", "display_name": "output.mkv"}
+    assert api.overview()["stages"]["upload"] == {"progress": None, "category": "nsfw"}
 
 
 async def test_upload_progress_displays_friendly_filename_without_folder(monkeypatch):

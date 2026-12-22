@@ -1316,29 +1316,56 @@
   strip.append(qJ, eJ, el("span", "pill num spacer", `Uptime ${fmtDur(d.uptime_seconds)}`));
   const stHead = el("div", "section-head"); stHead.append(el("h2", "", "Active Pipeline"));
   const stages = el("section", "stage-grid");
-  for (const [k, n, l] of [["download", "01", "Download"], ["encode", "02", "Encode"], ["upload", "03", "Upload"]]) {
-   const s = d.stages?.[k], card = el("article", "card stage-card"), top = el("div", "card-label");
-   top.append(el("span", "", `${n} · ${l}`), el("span", "pill " + (s ? "ok" : ""), s ? (s.progress != null ? `${Number(s.progress).toFixed(1)}%` : "Active") : "Idle"));
-   card.append(top);
-   if (s) {
-    if (s.preset || s.codec) {
-     const bg = el("div", "stage-badges");
-     if (s.preset) bg.append(el("span", "pill info", s.preset));
-     if (s.codec) bg.append(el("span", "pill mono", s.codec));
-     card.append(bg);
-    }
-    card.append(svgBar(s.progress ?? 100, true));
-    const ft = el("div", "stage-foot num");
-    ft.append(el("span", "", s.speed ? `Speed ${s.speed}` : "Active"), el("span", "", s.eta != null ? `ETA ${fmtDur(s.eta)}` : "ETA —"));
-    card.append(ft);
-   } else {
-    card.append(el("div", "stage-file stage-idle", "No active task"), svgBar(0, false), el("div", "stage-foot", "Waiting for next item"));
-   }
-   stages.append(card);
+  for (const [k, n, label] of [["download", "01", "Download"], ["encode", "02", "Encode"], ["upload", "03", "Upload"]]) {
+   stages.append(renderPipelineStage(k, n, label, d.stages?.[k]));
   }
   const chHead = el("div", "section-head"); chHead.append(el("h2", "", "14-Day Compression Savings (GB)"));
   const chCard = el("section", "card"); chCard.append(svgDailyChart(d.daily));
   $("view-root").replaceChildren(...(d.active_job ? [liveCard(d.active_job)] : []), kpi, strip, stHead, stages, chHead, chCard);
+ }
+ function renderPipelineStage(kind, number, label, stage) {
+  const card = el("article", "card stage-card"), top = el("div", "card-label");
+  const isDownload = kind === "download";
+  const isPrefetch = isDownload && stage?.transfer_kind === "prefetch";
+  const pct = stage?.progress;
+  const knownProgress = pct != null && Number.isFinite(Number(pct));
+  top.append(el("span", "", `${number} · ${isPrefetch ? "Prefetch" : label}`),
+   el("span", "pill " + (stage ? "ok" : ""), stage ? (knownProgress ? `${Number(pct).toFixed(1)}%` : "Active") : "Idle"));
+  card.append(top);
+  if (!stage) {
+   card.append(el("div", "stage-file stage-idle", "No active task"), svgBar(0, false),
+    el("div", "stage-foot", "Waiting for next item"));
+   return card;
+  }
+  if (stage.preset || stage.codec) {
+   const badges = el("div", "stage-badges");
+   if (stage.preset) badges.append(el("span", "pill info", stage.preset));
+   if (stage.codec) badges.append(el("span", "pill mono", stage.codec));
+   card.append(badges);
+  }
+  if (isDownload) {
+   const current = stage.current_bytes, total = stage.total_bytes;
+   if (Number.isFinite(current) && current >= 0) {
+    const knownTotal = Number.isFinite(total) && total > 0;
+    const sizes = el("div", "stage-transfer num");
+    sizes.append(el("strong", "", knownTotal ? `${fmtBytes(current)} of ${fmtBytes(total)}` : `${fmtBytes(current)} downloaded`));
+    if (!knownTotal) sizes.append(el("span", "stage-idle", "Total size unknown"));
+    card.append(sizes);
+   }
+  }
+  if (knownProgress) {
+   card.append(svgBar(pct, true));
+  } else {
+   const moving = el("progress", "stage-unknown-progress");
+   moving.max = 100;
+   moving.setAttribute("aria-label", isPrefetch ? "Prefetch progress unknown" : `${label} progress unknown`);
+   card.append(moving);
+  }
+  const foot = el("div", "stage-foot num");
+  foot.append(el("span", "", stage.speed ? `Speed ${stage.speed}` : "Active"),
+   el("span", "", stage.eta != null ? `ETA ${fmtDur(stage.eta)}` : "ETA —"));
+  card.append(foot);
+  return card;
  }
  function queueViewport(scroller) {
   if (!scroller) return null;

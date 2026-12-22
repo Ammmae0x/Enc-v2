@@ -14,8 +14,22 @@ class TransferSlot:
         self.sample = None
 
 
+def _byte_count(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        count = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return count if count >= 0 else None
+
+
 def transfer(stage, filename, current, total, *, start=None, speed=None, slot=None):
     if not conf.WEB_DASHBOARD_ENABLED:
+        return
+    current = _byte_count(current)
+    total = _byte_count(total) or None
+    if current is None:
         return
     now = time.monotonic()
     identity = str(filename or "").removeprefix("File: ")
@@ -42,6 +56,8 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
             "progress": percent,
             "speed": f"{speed / 1048576:.2f} MiB/s" if speed else None,
             "eta": int(max(0, total - current) / speed) if speed and total else None,
+            "current_bytes": current,
+            "total_bytes": total,
         },
         current,
         identity,  # Private transfer identity for timing. Only the metrics reach Overview.

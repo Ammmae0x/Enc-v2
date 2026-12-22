@@ -113,8 +113,14 @@ def overview():
         else None
     )
     foreground_download = latest("download", slot=download_slot)
+    prefetch_download = latest("prefetch") if foreground_download is None else None
+    displayed_download = (
+        dict(foreground_download, transfer_kind="foreground") if foreground_download is not None
+        else dict(prefetch_download, transfer_kind="prefetch") if prefetch_download is not None
+        else None
+    )
     stages = {
-        "download": foreground_download or latest("prefetch"),
+        "download": displayed_download,
         "encode": None,
         "upload": latest("upload"),
     }

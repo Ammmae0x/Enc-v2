@@ -1308,7 +1308,8 @@
  function liveCard(job) {
   const card = el("section", "card live-job spacer-bot");
   const head = el("div", "card-label");
-  head.append(el("span", "", "Active Job · " + titleCase(job.stage)), el("span", job.is_paused ? "pill warn" : "pill ok", job.is_paused ? "Paused" : fmtNum(job.progress_pct, "%", 1)));
+  const knownProgress = job.progress_pct != null && Number.isFinite(Number(job.progress_pct));
+  head.append(el("span", "", "Active Job · " + titleCase(job.stage)), el("span", job.is_paused ? "pill warn" : "pill ok", job.is_paused ? "Paused" : knownProgress ? fmtNum(job.progress_pct, "%", 1) : "Active"));
   const metrics = el("div", "cell-sub");
   if (job.category === "nsfw") metrics.append(el("span", "pill crit", "🔞 NSFW"));
   for (const metric of [job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && "ETA " + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
@@ -1333,7 +1334,15 @@
   card.append(head);
   const jobName = job.name || job.display_name;
   if (jobName) card.append(el("div", "stage-file", jobName));
-  card.append(svgBar(job.progress_pct, !job.is_paused), metrics);
+  if (knownProgress || job.is_paused) {
+   card.append(svgBar(job.progress_pct, !job.is_paused));
+  } else {
+   const moving = el("progress", "stage-unknown-progress");
+   moving.max = 100;
+   moving.setAttribute("aria-label", `${job.stage} progress unknown`);
+   card.append(moving);
+  }
+  card.append(metrics);
   if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));
   card.append(actions);
   return card;

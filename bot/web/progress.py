@@ -24,7 +24,7 @@ def _byte_count(value):
     return count if count >= 0 else None
 
 
-def transfer(stage, filename, current, total, *, start=None, speed=None, slot=None):
+def transfer(stage, filename, current, total, *, start=None, speed=None, slot=None, category=None):
     if not conf.WEB_DASHBOARD_ENABLED:
         return
     current = _byte_count(current)
@@ -58,6 +58,7 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
             "eta": int(max(0, total - current) / speed) if speed and total else None,
             "current_bytes": current,
             "total_bytes": total,
+            **({"category": "nsfw"} if category == "nsfw" else {}),
         },
         current,
         identity,  # Private transfer identity for timing. Only the metrics reach Overview.

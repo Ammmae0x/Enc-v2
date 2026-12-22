@@ -250,6 +250,7 @@ class UploadJobContext:
     video_cover_override: str | None = None
     visual_restore_note: str | None = None
     quality_below_threshold: bool = False
+    content_category: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "meta", _freeze_mapping(self.meta) or MappingProxyType({}))
@@ -378,6 +379,7 @@ class UploadPipelineManager:
             "state": "uploading" if active is not None else "idle",
             "active_name": active.name if active is not None else None,
             "active_queue_id": active.queue_id if active is not None else None,
+            "active_category": "nsfw" if active is not None and active.content_category == "nsfw" else None,
             "queued_count": int(queued_cnt),
             "in_flight_count": len(self._in_flight_qids),
         }
@@ -864,6 +866,8 @@ class UploadPipelineManager:
                 "on_target_done": _on_upload_target_done,
                 "targets": list(ctx.upload_targets),
             }
+            if ctx.content_category == "nsfw":
+                up_extra["content_category"] = "nsfw"
             if ctx.spoiler:
                 up_extra["has_spoiler"] = True
             if uploaded_targets:

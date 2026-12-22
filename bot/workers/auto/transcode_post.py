@@ -157,6 +157,7 @@ async def deliver(ctx: tc.TranscodeJob):
             video_cover_override=ctx._pipe_anilist_cover,
             visual_restore_note=ctx.visual_restore_note,
             quality_below_threshold=bool(ctx.decisions.get("quality_below_threshold", False)),
+            content_category=ctx.decisions.get("category"),
             queue_id=ctx.queue_id,
             chat_id=ctx.chat_id,
             target_chat_id=tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id),
@@ -327,6 +328,8 @@ async def deliver(ctx: tc.TranscodeJob):
             pass
 
     _up_extra = {}
+    if ctx.decisions.get("category") == "nsfw":
+        _up_extra["content_category"] = "nsfw"
     if ctx._job_spoiler:
         _up_extra["has_spoiler"] = True
     if ctx.resume.delivered:

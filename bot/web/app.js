@@ -2794,19 +2794,33 @@
   });
   const extra = Object.keys(vals).filter((k) => !seen.has(k));
   if (extra.length) groups[0].keys.push(...extra);
-  const tabs = el("div", "subtabs");
-  for (const g of groups) {
+  const tabs = el("div", "subtabs"), categoryButtons = new Map();
+  const categoryLabel = g => {
    const dirty = g.keys.some((k) => Object.prototype.hasOwnProperty.call(S.pending, k));
-   const b = el("button", "subtab", `${g.label} (${g.keys.length})${dirty ? " •" : ""}`);
+   return `${g.label} (${g.keys.length})${dirty ? " •" : ""}`;
+  };
+  for (const g of groups) {
+   const b = el("button", "subtab", categoryLabel(g));
    b.type = "button"; b.setAttribute("aria-selected", String(S.setCat === g.id));
    b.addEventListener("click", () => { S.setCat = g.id; renderSettings(d); });
+   categoryButtons.set(g.id, b);
    tabs.append(b);
   }
+  const syncCategoryBadges = () => {
+   for (const g of groups) {
+    const b = categoryButtons.get(g.id), label = categoryLabel(g);
+    if (b.textContent !== label) b.textContent = label;
+   }
+  };
   const bar = el("div", "toolbar"), sr = el("input", "grow");
   sr.type = "search"; sr.placeholder = "Filter settings by name…"; sr.value = S.setSearch;
+  sr.setAttribute("aria-label", "Filter settings by name");
   bar.append(sr);
   const profHost = el("div");
-  if (S.setCat === "general" && !S.setSearch.trim()) {
+  const syncProfileVisibility = () => {
+   profHost.hidden = S.setCat !== "general" || Boolean(S.setSearch.trim());
+  };
+  if (S.setCat === "general") {
    const ph = el("div", "section-head"); ph.append(el("h2", "", "Preset Profiles"));
    const pg = el("div", "profile-grid");
    for (const nm of profiles) {
@@ -2831,6 +2845,7 @@
   }
   const fHost = el("div"), uHost = el("div");
   const drawUnsaved = () => {
+   syncCategoryBadges();
    const n = Object.keys(S.pending).length;
    if (S.settingsBusy) {
     const status = el("div", "unsaved-bar", "Saving settings…");
@@ -2898,7 +2913,12 @@
    }
    fHost.replaceChildren(list);
   };
-  sr.addEventListener("input", () => { S.setSearch = sr.value; drawFields(); });
+  sr.addEventListener("input", () => {
+   S.setSearch = sr.value;
+   syncProfileVisibility();
+   drawFields();
+  });
+  syncProfileVisibility();
   drawFields(); drawUnsaved();
   const root = $("view-root");
   root.replaceChildren(tabs, bar, profHost, fHost, uHost);

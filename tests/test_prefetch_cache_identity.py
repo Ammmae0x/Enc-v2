@@ -136,3 +136,38 @@ async def test_legacy_direct_task_proves_its_completed_target(tmp_path, manager,
         assert target.read_bytes() == b"actual new video"
     finally:
         await task
+
+
+async def test_cancel_prefetch_preserves_already_running_cleanup(tmp_path, manager, monkeypatch):
+    stage = tmp_path / "inflight.part"
+    stage.write_bytes(b"synthetic unfinished file")
+    started = asyncio.Event()
+    cleanup_started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def download():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cleanup_started.set()
+            await release.wait()
+            stage.unlink()
+            raise
+
+    task = asyncio.create_task(download())
+    monkeypatch.setattr(dl_helpers, "_cache_task", task)
+    monkeypatch.setattr(dl_helpers, "_cache_target_qid", QID)
+    monkeypatch.setattr(dl_helpers, "_cache_stage_path", str(stage))
+
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        task.cancel()
+        await asyncio.wait_for(cleanup_started.wait(), timeout=1)
+        assert dl_helpers.cancel_prefetch(target_qid=QID, preserve_ready=True)
+        assert task.cancelling() == 1, "do not cancel a task already cleaning its file"
+        assert stage.exists(), "the running worker owns its cleanup"
+    finally:
+        release.set()
+        await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=2)
+    assert not stage.exists()

@@ -688,7 +688,10 @@ def cancel_prefetch(target_qid=None, *, force: bool = False, preserve_ready: boo
     _cache_dashboard_binding = None
     task_running = _cache_task is not None and not _cache_task.done()
     if task_running:
-        _cache_task.cancel()
+        # A supervisor may already have cancelled the worker. Let it finish
+        # removing its own staging file rather than interrupting that cleanup.
+        if not _cache_task.cancelling():
+            _cache_task.cancel()
         acted = True
     dl_path = _cache_dl_path
     stage_path = _cache_stage_path

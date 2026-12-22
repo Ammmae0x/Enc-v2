@@ -11,7 +11,14 @@ async def file_io(operation, /, *args, **kwargs):
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
-        await asyncio.gather(task, return_exceptions=True)
+        # A later cancellation must not cancel the task wrapping the thread.
+        # The thread would keep writing even after the caller began cleanup.
+        completion = asyncio.gather(task, return_exceptions=True)
+        while not completion.done():
+            try:
+                await asyncio.shield(completion)
+            except asyncio.CancelledError:
+                continue
         raise
 
 

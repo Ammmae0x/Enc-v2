@@ -18,6 +18,15 @@ _MediaCacheKey = tuple[str, int, int, int, int, int, int]
 _PROFILE_CACHE: OrderedDict[_MediaCacheKey, dict[str, Any]] = OrderedDict()
 
 
+class _ProbeSlot:
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.users = 0
+
+
+_PROFILE_PROBE_SLOTS: dict[tuple[asyncio.AbstractEventLoop, _MediaCacheKey], _ProbeSlot] = {}
+
+
 def _parse_pos_float(val: Any) -> float:
     if val is None:
         return 0.0
@@ -417,8 +426,59 @@ async def probe_media_profile(
         _PROFILE_CACHE.move_to_end(key)
         return _PROFILE_CACHE[key]
 
-    enshell = _enshell
+    if key is None:
+        return await _probe_media_uncached(raw_path, _enshell, timeout, raise_on_error)
 
+    # A dashboard inspection and the pipeline can miss the same file cache
+    # concurrently. Serialize that identity only, without sharing URLs or
+    # uncached requests and without making one caller's cancellation global.
+    loop = asyncio.get_running_loop()
+    slot_key = (loop, key)
+    slot = _PROFILE_PROBE_SLOTS.get(slot_key)
+    if slot is None:
+        slot = _PROFILE_PROBE_SLOTS[slot_key] = _ProbeSlot()
+    slot.users += 1
+    started = loop.time()
+    try:
+        try:
+            async with asyncio.timeout(timeout):
+                await slot.lock.acquire()
+        except TimeoutError:
+            if raise_on_error:
+                raise
+            LOGS.debug(f"[media_profile] Waiting for existing ffprobe timed out for {raw_path}")
+            return parse_ffprobe_payload({}, raw_path)
+        try:
+            # The path may now belong to a different file, especially when
+            # a prefetched item is promoted while this request waits.
+            current_key = await file_io(_cache_key, raw_path, _probe_tag)
+            if current_key is None:
+                return parse_ffprobe_payload({}, raw_path)
+            if current_key in _PROFILE_CACHE:
+                _PROFILE_CACHE.move_to_end(current_key)
+                return _PROFILE_CACHE[current_key]
+            remaining = None if timeout is None else max(0.0, timeout - (loop.time() - started))
+            profile = await _probe_media_uncached(raw_path, _enshell, remaining, raise_on_error)
+            if (
+                (profile["duration"] > 0.0 or profile["streams"])
+                and await file_io(_cache_key, raw_path, _probe_tag) == current_key
+            ):
+                _PROFILE_CACHE[current_key] = profile
+                _PROFILE_CACHE.move_to_end(current_key)
+                while len(_PROFILE_CACHE) > _CACHE_MAX:
+                    _PROFILE_CACHE.popitem(last=False)
+            return profile
+        finally:
+            slot.lock.release()
+    finally:
+        slot.users -= 1
+        if not slot.users and _PROFILE_PROBE_SLOTS.get(slot_key) is slot:
+            _PROFILE_PROBE_SLOTS.pop(slot_key, None)
+
+
+async def _probe_media_uncached(
+    raw_path: str, enshell, timeout: float | None, raise_on_error: bool,
+) -> dict[str, Any]:
     probe_arg = f"./{raw_path}" if str(raw_path).startswith("-") else raw_path
     cmd = [
         "ffprobe",
@@ -433,8 +493,6 @@ async def probe_media_profile(
         probe_arg,
     ]
     try:
-        import asyncio
-
         res = await asyncio.wait_for(enshell(cmd), timeout=timeout)
         raw_out = res[1] if isinstance(res, (list, tuple)) and len(res) >= 2 else ""
         payload = json.loads(raw_out) if raw_out else {}
@@ -445,14 +503,7 @@ async def probe_media_profile(
             raise
         LOGS.debug(f"[media_profile] ffprobe failed for {raw_path}: {exc}")
         return parse_ffprobe_payload({}, raw_path)
-
-    profile = parse_ffprobe_payload(payload, raw_path)
-    if key is not None and (profile["duration"] > 0.0 or profile["streams"]):
-        _PROFILE_CACHE[key] = profile
-        _PROFILE_CACHE.move_to_end(key)
-        while len(_PROFILE_CACHE) > _CACHE_MAX:
-            _PROFILE_CACHE.popitem(last=False)
-    return profile
+    return parse_ffprobe_payload(payload, raw_path)
 
 
 def _recommend_preset_for_inspection(

@@ -154,6 +154,13 @@ def _dashboard_disk():
     return disk
 
 
+def _transfer_wait_state(slot):
+    """Distinguish the first callback from an expired sample of the same owner."""
+    if slot is None or getattr(slot, "closed", False):
+        return {}
+    return {"transfer_state": "stale" if getattr(slot, "sample", None) is not None else "waiting"}
+
+
 def _prefetch_dashboard_sample():
     owned = dashboard_prefetch_context()
     if owned is None:
@@ -162,7 +169,7 @@ def _prefetch_dashboard_sample():
     fresh = latest("prefetch", slot=slot)
     # A scheduled lookahead may wait on memory, Telegram or the first
     # progress callback. Old samples cannot represent the new owner's work.
-    sample = dict(fresh) if fresh is not None else {"progress": None}
+    sample = dict(fresh) if fresh is not None else {"progress": None, **_transfer_wait_state(slot)}
     if not sample.get("display_name") and slot.display_name:
         sample["display_name"] = slot.display_name
     if sample.get("total_bytes") is None and expected_bytes is not None:
@@ -225,7 +232,7 @@ def overview():
     )
     if displayed_download is None and downloading:
         # A job can be acquiring its source before the first progress callback.
-        displayed_download = {"transfer_kind": "foreground", "progress": None}
+        displayed_download = {"transfer_kind": "foreground", "progress": None, **_transfer_wait_state(download_slot)}
         if download_name:
             displayed_download["display_name"] = download_name
         if download_total is not None:
@@ -246,7 +253,7 @@ def overview():
     active_pre = ops.active_preset_info()
     if upload_ctx is not None:
         owned = latest("upload", slot=upload_slot) if upload_slot is not None else None
-        stages["upload"] = dict(owned or {"progress": None})
+        stages["upload"] = dict(owned) if owned is not None else {"progress": None, **_transfer_wait_state(upload_slot)}
         stages["upload"].pop("category", None)
         # The owning coordinator explicitly opts in with the actual part/file.
         # Never infer a name from a private context or an unnamed legacy slot.
@@ -311,7 +318,7 @@ def overview():
     if not active and isinstance(decisions, dict) and decisions.get("category") == "nsfw":
         active_category = "nsfw"
     if not active and downloading:
-        transfer = dict(foreground_download or {})
+        transfer = dict(foreground_download) if foreground_download is not None else _transfer_wait_state(download_slot)
         if transfer.get("total_bytes") is None and download_total is not None:
             transfer["total_bytes"] = download_total
         active = dict(transfer, stage="download",

@@ -30,7 +30,7 @@ async def test_inline_delivery_uses_owned_upload_slot_and_releases_it(monkeypatc
     try:
         await asyncio.wait_for(entered.wait(), timeout=2)
         placeholder = api.overview()["stages"]["upload"]
-        assert placeholder == {"progress": None, "display_name": "part001.mkv", "total_bytes": 12, "category": "nsfw"}
+        assert placeholder == {"progress": None, "transfer_state": "waiting", "display_name": "part001.mkv", "total_bytes": 12, "category": "nsfw"}
         progress.transfer("upload", "part001.mkv", 4, 12, slot=first)
         progress.transfer("upload", "old.mkv", 99, 100, slot=old)
         sample = api.overview()["stages"]["upload"]

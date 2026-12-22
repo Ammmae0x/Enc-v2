@@ -116,6 +116,7 @@ def _fake_file_exists(p):
 
 @contextmanager
 def patch_transcode_pipeline(status_msg=None, upload_msg=None):
+    # Storage health is outside the message compatibility contract under test.
     if upload_msg is None:
         upload_msg = MagicMock()
         upload_msg.id = 9999
@@ -141,6 +142,7 @@ def patch_transcode_pipeline(status_msg=None, upload_msg=None):
 
     with patch("bot.workers.auto.transcode.tg_gate.send_status_message", AsyncMock(return_value=status_msg)), \
          patch("bot.workers.auto.transcode.get_var", return_value=False), \
+         patch("bot.workers.auto.transcode.get_disk_guard_status", return_value={"ok": True, "free_gb": 50.0}), \
          patch("bot.workers.auto.transcode.asyncio.sleep", new_callable=AsyncMock), \
          patch("bot.workers.auto.transcode.downloader", return_value=mock_dl), \
          patch("bot.workers.auto.transcode.encoder", return_value=encoder_mock), \

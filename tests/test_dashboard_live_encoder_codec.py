@@ -27,6 +27,7 @@ async def test_overview_report_uses_running_ffmpeg_output_codec(monkeypatch):
     try:
         view = api.overview()
         assert view["active_job"]["codec"] == "libx264"
+        assert view["active_job"]["preset"] is None
         assert view["active_preset"]["summary"] == "libx265"
         read.assert_called_once_with()
     finally:
@@ -49,17 +50,48 @@ def test_preset_snapshot_reads_catalog_once(monkeypatch):
     load.assert_called_once_with()
 
 
-def test_stage_fallback_reuses_active_summary_and_reads_only_explicit_override(monkeypatch):
-    from types import SimpleNamespace
+def test_live_preset_is_from_the_exact_running_recipe(monkeypatch):
+    from types import SimpleNamespace as NS
 
-    active = {"name": "main", "summary": "libx265 | crf=22", "command": "active"}
-    lookup = Mock(return_value={"command": "override", "summary": "libsvtav1 | crf=25"})
+    qid = (42, 1)
+    monkeypatch.setattr(api.einfo, "queue_id", qid)
+    monkeypatch.setattr(api._bot, "queue_meta", {qid: {"preset": "edited-while-running"}})
+    monkeypatch.setattr(api.ops, "active_preset_info", lambda: {
+        "name": "new-global-preset", "summary": "libx265", "command": "new",
+    })
+    own = NS(enc_id="queue-attempt", dashboard_output_codec="libx264",
+             _progress_state=NS(get_processed_seconds=lambda: 1, speed_str="1x"),
+             _total_duration=100, _get_active_elapsed_seconds=lambda: 1,
+             _compute_eta_seconds=lambda *_: 99)
+    job = NS(queue_id=qid, _id="queue-attempt", encode=own,
+             _job_preset_name="original-recipe", name="fixture.mkv")
+    monkeypatch.setattr(api.job_control, "active", NS(stage="encode", job=job))
+    monkeypatch.setattr(api, "get_all_active_encoders", lambda: [own])
+    view = api.overview()
+    assert view["active_job"]["preset"] == "original-recipe"
+    assert view["active_job"]["codec"] == "libx264"
+    assert view["active_preset"]["name"] == "new-global-preset"
+
+    # A manual encode may overlap the queue. Neither its preset nor fallback
+    # codec should be invented from the queued task or the current settings.
+    manual = NS(enc_id="manual", dashboard_output_codec=None,
+                _progress_state=own._progress_state, _total_duration=100,
+                _get_active_elapsed_seconds=own._get_active_elapsed_seconds,
+                _compute_eta_seconds=own._compute_eta_seconds)
+    monkeypatch.setattr(api, "get_all_active_encoders", lambda: [manual, own])
+    view = api.overview()
+    assert view["active_job"]["preset"] is None
+    assert view["active_job"]["codec"] is None
+
+
+def test_unknown_live_metadata_never_reads_an_unrelated_catalog(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    lookup = Mock(side_effect=AssertionError("No preset lookup during live telemetry"))
     monkeypatch.setattr(api.preset_utils, "get_preset", lookup)
-    monkeypatch.setattr(api.einfo, "queue_id", (42, 1))
-    monkeypatch.setattr(api._bot, "queue_meta", {(42, 1): {}})
-    encoder = SimpleNamespace(dashboard_output_codec=None)
-    assert api._encode_stage_meta(encoder, active) == ("main", "libx265")
+    encoder = NS(dashboard_output_codec=None, enc_id="running")
+    current = NS(stage="encode", job=NS(_id="running", _job_preset_name="resolved"))
+    assert api._encode_stage_meta(encoder, current) == ("resolved", None)
+    assert api._encode_stage_meta(encoder, None) == (None, None)
+    assert api._encode_stage_meta(encoder, NS(stage="encode", job=NS(_id="other"))) == (None, None)
     lookup.assert_not_called()
-    api._bot.queue_meta[(42, 1)] = {"preset": "custom"}
-    assert api._encode_stage_meta(encoder, active) == ("custom", "libsvtav1")
-    lookup.assert_called_once_with("custom")

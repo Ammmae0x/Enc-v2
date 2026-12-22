@@ -118,21 +118,22 @@ def _can_cancel_displayed_job(encoder, current):
     )
 
 
-def _encode_stage_meta(encoder, active_pre):
-    active_qid = getattr(einfo, "queue_id", None)
-    meta = (_bot.queue_meta.get(active_qid) or {}) if active_qid is not None else {}
-    override = meta.get("preset")
-    preset_name = override or active_pre["name"]
+def _encode_stage_meta(encoder, current):
+    """Display the resolved job recipe and actual command, never live settings."""
+    name = None
+    job = getattr(current, "job", None)
+    owner_id = getattr(job, "_id", None)
+    if current and current.stage == "encode" and (
+        getattr(job, "encode", None) is encoder
+        or (owner_id and getattr(encoder, "enc_id", None) == str(owner_id))
+    ):
+        # Captured when the job resolved its template; changing a preset or
+        # queue entry while FFmpeg runs must not rewrite the displayed recipe.
+        name = getattr(job, "_job_preset_name", None)
     actual_codec = getattr(encoder, "dashboard_output_codec", None)
-    if actual_codec:
-        return preset_name, actual_codec
-    summary = active_pre["summary"]
-    if override:
-        entry = preset_utils.get_preset(override)
-        if entry:
-            summary = entry.get("summary") or preset_utils.summarize_preset_command(entry["command"])
-    codec = summary.split("|", 1)[0].strip() if summary and summary != "(empty)" else None
-    return preset_name, codec
+    # Manual commands and unrecognized output codecs remain unknown rather
+    # than borrowing metadata from an unrelated queued or global preset.
+    return name if isinstance(name, str) and name else None, actual_codec or None
 
 
 def _encode_display_name(encoder, current):
@@ -297,7 +298,7 @@ def overview():
         state = encoder._progress_state
         elapsed = state.get_processed_seconds()
         duration = encoder._total_duration
-        preset_name, codec = _encode_stage_meta(encoder, active_pre)
+        preset_name, codec = _encode_stage_meta(encoder, current)
         elapsed_num = ops._finite_float(elapsed)
         duration_num = ops._finite_float(duration)
         fraction = None

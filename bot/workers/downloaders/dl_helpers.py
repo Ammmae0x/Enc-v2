@@ -88,12 +88,21 @@ class PrefetchManager:
             return 2
 
     @staticmethod
-    def compute_usable_budget_bytes(active_est_output_bytes: int = 0, path: str = ".") -> int:
-        """Compute `usable = free_bytes - (DISK_MIN_FREE_GB + 2.0) * GiB - active_est_output_bytes`."""
-        try:
-            usage = shutil.disk_usage(path)
-            free_bytes = int(usage.free)
-        except OSError:
+    def compute_usable_budget_bytes(active_est_output_bytes: int = 0, path: str | None = None) -> int:
+        """Compute the usable budget on the filesystem receiving prefetch bytes."""
+        # Downloads may be a separate writable volume from the app's working
+        # directory. Only fall back to an existing parent for a not-yet-created
+        # default cache directory; permission or I/O errors must fail closed.
+        candidates = (path,) if path is not None else (os.path.join("downloads", ".prefetch"), "downloads", ".")
+        for candidate in candidates:
+            try:
+                free_bytes = int(shutil.disk_usage(candidate).free)
+                break
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return 0
+        else:
             return 0
         min_free_gb = float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
         reserve = int((min_free_gb + 2.0) * (1024 ** 3))
@@ -104,7 +113,7 @@ class PrefetchManager:
         est_file_bytes: int = 0,
         *,
         active_est_output_bytes: int = 0,
-        path: str = ".",
+        path: str | None = None,
     ) -> bool:
         usable = self.compute_usable_budget_bytes(
             active_est_output_bytes=active_est_output_bytes, path=path

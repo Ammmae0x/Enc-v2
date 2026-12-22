@@ -167,5 +167,26 @@ const revisited=env.historyThumb(row,el("div"));
 assert.notEqual(revisited,retryTile,"Old off-page thumbnails must be evicted");
 env.pruneHistoryThumbTiles([row]);assert.equal(env.historyThumb(row,el("div")),revisited);
 env.pruneHistoryThumbTiles([]);assert.notEqual(env.historyThumb(row,el("div")),revisited,"Hidden page tiles must be released");
+// Duplicate retained records can refer to the same Telegram media, but
+// their DOM nodes and retry controls must never be moved between rows.
+const duplicates=[row,{...row,name:"Duplicate record"}];
+const keys=env.pruneHistoryThumbTiles(duplicates);
+assert.equal(keys.length,2);
+assert.notEqual(keys[0],keys[1]);
+const a1=el("div"),a2=el("div");
+const t1=env.historyThumb(duplicates[0],a1,keys[0]);
+const t2=env.historyThumb(duplicates[1],a2,keys[1]);
+assert.notEqual(t1,t2,"same media ID must not share a live DOM node");
+const i1=walk(t1).find(n=>n.tag==="img"),i2=walk(t2).find(n=>n.tag==="img");
+assert.equal(i1.src,i2.src,"both rows keep the exact same media URL");
+i2.onerror();a2.children[0].click();
+assert.notEqual(i2.src,i1.src,"retrying one row must not mutate the other");
+const refreshedKeys=env.pruneHistoryThumbTiles(duplicates);
+assert.equal(env.historyThumb(duplicates[0],el("div"),refreshedKeys[0]),t1);
+assert.equal(env.historyThumb(duplicates[1],el("div"),refreshedKeys[1]),t2,"preserve duplicate row retry state on refresh");
+env.pruneHistoryThumbTiles([row]);
+const returnedKeys=env.pruneHistoryThumbTiles(duplicates);
+assert.notEqual(env.historyThumb(duplicates[1],el("div"),returnedKeys[1]),t2,"removed duplicate row cannot retain a detached tile");
+
 
 })().catch(error=>{console.error(error);process.exitCode=1;});

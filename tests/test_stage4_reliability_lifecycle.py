@@ -202,7 +202,7 @@ async def test_new06_upload_corrupt_status_json_and_floodwait_cancel(tmp_path, m
 
 
 @pytest.mark.asyncio
-async def test_new07_dump_task_cancelled_before_clean_download():
+async def test_new07_dump_task_cancelled_before_clean_download(healthy_pipeline_disk):
     q_key = (-1001, 50)
     src_msg = MagicMock(empty=False, media="video")
     _bot.queue.clear()

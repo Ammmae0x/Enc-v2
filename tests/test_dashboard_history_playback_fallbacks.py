@@ -139,3 +139,20 @@ async def test_legacy_numeric_history_ids_and_no_reply_fetch(history_client, mon
 @pytest.mark.parametrize("bad", [True, "81a", -1, "0", ["81"], None])
 def test_unusable_legacy_message_has_no_watch_link(bad):
     assert media.history_id({"output_chat": -100, "output_msg": bad}) is None
+
+async def test_recent_history_lookup_scans_newest_first(history_client, monkeypatch):
+    client, _ = history_client
+    records = [{"output_chat": -100, "output_msg": idx + 1, "timestamp": idx}
+               for idx in range(2000)]
+    _bot.encode_history["records"] = records
+    key = media.history_id(records[-1])
+    original = media.history_id
+    seen = []
+    def counted(row):
+        seen.append(row)
+        return original(row)
+    monkeypatch.setattr(media, "history_id", counted)
+    monkeypatch.setattr(media.tg_gate, "execute",
+                        AsyncMock(return_value=NS(video=NS(file_size=10, mime_type="video/mp4"))))
+    assert (await client.head("/api/media/stream/" + key)).status == 200
+    assert seen == [records[-1]]

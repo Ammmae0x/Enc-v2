@@ -302,7 +302,7 @@
  };
  const S = {
   view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
-  es: null, sseLive: false, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
+  es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
   qSearch: "", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, opsSearch: "",
   hist: { page: 1, q: "", preset: "", codec: "", category: "", sort: "newest" },
   setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
@@ -446,7 +446,14 @@
   const video = el("video"), notice = el("div", "playback-error");
   const message = el("p"), actions = el("div", "cell-actions");
   const source = "/api/media/stream/" + row.history_id;
-  let compatible = false, closed = false;
+  let compatible = false, closed = false, diagnostic = null;
+  const cancelDiagnostic = () => {
+   if (!diagnostic) return;
+   const previous = diagnostic;
+   diagnostic = null;
+   clearTimeout(previous.timer);
+   previous.controller.abort();
+  };
   video.controls = video.playsInline = true;
   video.preload = "metadata";
   video.poster = "/api/media/thumb/" + row.history_id;
@@ -454,6 +461,7 @@
   notice.setAttribute("role", "status");
   const choose = (alternate) => {
    if (closed) return;
+   cancelDiagnostic();
    compatible = alternate;
    notice.hidden = true;
    video.src = source + (alternate ? "?compatible=1" : "");
@@ -472,14 +480,42 @@
      : "This browser may not support the video's container or codec. Try a compatible copy, if Telegram has one.";
    alt.hidden = compatible;
    notice.hidden = false;
+   // Only after playback fails: HEAD resolves the Telegram record without
+   // downloading video bytes, so an unavailable file isn't blamed on the codec.
+   if (diagnostic && diagnostic.alternate === compatible) return;
+   cancelDiagnostic();
+   const check = { controller: new AbortController(), alternate: compatible };
+   diagnostic = check;
+   check.timer = setTimeout(() => check.controller.abort(), 5000);
+   fetch(source + (check.alternate ? "?compatible=1" : ""), {
+    method: "HEAD", credentials: "same-origin", cache: "no-store",
+    signal: check.controller.signal,
+   }).then(response => {
+    if (closed || diagnostic !== check || check.controller.signal.aborted) return;
+    if (response.status === 404) {
+     message.textContent = check.alternate
+      ? "No compatible copy is available in Telegram."
+      : "The original video is unavailable in Telegram or History.";
+    } else if (response.status === 502 || response.status === 504) {
+     message.textContent = "Telegram playback service is temporarily unavailable for this video. Retry later.";
+    } else if (response.status === 503 || response.status === 429) {
+     message.textContent = "The dashboard is temporarily busy. Try playback again shortly.";
+    } else if (response.status === 401 || response.status === 403) {
+     message.textContent = "The dashboard could not authorize playback. Sign in again if needed.";
+    }
+   }).catch(() => {}).finally(() => {
+    clearTimeout(check.timer);
+    if (diagnostic === check) diagnostic = null;
+   });
   };
-  video.onloadedmetadata = () => { notice.hidden = true; };
+  video.onloadedmetadata = () => { cancelDiagnostic(); notice.hidden = true; };
   video.src = source;
   const tools = el("div", "toolbar");
   tools.append(downloadLink(row.history_id, "Download original"));
   dialog.append(video, tools, notice);
   dialog.addEventListener("close", () => {
    closed = true;
+   cancelDiagnostic();
    video.pause();
    video.removeAttribute("src");
    video.load();
@@ -2390,6 +2426,7 @@
   clearTimeout(S.sseRetryTimer); S.sseRetryTimer = null;
   if (S.es) { S.es.close(); S.es = null; }
   S.sseLive = false;
+  S.sseOverviewAt = null;
  }
  function connectSSE() {
   if (typeof EventSource === "undefined" || document.hidden || !S.pollMs || S.es) return;
@@ -2397,21 +2434,26 @@
    const es = new EventSource("/api/stream");
    S.es = es;
    es.addEventListener("open", () => {
+    if (S.es !== es) return;
     S.sseLive = true;
     S.sseErrs = 0;
     S.sseBackoffMs = S.pollMs || 5000;
     if (S.view === "overview" || S.view === "live") { clearTimeout(S.timer); S.timer = null; }
    });
    es.addEventListener("overview", (ev) => {
+    if (S.es !== es) return;
     try {
      const ov = JSON.parse(ev.data);
      S.sseLive = true;
      if (S.view === "overview") renderOverview(ov);
      else if (S.view === "live") updateLive(ov);
      else updateChrome(ov);
+     S.sseOverviewAt = performance.now();
+     S.sseOverviewVersion += 1;
     } catch (_) {}
    });
    es.addEventListener("logs", (ev) => {
+    if (S.es !== es) return;
     try {
      const msg = JSON.parse(ev.data);
      const entries = Array.isArray(msg.entries) ? msg.entries : [];
@@ -2424,6 +2466,7 @@
     } catch (_) {}
    });
    es.addEventListener("error", () => {
+    if (S.es !== es) return;
     closeSSE();
     S.sseErrs += 1;
     if (S.sseErrs >= 2) req("/api/overview").catch(() => {});
@@ -2454,16 +2497,23 @@
   if (view !== "ops") S.opsLogDraw = null;
   if (view !== "live" && LIVE.mounted) teardownLive();
   try {
+   const primaryOverview = view === "overview" || view === "live";
+   const streamVersion = S.sseOverviewVersion;
+   // Queue and other views still refresh their own data. Skip the redundant
+   // chrome-only overview request when a recent streaming snapshot exists.
+   const freshStream = S.sseLive && S.sseOverviewAt != null &&
+    performance.now() - S.sseOverviewAt <= Math.max(6000, S.pollMs + 1000);
    const [data, ov] = await Promise.all([
     req(endpoint(), undefined, ctrl.signal),
-    view === "overview" || view === "live" ? Promise.resolve(null) : req("/api/overview", undefined, ctrl.signal).catch(() => null),
+    primaryOverview || freshStream ? Promise.resolve(null) : req("/api/overview", undefined, ctrl.signal).catch(() => null),
    ]);
    if (S.seq !== id || ctrl.signal.aborted) return;
    if (view === "history") data.analytics = await req("/api/analytics", undefined, ctrl.signal);
    if (view === "ops") data.webhooks = await req("/api/webhooks", undefined, ctrl.signal);
    if (S.seq !== id || ctrl.signal.aborted) return;
-   if (ov) updateChrome(ov);
-   (RENDERERS[view] || renderOverview)(data);
+   const newerStream = S.sseOverviewVersion !== streamVersion;
+   if (ov && !newerStream) updateChrome(ov);
+   if (!primaryOverview || !newerStream) (RENDERERS[view] || renderOverview)(data);
    S.backoffMs = S.pollMs || 5000;
   } catch (e) {
    if (S.seq !== id || ctrl.signal.aborted || (e && e.name === "AbortError")) return;

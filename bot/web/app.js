@@ -1777,7 +1777,11 @@
   })) : el("div", "empty-state", "No autorules defined yet.");
   $("view-root").replaceChildren(ac, ref, list);
  }
+ let latestRssSnapshot;
  function renderRss(d) {
+  latestRssSnapshot = d;
+  const root = $("view-root");
+  let form = S.rssAddOpen ? root.querySelector(":scope > .rss-add-form") : null;
   const items = d.items || [], presets = d.presets || [];
   S.rssRunning = Boolean(d.running);
   const addB = btn(S.rssAddOpen ? "Hide Form" : "Add Feed", () => { S.rssAddOpen = !S.rssAddOpen; renderRss(d); }, "btn sm primary");
@@ -1795,8 +1799,9 @@
    if (d.running) strip.append(el("span", "pill info", "Manual RSS poll currently running…"));
    nodes.push(strip);
   }
-  if (S.rssAddOpen) {
-   const fc = el("section", "card spacer-bot");
+  const formPosition = nodes.length;
+  if (S.rssAddOpen && !form) {
+   const fc = el("section", "card spacer-bot rss-add-form");
    fc.append(el("div", "card-label", "Subscribe New RSS Feed"));
    const g1 = el("div", "form-grid");
    const tIn = el("input"); tIn.type = "text"; tIn.placeholder = "e.g. SubPlease_1080p";
@@ -1828,10 +1833,10 @@
      toast(`Subscribed "${title}"`, "ok");
      await refresh();
     }, "btn primary"),
-    btn("Cancel", () => { S.rssAddOpen = false; renderRss(d); }, "btn ghost")
+    btn("Cancel", () => { S.rssAddOpen = false; renderRss(latestRssSnapshot); }, "btn ghost")
    );
    fc.append(g1, g2, fa);
-   nodes.push(fc);
+   form = fc;
   }
   if (!items.length) {
    nodes.push(el("div", "empty-state", "No RSS feeds configured yet. Click \"Add Feed\" to subscribe."));
@@ -1861,7 +1866,15 @@
     return tr;
    })));
   }
-  $("view-root").replaceChildren(...nodes);
+  if (form?.parentNode === root) {
+   // A running check updates the feed list, not the in-progress subscription form.
+   for (const child of Array.from(root.children)) if (child !== form) child.remove();
+   root.prepend(...nodes.slice(0, formPosition));
+   root.append(...nodes.slice(formPosition));
+  } else {
+   if (form) nodes.splice(formPosition, 0, form);
+   root.replaceChildren(...nodes);
+  }
  }
  async function exportHistoryCsv(fallbackCount = 0, frozenQs = null) {
   const qs = frozenQs != null ? frozenQs : historyQueryParams(false).toString();

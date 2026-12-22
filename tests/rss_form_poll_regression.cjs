@@ -1,0 +1,44 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const app = fs.readFileSync(process.argv[2], "utf8");
+class Node {
+ constructor(tag, cls = "", text = "") {
+  Object.assign(this,{tag,cls,text,children:[],parentNode:null,value:""});
+ }
+ setAttribute() {}
+ add(value) { this.append(value); }
+ append(...nodes) { for(const n of nodes){n.parentNode=this;this.children.push(n);} }
+ prepend(...nodes) { for(const n of nodes)n.parentNode=this;this.children.unshift(...nodes); }
+ remove() { this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null; }
+ replaceChildren(...nodes) { for(const n of this.children)n.parentNode=null;this.children=[];this.append(...nodes); }
+ querySelector() { return this.children.find(n=>n.cls.split(" ").includes("rss-add-form")) || null; }
+}
+const root = new Node("div"), actions=new Node("div");
+const walk = n => [n,...n.children.flatMap(walk)];
+let submitted;
+const env = {S:{rssAddOpen:true},$:(id)=>id==="view-root"?root:actions, el:(...args)=>new Node(...args),
+ btn:(label,click)=>Object.assign(new Node("button","",label),{click}),
+ refresh:async()=>{},toast:()=>{},req:async(...args)=>{submitted=args;},
+ Option:function(label,value){return Object.assign(new Node("option","",label),{value});}};
+vm.createContext(env);
+const start=app.includes(" let latestRssSnapshot;")?app.indexOf(" let latestRssSnapshot;"):app.indexOf(" function renderRss(");
+vm.runInContext(app.slice(start,app.indexOf(" async function exportHistoryCsv("))+"\nthis.draw=renderRss;",env);
+const view={running:true,rss_chat_configured:true,presets:["HEVC"],items:[]};
+env.draw(view);
+const form=()=>root.children.find(n=>walk(n).some(c=>c.text==="Subscribe New RSS Feed"));
+const before=form();
+const inputs=walk(before).filter(n=>n.tag==="input");
+inputs[0].value="Evening series";
+inputs[1].value="https://example.invalid/feed";
+inputs[2].value="1080p";
+env.draw({...view,running:false});
+assert.equal(form(),before,"poll replaces the RSS form and drops the draft");
+assert.equal(walk(root).includes(inputs[1]),true);
+assert.equal(inputs[0].value,"Evening series");
+assert.ok(!walk(root).some(n=>n.text==="Manual RSS poll currently running…"));
+(async()=>{
+ await walk(form()).find(n=>n.text==="Add RSS Feed").click();
+ assert.equal(JSON.stringify(submitted),JSON.stringify(["/api/rss/add",{title:"Evening series",url:"https://example.invalid/feed",inf:"1080p"}]));
+})().catch(error=>{console.error(error);process.exitCode=1;});

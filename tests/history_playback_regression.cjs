@@ -92,9 +92,20 @@ assert.equal(retry.hidden,true);
 retryImg.onerror();
 assert.equal(retry.hidden,false);
 assert.equal(retryImg.src,"/api/media/thumb/test-key","An error must not automatically duplicate the request");
+// A normal History poll rebuilds the table. Preserve the actual thumbnail and
+// retry control across the poll instead of requesting the same failed image.
+const refreshedActions=el("div");
+const refreshedTile=env.historyThumb({...row,name:"renamed.mkv"},refreshedActions);
+assert.equal(refreshedTile,retryTile,"History refresh must retain the failed preview node");
+assert.equal(walk(refreshedActions).find(n=>n.textContent==="Retry preview"),retry);
+assert.equal(retry.hidden,false);
+assert.match(refreshedTile["aria-label"],/renamed.mkv/);
 retry.click();
 assert.equal(retry.disabled,true);
 assert.equal(retryImg.loading,"eager");
+const pendingActions=el("div");
+assert.equal(env.historyThumb(row,pendingActions),retryTile,"A poll must not interrupt an in-flight manual retry");
+assert.equal(retry.disabled,true);
 const retryUrl=retryImg.src;
 assert.match(retryUrl,/^\/api\/media\/thumb\/test-key\?retry=/);
 retry.click(); assert.equal(retryImg.src,retryUrl,"No overlapping retries");
@@ -109,5 +120,11 @@ assert.equal(retry.disabled,false);
 assert.equal(retryFallback.hidden,true);
 assert.equal(retryImg.hidden,false);
 retryTile.click(); assert.ok(walk(dialog).some(n=>n.tag==="video"));
+// Bound retained nodes: navigating across many pages cannot grow the cache.
+for(let i=0;i<101;i++) env.historyThumb({history_id:`other-${i}`,name:"fixture"},el("div"));
+const revisited=env.historyThumb(row,el("div"));
+assert.notEqual(revisited,retryTile,"Old off-page thumbnails must be evicted");
+env.pruneHistoryThumbTiles([row]);assert.equal(env.historyThumb(row,el("div")),revisited);
+env.pruneHistoryThumbTiles([]);assert.notEqual(env.historyThumb(row,el("div")),revisited,"Hidden page tiles must be released");
 
 })().catch(error=>{console.error(error);process.exitCode=1;});

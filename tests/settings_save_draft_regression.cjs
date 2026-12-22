@@ -22,7 +22,7 @@ const S={view:"settings",setCat:"general",setSearch:"",pending:{b:true}};
 const data={values:{a:"original",b:false},choices:{a:["original","encoded"]},profiles:["balanced"]};
 const req=(...args)=>{requests.push(args);return new Promise((res,rej)=>{resolve=res;reject=rej;});};
 const env={S,$:id=>id==="view-root"?root:actions,el,btn:(label,click)=>Object.assign(el("button","",label),{click}),
- GROUPS:[{id:"general",label:"General",keys:["a","b"]}],PREVIEW_SOURCE_SETTINGS:{},PREVIEW_SOURCE_OPTIONS:{},
+ GROUPS:[{id:"general",label:"General",keys:["a","b","c","d"]}],PREVIEW_SOURCE_SETTINGS:{},PREVIEW_SOURCE_OPTIONS:{},
  titleCase:String,Option:function(label,value){return Object.assign(el("option","",label),{value});},req,
  confirmDialog:async d=>{dialog=d;return true;},toast:()=>{},refresh:async()=>{env.draw({...data,values:{a:"encoded",b:true}});},
  mutate:async(path,payload)=>req(path,payload)};
@@ -83,4 +83,26 @@ const settle=()=>new Promise(r=>setImmediate(r));
  assert.equal(Object.keys(S.pending).length,0);
  assert.equal(input().value,"encoded");
  assert.equal(input().disabled,false);
+
+ // Typing into a native text/number setting does not fire change until
+ // blur. Tab-return/runtime refresh must not discard these unblurred edits.
+ const editable={...data,values:{...data.values,c:"old",d:42}};
+ env.draw(editable);
+ const textSetting=()=>walk(root).find(n=>n.tag==="input"&&n.type==="text");
+ const numberSetting=()=>walk(root).find(n=>n.tag==="input"&&n.type==="number");
+ textSetting().value="new value";textSetting().events.input?.();
+ numberSetting().value="37";numberSetting().events.input?.();
+ assert.equal(S.pending.c,"new value","text draft captured before blur");
+ assert.equal(S.pending.d,37,"numeric draft captured before blur");
+ const saveButton=find("Save Changes");
+ textSetting().value="new value!";textSetting().events.input?.();
+ assert.equal(S.pending.c,"new value!");
+ assert.equal(find("Save Changes"),saveButton,"editing an already-dirty setting does not remount the save controls");
+ env.draw(editable);
+ assert.equal(textSetting().value,"new value!");
+ assert.equal(numberSetting().value,"37");
+ numberSetting().value="42";numberSetting().events.input?.();
+ assert.ok(!Object.hasOwn(S.pending,"d"),"reverting numeric draft clears pending entry");
+ textSetting().value="old";textSetting().events.input?.();
+ assert.ok(!Object.hasOwn(S.pending,"c"),"reverting text draft clears pending entry");
 })().catch(e=>{console.error(e);process.exitCode=1;});

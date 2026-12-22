@@ -16,6 +16,7 @@ from aiohttp import web
 
 from bot import pyro
 from bot.config import _bot
+from bot.utils.media_sampling import display_frame_scale
 from bot.utils.tg_gate import tg_gate
 from bot.workers.auto import job_control
 from bot.workers.auto.pipeline import upload_pipeline
@@ -209,7 +210,7 @@ async def frame(path, seconds):
         "-frames:v",
         "1",
         "-vf",
-        "scale='min(720,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease",
+        display_frame_scale(720, 1280),
         "-q:v",
         "4",
         "-threads",

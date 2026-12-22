@@ -1797,7 +1797,12 @@
     else hi = mid;
    }
    if (rows[lo]?.dataset.queueJob) {
-    anchor = { id: rows[lo].dataset.queueJob, top: rows[lo].getBoundingClientRect().top };
+    anchor = {
+     id: rows[lo].dataset.queueJob, top: rows[lo].getBoundingClientRect().top,
+     // Keep the old order so a completed/deleted anchor can be replaced by
+     // the closest surviving neighbor, even when many rows above it vanish.
+     index: lo, ids: Array.from(rows, row => row.dataset.queueJob),
+    };
    }
   }
   return { left: scroller.scrollLeft, top: window.scrollY, anchor };
@@ -1809,7 +1814,16 @@
   scroller.scrollLeft = viewport.left;
   let top = viewport.top;
   if (viewport.anchor) {
-   const row = Array.from(scroller.querySelector("tbody")?.rows || []).find((r) => r.dataset.queueJob === viewport.anchor.id);
+   const { id, index, ids } = viewport.anchor;
+   const rows = Array.from(scroller.querySelector("tbody")?.rows || []);
+   let row = rows.find(r => r.dataset.queueJob === id);
+   if (!row) {
+    const byId = new Map(rows.filter(r => r.dataset.queueJob).map(r => [r.dataset.queueJob, r]));
+    // Prefer the next job the reader would have encountered. If the end of
+    // the queue was removed, fall back to the nearest preceding survivor.
+    for (let i = index + 1; !row && i < ids.length; i++) row = byId.get(ids[i]);
+    for (let i = index - 1; !row && i >= 0; i--) row = byId.get(ids[i]);
+   }
    if (row) top = window.scrollY + row.getBoundingClientRect().top - viewport.anchor.top;
   }
   if (Math.abs(window.scrollY - top) > 0.5) window.scrollTo({ left: window.scrollX, top, behavior: "instant" });

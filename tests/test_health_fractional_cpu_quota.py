@@ -51,3 +51,45 @@ def test_v1_quota_respects_affinity_and_unavailable_affinity_falls_back(tmp_path
     monkeypatch.setattr(telemetry.os, "sched_getaffinity", unavailable, raising=False)
     monkeypatch.setattr(telemetry.os, "process_cpu_count", lambda: None, raising=False)
     assert telemetry.read_container_vcpus(**settings) == 4.0
+
+
+def test_nested_v2_uses_parent_quota_and_own_cpu_usage(monkeypatch):
+    import builtins
+    import io
+
+    root = "/sys/fs/cgroup"
+    leaf = root + "/tenant/worker"
+    real_open = builtins.open
+    real_isfile = telemetry.os.path.isfile
+    usage = [123456]
+
+    def fake_open(path, *args, **kwargs):
+        if str(path) == "/proc/self/cgroup":
+            return io.StringIO("0::/tenant/worker\n")
+        if str(path) == leaf + "/cpu.stat":
+            return io.StringIO(f"usage_usec {usage[0]}\n")
+        if str(path) == root + "/cpu.stat":
+            return io.StringIO("usage_usec 999999\n")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake_open)
+    monkeypatch.setattr(telemetry.os.path, "isfile", lambda p:
+        True if str(p) in (leaf + "/cpu.stat", root + "/cpu.stat") else real_isfile(p))
+    monkeypatch.setattr(telemetry.os, "cpu_count", lambda: 64)
+    monkeypatch.setattr(telemetry.os, "sched_getaffinity", lambda _pid: set(range(64)), raising=False)
+    quotas = {
+        leaf + "/cpu.max": "max 100000",
+        root + "/tenant/cpu.max": "200000 100000",
+        root + "/cpu.max": "max 100000",
+    }
+    monkeypatch.setattr(telemetry, "_read_first_line", quotas.get)
+    assert telemetry.read_container_vcpus() == 2.0
+    assert telemetry._read_cgroup_cpu_usage_usec() == 123456
+    monkeypatch.setattr(telemetry, "_prev_cpu_samples", {})
+    clock = iter((10.0, 11.0))
+    monkeypatch.setattr(telemetry, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    assert telemetry.read_container_cpu_percent() >= 0.0
+    usage[0] += 1000000
+    assert telemetry.read_container_cpu_percent() == 50.0
+    quotas[leaf + "/cpu.max"] = "50000 100000"
+    assert telemetry.read_container_vcpus() == 0.5

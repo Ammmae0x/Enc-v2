@@ -645,6 +645,22 @@ async def _comparison_midpoints(src, out, duration):
     return src_start + shared / 2, out_start + shared / 2
 
 
+def _current_comparison_pair():
+    active = job_control.active
+    uploading = upload_pipeline.active_context
+    if uploading and uploading.dl_to_clean and uploading.out:
+        return (
+            uploading.dl_to_clean,
+            uploading.out,
+            float(uploading.input_duration or 0),
+            id(uploading),
+        ), "upload"
+    if active and active.stage == "encode":
+        job = active.job
+        return (job.dl, job.out, float(job.input_duration or 0), id(job)), "encode"
+    return last_pair, "last"
+
+
 async def compare(request):
     global live_comparison
     async with frame_lock:
@@ -652,19 +668,7 @@ async def compare(request):
             if not comparison:
                 raise web.HTTPNotFound()
             return web.json_response(comparison[1], headers=NO_CACHE_HEADERS)
-        active = job_control.active
-        pair = last_pair
-        uploading = upload_pipeline.active_context
-        if uploading and uploading.dl_to_clean and uploading.out:
-            pair = (
-                uploading.dl_to_clean,
-                uploading.out,
-                float(uploading.input_duration or 0),
-                id(uploading),
-            )
-        elif active and active.stage == "encode":
-            job = active.job
-            pair = (job.dl, job.out, float(job.input_duration or 0), id(job))
+        pair, phase = _current_comparison_pair()
         if not pair:
             raise web.HTTPNotFound()
         src, out, duration, tag = pair[0], pair[1], float(pair[2] or 0), pair[-1]
@@ -678,5 +682,20 @@ async def compare(request):
         timestamps = await _comparison_midpoints(src, out, duration) if all(fp) else (duration / 2,) * 2
         for label, path, timestamp in zip(("before", "after"), (src, out), timestamps):
             images[label] = _image_url(await frame(path, timestamp))
-        live_comparison = (cache_key, images)
+        after = await _pair_fingerprint(src, out)
+        current_pair, current_phase = _current_comparison_pair()
+        # Two separate frame extractions must belong to one source and job.
+        # An active encoder may legitimately append to the same output inode;
+        # accept that picture but never cache it under a changing fingerprint.
+        output_grew = (
+            phase == "encode" and fp[1] is not None and after[1] is not None
+            and fp[1][:2] == after[1][:2] and after[1][2] > fp[1][2]
+        )
+        if (
+            current_pair != pair or current_phase != phase or fp[0] != after[0]
+            or (fp[1] != after[1] and not output_grew)
+        ):
+            raise web.HTTPConflict()
+        if fp == after:
+            live_comparison = (cache_key, images)
         return web.json_response(images, headers=NO_CACHE_HEADERS)

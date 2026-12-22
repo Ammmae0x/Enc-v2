@@ -29,6 +29,8 @@ ENUMS = {
     "content_classifier_mode": ("off", "detect_only", "auto_tune"),
     "visual_diff_spoiler": ("nsfw_only", "always", "off"),
     "visual_diff_delivery": ("dm_only", "log_only", "both"),
+    "screenshot_source": ("original", "encoded"),
+    "contact_sheet_source": ("original", "encoded"),
     "sample_crf_profile": ("balanced", "compact", "quality"),
     "low_bitrate_codecs": ("any", "modern_only", "h264_plus"),
     "queue_dedup_scope": ("both", "queue_only", "history_only"),
@@ -37,6 +39,8 @@ ENUMS = {
     "smart_audio_mode": ("off", "auto", "opus", "aac"),
 }
 PROFILE_PRESERVED = (
+    "screenshot_source",
+    "contact_sheet_source",
     "hd_video_cover",
     "hd_photo_mode",
     "chapter_skip_frames",

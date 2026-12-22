@@ -284,9 +284,18 @@
   { id: "general", label: "General & Profiles", keys: ["quiet_mode", "content_classifier_mode", "classifier_visual_probe", "anomaly_alerts_enabled", "smart_frame_avoid_black"] },
   { id: "video", label: "Video & Encoding", keys: ["hd_video_cover", "hd_photo_mode", "chapter_skip_frames", "anilist_video_cover", "quality_guard_enabled", "min_ssim_threshold", "visual_restore", "smart_audio_mode", "smart_remux", "bloat_guard", "hw_sw_fallback", "auto_crop", "oom_codec_fallback", "smart_fps_cap", "smart_fps_max", "auto_rotation_fix", "preserve_color_tags", "stream_faststart_gop", "auto_deinterlace", "auto_edge_trim", "edge_trim_max_pct", "smart_low_bitrate_bypass", "low_bitrate_codecs", "low_bitrate_480p_kbps", "low_bitrate_720p_kbps", "low_bitrate_1080p_kbps", "low_bitrate_4k_kbps", "subtitle_hygiene", "audio_lang_filter", "subtitle_lang_filter", "sample_crf_tuner", "sample_crf_profile", "sample_crf_min_duration", "sample_crf_min_delta", "sample_crf_max_delta", "sampling_min_free_ram_mb", "auto_quality_check", "quality_ssim_threshold", "auto_quality_retry", "quality_retry_crf_step", "quality_min_crf", "quality_max_retries", "post_encode_sanity_gate", "sanity_duration_tol_pct"] },
   { id: "queue", label: "Queue & Automation", keys: ["queue_dedup_enabled", "queue_dedup_scope", "queue_dedup_size_tol_pct", "queue_dedup_dur_tol_sec", "series_grouping_enabled", "quick_wins_first", "quick_wins_max_mb", "quick_wins_fairness_streak", "day_night_size_split", "day_night_heavy_mb", "quarantine_max_failures"] },
-  { id: "notify", label: "Notifications & Diff", keys: ["auto_visual_diff", "visual_diff_delivery", "visual_diff_log_channel", "visual_diff_spoiler", "visual_diff_frames", "visual_diff_hd", "auto_sheet", "auto_sample"] },
+  { id: "previews", label: "Media Previews", keys: ["screenshot_source", "auto_sheet", "contact_sheet_source", "auto_sample"] },
+  { id: "notify", label: "Notifications & Diff", keys: ["auto_visual_diff", "visual_diff_delivery", "visual_diff_log_channel", "visual_diff_spoiler", "visual_diff_frames", "visual_diff_hd"] },
   { id: "maintenance", label: "Maintenance & Backups", keys: ["prefetch_max_ram_pct", "auto_backup_enabled", "auto_backup_interval_hours", "orphan_cleanup_interval_hours"] },
  ];
+ const PREVIEW_SOURCE_SETTINGS = {
+  screenshot_source: "Screenshots Source",
+  contact_sheet_source: "Contact Sheet Source",
+ };
+ const PREVIEW_SOURCE_OPTIONS = {
+  original: "Original video (before encoding)",
+  encoded: "Encoded output (after encoding)",
+ };
  const S = {
   view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
   es: null, sseLive: false, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
@@ -1974,7 +1983,10 @@
     const orig = vals[k], isD = Object.prototype.hasOwnProperty.call(S.pending, k), cur = isD ? S.pending[k] : orig;
     const row = el("div", "setting-row" + (isD ? " dirty" : "")), info = el("div", "setting-info"), ctrl = el("div", "setting-ctrl");
     const lim = limits[k];
-    info.append(el("strong", "", titleCase(k)), el("small", "mono", lim ? `${k} · range ${lim.min}–${lim.max}` : choices[k] ? `${k} · ${choices[k].join(" | ")}` : k));
+    const sourceLabel = PREVIEW_SOURCE_SETTINGS[k];
+    info.append(el("strong", "", sourceLabel || titleCase(k)), sourceLabel
+     ? el("small", "", "Defaults to the original. Uses the delivered video if the original is no longer available.")
+     : el("small", "mono", lim ? `${k} · range ${lim.min}–${lim.max}` : choices[k] ? `${k} · ${choices[k].join(" | ")}` : k));
     const setV = (nv) => {
      if (nv === orig) delete S.pending[k]; else S.pending[k] = nv;
      row.className = "setting-row" + (Object.prototype.hasOwnProperty.call(S.pending, k) ? " dirty" : "");
@@ -1982,7 +1994,8 @@
     };
     if (choices[k]) {
      const s = el("select");
-     for (const o of choices[k]) s.add(new Option(titleCase(o), o));
+     if (sourceLabel) s.setAttribute("aria-label", sourceLabel);
+     for (const o of choices[k]) s.add(new Option((sourceLabel && PREVIEW_SOURCE_OPTIONS[o]) || titleCase(o), o));
      s.value = String(cur); s.addEventListener("change", () => setV(s.value)); ctrl.append(s);
     } else if (typeof orig === "boolean") {
      const cb = el("input"); cb.type = "checkbox"; cb.checked = Boolean(cur);

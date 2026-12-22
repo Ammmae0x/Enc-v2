@@ -1201,6 +1201,8 @@ class UploadPipelineManager:
                     except Exception:
                         mi = None
 
+                from bot.utils.preview_sources import resolve_preview_sources
+
                 shared_pool_dir = None
                 shared_pool_frames: list[tuple[float, str]] = []
 
@@ -1231,7 +1233,7 @@ class UploadPipelineManager:
                                 ]
                             gal_owned_dir = safe_join_under("temp", f"gal_{uuid.uuid4().hex[:10]}")
                             await file_io(os.makedirs, gal_owned_dir, exist_ok=True)
-                            dur_ref = float((out_profile or {}).get("duration") or ctx.input_duration or 0.0)
+                            dur_ref = preview_sources.screenshot_duration(out_profile, ctx.input_duration)
                             gal_sem = asyncio.Semaphore(2)
 
                             async def _prep_gal_frame(idx: int, ts_v: float, src_p: str):
@@ -1248,9 +1250,9 @@ class UploadPipelineManager:
                                 )
                             )
                         else:
-                            LOGS.info(f"[pipeline] Generating 10 screenshots from final video: {ctx.out}")
+                            LOGS.info(f"[pipeline] Generating 10 screenshots from: {preview_sources.screenshot_path}")
                             ss_items = await generate_screenshots(
-                                video_path=ctx.out,
+                                video_path=preview_sources.screenshot_path,
                                 title=ctx.name,
                                 count=10,
                             )
@@ -1376,14 +1378,10 @@ class UploadPipelineManager:
 
                         sheet_opts = SheetOptions(rows=4, cols=4, as_doc=False)
                         sheet_dir = safe_join_under("temp", f"sheet_{uuid.uuid4().hex[:10]}")
-                        valid_sheet_meta = (
-                            out_profile
-                            if isinstance(out_profile, dict) and float(out_profile.get("duration") or 0.0) > 0.0
-                            else None
-                        )
+                        valid_sheet_meta = preview_sources.sheet_metadata(out_profile)
                         sheet_path, smeta = await asyncio.wait_for(
                             generate_contact_sheet(
-                                ctx.out,
+                                preview_sources.sheet_path,
                                 sheet_dir,
                                 sheet_opts,
                                 display_name=ctx.fname,
@@ -1433,8 +1431,11 @@ class UploadPipelineManager:
                             out_profile = await asyncio.wait_for(probe_media_profile(ctx.out, timeout=20.0), timeout=25.0)
                         except Exception:
                             out_profile = None
+                    preview_sources = await resolve_preview_sources(
+                        _bot, ctx.dl_to_clean, ctx.out, want_sheet=want_sheet
+                    )
                     try:
-                        if want_sheet:
+                        if want_sheet and preview_sources.can_share_frames:
                             try:
                                 from bot.utils.screenshot_utils import (
                                     generate_screenshots,
@@ -1448,7 +1449,7 @@ class UploadPipelineManager:
                                 async with get_sheet_frame_semaphore():
                                     shared_pool_frames = await asyncio.wait_for(
                                         generate_screenshots(
-                                            video_path=ctx.out,
+                                            video_path=preview_sources.screenshot_path,
                                             title=ctx.name,
                                             count=16,
                                             work_dir=shared_pool_dir,

@@ -755,10 +755,14 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
     elif active_tab == "media":
         sa = snap["smart_audio_policy"]
         sa_lbl = {"off": "OFF", "copy_compact": "Copy Compact", "copy_and_surround": "Copy+Surround"}.get(sa, "OFF")
+        screens_source = "Encoded" if snap["screenshot_source"] == "encoded" else "Original"
+        sheet_source = "Encoded" if snap["contact_sheet_source"] == "encoded" else "Original"
         html = (
             "<b>🎬 Live Control Panel — Media &amp; Previews</b>\n\n"
             f"• <b>Auto-Sample Highlights:</b> <code>{_badge(snap['auto_sample'])}</code>\n"
             f"• <b>Auto Contact Sheet (4x4):</b> <code>{_badge(snap['auto_sheet'])}</code>\n"
+            f"• <b>Screenshots Source:</b> <code>{screens_source}</code>\n"
+            f"• <b>Contact Sheet Source:</b> <code>{sheet_source}</code>\n"
             f"• <b>Spoiler Privacy Mode:</b> <code>{_badge(snap['spoiler_mode'])}</code>\n"
             f"• <b>Smart Best-Frame Thumb:</b> <code>{_badge(snap['smart_thumb'])}</code>\n"
             f"• <b>Clean Metadata Scrubber:</b> <code>{_badge(snap['clean_metadata'])}</code>\n"
@@ -768,6 +772,10 @@ def render_settings_panel(tab: str = "pipeline") -> tuple[str, list[list[Any]]]:
         buttons.append([
             ui_button(f"Auto-Sample: {'ON' if snap['auto_sample'] else 'OFF'}", data="cfg_tog_sample_media", style="success" if snap["auto_sample"] else "default"),
             ui_button(f"Auto-Sheet: {'ON' if snap['auto_sheet'] else 'OFF'}", data="cfg_tog_sheet_media", style="success" if snap["auto_sheet"] else "default"),
+        ])
+        buttons.append([
+            ui_button(f"Screenshots: {screens_source} ↻", data="cfg_stp_screensrc_media"),
+            ui_button(f"Sheet: {sheet_source} ↻", data="cfg_stp_sheetsrc_media"),
         ])
         buttons.append([
             ui_button(f"Spoiler Mode: {'ON' if snap['spoiler_mode'] else 'OFF'}", data="cfg_tog_spoiler_media", style="success" if snap["spoiler_mode"] else "default"),
@@ -1213,6 +1221,12 @@ def handle_settings_callback_action(
             html, btns = render_settings_panel(tab)
             lbl = {"warn": "Warn", "upload_original": "Upload Original", "off": "OFF"}.get(nxt, nxt)
             return f"Larger output policy: {lbl}", html, btns
+
+        if key in ("screensrc", "sheetsrc"):
+            setting = "screenshot_source" if key == "screensrc" else "contact_sheet_source"
+            value = intel_settings.next_value(setting, snap[setting])
+            update_runtime_setting(setting, value, settings_path=settings_path)
+            return f"Preview source: {value.title()}", *render_settings_panel(tab)
 
         if key == "smartaudio":
             cur = normalize_smart_audio_policy(snap.get("smart_audio_policy"))

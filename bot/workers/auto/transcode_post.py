@@ -701,6 +701,8 @@ async def deliver(ctx: tc.TranscodeJob):
         except Exception:
             pass
         # Generate and upload 10-screenshot gallery (and synced adaptive Auto-Sample when enabled)
+        from bot.utils.preview_sources import resolve_preview_sources
+
         _shared_pool_dir = None
         _shared_pool_frames: list[tuple[float, str]] = []
 
@@ -734,7 +736,7 @@ async def deliver(ctx: tc.TranscodeJob):
                         ]
                     gal_owned_dir = await tc.asyncio.to_thread(tc.safe_join_under, "temp", f"gal_{tc.uuid.uuid4().hex[:10]}")
                     await tc.asyncio.to_thread(tc.os.makedirs, gal_owned_dir, exist_ok=True)
-                    dur_ref = float((_out_profile or {}).get("duration") or ctx.input_duration or 0.0)
+                    dur_ref = preview_sources.screenshot_duration(_out_profile, ctx.input_duration)
                     _gal_sem = tc.asyncio.Semaphore(2)
 
                     async def _prep_gal_frame(idx: int, ts_v: float, src_p: str):
@@ -751,9 +753,9 @@ async def deliver(ctx: tc.TranscodeJob):
                         )
                     )
                 else:
-                    tc.LOGS.info(f"[thing] Generating 10 screenshots from final video: {ctx.out}")
+                    tc.LOGS.info(f"[thing] Generating 10 screenshots from: {preview_sources.screenshot_path}")
                     ss_items = await generate_screenshots(
-                        video_path=ctx.out,
+                        video_path=preview_sources.screenshot_path,
                         title=ctx.name,
                         count=10,
                     )
@@ -881,14 +883,10 @@ async def deliver(ctx: tc.TranscodeJob):
 
                 _sheet_opts = SheetOptions(rows=4, cols=4, as_doc=False)
                 _sheet_dir = await tc.asyncio.to_thread(tc.safe_join_under, "temp", f"sheet_{tc.uuid.uuid4().hex[:10]}")
-                _valid_sheet_meta = (
-                    _out_profile
-                    if isinstance(_out_profile, dict) and float(_out_profile.get("duration") or 0.0) > 0.0
-                    else None
-                )
+                _valid_sheet_meta = preview_sources.sheet_metadata(_out_profile)
                 _sheet_path, _smeta = await tc.asyncio.wait_for(
                     generate_contact_sheet(
-                        ctx.out,
+                        preview_sources.sheet_path,
                         _sheet_dir,
                         _sheet_opts,
                         display_name=fname,
@@ -939,9 +937,12 @@ async def deliver(ctx: tc.TranscodeJob):
                     _out_profile = await tc.asyncio.wait_for(probe_media_profile(ctx.out, timeout=20.0), timeout=25.0)
                 except Exception:
                     _out_profile = None
+            preview_sources = await resolve_preview_sources(
+                tc._bot, ctx.dl, ctx.out, want_sheet=want_sheet
+            )
             try:
-                if want_sheet:
-                    # Extract 16 clean raw frames ONCE and share between Gallery (10 stamped) & Sheet (16)!
+                if want_sheet and preview_sources.can_share_frames:
+                    # The gallery and sheet can only reuse frames from the same source.
                     try:
                         from bot.utils.screenshot_utils import generate_screenshots
                         from bot.utils.sheet_utils import get_sheet_frame_semaphore
@@ -951,7 +952,7 @@ async def deliver(ctx: tc.TranscodeJob):
                         async with get_sheet_frame_semaphore():
                             _shared_pool_frames = await tc.asyncio.wait_for(
                                 generate_screenshots(
-                                    video_path=ctx.out,
+                                    video_path=preview_sources.screenshot_path,
                                     title=ctx.name,
                                     count=16,
                                     work_dir=_shared_pool_dir,

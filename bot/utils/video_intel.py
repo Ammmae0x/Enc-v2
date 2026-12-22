@@ -465,6 +465,8 @@ async def prepare(cmd, src, out, name, s, info):
                     p,
                     s.get("classifier_overrides"),
                     s.get("classifier_visual_probe", True),
+                    **({"nsfw_mode": s["nsfw_visual_mode"]}
+                       if s.get("nsfw_visual_mode", "off") != "off" else {}),
                 )
         except (OSError, ValueError, RuntimeError, TimeoutError):
             info["category"] = "general"

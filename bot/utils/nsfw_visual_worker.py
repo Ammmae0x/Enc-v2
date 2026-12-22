@@ -1,0 +1,168 @@
+"""Isolated CPU-only NSFW inference. Invoked as a script, not imported by the bot.
+
+The pinned model is MIT-licensed (base SwiftFormer Apache-2.0):
+https://huggingface.co/OwenElliott/image-safety-classifier-xs
+"""
+import fcntl
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import resource
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import urlopen
+
+MODELS = {
+    "balanced": (
+        "swiftformer-xs.onnx",
+        "https://huggingface.co/OwenElliott/image-safety-classifier-xs/resolve/"
+        "2b33625727f94d117e9896bec2521d8fa030caa2/onnx/image-safety-classifier-xs.onnx",
+        13_137_569,
+        "8c28c49d9075f3ad15ebdc2961f02d5b3f99be944815b848b49c9f0e6f3fb689",
+        "ENC_NSFW_MODEL_PATH",
+    ),
+    "thorough": (
+        "swiftformer-s.onnx",
+        "https://huggingface.co/OwenElliott/image-safety-classifier-s/resolve/"
+        "68667681a0a99593d9d1abcc70d83b6a400e6406/onnx/image-safety-classifier-s.onnx",
+        23_701_765,
+        "fef443ed68ae25ed693b6fef9e456071692ed3963cff4168acb39c3de6f017e7",
+        "ENC_NSFW_THOROUGH_MODEL_PATH",
+    ),
+}
+MIB = 1024**2
+
+
+def _valid_model(path, size, sha256):
+    try:
+        if path.stat().st_size != size:
+            return False
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest() == sha256
+    except OSError:
+        return False
+
+
+def _model_path(mode):
+    filename, url, size, sha256, path_env = MODELS[mode]
+    # An administrator may pre-provision the exact checked model instead.
+    if configured := os.environ.get(path_env):
+        path = Path(configured)
+        if not _valid_model(path, size, sha256):
+            raise ValueError("Invalid pre-provisioned visual model")
+        return path
+    directory = Path(tempfile.gettempdir()) / f"enc-v2-nsfw-{os.getuid()}"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    path = directory / filename
+    # Multiple local bot processes may share the cache; only one may stage it.
+    with (directory / "model.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if _valid_model(path, size, sha256):
+            return path
+        temp = path.with_suffix(".part")
+        try:
+            # Reuse one bounded staging path if a previous worker was killed.
+            with temp.open("wb") as output:
+                digest = hashlib.sha256()
+                total = 0
+                # Only a fixed public model is retrieved; no frame or media leaves this process.
+                with urlopen(url, timeout=6) as response:
+                    while chunk := response.read(64 * 1024):
+                        total += len(chunk)
+                        if total > size:
+                            raise ValueError("Visual model exceeds verified size")
+                        digest.update(chunk)
+                        output.write(chunk)
+            if total != size or digest.hexdigest() != sha256:
+                raise ValueError("Visual model checksum mismatch")
+            os.replace(temp, path)
+            return path
+        finally:
+            temp.unlink(missing_ok=True)
+
+def _extract(source, timestamps, deadline):
+    frames = []
+    for stamp in timestamps:
+        remaining = deadline - time.monotonic()
+        if remaining < 2:
+            break
+        try:
+            result = subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+                 "-threads", "1", "-filter_threads", "1", "-ss", str(stamp), "-i", source,
+                 "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=224:224",
+                 "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                timeout=min(2.5, remaining - 1), check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0 and 0 < len(result.stdout) <= 512 * 1024:
+            frames.append(result.stdout)
+    return frames
+
+
+def _scores(model, frames, deadline):
+    # Import only once, after the resource limit and after FFmpeg has exited.
+    import numpy as np
+    import onnxruntime as ort
+    from PIL import Image
+
+    ort.disable_telemetry_events()
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = options.inter_op_num_threads = 1
+    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    options.enable_cpu_mem_arena = False
+    options.enable_mem_pattern = False
+    session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
+    scores = []
+    for frame in frames:
+        if time.monotonic() >= deadline:
+            break
+        try:
+            with Image.open(io.BytesIO(frame)) as image:
+                # The graph includes normalization/softmax and expects RGB 0–255.
+                rgb = image.convert("RGB").resize((224, 224), Image.BILINEAR)
+                pixels = np.asarray(rgb, dtype=np.float32).transpose(2, 0, 1)[None, ...]
+        except (OSError, ValueError, SyntaxError):
+            continue
+        result = session.run(None, {"image": pixels})[0][0]
+        # Model card class order is NSFL, NSFW, SFW. Keep NSFL separate.
+        if len(result) != 3 or not np.isfinite(result).all() or abs(float(sum(result)) - 1) > 0.02:
+            raise ValueError("Unexpected visual model output")
+        scores.append(float(result[1]))
+    return scores
+
+
+def main():
+    source, stamp_json, limit_text, mode = sys.argv[1:5]
+    limit = int(limit_text)
+    if limit not in (384, 768) or mode not in MODELS:
+        raise ValueError("Invalid visual process cap")
+    # Applies to this process AND its sequential FFmpeg children.
+    cap = limit * MIB
+    resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+    for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ[key] = "1"
+    timestamps = json.loads(stamp_json)
+    if not isinstance(timestamps, list) or not 0 < len(timestamps) <= 16:
+        raise ValueError("Invalid NSFW frame plan")
+    deadline = time.monotonic() + 15
+    model = _model_path(mode)
+    frames = _extract(source, timestamps, deadline - 2)
+    scores = _scores(model, frames, deadline) if frames else []
+    print(json.dumps({"scores": scores, "peak_rss_mib":
+                      round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
+                      "decoder_peak_rss_mib": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)}))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        # Any error is explicitly unknown, not a safe-content decision.
+        sys.exit(1)

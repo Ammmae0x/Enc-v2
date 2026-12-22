@@ -27,3 +27,6 @@ setuptools>=65.5.1 # not directly required, pinned by Snyk to avoid a vulnerabil
 urllib3>=2.5.0 # not directly required, pinned by Snyk to avoid a vulnerability
 Pillow>=10.0.0
 aiofiles>=23.2
+
+# CPU-only optional-at-runtime visual NSFW classifier (loaded in a bounded child process).
+onnxruntime==1.31.1; sys_platform == "linux"

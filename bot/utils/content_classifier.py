@@ -1,4 +1,4 @@
-"""Deterministic, inspectable local rules. No network or downloaded models."""
+"""Local metadata/genre rules with optional isolated visual safety inference."""
 
 import itertools
 import re
@@ -227,8 +227,16 @@ def classify(name, p, motion=None, flat=0, overrides=None):
     return "general", 0.0
 
 
-async def detect(src, name, p, overrides=None, visual=True):
+async def detect(src, name, p, overrides=None, visual=True, *, nsfw_mode="off"):
     result = classify(name, p, overrides=overrides)
+    if result[0] == "nsfw":
+        return result
+    # The dedicated safety model also runs for known anime/movie/vertical labels.
+    if nsfw_mode != "off":
+        from bot.utils.nsfw_visual import visual_score
+
+        if (score := await visual_score(src, p, nsfw_mode)) is not None:
+            return "nsfw", score
     if not visual or result[0] != "general" or not p.get("duration"):
         return result
 

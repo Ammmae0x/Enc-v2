@@ -610,6 +610,9 @@ async def _evaluate_post_probe_autorules(
                             mode != "off"
                             and policies.get("classifier_visual_probe", True)
                             and bool((src_meta or {}).get("duration")),
+                            **({"nsfw_mode": policies["nsfw_visual_mode"]}
+                               if mode != "off" and policies.get("nsfw_visual_mode", "off") != "off"
+                               else {}),
                         )
                 except (TimeoutError, RuntimeError, ValueError, OSError, KeyError):
                     kind, score = classify(name, src_meta or {}, overrides=overrides)

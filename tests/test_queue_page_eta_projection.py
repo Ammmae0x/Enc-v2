@@ -33,10 +33,19 @@ async def test_only_visible_row_finish_clocks_are_projected(
     monkeypatch.setattr(encode_info, "queue_id", (1, 0))
     monkeypatch.setattr(job_control, "active", None)
     monkeypatch.setattr(queue_utils, "_in_flight_upload_qids", set)
-    monkeypatch.setattr(queue_utils, "compute_speed_averages", lambda: ())
-    monkeypatch.setattr(
-        queue_utils, "estimate_job_seconds", lambda duration, **_: (duration, False)
-    )
+    speed_reads = []
+    estimated = []
+
+    def speed_averages():
+        speed_reads.append(True)
+        return ()
+
+    def estimate(duration, **_):
+        estimated.append(duration)
+        return duration, False
+
+    monkeypatch.setattr(queue_utils, "compute_speed_averages", speed_averages)
+    monkeypatch.setattr(queue_utils, "estimate_job_seconds", estimate)
     monkeypatch.setattr(
         queue_utils.tg_gate,
         "get_cached_user",
@@ -52,6 +61,10 @@ async def test_only_visible_row_finish_clocks_are_projected(
     message, _ = await queue_utils.get_queue_msg(page=page)
     expected = [i * 100 for i in range(start, stop + 1)]
     assert projected == [92500] + expected
+    # The whole-queue header already estimated every job, so the page's
+    # cumulative times should reuse them rather than estimate a second time.
+    assert len(estimated) == len(jobs)
+    assert len(speed_reads) == 1
     assert "clock-92500" in message
     for eta in expected:
         assert f"clock-{eta}" in message

@@ -376,8 +376,21 @@ def _queue_encoder_remaining(encoder) -> float | None:
         return None
 
 
-def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
-    """Estimate combined remaining ETA and local finish clock across active + pending queue items."""
+def _estimate_queue_job(meta_map, qid, precomputed):
+    meta = meta_map.get(qid) if isinstance(meta_map.get(qid), dict) else {}
+    return estimate_job_seconds(
+        meta.get("media_seconds"),
+        preset=meta.get("preset"),
+        codec=meta.get("codec"),
+        height=meta.get("height"),
+        _precomputed=precomputed,
+    )
+
+
+def estimate_queue_totals(
+    queue: dict, active_encoder: Any = None, *, _precomputed=None, _estimated_jobs=None,
+) -> dict:
+    """Estimate remaining ETA and optionally retain per-job estimates for this render."""
     from bot.utils.bot_utils import encode_info as einfo
 
     keys = list(queue.keys()) if queue else []
@@ -400,7 +413,7 @@ def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
 
     enc = active_encoder if active_encoder is not None else _queue_eta_encoder(active_key)
 
-    precomputed = compute_speed_averages()
+    precomputed = _precomputed if _precomputed is not None else compute_speed_averages()
     in_flight = _delivery_eta_qids()
     total_s = 0.0
     any_approx = False
@@ -410,20 +423,14 @@ def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
         if k in in_flight:
             continue
         counted_jobs += 1
-        meta = meta_map.get(k) if isinstance(meta_map.get(k), dict) else {}
-        media_s = meta.get("media_seconds")
         if k == active_key:
             rem_s = _queue_encoder_remaining(enc)
             if rem_s is not None:
                 total_s += rem_s
                 continue
-        est_s, is_approx = estimate_job_seconds(
-            media_s,
-            preset=meta.get("preset"),
-            codec=meta.get("codec"),
-            height=meta.get("height"),
-            _precomputed=precomputed,
-        )
+        est_s, is_approx = _estimate_queue_job(meta_map, k, precomputed)
+        if _estimated_jobs is not None:
+            _estimated_jobs[k] = (est_s, is_approx)
         total_s += est_s
         if is_approx:
             any_approx = True
@@ -558,7 +565,13 @@ async def get_queue_msg(page: int | None = None):
 
             await asyncio.gather(*[_fetch_user(uid) for uid in user_ids])
 
-        q_totals = estimate_queue_totals(queue_snap)
+        # Both the header and the visible page describe this same queue
+        # snapshot. Reuse job estimates instead of looking them up twice.
+        _precomp = compute_speed_averages()
+        estimated_jobs = {}
+        q_totals = estimate_queue_totals(
+            queue_snap, _precomputed=_precomp, _estimated_jobs=estimated_jobs,
+        )
         prefix_approx = "~" if q_totals["approx"] else ""
         upload_line = (
             f"<b>📤 Uploading (Stage 3):</b> <code>{uploading_count}</code>\n"
@@ -584,7 +597,11 @@ async def get_queue_msg(page: int | None = None):
         try:
             from bot.utils.bot_utils import encode_info as einfo
 
-            _precomp = compute_speed_averages()
+            def page_estimate(qid):
+                if qid not in estimated_jobs:
+                    estimated_jobs[qid] = _estimate_queue_job(meta_map_q, qid, _precomp)
+                return estimated_jobs[qid]
+
             _win_cfg = getattr(_bot, "encode_window", None)
             _active_k = getattr(einfo, "queue_id", None)
             if _active_k not in queue_snap and queue_items:
@@ -597,28 +614,14 @@ async def get_queue_msg(page: int | None = None):
                 if _rem_s is not None:
                     _running_s += _rem_s
                 else:
-                    _am = meta_map_q.get(_active_k) if isinstance(meta_map_q.get(_active_k), dict) else {}
-                    _a_est, _ = estimate_job_seconds(
-                        _am.get("media_seconds"),
-                        preset=_am.get("preset"),
-                        codec=_am.get("codec"),
-                        height=_am.get("height"),
-                        _precomputed=_precomp,
-                    )
+                    _a_est, _ = page_estimate(_active_k)
                     _running_s += _a_est
             # Only the displayed page needs finish clocks. Earlier rows still
             # contribute to its cumulative ETA; later rows contribute only
             # to the separate whole-queue summary.
             page_end = slice_start + len(page_pairs)
             for index, (_, pk, _) in enumerate(pending_items[:page_end]):
-                pm = meta_map_q.get(pk) if isinstance(meta_map_q.get(pk), dict) else {}
-                p_est, p_appx = estimate_job_seconds(
-                    pm.get("media_seconds"),
-                    preset=pm.get("preset"),
-                    codec=pm.get("codec"),
-                    height=pm.get("height"),
-                    _precomputed=_precomp,
-                )
+                p_est, p_appx = page_estimate(pk)
                 _running_s += p_est
                 if index < slice_start:
                     continue

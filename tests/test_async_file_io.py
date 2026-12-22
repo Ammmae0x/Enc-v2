@@ -67,6 +67,43 @@ async def test_file_io_waits_for_cancelled_writer(tmp_path):
     assert path.read_bytes() == b"done"
 
 
+@pytest.mark.parametrize("cancel_count", [2, 3])
+async def test_file_io_defers_cleanup_after_repeated_cancellation(tmp_path, cancel_count):
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    cleanup = asyncio.Event()
+    path = tmp_path / "output"
+    results = []
+
+    def writer():
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        path.write_bytes(b"finished")
+
+    async def write_then_clean():
+        try:
+            await file_io(writer)
+        finally:
+            results.append(path.exists())
+            cleanup.set()
+
+    task = asyncio.create_task(write_then_clean())
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        for _ in range(cancel_count):
+            task.cancel()
+            for _ in range(5):
+                await asyncio.sleep(0)
+        assert not cleanup.is_set()
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert cleanup.is_set()
+    assert results == [True]
+
+
 @pytest.mark.parametrize("failed", [True, False])
 async def test_owner_flag_persistence(monkeypatch, tmp_path, failed):
     monkeypatch.setattr(settings, "SETTINGS_FILE", str(tmp_path / "settings.json"))

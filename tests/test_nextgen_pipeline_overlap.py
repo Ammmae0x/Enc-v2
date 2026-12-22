@@ -164,6 +164,13 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
         patch.object(conf, "LOG_CHANNEL", 0),
         patch.object(conf, "FCHANNEL", 0),
         patch.object(conf, "CACHE_DL", False),
+        # This test exercises overlap with sufficient disk headroom; the
+        # low-disk path is tested separately with its own disk fixture.
+        patch.object(conf, "DISK_MIN_FREE_GB", 2.0),
+        patch(
+            "bot.workers.auto.transcode.get_disk_guard_status",
+            return_value={"free_gb": 100.0, "min_free_gb": 2.0, "ok": True},
+        ),
         patch("bot.workers.auto.transcode.get_var", return_value=False),
         patch("bot.workers.auto.transcode.asyncio.sleep", AsyncMock()),
         patch("bot.workers.auto.transcode.tg_gate.send_status_message", side_effect=_fake_send_status),
@@ -197,7 +204,7 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
             stack.enter_context(p)
 
         # Stage 2 runs Job 1 and returns immediately after enqueueing Job 1 to Stage 3
-        await transcode.thing()
+        await asyncio.wait_for(transcode.thing(), timeout=10.0)
         await asyncio.wait_for(job1_upload_started.wait(), timeout=2.0)
 
         assert q1 in upload_pipeline.in_flight_qids
@@ -208,7 +215,7 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
         assert nxt_qid == q2
 
         # Stage 2 runs Job 2 concurrently while Job 1 is STILL uploading in Stage 3!
-        await transcode.thing()
+        await asyncio.wait_for(transcode.thing(), timeout=10.0)
         assert job2_encode_while_job1_uploading is True
         assert max_concurrent_encodes == 1
 

@@ -495,6 +495,21 @@ def preview_identity(encoder):
     return value if isinstance(value, str) and value else None
 
 
+def _preview_source_offset(encoder, path):
+    active = job_control.active
+    job = getattr(active, "job", None)
+    if getattr(active, "stage", None) != "encode" or getattr(job, "encode", None) is not encoder:
+        return 0.0
+    try:
+        # A later mux pass may use the already-trimmed intermediate as its
+        # input. The original source offset must not be applied twice.
+        if os.fspath(getattr(job, "dl", None)) != os.fspath(path):
+            return 0.0
+    except TypeError:
+        return 0.0
+    return _source_offset(getattr(job, "decisions", None))
+
+
 async def preview(request):
     global preview_cache
     fresh = request.query.get("fresh") == "1"
@@ -515,21 +530,30 @@ async def preview(request):
         # Keep whole-second cache keys without seeking past the processed position.
         processed_sec = max(0, math.floor(num_sec)) if math.isfinite(num_sec) else 0
         input_path = encoder._input_file
+        offset = _preview_source_offset(encoder, input_path)
+        if offset:
+            processed_sec += offset
+            if float(processed_sec).is_integer():
+                processed_sec = int(processed_sec)
         processed_sec = await _preview_seek_seconds(input_path, processed_sec)
         fingerprint = await asyncio.to_thread(_file_fingerprint, input_path)
-        key = (attempt or id(encoder), input_path, processed_sec, fingerprint)
+        key = (attempt or id(encoder), input_path, processed_sec, fingerprint, offset)
 
         def source_is_current():
             return (
                 next(iter(get_all_active_encoders()), None) is encoder
                 and preview_identity(encoder) == attempt
                 and encoder._input_file == input_path
+                and _preview_source_offset(encoder, input_path) == offset
             )
 
         if not source_is_current():
             raise web.HTTPConflict()
         now = time.monotonic()
-        same_job = bool(preview_cache and preview_cache[0][:2] == key[:2] and preview_cache[0][3] == fingerprint)
+        same_job = bool(
+            preview_cache and preview_cache[0][:2] == key[:2]
+            and preview_cache[0][3:] == key[3:]
+        )
         if same_job:
             cached_key, expires_at, extracted_at, cached_data = preview_cache
             if fresh:

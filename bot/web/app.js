@@ -1298,25 +1298,29 @@
   S.ramRing.push(ramPct);
   if (S.ramRing.length > 30) S.ramRing.shift();
   updateChrome(d);
-  const pSel = el("select");
-  pSel.setAttribute("aria-label", "Auto-refresh interval");
-  for (const [v, l] of [[3000, "Auto: 3s"], [5000, "Auto: 5s"], [15000, "Auto: 15s"], [0, "Auto: Off"]]) {
-   const o = new Option(l, String(v)); o.selected = S.pollMs === v; pSel.add(o);
+  const actions = $("view-actions");
+  // SSE updates metrics, not the controls currently in use.
+  if (!actions.querySelector(".overview-poll-select")) {
+   const pSel = el("select", "overview-poll-select");
+   pSel.setAttribute("aria-label", "Auto-refresh interval");
+   for (const [v, l] of [[3000, "Auto: 3s"], [5000, "Auto: 5s"], [15000, "Auto: 15s"], [0, "Auto: Off"]]) {
+    const o = new Option(l, String(v)); o.selected = S.pollMs === v; pSel.add(o);
+   }
+   pSel.addEventListener("change", () => {
+    S.pollMs = Number(pSel.value);
+    S.backoffMs = S.pollMs || 5000;
+    try { localStorage.setItem("enc_poll_ms", String(S.pollMs)); } catch (_) {}
+    schedulePoll();
+   });
+   actions.replaceChildren(
+    btn("Pause", () => mutate("/api/queue/pause", {}, "Queue paused"), "btn sm"),
+    btn("Compare frames", compareFrames, "btn sm"),
+    btn("Drain", () => mutate("/api/queue/drain", {}, "Draining after active job"), "btn sm warn"),
+    btn("Resume", () => mutate("/api/queue/resume", {}, "Queue resumed"), "btn sm primary"),
+    btn("Refresh", refresh, "btn sm ghost"),
+    pSel
+   );
   }
-  pSel.addEventListener("change", () => {
-   S.pollMs = Number(pSel.value);
-   S.backoffMs = S.pollMs || 5000;
-   try { localStorage.setItem("enc_poll_ms", String(S.pollMs)); } catch (_) {}
-   schedulePoll();
-  });
-  $("view-actions").replaceChildren(
-   btn("Pause", () => mutate("/api/queue/pause", {}, "Queue paused"), "btn sm"),
-   btn("Compare frames", compareFrames, "btn sm"),
-   btn("Drain", () => mutate("/api/queue/drain", {}, "Draining after active job"), "btn sm warn"),
-   btn("Resume", () => mutate("/api/queue/resume", {}, "Queue resumed"), "btn sm primary"),
-   btn("Refresh", refresh, "btn sm ghost"),
-   pSel
-  );
   const kpi = el("section", "kpi-grid");
   const mCard = el("article", "card");
   const mHead = el("div", "card-label"); mHead.append(el("span", "", "Container Memory"), el("span", "pill", d.memory?.source || "ram"));
@@ -1369,6 +1373,7 @@
  function renderPipelineStage(kind, number, label, stage) {
   const card = el("article", "card stage-card"), top = el("div", "card-label");
   const isDownload = kind === "download";
+  const isUpload = kind === "upload";
   const isPrefetch = isDownload && stage?.transfer_kind === "prefetch";
   const pct = stage?.progress;
   const knownProgress = pct != null && Number.isFinite(Number(pct));
@@ -1386,12 +1391,12 @@
    if (stage.codec) badges.append(el("span", "pill mono", stage.codec));
    card.append(badges);
   }
-  if (isDownload) {
+  if (isDownload || isUpload) {
    const current = stage.current_bytes, total = stage.total_bytes;
    if (Number.isFinite(current) && current >= 0) {
     const knownTotal = Number.isFinite(total) && total > 0;
     const sizes = el("div", "stage-transfer num");
-    sizes.append(el("strong", "", knownTotal ? `${fmtBytes(current)} of ${fmtBytes(total)}` : `${fmtBytes(current)} downloaded`));
+    sizes.append(el("strong", "", knownTotal ? `${fmtBytes(current)} of ${fmtBytes(total)}` : `${fmtBytes(current)} ${isUpload ? "uploaded" : "downloaded"}`));
     if (!knownTotal) sizes.append(el("span", "stage-idle", "Total size unknown"));
     card.append(sizes);
    }

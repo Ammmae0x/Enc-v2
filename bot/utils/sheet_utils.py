@@ -27,6 +27,7 @@ from bot.utils.sample_utils import (
     probe_media_details,
 )
 from bot.utils.screenshot_utils import (
+    calculate_screenshot_timestamps,
     cleanup_screenshots,
     format_timestamp,
     generate_screenshots,
@@ -402,22 +403,28 @@ async def generate_contact_sheet(
 
     try:
         total_slots = opts.rows * opts.cols
+        expected_count = len(calculate_screenshot_timestamps(duration, count=total_slots))
+        borrowed_items: list[tuple[float, str]] = []
         if prefetched_frames:
             def available_frames() -> list[tuple[float, str]]:
                 existing = [(ts, path) for ts, path in prefetched_frames if path and os.path.isfile(path)]
                 return sorted(existing)[:total_slots]
 
-            frame_items = await file_io(available_frames)
-            if frame_items:
+            borrowed_items = await file_io(available_frames)
+            if borrowed_items and len(borrowed_items) >= expected_count:
                 try:
-                    return (await render(frame_items)), meta
+                    return (await render(borrowed_items)), meta
                 except _UnreadableSheetFrame:
-                    frame_items = []
-        if not frame_items:
-            own_frames = True
-            await file_io(os.makedirs, frames_dir, exist_ok=True)
+                    borrowed_items = []
+
+        # A partial shared pool can leave most of the contact sheet blank.
+        # Retry once through the existing bounded extraction path, except
+        # when a short video already has every expected distinct frame.
+        own_frames = True
+        await file_io(os.makedirs, frames_dir, exist_ok=True)
+        async def extract_frames():
             async with get_sheet_frame_semaphore():
-                frame_items = await generate_screenshots(
+                return await generate_screenshots(
                     video_path=video_path,
                     title=display_name,
                     count=total_slots,
@@ -426,6 +433,29 @@ async def generate_contact_sheet(
                     duration=duration,
                     **({"start_time": start_time} if start_time else {}),
                 )
+
+        try:
+            # A partial pool is already usable. Do not spend the caller's
+            # entire 120-second auto-sheet budget trying to improve it.
+            frame_items = (
+                await asyncio.wait_for(extract_frames(), timeout=45.0)
+                if borrowed_items else await extract_frames()
+            )
+        except Exception:
+            if borrowed_items:
+                try:
+                    return (await render(borrowed_items)), meta
+                except _UnreadableSheetFrame:
+                    pass
+            raise
+
+        # Keep a usable partial pool if retrying did not improve coverage.
+        # Never transfer ownership of these paths to the generated-frame cleanup.
+        if borrowed_items and len(borrowed_items) >= len(frame_items):
+            try:
+                return (await render(borrowed_items)), meta
+            except _UnreadableSheetFrame:
+                pass
         if not frame_items:
             raise RuntimeError("Failed to extract frames for contact sheet.")
 

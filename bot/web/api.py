@@ -27,7 +27,7 @@ from bot.utils.history_utils import (
     _coerce_nonneg_int,
     dashboard_history_snapshot,
 )
-from bot.utils.preset_utils import load_presets
+from bot.utils.preset_utils import list_preset_names, load_presets
 from bot.utils.queue_query import queue_item_size_bytes
 from bot.utils.queue_utils import (
     bump_queue_version,
@@ -457,7 +457,7 @@ async def snapshot(path, query):
     if path == "/api/queue":
         # The independent preset catalog may perform disk I/O; never hold the
         # worker's queue lock while waiting for that read.
-        presets = list(await asyncio.to_thread(load_presets))
+        presets = await asyncio.to_thread(list_preset_names)
         async with queue_lock:
             protected = get_protected_qids(
                 _bot.queue, include_slot_zero=not _bot.paused

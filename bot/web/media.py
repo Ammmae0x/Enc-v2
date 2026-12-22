@@ -514,9 +514,20 @@ async def preview(request):
             num_sec = 0.0
         # Keep whole-second cache keys without seeking past the processed position.
         processed_sec = max(0, math.floor(num_sec)) if math.isfinite(num_sec) else 0
-        processed_sec = await _preview_seek_seconds(encoder._input_file, processed_sec)
-        fingerprint = await asyncio.to_thread(_file_fingerprint, encoder._input_file)
-        key = (attempt or id(encoder), encoder._input_file, processed_sec, fingerprint)
+        input_path = encoder._input_file
+        processed_sec = await _preview_seek_seconds(input_path, processed_sec)
+        fingerprint = await asyncio.to_thread(_file_fingerprint, input_path)
+        key = (attempt or id(encoder), input_path, processed_sec, fingerprint)
+
+        def source_is_current():
+            return (
+                next(iter(get_all_active_encoders()), None) is encoder
+                and preview_identity(encoder) == attempt
+                and encoder._input_file == input_path
+            )
+
+        if not source_is_current():
+            raise web.HTTPConflict()
         now = time.monotonic()
         same_job = bool(preview_cache and preview_cache[0][:2] == key[:2] and preview_cache[0][3] == fingerprint)
         if same_job:
@@ -534,10 +545,12 @@ async def preview(request):
         else:
             use_cache = False
         if not use_cache:
-            data = await frame(key[1], processed_sec)
-        # The encoder can change while probing or extracting the frame. Never
-        # return the old image as the successor's frame, or vice versa.
-        if next(iter(get_all_active_encoders()), None) is not encoder or preview_identity(encoder) != attempt:
+            data = await frame(input_path, processed_sec)
+            if await asyncio.to_thread(_file_fingerprint, input_path) != fingerprint:
+                raise web.HTTPConflict()
+        # A source can be renamed or replaced even within an encode attempt.
+        # Never return or cache a picture for a different source or successor.
+        if not source_is_current():
             raise web.HTTPConflict()
         if not use_cache:
             done_at = time.monotonic()

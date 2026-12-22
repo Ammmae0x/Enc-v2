@@ -111,3 +111,58 @@ def test_live_preview_preserves_complete_portrait_frame():
         [node, str(root / "tests/live_preview_orientation_regression.cjs"),
          str(root / "bot/web/app.js")], check=True, timeout=15,
     )
+
+
+@pytest.mark.parametrize("replace_same_path", [False, True])
+async def test_source_change_during_extraction_discards_frame(monkeypatch, tmp_path, replace_same_path):
+    source = tmp_path / "original.mkv"
+    next_source = tmp_path / "replacement.mkv"
+    source.write_bytes(b"source")
+    next_source.write_bytes(b"replacement")
+    active = [encoder("same-attempt", str(source))]
+    monkeypatch.setattr(media, "get_all_active_encoders", lambda: active)
+    monkeypatch.setattr(media, "preview_cache", None)
+    monkeypatch.setattr(media, "frame_lock", asyncio.Lock())
+
+    calls = []
+
+    async def frame(path, seconds):
+        calls.append(path)
+        if len(calls) == 1:
+            if replace_same_path:
+                next_source.replace(source)
+            else:
+                active[0]._input_file = str(next_source)
+            return b"old-picture"
+        return b"new-picture"
+
+    monkeypatch.setattr(media, "frame", frame)
+    request = SimpleNamespace(query={"preview_id": "same-attempt"})
+    with pytest.raises(web.HTTPConflict):
+        await media.preview(request)
+    assert media.preview_cache is None
+    assert (await media.preview(request)).body == b"new-picture"
+    assert calls[-1] == str(source if replace_same_path else next_source)
+
+
+async def test_source_change_during_seek_skips_stale_extraction(monkeypatch, tmp_path):
+    source = tmp_path / "original.mkv"
+    replacement = tmp_path / "replacement.mkv"
+    source.write_bytes(b"source")
+    replacement.write_bytes(b"replacement")
+    active = [encoder("same-attempt", str(source))]
+    monkeypatch.setattr(media, "get_all_active_encoders", lambda: active)
+    monkeypatch.setattr(media, "preview_cache", None)
+    monkeypatch.setattr(media, "frame_lock", asyncio.Lock())
+
+    async def seek(path, seconds):
+        assert path == str(source)
+        active[0]._input_file = str(replacement)
+        return seconds
+
+    monkeypatch.setattr(media, "_preview_seek_seconds", seek)
+    frame = AsyncMock()
+    monkeypatch.setattr(media, "frame", frame)
+    with pytest.raises(web.HTTPConflict):
+        await media.preview(SimpleNamespace(query={"preview_id": "same-attempt"}))
+    frame.assert_not_awaited()

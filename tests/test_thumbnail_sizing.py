@@ -212,6 +212,7 @@ async def test_get_video_thumbnail_skips_black_frame_and_uses_clean_candidate():
 async def test_get_video_thumbnail_fallback_when_no_candidate_produced():
     with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f_out:
         out_path = f_out.name
+    os.remove(out_path)  # Start with no output so the fixture actually reaches the fallback.
 
     try:
         call_cmds = []
@@ -231,7 +232,7 @@ async def test_get_video_thumbnail_fallback_when_no_candidate_produced():
             assert result == out_path
 
             # Verify that fallback command without thumbnail=30 was attempted
-            assert any("scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'" in c for c in call_cmds)
+            assert any("setsar=1" in c and "thumbnail=30" not in c for c in call_cmds)
     finally:
         if os.path.exists(out_path):
             os.remove(out_path)
@@ -251,7 +252,8 @@ async def test_get_video_thumbnail_ffmpeg_scale_filter_and_thumbnail_batch():
         cmd_called = " ".join(str(x) for x in raw_cmd) if isinstance(raw_cmd, (list, tuple)) else str(raw_cmd)
         assert "ffmpeg" in cmd_called
         assert "thumbnail=30" in cmd_called
-        assert "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'" in cmd_called
+        assert "scale=" in cmd_called and "setsar=1" in cmd_called
+        assert cmd_called.index("setsar=1") < cmd_called.index("thumbnail=30")
         assert "thumb2.jpg" in cmd_called
 
 

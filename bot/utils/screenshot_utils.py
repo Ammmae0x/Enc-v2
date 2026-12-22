@@ -292,6 +292,12 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         "0:V:0",
         "-vframes",
         "1",
+        # JPEG viewers use physical pixels rather than the video's SAR.
+        # Fit within the coded dimensions so anamorphic stills are corrected
+        # without upscaling or changing ordinary square-pixel screenshots.
+        "-vf",
+        "scale=w='if(gt(sar,0)*lt(sar,1),max(2,round(iw*sar)),iw)':"
+        "h='if(gt(sar,1),max(2,round(ih/sar)),ih)',setsar=1",
         "-q:v",
         "2",
         "-threads",

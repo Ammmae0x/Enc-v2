@@ -91,7 +91,9 @@ async def test_prepare_hd_video_cover_ffmpeg_extraction_ignores_small_thumb(tmp_
     assert res == out_cover and os.path.isfile(out_cover)
     assert "-ss" in seen_cmd["argv"]
     assert "42.5" in seen_cmd["argv"]
-    assert "scale='min(2560,iw)':'-2'" in seen_cmd["argv"]
+    vf = seen_cmd["argv"][seen_cmd["argv"].index("-vf") + 1]
+    assert "2560" in vf and "setsar=1" in vf
+    assert "0:V:0" in seen_cmd["argv"]
     with Image.open(out_cover) as im:
         assert im.size == (1920, 1080)
     # Raw temp frame must be cleaned up

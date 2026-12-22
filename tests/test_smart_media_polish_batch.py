@@ -132,7 +132,7 @@ async def test_select_best_video_thumbnail_cleans_rejected_and_picks_sharpest(tm
     assert res == (out_path, 120)
     assert os.path.isfile(out_path)
     assert len(cmds) == 6  # 12%..82% candidates
-    assert all("scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'" in c for c in cmds)
+    assert all("scale=" in c and "setsar=1" in c for c in cmds)
     assert all("-threads" in c for c in cmds)
     # Temp candidate dirs cleaned up
     assert [p for p in tmp_path.iterdir() if p.name.startswith("sthumb_")] == []

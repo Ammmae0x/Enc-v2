@@ -600,6 +600,12 @@ async def _evaluate_post_probe_autorules(
 
         if classify_job:
             if not decisions.get("category"):
+                nsfw_mode = policies.get("nsfw_visual_mode", "off") if mode != "off" else "off"
+                scan_options = {}
+                if nsfw_mode != "off":
+                    nsfw_outcome = {"status": "unavailable", "reason": "incomplete", "mode": nsfw_mode}
+                    decisions["nsfw_scan"] = nsfw_outcome
+                    scan_options = {"nsfw_mode": nsfw_mode, "nsfw_outcome": nsfw_outcome}
                 try:
                     async with facade.asyncio.timeout(20):
                         kind, score = await detect(
@@ -610,9 +616,7 @@ async def _evaluate_post_probe_autorules(
                             mode != "off"
                             and policies.get("classifier_visual_probe", True)
                             and bool((src_meta or {}).get("duration")),
-                            **({"nsfw_mode": policies["nsfw_visual_mode"]}
-                               if mode != "off" and policies.get("nsfw_visual_mode", "off") != "off"
-                               else {}),
+                            **scan_options,
                         )
                 except (TimeoutError, RuntimeError, ValueError, OSError, KeyError):
                     kind, score = classify(name, src_meta or {}, overrides=overrides)

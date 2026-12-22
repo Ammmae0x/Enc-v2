@@ -1069,7 +1069,9 @@
   codecBadge.hidden = true;
   const categoryBadge = el("span", "pill crit", "🔞 NSFW");
   categoryBadge.hidden = true;
-  jobHead.append(presetName, presetBadge, codecBadge, categoryBadge);
+  const scanBadge = el("span", "pill");
+  scanBadge.hidden = true;
+  jobHead.append(presetName, presetBadge, codecBadge, categoryBadge, scanBadge);
   const pctRow = el("div", "live-pct-row num");
   const pctVal = el("div", "live-pct", "—");
   const videoTs = el("div", "live-ts", "— / —");
@@ -1119,7 +1121,7 @@
    root, layout, idleCard, idleBadge, idleTitle, idleText, idleCompareBtn,
    refreshBtn, intervalSel, compareBtn, toggleBtn,
    frameBadge, stage, img, placeholder, framePos, frameUpdated,
-   stateBadge, presetName, presetBadge, codecBadge, categoryBadge, pctVal, videoTs, pbar, pbarFill,
+   stateBadge, presetName, presetBadge, codecBadge, categoryBadge, scanBadge, pctVal, videoTs, pbar, pbarFill,
    fps: mFps.val, speed: mSpeed.val, bitrate: mBitrate.val, eta: mEta.val,
    elapsedVal, sizeRow, sizeVal,
   };
@@ -1181,6 +1183,12 @@
   }
 
   e.categoryBadge.hidden = job.category !== "nsfw";
+  const scan = nsfwScanLabel(job.nsfw_scan);
+  e.scanBadge.hidden = !scan;
+  if (scan) {
+   e.scanBadge.textContent = scan.text;
+   e.scanBadge.className = "pill " + scan.style;
+  }
   const pctNum = job.progress_pct != null && Number.isFinite(Number(job.progress_pct))
    ? Math.max(0, Math.min(100, Number(job.progress_pct)))
    : null;
@@ -1362,6 +1370,21 @@
   },"btn danger"));
  }
  // --- Renderers ---
+ function nsfwScanLabel(scan) {
+  if (!scan) return null;
+  const frames = Number.isInteger(scan.samples) && scan.samples > 0 && scan.samples <= 16
+   ? ` · ${scan.samples} frame${scan.samples === 1 ? "" : "s"}` : "";
+  if (scan.status === "flagged") return {text: "NSFW visual flag" + frames, style: "crit"};
+  if (scan.status === "no_flag") return {text: "NSFW scan: no flag" + frames, style: "info"};
+  if (scan.status === "metadata_flag") return {text: "NSFW metadata flag · visual not run", style: "crit"};
+  const reasons = {memory:"low RAM",busy:"busy",cooldown:"retry cooldown",source:"source unavailable",
+   runtime:"model runtime",allocation:"allocation limit",unsupported:"unsupported",incomplete:"incomplete",no_frames:"no usable frames",invalid:"invalid result"};
+  if (scan.status === "skipped" || scan.status === "unavailable") {
+   const title = scan.status === "skipped" ? "NSFW scan skipped" : "NSFW scan unavailable";
+   return {text:title + (reasons[scan.reason] ? " · " + reasons[scan.reason] : ""),style:"warn"};
+  }
+  return null;
+ }
  function liveCard(job) {
   const card = el("section", "card live-job spacer-bot");
   const head = el("div", "card-label");
@@ -1369,6 +1392,8 @@
   head.append(el("span", "", "Active Job · " + titleCase(job.stage)), el("span", job.is_paused ? "pill warn" : "pill ok", job.is_paused ? "Paused" : knownProgress ? fmtNum(job.progress_pct, "%", 1) : "Active"));
   const metrics = el("div", "cell-sub");
   if (job.category === "nsfw") metrics.append(el("span", "pill crit", "🔞 NSFW"));
+  const scan = nsfwScanLabel(job.nsfw_scan);
+  if (scan) metrics.append(el("span", "pill " + scan.style, scan.text));
   for (const metric of [job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && "ETA " + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
    if (metric) metrics.append(el("span", "pill num", metric));
   }
@@ -1633,11 +1658,13 @@
   }
   const stageName = kind === "encode" ? stage.name : stage.display_name;
   if (stageName) card.append(el("div", "stage-file", stageName));
-  if (stage.preset || stage.codec || stage.category === "nsfw") {
+  const scan = nsfwScanLabel(stage.nsfw_scan);
+  if (stage.preset || stage.codec || stage.category === "nsfw" || scan) {
    const badges = el("div", "stage-badges");
    if (stage.preset) badges.append(el("span", "pill info", stage.preset));
    if (stage.codec) badges.append(el("span", "pill mono", stage.codec));
    if (stage.category === "nsfw") badges.append(el("span", "pill crit", "🔞 NSFW"));
+   if (scan) badges.append(el("span", "pill " + scan.style, scan.text));
    card.append(badges);
   }
   if (isDownload || isUpload) {

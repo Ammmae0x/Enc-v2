@@ -93,6 +93,7 @@ const fs=require('node:fs'), assert=require('node:assert/strict'), vm=require('n
 const app=fs.readFileSync(process.argv[1],'utf8');
 const el=(tag,cls,text)=>({tag,cls,text,children:[],append(...items){this.children.push(...items)},setAttribute(k,v){this[k]=v}});
 const c=vm.createContext({el,svgBar:()=>el('svg'),fmtDur:()=> '00:01',fmtNum:()=> '1%',titleCase:s=>s,btn:()=>el('button')});
+vm.runInContext(app.slice(app.indexOf(' function nsfwScanLabel('),app.indexOf(' function liveCard(')),c);
 vm.runInContext(app.slice(app.indexOf(' function renderPipelineStage('),app.indexOf(' function queueViewport(')),c);
 vm.runInContext(app.slice(app.indexOf(' function liveCard('),app.indexOf(' function field(')),c);
 vm.runInContext(app.slice(app.indexOf(' function updatePreflightIdle('),app.indexOf(' function renderTodayOutput(')),c);
@@ -101,6 +102,8 @@ assert(hasBadge(c.renderPipelineStage('encode','02','Encode',{category:'nsfw',pr
 assert(!hasBadge(c.renderPipelineStage('encode','02','Encode',{category:'other',progress:20})));
 assert(hasBadge(c.liveCard({category:'nsfw',stage:'encode',progress_pct:20})));
 assert(!hasBadge(c.liveCard({stage:'encode'})));
+assert(!hasBadge(c.renderPipelineStage('encode','02','Encode',{category:'other',progress:20,nsfw_scan:{status:'no_flag',samples:8}})));
+assert(!hasBadge(c.liveCard({stage:'encode',nsfw_scan:{status:'unavailable',reason:'runtime'}})));
 const live={idleBadge:el('span'),idleTitle:el('h2'),idleText:el('p')};
 c.updatePreflightIdle(live,{kind:'nsfw_visual',samples:8});
 assert.equal(live.idleBadge.textContent,'Preflight');

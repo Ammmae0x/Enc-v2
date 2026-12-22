@@ -118,6 +118,30 @@ def _encode_display_name(encoder, current):
     return display_basename(getattr(encoder, "_input_file", None))
 
 
+def _nsfw_scan_summary(encoder, current):
+    """Expose only bounded status from the matching encode job's decisions."""
+    enc_id = getattr(encoder, "enc_id", None)
+    if not (current and current.stage == "encode" and enc_id and enc_id == getattr(current.job, "_id", None)):
+        return None
+    decisions = getattr(current.job, "decisions", None)
+    scan = decisions.get("nsfw_scan") if isinstance(decisions, dict) else None
+    if not isinstance(scan, dict):
+        return None
+    status, mode = scan.get("status"), scan.get("mode")
+    if status not in ("flagged", "no_flag", "metadata_flag", "skipped", "unavailable"):
+        return None
+    if mode not in ("balanced", "thorough"):
+        return None
+    result = {"status": status, "mode": mode}
+    reason = scan.get("reason")
+    if reason in ("memory", "busy", "cooldown", "source", "runtime", "allocation", "unsupported", "incomplete", "no_frames", "invalid"):
+        result["reason"] = reason
+    samples = scan.get("samples")
+    if type(samples) is int and 1 <= samples <= 16:
+        result["samples"] = samples
+    return result
+
+
 def overview():
     disk = shutil.disk_usage(".")
     history = dashboard_history_snapshot()
@@ -213,6 +237,9 @@ def overview():
             "category": "nsfw" if getattr(encoder, "content_category", None) == "nsfw" else None,
         }
         row = stages["encode"]
+        scan = _nsfw_scan_summary(encoder, current)
+        if scan is not None:
+            row["nsfw_scan"] = scan
         total_size = ops._finite_float(getattr(state, "total_size", None))
         projected_mb = (
             round(total_size / 1048576 / fraction, 2)

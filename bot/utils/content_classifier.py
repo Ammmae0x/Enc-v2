@@ -244,15 +244,19 @@ def classify(name, p, motion=None, flat=0, overrides=None):
     return "general", 0.0
 
 
-async def detect(src, name, p, overrides=None, visual=True, *, nsfw_mode="off"):
+async def detect(src, name, p, overrides=None, visual=True, *, nsfw_mode="off", nsfw_outcome=None):
     result = classify(name, p, overrides=overrides)
     if result[0] == "nsfw":
+        if nsfw_outcome is not None and nsfw_mode != "off":
+            nsfw_outcome.clear()
+            nsfw_outcome.update(status="metadata_flag", mode=nsfw_mode)
         return result
     # The dedicated safety model also runs for known anime/movie/vertical labels.
     if nsfw_mode != "off":
         from bot.utils.nsfw_visual import visual_score
 
-        if (score := await visual_score(src, p, nsfw_mode)) is not None:
+        kwargs = {"outcome": nsfw_outcome} if nsfw_outcome is not None else {}
+        if (score := await visual_score(src, p, nsfw_mode, **kwargs)) is not None:
             return "nsfw", score
     if not visual or result[0] != "general":
         return result

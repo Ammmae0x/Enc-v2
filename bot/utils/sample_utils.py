@@ -202,16 +202,25 @@ async def run_subprocess_exec(
     t_out = asyncio.create_task(_read_stdout())
     t_err = asyncio.create_task(_read_stderr())
     readers_and_exit = asyncio.gather(t_out, t_err, proc.wait())
+    waiter = asyncio.shield(readers_and_exit)
     try:
-        await asyncio.wait_for(readers_and_exit, timeout=timeout)
+        await asyncio.wait_for(waiter, timeout=timeout)
     except (TimeoutError, asyncio.CancelledError):
         _kill_proc_tree(proc)
-        for task in (t_out, t_err):
-            if not task.done():
-                task.cancel()
-        # Observe the original group as well as its tasks; the outer wait
-        # may have raised before consuming the group's cancellation result.
-        await asyncio.gather(readers_and_exit, t_out, t_err, proc.wait(), return_exceptions=True)
+        # Keep draining both pipes after killing the child. Canceling readers
+        # with buffered output can leave asyncio's proc.wait() stuck indefinitely.
+        # Observe both futures even when the initial wait never started.
+        completion = asyncio.gather(waiter, readers_and_exit, return_exceptions=True)
+        try:
+            await asyncio.shield(completion)
+        except asyncio.CancelledError:
+            # Further cancellation must not interrupt pipe draining and reaping.
+            while not completion.done():
+                try:
+                    await asyncio.shield(completion)
+                except asyncio.CancelledError:
+                    continue
+            raise
         raise
 
     return (

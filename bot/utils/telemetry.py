@@ -150,7 +150,11 @@ def read_container_memory(
         except (ValueError, TypeError):
             continue
     if finite_v2:
-        return min(finite_v2, key=lambda row: row["free_bytes"])
+        # Peak allocation is bounded by the smallest configured limit, even
+        # when a larger ancestor is the current free-memory bottleneck.
+        row = dict(min(finite_v2, key=lambda row: row["free_bytes"]))
+        row["effective_limit_bytes"] = min(item["limit_bytes"] for item in finite_v2)
+        return row
     if unlimited_v2 is not None:
         return unlimited_v2
 

@@ -1874,6 +1874,7 @@
  }
  const QUEUE_TABLE_DATA = new WeakMap();
  const QUEUE_TOOLBARS = new WeakMap();
+ const QUEUE_ADD_FORMS = new WeakMap();
  const QUEUE_STAGE_LABELS = {
   reserved: "Reserved", download: "Downloading", encode: "Encoding", delivery: "Delivering",
   delivery_pending: "Awaiting delivery", queued: "Queued", active: "Active"
@@ -1914,7 +1915,13 @@
    ? [activeEl.selectionStart, activeEl.selectionEnd ?? activeEl.selectionStart, activeEl.selectionDirection || "none"]
    : null;
   const nodes = [];
-  if (S.qAddOpen) {
+  const addForm = QUEUE_ADD_FORMS.get(host);
+  const addFormKey = JSON.stringify([presets, Boolean(S.qAddBusy)]);
+  if (S.qAddOpen && addForm?.draft === S.qDraft && addForm.key === addFormKey) {
+   // Tab-return/queue refreshes must not dismiss mobile selectors or input
+   // composition. Only rebuild when the draft, preset catalog, or busy state changes.
+   nodes.push(addForm.node);
+  } else if (S.qAddOpen) {
    const fc = el("section", "card spacer-bot");
    fc.append(el("div", "card-label", "Enqueue Direct HTTP/HTTPS Media URL"));
    const uIn = el("input"); uIn.type = "url"; uIn.dataset.role = "q-url"; uIn.placeholder = "https://cdn.example.com/media/episode01.mkv"; uIn.value = S.qDraft.url;
@@ -2024,7 +2031,7 @@
     }, "btn primary");
    const cancelBtn = btn("Cancel", () => {
     if (S.qAddBusy) return;
-    S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(d); schedulePoll();
+    S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(latestQueueData || d); schedulePoll();
    }, "btn ghost");
    fa.append(probeBtn, submitBtn, cancelBtn);
    for (const control of [uIn, rIn, pSel, ladder, target, extractor, submitBtn, cancelBtn]) {
@@ -2032,7 +2039,10 @@
    }
    paintProbe(probe, probeBtn);
    fc.append(f1, gr, fa, probe);
+   QUEUE_ADD_FORMS.set(host, { draft: S.qDraft, key: addFormKey, node: fc });
    nodes.push(fc);
+  } else {
+   QUEUE_ADD_FORMS.delete(host);
   }
   let toolbar = QUEUE_TOOLBARS.get(host);
   if (!toolbar) {
@@ -2230,16 +2240,17 @@
   const upload = uploadZone(d, root.querySelector(":scope > .queue-upload-zone"));
   if (previousHost) {
    // Keep the scroller, search focus/composition, and native picker mounted.
-   for (const child of Array.from(root.children)) if (child !== host && child !== upload && child !== bar) child.remove();
+   const keep = new Set([host, upload, bar, ...nodes]);
+   for (const child of Array.from(root.children)) if (!keep.has(child)) child.remove();
    if (bar.parentNode !== root) root.insertBefore(bar, host);
    if (upload.parentNode !== root) root.insertBefore(upload, bar);
-   for (const node of nodes) root.insertBefore(node, upload);
+   for (const node of nodes) if (node.parentNode !== root) root.insertBefore(node, upload);
   } else {
    root.replaceChildren(...nodes, upload, bar, host);
   }
   if (wasFocused && activeRole) {
    const targetEl = root.querySelector(`[data-role="${activeRole}"]`);
-   if (targetEl && !targetEl.disabled) {
+   if (targetEl && targetEl !== activeEl && !targetEl.disabled) {
     targetEl.focus({ preventScroll: true });
     if (selection && targetEl.setSelectionRange) targetEl.setSelectionRange(...selection);
    }

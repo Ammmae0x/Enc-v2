@@ -19,7 +19,7 @@ class Element {
  get childElementCount() { return this.children.length; }
  get rows() { return this.children; }
  setAttribute(key,value) { this[key]=value; }
- focus() { vars.document.activeElement = this; }
+ focus() { this.focusCalls=(this.focusCalls||0)+1; vars.document.activeElement = this; }
  setSelectionRange(start,end,direction="none") { this.selectionStart=start; this.selectionEnd=end; this.selectionDirection=direction; }
  querySelectorAll(selector) { return walk(this).slice(1).filter(n=>n.matches(selector)); }
  add(option) { this.append(option); }
@@ -287,9 +287,13 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  const urlField = () => $("view-root").querySelector('[data-role="q-url"]');
  // Tab-return refresh must preserve both ends of an in-progress edit, and
  // must not strand mobile focus on a detached ladder/target field.
- urlField().focus();
- urlField().setSelectionRange(8, 16, "backward");
+ const originalUrlField=urlField();
+ originalUrlField.focus();
+ originalUrlField.setSelectionRange(8, 16, "backward");
+ const beforeFocus=originalUrlField.focusCalls;
  vars.draw({...data,revision:"editing-url"});
+ assert.equal(urlField(),originalUrlField,"mobile URL editing must keep the native input mounted");
+ assert.equal(originalUrlField.focusCalls,beforeFocus,"a refresh must not refocus a composing input");
  assert.equal(vars.document.activeElement,urlField());
  assert.equal(urlField().selectionStart,8);
  assert.equal(urlField().selectionEnd,16,"refresh must preserve the selected text, not collapse it");
@@ -300,29 +304,43 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
   before.value=value; before.oninput(); before.focus(); before.setSelectionRange(0,2);
   vars.draw({...data,revision:"editing-" + key});
   const after=findField();
+  assert.equal(after,before,"mobile "+key+" editor remains mounted during refresh");
   assert.equal(after.value,value);
   assert.equal(vars.document.activeElement,after,"focus must follow the mounted "+key+" editor");
   assert.equal(after.selectionEnd,2);
   after.value=""; after.oninput();
  }
  const presetField=()=>$("view-root").querySelector('[data-role="q-preset"]');
- presetField().focus();
+ const oldPresetField=presetField();
+ oldPresetField.focus();
  vars.draw({...data,revision:"editing-preset"});
+ assert.equal(presetField(),oldPresetField,"the native preset popup must not remount");
  assert.equal(vars.document.activeElement,presetField());
  assert.equal(presetField().value,"HEVC");
  const extractorField=()=>$("view-root").querySelector('[data-role="q-extractor"]');
- extractorField().value="720"; extractorField().onchange(); extractorField().focus();
+ const oldExtractor=extractorField();
+ oldExtractor.value="720"; oldExtractor.onchange(); oldExtractor.focus();
  vars.draw({...data,revision:"editing-extractor"});
+ assert.equal(extractorField(),oldExtractor,"download-method popup remains mounted");
  assert.equal(vars.document.activeElement,extractorField());
  assert.equal(extractorField().value,"720");
  extractorField().value=""; extractorField().onchange();
+ const beforeCatalogChange=presetField();
+ vars.draw({...data,presets:["AV1"],revision:"preset-deleted"});
+ assert.notEqual(presetField(),beforeCatalogChange,"actual catalog changes must refresh native options");
+ assert.equal(presetField().value,"HEVC","deleted draft preset stays visible, not silently reset");
+ assert.ok(walk(presetField()).some(n=>n.textContent==="Unavailable preset · HEVC"));
+ vars.draw({...data,revision:"preset-restored"});
+ assert.equal(presetField().value,"HEVC");
  // A tab return can refresh Queue while Probe First is awaiting metadata.
  const resultPanel = () => $("view-root").querySelector(".probe-result");
  const inspection = name => ({video:{resolution:name,codec:"h264",hdr_label:"SDR"},
   duration:30,audio:[],subtitles:[],chapters:{count:0},
   recommendation:{preset:"HEVC",reason:"Matched"}});
  const firstProbe = findButton("Probe First").click();
+ const oldProbePanel=resultPanel();
  vars.draw({...data,items:newItems,revision:"probe-refresh"});
+ assert.equal(resultPanel(),oldProbePanel,"pending probe remains on the same live form");
  complete({inspection:inspection("1920x1080")});
  await firstProbe;
  assert.match(resultPanel().children[0]?.textContent || "",/1920x1080/,
@@ -377,6 +395,16 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.equal(vars.S.qAddOpen,false);
  assert.equal(vars.S.qDraft.url,"");
  assert.equal(urlField(),null);
+ // Reusing a form must not keep its initial queue snapshot in Cancel.
+ vars.S.qAddOpen=true;
+ vars.S.qDraft={url:"https://example.invalid/cancel.mkv",rename:"",preset:""};
+ vars.draw(data);
+ const originalCancel=findButton("Cancel");
+ vars.draw({...data,items:newItems,revision:"latest-before-cancel"});
+ assert.equal(findButton("Cancel"),originalCancel);
+ originalCancel.click();
+ assert.equal(urlField(),null);
+ assert.equal(rows().length,newItems.length,"Cancel keeps the latest queue snapshot");
 
  // The revision used for a destructive confirmation remains the one visible
  // when the user chose Remove, even if unchanged rows received a new revision.

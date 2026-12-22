@@ -8,7 +8,7 @@ import os
 import re
 import time
 from collections import OrderedDict
-from contextlib import aclosing, suppress
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager, suppress
 from io import BytesIO
 from urllib.parse import quote
 
@@ -27,12 +27,23 @@ from bot.workers.encoders.encode import get_all_active_encoders
 CHUNK = 1 << 20
 MAX_MEDIA_STREAMS = 2
 STREAM_TIMEOUT = 30
+MEDIA_SLOT_TIMEOUT = 8.0
+MEDIA_HEAD_SLOT_TIMEOUT = 3.0
 THUMB_MAX_BYTES = 512 * 1024
 THUMB_MAX_ATTEMPTS = 4
 THUMB_CACHE_MAX_BYTES = 8 * 1024 * 1024
 THUMB_CACHE_MAX_ITEMS = 64
 slots = asyncio.BoundedSemaphore(MAX_MEDIA_STREAMS)
 thumbs = OrderedDict()
+
+
+class _ThumbWait:
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.users = 0
+
+
+_thumb_locks: dict[str, _ThumbWait] = {}
 frame_lock = asyncio.Lock()
 PREVIEW_TTL = 2.0
 PREVIEW_FRESH_MIN_INTERVAL = 1.0
@@ -202,6 +213,86 @@ def _compatible_video(item):
     return max(candidates, key=_picture_area, default=None)
 
 
+def _media_busy():
+    return web.HTTPServiceUnavailable(
+        text="Dashboard media is busy. Retry shortly.",
+        headers={"Retry-After": "2"},
+    )
+
+
+@asynccontextmanager
+async def _media_admission(timeout):
+    # Limit waiting before we begin Telegram traffic. If the second gate is
+    # blocked or the request is cancelled, the first slot is still released.
+    async with AsyncExitStack() as stack:
+        try:
+            async with asyncio.timeout(timeout):
+                await stack.enter_async_context(slots)
+                await stack.enter_async_context(tg_gate.media_download_slot())
+        except TimeoutError:
+            raise _media_busy() from None
+        yield
+
+
+@asynccontextmanager
+async def _thumbnail_admission(key):
+    # Same thumbnail can be requested by History, its Watch poster, or another
+    # dashboard. Only one request per key performs the fetch at a time.
+    entry = _thumb_locks.get(key)
+    if entry is None:
+        entry = _thumb_locks[key] = _ThumbWait()
+    entry.users += 1
+    try:
+        async with AsyncExitStack() as stack:
+            try:
+                async with asyncio.timeout(MEDIA_SLOT_TIMEOUT):
+                    await stack.enter_async_context(entry.lock)
+            except TimeoutError:
+                raise _media_busy() from None
+            yield
+    finally:
+        entry.users -= 1
+        if not entry.users and _thumb_locks.get(key) is entry:
+            _thumb_locks.pop(key, None)
+
+
+def _cached_thumbnail(key):
+    cached = thumbs.get(key)
+    if cached and cached[0] > time.monotonic():
+        thumbs.move_to_end(key)
+        return web.Response(body=cached[1], content_type=cached[2])
+    return None
+
+
+async def _history_item(chat, message_id):
+    try:
+        async with asyncio.timeout(STREAM_TIMEOUT):
+            msg = await tg_gate.execute(
+                pyro.get_messages, chat, message_id, replies=0, max_retries=0
+            )
+    except TimeoutError:
+        raise web.HTTPGatewayTimeout() from None
+    except Exception as exc:
+        raise web.HTTPBadGateway() from exc
+    item = getattr(msg, "video", None) or getattr(msg, "document", None)
+    if not item:
+        raise web.HTTPNotFound()
+    return item
+
+
+async def _history_thumbnail(key, chat, message_id):
+    if (cached := _cached_thumbnail(key)) is not None:
+        return cached
+    async with _thumbnail_admission(key):
+        if (cached := _cached_thumbnail(key)) is not None:
+            return cached
+        async with _media_admission(MEDIA_SLOT_TIMEOUT):
+            item = await _history_item(chat, message_id)
+            data, mime = await _thumbnail(item)
+            _cache_thumbnail(key, data, mime)
+            return web.Response(body=data, content_type=mime)
+
+
 async def telegram(request, *, session=None):
     key = request.match_info["history_id"]
     history = _bot.encode_history
@@ -214,28 +305,15 @@ async def telegram(request, *, session=None):
     if not row:
         raise web.HTTPNotFound()
     chat, message_id = _history_locator(row)
-    thumb = request.match_info["kind"] == "thumb"
-    if thumb and key in thumbs and thumbs[key][0] > time.monotonic():
-        thumbs.move_to_end(key)
-        return web.Response(body=thumbs[key][1], content_type=thumbs[key][2])
-    async with slots, tg_gate.media_download_slot():
-        try:
-            async with asyncio.timeout(STREAM_TIMEOUT):
-                msg = await tg_gate.execute(
-                    pyro.get_messages, chat, message_id, replies=0, max_retries=0
-                )
-        except TimeoutError:
-            raise web.HTTPGatewayTimeout() from None
-        except Exception as exc:
-            raise web.HTTPBadGateway() from exc
-        item = getattr(msg, "video", None) or getattr(msg, "document", None)
-        if not item:
-            raise web.HTTPNotFound()
-        if thumb:
-            data, mime = await _thumbnail(item)
-            _cache_thumbnail(key, data, mime)
-            return web.Response(body=data, content_type=mime)
-
+    if request.match_info["kind"] == "thumb":
+        return await _history_thumbnail(key, chat, message_id)
+    admission_timeout = (
+        MEDIA_HEAD_SLOT_TIMEOUT
+        if getattr(request, "method", "GET") == "HEAD"
+        else MEDIA_SLOT_TIMEOUT
+    )
+    async with _media_admission(admission_timeout):
+        item = await _history_item(chat, message_id)
         if request.query.get("compatible") == "1" and request.query.get("download") != "1":
             item = _compatible_video(item)
             if item is None:

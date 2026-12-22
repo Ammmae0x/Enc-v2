@@ -11,6 +11,10 @@ RULES = (
         "Missing file. Restore or download the source again.",
     ),
     (
+        r"supported for webm",
+        "Incompatible WebM codec. Use VP8/VP9/AV1, Opus/Vorbis, and WebVTT, or switch to MKV.",
+    ),
+    (
         r"could not find tag|not currently supported in container|subtitle encoding",
         "Incompatible stream. Use MKV or convert text subtitles to mov_text.",
     ),

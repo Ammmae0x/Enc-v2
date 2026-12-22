@@ -424,3 +424,25 @@ async def test_foreground_guard_checks_separate_media_volumes(
         assert low_path in alert.await_args.args[0]
     assert QID in _bot.queue
     assert wait_idle.await_count == (1 if low_path == "temp" else 0)
+
+
+@pytest.mark.asyncio
+async def test_previous_pass_cache_uses_owned_input_without_new_prefetch_id(source_job, tmp_path, monkeypatch):
+    source = tmp_path / "downloads" / "src.mkv"
+    source.parent.mkdir()
+    source.write_bytes(b"previous pass input")
+    source_job.return_value = SimpleNamespace(
+        id=QID[1], empty=False, media=True, video=SimpleNamespace(file_size=source.stat().st_size)
+    )
+    monkeypatch.setitem(transcode._prev_pass_dl_paths, QID, str(source))
+    monkeypatch.setattr(transcode, "cache_dl", AsyncMock(return_value=True))
+    monkeypatch.setattr(transcode.ejob, "prev_dl_client", None)
+    cache = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(transcode, "get_cached", cache)
+
+    # Stop after reaching the verified previous-pass cache branch.
+    with pytest.raises(asyncio.CancelledError):
+        await transcode.thing()
+    cache.assert_awaited_once()
+    assert cache.await_args.args[0] == str(source)
+    assert cache.await_args.kwargs["queue_id"] is None

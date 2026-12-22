@@ -106,13 +106,39 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
                     LOG.info("Visual NSFW scan stopped: container memory headroom dropped")
                     return None
         stdout, _ = task.result()
-        if proc.returncode == 2:
-            raise ModelUnavailable("Visual model could not be prepared")
-        if proc.returncode != 0 or len(stdout) > 4096:
+        if len(stdout) > 4096:
+            LOG.warning("Visual NSFW %s worker returned oversized output", mode)
             return None
-        payload = json.loads(stdout)
-        return payload.get("scores") if isinstance(payload, dict) else None
-    except (TimeoutError, ValueError, OSError):
+        try:
+            payload = json.loads(stdout)
+        except (ValueError, UnicodeError):
+            payload = None
+        if proc.returncode == 2:
+            reason = payload.get("failure") if isinstance(payload, dict) else None
+            reason = reason if reason in ("model_prepare", "runtime_setup") else "unknown"
+            LOG.warning("Visual NSFW %s model unavailable: reason=%s", mode, reason)
+            raise ModelUnavailable("Visual model could not be prepared")
+        if proc.returncode != 0:
+            reason = payload.get("failure") if isinstance(payload, dict) else None
+            reason = reason if reason in ("inference", "worker") else "unknown"
+            LOG.warning("Visual NSFW %s worker failed: exit=%s reason=%s", mode, proc.returncode, reason)
+            return None
+        if not isinstance(payload, dict) or not isinstance(payload.get("scores"), list):
+            LOG.warning("Visual NSFW %s worker returned an invalid response", mode)
+            return None
+        scores = payload["scores"]
+        def numeric(key):
+            value = payload.get(key)
+            return value if type(value) in (int, float) and 0 <= value <= 4096 else None
+        LOG.info("Visual NSFW %s worker completed: scored=%d/%d decoded=%s inference_errors=%s worker_peak_mib=%s decoder_peak_mib=%s",
+                 mode, len(scores), len(stamps), numeric("decoded"), numeric("inference_errors"),
+                 numeric("peak_rss_mib"), numeric("decoder_peak_rss_mib"))
+        return scores
+    except TimeoutError:
+        LOG.info("Visual NSFW %s worker exceeded its time budget", mode)
+        return None
+    except (ValueError, OSError):
+        LOG.warning("Visual NSFW %s worker communication failed", mode)
         return None
     finally:
         if not task.done() or proc.returncode is None:
@@ -148,15 +174,29 @@ async def visual_score(src, profile, mode):
     global _active_scan
     if mode not in ("balanced", "thorough") or sys.platform != "linux":
         return None
-    if _SLOT.locked() or time.monotonic() < _failed_until.get(mode, 0.0):
+    if _SLOT.locked():
+        LOG.info("Visual NSFW scan skipped: another scan is active")
         return None
+    if time.monotonic() < _failed_until.get(mode, 0.0):
+        if mode == "thorough" and time.monotonic() >= _failed_until.get("balanced", 0.0):
+            LOG.info("Visual NSFW thorough mode cooling down; using balanced")
+            mode = "balanced"
+        else:
+            LOG.info("Visual NSFW %s scan skipped: retry cooldown", mode)
+            return None
     try:
-        if not isinstance(src, (str, os.PathLike)) or not importlib.util.find_spec("onnxruntime") or not await asyncio.to_thread(os.path.isfile, src):
+        if not importlib.util.find_spec("onnxruntime"):
+            LOG.warning("Visual NSFW scan skipped: ONNX runtime is unavailable")
+            return None
+        if not isinstance(src, (str, os.PathLike)) or not await asyncio.to_thread(os.path.isfile, src):
+            LOG.info("Visual NSFW scan skipped: local source unavailable")
             return None
         stamps, cap = _plan(profile, mode)
     except (OSError, ImportError, TypeError, ValueError, OverflowError):
+        LOG.info("Visual NSFW scan skipped: source profile or runtime unavailable")
         return None
     if not stamps or _SLOT.locked():
+        LOG.info("Visual NSFW scan skipped: invalid frame plan or another scan active")
         return None
     async with _SLOT:
         if not _headroom(cap + 128):
@@ -170,20 +210,47 @@ async def visual_score(src, profile, mode):
             if not _headroom(cap + 128):
                 LOG.info("Visual NSFW scan skipped: insufficient container memory headroom")
                 return None
+            started = time.monotonic()
             _active_scan = (mode, len(stamps))
+
+            async def attempt(attempt_mode, plan):
+                LOG.info("Visual NSFW %s scan started: planned=%d cap=%d MiB",
+                         attempt_mode, len(plan), cap)
+                try:
+                    return await _run_worker(src, plan, cap, attempt_mode)
+                except ModelUnavailable:
+                    _failed_until[attempt_mode] = time.monotonic() + _FAILURE_BACKOFF
+                    LOG.warning("Visual NSFW %s model unavailable; model retry cooldown", attempt_mode)
+                    return None
+                except (OSError, ValueError, RuntimeError):
+                    return None
+
             try:
-                scores = await _run_worker(src, stamps, cap, mode)
-            except ModelUnavailable:
-                _failed_until[mode] = time.monotonic() + _FAILURE_BACKOFF
-                LOG.warning("Visual NSFW model unavailable; using metadata during model retry cooldown")
-                return None
-            except (OSError, ValueError, RuntimeError):
-                scores = None
+                scores = await attempt(mode, stamps)
+                if scores is None:
+                    if time.monotonic() >= _failed_until.get(mode, 0.0):
+                        _failed_until[mode] = time.monotonic() + _TRANSIENT_BACKOFF
+                    # Both workers use the same memory cap and run sequentially.
+                    # Only retry within the original time limit, with enough time
+                    # left for a real balanced scan (not a second long timeout).
+                    remaining = 17 - (time.monotonic() - started)
+                    if (mode == "thorough" and remaining >= 8
+                            and time.monotonic() >= _failed_until.get("balanced", 0.0)
+                            and _headroom(cap + 128)):
+                        fallback, fallback_cap = _plan(profile, "balanced")
+                        if fallback and fallback_cap == cap:
+                            LOG.info("Visual NSFW thorough incomplete; attempting bounded balanced fallback")
+                            _active_scan = ("balanced", len(fallback))
+                            try:
+                                async with asyncio.timeout(remaining):
+                                    scores = await attempt("balanced", fallback)
+                            except TimeoutError:
+                                scores = None
+                            if scores is None and time.monotonic() >= _failed_until.get("balanced", 0.0):
+                                _failed_until["balanced"] = time.monotonic() + _TRANSIENT_BACKOFF
             finally:
                 _active_scan = None
             if scores is None:
-                # Timeouts and resource drops are transient, not a broken installed model.
-                _failed_until[mode] = time.monotonic() + _TRANSIENT_BACKOFF
                 LOG.info("Visual NSFW scan did not complete; using metadata during brief retry cooldown")
                 return None
             if not isinstance(scores, list) or not scores:

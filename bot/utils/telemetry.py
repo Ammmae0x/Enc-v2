@@ -170,6 +170,29 @@ def read_container_memory(
     }
 
 
+def _cpu_v2_paths(root: str) -> list[str]:
+    """Return current cgroup's v2 path then its ancestors under the mount."""
+    # Explicit directories are used by embedders and tests; keep them exact.
+    if root != "/sys/fs/cgroup":
+        return [root]
+    try:
+        with open("/proc/self/cgroup", encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.strip().split(":", 2)
+                if len(parts) != 3 or parts[1]:
+                    continue
+                relative = parts[2].strip("/")
+                if not relative:
+                    break
+                folders = relative.split("/")
+                if any(part in ("", ".", "..") for part in folders):
+                    break
+                return [os.path.join(root, *folders[:depth]) for depth in range(len(folders), 0, -1)] + [root]
+    except OSError:
+        pass
+    return [root]
+
+
 def read_container_vcpus(
     *,
     cgroup_v2_dir: str = "/sys/fs/cgroup",
@@ -188,18 +211,22 @@ def read_container_vcpus(
     host_cpus = float(os.cpu_count() or available or 2)
     usable_cpus = min(host_cpus, float(available)) if available > 0 else host_cpus
 
-    # 1. cgroup v2: cpu.max -> "<quota> <period>" or "max <period>"
-    v2_cpu = _read_first_line(os.path.join(cgroup_v2_dir, "cpu.max"))
-    if v2_cpu:
-        parts = v2_cpu.split()
-        if len(parts) >= 2 and parts[0].lower() != "max":
-            try:
-                quota = int(parts[0])
-                period = int(parts[1])
-                if quota > 0 and period > 0:
-                    return min(usable_cpus, quota / period)
-            except (ValueError, TypeError):
-                pass
+    # 1. cgroup v2: a parent can constrain a leaf with an unlimited quota.
+    limits = []
+    for directory in _cpu_v2_paths(cgroup_v2_dir):
+        v2_cpu = _read_first_line(os.path.join(directory, "cpu.max"))
+        if v2_cpu:
+            parts = v2_cpu.split()
+            if len(parts) >= 2 and parts[0].lower() != "max":
+                try:
+                    quota = int(parts[0])
+                    period = int(parts[1])
+                    if quota > 0 and period > 0:
+                        limits.append(quota / period)
+                except (ValueError, TypeError):
+                    pass
+    if limits:
+        return min(usable_cpus, *limits)
 
     # 2. cgroup v1: cpu.cfs_quota_us & cpu.cfs_period_us
     v1_quota = _read_first_line(os.path.join(cgroup_v1_dir, "cpu.cfs_quota_us"))
@@ -222,16 +249,21 @@ def _read_cgroup_cpu_usage_usec(
     cgroup_v1_dir: str = "/sys/fs/cgroup/cpuacct",
 ) -> int | None:
     """Read cumulative container CPU usage in microseconds (cgroup v2 `cpu.stat` or v1 `cpuacct.usage`)."""
-    v2_stat = os.path.join(cgroup_v2_dir, "cpu.stat")
-    try:
-        if os.path.isfile(v2_stat):
-            with open(v2_stat, "r", encoding="utf-8") as fh:
-                for line in fh:
-                    parts = line.split()
-                    if len(parts) >= 2 and parts[0] == "usage_usec":
-                        return max(0, int(parts[1]))
-    except (OSError, ValueError, TypeError):
-        pass
+    # Use the process's own counter, not its parent's cumulative CPU use.
+    # If the self path is unavailable in a namespaced mount, fall back to the
+    # mount root rather than interpreting other jobs' sibling counters.
+    v2_paths = _cpu_v2_paths(cgroup_v2_dir)
+    for directory in dict.fromkeys((v2_paths[0], cgroup_v2_dir)):
+        v2_stat = os.path.join(directory, "cpu.stat")
+        try:
+            if os.path.isfile(v2_stat):
+                with open(v2_stat, "r", encoding="utf-8") as fh:
+                    for line in fh:
+                        parts = line.split()
+                        if len(parts) >= 2 and parts[0] == "usage_usec":
+                            return max(0, int(parts[1]))
+        except (OSError, ValueError, TypeError):
+            pass
 
     v1_candidates = [os.path.join(cgroup_v1_dir, "cpuacct.usage")]
     if cgroup_v1_dir == "/sys/fs/cgroup/cpuacct":

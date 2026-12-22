@@ -350,3 +350,77 @@ def test_wzgram_bot_upload_defaults_respect_overrides(overrides):
         timeout=30,
     )
     assert tuple(output.stdout.strip().splitlines()[-1].split()) == (overrides or ("3", "16"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("low_path", "free_gb", "required"), [
+    ("downloads", 5.0, 6.0),
+    ("encode", 2.5, 3.0),
+    ("temp", 4.0, 5.0),
+    (".", 1.5, 2.0),
+    (None, 2.5, None),
+])
+async def test_foreground_guard_checks_separate_media_volumes(
+    source_job, monkeypatch, tmp_path, low_path, free_gb, required
+):
+    for path in ("downloads", "encode", "temp"):
+        (tmp_path / path).mkdir()
+    source_job.return_value = SimpleNamespace(
+        id=QID[1], empty=False, media=True, video=SimpleNamespace(file_size=4 * GIB)
+    )
+    monkeypatch.setattr(conf, "DISK_MIN_FREE_GB", 2.0)
+    # Simulate distinct mounted filesystems, while retaining real stat fields
+    # for unrelated filesystem and journal/persistence operations.
+    real_stat = os.stat
+    devices = {".": 101, "downloads": 102, "encode": 103, "temp": 104}
+
+    def mounted_stat(path, *args, **kwargs):
+        result = real_stat(path, *args, **kwargs)
+        if isinstance(path, (str, os.PathLike)) and os.fspath(path) in devices:
+            fields = list(result)
+            fields[2] = devices[os.fspath(path)]
+            return os.stat_result(fields)
+        return result
+
+    monkeypatch.setattr(os, "stat", mounted_stat)
+    observed = []
+    manager = pipeline.UploadPipelineManager()
+    monkeypatch.setattr(pipeline, "upload_pipeline", manager)
+    wait_idle = AsyncMock()
+    monkeypatch.setattr(manager, "wait_until_idle", wait_idle)
+    if low_path == "temp":
+        manager._active_ctx = pipeline.UploadJobContext(
+            queue_id=(QID[0], 78), chat_id=QID[0], target_chat_id=QID[0],
+            target_c_id=QID[0], enc_id=f"{QID[0]}:78", name="active.mkv",
+            fname="active.mkv", out="active.mkv", out_size=3 * GIB,
+            upload_targets=("telegram",),
+        )
+
+    def disk_status(path=".", *, min_free_gb):
+        observed.append((path, min_free_gb))
+        free = free_gb if path == (low_path or ".") else 30.0
+        return {"ok": free >= min_free_gb, "free_gb": free}
+
+    monkeypatch.setattr(transcode, "get_disk_guard_status", disk_status)
+    alert = AsyncMock()
+    monkeypatch.setattr(transcode, "bc_msg", alert)
+    pause = Mock()
+    monkeypatch.setattr(transcode.entime, "pause_indefinitely", pause)
+
+    if low_path is None:
+        # Stop at the first downloader call. The separate app volume has
+        # enough for its own floor, not the old combined 7 GiB estimate.
+        transcode.downloader.side_effect = asyncio.CancelledError
+        with pytest.raises(asyncio.CancelledError):
+            await transcode.thing()
+        pause.assert_not_called()
+        transcode.downloader.assert_called_once()
+        assert observed == [(".", 2.0), ("downloads", 6.0), ("encode", 3.0)]
+    else:
+        await transcode.thing()
+        assert (low_path, required) in observed
+        pause.assert_called_once()
+        transcode.downloader.assert_not_called()
+        assert low_path in alert.await_args.args[0]
+    assert QID in _bot.queue
+    assert wait_idle.await_count == (1 if low_path == "temp" else 0)

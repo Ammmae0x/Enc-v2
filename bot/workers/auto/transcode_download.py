@@ -1,7 +1,82 @@
 """Claim a queue item, validate checkpoints and acquire the source."""
 from __future__ import annotations
 
+import os
+from dataclasses import dataclass
+
 from . import transcode as tc
+
+
+_GIB = 1024 ** 3
+
+
+@dataclass
+class _VolumeNeed:
+    path: str
+    planned_bytes: int = 0
+    split_bytes: int = 0
+    media: bool = False
+
+
+@dataclass(frozen=True)
+class _DiskReservation:
+    path: str
+    base_gb: float
+    overlap_extra_gb: float
+    required_gb: float
+
+
+def _disk_guard_plan(
+    min_free_gb, incoming_bytes, *, needs_download=True, needs_output=True,
+    overlap_active=False, scratch_bytes=0, stat_fn=None,
+):
+    """Allocate future bytes to their owning filesystem, once per device.
+
+    Missing workspace subdirectories will be created on the app volume.
+    Distinct mounts retain independent minimum free-space floors. Keep the
+    previous same-device overlap threshold and input-associated split reserve.
+    """
+    if min_free_gb <= 0:
+        return []
+    stat_fn = stat_fn or os.stat
+    try:
+        root_device = stat_fn(".").st_dev
+    except OSError:
+        root_device = ("unknown", ".")
+    groups = {root_device: _VolumeNeed(".")}
+
+    def add(path, planned=0, scratch=0):
+        try:
+            device = stat_fn(path).st_dev
+        except FileNotFoundError:
+            device = root_device
+        except OSError:
+            device = ("unknown", path)
+        need = groups.setdefault(device, _VolumeNeed(path))
+        need.planned_bytes += planned
+        need.split_bytes += scratch
+        need.media = True
+
+    if needs_download:
+        add("downloads", incoming_bytes)
+    if needs_output:
+        add("encode", min(incoming_bytes // 4, _GIB))
+    if overlap_active and scratch_bytes:
+        add("temp", scratch=scratch_bytes)
+
+    reservations = []
+    for need in groups.values():
+        base_gb = min_free_gb + need.planned_bytes / _GIB
+        # Only give the overlap cushion to a media volume (or the sole
+        # workspace volume). Space on an unrelated app disk cannot help
+        # the current upload reclaim space on another filesystem.
+        wait_extra = (
+            max(1.5, need.split_bytes / _GIB)
+            if overlap_active and (need.media or len(groups) == 1) else 0.0
+        )
+        final_gb = base_gb + (need.split_bytes / _GIB if incoming_bytes else 0.0)
+        reservations.append(_DiskReservation(need.path, base_gb, wait_extra, final_gb))
+    return reservations
 
 
 async def acquire(ctx: tc.TranscodeJob):
@@ -224,56 +299,73 @@ async def acquire(ctx: tc.TranscodeJob):
                 return
 
     min_free_gb = float(getattr(tc.conf, "DISK_MIN_FREE_GB", 2.0) or 0.0)
-    gib = 1024 ** 3
+    needs_download = not (ctx._ckpt and (ctx._ckpt.get("dl_path") or checkpoint_has_output))
     incoming_bytes = 0
-    if min_free_gb > 0 and not (ctx._ckpt and (ctx._ckpt.get("dl_path") or checkpoint_has_output)):
+    if min_free_gb > 0 and needs_download:
         for media in (getattr(ctx.message, "video", None), getattr(ctx.message, "document", None)):
             size = getattr(media, "file_size", None)
             if type(size) is int and size > 0:
                 incoming_bytes = size
                 break
-    # Reserve the input plus modest output headroom. Existing Stage 3 files are
-    # already reflected in free space, so count only future split scratch.
-    required_gb = min_free_gb + (incoming_bytes + min(incoming_bytes // 4, gib)) / gib
-    if min_free_gb > 0 and upload_pipeline.is_active:
-        scratch_gb = upload_pipeline.estimated_split_scratch_bytes() / gib
-        await upload_pipeline.ensure_disk_headroom(
-            extra_gb=max(1.5, scratch_gb),
-            min_free_gb=required_gb,
-            disk_status_fn=tc.get_disk_guard_status,
-        )
-        if incoming_bytes:
-            required_gb += upload_pipeline.estimated_split_scratch_bytes() / gib
 
-    # Pre-download disk-space guard (keeps job safely queued & pauses bot cleanly)
+    async def disk_plan():
+        active = upload_pipeline.is_active
+        return await tc.asyncio.to_thread(
+            _disk_guard_plan, min_free_gb, incoming_bytes,
+            needs_download=needs_download, needs_output=not checkpoint_has_output,
+            overlap_active=active,
+            scratch_bytes=upload_pipeline.estimated_split_scratch_bytes() if active else 0,
+        )
+
+    # Pre-download disk-space guard (keeps job safely queued & pauses bot cleanly).
+    # Account for input, output and Stage 3 split scratch on their actual mounts.
     if min_free_gb > 0:
         try:
-            d_guard = await tc.check_disk_guard_fast(tc.get_disk_guard_status, min_free_gb=required_gb)
-            if not d_guard["ok"] or d_guard["free_gb"] < required_gb:
-                from bot.utils.webhook_utils import emit
-                emit("disk_guard", free_gb=d_guard["free_gb"], required_gb=required_gb)
-                tc.LOGS.critical(
-                    f"[thing] Disk-Space Guard triggered: free={d_guard['free_gb']:.2f} GiB < "
-                    f"required={required_gb:.2f} GiB. Pausing bot and preserving job {ctx.queue_id}."
+            reservations = await disk_plan()
+            if upload_pipeline.is_active:
+                for need in reservations:
+                    if need.overlap_extra_gb:
+                        await upload_pipeline.ensure_disk_headroom(
+                            extra_gb=need.overlap_extra_gb,
+                            min_free_gb=need.base_gb,
+                            path=need.path,
+                            disk_status_fn=tc.get_disk_guard_status,
+                        )
+                # A completed upload may have reclaimed storage and removed its
+                # future split reservation while we waited.
+                reservations = await disk_plan()
+
+            for need in reservations:
+                required_gb = need.required_gb
+                d_guard = await tc.check_disk_guard_fast(
+                    tc.get_disk_guard_status, path=need.path, min_free_gb=required_gb,
                 )
-                ctx.keep_journal_ckpt = ctx._ckpt is not None
-                ctx.keep_job_map = True
-                alert_html = (
-                    f"🚨 <b>Low Disk Space Guard Triggered!</b>\n"
-                    f"Free space: <code>{d_guard['free_gb']:.2f} GiB</code> "
-                    f"(minimum required: <code>{required_gb:.2f} GiB</code>)\n\n"
-                    f"Job <code>{tc.html_escape(ctx.name)}</code> was preserved in the queue and bot encoding is paused.\n"
-                    f"Use <code>/disk</code> to clean workspace space, then run <code>/pause off</code>."
-                )
-                try:
-                    l_msg = await tc.bc_msg(alert_html, parse_mode="html")
-                except Exception:
-                    l_msg = []
-                try:
-                    tc.entime.pause_indefinitely(l_msg)
-                except Exception:
-                    pass
-                return
+                if not d_guard["ok"] or d_guard["free_gb"] < required_gb:
+                    from bot.utils.webhook_utils import emit
+                    emit("disk_guard", free_gb=d_guard["free_gb"], required_gb=required_gb)
+                    tc.LOGS.critical(
+                        f"[thing] Disk-Space Guard triggered on {need.path}: free={d_guard['free_gb']:.2f} GiB < "
+                        f"required={required_gb:.2f} GiB. Pausing bot and preserving job {ctx.queue_id}."
+                    )
+                    ctx.keep_journal_ckpt = ctx._ckpt is not None
+                    ctx.keep_job_map = True
+                    alert_html = (
+                        f"🚨 <b>Low Disk Space Guard Triggered!</b>\n"
+                        f"Storage: <code>{tc.html_escape(need.path)}</code>\n"
+                        f"Free space: <code>{d_guard['free_gb']:.2f} GiB</code> "
+                        f"(minimum required: <code>{required_gb:.2f} GiB</code>)\n\n"
+                        f"Job <code>{tc.html_escape(ctx.name)}</code> was preserved in the queue and bot encoding is paused.\n"
+                        f"Use <code>/disk</code> to clean workspace space, then run <code>/pause off</code>."
+                    )
+                    try:
+                        l_msg = await tc.bc_msg(alert_html, parse_mode="html")
+                    except Exception:
+                        l_msg = []
+                    try:
+                        tc.entime.pause_indefinitely(l_msg)
+                    except Exception:
+                        pass
+                    return
         except Exception as _dg_exc:
             tc.LOGS.warning(f"[thing] Disk guard check failed (continuing): {_dg_exc}")
 

@@ -69,3 +69,39 @@ def test_parent_pressure_does_not_raise_ffmpeg_allocation_ceiling(monkeypatch):
     assert tuned[tuned.index("-threads") + 1] == "2"
     assert "pools=1" in tuned[tuned.index("-x265-params") + 1]
     assert memory["effective_limit_bytes"] == 512 * MIB
+
+
+async def test_percentage_admission_guards_respect_busy_ancestor(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+    from bot.config import _bot
+    from bot.utils import quality_utils
+    from bot.workers.downloaders import dl_helpers
+    from bot.workers.encoders import encode
+
+    # The leaf has less free bytes but only 50% pressure. The larger parent
+    # has a little more free memory while already above the configured 80%.
+    _nested_memory(monkeypatch, str(256 * MIB), 1888, parent_limit=2048)
+    memory = telemetry.read_container_memory()
+    assert memory["free_bytes"] == 128 * MIB and memory["pct"] == 50
+    assert memory["pressure_pct"] == 90.6
+    monkeypatch.setattr(_bot, "prefetch_max_ram_pct", 80)
+    monkeypatch.setattr(encode, "get_all_active_encoders", lambda: [1])
+    current = iter([True, False])
+    sleep = AsyncMock()
+    with monkeypatch.context() as patch:
+        patch.setattr(dl_helpers.asyncio, "sleep", sleep)
+        assert not await dl_helpers._wait_prefetch_memory(lambda: next(current, False))
+        sleep.assert_awaited_once_with(5)
+
+    src = tmp_path / "source.mkv"
+    out = tmp_path / "output.mkv"
+    src.write_bytes(b"source")
+    out.write_bytes(b"output")
+    execute = AsyncMock()
+    cmd = ["ffmpeg", "-i", str(src), "-c:v", "libx265", "-crf", "26", str(out)]
+    result = await quality_utils.min_ssim_guard(
+        str(src), str(out), 65, {"ssim": 0.8},
+        {"quality_guard_enabled": True, "prefetch_max_ram_pct": 80}, cmd, execute,
+    )
+    assert result["reason"] == "high_ram"
+    execute.assert_not_awaited()

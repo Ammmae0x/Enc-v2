@@ -93,13 +93,21 @@ async def test_live_control_and_stream(client, monkeypatch):
 
 async def test_overview_transfer_names_stay_private(client, monkeypatch):
     from bot.web import progress
+    from bot.workers.auto.pipeline import UploadJobContext, UploadPipelineManager
 
     monkeypatch.setattr(conf, "WEB_DASHBOARD_ENABLED", True)
     monkeypatch.setattr(progress, "_samples", {})
     monkeypatch.setattr(api, "get_all_active_encoders", list)
-    monkeypatch.setattr(
-        api.upload_pipeline, "get_status", lambda: {"active_name": "private-upload.mkv"}
+    pipeline = UploadPipelineManager()
+    upload_ctx = UploadJobContext(
+        queue_id=(1, 3), chat_id=1, target_chat_id=1, target_c_id=1,
+        enc_id="private-upload", name="private-upload.mkv", fname="private-upload.mkv",
+        out="private-upload.mkv",
     )
+    pipeline._active_ctx = upload_ctx
+    slot = progress.TransferSlot()
+    pipeline._bind_dashboard_upload_slot(upload_ctx, slot)
+    monkeypatch.setattr(api, "upload_pipeline", pipeline)
     job = SimpleNamespace(
         name="private-download.mkv", download=True, queue_id=(1, 2), sdt=None
     )
@@ -109,7 +117,7 @@ async def test_overview_transfer_names_stay_private(client, monkeypatch):
     for done in (25, 50):
         progress.transfer("download", job.name, done, 100, speed=5)
         if done == 50:
-            progress.transfer("upload", "private-upload.mkv", 10, 100, speed=2)
+            progress.transfer("upload", "private-upload.mkv", 10, 100, speed=2, slot=slot)
         response = await client.get("/api/overview", headers=AUTH)
         data = await response.json()
         assert "private-" not in json.dumps(data)

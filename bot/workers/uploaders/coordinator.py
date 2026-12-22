@@ -177,6 +177,7 @@ async def upload_to_all(
     video_cover_override: str | None = None,
     split_state: dict[str, Any] | None = None,
     content_category: str | None = None,
+    dashboard_slot_sink: Callable[[Any], None] | None = None,
 ) -> UploadStageResult:
     """
     Upload the validated final local output to all configured destinations directly.
@@ -268,6 +269,7 @@ async def upload_to_all(
                     video_cover_override=video_cover_override,
                     split_state=split_state,
                     **({"content_category": "nsfw"} if content_category == "nsfw" else {}),
+                    **({"dashboard_slot_sink": dashboard_slot_sink} if dashboard_slot_sink is not None else {}),
                 )
             )
             turbo_task = asyncio.create_task(_upload_turbo(filepath, title, eff_cancel_id))
@@ -320,6 +322,7 @@ async def upload_to_all(
             video_cover_override=video_cover_override,
             split_state=split_state,
             **({"content_category": "nsfw"} if content_category == "nsfw" else {}),
+            **({"dashboard_slot_sink": dashboard_slot_sink} if dashboard_slot_sink is not None else {}),
         )
         await _notify_done("telegram", stage.telegram)
     elif want_turbo:
@@ -359,8 +362,16 @@ async def _upload_telegram(
     video_cover_override: str | None = None,
     split_state: dict[str, Any] | None = None,
     content_category: str | None = None,
+    dashboard_slot_sink: Callable[[Any], None] | None = None,
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
+    def publish_dashboard_slot(uploader):
+        if dashboard_slot_sink is not None:
+            try:
+                dashboard_slot_sink(getattr(uploader, "dashboard_progress", None))
+            except Exception:
+                LOGS.debug("[coordinator] Dashboard upload binding failed", exc_info=True)
+
     split_dir = None
     release_split = None
     cleanup_split = True
@@ -486,6 +497,7 @@ async def _upload_telegram(
                     part_cap = f"{base_cap}{part_suffix}".strip()
                 upload = TelegramUploader(sender_id, _id)
                 upload.content_category = content_category
+                publish_dashboard_slot(upload)
                 upload.part_label = f"Part {idx}/{total_parts}"
                 part_reply_target = (
                     prev_up
@@ -532,6 +544,7 @@ async def _upload_telegram(
 
         upload = TelegramUploader(sender_id, _id)
         upload.content_category = content_category
+        publish_dashboard_slot(upload)
         up = await upload.start(chat_id, filepath, reply_msg, thumb, caption, message, **_up_base_kw)
         if upload.is_cancelled:
             return UploadResult(

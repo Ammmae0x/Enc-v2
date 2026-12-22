@@ -1800,10 +1800,17 @@
     if (host.firstElementChild?.textContent !== message) host.replaceChildren(el("div", "empty-state", message));
     return;
    }
-   const key = JSON.stringify([d.revision, presets, list]);
-   applyQueueLayout(oldTable);
-   if (oldTable && QUEUE_TABLE_DATA.get(oldTable) === key) return;
    const idleIndex = items.findIndex((x) => !x.active);
+   const key = JSON.stringify([presets, list, idleIndex, items.length]);
+   applyQueueLayout(oldTable);
+   const previousState = oldTable && QUEUE_TABLE_DATA.get(oldTable);
+   if (previousState?.key === key) {
+    // The revision can change without altering any visible row or action.
+    // Update only the retained controls' revision, leaving native inputs open.
+    previousState.revision = d.revision;
+    return;
+   }
+   const rowState = { key, revision: d.revision };
    const rows = list.map(({ it, idx }) => {
     const tr = el("tr");
     if (it.id != null) tr.dataset.queueJob = String(it.id);
@@ -1828,7 +1835,7 @@
      sel.add(new Option("Default", ""));
      for (const p of presets) sel.add(new Option(p, p));
      sel.value = it.preset || "";
-     sel.addEventListener("change", () => mutate("/api/queue/preset", { id: it.id, preset: sel.value, revision: d.revision }, sel.value ? `Preset: ${sel.value}` : "Preset cleared").catch((e) => { toast(e.message, "err"); refresh(); }));
+     sel.addEventListener("change", () => mutate("/api/queue/preset", { id: it.id, preset: sel.value, revision: rowState.revision }, sel.value ? `Preset: ${sel.value}` : "Preset cleared").catch((e) => { toast(e.message, "err"); refresh(); }));
      pre.append(sel);
     }
     tr.append(pre);
@@ -1839,17 +1846,18 @@
      bx.append(el("span", "pill", "Protected"));
     } else {
      bx.append(btn("Configure", () => configureJob(it,d), "btn xs primary"));
-     const bTop = btn("Top", () => mutate("/api/queue/promote", { id: it.id, revision: d.revision }, "Promoted to top"), "btn xs");
-     const bUp = btn("↑", () => mutate("/api/queue/move", { id: it.id, direction: "up", revision: d.revision }, "Moved up"), "btn xs");
-     const bDn = btn("↓", () => mutate("/api/queue/move", { id: it.id, direction: "down", revision: d.revision }, "Moved down"), "btn xs");
+     const bTop = btn("Top", () => mutate("/api/queue/promote", { id: it.id, revision: rowState.revision }, "Promoted to top"), "btn xs");
+     const bUp = btn("↑", () => mutate("/api/queue/move", { id: it.id, direction: "up", revision: rowState.revision }, "Moved up"), "btn xs");
+     const bDn = btn("↓", () => mutate("/api/queue/move", { id: it.id, direction: "down", revision: rowState.revision }, "Moved down"), "btn xs");
      bTop.setAttribute("aria-label", `Move ${it.name} to top`);
      bUp.setAttribute("aria-label", `Move ${it.name} up`);
      bDn.setAttribute("aria-label", `Move ${it.name} down`);
      if (idx <= idleIndex) { bTop.disabled = true; bUp.disabled = true; }
      if (idx >= items.length - 1) bDn.disabled = true;
      const bRm = btn("Remove", async () => {
+      const revision = rowState.revision;
       if (await confirmDialog({ title: "Remove job?", body: `Remove "${it.name}" from queue?`, confirmText: "Remove", danger: true })) {
-       await mutate("/api/queue/remove", { id: it.id, revision: d.revision }, "Job removed");
+       await mutate("/api/queue/remove", { id: it.id, revision }, "Job removed");
       }
      }, "btn xs danger");
      bx.append(bTop, bUp, bDn, bRm);
@@ -1864,7 +1872,7 @@
     const left = oldTable.scrollLeft;
     oldTable.querySelector("tbody").replaceChildren(...rows);
     oldTable.scrollLeft = left;
-    QUEUE_TABLE_DATA.set(oldTable, key);
+    QUEUE_TABLE_DATA.set(oldTable, rowState);
    } else {
     const table = makeTable(["#", "Job", "Status", "Preset", "Actions"], rows);
     table.classList.add("queue-table");
@@ -1877,7 +1885,7 @@
     table.querySelector("thead tr")?.setAttribute("role", "row");
     for (const header of table.querySelectorAll("th")) header.setAttribute("role", "columnheader");
     applyQueueLayout(table);
-    QUEUE_TABLE_DATA.set(table, key);
+    QUEUE_TABLE_DATA.set(table, rowState);
     host.replaceChildren(table);
    }
   };

@@ -568,7 +568,8 @@ def apply_cgroup_tune(
         if cgroup_vcpus is None:
             cgroup_vcpus = read_container_vcpus()
         if cgroup_mem_bytes is None:
-            cgroup_mem_bytes = int(read_container_memory().get("limit_bytes") or 0)
+            memory = read_container_memory()
+            cgroup_mem_bytes = int(memory.get("effective_limit_bytes") or memory.get("limit_bytes") or 0)
 
     vcpus = max(1, int(math.floor(float(cgroup_vcpus or 1.0))))
     mem_b = max(0, int(cgroup_mem_bytes or 0))

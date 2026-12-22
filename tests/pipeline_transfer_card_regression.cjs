@@ -15,8 +15,8 @@ const vars = {
 };
 vm.createContext(vars);
 vm.runInContext(app.slice(app.indexOf(" const fmtBytes"), app.indexOf(" const fmtDur")) +
- app.slice(app.indexOf(" function renderPipelineStage("), app.indexOf(" function queueViewport(")) +
- "\nthis.draw = renderPipelineStage;",vars);
+ app.slice(app.indexOf(" function renderTodayOutput("), app.indexOf(" function queueViewport(")) +
+ "\nthis.draw = renderPipelineStage; this.today = renderTodayOutput;",vars);
 const known = walk(vars.draw("download", "01", "Download", {
  transfer_kind:"prefetch", progress:25, current_bytes:312000000, total_bytes:1248000000, speed:"12.37 MiB/s", eta:80,
 }));
@@ -38,3 +38,15 @@ const foreground = walk(vars.draw("download", "01", "Download", {
 }));
 assert.ok(foreground.some(e => e.text === "01 · Download"));
 assert.ok(foreground.some(e => e.text === "1.00 MB of 2.00 MB"));
+
+const savings = walk(vars.today({
+ jobs:1, input_bytes:1580000000, output_bytes:190000000, saved_bytes:1390000000, avg_savings_pct:88.0,
+}));
+assert.ok(savings.some(e => e.text === "Today's Output"));
+assert.ok(savings.some(e => e.className === "kpi-val num" && e.text === "190.0 MB"));
+assert.ok(savings.some(e => e.text === "Saved 1.39 GB (88.0%)"));
+const grew = walk(vars.today({
+ jobs:2, input_bytes:100000000, output_bytes:120000000, saved_bytes:-20000000, avg_savings_pct:-20,
+}));
+assert.ok(grew.some(e => e.className === "kpi-val num" && e.text === "120.0 MB"));
+assert.ok(grew.some(e => e.text === "Output grew by 20.00 MB (20.0%)"));

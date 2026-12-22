@@ -1304,10 +1304,7 @@
   const qCard = el("article", "card"), qHead = el("div", "card-label");
   qHead.append(el("span", "", "Queue"), el("span", "pill " + (d.draining || d.paused ? "warn" : "ok"), d.draining ? "Draining" : d.paused ? "Paused" : "Running"));
   qCard.append(qHead, el("div", "kpi-val num", `${d.queue_length} job${d.queue_length === 1 ? "" : "s"}`), el("div", "kpi-meta", `Preset: ${d.active_preset?.name || "Custom"}`), el("div", "kpi-meta mono", d.active_preset?.summary || ""));
-  const td = d.today || {}, tCard = el("article", "card"), tHead = el("div", "card-label");
-  tHead.append(el("span", "", "Today's Output"), el("span", "pill info num", `${td.jobs || 0} done`));
-  tCard.append(tHead, el("div", "kpi-val num", fmtBytes(td.saved_bytes ?? d.daily_saved_bytes ?? 0)), el("div", "kpi-meta num", td.avg_savings_pct != null ? `Avg ${td.avg_savings_pct.toFixed(1)}% saved` : "Waiting for completed jobs"));
-  kpi.append(mCard, dCard, qCard, tCard);
+  kpi.append(mCard, dCard, qCard, renderTodayOutput(d.today || {}));
   const strip = el("div", "health-strip");
   const qJ = el("button", "pill pill-btn " + (d.quarantine_count ? "warn" : "ok"), `Quarantine: ${d.quarantine_count || 0}`);
   qJ.type = "button"; qJ.addEventListener("click", () => go("quarantine"));
@@ -1322,6 +1319,21 @@
   const chHead = el("div", "section-head"); chHead.append(el("h2", "", "14-Day Compression Savings (GB)"));
   const chCard = el("section", "card"); chCard.append(svgDailyChart(d.daily));
   $("view-root").replaceChildren(...(d.active_job ? [liveCard(d.active_job)] : []), kpi, strip, stHead, stages, chHead, chCard);
+ }
+ function renderTodayOutput(today = {}) {
+  const card = el("article", "card"), head = el("div", "card-label");
+  head.append(el("span", "", "Today's Output"), el("span", "pill info num", `${today.jobs || 0} done`));
+  const delta = today.saved_bytes;
+  const pct = Number.isFinite(today.avg_savings_pct) ? ` (${Math.abs(today.avg_savings_pct).toFixed(1)}%)` : "";
+  let detail = "Waiting for completed jobs";
+  if (Number.isFinite(delta)) {
+   if (delta > 0) detail = `Saved ${fmtBytes(delta)}${pct}`;
+   else if (delta < 0) detail = `Output grew by ${fmtBytes(-delta)}${pct}`;
+   else if (today.jobs) detail = "No size change";
+  }
+  card.append(head, el("div", "kpi-val num", fmtBytes(today.output_bytes)),
+   el("div", "kpi-meta num", detail));
+  return card;
  }
  function renderPipelineStage(kind, number, label, stage) {
   const card = el("article", "card stage-card"), top = el("div", "card-label");

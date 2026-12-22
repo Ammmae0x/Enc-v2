@@ -78,3 +78,40 @@ async def test_queue_message_cumulative_finish_ignores_manual_encode(monkeypatch
     message, _ = await queue_utils.get_queue_msg(page=1)
     assert message.count("time-200") >= 2  # queue total and cumulative row finish
     assert "time-102" not in message
+
+
+async def test_inline_delivery_excludes_completed_encode_from_eta(monkeypatch, forecast):
+    queue, first, second, third = forecast
+    monkeypatch.setattr(encode_info, "queue_id", first)
+    monkeypatch.setattr(queue_utils, "_in_flight_upload_qids", lambda: {second})
+
+    async def inspect(_job):
+        result = queue_utils.estimate_queue_totals(queue)
+        assert result["job_count"] == 1 and result["total_eta_s"] == 100
+        completed = queue_utils.estimate_queue_totals({first: queue[first], second: queue[second]})
+        assert completed["job_count"] == completed["total_eta_s"] == 0
+
+    await job_control.run_delivery(NS(queue_id=first), inspect)
+    assert queue_utils.estimate_queue_totals({third: queue[third]})["total_eta_s"] == 100
+
+
+async def test_queue_message_cumulative_finish_ignores_inline_delivery(monkeypatch, forecast):
+    from unittest.mock import AsyncMock
+
+    _, first, second, _ = forecast
+
+    def entry(name):
+        return [name, (123, None), ("v1", "norm", (0, "enc"), None, (True, None))]
+
+    monkeypatch.setattr(_bot, "queue", {first: entry("first.mkv"), second: entry("second.mkv")})
+    monkeypatch.setattr(_bot, "paused", [])
+    monkeypatch.setattr(encode_info, "queue_id", first)
+    monkeypatch.setattr(queue_utils.tg_gate, "get_cached_user", AsyncMock(return_value=NS(first_name="Fixture")))
+    monkeypatch.setattr(queue_utils, "project_finish_clock_with_window", lambda seconds, **_: f"time-{seconds}")
+
+    async def inspect(_job):
+        message, _ = await queue_utils.get_queue_msg(page=1)
+        assert message.count("time-100") >= 2
+        assert "time-200" not in message
+
+    await job_control.run_delivery(NS(queue_id=first), inspect)

@@ -247,6 +247,15 @@ assert.equal(rows()[0].dataset.queueJob,"inserted","stable search must filter th
 assert.equal(vars.queuePresetOptions(["HEVC"],"hevc").value,"HEVC");
 assert.equal(vars.queuePresetOptions(["HEVC"],"hevc").unavailable,false);
 assert.equal(table().scrollLeft,122,"filtering must not reset horizontal scroll");
+// A temporary empty filter unmounts the table; returning to a matching
+// result should still preserve horizontal swiping in mobile table mode.
+search.value="no such matching job";search.events.input();
+assert.equal(table(),null);
+vars.draw({...data,items:newItems,revision:"still-no-match"});
+assert.equal(table(),null);
+search.value="New arrival";search.events.input();
+assert.equal(rows().length,1);
+assert.equal(table().scrollLeft,122,"an empty filter must not discard the remembered table position");
 vars.S.qSearch = "";
 vars.S.qLayout = "auto";
 narrow = false;
@@ -534,5 +543,22 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  await moving;
  assert.equal(moveTop.disabled,true,"completed action must retain the new movement bound");
  assert.equal(walk(rows()[2]).find(n=>n.textContent==="Top").disabled,false);
+
+ // An actually emptied queue is a new context, not a temporary filter.
+ // Layout changes while no row matches must also respect the new layout.
+ vars.S.qLayout="table";vars.draw({...data,items:moved,revision:"table"});
+ table().scrollLeft=77;
+ nameFilter.value="missing";nameFilter.events.input();
+ assert.equal(table(),null);
+ vars.draw({...data,items:[],revision:"empty-while-filtered"});
+ nameFilter.value="";nameFilter.events.input();
+ vars.draw({...data,items:movable,revision:"new-queue"});
+ assert.equal(table().scrollLeft,0,"new queue starts at its normal horizontal position");
+ table().scrollLeft=55;
+ nameFilter.value="missing";nameFilter.events.input();
+ switcher.value="cards";switcher.events.change();
+ nameFilter.value="";nameFilter.events.input();
+ assert.equal(table().dataset.queueLayout,"cards");
+ assert.equal(table().scrollLeft,0,"do not restore a table swipe into cards mode");
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

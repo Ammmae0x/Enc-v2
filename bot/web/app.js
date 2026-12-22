@@ -2061,7 +2061,7 @@
     layout.add(new Option(label, value));
    }
    layout.value = S.qLayout || "auto";
-   toolbar = { bar, count, draw: null };
+   toolbar = { bar, count, draw: null, hiddenScrollLeft: null };
    QUEUE_TOOLBARS.set(host, toolbar);
    search.addEventListener("input", () => { S.qSearch = search.value; toolbar.draw(); });
    stageFilter.addEventListener("change", () => { S.qStage = stageFilter.value; toolbar.draw(); });
@@ -2085,6 +2085,11 @@
    const oldTable = host.querySelector(".queue-table");
    if (!list.length) {
     const message = items.length ? "No jobs match your filter." : "Queue is empty.";
+    // A filter with no matches temporarily unmounts the scroll container.
+    // Preserve a user's horizontal position until a result returns, but
+    // do not carry it over into an entirely different, newly filled queue.
+    if (!items.length) toolbar.hiddenScrollLeft = null;
+    else if (oldTable) toolbar.hiddenScrollLeft = oldTable.scrollLeft;
     if (host.firstElementChild?.textContent !== message) host.replaceChildren(el("div", "empty-state", message));
     return;
    }
@@ -2233,6 +2238,10 @@
     applyQueueLayout(table);
     QUEUE_TABLE_DATA.set(table, { key, rows: rowStates });
     host.replaceChildren(table);
+    if (toolbar.hiddenScrollLeft != null) {
+     if (table.dataset.queueLayout === "table") table.scrollLeft = toolbar.hiddenScrollLeft;
+     toolbar.hiddenScrollLeft = null;
+    }
    }
   };
   toolbar.draw = draw;

@@ -89,7 +89,8 @@ async def test_cgroup_drop_kills_stalled_worker(tmp_path, monkeypatch):
     monkeypatch.setattr(nsfw_visual, "_WORKER", worker)
     monkeypatch.setattr(nsfw_visual, "read_container_memory", lambda: {"source": "cgroup_v2", "free_bytes": 0})
     async with asyncio.timeout(2):
-        assert await nsfw_visual._run_worker("unused", [0.5], 384) is None
+        with pytest.raises(nsfw_visual.WorkerMemoryPressure):
+            await nsfw_visual._run_worker("unused", [0.5], 384)
 
 
 def test_visual_mode_is_opt_in_and_validated():

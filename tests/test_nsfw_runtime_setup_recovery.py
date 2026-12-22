@@ -278,6 +278,7 @@ async def test_expanded_worker_rechecks_strict_headroom_and_reaps(tmp_path, monk
         processes.append(proc)
         return proc
     monkeypatch.setattr(nsfw_visual.asyncio, "create_subprocess_exec", tracked)
-    assert await asyncio.wait_for(nsfw_visual._run_worker("unused", [.5], 512), 2) is None
+    with pytest.raises(nsfw_visual.WorkerMemoryPressure):
+        await asyncio.wait_for(nsfw_visual._run_worker("unused", [.5], 512), 2)
     strict.assert_called_once_with(128)
     assert processes[0].returncode is not None

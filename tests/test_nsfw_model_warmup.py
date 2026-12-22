@@ -131,5 +131,6 @@ async def test_cache_preparation_memory_drop_reaps_child(tmp_path, monkeypatch):
         processes.append(proc)
         return proc
     monkeypatch.setattr(nsfw_visual.asyncio, "create_subprocess_exec", tracked)
-    assert await asyncio.wait_for(nsfw_visual._prepare_model_cache("thorough", 20), 2) is False
+    with pytest.raises(nsfw_visual.WorkerMemoryPressure):
+        await asyncio.wait_for(nsfw_visual._prepare_model_cache("thorough", 20), 2)
     assert processes[0].returncode is not None

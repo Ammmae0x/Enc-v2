@@ -34,12 +34,17 @@ def differently_delayed_clips(tmp_path):
 
 @pytest.mark.asyncio
 async def test_automatic_quality_score_aligns_identical_picture_with_different_start_times(
-    differently_delayed_clips,
+    differently_delayed_clips, monkeypatch,
 ):
+    from unittest.mock import AsyncMock
+
     src, out = differently_delayed_clips
     profile = await probe_media_profile(src)
+    real_run = AsyncMock(wraps=quality_utils.run)
+    monkeypatch.setattr(quality_utils, "run", real_run)
     result = await quality_utils.metrics(src, out, profile["duration"])
     assert result == {"ssim": 1.0, "psnr": "inf"}
+    assert real_run.await_count == 1, "all three windows cover the same 4-second picture"
 
 
 @pytest.mark.asyncio
@@ -93,3 +98,16 @@ async def test_dashboard_live_pair_uses_matching_midpoints_without_a_saved_repor
     images = json.loads(response.text)
     assert images["before"].startswith("data:image/jpeg;base64,")
     assert images["before"] == images["after"]
+
+
+async def test_clamped_quality_windows_reuse_score_with_original_weighting(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(quality_utils, "probe_media_profile", AsyncMock(return_value={"duration": 6}))
+    comparison = AsyncMock(side_effect=["SSIM All:0.90 PSNR average:30", "SSIM All:0.75 PSNR average:24"])
+    monkeypatch.setattr(quality_utils, "run", comparison)
+
+    result = await quality_utils.metrics("source", "output", 6)
+
+    assert comparison.await_count == 2
+    assert result == {"ssim": 0.8, "psnr": 26.0}

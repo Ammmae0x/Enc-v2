@@ -216,10 +216,43 @@ class PrefetchManager:
                 return _cache_target_qid, _cache_task, _cache_stage_path
         return qid, None, None
 
+    def reusable_ready_bytes(self, qid, target_dl: str, expected_size: int) -> int:
+        """Credit only a complete exact cache entry that can be renamed in-place.
+
+        This is a read-only estimate. The foreground must reserve the full
+        input again if the ready entry disappears before it starts a download.
+        """
+        if expected_size <= 0 or not target_dl:
+            return 0
+        info = self.ready.get(qid)
+        if not info or info.get("size_bytes") != expected_size:
+            return 0
+        ready_path, original_target = info.get("ready_path"), info.get("dl_path")
+        if not ready_path or not original_target:
+            return 0
+        if os.path.abspath(original_target) != os.path.abspath(target_dl):
+            return 0
+        try:
+            ready_stat = os.stat(ready_path)
+            parent_stat = os.stat(os.path.dirname(os.path.abspath(target_dl)) or ".")
+            if (
+                stat.S_ISREG(ready_stat.st_mode)
+                and ready_stat.st_size == expected_size
+                and ready_stat.st_dev == parent_stat.st_dev
+                and self.ready.get(qid) is info
+            ):
+                return expected_size
+        except OSError:
+            pass
+        return 0
+
     @staticmethod
     def _copy_ready_across_devices(source: str, target: str, source_stat) -> None:
         """Copy to an isolated target-side file, then publish it atomically."""
         target_dir = os.path.dirname(os.path.abspath(target)) or "."
+        min_free = max(0.0, float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0))
+        if shutil.disk_usage(target_dir).free < source_stat.st_size + min_free * (1024 ** 3):
+            raise OSError(errno.ENOSPC, "Insufficient disk space to promote cached input across devices")
         fd, staged = tempfile.mkstemp(
             dir=target_dir, prefix=".prefetch-promote-", suffix=".part"
         )

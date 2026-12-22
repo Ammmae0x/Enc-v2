@@ -28,7 +28,7 @@ class _DiskReservation:
 
 def _disk_guard_plan(
     min_free_gb, incoming_bytes, *, needs_download=True, needs_output=True,
-    overlap_active=False, scratch_bytes=0, stat_fn=None,
+    overlap_active=False, scratch_bytes=0, reusable_input_bytes=0, stat_fn=None,
 ):
     """Allocate future bytes to their owning filesystem, once per device.
 
@@ -58,7 +58,7 @@ def _disk_guard_plan(
         need.media = True
 
     if needs_download:
-        add("downloads", incoming_bytes)
+        add("downloads", max(0, incoming_bytes - reusable_input_bytes))
     if needs_output:
         add("encode", min(incoming_bytes // 4, _GIB))
     if overlap_active and scratch_bytes:
@@ -308,23 +308,43 @@ async def acquire(ctx: tc.TranscodeJob):
                 incoming_bytes = size
                 break
 
-    async def disk_plan():
+    async def disk_plan(allow_ready_credit):
         active = upload_pipeline.is_active
+        credit = 0
+        if allow_ready_credit and needs_download and incoming_bytes:
+            from bot.workers.downloaders import dl_helpers
+
+            def ready_credit():
+                target = tc.safe_join_under("downloads", ctx.name)
+                return dl_helpers.prefetch_manager.reusable_ready_bytes(
+                    ctx.queue_id, target, incoming_bytes
+                )
+
+            try:
+                credit = await tc.asyncio.to_thread(ready_credit)
+            except Exception as exc:
+                # Failure to prove reuse must never skip the full disk guard.
+                tc.LOGS.debug(f"[thing] Could not verify ready cache for disk admission: {exc}")
         scratch_bytes = (
             await tc.asyncio.to_thread(upload_pipeline.estimated_split_scratch_bytes)
             if active else 0
         )
-        return await tc.asyncio.to_thread(
+        reservations = await tc.asyncio.to_thread(
             _disk_guard_plan, min_free_gb, incoming_bytes,
             needs_download=needs_download, needs_output=not checkpoint_has_output,
             overlap_active=active, scratch_bytes=scratch_bytes,
+            reusable_input_bytes=credit,
         )
+        return credit, reservations
 
     # Pre-download disk-space guard (keeps job safely queued & pauses bot cleanly).
     # Account for input, output and Stage 3 split scratch on their actual mounts.
-    if min_free_gb > 0:
+    async def check_disk_admission(*, allow_ready_credit):
+        credit = 0
+        if min_free_gb <= 0:
+            return True, credit
         try:
-            reservations = await disk_plan()
+            credit, reservations = await disk_plan(allow_ready_credit)
             if upload_pipeline.is_active:
                 for need in reservations:
                     if need.overlap_extra_gb:
@@ -336,7 +356,7 @@ async def acquire(ctx: tc.TranscodeJob):
                         )
                 # A completed upload may have reclaimed storage and removed its
                 # future split reservation while we waited.
-                reservations = await disk_plan()
+                credit, reservations = await disk_plan(allow_ready_credit)
 
             for need in reservations:
                 required_gb = need.required_gb
@@ -368,9 +388,14 @@ async def acquire(ctx: tc.TranscodeJob):
                         tc.entime.pause_indefinitely(l_msg)
                     except Exception:
                         pass
-                    return
+                    return False, credit
         except Exception as _dg_exc:
             tc.LOGS.warning(f"[thing] Disk guard check failed (continuing): {_dg_exc}")
+        return True, credit
+
+    admitted, credited_input_bytes = await check_disk_admission(allow_ready_credit=True)
+    if not admitted:
+        return
 
     ctx.quiet_mode = tc._is_quiet_mode()
     if ctx.quiet_mode:
@@ -515,6 +540,13 @@ async def acquire(ctx: tc.TranscodeJob):
         else:
             if await tc.cache_dl(check=True, active_queue_id=ctx.queue_id):
                 raise (tc.AlreadyDl)
+
+            # The exact ready entry was evicted/cancelled after admission.
+            # Before starting a real new download, reserve its full bytes.
+            if credited_input_bytes:
+                admitted, _ = await check_disk_admission(allow_ready_credit=False)
+                if not admitted:
+                    return
 
             ctx.sdt = tc.time.time()
             if ctx.msg_p and (tc.einfo.uri or tc.einfo.qbit):

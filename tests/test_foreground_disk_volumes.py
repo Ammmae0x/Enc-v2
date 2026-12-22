@@ -59,3 +59,12 @@ def test_missing_directories_fall_back_to_root_and_resume_does_not_need_input():
     assert {n.path: n.required_gb for n in needs} == {".": 2.0, "encode": 2.0}
     needs = _disk_guard_plan(2.0, 0, needs_download=False, needs_output=False, stat_fn=_stat(devices))
     assert {n.path: n.required_gb for n in needs} == {".": 2.0}
+
+
+def test_ready_credit_reduces_input_only_and_retains_output_reserve():
+    same = _stat({".": 1, "downloads": 1, "encode": 1})
+    separate = _stat({".": 1, "downloads": 2, "encode": 3})
+    result = _disk_guard_plan(2.0, 4 * GIB, reusable_input_bytes=4 * GIB, stat_fn=same)
+    assert {need.path: need.required_gb for need in result} == {".": 3.0}
+    result = _disk_guard_plan(2.0, 4 * GIB, reusable_input_bytes=4 * GIB, stat_fn=separate)
+    assert {need.path: need.required_gb for need in result} == {".": 2.0, "downloads": 2.0, "encode": 3.0}

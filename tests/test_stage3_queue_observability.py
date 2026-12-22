@@ -94,8 +94,12 @@ def _make_media_msg(
 # ======================================================================
 
 
-def test_cgroup_v2_and_v1_memory_and_vcpu_parsing(tmp_path):
+def test_cgroup_v2_and_v1_memory_and_vcpu_parsing(tmp_path, monkeypatch):
+    from bot.utils import telemetry
     from bot.utils.telemetry import read_container_memory, read_container_vcpus
+
+    monkeypatch.setattr(telemetry.os, "cpu_count", lambda: 16)
+    monkeypatch.setattr(telemetry.os, "sched_getaffinity", lambda _pid: set(range(16)), raising=False)
 
     v2 = tmp_path / "cg2"
     v2.mkdir()

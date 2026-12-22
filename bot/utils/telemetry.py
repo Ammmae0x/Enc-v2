@@ -175,8 +175,18 @@ def read_container_vcpus(
     cgroup_v2_dir: str = "/sys/fs/cgroup",
     cgroup_v1_dir: str = "/sys/fs/cgroup/cpu",
 ) -> float:
-    """Read real container vCPU quota (cgroup v2 -> cgroup v1 -> os.cpu_count fallback)."""
-    host_cpus = float(os.cpu_count() or 2)
+    """Return the usable CPU budget, bounded by quota and process affinity."""
+    # The quota sets CPU time, not the number of permitted logical CPUs.
+    # A smaller cpuset/affinity mask must also bound FFmpeg helper threads.
+    try:
+        available = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError, ValueError):
+        try:
+            available = getattr(os, "process_cpu_count", lambda: None)() or 0
+        except (OSError, ValueError):
+            available = 0
+    host_cpus = float(os.cpu_count() or available or 2)
+    usable_cpus = min(host_cpus, float(available)) if available > 0 else host_cpus
 
     # 1. cgroup v2: cpu.max -> "<quota> <period>" or "max <period>"
     v2_cpu = _read_first_line(os.path.join(cgroup_v2_dir, "cpu.max"))
@@ -187,7 +197,7 @@ def read_container_vcpus(
                 quota = int(parts[0])
                 period = int(parts[1])
                 if quota > 0 and period > 0:
-                    return quota / period
+                    return min(usable_cpus, quota / period)
             except (ValueError, TypeError):
                 pass
 
@@ -199,11 +209,11 @@ def read_container_vcpus(
             quota = int(v1_quota)
             period = int(v1_period)
             if quota > 0 and period > 0:
-                return quota / period
+                return min(usable_cpus, quota / period)
         except (ValueError, TypeError):
             pass
 
-    return max(1.0, host_cpus)
+    return max(1.0, usable_cpus)
 
 
 def _read_cgroup_cpu_usage_usec(

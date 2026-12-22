@@ -2,6 +2,7 @@
 
 import itertools
 import re
+import unicodedata
 from bot.utils.file_io import temporary_directory
 from pathlib import Path
 
@@ -12,7 +13,17 @@ from bot.utils.media_sampling import frame
 # Each entry supplies a keyword expression, AQ mode and deblock strength.
 RULES = {
     "nsfw": (
-        r"nsfw|xxx|porn|brazzers|adult video|adult only|onlyfans|pornhub|xvideos|xhamster|bangbros|reality kings|realitykings|naughty america|hentai|18 plus|explicit adult|fansly|digital playground|redtube|erotic film|jav uncensored",
+        (
+            r"nsfw|n s f w|not safe for work|xxx|porn|pornography|brazzers|"
+            r"adult video|adult only|adults only|adult content|only ?fans|porn ?hub|"
+            r"x ?videos|x ?hamster|bang ?bros|reality ?kings|naughty america|"
+            r"hentai|18 plus|explicit adult|explicit content|fansly|digital playground|"
+            r"red ?tube|erotic film|jav uncensored|x rated|"
+            r"اباحي(?:ة|ه)?|للبالغين فقط|للكبار فقط|"
+            r"solo para adultos|contenido para adultos|pornografic[oa]|"
+            r"reserve aux adultes|contenu pour adultes|nur fur erwachsene|"
+            r"для взрослых|порнография"
+        ),
         2,
         0,
     ),
@@ -69,6 +80,80 @@ def normalize(value):
     return " ".join(re.findall(r"[^\W_]+", value.casefold()))
 
 
+# Structured adult labels and descriptive fields only. Technical encoder,
+# handler, language, and filename-extension metadata are not content labels.
+_NSFW_FLAG_KEYS = {"nsfw", "isnsfw", "adult", "isadult", "adultcontent", "explicitcontent"}
+_NSFW_RATING_KEYS = {"rating", "contentrating", "agerating", "classification"}
+_NSFW_TEXT_KEYS = {
+    "title", "description", "comment", "genre", "category", "keywords", "tags",
+    "subject", "synopsis", "summary", "contentwarning", "artist", "album",
+    "show", "series", "originaltitle", "subtitle",
+}
+_NSFW_RULE = re.compile(r"\b(?:" + RULES["nsfw"][0] + r")\b")
+# Preserve the plus sign before word normalization; 18 alone is often an episode.
+_AGE_MARKER = re.compile(r"(?<![^\W_])(?:18\s*\+|\+\s*18)(?![^\W_])")
+
+
+def _nsfw_text(value):
+    # Match harmless Unicode formatting/accent variants in multilingual labels.
+    folded = unicodedata.normalize("NFKD", value)
+    return normalize("".join(c for c in folded if not unicodedata.category(c).startswith("M")))
+
+
+def _tag_map(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _nsfw_fields(name, p):
+    yield "", str(name or "")
+    fmt = _tag_map(p.get("format"))
+    yield from _tag_map(fmt.get("tags")).items()
+    # MediaProfile exposes normalized stream lists; accept raw ffprobe profiles
+    # as well. Attached cover pictures are not the video being classified.
+    for key in ("video_streams", "audio_streams", "subtitle_streams", "streams"):
+        rows = p.get(key)
+        if not isinstance(rows, (list, tuple)):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if key == "streams" and row.get("codec_type") not in ("video", "audio", "subtitle"):
+                continue
+            if _tag_map(row.get("disposition")).get("attached_pic") in (1, "1"):
+                continue
+            yield from _tag_map(row.get("tags")).items()
+    chapters = p.get("chapters")
+    if isinstance(chapters, (list, tuple)):
+        for chapter in chapters:
+            if isinstance(chapter, dict):
+                yield "title", chapter.get("title")
+
+
+def _is_nsfw(name, p, overrides):
+    custom = [
+        _nsfw_text(word) for word in _tag_map(overrides.get("nsfw")).get("keywords", ())
+        if isinstance(word, str)
+    ]
+    custom_match = False
+    for raw_key, raw in _nsfw_fields(name, p):
+        key = normalize(str(raw_key)).replace(" ", "")
+        if not isinstance(raw, (str, bool, int)):
+            continue
+        value = str(raw)
+        text = _nsfw_text(value)
+        if key in _NSFW_FLAG_KEYS and text in ("1", "true", "yes", "on"):
+            return 0.95
+        if key in _NSFW_RATING_KEYS and text in ("adult", "explicit", "adults only"):
+            return 0.95
+        if key and key not in _NSFW_TEXT_KEYS | _NSFW_RATING_KEYS | _NSFW_FLAG_KEYS:
+            continue
+        if _NSFW_RULE.search(text) or _AGE_MARKER.search(unicodedata.normalize("NFKC", value)):
+            return 0.95
+        if any(word and f" {word} " in f" {text} " for word in custom):
+            custom_match = True
+    return 1.0 if custom_match else 0.0
+
+
 def validate_overrides(data):
     if not isinstance(data, dict) or len(data) > 48:
         raise ValueError("Expected up to 48 category definitions")
@@ -115,12 +200,13 @@ def validate_overrides(data):
 
 
 def classify(name, p, motion=None, flat=0, overrides=None):
-    tags = (p.get("format") or {}).get("tags") or {}
-    text = normalize(" ".join([name, *map(str, tags.values())]))
-    if re.search(r"\b(?:" + RULES["nsfw"][0] + r")\b", text):
-        return "nsfw", 0.95
-    overrides = overrides or {}
-    for category in sorted(overrides, key=lambda c: (c != "nsfw", c)):
+    p = _tag_map(p)
+    tags = _tag_map(_tag_map(p.get("format")).get("tags"))
+    text = normalize(" ".join([str(name or ""), *map(str, tags.values())]))
+    overrides = _tag_map(overrides)
+    if score := _is_nsfw(name, p, overrides):
+        return "nsfw", score
+    for category in sorted(c for c in overrides if c != "nsfw"):
         if any(
             f" {word} " in f" {text} "
             for word in overrides[category].get("keywords", ())

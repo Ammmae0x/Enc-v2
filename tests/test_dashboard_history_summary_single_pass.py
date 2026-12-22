@@ -1,0 +1,58 @@
+"""History summary/facets retain legacy numeric semantics while normalizing once."""
+import math
+
+import pytest
+
+from bot.web import ops
+
+
+@pytest.fixture
+def history_rows():
+    return [
+        {"name": "first", "preset": " High ", "codec": "x265", "category": "nsfw",
+         "input_bytes": 1000, "output_bytes": 400, "saved_pct": None, "ssim": .98,
+         "remuxed": True, "timestamp": 1},
+        {"name": "second", "preset": "High", "codec": "x265", "category": "nsfw",
+         "input_bytes": "500", "output_bytes": "600", "saved_pct": "-20", "ssim": ".9",
+         "fallback": True, "timestamp": 2},
+        {"name": "third", "preset": "", "codec": "", "category": None,
+         "input_bytes": False, "output_bytes": 300, "saved_pct": True, "ssim": True,
+         "timestamp": 3},
+        {"name": "fourth", "preset": "Other", "codec": "AV1", "category": "general",
+         "input_bytes": "invalid", "output_bytes": "invalid", "saved_pct": "12.5", "ssim": "nan",
+         "timestamp": 4},
+        {"name": "fifth", "preset": " ", "codec": None, "category": " ",
+         "input_bytes": -3, "output_bytes": "50", "saved_pct": math.nan, "ssim": .8,
+         "timestamp": 5},
+        None, "legacy-invalid-row",
+    ]
+
+
+@pytest.mark.parametrize("sort", ["newest", "saved_pct", "size", "ssim"])
+def test_history_summary_and_facets_for_legacy_numeric_values(monkeypatch, history_rows, sort):
+    monkeypatch.setattr(ops.history_utils, "dashboard_history_snapshot",
+                        lambda: {"records": history_rows})
+    result = ops.history_snapshot({"sort": sort}, ("name",))
+    summary = result["summary"]
+    assert result["total"] == summary["total_jobs"] == 5
+    assert summary["total_input_bytes"] == 1500
+    assert summary["total_output_bytes"] == 1350
+    assert summary["total_saved_bytes"] == 150
+    assert summary["avg_savings_pct"] == 17.5
+    assert summary["avg_ssim"] == .8933
+    assert summary["remux_count"] == summary["fallback_count"] == 1
+    assert result["facets"] == {
+        "presets": ["High", "Other"], "codecs": ["AV1", "x265"], "categories": ["general", "nsfw"],
+    }
+    filtered = ops.history_snapshot({"sort": sort, "category": "NSFW"}, ("name",))
+    assert filtered["total"] == filtered["summary"]["total_jobs"] == 2
+    assert filtered["summary"]["total_input_bytes"] == 1500
+    assert filtered["summary"]["total_output_bytes"] == 1000
+    assert filtered["summary"]["total_saved_bytes"] == 500
+    assert filtered["summary"]["avg_savings_pct"] == 20.0
+    assert filtered["summary"]["avg_ssim"] == .94
+    assert filtered["facets"] == result["facets"]
+    empty = ops.history_snapshot({"q": "not-found"}, ("name",))
+    assert empty["summary"]["total_jobs"] == 0
+    assert empty["summary"]["avg_savings_pct"] is None
+    assert empty["summary"]["avg_ssim"] is None

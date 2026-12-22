@@ -505,10 +505,20 @@ async def inspect_queue_job(query):
         except (OSError, ValueError):
             local_path = None
 
+    probed = False
     if local_path:
-        inspection = await build_media_inspection(local_path, filename=name)
-        probed = True
-    else:
+        before = await asyncio.to_thread(media._file_fingerprint, local_path)
+        if before is not None:
+            try:
+                inspection = await build_media_inspection(local_path, filename=name)
+            except (OSError, ValueError, RuntimeError, TimeoutError):
+                # A queue worker may consume or replace the source while
+                # FFprobe is running. Keep real errors on a stable file visible.
+                if await asyncio.to_thread(media._file_fingerprint, local_path) == before:
+                    raise
+            else:
+                probed = await asyncio.to_thread(media._file_fingerprint, local_path) == before
+    if not probed:
         inspection = await asyncio.to_thread(
             build_queue_meta_inspection,
             name,
@@ -516,7 +526,6 @@ async def inspect_queue_job(query):
             preset_name=preset_name,
             preset_summary=preset_summary,
         )
-        probed = False
 
     return {
         "ok": True,

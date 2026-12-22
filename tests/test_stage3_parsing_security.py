@@ -194,19 +194,25 @@ async def test_rem08_transcode_builds_exec_argv_blocking_shell_injection():
 
 
 @pytest.mark.asyncio
-async def test_rem08_prepare_ffmpeg_args_idempotent_and_thumbnail_uses_exec():
+async def test_rem08_prepare_ffmpeg_args_idempotent_and_thumbnail_uses_exec(tmp_path):
     base = ["ffmpeg", "-i", "in$(id).mkv", "out.mkv", "-y"]
     once = prepare_ffmpeg_args(base)
     twice = prepare_ffmpeg_args(once)
     assert once == ["ffmpeg", "-progress", "pipe:1", "-nostats", "-i", "in$(id).mkv", "out.mkv", "-y"]
     assert twice == once
 
+    async def fake_enshell(cmd):
+        from pathlib import Path
+        Path(cmd[-2]).write_bytes(b"fixture jpeg")
+        return (None, "", "")
+
+    output = str(tmp_path / "thumb.jpg")
     with patch("bot.utils.os_utils.get_video_metadata", AsyncMock(return_value=(10, 1280, 720))), \
-         patch("bot.utils.os_utils.enshell", AsyncMock(return_value=(None, "", ""))) as mock_enshell, \
+         patch("bot.utils.os_utils.enshell", AsyncMock(side_effect=fake_enshell)) as mock_enshell, \
          patch("bot.utils.os_utils.file_exists", return_value=True), \
          patch("bot.utils.os_utils.is_image_blank_or_black", return_value=False):
-        res = await os_utils.get_video_thumbnail("downloads/$(touch pwned).mkv", output="thumb.jpg")
-    assert res == "thumb.jpg"
+        res = await os_utils.get_video_thumbnail("downloads/$(touch pwned).mkv", output=output)
+    assert res == output
     mock_enshell.assert_called_once()
     assert isinstance(mock_enshell.call_args[0][0], list)
 

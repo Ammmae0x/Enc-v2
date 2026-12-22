@@ -144,6 +144,20 @@ async def edges(src, d, max_pct=15):
     return tuple(values) if sum(values) <= d * max_pct / 100 else (0, 0)
 
 
+def display_frame_scale(max_width: int, max_height: int, *, allow_upscale: bool = False) -> str:
+    """Fit square-pixel stills to the video's display ratio, within the size bound."""
+    max_width, max_height = (max(2, int(size) // 2 * 2) for size in (max_width, max_height))
+    # Still-image viewers do not generally use a video's sample aspect ratio.
+    # Apply SAR to the pixels before resetting it, including on older FFmpeg.
+    display_width = "(iw*if(gt(sar,0),sar,1))"
+    fit = f"min({max_width}/{display_width},{max_height}/ih)"
+    if not allow_upscale:
+        fit = f"min(1,{fit})"
+    w = f"max(2,2*round({display_width}*{fit}/2))"
+    h = f"max(2,2*round(ih*{fit}/2))"
+    return f"scale=w='{w}':h='{h}',setsar=1"
+
+
 async def frame(src, t, path, width=320):
     await run(
         "-ss",
@@ -155,7 +169,7 @@ async def frame(src, t, path, width=320):
         "-frames:v",
         1,
         "-vf",
-        f"scale={width}:{width}:force_original_aspect_ratio=decrease",
+        display_frame_scale(width, width, allow_upscale=True),
         "-threads",
         1,
         path,

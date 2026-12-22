@@ -932,8 +932,8 @@ def format_history_stats_report(window: str = "all", *, now_ts: float | None = N
             f"(<code>{w['saved_pct']:.1f}%</code>)"
         )
 
-    from bot.utils.analytics_utils import analytics
-    leaders = analytics(st["records"])["presets"][:3]
+    from bot.utils.analytics_utils import rank_presets
+    leaders = rank_presets(st["records"])[:3]
     if leaders:
         lines.append("\n<b>Best presets by efficiency</b>")
         for row in leaders:

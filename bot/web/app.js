@@ -302,7 +302,7 @@
  };
  const S = {
   view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
-  es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
+  es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseLogsVersion: 0, opsPollCtrl: null, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
   qSearch: "", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
   hist: { page: 1, q: "", searchDraft: "", preset: "", codec: "", category: "", sort: "newest" },
   setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
@@ -2873,10 +2873,15 @@
     if (S.es !== es) return;
     try {
      const msg = JSON.parse(ev.data);
-     const entries = Array.isArray(msg.entries) ? msg.entries : [];
+     if (!Array.isArray(msg.entries)) return;
+     const entries = msg.entries;
+     S.sseLogsVersion = (S.sseLogsVersion || 0) + 1;
      if (msg.reset) S.liveLogs = entries.slice(-250);
      else if (entries.length) {
-      S.liveLogs.push(...entries);
+      // A fallback snapshot may already contain entries delivered by a
+      // lagging stream. Sequences are monotonic until a stream reset.
+      const last = S.liveLogs.at(-1)?.seq;
+      S.liveLogs.push(...entries.filter(row => last == null || row.seq == null || row.seq > last));
       if (S.liveLogs.length > 250) S.liveLogs.splice(0, S.liveLogs.length - 250);
      }
      if (S.view === "ops" && typeof S.opsLogDraw === "function") S.opsLogDraw();
@@ -2901,6 +2906,31 @@
   return S.sseLive && S.sseOverviewAt != null &&
    performance.now() - S.sseOverviewAt <= Math.max(6000, S.pollMs + 1000);
  }
+ async function pollOpsLogs() {
+  // An Ops page includes a backup file picker and a webhook form. A normal
+  // refresh rebuilds those controls, so fallback polls only update the
+  // existing log renderer (which preserves a paused viewport) and uptime.
+  if (typeof S.opsLogDraw !== "function") return refresh();
+  if (S.opsPollCtrl) return schedulePoll();
+  const ctrl = new AbortController();
+  S.opsPollCtrl = ctrl;
+  const id = S.seq, logVersion = S.sseLogsVersion;
+  const current = () => S.view === "ops" && S.seq === id && !ctrl.signal.aborted && !document.hidden && S.pollMs;
+  try {
+   const data = await req("/api/ops", undefined, ctrl.signal);
+   if (!current() || S.sseLogsVersion !== logVersion || hasFreshStreamOverview()) return;
+   if (Array.isArray(data?.logs)) {
+    S.liveLogs = data.logs.slice(-250);
+    S.opsLogDraw();
+   }
+   updateStreamUptime(data?.uptime_seconds);
+  } catch (_) {
+   // Keep the last available log tail and the user's inputs on transient errors.
+  } finally {
+   if (S.opsPollCtrl === ctrl) S.opsPollCtrl = null;
+   if (current()) schedulePoll();
+  }
+ }
  function schedulePoll(skipSSE = false) {
   clearTimeout(S.timer); S.timer = null;
   if (!S.pollMs) { closeSSE(); return; }
@@ -2912,6 +2942,11 @@
    S.timer = setTimeout(() => {
     if (hasFreshStreamOverview()) return schedulePoll();
     return refresh();
+   }, S.backoffMs);
+  } else if (S.view === "ops") {
+   S.timer = setTimeout(() => {
+    if (hasFreshStreamOverview()) return schedulePoll();
+    return pollOpsLogs();
    }, S.backoffMs);
   } else if ((S.view === "queue" && !S.qAddOpen) || (S.view === "rss" && S.rssRunning)) {
    S.timer = setTimeout(refresh, S.backoffMs);
@@ -2971,6 +3006,7 @@
  }
  async function refresh() {
   clearTimeout(S.timer); S.timer = null;
+  if (S.opsPollCtrl) { S.opsPollCtrl.abort(); S.opsPollCtrl = null; }
   if (S.refreshCtrl) { try { S.refreshCtrl.abort(); } catch (_) {} }
   const ctrl = new AbortController();
   S.refreshCtrl = ctrl;

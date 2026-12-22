@@ -7,7 +7,7 @@ import os
 import threading
 import time
 from collections.abc import Iterable
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from bot import LOGS, asyncio
@@ -118,6 +118,19 @@ def prune_daily_history(
     return cleaned
 
 
+def _merge_day_totals(known: dict[str, Any], observed: dict[str, Any]) -> dict[str, int]:
+    """Merge overlapping totals without double-counting retained detail records."""
+    k_in, k_out = (_coerce_nonneg_int(known.get(key)) for key in ("input_bytes", "output_bytes"))
+    d_in, d_out = (_coerce_nonneg_int(observed.get(key)) for key in ("input_bytes", "output_bytes"))
+    k_jobs = _coerce_nonneg_int(known.get("jobs"))
+    d_jobs = _coerce_nonneg_int(observed.get("jobs"))
+    if (d_in or d_out) and (
+        d_in > k_in or (d_in == k_in and (d_jobs > k_jobs or (not k_out and d_out > 0)))
+    ):
+        k_in, k_out = d_in, d_out
+    return {"jobs": max(k_jobs, d_jobs), "input_bytes": k_in, "output_bytes": k_out}
+
+
 def _backfill_daily_history(
     records: list[dict[str, Any]],
     legacy_daily: Any = None,
@@ -126,9 +139,21 @@ def _backfill_daily_history(
 ) -> dict[str, dict[str, int]]:
     """Backfill compact per-day rollups from existing records and legacy `daily` totals."""
     rollup: dict[str, dict[str, int]] = {}
+    end = time.time() if now_ts is None else now_ts
+    tz = get_display_tz()
+    oldest = datetime.fromtimestamp(end, tz=tz).date() - timedelta(days=MAX_DAILY_HISTORY_DAYS - 1)
+    # Skip only rows provably before the local-day window even across DST.
+    utc_floor = datetime.combine(oldest, datetime.min.time(), tzinfo=UTC).timestamp() - 86400
+    cutoff = oldest.isoformat()
     for rec in records:
-        key = day_key_for_timestamp(rec.get("timestamp"))
-        if not key:
+        stamp = _coerce_nonneg_float(rec.get("timestamp"))
+        if not stamp or stamp > end or stamp < utc_floor:
+            continue
+        try:
+            key = datetime.fromtimestamp(stamp, tz=tz).date().isoformat()
+        except (OSError, OverflowError, ValueError):
+            continue
+        if key < cutoff:
             continue
         entry = rollup.get(key)
         if entry is None:
@@ -142,17 +167,7 @@ def _backfill_daily_history(
         norm = _normalize_day_key(key)
         if not norm:
             return
-        d_in = _coerce_nonneg_int(raw_entry.get("input_bytes"))
-        d_out = _coerce_nonneg_int(raw_entry.get("output_bytes"))
-        d_jobs = _coerce_nonneg_int(raw_entry.get("jobs"))
-        entry = rollup.get(norm)
-        if entry is None:
-            entry = {"jobs": 0, "input_bytes": 0, "output_bytes": 0}
-            rollup[norm] = entry
-        if d_in > entry["input_bytes"] or (d_in == entry["input_bytes"] and d_jobs > entry["jobs"]):
-            entry["input_bytes"] = d_in
-            entry["output_bytes"] = d_out
-        entry["jobs"] = max(entry["jobs"], d_jobs)
+        rollup[norm] = _merge_day_totals(rollup.get(norm) or {}, raw_entry)
 
     if isinstance(legacy_daily, dict):
         if "midnight" in legacy_daily:
@@ -163,8 +178,21 @@ def _backfill_daily_history(
             for d_key, d_entry in legacy_daily.items():
                 if isinstance(d_entry, dict):
                     _merge_legacy_day(str(d_key), d_entry)
+    elif isinstance(legacy_daily, list):
+        for d_entry in legacy_daily:
+            if isinstance(d_entry, dict) and isinstance(d_entry.get("date"), str):
+                _merge_legacy_day(d_entry["date"], d_entry)
 
     return prune_daily_history(rollup, now_ts=now_ts)
+
+
+def _reconcile_daily_history(existing, records, legacy_daily, *, now_ts=None):
+    """Retain the most complete overlapping rollups before detail disappears."""
+    observed = _backfill_daily_history(records, legacy_daily, now_ts=now_ts)
+    merged = dict(existing)
+    for key, entry in observed.items():
+        merged[key] = _merge_day_totals(merged.get(key) or {}, entry)
+    return prune_daily_history(merged, now_ts=now_ts)
 
 
 def _snapshot_history(hist: dict[str, Any]) -> dict[str, Any]:
@@ -356,11 +384,21 @@ def ensure_history_dict(*, now_ts: float | None = None) -> dict[str, Any]:
         max_recs = get_max_history_records()
         hist["records"] = cleaned_recs[-max_recs:] if len(cleaned_recs) > max_recs else cleaned_recs
         raw_dh = hist.get("daily_history")
-        if isinstance(raw_dh, dict) and (raw_dh or (not hist["records"] and not isinstance(hist.get("daily"), dict))):
+        legacy_daily = hist.get("daily")
+        dated_legacy = isinstance(legacy_daily, list) or (
+            isinstance(legacy_daily, dict) and "midnight" not in legacy_daily
+        )
+        if isinstance(raw_dh, dict) and (
+            raw_dh or (not hist["records"] and not isinstance(legacy_daily, (dict, list)))
+        ):
             hist["daily_history"] = prune_daily_history(raw_dh, now_ts=now_ts)
+            if len(cleaned_recs) > max_recs or (dated_legacy and legacy_daily):
+                hist["daily_history"] = _reconcile_daily_history(
+                    hist["daily_history"], cleaned_recs, legacy_daily, now_ts=now_ts
+                )
         else:
             hist["daily_history"] = _backfill_daily_history(
-                cleaned_recs, hist.get("daily"), now_ts=now_ts
+                cleaned_recs, legacy_daily, now_ts=now_ts
             )
         raw_ewma = hist.get("speed_ewma")
         if isinstance(raw_ewma, dict):
@@ -455,6 +493,11 @@ async def record_encode_history(
             hist["total_output_bytes"] = _coerce_nonneg_int(hist.get("total_output_bytes")) + out_b
             hist["total_elapsed_s"] = _coerce_nonneg_float(hist.get("total_elapsed_s")) + dur_s
 
+            # The stored rollups can be incomplete after a legacy restore.
+            # Reconcile the retained detail once on append, before evicting a row.
+            hist["daily_history"] = _reconcile_daily_history(
+                hist["daily_history"], hist["records"], hist.get("daily"), now_ts=now_ts
+            )
             day_key = day_key_for_timestamp(now_ts)
             day_entry: dict[str, int] | None = None
             if day_key:
@@ -470,17 +513,15 @@ async def record_encode_history(
 
             from bot.utils.queue_intel import daily_totals
 
-            daily = daily_totals(hist["records"], hist.get("daily"), now_ts)
-            daily_in_after = _coerce_nonneg_int(daily.get("input_bytes")) + in_b
-            daily_out_after = _coerce_nonneg_int(daily.get("output_bytes")) + out_b
-            daily_jobs_after = _coerce_nonneg_int(daily.get("jobs")) + 1
-            if day_entry is not None and day_entry["input_bytes"] >= daily_in_after:
-                daily["input_bytes"] = day_entry["input_bytes"]
-                daily["output_bytes"] = day_entry["output_bytes"]
+            # The canonical day entry already includes all retained and legacy
+            # totals plus this job. Use it for the compatibility mirror too.
+            daily = daily_totals(hist["records"] if day_entry is None else (), hist.get("daily"), now_ts)
+            if day_entry is not None:
+                daily.update(day_entry)
             else:
-                daily["input_bytes"] = daily_in_after
-                daily["output_bytes"] = daily_out_after
-            daily["jobs"] = max(daily_jobs_after, day_entry["jobs"] if day_entry else 0)
+                daily["input_bytes"] = _coerce_nonneg_int(daily.get("input_bytes")) + in_b
+                daily["output_bytes"] = _coerce_nonneg_int(daily.get("output_bytes")) + out_b
+                daily["jobs"] = _coerce_nonneg_int(daily.get("jobs")) + 1
             hist["daily"] = daily
             hist["records"].append(
                 {

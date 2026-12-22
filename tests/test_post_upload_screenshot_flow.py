@@ -8,15 +8,29 @@ from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
 
 
 @pytest.mark.asyncio
-async def test_thing_post_upload_screenshot_pipeline_success(tmp_path):
+@pytest.mark.parametrize("original_present,screenshot_source,contact_sheet_source", [
+    (True, "original", "encoded"),
+    (True, "encoded", "original"),
+    (False, "original", "original"),
+])
+async def test_thing_post_upload_screenshot_pipeline_success(
+    tmp_path, monkeypatch, original_present, screenshot_source, contact_sheet_source,
+):
     """
     Regression & Integration Test for the production failure:
     Verifies that when video upload succeeds, the post-upload screenshot pipeline:
     - Does NOT crash with NameError: name 'os' is not defined
-    - Passes the exact final output file path to generate_screenshots
+    - Uses the independently selected screenshot and contact sheet sources
     - Invokes upload_screenshot_gallery with the generated screenshots
     - Completes the job cleanly and removes it from the queue without re-processing
     """
+    raw_path = tmp_path / "raw_downloaded_video.mkv"
+    if original_present:
+        raw_path.touch()
+    monkeypatch.setattr(_bot, "screenshot_source", screenshot_source)
+    monkeypatch.setattr(_bot, "contact_sheet_source", contact_sheet_source)
+    monkeypatch.setattr(_bot, "auto_sheet", original_present)
+    mock_sheet = AsyncMock(return_value=(str(tmp_path / "sheet.jpg"), {}))
     q_key = (12345, 101)
     mock_msg = MagicMock()
     mock_msg.chat.id = 12345
@@ -61,14 +75,14 @@ async def test_thing_post_upload_screenshot_pipeline_success(tmp_path):
             return False
         return True
 
-    with patch("bot.workers.auto.transcode.get_var", return_value=False),          patch("bot.workers.auto.transcode.asyncio.sleep", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.pyro.get_messages", new_callable=AsyncMock, return_value=mock_msg),          patch("bot.workers.auto.transcode.downloader") as mock_dl_cls,          patch("bot.workers.auto.transcode.encoder", return_value=mock_encoder),          patch("bot.workers.auto.transcode.validate_input_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.validate_output_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.upload_to_all", new_callable=AsyncMock, return_value=mock_upload_stage) as mock_upload,          patch("bot.workers.auto.transcode.save2db", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.s_remove"),          patch("bot.workers.auto.transcode.info", new_callable=AsyncMock, return_value="http://mediainfo"),          patch("bot.workers.auto.transcode.forward_", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.size_of", return_value=1000000),          patch("bot.workers.auto.transcode.file_exists", side_effect=fake_file_exists),          patch("bot.workers.auto.transcode.ejob.pending", side_effect=["dummy_param.txt", None, None, None]),          patch("builtins.open", mock_open(read_data="ffmpeg -i {} -c copy {}")),          patch("bot.utils.screenshot_utils.generate_screenshots", mock_gen_screenshots),          patch("bot.workers.uploaders.gallery.upload_screenshot_gallery", mock_upload_gallery):
+    with patch("bot.workers.auto.transcode.get_var", return_value=False),          patch("bot.workers.auto.transcode.asyncio.sleep", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.pyro.get_messages", new_callable=AsyncMock, return_value=mock_msg),          patch("bot.workers.auto.transcode.downloader") as mock_dl_cls,          patch("bot.workers.auto.transcode.encoder", return_value=mock_encoder),          patch("bot.workers.auto.transcode.validate_input_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.validate_output_file", new_callable=AsyncMock, return_value=(True, None)),          patch("bot.workers.auto.transcode.upload_to_all", new_callable=AsyncMock, return_value=mock_upload_stage) as mock_upload,          patch("bot.workers.auto.transcode.save2db", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.s_remove"),          patch("bot.workers.auto.transcode.info", new_callable=AsyncMock, return_value="http://mediainfo"),          patch("bot.workers.auto.transcode.forward_", new_callable=AsyncMock),          patch("bot.workers.auto.transcode.size_of", return_value=1000000),          patch("bot.workers.auto.transcode.file_exists", side_effect=fake_file_exists),          patch("bot.workers.auto.transcode.ejob.pending", side_effect=["dummy_param.txt", None, None, None]),          patch("builtins.open", mock_open(read_data="ffmpeg -i {} -c copy {}")),          patch("bot.utils.screenshot_utils.generate_screenshots", mock_gen_screenshots),          patch("bot.workers.uploaders.gallery.upload_screenshot_gallery", mock_upload_gallery), patch("bot.utils.sheet_utils.generate_contact_sheet", mock_sheet), patch("bot.utils.sheet_utils.upload_contact_sheet", AsyncMock()):
 
         mock_dl_inst = MagicMock()
         mock_dl_inst.is_cancelled = False
         mock_dl_inst.download_error = None
-        mock_dl_inst.path = "raw_downloaded_video.mkv"
+        mock_dl_inst.path = str(raw_path)
         mock_dl_inst.clean_download = AsyncMock()
-        mock_dl_inst.start = AsyncMock(return_value="raw_downloaded_video.mkv")
+        mock_dl_inst.start = AsyncMock(return_value=str(raw_path))
         mock_dl_cls.return_value = mock_dl_inst
 
         # Execute thing()
@@ -80,9 +94,15 @@ async def test_thing_post_upload_screenshot_pipeline_success(tmp_path):
     # 2. Verify screenshot generation was called
     mock_gen_screenshots.assert_called_once()
     passed_video_path = mock_gen_screenshots.call_args[1]["video_path"]
-    # 3. Verify screenshot generation received the final output path, NOT the raw input dl
-    assert "encode" in passed_video_path
-    assert passed_video_path != "raw_downloaded_video.mkv"
+    output_path = mock_upload.await_args.kwargs["filepath"]
+    expected_screens = str(raw_path) if original_present and screenshot_source == "original" else output_path
+    assert passed_video_path == expected_screens
+    if original_present:
+        expected_sheet = str(raw_path) if contact_sheet_source == "original" else output_path
+        assert mock_sheet.await_args.args[0] == expected_sheet
+        assert mock_sheet.await_args.kwargs["prefetched_frames"] is None
+    else:
+        mock_sheet.assert_not_awaited()
 
     # 4. Verify gallery upload was invoked with the screenshots and replied to the video message
     mock_upload_gallery.assert_called_once()

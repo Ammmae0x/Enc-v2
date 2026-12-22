@@ -68,6 +68,11 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
     (tmp_path / "ffmpeg.txt").write_text("ffmpeg -i {} -c:v libx265 {} -y\n", encoding="utf-8")
 
     settings_mod.update_runtime_setting("pipeline_overlap", True, persist=False)
+    monkeypatch.setattr(_bot, "screenshot_source", "original")
+    monkeypatch.setattr(_bot, "contact_sheet_source", "encoded")
+    monkeypatch.setattr(_bot, "auto_sheet", True)
+    mock_screens = AsyncMock(return_value=[])
+    mock_sheet = AsyncMock(return_value=(str(tmp_path / "sheet.jpg"), {}))
 
     q1 = (-1001, 101)
     q2 = (-1001, 102)
@@ -180,7 +185,9 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
         patch("bot.workers.auto.transcode.info", AsyncMock(return_value="http://mi")),
         patch("bot.workers.auto.transcode.forward_", AsyncMock()),
         patch("bot.workers.auto.transcode.record_encode_history", AsyncMock()),
-        patch("bot.utils.screenshot_utils.generate_screenshots", AsyncMock(return_value=[])),
+        patch("bot.utils.screenshot_utils.generate_screenshots", mock_screens),
+        patch("bot.utils.sheet_utils.generate_contact_sheet", mock_sheet),
+        patch("bot.utils.sheet_utils.upload_contact_sheet", AsyncMock()),
         patch("bot.workers.uploaders.gallery.upload_screenshot_gallery", AsyncMock(return_value=[])),
         patch("bot.utils.media_profile.probe_media_profile", AsyncMock(return_value=None)),
     ]
@@ -210,6 +217,9 @@ async def test_overlapped_job_n_upload_runs_concurrently_with_job_n1_encode(tmp_
         assert await upload_pipeline.wait_until_idle(timeout=5.0) is True
 
     assert uploaded_order == ["ep1.mkv", "ep2.mkv"]
+    assert [os.path.basename(call.kwargs["video_path"]) for call in mock_screens.await_args_list] == ["ep1.mkv", "ep2.mkv"]
+    assert [os.path.basename(call.args[0]) for call in mock_sheet.await_args_list] == ["ep1_out.mkv", "ep2_out.mkv"]
+    assert all(call.kwargs["prefetched_frames"] is None for call in mock_sheet.await_args_list)
     assert q1 not in _bot.queue and q2 not in _bot.queue
     assert not upload_pipeline.in_flight_qids
     assert not (tmp_path / "encode" / "ep1_out.mkv").exists()

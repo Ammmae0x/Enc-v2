@@ -137,9 +137,11 @@ def _insert_into_filter_complex(
     if not raw:
         return f"[0:v]{filter_expr}{pad}"
 
+    # Preserve offsets while hiding filter arguments that only look like pads.
+    pads_only = re.sub(r"\\[\s\S]|'[^']*'", lambda match: " " * len(match[0]), raw)
     if not before_scale:
         for out_pad in ("[vbase]", "[vout]", "[vsub]"):
-            idx = raw.find(out_pad)
+            idx = pads_only.find(out_pad)
             if idx > 0:
                 return f"{raw[:idx]}{pad};{pad}{filter_expr}{out_pad}{raw[idx + len(out_pad):]}"
 
@@ -149,7 +151,7 @@ def _insert_into_filter_complex(
         pad_re = re.compile(rf"\[0:(?:v(?::0)?{extra})\]", re.IGNORECASE)
     else:
         pad_re = _FC_VIDEO_IN_PAD_RE
-    m = pad_re.search(raw)
+    m = pad_re.search(pads_only)
     if m:
         matched_pad = m.group(0)
         updated = raw[:m.start()] + pad + raw[m.end():]

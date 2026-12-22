@@ -673,6 +673,10 @@ async def compare(request):
             raise web.HTTPNotFound()
         src, out, duration, tag = pair[0], pair[1], float(pair[2] or 0), pair[-1]
         fp = await _pair_fingerprint(src, out)
+        # Stat calls yield to the pipeline. Recheck ownership before returning
+        # an already-cached comparison as well as after fresh frame extraction.
+        if _current_comparison_pair() != (pair, phase):
+            raise web.HTTPConflict()
         cache_key = (src, out, duration, fp, None if all(fp) else tag)
         if comparison and comparison[0] == (src, out, duration, fp, "report"):
             return web.json_response(comparison[1], headers=NO_CACHE_HEADERS)

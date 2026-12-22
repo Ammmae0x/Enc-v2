@@ -1,0 +1,66 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const app = fs.readFileSync(process.argv[2], "utf8");
+const section = (start,end) => app.slice(app.indexOf(start),app.indexOf(end));
+function build(response) {
+ const nodes = [];
+ const dialog = element("dialog");
+ function element(tag, cls="", textContent="") {
+  const n = {
+   tag, cls, textContent, style:{}, dataset:{}, children:[], events:{}, attrs:{},
+   classList:{add(){},remove(){},toggle(){}}, complete:true, naturalWidth:640, naturalHeight:360,
+   addEventListener(name, fn){this.events[name]=fn;},
+   setAttribute(k,v){this.attrs[k]=v;}, append(...children){this.children.push(...children);},
+   replaceWith(...children){this.replacement=children;}, close(){this.events.close?.();},
+  };
+  if(tag==="img") Object.defineProperty(n,"src",{get(){return this.url;},set(v){this.url=v;if(v==="bad"){this.naturalWidth=0;this.naturalHeight=0;}if(v==="pending"){this.complete=false;this.naturalWidth=0;this.naturalHeight=0;} }});
+  nodes.push(n);return n;
+ }
+ let requestCount=0;
+ const env=vm.createContext({AbortController,FormData:class{},el:element,svg:element,studio:()=>dialog,
+  btn:(text,click)=>Object.assign(element("button","btn",text),{click}),
+  fetch:async()=>{requestCount++;if(response instanceof Error)throw response;return {ok:response.ok,status:response.status,json:async()=>response.data};},
+  location:{replace(){}},
+ });
+ vm.runInContext(section(" async function req("," async function mutate(")+section(" async function compareFrames("," const LIVE ="),env);
+ return {env,nodes,dialog,status:()=>nodes.find(n=>n.cls==="kpi-meta"),button:text=>nodes.find(n=>n.tag==="button"&&n.textContent===text),requests:()=>requestCount};
+}
+(async()=>{
+ const unavailable=build({ok:false,status:503,data:{error:"unavailable"}});
+ await unavailable.env.compareFrames(true);
+ assert.match(unavailable.status().textContent,/Could not load the saved comparison/);
+ assert.ok(!/No comparison is saved/.test(unavailable.status().textContent));
+ assert.ok(unavailable.button("Try again"));
+ await unavailable.button("Try again").click();
+ assert.equal(unavailable.requests(),2,"retry requests the same saved comparison");
+ const missing=build({ok:false,status:404,data:null});
+ await missing.env.compareFrames(true);
+ assert.match(missing.status().textContent,/No comparison is saved yet/);
+ const failed=build(new Error("network"));
+ await failed.env.compareFrames(false);
+ assert.match(failed.status().textContent,/Could not load the comparison/);
+ assert.ok(failed.button("Try again"));
+ assert.ok(failed.button("Last saved comparison"));
+ const bad=build({ok:true,status:200,data:{before:"good",after:"bad"}});
+ await bad.env.compareFrames(false);
+ assert.match(bad.status().textContent,/Could not decode both comparison images/);
+ assert.equal(bad.status().replacement,undefined);
+ assert.ok(bad.button("Try again"));
+ const malformed=build({ok:true,status:200,data:{before:"good"}});
+ await malformed.env.compareFrames(false);
+ assert.match(malformed.status().textContent,/Could not load the comparison/);
+ assert.equal(malformed.status().replacement,undefined);
+ const pending=build({ok:true,status:200,data:{before:"pending",after:"good"}});
+ const loading=pending.env.compareFrames(false);
+ await new Promise(resolve=>setImmediate(resolve));
+ pending.dialog.close();
+ await loading;
+ assert.equal(pending.status().replacement,undefined,"closing while loading never renders a detached dialog");
+ assert.ok(!pending.button("Try again"),"closing does not surface a spurious error");
+ const good=build({ok:true,status:200,data:{before:"good",after:"good"}});
+ await good.env.compareFrames(false);
+ assert.ok(good.status().replacement?.some(n=>n.cls==="split-view"));
+ assert.ok(!good.button("Try again"));
+})().catch(e=>{console.error(e);process.exitCode=1;});

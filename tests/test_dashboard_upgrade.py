@@ -430,6 +430,39 @@ async def test_stream_disconnect(movie, monkeypatch):
     response.force_close.assert_called_once()
 
 
+async def test_stream_slow_browser_releases_media_slot(movie, monkeypatch):
+    closed = asyncio.Event()
+    write_cancelled = asyncio.Event()
+
+    async def chunks(*args, **kwargs):
+        try:
+            yield b"data"
+        finally:
+            closed.set()
+
+    async def slow_write(part):
+        assert part == b"data"
+        try:
+            await asyncio.Event().wait()
+        finally:
+            write_cancelled.set()
+
+    monkeypatch.setattr(media, "STREAM_TIMEOUT", 0.05)
+    monkeypatch.setattr(media.pyro, "stream_media", chunks)
+    req = NS(
+        match_info={"kind": "stream", "history_id": movie.split("/")[-1]},
+        headers={}, query={}, method="GET", transport=Mock(),
+    )
+    response = NS(prepare=AsyncMock(), write=AsyncMock(side_effect=slow_write), force_close=Mock())
+    monkeypatch.setattr(web, "StreamResponse", Mock(return_value=response))
+    # The dashboard must end its own stalled write, not depend on a caller
+    # cancelling the request; both media slot and iterator are released.
+    assert await asyncio.wait_for(media.telegram(req), 0.5) is response
+    assert write_cancelled.is_set() and closed.is_set() and media.slots._value == 2
+    response.force_close.assert_called_once()
+    req.transport.close.assert_called_once()
+
+
 async def test_configure_reset(client, queued, monkeypatch):
     monkeypatch.setattr(api, "load_presets", lambda: {"fast": {}})
     path = "/api/queue/configure"

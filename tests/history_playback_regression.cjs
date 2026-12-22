@@ -109,6 +109,49 @@ startVideo.duration=180; startVideo.onloadedmetadata();
 assert.equal(startVideo.currentTime,0,"intentional seek to the beginning must not restore an old position");
 dialog.events.close();
 
+// Some mobile players expose metadata before seeking is usable. A
+// failed seek must keep the retry position until canplay or a deliberate seek.
+env.watch(row);
+const deferredVideo=walk(dialog).find(n=>n.tag==="video");
+deferredVideo.currentTime=70; deferredVideo.ontimeupdate();
+deferredVideo.error={code:2}; deferredVideo.onerror();
+walk(dialog).find(n=>n.textContent==="Try compatible copy").click();
+let position=0, seekReady=false;
+Object.defineProperty(deferredVideo,"currentTime",{get(){return position;},set(v){if(v>0&&!seekReady)throw Error("not seekable yet");position=v;}});
+deferredVideo.duration=150; deferredVideo.error=null;
+deferredVideo.onloadedmetadata();
+assert.equal(position,0);
+seekReady=true; deferredVideo.oncanplay?.();
+assert.equal(position,70,"metadata may arrive before the player can restore a seek");
+dialog.events.close();
+
+env.watch(row);
+const manualVideo=walk(dialog).find(n=>n.tag==="video");
+manualVideo.currentTime=85; manualVideo.ontimeupdate();
+manualVideo.error={code:2}; manualVideo.onerror();
+walk(dialog).find(n=>n.textContent==="Try compatible copy").click();
+position=0;seekReady=false;
+Object.defineProperty(manualVideo,"currentTime",{get(){return position;},set(v){if(v>0&&!seekReady)throw Error("not seekable yet");position=v;}});
+manualVideo.duration=100;manualVideo.error=null;manualVideo.onloadedmetadata();
+seekReady=true;manualVideo.currentTime=12;manualVideo.onseeked();
+manualVideo.oncanplay?.();
+assert.equal(position,12,"a deliberate seek must take precedence over a deferred restoration");
+dialog.events.close();
+
+env.watch(row);
+const neverReady=walk(dialog).find(n=>n.tag==="video");
+neverReady.currentTime=63; neverReady.ontimeupdate();
+neverReady.error={code:2};neverReady.onerror();
+walk(dialog).find(n=>n.textContent==="Try compatible copy").click();
+position=0;seekReady=false;
+Object.defineProperty(neverReady,"currentTime",{get(){return position;},set(v){if(v>0&&!seekReady)throw Error("not seekable yet");position=v;}});
+neverReady.duration=120;neverReady.error=null;neverReady.onloadedmetadata();neverReady.oncanplay();
+assert.equal(position,0);
+walk(dialog).find(n=>n.textContent==="Retry original").click();
+seekReady=true;neverReady.onloadedmetadata();
+assert.equal(position,63,"preserve deferred seek across another explicit retry");
+dialog.events.close();
+
 const tile = env.historyThumb(row);
 const img = walk(tile).find(n=>n.tag==="img");
 const fallback = walk(tile).find(n=>n.cls==="history-thumb-fallback");

@@ -166,6 +166,7 @@ def daily_totals(records, daily=None, timestamp=None):
     ]
     return {
         "midnight": midnight,
+        "jobs": len(today),
         "input_bytes": sum(_coerce_nonneg_int(r.get("input_bytes")) for r in today),
         "output_bytes": sum(_coerce_nonneg_int(r.get("output_bytes")) for r in today),
     }

@@ -21,7 +21,8 @@ def test_dashboard_starts_a_new_timer_for_same_basename_in_another_folder(monkey
     assert progress.latest("download")["speed"] is None
     clock[0] += 1
     progress.transfer("download", second, 3 * MIB, 8 * MIB)
-    assert progress.latest("download")["speed"] == "3.00 MiB/s"
+    # Only one MiB was received since the new transfer first reported progress.
+    assert progress.latest("download")["speed"] == "1.00 MiB/s"
 
     clock[0] += 2
     progress.transfer("download", second, 8 * MIB, 8 * MIB)

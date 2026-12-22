@@ -82,12 +82,17 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
         and prior[2]["progress"] != 100 and prior[5] == wall_start
     ):
         began = prior[1]
+        initial_bytes = prior[6]
     else:
-        # Convert the caller's wall start once for each transfer, then measure elapsed time.
-        began = now - max(0.0, time.time() - wall_start) if wall_start else now
+        # Convert a known caller start once, then measure monotonic elapsed time.
+        # Without that start, the first callback may already include many bytes
+        # (e.g. a resumed prefetch), so use its byte count as the baseline too.
+        elapsed_hint = max(0.0, time.time() - wall_start) if wall_start else 0.0
+        began = now - elapsed_hint
+        initial_bytes = 0 if elapsed_hint else current
     if speed is None:
         try:
-            speed = current / (now - began) if now > began else None
+            speed = (current - initial_bytes) / (now - began) if now > began else None
         except OverflowError:
             speed = None
     speed = _positive_float(speed)
@@ -118,6 +123,7 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
         current,
         identity,  # Private transfer identity for timing. Only the metrics reach Overview.
         wall_start,
+        initial_bytes,
     )
     _samples[stage] = sample
     if slot is not None:

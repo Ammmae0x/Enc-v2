@@ -512,7 +512,7 @@ def test_res05_wrapper_ffmpeg_detection_and_overwrite_flag():
 
 
 @pytest.mark.asyncio
-async def test_res06_multipass_retry_cancel_exhaust_and_isolation(tmp_path, monkeypatch):
+async def test_res06_multipass_retry_cancel_exhaust_and_isolation(tmp_path, monkeypatch, healthy_pipeline_disk):
     """Multi-pass Pass-1 transient retry, early cancel, retry exhaustion, and 1-pass prefetch isolation."""
     import contextlib
 

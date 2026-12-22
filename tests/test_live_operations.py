@@ -136,10 +136,10 @@ async def test_cancel_job_keeps_consumer_alive(
     qid, other = (12, 1), (12, 2)
     _bot.queue.update({qid: ["episode 1"], other: ["episode 2"]})
     _bot.queue_meta[qid] = {"preset": "fast720"}
-    ctx = transcode.TranscodeJob(queue_id=qid, download=object())
+    ctx = transcode.TranscodeJob(queue_id=qid, download=object(), _id="queue-fixture")
     monkeypatch.setattr(api.einfo, "queue_id", qid)
     monkeypatch.setattr(
-        api, "get_all_active_encoders", lambda: [object()] if stage == "encode" else []
+        api, "get_all_active_encoders", lambda: [SimpleNamespace(enc_id=ctx._id)] if stage == "encode" else []
     )
     ready, stopped = asyncio.Event(), asyncio.Event()
 

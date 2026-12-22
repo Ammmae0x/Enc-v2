@@ -1488,7 +1488,7 @@
     btn(titleCase(action) + " encode", () => mutate("/api/encode/" + action, { id: job.id }), "btn sm primary")
    );
   }
-  for (const requeue of [false, true]) {
+  for (const requeue of job.can_cancel === false ? [] : [false, true]) {
    const label = requeue ? "Cancel & requeue" : "Cancel job";
    actions.append(btn(label, async () => {
     if (await confirmDialog({ title: label + "?", body: requeue ? "The active job will move to the end of the queue." : "The active job will be removed from the queue.", confirmText: label, danger: true })) {

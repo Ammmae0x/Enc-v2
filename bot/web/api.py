@@ -94,6 +94,30 @@ EXTRA = {
 EDITABLE = (set(intel_settings.DEFAULTS) - {"classifier_overrides"}) | EXTRA
 
 
+def _active_control_id(encoder, current):
+    """Identify the displayed attempt, not a potentially reused queue slot."""
+    if encoder is not None:
+        return identity(("encode", media.preview_identity(encoder) or id(encoder)))
+    if current is not None and current.stage == "download" and current.job.download:
+        return identity(("download", getattr(current, "dashboard_control_id", None) or id(current)))
+    return None
+
+
+def _can_cancel_displayed_job(encoder, current):
+    job = getattr(current, "job", None)
+    qid = getattr(job, "queue_id", None)
+    if qid is None or qid != einfo.queue_id:
+        return False
+    if encoder is None:
+        return current.stage == "download" and bool(getattr(job, "download", None))
+    if current.stage != "encode":
+        return False
+    owner_id = getattr(job, "_id", None)
+    return getattr(job, "encode", None) is encoder or (
+        bool(owner_id) and getattr(encoder, "enc_id", None) == str(owner_id)
+    )
+
+
 def _encode_stage_meta(encoder, active_pre):
     active_qid = getattr(einfo, "queue_id", None)
     meta = (_bot.queue_meta.get(active_qid) or {}) if active_qid is not None else {}
@@ -267,7 +291,9 @@ def overview():
                 stages["upload"]["total_bytes"] = expected_bytes
         if upload_category == "nsfw":
             stages["upload"]["category"] = "nsfw"
+    displayed_encoder = None
     for encoder in get_all_active_encoders():
+        displayed_encoder = encoder
         state = encoder._progress_state
         elapsed = state.get_processed_seconds()
         duration = encoder._total_duration
@@ -330,7 +356,8 @@ def overview():
         if download_name and not active.get("display_name"):
             active["display_name"] = download_name
     if active:
-        active["id"] = identity(einfo.queue_id)
+        active["id"] = _active_control_id(displayed_encoder, current)
+        active["can_cancel"] = _can_cancel_displayed_job(displayed_encoder, current)
     return {
         "memory": read_container_memory(),
         "disk": disk,
@@ -824,17 +851,17 @@ def apply_changes(data):
 
 
 async def encode_action(action, data):
-    if "id" in data and data["id"] != identity(einfo.queue_id):
-        raise web.HTTPConflict()
     encoder = next(iter(get_all_active_encoders()), None)
+    current = job_control.active
+    if "id" in data and data["id"] != _active_control_id(encoder, current):
+        raise web.HTTPConflict()
     if action == "cancel":
         if data.get("confirm") is not True or type(data.get("requeue", False)) is not bool:
             raise web.HTTPBadRequest()
-        current = job_control.active
-        if current is None or current.job.queue_id != einfo.queue_id or (
-            not encoder and (current.stage != "download" or not current.job.download)
-        ):
-            raise APIError("No active encode or download", 409)
+        # A manually started encoder can overlap a different queued job.
+        # Never cancel that queue job just because an encoder is registered.
+        if not _can_cancel_displayed_job(encoder, current):
+            raise APIError("The displayed job is not a cancellable queue job", 409)
         if not await job_control.cancel(current, data.get("requeue", False)):
             raise APIError("Could not persist cancellation", 503)
     elif not encoder or not (encoder.pause() if action == "pause" else encoder.resume()):

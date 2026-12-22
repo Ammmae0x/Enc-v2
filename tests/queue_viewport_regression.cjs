@@ -166,14 +166,19 @@ assert.equal(walk(rows()[13]).find(n=>n["aria-label"] === "Preset for Episode 13
 originalPreset.events.change();
 assert.equal(mutation[1].revision, "unrelated", "retained selector still uses the current optimistic revision");
 
-const newItems = [{id:"inserted",name:"New arrival"}, ...items];
+const newItems = [{id:"inserted",name:"New arrival"}, ...changedItems]
+ .map((it, idx) => ({...it,position:idx + 1}));
+const beforeInsertion = createdRows;
 vars.draw({...data,items:newItems,revision:"new"});
+assert.equal(createdRows, beforeInsertion + 1, "inserting a head job should create only its new row");
+assert.equal(rows()[14], anchor, "renumbering must keep the existing job and its native controls mounted");
+assert.equal(walk(rows()[14]).find(n => n.className.includes("queue-position")).textContent, "#15");
 assert.equal(table(),previous,"changed refresh must retain the scroll container");
 assert.equal(table().scrollLeft,122,"changed refresh must preserve horizontal swipe");
 assert.equal(rows()[14].dataset.queueJob,"id13");
 assert.equal(rows()[14].getBoundingClientRect().top,top,"same job must remain at the same vertical offset");
 staleTop.click();
-assert.equal(mutation[1].revision,"unrelated","detached controls must not inherit the revision of new rows");
+assert.equal(mutation[1].revision,"new","renumbered retained controls must use the latest revision");
 walk(rows()[14]).find(n => n.textContent === "Top").click();
 assert.equal(mutation[1].revision,"new","kept table must use current revision in actions");
 
@@ -348,11 +353,25 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
 
  // Representative large queue: repeated revision-only responses need no new
  // native table rows (prior behavior built all 925 again on every response).
- const large=Array.from({length:925},(_,i)=>({id:"large"+i,name:"Episode "+i,preset:"HEVC"}));
+ const large=Array.from({length:925},(_,i)=>({id:"large"+i,name:"Episode "+i,preset:"HEVC",position:i+1,active:i===0}));
  vars.draw({...data,items:large,revision:"large0"});
  const count=createdRows;
  for(let i=1;i<=5;i++) vars.draw({...data,items:large,revision:"large"+i});
  assert.equal(createdRows,count,"revision-only updates must not allocate another 925 rows");
+ const largeAnchor=rows()[500];
+ const largePreset=walk(largeAnchor).find(n=>n.tag==="select");
+ largePreset.focus();
+ const completedHead=large.slice(1).map((it,i)=>({...it,position:i+1,active:i===0}));
+ vars.draw({...data,items:completedHead,revision:"large-head-completed"});
+ assert.equal(createdRows,count+1,"925-job queue head completion must create only the newly active row");
+ assert.equal(rows()[499],largeAnchor);
+ assert.equal(walk(largeAnchor).find(n=>n.tag==="select"),largePreset);
+ assert.equal(vars.document.activeElement,largePreset);
+ assert.equal(walk(largeAnchor).find(n=>n.className.includes("queue-position")).textContent,"#500");
+ assert.ok(walk(rows()[0]).some(n=>n.textContent==="Protected"));
+ assert.equal(walk(rows()[1]).find(n=>n.textContent==="Top").disabled,true);
+ assert.equal(walk(rows()[2]).find(n=>n.textContent==="Top").disabled,false);
+ assert.equal(walk(rows().at(-1)).find(n=>n.textContent==="↓").disabled,true);
  const missingPreset={id:"old",name:"Old job",preset:"gone"};
  vars.draw({items:[missingPreset],presets:["HEVC"],revision:"missing-preset"});
  const rowPreset=walk(rows()[0]).find(n=>n.tag==="select");
@@ -383,7 +402,7 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.ok(!ctl(4,"↑").disabled,"ordinary pending jobs can still move up");
  const oldRow=rows()[3];
  vars.draw({...data,items:gap.map((r,i)=>i===2?{...r,active:false}:r),revision:"protected-released"});
- assert.notEqual(rows()[3],oldRow,"row buttons update when another job's protection ends");
+ assert.equal(rows()[3],oldRow,"row buttons update in place when another job's protection ends");
  assert.ok(!ctl(3,"↑").disabled,"move becomes available once protection ends");
  const stages = ["reserved","download","encode","delivery","delivery_pending","queued",null];
  const staged = stages.map((stage,i)=>({id:"stage"+i,name:"Stage "+i,preset:"HEVC",stage,active:i!==5}));
@@ -428,6 +447,26 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  stageFilter.value="all";stageFilter.events.change();
  assert.equal(rows().length,7);
 
-
+ // Exercise the real asynchronous button helper: moving a retained row to
+ // the first idle position must not re-enable Top after its request returns.
+ vars.btn=vm.runInContext("(()=>{"+code.slice(code.indexOf(" const btn ="),code.indexOf(" const makeTable ="))+";return btn;})()",vars);
+ const movable = [0,1,2].map(i=>({id:"move"+i,name:"Move "+i,active:i===0,position:i+1}));
+ vars.draw({...data,items:movable,revision:"move-start"});
+ const moveRow=rows()[2];
+ const moveTop=walk(moveRow).find(n=>n.textContent==="Top");
+ let finishMove;
+ vars.mutate=()=>new Promise(resolve=>{finishMove=resolve;});
+ const moving=moveTop.click();
+ assert.equal(moveTop.disabled,true);
+ vars.draw({...data,items:movable.map((it,i)=>i===1?{...it,size_bytes:40}:it),revision:"move-pending"});
+ assert.equal(moveTop.disabled,true,"unrelated refresh cannot enable an in-flight move");
+ const moved=[movable[0],movable[2],movable[1]].map((it,i)=>({...it,position:i+1}));
+ vars.draw({...data,items:moved,revision:"move-complete"});
+ assert.equal(rows()[1],moveRow);
+ assert.equal(moveTop.disabled,true);
+ finishMove({});
+ await moving;
+ assert.equal(moveTop.disabled,true,"completed action must retain the new movement bound");
+ assert.equal(walk(rows()[2]).find(n=>n.textContent==="Top").disabled,false);
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

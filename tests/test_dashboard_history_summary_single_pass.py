@@ -76,3 +76,35 @@ def test_history_measured_savings_excludes_unpaired_sizes(monkeypatch):
     filtered = ops.history_snapshot({"q": "unknown-output"}, ("name",))["summary"]
     assert filtered["measured_size_jobs"] == 0
     assert filtered["measured_saved_bytes"] is None
+
+
+def test_saved_percent_order_display_and_csv_do_not_invent_missing_values(monkeypatch):
+    import csv
+    import io
+
+    rows = [
+        {"name": "known-reduction", "input_bytes": 100, "output_bytes": 60},
+        {"name": "known-growth", "input_bytes": 100, "output_bytes": 150},
+        {"name": "missing-output", "input_bytes": 100},
+        {"name": "missing-input", "output_bytes": 90},
+        {"name": "invalid-pct", "input_bytes": 100, "output_bytes": 120, "saved_pct": "nan"},
+        {"name": "legacy-reported", "saved_pct": "10"},
+        {"name": "missing-zero", "input_bytes": 100, "output_bytes": 0},
+    ]
+    monkeypatch.setattr(ops.history_utils, "dashboard_history_snapshot", lambda: {"records": rows})
+    query = {"sort": "saved_pct"}
+    result = ops.history_snapshot(query, ("name", "saved_pct"))
+    names = [row["name"] for row in result["items"]]
+    assert names[:4] == ["known-reduction", "legacy-reported", "invalid-pct", "known-growth"]
+    assert set(names[4:]) == {"missing-output", "missing-input", "missing-zero"}
+    metrics = {row["name"]: row["saved_pct"] for row in result["items"]}
+    assert [metrics[n] for n in names[:4]] == [40.0, 10.0, -20.0, -50.0]
+    assert all(metrics[n] is None for n in names[4:])
+    assert result["summary"]["avg_savings_pct"] == -5.0
+
+    data, _, count = ops.history_export_csv(query)
+    exported = list(csv.DictReader(io.StringIO(data.decode("utf-8"))))
+    assert count == len(rows)
+    assert [row["name"] for row in exported] == names
+    assert [float(row["saved_pct"]) for row in exported[:4]] == [40, 10, -20, -50]
+    assert all(row["saved_pct"] == "" for row in exported[4:])

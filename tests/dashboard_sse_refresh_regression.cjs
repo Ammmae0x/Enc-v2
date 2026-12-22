@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[2],"utf8");
-let clock=100, stream, deferOverview=false, pending, nextTimer;
+let clock=100, stream, deferOverview=false, pending, nextTimer, deferOps=false, pendingOps;
+let opsDraws=0;
 const requests=[], chrome=[], rendered=[];
 const els={"sb-live":{},"overview-uptime":{},"ops-uptime":{}};
 class EventSource {
@@ -20,7 +21,7 @@ const env=vm.createContext({
  updateChrome:data=>chrome.push(data?.status),
  renderOverview:data=>rendered.push(data.status), updateLive:data=>rendered.push(data.status),
  RENDERERS:{queue:()=>{},overview:data=>rendered.push(data.status)},
- req:path=>{requests.push(path);if(path==="/api/overview"&&deferOverview)return new Promise(resolve=>{pending=resolve;});return Promise.resolve({status:"rest"});},
+ req:path=>{requests.push(path);if(path==="/api/overview"&&deferOverview)return new Promise(resolve=>{pending=resolve;});if(path==="/api/ops"){if(deferOps)return new Promise(resolve=>{pendingOps=resolve;});return Promise.resolve({logs:[{seq:3},{seq:4}],uptime_seconds:777});}return Promise.resolve({status:"rest"});},
  toast:()=>{},
 });
 vm.runInContext(app.slice(app.indexOf(" function closeSSE()"),app.indexOf(' window.matchMedia?.("(max-width: 680px)").addEventListener')),env);
@@ -73,4 +74,34 @@ vm.runInContext(app.slice(app.indexOf(" function closeSSE()"),app.indexOf(' wind
  clock+=20000;
  await nextTimer();
  assert.deepEqual(requests.splice(0),["/api/overview"],"stalled but open SSE falls back to REST");
+ // Ops needs a fallback after disconnection or stalled telemetry, but its
+ // file picker, webhook editor and paused log viewport must not be rebuilt.
+ state.view="ops"; state.liveLogs=[{seq:2}]; state.opsLogDraw=()=>opsDraws++;
+ env.closeSSE(); nextTimer=null; env.schedulePoll();
+ assert.equal(typeof nextTimer,"function","Ops must keep a watchdog without SSE");
+ await nextTimer();
+ assert.deepEqual(requests.splice(0),["/api/ops"],"Ops fallback must load only the log snapshot");
+ assert.deepEqual(Array.from(state.liveLogs,r=>r.seq),[3,4]);
+ assert.equal(opsDraws,1,"reuse the mounted log renderer");
+ assert.equal(els["ops-uptime"].textContent,"777s");
+ // A reconnect replay may overlap with the fallback; retain each sequence once.
+ stream.fire("logs",{reset:false,entries:[{seq:4},{seq:5}]});
+ assert.deepEqual(Array.from(state.liveLogs,r=>r.seq),[3,4,5],"overlapping SSE entries must not duplicate rows");
+ stream.fire("overview",{status:"ops-healthy"});
+ await nextTimer();
+ assert.deepEqual(requests.splice(0),[],"healthy stream keeps Ops watchdog network-free");
+ // Never let a response from before a fresh SSE log event overwrite it.
+ clock+=20000;deferOps=true;
+ const oldOps=nextTimer();
+ stream.fire("logs",{reset:false,entries:[{seq:6}]});
+ pendingOps({logs:[{seq:3}],uptime_seconds:10});await oldOps;
+ assert.deepEqual(Array.from(state.liveLogs,r=>r.seq),[3,4,5,6],"late REST logs cannot replace new streamed logs");
+ assert.deepEqual(requests.splice(0),["/api/ops"]);
+ // A navigation invalidates a pending Ops request and its next timer.
+ const oldDraws=opsDraws;
+ const nav=nextTimer();state.view="queue";state.seq++;
+ pendingOps({logs:[{seq:999}]});await nav;
+ assert.equal(opsDraws,oldDraws,"stale Ops callback must not touch a different view");
+ assert.deepEqual(Array.from(state.liveLogs,r=>r.seq),[3,4,5,6]);
+
 })().catch(err=>{console.error(err);process.exitCode=1;});

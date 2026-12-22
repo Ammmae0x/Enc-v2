@@ -878,7 +878,8 @@ async def test_b13_screenshots_allow_http_urls_and_reuse_duration(monkeypatch, t
         raise AssertionError("get_video_metadata should be skipped when duration is provided")
 
     async def _fake_extract(video_path, ts, out_jpg):
-        Path(out_jpg).write_bytes(b"\xff\xd8\xff\xe0img")
+        from PIL import Image
+        Image.new("RGB", (32, 32), (100, 120, 140)).save(out_jpg, "JPEG")
         return True
 
     monkeypatch.setattr(screenshot_utils, "get_video_metadata", _fail_probe)

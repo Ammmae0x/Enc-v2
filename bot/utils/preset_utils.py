@@ -10,6 +10,7 @@ import re
 import shlex
 import threading
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -64,7 +65,20 @@ def normalize_preset_name(name: Any) -> str:
 
 
 def summarize_preset_command(cmd: str) -> str:
-    """Return concise human summary such as `libx265 | crf=22 | slow`."""
+    """Return a concise summary, reusing only bounded exact command strings."""
+    # Overview/SSE and preset lists repeatedly summarize unchanged commands.
+    # Avoid holding an unbounded cache of unusual, very long templates.
+    if isinstance(cmd, str) and len(cmd) <= 4096:
+        return _cached_preset_summary(cmd)
+    return _summarize_preset_command(cmd)
+
+
+@lru_cache(maxsize=64)
+def _cached_preset_summary(cmd: str) -> str:
+    return _summarize_preset_command(cmd)
+
+
+def _summarize_preset_command(cmd: str) -> str:
     from bot.utils.video_filters import _detect_cmd_video_target
     from bot.workers.encoders.encode import sanitize_ffmpeg_template
 

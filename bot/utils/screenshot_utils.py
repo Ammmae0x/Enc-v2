@@ -274,6 +274,12 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
     Uses subprocess_exec with explicit args to prevent shell injection,
     enforces a 15-second timeout, and rejects blank/black frames.
     """
+    # A failed or empty seek must not mistake an earlier destination for a
+    # fresh frame, or remove it. Publish only a newly written JPEG.
+    candidate = os.path.join(
+        os.path.dirname(os.path.abspath(out_jpg)),
+        f".shot_{uuid.uuid4().hex}.jpg",
+    )
     eff_threads = _helper_screenshot_threads_and_conc()[0]
     raw_args = [
         "ffmpeg",
@@ -302,7 +308,7 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         "2",
         "-threads",
         str(max(1, int(eff_threads))),
-        str(out_jpg),
+        candidate,
         "-y",
     ])
     args = _wrap_screenshot_ffmpeg_priority(raw_args)
@@ -322,7 +328,6 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
                     await proc.wait()
             except Exception:
                 pass
-            _remove_file_quiet(out_jpg)
             raise
         except TimeoutError:
             try:
@@ -331,19 +336,18 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
                     await proc.wait()
             except Exception:
                 pass
-            _remove_file_quiet(out_jpg)
             LOGS.error(f"[screenshot_utils] FFmpeg process timed out at {ts:.3f}s")
             return False
 
-        if proc.returncode != 0 or not await file_io(os.path.exists, out_jpg) or await file_io(os.path.getsize, out_jpg) == 0:
+        if proc.returncode != 0 or not await file_io(os.path.exists, candidate) or await file_io(os.path.getsize, candidate) == 0:
             if proc.returncode != 0 and stderr_bytes:
                 LOGS.warning(
                     f"[screenshot_utils] FFmpeg error at {ts:.3f}s: "
                     f"{stderr_bytes.decode('utf-8', errors='replace').strip()}"
                 )
-            _remove_file_quiet(out_jpg)
             return False
 
+        await file_io(os.replace, candidate, out_jpg)
         return True
     except asyncio.CancelledError:
         if proc is not None and proc.returncode is None:
@@ -352,7 +356,6 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
                 await proc.wait()
             except Exception:
                 pass
-        _remove_file_quiet(out_jpg)
         raise
     except Exception as exc:
         if proc is not None and proc.returncode is None:
@@ -361,10 +364,11 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
                 await proc.wait()
             except Exception:
                 pass
-        _remove_file_quiet(out_jpg)
         LOGS.error(f"[screenshot_utils] FFmpeg process error at {ts}s: {exc}")
         return False
 
+    finally:
+        await file_io(_remove_file_quiet, candidate)
 
 _OWNED_ALBUMS: dict[str, set[str]] = {}
 _OWNED_FILE_TO_DIR: dict[str, str] = {}
@@ -552,6 +556,9 @@ async def generate_screenshots(
     ):
         canon_owned_dir = _register_owned_album(folder)
 
+    # The supplied work directory can already contain a prior gallery.
+    # Give this run its own names rather than overwriting/deleting those files.
+    name_suffix = f"_{uuid.uuid4().hex[:12]}" if has_prior_contents or (work_dir and existed_before) else ""
     results: list[tuple[float, str]] = []
     tried_timestamps: set[float] = set(target_timestamps)
     margin = 0.05 if dur < 1.0 else 0.15
@@ -566,7 +573,7 @@ async def generate_screenshots(
         async def _extract_primary(
             slot_idx: int, ts_val: float
         ) -> tuple[float, str | None]:
-            out_jpg = os.path.join(folder, f"screenshot_{slot_idx:03d}.jpg")
+            out_jpg = os.path.join(folder, f"screenshot_{slot_idx:03d}{name_suffix}.jpg")
             async with extract_sem:
                 ok, ts_val = await select_frame(
                     extract_allowed,
@@ -625,7 +632,7 @@ async def generate_screenshots(
 
                 tried_timestamps.add(alt_ts)
                 file_counter += 1
-                alt_jpg = os.path.join(folder, f"screenshot_{file_counter:03d}.jpg")
+                alt_jpg = os.path.join(folder, f"screenshot_{file_counter:03d}{name_suffix}.jpg")
 
                 async with extract_sem:
                     alt_success, alt_ts = await select_frame(

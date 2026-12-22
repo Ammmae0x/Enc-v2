@@ -299,7 +299,7 @@
  const S = {
   view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
   es: null, sseLive: false, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
-  qSearch: "", qAddOpen: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, opsSearch: "",
+  qSearch: "", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, opsSearch: "",
   hist: { page: 1, q: "", preset: "", codec: "", category: "", sort: "newest" },
   setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
  };
@@ -1449,6 +1449,7 @@
  }
  const QUEUE_TABLE_DATA = new WeakMap();
  const QUEUE_TOOLBARS = new WeakMap();
+ let latestQueueData;
  function applyQueueLayout(scroller) {
   if (!scroller) return;
   const cards = S.qLayout === "cards" ||
@@ -1456,13 +1457,18 @@
   scroller.dataset.queueLayout = cards ? "cards" : "table";
  }
  function renderQueue(d) {
+  latestQueueData = d;
   const root = $("view-root");
   const previousHost = root.querySelector(":scope > .queue-table-host");
   const viewport = queueViewport(previousHost?.querySelector(".queue-table"));
   const host = previousHost || el("div", "queue-table-host");
   const items = d.items || [], presets = d.presets || [];
   const idleN = items.filter((i) => !i.active).length;
-  const addToggle = btn(S.qAddOpen ? "Hide Add Job" : "Add Job", () => { S.qAddOpen = !S.qAddOpen; renderQueue(d); schedulePoll(); }, "btn sm primary");
+  const addToggle = btn(S.qAddOpen ? "Hide Add Job" : "Add Job", () => {
+   if (S.qAddBusy) return;
+   S.qAddOpen = !S.qAddOpen; renderQueue(d); schedulePoll();
+  }, "btn sm primary");
+  addToggle.disabled = Boolean(S.qAddBusy);
   const clearBtn = btn(`Clear Idle (${idleN})`, async () => {
    if (!(await confirmDialog({ title: "Clear idle queue?", body: `Remove ${idleN} non-active job(s)? Active jobs remain protected.`, confirmText: "Clear idle", danger: true }))) return;
    const res = await mutate("/api/queue/clear_idle", { revision: d.revision, confirm: true });
@@ -1504,8 +1510,8 @@
    uIn.addEventListener("input", () => probe.replaceChildren());
    gr.append(f2, f3, field("Resolution ladder", ladder), field("Target size", target), field("Download method", extractor));
    const fa = el("div", "toolbar");
-   fa.append(
-    btn("Probe First", async () => {
+   const probeBtn = btn("Probe First", async () => {
+     if (S.qAddBusy) return;
      const url = uIn.value.trim();
      const { inspection: r } = await req("/api/queue/probe_url", { url });
      if (uIn.value.trim() !== url) return;
@@ -1514,8 +1520,9 @@
       el("div", "", "Audio · " + (r.audio.map(a => [a.language, a.codec, a.channels + "ch"].join(" ")).join(", ") || "None")),
       el("div", "", "Subtitles · " + (r.subtitles.map(s => s.language + " " + s.codec).join(", ") || "None") + " · " + r.chapters.count + " chapters"),
       el("div", "kpi-meta", "Recommended · " + rec.preset + " · " + rec.reason));
-    }, "btn"),
-    btn("Enqueue URL", async () => {
+    }, "btn");
+   const submitBtn = btn(S.qAddBusy ? "Queuing…" : "Enqueue URL", async () => {
+     if (S.qAddBusy) return;
      const url = uIn.value.trim();
      if (!url) { toast("Enter an HTTP/HTTPS URL first.", "err"); return; }
      const payload = { url };
@@ -1524,14 +1531,28 @@
      if (extractor.value) { payload.yt = true; payload.quality = Number(extractor.value); }
      if (pSel.value) payload.preset = pSel.value;
      if (rIn.value.trim()) payload.rename = rIn.value.trim();
-     const res = await req("/api/queue/enqueue", payload);
-     S.qAddOpen = false;
-     S.qDraft = { url: "", preset: "", rename: "" };
-     toast(`Queued ${res.name || "direct URL"}`, "ok");
-     await refresh();
-    }, "btn primary"),
-    btn("Cancel", () => { S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(d); schedulePoll(); }, "btn ghost")
-   );
+     S.qAddBusy = true;
+     try {
+      renderQueue(latestQueueData || d);
+      const res = await req("/api/queue/enqueue", payload);
+      S.qAddOpen = false;
+      S.qDraft = { url: "", preset: "", rename: "" };
+      toast(`Queued ${res.name || "direct URL"}`, "ok");
+      await refresh();
+     } finally {
+      S.qAddBusy = false;
+      if (S.view === "queue") renderQueue(latestQueueData || d);
+      schedulePoll();
+     }
+    }, "btn primary");
+   const cancelBtn = btn("Cancel", () => {
+    if (S.qAddBusy) return;
+    S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(d); schedulePoll();
+   }, "btn ghost");
+   fa.append(probeBtn, submitBtn, cancelBtn);
+   for (const control of [uIn, rIn, pSel, ladder, target, extractor, probeBtn, submitBtn, cancelBtn]) {
+    control.disabled = Boolean(S.qAddBusy);
+   }
    fc.append(f1, gr, fa, probe);
    nodes.push(fc);
   }

@@ -5,6 +5,7 @@ from __future__ import annotations
 from bot.utils.file_io import file_io, temporary_directory
 import asyncio
 import json
+import math
 import os
 import re
 import shlex
@@ -124,6 +125,17 @@ def _summarize_preset_command(cmd: str) -> str:
     return f"{exe} ({len(tokens)} args)"
 
 
+def _preset_timestamp(value: Any) -> float:
+    """Normalize optional legacy metadata without discarding usable commands."""
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        stamp = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return stamp if math.isfinite(stamp) and stamp >= 0 else 0.0
+
+
 def _read_raw_store(path: str | None = None) -> tuple[dict[str, dict[str, Any]], set[str]]:
     store_path = PRESETS_FILE if path is None else path
     custom: dict[str, dict[str, Any]] = {}
@@ -158,7 +170,7 @@ def _read_raw_store(path: str | None = None) -> tuple[dict[str, dict[str, Any]],
             custom[key] = {
                 "command": str(v["command"]).strip(),
                 "description": str(v.get("description") or "").strip(),
-                "updated_at": float(v.get("updated_at") or 0.0),
+                "updated_at": _preset_timestamp(v.get("updated_at")),
                 "custom": True,
             }
     return custom, deleted_builtins

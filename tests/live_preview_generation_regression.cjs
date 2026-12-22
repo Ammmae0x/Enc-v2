@@ -1,0 +1,29 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const app = fs.readFileSync(process.argv[2], "utf8");
+const noop = () => {};
+const elem = () => ({setAttribute:noop});
+const fields = ["layout","idleCard","refreshBtn","compareBtn","toggleBtn","stateBadge","presetName","codecBadge",
+ "categoryBadge","pctVal","videoTs","pbar","pbarFill","fps","speed","bitrate","eta","elapsedVal","sizeVal","sizeRow"];
+const live = {mounted:true, active:true, paused:false, jobId:"same-queue-job", previewId:"old-attempt",
+ gen:0, hasFrame:true, els:{root:{isConnected:true},...Object.fromEntries(fields.map(k=>[k,elem()]))}};
+let reset=0, fetched=[];
+const env = vm.createContext({
+ LIVE:live, S:{view:"live"}, AbortController, Date,
+ resetLiveFrame:()=>{reset++;},setLiveBadge:noop,updateChrome:noop,
+ fmtNum:()=>"",fmtDur:()=>"",clearLiveTimer:noop,scheduleLiveTimer:noop,shouldAutoRefreshLive:()=>false,
+ fetch:async url=>{fetched.push(url);return {ok:false,status:409};},
+});
+vm.runInContext(app.slice(app.indexOf(" async function fetchLiveFrame("),app.indexOf(" function teardownLive(")),env);
+vm.runInContext(app.slice(app.indexOf(" function updateLive("),app.indexOf(" function renderLive(")),env);
+(async()=>{
+ await env.fetchLiveFrame(true);
+ assert.equal(new URL(fetched[0],"https://local.invalid").searchParams.get("preview_id"),"old-attempt",
+  "preview request must identify the actual displayed encode attempt");
+ env.updateLive({active_job:{stage:"encode",id:"same-queue-job",preview_id:"new-attempt"}});
+ assert.equal(reset,1,"a retry with the same queue ID must discard the previous frame");
+ assert.equal(live.previewId,"new-attempt");
+ assert.equal(new URL(fetched[1],"https://local.invalid").searchParams.get("preview_id"),"new-attempt");
+})().catch(error=>{console.error(error); process.exitCode=1;});

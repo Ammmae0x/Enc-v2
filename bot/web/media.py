@@ -476,6 +476,11 @@ async def _preview_seek_seconds(path, processed_sec):
         return processed_sec
 
 
+def preview_identity(encoder):
+    value = getattr(encoder, "dashboard_preview_id", None)
+    return value if isinstance(value, str) and value else None
+
+
 async def preview(request):
     global preview_cache
     fresh = request.query.get("fresh") == "1"
@@ -484,6 +489,10 @@ async def preview(request):
         if not encoder:
             preview_cache = None
             raise web.HTTPNotFound()
+        attempt = preview_identity(encoder)
+        expected = request.query.get("preview_id")
+        if expected is not None and expected != attempt:
+            raise web.HTTPConflict()
         raw_sec = encoder._progress_state.get_processed_seconds()
         try:
             num_sec = float(raw_sec or 0)
@@ -493,7 +502,7 @@ async def preview(request):
         processed_sec = max(0, math.floor(num_sec)) if math.isfinite(num_sec) else 0
         processed_sec = await _preview_seek_seconds(encoder._input_file, processed_sec)
         fingerprint = await asyncio.to_thread(_file_fingerprint, encoder._input_file)
-        key = (id(encoder), encoder._input_file, processed_sec, fingerprint)
+        key = (attempt or id(encoder), encoder._input_file, processed_sec, fingerprint)
         now = time.monotonic()
         same_job = bool(preview_cache and preview_cache[0][:2] == key[:2] and preview_cache[0][3] == fingerprint)
         if same_job:
@@ -512,6 +521,11 @@ async def preview(request):
             use_cache = False
         if not use_cache:
             data = await frame(key[1], processed_sec)
+        # The encoder can change while probing or extracting the frame. Never
+        # return the old image as the successor's frame, or vice versa.
+        if next(iter(get_all_active_encoders()), None) is not encoder or preview_identity(encoder) != attempt:
+            raise web.HTTPConflict()
+        if not use_cache:
             done_at = time.monotonic()
             preview_cache = (key, done_at + PREVIEW_TTL, done_at, data)
         cached_key, _, _, cached_data = preview_cache

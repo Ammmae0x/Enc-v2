@@ -206,6 +206,7 @@ class Encoder:
         self._stderr_parser = StderrProgressParser()
         self._progress_state = FFmpegProgressState()
         self.dashboard_output_codec: str | None = None
+        self.dashboard_preview_id: str | None = None
         self.content_category: str | None = None
         self._stdout_chunks_count = 0
         self._stderr_chunks_count = 0
@@ -331,6 +332,7 @@ class Encoder:
                 start_new_session=True,
             )
         self.process = process
+        self.dashboard_preview_id = uuid.uuid4().hex
         self.process._encoder = self
         self._start_time = time.time()
         self._monotonic_start = time.monotonic()

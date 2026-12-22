@@ -766,6 +766,7 @@
  const LIVE = {
   mounted: false,
   jobId: null,
+  previewId: null,
   active: false,
   paused: false,
   hasSavedComparison: false,
@@ -869,7 +870,8 @@
   if (manual || !LIVE.hasFrame) setLiveBadge(LIVE.hasFrame ? "Refreshing…" : "Loading frame…", "info");
   let nextUrl = null;
   try {
-   const url = "/api/encode/preview?t=" + Date.now() + (manual ? "&fresh=1" : "");
+   const url = "/api/encode/preview?t=" + Date.now() + (manual ? "&fresh=1" : "") +
+    (LIVE.previewId ? "&preview_id=" + encodeURIComponent(LIVE.previewId) : "");
    const res = await fetch(url, {
     cache: "no-store",
     credentials: "same-origin",
@@ -952,6 +954,7 @@
   LIVE.active = false;
   LIVE.paused = false;
   LIVE.jobId = null;
+  LIVE.previewId = null;
   LIVE.hasFrame = false;
   LIVE.lastFrameSec = null;
   LIVE.lastUpdatedAt = null;
@@ -1079,6 +1082,7 @@
   const wasActive = LIVE.active;
   const wasPaused = LIVE.paused;
   const prevJobId = LIVE.jobId;
+  const prevPreviewId = LIVE.previewId;
   LIVE.hasSavedComparison = Boolean(ov.has_saved_comparison);
 
   if (!job) {
@@ -1089,6 +1093,7 @@
    LIVE.active = false;
    LIVE.paused = false;
    LIVE.jobId = null;
+   LIVE.previewId = null;
    e.layout.hidden = true;
    e.idleCard.hidden = false;
    updatePreflightIdle(e, ov.preflight, ov.active_category);
@@ -1102,6 +1107,7 @@
   LIVE.active = true;
   LIVE.paused = Boolean(job.is_paused);
   LIVE.jobId = job.id || null;
+  LIVE.previewId = job.preview_id || null;
   e.layout.hidden = false;
   e.idleCard.hidden = true;
   e.refreshBtn.disabled = false;
@@ -1144,7 +1150,7 @@
    e.sizeRow.hidden = true;
   }
 
-  const jobChanged = !wasActive || prevJobId !== LIVE.jobId;
+  const jobChanged = !wasActive || prevJobId !== LIVE.jobId || prevPreviewId !== LIVE.previewId;
   if (jobChanged) {
    resetLiveFrame("Loading frame…");
    setLiveBadge("Loading frame…", "info");
@@ -1182,8 +1188,19 @@
   grid.append(field("Preset",preset),field("Rename",rename),field("Target size",target),field("Ladder",ladder),field("Spoiler",spoiler));
   const tracks = el("section","card","Inspecting tracks…"), maps = {};
   dialog.append(grid,tracks,btn("Save changes", async () => {
-   const body = {id:it.id, revision:d.revision, preset:preset.value, rename:rename.value, ladder:ladder.value, spoiler:spoiler.value === "" ? null : spoiler.value === "true", ...maps};
+   const body = {id:it.id, preset:preset.value, rename:rename.value, ladder:ladder.value, spoiler:spoiler.value === "" ? null : spoiler.value === "true", ...maps};
    if (target.value !== (it.target_size || it.target_size_label || "")) body.target_size = target.value;
+   // A queue can advance while this dialog is open. Retry against its current
+   // revision only if the same pending job still has the settings we inspected.
+   const latest = await req("/api/queue");
+   if (!dialog.open) return;
+   const current = (latest.items || []).find(item => item.id === it.id);
+   if (!current || current.active) throw new Error("This job is no longer pending.");
+   const fields = ["name", "preset", "rename", "target_size", "target_size_label", "ladder", "spoiler", "audio_map", "sub_map", "subtitle_mode"];
+   if (fields.some(key => JSON.stringify(current[key] ?? null) !== JSON.stringify(it[key] ?? null))) {
+    throw new Error("Job settings changed while this dialog was open. Reopen Configure to review them.");
+   }
+   body.revision = latest.revision;
    await mutate("/api/queue/configure",body,"Job updated");
    dialog.close();
   }, "btn primary"));
@@ -2739,7 +2756,7 @@
   clearTimeout(S.timer); S.timer = null;
   if (document.hidden) { closeSSE(); clearLiveTimer(); abortLiveFetch(); return; }
   connectSSE();
-  if (S.view === "overview" || S.view === "live" || S.view === "queue" || S.view === "ops") refresh();
+  if (S.view === "overview" || S.view === "live" || S.view === "queue" || S.view === "ops" || S.view === "rss") refresh();
   if (S.view === "live" && shouldAutoRefreshLive()) fetchLiveFrame(false);
  });
  syncNav();

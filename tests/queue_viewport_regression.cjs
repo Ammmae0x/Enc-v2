@@ -20,7 +20,7 @@ class Element {
  get rows() { return this.children; }
  setAttribute(key,value) { this[key]=value; }
  focus() { vars.document.activeElement = this; }
- setSelectionRange(start,end) { this.selectionStart=start; this.selectionEnd=end; }
+ setSelectionRange(start,end,direction="none") { this.selectionStart=start; this.selectionEnd=end; this.selectionDirection=direction; }
  querySelectorAll(selector) { return walk(this).slice(1).filter(n=>n.matches(selector)); }
  add(option) { this.append(option); }
  addEventListener(name, callback) { this.events[name] = callback; }
@@ -203,6 +203,37 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  vars.draw(data);
  const findButton = label => walk($("view-root")).find(n=>n.tag==="button"&&n.textContent===label);
  const urlField = () => $("view-root").querySelector('[data-role="q-url"]');
+ // Tab-return refresh must preserve both ends of an in-progress edit, and
+ // must not strand mobile focus on a detached ladder/target field.
+ urlField().focus();
+ urlField().setSelectionRange(8, 16, "backward");
+ vars.draw({...data,revision:"editing-url"});
+ assert.equal(vars.document.activeElement,urlField());
+ assert.equal(urlField().selectionStart,8);
+ assert.equal(urlField().selectionEnd,16,"refresh must preserve the selected text, not collapse it");
+ assert.equal(urlField().selectionDirection,"backward");
+ for (const [placeholder, value, key] of [["720p,480p","1080p,720p","ladder"],["150MB","250MB","target_size"]]) {
+  const findField=()=>walk($("view-root")).find(n=>n.placeholder===placeholder);
+  const before=findField();
+  before.value=value; before.oninput(); before.focus(); before.setSelectionRange(0,2);
+  vars.draw({...data,revision:"editing-" + key});
+  const after=findField();
+  assert.equal(after.value,value);
+  assert.equal(vars.document.activeElement,after,"focus must follow the mounted "+key+" editor");
+  assert.equal(after.selectionEnd,2);
+  after.value=""; after.oninput();
+ }
+ const presetField=()=>$("view-root").querySelector('[data-role="q-preset"]');
+ presetField().focus();
+ vars.draw({...data,revision:"editing-preset"});
+ assert.equal(vars.document.activeElement,presetField());
+ assert.equal(presetField().value,"HEVC");
+ const extractorField=()=>$("view-root").querySelector('[data-role="q-extractor"]');
+ extractorField().value="720"; extractorField().onchange(); extractorField().focus();
+ vars.draw({...data,revision:"editing-extractor"});
+ assert.equal(vars.document.activeElement,extractorField());
+ assert.equal(extractorField().value,"720");
+ extractorField().value=""; extractorField().onchange();
  // A tab return can refresh Queue while Probe First is awaiting metadata.
  const resultPanel = () => $("view-root").querySelector(".probe-result");
  const inspection = name => ({video:{resolution:name,codec:"h264",hdr_label:"SDR"},

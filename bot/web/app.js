@@ -1659,16 +1659,19 @@
   clearBtn.disabled = !idleN;
   $("view-actions").replaceChildren(addToggle,
    btn("Sort Episodes", () => mutate("/api/queue/sort", { mode: "natural", revision: d.revision }, "Episodes sorted"), "btn sm"), clearBtn);
-  const activeRole = document.activeElement && document.activeElement.dataset.role;
-  const wasFocused = activeRole === "q-url" || activeRole === "q-rename";
-  const selPos = wasFocused && typeof document.activeElement.selectionStart === "number" ? document.activeElement.selectionStart : null;
+  const activeEl = document.activeElement;
+  const activeRole = activeEl?.dataset?.role;
+  const wasFocused = ["q-url", "q-rename", "q-ladder", "q-target", "q-preset", "q-extractor"].includes(activeRole);
+  const selection = wasFocused && typeof activeEl.selectionStart === "number"
+   ? [activeEl.selectionStart, activeEl.selectionEnd ?? activeEl.selectionStart, activeEl.selectionDirection || "none"]
+   : null;
   const nodes = [];
   if (S.qAddOpen) {
    const fc = el("section", "card spacer-bot");
    fc.append(el("div", "card-label", "Enqueue Direct HTTP/HTTPS Media URL"));
    const uIn = el("input"); uIn.type = "url"; uIn.dataset.role = "q-url"; uIn.placeholder = "https://cdn.example.com/media/episode01.mkv"; uIn.value = S.qDraft.url;
    const rIn = el("input"); rIn.type = "text"; rIn.dataset.role = "q-rename"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)"; rIn.value = S.qDraft.rename;
-   const pSel = el("select"); pSel.setAttribute("aria-label", "Preset override");
+   const pSel = el("select"); pSel.dataset.role = "q-preset"; pSel.setAttribute("aria-label", "Preset override");
    pSel.add(new Option("Default active preset", ""));
    for (const p of presets) pSel.add(new Option(p, p));
    pSel.value = S.qDraft.preset;
@@ -1679,6 +1682,7 @@
    const f2 = el("div", "field"); f2.append(el("label", "", "Preset (optional)"), pSel);
    const f3 = el("div", "field"); f3.append(el("label", "", "Rename (optional)"), rIn);
    const ladder = el("input"), target = el("input"), extractor = el("select"), probe = el("div", "probe-result");
+   ladder.dataset.role = "q-ladder"; target.dataset.role = "q-target"; extractor.dataset.role = "q-extractor";
    ladder.placeholder = "720p,480p"; target.placeholder = "150MB";
    extractor.add(new Option("Direct URL", ""));
    for (const height of [1080, 720, 480, 360]) extractor.add(new Option("yt-dlp · up to " + height + "p", String(height)));
@@ -1915,7 +1919,10 @@
   }
   if (wasFocused && activeRole) {
    const targetEl = root.querySelector(`[data-role="${activeRole}"]`);
-   if (targetEl) { targetEl.focus({ preventScroll: true }); if (selPos != null && targetEl.setSelectionRange) targetEl.setSelectionRange(selPos, selPos); }
+   if (targetEl && !targetEl.disabled) {
+    targetEl.focus({ preventScroll: true });
+    if (selection && targetEl.setSelectionRange) targetEl.setSelectionRange(...selection);
+   }
   }
   restoreQueueViewport(host, viewport);
  }

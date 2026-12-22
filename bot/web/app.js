@@ -2402,6 +2402,54 @@
   draw();
  }
  let latestSettingsData;
+ const nsfwRuntimeTest = { running: null, result: null };
+ function nsfwRuntimeTestControls() {
+  const box = el("div", "nsfw-test-controls"), actions = el("div", "cell-actions");
+  const info = el("small", "", "Test with a synthetic image, without enabling detection or processing a video. Pause the queue and let active jobs finish first.");
+  box.append(info);
+  const test = async (mode) => {
+   if (S.settingsBusy || nsfwRuntimeTest.running) return;
+   nsfwRuntimeTest.running = mode;
+   nsfwRuntimeTest.result = null;
+   if (S.view === "settings") renderSettings(latestSettingsData);
+   try {
+    const result = await req("/api/settings/nsfw-test", { mode });
+    nsfwRuntimeTest.result = { mode, ...result };
+   } catch (err) {
+    nsfwRuntimeTest.result = { mode, status: "failed", error: err.message || "Request failed" };
+   } finally {
+    nsfwRuntimeTest.running = null;
+    if (S.view === "settings") renderSettings(latestSettingsData);
+   }
+  };
+  for (const mode of ["balanced", "thorough"]) {
+   const b = btn("Test " + titleCase(mode), () => test(mode), "btn xs ghost");
+   b.disabled = Boolean(nsfwRuntimeTest.running || S.settingsBusy);
+   actions.append(b);
+  }
+  box.append(actions);
+  if (nsfwRuntimeTest.running) {
+   const running = el("small", "kpi-meta", `Testing ${titleCase(nsfwRuntimeTest.running)}…`);
+   running.setAttribute("role", "status");
+   box.append(running);
+  } else if (nsfwRuntimeTest.result) {
+   const r = nsfwRuntimeTest.result;
+   const messages = {
+    ready: `Runtime ready · synthetic inference succeeded (${r.cap_mib ?? "—"} MiB cap).`,
+    busy: "Pause the queue and wait for active jobs to finish before testing.",
+    memory: "Not enough confirmed memory headroom. No test was started.",
+    runtime_missing: "ONNX Runtime is unavailable.",
+    cache_unavailable: "The model cache could not be prepared. Try again later.",
+    incomplete: "The runtime returned no usable inference result.",
+    timeout: "The test exceeded its time budget.",
+    failed: r.error || `Runtime test failed (${r.reason || "unknown"} · ${r.stage || "unknown"} · ${r.error_kind || "unknown"}). See Ops logs.`
+   };
+   const result = el("small", r.status === "ready" ? "pill ok" : "pill warn", `${titleCase(r.mode)}: ${messages[r.status] || "Test incomplete."}`);
+   result.setAttribute("role", "status");
+   box.append(result);
+  }
+  return box;
+ }
  function renderSettings(d) {
   latestSettingsData = d;
   $("view-actions").replaceChildren();
@@ -2500,6 +2548,7 @@
      : k === "nsfw_visual_mode"
       ? el("small", "", "Requires Content Classifier Detect Only or Auto Tune. Balanced: 8 frames; Thorough: 16 with a higher-capacity model. Skips under memory or time pressure; media stays on this server.")
       : el("small", "mono", lim ? `${k} · range ${lim.min}–${lim.max}` : choices[k] ? `${k} · ${choices[k].join(" | ")}` : k));
+    if (k === "nsfw_visual_mode") info.append(nsfwRuntimeTestControls());
     const setV = (nv) => {
      if (S.settingsBusy) return;
      if (nv === orig) delete S.pending[k]; else S.pending[k] = nv;

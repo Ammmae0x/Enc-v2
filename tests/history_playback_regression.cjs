@@ -80,4 +80,34 @@ assert.match(tile["aria-label"],/Watch clip.mkv/);
 tile.click();
 assert.ok(walk(dialog).some(n=>n.tag==="video"));
 
+// Busy Telegram media slots can produce a temporary thumbnail error. A
+// deliberate retry must not require navigating away, nor start automatically.
+const actions=el("div");
+const retryTile=env.historyThumb(row,actions);
+const retryImg=walk(retryTile).find(n=>n.tag==="img");
+const retryFallback=walk(retryTile).find(n=>n.cls==="history-thumb-fallback");
+const retry=walk(actions).find(n=>n.textContent==="Retry preview");
+assert.ok(retry,"Manual thumbnail retry is available outside the Watch tile");
+assert.equal(retry.hidden,true);
+retryImg.onerror();
+assert.equal(retry.hidden,false);
+assert.equal(retryImg.src,"/api/media/thumb/test-key","An error must not automatically duplicate the request");
+retry.click();
+assert.equal(retry.disabled,true);
+assert.equal(retryImg.loading,"eager");
+const retryUrl=retryImg.src;
+assert.match(retryUrl,/^\/api\/media\/thumb\/test-key\?retry=/);
+retry.click(); assert.equal(retryImg.src,retryUrl,"No overlapping retries");
+assert.match(retryFallback.textContent,/Retrying/);
+retryImg.onerror();
+assert.equal(retry.disabled,false);
+assert.equal(retry.hidden,false);
+retry.click(); assert.notEqual(retryImg.src,retryUrl,"Each explicit retry uses a fresh URL");
+retryImg.onload();
+assert.equal(retry.hidden,true);
+assert.equal(retry.disabled,false);
+assert.equal(retryFallback.hidden,true);
+assert.equal(retryImg.hidden,false);
+retryTile.click(); assert.ok(walk(dialog).some(n=>n.tag==="video"));
+
 })().catch(error=>{console.error(error);process.exitCode=1;});

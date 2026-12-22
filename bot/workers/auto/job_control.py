@@ -1,7 +1,8 @@
 """Control the current worker stage without cancelling the long-lived queue consumer."""
 
 import asyncio
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
 
 from bot import batch_lock, queue_lock
 from bot.config import _bot
@@ -15,6 +16,7 @@ class RunningStage:
     task: asyncio.Task
     receipt: asyncio.Future | None = None
     requeue: bool = False
+    dashboard_control_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
 active: RunningStage | None = None

@@ -110,7 +110,7 @@ assert.ok(namedUpload.some(e=>e.className==="stage-file" && e.text==="Output.mkv
 
 vm.runInContext(app.slice(app.indexOf(" function liveCard("), app.indexOf(" function field(")) +
  "\nthis.activeCard = liveCard;",
- Object.assign(vars, {titleCase:x=>x, fmtNum:(x,suffix)=>x == null ? "—" : String(x)+suffix, btn:()=>el("button")}));
+ Object.assign(vars, {titleCase:x=>x, fmtNum:(x,suffix)=>x == null ? "—" : String(x)+suffix, btn:label=>el("button","",label)}));
 const waitingActive = walk(vars.activeCard({stage:"download",progress_pct:null,display_name:"Current.mkv",elapsed_seconds:2}));
 assert.ok(waitingActive.some(e=>e.text==="Active"),"unknown active progress must not look idle");
 assert.ok(waitingActive.some(e=>e.className==="stage-file"&&e.text==="Current.mkv"));
@@ -128,3 +128,9 @@ assert.ok(unavailableScan.some(e=>e.text==="NSFW scan unavailable · model runti
 const cleanScan = walk(vars.activeCard({stage:"encode",progress_pct:25,nsfw_scan:{status:"no_flag",samples:8}}));
 assert.ok(cleanScan.some(e=>e.text==="NSFW scan: no flag · 8 frames"));
 assert.ok(!cleanScan.some(e=>/safe/i.test(e.text??"")));
+
+const standalone = walk(vars.activeCard({stage:"encode",progress_pct:20,can_cancel:false,id:"manual-attempt"}));
+assert.ok(standalone.some(e=>e.text==="pause encode"));
+assert.ok(!standalone.some(e=>e.text==="Cancel job"||e.text==="Cancel & requeue"));
+const owned=walk(vars.activeCard({stage:"encode",progress_pct:20,can_cancel:true,id:"queue-attempt"}));
+assert.ok(owned.some(e=>e.text==="Cancel job")&&owned.some(e=>e.text==="Cancel & requeue"));

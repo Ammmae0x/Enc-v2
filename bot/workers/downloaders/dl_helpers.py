@@ -966,21 +966,26 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
             msg._client = pyro
         if not msg or getattr(msg, "empty", False) or getattr(msg, "text", None):
             return
-        if getattr(msg, "video", None):
-            file = msg.video.file_id
-            if not est_size_bytes:
-                est_size_bytes = int(getattr(msg.video, "file_size", 0) or 0)
-        elif getattr(msg, "document", None):
-            file = msg.document.file_id
-            if not est_size_bytes:
-                est_size_bytes = int(getattr(msg.document, "file_size", 0) or 0)
-        else:
+        media = getattr(msg, "video", None) or getattr(msg, "document", None)
+        if not media:
             return
-        if est_size_bytes and not prefetch_manager.has_disk_budget(
+        file = media.file_id
+        # Queue metadata is only an early estimate. Always prefer the current
+        # resolved Telegram size when it is known and recheck the budget after
+        # the lookup, even for an unknown size (which uses the default reserve).
+        raw_size = getattr(media, "file_size", None)
+        try:
+            resolved_size = int(raw_size) if raw_size is not None and not isinstance(raw_size, bool) else 0
+        except (TypeError, ValueError, OverflowError):
+            resolved_size = 0
+        if resolved_size > 0:
+            est_size_bytes = resolved_size
+        if not prefetch_manager.has_disk_budget(
             est_size_bytes, active_est_output_bytes=active_est_output_bytes
         ):
+            size_label = hbs(est_size_bytes) if est_size_bytes > 0 else "unknown size"
             LOGS.info(
-                f"[PrefetchManager] Skipping prefetch for {filename}: file size {hbs(est_size_bytes)} exceeds disk budget."
+                f"[PrefetchManager] Skipping prefetch for {filename}: {size_label} exceeds disk budget."
             )
             return
         # Telegram message resolution may have taken several seconds. Recheck

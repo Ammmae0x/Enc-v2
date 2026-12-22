@@ -1338,7 +1338,44 @@
   const chCard = el("section", "card"); chCard.append(svgDailyChart(d.daily));
   $("view-root").replaceChildren(...(d.active_job ? [liveCard(d.active_job)] : []), kpi, strip, stHead, stages, chHead, chCard);
  }
+ function queueViewport(scroller) {
+  if (!scroller) return null;
+  const viewportTop = Math.max(0, document.querySelector(".mobile-bar")?.getBoundingClientRect().bottom || 0);
+  const rect = scroller.getBoundingClientRect();
+  const rows = scroller.querySelector("tbody")?.rows || [];
+  let anchor = null;
+  if (rect.top <= viewportTop && rect.bottom > viewportTop) {
+   // Rows are ordered vertically; locate the first one below the sticky header.
+   let lo = 0, hi = rows.length;
+   while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].getBoundingClientRect().bottom <= viewportTop) lo = mid + 1;
+    else hi = mid;
+   }
+   if (rows[lo]?.dataset.queueJob) {
+    anchor = { id: rows[lo].dataset.queueJob, top: rows[lo].getBoundingClientRect().top };
+   }
+  }
+  return { left: scroller.scrollLeft, top: window.scrollY, anchor };
+ }
+ function restoreQueueViewport(host, viewport) {
+  if (!viewport) return;
+  const scroller = host.querySelector(".queue-table");
+  if (!scroller) return;
+  scroller.scrollLeft = viewport.left;
+  let top = viewport.top;
+  if (viewport.anchor) {
+   const row = Array.from(scroller.querySelector("tbody")?.rows || []).find((r) => r.dataset.queueJob === viewport.anchor.id);
+   if (row) top = window.scrollY + row.getBoundingClientRect().top - viewport.anchor.top;
+  }
+  if (Math.abs(window.scrollY - top) > 0.5) window.scrollTo({ left: window.scrollX, top, behavior: "instant" });
+ }
+ const QUEUE_TABLE_DATA = new WeakMap();
  function renderQueue(d) {
+  const root = $("view-root");
+  const previousHost = root.querySelector(":scope > .queue-table-host");
+  const viewport = queueViewport(previousHost?.querySelector(".queue-table"));
+  const host = previousHost || el("div", "queue-table-host");
   const items = d.items || [], presets = d.presets || [];
   const idleN = items.filter((i) => !i.active).length;
   const addToggle = btn(S.qAddOpen ? "Hide Add Job" : "Add Job", () => { S.qAddOpen = !S.qAddOpen; renderQueue(d); schedulePoll(); }, "btn sm primary");
@@ -1417,14 +1454,22 @@
   const bar = el("div", "toolbar"), search = el("input", "grow");
   search.type = "search"; search.dataset.role = "q-search"; search.placeholder = "Filter queue by filename, preset, or category…"; search.value = S.qSearch;
   bar.append(search, el("span", "pill num", `${items.length} total`));
-  const host = el("div");
   const draw = () => {
    const q = S.qSearch.trim().toLowerCase();
-   const list = items.filter((i) => !q || `${i.name} ${i.preset || ""} ${i.category || ""}`.toLowerCase().includes(q));
-   if (!list.length) { host.replaceChildren(el("div", "empty-state", items.length ? "No jobs match your filter." : "Queue is empty.")); return; }
-   const firstIdle = items.findIndex((x) => !x.active);
-   const rows = list.map((it) => {
-    const idx = items.indexOf(it), tr = el("tr");
+   const list = items.map((it, idx) => ({ it, idx })).filter(({ it }) =>
+    !q || `${it.name} ${it.preset || ""} ${it.category || ""}`.toLowerCase().includes(q));
+   const oldTable = host.querySelector(".queue-table");
+   if (!list.length) {
+    const message = items.length ? "No jobs match your filter." : "Queue is empty.";
+    if (host.firstElementChild?.textContent !== message) host.replaceChildren(el("div", "empty-state", message));
+    return;
+   }
+   const key = JSON.stringify([d.revision, presets, list]);
+   if (oldTable && QUEUE_TABLE_DATA.get(oldTable) === key) return;
+   const idleIndex = items.findIndex((x) => !x.active);
+   const rows = list.map(({ it, idx }) => {
+    const tr = el("tr");
+    if (it.id != null) tr.dataset.queueJob = String(it.id);
     tr.append(el("td", "num", `#${it.position ?? idx + 1}`));
     const nm = el("td", "cell-name"); nm.append(el("div", "", it.name));
     const sub = el("div", "cell-sub");
@@ -1459,7 +1504,7 @@
      const bTop = btn("Top", () => mutate("/api/queue/promote", { id: it.id, revision: d.revision }, "Promoted to top"), "btn xs");
      const bUp = btn("↑", () => mutate("/api/queue/move", { id: it.id, direction: "up", revision: d.revision }, "Moved up"), "btn xs");
      const bDn = btn("↓", () => mutate("/api/queue/move", { id: it.id, direction: "down", revision: d.revision }, "Moved down"), "btn xs");
-     if (idx <= firstIdle) { bTop.disabled = true; bUp.disabled = true; }
+     if (idx <= idleIndex) { bTop.disabled = true; bUp.disabled = true; }
      if (idx >= items.length - 1) bDn.disabled = true;
      const bRm = btn("Remove", async () => {
       if (await confirmDialog({ title: "Remove job?", body: `Remove "${it.name}" from queue?`, confirmText: "Remove", danger: true })) {
@@ -1472,16 +1517,37 @@
     tr.append(act);
     return tr;
    });
-   host.replaceChildren(makeTable(["#", "Job", "Status", "Preset", "Actions"], rows));
+   if (oldTable) {
+    // Keep the native scroll element mounted, including across changed queue responses.
+    const left = oldTable.scrollLeft;
+    oldTable.querySelector("tbody").replaceChildren(...rows);
+    oldTable.scrollLeft = left;
+    QUEUE_TABLE_DATA.set(oldTable, key);
+   } else {
+    const table = makeTable(["#", "Job", "Status", "Preset", "Actions"], rows);
+    table.classList.add("queue-table");
+    table.tabIndex = 0;
+    table.setAttribute("role", "region");
+    table.setAttribute("aria-label", "Queue jobs table");
+    QUEUE_TABLE_DATA.set(table, key);
+    host.replaceChildren(table);
+   }
   };
   search.addEventListener("input", () => { S.qSearch = search.value; draw(); });
   draw();
-  nodes.push(uploadZone(d), bar, host);
-  $("view-root").replaceChildren(...nodes);
-  if (wasFocused && activeRole) {
-   const targetEl = $("view-root").querySelector(`[data-role="${activeRole}"]`);
-   if (targetEl) { targetEl.focus(); if (selPos != null && targetEl.setSelectionRange) targetEl.setSelectionRange(selPos, selPos); }
+  nodes.push(uploadZone(d), bar);
+  if (previousHost) {
+   // Refresh the controls without detaching the live table or its scroll container.
+   for (const child of Array.from(root.children)) if (child !== host) child.remove();
+   root.prepend(...nodes);
+  } else {
+   root.replaceChildren(...nodes, host);
   }
+  if (wasFocused && activeRole) {
+   const targetEl = root.querySelector(`[data-role="${activeRole}"]`);
+   if (targetEl) { targetEl.focus({ preventScroll: true }); if (selPos != null && targetEl.setSelectionRange) targetEl.setSelectionRange(selPos, selPos); }
+  }
+  restoreQueueViewport(host, viewport);
  }
  function renderPresets(d) {
   const active = d.active || {}, cat = d.catalog || [];

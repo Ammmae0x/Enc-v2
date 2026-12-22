@@ -662,6 +662,7 @@ def create_app(token=""):
         "ops/cleanup",
         "settings",
         "settings/profile",
+        "settings/nsfw-test",
     ):
         app.router.add_post("/api/" + path, mutation)
     return app

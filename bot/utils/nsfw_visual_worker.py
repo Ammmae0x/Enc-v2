@@ -38,6 +38,8 @@ MIB = 1024**2
 FRAME_SIDE = 224
 FRAME_BYTES = FRAME_SIDE * FRAME_SIDE * 3
 _phase = "setup"
+_restored_sites = 0
+_SITE_ROOTS_ENV = "ENC_NSFW_WORKER_SITE_ROOTS"
 
 
 def _valid_model(path, size, sha256):
@@ -245,11 +247,55 @@ def _score_frames(session, frames, deadline):
     return scores, errors
 
 
+def _restore_worker_site_roots():
+    """Add only parent-resolved installation directories to Python -I."""
+    global _restored_sites
+    _restored_sites = 0
+    try:
+        configured = json.loads(os.environ.get(_SITE_ROOTS_ENV, "[]"))
+    except (ValueError, TypeError):
+        return
+    if not isinstance(configured, list) or len(configured) > 16:
+        return
+    roots, seen = [], set()
+    for entry in configured:
+        if not isinstance(entry, str) or not os.path.isabs(entry) or len(entry) > 4096:
+            continue
+        path = os.path.normpath(entry)
+        if os.path.basename(path) not in ("site-packages", "dist-packages"):
+            continue
+        try:
+            key = os.path.realpath(path)
+            if key in seen or not os.path.isdir(path):
+                continue
+        except (OSError, ValueError):
+            continue
+        seen.add(key)
+        roots.append(path)
+    if not roots:
+        return
+    # Keep the isolated interpreter's standard-library order. Preserve parent
+    # package precedence, then append any remaining isolated site directories.
+    prefix, remainder = [], []
+    for entry in sys.path:
+        if (entry and os.path.isabs(entry)
+                and os.path.basename(os.path.normpath(entry)) in ("site-packages", "dist-packages")):
+            key = os.path.realpath(entry)
+            if key not in seen:
+                seen.add(key)
+                remainder.append(entry)
+        else:
+            prefix.append(entry)
+    sys.path[:] = prefix + roots + remainder
+    _restored_sites = len(roots)
+
+
 def _scores(model, frames, deadline):
     global _phase
     _phase = "runtime_import"
     # Import only once, after the resource limit and after FFmpeg has exited.
     try:
+        _restore_worker_site_roots()
         import onnxruntime as ort
 
         _phase = "runtime_options"
@@ -308,6 +354,33 @@ def _allocation_failure(exc):
     return False
 
 
+def _import_details(exc):
+    """Report only known dependency families and exception categories."""
+    modules = ("google.protobuf", "onnxruntime", "numpy", "flatbuffers", "packaging",
+               "typing_extensions", "importlib_metadata", "protobuf", "google")
+    seen = set()
+    kind, module = None, None
+    for _ in range(4):
+        if exc is None or id(exc) in seen:
+            break
+        seen.add(id(exc))
+        if isinstance(exc, ImportError):
+            if isinstance(exc, ModuleNotFoundError):
+                kind = "module_missing"
+            else:
+                try:
+                    message = str(exc)[:2048].casefold()
+                except Exception:
+                    message = ""
+                kind = kind or ("cannot_import_name" if "cannot import name" in message else "package_import")
+            name = getattr(exc, "name", None)
+            if isinstance(name, str):
+                found = next((x for x in modules if name == x or name.startswith(x + ".")), None)
+                module = module or found
+        exc = exc.__cause__ or exc.__context__
+    return {"import_module": module, "import_kind": kind}
+
+
 def _setup_failure_details(exc):
     reason = str(exc)
     reason = reason if reason in ("model_prepare", "runtime_setup") else "unknown"
@@ -333,6 +406,8 @@ def _setup_failure_details(exc):
                 "libonnxruntime_providers_shared.so", "libc.so.6", "libm.so.6",
             ) if name in message), None)
     details["runtime_fault"] = fault
+    details.update(_import_details(cause))
+    details["restored_sites"] = _restored_sites
     # Only the worker's own numeric memory counters are exposed. A virtual
     # address space failure can happen with a much lower real RSS.
     try:
@@ -373,7 +448,12 @@ def main():
     _phase = "setup"
     if len(sys.argv) == 3 and sys.argv[1] == "--prepare-only":
         return _prepare_only(sys.argv[2])
-    source, stamp_json, limit_text, mode = sys.argv[1:5]
+    probe_only = len(sys.argv) == 4 and sys.argv[1] == "--probe-runtime"
+    if probe_only:
+        limit_text, mode = sys.argv[2:4]
+        source, stamp_json = None, "[0]"
+    else:
+        source, stamp_json, limit_text, mode = sys.argv[1:5]
     limit = int(limit_text)
     if limit not in (384, 512, 768) or mode not in MODELS:
         raise ValueError("Invalid visual process cap")
@@ -396,7 +476,9 @@ def main():
     except Exception as exc:
         raise ModelUnavailable("model_prepare") from exc
     _phase = "frame_extract"
-    frames = _extract(source, timestamps, deadline - 2)
+    # One neutral in-memory image exercises the same real ONNX setup and
+    # inference without opening or decoding any user media.
+    frames = [bytes((127,)) * FRAME_BYTES] if probe_only else _extract(source, timestamps, deadline - 2)
     scores, errors = _scores(model, frames, deadline) if frames else ([], 0)
     _phase = "result"
     print(json.dumps({"scores": scores, "decoded": len(frames), "inference_errors": errors,

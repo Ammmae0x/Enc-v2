@@ -29,7 +29,11 @@ from bot.utils.history_utils import (
 )
 from bot.utils.preset_utils import load_presets
 from bot.utils.queue_query import queue_item_size_bytes
-from bot.utils.queue_utils import bump_queue_version, get_protected_qids
+from bot.utils.queue_utils import (
+    bump_queue_version,
+    get_protected_qids,
+    is_any_stage_active,
+)
 from bot.utils.telemetry import read_container_memory
 from bot.workers.auto import job_control
 from bot.workers.auto.pipeline import upload_pipeline
@@ -700,6 +704,16 @@ async def change(path, data):
         return await ops.quarantine_action(action, data)
     if path.startswith("/api/ops/"):
         return await ops.ops_action(action, data)
+    if path == "/api/settings/nsfw-test":
+        if set(data) != {"mode"} or data.get("mode") not in ("balanced", "thorough"):
+            raise web.HTTPBadRequest()
+        # The probe is explicit and diagnostic-only, never an implicit pause
+        # or settings change. Require an idle, paused or empty queue throughout.
+        def idle():
+            return (not _bot.shutting_down and not _bot.draining
+                    and (bool(_bot.paused) or not _bot.queue)
+                    and job_control.active is None and not is_any_stage_active())
+        return await nsfw_visual.probe_runtime(data["mode"], idle)
     if path == "/api/settings/profile":
         await ops.backup_utils.change_config("settings", settings.apply_profile, data["profile"])
     elif path == "/api/settings":

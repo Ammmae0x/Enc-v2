@@ -17,6 +17,7 @@ LOG = logging.getLogger(__name__)
 _MIB = 1024**2
 _SLOT = asyncio.Lock()
 _WORKER = Path(__file__).with_name("nsfw_visual_worker.py")
+_SITE_ROOTS_ENV = "ENC_NSFW_WORKER_SITE_ROOTS"
 _FAILURE_BACKOFF = 300
 _TRANSIENT_BACKOFF = 15
 # Leave time for the 17-second model worker and the 20-second caller deadline.
@@ -115,11 +116,45 @@ def _stop_group(proc):
         pass
 
 
+def _worker_site_roots():
+    """Preserve installed package directories, never cwd or arbitrary PYTHONPATH."""
+    roots = []
+    seen = set()
+    for entry in sys.path:
+        if not isinstance(entry, str) or not os.path.isabs(entry):
+            continue
+        path = os.path.normpath(entry)
+        if os.path.basename(path) not in ("site-packages", "dist-packages"):
+            continue
+        try:
+            key = os.path.realpath(path)
+            if key in seen or not os.path.isdir(path):
+                continue
+        except (OSError, ValueError):
+            continue
+        seen.add(key)
+        roots.append(path)
+        if len(roots) >= 16:
+            break
+    return roots
+
+
+def _worker_environment():
+    env = dict(os.environ)
+    # -I still excludes cwd, script directory and unconstrained PYTHONPATH;
+    # explicitly carry only the parent's installed-package search directories.
+    env[_SITE_ROOTS_ENV] = json.dumps(_worker_site_roots())
+    return env
+
+
 async def _run_worker(src, stamps, cap, mode="balanced"):
+    args = ("--probe-runtime", str(cap), mode) if src is None else (
+        str(src), json.dumps(stamps), str(cap), mode
+    )
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-I", str(_WORKER), str(src), json.dumps(stamps), str(cap), mode,
+        sys.executable, "-I", str(_WORKER), *args,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        start_new_session=True,
+        start_new_session=True, env=_worker_environment(),
     )
     task = asyncio.create_task(proc.communicate())
     try:
@@ -157,10 +192,19 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
             library = library if library in ("libstdc++.so.6", "libgcc_s.so.1", "libgomp.so.1",
                                               "libonnxruntime_providers_shared.so", "libc.so.6",
                                               "libm.so.6") else None
+            module = details.get("import_module")
+            module = module if module in ("onnxruntime", "numpy", "flatbuffers", "packaging",
+                                          "google.protobuf", "google", "typing_extensions",
+                                          "importlib_metadata", "protobuf") else None
+            import_kind = details.get("import_kind")
+            import_kind = import_kind if import_kind in ("module_missing", "cannot_import_name",
+                                                         "package_import") else None
             LOG.warning("Visual NSFW %s model unavailable: reason=%s stage=%s error=%s "
-                        "fault=%s allocation=%s errno=%s vm_mib=%s peak_rss_mib=%s library=%s",
+                        "fault=%s allocation=%s errno=%s vm_mib=%s peak_rss_mib=%s library=%s "
+                        "import_module=%s import_kind=%s restored_sites=%s",
                         mode, reason, stage, kind, fault, allocation, errno,
-                        _bounded_number(details, "vm_mib"), _bounded_number(details, "peak_rss_mib"), library)
+                        _bounded_number(details, "vm_mib"), _bounded_number(details, "peak_rss_mib"),
+                        library, module, import_kind, _bounded_number(details, "restored_sites"))
             raise ModelUnavailable(reason, allocation_failure=allocation, stage=stage, error_kind=kind)
         if proc.returncode != 0:
             reason = payload.get("failure") if isinstance(payload, dict) else None
@@ -209,7 +253,7 @@ async def _prepare_model_cache(mode, timeout):
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-I", str(_WORKER), "--prepare-only", mode,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        start_new_session=True,
+        start_new_session=True, env=_worker_environment(),
     )
     task = asyncio.create_task(proc.communicate())
     try:
@@ -278,6 +322,91 @@ async def _acquire_media_slot():
     # the acquisition (both run on the same event loop).
     await _MEDIA_SLOT.acquire()
     return True
+
+
+class _ProbeBusy(Exception):
+    pass
+
+
+async def _probe_while_idle(coro, idle, deadline):
+    if not idle():
+        coro.close()
+        raise _ProbeBusy()
+    task = asyncio.create_task(coro)
+    try:
+        async with asyncio.timeout(max(0, deadline - time.monotonic())):
+            while not task.done():
+                await asyncio.wait({task}, timeout=0.25)
+                if not idle():
+                    raise _ProbeBusy()
+            return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def probe_runtime(mode, idle):
+    """Explicit, opt-in model diagnostic using a synthetic frame, not user media.
+
+    It does not enable the feature, change settings or poison scan cooldowns.
+    The caller must provide a live idle predicate. All work shares the existing
+    scan/media gates and is stopped if that predicate changes.
+    """
+    def outcome(status, **details):
+        return {"ok": status == "ready", "status": status, "mode": mode, **details}
+
+    if mode not in ("balanced", "thorough") or sys.platform != "linux":
+        return outcome("runtime_missing")
+    if not idle() or _SLOT.locked():
+        return outcome("busy")
+    try:
+        if not importlib.util.find_spec("onnxruntime"):
+            return outcome("runtime_missing")
+    except (ImportError, ValueError):
+        return outcome("runtime_missing")
+    if not _headroom(384 + 128):
+        return outcome("memory")
+
+    async with _SLOT:
+        if not idle() or not await _acquire_media_slot():
+            return outcome("busy")
+        try:
+            if not idle():
+                return outcome("busy")
+            deadline = time.monotonic() + 25
+            # Cache preparation is a bounded, smaller child and never loads
+            # the inference runtime. Retry a cold cache here, not on a video.
+            ready = await _probe_while_idle(_prepare_model_cache(mode, 15), idle, deadline)
+            if not ready:
+                return outcome("cache_unavailable")
+            if not _headroom(384 + 128):
+                return outcome("memory")
+            cap = 384
+            for _ in range(2):
+                try:
+                    scores = await _probe_while_idle(_run_worker(None, [0], cap, mode), idle, deadline)
+                    if _valid_scores(scores) and len(scores) == 1:
+                        return outcome("ready", cap_mib=cap)
+                    return outcome("incomplete", cap_mib=cap)
+                except ModelUnavailable as exc:
+                    if (cap == 384 and exc.allocation_failure
+                            and exc.reason in ("runtime_setup", "inference")
+                            and deadline - time.monotonic() >= 4
+                            and _retry_headroom(512 + 128)):
+                        cap = 512
+                        continue
+                    return outcome("failed", cap_mib=cap, reason=exc.reason, stage=exc.stage,
+                                   error_kind=exc.error_kind, allocation_failure=exc.allocation_failure)
+            return outcome("incomplete", cap_mib=cap)
+        except _ProbeBusy:
+            return outcome("busy")
+        except TimeoutError:
+            return outcome("timeout")
+        except (OSError, ValueError, RuntimeError):
+            return outcome("failed")
+        finally:
+            _MEDIA_SLOT.release()
 
 
 async def visual_score(src, profile, mode):

@@ -351,3 +351,5 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 .drop-zone{display:flex;gap:10px;flex-wrap:wrap;align-items:center;border:1px dashed var(--border-strong);border-radius:var(--radius);padding:16px;background:var(--surface)}
 .drop-zone>*{max-width:100%}
 .drop-zone.dragging{background:var(--accent-dim);border-color:var(--accent)}
+
+.nsfw-test-controls{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:8px;min-width:0}.nsfw-test-controls .pill{white-space:normal;overflow-wrap:anywhere;max-width:100%}

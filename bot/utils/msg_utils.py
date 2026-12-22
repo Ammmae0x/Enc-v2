@@ -633,6 +633,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
     trusted_final = queue_id is None
     tracked_task = None
     tracked_stage = None
+    failed_claims = set()
 
     def _dl_identity():
         try:
@@ -668,32 +669,24 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
             and _dl_identity() != initial_identity
         )
 
-    def _try_promote_ready(qid) -> bool:
+    async def _try_promote_ready(qid) -> bool:
         nonlocal trusted_final
         if trusted_final and _dl_is_ready():
             return True
-        try:
-            promoted = prefetch_manager.claim_ready(qid, dl)
-        except Exception as exc:
-            LOGS.warning(f"[get_cached] Failed promoting ready prefetch for qid={qid}: {exc}")
-            promoted = None
+        claim_qid = qid if qid is not None else prefetch_manager.find_qid_by_dl(dl)
+        promoted = None
+        if claim_qid is not None and claim_qid not in failed_claims:
+            try:
+                promoted = await prefetch_manager.claim_ready_async(claim_qid, dl)
+            except Exception as exc:
+                failed_claims.add(claim_qid)
+                LOGS.warning(f"[get_cached] Failed promoting ready prefetch for qid={claim_qid}: {exc}")
         if promoted and _dl_is_ready():
             trusted_final = True
             return True
         if _tracked_direct_completion():
             trusted_final = True
             return True
-        if qid is None:
-            matched = prefetch_manager.find_qid_by_dl(dl)
-            if matched is not None:
-                try:
-                    promoted = prefetch_manager.claim_ready(matched, dl)
-                except Exception as exc:
-                    LOGS.warning(f"[get_cached] Failed promoting matched ready prefetch for qid={matched}: {exc}")
-                    promoted = None
-                if promoted and _dl_is_ready():
-                    trusted_final = True
-                    return True
         return False
 
     def _stage_file_stat(stage_p: str | None) -> tuple[int, int]:
@@ -744,7 +737,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
         eff_qid = queue_id if queue_id is not None else prefetch_manager.find_qid_by_dl(dl)
 
         # 1. Fast path: already at final `dl` path or already `.ready` in PrefetchManager
-        if _try_promote_ready(eff_qid):
+        if await _try_promote_ready(eff_qid):
             if e:
                 await _safe_status_edit(e, "`Using cached download…`")
             if op:
@@ -775,7 +768,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
             max_wait_seconds = 3600.0
 
             while not in_flight_task.done():
-                if _try_promote_ready(eff_qid):
+                if await _try_promote_ready(eff_qid):
                     break
 
                 curr_size, curr_mtime_ns = _stage_file_stat(stage_path)
@@ -827,7 +820,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                 except Exception:
                     break
 
-            if _try_promote_ready(eff_qid):
+            if await _try_promote_ready(eff_qid):
                 if e:
                     await _safe_status_edit(e, "`Using cached download…`")
                 if op:
@@ -916,7 +909,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                 except Exception:
                     break
 
-        if _try_promote_ready(eff_qid):
+        if await _try_promote_ready(eff_qid):
             _bot.cached = bool(prefetch_manager.ready)
             return True
 

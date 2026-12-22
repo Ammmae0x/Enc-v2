@@ -40,7 +40,7 @@ const state = {hist:{page:1,q:"clip",sort:"newest",preset:"",codec:"",category:"
 const env = vm.createContext({
  $,el,makeTable,S:state,document,fmtBytes:v=>`bytes:${v ?? "—"}`,fmtNum:v=>`num:${v ?? "—"}`,
  fmtDur:v=>`dur:${v ?? "—"}`,fmtTime:v=>`time:${v ?? "—"}`,
- kpiCard:()=>el("div"),svgDailyChart:()=>el("svg"),analyticsCard:()=>el("div"),
+ kpiCard:(label,value,meta)=>Object.assign(el("div","test-kpi",label),{value,meta}),svgDailyChart:()=>el("svg"),analyticsCard:()=>el("div"),
  secondaryPanelPlaceholder:()=>el("div"),Option: function(label,value){return Object.assign(el("option","",label),{value});},
  btn:(label,fn,cls)=>Object.assign(el("button",cls,label),{click:fn}),
  historyThumb:row=>Object.assign(el("button","history-thumb-button",row.history_id),{click:()=>{watched=row;}}),
@@ -125,3 +125,21 @@ removed.value=""; removed.events.change(); assert.equal(state.hist.preset,"");
 assert.ok(withClass($("view-root"),"history-toolbar").length===1);
 assert.match(css,/\.history-toolbar select\{min-width:0;max-width:100%\}/);
 assert.match(css,/\.history-toolbar select,\.history-toolbar input,\.history-toolbar button\{min-height:44px\}/);
+
+// The aggregate may save bytes while the unweighted average job grows.
+// Missing legacy sizes must not be counted as real zero-byte files.
+const summary={total_jobs:6,total_input_bytes:11110,total_output_bytes:5130,total_saved_bytes:5980,
+ avg_savings_pct:-55,measured_size_jobs:2,measured_input_bytes:1010, measured_output_bytes:130,measured_saved_bytes:880};
+env.renderHistory({page:1,total:6,items:[media],summary});
+const netCard=()=>withClass($("view-root"),"test-kpi").find(n=>n.text==="Net Saved" || n.text==="Net Growth");
+assert.equal(netCard().value,"bytes:880");
+assert.ok(netCard().meta.includes("87.1% reduction"));
+assert.ok(netCard().meta.includes("2/6 jobs with both sizes"));
+assert.ok(!netCard().meta.includes("-55"));
+env.renderHistory({page:1,total:2,items:[media],summary:{...summary,total_jobs:2,measured_size_jobs:2,measured_input_bytes:100,measured_output_bytes:300,measured_saved_bytes:-200}});
+assert.equal(netCard().text,"Net Growth");
+assert.equal(netCard().value,"bytes:200");
+assert.ok(netCard().meta.includes("200.0% growth"));
+env.renderHistory({page:1,total:1,items:[legacy],summary:{...summary,total_jobs:1,measured_size_jobs:0,measured_input_bytes:null,measured_output_bytes:null,measured_saved_bytes:null}});
+assert.equal(netCard().value,"bytes:—");
+assert.ok(netCard().meta.includes("0/1 jobs with both sizes"));

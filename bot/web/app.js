@@ -2179,10 +2179,19 @@
   expBtn.disabled = !totalCount;
   $("view-actions").replaceChildren(expBtn);
   const kpi = el("section", "kpi-grid");
+  const count = sum.total_jobs ?? totalCount;
+  const measured = Number.isInteger(sum.measured_size_jobs) ? sum.measured_size_jobs : null;
+  const net = measured != null ? sum.measured_saved_bytes : sum.total_saved_bytes;
+  const netInput = measured != null ? sum.measured_input_bytes : sum.total_input_bytes;
+  const pct = Number.isFinite(net) && Number.isFinite(netInput) && netInput > 0
+   ? Math.abs(net / netInput * 100) : null;
+  const netDetail = [];
+  if (Number.isFinite(pct)) netDetail.push(net === 0 ? "No net size change" : `${pct.toFixed(1)}% ${net < 0 ? "growth" : "reduction"}`);
+  if (measured != null) netDetail.push(`${measured}/${count} jobs with both sizes`);
   kpi.append(
    kpiCard("Filtered Jobs", String(sum.total_jobs ?? d.total ?? 0), `Remux: ${sum.remux_count || 0} · SW Fallback: ${sum.fallback_count || 0}`),
-   kpiCard("Volume Processed", fmtBytes(sum.total_input_bytes), `Output: ${fmtBytes(sum.total_output_bytes)}`),
-   kpiCard("Net Saved", fmtBytes(sum.total_saved_bytes), sum.avg_savings_pct != null ? `Avg ${sum.avg_savings_pct.toFixed(1)}% reduction` : "—"),
+   kpiCard(measured != null && measured < count ? "Recorded Volume" : "Volume Processed", fmtBytes(sum.total_input_bytes), `Output: ${fmtBytes(sum.total_output_bytes)}`),
+   kpiCard(net < 0 ? "Net Growth" : "Net Saved", fmtBytes(Number.isFinite(net) ? Math.abs(net) : null), netDetail.join(" · ") || "—"),
    kpiCard("Avg SSIM", sum.avg_ssim != null ? Number(sum.avg_ssim).toFixed(4) : "—", "Measured encodes")
   );
   const nodes = [kpi];

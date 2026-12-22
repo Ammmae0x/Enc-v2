@@ -56,3 +56,23 @@ def test_history_summary_and_facets_for_legacy_numeric_values(monkeypatch, histo
     assert empty["summary"]["total_jobs"] == 0
     assert empty["summary"]["avg_savings_pct"] is None
     assert empty["summary"]["avg_ssim"] is None
+
+
+def test_history_measured_savings_excludes_unpaired_sizes(monkeypatch):
+    rows = [
+        {"name": "large", "input_bytes": 1000, "output_bytes": 100, "saved_pct": 90},
+        {"name": "small", "input_bytes": 10, "output_bytes": 30, "saved_pct": -200},
+        {"name": "unknown-output", "input_bytes": 10000, "output_bytes": None},
+        {"name": "unknown-input", "input_bytes": False, "output_bytes": 5000},
+        {"name": "invalid", "input_bytes": -9, "output_bytes": "bad"},
+        {"name": "legacy-zero", "input_bytes": 100, "output_bytes": 0},
+    ]
+    monkeypatch.setattr(ops.history_utils, "dashboard_history_snapshot", lambda: {"records": rows})
+    summary = ops.history_snapshot({}, ("name",))["summary"]
+    assert summary["measured_size_jobs"] == 2
+    assert summary["measured_input_bytes"] == 1010
+    assert summary["measured_output_bytes"] == 130
+    assert summary["measured_saved_bytes"] == 880
+    filtered = ops.history_snapshot({"q": "unknown-output"}, ("name",))["summary"]
+    assert filtered["measured_size_jobs"] == 0
+    assert filtered["measured_saved_bytes"] is None

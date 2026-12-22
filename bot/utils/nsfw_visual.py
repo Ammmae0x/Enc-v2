@@ -86,7 +86,10 @@ def _headroom(required):
         railway = any(k in os.environ for k in (
             "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_SERVICE_ID",
         ))
-        if railway and memory.get("source") not in ("cgroup_v1", "cgroup_v2"):
+        if railway and (
+            memory.get("source") not in ("cgroup_v1", "cgroup_v2")
+            or memory.get("explicit_limit") is False
+        ):
             return False
         return int(memory.get("free_bytes") or 0) >= required * _MIB
     except Exception:

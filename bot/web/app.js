@@ -1939,8 +1939,11 @@
     if (host.firstElementChild?.textContent !== message) host.replaceChildren(el("div", "empty-state", message));
     return;
    }
-   const idleIndex = items.findIndex((x) => !x.active);
-   const key = JSON.stringify([presets, list, idleIndex, items.length]);
+   // The pipeline may protect non-adjacent queue slots. Match the API's
+   // minimum movable destination after the last protected slot, not the
+   // first idle row; a retry-delayed item can otherwise expose invalid moves.
+   const movableStart = items.reduce((start, job, index) => job.active ? index + 1 : start, 0);
+   const key = JSON.stringify([presets, list, movableStart, items.length]);
    applyQueueLayout(oldTable);
    const previousState = oldTable && QUEUE_TABLE_DATA.get(oldTable);
    const updateRowState = (state) => {
@@ -1957,7 +1960,9 @@
    const rows = list.map(({ it, idx }) => {
     // Retain unchanged rows even when another job's metadata changes.
     // Position and move-button bounds are part of a row's rendered state.
-    const rowKey = JSON.stringify([presets, it, idx, idx <= idleIndex, idx >= items.length - 1]);
+    const cannotTopOrUp = idx <= movableStart;
+    const cannotDown = idx + 1 < movableStart || idx >= items.length - 1;
+    const rowKey = JSON.stringify([presets, it, idx, cannotTopOrUp, cannotDown]);
     const retained = previousState?.rows.get(rowKey);
     if (retained) {
      updateRowState(retained);
@@ -2007,8 +2012,8 @@
      bTop.setAttribute("aria-label", `Move ${it.name} to top`);
      bUp.setAttribute("aria-label", `Move ${it.name} up`);
      bDn.setAttribute("aria-label", `Move ${it.name} down`);
-     if (idx <= idleIndex) { bTop.disabled = true; bUp.disabled = true; }
-     if (idx >= items.length - 1) bDn.disabled = true;
+     if (cannotTopOrUp) { bTop.disabled = true; bUp.disabled = true; }
+     if (cannotDown) bDn.disabled = true;
      const bRm = btn("Remove", async () => {
       const revision = rowState.revision;
       if (await confirmDialog({ title: "Remove job?", body: `Remove "${it.name}" from queue?`, confirmText: "Remove", danger: true })) {

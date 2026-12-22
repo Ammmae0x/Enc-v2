@@ -346,4 +346,21 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.match(notice,/unavailable/i);
  assert.equal(vars.S.qDraft.preset,"gone");
 
+ // An earlier retry-delayed job can sit between protected pipeline slots.
+ // Disabled controls must agree with the server's last protected boundary,
+ // including when another job becomes active without changing this row.
+ vars.S.qAddOpen=false;
+ vars.S.qSearch="";
+ const gap=Array.from({length:5},(_,i)=>({id:"gap"+i,name:"Gap "+i,preset:"HEVC",active:i===0||i===2}));
+ vars.draw({...data,items:gap,revision:"protected-gap"});
+ const ctl=(i,label)=>walk(rows()[i]).find(n=>n.textContent===label);
+ assert.equal(ctl(1,"↓").disabled,true,"idle job before a protected slot cannot move into it");
+ assert.equal(ctl(3,"↑").disabled,true,"first idle after the last protected slot cannot move up");
+ assert.equal(ctl(3,"Top").disabled,true);
+ assert.ok(!ctl(4,"↑").disabled,"ordinary pending jobs can still move up");
+ const oldRow=rows()[3];
+ vars.draw({...data,items:gap.map((r,i)=>i===2?{...r,active:false}:r),revision:"protected-released"});
+ assert.notEqual(rows()[3],oldRow,"row buttons update when another job's protection ends");
+ assert.ok(!ctl(3,"↑").disabled,"move becomes available once protection ends");
+
 })().catch(error => { console.error(error); process.exitCode = 1; });

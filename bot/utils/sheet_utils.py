@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -138,6 +139,25 @@ def _load_sheet_font(size: int):
     return ImageFont.load_default()
 
 
+
+class _UnreadableSheetFrame(ValueError):
+    """The contact sheet cannot reuse one of its decoded images."""
+
+
+@contextmanager
+def _open_sheet_frame(path):
+    try:
+        image = Image.open(path)
+    except OSError as exc:
+        raise _UnreadableSheetFrame("Could not open a contact sheet frame.") from exc
+    with image:
+        try:
+            image.load()
+        except OSError as exc:
+            raise _UnreadableSheetFrame("Could not decode a contact sheet frame.") from exc
+        yield image
+
+
 def render_contact_sheet(
     frame_items: list[tuple[float, str]],
     out_path: str,
@@ -160,7 +180,7 @@ def render_contact_sheet(
 
     valid_items = [(ts, p) for ts, p in (frame_items or []) if p and os.path.isfile(p)]
     if not valid_items:
-        raise ValueError("No valid video frames were extracted for the contact sheet.")
+        raise _UnreadableSheetFrame("No valid video frames were extracted for the contact sheet.")
 
     rows = max(2, min(5, int(rows)))
     cols = max(2, min(5, int(cols)))
@@ -237,7 +257,7 @@ def render_contact_sheet(
                 continue
 
             ts, img_path = valid_items[idx]
-            with Image.open(img_path) as im:
+            with _open_sheet_frame(img_path) as im:
                 work_im = ImageOps.exif_transpose(im) if ImageOps else im
                 rgb_im = work_im if work_im.mode == "RGB" else work_im.convert("RGB")
                 fitted = None
@@ -359,6 +379,27 @@ async def generate_contact_sheet(
     frames_dir = os.path.join(work_dir, f"frames_{uuid.uuid4().hex[:8]}")
     own_frames = False
     frame_items: list[tuple[float, str]] = []
+
+    async def render(items):
+        audio_streams = meta.get("audio_streams") or []
+        acodec = (audio_streams[0].get("codec_name") or "").lower() if audio_streams else None
+        return await sync_to_async(
+            render_contact_sheet,
+            items,
+            out_path,
+            rows=opts.rows,
+            cols=opts.cols,
+            filename=display_name or os.path.basename(video_path),
+            duration=duration,
+            width=int(meta.get("width") or 0),
+            height=int(meta.get("height") or 0),
+            vcodec=meta.get("vcodec"),
+            acodec=acodec,
+            bitrate_bps=_parse_positive_float(meta.get("bitrate_bps")),
+            file_size=int(meta.get("size_bytes") or 0),
+            as_png=effective_as_doc,
+        )
+
     try:
         total_slots = opts.rows * opts.cols
         if prefetched_frames:
@@ -367,6 +408,11 @@ async def generate_contact_sheet(
                 return sorted(existing)[:total_slots]
 
             frame_items = await file_io(available_frames)
+            if frame_items:
+                try:
+                    return (await render(frame_items)), meta
+                except _UnreadableSheetFrame:
+                    frame_items = []
         if not frame_items:
             own_frames = True
             await file_io(os.makedirs, frames_dir, exist_ok=True)
@@ -383,25 +429,7 @@ async def generate_contact_sheet(
         if not frame_items:
             raise RuntimeError("Failed to extract frames for contact sheet.")
 
-        audio_streams = meta.get("audio_streams") or []
-        acodec = (audio_streams[0].get("codec_name") or "").lower() if audio_streams else None
-        rendered = await sync_to_async(
-            render_contact_sheet,
-            frame_items,
-            out_path,
-            rows=opts.rows,
-            cols=opts.cols,
-            filename=display_name or os.path.basename(video_path),
-            duration=duration,
-            width=int(meta.get("width") or 0),
-            height=int(meta.get("height") or 0),
-            vcodec=meta.get("vcodec"),
-            acodec=acodec,
-            bitrate_bps=_parse_positive_float(meta.get("bitrate_bps")),
-            file_size=int(meta.get("size_bytes") or 0),
-            as_png=effective_as_doc,
-        )
-        return rendered, meta
+        return (await render(frame_items)), meta
     finally:
         if own_frames:
             if frame_items:

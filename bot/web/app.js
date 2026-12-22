@@ -626,6 +626,12 @@
    if (closed) return;
    if (resumeAt != null) {
     const duration = video.duration;
+    // Some mobile players briefly report zero duration before usable
+    // metadata arrives. Keep the saved seek rather than clamping it to zero.
+    if (Number.isFinite(duration) && duration <= 0) {
+     resumeSeekFailed = true;
+     return;
+    }
     const target = Number.isFinite(duration) ? Math.min(resumeAt, Math.max(0, duration - 0.05)) : resumeAt;
     // Some browsers expose metadata before a seek becomes usable. Keep the
     // target for canplay or another retry instead of losing it at time zero.
@@ -643,7 +649,7 @@
    notice.hidden = true;
    restorePosition();
   };
-  video.oncanplay = () => {
+  video.oncanplay = video.ondurationchange = () => {
    if (resumeSeekFailed) restorePosition();
   };
   video.src = source;

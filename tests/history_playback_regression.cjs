@@ -152,6 +152,21 @@ seekReady=true;neverReady.onloadedmetadata();
 assert.equal(position,63,"preserve deferred seek across another explicit retry");
 dialog.events.close();
 
+// Provisional metadata can transiently report a zero duration. Do not
+// clamp a real playback position to zero before the duration becomes known.
+for (const readyEvent of ["durationchange", "canplay"]) {
+ env.watch(row);
+ const provisional=walk(dialog).find(n=>n.tag==="video");
+ provisional.duration=180; provisional.currentTime=72; provisional.ontimeupdate();
+ provisional.error={code:2}; provisional.onerror();
+ walk(dialog).find(n=>n.textContent==="Try compatible copy").click();
+ provisional.error=null; provisional.duration=0; provisional.onloadedmetadata();
+ assert.equal(provisional.currentTime,0);
+ provisional.duration=140; provisional["on"+readyEvent]?.();
+ assert.equal(provisional.currentTime,72,`restore only after ${readyEvent} exposes a usable duration`);
+ dialog.events.close();
+}
+
 const tile = env.historyThumb(row);
 const img = walk(tile).find(n=>n.tag==="img");
 const fallback = walk(tile).find(n=>n.cls==="history-thumb-fallback");

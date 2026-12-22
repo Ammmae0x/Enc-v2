@@ -524,14 +524,20 @@
   const message = el("p"), actions = el("div", "cell-actions");
   const source = "/api/media/stream/" + row.history_id;
   let compatible = false, closed = false, diagnostic = null, resumeAt = null;
-  let lastPlaybackTime = 0, diagnosed = false;
-  const rememberPosition = () => {
-   if (!closed && resumeAt == null && !video.error && Number.isFinite(video.currentTime)) {
-    lastPlaybackTime = Math.max(0, video.currentTime);
+  let lastPlaybackTime = 0, diagnosed = false, resumeSeekFailed = false;
+  const rememberPosition = (seeked = false) => {
+   if (closed || video.error || !Number.isFinite(video.currentTime)) return;
+   if (resumeAt != null) {
+    // A user who explicitly seeks or starts playback after an unsuccessful
+    // restoration owns the new position. Do not mistake a load reset for it.
+    if (!resumeSeekFailed || (!seeked && video.currentTime <= 0)) return;
+    resumeAt = null;
+    resumeSeekFailed = false;
    }
+   lastPlaybackTime = Math.max(0, video.currentTime);
   };
-  video.ontimeupdate = rememberPosition;
-  video.onseeked = rememberPosition;
+  video.ontimeupdate = () => rememberPosition();
+  video.onseeked = () => rememberPosition(true);
   const preservePosition = () => {
    if (resumeAt != null) return;
    if (Number.isFinite(video.currentTime) && video.currentTime > 0) {
@@ -559,6 +565,7 @@
    // Loading either source resets currentTime. Keep the previous position
    // until metadata actually arrives, even if another retry is needed.
    preservePosition();
+   resumeSeekFailed = false;
    compatible = alternate;
    diagnosed = false;
    alt.hidden = compatible;
@@ -611,19 +618,29 @@
     if (diagnostic === check) diagnostic = null;
    });
   };
+  const restorePosition = () => {
+   if (closed) return;
+   if (resumeAt != null) {
+    const duration = video.duration;
+    const target = Number.isFinite(duration) ? Math.min(resumeAt, Math.max(0, duration - 0.05)) : resumeAt;
+    // Some browsers expose metadata before a seek becomes usable. Keep the
+    // target for canplay or another retry instead of losing it at time zero.
+    try { video.currentTime = target; }
+    catch (_) { resumeSeekFailed = true; return; }
+    resumeAt = null;
+    resumeSeekFailed = false;
+   }
+   if (Number.isFinite(video.currentTime)) lastPlaybackTime = Math.max(0, video.currentTime);
+  };
   video.onloadedmetadata = () => {
    if (closed) return;
    cancelDiagnostic();
    diagnosed = false;
    notice.hidden = true;
-   if (resumeAt != null) {
-    const duration = video.duration;
-    const target = Number.isFinite(duration) ? Math.min(resumeAt, Math.max(0, duration - 0.05)) : resumeAt;
-    // A compatible Telegram copy may be a little shorter or not seekable.
-    try { video.currentTime = target; } catch (_) {}
-    resumeAt = null;
-   }
-   if (Number.isFinite(video.currentTime)) lastPlaybackTime = Math.max(0, video.currentTime);
+   restorePosition();
+  };
+  video.oncanplay = () => {
+   if (resumeSeekFailed) restorePosition();
   };
   video.src = source;
   const tools = el("div", "toolbar");

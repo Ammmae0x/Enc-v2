@@ -1015,3 +1015,56 @@ def test_per_download_telemetry_summary_log(caplog):
         "(100.0 MB in 10.0s, 10.00 MB/s | floodwaits=1, disconnects=1, eff_conc=1, "
         f"eff_interval={gate._dynamic_interval:.3f}s)"
     ) in caplog.text
+
+
+@pytest.mark.parametrize("callback_cancels", [False, True])
+async def test_waiting_foregrounds_do_not_repeatedly_cancel_prefetch_cleanup(callback_cancels):
+    gate = TelegramMediaGate(download_concurrency=1)
+    prefetch_started = asyncio.Event()
+    cleanup_started = asyncio.Event()
+    cleanup_release = asyncio.Event()
+    cleanup_finished = asyncio.Event()
+    foreground_acquired = []
+    callbacks = []
+    bg_task = None
+
+    def cancel_prefetch():
+        callbacks.append(1)
+        if callback_cancels:
+            bg_task.cancel()
+
+    async def prefetch():
+        async with gate.download_slot(is_prefetch=True, cancel_prefetch_cb=cancel_prefetch):
+            prefetch_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cleanup_started.set()
+                await cleanup_release.wait()
+                cleanup_finished.set()
+                raise
+
+    async def foreground(number):
+        async with gate.download_slot():
+            foreground_acquired.append(number)
+
+    bg_task = asyncio.create_task(prefetch())
+    await asyncio.wait_for(prefetch_started.wait(), timeout=1)
+    first = asyncio.create_task(foreground(1))
+    second = None
+    try:
+        await asyncio.wait_for(cleanup_started.wait(), timeout=1)
+        assert bg_task.cancelling() == 1, "callback and gate must not both cancel one lease"
+        second = asyncio.create_task(foreground(2))
+        await asyncio.sleep(0)
+        assert len(callbacks) == 1
+        assert not bg_task.done(), "second foreground must not interrupt cleanup"
+        assert not foreground_acquired, "download slot stays held through cleanup"
+    finally:
+        cleanup_release.set()
+        await asyncio.wait_for(
+            asyncio.gather(bg_task, first, *([second] if second else []), return_exceptions=True),
+            timeout=3,
+        )
+    assert cleanup_finished.is_set()
+    assert foreground_acquired == [1, 2]

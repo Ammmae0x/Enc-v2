@@ -34,12 +34,14 @@ async def test_repeated_cancel_keeps_worker_slot_until_child_reaped(monkeypatch,
         original = proc.communicate
         children.append((proc, original))
 
-        async def delayed_communicate():
+        read = proc.stdout.read
+
+        async def delayed_read(size=-1):
             started.set()
             await release.wait()
-            return await original()
+            return await read(size)
 
-        proc.communicate = delayed_communicate
+        proc.stdout.read = delayed_read
         return proc
 
     def tracked_kill(proc):

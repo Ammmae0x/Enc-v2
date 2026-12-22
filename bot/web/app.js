@@ -1018,11 +1018,13 @@
   telHead.append(el("span", "", "Encode Telemetry"), stateBadge);
   const jobHead = el("div", "live-job-head");
   const presetName = el("div", "live-preset-name", "Active Encode");
+  const presetBadge = el("span", "pill info");
+  presetBadge.hidden = true;
   const codecBadge = el("span", "pill mono");
   codecBadge.hidden = true;
   const categoryBadge = el("span", "pill crit", "🔞 NSFW");
   categoryBadge.hidden = true;
-  jobHead.append(presetName, codecBadge, categoryBadge);
+  jobHead.append(presetName, presetBadge, codecBadge, categoryBadge);
   const pctRow = el("div", "live-pct-row num");
   const pctVal = el("div", "live-pct", "—");
   const videoTs = el("div", "live-ts", "— / —");
@@ -1072,7 +1074,7 @@
    root, layout, idleCard, idleBadge, idleTitle, idleText, idleCompareBtn,
    refreshBtn, intervalSel, compareBtn, toggleBtn,
    frameBadge, stage, img, placeholder, framePos, frameUpdated,
-   stateBadge, presetName, codecBadge, categoryBadge, pctVal, videoTs, pbar, pbarFill,
+   stateBadge, presetName, presetBadge, codecBadge, categoryBadge, pctVal, videoTs, pbar, pbarFill,
    fps: mFps.val, speed: mSpeed.val, bitrate: mBitrate.val, eta: mEta.val,
    elapsedVal, sizeRow, sizeVal,
   };
@@ -1124,6 +1126,8 @@
   e.stateBadge.textContent = LIVE.paused ? "Paused" : "Encoding";
   e.stateBadge.className = "pill " + (LIVE.paused ? "warn" : "ok");
   e.presetName.textContent = job.name || job.preset || "Active Encode";
+  e.presetBadge.textContent = job.preset || "";
+  e.presetBadge.hidden = !(job.name && job.preset);
   if (job.codec) {
    e.codecBadge.textContent = job.codec;
    e.codecBadge.hidden = false;
@@ -1326,7 +1330,9 @@
     }
    }, requeue ? "btn sm" : "btn sm danger"));
   }
-  card.append(head, svgBar(job.progress_pct, !job.is_paused), metrics);
+  card.append(head);
+  if (job.name) card.append(el("div", "stage-file", job.name));
+  card.append(svgBar(job.progress_pct, !job.is_paused), metrics);
   if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));
   card.append(actions);
   return card;
@@ -1558,7 +1564,8 @@
     el("div", "stage-foot", "Waiting for next item"));
    return card;
   }
-  if (isPrefetch && stage.display_name) card.append(el("div", "stage-file", stage.display_name));
+  const stageName = isPrefetch ? stage.display_name : kind === "encode" ? stage.name : null;
+  if (stageName) card.append(el("div", "stage-file", stageName));
   if (stage.preset || stage.codec || stage.category === "nsfw") {
    const badges = el("div", "stage-badges");
    if (stage.preset) badges.append(el("span", "pill info", stage.preset));

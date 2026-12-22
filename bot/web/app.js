@@ -299,11 +299,13 @@
  const S = {
   view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
   es: null, sseLive: false, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
-  qSearch: "", qAddOpen: false, qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, opsSearch: "",
+  qSearch: "", qAddOpen: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, opsSearch: "",
   hist: { page: 1, q: "", preset: "", codec: "", category: "", sort: "newest" },
   setCat: "general", setSearch: "", pending: {},
  };
  try {
+  const qLayout = localStorage.getItem("enc_queue_layout");
+  if (["auto", "cards", "table"].includes(qLayout)) S.qLayout = qLayout;
   const sp = Number(localStorage.getItem("enc_poll_ms"));
   if ([0, 3000, 5000, 15000].includes(sp)) S.pollMs = sp;
   const lp = localStorage.getItem("enc_live_interval_ms");
@@ -1371,6 +1373,12 @@
   if (Math.abs(window.scrollY - top) > 0.5) window.scrollTo({ left: window.scrollX, top, behavior: "instant" });
  }
  const QUEUE_TABLE_DATA = new WeakMap();
+ function applyQueueLayout(scroller) {
+  if (!scroller) return;
+  const cards = S.qLayout === "cards" ||
+   (S.qLayout === "auto" && window.matchMedia?.("(max-width: 680px)").matches);
+  scroller.dataset.queueLayout = cards ? "cards" : "table";
+ }
  function renderQueue(d) {
   const root = $("view-root");
   const previousHost = root.querySelector(":scope > .queue-table-host");
@@ -1453,7 +1461,20 @@
   }
   const bar = el("div", "toolbar"), search = el("input", "grow");
   search.type = "search"; search.dataset.role = "q-search"; search.placeholder = "Filter queue by filename, preset, or category…"; search.value = S.qSearch;
-  bar.append(search, el("span", "pill num", `${items.length} total`));
+  const layout = el("select", "queue-layout");
+  layout.setAttribute("aria-label", "Queue layout");
+  for (const [value, label] of [["auto", "Auto layout"], ["cards", "Cards"], ["table", "Table"]]) {
+   layout.add(new Option(label, value));
+  }
+  layout.value = S.qLayout || "auto";
+  layout.addEventListener("change", () => {
+   S.qLayout = layout.value;
+   try { localStorage.setItem("enc_queue_layout", S.qLayout); } catch (_) {}
+   const table = host.querySelector(".queue-table"), viewport = queueViewport(table);
+   applyQueueLayout(table);
+   restoreQueueViewport(host, viewport);
+  });
+  bar.append(search, layout, el("span", "pill num", `${items.length} total`));
   const draw = () => {
    const q = S.qSearch.trim().toLowerCase();
    const list = items.map((it, idx) => ({ it, idx })).filter(({ it }) =>
@@ -1465,12 +1486,14 @@
     return;
    }
    const key = JSON.stringify([d.revision, presets, list]);
+   applyQueueLayout(oldTable);
    if (oldTable && QUEUE_TABLE_DATA.get(oldTable) === key) return;
    const idleIndex = items.findIndex((x) => !x.active);
    const rows = list.map(({ it, idx }) => {
     const tr = el("tr");
     if (it.id != null) tr.dataset.queueJob = String(it.id);
-    tr.append(el("td", "num", `#${it.position ?? idx + 1}`));
+    tr.setAttribute("role", "row");
+    tr.append(el("td", "num queue-position", `#${it.position ?? idx + 1}`));
     const nm = el("td", "cell-name"); nm.append(el("div", "", it.name));
     const sub = el("div", "cell-sub");
     if (it.size_bytes) sub.append(el("span", "pill num", fmtBytes(it.size_bytes)));
@@ -1482,8 +1505,8 @@
     if (it.target_size_label) sub.append(el("span", "pill warn", `Target ${it.target_size_label}`));
     if (sub.childElementCount) nm.append(sub);
     tr.append(nm);
-    const st = el("td"); st.append(el("span", "pill " + (it.active ? "ok" : ""), it.active ? "Active" : "Queued")); tr.append(st);
-    const pre = el("td");
+    const st = el("td", "queue-status"); st.append(el("span", "pill " + (it.active ? "ok" : ""), it.active ? "Active" : "Queued")); tr.append(st);
+    const pre = el("td", "queue-preset");
     if (it.active) pre.append(el("span", "pill", it.preset || "Default"));
     else {
      const sel = el("select"); sel.setAttribute("aria-label", `Preset for ${it.name}`);
@@ -1494,7 +1517,7 @@
      pre.append(sel);
     }
     tr.append(pre);
-    const act = el("td");
+    const act = el("td", "queue-actions");
     const bx = el("div", "cell-actions");
     bx.append(btn("Inspect", () => openInspectModal(it.id), "btn xs ghost"));
     if (it.active) {
@@ -1504,6 +1527,9 @@
      const bTop = btn("Top", () => mutate("/api/queue/promote", { id: it.id, revision: d.revision }, "Promoted to top"), "btn xs");
      const bUp = btn("↑", () => mutate("/api/queue/move", { id: it.id, direction: "up", revision: d.revision }, "Moved up"), "btn xs");
      const bDn = btn("↓", () => mutate("/api/queue/move", { id: it.id, direction: "down", revision: d.revision }, "Moved down"), "btn xs");
+     bTop.setAttribute("aria-label", `Move ${it.name} to top`);
+     bUp.setAttribute("aria-label", `Move ${it.name} up`);
+     bDn.setAttribute("aria-label", `Move ${it.name} down`);
      if (idx <= idleIndex) { bTop.disabled = true; bUp.disabled = true; }
      if (idx >= items.length - 1) bDn.disabled = true;
      const bRm = btn("Remove", async () => {
@@ -1515,6 +1541,7 @@
     }
     act.append(bx);
     tr.append(act);
+    for (const cell of tr.children) cell.setAttribute("role", "cell");
     return tr;
    });
    if (oldTable) {
@@ -1528,7 +1555,13 @@
     table.classList.add("queue-table");
     table.tabIndex = 0;
     table.setAttribute("role", "region");
-    table.setAttribute("aria-label", "Queue jobs table");
+    table.setAttribute("aria-label", "Queue jobs");
+    table.querySelector("table")?.setAttribute("role", "table");
+    table.querySelector("tbody")?.setAttribute("role", "rowgroup");
+    table.querySelector("thead")?.setAttribute("role", "rowgroup");
+    table.querySelector("thead tr")?.setAttribute("role", "row");
+    for (const header of table.querySelectorAll("th")) header.setAttribute("role", "columnheader");
+    applyQueueLayout(table);
     QUEUE_TABLE_DATA.set(table, key);
     host.replaceChildren(table);
    }
@@ -2189,6 +2222,13 @@
   }
   schedulePoll();
  }
+ window.matchMedia?.("(max-width: 680px)").addEventListener?.("change", () => {
+  if (S.view !== "queue" || S.qLayout !== "auto") return;
+  const host = $("view-root").querySelector(":scope > .queue-table-host");
+  const table = host?.querySelector(".queue-table"), viewport = queueViewport(table);
+  applyQueueLayout(table);
+  if (host) restoreQueueViewport(host, viewport);
+ });
  document.addEventListener("visibilitychange", () => {
   clearTimeout(S.timer); S.timer = null;
   if (document.hidden) { closeSSE(); clearLiveTimer(); abortLiveFetch(); return; }

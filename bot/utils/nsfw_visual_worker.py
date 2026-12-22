@@ -168,23 +168,17 @@ class ModelUnavailable(RuntimeError):
     """Model/runtime setup failed independently of media decoding."""
 
 
-def _scores(model, frames, deadline):
-    # Import only once, after the resource limit and after FFmpeg has exited.
-    try:
-        import numpy as np
-        import onnxruntime as ort
-        from PIL import Image
+class InferenceFailed(RuntimeError):
+    """No valid scores survived a model inference error."""
 
-        ort.disable_telemetry_events()
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = options.inter_op_num_threads = 1
-        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        options.enable_cpu_mem_arena = False
-        options.enable_mem_pattern = False
-        session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
-    except Exception as exc:
-        raise ModelUnavailable("Visual inference runtime unavailable") from exc
+
+def _score_frames(session, frames, deadline):
+    import numpy as np
+    from PIL import Image
+
     scores = []
+    errors = 0
+    consecutive = 0
     for frame in frames:
         if time.monotonic() >= deadline:
             break
@@ -195,12 +189,50 @@ def _scores(model, frames, deadline):
                 pixels = np.asarray(rgb, dtype=np.float32).transpose(2, 0, 1)[None, ...]
         except (OSError, ValueError, SyntaxError):
             continue
-        result = session.run(None, {"image": pixels})[0][0]
-        # Model card class order is NSFL, NSFW, SFW. Keep NSFL separate.
-        if len(result) != 3 or not np.isfinite(result).all() or abs(float(sum(result)) - 1) > 0.02:
-            raise ValueError("Unexpected visual model output")
-        scores.append(float(result[1]))
-    return scores
+        except MemoryError:
+            errors += 1
+            break
+        try:
+            result = session.run(None, {"image": pixels})[0][0]
+            # Model card class order is NSFL, NSFW, SFW. Keep NSFL separate.
+            if len(result) != 3 or not np.isfinite(result).all() or abs(float(sum(result)) - 1) > 0.02:
+                raise ValueError("Unexpected visual model output")
+            score = float(result[1])
+            if not 0 <= score <= 1:
+                raise ValueError("Invalid visual model confidence")
+        except MemoryError:
+            errors += 1
+            break
+        except Exception:
+            # One broken frame must not erase earlier valid detections. Stop
+            # repeated failures promptly instead of retrying the runtime indefinitely.
+            errors += 1
+            consecutive += 1
+            if consecutive >= 2:
+                break
+            continue
+        scores.append(score)
+        consecutive = 0
+    if errors and not scores:
+        raise InferenceFailed("No usable inference result")
+    return scores, errors
+
+
+def _scores(model, frames, deadline):
+    # Import only once, after the resource limit and after FFmpeg has exited.
+    try:
+        import onnxruntime as ort
+
+        ort.disable_telemetry_events()
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = options.inter_op_num_threads = 1
+        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
+        session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
+    except Exception as exc:
+        raise ModelUnavailable("runtime_setup") from exc
+    return _score_frames(session, frames, deadline)
 
 
 def main():
@@ -224,10 +256,11 @@ def main():
         print(json.dumps({"scores": []}))
         return
     except Exception as exc:
-        raise ModelUnavailable("Visual model unavailable") from exc
+        raise ModelUnavailable("model_prepare") from exc
     frames = _extract(source, timestamps, deadline - 2)
-    scores = _scores(model, frames, deadline) if frames else []
-    print(json.dumps({"scores": scores, "peak_rss_mib":
+    scores, errors = _scores(model, frames, deadline) if frames else ([], 0)
+    print(json.dumps({"scores": scores, "decoded": len(frames), "inference_errors": errors,
+                      "peak_rss_mib":
                       round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
                       "decoder_peak_rss_mib": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)}))
 
@@ -235,8 +268,14 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except ModelUnavailable:
+    except ModelUnavailable as exc:
+        reason = str(exc)
+        print(json.dumps({"failure": reason if reason in ("model_prepare", "runtime_setup") else "unknown"}))
         sys.exit(2)
+    except InferenceFailed:
+        print(json.dumps({"failure": "inference"}))
+        sys.exit(1)
     except Exception:
-        # Any error is explicitly unknown, not a safe-content decision.
+        # Never expose a filename, frame, stack trace or arbitrary exception text.
+        print(json.dumps({"failure": "worker"}))
         sys.exit(1)

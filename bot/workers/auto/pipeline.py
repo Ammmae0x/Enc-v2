@@ -1285,6 +1285,7 @@ class UploadPipelineManager:
                                 title=ctx.name,
                                 screenshot_dir=gal_owned_dir,
                                 has_spoiler=ctx.spoiler,
+                                **({"content_category": "nsfw"} if ctx.content_category == "nsfw" else {}),
                             )
                             if gallery_res and ctx.log_channel and ctx.op:
                                 await copy_gallery_to_log(gallery_res, ctx.log_channel, source_chat_id=ctx.target_chat_id)
@@ -1410,7 +1411,10 @@ class UploadPipelineManager:
                             ),
                             timeout=120.0,
                         )
-                        sh_cap = format_sheet_caption(ctx.fname, sheet_opts, smeta)
+                        sh_cap = format_sheet_caption(
+                            ctx.fname, sheet_opts, smeta,
+                            **({"content_category": "nsfw"} if ctx.content_category == "nsfw" else {}),
+                        )
                         sh_msg = await asyncio.wait_for(
                             upload_contact_sheet(
                                 ctx.target_chat_id,

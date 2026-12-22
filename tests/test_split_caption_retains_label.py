@@ -13,7 +13,8 @@ from bot.workers.uploaders import coordinator
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("title", ["Episode A & B", "Episode A & B with extra detail " * 50])
-async def test_split_upload_keeps_one_label_per_caption(tmp_path, monkeypatch, title):
+@pytest.mark.parametrize("category", [None, "nsfw"])
+async def test_split_upload_keeps_one_label_per_caption(tmp_path, monkeypatch, title, category):
     original = tmp_path / "episode.mkv"
     original.write_bytes(b"fixture" * 100)
     parts = [tmp_path / f"part{i}.mkv" for i in (1, 2)]
@@ -38,7 +39,7 @@ async def test_split_upload_keeps_one_label_per_caption(tmp_path, monkeypatch, t
     result = await coordinator._upload_telegram(
         str(original), 1, None, "", "Fallback", None, 1, "",
         caption_template="<b>{title}</b>\n{part_tag}", caption_context={"title": title},
-        caption_parse_mode="html", split_state={},
+        caption_parse_mode="html", split_state={}, content_category=category,
     )
     assert result.success
     assert len(captions) == 2
@@ -46,5 +47,7 @@ async def test_split_upload_keeps_one_label_per_caption(tmp_path, monkeypatch, t
         mark = f"[Part {idx}/2]"
         assert caption.count(mark) == 1
         assert utf16_len(caption) <= 1024
-        assert caption.startswith("<b>Episode A &amp; B")
+        prefix = "🔞 NSFW\n" if category == "nsfw" else ""
+        assert caption.startswith(prefix + "<b>Episode A &amp; B")
+        assert caption.count("🔞 NSFW") == int(category == "nsfw")
         assert "</b>" in caption

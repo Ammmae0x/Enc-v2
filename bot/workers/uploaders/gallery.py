@@ -18,7 +18,7 @@ from bot.utils.bot_utils import sync_to_async
 from bot.utils.os_utils import get_hd_photo_mode, prepare_hd_photo
 from bot.utils.screenshot_utils import cleanup_screenshots
 from bot.utils.tg_gate import tg_gate
-from bot.utils.ui_utils import clamp_telegram_caption
+from bot.utils.ui_utils import clamp_telegram_caption, nsfw_delivery_caption
 
 
 async def upload_screenshot_gallery(
@@ -29,6 +29,7 @@ async def upload_screenshot_gallery(
     max_retries: int = 3,
     screenshot_dir: str | None = None,
     has_spoiler: bool = False,
+    content_category: str | None = None,
 ) -> list | None:
     """
     Upload screenshots with coordinated FloodWait retries and failure isolation.
@@ -55,7 +56,9 @@ async def upload_screenshot_gallery(
     # Construct media group
     photo_mode = get_hd_photo_mode()
     clean_title = (title or "Video Release").replace("`", "")
-    first_caption = clamp_telegram_caption(f"📸 Screenshots — `{clean_title}`", 1024)
+    first_caption = nsfw_delivery_caption(
+        clamp_telegram_caption(f"📸 Screenshots — `{clean_title}`", 1024), content_category
+    )
     media_group = []
     for _, img_path in sorted_items:
         if not img_path:

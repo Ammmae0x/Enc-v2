@@ -772,6 +772,7 @@ async def deliver(ctx: tc.TranscodeJob):
                         title=ctx.name,
                         **({"screenshot_dir": gal_owned_dir} if gal_owned_dir else {}),
                         **({"has_spoiler": True} if ctx._job_spoiler else {}),
+                        **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
                     )
                     if gallery_res and ctx.log_channel and ctx.op:
                         await copy_gallery_to_log(gallery_res, ctx.log_channel, source_chat_id=target_chat)
@@ -898,7 +899,10 @@ async def deliver(ctx: tc.TranscodeJob):
                     ),
                     timeout=120.0,
                 )
-                _sh_cap = format_sheet_caption(fname, _sheet_opts, _smeta)
+                _sh_cap = format_sheet_caption(
+                    fname, _sheet_opts, _smeta,
+                    **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
+                )
                 _sh_msg = await tc.asyncio.wait_for(
                     upload_contact_sheet(
                         tc.extract_chat_id(ctx.msg_t, fallback=ctx.chat_id),

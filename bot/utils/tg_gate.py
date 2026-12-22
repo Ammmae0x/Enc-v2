@@ -1195,20 +1195,28 @@ class TelegramMediaGate:
 
     def _preempt_active_prefetches(self):
         """Cancel in-flight background CACHE_DL prefetches so foreground downloads are never starved."""
-        entries = list(self._active_prefetch_entries)
+        entries = [
+            (task, cancel_cb) for task, cancel_cb in self._active_prefetch_entries
+            if task is not None and not task.done() and not task.cancelling()
+        ]
         if not entries:
             return
         LOGS.info(
             "[TelegramMediaGate] Preempting background CACHE_DL prefetch to prioritize foreground download"
         )
         for task, cancel_cb in entries:
+            # A callback can already cancel its owner, and another foreground
+            # waiter can arrive while that owner is cleaning its staging file.
+            # Do not deliver another CancelledError during the same lease.
+            if task.done() or task.cancelling():
+                continue
             try:
                 if callable(cancel_cb):
                     cancel_cb()
             except Exception:
                 pass
             try:
-                if task is not None and not task.done():
+                if not task.done() and not task.cancelling():
                     task.cancel()
             except Exception:
                 pass

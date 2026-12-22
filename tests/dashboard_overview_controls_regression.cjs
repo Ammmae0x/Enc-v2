@@ -39,3 +39,16 @@ assert.equal(pollSchedules,1);
 actions.replaceChildren(); // navigate away and return
 env.draw(overview);
 assert.notEqual(walk(actions).find(n=>n.tag==="select"),before);
+
+// Distinct mounted media volumes must remain visible on narrow and wide
+// layouts; the workspace disk's free bytes should be explicitly labeled.
+env.draw({...overview,disk:{pct:60,used_bytes:60,limit_bytes:100,free_bytes:40,volumes:[
+ {name:"Downloads / Prefetch",free_bytes:2,limit_bytes:10},
+ {name:"Encode",free_bytes:15,limit_bytes:20}
+]}});
+assert.ok(walk(root).some(n=>n.text==="Disk Space · App"));
+assert.ok(walk(root).some(n=>n.text==="Downloads / Prefetch: 2 free / 10"));
+assert.ok(walk(root).some(n=>n.text==="Encode: 15 free / 20"));
+env.draw({...overview,disk:{pct:5,volumes:[]}});
+assert.ok(walk(root).some(n=>n.text==="Disk Space"));
+assert.ok(!walk(root).some(n=>n.text==="Disk Space · App"));

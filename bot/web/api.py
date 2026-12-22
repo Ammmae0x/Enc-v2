@@ -142,8 +142,45 @@ def _nsfw_scan_summary(encoder, current):
     return result
 
 
+def _dashboard_disk():
+    """Show separate media mounts without exposing paths or counting a volume twice."""
+    def metrics(usage):
+        return {
+            "used_bytes": usage.used,
+            "limit_bytes": usage.total,
+            "free_bytes": usage.free,
+            "pct": round(usage.used * 100.0 / usage.total, 1) if usage.total else 0.0,
+        }
+
+    disk = metrics(shutil.disk_usage("."))
+    disk["volumes"] = []
+    try:
+        root_device = os.stat(".").st_dev
+    except OSError:
+        return disk
+    by_device = {}
+    for path, label in (
+        ("downloads", "Downloads"), ("downloads/.prefetch", "Prefetch"),
+        ("encode", "Encode"), ("temp", "Temp"), ("thumbs", "Thumbs"),
+    ):
+        try:
+            device = os.stat(path).st_dev
+            if device == root_device:
+                continue
+            existing = by_device.get(device)
+            if existing is not None:
+                existing["name"] += " / " + label
+                continue
+            entry = {"name": label, **metrics(shutil.disk_usage(path))}
+        except OSError:
+            continue
+        by_device[device] = entry
+    disk["volumes"] = list(by_device.values())
+    return disk
+
+
 def overview():
-    disk = shutil.disk_usage(".")
+    disk = _dashboard_disk()
     history = dashboard_history_snapshot()
     records = history["records"]
     daily_meta = history.get("daily")
@@ -275,15 +312,9 @@ def overview():
             active["display_name"] = download_name
     if active:
         active["id"] = identity(einfo.queue_id)
-    disk_pct = round(disk.used * 100.0 / disk.total, 1) if disk.total else 0.0
     return {
         "memory": read_container_memory(),
-        "disk": {
-            "used_bytes": disk.used,
-            "limit_bytes": disk.total,
-            "free_bytes": disk.free,
-            "pct": disk_pct,
-        },
+        "disk": disk,
         "paused": bool(_bot.paused),
         "draining": _bot.draining,
         "queue_length": len(_bot.queue),

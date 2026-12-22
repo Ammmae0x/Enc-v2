@@ -1536,6 +1536,7 @@
     el("div", "stage-foot", "Waiting for next item"));
    return card;
   }
+  if (isPrefetch && stage.display_name) card.append(el("div", "stage-file", stage.display_name));
   if (stage.preset || stage.codec || stage.category === "nsfw") {
    const badges = el("div", "stage-badges");
    if (stage.preset) badges.append(el("span", "pill info", stage.preset));

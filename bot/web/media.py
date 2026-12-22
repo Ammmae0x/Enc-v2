@@ -598,7 +598,24 @@ async def _pair_fingerprint(src, out):
     )
 
 
-async def save_midpoint(src, out, duration, images):
+def _source_offset(decisions):
+    if not hasattr(decisions, "get"):
+        return 0.0
+    try:
+        value = decisions.get("source_offset")
+        if value is None:
+            value = (decisions.get("trim") or (0,))[0]
+        actual = float(value)
+        return actual if math.isfinite(actual) and actual > 0 else 0.0
+    except (IndexError, KeyError, TypeError, ValueError, OverflowError):
+        return 0.0
+
+
+def _compare_key(src, out, duration, fp, tag, offset):
+    return (src, out, duration, fp, offset, tag) if offset else (src, out, duration, fp, tag)
+
+
+async def save_midpoint(src, out, duration, images, *, source_offset=0.0):
     """Retain the latest quality report's original frames after temporary files expire."""
     global comparison
     try:
@@ -607,24 +624,23 @@ async def save_midpoint(src, out, duration, images):
         return
     if frames:
         fp = await _pair_fingerprint(src, out)
-        comparison = ((src, out, float(duration or 0), fp, "report"), frames)
+        comparison = (_compare_key(src, out, float(duration or 0), fp, "report", source_offset), frames)
 
 
 def remember_pair(ctx, *, fp=None):
     global last_pair
     paths = (ctx.dl, ctx.out, float(ctx.input_duration or 0))
-    last_pair = (*paths, fp, time.monotonic())
+    offset = _source_offset(getattr(ctx, "decisions", None))
+    last_pair = _compare_key(*paths, fp, time.monotonic(), offset)
     if (
         comparison
-        and len(comparison[0]) == 5
-        and comparison[0][:3] == paths
-        and comparison[0][4] == "report"
+        and comparison[0] == _compare_key(*paths, comparison[0][3], "report", offset)
         and (fp is None or comparison[0][3] == fp)
     ):
         last_pair = comparison[0]
 
 
-async def _comparison_midpoints(src, out, duration):
+async def _comparison_midpoints(src, out, duration, offset=0.0):
     from bot.utils.media_profile import cached_media_profile, inspect_local_media
     from bot.utils.quality_utils import _comparison_window
 
@@ -639,9 +655,9 @@ async def _comparison_midpoints(src, out, duration):
 
     source, output = await asyncio.gather(local_profile(src), local_profile(out))
     try:
-        src_start, out_start, shared = _comparison_window(source, output, duration, 0)
+        src_start, out_start, shared = _comparison_window(source, output, duration, offset)
     except ValueError:
-        return duration / 2, duration / 2
+        return offset + duration / 2, duration / 2
     return src_start + shared / 2, out_start + shared / 2
 
 
@@ -649,15 +665,16 @@ def _current_comparison_pair():
     active = job_control.active
     uploading = upload_pipeline.active_context
     if uploading and uploading.dl_to_clean and uploading.out:
-        return (
-            uploading.dl_to_clean,
-            uploading.out,
-            float(uploading.input_duration or 0),
-            id(uploading),
+        return _compare_key(
+            uploading.dl_to_clean, uploading.out, float(uploading.input_duration or 0),
+            None, id(uploading), _source_offset(getattr(uploading, "lineage", None)),
         ), "upload"
     if active and active.stage == "encode":
         job = active.job
-        return (job.dl, job.out, float(job.input_duration or 0), id(job)), "encode"
+        return _compare_key(
+            job.dl, job.out, float(job.input_duration or 0), None, id(job),
+            _source_offset(getattr(job, "decisions", None)),
+        ), "encode"
     return last_pair, "last"
 
 
@@ -672,13 +689,14 @@ async def compare(request):
         if not pair:
             raise web.HTTPNotFound()
         src, out, duration, tag = pair[0], pair[1], float(pair[2] or 0), pair[-1]
+        offset = pair[-2] if len(pair) == 6 else 0.0
         fp = await _pair_fingerprint(src, out)
         # Stat calls yield to the pipeline. Recheck ownership before returning
         # an already-cached comparison as well as after fresh frame extraction.
         if _current_comparison_pair() != (pair, phase):
             raise web.HTTPConflict()
-        cache_key = (src, out, duration, fp, None if all(fp) else tag)
-        if comparison and comparison[0] == (src, out, duration, fp, "report"):
+        cache_key = _compare_key(src, out, duration, fp, None if all(fp) else tag, offset)
+        if comparison and comparison[0] == _compare_key(src, out, duration, fp, "report", offset):
             return web.json_response(comparison[1], headers=NO_CACHE_HEADERS)
         if live_comparison and live_comparison[0] == cache_key:
             return web.json_response(live_comparison[1], headers=NO_CACHE_HEADERS)
@@ -695,7 +713,10 @@ async def compare(request):
                     preview_duration = min(duration, processed) if duration > 0 else processed
             except (AttributeError, TypeError, ValueError, OverflowError):
                 pass
-        timestamps = await _comparison_midpoints(src, out, preview_duration) if all(fp) else (preview_duration / 2,) * 2
+        timestamps = (
+            await _comparison_midpoints(src, out, preview_duration, offset)
+            if all(fp) else (offset + preview_duration / 2, preview_duration / 2)
+        )
         for label, path, timestamp in zip(("before", "after"), (src, out), timestamps):
             images[label] = _image_url(await frame(path, timestamp))
         after = await _pair_fingerprint(src, out)

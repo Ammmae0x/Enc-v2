@@ -159,6 +159,62 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
             await proc.wait()
 
 
+async def _prepare_model_cache(mode, timeout):
+    """Download or verify a model in a small, independently reaped process."""
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-I", str(_WORKER), "--prepare-only", mode,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    task = asyncio.create_task(proc.communicate())
+    try:
+        async with asyncio.timeout(timeout):
+            while not task.done():
+                await asyncio.wait({task}, timeout=0.25)
+                if not task.done() and not _headroom(128):
+                    LOG.info("Visual NSFW cache warmup stopped: low memory headroom")
+                    return False
+        stdout, _ = task.result()
+        if proc.returncode != 0 or len(stdout) > 4096:
+            return False
+        payload = json.loads(stdout)
+        return isinstance(payload, dict) and payload.get("prepared") is True
+    except (TimeoutError, OSError, ValueError):
+        return False
+    finally:
+        if not task.done() or proc.returncode is None:
+            _stop_group(proc)
+        if not task.done():
+            await task
+        if proc.returncode is None:
+            await proc.wait()
+
+
+async def warm_visual_model(mode):
+    """Use the existing startup grace period to avoid consuming scan time later."""
+    if mode not in ("balanced", "thorough") or sys.platform != "linux" or _SLOT.locked():
+        return
+    try:
+        if not importlib.util.find_spec("onnxruntime") or not _headroom(256):
+            return
+        # The existing startup queue grace period is 30 seconds. This optional
+        # cache-only task has a shorter total limit and never performs inference.
+        deadline = time.monotonic() + 25
+        async with _SLOT:
+            for chosen in (("thorough", "balanced") if mode == "thorough" else ("balanced",)):
+                remaining = deadline - time.monotonic()
+                if remaining < 5 or not _headroom(256):
+                    break
+                try:
+                    prepared = await _prepare_model_cache(chosen, remaining)
+                except OSError:
+                    prepared = False
+                LOG.info("Visual NSFW %s cache warmup: %s", chosen,
+                         "ready" if prepared else "not ready; scan will retry normally")
+    except (OSError, ImportError, RuntimeError, ValueError):
+        LOG.info("Visual NSFW cache warmup unavailable; scan will retry normally")
+
+
 async def _acquire_media_slot():
     """Wait briefly for a queued screenshot/probe without overlapping decoding."""
     deadline = time.monotonic() + _MEDIA_SLOT_WAIT

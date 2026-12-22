@@ -208,7 +208,9 @@ async def telegram(request, *, session=None):
     records = history.get("records") if isinstance(history, dict) else None
     if not isinstance(records, (list, tuple)):
         raise web.HTTPNotFound()
-    row = next((r for r in records if history_id(r) == key), None)
+    # History appends chronologically and the dashboard defaults to newest first.
+    # Reverse lookup avoids hashing the entire ledger for each recent thumb/range.
+    row = next((r for r in reversed(records) if history_id(r) == key), None)
     if not row:
         raise web.HTTPNotFound()
     chat, message_id = _history_locator(row)

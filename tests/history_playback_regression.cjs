@@ -34,6 +34,9 @@ const download = walk(dialog).find(n=>n.tag==="a"&&n.href?.includes("download=1"
 assert.equal(video.src,"/api/media/stream/test-key");
 assert.equal(video.playsInline,true);
 assert.ok(download,"exact original download stays available");
+const toolbar = walk(dialog).find(n=>n.cls==="toolbar");
+assert.ok(walk(toolbar).some(n=>n.textContent==="Retry original"),"a stalled player with no error still needs a visible retry");
+assert.ok(walk(toolbar).some(n=>n.textContent==="Try compatible copy"),"alternate playback must be reachable before an error");
 video.error={code:4};video.onerror();
 assert.equal(notice.hidden,false);
 assert.ok(button("Try compatible copy"),"unsupported source should offer an alternate playback route");
@@ -56,12 +59,16 @@ assert.ok(!walk(notice).some(n=>/original.*unavailable/i.test(n.textContent)),"s
 checks[1].resolve({status:404,ok:false});
 await new Promise(resolve=>setImmediate(resolve));
 assert.ok(walk(notice).some(n=>/no compatible copy/i.test(n.textContent)));
+video.onerror();
+assert.equal(checks.length,2,"duplicate errors after a completed diagnostic must not start another HEAD");
+assert.ok(walk(notice).some(n=>/no compatible copy/i.test(n.textContent)),"do not replace a specific result with a generic error");
 button("Retry original").click();
 assert.equal(video.src,"/api/media/stream/test-key");
 video.error={code:2}; video.onerror();
 checks[2].resolve({status:502,ok:false});
 await new Promise(resolve=>setImmediate(resolve));
 assert.ok(walk(notice).some(n=>/telegram.*unavailable/i.test(n.textContent)));
+button("Retry original").click();
 video.error={code:4}; video.onerror();
 dialog.events.close();
 assert.equal(checks[3].options.signal.aborted,true);
@@ -75,6 +82,9 @@ const retryVideo=walk(dialog).find(n=>n.tag==="video");
 const retryButton=label=>walk(dialog).find(n=>n.tag==="button"&&n.textContent===label);
 retryVideo.duration=180;
 retryVideo.currentTime=95;
+retryVideo.ontimeupdate?.();
+// Some browser media failures reset currentTime before reporting the error.
+retryVideo.currentTime=0;
 retryVideo.error={code:2};retryVideo.onerror();
 retryButton("Try compatible copy").click();
 assert.equal(retryVideo.currentTime,0,"loading a different source resets media position");
@@ -87,6 +97,16 @@ retryVideo.error={code:2};retryVideo.onerror();
 retryButton("Try compatible copy").click();
 retryVideo.duration=80;retryVideo.onloadedmetadata();
 assert.ok(retryVideo.currentTime>79 && retryVideo.currentTime<80,"clamp to the shorter alternate duration");
+dialog.events.close();
+
+env.watch(row);
+const startVideo=walk(dialog).find(n=>n.tag==="video");
+startVideo.duration=180;
+startVideo.currentTime=95; startVideo.ontimeupdate?.();
+startVideo.currentTime=0; startVideo.onseeked?.();
+walk(dialog).find(n=>n.textContent==="Retry original").click();
+startVideo.duration=180; startVideo.onloadedmetadata();
+assert.equal(startVideo.currentTime,0,"intentional seek to the beginning must not restore an old position");
 dialog.events.close();
 
 const tile = env.historyThumb(row);

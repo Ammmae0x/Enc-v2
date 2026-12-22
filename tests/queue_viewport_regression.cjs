@@ -372,6 +372,39 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.ok(ctl(5,"Remove"),"queued item must stay editable");
  vars.draw({...data,items:staged.map((r,i)=>i===1?{...r,stage:"encode"}:r),revision:"stages"});
  assert.equal(labels()[1],"Encoding","worker stage changes update even without queue mutation");
+ const stageFilter=walk($("view-root")).find(n=>n["aria-label"]==="Filter queue by stage");
+ assert.ok(stageFilter,"provide a dedicated accessible stage filter");
+ stageFilter.value="encode";
+ stageFilter.events.change();
+ assert.deepEqual(rows().map(r=>r.dataset.queueJob),["stage1","stage2"]);
+ assert.ok(walk($("view-root")).some(n=>n.textContent==="2 of 7 jobs"));
+ // Stage filters and name filters intersect, without changing actual queue positions.
+ const nameFilter=$("view-root").querySelector('[data-role="q-search"]');
+ assert.equal(nameFilter["aria-label"],"Filter queue by filename, preset, or category");
+ nameFilter.value="Stage 2";nameFilter.events.input();
+ assert.equal(rows().length,1);
+ assert.equal(rows()[0].dataset.queueJob,"stage2");
+ assert.equal(rows()[0].querySelector(".queue-position").textContent,"#3");
+ vars.draw({...data,items:staged,revision:"live-update"});
+ assert.equal(stageFilter.value,"encode","the filter survives a live refresh");
+ assert.equal($("view-root").querySelector('[data-role="q-search"]'),nameFilter);
+ assert.equal(rows()[0].dataset.queueJob,"stage2");
+ nameFilter.value="";nameFilter.events.input();
+ stageFilter.value="protected";stageFilter.events.change();
+ assert.deepEqual(rows().map(r=>r.dataset.queueJob),["stage0","stage1","stage2","stage3","stage4","stage6"]);
+ stageFilter.value="queued";stageFilter.events.change();
+ assert.deepEqual(rows().map(r=>r.dataset.queueJob),["stage5"]);
+ assert.ok(ctl(0,"Remove"),"the filter cannot change action eligibility");
+ let clearScope;
+ vars.confirmDialog=async options=>{clearScope=options.body;return false;};
+ const clearAll=walk($("view-actions")).find(n=>n.textContent==="Clear Idle (1)");
+ assert.ok(clearAll,"clear-idle count remains queue-wide");
+ await clearAll.click();
+ assert.match(clearScope,/entire queue, regardless of filters/);
+
+ stageFilter.value="all";stageFilter.events.change();
+ assert.equal(rows().length,7);
+
 
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

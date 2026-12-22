@@ -343,7 +343,7 @@ async def test_fs03_dumpdl_failed_upload_skips_sticker_and_forces_terminal_edit(
 
 
 @pytest.mark.asyncio
-async def test_fs04_resumed_upload_original_checkpoint_preserves_dl_and_syncs_filename(tmp_path):
+async def test_fs04_resumed_upload_original_checkpoint_preserves_dl_and_syncs_filename(tmp_path, healthy_pipeline_disk):
     dl_dir = tmp_path / "downloads"
     dl_dir.mkdir(parents=True)
     dl_path = dl_dir / "Source.Anime.01.mkv"

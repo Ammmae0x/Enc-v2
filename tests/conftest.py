@@ -300,3 +300,11 @@ async def aiohttp_server():
             await runner.cleanup()
         except Exception:
             pass
+
+
+
+@pytest.fixture
+def healthy_pipeline_disk(monkeypatch):
+    """Opt-in healthy storage for mocked media pipelines not testing disk admission."""
+    monkeypatch.setattr("bot.workers.auto.transcode.get_disk_guard_status",
+                        lambda *args, **kwargs: {"ok": True, "free_gb": 50.0})

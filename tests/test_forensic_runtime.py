@@ -139,6 +139,9 @@ async def test_probe_url_bounded_range_writes(monkeypatch, tmp_path):
     from bot.utils import media_profile, public_http
 
     monkeypatch.chdir(tmp_path)
+    # The range-boundary test writes only eight mock bytes. Simulate a
+    # healthy disk; the actual free-space guard is tested separately below.
+    monkeypatch.setattr("shutil.disk_usage", lambda _: NS(free=50 << 30))
 
     async def chunks(size):
         yield b"data"
@@ -161,6 +164,20 @@ async def test_probe_url_bounded_range_writes(monkeypatch, tmp_path):
         media_profile, "build_media_inspection", AsyncMock(return_value={})
     )
     await intake.probe_url({"url": "https://8.8.8.8/a.mp4"})
+
+
+async def test_probe_url_low_disk_rejects_before_request(monkeypatch):
+    from bot.utils import public_http
+
+    monkeypatch.setattr(conf, "DISK_MIN_FREE_GB", 2)
+    monkeypatch.setattr("shutil.disk_usage", lambda _: NS(free=1 << 30))
+    monkeypatch.setattr(intake, "resolve_and_validate_public_http_url",
+                        AsyncMock(return_value="https://example.invalid/fixture.mp4"))
+    request = AsyncMock()
+    monkeypatch.setattr(public_http, "request", request)
+    with pytest.raises(ops.APIError, match="Insufficient free space"):
+        await intake.probe_url({"url": "https://example.invalid/fixture.mp4"})
+    request.assert_not_called()
 
 
 async def test_restore_and_rss_ssrf_validation(monkeypatch):

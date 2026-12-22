@@ -246,6 +246,14 @@ def daily_series(
     now = datetime.now(tz)
     today = now.date()
     end = now.timestamp()
+    if days <= 0:
+        return []
+    oldest_day = today - timedelta(days=days - 1)
+    # Every Python timezone offset is strictly less than 24 hours. A record
+    # earlier than this conservative UTC floor cannot be on any displayed
+    # local day, including during a DST transition or a skipped local date.
+    # Avoid doing a timezone conversion for every old retained history row.
+    utc_floor = datetime.combine(oldest_day, datetime.min.time(), tzinfo=UTC).timestamp() - 86400
     buckets: dict[str, dict[str, Any]] = {}
     for offset in range(days - 1, -1, -1):
         d_str = (today - timedelta(days=offset)).isoformat()
@@ -262,7 +270,7 @@ def daily_series(
         if not isinstance(rec, dict):
             continue
         ts = _finite_float(rec.get("timestamp"))
-        if not ts or ts <= 0 or ts > end:
+        if not ts or ts <= 0 or ts > end or ts < utc_floor:
             continue
         try:
             d_str = datetime.fromtimestamp(ts, tz=tz).date().isoformat()

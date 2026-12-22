@@ -396,12 +396,19 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
     # One normalization pass for the filtered summary. Keep the original
     # numeric semantics and list order for statistics.mean, including legacy rows.
     total_in = total_out = remux_count = fallback_count = 0
+    measured_in = measured_out = measured_jobs = 0
     pct_vals, ssim_vals = [], []
     for row in matches:
         in_b = _nonneg_int(row.get("input_bytes"))
         out_b = _nonneg_int(row.get("output_bytes"))
         total_in += in_b
         total_out += out_b
+        # A completed video should have positive input and output sizes. Legacy
+        # missing/zero fields cannot establish a real storage saving or growth.
+        if in_b > 0 and out_b > 0:
+            measured_jobs += 1
+            measured_in += in_b
+            measured_out += out_b
         if (pct := _finite_float(row.get("saved_pct"))) is not None:
             pct_vals.append(pct)
         elif in_b > 0:
@@ -419,6 +426,10 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
         "total_input_bytes": total_in,
         "total_output_bytes": total_out,
         "total_saved_bytes": total_saved,
+        "measured_size_jobs": measured_jobs,
+        "measured_input_bytes": measured_in if measured_jobs else None,
+        "measured_output_bytes": measured_out if measured_jobs else None,
+        "measured_saved_bytes": measured_in - measured_out if measured_jobs else None,
         "avg_savings_pct": round(mean(pct_vals), 1) if pct_vals else None,
         "avg_ssim": round(mean(ssim_vals), 4) if ssim_vals else None,
         "remux_count": remux_count,

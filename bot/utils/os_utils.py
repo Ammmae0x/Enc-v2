@@ -1294,9 +1294,17 @@ def prepare_hd_photo(src_path: str, dst_path: str | None = None, mode: str = "hd
 
 
 async def _cached_thumbnail_window(file, duration):
-    from bot.utils.media_profile import cached_media_profile, visual_track_seek_window
+    from bot.utils.media_profile import cached_media_profile, probe_media_profile, visual_track_seek_window
 
     profile = await cached_media_profile(str(file))
+    if profile is None and await file_io(os.path.isfile, str(file)):
+        # A caller may supply a duration from Telegram before the local file
+        # has ever been probed. That hint says nothing about where its video
+        # track starts. Pay for one bounded metadata probe and reuse its cache.
+        try:
+            profile = await probe_media_profile(str(file), timeout=8.0)
+        except (OSError, ValueError, RuntimeError, TimeoutError):
+            pass
     if profile:
         start, length = visual_track_seek_window(profile)
         # The caller duration is a possibly rounded metadata hint. A known

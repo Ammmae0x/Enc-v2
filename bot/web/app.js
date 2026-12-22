@@ -440,17 +440,40 @@
   link.href = "/api/media/stream/" + id + "?download=1";
   return link;
  }
- function historyThumb(row) {
+ function historyThumb(row, actions = null) {
   const tile = el("button", "history-thumb-button");
   tile.type = "button";
   tile.setAttribute("aria-label", `Watch ${row.name || "encoded video"}`);
   const cover = el("img", "history-thumb");
   const fallback = el("span", "history-thumb-fallback", "Preview unavailable");
+  const source = "/api/media/thumb/" + row.history_id;
+  const retry = actions ? el("button", "btn xs", "Retry preview") : null;
+  let attempt = 0;
+  if (retry) {
+   retry.type = "button"; retry.hidden = true;
+   retry.setAttribute("aria-label", `Retry preview for ${row.name || "encoded video"}`);
+   retry.addEventListener("click", () => {
+    if (retry.hidden || retry.disabled) return;
+    retry.disabled = true;
+    fallback.textContent = "Retrying preview…";
+    // Explicit user retry only: no automatic burst of new Telegram requests.
+    cover.loading = "eager";
+    cover.src = `${source}?retry=${Date.now()}-${++attempt}`;
+   });
+   actions.append(retry);
+  }
   fallback.hidden = true;
   cover.loading = "lazy"; cover.alt = "";
-  cover.onerror = () => { cover.hidden = true; fallback.hidden = false; };
-  cover.onload = () => { cover.hidden = false; fallback.hidden = true; };
-  cover.src = "/api/media/thumb/" + row.history_id;
+  cover.onerror = () => {
+   cover.hidden = true; fallback.hidden = false;
+   fallback.textContent = "Preview unavailable";
+   if (retry) { retry.hidden = false; retry.disabled = false; }
+  };
+  cover.onload = () => {
+   cover.hidden = false; fallback.hidden = true;
+   if (retry) { retry.hidden = true; retry.disabled = false; }
+  };
+  cover.src = source;
   tile.append(cover, fallback);
   tile.addEventListener("click", () => watch(row));
   return tile;
@@ -2162,8 +2185,8 @@
    const tr = el("tr"), nm = el("td", "cell-name history-job" + (r.history_id ? " has-media" : "")), tags = el("div", "cell-sub history-actions");
    nm.append(el("div", "history-name", r.name || "—"));
    if (r.history_id) {
-    nm.prepend(historyThumb(r));
     tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
+    nm.prepend(historyThumb(r, tags));
    }
    if (r.category) tags.append(r.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", r.category));
    if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));

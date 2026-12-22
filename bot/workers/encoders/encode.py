@@ -206,6 +206,7 @@ class Encoder:
         self._stderr_parser = StderrProgressParser()
         self._progress_state = FFmpegProgressState()
         self.dashboard_output_codec: str | None = None
+        self.content_category: str | None = None
         self._stdout_chunks_count = 0
         self._stderr_chunks_count = 0
         self._stderr_progress_count = 0
@@ -1020,6 +1021,8 @@ class Encoder:
 
         # Build modern HTML progress card
         prog_lines = []
+        if self.content_category == "nsfw":
+            prog_lines.append("<b>🔞 Category:</b> <code>NSFW</code>")
         if bar_str:
             prog_lines.append(f"<pre><code>{html_escape(bar_str)} {html_escape(pct_str)}</code></pre>")
         else:
@@ -1109,6 +1112,8 @@ class Encoder:
             f"Speed: {speed} | FPS: {fps}\n"
             f"Frame: {frame} | Bitrate: {bitrate}"
         )
+        if self.content_category == "nsfw":
+            summary = "🔞 NSFW\n" + summary
         return summary
 
     async def _progress_updater(self):

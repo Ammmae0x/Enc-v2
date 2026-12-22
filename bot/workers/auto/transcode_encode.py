@@ -1019,6 +1019,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         op=ctx.op,
                         input_duration=ctx.input_duration,
                         stime=tc.time.time(),
+                        **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
                     )
                     if getattr(tc._bot, "shutting_down", False):
                         return "shutdown"
@@ -1169,6 +1170,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                 op=ctx.op,
                 input_duration=ctx.input_duration,
                 stime=ctx._set,
+                **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
             )
             from bot.utils.target_size import _extract_numeric_crf
 
@@ -1318,6 +1320,7 @@ async def encode_media(ctx: tc.TranscodeJob):
                         cmd=args, dl=ctx.dl, out=candidate, enc_id=ctx._id, sender=ctx.sender,
                         sender_id=ctx.sender_id, msg_t=ctx.msg_t, op=ctx.op,
                         input_duration=ctx.input_duration, stime=tc.time.time(),
+                        **({"content_category": "nsfw"} if ctx.decisions.get("category") == "nsfw" else {}),
                     )
                     if tc._bot.shutting_down:
                         raise tc.asyncio.CancelledError
@@ -1436,6 +1439,7 @@ async def encode_media(ctx: tc.TranscodeJob):
             operation="Muxing",
             client=tc.pyro,
         )
+        ctx.encode.content_category = (ctx.decisions or {}).get("category")
         await ctx.encode.start(cmd)
         try:
             await ctx.encode.callback(ctx.o_out, ctx._out, ctx.msg_t, ctx.sender_id, stime=smt, text="Muxing…")

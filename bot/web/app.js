@@ -975,7 +975,9 @@
   const presetName = el("div", "live-preset-name", "Active Encode");
   const codecBadge = el("span", "pill mono");
   codecBadge.hidden = true;
-  jobHead.append(presetName, codecBadge);
+  const categoryBadge = el("span", "pill crit", "🔞 NSFW");
+  categoryBadge.hidden = true;
+  jobHead.append(presetName, codecBadge, categoryBadge);
   const pctRow = el("div", "live-pct-row num");
   const pctVal = el("div", "live-pct", "—");
   const videoTs = el("div", "live-ts", "— / —");
@@ -1022,10 +1024,10 @@
   $("view-root").replaceChildren(root);
 
   LIVE.els = {
-   root, layout, idleCard, idleCompareBtn,
+   root, layout, idleCard, idleBadge, idleTitle, idleText, idleCompareBtn,
    refreshBtn, intervalSel, compareBtn, toggleBtn,
    frameBadge, img, placeholder, framePos, frameUpdated,
-   stateBadge, presetName, codecBadge, pctVal, videoTs, pbar, pbarFill,
+   stateBadge, presetName, codecBadge, categoryBadge, pctVal, videoTs, pbar, pbarFill,
    fps: mFps.val, speed: mSpeed.val, bitrate: mBitrate.val, eta: mEta.val,
    elapsedVal, sizeRow, sizeVal,
   };
@@ -1052,6 +1054,7 @@
    LIVE.jobId = null;
    e.layout.hidden = true;
    e.idleCard.hidden = false;
+   updatePreflightIdle(e, ov.preflight, ov.active_category);
    e.idleCompareBtn.hidden = !LIVE.hasSavedComparison;
    e.refreshBtn.disabled = true;
    e.compareBtn.hidden = true;
@@ -1080,6 +1083,7 @@
    e.codecBadge.hidden = true;
   }
 
+  e.categoryBadge.hidden = job.category !== "nsfw";
   const pctNum = job.progress_pct != null && Number.isFinite(Number(job.progress_pct))
    ? Math.max(0, Math.min(100, Number(job.progress_pct)))
    : null;
@@ -1243,6 +1247,7 @@
   const head = el("div", "card-label");
   head.append(el("span", "", "Active Job · " + titleCase(job.stage)), el("span", job.is_paused ? "pill warn" : "pill ok", job.is_paused ? "Paused" : fmtNum(job.progress_pct, "%", 1)));
   const metrics = el("div", "cell-sub");
+  if (job.category === "nsfw") metrics.append(el("span", "pill crit", "🔞 NSFW"));
   for (const metric of [job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && "ETA " + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
    if (metric) metrics.append(el("span", "pill num", metric));
   }
@@ -1428,6 +1433,7 @@
   const eJ = el("button", "pill pill-btn " + (d.error_ring_count ? "crit" : "ok"), `Error Ring: ${d.error_ring_count || 0}`);
   eJ.type = "button"; eJ.addEventListener("click", () => go("ops"));
   strip.append(qJ, eJ, el("span", "pill num spacer", `Uptime ${fmtDur(d.uptime_seconds)}`));
+  if (d.active_category === "nsfw" && !d.active_job?.category) strip.append(el("span", "pill crit", "🔞 NSFW · Active job"));
   const stHead = el("div", "section-head"); stHead.append(el("h2", "", "Active Pipeline"));
   const stages = el("section", "stage-grid");
   for (const [k, n, label] of [["download", "01", "Download"], ["encode", "02", "Encode"], ["upload", "03", "Upload"]]) {
@@ -1435,7 +1441,31 @@
   }
   const chHead = el("div", "section-head"); chHead.append(el("h2", "", "14-Day Compression Savings (GB)"));
   const chCard = el("section", "card"); chCard.append(svgDailyChart(d.daily));
-  $("view-root").replaceChildren(...(d.active_job ? [liveCard(d.active_job)] : []), kpi, strip, stHead, stages, chHead, chCard);
+  const preflight = renderPreflightStatus(d.preflight);
+  $("view-root").replaceChildren(...(d.active_job ? [liveCard(d.active_job)] : []), kpi, strip, stHead, ...(preflight ? [preflight] : []), stages, chHead, chCard);
+ }
+ function updatePreflightIdle(els, scan, category) {
+  const running = scan?.kind === "nsfw_visual";
+  els.idleBadge.textContent = running ? "Preflight" : "Idle";
+  els.idleBadge.className = running ? "pill info" : "pill";
+  els.idleTitle.textContent = running ? "Visual NSFW scan in progress" : "No active encode running";
+  const count = Number.isInteger(scan?.samples) && scan.samples > 0 ? ` up to ${scan.samples} frames` : " sampled frames";
+  els.idleText.textContent = running
+   ? `Checking${count} before encoding. Live frames appear when the encode starts.`
+   : "Live frames appear automatically when an encode job starts. Downloads and uploads are tracked on Overview.";
+  if (category === "nsfw" && !running) {
+   els.idleBadge.textContent = "🔞 NSFW";
+   els.idleBadge.className = "pill crit";
+  }
+ }
+ function renderPreflightStatus(scan) {
+  if (scan?.kind !== "nsfw_visual") return null;
+  const card = el("section", "health-strip");
+  card.setAttribute("role", "status");
+  const label = scan.mode === "thorough" ? "Thorough" : "Balanced";
+  const limit = Number.isInteger(scan.samples) && scan.samples > 0 ? ` · up to ${scan.samples} frames` : "";
+  card.append(el("span", "pill info", "NSFW visual scan"), el("span", "kpi-meta", `Before encoding · ${label}${limit}`));
+  return card;
  }
  function renderTodayOutput(today = {}) {
   const card = el("article", "card"), head = el("div", "card-label");
@@ -1467,10 +1497,11 @@
     el("div", "stage-foot", "Waiting for next item"));
    return card;
   }
-  if (stage.preset || stage.codec) {
+  if (stage.preset || stage.codec || stage.category === "nsfw") {
    const badges = el("div", "stage-badges");
    if (stage.preset) badges.append(el("span", "pill info", stage.preset));
    if (stage.codec) badges.append(el("span", "pill mono", stage.codec));
+   if (stage.category === "nsfw") badges.append(el("span", "pill crit", "🔞 NSFW"));
    card.append(badges);
   }
   if (isDownload || isUpload) {
@@ -1725,7 +1756,7 @@
     const sub = el("div", "cell-sub");
     if (it.size_bytes) sub.append(el("span", "pill num", fmtBytes(it.size_bytes)));
     if (it.media_seconds) sub.append(el("span", "pill num", fmtDur(it.media_seconds)));
-    if (it.category) sub.append(el("span", "pill info", it.category));
+    if (it.category) sub.append(it.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", it.category));
     if (it.codec) sub.append(el("span", "pill mono", it.codec));
     if (it.height) sub.append(el("span", "pill num", `${it.height}p`));
     if (Array.isArray(it.ladder) && it.ladder.length) sub.append(el("span", "pill info", `Ladder ${it.ladder.map((h) => `${h}p`).join("/")}`));
@@ -2099,7 +2130,7 @@
     nm.prepend(historyThumb(r));
     tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
    }
-   if (r.category) tags.append(el("span", "pill info", r.category));
+   if (r.category) tags.append(r.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", r.category));
    if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));
    if (r.fallback) tags.append(el("span", "pill warn", "SW Fallback"));
    if (r.quality_retry) tags.append(el("span", "pill info", "Quality Retry"));

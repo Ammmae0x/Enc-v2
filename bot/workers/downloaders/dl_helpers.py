@@ -395,7 +395,8 @@ async def _wait_prefetch_memory(current):
         if not limit or not get_all_active_encoders():
             return True
         try:
-            if read_container_memory()["pct"] < limit:
+            memory = read_container_memory()
+            if memory.get("pressure_pct", memory["pct"]) < limit:
                 return True
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             return True

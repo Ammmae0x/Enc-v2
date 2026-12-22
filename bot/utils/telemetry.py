@@ -154,6 +154,9 @@ def read_container_memory(
         # when a larger ancestor is the current free-memory bottleneck.
         row = dict(min(finite_v2, key=lambda row: row["free_bytes"]))
         row["effective_limit_bytes"] = min(item["limit_bytes"] for item in finite_v2)
+        # Percentage-based admission guards also need the most saturated
+        # ancestor, which may not be the absolute free-memory bottleneck.
+        row["pressure_pct"] = max(item["pct"] for item in finite_v2)
         return row
     if unlimited_v2 is not None:
         return unlimited_v2

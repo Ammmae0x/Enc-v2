@@ -328,11 +328,11 @@ async def min_ssim_guard(
 
     max_ram = float(s.get("prefetch_max_ram_pct", 80) or 0)
     if max_ram > 0:
-        cur_ram = (
-            float(ram_pct)
-            if ram_pct is not None
-            else float(read_container_memory().get("pct") or 0.0)
-        )
+        if ram_pct is not None:
+            cur_ram = float(ram_pct)
+        else:
+            memory = read_container_memory()
+            cur_ram = float(memory.get("pressure_pct", memory.get("pct")) or 0.0)
         if cur_ram >= max_ram:
             LOG.warning(
                 "[quality_guard] Skipping retry due to high container RAM (%.1f%% >= %.1f%%)",

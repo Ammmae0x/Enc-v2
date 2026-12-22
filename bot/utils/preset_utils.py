@@ -200,39 +200,43 @@ def _write_raw_store(
             pass
 
 
+def _preset_view(name: str, info: dict[str, Any], *, custom: bool) -> dict[str, Any]:
+    command = info["command"]
+    result = {
+        "name": name,
+        "command": command,
+        "description": info.get("description", ""),
+        "builtin": name in BUILTIN_PRESETS,
+        "custom": custom,
+        "summary": summarize_preset_command(command),
+    }
+    if custom:
+        result["updated_at"] = info.get("updated_at", 0.0)
+    return result
+
+
+def _catalog_names(custom, deleted_builtins) -> list[str]:
+    return sorted((BUILTIN_PRESETS.keys() - deleted_builtins) | custom.keys())
+
+
+def list_preset_names(path: str | None = None) -> list[str]:
+    """Read the current selector names without parsing encoding commands."""
+    store_path = PRESETS_FILE if path is None else path
+    with _presets_lock:
+        custom, deleted_builtins = _read_raw_store(store_path)
+    return _catalog_names(custom, deleted_builtins)
+
+
 def load_presets(path: str | None = None) -> dict[str, dict[str, Any]]:
     """Return merged dict `{name: {name, command, description, builtin, custom, summary}}`."""
     store_path = PRESETS_FILE if path is None else path
     with _presets_lock:
         custom, deleted_builtins = _read_raw_store(store_path)
-
-    merged: dict[str, dict[str, Any]] = {}
-    for bname, binfo in BUILTIN_PRESETS.items():
-        if bname in deleted_builtins or bname in custom:
-            continue
-        cmd = binfo["command"]
-        merged[bname] = {
-            "name": bname,
-            "command": cmd,
-            "description": binfo.get("description", ""),
-            "builtin": True,
-            "custom": False,
-            "summary": summarize_preset_command(cmd),
-        }
-
-    for cname, cinfo in custom.items():
-        cmd = cinfo["command"]
-        merged[cname] = {
-            "name": cname,
-            "command": cmd,
-            "description": cinfo.get("description", ""),
-            "builtin": cname in BUILTIN_PRESETS,
-            "custom": True,
-            "updated_at": cinfo.get("updated_at", 0.0),
-            "summary": summarize_preset_command(cmd),
-        }
-
-    return dict(sorted(merged.items(), key=lambda kv: kv[0]))
+    return {
+        name: _preset_view(name, custom[name] if name in custom else BUILTIN_PRESETS[name],
+                           custom=name in custom)
+        for name in _catalog_names(custom, deleted_builtins)
+    }
 
 
 def get_preset(name: Any, path: str | None = None) -> dict[str, Any] | None:
@@ -240,7 +244,14 @@ def get_preset(name: Any, path: str | None = None) -> dict[str, Any] | None:
         key = normalize_preset_name(name)
     except ValueError:
         return None
-    return load_presets(path=path).get(key)
+    store_path = PRESETS_FILE if path is None else path
+    with _presets_lock:
+        custom, deleted_builtins = _read_raw_store(store_path)
+    if key in custom:
+        return _preset_view(key, custom[key], custom=True)
+    if key in BUILTIN_PRESETS and key not in deleted_builtins:
+        return _preset_view(key, BUILTIN_PRESETS[key], custom=False)
+    return None
 
 
 def save_preset(

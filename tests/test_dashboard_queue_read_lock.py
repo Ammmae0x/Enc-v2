@@ -18,9 +18,9 @@ async def test_queue_snapshot_does_not_hold_queue_lock_while_reading_presets(mon
         entered.set()
         if not release.wait(3):
             raise RuntimeError("fixture did not release catalog read")
-        return {"hevc": {}}
+        return ["hevc"]
 
-    monkeypatch.setattr(api, "load_presets", slow_presets)
+    monkeypatch.setattr(api, "list_preset_names", slow_presets)
     pending = asyncio.create_task(api.snapshot("/api/queue", {}))
     try:
         assert await asyncio.to_thread(entered.wait, 1)

@@ -3033,6 +3033,7 @@
   try {
    const primaryOverview = view === "overview" || view === "live";
    const streamVersion = S.sseOverviewVersion;
+   const logStreamVersion = S.sseLogsVersion;
    // Queue and other views still refresh their own data. Skip the redundant
    // chrome-only overview request when a recent streaming snapshot exists.
    const freshStream = hasFreshStreamOverview();
@@ -3047,7 +3048,12 @@
    if (secondary) data.secondaryPending = true;
    const newerStream = S.sseOverviewVersion !== streamVersion;
    if (!primaryOverview || !newerStream) {
-    (RENDERERS[view] || renderOverview)(data);
+    // Ops can receive new log entries while its full snapshot is in flight.
+    // Keep the current streamed ring instead of erasing those entries with
+    // an older REST response (which the live stream would not replay).
+    const renderData = view === "ops" && S.sseLogsVersion !== logStreamVersion
+     ? { ...data, logs: S.liveLogs } : data;
+    (RENDERERS[view] || renderOverview)(renderData);
     restoreNavigationScroll(view);
    }
    S.backoffMs = S.pollMs || 5000;

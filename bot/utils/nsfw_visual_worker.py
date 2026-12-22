@@ -271,9 +271,30 @@ def _failure_details(exc):
             "errno": errno if type(errno) is int and 0 <= errno <= 4096 else None}
 
 
+def _prepare_only(mode):
+    """Warm the verified cache without FFmpeg, ONNX, or any media access."""
+    global _phase
+    _phase = "setup"
+    if mode not in MODELS:
+        raise ValueError("Invalid visual model mode")
+    cap = 128 * MIB
+    resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+    _phase = "model_prepare"
+    try:
+        _model_path(mode)
+    except BlockingIOError:
+        print(json.dumps({"prepared": False}))
+        return
+    except Exception as exc:
+        raise ModelUnavailable("model_prepare") from exc
+    print(json.dumps({"prepared": True}))
+
+
 def main():
     global _phase
     _phase = "setup"
+    if len(sys.argv) == 3 and sys.argv[1] == "--prepare-only":
+        return _prepare_only(sys.argv[2])
     source, stamp_json, limit_text, mode = sys.argv[1:5]
     limit = int(limit_text)
     if limit not in (384, 768) or mode not in MODELS:

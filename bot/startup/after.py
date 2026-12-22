@@ -481,6 +481,16 @@ async def register_bot_commands(
         return False
 
 
+def _start_visual_model_warmup():
+    # Only opt-in visual classification uses the already-existing queue grace.
+    mode = getattr(_bot, "nsfw_visual_mode", "off")
+    if getattr(_bot, "content_classifier_mode", "off") == "off" or mode not in ("balanced", "thorough"):
+        return None
+    from bot.utils.nsfw_visual import warm_visual_model
+
+    return track_background_task(warm_visual_model(mode), name="nsfw_model_warmup")
+
+
 async def on_startup():
     try:
         from bot.workers.handlers.e_callbacks import log_callback_registry
@@ -533,6 +543,7 @@ async def on_startup():
         await register_bot_commands(pyro)
         await entime.start()
         ejob.reset(force=True)
+        _start_visual_model_warmup()
         await asyncio.sleep(30)
         global _queue_worker_task
         _queue_worker_task = track_background_task(something(), name="queue_worker")

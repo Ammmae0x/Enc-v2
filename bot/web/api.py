@@ -110,7 +110,10 @@ def overview():
     records = history["records"]
     daily_meta = history.get("daily")
     daily_hist = history.get("daily_history")
-    today_info = ops.today_summary(records, daily_meta, daily_history=daily_hist)
+    daily = ops.daily_series(records, daily_meta, daily_history=daily_hist, days=14)
+    today_info = ops.today_summary(
+        records, daily_meta, daily_history=daily_hist, today_bucket=daily[-1]
+    )
     current = job_control.active
     download_slot = (
         getattr(current.job.download, "dashboard_progress", None)
@@ -220,9 +223,7 @@ def overview():
         "queue_length": len(_bot.queue),
         "daily_saved_bytes": today_info["saved_bytes"],
         "today": today_info,
-        "daily": ops.daily_series(
-            records, daily_meta, daily_history=daily_hist, days=14
-        ),
+        "daily": daily,
         "active_preset": {
             "name": active_pre["name"],
             "summary": active_pre["summary"],

@@ -52,6 +52,14 @@ const grew = walk(vars.today({
 assert.ok(grew.some(e => e.className === "kpi-val num" && e.text === "120.0 MB"));
 assert.ok(grew.some(e => e.text === "Output grew by 20.00 MB (20.0%)"));
 
+const savingsOnly = walk(vars.today({
+ jobs:3, input_bytes:null, output_bytes:null, saved_bytes:1000000, avg_savings_pct:null,
+}));
+assert.ok(savingsOnly.some(e => e.className === "kpi-val num" && e.text === "—"));
+assert.ok(savingsOnly.some(e => e.text === "Saved 1.00 MB"));
+assert.ok(!savingsOnly.some(e => /100\.0%/.test(e.text)));
+
+
 const upload = walk(vars.draw("upload", "03", "Upload", {
  progress:50, current_bytes:150000000, total_bytes:300000000, speed:"5.00 MiB/s", eta:30,
 }));

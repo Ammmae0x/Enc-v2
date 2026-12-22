@@ -26,7 +26,6 @@ from bot.utils import (
     preset_utils,
     quarantine_utils,
 )
-from bot.utils.queue_intel import daily_totals
 from bot.utils.smart_ops import benchmarks
 from bot.utils.time_utils import get_display_tz
 from bot.workers.auto import maintenance
@@ -283,6 +282,8 @@ def daily_series(
         bucket["output_bytes"] += _nonneg_int(rec.get("output_bytes"))
         bucket["jobs"] += 1
 
+    saved_only: dict[str, tuple[int, int]] = {}
+
     def _merge_day(d_key: str, entry: dict[str, Any]) -> None:
         bucket = buckets.get(d_key)
         if bucket is None:
@@ -291,16 +292,24 @@ def daily_series(
         d_out = _nonneg_int(entry.get("output_bytes"))
         d_saved = entry.get("saved_bytes")
         d_jobs = _nonneg_int(entry.get("jobs"))
-        if d_in > bucket["input_bytes"] or (
-            d_in == bucket["input_bytes"] and d_jobs > bucket["jobs"]
+        # A legacy row that only knows the savings must not invent an
+        # original/output size or override actual byte totals.
+        legacy_saved = _finite_float(d_saved)
+        if d_in == 0 and d_out == 0:
+            if legacy_saved:
+                try:
+                    saved_value = int(d_saved)
+                except (TypeError, ValueError, OverflowError):
+                    saved_value = int(legacy_saved)
+                previous = saved_only.get(d_key)
+                if saved_value and (previous is None or d_jobs >= previous[0]):
+                    saved_only[d_key] = (d_jobs, saved_value)
+        elif d_in > bucket["input_bytes"] or (
+            d_in == bucket["input_bytes"]
+            and (d_jobs > bucket["jobs"] or (not bucket["output_bytes"] and d_out > 0))
         ):
             bucket["input_bytes"] = d_in
             bucket["output_bytes"] = d_out
-        elif d_saved is not None and bucket["input_bytes"] == 0:
-            sb = _nonneg_int(d_saved)
-            if sb > 0:
-                bucket["input_bytes"] = sb
-                bucket["output_bytes"] = 0
         bucket["jobs"] = max(bucket["jobs"], d_jobs)
 
     if isinstance(daily_history, dict):
@@ -329,6 +338,9 @@ def daily_series(
     result = []
     for bucket in buckets.values():
         saved_b = bucket["input_bytes"] - bucket["output_bytes"]
+        if not bucket["input_bytes"] and not bucket["output_bytes"] and bucket["date"] in saved_only:
+            saved_b = saved_only[bucket["date"]][1]
+            bucket["input_bytes"] = bucket["output_bytes"] = None
         bucket["saved_bytes"] = saved_b
         bucket["saved_gb"] = round(saved_b / 1e9, 3)
         result.append(bucket)
@@ -340,38 +352,19 @@ def today_summary(
     daily_meta: Any = None,
     *,
     daily_history: Any = None,
+    today_bucket: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    tz = get_display_tz()
-    end = datetime.now(tz).timestamp()
-    totals = daily_totals(records, daily_meta, timestamp=end)
-    midnight = totals["midnight"]
-    today_key = datetime.fromtimestamp(midnight, tz=tz).date().isoformat()
-    today_recs = [
-        r for r in records
-        if isinstance(r, dict) and midnight <= (_finite_float(r.get("timestamp")) or 0) <= end
-    ]
-    in_b = _nonneg_int(totals.get("input_bytes"))
-    out_b = _nonneg_int(totals.get("output_bytes"))
-    meta_jobs = (
-        _nonneg_int(daily_meta.get("jobs"))
-        if isinstance(daily_meta, dict) and daily_meta.get("midnight") == midnight
-        else 0
-    )
-    jobs = max(len(today_recs), meta_jobs)
-    if isinstance(daily_history, dict):
-        dh_entry = daily_history.get(today_key)
-        if isinstance(dh_entry, dict):
-            dh_in = _nonneg_int(dh_entry.get("input_bytes"))
-            dh_out = _nonneg_int(dh_entry.get("output_bytes"))
-            dh_jobs = _nonneg_int(dh_entry.get("jobs"))
-            if dh_in > in_b or (dh_in == in_b and dh_jobs > jobs):
-                in_b = dh_in
-                out_b = dh_out
-            jobs = max(jobs, dh_jobs)
-    saved_b = in_b - out_b
-    avg_pct = round(saved_b * 100.0 / in_b, 1) if in_b > 0 else None
+    # Use the exact same local-day aggregation as the chart. Overview already
+    # computes that chart, so it passes the last bucket instead of rescanning.
+    bucket = today_bucket if today_bucket is not None else daily_series(
+        records, daily_meta, daily_history=daily_history, days=1
+    )[-1]
+    in_b = bucket["input_bytes"]
+    out_b = bucket["output_bytes"]
+    saved_b = bucket["saved_bytes"]
+    avg_pct = round(saved_b * 100.0 / in_b, 1) if in_b else None
     return {
-        "jobs": jobs,
+        "jobs": bucket["jobs"],
         "input_bytes": in_b,
         "output_bytes": out_b,
         "saved_bytes": saved_b,

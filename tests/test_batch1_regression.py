@@ -13,7 +13,7 @@ from bot.utils.bot_utils import enc_canceller
 
 
 @pytest.mark.asyncio
-async def test_p0_01_thing_returns_immediately_on_failed_download():
+async def test_p0_01_thing_returns_immediately_on_failed_download(healthy_pipeline_disk):
     """P0-01: thing() must return after failed/cancelled download without entering encode."""
     from bot.workers.auto.transcode import thing
 
@@ -230,7 +230,7 @@ async def test_p0_04_finally_blocks_propagate_cancelled_error(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_p0_05_thing_outer_except_cleans_ecancel_and_batch_state():
+async def test_p0_05_thing_outer_except_cleans_ecancel_and_batch_state(healthy_pipeline_disk):
     """P0-05: Unhandled permanent error in thing() pops e_cancel and marks batch item done."""
     from bot.workers.auto.transcode import _job_attempts, thing
 

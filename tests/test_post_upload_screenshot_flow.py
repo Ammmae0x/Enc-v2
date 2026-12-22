@@ -14,7 +14,7 @@ from bot.workers.uploaders.coordinator import UploadResult, UploadStageResult
     (False, "original", "original"),
 ])
 async def test_thing_post_upload_screenshot_pipeline_success(
-    tmp_path, monkeypatch, original_present, screenshot_source, contact_sheet_source,
+    tmp_path, monkeypatch, original_present, screenshot_source, contact_sheet_source, healthy_pipeline_disk,
 ):
     """
     Regression & Integration Test for the production failure:
@@ -115,7 +115,7 @@ async def test_thing_post_upload_screenshot_pipeline_success(
 
 
 @pytest.mark.asyncio
-async def test_thing_post_upload_screenshot_failure_isolated():
+async def test_thing_post_upload_screenshot_failure_isolated(healthy_pipeline_disk):
     """
     Verifies that if screenshot gallery fails (e.g. exception during extraction/upload):
     - The failure is caught and logged

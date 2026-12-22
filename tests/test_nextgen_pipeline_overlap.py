@@ -767,7 +767,7 @@ async def test_retryable_vs_permanent_stage3_upload_failure(tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_pipeline_overlap_false_preserves_exact_legacy_serial_flow(tmp_path, monkeypatch):
+async def test_pipeline_overlap_false_preserves_exact_legacy_serial_flow(tmp_path, monkeypatch, healthy_pipeline_disk):
     """When PIPELINE_OVERLAP=False (default), thing() executes upload inline serially without upload_pipeline."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "downloads").mkdir()
@@ -1099,7 +1099,7 @@ async def test_low_disk_guard_end_to_end_in_thing_waits_for_stage3_idle(tmp_path
 
 
 @pytest.mark.asyncio
-async def test_multipass_pass1_stays_serial_when_overlap_enabled(tmp_path, monkeypatch):
+async def test_multipass_pass1_stays_serial_when_overlap_enabled(tmp_path, monkeypatch, healthy_pipeline_disk):
     """Multi-pass Pass 1 (ejob.jobs() == 2) stays serial even when PIPELINE_OVERLAP=True."""
     from bot import ffmpeg_file, ffmpeg_file2
 
@@ -1449,7 +1449,7 @@ async def test_same_filename_dl_and_out_path_collision_waits_for_stage3_idle(tmp
 
 
 @pytest.mark.asyncio
-async def test_sigterm_race_before_and_during_enqueue_preserves_out_and_cleans_thumb(tmp_path, monkeypatch):
+async def test_sigterm_race_before_and_during_enqueue_preserves_out_and_cleans_thumb(tmp_path, monkeypatch, healthy_pipeline_disk):
     """SIGTERM firing right before or during backpressured enqueue() preserves out+dl+ENCODED checkpoint and cleans thumb."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "downloads").mkdir()

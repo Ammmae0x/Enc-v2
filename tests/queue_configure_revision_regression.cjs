@@ -12,7 +12,7 @@ const walk = n=>[n,...n.children.flatMap(walk)];
 let dialog, current, sent=[], requests=[], conflictOnce=false, deferQueue=false, resolveQueue;
 const env=vm.createContext({
  studio:()=>dialog=Object.assign(make("dialog"),{open:true}),el:make,
- choices:(options,value)=>Object.assign(make("select"),{value:String(value??"")}),
+ choices:(options,value)=>Object.assign(make("select"),{options,value:String(value??"")}),
  field:(label,control)=>{const n=make("field","",label);n.append(control);return n;},
  btn:(label,click)=>Object.assign(make("button","",label),{click}),
  req:async path=>{
@@ -27,6 +27,7 @@ const env=vm.createContext({
   if(body.revision!==current.revision)throw Error("State changed");
  },
 });
+if(app.includes(" function queuePresetOptions(")) vm.runInContext(app.slice(app.indexOf(" function queuePresetOptions("),app.indexOf(" function choices(")),env);
 vm.runInContext(app.slice(app.indexOf(" async function configureJob("),app.indexOf(' let selectedJob =')),env);
 const item={id:"job-id",name:"episode.mkv",active:false,preset:"fast",rename:"",ladder:null,
  target_size:"150MB",target_size_label:"150 MiB",spoiler:null,audio_map:null,sub_map:null,subtitle_mode:null};
@@ -64,4 +65,17 @@ const open=async(state)=>{
  const pending=form.save();
  dialog.close();resolveQueue(current);await pending;
  assert.equal(sent.length,0,"closing during the new read must not submit a delayed change");
+ deferQueue=false;
+ const missing={...item,preset:"removed-preset"};
+ current={revision:40,items:[missing]};
+ await env.configureJob(missing,{presets:["fast"],revision:40});
+ const stale=walk(dialog).find(n=>n.tag==="field"&&n.text==="Preset").children[0];
+ assert.ok(stale.options.some(([v,label])=>v==="removed-preset"&&/unavailable/i.test(label)));
+ assert.equal(stale.value,"removed-preset");
+ await walk(dialog).find(n=>n.tag==="button"&&n.text==="Save changes").click();
+ assert.equal("preset" in sent.at(-1).body,false,"saving another field must not submit the missing preset or silently clear it");
+ await env.configureJob(missing,{presets:["fast"],revision:40});
+ walk(dialog).find(n=>n.tag==="field"&&n.text==="Preset").children[0].value="";
+ await walk(dialog).find(n=>n.tag==="button"&&n.text==="Save changes").click();
+ assert.equal(sent.at(-1).body.preset,"","explicitly choosing Default clears the missing override");
 })().catch(error=>{console.error(error);process.exitCode=1;});

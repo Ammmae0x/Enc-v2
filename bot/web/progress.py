@@ -14,6 +14,7 @@ class TransferSlot:
     def __init__(self):
         self.sample = None
         self.closed = False
+        self.display_name = None
 
 
 def finish_transfer(stage, slot, *, keep_complete=False):

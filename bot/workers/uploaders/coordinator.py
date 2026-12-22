@@ -365,10 +365,15 @@ async def _upload_telegram(
     dashboard_slot_sink: Callable[[Any], None] | None = None,
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
-    def publish_dashboard_slot(uploader):
+    def publish_dashboard_slot(uploader, path):
         if dashboard_slot_sink is not None:
             try:
-                dashboard_slot_sink(getattr(uploader, "dashboard_progress", None))
+                from bot.web.progress import TransferSlot, display_basename
+
+                slot = getattr(uploader, "dashboard_progress", None)
+                if isinstance(slot, TransferSlot):
+                    slot.display_name = display_basename(path)
+                dashboard_slot_sink(slot)
             except Exception:
                 LOGS.debug("[coordinator] Dashboard upload binding failed", exc_info=True)
 
@@ -497,7 +502,7 @@ async def _upload_telegram(
                     part_cap = f"{base_cap}{part_suffix}".strip()
                 upload = TelegramUploader(sender_id, _id)
                 upload.content_category = content_category
-                publish_dashboard_slot(upload)
+                publish_dashboard_slot(upload, part_path)
                 upload.part_label = f"Part {idx}/{total_parts}"
                 part_reply_target = (
                     prev_up
@@ -544,7 +549,7 @@ async def _upload_telegram(
 
         upload = TelegramUploader(sender_id, _id)
         upload.content_category = content_category
-        publish_dashboard_slot(upload)
+        publish_dashboard_slot(upload, filepath)
         up = await upload.start(chat_id, filepath, reply_msg, thumb, caption, message, **_up_base_kw)
         if upload.is_cancelled:
             return UploadResult(

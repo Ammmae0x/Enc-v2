@@ -130,15 +130,16 @@ def overview():
     )
     current = job_control.active
     downloading = bool(current and current.stage == "download" and current.job.download)
-    download_name = None
-    if downloading:
-        download_name = (
-            display_basename(getattr(current.job.download, "file_name", None))
-            or display_basename(getattr(current.job, "name", None))
-        )
     download_slot = (
         getattr(current.job.download, "dashboard_progress", None)
         if current and current.stage == "download"
+        else None
+    )
+    # Only a real owned downloader explicitly participating in dashboard
+    # progress can supply an early label. Legacy slotless identities stay private.
+    download_name = (
+        display_basename(getattr(current.job.download, "file_name", None))
+        if downloading and download_slot is not None and not getattr(download_slot, "closed", False)
         else None
     )
     # Once the foreground worker has entered another stage, its retained
@@ -180,10 +181,10 @@ def overview():
         owned = latest("upload", slot=upload_slot) if upload_slot is not None else None
         stages["upload"] = dict(owned or {"progress": None})
         stages["upload"].pop("category", None)
-        # Before the first callback use the owned output basename. A split
-        # part or renamed upload reported by its own slot takes precedence.
-        if not stages["upload"].get("display_name"):
-            upload_name = display_basename(upload_ctx.out)
+        # The owning coordinator explicitly opts in with the actual part/file.
+        # Never infer a name from a private context or an unnamed legacy slot.
+        if not stages["upload"].get("display_name") and upload_slot is not None and not getattr(upload_slot, "closed", False):
+            upload_name = display_basename(getattr(upload_slot, "display_name", None))
             if upload_name:
                 stages["upload"]["display_name"] = upload_name
         if upload_ctx.content_category == "nsfw":

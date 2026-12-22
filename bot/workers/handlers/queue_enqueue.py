@@ -1948,7 +1948,7 @@ async def pencode(
                 and not is_duplicate
                 and getattr(facade._bot, "queue_dedup_enabled", False)
             ):
-                from bot.utils.history_utils import ensure_history_dict
+                from bot.utils.history_utils import history_records_for_dedup
                 from bot.utils.queue_intel import duplicate
 
                 media = getattr(message, "video", None) or getattr(
@@ -1960,7 +1960,7 @@ async def pencode(
                     getattr(media, "file_size", 0),
                     queue,
                     meta_map,
-                    ensure_history_dict()["records"],
+                    () if scope == "queue_only" else history_records_for_dedup(),
                     facade._bot,
                 ):
                     is_duplicate = True

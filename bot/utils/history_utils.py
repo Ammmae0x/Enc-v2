@@ -230,6 +230,25 @@ def _snapshot_history(hist: dict[str, Any]) -> dict[str, Any]:
     return snap
 
 
+def history_records_for_dedup() -> tuple[dict[str, Any], ...]:
+    """Read the same retained history window without normalizing unrelated state."""
+    with _history_thread_lock:
+        hist = getattr(_bot, "encode_history", None)
+        raw = hist.get("records") if isinstance(hist, dict) else None
+        if not isinstance(raw, list):
+            return ()
+        limit = get_max_history_records()
+        selected = []
+        for row in reversed(raw):
+            if isinstance(row, dict):
+                selected.append(row)
+                if len(selected) >= limit:
+                    break
+        # History rows are append-only records; the outer tuple is stable if
+        # the ledger is pruned concurrently. Match the normalized tail order.
+        return tuple(reversed(selected))
+
+
 def dashboard_history_snapshot() -> dict[str, Any]:
     """Read a coherent metrics snapshot without copying unrelated history caches."""
     with _history_thread_lock:

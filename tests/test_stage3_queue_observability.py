@@ -387,6 +387,55 @@ async def test_file_unique_id_dedup_disambiguation_and_force_enqueue():
         _active_queue_uids.clear()
 
 
+@pytest.mark.asyncio
+async def test_heuristic_enqueue_checks_history_without_normalizing_ledger(monkeypatch):
+    from bot.utils import history_utils
+    from bot.workers.handlers.queue import pencode
+
+    history = {
+        "records": [None, {"name": "Fixture episode.mkv", "input_bytes": 1000, "media_seconds": 90}],
+        "seen_unique_ids": {},
+    }
+    monkeypatch.setattr(_bot, "encode_history", history)
+    monkeypatch.setattr(_bot, "queue_dedup_enabled", True)
+    monkeypatch.setattr(_bot, "queue_dedup_scope", "history_only")
+    def no_normalization(*args, **kwargs):
+        raise AssertionError("read-only dedup must not rewrite history")
+    monkeypatch.setattr(history_utils, "ensure_history_dict", no_normalization)
+    with patch("bot.workers.handlers.queue.reply_message", new=AsyncMock()) as reply, \
+         patch("bot.workers.handlers.queue.tg_gate.send_status_message", new=AsyncMock(return_value=None)):
+        msg = _make_media_msg("Fixture episode.mp4", msg_id=125, file_unique_id="fresh-uid",
+                              file_size=1000, duration=90)
+        assert await pencode(msg) is False
+        assert "Possible duplicate by title" in reply.await_args.args[1]
+    assert _bot.encode_history is history and len(history["records"]) == 2
+    assert not _bot.queue
+
+
+@pytest.mark.asyncio
+async def test_queue_only_heuristic_enqueue_never_reads_history(monkeypatch):
+    from bot.utils import history_utils
+    from bot.workers.handlers.queue import pencode
+
+    owner = int(str(conf.OWNER).split()[0])
+    qid = (owner, 126)
+    _bot.queue[qid] = ["Fixture episode.mkv", (owner, None),
+                       ("v1", "norm", (0, "enc"), None, (True, None))]
+    _bot.queue_meta[qid] = {"size_bytes": 1000, "media_seconds": 90}
+    monkeypatch.setattr(_bot, "queue_dedup_enabled", True)
+    monkeypatch.setattr(_bot, "queue_dedup_scope", "queue_only")
+    def no_history():
+        raise AssertionError("queue-only dedup must not read history")
+    monkeypatch.setattr(history_utils, "history_records_for_dedup", no_history)
+    with patch("bot.workers.handlers.queue.reply_message", new=AsyncMock()) as reply, \
+         patch("bot.workers.handlers.queue.tg_gate.send_status_message", new=AsyncMock(return_value=None)):
+        msg = _make_media_msg("Fixture episode.mp4", msg_id=127, file_unique_id="another-uid",
+                              file_size=1000, duration=90)
+        assert await pencode(msg) is False
+        assert "Possible duplicate by title" in reply.await_args.args[1]
+    assert list(_bot.queue) == [qid]
+
+
 # ======================================================================
 # P15: Priority Lanes (-pri high|low) & /sortq series
 # ======================================================================

@@ -31,7 +31,7 @@ def duplicate(name, duration, size, queue, meta, history, state=None):
     if not isinstance(duration, (int, float)) or not isinstance(size, (int, float)):
         return False
     duration, size = _positive(duration), _positive(size)
-    if not duration or not size:
+    if not duration or not size or not isinstance(name, str) or not name:
         return False
     key = clean(name)
 
@@ -43,15 +43,17 @@ def duplicate(name, duration, size, queue, meta, history, state=None):
         )
 
     for qid, item in queue.items() if scope != "history_only" else ():
-        row = meta.get(qid) or {}
+        row = meta.get(qid)
+        if not isinstance(item, (list, tuple)) or not item or not isinstance(row, dict):
+            continue
         if matches(item[0], row.get("media_seconds"), row.get("size_bytes")):
             return True
     return scope != "queue_only" and any(
         matches(
-            r.get("title") or r["name"], r.get("media_seconds"), r.get("input_bytes")
+            r.get("title") or r.get("name"), r.get("media_seconds"), r.get("input_bytes")
         )
         for r in history
-        if r.get("name")
+        if isinstance(r, dict)
     )
 
 

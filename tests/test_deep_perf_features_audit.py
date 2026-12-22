@@ -64,7 +64,7 @@ async def test_a02_thumbnail_scales_before_thumbnail30_and_reuses_duration(monke
 
     async def _fake_enshell(cmd, *args, **kwargs):
         captured_cmds.append(list(cmd))
-        Path(out_jpg).write_bytes(b"\xff\xd8\xff\xe0dummy")
+        Path(cmd[-2]).write_bytes(b"\xff\xd8\xff\xe0dummy")
         return "", ""
 
     async def _fail_probe(*args, **kwargs):

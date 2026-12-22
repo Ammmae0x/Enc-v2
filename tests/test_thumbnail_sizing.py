@@ -5,6 +5,7 @@ aspect-ratio resizing, and Telegram upload payload.
 
 import json
 import os
+from pathlib import Path
 import tempfile
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -187,13 +188,13 @@ async def test_get_video_thumbnail_skips_black_frame_and_uses_clean_candidate():
             call_count += 1
             if call_count == 1:
                 # First candidate at 35% produces a black frame (e.g. intro/fade)
-                Image.new("RGB", (320, 180), (0, 0, 0)).save(out_path, "JPEG")
+                Image.new("RGB", (320, 180), (0, 0, 0)).save(cmd[-2], "JPEG")
             else:
                 # Second candidate produces a clean representative scene
                 valid_img = Image.new("RGB", (320, 180), (120, 180, 220))
                 for i in range(50):
                     valid_img.putpixel((i, i), (255, 0, 0))
-                valid_img.save(out_path, "JPEG")
+                valid_img.save(cmd[-2], "JPEG")
             return (MagicMock(), "", "")
 
         with patch("bot.utils.os_utils.get_video_metadata", new_callable=AsyncMock) as mock_meta,              patch("bot.utils.os_utils.enshell", side_effect=fake_enshell):
@@ -222,7 +223,7 @@ async def test_get_video_thumbnail_fallback_when_no_candidate_produced():
             call_cmds.append(cmd_text)
             # In the fallback step, write the output file
             if "thumbnail=30" not in cmd_text:
-                Image.new("RGB", (320, 180), (100, 100, 100)).save(out_path, "JPEG")
+                Image.new("RGB", (320, 180), (100, 100, 100)).save(cmd[-2], "JPEG")
             return (MagicMock(), "", "")
 
         with patch("bot.utils.os_utils.get_video_metadata", new_callable=AsyncMock) as mock_meta,              patch("bot.utils.os_utils.enshell", side_effect=fake_enshell),              patch("bot.utils.os_utils.file_exists", side_effect=lambda p: os.path.exists(p)):
@@ -239,13 +240,17 @@ async def test_get_video_thumbnail_fallback_when_no_candidate_produced():
 
 
 @pytest.mark.asyncio
-async def test_get_video_thumbnail_ffmpeg_scale_filter_and_thumbnail_batch():
+async def test_get_video_thumbnail_ffmpeg_scale_filter_and_thumbnail_batch(tmp_path):
     with patch("bot.utils.os_utils.get_video_metadata", new_callable=AsyncMock) as mock_meta,          patch("bot.utils.os_utils.enshell", new_callable=AsyncMock) as mock_enshell,          patch("bot.utils.os_utils.file_exists", return_value=True),          patch("bot.utils.os_utils.is_image_blank_or_black", return_value=False):
         mock_meta.return_value = (60, 1920, 1080)
-        mock_enshell.return_value = (MagicMock(), "", "")
+        async def fake_enshell(cmd):
+            Image.new("RGB", (320, 180), (100, 100, 100)).save(cmd[-2], "JPEG")
+            return (MagicMock(returncode=0), "", "")
 
-        out = await get_video_thumbnail("test.mkv", output="thumb2.jpg", with_dur=True)
-        assert out == ("thumb2.jpg", 60)
+        mock_enshell.side_effect = fake_enshell
+        path = str(tmp_path / "thumb2.jpg")
+        out = await get_video_thumbnail("test.mkv", output=path, with_dur=True)
+        assert out == (path, 60)
 
         # Verify ffmpeg command includes thumbnail=30 batch filter and aspect-ratio scale filter
         raw_cmd = mock_enshell.call_args[0][0]
@@ -254,7 +259,9 @@ async def test_get_video_thumbnail_ffmpeg_scale_filter_and_thumbnail_batch():
         assert "thumbnail=30" in cmd_called
         assert "scale=" in cmd_called and "setsar=1" in cmd_called
         assert cmd_called.index("setsar=1") < cmd_called.index("thumbnail=30")
-        assert "thumb2.jpg" in cmd_called
+        assert Path(raw_cmd[-2]).parent == tmp_path
+        assert raw_cmd[-2] != path
+        assert not Path(raw_cmd[-2]).exists()
 
 
 # ============================================================================

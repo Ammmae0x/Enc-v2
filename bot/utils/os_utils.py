@@ -1504,6 +1504,9 @@ async def get_video_thumbnail(
                 )
         except Exception:
             pass
+    import uuid
+
+    candidate_paths: set[str] = set()
     try:
         try:
             dur = round(float(duration or 0), 2)
@@ -1543,64 +1546,81 @@ async def get_video_thumbnail(
             ]
             if filtered:
                 candidates = filtered
-        extracted_any = False
-        last_ts = None
+        # Each extraction writes a unique sibling. A failed FFmpeg seek may
+        # leave the old destination untouched, so existence alone is not
+        # proof a frame was extracted from this video (or this timestamp).
+        output_abs = os.path.abspath(str(output))
 
-        for ts in candidates:
-            # Fast input seek (-ss before -i) + 30-frame representative thumbnail selection
+        async def extract_at(timestamp, filters):
+            candidate = os.path.join(
+                os.path.dirname(output_abs),
+                f".enc-thumb-{uuid.uuid4().hex}{Path(output_abs).suffix or '.jpg'}",
+            )
+            candidate_paths.add(candidate)
             try:
-                await asyncio.wait_for(
+                result = await asyncio.wait_for(
                     enshell(_wrap_helper_ffmpeg_priority([
                         "ffmpeg",
                         "-hide_banner",
                         "-loglevel",
                         "error",
                         "-ss",
-                        str(ts + video_start),
+                        str(timestamp),
                         "-i",
                         str(file),
                         "-map",
                         "0:V:0",
                         "-vf",
-                        scale_filter,
+                        filters,
                         "-q:v",
                         "2",
                         "-frames:v",
                         "1",
                         "-threads",
                         str(threads),
-                        str(output),
+                        candidate,
                         "-y",
                     ])),
                     timeout=30.0,
                 )
             except TimeoutError:
-                continue
+                return None
+            code = getattr(result[0], "returncode", None) if result else None
+            if isinstance(code, int) and code != 0:
+                return None
+            if not await file_io(os.path.isfile, candidate) or await file_io(os.path.getsize, candidate) <= 0:
+                return None
+            return candidate
 
-            if await file_io(file_exists, output):
-                extracted_any = True
-                last_ts = float(ts + video_start)
-                if not await sync_to_async(is_image_blank_or_black, output):
-                    # Found a visually clear and representative frame
-                    _record_thumb_timestamp(output, last_ts)
-                    if with_dur and with_timestamp:
-                        return (output, dur, last_ts)
-                    if with_dur:
-                        return (output, dur)
-                    if with_timestamp:
-                        return (output, last_ts)
-                    return output
-
-        # If all candidates produced dark/blank frames but an image was extracted, use it
-        if extracted_any and await file_io(file_exists, output):
-            _record_thumb_timestamp(output, last_ts)
+        async def publish(candidate, timestamp):
+            await file_io(os.replace, candidate, output_abs)
+            _record_thumb_timestamp(output, timestamp)
             if with_dur and with_timestamp:
-                return (output, dur, last_ts)
+                return (output, dur, timestamp)
             if with_dur:
                 return (output, dur)
             if with_timestamp:
-                return (output, last_ts)
+                return (output, timestamp)
             return output
+
+        last_path = None
+        last_ts = None
+        for ts in candidates:
+            timestamp = float(ts + video_start)
+            candidate = await extract_at(timestamp, scale_filter)
+            if candidate is None:
+                continue
+            if not await sync_to_async(is_image_blank_or_black, candidate):
+                return await publish(candidate, timestamp)
+            if last_path:
+                await file_io(s_remove, last_path)
+            last_path = candidate
+            last_ts = timestamp
+
+        # Preserve the last extracted dark frame, not an older destination
+        # (and never attach a timestamp from a failed later candidate).
+        if last_path:
+            return await publish(last_path, last_ts)
 
         # Only probe the visual track after all candidates miss. An explicit
         # duration must keep the normal thumbnail path free of extra probing.
@@ -1619,48 +1639,16 @@ async def get_video_thumbnail(
         if fallback_ts is None:
             return None
         fallback_ts += video_start
-        try:
-            await asyncio.wait_for(
-                enshell(_wrap_helper_ffmpeg_priority([
-                    "ffmpeg",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-ss",
-                    str(fallback_ts),
-                    "-i",
-                    str(file),
-                    "-map",
-                    "0:V:0",
-                    "-vf",
-                    fallback_scale_filter,
-                    "-q:v",
-                    "2",
-                    "-frames:v",
-                    "1",
-                    "-threads",
-                    str(threads),
-                    str(output),
-                    "-y",
-                ])),
-                timeout=30.0,
-            )
-        except TimeoutError:
-            pass
-
-        if not await file_io(file_exists, output):
+        candidate = await extract_at(fallback_ts, fallback_scale_filter)
+        if candidate is None:
             return None
-        _record_thumb_timestamp(output, float(fallback_ts))
-        if with_dur and with_timestamp:
-            return (output, dur, float(fallback_ts))
-        if with_dur:
-            return (output, dur)
-        if with_timestamp:
-            return (output, float(fallback_ts))
-        return output
+        return await publish(candidate, float(fallback_ts))
     except Exception as _exc:
         await logger(_exc)
         return None
+    finally:
+        for candidate in candidate_paths:
+            await file_io(s_remove, candidate)
 
 
 async def resize_thumbnail_file(input_path, output_path="thumb2.jpg", max_size=320):

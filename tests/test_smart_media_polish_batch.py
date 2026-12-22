@@ -155,7 +155,7 @@ async def test_select_best_video_thumbnail_falls_back_to_legacy_on_error(tmp_pat
 
         async def _write_legacy(cmd):
             with Image.new("RGB", (320, 180), (120, 120, 120)) as im:
-                im.save(out_path, "JPEG")
+                im.save(cmd[-2], "JPEG")
             return (MagicMock(), "", "")
 
         mock_enshell.side_effect = _write_legacy

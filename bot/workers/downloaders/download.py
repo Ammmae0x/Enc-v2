@@ -310,8 +310,9 @@ class Downloader:
 
                 dl_snap = tg_gate.media_gate.snapshot_aimd_counters()
                 dl_t0 = time.monotonic()
+                self.time = ttt = time.time()
+                dashboard_slot = self.dashboard_progress
                 if message and hasattr(message, "media") and message.media:
-                    self.time = ttt = time.time()
                     media_type_str = str(message.media)
                     if "DOCUMENT" in media_type_str:
                         media_mssg = "Downloading a file…"
@@ -336,7 +337,7 @@ class Downloader:
                             message=target,
                             file_name=dl,
                             progress=self.progress_for_pyrogram,
-                            progress_args=(pyro, media_mssg, e, ttt),
+                            progress_args=(pyro, media_mssg, e, ttt, dashboard_slot),
                         )
                 else:
                     LOGS.info(f"[download] Starting Telegram media download from file object | file={os.path.basename(dl)} | type={media_type}")
@@ -346,6 +347,8 @@ class Downloader:
                         download_task = await pyro.download_media(
                             message=target,
                             file_name=dl,
+                            progress=self.progress_for_pyrogram,
+                            progress_args=(pyro, "Downloading a file…", e, ttt, dashboard_slot),
                         )
                 dl_elapsed = time.monotonic() - dl_t0
                 if self.is_cancelled:
@@ -727,8 +730,11 @@ class Downloader:
             await logger(err)
             return None
 
-    async def progress_for_pyrogram(self, current, total, app, ud_type, message, start):
-        transfer("download", self.file_name, current, total, start=start, slot=self.dashboard_progress)
+    async def progress_for_pyrogram(self, current, total, app, ud_type, message, start, slot=None):
+        slot = slot if slot is not None else self.dashboard_progress
+        if slot.closed:
+            return
+        transfer("download", self.file_name, current, total, start=start, slot=slot)
         if self.is_cancelled:
             app.stop_transmission()
             return

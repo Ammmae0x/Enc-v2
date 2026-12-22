@@ -42,6 +42,34 @@ SECURITY_HEADERS = {
 }
 
 
+class _OverviewSampler:
+    """Share only concurrent SSE snapshots, never a completed stale snapshot."""
+
+    def __init__(self):
+        self._task: asyncio.Task | None = None
+
+    def _finished(self, task):
+        if self._task is task:
+            self._task = None
+        # A browser may disconnect before the shared worker finishes. Retrieve
+        # any error even if all of the original waiters have been cancelled.
+        if not task.cancelled():
+            task.exception()
+
+    async def read(self):
+        task = self._task
+        if task is None or task.done():
+            task = self._task = asyncio.create_task(asyncio.to_thread(api.overview))
+            task.add_done_callback(self._finished)
+        return await asyncio.shield(task)
+
+    async def close(self):
+        task = self._task
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 async def json_body(request):
     if request.content_type != "application/json":
         raise web.HTTPUnsupportedMediaType()
@@ -191,6 +219,7 @@ def create_app(token=""):
     bearer_attempts = OrderedDict()
     active_streams: dict[asyncio.Event, str] = state.streams
     shutdown_event = asyncio.Event()
+    overview_sampler = _OverviewSampler()
 
     def matches(value):
         return (
@@ -482,7 +511,7 @@ def create_app(token=""):
                     response.write(frame.encode("utf-8")), timeout=5.0
                 )
 
-            ov = await asyncio.to_thread(api.overview)
+            ov = await overview_sampler.read()
             last_ov_key = _ov_fingerprint(ov)
             await _send("overview", ov)
             last_ov_signal = time.monotonic()
@@ -513,7 +542,7 @@ def create_app(token=""):
                     break
                 if not is_bearer and not state.valid(sid):
                     break
-                ov = await asyncio.to_thread(api.overview)
+                ov = await overview_sampler.read()
                 ov_key = _ov_fingerprint(ov)
                 if ov_key != last_ov_key:
                     last_ov_key = ov_key
@@ -567,6 +596,7 @@ def create_app(token=""):
         for ev in list(active_streams):
             ev.set()
         active_streams.clear()
+        await overview_sampler.close()
         await state.close(app)
         attempts.clear()
         bearer_attempts.clear()

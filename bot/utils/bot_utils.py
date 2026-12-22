@@ -1,4 +1,5 @@
 import functools
+import math
 import os
 import re
 import uuid
@@ -915,15 +916,16 @@ def ts(milliseconds: int) -> str:
 
 
 def hbs(size: int):
-    if not size:
+    if not size or (isinstance(size, float) and not math.isfinite(size)):
         return ""
-    power = 2**10
-    raised_to_pow = 0
-    dict_power_n = {0: "B", 1: "K", 2: "M", 3: "G", 4: "T", 5: "P"}
-    while size > power:
-        size /= power
-        raised_to_pow += 1
-    return str(round(size, 2)) + " " + dict_power_n[raised_to_pow] + "B"
+    negative = size < 0
+    size = abs(size)
+    units = ("B", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB")
+    index = 0
+    while size >= 1024 and index < len(units) - 1:
+        size /= 1024
+        index += 1
+    return f"{'-' if negative else ''}{round(size, 2)} {units[index]}"
 
 
 def _crc32_sync(filename: str, chunksize: int = 65536) -> str:

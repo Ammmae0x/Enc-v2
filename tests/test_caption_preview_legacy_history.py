@@ -21,5 +21,5 @@ async def test_capfmt_preview_uses_title_and_valid_metrics_from_legacy_history(m
     )
     html = reply.await_args.args[1]
     assert "latest history record" in html
-    assert "Archive" in html and "1024.0 KB" in html
+    assert "Archive" in html and "1.0 MB" in html
     assert "unknown" not in html

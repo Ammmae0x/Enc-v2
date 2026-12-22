@@ -186,6 +186,29 @@ def _snapshot_history(hist: dict[str, Any]) -> dict[str, Any]:
     return snap
 
 
+def dashboard_history_snapshot() -> dict[str, Any]:
+    """Read a coherent metrics snapshot without copying unrelated history caches."""
+    with _history_thread_lock:
+        hist = getattr(_bot, "encode_history", None)
+        if not isinstance(hist, dict):
+            return {"records": []}
+        snap = {
+            key: hist[key] for key in ("total_jobs", "total_input_bytes", "total_output_bytes")
+            if key in hist
+        }
+        records = hist.get("records")
+        snap["records"] = list(records) if isinstance(records, (list, tuple)) else []
+        for key in ("daily", "daily_history"):
+            value = hist.get(key)
+            if isinstance(value, dict):
+                snap[key] = {k: dict(v) if isinstance(v, dict) else v for k, v in value.items()}
+            elif key == "daily" and isinstance(value, list):
+                snap[key] = [dict(v) if isinstance(v, dict) else v for v in value]
+        if isinstance(hist.get("lifetime_records"), dict):
+            snap["lifetime_records"] = dict(hist["lifetime_records"])
+        return snap
+
+
 def res_bucket_for_height(height: Any) -> str:
     """Map video pixel height into coarse resolution buckets for per-codec EWMA ETA."""
     try:
@@ -984,6 +1007,15 @@ def format_history_records_report() -> tuple[str, list[list[Any]]]:
     buttons: list[list[Any]] = [nav_row]
 
     jobs = _coerce_nonneg_int(lr.get("lifetime_jobs"))
+    in_b = _coerce_nonneg_int(lr.get("lifetime_in_bytes"))
+    out_b = _coerce_nonneg_int(lr.get("lifetime_out_bytes"))
+    # Some legacy records cards are partial even though the cumulative
+    # history totals are complete. Use one coherent volume/job snapshot.
+    hist_jobs = _coerce_nonneg_int(hist.get("total_jobs"))
+    hist_in = _coerce_nonneg_int(hist.get("total_input_bytes"))
+    hist_out = _coerce_nonneg_int(hist.get("total_output_bytes"))
+    if hist_jobs >= jobs and hist_jobs > 0 and hist_in > 0 and hist_out > 0:
+        jobs, in_b, out_b = hist_jobs, hist_in, hist_out
     if jobs <= 0:
         html = (
             "<b>🏆 Lifetime Encode Records</b>\n\n"
@@ -991,16 +1023,22 @@ def format_history_records_report() -> tuple[str, list[list[Any]]]:
         )
         return html, buttons
 
-    in_b = _coerce_nonneg_int(lr.get("lifetime_in_bytes"))
-    out_b = _coerce_nonneg_int(lr.get("lifetime_out_bytes"))
-    saved_b = _coerce_nonneg_int(lr.get("lifetime_saved_bytes"))
-    saved_pct = (saved_b / in_b) * 100.0 if in_b > 0 else 0.0
+    # The legacy lifetime_saved_bytes counter sums positive savings per job.
+    # The actual lifetime storage change is the difference between the two
+    # cumulative volumes, so growing files must offset shrinking files.
+    recorded_savings = _coerce_nonneg_int(lr.get("lifetime_saved_bytes"))
+    if in_b > 0 and out_b > 0:
+        savings_line = format_storage_change_html(in_b, out_b, savings_label="Total Space Saved")
+    elif recorded_savings:
+        savings_line = f"• <b>Recorded Savings (net unavailable):</b> <code>{html_escape(_hbs0(recorded_savings))}</code>"
+    else:
+        savings_line = "• <b>Total Space Saved:</b> <code>—</code>"
 
     lines = [
         "<b>🏆 Lifetime Encode Records</b>",
         f"• <b>Lifetime Jobs:</b> <code>{jobs}</code>",
         f"• <b>Lifetime Volume:</b> <code>{html_escape(_hbs0(in_b))} → {html_escape(_hbs0(out_b))}</code>",
-        f"• <b>Total Space Saved:</b> <code>{html_escape(_hbs0(saved_b))}</code> (<code>{saved_pct:.1f}%</code>)",
+        savings_line,
         "",
     ]
 

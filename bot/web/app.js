@@ -2068,34 +2068,70 @@
    }
   }
  }
+ const AUTORULE_EDITORS = new WeakMap();
+ function syncAutoruleEditor(editor) {
+  const state = editor && AUTORULE_EDITORS.get(editor);
+  if (!state) return;
+  state.input.disabled = state.add.disabled = Boolean(S.autoruleBusy);
+  state.add.textContent = S.autoruleBusy ? "Adding…" : "Add Rule";
+  for (const chip of state.chips) chip.disabled = Boolean(S.autoruleBusy);
+ }
  function renderAutorules(d) {
+  const root = $("view-root");
   $("view-actions").replaceChildren(el("span", "pill num", `${d.total || 0} rules`));
-  const ac = el("section", "card");
-  ac.append(el("div", "card-label", "Add Routing Rule"));
-  const bar = el("div", "toolbar spacer-top"), sp = el("input", "grow mono");
-  sp.type = "text"; sp.placeholder = "category=anime -> preset=hevc720_railway";
-  const addB = btn("Add Rule", async () => {
-   if (!sp.value.trim()) { toast("Enter a rule spec first.", "err"); return; }
-   await mutate("/api/autorules/add", { spec: sp.value.trim() }, "Autorule added");
-   sp.value = "";
-  }, "btn primary");
-  sp.addEventListener("keydown", (e) => { if (e.key === "Enter") addB.click(); });
-  bar.append(sp, addB); ac.append(bar);
-  const ref = el("details", "syntax-ref");
-  ref.append(el("summary", "", "Autorule Syntax Reference & Examples"));
-  const sb = el("div", "syntax-body");
-  sb.append(
-   el("div", "", "Format: <matchers> -> <actions>. Post-probe matchers run after ffprobe."),
-   el("div", "mono", "Matchers: *, category:anime, chat:<id>, re:<regex>, size>2G, height>=1080, dur>45m, vcodec:hevc, hdr:true, fps>50, kbps>4500, alang:jpn, slang:ara"),
-   el("div", "mono", "Actions: preset=<name>, target=500M|tg2g, pri=high|normal|low, autocrop=on|off, tonemap=auto|hable|mobius|off, norm=on|off, spoiler=on|off, skip=compact|copy")
-  );
-  const chips = el("div", "chip-row");
-  for (const ex of ["category=anime -> preset=hevc720_railway", "height>=1080 size>2G -> preset=hevc720_10bit pri=low", "hdr:true -> tonemap=hable preset=hevc720_10bit", "re:1080p -> preset=fast720 autocrop=on"]) {
-   const c = el("button", "chip", ex); c.type = "button";
-   c.addEventListener("click", () => { sp.value = ex; sp.focus(); });
-   chips.append(c);
+  let editor = root.querySelector(":scope > .autorule-editor");
+  if (!editor) {
+   editor = el("div", "autorule-editor");
+   const ac = el("section", "card");
+   ac.append(el("div", "card-label", "Add Routing Rule"));
+   const bar = el("div", "toolbar spacer-top"), sp = el("input", "grow mono");
+   sp.type = "text"; sp.placeholder = "category=anime -> preset=hevc720_railway";
+   sp.setAttribute("aria-label", "Autorule specification");
+   sp.value = S.autoruleDraft || "";
+   sp.addEventListener("input", () => { S.autoruleDraft = sp.value; });
+   const mountedEditor = () => S.view === "autorules" ? root.querySelector(":scope > .autorule-editor") : null;
+   const addB = btn("Add Rule", async () => {
+    if (S.autoruleBusy) return;
+    const spec = sp.value.trim();
+    if (!spec) { toast("Enter a rule spec first.", "err"); return; }
+    S.autoruleDraft = sp.value;
+    S.autoruleBusy = true;
+    syncAutoruleEditor(mountedEditor());
+    try {
+     await req("/api/autorules/add", { spec });
+     S.autoruleDraft = "";
+     const mounted = AUTORULE_EDITORS.get(mountedEditor());
+     if (mounted) mounted.input.value = "";
+     toast("Autorule added", "ok");
+     if (S.view === "autorules") await refresh();
+    } finally {
+     S.autoruleBusy = false;
+     syncAutoruleEditor(mountedEditor());
+    }
+   }, "btn primary");
+   sp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && !S.autoruleBusy) addB.click(); });
+   bar.append(sp, addB); ac.append(bar);
+   const ref = el("details", "syntax-ref");
+   ref.open = Boolean(S.autoruleSyntaxOpen);
+   ref.addEventListener("toggle", () => { S.autoruleSyntaxOpen = ref.open; });
+   ref.append(el("summary", "", "Autorule Syntax Reference & Examples"));
+   const sb = el("div", "syntax-body");
+   sb.append(
+    el("div", "", "Format: <matchers> -> <actions>. Post-probe matchers run after ffprobe."),
+    el("div", "mono", "Matchers: *, category:anime, chat:<id>, re:<regex>, size>2G, height>=1080, dur>45m, vcodec:hevc, hdr:true, fps>50, kbps>4500, alang:jpn, slang:ara"),
+    el("div", "mono", "Actions: preset=<name>, target=500M|tg2g, pri=high|normal|low, autocrop=on|off, tonemap=auto|hable|mobius|off, norm=on|off, spoiler=on|off, skip=compact|copy")
+   );
+   const chips = el("div", "chip-row"), chipButtons = [];
+   for (const ex of ["category=anime -> preset=hevc720_railway", "height>=1080 size>2G -> preset=hevc720_10bit pri=low", "hdr:true -> tonemap=hable preset=hevc720_10bit", "re:1080p -> preset=fast720 autocrop=on"]) {
+    const c = el("button", "chip", ex); c.type = "button";
+    c.addEventListener("click", () => { if (S.autoruleBusy) return; S.autoruleDraft = sp.value = ex; sp.focus(); });
+    chipButtons.push(c); chips.append(c);
+   }
+   sb.append(chips); ref.append(sb);
+   editor.append(ac, ref);
+   AUTORULE_EDITORS.set(editor, {input: sp, add: addB, chips: chipButtons});
   }
-  sb.append(chips); ref.append(sb);
+  syncAutoruleEditor(editor);
   const items = d.items || [];
   const list = items.length ? makeTable(["#", "Rule Specification", "Stage", "Actions"], items.map((r) => {
    const tr = el("tr"), st = el("td"), act = el("td");
@@ -2108,7 +2144,12 @@
    tr.append(el("td", "num", `#${r.index}`), el("td", "cell-name mono", r.summary), st, act);
    return tr;
   })) : el("div", "empty-state", "No autorules defined yet.");
-  $("view-root").replaceChildren(ac, ref, list);
+  if (editor.parentNode === root) {
+   // Keep the text field, caret, mobile keyboard, and expanded reference alive
+   // across background polls; replace only the displayed ordered rules.
+   for (const child of Array.from(root.children)) if (child !== editor) child.remove();
+   root.append(list);
+  } else root.replaceChildren(editor, list);
  }
  let latestRssSnapshot;
  const RSS_FORMS = new WeakMap();

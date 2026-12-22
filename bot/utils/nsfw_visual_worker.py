@@ -84,27 +84,84 @@ def _model_path(mode):
         finally:
             temp.unlink(missing_ok=True)
 
+def _decode_frame(source, stamp, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining < 2:
+        return None
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+             "-threads", "1", "-filter_threads", "1", "-ss", str(stamp), "-i", source,
+             "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=224:224",
+             "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=min(2.5, remaining - 1), check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode == 0 and 0 < len(result.stdout) <= 512 * 1024:
+        return result.stdout
+    return None
+
+
+def _frame_signature(frame):
+    """Reject only fully dark frames and exact pixel duplicates, not subtle changes."""
+    from PIL import Image
+
+    if frame is None:
+        return None
+    try:
+        with Image.open(io.BytesIO(frame)) as image:
+            rgb = image.convert("RGB")
+            if max(hi for _, hi in rgb.getextrema()) <= 16:
+                return None
+            return hashlib.blake2s(rgb.tobytes(), digest_size=16).digest()
+    except (OSError, ValueError, SyntaxError):
+        return None
+
+
 def _extract(source, timestamps, deadline):
+    # First take the entire original sparse, evenly spaced sample. Alternatives
+    # must never use up its deadline or replace a unique, readable frame.
     frames = []
     for stamp in timestamps:
-        remaining = deadline - time.monotonic()
-        if remaining < 2:
+        if deadline - time.monotonic() < 2:
             break
-        try:
-            result = subprocess.run(
-                ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-                 "-threads", "1", "-filter_threads", "1", "-ss", str(stamp), "-i", source,
-                 "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=224:224",
-                 "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                timeout=min(2.5, remaining - 1), check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if result.returncode == 0 and 0 < len(result.stdout) <= 512 * 1024:
-            frames.append(result.stdout)
-    return frames
+        frames.append(_decode_frame(source, stamp, deadline))
 
+    if len(frames) < 2:
+        return [frame for frame in frames if frame is not None]
+    seen = set()
+    replaceable = []
+    for idx, frame in enumerate(frames):
+        signature = _frame_signature(frame)
+        if signature is None or signature in seen:
+            replaceable.append(idx)
+        else:
+            seen.add(signature)
+
+    # At most half the original seek budget, one attempt per candidate, and
+    # keep the original if no better alternative appears. The model still sees
+    # no more than the original 8/16 frames. No decode is concurrent with ONNX.
+    budget = min(len(replaceable), len(timestamps) // 2)
+    if budget:
+        # Spread additional seeks across long black/repeated stretches.
+        selected = [replaceable[(2*i + 1) * len(replaceable) // (2*budget)]
+                    for i in range(budget)]
+        for idx in selected:
+            if deadline - time.monotonic() < 3:
+                break
+            # Stay between original sampling points, never outside their video.
+            neighbor = idx + 1 if idx % 2 == 0 and idx + 1 < len(timestamps) else idx - 1
+            if neighbor < 0:
+                neighbor = 1
+            stamp = (3 * timestamps[idx] + timestamps[neighbor]) / 4
+            candidate = _decode_frame(source, stamp, deadline)
+            signature = _frame_signature(candidate)
+            if signature is not None and signature not in seen:
+                frames[idx] = candidate
+                seen.add(signature)
+    return [frame for frame in frames if frame is not None]
 
 
 class ModelUnavailable(RuntimeError):

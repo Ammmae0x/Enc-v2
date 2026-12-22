@@ -176,6 +176,13 @@ def _in_flight_upload_qids() -> frozenset[Any]:
         return frozenset()
 
 
+def _delivery_eta_qids() -> frozenset[Any]:
+    """Already-encoded work in either inline or overlapping delivery."""
+    from bot.workers.auto import job_control
+
+    return frozenset(_in_flight_upload_qids()) | job_control.delivery_qids()
+
+
 def is_any_stage_active() -> bool:
     """Return True when Stage 2 (`ejob.busy` / active encoder) or Stage 3 (`upload_pipeline.is_active`) is running."""
     try:
@@ -394,7 +401,7 @@ def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
     enc = active_encoder if active_encoder is not None else _queue_eta_encoder(active_key)
 
     precomputed = compute_speed_averages()
-    in_flight = _in_flight_upload_qids()
+    in_flight = _delivery_eta_qids()
     total_s = 0.0
     any_approx = False
     counted_jobs = 0
@@ -513,7 +520,8 @@ async def get_queue_msg(page: int | None = None):
             queue_items = list(_bot.queue.items())
             in_flight = _in_flight_upload_qids()
             uploading_count = sum(1 for k, _ in queue_items if k in in_flight)
-            pending_items = _pending_queue_snapshot(items=queue_items)
+            delivering = _delivery_eta_qids()
+            pending_items = [row for row in _pending_queue_snapshot(items=queue_items) if row[1] not in delivering]
             i = len(queue_items)
             total_pending = len(pending_items)
             pages = max(1, (total_pending + STATUS_LIMIT - 1) // STATUS_LIMIT)
@@ -584,7 +592,7 @@ async def get_queue_msg(page: int | None = None):
             _pending_set = {k for _, k, _ in pending_items}
             _running_s = 0.0
             if (_active_k is not None and _active_k in queue_snap
-                    and _active_k not in _pending_set and _active_k not in in_flight):
+                    and _active_k not in _pending_set and _active_k not in delivering):
                 _rem_s = _queue_encoder_remaining(_queue_eta_encoder(_active_k))
                 if _rem_s is not None:
                     _running_s += _rem_s

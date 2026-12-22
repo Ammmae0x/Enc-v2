@@ -317,7 +317,7 @@ def current_settings():
     return {key: values[key] for key in sorted(EDITABLE)}
 
 
-def _queue_item_view(position, qid, value, protected):
+def _queue_item_view(position, qid, value, protected, stages):
     meta = _bot.queue_meta.get(qid)
     if not isinstance(meta, dict):
         meta = {}
@@ -333,6 +333,7 @@ def _queue_item_view(position, qid, value, protected):
         "id": identity(qid),
         "name": value[0],
         "active": qid in protected,
+        "stage": stages.get(qid, "reserved" if qid in protected else "queued"),
         "preset": meta.get("preset"),
         "priority": meta.get("priority", 1),
         "size_bytes": queue_item_size_bytes(meta) or None,
@@ -461,11 +462,20 @@ async def snapshot(path, query):
             protected = get_protected_qids(
                 _bot.queue, include_slot_zero=not _bot.paused
             )
+            # Protection is a mutation constraint, not proof of active work.
+            # Snapshot the actual owners once for this queue response.
+            stages = {qid: "delivery_pending" for qid in upload_pipeline.in_flight_qids}
+            delivery = upload_pipeline.active_context
+            if delivery is not None:
+                stages[delivery.queue_id] = "delivery"
+            running = job_control.active
+            if running is not None and running.stage in ("download", "encode"):
+                stages[running.job.queue_id] = running.stage
             return {
                 "revision": _bot.queue_version,
                 "presets": presets,
                 "items": [
-                    _queue_item_view(idx, k, v, protected)
+                    _queue_item_view(idx, k, v, protected, stages)
                     for idx, (k, v) in enumerate(_bot.queue.items(), start=1)
                 ],
             }

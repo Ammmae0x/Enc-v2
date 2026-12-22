@@ -362,5 +362,16 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  vars.draw({...data,items:gap.map((r,i)=>i===2?{...r,active:false}:r),revision:"protected-released"});
  assert.notEqual(rows()[3],oldRow,"row buttons update when another job's protection ends");
  assert.ok(!ctl(3,"↑").disabled,"move becomes available once protection ends");
+ const stages = ["reserved","download","encode","delivery","delivery_pending","queued",null];
+ const staged = stages.map((stage,i)=>({id:"stage"+i,name:"Stage "+i,preset:"HEVC",stage,active:i!==5}));
+ vars.draw({...data,items:staged,revision:"stages"});
+ const labels=()=>rows().map(row=>row.querySelector(".queue-status").firstElementChild.textContent);
+ assert.deepEqual(labels(),["Reserved","Downloading","Encoding","Delivering","Awaiting delivery","Queued","Active"]);
+ assert.ok(ctl(0,"Protected"),"reserved item must stay protected");
+ assert.ok(ctl(4,"Protected"),"pending delivery must stay protected");
+ assert.ok(ctl(5,"Remove"),"queued item must stay editable");
+ vars.draw({...data,items:staged.map((r,i)=>i===1?{...r,stage:"encode"}:r),revision:"stages"});
+ assert.equal(labels()[1],"Encoding","worker stage changes update even without queue mutation");
+
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

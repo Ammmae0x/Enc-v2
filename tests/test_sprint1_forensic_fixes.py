@@ -446,3 +446,56 @@ async def test_previous_pass_cache_uses_owned_input_without_new_prefetch_id(sour
     cache.assert_awaited_once()
     assert cache.await_args.args[0] == str(source)
     assert cache.await_args.kwargs["queue_id"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("evict_after_admission", [False, True])
+async def test_ready_cache_is_not_reserved_twice_but_missing_cache_rechecks_full_input(
+    source_job, monkeypatch, tmp_path, evict_after_admission
+):
+    from bot.workers.downloaders import dl_helpers
+
+    target = tmp_path / "downloads" / "src.mkv"
+    ready = target.parent / ".prefetch" / "owned.ready"
+    ready.parent.mkdir(parents=True)
+    with ready.open("wb") as stream:
+        stream.truncate(4 * GIB)
+    (tmp_path / "encode").mkdir()
+    manager = dl_helpers.PrefetchManager()
+    monkeypatch.setattr(dl_helpers, "prefetch_manager", manager)
+    manager.register_ready(QID, str(ready), str(target), 4 * GIB)
+    source_job.return_value = SimpleNamespace(
+        id=QID[1], empty=False, media=True, video=SimpleNamespace(file_size=4 * GIB)
+    )
+    monkeypatch.setattr(conf, "DISK_MIN_FREE_GB", 2.0)
+    observed = []
+
+    def disk_status(path=".", *, min_free_gb):
+        observed.append((path, min_free_gb))
+        # Enough for the already-downloaded source's output, not a second
+        # physical 4 GiB input on the same filesystem.
+        return {"ok": 3.5 >= min_free_gb, "free_gb": 3.5}
+
+    monkeypatch.setattr(transcode, "get_disk_guard_status", disk_status)
+    monkeypatch.setattr(transcode, "bc_msg", AsyncMock())
+    pause = Mock()
+    monkeypatch.setattr(transcode.entime, "pause_indefinitely", pause)
+    cache = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(transcode, "get_cached", cache)
+    if evict_after_admission:
+        async def disappeared(**_kwargs):
+            manager.ready.pop(QID, None)
+            return False
+        monkeypatch.setattr(transcode, "cache_dl", disappeared)
+        await transcode.thing()
+        assert observed == [(".", 3.0), (".", 7.0)]
+        pause.assert_called_once()
+        cache.assert_not_awaited()
+        transcode.downloader.assert_not_called()
+    else:
+        with pytest.raises(asyncio.CancelledError):
+            await transcode.thing()
+        assert observed == [(".", 3.0)]
+        pause.assert_not_called()
+        cache.assert_awaited_once()
+    assert QID in _bot.queue

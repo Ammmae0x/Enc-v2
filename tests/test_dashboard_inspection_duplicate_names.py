@@ -132,3 +132,61 @@ async def test_same_named_queued_files_report_correct_actual_video_or_pending_me
     assert actual["inspection"]["video"]["resolution"] == "128x96"
     assert pending["probed"] is False
     assert pending["inspection"]["video"]["resolution"] == "1920x1080"
+
+
+async def test_replaced_source_during_inspection_returns_queue_metadata(monkeypatch, tmp_path):
+    qid = (1, 3)
+    name = "Episode.mkv"
+    staged = tmp_path / name
+    staged.write_bytes(b"original source")
+    monkeypatch.setattr(_bot, "queue", {qid: [name]})
+    monkeypatch.setattr(_bot, "queue_meta", {qid: {"width": 1920, "height": 1080}})
+    monkeypatch.setattr(api.job_control, "active", None)
+    monkeypatch.setattr(api, "get_all_active_encoders", lambda: ())
+    monkeypatch.setattr(api.os_utils, "safe_join_under", lambda *_args: str(staged))
+
+    async def probe(*_args, **_kwargs):
+        replacement = tmp_path / "replacement.mkv"
+        replacement.write_bytes(b"different source")
+        replacement.replace(staged)
+        return {"video": {"resolution": "128x96"}}
+
+    monkeypatch.setattr(media_profile, "build_media_inspection", probe)
+    data = await api.inspect_queue_job({"id": api.identity(qid)})
+    assert data["probed"] is False
+    assert data["inspection"]["video"]["resolution"] == "1920x1080"
+
+
+async def test_source_removed_during_inspection_returns_queue_metadata(monkeypatch, tmp_path):
+    qid = (1, 3)
+    name = "Episode.mkv"
+    staged = tmp_path / name
+    staged.write_bytes(b"original source")
+    monkeypatch.setattr(_bot, "queue", {qid: [name]})
+    monkeypatch.setattr(_bot, "queue_meta", {qid: {"height": 720}})
+    monkeypatch.setattr(api.job_control, "active", None)
+    monkeypatch.setattr(api, "get_all_active_encoders", lambda: ())
+    monkeypatch.setattr(api.os_utils, "safe_join_under", lambda *_args: str(staged))
+
+    async def probe(*_args, **_kwargs):
+        staged.unlink()
+        raise FileNotFoundError("source disappeared")
+
+    monkeypatch.setattr(media_profile, "build_media_inspection", probe)
+    data = await api.inspect_queue_job({"id": api.identity(qid)})
+    assert not data["probed"]
+    assert data["inspection"]["video"]["height"] == 720
+
+
+async def test_stable_source_probe_error_remains_visible(monkeypatch, tmp_path):
+    qid = (1, 3)
+    name = "Episode.mkv"
+    staged = tmp_path / name
+    staged.write_bytes(b"stable source")
+    monkeypatch.setattr(_bot, "queue", {qid: [name]})
+    monkeypatch.setattr(api.job_control, "active", None)
+    monkeypatch.setattr(api, "get_all_active_encoders", lambda: ())
+    monkeypatch.setattr(api.os_utils, "safe_join_under", lambda *_args: str(staged))
+    monkeypatch.setattr(media_profile, "build_media_inspection", AsyncMock(side_effect=ValueError("invalid media")))
+    with pytest.raises(ValueError, match="invalid media"):
+        await api.inspect_queue_job({"id": api.identity(qid)})

@@ -468,6 +468,11 @@ async def snapshot(path, query):
             delivery = upload_pipeline.active_context
             if delivery is not None:
                 stages[delivery.queue_id] = "delivery"
+            # The foreground delivery wrapper also covers non-overlapped
+            # uploads and post-processing; once handed off, Stage 3 wins.
+            for qid in job_control.delivery_qids():
+                if qid in protected:
+                    stages.setdefault(qid, "delivery")
             running = job_control.active
             if running is not None and running.stage in ("download", "encode"):
                 stages[running.job.queue_id] = running.stage

@@ -18,6 +18,22 @@ class RunningStage:
 
 
 active: RunningStage | None = None
+# Delivery may run inline or hand off to the overlapping upload pipeline.
+# It is intentionally separate from the cancellable download/encode stage.
+_inline_deliveries: dict[int, object] = {}
+
+
+def delivery_qids():
+    return frozenset(job.queue_id for job in _inline_deliveries.values() if job.queue_id is not None)
+
+
+async def run_delivery(job, operation):
+    key = id(job)
+    _inline_deliveries[key] = job
+    try:
+        return await operation(job)
+    finally:
+        _inline_deliveries.pop(key, None)
 
 
 async def cancel(stage, requeue):

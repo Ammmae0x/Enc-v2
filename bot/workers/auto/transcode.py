@@ -481,7 +481,7 @@ async def thing():
             return
         if not await job_control.run(ctx, "encode", transcode_encode.encode_media):
             return
-        await transcode_post.deliver(ctx)
+        await job_control.run_delivery(ctx, transcode_post.deliver)
     except asyncio.CancelledError:
         LOGS.info(f"[thing] Transcode task cancelled for queue_id={ctx.queue_id}")
         ctx.keep_ejob_state = False

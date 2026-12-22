@@ -146,6 +146,12 @@ async def edges(src, d, max_pct=15):
             d - 20 if tail else 0,
             "-i",
             src,
+            # This policy is limited to the primary picture and sole audio track.
+            # FFmpeg's automatic selection can choose a larger secondary video.
+            "-map",
+            "0:V:0",
+            "-map",
+            "0:a:0",
             "-t",
             20,
             "-vf",

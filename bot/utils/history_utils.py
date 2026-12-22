@@ -689,9 +689,12 @@ def lookup_speed_ewma_rtf(
             candidates.append(f"{lbl}:{bucket}")
         candidates.append(f"{lbl}:any")
     for key in candidates:
-        val = ewma.get(key)
-        if isinstance(val, (int, float)) and val > 0.0:
-            return float(val)
+        raw = ewma.get(key)
+        if isinstance(raw, bool):
+            continue
+        val = _parse_finite_float(raw)
+        if val is not None and val > 0.0:
+            return val
     return None
 
 
@@ -709,15 +712,29 @@ def format_storage_change_html(input_bytes: int, output_bytes: int, *, savings_l
 
 
 def compute_speed_averages() -> tuple[float | None, float, float | None]:
-    """Compute `(avg_rtf, avg_overhead_s, avg_job_elapsed_s)` once for O(N) queue ETA."""
-    hist = ensure_history_dict()
-    records = list(hist.get("records") or [])
+    """Read only the recent valid rows and aggregate counters needed for ETA."""
+    # Normalization prunes and rebuilds daily, UID and lifetime mappings.
+    # A read-only estimate needs at most 30 retained records, not that work
+    # or those mutations. Walk backwards so corrupt trailing rows do not
+    # displace valid samples, and retain the same history cap as normalization.
+    with _history_thread_lock:
+        hist = getattr(_bot, "encode_history", None)
+        hist = hist if isinstance(hist, dict) else {}
+        raw_records = hist.get("records")
+        records = []
+        if isinstance(raw_records, list):
+            limit = min(30, get_max_history_records())
+            for rec in reversed(raw_records):
+                if isinstance(rec, dict):
+                    records.append(dict(rec))
+                    if len(records) >= limit:
+                        break
+        total_jobs = _coerce_nonneg_int(hist.get("total_jobs"))
+        total_elapsed = _coerce_nonneg_float(hist.get("total_elapsed_s"))
 
     rtf_samples: list[float] = []
     overhead_samples: list[float] = []
-    for rec in records[-30:]:
-        if not isinstance(rec, dict):
-            continue
+    for rec in reversed(records):
         enc_s = _coerce_nonneg_float(rec.get("encode_seconds"))
         med_s = _coerce_nonneg_float(rec.get("media_seconds"))
         dl_s = _coerce_nonneg_float(rec.get("dl_seconds"))
@@ -729,8 +746,6 @@ def compute_speed_averages() -> tuple[float | None, float, float | None]:
 
     avg_rtf = (sum(rtf_samples) / len(rtf_samples)) if rtf_samples else None
     avg_overhead = (sum(overhead_samples) / len(overhead_samples)) if overhead_samples else 30.0
-    total_jobs = _coerce_nonneg_int(hist.get("total_jobs"))
-    total_elapsed = _coerce_nonneg_float(hist.get("total_elapsed_s"))
     avg_job = (total_elapsed / total_jobs) if (total_jobs > 0 and total_elapsed > 0) else None
     return avg_rtf, avg_overhead, avg_job
 

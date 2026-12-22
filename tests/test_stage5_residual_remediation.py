@@ -143,8 +143,7 @@ async def test_res01_cleanup_edge_cases_missing_first_mixed_dirs_failure_and_can
     fake_video.write_bytes(b"v")
 
     async def fake_extract(vpath, ts, out_jpg):
-        with open(out_jpg, "wb") as fp:
-            fp.write(b"JPEG_BYTES")
+        Image.new("RGB", (32, 32), (100, 120, 140)).save(out_jpg, "JPEG")
         return True
 
     with patch("bot.utils.screenshot_utils.get_video_metadata", AsyncMock(return_value=(10.0, 64, 64))), \

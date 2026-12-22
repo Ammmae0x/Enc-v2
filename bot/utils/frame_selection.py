@@ -240,7 +240,7 @@ async def select_frame(extract, timestamp, duration, output):
         return True, timestamp
     score = await asyncio.to_thread(luminance, output)
     selected = timestamp
-    if score is None or score >= 12:
+    if score is not None and score >= 12:
         return True, selected
     previous = timestamp
     for delta in (3, 6):
@@ -252,11 +252,16 @@ async def select_frame(extract, timestamp, duration, output):
         try:
             if await extract(at, str(candidate)):
                 mean = await asyncio.to_thread(luminance, candidate)
-                if mean is not None and mean > score:
+                if mean is not None and (score is None or mean > score):
                     await file_io(os.replace, candidate, output)
                     selected, score = at, mean
                     if score >= 12:
                         break
         finally:
             await file_io(candidate.unlink, missing_ok=True)
+    if score is None:
+        # Extract reported success, but no candidate was a readable image.
+        # The caller owns this extraction destination, not any source media.
+        await file_io(Path(output).unlink, missing_ok=True)
+        return False, timestamp
     return True, selected

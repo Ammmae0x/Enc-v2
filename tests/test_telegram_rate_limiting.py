@@ -111,7 +111,7 @@ async def test_status_message_floodwait_records_cooldown_and_skips_fallback():
 # ============================================================================
 
 @pytest.mark.asyncio
-async def test_thing_media_processing_succeeds_even_if_status_message_is_flooded():
+async def test_thing_media_processing_succeeds_even_if_status_message_is_flooded(monkeypatch):
     """
     Critical Integration Test:
     Simulates a 9872s FloodWait occurring on the initial "Download Pending…" status message.
@@ -121,6 +121,10 @@ async def test_thing_media_processing_succeeds_even_if_status_message_is_flooded
     - Media download, encoding, output validation, and upload proceed successfully
     - Downloader receives msg_p=None and completes download cleanly
     """
+    # This test exercises Telegram FloodWait, not the disk-space guard.
+    # Model a healthy disk so a small CI workspace cannot pause the job.
+    monkeypatch.setattr("bot.workers.auto.transcode.get_disk_guard_status",
+                        lambda *args, **kwargs: {"ok": True, "free_gb": 50.0})
     q_key = (12345, 201)
     mock_msg = MagicMock()
     mock_msg.chat.id = 12345

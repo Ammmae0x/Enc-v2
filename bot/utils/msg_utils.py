@@ -627,6 +627,21 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
     prefetch_manager = dl_helpers.prefetch_manager
     dl_check = Path(dl)
     dl_check2 = Path(dl + ".temp")
+    # A caller without a queue id may be reusing its own multi-pass input.
+    # A lookahead caller with an explicit id must prove the cache belongs to
+    # that job: a stale file at a common filename is not a receipt.
+    trusted_final = queue_id is None
+    tracked_task = None
+    tracked_stage = None
+
+    def _dl_identity():
+        try:
+            entry = dl_check.stat()
+            return (entry.st_dev, entry.st_ino, entry.st_size, entry.st_mtime_ns)
+        except OSError:
+            return None
+
+    initial_identity = _dl_identity()
 
     def _dl_is_ready() -> bool:
         try:
@@ -634,8 +649,28 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
         except OSError:
             return False
 
+    def _tracked_direct_completion() -> bool:
+        # Legacy tasks can write directly to dl instead of registering a
+        # managed .ready part. Accept only the exact tracked task's successful
+        # result or its known direct staging path changing during completion.
+        if tracked_task is None or not tracked_task.done() or tracked_task.cancelled():
+            return False
+        try:
+            result = tracked_task.result()
+        except (Exception, asyncio.CancelledError):
+            return False
+        if not _dl_is_ready():
+            return False
+        if isinstance(result, (str, os.PathLike)) and os.path.abspath(result) == os.path.abspath(dl):
+            return True
+        return bool(
+            tracked_stage and os.path.abspath(tracked_stage) == os.path.abspath(dl)
+            and _dl_identity() != initial_identity
+        )
+
     def _try_promote_ready(qid) -> bool:
-        if _dl_is_ready():
+        nonlocal trusted_final
+        if trusted_final and _dl_is_ready():
             return True
         try:
             promoted = prefetch_manager.claim_ready(qid, dl)
@@ -643,6 +678,10 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
             LOGS.warning(f"[get_cached] Failed promoting ready prefetch for qid={qid}: {exc}")
             promoted = None
         if promoted and _dl_is_ready():
+            trusted_final = True
+            return True
+        if _tracked_direct_completion():
+            trusted_final = True
             return True
         if qid is None:
             matched = prefetch_manager.find_qid_by_dl(dl)
@@ -653,6 +692,7 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                     LOGS.warning(f"[get_cached] Failed promoting matched ready prefetch for qid={matched}: {exc}")
                     promoted = None
                 if promoted and _dl_is_ready():
+                    trusted_final = True
                     return True
         return False
 
@@ -716,8 +756,9 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
 
         # 2. Active CACHE_DL v2 in-flight prefetch (.part -> .ready)
         matched_qid, in_flight_task, stage_path = prefetch_manager.get_in_flight(
-            eff_qid, target_dl=dl
+            eff_qid, target_dl=dl if queue_id is None else None
         )
+        tracked_task, tracked_stage = in_flight_task, stage_path
         if matched_qid is not None:
             eff_qid = matched_qid
 
@@ -795,7 +836,10 @@ async def get_cached(dl: str, sender, user: int, e, op, queue_id=None):
                 return True
 
         # 3. Legacy `dl.temp` fallback path (non-PrefetchManager downloads / orphaned `.temp` cleanup)
-        if not _dl_is_ready() and await file_io(dl_check2.is_file):
+        legacy_direct_path = bool(
+            tracked_stage and os.path.abspath(tracked_stage) == os.path.abspath(dl)
+        )
+        if (queue_id is None or legacy_direct_path) and not _dl_is_ready() and await file_io(dl_check2.is_file):
             prog_msg = f"{enmoji()} Waiting for download to complete"
             false_prog = "..."
             last_size = -1

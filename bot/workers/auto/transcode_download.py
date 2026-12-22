@@ -605,7 +605,10 @@ async def acquire(ctx: tc.TranscodeJob):
             ctx.sender_id_num,
             ctx.msg_t,
             ctx.op,
-            queue_id=ctx.queue_id if ctx.used_prefetch else None,
+            # A previous pass's exact queue-owned input may have no
+            # downloader object (e.g. a promoted prefetch). Preserve its
+            # self-cache receipt rather than treating it as a new lookahead.
+            queue_id=ctx.queue_id if ctx.used_prefetch and not _prev_dl_p else None,
         )
         if msg_r:
             try:

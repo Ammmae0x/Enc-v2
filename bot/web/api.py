@@ -181,6 +181,7 @@ def overview():
         )
         row.update(
             stage="encode", progress_pct=row["progress"], fps=ops._finite_float(getattr(state, "fps", None)),
+            preview_id=media.preview_identity(encoder),
             bitrate=getattr(state, "bitrate", None), eta_seconds=row["eta"],
             elapsed_seconds=round(encoder._get_active_elapsed_seconds()),
             processed_seconds=round(max(0.0, elapsed_num), 1) if elapsed_num is not None else None,

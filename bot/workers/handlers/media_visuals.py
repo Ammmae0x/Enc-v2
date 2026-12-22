@@ -443,6 +443,8 @@ async def compare_cmd(event, args, client):
 async def qplan_cmd(event, args, client=None):
     from . import media_tools as facade
     from bot.utils.queue_intel import forecast
+    from bot.workers.auto import job_control
+    from bot.workers.auto.pipeline import upload_pipeline
 
     if not facade.user_is_allowed(facade._get_sender_id(event)):
         return await facade.try_delete(event)
@@ -456,19 +458,26 @@ async def qplan_cmd(event, args, client=None):
             event, "Usage: /qplan [positive limit or all] [detail]"
         )
     async with facade.queue_lock:
-        keys = list(facade.get_queue())
+        queue = facade.get_queue()
+        # Overlapped Stage 3 and inline delivery still retain queue slots,
+        # but their encoding is finished. Do not plan their download and
+        # encode again, or spend the requested limit on those slots.
+        delivering = upload_pipeline.in_flight_qids | job_control.delivery_qids()
+        keys = [key for key in queue if key not in delivering]
+        excluded = len(queue) - len(keys)
         if raw != "all":
             keys = keys[: int(raw)]
-        rows = [
-            dict(facade._bot.queue_meta.get(k) or {}, name=facade.get_queue()[k][0]) for k in keys
-        ]
-    return await facade.reply_message(
-        event,
-        facade.html_escape(
-            forecast(rows, (facade._bot.encode_history or {}).get("records", []), facade._bot, detail)
-        ),
-        parse_mode="html",
-    )
+        rows = []
+        for key in keys:
+            meta = facade._bot.queue_meta.get(key)
+            rows.append(dict(meta if isinstance(meta, dict) else {}, name=queue[key][0]))
+    if not rows and excluded:
+        text = "No jobs awaiting encoding."
+    else:
+        text = forecast(rows, (facade._bot.encode_history or {}).get("records", []), facade._bot, detail)
+    if excluded:
+        text += f"\nExcluded {excluded} encoded job(s) awaiting delivery."
+    return await facade.reply_message(event, facade.html_escape(text), parse_mode="html")
 
 def parse_abtest(args):
     tokens = (args or "").split()

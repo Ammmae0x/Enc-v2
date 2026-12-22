@@ -50,6 +50,7 @@ async def test_prefetch_revalidates_disk_budget_using_resolved_media_size(
     if expected_download:
         download.assert_awaited_once()
         assert download.await_args.kwargs["target_qid"] == target
+        assert download.await_args.kwargs["expected_bytes"] == (resolved_size or 0)
     else:
         download.assert_not_awaited()
 

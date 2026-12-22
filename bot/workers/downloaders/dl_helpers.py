@@ -608,6 +608,7 @@ async def download2(
     stage_as_ready: bool = False,
     cascade_active_qid=None,
     cascade_est_out: int = 0,
+    expected_bytes: int = 0,
 ):
     global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot
     if getattr(_bot, "draining", False) or "maintenance" in _bot.paused:
@@ -694,6 +695,15 @@ async def download2(
                     and await file_io(os.path.isfile, actual_path)
                 ):
                     fsize = await file_io(os.path.getsize, actual_path)
+                    # A path returned by the downloader alone is not proof
+                    # of completion. When Telegram provided a current exact
+                    # size, never advertise mismatched bytes as a ready hit.
+                    if expected_bytes > 0 and fsize != expected_bytes:
+                        LOGS.warning(
+                            f"[PrefetchManager] Incomplete prefetch for qid={target_qid}: "
+                            f"expected {expected_bytes} bytes, got {fsize}."
+                        )
+                        fsize = 0
                     needs_move = os.path.abspath(actual_path) != os.path.abspath(my_ready)
                     if fsize > 0 and needs_move:
                         await file_io(os.makedirs, os.path.dirname(os.path.abspath(my_ready)) or ".", exist_ok=True)
@@ -1092,6 +1102,7 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
                 stage_as_ready=True,
                 cascade_active_qid=current_active,
                 cascade_est_out=active_est_output_bytes,
+                expected_bytes=max(0, resolved_size),
             )
     except Exception as exc:
         await logger(exc)

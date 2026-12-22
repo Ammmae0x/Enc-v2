@@ -36,7 +36,7 @@ def _summary(label, rows):
         and r.get("success") is not False
         and not r.get("quarantined")
     ]
-    speeds, scores, savings = [], [], []
+    speeds, scores, savings, saved_sizes = [], [], [], []
     for r in good:
         elapsed = number(r.get("encode_seconds", r.get("encode_sec")))
         duration = number(r.get("media_seconds", r.get("duration")))
@@ -46,8 +46,10 @@ def _summary(label, rows):
         if 0 <= ssim <= 1:
             scores.append(ssim)
         size = number(r.get("input_bytes"))
+        saved = size - number(r.get("output_bytes"))
+        saved_sizes.append(saved)
         savings.append(
-            number(100 * _saved(r) / size) if size > 0 else number(r.get("saved_pct"))
+            number(100 * saved / size) if size > 0 else number(r.get("saved_pct"))
         )
     savings_pct = fmean(savings) if savings else 0
     speed = fmean(speeds) if speeds else 0
@@ -67,7 +69,7 @@ def _summary(label, rows):
         "jobs": len(rows),
         "completed": len(good),
         "avg_saved_pct": round(savings_pct, 2),
-        "saved_gb": round(sum(map(_saved, good)) / 1e9, 6),
+        "saved_gb": round(sum(saved_sizes) / 1e9, 6),
         "avg_speed": round(speed, 3),
         "avg_ssim": round(quality, 5) if quality is not None else None,
         "success_rate": round(success * 100, 2),
@@ -120,9 +122,12 @@ def analytics(records=None, *, now=None):
         _records() if records is None else [r for r in records if isinstance(r, dict)]
     )
     now = time.time() if now is None else now
+    category_rows = {category: [] for category in CATEGORIES}
+    for row in rows:
+        category_rows[_category(row)].append(row)
     categories = {}
-    for category in CATEGORIES:
-        ranks = _rank(r for r in rows if _category(r) == category)
+    for category, group in category_rows.items():
+        ranks = _rank(group)
         categories[category] = {
             "best_preset": ranks[0]["name"]
             if ranks and ranks[0]["completed"]

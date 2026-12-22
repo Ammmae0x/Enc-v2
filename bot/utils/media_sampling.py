@@ -45,20 +45,36 @@ async def run(*args, timeout=15, probe=False, required=False):
             stderr=asyncio.subprocess.STDOUT,
         )
         buf = bytearray()
+        completed = False
         try:
             while chunk := await proc.stdout.read(16384):
                 buf.extend(chunk)
                 del buf[:-131072]
-            if await proc.wait():
+            returncode = await proc.wait()
+            completed = True
+            if returncode:
                 raise RuntimeError(buf[-512:].decode(errors="replace"))
             return buf.decode(errors="replace")
         finally:
-            if proc.returncode is None:
+            if not completed:
+                if proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+                # Do not release the sampling slot until the child and its pipe
+                # are cleaned up, even if another cancellation interrupts us.
+                cleanup = asyncio.create_task(proc.communicate())
                 try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-                await proc.communicate()
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    completion = asyncio.gather(cleanup, return_exceptions=True)
+                    while not completion.done():
+                        try:
+                            await asyncio.shield(completion)
+                        except asyncio.CancelledError:
+                            continue
+                    raise
 
 
 def interlaced(log):

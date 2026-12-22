@@ -944,13 +944,23 @@ def format_compare_caption_html(result: dict[str, Any]) -> str:
     vmaf_bit = f" | <b>VMAF:</b> <code>{vmaf_v:.2f}</code>" if vmaf_v is not None else ""
     verdict = html_escape(str(m.get("verdict") or "N/A"))
 
+    clips = (m.get("clips") or [])[:3]
     clip_bits = []
-    for c in (m.get("clips") or [])[:3]:
+    for c in clips:
         cs = f"{c['ssim']:.4f}" if c.get("ssim") is not None else "-"
         cp = _format_psnr_val(c.get("psnr"))
         cv = f"/{c['vmaf']:.1f}" if c.get("vmaf") is not None else ""
         clip_bits.append(f"{c['pct']}%: {cs}/{cp}{cv}")
-    clips_line = f"\n• <b>Samples (3×4s):</b> <code>{html_escape(' · '.join(clip_bits))}</code>" if clip_bits else ""
+    samples_label = "Samples"
+    if clips:
+        seconds = clips[0].get("duration_s")
+        if (
+            type(seconds) in (int, float)
+            and 0 < seconds < math.inf
+            and all(c.get("duration_s") == seconds for c in clips)
+        ):
+            samples_label += f" ({len(clips)}×{seconds:g}s)"
+    clips_line = f"\n• <b>{samples_label}:</b> <code>{html_escape(' · '.join(clip_bits))}</code>" if clip_bits else ""
 
     def _assemble(name_limit: int, include_clips: bool) -> str:
         s_txt = raw_src if len(raw_src) <= name_limit else raw_src[: max(1, name_limit - 1)] + "…"

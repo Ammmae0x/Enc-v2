@@ -379,25 +379,38 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
     records = [row for row in history["records"] if isinstance(row, dict)]
     page = max(1, int(query.get("page", 1)))
 
-    facets = {
-        "presets": sorted({str(r.get("preset") or "").strip() for r in records if str(r.get("preset") or "").strip()}),
-        "codecs": sorted({str(r.get("codec") or "").strip() for r in records if str(r.get("codec") or "").strip()}),
-        "categories": sorted({str(r.get("category") or "").strip() for r in records if str(r.get("category") or "").strip()}),
-    }
+    presets, codecs, categories = set(), set(), set()
+    for row in records:
+        if preset := str(row.get("preset") or "").strip():
+            presets.add(preset)
+        if codec := str(row.get("codec") or "").strip():
+            codecs.add(codec)
+        if category := str(row.get("category") or "").strip():
+            categories.add(category)
+    facets = {"presets": sorted(presets), "codecs": sorted(codecs), "categories": sorted(categories)}
 
     matches = _filter_sort_history(records, query)
     page_size = 50
     page = min(page, max(1, (len(matches) + page_size - 1) // page_size))
 
-    total_in = sum(_nonneg_int(r.get("input_bytes")) for r in matches)
-    total_out = sum(_nonneg_int(r.get("output_bytes")) for r in matches)
+    # One normalization pass for the filtered summary. Keep the original
+    # numeric semantics and list order for statistics.mean, including legacy rows.
+    total_in = total_out = remux_count = fallback_count = 0
+    pct_vals, ssim_vals = [], []
+    for row in matches:
+        in_b = _nonneg_int(row.get("input_bytes"))
+        out_b = _nonneg_int(row.get("output_bytes"))
+        total_in += in_b
+        total_out += out_b
+        if (pct := _finite_float(row.get("saved_pct"))) is not None:
+            pct_vals.append(pct)
+        elif in_b > 0:
+            pct_vals.append((in_b - out_b) * 100.0 / in_b)
+        if (ssim := _finite_float(row.get("ssim"))) is not None:
+            ssim_vals.append(ssim)
+        remux_count += bool(row.get("remuxed"))
+        fallback_count += bool(row.get("fallback"))
     total_saved = total_in - total_out
-    pct_vals = [
-        _saved_pct(r)
-        for r in matches
-        if _finite_float(r.get("saved_pct")) is not None or _nonneg_int(r.get("input_bytes")) > 0
-    ]
-    ssim_vals = [v for r in matches if (v := _finite_float(r.get("ssim"))) is not None]
     summary = {
         "total_jobs": len(matches),
         "total_input_gb": round(total_in / 1e9, 3),
@@ -408,8 +421,8 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
         "total_saved_bytes": total_saved,
         "avg_savings_pct": round(mean(pct_vals), 1) if pct_vals else None,
         "avg_ssim": round(mean(ssim_vals), 4) if ssim_vals else None,
-        "remux_count": sum(1 for r in matches if r.get("remuxed")),
-        "fallback_count": sum(1 for r in matches if r.get("fallback")),
+        "remux_count": remux_count,
+        "fallback_count": fallback_count,
     }
 
     return {

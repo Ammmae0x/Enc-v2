@@ -2258,6 +2258,7 @@
   restoreQueueViewport(host, viewport);
  }
  let latestPresetsData;
+ const PRESET_EDITORS = new WeakMap();
  function renderPresets(d) {
   latestPresetsData = d;
   const root = $("view-root"), activeEl = document.activeElement, activeRole = activeEl?.dataset?.role;
@@ -2276,8 +2277,14 @@
   aTop.append(el("span", "", "Active FFmpeg Configuration"), el("span", "pill ok", active.name || "Custom"));
   ac.append(aTop, el("div", "kpi-meta mono", active.summary || "(empty)"), el("pre", "cmd-block", active.command || "(none)"));
   nodes.push(ac);
-  if (S.preForm) {
-   const ed = S.preEdit || (S.preEdit = { name: "", description: "", command: "", originalName: null, dirty: false });
+  let ed = S.preEdit;
+  if (S.preForm && !ed) ed = S.preEdit = { name: "", description: "", command: "", originalName: null, dirty: false };
+  const cachedEditor = PRESET_EDITORS.get(root);
+  if (S.preForm && cachedEditor?.draft === ed && cachedEditor.busy === Boolean(S.preBusy)) {
+   // Keep the native multiline editor and mobile text composition alive
+   // while unrelated preset cards or active statistics refresh.
+   nodes.push(cachedEditor.node);
+  } else if (S.preForm) {
    const fc = el("section", "card spacer-top");
    fc.append(el("div", "card-label", ed.originalName ? `Edit Preset · ${ed.originalName}` : "Create Preset"));
    const gr = el("div", "form-grid");
@@ -2315,7 +2322,10 @@
     }, "btn ghost")
    );
    fc.append(gr, f3, fa);
+   PRESET_EDITORS.set(root, { draft: ed, busy: Boolean(S.preBusy), node: fc });
    nodes.push(fc);
+  } else if (!ed) {
+   PRESET_EDITORS.delete(root);
   }
   const hd = el("div", "section-head"); hd.append(el("h2", "", `Presets (${cat.length})`));
   nodes.push(hd);
@@ -2361,12 +2371,19 @@
    }
    nodes.push(grid);
   }
-  root.replaceChildren(...nodes);
+  const keep = new Set(nodes);
+  for (const child of Array.from(root.children)) if (!keep.has(child)) child.remove();
+  nodes.forEach((node, index) => {
+   const current = root.children[index];
+   if (current === node) return;
+   if (current) root.insertBefore(node, current);
+   else root.append(node);
+  });
   if (S.preBusy) {
    for (const control of root.querySelectorAll("button, input, textarea, select")) control.disabled = true;
   } else if (focused) {
    const input = root.querySelector(`[data-role="${activeRole}"]`);
-   if (input) {
+   if (input && input !== activeEl) {
     input.focus({ preventScroll: true });
     if (selection && input.setSelectionRange) input.setSelectionRange(...selection);
    }

@@ -1432,7 +1432,9 @@
   qJ.type = "button"; qJ.addEventListener("click", () => go("quarantine"));
   const eJ = el("button", "pill pill-btn " + (d.error_ring_count ? "crit" : "ok"), `Error Ring: ${d.error_ring_count || 0}`);
   eJ.type = "button"; eJ.addEventListener("click", () => go("ops"));
-  strip.append(qJ, eJ, el("span", "pill num spacer", `Uptime ${fmtDur(d.uptime_seconds)}`));
+  const uptime = el("span", "pill num spacer", `Uptime ${fmtDur(d.uptime_seconds)}`);
+  uptime.id = "overview-uptime";
+  strip.append(qJ, eJ, uptime);
   if (d.active_category === "nsfw" && !d.active_job?.category) strip.append(el("span", "pill crit", "🔞 NSFW · Active job"));
   const stHead = el("div", "section-head"); stHead.append(el("h2", "", "Active Pipeline"));
   const stages = el("section", "stage-grid");
@@ -2217,8 +2219,11 @@
    }, "btn sm")
   );
   const kpi = el("section", "kpi-grid");
+  const uptimeCard = kpiCard("Bot Uptime", fmtDur(d.uptime_seconds), `DB: ${d.db_mode || "Local"} · Stream: ${S.sseLive ? "SSE Live" : "Polling"}`);
+  const uptimeValue = uptimeCard.querySelector(".kpi-val");
+  if (uptimeValue) uptimeValue.id = "ops-uptime";
   kpi.append(
-   kpiCard("Bot Uptime", fmtDur(d.uptime_seconds), `DB: ${d.db_mode || "Local"} · Stream: ${S.sseLive ? "SSE Live" : "Polling"}`),
+   uptimeCard,
    kpiCard("Error Ring", String(d.error_count || 0), `Quarantine held: ${d.quarantine_count || 0}`),
    kpiCard("Active Preset", d.active_preset?.name || "Custom", d.active_preset?.summary || "—"),
    kpiCard("Last Backup", d.last_backup_at ? fmtTime(d.last_backup_at) : "None yet", d.last_cleanup_at ? `Cleanup: ${fmtTime(d.last_cleanup_at)}` : "No cleanup run")
@@ -2462,6 +2467,13 @@
   S.sseLive = false;
   S.sseOverviewAt = null;
  }
+ function updateStreamUptime(seconds) {
+  if (seconds == null || !Number.isFinite(Number(seconds)) || Number(seconds) < 0) return;
+  const value = fmtDur(Number(seconds));
+  const overview = $("overview-uptime"), ops = $("ops-uptime");
+  if (overview) overview.textContent = "Uptime " + value;
+  if (ops) ops.textContent = value;
+ }
  function connectSSE() {
   if (typeof EventSource === "undefined" || document.hidden || !S.pollMs || S.es) return;
   try {
@@ -2482,13 +2494,22 @@
      if (S.view === "overview") renderOverview(ov);
      else if (S.view === "live") updateLive(ov);
      else updateChrome(ov);
+     updateStreamUptime(ov.uptime_seconds);
      S.sseOverviewAt = performance.now();
      S.sseOverviewVersion += 1;
     } catch (_) { S.sseOverviewAt = null; }
    });
-   es.addEventListener("heartbeat", () => {
+   es.addEventListener("heartbeat", (ev) => {
     // Only a stream that has already rendered a real snapshot can renew it.
-    if (S.es === es && S.sseOverviewAt != null) S.sseOverviewAt = performance.now();
+    if (S.es !== es || S.sseOverviewAt == null) return;
+    try {
+     const data = JSON.parse(ev.data);
+     if (!data || typeof data !== "object") return;
+     S.sseOverviewAt = performance.now();
+     const live = $("sb-live");
+     if (live) live.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+     updateStreamUptime(data.uptime_seconds);
+    } catch (_) {}
    });
    es.addEventListener("logs", (ev) => {
     if (S.es !== es) return;

@@ -46,12 +46,13 @@ def test_encode_overview_reports_only_current_source_name(
         _progress_state=FFmpegProgressState(), _total_duration=100,
         _get_active_elapsed_seconds=lambda: 10, _compute_eta_seconds=lambda *_: 5,
     )
-    job = SimpleNamespace(_id=job_id, name=logical_name, download=None, decisions={})
+    job = SimpleNamespace(_id=job_id, name=logical_name, download=None, decisions={}, _job_preset_name="captured-fast")
     monkeypatch.setattr(api.job_control, "active", SimpleNamespace(stage=stage, job=job))
     monkeypatch.setattr(api, "get_all_active_encoders", lambda: [encoder])
     monkeypatch.setattr(api.ops, "active_preset_info", lambda: {"name": "fast", "summary": "libx265"})
     ov = api.overview()
     assert ov["active_job"].get("name") == expected
     assert ov["stages"]["encode"].get("name") == expected
-    assert ov["active_job"]["preset"] == "fast"
+    assert ov["active_job"]["preset"] == ("captured-fast" if stage == "encode" and job_id == "job-a" else None)
+    assert ov["active_preset"]["name"] == "fast"
     assert "token=private" not in str(ov)

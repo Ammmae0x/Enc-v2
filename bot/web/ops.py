@@ -91,13 +91,33 @@ HISTORY_CSV_COLUMNS = (
 )
 
 
-def _saved_pct(rec: dict[str, Any]) -> float:
+def _measured_saved_pct(in_b: int, out_b: int) -> float | None:
+    if in_b <= 0 or out_b <= 0:
+        return None
+    try:
+        return _finite_float((in_b - out_b) / in_b * 100.0)
+    except OverflowError:
+        return None
+
+
+def _saved_pct(rec: dict[str, Any]) -> float | None:
     val = _finite_float(rec.get("saved_pct"))
     if val is not None:
         return val
-    in_b = _nonneg_int(rec.get("input_bytes"))
-    out_b = _nonneg_int(rec.get("output_bytes"))
-    return ((in_b - out_b) * 100.0 / in_b) if in_b > 0 else 0.0
+    return _measured_saved_pct(
+        _nonneg_int(rec.get("input_bytes")), _nonneg_int(rec.get("output_bytes"))
+    )
+
+
+def _history_display_value(rec: dict[str, Any], key: str) -> Any:
+    val = rec.get(key)
+    if key == "saved_pct":
+        recorded = _finite_float(val)
+        if recorded is not None:
+            return recorded
+        derived = _saved_pct(rec)
+        return round(derived, 2) if derived is not None else None
+    return None if isinstance(val, float) and not math.isfinite(val) else val
 
 
 def _filter_sort_history(records: list[dict[str, Any]], query) -> list[dict[str, Any]]:
@@ -125,7 +145,11 @@ def _filter_sort_history(records: list[dict[str, Any]], query) -> list[dict[str,
         matches.append(r)
 
     if sort_by == "saved_pct":
-        matches.sort(key=_saved_pct, reverse=True)
+        def _saved_key(r):
+            value = _saved_pct(r)
+            return (value is not None, value if value is not None else 0.0)
+
+        matches.sort(key=_saved_key, reverse=True)
     elif sort_by == "size":
         matches.sort(key=lambda r: _nonneg_int(r.get("input_bytes")), reverse=True)
     elif sort_by == "ssim":
@@ -224,10 +248,7 @@ def history_export_csv(query) -> tuple[bytes, str, int]:
     for rec in matches:
         row = []
         for col in HISTORY_CSV_COLUMNS:
-            val = rec.get(col)
-            if col == "saved_pct" and val is None:
-                val = round(_saved_pct(rec), 2)
-            row.append(_csv_safe_cell(val))
+            row.append(_csv_safe_cell(_history_display_value(rec, col)))
         writer.writerow(row)
     filename = f"enc-v2-history-{datetime.now(UTC):%Y-%m-%d}.csv"
     return buf.getvalue().encode("utf-8"), filename, len(matches)
@@ -409,10 +430,11 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
             measured_jobs += 1
             measured_in += in_b
             measured_out += out_b
-        if (pct := _finite_float(row.get("saved_pct"))) is not None:
+        pct = _finite_float(row.get("saved_pct"))
+        if pct is None:
+            pct = _measured_saved_pct(in_b, out_b)
+        if pct is not None:
             pct_vals.append(pct)
-        elif in_b > 0:
-            pct_vals.append((in_b - out_b) * 100.0 / in_b)
         if (ssim := _finite_float(row.get("ssim"))) is not None:
             ssim_vals.append(ssim)
         remux_count += bool(row.get("remuxed"))
@@ -441,8 +463,7 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
         "page": page,
         "items": [
             {
-                k: None if isinstance(value := r.get(k), float) and not math.isfinite(value) else value
-                for k in history_keys
+                k: _history_display_value(r, k) for k in history_keys
             } | {"history_id": history_id(r)}
             for r in matches[(page - 1) * page_size : page * page_size]
         ],

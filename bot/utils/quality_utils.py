@@ -15,6 +15,7 @@ from bot.utils.media_profile import (
     invalidate_media_profile,
     probe_media_profile,
     visual_track_duration,
+    visual_track_seek_window,
     visual_track_start_offset,
 )
 from bot.utils.media_sampling import frame, run
@@ -22,7 +23,7 @@ from bot.utils.media_sampling import frame, run
 LOG = logging.getLogger(__name__)
 
 
-async def sanity(out, expected, need_audio):
+async def sanity(out, expected, need_audio, *, reference=None):
     from bot.config import _bot
 
     tolerance = getattr(_bot, "sanity_duration_tol_pct", 2.5) / 100
@@ -46,6 +47,18 @@ async def sanity(out, expected, need_audio):
             )
         if need_audio and not p["has_audio"]:
             return False, "Missing expected audio"
+        if reference is not None:
+            # A CRF-only retry must not lose picture time compared with the
+            # existing output. A full-length audio track can otherwise hide
+            # a truncated video from the container-duration check above.
+            previous = await probe_media_profile(reference)
+            _, before_picture = visual_track_seek_window(previous)
+            _, retry_picture = visual_track_seek_window(p)
+            if before_picture > 0 and retry_picture < before_picture * (1.0 - tolerance):
+                return False, (
+                    f"Retry video duration too short ({retry_picture:.2f}s vs "
+                    f"{before_picture:.2f}s existing picture)"
+                )
         count = p["video_streams"][0].get("nb_frames")
         if count in (None, "N/A", ""):
             count = await run(
@@ -221,8 +234,9 @@ async def measure_and_retry(src, out, d, info, s, cmd, execute):
             await execute(args, candidate)
             if info.get("retry_cancelled"):
                 return
-            valid, _ = await sanity(candidate, d, info.get("need_audio"))
+            valid, reason = await sanity(candidate, d, info.get("need_audio"), reference=out)
             if not valid:
+                LOG.warning("Quality retry rejected: %s", reason)
                 continue
             new = await metrics(
                 src, candidate, d, offset, src_crop=info.get("autocrop_filter"),
@@ -385,7 +399,9 @@ async def min_ssim_guard(
         await execute(args, candidate)
         if info.get("retry_cancelled"):
             return {"triggered": True, "retried": True, "cancelled": True}
-        valid, _ = await sanity(candidate, d, info.get("need_audio"))
+        valid, reason = await sanity(candidate, d, info.get("need_audio"), reference=out)
+        if not valid:
+            LOG.warning("Quality guard retry rejected: %s", reason)
         if valid:
             info["quality_retry"] = True
             info["quality_attempts"] = int(info.get("quality_attempts") or 0) + 1

@@ -3,8 +3,8 @@
 import asyncio
 import shutil
 import subprocess
-from pathlib import Path
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -156,3 +156,15 @@ async def test_recent_history_lookup_scans_newest_first(history_client, monkeypa
                         AsyncMock(return_value=NS(video=NS(file_size=10, mime_type="video/mp4"))))
     assert (await client.head("/api/media/stream/" + key)).status == 200
     assert seen == [records[-1]]
+
+
+def test_history_thumbnail_does_not_crop_tall_images():
+    css = (Path(__file__).resolve().parents[1] / "bot/web/app.css").read_text()
+    tile_rule = css.split(".history-thumb-button{", 1)[1].split("}", 1)[0]
+    image_rule = css.split(".history-thumb{", 1)[1].split("}", 1)[0]
+    # The image must not define the intrinsic grid track size inside a fixed
+    # thumbnail button. Keep the fallback text centered as before.
+    assert "position:relative" in tile_rule
+    assert "position:absolute" in image_rule
+    assert "inset:0" in image_rule
+    assert "object-fit:contain" in image_rule

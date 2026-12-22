@@ -73,7 +73,7 @@ def interlaced(log):
     return t + b + p >= 30 and t + b >= 0.70 * (t + b + p)
 
 
-async def idet(src, d, *, start_time=0.0):
+async def idet(src, d, *, start_time=0.0, video_map="0:V:0"):
     seek = d * 0.15
     return interlaced(
         await run(
@@ -82,7 +82,7 @@ async def idet(src, d, *, start_time=0.0):
             "-i",
             src,
             "-map",
-            "0:V:0",
+            video_map,
             "-an",
             "-t",
             min(5, d - seek),

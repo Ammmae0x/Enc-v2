@@ -7,7 +7,7 @@ from pathlib import Path
 
 from bot.utils import media_sampling as sampling
 from bot.utils.content_classifier import RULES, detect
-from bot.utils.media_profile import probe_media_profile, visual_track_seek_window
+from bot.utils.media_profile import parse_ffprobe_payload, probe_media_profile, visual_track_seek_window
 from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command
 
 LOG = logging.getLogger(__name__)
@@ -141,7 +141,18 @@ def tracks(args, p, s, ext, *, audio_selected=False, preserve_implicit_subtitles
         i = args.index("-map")
         del args[i : i + 2]
     if not maps:
-        maps = ["0:v:0", "0:a"]
+        selected = _implicit_source_video(args, p)
+        raw = p.get("streams")
+        streams = raw if isinstance(raw, (list, tuple)) else p.get("video_streams") or ()
+        first = next(
+            (st for st in streams if isinstance(st, dict) and st.get("codec_type") == "video"),
+            None,
+        )
+        # Preserve the existing first-stream mapping when it is already correct.
+        # Otherwise, use the exact automatically selected stream (including when
+        # an attached cover precedes the real video).
+        video_map = selected[1] if selected and first is not None and selected[0] != first else "0:v:0"
+        maps = [video_map, "0:a"]
         # Audio filtering replaces implicit FFmpeg maps. Retain the single
         # text subtitle that FFmpeg would otherwise select for Matroska.
         if preserve_implicit_subtitles and audio and not subs and "-sn" not in args and ext.lower() == ".mkv":
@@ -267,20 +278,127 @@ def copy_streams(args):
     return kept + ["-c", "copy"]
 
 
+def _explicit_single_video(args, profile):
+    """Resolve only an unambiguous, positive source-0 video mapping."""
+    if "-vn" in args:
+        return None
+    raw = profile.get("streams")
+    raw = raw if isinstance(raw, (list, tuple)) else []
+    videos = [st for st in raw if isinstance(st, dict) and st.get("codec_type") == "video"]
+    if not videos:
+        videos = [st for st in (profile.get("video_streams") or ()) if isinstance(st, dict)]
+    if not raw:
+        raw = videos + list(profile.get("audio_streams") or ()) + list(profile.get("subtitle_streams") or ())
+    by_index = {str(st.get("index")): st for st in raw if isinstance(st, dict) and st.get("index") is not None}
+
+    def picture(st):
+        disp = st.get("disposition")
+        return isinstance(disp, dict) and disp.get("attached_pic") in (1, "1")
+
+    visual = [st for st in videos if not picture(st)]
+    selected = []
+    for i, token in enumerate(args[:-1]):
+        if token != "-map":
+            continue
+        spec = str(args[i + 1]).rstrip("?")
+        match = re.fullmatch(r"0:([vV])(?::([0-9]+))?", spec)
+        if match:
+            candidates = videos if match.group(1) == "v" else visual
+            ordinal = match.group(2)
+            if ordinal is None:
+                if len(candidates) != 1:
+                    return None
+                stream = candidates[0]
+            else:
+                try:
+                    stream = candidates[int(ordinal)]
+                except (IndexError, ValueError):
+                    return None
+        elif re.fullmatch(r"0:[0-9]+", spec):
+            stream = by_index.get(spec[2:])
+            if stream is None:
+                return None
+            if stream not in videos:
+                continue
+        elif re.fullmatch(r"-?[0-9]+:[astd](?::[0-9]+)?", spec):
+            continue
+        else:
+            # Do not guess for map-all, negative video, graphs or other inputs.
+            return None
+        if picture(stream):
+            return None
+        selected.append((stream, spec))
+    return selected[0] if len(selected) == 1 else None
+
+
+def _implicit_source_video(args, profile):
+    """Recognize unambiguous automatic selections without guessing on ties."""
+    if any(flag in args for flag in ("-map", "-vn", "-filter_complex")) or args.count("-i") != 1:
+        return None
+    videos = [
+        st for st in (profile.get("video_streams") or ())
+        if isinstance(st, dict) and (st.get("disposition") or {}).get("attached_pic") not in (1, "1")
+    ]
+    if not videos:
+        return None
+    defaults = [st for st in videos if (st.get("disposition") or {}).get("default") in (1, "1")]
+    if len(videos) == 1:
+        stream = videos[0]
+    elif len(defaults) == 1:
+        stream = defaults[0]
+    elif defaults:
+        return None
+    else:
+        areas = []
+        for st in videos:
+            try:
+                width, height = int(st["width"]), int(st["height"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return None
+            if min(width, height) <= 0:
+                return None
+            areas.append(width * height)
+        largest = max(areas)
+        if areas.count(largest) != 1:
+            return None
+        stream = videos[areas.index(largest)]
+    index = str(stream.get("index"))
+    return (stream, "0:" + index) if re.fullmatch(r"[0-9]+", index) else None
+
+
+def _alternate_video_profile(args, profile):
+    selection = _explicit_single_video(args, profile) if "-map" in args else _implicit_source_video(args, profile)
+    if selection is None:
+        return None
+    stream, spec = selection
+    primary = next(iter(profile.get("video_streams") or ()), None)
+    if stream is primary or stream == primary:
+        return None
+    # Derive display geometry, rotation, color tags and frame rate from the
+    # selected raw stream, without changing the caller's complete track list.
+    selected = parse_ffprobe_payload(
+        {"format": profile.get("format") or {}, "streams": [dict(stream, codec_type="video")]},
+        str(profile.get("path") or ""),
+    )
+    return selected, spec
+
+
 def transform(cmd, out, p, s, info):
     pos = cmd.index(out)
     a = cmd[:pos]
     ext = Path(out).suffix.lower()
     a = tracks(a, p, s, ext, audio_selected=info.get("audio_selected", False))
+    alternate = _alternate_video_profile(a, p)
+    visual_profile = alternate[0] if alternate is not None else p
     v = next(
         (
             v
-            for v in p["video_streams"]
+            for v in visual_profile["video_streams"]
             if not (v.get("disposition") or {}).get("attached_pic")
         ),
         {},
     )
-    fps = p["fps"]
+    fps = visual_profile["fps"]
     codec = option(a, "-c:v", "-codec:v", "-vcodec", "-c", "-codec")
     vf = option(a, "-vf", "-filter:v")
     filters = []
@@ -295,12 +413,12 @@ def transform(cmd, out, p, s, info):
                 and "setsar" not in vf
             ):
                 sar_filters = ["scale=trunc(iw*sar/2)*2:trunc(ih/2)*2", "setsar=1"]
-            if (p["rotation"] % 180 or sar_filters) and "scale=" in vf:
+            if (visual_profile["rotation"] % 180 or sar_filters) and "scale=" in vf:
                 vf = re.sub(
                     r"scale=(\d+):(\d+)(?=,|$)",
                     lambda m: (
                         f"scale={min(map(int, m.groups()))}:-2"
-                        if p["height"] > p["width"]
+                        if visual_profile["height"] > visual_profile["width"]
                         else f"scale=-2:{min(map(int, m.groups()))}"
                     ),
                     vf,
@@ -394,6 +512,7 @@ def transform(cmd, out, p, s, info):
                 a = replace_crf_in_command(a, max(0, min(51, quality[1] + delta)))
         if (
             s["smart_low_bitrate_bypass"]
+            and alternate is None
             and low_rate(p, s)
             and ext in MP4 | {".mkv"}
             and (
@@ -456,6 +575,7 @@ async def prepare(cmd, src, out, name, s, info):
     d = p["duration"]
     if not p["has_video"]:
         return cmd
+    alternate = _alternate_video_profile(cmd, p)
     if s["content_classifier_mode"] != "off" and "category" not in info:
         try:
             async with asyncio.timeout(20):
@@ -471,14 +591,20 @@ async def prepare(cmd, src, out, name, s, info):
         except (OSError, ValueError, RuntimeError, TimeoutError):
             info["category"] = "general"
     if s["auto_deinterlace"] and d:
-        video_start, video_duration = visual_track_seek_window(p)
+        video_start, video_duration = visual_track_seek_window(alternate[0] if alternate else p)
+        if alternate:
+            info.pop("interlaced", None)
         if video_duration > 0:
             try:
-                info["interlaced"] = await sampling.idet(src, video_duration, start_time=video_start)
+                info["interlaced"] = await sampling.idet(
+                    src, video_duration, start_time=video_start,
+                    **({"video_map": alternate[1]} if alternate else {}),
+                )
             except (ValueError, RuntimeError, OSError) as e:
                 LOG.warning("idet skipped: %s", e)
     if (
         s["auto_edge_trim"]
+        and alternate is None
         and len(p["audio_streams"]) == 1
         and option(cmd, "-c:v", "-codec:v", "-vcodec", "-c", "-codec") != "copy"
         and not any(k in cmd for k in ("-ss", "-t", "-to", "-an"))
@@ -495,6 +621,7 @@ async def prepare(cmd, src, out, name, s, info):
         crf
         and crf[0] == "-crf"
         and s["sample_crf_tuner"]
+        and alternate is None
         and not info.get("trim")
         and "-b:v" not in cmd
     ):

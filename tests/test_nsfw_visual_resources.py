@@ -212,3 +212,51 @@ async def test_model_setup_exit_is_distinct_from_media_error(tmp_path, monkeypat
                         lambda: {"source": "cgroup_v2", "free_bytes": 1024**3})
     with pytest.raises(nsfw_visual.ModelUnavailable):
         await nsfw_visual._run_worker("unused", [0.5], 384)
+
+
+async def test_preflight_status_only_visible_while_visual_worker_runs(tmp_path, video_profile, monkeypatch):
+    source = tmp_path / "media.mp4"
+    source.touch()
+    monkeypatch.setattr(nsfw_visual, "_failed_until", {})
+    monkeypatch.setattr(nsfw_visual.importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setattr(nsfw_visual, "read_container_memory",
+                        lambda: {"source": "cgroup_v2", "free_bytes": 1024**3})
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    async def worker(*args):
+        started.set()
+        await finish.wait()
+        return [0.1]
+    monkeypatch.setattr(nsfw_visual, "_run_worker", worker)
+    assert nsfw_visual.scan_status() is None
+    task = asyncio.create_task(nsfw_visual.visual_score(source, video_profile, "thorough"))
+    await asyncio.wait_for(started.wait(), 1)
+    assert nsfw_visual.scan_status() == {"kind": "nsfw_visual", "mode": "thorough", "samples": 16}
+    finish.set()
+    assert await task is None
+    assert nsfw_visual.scan_status() is None
+    monkeypatch.setattr(nsfw_visual, "read_container_memory",
+                        lambda: {"source": "cgroup_v2", "free_bytes": 0})
+    assert await nsfw_visual.visual_score(source, video_profile, "thorough") is None
+    assert nsfw_visual.scan_status() is None
+
+
+async def test_cancelled_preflight_clears_dashboard_status(tmp_path, video_profile, monkeypatch):
+    source = tmp_path / "media.mp4"
+    source.touch()
+    monkeypatch.setattr(nsfw_visual, "_failed_until", {})
+    monkeypatch.setattr(nsfw_visual.importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setattr(nsfw_visual, "read_container_memory",
+                        lambda: {"source": "cgroup_v2", "free_bytes": 1024**3})
+    started = asyncio.Event()
+    async def worker(*args):
+        started.set()
+        await asyncio.Event().wait()
+    monkeypatch.setattr(nsfw_visual, "_run_worker", worker)
+    task = asyncio.create_task(nsfw_visual.visual_score(source, video_profile, "balanced"))
+    await asyncio.wait_for(started.wait(), 1)
+    assert nsfw_visual.scan_status() == {"kind": "nsfw_visual", "mode": "balanced", "samples": 8}
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert nsfw_visual.scan_status() is None

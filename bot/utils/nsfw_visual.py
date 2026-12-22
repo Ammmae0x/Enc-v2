@@ -20,10 +20,21 @@ _WORKER = Path(__file__).with_name("nsfw_visual_worker.py")
 _FAILURE_BACKOFF = 300
 _TRANSIENT_BACKOFF = 15
 _failed_until = {}
+# Immutable tuple; read-only dashboard snapshot can be taken from another thread.
+_active_scan = None
 
 
 class ModelUnavailable(RuntimeError):
     """The model itself could not be prepared, rather than a single media failure."""
+
+def scan_status():
+    """Return a small, non-media preflight snapshot only while a worker is active."""
+    active = _active_scan
+    if active is None:
+        return None
+    mode, samples = active
+    return {"kind": "nsfw_visual", "mode": mode, "samples": samples}
+
 
 
 def _plan(profile, mode):
@@ -113,6 +124,7 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
 
 async def visual_score(src, profile, mode):
     """Return an affirmative NSFW score only; None also covers skipped/unknown."""
+    global _active_scan
     if mode not in ("balanced", "thorough") or sys.platform != "linux":
         return None
     if _SLOT.locked() or _MEDIA_SLOT.locked() or time.monotonic() < _failed_until.get(mode, 0.0):
@@ -129,6 +141,7 @@ async def visual_score(src, profile, mode):
         if not _headroom(cap + 128):
             LOG.info("Visual NSFW scan skipped: insufficient container memory headroom")
             return None
+        _active_scan = (mode, len(stamps))
         try:
             scores = await _run_worker(src, stamps, cap, mode)
         except ModelUnavailable:
@@ -137,6 +150,8 @@ async def visual_score(src, profile, mode):
             return None
         except (OSError, ValueError, RuntimeError):
             scores = None
+        finally:
+            _active_scan = None
         if scores is None:
             # Timeouts and resource drops are transient, not a broken installed model.
             _failed_until[mode] = time.monotonic() + _TRANSIENT_BACKOFF

@@ -1042,6 +1042,7 @@ async def execute_encode_with_fallback(
     op,
     input_duration: float,
     stime: float,
+    content_category: str | None = None,
 ):
     """Run encode stage with stall-retry, HW->SW startup fallback, and OOM retry."""
     from . import transcode as facade
@@ -1050,6 +1051,7 @@ async def execute_encode_with_fallback(
         enc_obj = facade.encoder(
             enc_id, sender, msg_t, op, True, duration=input_duration, client=facade.pyro
         )
+        enc_obj.content_category = content_category
         entered_wait = False
         await enc_obj.start(attempt_cmd)
         try:

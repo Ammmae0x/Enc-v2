@@ -14,6 +14,7 @@ from bot.config import _bot, conf
 from bot.utils import (
     intel_settings,
     log_utils,
+    nsfw_visual,
     os_utils,
     preset_utils,
     quarantine_utils,
@@ -159,6 +160,7 @@ def overview():
             ),
             "preset": preset_name,
             "codec": codec,
+            "category": "nsfw" if getattr(encoder, "content_category", None) == "nsfw" else None,
         }
         row = stages["encode"]
         total_size = ops._finite_float(getattr(state, "total_size", None))
@@ -179,6 +181,10 @@ def overview():
         )
         break
     active = stages["encode"]
+    decisions = getattr(current.job, "decisions", None) if current else None
+    active_category = (active or {}).get("category")
+    if not active and isinstance(decisions, dict) and decisions.get("category") == "nsfw":
+        active_category = "nsfw"
     if not active and current and current.stage == "download" and current.job.download:
         transfer = foreground_download or {}
         active = dict(transfer, stage="download",
@@ -214,7 +220,9 @@ def overview():
         "error_ring_count": len(log_utils.get_recent_error_logs(limit=100)),
         "uptime_seconds": round(max(0.0, time.time() - botStartTime), 1),
         "stages": stages,
+        "preflight": nsfw_visual.scan_status(),
         "active_job": active,
+        "active_category": active_category,
         "has_saved_comparison": media.comparison is not None,
     }
 

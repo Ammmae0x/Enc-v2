@@ -66,11 +66,12 @@ def active_preset_info(loaded=None) -> dict[str, Any]:
     cmd = preset_utils.get_active_ffmpeg_command().strip()
     summary = preset_utils.summarize_preset_command(cmd)
     if loaded is None:
-        loaded = preset_utils.load_presets()
-    matched = next(
-        (name for name, entry in loaded.items() if entry["command"].strip() == cmd),
-        None,
-    )
+        matched = preset_utils.find_matching_preset_name(cmd)
+    else:
+        matched = next(
+            (name for name, entry in loaded.items() if entry["command"].strip() == cmd),
+            None,
+        )
     return {"name": matched, "command": cmd, "summary": summary}
 
 

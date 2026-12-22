@@ -227,6 +227,21 @@ def list_preset_names(path: str | None = None) -> list[str]:
     return _catalog_names(custom, deleted_builtins)
 
 
+def find_matching_preset_name(command: str, path: str | None = None) -> str | None:
+    """Resolve the active command by exact text, without building catalog summaries."""
+    command = command.strip()
+    if not command:
+        return None
+    store_path = PRESETS_FILE if path is None else path
+    with _presets_lock:
+        custom, deleted_builtins = _read_raw_store(store_path)
+    for name in _catalog_names(custom, deleted_builtins):
+        info = custom[name] if name in custom else BUILTIN_PRESETS[name]
+        if info["command"].strip() == command:
+            return name
+    return None
+
+
 def load_presets(path: str | None = None) -> dict[str, dict[str, Any]]:
     """Return merged dict `{name: {name, command, description, builtin, custom, summary}}`."""
     store_path = PRESETS_FILE if path is None else path

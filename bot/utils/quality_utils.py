@@ -536,7 +536,7 @@ async def visual(src, out, d, info, client, requester, conf, s):
         if len(midpoint) == 2:
             from bot.web.media import save_midpoint
 
-            await save_midpoint(src, out, d, midpoint)
+            await save_midpoint(src, out, d, midpoint, source_offset=source_offset)
         savings = 100 * (1 - (await file_io(os.stat, out)).st_size / max(1, (await file_io(os.stat, src)).st_size))
         draw.text(
             (5, canvas.height - 29),

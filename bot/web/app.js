@@ -303,7 +303,7 @@
  const S = {
   view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
   es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
-  qSearch: "", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, opsSearch: "",
+  qSearch: "", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
   hist: { page: 1, q: "", searchDraft: "", preset: "", codec: "", category: "", sort: "newest" },
   setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
  };
@@ -1936,20 +1936,29 @@
   }
   restoreQueueViewport(host, viewport);
  }
+ let latestPresetsData;
  function renderPresets(d) {
+  latestPresetsData = d;
+  const root = $("view-root"), activeEl = document.activeElement, activeRole = activeEl?.dataset?.role;
+  const focused = ["pre-name", "pre-description", "pre-command"].includes(activeRole);
+  const selection = focused && typeof activeEl.selectionStart === "number"
+   ? [activeEl.selectionStart, activeEl.selectionEnd ?? activeEl.selectionStart, activeEl.selectionDirection || "none"] : null;
   const active = d.active || {}, cat = d.catalog || [];
-  $("view-actions").replaceChildren(
-   btn(S.preForm ? "Hide Editor" : "New Preset", () => { S.preForm = !S.preForm; if (!S.preForm) S.preEdit = null; renderPresets(d); }, "btn sm primary")
-  );
+  const toggle = btn(S.preForm ? "Hide Editor" : S.preEdit ? "Resume Editor" : "New Preset", () => {
+   if (S.preBusy) return;
+   S.preForm = !S.preForm; renderPresets(latestPresetsData || d);
+  }, "btn sm primary");
+  toggle.disabled = Boolean(S.preBusy);
+  $("view-actions").replaceChildren(toggle);
   const nodes = [];
   const ac = el("section", "card"), aTop = el("div", "card-label");
   aTop.append(el("span", "", "Active FFmpeg Configuration"), el("span", "pill ok", active.name || "Custom"));
   ac.append(aTop, el("div", "kpi-meta mono", active.summary || "(empty)"), el("pre", "cmd-block", active.command || "(none)"));
   nodes.push(ac);
   if (S.preForm) {
-   const ed = S.preEdit || { name: "", description: "", command: "" };
+   const ed = S.preEdit || (S.preEdit = { name: "", description: "", command: "", originalName: null, dirty: false });
    const fc = el("section", "card spacer-top");
-   fc.append(el("div", "card-label", ed.name ? `Edit Preset · ${ed.name}` : "Create Preset"));
+   fc.append(el("div", "card-label", ed.originalName ? `Edit Preset · ${ed.originalName}` : "Create Preset"));
    const gr = el("div", "form-grid");
    const nIn = el("input"); nIn.type = "text"; nIn.placeholder = "hevc720_custom"; nIn.value = ed.name || "";
    const dIn = el("input"); dIn.type = "text"; dIn.placeholder = "Short description"; dIn.value = ed.description || "";
@@ -1957,16 +1966,32 @@
    const f2 = el("div", "field"); f2.append(el("label", "", "Description"), dIn);
    gr.append(f1, f2);
    const cIn = el("textarea"); cIn.placeholder = 'ffmpeg -i "{}" -c:v libx265 -preset fast -crf 28 "{}" -y'; cIn.value = ed.command || "";
+   for (const [input, key] of [[nIn, "name"], [dIn, "description"], [cIn, "command"]]) {
+    input.dataset.role = "pre-" + key;
+    input.addEventListener("input", () => { ed[key] = input.value; ed.dirty = true; });
+   }
    const f3 = el("div", "field"); f3.append(el("label", "", "FFmpeg Command Template (dry-run validated)"), cIn);
    const fa = el("div", "toolbar");
    fa.append(
     btn("Validate & Save", async () => {
-     const res = await req("/api/presets/save", { name: nIn.value.trim(), description: dIn.value.trim(), command: cIn.value.trim() });
-     S.preForm = false; S.preEdit = null;
-     toast(res.validation ? `Saved · ${res.validation}` : "Preset saved", "ok");
-     await refresh();
+     if (S.preBusy) return;
+     const payload = { name: nIn.value.trim(), description: dIn.value.trim(), command: cIn.value.trim() };
+     S.preBusy = true;
+     try {
+      renderPresets(latestPresetsData || d);
+      const res = await req("/api/presets/save", payload);
+      S.preForm = false; S.preEdit = null;
+      toast(res.validation ? `Saved · ${res.validation}` : "Preset saved", "ok");
+      if (S.view === "presets") await refresh();
+     } finally {
+      S.preBusy = false;
+      if (S.view === "presets") renderPresets(latestPresetsData || d);
+     }
     }, "btn primary"),
-    btn("Cancel", () => { S.preForm = false; S.preEdit = null; renderPresets(d); }, "btn ghost")
+    btn("Cancel", () => {
+     if (S.preBusy) return;
+     S.preForm = false; S.preEdit = null; renderPresets(latestPresetsData || d);
+    }, "btn ghost")
    );
    fc.append(gr, f3, fa);
    nodes.push(fc);
@@ -1994,7 +2019,16 @@
     bAct.disabled = p.active;
     ft.append(
      bAct,
-     btn("Edit", () => { S.preEdit = { name: p.name, description: p.description || "", command: p.command }; S.preForm = true; renderPresets(d); window.scrollTo({ top: 0, behavior: "smooth" }); }, "btn sm ghost"),
+     btn("Edit", async () => {
+      if (S.preBusy) return;
+      if (S.preEdit?.originalName === p.name) {
+       S.preForm = true; renderPresets(latestPresetsData || d); window.scrollTo({ top: 0, behavior: "smooth" }); return;
+      }
+      if (S.preEdit?.dirty && !(await confirmDialog({ title: "Discard unsaved preset edits?", body: "Open another preset instead?", confirmText: "Discard edits", danger: true }))) return;
+      if (S.preBusy || S.view !== "presets") return;
+      S.preEdit = { name: p.name, description: p.description || "", command: p.command, originalName: p.name, dirty: false };
+      S.preForm = true; renderPresets(latestPresetsData || d); window.scrollTo({ top: 0, behavior: "smooth" });
+     }, "btn sm ghost"),
      btn("Delete", async () => {
       if (await confirmDialog({ title: `Delete preset "${p.name}"?`, body: "Removes this preset from storage.", confirmText: "Delete", danger: true })) {
        await mutate("/api/presets/delete", { name: p.name, confirm: true }, `Deleted ${p.name}`);
@@ -2006,7 +2040,16 @@
    }
    nodes.push(grid);
   }
-  $("view-root").replaceChildren(...nodes);
+  root.replaceChildren(...nodes);
+  if (S.preBusy) {
+   for (const control of root.querySelectorAll("button, input, textarea, select")) control.disabled = true;
+  } else if (focused) {
+   const input = root.querySelector(`[data-role="${activeRole}"]`);
+   if (input) {
+    input.focus({ preventScroll: true });
+    if (selection && input.setSelectionRange) input.setSelectionRange(...selection);
+   }
+  }
  }
  function renderAutorules(d) {
   $("view-actions").replaceChildren(el("span", "pill num", `${d.total || 0} rules`));

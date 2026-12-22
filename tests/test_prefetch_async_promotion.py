@@ -3,6 +3,7 @@ import asyncio
 import errno
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +16,12 @@ QID = (-1001, 59)
 
 def _setup(tmp_path, monkeypatch):
     manager = dl_helpers.PrefetchManager()
+    # These tiny promotion/ownership fixtures must not depend on the host
+    # retaining a production-sized free-space reserve. Dedicated low-space
+    # tests below override this allowance and exercise the actual guard.
+    monkeypatch.setattr(dl_helpers.conf, "DISK_MIN_FREE_GB", 2)
+    monkeypatch.setattr(dl_helpers.shutil, "disk_usage",
+                        lambda _: SimpleNamespace(free=16 * 1024 ** 3))
     monkeypatch.setattr(dl_helpers, "prefetch_manager", manager)
     ready = tmp_path / "owned.ready"
     target = tmp_path / "target.mkv"

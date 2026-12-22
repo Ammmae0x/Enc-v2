@@ -1,6 +1,7 @@
 """Failed cross-device cache promotion never exposes partial target bytes."""
 import errno
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,6 +10,12 @@ from bot.workers.downloaders import dl_helpers
 
 def _setup(tmp_path, monkeypatch):
     manager = dl_helpers.PrefetchManager()
+    # These tiny promotion/ownership fixtures must not depend on the host
+    # retaining a production-sized free-space reserve. Dedicated low-space
+    # tests below override this allowance and exercise the actual guard.
+    monkeypatch.setattr(dl_helpers.conf, "DISK_MIN_FREE_GB", 2)
+    monkeypatch.setattr(dl_helpers.shutil, "disk_usage",
+                        lambda _: SimpleNamespace(free=16 * 1024 ** 3))
     ready = tmp_path / "cached.ready"
     target = tmp_path / "target.mkv"
     ready.write_bytes(b"verified complete media")
@@ -109,3 +116,15 @@ def test_cross_device_promotion_checks_destination_budget_before_copy(tmp_path, 
     assert ready.exists()
     assert manager.has_ready(qid)
     assert target.read_bytes() == b"previous intact destination"
+
+
+def test_cross_device_promotion_keeps_configured_free_space_reserve(tmp_path, monkeypatch):
+    manager, ready, target, qid = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(dl_helpers.conf, "DISK_MIN_FREE_GB", 2)
+    monkeypatch.setattr(dl_helpers.shutil, "disk_usage",
+                        lambda _: SimpleNamespace(free=ready.stat().st_size + 1024 ** 3))
+    with pytest.raises(OSError, match="Insufficient disk space"):
+        manager.claim_ready(qid, str(target))
+    assert target.read_bytes() == b"previous intact destination"
+    assert ready.exists()
+    assert manager.has_ready(qid)

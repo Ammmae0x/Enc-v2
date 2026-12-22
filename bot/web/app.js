@@ -323,7 +323,7 @@
   if (res.status === 401) { location.replace("/login"); throw new Error("Session expired"); }
   let data = null;
   try { data = await res.json(); } catch (_) {}
-  if (!res.ok) throw new Error((data && data.error) || (res.status === 409 ? "State changed. Refreshed — retry." : `Request failed (${res.status})`));
+  if (!res.ok) throw Object.assign(new Error((data && data.error) || (res.status === 409 ? "State changed. Refreshed — retry." : `Request failed (${res.status})`)), { status: res.status });
   return data;
  }
  async function mutate(path, body = {}, msg = null) {
@@ -647,6 +647,9 @@
   try {
    const pair = await req("/api/encode/compare" + (saved ? "?saved=1" : ""), undefined, ac.signal);
    if (ac.signal.aborted) return;
+   if (!pair || typeof pair.before !== "string" || !pair.before || typeof pair.after !== "string" || !pair.after) {
+    throw new Error("Incomplete comparison");
+   }
    const modes = el("div", "split-modes");
    modes.setAttribute("role", "group");
    modes.setAttribute("aria-label", "Comparison view mode");
@@ -657,15 +660,34 @@
    const before = el("img", "split-img split-before");
    after.alt = "Encoded"; before.alt = "Original";
    after.draggable = before.draggable = false;
-   after.src = pair.after; before.src = pair.before;
-   const syncAspect = () => {
-    const w = before.naturalWidth || after.naturalWidth;
-    const h = before.naturalHeight || after.naturalHeight;
-    if (w > 0 && h > 0) stage.style.aspectRatio = `${w} / ${h}`;
-   };
-   before.addEventListener("load", syncAspect, { signal: ac.signal });
-   after.addEventListener("load", syncAspect, { signal: ac.signal });
-   if (before.complete || after.complete) syncAspect();
+   // A successful HTTP response can still contain an undecodable frame.
+   // Do not reveal comparison controls until both images have loaded.
+   const loadImage = (img, src) => new Promise((resolve, reject) => {
+    const cleanup = () => {
+     ac.signal.removeEventListener("abort", aborted);
+     img.removeEventListener?.("load", loaded);
+     img.removeEventListener?.("error", failed);
+    };
+    const failed = () => {
+     cleanup();
+     reject(Object.assign(new Error("Comparison image decode failed"), { code: "comparison_decode" }));
+    };
+    const loaded = () => {
+     if (!(img.naturalWidth > 0 && img.naturalHeight > 0)) return failed();
+     cleanup();
+     resolve();
+    };
+    const aborted = () => { cleanup(); reject(ac.signal.reason); };
+    if (ac.signal.aborted) return aborted();
+    ac.signal.addEventListener("abort", aborted, { once: true });
+    img.addEventListener("load", loaded, { once: true });
+    img.addEventListener("error", failed, { once: true });
+    img.src = src;
+    if (img.complete) loaded();
+   });
+   await Promise.all([loadImage(before, pair.before), loadImage(after, pair.after)]);
+   if (ac.signal.aborted) return;
+   stage.style.aspectRatio = `${before.naturalWidth} / ${before.naturalHeight}`;
 
    const divider = el("div", "split-divider");
    divider.setAttribute("aria-hidden", "true");
@@ -839,8 +861,15 @@
    status.replaceWith(modes, stage, range, flipBtn, stacked, hint);
   } catch (e) {
    if (ac.signal.aborted || (e && e.name === "AbortError")) return;
-   status.textContent = saved ? "No comparison is saved yet." : "Comparison requires both files. Try again during upload.";
-   if (!saved) dialog.append(btn("Last saved comparison", () => { dialog.close(); return compareFrames(true); }));
+   status.setAttribute("role", "alert");
+   status.textContent = e?.status === 404
+    ? (saved ? "No comparison is saved yet." : "Comparison requires both files. Try again during upload.")
+    : e?.code === "comparison_decode" ? "Could not decode both comparison images."
+    : saved ? "Could not load the saved comparison. Try again." : "Could not load the comparison. Try again.";
+   const actions = el("div", "toolbar");
+   actions.append(btn("Try again", () => { dialog.close(); return compareFrames(saved); }, "btn sm primary"));
+   if (!saved) actions.append(btn("Last saved comparison", () => { dialog.close(); return compareFrames(true); }, "btn sm"));
+   dialog.append(actions);
   }
  }
  const LIVE = {

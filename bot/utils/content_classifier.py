@@ -100,6 +100,18 @@ def _nsfw_text(value):
     return normalize("".join(c for c in folded if not unicodedata.category(c).startswith("M")))
 
 
+def _explicit_age_marker(value):
+    # Arabic-Indic/Persian decimal digits and bidi formatting are common in
+    # localized filenames. Preserve the plus sign and the same strict word boundaries.
+    folded = unicodedata.normalize("NFKC", value)
+    if not folded.isascii():
+        folded = "".join(
+            str(unicodedata.decimal(c)) if c.isdecimal() else c
+            for c in folded if unicodedata.category(c) != "Cf"
+        )
+    return _AGE_MARKER.search(folded) is not None
+
+
 def _tag_map(value):
     return value if isinstance(value, dict) else {}
 
@@ -122,11 +134,16 @@ def _nsfw_fields(name, p):
             if _tag_map(row.get("disposition")).get("attached_pic") in (1, "1"):
                 continue
             yield from _tag_map(row.get("tags")).items()
-    chapters = p.get("chapters")
-    if isinstance(chapters, (list, tuple)):
-        for chapter in chapters:
-            if isinstance(chapter, dict):
-                yield "title", chapter.get("title")
+    # Normalization retains chapter title but not every raw chapter tag.
+    # Keep explicit content labels in either representation, including raw
+    # FFprobe chapter tags stored under the normalized profile's raw payload.
+    for source in (p, _tag_map(p.get("raw"))):
+        chapters = source.get("chapters")
+        if isinstance(chapters, (list, tuple)):
+            for chapter in chapters:
+                if isinstance(chapter, dict):
+                    yield "title", chapter.get("title")
+                    yield from _tag_map(chapter.get("tags")).items()
 
 
 def _is_nsfw(name, p, overrides):
@@ -147,7 +164,7 @@ def _is_nsfw(name, p, overrides):
             return 0.95
         if key and key not in _NSFW_TEXT_KEYS | _NSFW_RATING_KEYS | _NSFW_FLAG_KEYS:
             continue
-        if _NSFW_RULE.search(text) or _AGE_MARKER.search(unicodedata.normalize("NFKC", value)):
+        if _NSFW_RULE.search(text) or _explicit_age_marker(value):
             return 0.95
         if any(word and f" {word} " in f" {text} " for word in custom):
             custom_match = True

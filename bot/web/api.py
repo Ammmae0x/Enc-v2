@@ -144,38 +144,10 @@ def _nsfw_scan_summary(encoder, current):
 
 def _dashboard_disk():
     """Show separate media mounts without exposing paths or counting a volume twice."""
-    def metrics(usage):
-        return {
-            "used_bytes": usage.used,
-            "limit_bytes": usage.total,
-            "free_bytes": usage.free,
-            "pct": round(usage.used * 100.0 / usage.total, 1) if usage.total else 0.0,
-        }
-
-    disk = metrics(shutil.disk_usage("."))
-    disk["volumes"] = []
-    try:
-        root_device = os.stat(".").st_dev
-    except OSError:
-        return disk
-    by_device = {}
-    for path, label in (
-        ("downloads", "Downloads"), ("downloads/.prefetch", "Prefetch"),
-        ("encode", "Encode"), ("temp", "Temp"), ("thumbs", "Thumbs"),
-    ):
-        try:
-            device = os.stat(path).st_dev
-            if device == root_device:
-                continue
-            existing = by_device.get(device)
-            if existing is not None:
-                existing["name"] += " / " + label
-                continue
-            entry = {"name": label, **metrics(shutil.disk_usage(path))}
-        except OSError:
-            continue
-        by_device[device] = entry
-    disk["volumes"] = list(by_device.values())
+    disk = os_utils.disk_usage_metrics(shutil.disk_usage("."))
+    disk["volumes"] = os_utils.separate_media_volumes(
+        stat_fn=os.stat, disk_usage_fn=shutil.disk_usage
+    )
     return disk
 
 

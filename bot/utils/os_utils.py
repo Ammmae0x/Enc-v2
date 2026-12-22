@@ -543,6 +543,44 @@ def _dir_size_bytes(path: str) -> int:
     return total
 
 
+def disk_usage_metrics(usage):
+    """Common byte and utilization fields for the disk-monitoring interfaces."""
+    return {
+        "used_bytes": usage.used,
+        "limit_bytes": usage.total,
+        "free_bytes": usage.free,
+        "pct": round(usage.used * 100.0 / usage.total, 1) if usage.total else 0.0,
+    }
+
+
+def separate_media_volumes(*, stat_fn=None, disk_usage_fn=None):
+    """Group distinct media mounts by device, excluding the application disk."""
+    stat_fn = stat_fn or os.stat
+    disk_usage_fn = disk_usage_fn or shutil.disk_usage
+    try:
+        root_device = stat_fn(".").st_dev
+    except OSError:
+        return []
+    by_device = {}
+    for path, label in (
+        ("downloads", "Downloads"), ("downloads/.prefetch", "Prefetch"),
+        ("encode", "Encode"), ("temp", "Temp"), ("thumbs", "Thumbs"),
+    ):
+        try:
+            device = stat_fn(path).st_dev
+            if device == root_device:
+                continue
+            existing = by_device.get(device)
+            if existing is not None:
+                existing["name"] += " / " + label
+                continue
+            entry = {"name": label, **disk_usage_metrics(disk_usage_fn(path))}
+        except OSError:
+            continue
+        by_device[device] = entry
+    return list(by_device.values())
+
+
 def get_disk_guard_status(
     path: str = ".",
     min_free_gb: float | None = None,

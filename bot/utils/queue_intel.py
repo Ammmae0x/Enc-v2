@@ -2,6 +2,8 @@
 
 import math
 import re
+from collections import deque
+from collections.abc import Sequence
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -173,15 +175,20 @@ def hud(records, daily=None):
     from bot.utils.history_utils import _coerce_nonneg_int
 
     totals = daily_totals(records, daily)
-    speeds = []
-    for r in records:
+    newest_first = isinstance(records, Sequence)
+    recent = deque(maxlen=10)
+    for r in reversed(records) if newest_first else records:
         if not isinstance(r, dict) or r.get("remuxed"):
             continue
         media = _positive(r.get("media_seconds"))
         encoded = _positive(r.get("encode_seconds"))
         if media and encoded and (speed := _positive(media / encoded)):
-            speeds.append(speed)
-    recent = speeds[-10:]
+            recent.append(speed)
+            if newest_first and len(recent) == recent.maxlen:
+                break
+    if newest_first:
+        # Keep the previous chronological summation order.
+        recent.reverse()
     average = _positive(sum(recent) / len(recent)) if recent else 0.0
     total = _coerce_nonneg_int(totals.get("input_bytes"))
     saved = total - _coerce_nonneg_int(totals.get("output_bytes"))

@@ -172,6 +172,24 @@ assert.equal(mutation[1].revision,"unrelated","detached controls must not inheri
 walk(rows()[14]).find(n => n.textContent === "Top").click();
 assert.equal(mutation[1].revision,"new","kept table must use current revision in actions");
 
+// When a top-visible job finishes along with earlier jobs, preserve the
+// nearest surviving old neighbor instead of jumping far down the queue.
+const neighborRow = id => rows().find(row => row.dataset.queueJob === id);
+scrollY += neighborRow("id13").getBoundingClientRect().top - 21;
+const removedAnchorTop = neighborRow("id13").getBoundingClientRect().top;
+const removed = new Set(["inserted", ...Array.from({length:11}, (_,i)=>"id"+i), "id13"]);
+vars.draw({...data,items:newItems.filter(it=>!removed.has(it.id)),revision:"removed-anchor"});
+assert.equal(neighborRow("id14").getBoundingClientRect().top,removedAnchorTop,
+ "when visible job disappears, preserve the following surviving job despite removals above it");
+assert.equal(table().scrollLeft,122);
+vars.draw({...data,items:newItems,revision:"new"});
+scrollY += neighborRow("id15").getBoundingClientRect().top - 21;
+vars.draw({...data,items:newItems.slice(0,16),revision:"removed-tail"});
+assert.equal(neighborRow("id14").getBoundingClientRect().top,21,
+ "when there is no surviving following job, preserve the nearest preceding job");
+vars.draw({...data,items:newItems,revision:"new"});
+pending.value = "id13";
+pending.onchange();
 const search = $("view-root").querySelector('[data-role="q-search"]');
 search.value = "New arrival";
 search.events.input();

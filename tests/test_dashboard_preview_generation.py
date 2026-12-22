@@ -93,6 +93,17 @@ def test_live_preview_binds_request_and_resets_on_new_attempt():
     )
 
 
+def test_live_preview_source_conflict_clears_obsolete_image():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js required for dashboard renderer tests")
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run(
+        [node, str(root / "tests/live_preview_source_conflict_regression.cjs"), str(root / "bot/web/app.js")],
+        check=True, timeout=15,
+    )
+
+
 def test_live_preview_preserves_complete_portrait_frame():
     root = Path(__file__).resolve().parents[1]
     css = (root / "bot/web/app.css").read_text()

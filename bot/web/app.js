@@ -931,9 +931,7 @@
    LIVE.objectUrl = null;
   }
  };
- const resetLiveFrame = (placeholderText = "Loading frame…") => {
-  abortLiveFetch();
-  LIVE.pendingManual = false;
+ const discardLiveFrame = (placeholderText) => {
   revokeLiveUrl();
   LIVE.hasFrame = false;
   LIVE.lastFrameSec = null;
@@ -947,6 +945,11 @@
    LIVE.els.placeholder.hidden = false;
    updateLiveFrameMeta();
   }
+ };
+ const resetLiveFrame = (placeholderText = "Loading frame…") => {
+  abortLiveFetch();
+  LIVE.pendingManual = false;
+  discardLiveFrame(placeholderText);
  };
  const shouldAutoRefreshLive = () => (
   S.view === "live" &&
@@ -1013,6 +1016,15 @@
     clearLiveTimer();
     closeSSE();
     location.replace("/login");
+    return;
+   }
+   if (res.status === 409) {
+    if (ctrl.signal.aborted || LIVE.gen !== myGen || S.view !== "live" || !LIVE.mounted || LIVE.jobId !== myJobId) return;
+    // A conflict means the source/attempt changed, not a transient outage.
+    // Drop the obsolete picture without aborting the retry lifecycle.
+    discardLiveFrame(LIVE.paused ? "Preview source changed. Refresh to retry." : "Preview source changed. Waiting for a new frame…");
+    LIVE.errorState = "retrying";
+    setLiveBadge("Source changed", "warn");
     return;
    }
    if (!res.ok) throw new Error(`HTTP ${res.status}`);

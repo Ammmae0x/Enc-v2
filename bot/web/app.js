@@ -303,7 +303,7 @@
  const S = {
   view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
   es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseLogsVersion: 0, opsPollCtrl: null, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
-  qSearch: "", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
+  qSearch: "", qStage: "all", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
   hist: { page: 1, q: "", searchDraft: "", preset: "", codec: "", category: "", sort: "newest" },
   setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
  };
@@ -1754,6 +1754,11 @@
  }
  const QUEUE_TABLE_DATA = new WeakMap();
  const QUEUE_TOOLBARS = new WeakMap();
+ const QUEUE_STAGE_LABELS = {
+  reserved: "Reserved", download: "Downloading", encode: "Encoding", delivery: "Delivering",
+  delivery_pending: "Awaiting delivery", queued: "Queued", active: "Active"
+ };
+ const queueStage = it => Object.hasOwn(QUEUE_STAGE_LABELS, it.stage) ? it.stage : it.active ? "active" : "queued";
  let latestQueueData;
  function applyQueueLayout(scroller) {
   if (!scroller) return;
@@ -1775,7 +1780,7 @@
   }, "btn sm primary");
   addToggle.disabled = Boolean(S.qAddBusy);
   const clearBtn = btn(`Clear Idle (${idleN})`, async () => {
-   if (!(await confirmDialog({ title: "Clear idle queue?", body: `Remove ${idleN} non-active job(s)? Active jobs remain protected.`, confirmText: "Clear idle", danger: true }))) return;
+   if (!(await confirmDialog({ title: "Clear idle queue?", body: `Remove ${idleN} idle job(s) from the entire queue, regardless of filters? Protected jobs remain untouched.`, confirmText: "Clear idle", danger: true }))) return;
    const res = await mutate("/api/queue/clear_idle", { revision: d.revision, confirm: true });
    toast(`Removed ${res.removed ?? 0} idle job(s)`, "ok");
   }, "btn sm danger");
@@ -1913,6 +1918,13 @@
   if (!toolbar) {
    const bar = el("div", "toolbar"), search = el("input", "grow"), count = el("span", "pill num");
    search.type = "search"; search.dataset.role = "q-search"; search.placeholder = "Filter queue by filename, preset, or category…"; search.value = S.qSearch;
+   search.setAttribute("aria-label", "Filter queue by filename, preset, or category");
+   const stageFilter = el("select", "queue-layout");
+   stageFilter.setAttribute("aria-label", "Filter queue by stage");
+   for (const [value, label] of [["all", "All stages"], ["protected", "Protected jobs"], ...Object.entries(QUEUE_STAGE_LABELS).filter(([value]) => value !== "active")]) {
+    stageFilter.add(new Option(label, value));
+   }
+   stageFilter.value = S.qStage || "all";
    const layout = el("select", "queue-layout");
    layout.setAttribute("aria-label", "Queue layout");
    for (const [value, label] of [["auto", "Auto layout"], ["cards", "Cards"], ["table", "Table"]]) {
@@ -1922,6 +1934,7 @@
    toolbar = { bar, count, draw: null };
    QUEUE_TOOLBARS.set(host, toolbar);
    search.addEventListener("input", () => { S.qSearch = search.value; toolbar.draw(); });
+   stageFilter.addEventListener("change", () => { S.qStage = stageFilter.value; toolbar.draw(); });
    layout.addEventListener("change", () => {
     S.qLayout = layout.value;
     try { localStorage.setItem("enc_queue_layout", S.qLayout); } catch (_) {}
@@ -1929,15 +1942,16 @@
     applyQueueLayout(table);
     restoreQueueViewport(host, viewport);
    });
-   bar.append(search, layout, count);
+   bar.append(search, stageFilter, layout, count);
   }
   const { bar, count } = toolbar;
   count.textContent = `${items.length} total`;
   const draw = () => {
-   const q = S.qSearch.trim().toLowerCase();
+   const q = S.qSearch.trim().toLowerCase(), stage = S.qStage || "all";
    const list = items.map((it, idx) => ({ it, idx })).filter(({ it }) =>
-    !q || `${it.name} ${it.preset || ""} ${it.category || ""}`.toLowerCase().includes(q));
-   count.textContent = q ? `${list.length} of ${items.length} jobs` : `${items.length} total`;
+    (stage === "all" || (stage === "protected" ? it.active : queueStage(it) === stage)) &&
+    (!q || `${it.name} ${it.preset || ""} ${it.category || ""}`.toLowerCase().includes(q)));
+   count.textContent = q || stage !== "all" ? `${list.length} of ${items.length} jobs` : `${items.length} total`;
    const oldTable = host.querySelector(".queue-table");
    if (!list.length) {
     const message = items.length ? "No jobs match your filter." : "Queue is empty.";
@@ -1962,7 +1976,6 @@
     return;
    }
    const rowStates = new Map();
-   const stageLabels = {reserved: "Reserved", download: "Downloading", encode: "Encoding", delivery: "Delivering", delivery_pending: "Awaiting delivery", queued: "Queued"};
    const rows = list.map(({ it, idx }) => {
     // Retain unchanged rows even when another job's metadata changes.
     // Position and move-button bounds are part of a row's rendered state.
@@ -1993,7 +2006,7 @@
     if (it.target_size_label) sub.append(el("span", "pill warn", `Target ${it.target_size_label}`));
     if (sub.childElementCount) nm.append(sub);
     tr.append(nm);
-    const stageLabel = Object.hasOwn(stageLabels, it.stage) ? stageLabels[it.stage] : it.active ? "Active" : "Queued";
+    const stageLabel = QUEUE_STAGE_LABELS[queueStage(it)];
     const stageStyle = ["reserved", "delivery_pending"].includes(it.stage) ? "warn" : it.active ? "ok" : "";
     const st = el("td", "queue-status"); st.append(el("span", "pill " + stageStyle, stageLabel)); tr.append(st);
     const pre = el("td", "queue-preset");

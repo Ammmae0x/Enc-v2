@@ -33,7 +33,7 @@ from bot.utils.screenshot_utils import (
     generate_screenshots,
 )
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
-from bot.utils.ui_utils import clamp_telegram_caption, html_escape, utf16_len
+from bot.utils.ui_utils import clamp_telegram_caption, html_escape, nsfw_delivery_caption, utf16_len
 
 try:
     from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -469,7 +469,9 @@ async def generate_contact_sheet(
             await async_rmtree(frames_dir)
 
 
-def format_sheet_caption(filename: str, opts: SheetOptions, meta: dict[str, Any]) -> str:
+def format_sheet_caption(
+    filename: str, opts: SheetOptions, meta: dict[str, Any], *, content_category: str | None = None,
+) -> str:
     """Build concise HTML caption accompanying uploaded contact sheets (clamped <= 1024 UTF-16 units)."""
     res = (
         f"{int(meta.get('width') or 0)}x{int(meta.get('height') or 0)}"
@@ -481,6 +483,9 @@ def format_sheet_caption(filename: str, opts: SheetOptions, meta: dict[str, Any]
     dur = format_hms(duration)
     size_str = hbs(int(meta.get("size_bytes") or 0)) if meta.get("size_bytes") else "-"
     header = f"<b>🖼 Contact Sheet ({opts.rows}x{opts.cols})</b>\n<code>"
+    label = nsfw_delivery_caption("", content_category, parse_mode="html")
+    if label:
+        header = label + "\n" + header
     footer = (
         f"</code>\n"
         f"• <code>{html_escape(res)}</code> | <code>{html_escape(codec)}</code> | "

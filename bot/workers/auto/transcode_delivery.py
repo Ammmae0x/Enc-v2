@@ -95,7 +95,9 @@ async def _build_effective_job_caption(
 ) -> tuple[Any, ...]:
     """Build upload caption via `/capfmt` template when configured, else legacy `custcap()`."""
     from . import transcode as facade
+    from bot.utils.ui_utils import nsfw_delivery_caption
 
+    category = (decisions or {}).get("category")
     cap_tmpl = str(getattr(facade._bot, "caption_template", "") or "").strip()
     if not cap_tmpl:
         out_dir = facade.os.path.dirname(str(out or ""))
@@ -112,6 +114,7 @@ async def _build_effective_job_caption(
             p_file=param_file,
             **parse_extra,
         )
+        pcap = nsfw_delivery_caption(pcap, category)
         if return_out_profile:
             return pcap, None, "", None
         return pcap, None, ""
@@ -120,6 +123,7 @@ async def _build_effective_job_caption(
     from bot.utils.caption_template import (
         build_caption_context,
         render_caption_template,
+        template_uses_html,
     )
     from bot.utils.media_profile import probe_media_profile
 
@@ -184,7 +188,10 @@ async def _build_effective_job_caption(
         chapters=cap_chapters,
     )
     facade._bot.last_caption_context = dict(cap_ctx)
-    rendered = render_caption_template(cap_tmpl, cap_ctx)
+    rendered = nsfw_delivery_caption(
+        render_caption_template(cap_tmpl, cap_ctx), category,
+        parse_mode="html" if template_uses_html(cap_tmpl) else "disabled",
+    )
     if return_out_profile:
         return rendered, cap_ctx, cap_tmpl, out_prof
     return rendered, cap_ctx, cap_tmpl

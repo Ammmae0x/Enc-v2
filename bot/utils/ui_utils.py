@@ -450,6 +450,17 @@ def clamp_telegram_caption(
     return s[:lo].rstrip() + "…"
 
 
+def nsfw_delivery_caption(text: str | None, category: Any, *, parse_mode=None) -> str | None:
+    """Mark a positively classified delivery with a caption-only label."""
+    if str(category or "").strip().casefold() != "nsfw":
+        return text
+    label = "🔞 NSFW"
+    caption = str(text or "")
+    if caption == label or caption.startswith(label + "\n"):
+        return clamp_telegram_caption(caption, 1024, parse_mode=parse_mode)
+    return clamp_telegram_caption(label + ("\n" + caption if caption else ""), 1024, parse_mode=parse_mode)
+
+
 def _fmt_size_compact(n_bytes: int) -> str:
     b = max(0, int(n_bytes or 0))
     if b >= 1024**3:

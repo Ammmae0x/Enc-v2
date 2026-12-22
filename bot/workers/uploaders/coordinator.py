@@ -25,7 +25,7 @@ from typing import Any
 
 from bot import LOGS, pyro_errors
 from bot.config import _bot, conf
-from bot.utils.ui_utils import clamp_telegram_caption
+from bot.utils.ui_utils import clamp_telegram_caption, nsfw_delivery_caption
 from bot.workers.uploaders.turbo import (
     TurboUploadResult,
     upload_to_turbo_direct,
@@ -494,6 +494,9 @@ async def _upload_telegram(
                         part_ctx,
                         html_mode=html_override,
                     )
+                part_cap = nsfw_delivery_caption(
+                    part_cap, content_category, parse_mode=caption_parse_mode
+                ) or ""
                 if part_tag_lbl not in part_cap:
                     # Rendering a long template can clamp away its part number.
                     part_suffix = f"\n{part_tag_lbl}"
@@ -550,6 +553,7 @@ async def _upload_telegram(
         upload = TelegramUploader(sender_id, _id)
         upload.content_category = content_category
         publish_dashboard_slot(upload, filepath)
+        caption = nsfw_delivery_caption(caption, content_category, parse_mode=caption_parse_mode)
         up = await upload.start(chat_id, filepath, reply_msg, thumb, caption, message, **_up_base_kw)
         if upload.is_cancelled:
             return UploadResult(

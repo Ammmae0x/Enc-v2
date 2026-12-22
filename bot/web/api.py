@@ -337,6 +337,16 @@ async def inspect_queue_job(query):
         qid, entry = found
         name = str(entry[0]) if isinstance(entry, (list, tuple)) and entry else "media"
         meta = dict(_bot.queue_meta.get(qid) or {})
+        basename = os.path.basename(name)
+
+        def name_is_ambiguous():
+            return any(
+                other_id != qid and isinstance(other, (list, tuple)) and other
+                and os.path.basename(str(other[0])) == basename
+                for other_id, other in _bot.queue.items()
+            )
+
+        ambiguous_name = name_is_ambiguous()
 
     active_pre = await asyncio.to_thread(ops.active_preset_info)
     preset_name = meta.get("preset") or active_pre["name"]
@@ -347,19 +357,43 @@ async def inspect_queue_job(query):
             preset_summary = p_entry["summary"]
 
     local_path = None
-    try:
-        cand = await asyncio.to_thread(os_utils.safe_join_under, "downloads", name)
-        if cand and await asyncio.to_thread(os.path.isfile, cand):
-            local_path = cand
-    except (OSError, ValueError):
-        local_path = None
+    running = job_control.active
+    running_job = getattr(running, "job", None)
+    owned_id = (
+        str(getattr(running_job, "_id", "") or "")
+        if getattr(running_job, "queue_id", None) == qid else ""
+    )
+    # Prefer an exact queue/encoder owner over a display filename: a batch
+    # may rename the staged file, and two queued videos may share a basename.
+    for enc in get_all_active_encoders():
+        in_f = getattr(enc, "_input_file", None)
+        if not in_f:
+            continue
+        if owned_id and getattr(enc, "enc_id", None) == owned_id:
+            if await asyncio.to_thread(os.path.isfile, str(in_f)):
+                if job_control.active is running and getattr(enc, "_input_file", None) == in_f:
+                    local_path = str(in_f)
+                    break
+                ambiguous_name = True
+        elif os.path.basename(str(in_f)) == basename:
+            # The staged name can refer to a different or unknown owner.
+            ambiguous_name = True
 
-    if local_path is None:
-        for enc in get_all_active_encoders():
-            in_f = getattr(enc, "_input_file", None)
-            if in_f and os.path.basename(str(in_f)) == name and await asyncio.to_thread(os.path.isfile, str(in_f)):
-                local_path = str(in_f)
-                break
+    if local_path is None and not ambiguous_name:
+        try:
+            cand = await asyncio.to_thread(os_utils.safe_join_under, "downloads", name)
+            if cand and await asyncio.to_thread(os.path.isfile, cand):
+                # Preset lookup and the file check yielded to the queue worker;
+                # the original name-based candidate could now be ambiguous.
+                async with queue_lock:
+                    current_entry = _bot.queue.get(qid)
+                    if (
+                        current_entry is entry and current_entry
+                        and str(current_entry[0]) == name and not name_is_ambiguous()
+                    ):
+                        local_path = cand
+        except (OSError, ValueError):
+            local_path = None
 
     if local_path:
         inspection = await build_media_inspection(local_path, filename=name)

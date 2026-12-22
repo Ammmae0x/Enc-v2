@@ -43,7 +43,7 @@ const env = vm.createContext({
  kpiCard:(label,value,meta)=>Object.assign(el("div","test-kpi",label),{value,meta}),svgDailyChart:()=>el("svg"),analyticsCard:()=>el("div"),
  secondaryPanelPlaceholder:()=>el("div"),Option: function(label,value){return Object.assign(el("option","",label),{value});},
  btn:(label,fn,cls)=>Object.assign(el("button",cls,label),{click:fn}),
- pruneHistoryThumbTiles:()=>{}, historyThumb:row=>Object.assign(el("button","history-thumb-button",row.history_id),{click:()=>{watched=row;}}),
+ pruneHistoryThumbTiles:items=>items.map((row,index)=>row.history_id ? `${row.history_id}:${index}` : null), historyThumb:(row,_actions,key)=>Object.assign(el("button","history-thumb-button",row.history_id),{key,click:()=>{watched=row;}}),
  watch:row=>{watched=row;},downloadLink:id=>Object.assign(el("a","btn xs","Download"),{href:`/api/media/stream/${id}?download=1`}),
  historyQueryParams:()=>new URLSearchParams({q:state.hist.q,category:state.hist.category}),
  exportHistoryCsv:(count,query)=>{exported={count,query};},refresh:()=>{refreshes++;},URLSearchParams,
@@ -67,6 +67,13 @@ assert.ok(!withClass(second,"history-job")[0].className.includes("has-media"),"N
 assert.equal(withClass(first,"history-name")[0].text,media.name);
 assert.equal(withClass(first,"history-thumb-button").length,1);
 assert.equal(withClass(second,"history-thumb-button").length,0);
+// The actual renderer must supply a separate cache key for each occurrence.
+assert.equal(withClass(first,"history-thumb-button")[0].key,"first:0");
+env.renderHistory({page:1,total:2,items:[media,{...media,name:"Duplicate"}]});
+const duplicateTiles=withClass($( "view-root" ),"history-thumb-button");
+assert.deepEqual(duplicateTiles.map(n=>n.key),["first:0","first:1"]);
+env.renderHistory({page:1,total:51,items:[media,legacy]});
+
 assert.ok(all(first).some(n=>n.text==="🔞 NSFW"));
 assert.ok(all(first).some(n=>n.text==="bytes:20 → bytes:5"));
 const watch = all(first).find(n=>n.text==="Watch"); watch.click(); assert.equal(watched,media);

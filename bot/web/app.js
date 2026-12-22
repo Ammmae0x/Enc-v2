@@ -445,14 +445,25 @@
  const HISTORY_THUMB_TILES = new Map();
  const HISTORY_THUMB_TILE_LIMIT = 100;
  function pruneHistoryThumbTiles(items) {
+  // Older history records can refer to the same media ID. Each displayed
+  // occurrence needs its own DOM node/retry state, not another row's node.
+  const seen = new Map();
+  const keys = items.map(row => {
+   const id = row.history_id;
+   if (!id) return null;
+   const occurrence = seen.get(id) || 0;
+   seen.set(id, occurrence + 1);
+   return occurrence ? `${id}#${occurrence}` : id;
+  });
   // Do not keep detached old tables alive through cached child nodes.
-  const visible = new Set(items.map(row => row.history_id).filter(Boolean));
+  const visible = new Set(keys.filter(Boolean));
   for (const key of HISTORY_THUMB_TILES.keys()) {
    if (!visible.has(key)) HISTORY_THUMB_TILES.delete(key);
   }
+  return keys;
  }
- function historyThumb(row, actions = null) {
-  const key = actions && row.history_id;
+ function historyThumb(row, actions = null, cacheKey = row.history_id) {
+  const key = actions && cacheKey;
   const cached = key && HISTORY_THUMB_TILES.get(key);
   if (cached) {
    cached.row = row;
@@ -2468,7 +2479,7 @@
   const selection = searchFocused ? [previousSearch.selectionStart, previousSearch.selectionEnd, previousSearch.selectionDirection] : null;
   S.hist.page = d.page;
   const sum = d.summary || {}, fac = d.facets || {}, items = d.items || [], life = d.lifetime || {};
-  pruneHistoryThumbTiles(items);
+  const thumbKeys = pruneHistoryThumbTiles(items);
   const totalCount = d.total ?? items.length;
   const frozenQs = historyQueryParams(false).toString();
   const expBtn = btn("Export CSV", () => exportHistoryCsv(totalCount, frozenQs), "btn sm");
@@ -2541,12 +2552,12 @@
    td.append(heading, ...content);
    return td;
   };
-  const tbl = items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r) => {
+  const tbl = items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r, idx) => {
    const tr = el("tr"), nm = el("td", "cell-name history-job" + (r.history_id ? " has-media" : "")), tags = el("div", "cell-sub history-actions");
    nm.append(el("div", "history-name", r.name || "—"));
    if (r.history_id) {
     tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
-    nm.prepend(historyThumb(r, tags));
+    nm.prepend(historyThumb(r, tags, thumbKeys[idx]));
    }
    if (r.category) tags.append(r.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", r.category));
    if (r.remuxed) tags.append(el("span", "pill ok", "Remux"));

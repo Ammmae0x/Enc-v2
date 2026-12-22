@@ -43,8 +43,9 @@ async def test_automatic_quality_score_aligns_identical_picture_with_different_s
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("frame_count", [2, 3, 4])
 async def test_automatic_visual_report_uploads_matching_video_frames(
-    differently_delayed_clips, monkeypatch,
+    differently_delayed_clips, monkeypatch, frame_count,
 ):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -60,7 +61,7 @@ async def test_automatic_visual_report_uploads_matching_video_frames(
     await quality_utils.visual(
         src, out, 12.0, {}, SimpleNamespace(), 42,
         SimpleNamespace(OWNER="42", WEB_DASHBOARD_ENABLED=True),
-        {"visual_diff_frames": 3, "hd_photo_mode": "document"},
+        {"visual_diff_frames": frame_count, "hd_photo_mode": "document"},
     )
 
     upload.assert_awaited_once()

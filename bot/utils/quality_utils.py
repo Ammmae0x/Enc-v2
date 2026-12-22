@@ -481,6 +481,8 @@ async def visual(src, out, d, info, client, requester, conf, s):
         width = 480 if s.get("visual_diff_hd") else 320
         height = width * 9 // 16
         count = s.get("visual_diff_frames", 3)
+        # Pick the earlier middle sample on a tie, without an extra FFmpeg pass.
+        preview_row = (count - 1) // 2
         midpoint = []
         profiles = await asyncio.gather(probe_media_profile(src), probe_media_profile(out))
         source_offset = info.get("source_offset", info.get("trim", (0, 0))[0])
@@ -500,7 +502,7 @@ async def visual(src, out, d, info, client, requester, conf, s):
                 f = 0.5 if count <= 1 else 0.15 + 0.70 * row / (count - 1)
                 t = start + visible_duration * f
                 image = await frame(path, t, Path(tmp) / f"{col}-{row}.png", width)
-                if row * 2 == count - 1 and getattr(conf, "WEB_DASHBOARD_ENABLED", False):
+                if row == preview_row and getattr(conf, "WEB_DASHBOARD_ENABLED", False):
                     midpoint.append(image.copy())
                 image.thumbnail((width, height))
                 canvas.paste(

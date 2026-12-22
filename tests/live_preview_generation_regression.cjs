@@ -12,7 +12,7 @@ const live = {mounted:true, active:true, paused:false, jobId:"same-queue-job", p
 let reset=0, fetched=[];
 const env = vm.createContext({
  LIVE:live, S:{view:"live"}, AbortController, Date,
- resetLiveFrame:()=>{reset++;},setLiveBadge:noop,updateChrome:noop,
+ resetLiveFrame:()=>{reset++;},discardLiveFrame:()=>{live.hasFrame=false;},setLiveBadge:noop,updateChrome:noop,
  fmtNum:()=>"",fmtDur:()=>"",clearLiveTimer:noop,scheduleLiveTimer:noop,shouldAutoRefreshLive:()=>false,
  fetch:async url=>{fetched.push(url);return {ok:false,status:409};},
 });

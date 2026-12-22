@@ -47,3 +47,12 @@ def test_dashboard_delete_captures_displayed_revision():
     root = Path(__file__).resolve().parents[1]
     subprocess.run([node, str(root / "tests/autorule_revision_regression.cjs"),
                     str(root / "bot/web/app.js")], check=True, timeout=15)
+
+
+def test_autorule_form_survives_poll_navigation_and_failed_submission():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js required for dashboard renderer tests")
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run([node, str(root / "tests/autorule_form_refresh_regression.cjs"),
+                    str(root / "bot/web/app.js")], check=True, timeout=15)

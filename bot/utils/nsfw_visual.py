@@ -119,6 +119,24 @@ def _stop_group(proc):
         pass
 
 
+async def _read_worker_stdout(proc):
+    """Read at most one byte beyond the JSON response limit and drain the pipe."""
+    output = bytearray()
+    oversized = False
+    while chunk := await proc.stdout.read(4096):
+        if not oversized:
+            output.extend(chunk[:4097 - len(output)])
+            if len(output) > 4096:
+                oversized = True
+                # An invalid response should not continue growing parent RAM
+                # (or let a broken worker run until its full timeout).
+                _stop_group(proc)
+        # Continue draining buffered bytes after killing the process group so
+        # asyncio can finish waiting for the child and close its transport.
+    await proc.wait()
+    return bytes(output), None
+
+
 async def _reap_worker(proc, task):
     """Keep memory-admission slots held until the worker and its pipe are drained."""
     if not task.done() or proc.returncode is None:
@@ -192,7 +210,7 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         start_new_session=True, env=_worker_environment(),
     )
-    task = asyncio.create_task(proc.communicate())
+    task = asyncio.create_task(_read_worker_stdout(proc))
     try:
         async with asyncio.timeout(17):
             while not task.done():
@@ -286,7 +304,7 @@ async def _prepare_model_cache(mode, timeout):
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         start_new_session=True, env=_worker_environment(),
     )
-    task = asyncio.create_task(proc.communicate())
+    task = asyncio.create_task(_read_worker_stdout(proc))
     try:
         async with asyncio.timeout(timeout):
             while not task.done():

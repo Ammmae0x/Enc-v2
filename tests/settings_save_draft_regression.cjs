@@ -6,6 +6,8 @@ const app = fs.readFileSync(process.argv[2], "utf8");
 class Node {
  constructor(tag,cls="",text=""){Object.assign(this,{tag,cls,text,children:[],value:"",events:{},disabled:false});}
  setAttribute(){}
+ get textContent(){return this.text;}
+ set textContent(value){this.text=value;}
  addEventListener(name,fn){this.events[name]=fn;}
  append(...nodes){this.children.push(...nodes);}
  replaceChildren(...nodes){this.children=[...nodes];}
@@ -32,6 +34,28 @@ const input=()=>walk(root).find(n=>n.tag==="select");
 const settle=()=>new Promise(r=>setImmediate(r));
 (async()=>{
  env.draw(data);
+ const search=()=>walk(root).find(n=>n.tag==="input"&&n.type==="search");
+ const profileHost=()=>root.children[2];
+ const category=()=>walk(root).find(n=>n.cls==="subtab");
+ assert.equal(Boolean(profileHost().hidden),false);
+ assert.ok(find("Apply Profile"));
+ search().value="a";search().events.input();
+ assert.equal(Boolean(profileHost().hidden),true,"Typing a filter must hide the unrelated profile grid immediately");
+ const searchNode=search();
+ search().value="";search().events.input();
+ assert.equal(Boolean(profileHost().hidden),false,"Clearing the filter must restore profiles immediately");
+ assert.equal(search(),searchNode,"Typing must retain the same search input/focus");
+ S.setSearch="a";env.draw(data);
+ assert.equal(Boolean(profileHost().hidden),true);
+ search().value="";search().events.input();
+ assert.equal(Boolean(profileHost().hidden),false,"Clearing an initially active filter restores profiles too");
+ assert.ok(find("Apply Profile"));
+ assert.match(category().text,/•/,"Unsaved category should have a marker");
+ const checkbox=()=>walk(root).find(n=>n.tag==="input"&&n.type==="checkbox");
+ checkbox().checked=false;checkbox().events.change();
+ assert.doesNotMatch(category().text,/•/,"Reverting a field must immediately clear the category marker");
+ checkbox().checked=true;checkbox().events.change();
+ assert.match(category().text,/•/,"New edit must immediately show the category marker");
  const apply=find("Apply Profile").click();
  await settle();
  assert.equal(S.pending.b,true,"profile request must not discard pending edits before success");

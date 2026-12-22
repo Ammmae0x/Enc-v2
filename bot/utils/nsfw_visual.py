@@ -56,11 +56,13 @@ def _plan(profile, mode):
     return [start + duration * (i + 0.5) / count for i in range(count)], cap
 
 
+def _valid_scores(scores):
+    return (isinstance(scores, list) and 0 < len(scores) <= 16
+            and all(type(v) in (int, float) and 0 <= v <= 1 for v in scores))
+
+
 def _positive_score(scores):
-    if not isinstance(scores, list) or not scores or len(scores) > 16:
-        return None
-    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or
-           not math.isfinite(v) or not 0 <= v <= 1 for v in scores):
+    if not _valid_scores(scores):
         return None
     highest = float(max(scores))
     # Conservative single-frame signal or corroboration across sampled frames.
@@ -121,7 +123,15 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
         if proc.returncode != 0:
             reason = payload.get("failure") if isinstance(payload, dict) else None
             reason = reason if reason in ("inference", "worker") else "unknown"
-            LOG.warning("Visual NSFW %s worker failed: exit=%s reason=%s", mode, proc.returncode, reason)
+            details = payload if isinstance(payload, dict) else {}
+            stage = details.get("stage")
+            kind = details.get("error_kind")
+            errno = details.get("errno")
+            stage = stage if stage in ("setup", "model_prepare", "frame_extract", "runtime_setup", "inference", "result") else "unknown"
+            kind = kind if kind in ("memory", "import", "os", "value", "type", "attribute", "overflow", "runtime", "other") else "unknown"
+            errno = errno if type(errno) is int and 0 <= errno <= 4096 else None
+            LOG.warning("Visual NSFW %s worker failed: exit=%s reason=%s stage=%s error=%s errno=%s",
+                        mode, proc.returncode, reason, stage, kind, errno)
             return None
         if not isinstance(payload, dict) or not isinstance(payload.get("scores"), list):
             LOG.warning("Visual NSFW %s worker returned an invalid response", mode)
@@ -257,9 +267,13 @@ async def visual_score(src, profile, mode):
                 # An unreadable/too-short video cannot suppress scans for other files.
                 LOG.info("Visual NSFW scan had no usable frames; using metadata")
                 return None
+            if not _valid_scores(scores):
+                LOG.warning("Visual NSFW scan returned invalid confidence values; using metadata")
+                return None
             score = _positive_score(scores)
-            LOG.info("Visual NSFW scan: %d sampled frame(s), %s",
-                     len(scores), "flagged" if score is not None else "no affirmative result")
+            LOG.info("Visual NSFW scan: %d sampled frame(s), max=%.3f, >=0.65=%d, %s",
+                     len(scores), max(scores), sum(v >= 0.65 for v in scores),
+                     "flagged" if score is not None else "no affirmative result")
             return score
         finally:
             _MEDIA_SLOT.release()

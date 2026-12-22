@@ -513,6 +513,23 @@
   const message = el("p"), actions = el("div", "cell-actions");
   const source = "/api/media/stream/" + row.history_id;
   let compatible = false, closed = false, diagnostic = null, resumeAt = null;
+  let lastPlaybackTime = 0, diagnosed = false;
+  const rememberPosition = () => {
+   if (!closed && resumeAt == null && !video.error && Number.isFinite(video.currentTime)) {
+    lastPlaybackTime = Math.max(0, video.currentTime);
+   }
+  };
+  video.ontimeupdate = rememberPosition;
+  video.onseeked = rememberPosition;
+  const preservePosition = () => {
+   if (resumeAt != null) return;
+   if (Number.isFinite(video.currentTime) && video.currentTime > 0) {
+    resumeAt = video.currentTime;
+   } else if (video.error && lastPlaybackTime > 0) {
+    // A media error can reset currentTime before the browser reports it.
+    resumeAt = lastPlaybackTime;
+   }
+  };
   const cancelDiagnostic = () => {
    if (!diagnostic) return;
    const previous = diagnostic;
@@ -530,19 +547,24 @@
    cancelDiagnostic();
    // Loading either source resets currentTime. Keep the previous position
    // until metadata actually arrives, even if another retry is needed.
-   if (resumeAt == null && Number.isFinite(video.currentTime) && video.currentTime > 0) {
-    resumeAt = video.currentTime;
-   }
+   preservePosition();
    compatible = alternate;
+   diagnosed = false;
+   alt.hidden = compatible;
    notice.hidden = true;
    video.src = source + (alternate ? "?compatible=1" : "");
    video.load();
   };
   const alt = btn("Try compatible copy", () => choose(true), "btn sm primary");
   actions.append(btn("Retry original", () => choose(false), "btn sm"), alt);
-  notice.append(message, actions);
+  notice.append(message);
   video.onerror = () => {
    if (closed || video.error?.code === 1) return;
+   preservePosition();
+   // One failed source attempt gets one diagnostic. Repeated error events
+   // must not overwrite a specific response or initiate another Telegram HEAD.
+   if (diagnosed) return;
+   diagnosed = true;
    const network = video.error?.code === 2;
    message.textContent = compatible
     ? "A compatible copy could not be played or is unavailable. You can download the original."
@@ -553,7 +575,6 @@
    notice.hidden = false;
    // Only after playback fails: HEAD resolves the Telegram record without
    // downloading video bytes, so an unavailable file isn't blamed on the codec.
-   if (diagnostic && diagnostic.alternate === compatible) return;
    cancelDiagnostic();
    const check = { controller: new AbortController(), alternate: compatible };
    diagnostic = check;
@@ -582,6 +603,7 @@
   video.onloadedmetadata = () => {
    if (closed) return;
    cancelDiagnostic();
+   diagnosed = false;
    notice.hidden = true;
    if (resumeAt != null) {
     const duration = video.duration;
@@ -590,10 +612,12 @@
     try { video.currentTime = target; } catch (_) {}
     resumeAt = null;
    }
+   if (Number.isFinite(video.currentTime)) lastPlaybackTime = Math.max(0, video.currentTime);
   };
   video.src = source;
   const tools = el("div", "toolbar");
-  tools.append(downloadLink(row.history_id, "Download original"));
+  // Keep recovery controls available even when playback stalls without firing error.
+  tools.append(downloadLink(row.history_id, "Download original"), actions);
   dialog.append(video, tools, notice);
   dialog.addEventListener("close", () => {
    closed = true;

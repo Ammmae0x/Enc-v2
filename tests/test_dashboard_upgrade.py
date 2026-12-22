@@ -1138,3 +1138,20 @@ async def test_stream_stops_on_session_expiry(movie, monkeypatch):
         with pytest.raises(aiohttp.ClientPayloadError):
             await response.read()
         assert sent == [1]
+
+
+async def test_history_media_ignores_malformed_legacy_rows(client, movie):
+    """A malformed old row must not hide an unrelated valid history video."""
+    _bot.encode_history["records"][:0] = [None, "legacy row", 42]
+    media.thumbs.clear()
+    response = await client.get(movie, headers={"Range": "bytes=3-8"})
+    assert response.status == 206
+    assert await response.read() == b"345678"
+    thumb = await client.get(movie.replace("/stream/", "/thumb/"))
+    assert thumb.status == 200
+    assert await thumb.read() == b"0123"
+
+
+async def test_history_media_missing_records_is_not_found(client, monkeypatch):
+    monkeypatch.setattr(_bot, "encode_history", {"records": None})
+    assert (await client.get("/api/media/stream/" + "0" * 24)).status == 404

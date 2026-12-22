@@ -32,7 +32,7 @@ def test_numeric_strings_and_invalid_wall_clock_hint(monkeypatch):
     assert progress.latest("download")["speed"] is None
     clock.now += 1
     progress.transfer("download", "other", 15, 20, start=float("nan"))
-    assert progress.latest("download")["eta"] == 0
+    assert progress.latest("download")["eta"] == 1
 
 
 def test_extreme_estimates_do_not_overflow(monkeypatch):

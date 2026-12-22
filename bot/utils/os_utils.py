@@ -1294,17 +1294,16 @@ def prepare_hd_photo(src_path: str, dst_path: str | None = None, mode: str = "hd
 
 
 async def _cached_thumbnail_window(file, duration):
-    from bot.utils.media_profile import cached_media_profile, visual_track_duration, visual_track_start_offset
+    from bot.utils.media_profile import cached_media_profile, visual_track_seek_window
 
     profile = await cached_media_profile(str(file))
     if profile:
-        start = visual_track_start_offset(profile)
-        if start:
-            length = visual_track_duration(profile)
-            if duration > 0:
-                length = min(length, duration - start)
-            if length > 0:
-                return start, length
+        start, length = visual_track_seek_window(profile)
+        # The caller duration is a possibly rounded metadata hint. A known
+        # delayed picture interval is more reliable than treating that hint
+        # (which can be only the track length) as a container endpoint.
+        if start and length > 0:
+            return start, length
     return 0.0, float(duration)
 
 

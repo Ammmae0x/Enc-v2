@@ -503,12 +503,12 @@ async def generate_screenshots(
             dur = await get_stream_duration(video_path)
         elif not is_remote and not start_time:
             # The normal metadata lookup above has already primed the local profile cache.
-            from bot.utils.media_profile import probe_media_profile, visual_track_start_offset
+            from bot.utils.media_profile import probe_media_profile, visual_track_seek_window
 
             profile = await probe_media_profile(video_path)
-            start_time = visual_track_start_offset(profile)
-            if start_time and profile.get("duration"):
-                dur = min(dur, profile["duration"] - start_time)
+            start_time, picture_length = visual_track_seek_window(profile)
+            if start_time or picture_length:
+                dur = min(dur, picture_length)
 
     if not dur or dur <= 0:
         LOGS.warning(f"[screenshot_utils] Unable to determine video duration for {video_path}")

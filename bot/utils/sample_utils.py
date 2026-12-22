@@ -272,12 +272,16 @@ async def probe_media_details(src: str, timeout: float = 30.0) -> dict[str, Any]
     subtitle_streams = [s for s in streams if s.get("codec_type") == "subtitle"]
 
     v0 = video_streams[0] if video_streams else None
-    duration = _parse_positive_float(fmt.get("duration"))
+    from bot.utils.media_profile import container_format_duration, stream_timeline_extent
+
+    duration = container_format_duration(fmt)
     if duration <= 0 and v0:
-        duration = _parse_positive_float(v0.get("duration"))
+        # Preserve the direct-source fallback's primary-video preference;
+        # the explicit track start is part of its seekable timeline.
+        duration = stream_timeline_extent(v0, fmt)
     if duration <= 0:
         for s in non_cover_streams:
-            sd = _parse_positive_float(s.get("duration"))
+            sd = stream_timeline_extent(s, fmt) if s.get("codec_type") in ("video", "audio") else _parse_positive_float(s.get("duration"))
             if sd > 0:
                 duration = sd
                 break
@@ -320,18 +324,14 @@ async def probe_media_details(src: str, timeout: float = 30.0) -> dict[str, Any]
         "audio_streams": audio_streams,
         "subtitle_streams": subtitle_streams,
         "chapters": chapters,
+        "raw": details,
     }
 
 
 def _visual_sampling_interval(meta: dict[str, Any]) -> tuple[float, float]:
-    from bot.utils.media_profile import visual_track_duration, visual_track_start_offset
+    from bot.utils.media_profile import visual_track_seek_window
 
-    start = visual_track_start_offset(meta)
-    duration = visual_track_duration(meta)
-    full_duration = _parse_positive_float(meta.get("duration"))
-    if start and full_duration:
-        duration = min(duration, full_duration - start)
-    return start, duration
+    return visual_track_seek_window(meta)
 
 
 def _strip_audio_for_estimate(src_streams: list[dict[str, Any]]) -> float:

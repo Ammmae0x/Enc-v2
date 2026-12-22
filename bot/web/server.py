@@ -521,7 +521,9 @@ def create_app(token=""):
                     last_ov_key = ov_key
                     await _send("overview", ov)
                     wrote = True
-                new_logs, next_seq = ops.live_logs_since(last_log_seq, limit=100)
+                # The retained ring has 250 entries. Sending only the last 100
+                # would silently skip available messages during a burst.
+                new_logs, next_seq = ops.live_logs_since(last_log_seq, limit=250)
                 if new_logs:
                     last_log_seq = next_seq
                     await _send(

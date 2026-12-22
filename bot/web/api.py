@@ -112,7 +112,13 @@ def overview():
         if current and current.stage == "download"
         else None
     )
-    foreground_download = latest("download", slot=download_slot)
+    # Once the foreground worker has entered another stage, its retained
+    # download sample must not mask the concurrently active prefetch.
+    foreground_download = (
+        latest("download", slot=download_slot)
+        if current is None or current.stage == "download"
+        else None
+    )
     prefetch_download = latest("prefetch") if foreground_download is None else None
     displayed_download = (
         dict(foreground_download, transfer_kind="foreground") if foreground_download is not None

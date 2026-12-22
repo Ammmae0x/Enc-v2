@@ -1,0 +1,62 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const app = fs.readFileSync(process.argv[2], "utf8");
+class Node {
+ constructor(tag,cls="",text=""){Object.assign(this,{tag,cls,text,children:[],value:"",events:{},disabled:false});}
+ setAttribute(){}
+ addEventListener(name,fn){this.events[name]=fn;}
+ append(...nodes){this.children.push(...nodes);}
+ replaceChildren(...nodes){this.children=[...nodes];}
+ add(node){this.append(node);}
+ querySelectorAll(selector){const tags=selector.split(/,\s*/);return walk(this).slice(1).filter(n=>tags.includes(n.tag));}
+}
+const root=new Node("div"),actions=new Node("div");
+const walk=n=>[n,...n.children.flatMap(walk)];
+const el=(...args)=>new Node(...args);
+let reject,resolve,requests=[],dialog;
+const S={view:"settings",setCat:"general",setSearch:"",pending:{b:true}};
+const data={values:{a:"original",b:false},choices:{a:["original","encoded"]},profiles:["balanced"]};
+const req=(...args)=>{requests.push(args);return new Promise((res,rej)=>{resolve=res;reject=rej;});};
+const env={S,$:id=>id==="view-root"?root:actions,el,btn:(label,click)=>Object.assign(el("button","",label),{click}),
+ GROUPS:[{id:"general",label:"General",keys:["a","b"]}],PREVIEW_SOURCE_SETTINGS:{},PREVIEW_SOURCE_OPTIONS:{},
+ titleCase:String,Option:function(label,value){return Object.assign(el("option","",label),{value});},req,
+ confirmDialog:async d=>{dialog=d;return true;},toast:()=>{},refresh:async()=>{env.draw({...data,values:{a:"encoded",b:true}});},
+ mutate:async(path,payload)=>req(path,payload)};
+vm.createContext(env);
+const start=app.includes(" let latestSettingsData;")?app.indexOf(" let latestSettingsData;"):app.indexOf(" function renderSettings(");
+vm.runInContext(app.slice(start,app.indexOf(" // Polling & Lifecycle"))+"\nthis.draw=renderSettings;",env);
+const find=label=>walk(root).find(n=>n.text===label);
+const input=()=>walk(root).find(n=>n.tag==="select");
+const settle=()=>new Promise(r=>setImmediate(r));
+(async()=>{
+ env.draw(data);
+ const apply=find("Apply Profile").click();
+ await settle();
+ assert.equal(S.pending.b,true,"profile request must not discard pending edits before success");
+ assert.match(dialog.body,/unsaved/i);
+ assert.equal(input().disabled,true,"settings must not accept changes while a mutation is running");
+ reject(new Error("Temporary failure"));
+ await assert.rejects(apply,/Temporary failure/);
+ assert.equal(S.pending.b,true);
+ assert.equal(input().disabled,false);
+ input().value="encoded";input().events.change();
+ assert.equal(S.pending.a,"encoded");
+ const failedSave=find("Save Changes").click();
+ assert.equal(input().disabled,true);
+ assert.equal(requests.length,2);
+ reject(new Error("Save failed"));
+ await assert.rejects(failedSave,/Save failed/);
+ assert.equal(S.pending.a,"encoded");
+ assert.equal(S.pending.b,true);
+ assert.equal(input().disabled,false);
+ const save=find("Save Changes").click();
+ assert.equal(requests.length,3);
+ env.draw(data); // navigate back / refresh while request still outstanding
+ assert.equal(input().disabled,true);
+ resolve({ok:true});await save;
+ assert.equal(Object.keys(S.pending).length,0);
+ assert.equal(input().value,"encoded");
+ assert.equal(input().disabled,false);
+})().catch(e=>{console.error(e);process.exitCode=1;});

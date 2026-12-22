@@ -40,10 +40,9 @@ def scan_status():
 
 
 def _plan(profile, mode):
-    from bot.utils.media_profile import visual_track_duration, visual_track_start_offset
+    from bot.utils.media_profile import visual_track_seek_window
 
-    start = visual_track_start_offset(profile)
-    duration = min(visual_track_duration(profile), float(profile.get("duration") or 0) - start)
+    start, duration = visual_track_seek_window(profile)
     if not math.isfinite(duration) or duration <= 0:
         return [], 0
     width, height = int(profile.get("width") or 0), int(profile.get("height") or 0)

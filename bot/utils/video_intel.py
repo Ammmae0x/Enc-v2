@@ -7,7 +7,7 @@ from pathlib import Path
 
 from bot.utils import media_sampling as sampling
 from bot.utils.content_classifier import RULES, detect
-from bot.utils.media_profile import probe_media_profile, visual_track_duration, visual_track_start_offset
+from bot.utils.media_profile import probe_media_profile, visual_track_seek_window
 from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command
 
 LOG = logging.getLogger(__name__)
@@ -471,8 +471,7 @@ async def prepare(cmd, src, out, name, s, info):
         except (OSError, ValueError, RuntimeError, TimeoutError):
             info["category"] = "general"
     if s["auto_deinterlace"] and d:
-        video_start = visual_track_start_offset(p)
-        video_duration = min(visual_track_duration(p), d - video_start)
+        video_start, video_duration = visual_track_seek_window(p)
         if video_duration > 0:
             try:
                 info["interlaced"] = await sampling.idet(src, video_duration, start_time=video_start)
@@ -500,8 +499,7 @@ async def prepare(cmd, src, out, name, s, info):
         and "-b:v" not in cmd
     ):
         try:
-            video_start = visual_track_start_offset(p)
-            video_duration = min(visual_track_duration(p), d - video_start)
+            video_start, video_duration = visual_track_seek_window(p)
             delta = await sampling.crf_delta(
                 cmd, out, video_duration, p["bitrate_bps"], s, start_time=video_start,
             )

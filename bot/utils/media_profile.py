@@ -59,6 +59,26 @@ def _tagged_duration(tags: Any) -> float:
     return fallback
 
 
+def container_format_duration(fmt: dict[str, Any]) -> float:
+    """Duration actually present in the container metadata, not a track fallback."""
+    return _parse_duration_any(fmt.get("duration")) or _tagged_duration(fmt.get("tags"))
+
+
+def stream_timeline_extent(stream: dict[str, Any], fmt: dict[str, Any]) -> float:
+    """Best known stream end relative to the container's start, when explicit."""
+    duration = _parse_duration_any(stream.get("duration"))
+    if not duration:
+        # Matroska-style tags may already describe the stream's end timestamp.
+        # Do not add a start offset to them without an explicit duration.
+        return _tagged_duration(stream.get("tags"))
+    try:
+        offset = float(stream.get("start_time")) - float(fmt.get("start_time"))
+    except (TypeError, ValueError, OverflowError):
+        return duration
+    end = duration + offset
+    return end if math.isfinite(offset) and offset > 0 and math.isfinite(end) else duration
+
+
 def visual_track_duration(meta: dict[str, Any]) -> float:
     """Prefer the primary video stream length to a longer audio-only tail."""
     container = _parse_duration_any(meta.get("duration"))
@@ -89,6 +109,25 @@ def visual_track_start_offset(meta: dict[str, Any]) -> float:
             break
         return delta if math.isfinite(delta) and delta > 0 else 0.0
     return 0.0
+
+
+def visual_track_seek_window(meta: dict[str, Any]) -> tuple[float, float]:
+    """Return input seek start and picture length without subtracting delay twice."""
+    start = visual_track_start_offset(meta)
+    length = visual_track_duration(meta)
+    fmt = meta.get("format")
+    if isinstance(meta.get("raw"), dict) and isinstance(fmt, dict):
+        # parse_ffprobe_payload may derive its top-level duration from track
+        # lengths when the container has no duration. These are lengths, not
+        # absolute end timestamps, so subtracting a delayed video's start
+        # from that fallback would incorrectly remove valid picture time.
+        container = container_format_duration(fmt)
+    else:
+        # Older/manual callers can provide only an explicit total duration.
+        container = _parse_duration_any(meta.get("duration"))
+    if container:
+        length = min(length, max(0.0, container - start))
+    return start, length
 
 
 def _cache_key(path: str, probe_tag: int = 0) -> _MediaCacheKey | None:
@@ -123,7 +162,7 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
     streams = payload.get("streams") if isinstance(payload.get("streams"), list) else []
     raw_chapters = payload.get("chapters") if isinstance(payload.get("chapters"), list) else []
 
-    duration = _parse_duration_any(fmt.get("duration")) or _tagged_duration(fmt.get("tags"))
+    duration = container_format_duration(fmt)
 
     width = 0
     height = 0
@@ -151,11 +190,10 @@ def parse_ffprobe_payload(payload: dict[str, Any], path: str) -> dict[str, Any]:
         disp = s.get("disposition") if isinstance(s.get("disposition"), dict) else {}
         is_attached_pic = stype == "video" and disp.get("attached_pic") == 1
         if duration <= 0.0:
-            sdur = _parse_duration_any(s.get("duration")) or _tagged_duration(s.get("tags"))
             if stype in ("video", "audio") and not is_attached_pic:
-                media_duration = max(media_duration, sdur)
+                media_duration = max(media_duration, stream_timeline_extent(s, fmt))
             elif fallback_duration <= 0.0:
-                fallback_duration = sdur
+                fallback_duration = _parse_duration_any(s.get("duration")) or _tagged_duration(s.get("tags"))
 
         if stype == "video":
             if not is_attached_pic:

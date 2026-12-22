@@ -237,13 +237,12 @@ async def detect(src, name, p, overrides=None, visual=True, *, nsfw_mode="off"):
 
         if (score := await visual_score(src, p, nsfw_mode)) is not None:
             return "nsfw", score
-    if not visual or result[0] != "general" or not p.get("duration"):
+    if not visual or result[0] != "general":
         return result
 
-    from bot.utils.media_profile import visual_track_duration, visual_track_start_offset
+    from bot.utils.media_profile import visual_track_seek_window
 
-    start = visual_track_start_offset(p)
-    duration = min(visual_track_duration(p), p["duration"] - start)
+    start, duration = visual_track_seek_window(p)
     if duration <= 0:
         return result
     async with temporary_directory() as tmp:

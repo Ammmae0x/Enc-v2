@@ -176,6 +176,7 @@ async def upload_to_all(
     cancel_token: str | None = None,
     video_cover_override: str | None = None,
     split_state: dict[str, Any] | None = None,
+    content_category: str | None = None,
 ) -> UploadStageResult:
     """
     Upload the validated final local output to all configured destinations directly.
@@ -266,6 +267,7 @@ async def upload_to_all(
                     caption_parse_mode=caption_parse_mode,
                     video_cover_override=video_cover_override,
                     split_state=split_state,
+                    **({"content_category": "nsfw"} if content_category == "nsfw" else {}),
                 )
             )
             turbo_task = asyncio.create_task(_upload_turbo(filepath, title, eff_cancel_id))
@@ -317,6 +319,7 @@ async def upload_to_all(
             caption_parse_mode=caption_parse_mode,
             video_cover_override=video_cover_override,
             split_state=split_state,
+            **({"content_category": "nsfw"} if content_category == "nsfw" else {}),
         )
         await _notify_done("telegram", stage.telegram)
     elif want_turbo:
@@ -355,6 +358,7 @@ async def _upload_telegram(
     caption_parse_mode: Any | None = None,
     video_cover_override: str | None = None,
     split_state: dict[str, Any] | None = None,
+    content_category: str | None = None,
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
     split_dir = None
@@ -481,6 +485,7 @@ async def _upload_telegram(
                     base_cap = clamp_telegram_caption(part_cap, max_base, parse_mode=caption_parse_mode) or ""
                     part_cap = f"{base_cap}{part_suffix}".strip()
                 upload = TelegramUploader(sender_id, _id)
+                upload.content_category = content_category
                 upload.part_label = f"Part {idx}/{total_parts}"
                 part_reply_target = (
                     prev_up
@@ -526,6 +531,7 @@ async def _upload_telegram(
             )
 
         upload = TelegramUploader(sender_id, _id)
+        upload.content_category = content_category
         up = await upload.start(chat_id, filepath, reply_msg, thumb, caption, message, **_up_base_kw)
         if upload.is_cancelled:
             return UploadResult(

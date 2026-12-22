@@ -1037,6 +1037,8 @@ async def encode_media(ctx: tc.TranscodeJob):
 
                 async def _lad_deliver(rung_out, rung_cap, rung_h):
                     up_kw = {}
+                    if ctx.decisions.get("category") == "nsfw":
+                        up_kw["content_category"] = "nsfw"
                     if ctx._job_spoiler:
                         up_kw["has_spoiler"] = True
                     if _lad_pm is not None:

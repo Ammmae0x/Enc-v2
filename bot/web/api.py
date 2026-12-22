@@ -138,8 +138,11 @@ def overview():
     pipeline = upload_pipeline.get_status()
     # Reuse a single active preset snapshot for the global and live cards.
     active_pre = ops.active_preset_info()
-    if pipeline["active_name"] and not stages["upload"]:
-        stages["upload"] = {"progress": None}
+    if pipeline["active_name"]:
+        stages["upload"] = dict(stages["upload"] or {"progress": None})
+        stages["upload"].pop("category", None)
+        if pipeline.get("active_category") == "nsfw":
+            stages["upload"]["category"] = "nsfw"
     for encoder in get_all_active_encoders():
         state = encoder._progress_state
         elapsed = state.get_processed_seconds()

@@ -141,6 +141,7 @@ class Uploader:
         self.upload_retryable = True
         self.unfin_str = conf.UN_FINISHED_PROGRESS_STR
         self.part_label = None
+        self.content_category: str | None = None
 
     def __str__(self):
         return "#wip"
@@ -598,7 +599,8 @@ class Uploader:
         self, current, total, app, ud_type, message, start, file_info
     ):
         filename = file_info[1] if isinstance(file_info, (list, tuple)) and len(file_info) > 1 else None
-        transfer("upload", filename, current, total, start=start)
+        transfer("upload", filename, current, total, start=start,
+                 **({"category": "nsfw"} if self.content_category == "nsfw" else {}))
         if self.is_cancelled:
             app.stop_transmission()
             return
@@ -642,6 +644,7 @@ class Uploader:
                 card_text = render_transfer_card(
                     title=f"⬆️ {str(ud_type or 'Uploading…').strip('*`')}",
                     filename=fname,
+                    source_line="🔞 NSFW" if self.content_category == "nsfw" else None,
                     pct=percentage if total > 0 else None,
                     current_str=hbs(current),
                     total_str=hbs(total),

@@ -304,7 +304,7 @@
   view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
   es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
   qSearch: "", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, opsSearch: "",
-  hist: { page: 1, q: "", preset: "", codec: "", category: "", sort: "newest" },
+  hist: { page: 1, q: "", searchDraft: "", preset: "", codec: "", category: "", sort: "newest" },
   setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
  };
  try {
@@ -2090,6 +2090,9 @@
   toast(`Exported ${count} row(s) to CSV`, "ok");
  }
  function renderHistory(d) {
+  const root = $("view-root"), previousSearch = root.querySelector(".history-search");
+  const searchFocused = previousSearch && document.activeElement === previousSearch;
+  const selection = searchFocused ? [previousSearch.selectionStart, previousSearch.selectionEnd, previousSearch.selectionDirection] : null;
   S.hist.page = d.page;
   const sum = d.summary || {}, fac = d.facets || {}, items = d.items || [], life = d.lifetime || {};
   const totalCount = d.total ?? items.length;
@@ -2115,22 +2118,30 @@
   }
   const chartCard = el("section", "card");
   chartCard.append(el("div", "card-label", "14-Day Daily Savings (GB)"), svgDailyChart(d.daily));
-  const bar = el("div", "toolbar spacer-top"), qIn = el("input", "grow");
-  qIn.type = "search"; qIn.placeholder = "Search filename, preset, codec…"; qIn.value = S.hist.q;
+  const bar = el("div", "toolbar spacer-top history-toolbar"), qIn = el("input", "grow history-search");
+  qIn.type = "search"; qIn.placeholder = "Search filename, preset, codec…";
+  qIn.setAttribute("aria-label", "Search encode history");
+  qIn.value = S.hist.searchDraft ?? S.hist.q;
+  qIn.addEventListener("input", () => { S.hist.searchDraft = qIn.value; });
+  // Keep the unsubmitted text separate from the query used for results/export.
+  const runSearch = () => {
+   S.hist.searchDraft = qIn.value;
+   S.hist.q = qIn.value; S.hist.page = 1; return refresh();
+  };
   const mkSel = (lbl, opts, cur, cb) => {
    const s = el("select"); s.setAttribute("aria-label", lbl); s.add(new Option(lbl, ""));
    for (const o of opts || []) s.add(new Option(o, o));
+   if (cur && !(opts || []).includes(cur)) s.add(new Option(`${cur} (no retained matches)`, cur));
    s.value = cur || "";
-   s.addEventListener("change", () => { cb(s.value); S.hist.page = 1; refresh(); });
+   s.addEventListener("change", () => { cb(s.value); runSearch(); });
    return s;
   };
   const sortS = el("select"); sortS.setAttribute("aria-label", "Sort order");
   for (const [k, l] of [["newest", "Sort: Newest"], ["saved_pct", "Sort: Saved %"], ["size", "Sort: Input Size"], ["ssim", "Sort: SSIM"]]) {
    const o = new Option(l, k); o.selected = S.hist.sort === k; sortS.add(o);
   }
-  sortS.addEventListener("change", () => { S.hist.sort = sortS.value; S.hist.page = 1; refresh(); });
-  const runSearch = () => { S.hist.q = qIn.value; S.hist.page = 1; refresh(); };
-  qIn.addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
+  sortS.addEventListener("change", () => { S.hist.sort = sortS.value; runSearch(); });
+  qIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) runSearch(); });
   bar.append(
    qIn,
    mkSel("All presets", fac.presets, S.hist.preset, (v) => (S.hist.preset = v)),
@@ -2180,7 +2191,11 @@
   nodes.push(chartCard, bar, tbl, pager);
   if (d.analytics) nodes.push(analyticsCard(d.analytics));
   else if (d.secondaryPending) nodes.push(secondaryPanelPlaceholder("preset efficiency"));
-  $("view-root").replaceChildren(...nodes);
+  root.replaceChildren(...nodes);
+  if (searchFocused) {
+   qIn.focus({preventScroll:true});
+   if (Number.isInteger(selection[0]) && Number.isInteger(selection[1])) qIn.setSelectionRange(...selection);
+  }
  }
  function renderQuarantine(d) {
   const items = d.items || [];

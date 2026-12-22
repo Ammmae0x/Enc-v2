@@ -5,12 +5,16 @@ const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[2], "utf8");
 const css = fs.readFileSync(process.argv[3], "utf8");
 
+const document = {activeElement:null};
 class Element {
  constructor(tag, cls = "", text = "") {
   Object.assign(this, {tag, className:cls, text, children:[], attributes:{}, events:{}, value:""});
   this.classList = {add: c => this.className += ` ${c}`};
  }
  get childElementCount() { return this.children.length; }
+ focus(options) { document.activeElement = this; this.focusOptions = options; }
+ setSelectionRange(start,end,direction) { Object.assign(this,{selectionStart:start,selectionEnd:end,selectionDirection:direction}); }
+ querySelector(selector) { return all(this).slice(1).find(n => selector.startsWith(".") && n.className.split(" ").includes(selector.slice(1))) || null; }
  setAttribute(k,v) { this.attributes[k] = v; }
  addEventListener(k,f) { this.events[k] = f; }
  append(...nodes) { this.children.push(...nodes); }
@@ -34,7 +38,7 @@ const makeTable = (headers,rows) => {
 };
 const state = {hist:{page:1,q:"clip",sort:"newest",preset:"",codec:"",category:"nsfw"}};
 const env = vm.createContext({
- $,el,makeTable,S:state,fmtBytes:v=>`bytes:${v ?? "—"}`,fmtNum:v=>`num:${v ?? "—"}`,
+ $,el,makeTable,S:state,document,fmtBytes:v=>`bytes:${v ?? "—"}`,fmtNum:v=>`num:${v ?? "—"}`,
  fmtDur:v=>`dur:${v ?? "—"}`,fmtTime:v=>`time:${v ?? "—"}`,
  kpiCard:()=>el("div"),svgDailyChart:()=>el("svg"),analyticsCard:()=>el("div"),
  secondaryPanelPlaceholder:()=>el("div"),Option: function(label,value){return Object.assign(el("option","",label),{value});},
@@ -74,10 +78,50 @@ const next=all($("view-root")).find(n=>n.text==="Next"); next.click(); assert.eq
 // Scope rules must leave the normal desktop table unchanged and activate
 // the two-column cards only on the same narrow breakpoint as Queue.
 assert.match(css,/\.history-cell-label\{display:none\}/);
-assert.match(css,/@media\(max-width:680px\)\{\s*\.history-table\{overflow:visible/);
+assert.match(css,/@media\(max-width:680px\)\{[^}]*\}[^}]*\.history-table\{overflow:visible/);
 assert.match(css,/\.history-table tr\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
 assert.match(css,/\.history-table td\{min-width:0;[^}]*overflow-wrap:anywhere/);
 assert.match(css,/\.history-table \.history-job\{grid-column:1\/-1/);
 assert.match(css,/\.history-table \.history-job\.has-media\{grid-template-columns:auto minmax\(0,1fr\)/);
 assert.match(css,/\.history-table \.history-actions \.btn\.xs\{min-height:44px;min-width:44px/);
 assert.match(css,/\.history-table \.history-cell-label\{display:block/);
+
+// A user may edit the query while a filter/page response is still pending.
+// Rendering that response must not overwrite the draft or move the caret.
+const search = () => all($("view-root")).find(n=>n.tag==="input" && n.type==="search");
+const filter = label => all($("view-root")).find(n=>n.attributes["aria-label"]===label);
+let input = search(); input.focus(); input.value="unsubmitted Arabic عمار";
+input.setSelectionRange(4,11,"forward"); input.events.input?.();
+env.renderHistory({page:2,total:51,items:[media,legacy]});
+input = search();
+assert.equal(input.value,"unsubmitted Arabic عمار","A response must preserve an unsubmitted search draft");
+assert.equal(state.hist.q,"clip","The results and CSV still describe the last committed query");
+assert.equal(document.activeElement,input,"Typing resumes in the replacement search field");
+assert.equal(input.focusOptions.preventScroll,true);
+assert.deepEqual([input.selectionStart,input.selectionEnd,input.selectionDirection],[4,11,"forward"]);
+assert.equal(input.attributes["aria-label"],"Search encode history");
+$("view-actions").children[0].click(); assert.equal(exported.query,"q=clip&category=nsfw");
+// Choosing a filter or sort commits the visible search draft with that action.
+const preset=filter("All presets"); preset.focus(); preset.value="high"; preset.events.change();
+assert.equal(state.hist.q,"unsubmitted Arabic عمار"); assert.equal(state.hist.preset,"high"); assert.equal(state.hist.page,1);
+env.renderHistory({page:1,total:51,items:[media,legacy]});
+input=search(); input.value="last edit"; input.events.input?.();
+const sort=filter("Sort order"); sort.focus(); sort.value="size"; sort.events.change();
+assert.equal(state.hist.q,"last edit"); assert.equal(state.hist.sort,"size");
+env.renderHistory({page:1,total:51,items:[media,legacy]});
+input=search(); input.value="中"; input.events.input?.();
+const previousRefreshes=refreshes; input.events.keydown({key:"Enter",isComposing:true});
+assert.equal(refreshes,previousRefreshes,"Enter during IME composition must not submit");
+input.events.keydown({key:"Enter",isComposing:false}); assert.equal(state.hist.q,"中");
+
+// When retention drops the final item for a selected preset, the active
+// filter must not masquerade as All presets while the result set is empty.
+state.hist.preset="removed preset";
+env.renderHistory({page:1,total:0,items:[],facets:{presets:["other"]}});
+const removed=filter("All presets");
+assert.ok(removed.children.some(o=>o.value==="removed preset"),"An active filter outside the facets must remain visible and clearable");
+assert.equal(removed.value,"removed preset");
+removed.value=""; removed.events.change(); assert.equal(state.hist.preset,"");
+assert.ok(withClass($("view-root"),"history-toolbar").length===1);
+assert.match(css,/\.history-toolbar select\{min-width:0;max-width:100%\}/);
+assert.match(css,/\.history-toolbar select,\.history-toolbar input,\.history-toolbar button\{min-height:44px\}/);

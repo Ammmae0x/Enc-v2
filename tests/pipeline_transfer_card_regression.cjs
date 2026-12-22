@@ -50,3 +50,16 @@ const grew = walk(vars.today({
 }));
 assert.ok(grew.some(e => e.className === "kpi-val num" && e.text === "120.0 MB"));
 assert.ok(grew.some(e => e.text === "Output grew by 20.00 MB (20.0%)"));
+
+const upload = walk(vars.draw("upload", "03", "Upload", {
+ progress:50, current_bytes:150000000, total_bytes:300000000, speed:"5.00 MiB/s", eta:30,
+}));
+assert.ok(upload.some(e=>e.text==="150.0 MB of 300.0 MB"),"upload should show the available byte totals");
+assert.ok(upload.some(e=>e.text==="ETA 30"));
+const unknownUpload = walk(vars.draw("upload", "03", "Upload", {
+ progress:null, current_bytes:150000000, total_bytes:null,
+}));
+assert.ok(unknownUpload.some(e=>e.text==="150.0 MB uploaded"));
+assert.ok(unknownUpload.some(e=>e.text==="Total size unknown"));
+const noUploadSample = walk(vars.draw("upload", "03", "Upload", {progress:null}));
+assert.ok(!noUploadSample.some(e=>e.className==="stage-transfer num"));

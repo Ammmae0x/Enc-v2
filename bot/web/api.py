@@ -326,13 +326,16 @@ async def snapshot(path, query):
     if path == "/api/overview":
         return await asyncio.to_thread(overview)
     if path == "/api/queue":
+        # The independent preset catalog may perform disk I/O; never hold the
+        # worker's queue lock while waiting for that read.
+        presets = list(await asyncio.to_thread(load_presets))
         async with queue_lock:
             protected = get_protected_qids(
                 _bot.queue, include_slot_zero=not _bot.paused
             )
             return {
                 "revision": _bot.queue_version,
-                "presets": list(await asyncio.to_thread(load_presets)),
+                "presets": presets,
                 "items": [
                     _queue_item_view(idx, k, v, protected)
                     for idx, (k, v) in enumerate(_bot.queue.items(), start=1)

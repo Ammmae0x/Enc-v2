@@ -674,7 +674,10 @@ def _get_history_mapping_fast(field: str) -> dict[str, Any]:
         sub = hist.get(field)
         if isinstance(sub, dict):
             return sub
-    return ensure_history_dict()[field]
+    # Legacy missing or malformed maps contain no usable lookup entries.
+    # Leave normalization to write paths; an ETA or dedup read must not
+    # mutate or trim retained history as a side effect.
+    return {}
 
 
 def lookup_seen_unique_id(file_unique_id: str) -> dict[str, Any] | None:
@@ -1388,8 +1391,9 @@ def compute_recipe_fingerprint(recipe: dict) -> str:
 
 
 def lookup_exact_variant_receipt(file_unique_id: str, recipe_fp: str, *, bot_id: int | None = None) -> dict | None:
-    entry = _get_history_mapping_fast("seen_unique_ids").get(file_unique_id) or {}
-    receipt = (entry.get("variants") or {}).get(recipe_fp)
+    entry = _get_history_mapping_fast("seen_unique_ids").get(file_unique_id)
+    variants = entry.get("variants") if isinstance(entry, dict) else None
+    receipt = variants.get(recipe_fp) if isinstance(variants, dict) else None
     if not isinstance(receipt, dict) or receipt.get("recipe_fp") != recipe_fp or receipt.get("is_split") is not False:
         return None
     if bot_id is not None and str(receipt.get("bot_id")) != str(bot_id):

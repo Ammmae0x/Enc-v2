@@ -1,4 +1,5 @@
 import hashlib
+import math
 import os
 from collections import OrderedDict
 from collections.abc import Iterable
@@ -336,10 +337,41 @@ def resolve_qm_token(
     return None, None
 
 
+def _queue_eta_encoder(qid):
+    """Only use live progress belonging to this active queue job."""
+    from bot.workers.auto import job_control
+    from bot.workers.encoders.encode import get_all_active_encoders
+
+    running = job_control.active
+    job = getattr(running, "job", None)
+    if qid is None or running is None or running.stage != "encode" or getattr(job, "queue_id", None) != qid:
+        return None
+    owner = getattr(job, "encode", None)
+    owner_id = getattr(job, "_id", None)
+    for encoder in get_all_active_encoders():
+        if encoder is owner or (owner_id and getattr(encoder, "enc_id", None) == str(owner_id)):
+            return encoder
+    return None
+
+
+def _queue_encoder_remaining(encoder) -> float | None:
+    if encoder is None:
+        return None
+    try:
+        processed = encoder._progress_state.get_processed_seconds()
+        elapsed = encoder._get_active_elapsed_seconds()
+        remaining = encoder._compute_eta_seconds(processed, elapsed)
+        if isinstance(remaining, bool):
+            return None
+        remaining = float(remaining)
+        return remaining if math.isfinite(remaining) and remaining >= 0 else None
+    except Exception:
+        return None
+
+
 def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
     """Estimate combined remaining ETA and local finish clock across active + pending queue items."""
     from bot.utils.bot_utils import encode_info as einfo
-    from bot.workers.encoders.encode import get_active_encoder, get_all_active_encoders
 
     keys = list(queue.keys()) if queue else []
     if not keys:
@@ -357,15 +389,9 @@ def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
 
     active_key = getattr(einfo, "queue_id", None)
     if active_key not in queue:
-        active_key = keys[0]
+        active_key = keys[0] if active_encoder is not None else None
 
-    enc = active_encoder
-    if enc is None:
-        enc = get_active_encoder(getattr(einfo, "id", ""))
-        if enc is None:
-            actives = get_all_active_encoders()
-            if actives:
-                enc = actives[0]
+    enc = active_encoder if active_encoder is not None else _queue_eta_encoder(active_key)
 
     precomputed = compute_speed_averages()
     in_flight = _in_flight_upload_qids()
@@ -373,21 +399,16 @@ def estimate_queue_totals(queue: dict, active_encoder: Any = None) -> dict:
     any_approx = False
     counted_jobs = 0
 
-    for idx, k in enumerate(keys):
-        if k in in_flight and k != active_key:
+    for k in keys:
+        if k in in_flight:
             continue
         counted_jobs += 1
         meta = meta_map.get(k) if isinstance(meta_map.get(k), dict) else {}
         media_s = meta.get("media_seconds")
-        if k == active_key and idx == 0 and enc is not None:
-            try:
-                proc_s = enc._progress_state.get_processed_seconds()
-                el_s = enc._get_active_elapsed_seconds()
-                rem_s = enc._compute_eta_seconds(proc_s, el_s)
-            except Exception:
-                rem_s = None
-            if rem_s is not None and rem_s >= 0:
-                total_s += float(rem_s)
+        if k == active_key:
+            rem_s = _queue_encoder_remaining(enc)
+            if rem_s is not None:
+                total_s += rem_s
                 continue
         est_s, is_approx = estimate_job_seconds(
             media_s,
@@ -554,10 +575,6 @@ async def get_queue_msg(page: int | None = None):
         cum_eta_by_qid: dict[Any, tuple[int, str, bool]] = {}
         try:
             from bot.utils.bot_utils import encode_info as einfo
-            from bot.workers.encoders.encode import (
-                get_active_encoder,
-                get_all_active_encoders,
-            )
 
             _precomp = compute_speed_averages()
             _win_cfg = getattr(_bot, "encode_window", None)
@@ -566,22 +583,11 @@ async def get_queue_msg(page: int | None = None):
                 _active_k = queue_items[0][0]
             _pending_set = {k for _, k, _ in pending_items}
             _running_s = 0.0
-            if _active_k is not None and _active_k in queue_snap and _active_k not in _pending_set:
-                _enc = get_active_encoder(getattr(einfo, "id", ""))
-                if _enc is None:
-                    _actives = get_all_active_encoders()
-                    if _actives:
-                        _enc = _actives[0]
-                _rem_s = None
-                if _enc is not None:
-                    try:
-                        _proc_s = _enc._progress_state.get_processed_seconds()
-                        _el_s = _enc._get_active_elapsed_seconds()
-                        _rem_s = _enc._compute_eta_seconds(_proc_s, _el_s)
-                    except Exception:
-                        _rem_s = None
-                if _rem_s is not None and _rem_s >= 0:
-                    _running_s += float(_rem_s)
+            if (_active_k is not None and _active_k in queue_snap
+                    and _active_k not in _pending_set and _active_k not in in_flight):
+                _rem_s = _queue_encoder_remaining(_queue_eta_encoder(_active_k))
+                if _rem_s is not None:
+                    _running_s += _rem_s
                 else:
                     _am = meta_map_q.get(_active_k) if isinstance(meta_map_q.get(_active_k), dict) else {}
                     _a_est, _ = estimate_job_seconds(

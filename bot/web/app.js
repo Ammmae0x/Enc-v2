@@ -1084,27 +1084,58 @@
   } catch (_) { tracks.textContent = "Track information unavailable."; }
  }
  let selectedJob = "", selectedMode = "softsub";
- function uploadZone(d) {
-  const zone = el("section", "drop-zone spacer-bot");
-  const jobs = choices([["","Select subtitle job"],...d.items.filter(i => !i.active).map(i => [i.id,i.name])],selectedJob);
-  const mode = choices([["softsub","Soft subtitles"],["hardsub","Burn in"]],selectedMode);
-  jobs.onchange = () => { selectedJob=jobs.value; };
-  mode.onchange = () => { selectedMode=mode.value; };
-  const picker = el("input"); picker.type="file"; picker.accept=".srt,.ass,.ssa,.vtt,.torrent";
+ const QUEUE_UPLOAD_STATE = new WeakMap();
+ function updateUploadJobs(state, d) {
+  state.revision = d.revision;
+  const pending = [["", "Select subtitle job"], ...(d.items || []).filter(i => !i.active).map(i => [i.id, i.name])];
+  const key = JSON.stringify(pending);
+  if (state.optionsKey === key) return;
+  const old = state.jobs.value || selectedJob;
+  selectedJob = pending.some(([id]) => String(id) === old) ? old : "";
+  state.jobs.replaceChildren(...pending.map(([id, name]) => new Option(name, id)));
+  state.jobs.value = selectedJob;
+  state.optionsKey = key;
+ }
+ function uploadZone(d, previous) {
+  const existing = previous && QUEUE_UPLOAD_STATE.get(previous);
+  if (existing) {
+   updateUploadJobs(existing, d);
+   return previous;
+  }
+  const zone = el("section", "drop-zone spacer-bot queue-upload-zone");
+  const jobs = el("select");
+  jobs.setAttribute("aria-label", "Pending job for subtitles");
+  const state = { jobs, revision: d.revision, optionsKey: null };
+  QUEUE_UPLOAD_STATE.set(zone, state);
+  updateUploadJobs(state, d);
+  const mode = choices([["softsub", "Soft subtitles"], ["hardsub", "Burn in"]], selectedMode);
+  mode.setAttribute("aria-label", "Subtitle mode");
+  jobs.onchange = () => { selectedJob = jobs.value; };
+  mode.onchange = () => { selectedMode = mode.value; };
+  const picker = el("input"); picker.type = "file"; picker.accept = ".srt,.ass,.ssa,.vtt,.torrent";
+  picker.setAttribute("aria-label", "Upload a subtitle or torrent file");
+  let uploading = false;
   async function upload(file) {
-   if (!file) return;
+   if (!file || uploading) return;
    if (file.size > 5242880) return toast("Maximum file size is 5 MiB.", "err");
    if (!jobs.value && !/\.torrent$/i.test(file.name)) return toast("Select a pending job first.", "err");
    const body = new FormData();
-   body.append("job_id",jobs.value); body.append("mode",mode.value); body.append("revision",d.revision); body.append("file",file);
-   try { await mutate("/api/queue/upload_aux",body,"Upload saved"); }
-   catch (e) { toast(e.message,"err"); }
+   body.append("job_id", jobs.value); body.append("mode", mode.value);
+   body.append("revision", state.revision); body.append("file", file);
+   uploading = true; picker.disabled = true;
+   try { await mutate("/api/queue/upload_aux", body, "Upload saved"); }
+   catch (e) { toast(e.message, "err"); }
+   finally { uploading = false; picker.disabled = false; }
   }
-  picker.onchange = () => upload(picker.files[0]);
+  picker.onchange = () => {
+   const file = picker.files[0];
+   picker.value = "";
+   return upload(file);
+  };
   zone.ondragover = e => { e.preventDefault(); zone.classList.add("dragging"); };
   zone.ondragleave = () => zone.classList.remove("dragging");
   zone.ondrop = e => { e.preventDefault(); zone.classList.remove("dragging"); upload(e.dataTransfer.files[0]); };
-  zone.append(el("strong","","Drop subtitles or a torrent · 5 MiB max"),jobs,mode,picker);
+  zone.append(el("strong", "", "Drop subtitles or a torrent · 5 MiB max"), jobs, mode, picker);
   return zone;
  }
  async function sessions() {
@@ -1607,13 +1638,15 @@
   };
   search.addEventListener("input", () => { S.qSearch = search.value; draw(); });
   draw();
-  nodes.push(uploadZone(d), bar);
+  const upload = uploadZone(d, root.querySelector(":scope > .queue-upload-zone"));
   if (previousHost) {
-   // Refresh the controls without detaching the live table or its scroll container.
-   for (const child of Array.from(root.children)) if (child !== host) child.remove();
-   root.prepend(...nodes);
+   // Leave the scroll container and native file picker mounted during refresh.
+   for (const child of Array.from(root.children)) if (child !== host && child !== upload) child.remove();
+   if (upload.parentNode !== root) root.insertBefore(upload, host);
+   for (const node of nodes) root.insertBefore(node, upload);
+   root.insertBefore(bar, host);
   } else {
-   root.replaceChildren(...nodes, host);
+   root.replaceChildren(...nodes, upload, bar, host);
   }
   if (wasFocused && activeRole) {
    const targetEl = root.querySelector(`[data-role="${activeRole}"]`);

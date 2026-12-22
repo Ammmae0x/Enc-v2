@@ -37,7 +37,7 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "description": "Fast 720p H.264 encode (AAC 128k)",
     },
     "mobile_h264": {
-        "command": 'ffmpeg -i "{}" -vf "scale=\'min(1280,iw)\':-2" -c:v libx264 -preset medium -crf 24 -pix_fmt yuv420p -movflags +faststart -map 0:v -c:a aac -b:a 96k -map 0:a? -c:s copy -map 0:s? "{}" -y',
+        "command": 'ffmpeg -i "{}" -vf "scale=\'trunc(min(1280,iw)/2)*2\':-2" -c:v libx264 -preset medium -crf 24 -pix_fmt yuv420p -movflags +faststart -map 0:v -c:a aac -b:a 96k -map 0:a? -c:s copy -map 0:s? "{}" -y',
         "description": "Broad-compatibility mobile MP4/H.264 preset",
     },
     "svtav1": {

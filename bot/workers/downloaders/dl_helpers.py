@@ -132,6 +132,30 @@ class PrefetchManager:
         with self._ready_lock:
             return list(self.ready.items())
 
+    def dashboard_ready_sizes(self):
+        """Read verified, unclaimed cached sizes without pruning or publishing files."""
+        with self._ready_lock:
+            candidates = [(qid, info) for qid, info in self.ready.items() if qid not in self._promoting]
+        sizes = {}
+        for qid, info in candidates:
+            if not isinstance(info, dict):
+                continue
+            size = info.get("size_bytes")
+            path = info.get("ready_path")
+            if type(size) is not int or size <= 0 or not path:
+                continue
+            try:
+                entry = os.stat(path, follow_symlinks=False)
+            except (OSError, TypeError, ValueError):
+                continue
+            if not stat.S_ISREG(entry.st_mode) or entry.st_size != size:
+                continue
+            # A claim/discard can change the receipt during the filesystem read.
+            with self._ready_lock:
+                if self.ready.get(qid) is info and qid not in self._promoting:
+                    sizes[qid] = size
+        return sizes
+
     def prune_missing(self) -> None:
         for qid, info in self.ready_snapshot():
             rp = info.get("ready_path")
@@ -604,6 +628,10 @@ async def _wait_prefetch_memory(current):
 def _prefetch_stage_path(dl: str, target_qid, run_token: str) -> str:
     """Build an isolated staging path under `<dl_dir>/.prefetch/` that never collides with foreground `.temp`."""
     return PrefetchManager.part_path(dl, target_qid, run_token)
+
+
+def dashboard_ready_sizes():
+    return prefetch_manager.dashboard_ready_sizes()
 
 
 def dashboard_prefetch_context():

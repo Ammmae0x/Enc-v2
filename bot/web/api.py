@@ -40,6 +40,7 @@ from bot.workers.auto.pipeline import upload_pipeline
 from bot.workers.downloaders.dl_helpers import (
     cancel_prefetch,
     dashboard_prefetch_context,
+    dashboard_ready_sizes,
 )
 from bot.workers.encoders.encode import get_all_active_encoders
 from bot.workers.handlers import queue, settings
@@ -359,12 +360,14 @@ def overview():
     if active:
         active["id"] = _active_control_id(displayed_encoder, current)
         active["can_cancel"] = _can_cancel_displayed_job(displayed_encoder, current)
+    ready_sizes = [size for qid, size in dashboard_ready_sizes().items() if qid in _bot.queue]
     return {
         "memory": read_container_memory(),
         "disk": disk,
         "paused": bool(_bot.paused),
         "draining": _bot.draining,
         "queue_length": len(_bot.queue),
+        "prefetch_ready": {"count": len(ready_sizes), "bytes": sum(ready_sizes)},
         "daily_saved_bytes": today_info["saved_bytes"],
         "today": today_info,
         "daily": daily,
@@ -392,7 +395,7 @@ def current_settings():
     return {key: values[key] for key in sorted(EDITABLE)}
 
 
-def _queue_item_view(position, qid, value, protected, stages):
+def _queue_item_view(position, qid, value, protected, stages, cached_bytes=None):
     meta = _bot.queue_meta.get(qid)
     if not isinstance(meta, dict):
         meta = {}
@@ -412,6 +415,7 @@ def _queue_item_view(position, qid, value, protected, stages):
         "preset": meta.get("preset"),
         "priority": meta.get("priority", 1),
         "size_bytes": queue_item_size_bytes(meta) or None,
+        "cached_bytes": cached_bytes,
         "media_seconds": _coerce_nonneg_float(meta.get("media_seconds")) or None,
         "category": meta.get("category"),
         "target_size_label": meta.get("target_size_label"),
@@ -532,7 +536,7 @@ async def snapshot(path, query):
     if path == "/api/queue":
         # The independent preset catalog may perform disk I/O; never hold the
         # worker's queue lock while waiting for that read.
-        presets = await asyncio.to_thread(list_preset_names)
+        presets, cached = await asyncio.to_thread(lambda: (list_preset_names(), dashboard_ready_sizes()))
         async with queue_lock:
             protected = get_protected_qids(
                 _bot.queue, include_slot_zero=not _bot.paused
@@ -555,7 +559,7 @@ async def snapshot(path, query):
                 "revision": _bot.queue_version,
                 "presets": presets,
                 "items": [
-                    _queue_item_view(idx, k, v, protected, stages)
+                    _queue_item_view(idx, k, v, protected, stages, cached.get(k))
                     for idx, (k, v) in enumerate(_bot.queue.items(), start=1)
                 ],
             }

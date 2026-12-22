@@ -1696,6 +1696,10 @@
   strip.append(qJ, eJ, uptime);
   if (d.active_category === "nsfw" && !d.active_job?.category) strip.append(el("span", "pill crit", "🔞 NSFW · Active job"));
   const stHead = el("div", "section-head"); stHead.append(el("h2", "", "Active Pipeline"));
+  const ready = d.prefetch_ready;
+  if (Number.isInteger(ready?.count) && ready.count > 0 && Number.isFinite(ready.bytes) && ready.bytes > 0) {
+   stHead.append(el("span", "pill ok num", `Cache ready: ${ready.count} · ${fmtBytes(ready.bytes)}`));
+  }
   const stages = el("section", "stage-grid");
   for (const [k, n, label] of [["download", "01", "Download"], ["encode", "02", "Encode"], ["upload", "03", "Upload"]]) {
    stages.append(renderPipelineStage(k, n, label, d.stages?.[k]));
@@ -2091,6 +2095,9 @@
     const nm = el("td", "cell-name"); nm.append(el("div", "", it.name));
     const sub = el("div", "cell-sub");
     if (it.size_bytes) sub.append(el("span", "pill num", fmtBytes(it.size_bytes)));
+    if (Number.isFinite(it.cached_bytes) && it.cached_bytes > 0) {
+     sub.append(el("span", "pill ok num", `Cached · ${fmtBytes(it.cached_bytes)}`));
+    }
     if (it.media_seconds) sub.append(el("span", "pill num", fmtDur(it.media_seconds)));
     if (it.category) sub.append(it.category === "nsfw" ? el("span", "pill crit", "🔞 NSFW") : el("span", "pill info", it.category));
     if (it.codec) sub.append(el("span", "pill mono", it.codec));

@@ -106,19 +106,27 @@ def _extract(source, timestamps, deadline):
     return frames
 
 
+
+class ModelUnavailable(RuntimeError):
+    """Model/runtime setup failed independently of media decoding."""
+
+
 def _scores(model, frames, deadline):
     # Import only once, after the resource limit and after FFmpeg has exited.
-    import numpy as np
-    import onnxruntime as ort
-    from PIL import Image
+    try:
+        import numpy as np
+        import onnxruntime as ort
+        from PIL import Image
 
-    ort.disable_telemetry_events()
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = options.inter_op_num_threads = 1
-    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    options.enable_cpu_mem_arena = False
-    options.enable_mem_pattern = False
-    session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
+        ort.disable_telemetry_events()
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = options.inter_op_num_threads = 1
+        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
+        session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
+    except Exception as exc:
+        raise ModelUnavailable("Visual inference runtime unavailable") from exc
     scores = []
     for frame in frames:
         if time.monotonic() >= deadline:
@@ -152,7 +160,14 @@ def main():
     if not isinstance(timestamps, list) or not 0 < len(timestamps) <= 16:
         raise ValueError("Invalid NSFW frame plan")
     deadline = time.monotonic() + 15
-    model = _model_path(mode)
+    try:
+        model = _model_path(mode)
+    except BlockingIOError:
+        # Another instance is staging the file. Retry other media normally.
+        print(json.dumps({"scores": []}))
+        return
+    except Exception as exc:
+        raise ModelUnavailable("Visual model unavailable") from exc
     frames = _extract(source, timestamps, deadline - 2)
     scores = _scores(model, frames, deadline) if frames else []
     print(json.dumps({"scores": scores, "peak_rss_mib":
@@ -163,6 +178,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except ModelUnavailable:
+        sys.exit(2)
     except Exception:
         # Any error is explicitly unknown, not a safe-content decision.
         sys.exit(1)

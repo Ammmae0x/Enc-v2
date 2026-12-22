@@ -56,11 +56,12 @@ async def test_worker_failure_backoff_and_serial_guard(tmp_path, video_profile, 
     monkeypatch.setattr(nsfw_visual, "_failed_until", {})
     monkeypatch.setattr(nsfw_visual.importlib.util, "find_spec", lambda _: object())
     monkeypatch.setattr(nsfw_visual, "read_container_memory", lambda: {"source": "cgroup_v2", "free_bytes": 1024**3})
-    worker = AsyncMock(return_value=None)
+    worker = AsyncMock(side_effect=nsfw_visual.ModelUnavailable("synthetic"))
     monkeypatch.setattr(nsfw_visual, "_run_worker", worker)
     assert await nsfw_visual.visual_score(source, video_profile, "balanced") is None
     assert await nsfw_visual.visual_score(source, video_profile, "balanced") is None
     worker.assert_awaited_once()
+    assert nsfw_visual._failed_until["balanced"] > nsfw_visual.time.monotonic() + 290
     monkeypatch.setattr(nsfw_visual, "_failed_until", {})
     worker.reset_mock()
     async with nsfw_visual._SLOT:
@@ -174,3 +175,40 @@ def test_model_download_integrity_and_cache_reuse(tmp_path, monkeypatch):
         raise AssertionError("verified local cache must prevent another download")
     monkeypatch.setattr(worker, "urlopen", forbidden)
     assert worker._model_path("balanced") == path
+
+
+async def test_no_usable_frames_does_not_disable_next_video(tmp_path, video_profile, monkeypatch):
+    source = tmp_path / "media.mp4"
+    source.touch()
+    monkeypatch.setattr(nsfw_visual, "_failed_until", {})
+    monkeypatch.setattr(nsfw_visual.importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setattr(nsfw_visual, "read_container_memory",
+                        lambda: {"source": "cgroup_v2", "free_bytes": 1024**3})
+    worker = AsyncMock(side_effect=[[], [0.96]])
+    monkeypatch.setattr(nsfw_visual, "_run_worker", worker)
+    assert await nsfw_visual.visual_score(source, video_profile, "balanced") is None
+    assert await nsfw_visual.visual_score(source, video_profile, "balanced") == 0.96
+    assert worker.await_count == 2
+
+async def test_transient_worker_failure_uses_only_short_backoff(tmp_path, video_profile, monkeypatch):
+    source = tmp_path / "media.mp4"
+    source.touch()
+    monkeypatch.setattr(nsfw_visual, "_failed_until", {})
+    monkeypatch.setattr(nsfw_visual.importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setattr(nsfw_visual, "read_container_memory",
+                        lambda: {"source": "cgroup_v2", "free_bytes": 1024**3})
+    worker = AsyncMock(return_value=None)
+    monkeypatch.setattr(nsfw_visual, "_run_worker", worker)
+    assert await nsfw_visual.visual_score(source, video_profile, "balanced") is None
+    left = nsfw_visual._failed_until["balanced"] - nsfw_visual.time.monotonic()
+    assert 10 < left <= 15
+
+
+async def test_model_setup_exit_is_distinct_from_media_error(tmp_path, monkeypatch):
+    worker = tmp_path / "worker.py"
+    worker.write_text("raise SystemExit(2)\n")
+    monkeypatch.setattr(nsfw_visual, "_WORKER", worker)
+    monkeypatch.setattr(nsfw_visual, "read_container_memory",
+                        lambda: {"source": "cgroup_v2", "free_bytes": 1024**3})
+    with pytest.raises(nsfw_visual.ModelUnavailable):
+        await nsfw_visual._run_worker("unused", [0.5], 384)

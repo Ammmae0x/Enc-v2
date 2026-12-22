@@ -1,0 +1,53 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const app = fs.readFileSync(process.argv[2], "utf8");
+class Node {
+ constructor(tag, cls = "", text = "") {
+  Object.assign(this,{tag,cls,textContent:text,children:[],parentNode:null,scrollTop:0,dataset:{},events:{}});
+ }
+ setAttribute() {}
+ addEventListener(name, fn) { this.events[name]=fn; }
+ add(node) { this.append(node); }
+ append(...nodes) { for(const n of nodes){n.parentNode=this;this.children.push(n);} }
+ replaceChildren(...nodes) { for(const n of this.children)n.parentNode=null;this.children=[];this.append(...nodes); }
+ get firstElementChild(){return this.children[0] || null;}
+ querySelector(selector){return walk(this).slice(1).find(n=>"."+n.cls===selector)||null;}
+ get scrollHeight(){return this.children.length*40;}
+ getBoundingClientRect(){
+  if(this.cls==="log-row"){
+   const top = 140 + this.parentNode.children.indexOf(this)*40-this.parentNode.scrollTop;
+   return {top,bottom:top+40};
+  }
+  return {top:140,bottom:340};
+ }
+}
+const root=new Node("div"),actions=new Node("div");
+const walk=n=>[n,...n.children.flatMap(walk)];
+const el=(...args)=>new Node(...args);
+const record=(seq,level="INFO")=>({seq,level,logger:"fixture",message:"line "+seq,ts:seq});
+const S={liveLogs:[],opsSearch:"",opsLevel:"ALL",opsAutoScroll:false};
+const env={S,$:id=>id==="view-root"?root:actions,el,btn:el,kpiCard:el,
+ restoreCard:()=>el("div"),fmtDur:String,fmtTime:String,fmtNum:String,
+ sessions:()=>{},downloadBackup:()=>{},Option:function(label,value){return Object.assign(el("option","",label),{value});}};
+vm.createContext(env);
+vm.runInContext(app.slice(app.indexOf(" function renderOps("),app.indexOf(" function renderSettings("))+"\nthis.draw=renderOps;",env);
+env.draw({logs:Array.from({length:250},(_,i)=>record(i+1))});
+const list=()=>root.querySelector(".log-list");
+list().scrollTop=413; // view record 11, 13 px inside the row
+S.liveLogs=[...S.liveLogs.slice(2),record(251),record(252)];
+S.opsLogDraw();
+assert.equal(list().scrollTop,333,"auto-scroll off should preserve the visible message across ring eviction");
+assert.ok(walk(root).some(n=>n.textContent==="Live Bot Log Tail (250)"));
+S.liveLogs.push(record(253));
+S.opsLogDraw();
+assert.equal(list().scrollTop,333,"appending entries must not move a paused viewport");
+S.liveLogs=[record(1,"ERROR"),record(2,"CRITICAL"),record(3,"WARNING")];
+S.opsLevel="ERROR"; S.opsLogDraw();
+assert.deepEqual(list().children.map(n=>walk(n).find(c=>c.cls==="log-msg").textContent),["line 1","line 2"]);
+S.opsLevel="ALL"; S.opsAutoScroll=true; S.opsLogDraw();
+assert.equal(list().scrollTop,list().scrollHeight,"auto-scroll still follows the newest message");
+S.liveLogs=[]; S.opsLogDraw();
+assert.equal(list(),null);
+assert.ok(walk(root).some(n=>n.textContent==="Live Bot Log Tail (0)"));

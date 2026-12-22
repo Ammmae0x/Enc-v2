@@ -2060,7 +2060,8 @@
     }
    }, "btn sm danger")
   );
-  hd.append(el("h2", "", `Live Bot Log Tail (${S.liveLogs.length})`), acts);
+  const logTitle = el("h2", "", `Live Bot Log Tail (${S.liveLogs.length})`);
+  hd.append(logTitle, acts);
 
   const bar = el("div", "toolbar"), sr = el("input", "grow");
   sr.type = "search"; sr.placeholder = "Filter logs by logger or message…"; sr.value = S.opsSearch;
@@ -2070,14 +2071,18 @@
   }
   const autoLbl = el("label", "toggle-lbl"), autoCb = el("input");
   autoCb.type = "checkbox"; autoCb.checked = S.opsAutoScroll;
-  autoCb.addEventListener("change", () => { S.opsAutoScroll = autoCb.checked; });
+  autoCb.addEventListener("change", () => {
+   S.opsAutoScroll = autoCb.checked;
+   if (S.opsAutoScroll) draw();
+  });
   autoLbl.append(autoCb, el("span", "", "Auto-scroll"));
   bar.append(sr, lvlSel, autoLbl);
 
   const host = el("div");
-  const draw = () => {
+  const draw = (keepPosition = true) => {
    const q = S.opsSearch.trim().toLowerCase(), lv = S.opsLevel;
    const src = S.liveLogs;
+   logTitle.textContent = `Live Bot Log Tail (${src.length})`;
    const rows = src.filter((r) => {
     const rl = String(r.level || "INFO").toUpperCase();
     if (lv === "WARN" && rl !== "WARNING") return false;
@@ -2086,9 +2091,21 @@
     return !q || `${rl} ${r.logger} ${r.message}`.toLowerCase().includes(q);
    });
    if (!rows.length) { host.replaceChildren(el("div", "empty-state", src.length ? "No log entries match your filter." : "No log events captured yet.")); return; }
+   // Anchor the paused viewport to the log sequence, not its list index:
+   // the bounded ring can discard older rows as new entries arrive.
+   const previous = host.querySelector(".log-list");
+   let anchor = null;
+   if (keepPosition && !S.opsAutoScroll && previous) {
+    const viewportTop = previous.getBoundingClientRect().top;
+    const visible = Array.from(previous.children).find(row => row.getBoundingClientRect().bottom > viewportTop);
+    if (visible?.dataset.logSeq) anchor = {
+     seq: visible.dataset.logSeq, offset: visible.getBoundingClientRect().top - viewportTop,
+    };
+   }
    const list = el("div", "log-list");
    for (const rec of rows) {
     const row = el("div", "log-row"), meta = el("div", "log-meta");
+    if (rec.seq != null) row.dataset.logSeq = String(rec.seq);
     const rl = String(rec.level || "INFO").toUpperCase();
     const cls = rl === "ERROR" || rl === "CRITICAL" ? "crit" : rl === "WARNING" ? "warn" : "info";
     meta.append(el("span", "pill " + cls, rl), el("span", "mono", rec.logger || "bot"), el("span", "num", fmtTime(rec.ts)));
@@ -2097,12 +2114,16 @@
    }
    host.replaceChildren(list);
    if (S.opsAutoScroll) list.scrollTop = list.scrollHeight;
+   else if (anchor) {
+    const row = Array.from(list.children).find(node => node.dataset.logSeq === anchor.seq);
+    if (row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - anchor.offset;
+   }
   };
   S.opsLogDraw = draw;
-  sr.addEventListener("input", () => { S.opsSearch = sr.value; draw(); });
-  lvlSel.addEventListener("change", () => { S.opsLevel = lvlSel.value; draw(); });
-  draw();
+  sr.addEventListener("input", () => { S.opsSearch = sr.value; draw(false); });
+  lvlSel.addEventListener("change", () => { S.opsLevel = lvlSel.value; draw(false); });
   $("view-root").replaceChildren(kpi, restoreCard(), ...(d.webhooks ? [webhookCard(d.webhooks)] : []), hd, bar, host);
+  draw();
  }
  function renderSettings(d) {
   $("view-actions").replaceChildren();

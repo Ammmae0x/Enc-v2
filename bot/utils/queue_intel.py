@@ -196,40 +196,69 @@ def hud(records, daily=None):
     return f"Last 10 speed {speed} · Saved today {saved / 1e9:.2f} GB ({saved * 100 / max(1, total):.1f}%)"
 
 
+def _forecast_rates(records):
+    """Aggregate the five independent historical ratios in one pass.
+
+    Each pair still admits exactly the same valid rows and preserves the
+    chronological summation order. Shared values are parsed only once.
+    """
+    source_bytes = source_seconds = 0.0
+    encode_seconds = encode_media = 0.0
+    download_bytes = download_seconds = 0.0
+    output_bytes = output_input = 0.0
+    upload_bytes = upload_seconds = 0.0
+    for record in records or ():
+        if not isinstance(record, dict):
+            continue
+        source = _positive(record.get("input_bytes"))
+        media = _positive(record.get("media_seconds"))
+        output = _positive(record.get("output_bytes"))
+        download = _positive(record.get("dl_seconds"))
+        upload = _positive(record.get("up_seconds"))
+        if source and media:
+            source_bytes += source
+            source_seconds += media
+        if media and not record.get("remuxed"):
+            encoded = _positive(record.get("encode_seconds"))
+            if encoded:
+                encode_seconds += encoded
+                encode_media += media
+        if source and download:
+            download_bytes += source
+            download_seconds += download
+        if source and output:
+            output_bytes += output
+            output_input += source
+        if output and upload:
+            upload_bytes += output
+            upload_seconds += upload
+
+    def rate(numerator, denominator):
+        return _positive(numerator / denominator) if denominator else 0.0
+
+    measured = (
+        rate(source_bytes, source_seconds),
+        rate(encode_seconds, encode_media),
+        rate(download_bytes, download_seconds),
+        rate(output_bytes, output_input),
+        rate(upload_bytes, upload_seconds),
+    )
+    defaults = (1e6, 1.0, 5e6, 0.5, 3e6)
+    rates = tuple(value or default for value, default in zip(measured, defaults, strict=True))
+    return (*rates, any(measured))
+
+
 def forecast(rows, records, state=None, detail=False):
     if not rows:
         return "Queue is empty."
 
-    history = [record for record in (records or ()) if isinstance(record, dict)]
-    uses_history = False
-
-    def ratio(key, denom, default, *, encoding_only=False):
-        nonlocal uses_history
-        numerator = denominator = 0.0
-        for record in history:
-            if encoding_only and record.get("remuxed"):
-                continue
-            value = _positive(record.get(key))
-            base = _positive(record.get(denom))
-            if value and base:
-                numerator += value
-                denominator += base
-        rate = _positive(numerator / denominator) if denominator else 0.0
-        if rate:
-            uses_history = True
-        return rate or default
-
-    source_rate = ratio("input_bytes", "media_seconds", 1e6)
+    source_rate, encode, download_rate, output_ratio, upload_rate, uses_history = _forecast_rates(records)
     fallback = 0
     total = duration = 0
     tiers = [0, 0, 0]
     top = []
     quick = getattr(state, "quick_wins_max_mb", 150)
     heavy = getattr(state, "day_night_heavy_mb", 1024)
-    encode = ratio("encode_seconds", "media_seconds", 1, encoding_only=True)
-    download_rate = ratio("input_bytes", "dl_seconds", 5e6)
-    output_ratio = ratio("output_bytes", "input_bytes", 0.5)
-    upload_rate = ratio("output_bytes", "up_seconds", 3e6)
     transfer = 1 / download_rate + output_ratio / upload_rate
     for row in rows:
         size = _positive(row.get("size_bytes"))

@@ -41,6 +41,8 @@ last_pair = None
 
 
 def history_id(row):
+    if not isinstance(row, dict):
+        return None
     if row.get("output_chat") and row.get("output_msg"):
         return hashlib.sha256(
             f"{row['output_chat']}:{row['output_msg']}:{row.get('timestamp')}".encode()
@@ -71,14 +73,11 @@ def byte_range(request, size):
 
 async def telegram(request, *, session=None):
     key = request.match_info["history_id"]
-    row = next(
-        (
-            r
-            for r in (_bot.encode_history or {}).get("records", [])
-            if history_id(r) == key
-        ),
-        None,
-    )
+    history = _bot.encode_history
+    records = history.get("records") if isinstance(history, dict) else None
+    if not isinstance(records, (list, tuple)):
+        raise web.HTTPNotFound()
+    row = next((r for r in records if history_id(r) == key), None)
     if not row:
         raise web.HTTPNotFound()
     thumb = request.match_info["kind"] == "thumb"
@@ -189,9 +188,28 @@ async def telegram(request, *, session=None):
         return response
 
 
+class _FrameTooLarge(Exception):
+    pass
+
+
 async def frame(path, seconds):
     if not path or not await asyncio.to_thread(os.path.isfile, path):
         raise web.HTTPNotFound()
+    try:
+        # Keep the existing byte cap and one five-second wall-clock budget.
+        # Retry only an oversized genuine JPEG at smaller dimensions.
+        async with asyncio.timeout(5):
+            try:
+                return await _extract_dashboard_frame(path, seconds, 720, 1280, 4)
+            except _FrameTooLarge:
+                return await _extract_dashboard_frame(path, seconds, 480, 854, 6)
+    except TimeoutError:
+        raise web.HTTPGatewayTimeout() from None
+    except _FrameTooLarge:
+        raise web.HTTPNotFound() from None
+
+
+async def _extract_dashboard_frame(path, seconds, width, height, quality):
     proc = await asyncio.create_subprocess_exec(
         "ffmpeg",
         "-nostdin",
@@ -210,9 +228,9 @@ async def frame(path, seconds):
         "-frames:v",
         "1",
         "-vf",
-        display_frame_scale(720, 1280),
+        display_frame_scale(width, height),
         "-q:v",
-        "4",
+        str(quality),
         "-threads",
         "1",
         "-f",
@@ -224,23 +242,22 @@ async def frame(path, seconds):
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
-        async with asyncio.timeout(5):
-            try:
-                await proc.stdout.readexactly(262145)
-            except asyncio.IncompleteReadError as eof:
-                data = eof.partial
-            else:
-                raise web.HTTPNotFound()
-            await proc.wait()
-    except (TimeoutError, asyncio.CancelledError, web.HTTPNotFound) as exc:
+        try:
+            prefix = await proc.stdout.readexactly(262145)
+        except asyncio.IncompleteReadError as eof:
+            data = eof.partial
+        else:
+            if prefix.startswith(b"\xff\xd8"):
+                raise _FrameTooLarge()
+            raise web.HTTPNotFound()
+        await proc.wait()
+    except (TimeoutError, asyncio.CancelledError, web.HTTPNotFound, _FrameTooLarge):
         with suppress(ProcessLookupError):
             proc.kill()
         # Drain the pipe after killing to unblock the subprocess transport.
         while await proc.stdout.read(65536):
             pass
         await proc.wait()
-        if isinstance(exc, TimeoutError):
-            raise web.HTTPGatewayTimeout() from None
         raise
     if proc.returncode or not data or len(data) > 262144:
         raise web.HTTPNotFound()

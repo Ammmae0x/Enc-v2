@@ -51,7 +51,7 @@ class PrefetchManager:
     """Disk-budget-aware lookahead prefetch manager (CACHE_DL v2) keyed by queue_id.
 
     Stages prefetches into `downloads/.prefetch/{qid_hex}.{tok}.part` and atomically promotes
-    verified downloads to `downloads/.prefetch/{qid_hex}.ready` (or directly into `dl` when claimed),
+    verified downloads to `downloads/.prefetch/{qid_hex}.{tok}.ready` (or directly into `dl` when claimed),
     preserving up to `CACHE_DL_MAX_ITEMS` completed files across `/move` or `/sortq` reordering.
     """
 
@@ -72,11 +72,12 @@ class PrefetchManager:
         return os.path.join(pref_dir, f"{qid_hex}.{run_token[:8]}.part")
 
     @classmethod
-    def ready_path(cls, dl: str, target_qid) -> str:
+    def ready_path(cls, dl: str, target_qid, run_token: str | None = None) -> str:
         base_dir = os.path.dirname(os.path.abspath(dl)) or os.path.abspath("downloads")
         pref_dir = os.path.join(base_dir, ".prefetch")
         qid_hex = cls._qid_hex(target_qid, dl)
-        return os.path.join(pref_dir, f"{qid_hex}.ready")
+        suffix = f".{run_token[:8]}" if run_token else ""
+        return os.path.join(pref_dir, f"{qid_hex}{suffix}.ready")
 
     @staticmethod
     def max_items() -> int:
@@ -524,7 +525,8 @@ async def download2(
     dashboard_slot = TransferSlot()
     dashboard_name = str(dl)
     stage_path = _prefetch_stage_path(dl, target_qid, run_token)
-    ready_target = PrefetchManager.ready_path(dl, target_qid) if (stage_as_ready and target_qid is not None) else dl
+    isolated_ready = stage_as_ready and target_qid is not None
+    ready_target = PrefetchManager.ready_path(dl, target_qid, run_token) if isolated_ready else dl
     try:
         await file_io(os.makedirs, os.path.dirname(stage_path), exist_ok=True)
     except OSError:
@@ -599,31 +601,36 @@ async def download2(
                     _cache_run_token == my_token
                     and actual_path
                     and await file_io(os.path.isfile, actual_path)
-                    and await file_io(os.path.getsize, actual_path) > 0
                 ):
-                    final_path = my_ready
-                    if os.path.abspath(actual_path) != os.path.abspath(my_ready):
+                    fsize = await file_io(os.path.getsize, actual_path)
+                    needs_move = os.path.abspath(actual_path) != os.path.abspath(my_ready)
+                    if fsize > 0 and needs_move:
                         await file_io(os.makedirs, os.path.dirname(os.path.abspath(my_ready)) or ".", exist_ok=True)
-                        await file_io(os.replace, actual_path, my_ready)
-                    else:
-                        final_path = actual_path
-                    fsize = await file_io(os.path.getsize, final_path)
-                    if stage_as_ready and target_qid is not None:
-                        prefetch_manager.register_ready(target_qid, final_path, dl, fsize)
-                        should_cascade = (
-                            bool(getattr(conf, "CACHE_DL", False))
-                            and len(prefetch_manager.ready) < prefetch_manager.max_items()
-                        )
-                    tg_gate.media_gate.log_download_complete(
-                        os.path.basename(dl),
-                        fsize,
-                        dl_elapsed,
-                        dl_snap,
-                    )
-                    if _cache_run_token == my_token:
+                    if fsize > 0 and _cache_run_token == my_token:
+                        final_path = my_ready if needs_move else actual_path
+                        if needs_move:
+                            await file_io(os.replace, actual_path, final_path)
+                        if _cache_run_token != my_token:
+                            # A replacement may have started during the move.
+                            # Only the old run's isolated path belongs to us.
+                            if isolated_ready:
+                                await file_io(s_remove, my_ready)
+                            return None
+                        if isolated_ready:
+                            prefetch_manager.register_ready(target_qid, final_path, dl, fsize)
+                            should_cascade = (
+                                bool(getattr(conf, "CACHE_DL", False))
+                                and len(prefetch_manager.ready) < prefetch_manager.max_items()
+                            )
                         _bot.cached = True
-                    completed = True
-                    return final_path
+                        completed = True
+                        tg_gate.media_gate.log_download_complete(
+                            os.path.basename(dl),
+                            fsize,
+                            dl_elapsed,
+                            dl_snap,
+                        )
+                        return final_path
                 if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
                 await file_io(s_remove, my_stage, f"{my_stage}.temp")
@@ -631,13 +638,21 @@ async def download2(
             except asyncio.CancelledError:
                 if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
-                if not stage_cleaned:
-                    await file_io(s_remove, my_stage, f"{my_stage}.temp")
+                cleanup = [] if stage_cleaned else [my_stage, f"{my_stage}.temp"]
+                if isolated_ready and not completed:
+                    # file_io waits for the rename's thread before propagating
+                    # cancellation, so this cannot race that same writer.
+                    cleanup.append(my_ready)
+                if cleanup:
+                    await file_io(s_remove, *cleanup)
                 raise
             except Exception as exc:
                 if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
-                await file_io(s_remove, my_stage, f"{my_stage}.temp")
+                cleanup = [my_stage, f"{my_stage}.temp"]
+                if isolated_ready and not completed:
+                    cleanup.append(my_ready)
+                await file_io(s_remove, *cleanup)
                 await logger(exc)
                 return None
             finally:

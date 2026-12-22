@@ -126,28 +126,32 @@
   const rows = Array.isArray(daily) && daily.length ? daily : [];
   if (!rows.length) { wrap.append(el("div", "empty-state", "No daily compression data yet.")); return wrap; }
   const W = 560, H = 168, top = 20, bot = 138, plotH = bot - top;
-  const maxGB = Math.max(0.1, ...rows.map((d) => { const n = Number(d && d.saved_gb); return Number.isFinite(n) ? Math.max(0, n) : 0; }));
-  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart-svg", role: "img", "aria-label": "14-day daily savings in GB" });
+  const values = rows.map(d => { const n = Number(d?.saved_gb); return Number.isFinite(n) ? n : 0; });
+  const maxGB = Math.max(0.1, ...values), minGB = Math.min(0, ...values), span = maxGB - minGB;
+  const zeroY = top + (maxGB / span) * plotH;
+  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart-svg", role: "img", "aria-label": "14-day net savings in GB; negative values mean output grew" });
   for (let g = 0; g <= 3; g++) s.append(svg("line", { x1: 8, y1: (top + (plotH * g) / 3).toFixed(1), x2: W - 8, y2: (top + (plotH * g) / 3).toFixed(1), class: "chart-grid" }));
+  s.append(svg("line", { x1: 8, y1: zeroY.toFixed(1), x2: W - 8, y2: zeroY.toFixed(1), class: "chart-zero" }));
   const slotW = (W - 20) / rows.length, barW = Math.max(10, slotW - 10);
   rows.forEach((d, i) => {
-   const rawGb = Number(d && d.saved_gb);
-   const gb = Number.isFinite(rawGb) ? Math.max(0, rawGb) : 0;
-   const bh = gb > 0 ? Math.max(4, (gb / maxGB) * plotH) : 3;
-   const x = 10 + i * slotW + (slotW - barW) / 2, y = bot - bh;
-   const rect = svg("rect", { x: x.toFixed(1), y: y.toFixed(1), width: barW.toFixed(1), height: bh.toFixed(1), rx: 4, class: gb > 0 ? "chart-bar" : "chart-bar empty" });
+   const gb = values[i], available = gb < 0 ? bot - zeroY : zeroY - top;
+   const bh = gb !== 0 ? Math.min(available, Math.max(4, (Math.abs(gb) / span) * plotH)) : 3;
+   const x = 10 + i * slotW + (slotW - barW) / 2;
+   const y = gb < 0 ? zeroY : gb > 0 ? zeroY - bh : Math.max(top, Math.min(bot - bh, zeroY - bh / 2));
+   const rect = svg("rect", { x: x.toFixed(1), y: y.toFixed(1), width: barW.toFixed(1), height: bh.toFixed(1), rx: 4, class: gb > 0 ? "chart-bar" : gb < 0 ? "chart-bar negative" : "chart-bar empty" });
    const tip = svg("title");
-   tip.textContent = `${d.date}: ${gb.toFixed(2)} GB saved (${d.jobs || 0} job${d.jobs === 1 ? "" : "s"})`;
+   const detail = gb < 0 ? `${gb.toFixed(2)} GB net savings (output grew)` : `${gb.toFixed(2)} GB saved`;
+   tip.textContent = `${d?.date || ""}: ${detail} (${d?.jobs || 0} job${d?.jobs === 1 ? "" : "s"})`;
    rect.append(tip);
    s.append(rect);
-   if (gb > 0) {
-    const vt = svg("text", { x: (x + barW / 2).toFixed(1), y: (y - 5).toFixed(1), class: "chart-val num" });
-    vt.textContent = gb >= 10 ? gb.toFixed(0) : gb.toFixed(1);
+   if (gb !== 0) {
+    const vt = svg("text", { x: (x + barW / 2).toFixed(1), y: (gb < 0 ? y + bh + 11 : y - 5).toFixed(1), class: "chart-val num" });
+    vt.textContent = Math.abs(gb) >= 10 ? gb.toFixed(0) : gb.toFixed(1);
     s.append(vt);
    }
    if (i % 2 === 0 || i === rows.length - 1) {
     const lt = svg("text", { x: (x + barW / 2).toFixed(1), y: H - 10, class: "chart-lbl num" });
-    lt.textContent = String(d.date || "").slice(5);
+    lt.textContent = String(d?.date || "").slice(5);
     s.append(lt);
    }
   });

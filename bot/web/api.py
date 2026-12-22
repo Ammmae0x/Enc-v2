@@ -21,7 +21,11 @@ from bot.utils import (
 from bot.utils.batch_utils import clean_batch
 from bot.utils.bot_utils import encode_info as einfo
 from bot.utils.db_utils import save2db, save2db_queue_and_batches
-from bot.utils.history_utils import _coerce_nonneg_float, _coerce_nonneg_int
+from bot.utils.history_utils import (
+    _coerce_nonneg_float,
+    _coerce_nonneg_int,
+    dashboard_history_snapshot,
+)
 from bot.utils.preset_utils import load_presets
 from bot.utils.queue_query import queue_item_size_bytes
 from bot.utils.queue_utils import bump_queue_version, get_protected_qids
@@ -82,27 +86,27 @@ EXTRA = {
 EDITABLE = (set(intel_settings.DEFAULTS) - {"classifier_overrides"}) | EXTRA
 
 
-def _encode_stage_meta(encoder):
+def _encode_stage_meta(encoder, active_pre):
     active_qid = getattr(einfo, "queue_id", None)
     meta = (_bot.queue_meta.get(active_qid) or {}) if active_qid is not None else {}
-    active_pre = ops.active_preset_info()
-    preset_name = meta.get("preset") or active_pre["name"]
+    override = meta.get("preset")
+    preset_name = override or active_pre["name"]
     actual_codec = getattr(encoder, "dashboard_output_codec", None)
     if actual_codec:
         return preset_name, actual_codec
-    cmd = None
-    if preset_name:
-        entry = preset_utils.get_preset(preset_name)
-        cmd = entry["command"] if entry else None
-    summary = preset_utils.summarize_preset_command(cmd or active_pre["command"])
+    summary = active_pre["summary"]
+    if override:
+        entry = preset_utils.get_preset(override)
+        if entry:
+            summary = entry.get("summary") or preset_utils.summarize_preset_command(entry["command"])
     codec = summary.split("|", 1)[0].strip() if summary and summary != "(empty)" else None
     return preset_name, codec
 
 
 def overview():
     disk = shutil.disk_usage(".")
-    history = _bot.encode_history or {}
-    records = list(history.get("records") or [])
+    history = dashboard_history_snapshot()
+    records = history["records"]
     daily_meta = history.get("daily")
     daily_hist = history.get("daily_history")
     today_info = ops.today_summary(records, daily_meta, daily_history=daily_hist)
@@ -131,13 +135,15 @@ def overview():
         "upload": latest("upload"),
     }
     pipeline = upload_pipeline.get_status()
+    # Reuse a single active preset snapshot for the global and live cards.
+    active_pre = ops.active_preset_info()
     if pipeline["active_name"] and not stages["upload"]:
         stages["upload"] = {"progress": None}
     for encoder in get_all_active_encoders():
         state = encoder._progress_state
         elapsed = state.get_processed_seconds()
         duration = encoder._total_duration
-        preset_name, codec = _encode_stage_meta(encoder)
+        preset_name, codec = _encode_stage_meta(encoder, active_pre)
         elapsed_num = ops._finite_float(elapsed)
         duration_num = ops._finite_float(duration)
         fraction = None
@@ -184,7 +190,6 @@ def overview():
     if active:
         active["id"] = identity(einfo.queue_id)
     disk_pct = round(disk.used * 100.0 / disk.total, 1) if disk.total else 0.0
-    active_pre = ops.active_preset_info()
     return {
         "memory": read_container_memory(),
         "disk": {
@@ -354,8 +359,9 @@ async def snapshot(path, query):
     if path == "/api/history":
         return await asyncio.to_thread(ops.history_snapshot, query, HISTORY_KEYS)
     if path == "/api/presets":
-        records = list((_bot.encode_history or {}).get("records") or [])
-        return await asyncio.to_thread(ops.presets_snapshot, records)
+        return await asyncio.to_thread(
+            lambda: ops.presets_snapshot(dashboard_history_snapshot()["records"])
+        )
     if path == "/api/autorules":
         return await asyncio.to_thread(ops.autorules_snapshot)
     if path == "/api/rss":

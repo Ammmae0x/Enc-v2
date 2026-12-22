@@ -63,10 +63,11 @@ def _nonneg_int(val: Any) -> int:
         return 0
 
 
-def active_preset_info() -> dict[str, Any]:
+def active_preset_info(loaded=None) -> dict[str, Any]:
     cmd = preset_utils.get_active_ffmpeg_command().strip()
     summary = preset_utils.summarize_preset_command(cmd)
-    loaded = preset_utils.load_presets()
+    if loaded is None:
+        loaded = preset_utils.load_presets()
     matched = next(
         (name for name, entry in loaded.items() if entry["command"].strip() == cmd),
         None,
@@ -215,8 +216,8 @@ def _csv_safe_cell(value: Any) -> str:
 
 def history_export_csv(query) -> tuple[bytes, str, int]:
     """Serialize all matching filtered history records to formula-safe UTF-8 CSV."""
-    history = _bot.encode_history or {}
-    records = list(history.get("records") or [])
+    history = history_utils.dashboard_history_snapshot()
+    records = history["records"]
     matches = _filter_sort_history(records, query)
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL)
@@ -373,8 +374,8 @@ def today_summary(
 def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
     from .media import history_id
 
-    history = _bot.encode_history or {}
-    records = [row for row in (history.get("records") or ()) if isinstance(row, dict)]
+    history = history_utils.dashboard_history_snapshot()
+    records = [row for row in history["records"] if isinstance(row, dict)]
     page = max(1, int(query.get("page", 1)))
 
     facets = {
@@ -436,7 +437,7 @@ def presets_snapshot(records: list[dict[str, Any]]) -> dict[str, Any]:
     loaded = preset_utils.load_presets()
     bench_items = benchmarks(records)
     bench_by_name = {row["preset"]: row for row in bench_items}
-    active = active_preset_info()
+    active = active_preset_info(loaded)
     active_cmd = active["command"]
     catalog = [
         {

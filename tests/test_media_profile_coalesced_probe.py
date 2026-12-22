@@ -1,0 +1,233 @@
+"""Concurrent callers should share one valid local FFprobe result."""
+
+import asyncio
+import json
+import os
+
+import pytest
+
+from bot.utils import media_profile, os_utils
+
+
+def payload(duration):
+    return (0, json.dumps({"format": {"duration": str(duration)}, "streams": []}), "")
+
+
+@pytest.fixture
+def local_source(monkeypatch, tmp_path):
+    source = tmp_path / "sample.mkv"
+    source.write_bytes(b"1")
+
+    async def immediate_file_io(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(media_profile, "file_io", immediate_file_io)
+    media_profile.clear_media_profile_cache()
+    return source
+
+
+async def test_simultaneous_local_probes_reuse_one_result(monkeypatch, local_source):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def probe(cmd):
+        calls.append(cmd)
+        entered.set()
+        await release.wait()
+        return payload(1)
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    first = asyncio.create_task(media_profile.probe_media_profile(str(local_source)))
+    await asyncio.wait_for(entered.wait(), 1)
+    second = asyncio.create_task(media_profile.probe_media_profile(str(local_source)))
+    try:
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+    results = await asyncio.gather(first, second)
+    assert [row["duration"] for row in results] == [1, 1]
+    assert len(calls) == 1, "identical concurrent cache misses must not spawn twice"
+    assert not media_profile._PROFILE_PROBE_SLOTS
+
+
+async def test_uncached_probes_remain_independent(monkeypatch, local_source):
+    calls = []
+
+    async def probe(cmd):
+        calls.append(cmd)
+        return payload(1)
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    await asyncio.gather(
+        *(
+            media_profile.probe_media_profile(str(local_source), use_cache=False)
+            for _ in range(2)
+        )
+    )
+    assert len(calls) == 2
+
+
+async def test_cancelled_probe_releases_waiting_local_caller(monkeypatch, local_source):
+    entered = asyncio.Event()
+    calls = []
+
+    async def probe(cmd):
+        calls.append(cmd)
+        if len(calls) == 1:
+            entered.set()
+            await asyncio.Event().wait()
+        return payload(1)
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    first = asyncio.create_task(media_profile.probe_media_profile(str(local_source)))
+    await asyncio.wait_for(entered.wait(), 1)
+    second = asyncio.create_task(media_profile.probe_media_profile(str(local_source)))
+    await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert (await asyncio.wait_for(second, 1))["duration"] == 1
+    assert len(calls) == 2
+    assert not media_profile._PROFILE_PROBE_SLOTS
+
+
+async def test_waiting_probe_rechecks_file_identity(monkeypatch, local_source):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+    old_stat = local_source.stat()
+
+    async def probe(cmd):
+        byte = local_source.read_bytes()
+        calls.append(byte)
+        if len(calls) == 1:
+            entered.set()
+            await release.wait()
+        return payload(int(byte))
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    first = asyncio.create_task(media_profile.probe_media_profile(str(local_source)))
+    await asyncio.wait_for(entered.wait(), 1)
+    second = asyncio.create_task(media_profile.probe_media_profile(str(local_source)))
+    try:
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        replacement = local_source.with_suffix(".replacement")
+        replacement.write_bytes(b"2")
+        replacement.replace(local_source)
+        os.utime(local_source, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+    finally:
+        release.set()
+    results = await asyncio.gather(first, second)
+    assert [row["duration"] for row in results] == [1, 2]
+    assert (await media_profile.probe_media_profile(str(local_source)))["duration"] == 2
+    assert calls == [b"1", b"2"]
+
+
+async def test_probe_waiting_for_same_file_honors_its_timeout(
+    monkeypatch, local_source
+):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def probe(cmd):
+        calls.append(cmd)
+        entered.set()
+        await release.wait()
+        return payload(1)
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    first = asyncio.create_task(media_profile.probe_media_profile(str(local_source)))
+    await asyncio.wait_for(entered.wait(), 1)
+    try:
+        fallback = await media_profile.probe_media_profile(
+            str(local_source), timeout=0.01
+        )
+        assert fallback["duration"] == 0
+        with pytest.raises(TimeoutError):
+            await media_profile.probe_media_profile(
+                str(local_source), timeout=0.01, raise_on_error=True
+            )
+        assert len(calls) == 1, (
+            "waiters timing out must not spawn extra FFprobe processes"
+        )
+    finally:
+        release.set()
+        await first
+    assert not media_profile._PROFILE_PROBE_SLOTS
+
+
+async def test_real_ffprobe_is_spawned_once_for_concurrent_callers(
+    monkeypatch, tmp_path
+):
+    import shutil
+    import wave
+
+    if not shutil.which("ffprobe"):
+        pytest.skip("FFprobe is required")
+    source = tmp_path / "one-second.wav"
+    with wave.open(str(source), "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(8000)
+        writer.writeframes(bytes(16000))
+
+    async def immediate_file_io(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(media_profile, "file_io", immediate_file_io)
+    actual = os_utils.enshell
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def probe(cmd):
+        calls.append(cmd)
+        entered.set()
+        await release.wait()
+        return await actual(cmd)
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    first = asyncio.create_task(media_profile.probe_media_profile(str(source)))
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    second = asyncio.create_task(media_profile.probe_media_profile(str(source)))
+    try:
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+    results = await asyncio.gather(first, second)
+    assert [row["duration"] for row in results] == [1, 1]
+    assert len(calls) == 1
+    assert not media_profile._PROFILE_PROBE_SLOTS
+
+
+async def test_failed_leader_can_be_retried_by_waiter(monkeypatch, local_source):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def probe(cmd):
+        calls.append(cmd)
+        if len(calls) == 1:
+            entered.set()
+            await release.wait()
+            raise OSError("fixture probe failure")
+        return payload(1)
+
+    monkeypatch.setattr(os_utils, "enshell", probe)
+    first = asyncio.create_task(media_profile.probe_media_profile(str(local_source)))
+    await asyncio.wait_for(entered.wait(), 1)
+    second = asyncio.create_task(
+        media_profile.probe_media_profile(str(local_source), raise_on_error=True)
+    )
+    try:
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+    results = await asyncio.gather(first, second)
+    assert [row["duration"] for row in results] == [0, 1]
+    assert len(calls) == 2
+    assert not media_profile._PROFILE_PROBE_SLOTS

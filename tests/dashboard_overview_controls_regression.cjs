@@ -52,3 +52,8 @@ assert.ok(walk(root).some(n=>n.text==="Encode: 15 free / 20"));
 env.draw({...overview,disk:{pct:5,volumes:[]}});
 assert.ok(walk(root).some(n=>n.text==="Disk Space"));
 assert.ok(!walk(root).some(n=>n.text==="Disk Space · App"));
+
+env.draw({...overview,prefetch_ready:{count:2,bytes:500}});
+assert.ok(walk(root).some(n=>n.text==="Cache ready: 2 · 500"));
+env.draw({...overview,prefetch_ready:{count:0,bytes:0}});
+assert.ok(!walk(root).some(n=>n.text.startsWith("Cache ready:")));

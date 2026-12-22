@@ -108,6 +108,26 @@ def _encode_stage_meta(encoder, active_pre):
     return preset_name, codec
 
 
+def _encode_display_name(encoder, current):
+    """Use the matching job's logical name, not an unrelated queue entry or full path."""
+    def basename(value):
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        if "://" in value or value.lower().startswith(("http:", "https:", "magnet:")):
+            return None
+        label = value.replace("\\", "/").rsplit("/", 1)[-1].strip()
+        label = "".join(ch for ch in label if ord(ch) >= 32 and ord(ch) != 127).strip()
+        return label[:256] if label and label not in (".", "..") else None
+
+    enc_id = getattr(encoder, "enc_id", None)
+    if current and current.stage == "encode" and enc_id and enc_id == getattr(current.job, "_id", None):
+        logical = basename(getattr(current.job, "name", None))
+        if logical:
+            return logical
+    return basename(getattr(encoder, "_input_file", None))
+
+
 def overview():
     disk = shutil.disk_usage(".")
     history = dashboard_history_snapshot()
@@ -176,6 +196,7 @@ def overview():
             "eta": encoder._compute_eta_seconds(
                 elapsed, encoder._get_active_elapsed_seconds()
             ),
+            "name": _encode_display_name(encoder, current),
             "preset": preset_name,
             "codec": codec,
             "category": "nsfw" if getattr(encoder, "content_category", None) == "nsfw" else None,

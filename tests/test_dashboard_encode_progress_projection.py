@@ -28,3 +28,30 @@ def test_live_encode_progress_uses_unrounded_fraction(monkeypatch, seconds, perc
     assert overview["active_job"]["progress_pct"] == percent
     assert overview["active_job"]["est_output_mb"] == size_mb
     assert overview["stages"]["encode"]["progress"] == percent
+
+
+@pytest.mark.parametrize(("stage", "job_id", "logical_name", "input_file", "expected"), [
+    ("encode", "job-a", "Series episode.mkv", "/tmp/staging/actual.part", "Series episode.mkv"),
+    ("encode", "different", "Stale job.mkv", r"C:\private\Current.mkv", "Current.mkv"),
+    ("download", "job-a", "Next download.mkv", "/tmp/current.mp4", "current.mp4"),
+    ("encode", "job-a", "https://example.invalid/file?token=private", "/tmp/safe.mp4", "safe.mp4"),
+    ("encode", "job-a", " ", "/tmp/clip.mp4", "clip.mp4"),
+    ("encode", "different", "Stale job.mkv", None, None),
+])
+def test_encode_overview_reports_only_current_source_name(
+    monkeypatch, stage, job_id, logical_name, input_file, expected,
+):
+    encoder = SimpleNamespace(
+        enc_id="job-a", _input_file=input_file,
+        _progress_state=FFmpegProgressState(), _total_duration=100,
+        _get_active_elapsed_seconds=lambda: 10, _compute_eta_seconds=lambda *_: 5,
+    )
+    job = SimpleNamespace(_id=job_id, name=logical_name, download=None, decisions={})
+    monkeypatch.setattr(api.job_control, "active", SimpleNamespace(stage=stage, job=job))
+    monkeypatch.setattr(api, "get_all_active_encoders", lambda: [encoder])
+    monkeypatch.setattr(api.ops, "active_preset_info", lambda: {"name": "fast", "summary": "libx265"})
+    ov = api.overview()
+    assert ov["active_job"].get("name") == expected
+    assert ov["stages"]["encode"].get("name") == expected
+    assert ov["active_job"]["preset"] == "fast"
+    assert "token=private" not in str(ov)

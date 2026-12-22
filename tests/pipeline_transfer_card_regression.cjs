@@ -72,3 +72,10 @@ assert.ok(unknownUpload.some(e=>e.text==="150.0 MB uploaded"));
 assert.ok(unknownUpload.some(e=>e.text==="Total size unknown"));
 const noUploadSample = walk(vars.draw("upload", "03", "Upload", {progress:null}));
 assert.ok(!noUploadSample.some(e=>e.className==="stage-transfer num"));
+
+const encoding = walk(vars.draw("encode", "02", "Encode", {
+ name:"Current source & episode.mkv", progress:30, preset:"Fast", codec:"libx265",
+}));
+assert.ok(encoding.some(e=>e.className==="stage-file" && e.text==="Current source & episode.mkv"));
+assert.ok(encoding.some(e=>e.text==="Fast"));
+assert.ok(encoding.some(e=>e.text==="libx265"));

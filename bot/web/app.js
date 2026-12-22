@@ -2139,9 +2139,17 @@
    sortS,
    btn("Search", runSearch, "btn sm primary")
   );
+  // Keep one semantic table on desktop and label every metric for its narrow card layout.
+  const historyCell = (label, ...content) => {
+   const td = el("td", "history-metric");
+   const heading = el("span", "history-cell-label", label);
+   heading.setAttribute("aria-hidden", "true");
+   td.append(heading, ...content);
+   return td;
+  };
   const tbl = items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r) => {
-   const tr = el("tr"), nm = el("td", "cell-name"), tags = el("div", "cell-sub");
-   nm.append(el("div", "", r.name || "—"));
+   const tr = el("tr"), nm = el("td", "cell-name history-job" + (r.history_id ? " has-media" : "")), tags = el("div", "cell-sub history-actions");
+   nm.append(el("div", "history-name", r.name || "—"));
    if (r.history_id) {
     nm.prepend(historyThumb(r));
     tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
@@ -2152,10 +2160,16 @@
    if (r.quality_retry) tags.append(el("span", "pill info", "Quality Retry"));
    if (r.quality_below_threshold) tags.append(el("span", "pill crit", "Low SSIM"));
    if (tags.childElementCount) nm.append(tags);
-   const pc = el("td"); pc.append(el("div", "", r.preset || "default"), el("div", "kpi-meta mono", r.codec || "—"));
-   tr.append(nm, pc, el("td", "num", `${fmtBytes(r.input_bytes)} → ${fmtBytes(r.output_bytes)}`), el("td", "num", fmtNum(r.saved_pct, "%", 1)), el("td", "num", fmtNum(r.ssim, "", 3)), el("td", "num", fmtDur(r.encode_seconds)), el("td", "num", fmtTime(r.timestamp)));
+   tr.append(nm,
+    historyCell("Preset / Codec", el("div", "", r.preset || "default"), el("div", "kpi-meta mono", r.codec || "—")),
+    historyCell("Size", el("div", "num", `${fmtBytes(r.input_bytes)} → ${fmtBytes(r.output_bytes)}`)),
+    historyCell("Saved", el("div", "num", fmtNum(r.saved_pct, "%", 1))),
+    historyCell("SSIM", el("div", "num", fmtNum(r.ssim, "", 3))),
+    historyCell("Encode Time", el("div", "num", fmtDur(r.encode_seconds))),
+    historyCell("Completed", el("div", "num", fmtTime(r.timestamp))));
    return tr;
   })) : el("div", "empty-state", "No encode history matches the selected filters.");
+  if (items.length) tbl.classList.add("history-table");
   const pages = Math.max(1, Math.ceil((d.total || 0) / 50));
   const pager = el("div", "pager"), pb = el("div", "cell-actions");
   const prev = btn("Previous", () => { S.hist.page = Math.max(1, S.hist.page - 1); return refresh(); }, "btn sm");

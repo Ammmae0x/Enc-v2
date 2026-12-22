@@ -42,6 +42,7 @@ The dashboard starts unless `WEB_DASHBOARD_ENABLED=false`. It listens on `WEB_DA
 - Browser sessions normally last eight hours; remembered sessions last up to 30 days. Persist `bot_state.sqlite3` if sessions must survive a redeploy.
 - History playback streams linked Telegram messages. Frame comparison is available while the relevant files are still on disk.
 - API clients use `Authorization: Bearer <token>`. Browser writes use same-origin requests with `X-Enc-Dashboard: 1`. Refresh after a queue revision conflict before trying the action again.
+- In History, Watch streams the original from Telegram by default. If the browser cannot decode it, **Try compatible copy** uses an existing AVC/MP4 Telegram alternate when available. This does not transcode or modify the original, and **Download original** still retrieves the exact encoded file. Some files have no compatible alternate; use a local player in that case.
 
 ## Live controls and smart intake
 

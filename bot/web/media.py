@@ -13,6 +13,8 @@ from io import BytesIO
 from urllib.parse import quote
 
 from aiohttp import web
+from PIL import Image
+from pyrogram.errors import RPCError
 
 from bot import pyro
 from bot.config import _bot
@@ -25,6 +27,10 @@ from bot.workers.encoders.encode import get_all_active_encoders
 CHUNK = 1 << 20
 MAX_MEDIA_STREAMS = 2
 STREAM_TIMEOUT = 30
+THUMB_MAX_BYTES = 512 * 1024
+THUMB_MAX_ATTEMPTS = 4
+THUMB_CACHE_MAX_BYTES = 8 * 1024 * 1024
+THUMB_CACHE_MAX_ITEMS = 64
 slots = asyncio.BoundedSemaphore(MAX_MEDIA_STREAMS)
 thumbs = OrderedDict()
 frame_lock = asyncio.Lock()
@@ -40,10 +46,32 @@ live_comparison = None
 last_pair = None
 
 
-def history_id(row):
+def _history_locator(row):
     if not isinstance(row, dict):
         return None
-    if row.get("output_chat") and row.get("output_msg"):
+    chat, msg = row.get("output_chat"), row.get("output_msg")
+    if isinstance(chat, str):
+        chat = chat.strip()
+        if re.fullmatch(r"-?[0-9]+", chat):
+            try:
+                chat = int(chat)
+            except ValueError:
+                return None
+    if not chat or isinstance(chat, bool) or not isinstance(chat, (str, int)):
+        return None
+    if isinstance(msg, str) and re.fullmatch(r"[0-9]+", msg.strip()):
+        try:
+            msg = int(msg)
+        except ValueError:
+            return None
+    if isinstance(msg, bool) or not isinstance(msg, int) or not 0 < msg < 1 << 31:
+        return None
+    return chat, msg
+
+
+def history_id(row):
+    if _history_locator(row) is not None:
+        # Preserve existing URLs for valid legacy numeric-string identifiers.
         return hashlib.sha256(
             f"{row['output_chat']}:{row['output_msg']}:{row.get('timestamp')}".encode()
         ).hexdigest()[:24]
@@ -71,6 +99,109 @@ def byte_range(request, size):
     return start, stop
 
 
+def _item_size(item):
+    try:
+        size = int(getattr(item, "file_size", None))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return size if size >= 0 else None
+
+
+def _picture_area(picture):
+    try:
+        return max(0, int(picture.width)) * max(0, int(picture.height))
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _thumbnail_candidates(item):
+    def ranked(values):
+        return sorted(
+            (p for p in values if p is not None and
+             (_item_size(p) is None or _item_size(p) <= THUMB_MAX_BYTES)),
+            key=_picture_area, reverse=True,
+        )
+
+    primary = ranked(getattr(item, "thumbs", None) or [])
+    cover = getattr(item, "video_cover", None)
+    covers = ranked([cover, *(getattr(cover, "thumbs", None) or [])]) if cover else []
+    # Reserve room for the independent cover if primary thumb entries are bad.
+    candidates = (primary[:2] + covers + primary[2:]) if covers else primary
+    seen = set()
+    for picture in candidates:
+        key = getattr(picture, "file_id", None) or id(picture)
+        if key in seen:
+            continue
+        seen.add(key)
+        yield picture
+        if len(seen) >= THUMB_MAX_ATTEMPTS:
+            break
+
+
+def _image_mime(data):
+    if not data or len(data) > THUMB_MAX_BYTES:
+        return None
+    try:
+        with Image.open(BytesIO(data)) as image:
+            mime = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}.get(image.format)
+            if not mime or image.width * image.height > 4_000_000:
+                return None
+            image.load()
+            return mime
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
+def _cache_thumbnail(key, data, mime):
+    now = time.monotonic()
+    for expired in [k for k, row in thumbs.items() if row[0] <= now]:
+        thumbs.pop(expired, None)
+    thumbs[key] = (now + 120, data, mime)
+    thumbs.move_to_end(key)
+    # Keep the former 16 × 512 KiB memory ceiling, but let small images
+    # cover a full History page rather than evicting after the 16th image.
+    total = sum(len(row[1]) for row in thumbs.values())
+    while len(thumbs) > THUMB_CACHE_MAX_ITEMS or total > THUMB_CACHE_MAX_BYTES:
+        _, removed = thumbs.popitem(last=False)
+        total -= len(removed[1])
+
+
+async def _thumbnail(item):
+    had_error = False
+    try:
+        # One deadline for all candidates, not one per Telegram request.
+        async with asyncio.timeout(STREAM_TIMEOUT):
+            for picture in _thumbnail_candidates(item):
+                try:
+                    async with aclosing(pyro.stream_media(picture, limit=1)) as chunks:
+                        data = await anext(chunks, b"")
+                except (OSError, ValueError, TypeError, AttributeError, RuntimeError, RPCError):
+                    had_error = True
+                    continue
+                mime = await asyncio.to_thread(_image_mime, data)
+                if mime:
+                    return data, mime
+    except TimeoutError:
+        raise web.HTTPGatewayTimeout() from None
+    if had_error:
+        raise web.HTTPBadGateway()
+    raise web.HTTPNotFound()
+
+
+def _compatible_video(item):
+    """Only choose an existing Telegram alternate with AVC in MP4."""
+    candidates = []
+    for video in getattr(item, "alternative_videos", None) or ():
+        codec = str(getattr(video, "codec", "") or "").lower()
+        mime = str(getattr(video, "mime_type", "") or "").lower()
+        name = str(getattr(video, "file_name", "") or "").lower()
+        is_avc = codec in ("h264", "avc") or codec.startswith(("avc1", "avc3"))
+        is_mp4 = mime == "video/mp4" or (mime in ("", "application/octet-stream") and name.endswith(".mp4"))
+        if is_avc and is_mp4 and (_item_size(video) or 0) > 0:
+            candidates.append(video)
+    return max(candidates, key=_picture_area, default=None)
+
+
 async def telegram(request, *, session=None):
     key = request.match_info["history_id"]
     history = _bot.encode_history
@@ -80,60 +211,39 @@ async def telegram(request, *, session=None):
     row = next((r for r in records if history_id(r) == key), None)
     if not row:
         raise web.HTTPNotFound()
+    chat, message_id = _history_locator(row)
     thumb = request.match_info["kind"] == "thumb"
     if thumb and key in thumbs and thumbs[key][0] > time.monotonic():
         thumbs.move_to_end(key)
-        return web.Response(body=thumbs[key][1], content_type="image/jpeg")
+        return web.Response(body=thumbs[key][1], content_type=thumbs[key][2])
     async with slots, tg_gate.media_download_slot():
         try:
             async with asyncio.timeout(STREAM_TIMEOUT):
                 msg = await tg_gate.execute(
-                    pyro.get_messages, row["output_chat"], row["output_msg"], max_retries=0
+                    pyro.get_messages, chat, message_id, replies=0, max_retries=0
                 )
         except TimeoutError:
             raise web.HTTPGatewayTimeout() from None
         except Exception as exc:
             raise web.HTTPBadGateway() from exc
         item = getattr(msg, "video", None) or getattr(msg, "document", None)
-        if not item or item.file_size is None:
+        if not item:
             raise web.HTTPNotFound()
-        if item.file_size == 0 and not thumb:
+        if thumb:
+            data, mime = await _thumbnail(item)
+            _cache_thumbnail(key, data, mime)
+            return web.Response(body=data, content_type=mime)
+
+        if request.query.get("compatible") == "1" and request.query.get("download") != "1":
+            item = _compatible_video(item)
+            if item is None:
+                raise web.HTTPNotFound(text="No browser-compatible alternate is available")
+        size = _item_size(item)
+        if size is None:
+            raise web.HTTPNotFound()
+        if size == 0:
             byte_range(request, 0)
             return web.Response(body=b"", headers={"Accept-Ranges": "bytes"})
-        if thumb:
-            candidates = (
-                getattr(item, "thumbs", None)
-                or getattr(getattr(item, "video_cover", None), "thumbs", None)
-                or []
-            )
-            picture = next(
-                (
-                    p
-                    for p in reversed(candidates)
-                    if (getattr(p, "file_size", 0) or 0) <= 524288
-                ),
-                None,
-            )
-            if not picture:
-                raise web.HTTPNotFound()
-            try:
-                async with asyncio.timeout(STREAM_TIMEOUT), aclosing(
-                    pyro.stream_media(picture, limit=1)
-                ) as chunks:
-                    data = await anext(chunks, b"")
-            except TimeoutError:
-                raise web.HTTPGatewayTimeout() from None
-            except Exception as exc:
-                raise web.HTTPBadGateway() from exc
-            if not data or len(data) > 524288:
-                raise web.HTTPNotFound()
-            thumbs[key] = (time.monotonic() + 120, data)
-            thumbs.move_to_end(key)
-            if len(thumbs) > 16:
-                thumbs.popitem(last=False)
-            return web.Response(body=data, content_type="image/jpeg")
-
-        size = item.file_size
         start, stop = byte_range(request, size)
         name = os.path.basename(
             getattr(item, "file_name", None) or row.get("name") or "video"
@@ -169,7 +279,7 @@ async def telegram(request, *, session=None):
         try:
             async with aclosing(
                 pyro.stream_media(
-                    msg, offset=offset, limit=(stop - 1) // CHUNK - offset + 1
+                    item, offset=offset, limit=(stop - 1) // CHUNK - offset + 1
                 )
             ) as chunks:
                 while remaining:

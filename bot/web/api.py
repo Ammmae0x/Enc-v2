@@ -145,13 +145,14 @@ def overview():
         "encode": None,
         "upload": latest("upload"),
     }
-    pipeline = upload_pipeline.get_status()
+    upload_ctx, upload_slot = upload_pipeline.dashboard_upload_context()
     # Reuse a single active preset snapshot for the global and live cards.
     active_pre = ops.active_preset_info()
-    if pipeline["active_name"]:
-        stages["upload"] = dict(stages["upload"] or {"progress": None})
+    if upload_ctx is not None:
+        owned = latest("upload", slot=upload_slot) if upload_slot is not None else None
+        stages["upload"] = dict(owned or {"progress": None})
         stages["upload"].pop("category", None)
-        if pipeline.get("active_category") == "nsfw":
+        if upload_ctx.content_category == "nsfw":
             stages["upload"]["category"] = "nsfw"
     for encoder in get_all_active_encoders():
         state = encoder._progress_state

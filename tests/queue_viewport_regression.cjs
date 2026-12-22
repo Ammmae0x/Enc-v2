@@ -5,10 +5,11 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 const shell = new Map();
-let scrollY = 0, narrow = true;
+let scrollY = 0, narrow = true, createdRows = 0;
 const viewport = { width: 390, header: 32, tableTop: 170, rowHeight: 46 };
 class Element {
  constructor(tag, cls = "", text = "") {
+  if (tag === "tr") createdRows++;
   Object.assign(this, { tag, className: cls, textContent: text, children: [], parent: null,
    dataset: {}, events: {}, value: "", scrollLeft: 0 });
   this.classList = { add: (name) => { this.className += " " + name; } };
@@ -77,7 +78,7 @@ const vars = {
   tbody.append(...rows); table.append(tbody); wrapper.append(table); return wrapper;
  },
  Option: function (label, value) { return Object.assign(el("option","",label), {value}); },
- mutate: (...args) => { mutation = args; },
+ mutate: (...args) => { mutation = args; return Promise.resolve({}); },
 };
 const code = fs.readFileSync(process.argv[2], "utf8");
 const start = code.includes(" function queueViewport(") ? code.indexOf(" function queueViewport(") : code.indexOf(" function renderQueue(");
@@ -129,12 +130,32 @@ assert.equal(vars.document.activeElement,composingSearch);
 assert.equal(composingSearch.value,"typing");
 assert.equal(composingSearch.selectionEnd,6);
 
+// A queue revision can advance without changing the rows currently visible.
+// Keep a native select open and refresh the optimistic revision for its row.
+const originalPreset = walk(anchor).find(n=>n["aria-label"] === "Preset for Episode 13");
+const staleTop = walk(anchor).find(n=>n.textContent === "Top");
+originalPreset.focus();
+const previousRowCount = createdRows;
+vars.draw({...data,revision:"revision-only"});
+assert.equal(rows()[13],anchor,"a revision-only update must not rebuild visible rows");
+assert.equal(walk(rows()[13]).find(n=>n["aria-label"] === "Preset for Episode 13"),originalPreset);
+assert.equal(createdRows,previousRowCount);
+staleTop.click();
+assert.equal(mutation[1].revision,"revision-only","retained controls use the latest unchanged-row revision");
+originalPreset.value = "";
+originalPreset.events.change();
+assert.equal(mutation[0],"/api/queue/preset");
+assert.equal(mutation[1].id,"id13");
+assert.equal(mutation[1].revision,"revision-only","an open native preset selector uses the latest revision");
+
 const newItems = [{id:"inserted",name:"New arrival"}, ...items];
 vars.draw({...data,items:newItems,revision:"new"});
 assert.equal(table(),previous,"changed refresh must retain the scroll container");
 assert.equal(table().scrollLeft,122,"changed refresh must preserve horizontal swipe");
 assert.equal(rows()[14].dataset.queueJob,"id13");
 assert.equal(rows()[14].getBoundingClientRect().top,top,"same job must remain at the same vertical offset");
+staleTop.click();
+assert.equal(mutation[1].revision,"revision-only","detached controls must not inherit the revision of new rows");
 walk(rows()[14]).find(n => n.textContent === "Top").click();
 assert.equal(mutation[1].revision,"new","kept table must use current revision in actions");
 
@@ -243,5 +264,24 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.equal(vars.S.qAddOpen,false);
  assert.equal(vars.S.qDraft.url,"");
  assert.equal(urlField(),null);
+
+ // The revision used for a destructive confirmation remains the one visible
+ // when the user chose Remove, even if unchanged rows received a new revision.
+ vars.draw({...data,items:newItems,revision:"before-confirm"});
+ let confirm;
+ vars.confirmDialog=()=>new Promise(resolve=>{confirm=resolve;});
+ const remove=walk(rows()[14]).find(n=>n.textContent==="Remove").click();
+ vars.draw({...data,items:newItems,revision:"while-confirm"});
+ confirm(true);
+ await remove;
+ assert.equal(mutation[1].revision,"before-confirm");
+
+ // Representative large queue: repeated revision-only responses need no new
+ // native table rows (prior behavior built all 925 again on every response).
+ const large=Array.from({length:925},(_,i)=>({id:"large"+i,name:"Episode "+i,preset:"HEVC"}));
+ vars.draw({...data,items:large,revision:"large0"});
+ const count=createdRows;
+ for(let i=1;i<=5;i++) vars.draw({...data,items:large,revision:"large"+i});
+ assert.equal(createdRows,count,"revision-only updates must not allocate another 925 rows");
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

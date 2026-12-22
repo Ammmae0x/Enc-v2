@@ -323,6 +323,7 @@ class UploadPipelineManager:
         self._idle_event: asyncio.Event | None = None
         self._worker_task: asyncio.Task | None = None
         self._active_ctx: UploadJobContext | None = None
+        self._active_upload_binding: tuple[UploadJobContext, Any] | None = None
         self._queued_ctxs: list[UploadJobContext] = []
         self._in_flight_qids: set[Any] = set()
         self._shutting_down: bool = False
@@ -370,6 +371,16 @@ class UploadPipelineManager:
     @property
     def maxsize(self) -> int:
         return self._maxsize
+
+    def _bind_dashboard_upload_slot(self, ctx: UploadJobContext, slot: Any) -> None:
+        if self._active_ctx is ctx:
+            self._active_upload_binding = (ctx, slot)
+
+    def dashboard_upload_context(self) -> tuple[UploadJobContext | None, Any]:
+        # Read an immutable binding and verify its exact context identity.
+        # A newly active context must never inherit the previous upload's slot.
+        ctx, binding = self._active_ctx, self._active_upload_binding
+        return ctx, binding[1] if binding is not None and binding[0] is ctx else None
 
     def get_status(self) -> dict[str, Any]:
         active = self._active_ctx
@@ -654,6 +665,7 @@ class UploadPipelineManager:
                     break
         self._queued_ctxs.clear()
         self._active_ctx = None
+        self._active_upload_binding = None
         self._in_flight_qids.clear()
         self._worker_task = None
         if self._idle_event is not None:
@@ -675,6 +687,7 @@ class UploadPipelineManager:
                 pass
         self._worker_task = None
         self._active_ctx = None
+        self._active_upload_binding = None
         self._queued_ctxs.clear()
         self._in_flight_qids.clear()
         self._shutting_down = False
@@ -694,6 +707,7 @@ class UploadPipelineManager:
                         self._queued_ctxs.remove(ctx)
                     except ValueError:
                         pass
+                self._active_upload_binding = None
                 self._active_ctx = ctx
                 try:
                     if self._custom_processor is not None:
@@ -712,6 +726,7 @@ class UploadPipelineManager:
                     )
                 finally:
                     self._active_ctx = None
+                    self._active_upload_binding = None
                     if ctx.queue_id is not None:
                         still_queued = any(item.queue_id == ctx.queue_id for item in self._queued_ctxs)
                         if not still_queued:
@@ -892,6 +907,7 @@ class UploadPipelineManager:
                 sender_id=ctx.sender_id,
                 _id=ctx.enc_id,
                 title=ctx.name,
+                dashboard_slot_sink=lambda slot: self._bind_dashboard_upload_slot(ctx, slot),
                 **up_extra,
             )
             eut = time.time()

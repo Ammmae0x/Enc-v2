@@ -28,7 +28,7 @@ from bot.utils.queue_utils import resolve_source_msg_id
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import render_transfer_card
-from bot.web.progress import transfer
+from bot.web.progress import TransferSlot, finish_transfer, transfer
 
 _cache_task: asyncio.Task | None = None
 _cache_dl_path: str | None = None
@@ -37,6 +37,7 @@ _cache_stage_path: str | None = None
 _cache_target_qid = None
 _self_cached_qid = None
 _cache_run_token: str | None = None
+_cache_progress_slot: TransferSlot | None = None
 _last_dl_heartbeat_seq: int = 0
 _prefetch_heartbeats: dict[object, int] = {}
 _last_progress_edit: float = 0.0
@@ -415,7 +416,7 @@ def cancel_prefetch(target_qid=None, *, force: bool = False, preserve_ready: boo
     self-cache (`_self_cached_qid`) untouched unless `force=True` or `target_qid == _self_cached_qid`.
     When `preserve_ready=True`, completed `.ready` items remain cached across queue reorders (`/move`, `/sortq`).
     """
-    global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _self_cached_qid
+    global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot, _self_cached_qid
     if force or (target_qid is not None and _self_cached_qid == target_qid):
         _self_cached_qid = None
 
@@ -429,6 +430,8 @@ def cancel_prefetch(target_qid=None, *, force: bool = False, preserve_ready: boo
         return acted
 
     _cache_run_token = None
+    finish_transfer("prefetch", _cache_progress_slot)
+    _cache_progress_slot = None
     task_running = _cache_task is not None and not _cache_task.done()
     if task_running:
         _cache_task.cancel()
@@ -493,8 +496,11 @@ def get_download_heartbeat(target_qid=None, stage_path: str | None = None) -> in
     return _last_dl_heartbeat_seq
 
 
-async def _prefetch_progress_cb(current, total, target_qid=None, stage_path=None):
-    transfer("prefetch", stage_path or _cache_dl_path, current, total)
+async def _prefetch_progress_cb(current, total, target_qid=None, stage_path=None, slot=None):
+    if slot is not None and slot.closed:
+        return
+    transfer("prefetch", stage_path or _cache_dl_path, current, total,
+             **({"slot": slot} if slot is not None else {}))
     record_download_heartbeat(target_qid=target_qid, stage_path=stage_path)
 
 
@@ -509,10 +515,11 @@ async def download2(
     cascade_active_qid=None,
     cascade_est_out: int = 0,
 ):
-    global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token
+    global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot
     if getattr(_bot, "draining", False) or "maintenance" in _bot.paused:
         return
     run_token = uuid.uuid4().hex
+    dashboard_slot = TransferSlot()
     stage_path = _prefetch_stage_path(dl, target_qid, run_token)
     ready_target = PrefetchManager.ready_path(dl, target_qid) if (stage_as_ready and target_qid is not None) else dl
     try:
@@ -522,10 +529,11 @@ async def download2(
         return None
     try:
         async def _run_download(my_token: str, my_stage: str, my_ready: str):
-            global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token
+            global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot
             max_attempts = 2
             curr_attempt = 1
             should_cascade = False
+            completed = False
             stage_cleaned = False
             try:
                 res = None
@@ -548,7 +556,7 @@ async def download2(
                                         message=file,
                                         file_name=my_stage,
                                         progress=_prefetch_progress_cb,
-                                        progress_args=(target_qid, my_stage),
+                                        progress_args=(target_qid, my_stage, dashboard_slot),
                                     )
                                 else:
                                     ttt = time.time()
@@ -561,7 +569,7 @@ async def download2(
                                         message=message,
                                         file_name=my_stage,
                                         progress=progress_for_pyrogram,
-                                        progress_args=(pyro, media_mssg, e, ttt),
+                                        progress_args=(pyro, media_mssg, e, ttt, target_qid, my_stage, dashboard_slot),
                                     )
                             except asyncio.CancelledError:
                                 # Clean our isolated staging file BEFORE releasing _dl_semaphore
@@ -611,6 +619,7 @@ async def download2(
                     )
                     if _cache_run_token == my_token:
                         _bot.cached = True
+                    completed = True
                     return final_path
                 if _cache_run_token == my_token and not prefetch_manager.ready:
                     _bot.cached = False
@@ -629,6 +638,7 @@ async def download2(
                 await logger(exc)
                 return None
             finally:
+                finish_transfer("prefetch", dashboard_slot, keep_complete=completed)
                 if target_qid is not None:
                     tracked_task = prefetch_manager.in_flight.get(target_qid)
                     tracked_stage = prefetch_manager.stage_paths.get(target_qid)
@@ -649,6 +659,7 @@ async def download2(
                     _cache_dl_path = None
                     _cache_stage_path = None
                     _cache_run_token = None
+                    _cache_progress_slot = None
                 if (
                     should_cascade
                     and not getattr(_bot, "shutting_down", False)
@@ -668,6 +679,7 @@ async def download2(
         _cache_dl_path = dl
         _cache_stage_path = stage_path
         _cache_run_token = run_token
+        _cache_progress_slot = dashboard_slot
         _cache_task = track_background_task(
             _run_download(run_token, stage_path, ready_target),
             name=f"prefetch:{target_qid}",
@@ -684,6 +696,8 @@ async def download2(
             _cache_dl_path = None
             _cache_stage_path = None
             _cache_run_token = None
+            _cache_progress_slot = None
+        finish_transfer("prefetch", dashboard_slot)
         await file_io(s_remove, stage_path, f"{stage_path}.temp")
         await logger(exc)
         return None
@@ -962,10 +976,16 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
         _cache_spawning = False
 
 
-async def progress_for_pyrogram(current, total, bot, ud_type, message, start):
-    transfer("prefetch", _cache_dl_path, current, total, start=start)
+async def progress_for_pyrogram(current, total, bot, ud_type, message, start,
+                                target_qid=None, stage_path=None, slot=None):
+    if slot is not None and slot.closed:
+        return
+    if slot is None:
+        target_qid, stage_path = _cache_target_qid, _cache_stage_path
+    transfer("prefetch", stage_path or _cache_dl_path, current, total, start=start,
+             **({"slot": slot} if slot is not None else {}))
     global _last_progress_edit, _progress_editing
-    record_download_heartbeat(_cache_target_qid, _cache_stage_path)
+    record_download_heartbeat(target_qid, stage_path)
     if not message or tg_gate.is_flooded():
         return
     now = time.time()

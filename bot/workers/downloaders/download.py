@@ -41,7 +41,7 @@ from bot.utils.os_utils import (
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import html_escape, render_transfer_card, ui_button
-from bot.web.progress import TransferSlot, transfer
+from bot.web.progress import TransferSlot, finish_transfer, transfer
 
 from .dl_helpers import (
     get_files_from_torrent,
@@ -1078,6 +1078,8 @@ class Downloader:
         return download
 
     def register(self):
+        if self.dashboard_progress.closed:
+            self.dashboard_progress = TransferSlot()
         try:
             code(self, index=self.id)
             if self.lc:
@@ -1090,6 +1092,8 @@ class Downloader:
             log(_exc)
 
     def un_register(self, force=False):
+        finish_transfer("download", getattr(self, "dashboard_progress", None),
+                        keep_complete=not self.is_cancelled and not self.download_error)
         if (self.dl_info and conf.COMP_MODE) and not force:
             return
         try:

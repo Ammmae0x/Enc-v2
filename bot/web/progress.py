@@ -12,6 +12,21 @@ class TransferSlot:
 
     def __init__(self):
         self.sample = None
+        self.closed = False
+
+
+def finish_transfer(stage, slot, *, keep_complete=False):
+    """Clear only the terminal owner's sample, never that of a newer transfer."""
+    if slot is None or slot.closed:
+        return
+    sample = slot.sample
+    slot.closed = True
+    slot.sample = None
+    if (
+        sample is not None and _samples.get(stage) is sample
+        and not (keep_complete and sample[2]["progress"] == 100)
+    ):
+        _samples.pop(stage, None)
 
 
 def _byte_count(value):
@@ -25,7 +40,7 @@ def _byte_count(value):
 
 
 def transfer(stage, filename, current, total, *, start=None, speed=None, slot=None, category=None):
-    if not conf.WEB_DASHBOARD_ENABLED:
+    if not conf.WEB_DASHBOARD_ENABLED or (slot is not None and slot.closed):
         return
     current = _byte_count(current)
     total = _byte_count(total) or None

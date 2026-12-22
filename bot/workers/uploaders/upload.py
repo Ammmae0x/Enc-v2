@@ -626,6 +626,7 @@ class Uploader:
             return
         filename = file_info[1] if isinstance(file_info, (list, tuple)) and len(file_info) > 1 else None
         transfer("upload", filename, current, total, start=start, slot=slot,
+                 display_name=filename.removeprefix("File: ") if isinstance(filename, str) else None,
                  **({"category": "nsfw"} if self.content_category == "nsfw" else {}))
         if self.is_cancelled:
             app.stop_transmission()

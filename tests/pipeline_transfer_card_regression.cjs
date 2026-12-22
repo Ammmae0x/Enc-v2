@@ -79,3 +79,12 @@ const encoding = walk(vars.draw("encode", "02", "Encode", {
 assert.ok(encoding.some(e=>e.className==="stage-file" && e.text==="Current source & episode.mkv"));
 assert.ok(encoding.some(e=>e.text==="Fast"));
 assert.ok(encoding.some(e=>e.text==="libx265"));
+
+const namedDownload = walk(vars.draw("download", "01", "Download", {
+ transfer_kind:"foreground", display_name:"Source.mkv", progress:20,
+}));
+assert.ok(namedDownload.some(e=>e.className==="stage-file" && e.text==="Source.mkv"));
+const namedUpload = walk(vars.draw("upload", "03", "Upload", {
+ display_name:"Output.mkv", progress:20,
+}));
+assert.ok(namedUpload.some(e=>e.className==="stage-file" && e.text==="Output.mkv"));

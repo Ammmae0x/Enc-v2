@@ -734,7 +734,8 @@ class Downloader:
         slot = slot if slot is not None else self.dashboard_progress
         if slot.closed:
             return
-        transfer("download", self.file_name, current, total, start=start, slot=slot)
+        transfer("download", self.file_name, current, total, start=start, slot=slot,
+                 display_name=self.file_name)
         if self.is_cancelled:
             app.stop_transmission()
             return
@@ -855,7 +856,8 @@ class Downloader:
             total = download.total_length
             current = download.completed_length
             speed = download.download_speed
-            transfer("download", self.file_name, current, total, speed=speed, slot=self.dashboard_progress)
+            transfer("download", self.file_name, current, total, speed=speed, slot=self.dashboard_progress,
+                     display_name=self.file_name)
             now = time.time()
             diff = now - start
 
@@ -985,7 +987,8 @@ class Downloader:
             total = download.size
             current = download.completed
             speed = download.dlspeed
-            transfer("download", self.file_name, current, total, speed=speed, slot=self.dashboard_progress)
+            transfer("download", self.file_name, current, total, speed=speed, slot=self.dashboard_progress,
+                     display_name=self.file_name)
             remaining = total - current
             now = time.time()
             start = self.time or now

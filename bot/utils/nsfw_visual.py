@@ -27,7 +27,14 @@ _active_scan = None
 
 
 class ModelUnavailable(RuntimeError):
-    """The model itself could not be prepared, rather than a single media failure."""
+    """Model setup or an explicitly identified resource failure before a usable score."""
+
+    def __init__(self, reason, *, allocation_failure=False, stage="unknown", error_kind="unknown"):
+        super().__init__(reason)
+        self.reason = reason
+        self.allocation_failure = allocation_failure is True
+        self.stage = stage
+        self.error_kind = error_kind
 
 def scan_status():
     """Return a small, non-media preflight snapshot only while a worker is active."""
@@ -86,6 +93,21 @@ def _headroom(required):
         return False
 
 
+def _retry_headroom(required):
+    """An increased address-space cap requires verified cgroup headroom, even locally."""
+    try:
+        memory = read_container_memory(require_explicit_limit=True)
+        return (memory.get("source") in ("cgroup_v1", "cgroup_v2")
+                and int(memory.get("free_bytes") or 0) >= required * _MIB)
+    except Exception:
+        return False
+
+
+def _bounded_number(details, key):
+    value = details.get(key)
+    return value if type(value) in (int, float) and 0 <= value <= 4096 else None
+
+
 def _stop_group(proc):
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -104,7 +126,8 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
         async with asyncio.timeout(17):
             while not task.done():
                 await asyncio.wait({task}, timeout=0.25)
-                if not task.done() and not _headroom(128):
+                guard = _retry_headroom if cap == 512 else _headroom
+                if not task.done() and not guard(128):
                     LOG.info("Visual NSFW scan stopped: container memory headroom dropped")
                     return None
         stdout, _ = task.result()
@@ -116,10 +139,29 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
         except (ValueError, UnicodeError):
             payload = None
         if proc.returncode == 2:
-            reason = payload.get("failure") if isinstance(payload, dict) else None
+            details = payload if isinstance(payload, dict) else {}
+            reason = details.get("failure")
             reason = reason if reason in ("model_prepare", "runtime_setup") else "unknown"
-            LOG.warning("Visual NSFW %s model unavailable: reason=%s", mode, reason)
-            raise ModelUnavailable("Visual model could not be prepared")
+            stage = details.get("stage")
+            stage = stage if stage in ("setup", "model_prepare", "runtime_import",
+                                       "runtime_options", "runtime_session") else "unknown"
+            kind = details.get("error_kind")
+            kind = kind if kind in ("memory", "import", "os", "value", "type", "attribute",
+                                    "overflow", "runtime", "other") else "unknown"
+            allocation = reason == "runtime_setup" and details.get("allocation_failure") is True
+            fault = details.get("runtime_fault")
+            fault = fault if fault in ("allocation", "native_dependency", "import", "other") else "unknown"
+            errno = details.get("errno")
+            errno = errno if type(errno) is int and 0 <= errno <= 4096 else None
+            library = details.get("native_library")
+            library = library if library in ("libstdc++.so.6", "libgcc_s.so.1", "libgomp.so.1",
+                                              "libonnxruntime_providers_shared.so", "libc.so.6",
+                                              "libm.so.6") else None
+            LOG.warning("Visual NSFW %s model unavailable: reason=%s stage=%s error=%s "
+                        "fault=%s allocation=%s errno=%s vm_mib=%s peak_rss_mib=%s library=%s",
+                        mode, reason, stage, kind, fault, allocation, errno,
+                        _bounded_number(details, "vm_mib"), _bounded_number(details, "peak_rss_mib"), library)
+            raise ModelUnavailable(reason, allocation_failure=allocation, stage=stage, error_kind=kind)
         if proc.returncode != 0:
             reason = payload.get("failure") if isinstance(payload, dict) else None
             reason = reason if reason in ("inference", "worker") else "unknown"
@@ -130,8 +172,11 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
             stage = stage if stage in ("setup", "model_prepare", "frame_extract", "runtime_setup", "inference", "result") else "unknown"
             kind = kind if kind in ("memory", "import", "os", "value", "type", "attribute", "overflow", "runtime", "other") else "unknown"
             errno = errno if type(errno) is int and 0 <= errno <= 4096 else None
-            LOG.warning("Visual NSFW %s worker failed: exit=%s reason=%s stage=%s error=%s errno=%s",
-                        mode, proc.returncode, reason, stage, kind, errno)
+            allocation = reason == "inference" and details.get("allocation_failure") is True
+            LOG.warning("Visual NSFW %s worker failed: exit=%s reason=%s stage=%s error=%s errno=%s allocation=%s",
+                        mode, proc.returncode, reason, stage, kind, errno, allocation)
+            if allocation:
+                raise ModelUnavailable("inference", allocation_failure=True, stage=stage, error_kind=kind)
             return None
         if not isinstance(payload, dict) or not isinstance(payload.get("scores"), list):
             LOG.warning("Visual NSFW %s worker returned an invalid response", mode)
@@ -279,28 +324,54 @@ async def visual_score(src, profile, mode):
             started = time.monotonic()
             _active_scan = (mode, len(stamps))
 
-            async def attempt(attempt_mode, plan):
+            async def attempt(attempt_mode, plan, attempt_cap):
                 LOG.info("Visual NSFW %s scan started: planned=%d cap=%d MiB",
-                         attempt_mode, len(plan), cap)
+                         attempt_mode, len(plan), attempt_cap)
                 try:
-                    return await _run_worker(src, plan, cap, attempt_mode)
-                except ModelUnavailable:
+                    return await _run_worker(src, plan, attempt_cap, attempt_mode), None
+                except ModelUnavailable as exc:
+                    return None, exc
+                except (OSError, ValueError, RuntimeError):
+                    return None, None
+
+            def cooldown(attempt_mode, failure):
+                if failure is not None:
                     _failed_until[attempt_mode] = time.monotonic() + _FAILURE_BACKOFF
                     LOG.warning("Visual NSFW %s model unavailable; model retry cooldown", attempt_mode)
-                    return None
-                except (OSError, ValueError, RuntimeError):
-                    return None
+                elif time.monotonic() >= _failed_until.get(attempt_mode, 0.0):
+                    _failed_until[attempt_mode] = time.monotonic() + _TRANSIENT_BACKOFF
 
             try:
-                scores = await attempt(mode, stamps)
+                scores, failure = await attempt(mode, stamps, cap)
+                retried = False
+                remaining = 17 - (time.monotonic() - started)
+                # A 384 MiB address-space cap is not a 384 MiB RSS limit. Only
+                # explicit ONNX allocation failures can use the small
+                # 512 MiB step, and only with verified cgroup headroom. The
+                # first worker has already been reaped; at most two attempts
+                # share the original 17-second budget.
+                if (scores is None and failure is not None and failure.allocation_failure
+                        and failure.reason in ("runtime_setup", "inference") and cap == 384
+                        and remaining >= 8 and _retry_headroom(512 + 128)):
+                    retried = True
+                    LOG.info("Visual NSFW %s allocation failure; trying bounded 512 MiB worker", mode)
+                    try:
+                        async with asyncio.timeout(remaining):
+                            scores, retry_failure = await attempt(mode, stamps, 512)
+                            failure = retry_failure or failure
+                    except TimeoutError:
+                        scores = None
+
                 if scores is None:
-                    if time.monotonic() >= _failed_until.get(mode, 0.0):
-                        _failed_until[mode] = time.monotonic() + _TRANSIENT_BACKOFF
-                    # Both workers use the same memory cap and run sequentially.
-                    # Only retry within the original time limit, with enough time
-                    # left for a real balanced scan (not a second long timeout).
+                    cooldown(mode, failure)
+                    # If the runtime itself cannot import, Balanced uses the
+                    # same runtime and cannot recover. Other failures can
+                    # still fall back to the smaller model, within the cap.
+                    shared_import_failure = (failure is not None and failure.reason == "runtime_setup"
+                                             and failure.stage == "runtime_import"
+                                             and not failure.allocation_failure)
                     remaining = 17 - (time.monotonic() - started)
-                    if (mode == "thorough" and remaining >= 8
+                    if (not retried and not shared_import_failure and mode == "thorough" and remaining >= 8
                             and time.monotonic() >= _failed_until.get("balanced", 0.0)
                             and _headroom(cap + 128)):
                         fallback, fallback_cap = _plan(profile, "balanced")
@@ -309,11 +380,11 @@ async def visual_score(src, profile, mode):
                             _active_scan = ("balanced", len(fallback))
                             try:
                                 async with asyncio.timeout(remaining):
-                                    scores = await attempt("balanced", fallback)
+                                    scores, fallback_failure = await attempt("balanced", fallback, cap)
                             except TimeoutError:
-                                scores = None
-                            if scores is None and time.monotonic() >= _failed_until.get("balanced", 0.0):
-                                _failed_until["balanced"] = time.monotonic() + _TRANSIENT_BACKOFF
+                                scores, fallback_failure = None, None
+                            if scores is None:
+                                cooldown("balanced", fallback_failure)
             finally:
                 _active_scan = None
             if scores is None:

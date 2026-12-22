@@ -91,3 +91,23 @@ def test_live_preview_binds_request_and_resets_on_new_attempt():
         [node, str(root / "tests/live_preview_generation_regression.cjs"), str(root / "bot/web/app.js")],
         check=True, timeout=15,
     )
+
+
+def test_live_preview_preserves_complete_portrait_frame():
+    root = Path(__file__).resolve().parents[1]
+    css = (root / "bot/web/app.css").read_text()
+    # Intrinsic grid track sizing must not grow the image beyond the clipped
+    # viewport. Absolute containment makes the displayed box definite.
+    image_rule = css.split(".live-frame-xl{", 1)[1].split("}", 1)[0]
+    assert "position:absolute" in image_rule
+    assert "inset:0" in image_rule
+    assert "object-fit:contain" in image_rule
+    stage_rule = css.split(".live-stage{", 1)[1].split("}", 1)[0]
+    assert "max-height:" in stage_rule
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js required for dashboard renderer tests")
+    subprocess.run(
+        [node, str(root / "tests/live_preview_orientation_regression.cjs"),
+         str(root / "bot/web/app.js")], check=True, timeout=15,
+    )

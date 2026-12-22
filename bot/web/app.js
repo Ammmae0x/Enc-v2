@@ -812,6 +812,7 @@
   if (LIVE.els) {
    LIVE.els.img.hidden = true;
    LIVE.els.img.removeAttribute("src");
+   LIVE.els.stage.style.aspectRatio = "";
    LIVE.els.placeholder.textContent = placeholderText;
    LIVE.els.placeholder.hidden = false;
    updateLiveFrameMeta();
@@ -912,6 +913,10 @@
    const prevUrl = LIVE.objectUrl;
    LIVE.objectUrl = nextUrl;
    nextUrl = null;
+   // Let the fully decoded frame set its display shape. CSS caps the stage
+   // height and contains the image, so tall phone captures remain whole.
+   const width = loader.naturalWidth, height = loader.naturalHeight;
+   LIVE.els.stage.style.aspectRatio = width > 0 && height > 0 ? `${width} / ${height}` : "";
    LIVE.els.img.src = LIVE.objectUrl;
    LIVE.els.img.hidden = false;
    LIVE.els.placeholder.hidden = true;
@@ -1066,7 +1071,7 @@
   LIVE.els = {
    root, layout, idleCard, idleBadge, idleTitle, idleText, idleCompareBtn,
    refreshBtn, intervalSel, compareBtn, toggleBtn,
-   frameBadge, img, placeholder, framePos, frameUpdated,
+   frameBadge, stage, img, placeholder, framePos, frameUpdated,
    stateBadge, presetName, codecBadge, categoryBadge, pctVal, videoTs, pbar, pbarFill,
    fps: mFps.val, speed: mSpeed.val, bitrate: mBitrate.val, eta: mEta.val,
    elapsedVal, sizeRow, sizeVal,

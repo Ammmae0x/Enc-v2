@@ -117,12 +117,19 @@ async def metrics(
 
         params = _resolve_hdr_zscale_input_params(source_profile)
         src_pre += f"zscale=t=linear:npl=100{params},format=gbrpf32le,zscale=p=bt709,tonemap=tonemap={algo}:desat=0,zscale=t=bt709:m=bt709:r=tv,"
+    length = min(5, d)
+    normalize = "setpts=PTS-STARTPTS,fps=12,scale=480:270:flags=bilinear,setsar=1,format=yuv420p,split"
+    graph = f"[0:V:0]{src_pre}{normalize}[a][b];[1:V:0]{normalize}[c][d];[a][c]ssim=shortest=1[s];[b][d]psnr=shortest=1[p]"
+    measured = {}
     async with asyncio.timeout(60):
         for f in windows:
-            length = min(5, d)
             t = min(d - length, d * f)
-            normalize = "setpts=PTS-STARTPTS,fps=12,scale=480:270:flags=bilinear,setsar=1,format=yuv420p,split"
-            graph = f"[0:V:0]{src_pre}{normalize}[a][b];[1:V:0]{normalize}[c][d];[a][c]ssim=shortest=1[s];[b][d]psnr=shortest=1[p]"
+            if t in measured:
+                # Several nominal windows can clamp to the exact same span,
+                # especially for phone clips <= 5s. Keep the original
+                # weighting while reusing its already-measured quality.
+                scores.append(measured[t])
+                continue
             log = await run(
                 "-ss",
                 t + source_start,
@@ -153,7 +160,8 @@ async def metrics(
             s, p = parse_ssim_stderr(log), parse_psnr_stderr(log)
             if s is None or p is None:
                 raise ValueError("No aligned quality samples")
-            scores.append((s, p))
+            measured[t] = (s, p)
+            scores.append(measured[t])
     psnr = mean(p for _, p in scores)
     return {
         "ssim": round(mean(s for s, _ in scores), 6),

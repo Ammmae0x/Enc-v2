@@ -164,6 +164,7 @@ class Uploader:
     ):
         if self.dashboard_progress.closed:
             self.dashboard_progress = TransferSlot()
+        dashboard_slot = self.dashboard_progress
         try:
             self.upload_error = None
             self.upload_retryable = True
@@ -246,6 +247,7 @@ class Uploader:
                                         reply,
                                         u_start,
                                         fm,
+                                        dashboard_slot,
                                     ),
                                     **parse_kw,
                                 )
@@ -263,6 +265,7 @@ class Uploader:
                                         reply,
                                         u_start,
                                         fm,
+                                        dashboard_slot,
                                     ),
                                     **reply_kw,
                                     **parse_kw,
@@ -295,6 +298,7 @@ class Uploader:
                                             reply,
                                             u_start,
                                             fm,
+                                            dashboard_slot,
                                         ),
                                         **parse_kw,
                                     )
@@ -360,7 +364,7 @@ class Uploader:
             await logger(exc)
             return None
         finally:
-            finish_transfer("upload", self.dashboard_progress,
+            finish_transfer("upload", dashboard_slot,
                             keep_complete=not self.is_cancelled and not self.upload_error)
             decode(self.id, pop=True)
 
@@ -381,6 +385,7 @@ class Uploader:
     ):
         if self.dashboard_progress.closed:
             self.dashboard_progress = TransferSlot()
+        dashboard_slot = self.dashboard_progress
         eff_part_label = part_label or self.part_label
         caption = clamp_telegram_caption(caption, 1024, parse_mode=parse_mode)
         parse_kw = (
@@ -463,6 +468,7 @@ class Uploader:
                                     reply,
                                     u_start,
                                     fm,
+                                    dashboard_slot,
                                 ),
                                 **parse_kw,
                             )
@@ -487,6 +493,7 @@ class Uploader:
                                     reply,
                                     u_start,
                                     fm,
+                                    dashboard_slot,
                                 ),
                                 **reply_kw,
                                 **parse_kw,
@@ -526,6 +533,7 @@ class Uploader:
                                         reply,
                                         u_start,
                                         fm,
+                                        dashboard_slot,
                                     ),
                                     **parse_kw,
                                 )
@@ -589,7 +597,7 @@ class Uploader:
                     return None
             return None
         finally:
-            finish_transfer("upload", self.dashboard_progress,
+            finish_transfer("upload", dashboard_slot,
                             keep_complete=not self.is_cancelled and not self.upload_error)
             release_temp()
             if (
@@ -605,10 +613,19 @@ class Uploader:
             decode(self.id, pop=True)
 
     async def progress_for_pyrogram(
-        self, current, total, app, ud_type, message, start, file_info
+        self, current, total, app, ud_type, message, start, file_info, slot=None
     ):
+        if slot is None:
+            slot = self.dashboard_progress
+            # Direct callers retain the cancellation contract even after the
+            # slot is closed; actual transfer callbacks carry their own slot.
+            if slot.closed and self.is_cancelled:
+                app.stop_transmission()
+                return
+        if slot.closed:
+            return
         filename = file_info[1] if isinstance(file_info, (list, tuple)) and len(file_info) > 1 else None
-        transfer("upload", filename, current, total, start=start, slot=self.dashboard_progress,
+        transfer("upload", filename, current, total, start=start, slot=slot,
                  **({"category": "nsfw"} if self.content_category == "nsfw" else {}))
         if self.is_cancelled:
             app.stop_transmission()

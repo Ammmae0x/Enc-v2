@@ -52,6 +52,43 @@ def _split_state_key(
     return (abs_p, str(chat_id), fp_tok)
 
 
+def _remaining_split_parts_exist(parts, completed_parts) -> bool:
+    """A cached split is reusable when every not-yet-uploaded part exists."""
+    return bool(parts) and all(
+        os.path.isfile(path)
+        for idx, path in enumerate(parts, start=1)
+        if idx not in completed_parts
+    )
+
+
+def has_reusable_split_parts(filepath: str, chat_id: Any, *, expected_size: int) -> bool:
+    """Check the exact managed split receipt without changing upload state.
+
+    Used by disk admission to avoid charging again for parts already on
+    disk. Unknown, changed or concurrently removed state remains conservative.
+    """
+    if not filepath:
+        return False
+    try:
+        if not os.path.isfile(filepath):
+            return False
+        st = os.stat(filepath)
+        if st.st_size != expected_size:
+            return False
+        fingerprint = (st.st_size, st.st_mtime_ns)
+        key = _split_state_key("", filepath, chat_id, file_fp=fingerprint)
+        state = dict(_SPLIT_UPLOAD_STATES.get(key) or {})
+        if state.get("fingerprint") != fingerprint:
+            return False
+        parts = state.get("parts")
+        completed = state.get("completed_parts") or {}
+        if not isinstance(parts, (list, tuple)) or not isinstance(completed, Mapping):
+            return False
+        return _remaining_split_parts_exist(tuple(parts), frozenset(completed))
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return False
+
+
 async def cleanup_split_upload_state(
     _id: str | None = None,
     filepath: str | None = None,
@@ -432,14 +469,9 @@ async def _upload_telegram(
                 state.pop("split_dir", None)
                 state.pop("parts", None)
 
-            def have_remaining_parts():
-                return all(
-                    os.path.isfile(p)
-                    for idx, p in enumerate(existing_parts, start=1)
-                    if idx not in completed_parts
-                )
-
-            remaining_parts_exist = bool(existing_parts) and await file_io(have_remaining_parts)
+            remaining_parts_exist = await file_io(
+                _remaining_split_parts_exist, existing_parts, completed_parts
+            )
             if remaining_parts_exist and state is not None:
                 split_dir = existing_dir
                 parts = list(existing_parts)

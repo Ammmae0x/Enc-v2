@@ -421,18 +421,21 @@ class UploadPipelineManager:
     def estimated_split_scratch_bytes(self) -> int:
         """Estimate additional space for the largest pending Telegram split."""
         from bot.utils.sample_utils import TG_BOT_SPLIT_THRESHOLD_BYTES
+        from bot.workers.uploaders.coordinator import has_reusable_split_parts
 
         if not getattr(_bot, "auto_split_2gb", conf.AUTO_SPLIT_2GB):
             return 0
         contexts = list(self._queued_ctxs)
-        if self._active_ctx is not None:
-            contexts.append(self._active_ctx)
+        active_ctx = self._active_ctx
+        if active_ctx is not None:
+            contexts.append(active_ctx)
         return max(
             (
                 ctx.out_size for ctx in contexts
                 if "telegram" in ctx.upload_targets
                 and "telegram" not in ctx.ckpt_uploaded_targets
                 and ctx.out_size > TG_BOT_SPLIT_THRESHOLD_BYTES
+                and not has_reusable_split_parts(ctx.out, ctx.target_chat_id, expected_size=ctx.out_size)
             ),
             default=0,
         )

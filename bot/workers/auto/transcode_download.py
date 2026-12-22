@@ -310,11 +310,14 @@ async def acquire(ctx: tc.TranscodeJob):
 
     async def disk_plan():
         active = upload_pipeline.is_active
+        scratch_bytes = (
+            await tc.asyncio.to_thread(upload_pipeline.estimated_split_scratch_bytes)
+            if active else 0
+        )
         return await tc.asyncio.to_thread(
             _disk_guard_plan, min_free_gb, incoming_bytes,
             needs_download=needs_download, needs_output=not checkpoint_has_output,
-            overlap_active=active,
-            scratch_bytes=upload_pipeline.estimated_split_scratch_bytes() if active else 0,
+            overlap_active=active, scratch_bytes=scratch_bytes,
         )
 
     # Pre-download disk-space guard (keeps job safely queued & pauses bot cleanly).

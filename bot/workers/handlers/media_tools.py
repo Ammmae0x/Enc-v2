@@ -55,6 +55,7 @@ from bot.utils.os_utils import (
     safe_join_under,
     safe_resolve_under,
     sanitize_filename,
+    separate_media_volumes,
 )
 from bot.utils.sample_utils import (
     _tokenize_cli,
@@ -548,12 +549,14 @@ def _build_disk_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
         pf_dl = int(pf_st.get("in_flight_count", 0))
     except Exception:
         pass
+    volumes = separate_media_volumes()
+    guard_label = "Workspace Guard" if volumes else "Guard"
     lines = [
         "<b>💾 Workspace Disk Monitor</b>",
         f"<blockquote><code>{bar}</code> <b>{used_pct:.1f}% used</b></blockquote>",
         f"• <b>Used:</b> <code>{hbs(used_b) or '0 B'}</code> / <code>{hbs(total_b) or '0 B'}</code>",
         f"• <b>Free:</b> <code>{hbs(free_b) or '0 B'}</code> (<code>{free_gb:.2f} GB</code>)",
-        f"• <b>Guard:</b> {guard_badge}",
+        f"• <b>{guard_label}:</b> {guard_badge}",
         f"• <b>Pipeline:</b> {active_flag}",
         "",
         "<b>📁 Workspace Folders:</b>",
@@ -563,6 +566,13 @@ def _build_disk_view(note: str | None = None) -> tuple[str, list[list[Any]]]:
         f"• <code>temp/</code>: <code>{hbs(folders.get('temp', 0)) or '0 B'}</code>",
         f"• <code>thumbs/</code>: <code>{hbs(folders.get('thumbs', 0)) or '0 B'}</code>",
     ]
+    if volumes:
+        lines.extend(["", "<b>Separate storage volumes:</b>"])
+        for volume in volumes:
+            lines.append(
+                f"• <b>{volume['name']}:</b> <code>{volume['free_bytes'] / (1024 ** 3):.2f} GiB free</code>"
+                f" / <code>{volume['limit_bytes'] / (1024 ** 3):.2f} GiB total</code> ({volume['pct']:.1f}% used)"
+            )
     if note:
         lines.extend(["", f"<i>{note}</i>"])
 

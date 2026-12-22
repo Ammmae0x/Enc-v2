@@ -184,6 +184,8 @@ def iter_encode_window_segments(
     tz_obj: tzinfo,
     start_hm: tuple[int, int],
     end_hm: tuple[int, int],
+    *,
+    segment_limit: int = 366,
 ) -> Iterator[tuple[datetime, datetime, bool]]:
     """Yield UTC segments whose local clock remains inside or outside the window."""
     start_min = start_hm[0] * 60 + start_hm[1]
@@ -194,7 +196,7 @@ def iter_encode_window_segments(
     # Include both folds for repeated wall times and split at any offset jump
     # before the next edge (the jump itself may open or close the window).
     cursor = start.astimezone(UTC)
-    for _ in range(366):
+    for _ in range(segment_limit):
         local = cursor.astimezone(tz_obj)
         candidates = []
         for day in (local, local + timedelta(days=1)):
@@ -232,8 +234,8 @@ def project_finish_datetime_with_window(
     *,
     now: datetime,
     window_cfg: dict[str, Any] | None = None,
-) -> datetime:
-    """Project a dated local ETA using the same recurring run-window boundaries."""
+) -> datetime | None:
+    """Project a local ETA, or return None beyond the bounded window forecast."""
     tz_obj = now.tzinfo or get_display_tz()
     cur = now if now.tzinfo is not None else now.replace(tzinfo=tz_obj)
     remaining = max(0.0, float(eta_s or 0.0))
@@ -245,17 +247,17 @@ def project_finish_datetime_with_window(
     if start_hm is None or end_hm is None or start_hm == end_hm:
         return (cur.astimezone(UTC) + timedelta(seconds=remaining)).astimezone(tz_obj)
 
-    cursor = cur.astimezone(UTC)
-    for opened, closed, is_open in iter_encode_window_segments(cur, tz_obj, start_hm, end_hm):
-        cursor = opened
+    # Keep projections bounded, but never consume the unprojected remainder
+    # as continuous work after exhausting the recurring window segments.
+    for opened, closed, is_open in iter_encode_window_segments(
+        cur, tz_obj, start_hm, end_hm, segment_limit=1500
+    ):
         if is_open:
             avail_s = (closed - opened).total_seconds()
             if remaining <= avail_s:
-                break
+                return (opened + timedelta(seconds=remaining)).astimezone(tz_obj)
             remaining -= avail_s
-        cursor = closed
-
-    return (cursor + timedelta(seconds=remaining)).astimezone(tz_obj)
+    return None
 
 
 def project_finish_clock_with_window(
@@ -283,6 +285,8 @@ def project_finish_clock_with_window(
         cur = now.astimezone(tz_obj)
 
     sim = project_finish_datetime_with_window(eta_s, now=cur, window_cfg=window_cfg)
+    if sim is None:
+        return "N/A"
     start_date = cur.date()
     days = (sim.date() - start_date).days
     clock = sim.strftime("%I:%M %p").lstrip("0")

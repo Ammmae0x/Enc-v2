@@ -246,9 +246,10 @@ def forecast(rows, records, state=None, detail=False):
         now=datetime.now(tz),
         window_cfg=getattr(state, "encode_window", None),
     )
+    eta_text = f"{eta:%Y-%m-%d %H:%M %Z}" if eta is not None else "N/A"
     text = (
         f"Estimated queue plan · {len(rows)} jobs\nDownload {total / 1e9:.2f} GB · Output {out / 1e9:.2f} GB\n"
-        f"Saved {(total - out) / 1e9:.2f} GB · ETA {eta:%Y-%m-%d %H:%M %Z}\n"
+        f"Saved {(total - out) / 1e9:.2f} GB · ETA {eta_text}\n"
         f"Incomplete metadata: {fallback} · {'historical estimates' if uses_history else 'fallback estimates'}"
     )
 

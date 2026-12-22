@@ -472,9 +472,15 @@ async def test_autorules_endpoints(client):
         await client.post(
             "/api/autorules/delete",
             headers=AUTH,
-            json={"index": 1, "confirm": True},
+            json={"index": 1, "revision": listing["revision"], "confirm": True},
         )
     ).status == 200
+    assert (
+        await client.post(
+            "/api/autorules/delete", headers=AUTH,
+            json={"index": 1, "revision": listing["revision"], "confirm": True},
+        )
+    ).status == 409
     after = await (await client.get("/api/autorules", headers=AUTH)).json()
     assert after["total"] == 1 and "anime" in after["items"][0]["summary"]
 

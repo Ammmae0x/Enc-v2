@@ -1180,6 +1180,15 @@
  function renderLive(ov) {
   updateLive(ov);
  }
+ function queuePresetOptions(presets, selected, defaultLabel = "Default") {
+  const requested = String(selected || "");
+  const available = presets.map(p => String(p));
+  const match = requested && available.find(p => p.toLowerCase() === requested.toLowerCase());
+  const options = [["", defaultLabel], ...available.map(p => [p, p])];
+  const unavailable = Boolean(requested && !match);
+  if (unavailable) options.push([requested, `Unavailable preset · ${requested}`]);
+  return { options, value: match || requested, unavailable };
+ }
  function choices(options, value) {
   const select = el("select");
   for (const [key, label] of options) select.add(new Option(label, key));
@@ -1188,7 +1197,8 @@
  }
  async function configureJob(it, d) {
   const dialog = studio("Configure · " + it.name), grid = el("div", "studio-grid");
-  const preset = choices([["","Default"], ...d.presets.map(p => [p,p])], it.preset);
+  const presetState = queuePresetOptions(d.presets || [], it.preset);
+  const preset = choices(presetState.options, presetState.value);
   const spoiler = choices([["","Default"],["true","On"],["false","Off"]], it.spoiler);
   const rename = el("input"), target = el("input"), ladder = el("input");
   rename.value = it.rename || ""; target.value = it.target_size || it.target_size_label || "";
@@ -1197,7 +1207,9 @@
   grid.append(field("Preset",preset),field("Rename",rename),field("Target size",target),field("Ladder",ladder),field("Spoiler",spoiler));
   const tracks = el("section","card","Inspecting tracks…"), maps = {};
   dialog.append(grid,tracks,btn("Save changes", async () => {
-   const body = {id:it.id, preset:preset.value, rename:rename.value, ladder:ladder.value, spoiler:spoiler.value === "" ? null : spoiler.value === "true", ...maps};
+   const body = {id:it.id, rename:rename.value, ladder:ladder.value, spoiler:spoiler.value === "" ? null : spoiler.value === "true", ...maps};
+   // Keep an unavailable or legacy override intact unless the user explicitly changes it.
+   if (preset.value !== presetState.value) body.preset = preset.value;
    if (target.value !== (it.target_size || it.target_size_label || "")) body.target_size = target.value;
    // A queue can advance while this dialog is open. Retry against its current
    // revision only if the same pending job still has the settings we inspected.
@@ -1682,9 +1694,9 @@
    const uIn = el("input"); uIn.type = "url"; uIn.dataset.role = "q-url"; uIn.placeholder = "https://cdn.example.com/media/episode01.mkv"; uIn.value = S.qDraft.url;
    const rIn = el("input"); rIn.type = "text"; rIn.dataset.role = "q-rename"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)"; rIn.value = S.qDraft.rename;
    const pSel = el("select"); pSel.dataset.role = "q-preset"; pSel.setAttribute("aria-label", "Preset override");
-   pSel.add(new Option("Default active preset", ""));
-   for (const p of presets) pSel.add(new Option(p, p));
-   pSel.value = S.qDraft.preset;
+   const presetState = queuePresetOptions(presets, S.qDraft.preset, "Default active preset");
+   for (const [value, label] of presetState.options) pSel.add(new Option(label, value));
+   pSel.value = presetState.value;
    rIn.addEventListener("input", () => { S.qDraft.rename = rIn.value; });
    pSel.addEventListener("change", () => { S.qDraft.preset = pSel.value; });
    const f1 = el("div", "field"); f1.append(el("label", "", "Direct Media URL (http/https)"), uIn);
@@ -1764,7 +1776,11 @@
      if (ladder.value.trim()) payload.ladder = ladder.value.trim();
      if (target.value.trim()) payload.target_size = target.value.trim();
      if (extractor.value) { payload.yt = true; payload.quality = Number(extractor.value); }
-     if (pSel.value) payload.preset = pSel.value;
+     if (pSel.value) {
+      const selection = queuePresetOptions((latestQueueData || d).presets || [], pSel.value);
+      if (selection.unavailable) { toast("Selected preset is unavailable. Choose another preset or Default.", "err"); return; }
+      payload.preset = selection.value;
+     }
      if (rIn.value.trim()) payload.rename = rIn.value.trim();
      S.qAddBusy = true;
      try {
@@ -1820,6 +1836,7 @@
    const q = S.qSearch.trim().toLowerCase();
    const list = items.map((it, idx) => ({ it, idx })).filter(({ it }) =>
     !q || `${it.name} ${it.preset || ""} ${it.category || ""}`.toLowerCase().includes(q));
+   count.textContent = q ? `${list.length} of ${items.length} jobs` : `${items.length} total`;
    const oldTable = host.querySelector(".queue-table");
    if (!list.length) {
     const message = items.length ? "No jobs match your filter." : "Queue is empty.";
@@ -1858,9 +1875,9 @@
     if (it.active) pre.append(el("span", "pill", it.preset || "Default"));
     else {
      const sel = el("select"); sel.setAttribute("aria-label", `Preset for ${it.name}`);
-     sel.add(new Option("Default", ""));
-     for (const p of presets) sel.add(new Option(p, p));
-     sel.value = it.preset || "";
+     const presetState = queuePresetOptions(presets, it.preset);
+     for (const [value, label] of presetState.options) sel.add(new Option(label, value));
+     sel.value = presetState.value;
      sel.addEventListener("change", () => mutate("/api/queue/preset", { id: it.id, preset: sel.value, revision: rowState.revision }, sel.value ? `Preset: ${sel.value}` : "Preset cleared").catch((e) => { toast(e.message, "err"); refresh(); }));
      pre.append(sel);
     }

@@ -83,6 +83,7 @@ const vars = {
 const code = fs.readFileSync(process.argv[2], "utf8");
 const start = code.includes(" function queueViewport(") ? code.indexOf(" function queueViewport(") : code.indexOf(" function renderQueue(");
 vm.createContext(vars);
+if(code.includes(" function queuePresetOptions(")) vm.runInContext(code.slice(code.indexOf(" function queuePresetOptions("),code.indexOf(" function choices(")),vars);
 vm.runInContext(code.slice(code.indexOf(' let selectedJob ='), code.indexOf(" async function sessions(")) +
  code.slice(start, code.indexOf(" function renderPresets(")) + "\nthis.draw = renderQueue;", vars);
 
@@ -163,7 +164,10 @@ const search = $("view-root").querySelector('[data-role="q-search"]');
 search.value = "New arrival";
 search.events.input();
 assert.equal(rows().length,1);
+assert.ok(walk($("view-root")).some(n=>n.textContent==="1 of 41 jobs"),"show matching and total queue jobs");
 assert.equal(rows()[0].dataset.queueJob,"inserted","stable search must filter the latest response");
+assert.equal(vars.queuePresetOptions(["HEVC"],"hevc").value,"HEVC");
+assert.equal(vars.queuePresetOptions(["HEVC"],"hevc").unavailable,false);
 assert.equal(table().scrollLeft,122,"filtering must not reset horizontal scroll");
 vars.S.qSearch = "";
 vars.S.qLayout = "auto";
@@ -314,5 +318,20 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  const count=createdRows;
  for(let i=1;i<=5;i++) vars.draw({...data,items:large,revision:"large"+i});
  assert.equal(createdRows,count,"revision-only updates must not allocate another 925 rows");
+ const missingPreset={id:"old",name:"Old job",preset:"gone"};
+ vars.draw({items:[missingPreset],presets:["HEVC"],revision:"missing-preset"});
+ const rowPreset=walk(rows()[0]).find(n=>n.tag==="select");
+ assert.ok(rowPreset.children.some(o=>o.value==="gone"&&/unavailable/i.test(o.textContent)));
+ assert.equal(rowPreset.value,"gone");
+ vars.S.qAddOpen=true;
+ vars.S.qDraft={url:"https://example.invalid/next.mkv",rename:"",preset:"gone"};
+ vars.draw({items:[missingPreset],presets:["HEVC"],revision:"draft-missing"});
+ assert.ok(presetField().children.some(o=>o.value==="gone"&&/unavailable/i.test(o.textContent)));
+ assert.equal(presetField().value,"gone");
+ const oldRequests=requests.length;
+ await findButton("Enqueue URL").click();
+ assert.equal(requests.length,oldRequests,"deleted preset cannot silently become default on enqueue");
+ assert.match(notice,/unavailable/i);
+ assert.equal(vars.S.qDraft.preset,"gone");
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

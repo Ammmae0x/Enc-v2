@@ -109,6 +109,12 @@ assert.ok(waitingActive.some(e=>e.text==="Active"),"unknown active progress must
 assert.ok(waitingActive.some(e=>e.className==="stage-file"&&e.text==="Current.mkv"));
 assert.ok(waitingActive.some(e=>e.tag==="progress"&&e.value===undefined&&e.attributes["aria-label"]==="download progress unknown"));
 assert.ok(!waitingActive.some(e=>e.tag==="svg"&&e.value===null));
+const waitingKnown = walk(vars.activeCard({stage:"download",progress_pct:null,display_name:"Current.mkv",total_bytes:1250000000,elapsed_seconds:2}));
+assert.ok(waitingKnown.some(e=>e.text==="Total 1.25 GB"));
+assert.ok(!waitingKnown.some(e=>/0 B of/.test(e.text||"")));
+const activeKnown = walk(vars.activeCard({stage:"download",progress_pct:20,current_bytes:250000000,total_bytes:1250000000,elapsed_seconds:2}));
+assert.ok(activeKnown.some(e=>e.text==="250.0 MB of 1.25 GB"));
+
 
 const unavailableScan = walk(vars.draw("encode", "02", "Encode", {progress:25,nsfw_scan:{status:"unavailable",reason:"runtime"}}));
 assert.ok(unavailableScan.some(e=>e.text==="NSFW scan unavailable · model runtime"));

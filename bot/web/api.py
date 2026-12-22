@@ -201,8 +201,15 @@ def overview():
         if current is None or current.stage == "download"
         else None
     )
+    download_total = None
+    if downloading and download_slot is not None and not getattr(download_slot, "closed", False):
+        expected_bytes = getattr(download_slot, "expected_bytes", None)
+        if type(expected_bytes) is int and expected_bytes > 0:
+            download_total = expected_bytes
     if downloading and foreground_download is not None and download_name and not foreground_download.get("display_name"):
         foreground_download = dict(foreground_download, display_name=download_name)
+    if foreground_download is not None and foreground_download.get("total_bytes") is None and download_total is not None:
+        foreground_download = dict(foreground_download, total_bytes=download_total)
     prefetch_download = _prefetch_dashboard_sample() if foreground_download is None else None
     # A two-second completed standalone sample is useful only when it is not
     # masking a genuinely active prefetch. Keep an active job's own slot first.
@@ -221,6 +228,8 @@ def overview():
         displayed_download = {"transfer_kind": "foreground", "progress": None}
         if download_name:
             displayed_download["display_name"] = download_name
+        if download_total is not None:
+            displayed_download["total_bytes"] = download_total
     stages = {
         "download": displayed_download,
         "encode": None,
@@ -302,7 +311,9 @@ def overview():
     if not active and isinstance(decisions, dict) and decisions.get("category") == "nsfw":
         active_category = "nsfw"
     if not active and downloading:
-        transfer = foreground_download or {}
+        transfer = dict(foreground_download or {})
+        if transfer.get("total_bytes") is None and download_total is not None:
+            transfer["total_bytes"] = download_total
         active = dict(transfer, stage="download",
                       progress_pct=transfer.get("progress"), eta_seconds=transfer.get("eta"),
                       elapsed_seconds=int(time.time() - (current.job.sdt or time.time())),

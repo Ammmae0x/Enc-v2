@@ -1451,6 +1451,20 @@
   card.append(head);
   const jobName = job.name || job.display_name;
   if (jobName) card.append(el("div", "stage-file", jobName));
+  if (job.stage === "download") {
+   const current = job.current_bytes, total = job.total_bytes;
+   const knownTotal = Number.isFinite(total) && total > 0;
+   if (Number.isFinite(current) && current >= 0) {
+    const sizes = el("div", "stage-transfer num");
+    sizes.append(el("strong", "", knownTotal ? `${fmtBytes(current)} of ${fmtBytes(total)}` : `${fmtBytes(current)} downloaded`));
+    if (!knownTotal) sizes.append(el("span", "stage-idle", "Total size unknown"));
+    card.append(sizes);
+   } else if (knownTotal) {
+    const sizes = el("div", "stage-transfer num");
+    sizes.append(el("strong", "", `Total ${fmtBytes(total)}`));
+    card.append(sizes);
+   }
+  }
   if (knownProgress || job.is_paused) {
    card.append(svgBar(job.progress_pct, !job.is_paused));
   } else {

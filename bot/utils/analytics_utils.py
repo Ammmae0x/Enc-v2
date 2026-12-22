@@ -86,6 +86,11 @@ def _rank(rows, key="preset"):
     )
 
 
+def rank_presets(records):
+    """Rank supplied history without computing unrelated analytics."""
+    return _rank(r for r in records if isinstance(r, dict))
+
+
 def _records():
     rows = list((_bot.encode_history or {}).get("records") or [])
     failures = [(item, "failed") for item in (_bot.failed_jobs or [])]

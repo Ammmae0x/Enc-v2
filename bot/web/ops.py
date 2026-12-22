@@ -117,6 +117,32 @@ def _history_display_value(rec: dict[str, Any], key: str) -> Any:
             return recorded
         derived = _saved_pct(rec)
         return round(derived, 2) if derived is not None else None
+    if key in ("input_bytes", "output_bytes"):
+        finite = _finite_float(val)
+        if finite is None or finite < 0:
+            return None
+        try:
+            return int(val)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if key in ("ssim", "psnr", "crf", "media_seconds", "encode_seconds"):
+        num = _finite_float(val)
+        if key in ("media_seconds", "encode_seconds") and num is not None and num < 0:
+            return None
+        return num
+    if key == "timestamp":
+        num = _finite_float(val)
+        if num is not None:
+            return num if num > 0 else None
+        # Some legacy exports stored ISO timestamps rather than epoch seconds.
+        # Retain those instead of trading false epoch dates for missing dates.
+        if isinstance(val, str):
+            try:
+                datetime.fromisoformat(val.strip())
+            except ValueError:
+                return None
+            return val.strip()
+        return None
     return None if isinstance(val, float) and not math.isfinite(val) else val
 
 

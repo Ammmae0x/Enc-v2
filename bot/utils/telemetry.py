@@ -132,7 +132,7 @@ def read_container_memory(
             if require_explicit_limit and not finite_limit:
                 continue
             limit_b = max(1, min(parsed_lim, host_total) if finite_limit else host_total)
-            free_b = max(0, limit_b - used_b)
+            free_b = min(max(0, limit_b - used_b), host_avail)
             if require_explicit_limit:
                 free_b = min(max(0, limit_b - raw_used_b), host_avail)
             pct = min(100.0, max(0.0, (used_b / limit_b) * 100.0))
@@ -142,6 +142,7 @@ def read_container_memory(
                 "free_bytes": free_b,
                 "pct": round(pct, 1),
                 "source": "cgroup_v2",
+                "explicit_limit": finite_limit,
             }
             if finite_limit:
                 finite_v2.append(row)
@@ -177,7 +178,7 @@ def read_container_memory(
                 raise ValueError("No explicit cgroup v1 memory limit")
             limit_b = parsed_lim if finite_limit else host_total
             limit_b = max(1, min(limit_b, host_total) if limit_b >= host_total else limit_b)
-            free_b = max(0, limit_b - used_b)
+            free_b = min(max(0, limit_b - used_b), host_avail)
             if require_explicit_limit:
                 free_b = min(max(0, limit_b - raw_used_b), host_avail)
             pct = min(100.0, max(0.0, (used_b / limit_b) * 100.0))
@@ -187,6 +188,7 @@ def read_container_memory(
                 "free_bytes": free_b,
                 "pct": round(pct, 1),
                 "source": "cgroup_v1",
+                "explicit_limit": finite_limit,
             }
         except (ValueError, TypeError):
             pass
@@ -199,6 +201,7 @@ def read_container_memory(
         "free_bytes": host_avail,
         "pct": round(pct, 1),
         "source": "host",
+        "explicit_limit": False,
     }
 
 

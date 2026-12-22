@@ -21,19 +21,37 @@ active: RunningStage | None = None
 # Delivery may run inline or hand off to the overlapping upload pipeline.
 # It is intentionally separate from the cancellable download/encode stage.
 _inline_deliveries: dict[int, object] = {}
+_inline_upload_binding: tuple[object, object] | None = None
 
 
 def delivery_qids():
     return frozenset(job.queue_id for job in _inline_deliveries.values() if job.queue_id is not None)
 
 
+def bind_inline_upload_slot(job, slot):
+    """Bind the current inline job to the actual Telegram upload/part."""
+    global _inline_upload_binding
+    if _inline_deliveries.get(id(job)) is job:
+        _inline_upload_binding = (job, slot)
+
+
+def dashboard_inline_upload_context():
+    binding = _inline_upload_binding
+    if binding is None or _inline_deliveries.get(id(binding[0])) is not binding[0]:
+        return None, None
+    return binding
+
+
 async def run_delivery(job, operation):
+    global _inline_upload_binding
     key = id(job)
     _inline_deliveries[key] = job
     try:
         return await operation(job)
     finally:
         _inline_deliveries.pop(key, None)
+        if _inline_upload_binding is not None and _inline_upload_binding[0] is job:
+            _inline_upload_binding = None
 
 
 async def cancel(stage, requeue):

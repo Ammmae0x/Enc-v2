@@ -120,6 +120,7 @@ async def test_deleted_message_resumes_encoded_checkpoint(source_job, monkeypatc
     upload.assert_awaited_once()
     assert upload.await_args.kwargs["filepath"] == str(output)
     assert upload.await_args.kwargs["message"] is None
+    assert callable(upload.await_args.kwargs["dashboard_slot_sink"])
 
 
 def test_local_pickle_failure_cleans_temp_and_propagates(monkeypatch, tmp_path, caplog):

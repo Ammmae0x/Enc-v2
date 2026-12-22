@@ -340,6 +340,9 @@ async def deliver(ctx: tc.TranscodeJob):
     if _cap_parse_mode is not None:
         _up_extra["caption_parse_mode"] = _cap_parse_mode
     _up_extra["on_target_done"] = _on_upload_target_done
+    from . import job_control
+
+    _up_extra["dashboard_slot_sink"] = lambda slot: job_control.bind_inline_upload_slot(ctx, slot)
 
     _anilist_cover = None
     if ctx.policies.get("anilist_video_cover"):

@@ -227,6 +227,12 @@ def overview():
         "upload": latest("upload"),
     }
     upload_ctx, upload_slot = upload_pipeline.dashboard_upload_context()
+    upload_category = getattr(upload_ctx, "content_category", None)
+    if upload_ctx is None:
+        upload_ctx, upload_slot = job_control.dashboard_inline_upload_context()
+        decisions = getattr(upload_ctx, "decisions", None)
+        if isinstance(decisions, dict):
+            upload_category = decisions.get("category")
     # Reuse a single active preset snapshot for the global and live cards.
     active_pre = ops.active_preset_info()
     if upload_ctx is not None:
@@ -243,7 +249,7 @@ def overview():
             expected_bytes = getattr(upload_slot, "expected_bytes", None)
             if type(expected_bytes) is int and expected_bytes > 0:
                 stages["upload"]["total_bytes"] = expected_bytes
-        if upload_ctx.content_category == "nsfw":
+        if upload_category == "nsfw":
             stages["upload"]["category"] = "nsfw"
     for encoder in get_all_active_encoders():
         state = encoder._progress_state

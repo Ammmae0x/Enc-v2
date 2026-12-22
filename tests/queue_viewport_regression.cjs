@@ -168,4 +168,39 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  await picker.onchange();
  assert.match(notice,/Select a pending job/);
  assert.equal(mutation[1].body.job_id,"id13","removed job must not receive another upload");
+ // A direct-URL request may be slow, including yt-dlp intake. A refresh
+ // must not enable a second submission or destroy the draft on failure.
+ vars.S.view = "queue";
+ vars.S.qAddOpen = true;
+ vars.S.qDraft = {url:"https://example.invalid/first.mkv",rename:"first",preset:"HEVC"};
+ vars.field = (label, input) => { const f=el("div","field"); f.append(el("label","",label),input); return f; };
+ vars.schedulePoll = () => {};
+ let requests = [], complete, fail;
+ vars.req = (path, payload) => { requests.push({path,payload}); return new Promise((resolve,reject)=>{complete=resolve;fail=reject;}); };
+ vars.refresh = async () => vars.draw({...data,items:newItems,revision:"submitted"});
+ vars.draw(data);
+ const findButton = label => walk($("view-root")).find(n=>n.tag==="button"&&n.textContent===label);
+ const urlField = () => $("view-root").querySelector('[data-role="q-url"]');
+ const submit = findButton("Enqueue URL").click();
+ assert.equal(urlField().disabled,true,"the draft must be locked while submission is pending");
+ vars.draw({...data,items:newItems,revision:"during"});
+ assert.equal(urlField().disabled,true,"a background refresh must not unlock pending submission");
+ const second = findButton("Queuing…");
+ assert.equal(second.disabled,true);
+ await second.click();
+ assert.equal(requests.length,1,"a pending submission must not send a duplicate request");
+ fail(new Error("temporary failure"));
+ await assert.rejects(submit,/temporary failure/);
+ assert.equal(vars.S.qDraft.url,"https://example.invalid/first.mkv");
+ assert.equal(urlField().disabled,false);
+ assert.equal(urlField().value,"https://example.invalid/first.mkv");
+ const retry = findButton("Enqueue URL").click();
+ assert.equal(requests.length,2);
+ assert.equal(requests[1].payload.rename,"first");
+ complete({name:"first"});
+ await retry;
+ assert.equal(vars.S.qAddOpen,false);
+ assert.equal(vars.S.qDraft.url,"");
+ assert.equal(urlField(),null);
+
 })().catch(error => { console.error(error); process.exitCode = 1; });

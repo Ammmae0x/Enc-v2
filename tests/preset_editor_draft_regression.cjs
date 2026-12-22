@@ -1,0 +1,58 @@
+"use strict";
+const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
+const app=fs.readFileSync(process.argv[2],"utf8");
+const doc={activeElement:null}, walk=n=>[n,...n.children.flatMap(walk)];
+class Node {
+ constructor(tag,cls="",text=""){Object.assign(this,{tag,cls,text,children:[],value:"",dataset:{},events:{},disabled:false});}
+ setAttribute(){}
+ addEventListener(k,f){this.events[k]=f;}
+ append(...nodes){this.children.push(...nodes);}
+ replaceChildren(...nodes){this.children=[...nodes];}
+ focus(options){doc.activeElement=this;this.focusOptions=options;}
+ setSelectionRange(a,b,d){Object.assign(this,{selectionStart:a,selectionEnd:b,selectionDirection:d});}
+ querySelector(s){const role=s.match(/data-role="([^"]+)"/)?.[1];return walk(this).find(n=>n.dataset.role===role)||null;}
+ querySelectorAll(s){const tags=s.split(/,\s*/);return walk(this).filter(n=>tags.includes(n.tag));}
+}
+const root=new Node("div"),actions=new Node("div"),el=(...args)=>new Node(...args);
+const S={view:"presets",preForm:false,preEdit:null};
+const initial={active:{},catalog:[{name:"fast",description:"old",command:"old cmd",active:false,custom:true}]};
+let resolve,reject,requests=[],toasts=[],allowDiscard=true,confirmations=0;
+const env={S,$:id=>id==="view-root"?root:actions,el,document:doc,window:{scrollTo(){}},
+ btn:(label,click,cls)=>Object.assign(el("button",cls,label),{click}),
+ fmtNum:v=>String(v),toast:(...args)=>toasts.push(args),
+ req:(path,body)=>{requests.push({path,body});return new Promise((res,rej)=>{resolve=res;reject=rej;});},
+ refresh:async()=>env.draw(initial),mutate:async()=>{},confirmDialog:async()=>{confirmations++;return allowDiscard;}};
+vm.createContext(env);
+const start=app.includes(" let latestPresetsData;")?app.indexOf(" let latestPresetsData;"):app.indexOf(" function renderPresets(");
+vm.runInContext(app.slice(start,app.indexOf(" function renderAutorules("))+"\nthis.draw=renderPresets;",env);
+const find=text=>walk(root).find(n=>n.text===text), fields=()=>walk(root).filter(n=>["input","textarea"].includes(n.tag));
+const type=(n,value)=>{n.value=value;n.events.input?.();};
+(async()=>{
+ env.draw(initial); actions.children[0].click();
+ let f=fields(); assert.equal(f.length,3);
+ type(f[0],"mobile-test");type(f[1],"new description");type(f[2],"ffmpeg -i {} -c:v libx265 {}");
+ f[2].focus(); f[2].setSelectionRange(7,12,"backward");
+ env.draw(initial); f=fields();
+ assert.deepEqual(f.map(n=>n.value),["mobile-test","new description","ffmpeg -i {} -c:v libx265 {}"]);
+ assert.equal(doc.activeElement,f[2]);assert.equal(f[2].focusOptions.preventScroll,true);
+ assert.deepEqual([f[2].selectionStart,f[2].selectionEnd,f[2].selectionDirection],[7,12,"backward"]);
+ const pending=find("Validate & Save").click();
+ assert.equal(requests.length,1); assert.equal(fields().every(n=>n.disabled),true);
+ env.draw(initial); assert.equal(fields().every(n=>n.disabled),true);
+ assert.equal(find("Validate & Save").disabled,true);
+ assert.equal(actions.children[0].disabled,true);
+ await find("Validate & Save").click();assert.equal(requests.length,1);
+ reject(new Error("Temporary failure"));await assert.rejects(pending,/Temporary failure/);
+ assert.deepEqual(fields().map(n=>n.value),["mobile-test","new description","ffmpeg -i {} -c:v libx265 {}"]);
+ assert.equal(fields().every(n=>!n.disabled),true);
+ actions.children[0].click();assert.equal(fields().length,0);
+ actions.children[0].click();assert.equal(fields()[0].value,"mobile-test");
+ allowDiscard=false;await find("Edit").click();assert.equal(confirmations,1);assert.equal(fields()[0].value,"mobile-test");
+ allowDiscard=true;
+ find("Cancel").click();actions.children[0].click();assert.equal(fields()[0].value,"");
+ find("Cancel").click();find("Edit").click();assert.equal(fields()[0].value,"fast");
+ type(fields()[2],"updated cmd");const saved=find("Validate & Save").click();resolve({ok:true});
+ await saved;assert.equal(requests.length,2);assert.equal(fields().length,0);
+ assert.equal(requests[1].body.name,"fast");assert.equal(requests[1].body.command,"updated cmd");
+ actions.children[0].click();assert.equal(fields()[2].value,"");
+})().catch(e=>{console.error(e);process.exitCode=1;});

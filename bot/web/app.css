@@ -328,6 +328,23 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 .split-hint{justify-content:center;text-align:center}
 @media(max-width:600px){.studio{width:min(96vw,880px);max-height:92dvh;padding:12px 14px;border-radius:12px}.studio>*+*{margin-top:10px}.split-view{max-height:55dvh}.split-badge{top:8px;font-size:10.5px;padding:2px 7px}.split-badge-left{left:8px}.split-badge-right{right:8px}.split-handle{width:34px;height:34px}}
 .history-thumb-button{display:grid;place-items:center;width:104px;height:74px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);padding:0;overflow:hidden;cursor:pointer;margin-bottom:6px;color:var(--muted);font:inherit}.history-thumb-button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.history-thumb{display:block;width:100%;height:100%;object-fit:contain}.history-thumb-fallback{font-size:11px;line-height:1.25;text-align:center;padding:5px}
+
+.history-cell-label{display:none}
+@media(max-width:680px){
+ .history-table{overflow:visible;border:0;background:transparent}
+ .history-table table{display:block}
+ .history-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .history-table tbody{display:grid;gap:12px}
+ .history-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;padding:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+ .history-table td{min-width:0;padding:0;border:0;overflow-wrap:anywhere}
+ .history-table .history-job{grid-column:1/-1;display:grid;gap:8px;align-items:start;padding-bottom:10px;border-bottom:1px solid var(--border)}
+ .history-table .history-job.has-media{grid-template-columns:auto minmax(0,1fr)}
+ .history-table .history-thumb-button{margin:0}
+ .history-table .history-name{min-width:0;font-weight:650;overflow-wrap:anywhere}
+ .history-table .history-actions{grid-column:1/-1;align-items:center;margin:0}
+ .history-table .history-actions .btn.xs{min-height:44px;min-width:44px;padding:6px 12px}
+ .history-table .history-cell-label{display:block;margin-bottom:2px;font-size:11px;font-weight:650;color:var(--muted)}
+}
 .playback-error{color:var(--warn)}
 .drop-zone{display:flex;gap:10px;flex-wrap:wrap;align-items:center;border:1px dashed var(--border-strong);border-radius:var(--radius);padding:16px;background:var(--surface)}
 .drop-zone>*{max-width:100%}

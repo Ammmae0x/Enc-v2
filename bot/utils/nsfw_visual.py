@@ -18,7 +18,12 @@ _MIB = 1024**2
 _SLOT = asyncio.Lock()
 _WORKER = Path(__file__).with_name("nsfw_visual_worker.py")
 _FAILURE_BACKOFF = 300
+_TRANSIENT_BACKOFF = 15
 _failed_until = {}
+
+
+class ModelUnavailable(RuntimeError):
+    """The model itself could not be prepared, rather than a single media failure."""
 
 
 def _plan(profile, mode):
@@ -30,7 +35,7 @@ def _plan(profile, mode):
         return [], 0
     width, height = int(profile.get("width") or 0), int(profile.get("height") or 0)
     pixels = width * height
-    if not 0 < pixels <= 4096 * 2160:
+    if min(width, height) <= 0 or pixels > 4096 * 2160:
         return [], 0
     # Larger decoder surfaces require a distinct cap and more cgroup headroom.
     cap = 384 if pixels <= 1920 * 1080 else 768
@@ -89,6 +94,8 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
                     LOG.info("Visual NSFW scan stopped: container memory headroom dropped")
                     return None
         stdout, _ = task.result()
+        if proc.returncode == 2:
+            raise ModelUnavailable("Visual model could not be prepared")
         if proc.returncode != 0 or len(stdout) > 4096:
             return None
         payload = json.loads(stdout)
@@ -124,10 +131,22 @@ async def visual_score(src, profile, mode):
             return None
         try:
             scores = await _run_worker(src, stamps, cap, mode)
+        except ModelUnavailable:
+            _failed_until[mode] = time.monotonic() + _FAILURE_BACKOFF
+            LOG.warning("Visual NSFW model unavailable; using metadata during model retry cooldown")
+            return None
         except (OSError, ValueError, RuntimeError):
             scores = None
-        if not scores:
-            # A model/download/worker failure must not retry on every queued video.
-            _failed_until[mode] = time.monotonic() + _FAILURE_BACKOFF
+        if scores is None:
+            # Timeouts and resource drops are transient, not a broken installed model.
+            _failed_until[mode] = time.monotonic() + _TRANSIENT_BACKOFF
+            LOG.info("Visual NSFW scan did not complete; using metadata during brief retry cooldown")
             return None
-        return _positive_score(scores)
+        if not isinstance(scores, list) or not scores:
+            # An unreadable/too-short video cannot suppress scans for other files.
+            LOG.info("Visual NSFW scan had no usable frames; using metadata")
+            return None
+        score = _positive_score(scores)
+        LOG.info("Visual NSFW scan: %d sampled frame(s), %s",
+                 len(scores), "flagged" if score is not None else "no affirmative result")
+        return score

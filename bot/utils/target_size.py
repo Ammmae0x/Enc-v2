@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bot.utils.file_io import file_io
+from bot.utils.file_io import file_io, temporary_directory
 import asyncio
 import math
 import os
@@ -296,40 +296,42 @@ async def _run_probe_slices(
     ht = str(_helper_ffmpeg_threads())
     total_bytes = 0
     for idx, (st_s, dur_s) in enumerate(slices):
-        out_p = os.path.join(work_dir, f"probe_{tag}_{idx}.mkv")
-        argv = [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-abort_on",
-            "empty_output",
-            "-threads",
-            ht,
-            "-ss",
-            f"{st_s:.3f}",
-            "-i",
-            str(src_path),
-            "-t",
-            f"{dur_s:.3f}",
-            "-map",
-            "0:V:0",
-            "-an",
-            "-sn",
-            "-dn",
-            *enc_args,
-            rc_flag,
-            str(int(round(crf_val))),
-            out_p,
-        ]
-        argv = apply_ffmpeg_nice_args(argv)
-        rc, _, err = await run_subprocess_exec(argv, timeout=timeout_per_slice)
-        if rc != 0 or not await file_io(os.path.isfile, out_p):
-            raise RuntimeError(f"CRF probe slice {idx} failed (rc={rc}): {err[-180:]}")
-        sample_bytes = await file_io(os.path.getsize, out_p)
-        if sample_bytes <= 0:
-            raise RuntimeError(f"CRF probe slice {idx} produced no sample bytes")
+        # Each measured sample is disposable; keep only one on disk at a time.
+        async with temporary_directory(dir=work_dir, prefix=f"slice-{idx}-") as slice_dir:
+            out_p = os.path.join(slice_dir, "sample.mkv")
+            argv = [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-abort_on",
+                "empty_output",
+                "-threads",
+                ht,
+                "-ss",
+                f"{st_s:.3f}",
+                "-i",
+                str(src_path),
+                "-t",
+                f"{dur_s:.3f}",
+                "-map",
+                "0:V:0",
+                "-an",
+                "-sn",
+                "-dn",
+                *enc_args,
+                rc_flag,
+                str(int(round(crf_val))),
+                out_p,
+            ]
+            argv = apply_ffmpeg_nice_args(argv)
+            rc, _, err = await run_subprocess_exec(argv, timeout=timeout_per_slice)
+            if rc != 0 or not await file_io(os.path.isfile, out_p):
+                raise RuntimeError(f"CRF probe slice {idx} failed ({tag}, rc={rc}): {err[-180:]}")
+            sample_bytes = await file_io(os.path.getsize, out_p)
+            if sample_bytes <= 0:
+                raise RuntimeError(f"CRF probe slice {idx} produced no sample bytes ({tag})")
         total_bytes += sample_bytes
     return total_bytes
 

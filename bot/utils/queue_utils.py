@@ -606,7 +606,11 @@ async def get_queue_msg(page: int | None = None):
                         _precomputed=_precomp,
                     )
                     _running_s += _a_est
-            for _, pk, _ in pending_items:
+            # Only the displayed page needs finish clocks. Earlier rows still
+            # contribute to its cumulative ETA; later rows contribute only
+            # to the separate whole-queue summary.
+            page_end = slice_start + len(page_pairs)
+            for index, (_, pk, _) in enumerate(pending_items[:page_end]):
                 pm = meta_map_q.get(pk) if isinstance(meta_map_q.get(pk), dict) else {}
                 p_est, p_appx = estimate_job_seconds(
                     pm.get("media_seconds"),
@@ -616,6 +620,8 @@ async def get_queue_msg(page: int | None = None):
                     _precomputed=_precomp,
                 )
                 _running_s += p_est
+                if index < slice_start:
+                    continue
                 p_clk = project_finish_clock_with_window(int(round(_running_s)), window_cfg=_win_cfg)
                 cum_eta_by_qid[pk] = (max(0, int(round(p_est))), p_clk, bool(p_appx))
         except Exception:

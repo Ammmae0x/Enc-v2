@@ -125,6 +125,13 @@ def overview():
         else None
     )
     prefetch_download = latest("prefetch") if foreground_download is None else None
+    # A two-second completed standalone sample is useful only when it is not
+    # masking a genuinely active prefetch. Keep an active job's own slot first.
+    if current is None and foreground_download is not None and foreground_download.get("progress") == 100:
+        candidate = latest("prefetch")
+        if candidate is not None and candidate.get("progress") != 100:
+            foreground_download = None
+            prefetch_download = candidate
     displayed_download = (
         dict(foreground_download, transfer_kind="foreground") if foreground_download is not None
         else dict(prefetch_download, transfer_kind="prefetch") if prefetch_download is not None

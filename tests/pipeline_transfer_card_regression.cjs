@@ -18,9 +18,10 @@ vm.runInContext(app.slice(app.indexOf(" const fmtBytes"), app.indexOf(" const fm
  app.slice(app.indexOf(" function renderTodayOutput("), app.indexOf(" function queueViewport(")) +
  "\nthis.draw = renderPipelineStage; this.today = renderTodayOutput;",vars);
 const known = walk(vars.draw("download", "01", "Download", {
- transfer_kind:"prefetch", progress:25, current_bytes:312000000, total_bytes:1248000000, speed:"12.37 MiB/s", eta:80,
+ transfer_kind:"prefetch", display_name:"Episode 05.mkv", progress:25, current_bytes:312000000, total_bytes:1248000000, speed:"12.37 MiB/s", eta:80,
 }));
 assert.ok(known.some(e => e.text === "01 · Prefetch"));
+assert.ok(known.some(e => e.className === "stage-file" && e.text === "Episode 05.mkv"));
 assert.ok(known.some(e => e.text === "312.0 MB of 1.25 GB"));
 assert.ok(known.some(e => e.value === 25));
 assert.ok(known.some(e => e.text === "ETA 80"));

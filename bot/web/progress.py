@@ -1,5 +1,6 @@
 """Only the latest status for each transfer stage is retained."""
 
+import math
 import time
 
 from bot.config import conf
@@ -39,7 +40,17 @@ def _byte_count(value):
     return count if count >= 0 else None
 
 
-def transfer(stage, filename, current, total, *, start=None, speed=None, slot=None, category=None):
+def _positive_float(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number > 0 and math.isfinite(number) else None
+
+
+def transfer(stage, filename, current, total, *, start=None, speed=None, slot=None, category=None, display_name=None):
     if not conf.WEB_DASHBOARD_ENABLED or (slot is not None and slot.closed):
         return
     current = _byte_count(current)
@@ -48,8 +59,11 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
         return
     now = time.monotonic()
     identity = str(filename or "").removeprefix("File: ")
+    # A caller may explicitly supply a logical name. Never expose the
+    # internal staging identity or its directory as the dashboard label.
+    label = display_name.replace("\\", "/").rsplit("/", 1)[-1].strip()[:256] if isinstance(display_name, str) else ""
     prior = slot.sample if slot is not None else _samples.get(stage)
-    wall_start = start or None
+    wall_start = _positive_float(start)
     if (
         prior and prior[4] == identity and prior[3] <= current
         and prior[2]["progress"] != 100 and prior[5] == wall_start
@@ -59,7 +73,19 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
         # Convert the caller's wall start once for each transfer, then measure elapsed time.
         began = now - max(0.0, time.time() - wall_start) if wall_start else now
     if speed is None:
-        speed = current / (now - began) if now > began else None
+        try:
+            speed = current / (now - began) if now > began else None
+        except OverflowError:
+            speed = None
+    speed = _positive_float(speed)
+    eta = None
+    if speed is not None and total is not None:
+        try:
+            estimate = max(0, total - current) / speed
+            if math.isfinite(estimate):
+                eta = int(estimate)
+        except OverflowError:
+            pass
     percent = None
     if total and total > 0:
         # Rounding must not mark an unfinished sample complete and shorten its lifetime.
@@ -70,10 +96,11 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
         {
             "progress": percent,
             "speed": f"{speed / 1048576:.2f} MiB/s" if speed else None,
-            "eta": int(max(0, total - current) / speed) if speed and total else None,
+            "eta": eta,
             "current_bytes": current,
             "total_bytes": total,
             **({"category": "nsfw"} if category == "nsfw" else {}),
+            **({"display_name": label} if label else {}),
         },
         current,
         identity,  # Private transfer identity for timing. Only the metrics reach Overview.

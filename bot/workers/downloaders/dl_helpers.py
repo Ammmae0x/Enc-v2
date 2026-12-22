@@ -496,11 +496,12 @@ def get_download_heartbeat(target_qid=None, stage_path: str | None = None) -> in
     return _last_dl_heartbeat_seq
 
 
-async def _prefetch_progress_cb(current, total, target_qid=None, stage_path=None, slot=None):
+async def _prefetch_progress_cb(current, total, target_qid=None, stage_path=None, slot=None, display_name=None):
     if slot is not None and slot.closed:
         return
     transfer("prefetch", stage_path or _cache_dl_path, current, total,
-             **({"slot": slot} if slot is not None else {}))
+             **({"slot": slot} if slot is not None else {}),
+             **({"display_name": display_name} if display_name is not None else {}))
     record_download_heartbeat(target_qid=target_qid, stage_path=stage_path)
 
 
@@ -520,6 +521,7 @@ async def download2(
         return
     run_token = uuid.uuid4().hex
     dashboard_slot = TransferSlot()
+    dashboard_name = str(dl)
     stage_path = _prefetch_stage_path(dl, target_qid, run_token)
     ready_target = PrefetchManager.ready_path(dl, target_qid) if (stage_as_ready and target_qid is not None) else dl
     try:
@@ -556,7 +558,7 @@ async def download2(
                                         message=file,
                                         file_name=my_stage,
                                         progress=_prefetch_progress_cb,
-                                        progress_args=(target_qid, my_stage, dashboard_slot),
+                                        progress_args=(target_qid, my_stage, dashboard_slot, dashboard_name),
                                     )
                                 else:
                                     ttt = time.time()
@@ -569,7 +571,7 @@ async def download2(
                                         message=message,
                                         file_name=my_stage,
                                         progress=progress_for_pyrogram,
-                                        progress_args=(pyro, media_mssg, e, ttt, target_qid, my_stage, dashboard_slot),
+                                        progress_args=(pyro, media_mssg, e, ttt, target_qid, my_stage, dashboard_slot, dashboard_name),
                                     )
                             except asyncio.CancelledError:
                                 # Clean our isolated staging file BEFORE releasing _dl_semaphore
@@ -977,13 +979,14 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
 
 
 async def progress_for_pyrogram(current, total, bot, ud_type, message, start,
-                                target_qid=None, stage_path=None, slot=None):
+                                target_qid=None, stage_path=None, slot=None, display_name=None):
     if slot is not None and slot.closed:
         return
     if slot is None:
         target_qid, stage_path = _cache_target_qid, _cache_stage_path
     transfer("prefetch", stage_path or _cache_dl_path, current, total, start=start,
-             **({"slot": slot} if slot is not None else {}))
+             **({"slot": slot} if slot is not None else {}),
+             **({"display_name": display_name} if display_name is not None else {}))
     global _last_progress_edit, _progress_editing
     record_download_heartbeat(target_qid, stage_path)
     if not message or tg_gate.is_flooded():

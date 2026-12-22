@@ -129,6 +129,13 @@ def overview():
         records, daily_meta, daily_history=daily_hist, today_bucket=daily[-1]
     )
     current = job_control.active
+    downloading = bool(current and current.stage == "download" and current.job.download)
+    download_name = None
+    if downloading:
+        download_name = (
+            display_basename(getattr(current.job.download, "file_name", None))
+            or display_basename(getattr(current.job, "name", None))
+        )
     download_slot = (
         getattr(current.job.download, "dashboard_progress", None)
         if current and current.stage == "download"
@@ -141,6 +148,8 @@ def overview():
         if current is None or current.stage == "download"
         else None
     )
+    if downloading and foreground_download is not None and download_name and not foreground_download.get("display_name"):
+        foreground_download = dict(foreground_download, display_name=download_name)
     prefetch_download = latest("prefetch") if foreground_download is None else None
     # A two-second completed standalone sample is useful only when it is not
     # masking a genuinely active prefetch. Keep an active job's own slot first.
@@ -154,6 +163,11 @@ def overview():
         else dict(prefetch_download, transfer_kind="prefetch") if prefetch_download is not None
         else None
     )
+    if displayed_download is None and downloading:
+        # A job can be acquiring its source before the first progress callback.
+        displayed_download = {"transfer_kind": "foreground", "progress": None}
+        if download_name:
+            displayed_download["display_name"] = download_name
     stages = {
         "download": displayed_download,
         "encode": None,
@@ -166,6 +180,12 @@ def overview():
         owned = latest("upload", slot=upload_slot) if upload_slot is not None else None
         stages["upload"] = dict(owned or {"progress": None})
         stages["upload"].pop("category", None)
+        # Before the first callback use the owned output basename. A split
+        # part or renamed upload reported by its own slot takes precedence.
+        if not stages["upload"].get("display_name"):
+            upload_name = display_basename(upload_ctx.out)
+            if upload_name:
+                stages["upload"]["display_name"] = upload_name
         if upload_ctx.content_category == "nsfw":
             stages["upload"]["category"] = "nsfw"
     for encoder in get_all_active_encoders():
@@ -215,7 +235,7 @@ def overview():
     active_category = (active or {}).get("category")
     if not active and isinstance(decisions, dict) and decisions.get("category") == "nsfw":
         active_category = "nsfw"
-    if not active and current and current.stage == "download" and current.job.download:
+    if not active and downloading:
         transfer = foreground_download or {}
         active = dict(transfer, stage="download",
                       progress_pct=transfer.get("progress"), eta_seconds=transfer.get("eta"),
@@ -223,6 +243,8 @@ def overview():
                       speed=transfer.get("speed"),
                       preset=(_bot.queue_meta.get(current.job.queue_id) or {}).get("preset"),
                       is_paused=False, fps=None, bitrate=None, input_mb=None, est_output_mb=None)
+        if download_name and not active.get("display_name"):
+            active["display_name"] = download_name
     if active:
         active["id"] = identity(einfo.queue_id)
     disk_pct = round(disk.used * 100.0 / disk.total, 1) if disk.total else 0.0

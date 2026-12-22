@@ -88,3 +88,12 @@ const namedUpload = walk(vars.draw("upload", "03", "Upload", {
  display_name:"Output.mkv", progress:20,
 }));
 assert.ok(namedUpload.some(e=>e.className==="stage-file" && e.text==="Output.mkv"));
+
+vm.runInContext(app.slice(app.indexOf(" function liveCard("), app.indexOf(" function field(")) +
+ "\nthis.activeCard = liveCard;",
+ Object.assign(vars, {titleCase:x=>x, fmtNum:(x,suffix)=>x == null ? "—" : String(x)+suffix, btn:()=>el("button")}));
+const waitingActive = walk(vars.activeCard({stage:"download",progress_pct:null,display_name:"Current.mkv",elapsed_seconds:2}));
+assert.ok(waitingActive.some(e=>e.text==="Active"),"unknown active progress must not look idle");
+assert.ok(waitingActive.some(e=>e.className==="stage-file"&&e.text==="Current.mkv"));
+assert.ok(waitingActive.some(e=>e.tag==="progress"&&e.value===undefined&&e.attributes["aria-label"]==="download progress unknown"));
+assert.ok(!waitingActive.some(e=>e.tag==="svg"&&e.value===null));

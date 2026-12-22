@@ -29,7 +29,7 @@ def test_active_pipeline_uses_its_own_slot_not_global_upload(monkeypatch):
     pipeline._active_ctx = active
     standalone = progress.TransferSlot()
     progress.transfer("upload", "other.mkv", 80, 100, slot=standalone)
-    assert api.overview()["stages"]["upload"] == {"progress": None, "category": "nsfw"}
+    assert api.overview()["stages"]["upload"] == {"progress": None, "category": "nsfw", "display_name": "output.mkv"}
 
     own = progress.TransferSlot()
     pipeline._bind_dashboard_upload_slot(active, own)
@@ -44,12 +44,14 @@ def test_active_pipeline_uses_its_own_slot_not_global_upload(monkeypatch):
     successor = context()
     pipeline._active_ctx = successor
     pipeline._bind_dashboard_upload_slot(active, own)
-    assert api.overview()["stages"]["upload"] == {"progress": None}
+    assert api.overview()["stages"]["upload"] == {"progress": None, "display_name": "output.mkv"}
     next_slot = progress.TransferSlot()
     pipeline._bind_dashboard_upload_slot(successor, next_slot)
-    progress.transfer("upload", "output.mkv", 25, 100, slot=next_slot)
+    progress.transfer("upload", "output.part002.mkv", 25, 100, slot=next_slot,
+                      display_name="output.part002.mkv")
     visible = api.overview()["stages"]["upload"]
     assert visible["progress"] == 25 and "category" not in visible
+    assert visible["display_name"] == "output.part002.mkv"
 
 
 async def test_coordinator_binds_fresh_slot_for_every_telegram_part(monkeypatch, tmp_path):

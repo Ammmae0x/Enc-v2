@@ -605,6 +605,10 @@ async def prepare(cmd, src, out, name, s, info):
     if (
         s["auto_edge_trim"]
         and alternate is None
+        and (
+            len(p["video_streams"]) == 1
+            or (_explicit_single_video(cmd, p) if "-map" in cmd else _implicit_source_video(cmd, p)) is not None
+        )
         and len(p["audio_streams"]) == 1
         and option(cmd, "-c:v", "-codec:v", "-vcodec", "-c", "-codec") != "copy"
         and not any(k in cmd for k in ("-ss", "-t", "-to", "-an"))

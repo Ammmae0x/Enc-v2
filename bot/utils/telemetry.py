@@ -97,37 +97,62 @@ def read_container_memory(
     host_used = max(0, int(getattr(vm, "used", 0) or 0))
     host_avail = max(0, int(getattr(vm, "available", max(0, host_total - host_used)) or 0))
 
+    v2_root = cgroup_v2_dir
     cgroup_v2_dir, cgroup_v1_dir = _resolve_self_cgroup_dirs(cgroup_v2_dir, cgroup_v1_dir)
 
-    # 1. cgroup v2: memory.current - inactive_file (reclaimable page cache) & memory.max
-    v2_cur_raw = _read_first_line(os.path.join(cgroup_v2_dir, "memory.current"))
-    v2_max_raw = _read_first_line(os.path.join(cgroup_v2_dir, "memory.max"))
-    if v2_cur_raw is not None and v2_max_raw is not None:
+    # 1. cgroup v2: each finite ancestor constrains the worker, including
+    # memory consumed by sibling jobs. The effective headroom is the smallest
+    # remaining budget, not simply the leaf's memory.max (which can be "max").
+    v2_paths = [cgroup_v2_dir]
+    if v2_root == "/sys/fs/cgroup":
+        directory = os.path.normpath(cgroup_v2_dir)
+        if directory == v2_root or directory.startswith(v2_root + os.sep):
+            v2_paths = [directory]
+            while directory != v2_root:
+                directory = os.path.dirname(directory)
+                v2_paths.append(directory)
+        else:
+            v2_paths = [v2_root]
+
+    finite_v2 = []
+    unlimited_v2 = None
+    for directory in v2_paths:
+        v2_cur_raw = _read_first_line(os.path.join(directory, "memory.current"))
+        v2_max_raw = _read_first_line(os.path.join(directory, "memory.max"))
+        if v2_cur_raw is None or v2_max_raw is None:
+            continue
         try:
             raw_used_b = max(0, int(v2_cur_raw))
             inactive_file = _read_cgroup_stat_value(
-                os.path.join(cgroup_v2_dir, "memory.stat"), "inactive_file"
+                os.path.join(directory, "memory.stat"), "inactive_file"
             )
             used_b = max(0, raw_used_b - inactive_file)
             parsed_lim = 0 if v2_max_raw.lower() == "max" else int(v2_max_raw)
             finite_limit = 0 < parsed_lim < _UNLIMITED_MEM_THRESHOLD
             if require_explicit_limit and not finite_limit:
-                raise ValueError("No explicit cgroup v2 memory limit")
-            limit_b = parsed_lim if finite_limit else host_total
-            limit_b = max(1, min(limit_b, host_total) if limit_b >= host_total else limit_b)
+                continue
+            limit_b = max(1, min(parsed_lim, host_total) if finite_limit else host_total)
             free_b = max(0, limit_b - used_b)
             if require_explicit_limit:
                 free_b = min(max(0, limit_b - raw_used_b), host_avail)
             pct = min(100.0, max(0.0, (used_b / limit_b) * 100.0))
-            return {
+            row = {
                 "used_bytes": used_b,
                 "limit_bytes": limit_b,
                 "free_bytes": free_b,
                 "pct": round(pct, 1),
                 "source": "cgroup_v2",
             }
+            if finite_limit:
+                finite_v2.append(row)
+            elif unlimited_v2 is None:
+                unlimited_v2 = row
         except (ValueError, TypeError):
-            pass
+            continue
+    if finite_v2:
+        return min(finite_v2, key=lambda row: row["free_bytes"])
+    if unlimited_v2 is not None:
+        return unlimited_v2
 
     # 2. cgroup v1: memory.usage_in_bytes - total_inactive_file & memory.limit_in_bytes
     v1_cur_raw = _read_first_line(os.path.join(cgroup_v1_dir, "memory.usage_in_bytes"))

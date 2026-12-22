@@ -37,6 +37,10 @@ class ModelUnavailable(RuntimeError):
         self.stage = stage
         self.error_kind = error_kind
 
+class WorkerMemoryPressure(RuntimeError):
+    """A running model worker was stopped by the container RAM guard."""
+
+
 def scan_status():
     """Return a small, non-media preflight snapshot only while a worker is active."""
     active = _active_scan
@@ -218,7 +222,7 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
                 guard = _retry_headroom if cap == 512 else _headroom
                 if not task.done() and not guard(128):
                     LOG.info("Visual NSFW scan stopped: container memory headroom dropped")
-                    return None
+                    raise WorkerMemoryPressure("memory")
         stdout, _ = task.result()
         if len(stdout) > 4096:
             LOG.warning("Visual NSFW %s worker returned oversized output", mode)
@@ -311,7 +315,7 @@ async def _prepare_model_cache(mode, timeout):
                 await asyncio.wait({task}, timeout=0.25)
                 if not task.done() and not _headroom(128):
                     LOG.info("Visual NSFW cache warmup stopped: low memory headroom")
-                    return False
+                    raise WorkerMemoryPressure("memory")
         stdout, _ = task.result()
         if proc.returncode != 0 or len(stdout) > 4096:
             return False
@@ -340,6 +344,8 @@ async def warm_visual_model(mode):
                     break
                 try:
                     prepared = await _prepare_model_cache(chosen, remaining)
+                except WorkerMemoryPressure:
+                    break
                 except OSError:
                     prepared = False
                 LOG.info("Visual NSFW %s cache warmup: %s", chosen,
@@ -433,6 +439,8 @@ async def probe_runtime(mode, idle):
                     if _valid_scores(scores) and len(scores) == 1:
                         return outcome("ready", cap_mib=cap)
                     return outcome("incomplete", cap_mib=cap)
+                except WorkerMemoryPressure:
+                    return outcome("memory", cap_mib=cap)
                 except ModelUnavailable as exc:
                     if (cap == 384 and exc.allocation_failure
                             and exc.reason in ("runtime_setup", "inference")
@@ -445,6 +453,8 @@ async def probe_runtime(mode, idle):
             return outcome("incomplete", cap_mib=cap)
         except _ProbeBusy:
             return outcome("busy")
+        except WorkerMemoryPressure:
+            return outcome("memory")
         except TimeoutError:
             return outcome("timeout")
         except (OSError, ValueError, RuntimeError):
@@ -524,13 +534,13 @@ async def visual_score(src, profile, mode, *, outcome=None):
                          attempt_mode, len(plan), attempt_cap)
                 try:
                     return await _run_worker(src, plan, attempt_cap, attempt_mode), None
-                except ModelUnavailable as exc:
+                except (ModelUnavailable, WorkerMemoryPressure) as exc:
                     return None, exc
                 except (OSError, ValueError, RuntimeError):
                     return None, None
 
             def cooldown(attempt_mode, failure):
-                if failure is not None:
+                if isinstance(failure, ModelUnavailable):
                     _failed_until[attempt_mode] = time.monotonic() + _FAILURE_BACKOFF
                     LOG.warning("Visual NSFW %s model unavailable; model retry cooldown", attempt_mode)
                 elif time.monotonic() >= _failed_until.get(attempt_mode, 0.0):
@@ -545,7 +555,7 @@ async def visual_score(src, profile, mode, *, outcome=None):
                 # 512 MiB step, and only with verified cgroup headroom. The
                 # first worker has already been reaped; at most two attempts
                 # share the original 17-second budget.
-                if (scores is None and failure is not None and failure.allocation_failure
+                if (scores is None and isinstance(failure, ModelUnavailable) and failure.allocation_failure
                         and failure.reason in ("runtime_setup", "inference") and cap == 384
                         and remaining >= 8 and _retry_headroom(512 + 128)):
                     retried = True
@@ -562,11 +572,12 @@ async def visual_score(src, profile, mode, *, outcome=None):
                     # If the runtime itself cannot import, Balanced uses the
                     # same runtime and cannot recover. Other failures can
                     # still fall back to the smaller model, within the cap.
-                    shared_import_failure = (failure is not None and failure.reason == "runtime_setup"
+                    shared_import_failure = (isinstance(failure, ModelUnavailable) and failure.reason == "runtime_setup"
                                              and failure.stage == "runtime_import"
                                              and not failure.allocation_failure)
                     remaining = 17 - (time.monotonic() - started)
-                    if (not retried and not shared_import_failure and mode == "thorough" and remaining >= 8
+                    if (not retried and not shared_import_failure and not isinstance(failure, WorkerMemoryPressure)
+                            and mode == "thorough" and remaining >= 8
                             and time.monotonic() >= _failed_until.get("balanced", 0.0)
                             and _headroom(cap + 128)):
                         fallback, fallback_cap = _plan(profile, "balanced")
@@ -587,7 +598,9 @@ async def visual_score(src, profile, mode, *, outcome=None):
             if scores is None:
                 LOG.info("Visual NSFW scan did not complete; using metadata during brief retry cooldown")
                 reason = "incomplete"
-                if failure is not None:
+                if isinstance(failure, WorkerMemoryPressure):
+                    reason = "memory"
+                elif isinstance(failure, ModelUnavailable):
                     if failure.allocation_failure:
                         reason = "allocation"
                     elif failure.reason == "runtime_setup":

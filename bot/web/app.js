@@ -2147,7 +2147,9 @@
   prev.disabled = d.page <= 1; next.disabled = d.page >= pages;
   pb.append(prev, next);
   pager.append(el("span", "kpi-meta num", `Page ${d.page} of ${pages} (${d.total || 0} total)`), pb);
-  nodes.push(chartCard, ...(d.analytics ? [analyticsCard(d.analytics)] : []), bar, tbl, pager);
+  nodes.push(chartCard, bar, tbl, pager);
+  if (d.analytics) nodes.push(analyticsCard(d.analytics));
+  else if (d.secondaryPending) nodes.push(secondaryPanelPlaceholder("preset efficiency"));
   $("view-root").replaceChildren(...nodes);
  }
  function renderQuarantine(d) {
@@ -2298,7 +2300,8 @@
   S.opsLogDraw = draw;
   sr.addEventListener("input", () => { S.opsSearch = sr.value; draw(false); });
   lvlSel.addEventListener("change", () => { S.opsLevel = lvlSel.value; draw(false); });
-  $("view-root").replaceChildren(kpi, restoreCard(), ...(d.webhooks ? [webhookCard(d.webhooks)] : []), hd, bar, host);
+  $("view-root").replaceChildren(kpi, restoreCard(), hd, bar, host,
+   ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : []));
   draw();
  }
  let latestSettingsData;
@@ -2469,7 +2472,7 @@
     S.sseLive = true;
     S.sseErrs = 0;
     S.sseBackoffMs = S.pollMs || 5000;
-    if (S.view === "overview" || S.view === "live") { clearTimeout(S.timer); S.timer = null; }
+    if (S.view === "overview" || S.view === "live") schedulePoll(true);
    });
    es.addEventListener("overview", (ev) => {
     if (S.es !== es) return;
@@ -2481,7 +2484,11 @@
      else updateChrome(ov);
      S.sseOverviewAt = performance.now();
      S.sseOverviewVersion += 1;
-    } catch (_) {}
+    } catch (_) { S.sseOverviewAt = null; }
+   });
+   es.addEventListener("heartbeat", () => {
+    // Only a stream that has already rendered a real snapshot can renew it.
+    if (S.es === es && S.sseOverviewAt != null) S.sseOverviewAt = performance.now();
    });
    es.addEventListener("logs", (ev) => {
     if (S.es !== es) return;
@@ -2511,12 +2518,60 @@
    closeSSE();
   }
  }
+ function hasFreshStreamOverview() {
+  return S.sseLive && S.sseOverviewAt != null &&
+   performance.now() - S.sseOverviewAt <= Math.max(6000, S.pollMs + 1000);
+ }
  function schedulePoll(skipSSE = false) {
   clearTimeout(S.timer); S.timer = null;
   if (!S.pollMs) { closeSSE(); return; }
   if (!skipSSE && !document.hidden && !S.es && !S.sseRetryTimer) connectSSE();
-  if (!document.hidden && S.pollMs && (((S.view === "overview" || S.view === "live") && !S.sseLive) || (S.view === "queue" && !S.qAddOpen) || (S.view === "rss" && S.rssRunning))) {
+  if (document.hidden) return;
+  if (S.view === "overview" || S.view === "live") {
+   // An open stream can stall without an error. A cheap local watchdog avoids
+   // duplicate network requests while snapshots arrive and polls when stale.
+   S.timer = setTimeout(() => {
+    if (hasFreshStreamOverview()) return schedulePoll();
+    return refresh();
+   }, S.backoffMs);
+  } else if ((S.view === "queue" && !S.qAddOpen) || (S.view === "rss" && S.rssRunning)) {
    S.timer = setTimeout(refresh, S.backoffMs);
+  }
+ }
+ function secondaryPanelPlaceholder(label) {
+  const slot = el("div", "secondary-panel");
+  slot.setAttribute("aria-live", "polite");
+  slot.append(el("div", "card kpi-meta", "Loading " + label + "…"));
+  return slot;
+ }
+ async function loadSecondaryPanel(view, id, ctrl) {
+  const history = view === "history";
+  const label = history ? "Preset efficiency" : "Webhooks";
+  const path = history ? "/api/analytics" : "/api/webhooks";
+  const slot = $("view-root").querySelector(".secondary-panel");
+  const current = () => S.seq === id && S.view === view && !ctrl.signal.aborted &&
+   $("view-root").querySelector(".secondary-panel") === slot;
+  if (!slot || !current()) return;
+  try {
+   const data = await req(path, undefined, ctrl.signal);
+   if (!current()) return;
+   slot.replaceChildren(history ? analyticsCard(data) : webhookCard(data));
+  } catch (e) {
+   if (!current() || e?.name === "AbortError" || e?.message === "Session expired") return;
+   const error = el("section", "card");
+   error.append(el("p", "kpi-meta", label + " unavailable. The rest of this view is still available."),
+    btn("Retry", async () => {
+     if (!current()) return;
+     const retryCtrl = new AbortController();
+     S.refreshCtrl = retryCtrl;
+     slot.replaceChildren(el("div", "card kpi-meta", "Loading " + label.toLowerCase() + "…"));
+     try {
+      await loadSecondaryPanel(view, id, retryCtrl);
+     } finally {
+      if (S.refreshCtrl === retryCtrl) S.refreshCtrl = null;
+     }
+    }, "btn sm"));
+   slot.replaceChildren(error);
   }
  }
  async function refresh() {
@@ -2525,6 +2580,7 @@
   const ctrl = new AbortController();
   S.refreshCtrl = ctrl;
   const id = ++S.seq, view = S.view;
+  let scheduled = false;
   if (view !== "ops") S.opsLogDraw = null;
   if (view !== "live" && LIVE.mounted) teardownLive();
   try {
@@ -2532,28 +2588,34 @@
    const streamVersion = S.sseOverviewVersion;
    // Queue and other views still refresh their own data. Skip the redundant
    // chrome-only overview request when a recent streaming snapshot exists.
-   const freshStream = S.sseLive && S.sseOverviewAt != null &&
-    performance.now() - S.sseOverviewAt <= Math.max(6000, S.pollMs + 1000);
-   const [data, ov] = await Promise.all([
-    req(endpoint(), undefined, ctrl.signal),
-    primaryOverview || freshStream ? Promise.resolve(null) : req("/api/overview", undefined, ctrl.signal).catch(() => null),
-   ]);
+   const freshStream = hasFreshStreamOverview();
+   const primaryRequest = req(endpoint(), undefined, ctrl.signal);
+   const chromeRequest = primaryOverview || freshStream ? Promise.resolve() :
+    req("/api/overview", undefined, ctrl.signal).then(ov => {
+     if (ov && S.seq === id && !ctrl.signal.aborted && S.sseOverviewVersion === streamVersion) updateChrome(ov);
+    }).catch(() => {});
+   const data = await primaryRequest;
    if (S.seq !== id || ctrl.signal.aborted) return;
-   if (view === "history") data.analytics = await req("/api/analytics", undefined, ctrl.signal);
-   if (view === "ops") data.webhooks = await req("/api/webhooks", undefined, ctrl.signal);
-   if (S.seq !== id || ctrl.signal.aborted) return;
+   const secondary = view === "history" || view === "ops";
+   if (secondary) data.secondaryPending = true;
    const newerStream = S.sseOverviewVersion !== streamVersion;
-   if (ov && !newerStream) updateChrome(ov);
    if (!primaryOverview || !newerStream) (RENDERERS[view] || renderOverview)(data);
    S.backoffMs = S.pollMs || 5000;
+   // Keep the foreground poll cadence even if a secondary request is slow.
+   schedulePoll(); scheduled = true;
+   // History and log controls remain usable while independent analytics or
+   // webhook data loads. Fill only the auxiliary slot, never rebuild the table.
+   await Promise.all([chromeRequest, secondary ? loadSecondaryPanel(view, id, ctrl) : Promise.resolve()]);
+   if (S.seq !== id || ctrl.signal.aborted) return;
   } catch (e) {
    if (S.seq !== id || ctrl.signal.aborted || (e && e.name === "AbortError")) return;
+   ctrl.abort();
    if (e.message !== "Session expired") { updateChrome(null, true); toast(e.message || "Network error", "err"); }
    S.backoffMs = Math.min(Math.max(S.backoffMs * 2, 5000), 60000);
   } finally {
    if (S.refreshCtrl === ctrl) S.refreshCtrl = null;
   }
-  schedulePoll();
+  if (!scheduled) schedulePoll();
  }
  window.matchMedia?.("(max-width: 680px)").addEventListener?.("change", () => {
   if (S.view !== "queue" || S.qLayout !== "auto") return;

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[2],"utf8");
-let clock=100, stream, deferOverview=false, pending;
+let clock=100, stream, deferOverview=false, pending, nextTimer;
 const requests=[], chrome=[], rendered=[];
 class EventSource {
  constructor(){this.events={};stream=this;}
@@ -14,7 +14,7 @@ class EventSource {
 const state={view:"queue",seq:0,pollMs:5000,backoffMs:5000,sseBackoffMs:5000,es:null,sseLive:false,sseErrs:0,sseOverviewAt:null,sseOverviewVersion:0,qAddOpen:false};
 const env=vm.createContext({
  S:state, LIVE:{mounted:false}, performance:{now:()=>clock}, EventSource, document:{hidden:false}, AbortController,
- clearTimeout:()=>{},setTimeout:()=>1, endpoint:()=>"/api/"+state.view,
+ clearTimeout:()=>{},setTimeout:fn=>{nextTimer=fn;return 1;}, endpoint:()=>"/api/"+state.view,
  updateChrome:data=>chrome.push(data?.status),
  renderOverview:data=>rendered.push(data.status), updateLive:data=>rendered.push(data.status),
  RENDERERS:{queue:()=>{},overview:data=>rendered.push(data.status)},
@@ -46,4 +46,24 @@ vm.runInContext(app.slice(app.indexOf(" function closeSSE()"),app.indexOf(' wind
  deferOverview=false;state.view="queue";requests.length=0;
  await env.refresh();
  assert.deepEqual(requests.splice(0),["/api/queue","/api/overview"],"disconnected stream keeps REST fallback");
+ // An open EventSource is not proof that telemetry is arriving. Keep a cheap
+ // watchdog tick and only issue REST if the latest actual snapshot goes stale.
+ state.view="overview"; env.closeSSE(); nextTimer=null; env.connectSSE(); stream.fire("open");
+ assert.equal(typeof nextTimer,"function","open without any overview must retain a fallback watchdog");
+ stream.fire("heartbeat",{}); // not evidence of a successfully rendered initial snapshot
+ await nextTimer();
+ assert.deepEqual(requests.splice(0),["/api/overview"],"no stream snapshot falls back to REST");
+ stream.fire("overview",{status:"healthy"});
+ await nextTimer();
+ assert.deepEqual(requests.splice(0),[],"healthy SSE keeps the watchdog network-free");
+ clock+=4000; stream.fire("heartbeat",{}); clock+=4000;
+ await nextTimer();
+ assert.deepEqual(requests.splice(0),[],"unchanged but confirmed snapshots also keep the watchdog network-free");
+ stream.events.overview({data:"{"});stream.fire("heartbeat",{});
+ await nextTimer();
+ assert.deepEqual(requests.splice(0),["/api/overview"],"heartbeat must not renew a malformed newer snapshot");
+ stream.fire("overview",{status:"healthy-again"});
+ clock+=20000;
+ await nextTimer();
+ assert.deepEqual(requests.splice(0),["/api/overview"],"stalled but open SSE falls back to REST");
 })().catch(err=>{console.error(err);process.exitCode=1;});

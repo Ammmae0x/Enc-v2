@@ -3059,7 +3059,7 @@
   slot.append(el("div", "card kpi-meta", "Loading " + label + "…"));
   return slot;
  }
- async function loadSecondaryPanel(view, id, ctrl) {
+ async function loadSecondaryPanel(view, id, ctrl, deferredScroll = null) {
   const history = view === "history";
   const label = history ? "Preset efficiency" : "Webhooks";
   const path = history ? "/api/analytics" : "/api/webhooks";
@@ -3070,7 +3070,11 @@
   try {
    const data = await req(path, undefined, ctrl.signal);
    if (!current()) return;
+   const stillAtInitialScroll = deferredScroll && Math.abs(window.scrollY - deferredScroll.actual) <= 0.5;
    slot.replaceChildren(history ? analyticsCard(data) : webhookCard(data));
+   // The primary view may have been shorter than the remembered viewport.
+   // Complete restoration only when the reader has not scrolled elsewhere.
+   if (stillAtInitialScroll) window.scrollTo({ left: 0, top: deferredScroll.top, behavior: "instant" });
   } catch (e) {
    if (!current() || e?.name === "AbortError" || e?.message === "Session expired") return;
    const error = el("section", "card");
@@ -3096,6 +3100,7 @@
   if (Math.abs(window.scrollY - pending.top) > 0.5) {
    window.scrollTo({ left: 0, top: pending.top, behavior: "instant" });
   }
+  if (pending.top - window.scrollY > 0.5) return { top: pending.top, actual: window.scrollY };
  }
  function renderNavigationError(view) {
   if (S.pendingViewScroll?.view !== view || S.view !== view) return;
@@ -3132,6 +3137,7 @@
    const secondary = view === "history" || view === "ops";
    if (secondary) data.secondaryPending = true;
    const newerStream = S.sseOverviewVersion !== streamVersion;
+   let deferredScroll = null;
    if (!primaryOverview || !newerStream) {
     // Ops can receive new log entries while its full snapshot is in flight.
     // Keep the current streamed ring instead of erasing those entries with
@@ -3139,14 +3145,14 @@
     const renderData = view === "ops" && S.sseLogsVersion !== logStreamVersion
      ? { ...data, logs: S.liveLogs } : data;
     (RENDERERS[view] || renderOverview)(renderData);
-    restoreNavigationScroll(view);
+    deferredScroll = restoreNavigationScroll(view);
    }
    S.backoffMs = S.pollMs || 5000;
    // Keep the foreground poll cadence even if a secondary request is slow.
    schedulePoll(); scheduled = true;
    // History and log controls remain usable while independent analytics or
    // webhook data loads. Fill only the auxiliary slot, never rebuild the table.
-   await Promise.all([chromeRequest, secondary ? loadSecondaryPanel(view, id, ctrl) : Promise.resolve()]);
+   await Promise.all([chromeRequest, secondary ? loadSecondaryPanel(view, id, ctrl, deferredScroll) : Promise.resolve()]);
    if (S.seq !== id || ctrl.signal.aborted) return;
   } catch (e) {
    if (S.seq !== id || ctrl.signal.aborted || (e && e.name === "AbortError")) return;

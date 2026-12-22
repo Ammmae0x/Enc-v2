@@ -7,17 +7,18 @@ const deferred = () => { let resolve,reject;const promise=new Promise((a,b)=>{re
 const requests=[], views=[], chrome=[], notices=[], timers=[];
 const state={view:"history",seq:0,pollMs:5000,backoffMs:5000,sseLive:true,sseOverviewAt:100,sseOverviewVersion:0,es:{},qAddOpen:false};
 const makeNode=(tag,cls,text)=>({tag,cls,text,children:[],setAttribute(k,v){this[k]=v;},append(...nodes){this.children.push(...nodes);},replaceChildren(...nodes){this.children=nodes;}});
-let slot=null;
+let slot=null, scrollY=0, maxScroll=1000;
+const window={get scrollY(){return scrollY;},scrollTo({top}){scrollY=Math.min(top,maxScroll);}};
 const render=(view,data)=>{
  views.push({view,data});
  slot=(view==="history"||view==="ops")?makeNode("section","secondary-panel"):null;
 };
 const env=vm.createContext({
- S:state, LIVE:{mounted:false},performance:{now:()=>100},document:{hidden:false}, AbortController,
+ S:state, window, LIVE:{mounted:false},performance:{now:()=>100},document:{hidden:false}, AbortController,
  clearTimeout:()=>{},setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},endpoint:()=>"/api/"+state.view,
  RENDERERS:{history:d=>render("history",d),ops:d=>render("ops",d),queue:d=>render("queue",d)},
  updateChrome:(d,offline)=>chrome.push({d,offline}),toast:t=>notices.push(t),
- el:makeNode,btn:(label,handler)=>({label,handler}),analyticsCard:data=>makeNode("section","analytics",data.tag),
+ el:makeNode,btn:(label,handler)=>({label,handler}),analyticsCard:data=>{maxScroll=1000;return makeNode("section","analytics",data.tag);},
  webhookCard:data=>makeNode("section","webhooks",data.tag),$:()=>({querySelector:()=>slot}),
  req:(path,body,signal)=>{
   const d=deferred();requests.push({path,d,signal});
@@ -57,6 +58,23 @@ const get=(path)=>requests.filter(r=>r.path===path).at(-1);
  get("/api/queue").d.resolve({items:[1]});await Promise.all([queue,ops]);
  assert.equal(views.at(-1).view,"queue");
  assert.equal(oldSlot.children.length,0,"Stale webhook result cannot replace another view");
+ // Returning to a deep History viewport must wait for the delayed chart if
+ // the shorter primary table initially clamps the saved scroll position.
+ state.view="history";state.pendingViewScroll={view:"history",top:850};
+ scrollY=0;maxScroll=300;
+ const deepHistory=env.refresh();
+ get("/api/history").d.resolve({items:[{name:"test.mkv"}]});await flush();
+ assert.equal(scrollY,300,"Primary render should restore as far as possible");
+ get("/api/analytics").d.resolve({tag:"long chart"});await deepHistory;
+ assert.equal(scrollY,850,"Secondary panel should restore the remainder of the saved viewport");
+ assert.equal(state.pendingViewScroll,null);
+ // A reader who scrolls while the optional panel is loading owns the viewport.
+ state.pendingViewScroll={view:"history",top:850};scrollY=0;maxScroll=300;
+ const movingHistory=env.refresh();
+ get("/api/history").d.resolve({items:[{name:"test.mkv"}]});await flush();
+ scrollY=190;
+ get("/api/analytics").d.resolve({tag:"long chart"});await movingHistory;
+ assert.equal(scrollY,190,"Delayed chart must not override a new user scroll");
  // A slow independent chrome snapshot must not hold the primary History route either.
  state.view="history";state.sseLive=false;state.sseOverviewAt=null;
  const secondHistory=env.refresh();

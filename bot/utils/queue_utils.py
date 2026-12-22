@@ -285,7 +285,7 @@ def get_protected_runtime_paths(
         paths.update(
             get_protected_journal_paths(valid_queue_ids=valid_queue_ids, strict=True)
         )
-    for info in list(prefetch_manager.ready.values()):
+    for _, info in prefetch_manager.ready_snapshot():
         paths.update((info.get("ready_path"), info.get("dl_path")))
     for stage in list(prefetch_manager.stage_paths.values()):
         paths.update((stage, f"{stage}.temp"))

@@ -4,7 +4,7 @@ import hashlib
 import json
 import shutil
 import stat
-import tempfile
+import threading
 import uuid
 from collections import OrderedDict
 
@@ -61,6 +61,10 @@ class PrefetchManager:
         self.ready: OrderedDict[object, dict] = OrderedDict()
         self.in_flight: dict[object, asyncio.Task] = {}
         self.stage_paths: dict[object, str] = {}
+        # Only short receipt mutations and the atomic publication use this
+        # lock. Never hold it while copying a large cross-volume input.
+        self._ready_lock = threading.RLock()
+        self._promoting: dict[object, object] = {}
 
     @staticmethod
     def _qid_hex(target_qid, fallback: str = "") -> str:
@@ -123,25 +127,29 @@ class PrefetchManager:
         need = int(est_file_bytes) if (est_file_bytes and est_file_bytes > 0) else (512 * 1024 * 1024)
         return usable >= need
 
+    def ready_snapshot(self):
+        with self._ready_lock:
+            return list(self.ready.items())
+
     def prune_missing(self) -> None:
-        for qid, info in list(self.ready.items()):
+        for qid, info in self.ready_snapshot():
             rp = info.get("ready_path")
             try:
                 entry = os.stat(rp) if rp else None
             except OSError:
                 entry = None
-            if (
-                (entry is None or not stat.S_ISREG(entry.st_mode) or entry.st_size <= 0)
-                and self.ready.get(qid) is info
-            ):
-                self.ready.pop(qid, None)
+            if entry is None or not stat.S_ISREG(entry.st_mode) or entry.st_size <= 0:
+                with self._ready_lock:
+                    if qid not in self._promoting and self.ready.get(qid) is info:
+                        self.ready.pop(qid, None)
         for qid, t in list(self.in_flight.items()):
             if (t is None or t.done()) and self.in_flight.get(qid) is t:
                 self.in_flight.pop(qid, None)
 
     def has_ready(self, qid) -> bool:
         self.prune_missing()
-        return qid in self.ready
+        with self._ready_lock:
+            return qid in self.ready
 
     def is_in_flight(self, qid) -> bool:
         t = self.in_flight.get(qid)
@@ -152,23 +160,31 @@ class PrefetchManager:
         return bool(self.in_flight)
 
     def register_ready(self, qid, ready_p: str, dl_p: str, size_bytes: int) -> None:
-        self.ready[qid] = {
-            "ready_path": ready_p,
-            "dl_path": dl_p,
-            "size_bytes": int(size_bytes),
-            "completed_at": time.time(),
-        }
-        self.ready.move_to_end(qid)
-        self._evict_excess()
+        with self._ready_lock:
+            self.ready[qid] = {
+                "ready_path": ready_p,
+                "dl_path": dl_p,
+                "size_bytes": int(size_bytes),
+                "completed_at": time.time(),
+            }
+            self.ready.move_to_end(qid)
+            self._evict_excess()
 
     def _evict_excess(self) -> None:
-        cap = self.max_items()
-        while len(self.ready) > cap:
-            old_qid, info = self.ready.popitem(last=False)
-            rp = info.get("ready_path")
-            if rp:
-                s_remove(rp)
-            LOGS.debug(f"[PrefetchManager] Evicted oldest ready prefetch for qid={old_qid}")
+        with self._ready_lock:
+            cap = self.max_items()
+            while len(self.ready) > cap:
+                # A foreground claim pins its receipt, not a potentially
+                # unrelated oldest queue entry or a partial destination.
+                missing = object()
+                old_qid = next((qid for qid in self.ready if qid not in self._promoting), missing)
+                if old_qid is missing:
+                    break
+                info = self.ready.pop(old_qid)
+                rp = info.get("ready_path")
+                if rp:
+                    s_remove(rp)
+                LOGS.debug(f"[PrefetchManager] Evicted oldest ready prefetch for qid={old_qid}")
 
     def find_qid_by_dl(self, target_dl: str):
         """Find a ready or in-flight prefetch queue_id whose target path matches `target_dl`."""
@@ -176,7 +192,7 @@ class PrefetchManager:
         if not target_dl:
             return None
         target_abs = os.path.abspath(target_dl)
-        for qid, info in self.ready.items():
+        for qid, info in self.ready_snapshot():
             dp = info.get("dl_path")
             if dp and os.path.abspath(dp) == target_abs:
                 return qid
@@ -224,7 +240,8 @@ class PrefetchManager:
         """
         if expected_size <= 0 or not target_dl:
             return 0
-        info = self.ready.get(qid)
+        with self._ready_lock:
+            info = self.ready.get(qid)
         if not info or info.get("size_bytes") != expected_size:
             return 0
         ready_path, original_target = info.get("ready_path"), info.get("dl_path")
@@ -239,100 +256,185 @@ class PrefetchManager:
                 stat.S_ISREG(ready_stat.st_mode)
                 and ready_stat.st_size == expected_size
                 and ready_stat.st_dev == parent_stat.st_dev
-                and self.ready.get(qid) is info
             ):
-                return expected_size
+                with self._ready_lock:
+                    if self.ready.get(qid) is info:
+                        return expected_size
         except OSError:
             pass
         return 0
 
     @staticmethod
-    def _copy_ready_across_devices(source: str, target: str, source_stat) -> None:
-        """Copy to an isolated target-side file, then publish it atomically."""
-        target_dir = os.path.dirname(os.path.abspath(target)) or "."
+    def _file_identity(entry):
+        return (entry.st_dev, entry.st_ino, entry.st_size, entry.st_mtime_ns, entry.st_ctime_ns)
+
+    @classmethod
+    def _target_identity(cls, path):
+        try:
+            return cls._file_identity(os.lstat(path))
+        except FileNotFoundError:
+            return None
+
+    @staticmethod
+    def _promotion_stage(target):
+        return os.path.join(os.path.dirname(os.path.abspath(target)),
+                            f".prefetch-promote-{uuid.uuid4().hex}.part")
+
+    @classmethod
+    def _copy_ready_to_stage(cls, source, staged, source_stat, mark_created):
+        """Create an isolated target-side copy without publishing it."""
+        target_dir = os.path.dirname(os.path.abspath(staged)) or "."
         min_free = max(0.0, float(getattr(conf, "DISK_MIN_FREE_GB", 2.0) or 0.0))
         if shutil.disk_usage(target_dir).free < source_stat.st_size + min_free * (1024 ** 3):
             raise OSError(errno.ENOSPC, "Insufficient disk space to promote cached input across devices")
-        fd, staged = tempfile.mkstemp(
-            dir=target_dir, prefix=".prefetch-promote-", suffix=".part"
-        )
+        fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        mark_created()
         os.close(fd)
+        shutil.copy2(source, staged)
+        after = os.stat(source)
+        if cls._file_identity(after) != cls._file_identity(source_stat) or os.stat(staged).st_size != source_stat.st_size:
+            raise OSError(errno.EIO, "Cached prefetch changed during promotion")
 
-        def identity(entry):
-            return (entry.st_dev, entry.st_ino, entry.st_size, entry.st_mtime_ns)
-
+    @staticmethod
+    def _remove_stage(path):
         try:
-            shutil.copy2(source, staged)
-            after = os.stat(source)
-            if identity(after) != identity(source_stat) or os.stat(staged).st_size != source_stat.st_size:
-                raise OSError(errno.EIO, "Cached prefetch changed during promotion")
-            os.replace(staged, target)
-        finally:
-            try:
-                os.unlink(staged)
-            except FileNotFoundError:
-                pass
-            except OSError as exc:
-                LOGS.warning(f"[PrefetchManager] Could not clean promotion staging file: {exc}")
-        # The target is already complete. Failure cleaning the original
-        # cache must not turn a verified promotion into a failed download.
-        try:
-            os.unlink(source)
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
         except OSError as exc:
-            LOGS.warning(f"[PrefetchManager] Could not clean promoted cache file: {exc}")
+            LOGS.warning(f"[PrefetchManager] Could not clean promotion staging file: {exc}")
 
-    def claim_ready(self, qid, target_dl: str) -> str | None:
-        """Atomically move a completed `.ready` prefetch into `target_dl` when job starts."""
-        self.prune_missing()
+    def claim_ready(self, qid, target_dl: str, *, cancelled=None, staging_path=None) -> str | None:
+        """Claim one exact completed receipt, with a short locked atomic commit.
+
+        Async callers run this operation in a worker. The potentially large
+        copy never holds the receipt lock, so normal queue controls, cache
+        replacement and discard can proceed during that copy.
+        """
         if qid is None and target_dl:
             qid = self.find_qid_by_dl(target_dl)
         if qid is None:
             return None
-        info = self.ready.pop(qid, None)
-        if not info:
-            return None
+        token = object()
+        with self._ready_lock:
+            if qid in self._promoting or (cancelled is not None and cancelled.is_set()):
+                return None
+            info = self.ready.get(qid)
+            if not info:
+                return None
+            self._promoting[qid] = token
         rp = info.get("ready_path")
+        staged = staging_path or self._promotion_stage(target_dl)
+        stage_created = False
+
+        def still_owned():
+            # Called only with the lock held, immediately before publication.
+            return (self._promoting.get(qid) is token and self.ready.get(qid) is info
+                    and (cancelled is None or not cancelled.is_set()))
+
+        def mark_created():
+            nonlocal stage_created
+            stage_created = True
+
         try:
-            source_stat = os.stat(rp) if rp else None
-        except FileNotFoundError:
-            return None
-        except OSError:
-            self.ready.setdefault(qid, info)
-            raise
-        if (
-            source_stat is None or not stat.S_ISREG(source_stat.st_mode)
-            or source_stat.st_size <= 0 or source_stat.st_size != info.get("size_bytes")
-        ):
-            LOGS.warning(f"[PrefetchManager] Cached file no longer matches its completed size for qid={qid}")
-            return None
-        try:
+            try:
+                source_stat = os.stat(rp) if rp else None
+            except FileNotFoundError:
+                source_stat = None
+            if (source_stat is None or not stat.S_ISREG(source_stat.st_mode)
+                    or source_stat.st_size <= 0 or source_stat.st_size != info.get("size_bytes")):
+                with self._ready_lock:
+                    if self.ready.get(qid) is info:
+                        self.ready.pop(qid, None)
+                LOGS.warning(f"[PrefetchManager] Cached file no longer matches its completed size for qid={qid}")
+                return None
+
             os.makedirs(os.path.dirname(os.path.abspath(target_dl)) or ".", exist_ok=True)
-            if os.path.abspath(rp) != os.path.abspath(target_dl):
+            target_identity = self._target_identity(target_dl)
+            source_identity = self._file_identity(source_stat)
+            with self._ready_lock:
+                if not still_owned():
+                    return None
+                if self._file_identity(os.stat(rp)) != source_identity or self._target_identity(target_dl) != target_identity:
+                    raise OSError(errno.EBUSY, "Cached promotion source or target changed")
+                if not still_owned():
+                    return None
+                # Commit a same-device rename atomically; only EXDEV requires
+                # the slow path. The receipt is removed only after success.
                 try:
-                    os.replace(rp, target_dl)
+                    if os.path.abspath(rp) != os.path.abspath(target_dl):
+                        os.replace(rp, target_dl)
                 except OSError as exc:
-                    # A rejected rename is not a license to overwrite the
-                    # destination by copying. Only EXDEV needs a real copy.
                     if exc.errno != errno.EXDEV:
                         raise
-                    self._copy_ready_across_devices(rp, target_dl, source_stat)
-        except OSError:
-            # Leave a still-complete cached file available for a retry. Do
-            # not overwrite a newer entry registered while the move ran.
-            if os.path.isfile(rp):
-                self.ready.setdefault(qid, info)
+                else:
+                    self.ready.pop(qid, None)
+                    return target_dl
+
+            # No lock across the actual copy. Set the staging ownership
+            # marker only after the exclusive create has succeeded.
+            if cancelled is not None and cancelled.is_set():
+                return None
+            self._copy_ready_to_stage(rp, staged, source_stat, mark_created)
+            with self._ready_lock:
+                if not still_owned():
+                    return None
+                if self._file_identity(os.stat(rp)) != source_identity or self._target_identity(target_dl) != target_identity:
+                    raise OSError(errno.EBUSY, "Cached promotion source or target changed")
+                if not still_owned():
+                    return None
+                os.replace(staged, target_dl)
+                self.ready.pop(qid, None)
+                # Publication has already succeeded. A cache cleanup error
+                # must not turn a verified target into a failed receipt.
+                try:
+                    os.unlink(rp)
+                except OSError as exc:
+                    LOGS.warning(f"[PrefetchManager] Could not clean promoted cache file: {exc}")
+                return target_dl
+        finally:
+            if stage_created:
+                self._remove_stage(staged)
+            with self._ready_lock:
+                if self._promoting.get(qid) is token:
+                    self._promoting.pop(qid, None)
+
+    async def claim_ready_async(self, qid, target_dl):
+        """Keep the Telegram loop free and drain the worker on cancellation."""
+        from bot.utils.queue_utils import protect_temp_path
+
+        cancelled = threading.Event()
+        staged = self._promotion_stage(target_dl)
+        release = protect_temp_path(staged)
+        worker = asyncio.create_task(asyncio.to_thread(
+            self.claim_ready, qid, target_dl, cancelled=cancelled, staging_path=staged
+        ))
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # The worker must not publish if the caller cancels before the
+            # atomic commit. A completed commit is already linearized.
+            cancelled.set()
+            completion = asyncio.gather(worker, return_exceptions=True)
+            while not completion.done():
+                try:
+                    await asyncio.shield(completion)
+                except asyncio.CancelledError:
+                    continue
             raise
-        return target_dl
+        finally:
+            release()
 
     def discard(self, target_qid=None, *, force: bool = False) -> bool:
         acted = False
         if force or target_qid is None:
-            for qid, info in list(self.ready.items()):
-                rp = info.get("ready_path")
-                if rp:
-                    s_remove(rp)
-                    acted = True
-            self.ready.clear()
+            with self._ready_lock:
+                for _, info in list(self.ready.items()):
+                    rp = info.get("ready_path")
+                    if rp:
+                        s_remove(rp)
+                        acted = True
+                self.ready.clear()
             for qid, t in list(self.in_flight.items()):
                 if t is not None and not t.done():
                     t.cancel()
@@ -341,12 +443,13 @@ class PrefetchManager:
             self.stage_paths.clear()
             return acted
 
-        info = self.ready.pop(target_qid, None)
-        if info:
-            rp = info.get("ready_path")
-            if rp:
-                s_remove(rp)
-            acted = True
+        with self._ready_lock:
+            info = self.ready.pop(target_qid, None)
+            if info:
+                rp = info.get("ready_path")
+                if rp:
+                    s_remove(rp)
+                acted = True
         t = self.in_flight.pop(target_qid, None)
         if t is not None and not t.done():
             t.cancel()
@@ -360,7 +463,7 @@ class PrefetchManager:
         if not os.path.isdir(pref_dir):
             return 0, 0
         tracked: set[str] = set()
-        for info in self.ready.values():
+        for _, info in self.ready_snapshot():
             rp = info.get("ready_path") if isinstance(info, dict) else None
             if rp:
                 tracked.add(os.path.normcase(os.path.realpath(rp)))
@@ -396,10 +499,11 @@ class PrefetchManager:
 
     def get_status(self) -> dict:
         self.prune_missing()
+        ready = self.ready_snapshot()
         return {
-            "ready_count": len(self.ready),
-            "ready_qids": list(self.ready.keys()),
-            "ready_bytes": sum(int(v.get("size_bytes") or 0) for v in self.ready.values()),
+            "ready_count": len(ready),
+            "ready_qids": [qid for qid, _ in ready],
+            "ready_bytes": sum(int(v.get("size_bytes") or 0) for _, v in ready),
             "in_flight_count": len(self.in_flight),
             "max_items": self.max_items(),
             "usable_budget_bytes": self.compute_usable_budget_bytes(),

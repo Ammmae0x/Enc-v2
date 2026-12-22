@@ -531,8 +531,12 @@ def create_app(token=""):
                 # Keep the proxy comment and deliver a small observable event,
                 # even when unrelated log events arrive frequently.
                 if time.monotonic() - last_ov_signal >= min(keepalive, 4.0):
+                    heartbeat = json.dumps(
+                        {"uptime_seconds": ov.get("uptime_seconds")},
+                        separators=(",", ":"),
+                    )
                     await asyncio.wait_for(
-                        response.write(b": keepalive\n\nevent: heartbeat\ndata: {}\n\n"),
+                        response.write(f": keepalive\n\nevent: heartbeat\ndata: {heartbeat}\n\n".encode()),
                         timeout=5.0,
                     )
                     last_ov_signal = time.monotonic()

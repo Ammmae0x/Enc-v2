@@ -143,7 +143,7 @@ async def test_sse_stream_realtime_updates_keepalive_cap_and_shutdown(monkeypatc
         # A comment alone is invisible to EventSource listeners. The adjacent
         # heartbeat confirms the server successfully checked an unchanged snapshot.
         ev, data = await _read_sse_event(resp1.content, timeout=1.5)
-        assert ev == "heartbeat" and json.loads(data) == {}
+        assert ev == "heartbeat" and json.loads(data) == {"uptime_seconds": 12.3}
 
         # Open stream 2 (reaches max_sse_streams=2), then stream 3 must fail with 429
         resp2 = await client.get("/api/stream", headers=AUTH)

@@ -5,6 +5,7 @@ const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[2],"utf8");
 let clock=100, stream, deferOverview=false, pending, nextTimer;
 const requests=[], chrome=[], rendered=[];
+const els={"sb-live":{},"overview-uptime":{},"ops-uptime":{}};
 class EventSource {
  constructor(){this.events={};stream=this;}
  addEventListener(name,fn){this.events[name]=fn;}
@@ -14,6 +15,7 @@ class EventSource {
 const state={view:"queue",seq:0,pollMs:5000,backoffMs:5000,sseBackoffMs:5000,es:null,sseLive:false,sseErrs:0,sseOverviewAt:null,sseOverviewVersion:0,qAddOpen:false};
 const env=vm.createContext({
  S:state, LIVE:{mounted:false}, performance:{now:()=>clock}, EventSource, document:{hidden:false}, AbortController,
+ $:id=>els[id]||null, fmtDur:s=>String(s)+"s",
  clearTimeout:()=>{},setTimeout:fn=>{nextTimer=fn;return 1;}, endpoint:()=>"/api/"+state.view,
  updateChrome:data=>chrome.push(data?.status),
  renderOverview:data=>rendered.push(data.status), updateLive:data=>rendered.push(data.status),
@@ -56,7 +58,12 @@ vm.runInContext(app.slice(app.indexOf(" function closeSSE()"),app.indexOf(' wind
  stream.fire("overview",{status:"healthy"});
  await nextTimer();
  assert.deepEqual(requests.splice(0),[],"healthy SSE keeps the watchdog network-free");
- clock+=4000; stream.fire("heartbeat",{}); clock+=4000;
+ const beforeHeartbeat=rendered.length;
+ clock+=4000; stream.fire("heartbeat",{uptime_seconds:321}); clock+=4000;
+ assert.equal(els["overview-uptime"].textContent,"Uptime 321s");
+ assert.equal(els["ops-uptime"].textContent,"321s");
+ assert.ok(els["sb-live"].textContent,"heartbeat updates last-live clock");
+ assert.equal(rendered.length,beforeHeartbeat,"heartbeat must not rebuild the page");
  await nextTimer();
  assert.deepEqual(requests.splice(0),[],"unchanged but confirmed snapshots also keep the watchdog network-free");
  stream.events.overview({data:"{"});stream.fire("heartbeat",{});

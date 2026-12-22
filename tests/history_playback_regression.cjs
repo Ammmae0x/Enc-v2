@@ -167,6 +167,30 @@ for (const readyEvent of ["durationchange", "canplay"]) {
  dialog.events.close();
 }
 
+// If the original format is unsupported, a transient failure in its
+// compatible alternative must be retryable without reopening the original.
+env.watch(row);
+const compatibleVideo=walk(dialog).find(n=>n.tag==="video");
+const compatibleButton=label=>walk(dialog).find(n=>n.tag==="button"&&n.textContent===label);
+compatibleVideo.currentTime=48;compatibleVideo.ontimeupdate();
+compatibleButton("Try compatible copy").click();
+assert.equal(compatibleVideo.src,"/api/media/stream/test-key?compatible=1");
+compatibleVideo.error={code:2};compatibleVideo.onerror();
+const compatibleCheck=checks.at(-1);
+const retryCompatible=compatibleButton("Retry compatible copy");
+assert.ok(retryCompatible && !retryCompatible.hidden,"compatible playback can retry its own source");
+const compatibleLoads=compatibleVideo.loadCalls;
+retryCompatible.click();
+assert.equal(compatibleVideo.src,"/api/media/stream/test-key?compatible=1");
+assert.equal(compatibleVideo.loadCalls,compatibleLoads+1);
+assert.equal(compatibleCheck.options.signal.aborted,true);
+compatibleVideo.duration=120;compatibleVideo.error=null;compatibleVideo.onloadedmetadata();
+assert.equal(compatibleVideo.currentTime,48,"retrying the compatible source preserves playback time");
+compatibleButton("Retry original").click();
+assert.equal(compatibleVideo.src,"/api/media/stream/test-key");
+assert.ok(compatibleButton("Try compatible copy"));
+dialog.events.close();
+
 const tile = env.historyThumb(row);
 const img = walk(tile).find(n=>n.tag==="img");
 const fallback = walk(tile).find(n=>n.cls==="history-thumb-fallback");

@@ -38,6 +38,7 @@ from .frame_selection import (  # noqa: F401
     timestamp_in_excluded_chapters,
 )
 from .log_utils import log, logger
+from .media_sampling import display_frame_scale
 
 
 async def enshell(cmd, max_stderr=65536, max_stdout=1048576):
@@ -1328,7 +1329,7 @@ async def select_best_video_thumbnail(
             dur = 0
 
         video_start, sample_dur = await _cached_thumbnail_window(file, dur)
-        scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
+        scale_filter = display_frame_scale(320, 320, allow_upscale=True)
         threads = min(2, max(1, _helper_ffmpeg_threads()))
         candidates = get_smart_thumbnail_timestamps(sample_dur)
         excluded: list[tuple[float, float]] = []
@@ -1518,8 +1519,8 @@ async def get_video_thumbnail(
         video_start, sample_dur = await _cached_thumbnail_window(file, dur)
         # Scale BEFORE thumbnail=30 so FFmpeg buffers 30 tiny <=320px frames (~2.5 MB)
         # instead of 30 raw 4K 10-bit frames (~747 MB) during active Stage 2 encoding.
-        scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)',thumbnail=30"
-        fallback_scale_filter = "scale='if(gt(iw,ih),320,-2)':'if(gt(iw,ih),-2,320)'"
+        fallback_scale_filter = display_frame_scale(320, 320, allow_upscale=True)
+        scale_filter = fallback_scale_filter + ",thumbnail=30"
         threads = _helper_ffmpeg_threads()
 
         excluded_ranges: list[tuple[float, float]] = []
@@ -1761,7 +1762,7 @@ async def prepare_hd_video_cover(
     """Prepare a high-resolution Telegram `video_cover` JPEG (<=2560px, <=8 MB, never upscaled).
 
     Reuses custom `thum` when >320px; otherwise extracts a single high-res frame at `timestamp`
-    via FFmpeg (`scale='min(2560,iw)':'-2'`, `-q:v 2`) and normalizes with Pillow.
+    via FFmpeg with a square-pixel display-ratio fit and normalizes with Pillow.
     """
     import uuid
 
@@ -1825,8 +1826,10 @@ async def prepare_hd_video_cover(
                             str(target_ts),
                             "-i",
                             str(filepath),
+                            "-map",
+                            "0:V:0",
                             "-vf",
-                            "scale='min(2560,iw)':'-2'",
+                            display_frame_scale(2560, 2560),
                             "-q:v",
                             "2",
                             "-frames:v",

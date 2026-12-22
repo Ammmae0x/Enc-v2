@@ -239,6 +239,10 @@ def overview():
             upload_name = display_basename(getattr(upload_slot, "display_name", None))
             if upload_name:
                 stages["upload"]["display_name"] = upload_name
+        if stages["upload"].get("total_bytes") is None and upload_slot is not None and not getattr(upload_slot, "closed", False):
+            expected_bytes = getattr(upload_slot, "expected_bytes", None)
+            if type(expected_bytes) is int and expected_bytes > 0:
+                stages["upload"]["total_bytes"] = expected_bytes
         if upload_ctx.content_category == "nsfw":
             stages["upload"]["category"] = "nsfw"
     for encoder in get_all_active_encoders():

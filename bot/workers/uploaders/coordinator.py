@@ -402,7 +402,7 @@ async def _upload_telegram(
     dashboard_slot_sink: Callable[[Any], None] | None = None,
 ) -> UploadResult:
     """Upload via existing Telegram Uploader, auto-splitting losslessly when > 1.95 GiB."""
-    def publish_dashboard_slot(uploader, path):
+    async def publish_dashboard_slot(uploader, path, known_size=None):
         if dashboard_slot_sink is not None:
             try:
                 from bot.web.progress import TransferSlot, display_basename
@@ -410,6 +410,15 @@ async def _upload_telegram(
                 slot = getattr(uploader, "dashboard_progress", None)
                 if isinstance(slot, TransferSlot):
                     slot.display_name = display_basename(path)
+                    # For a split output the actual part, not the aggregate
+                    # encoded file, owns this slot and its byte count.
+                    size = known_size
+                    if size is None:
+                        try:
+                            size = await file_io(os.path.getsize, path)
+                        except OSError:
+                            size = None
+                    slot.expected_bytes = size if type(size) is int and size > 0 else None
                 dashboard_slot_sink(slot)
             except Exception:
                 LOGS.debug("[coordinator] Dashboard upload binding failed", exc_info=True)
@@ -537,7 +546,7 @@ async def _upload_telegram(
                     part_cap = f"{base_cap}{part_suffix}".strip()
                 upload = TelegramUploader(sender_id, _id)
                 upload.content_category = content_category
-                publish_dashboard_slot(upload, part_path)
+                await publish_dashboard_slot(upload, part_path)
                 upload.part_label = f"Part {idx}/{total_parts}"
                 part_reply_target = (
                     prev_up
@@ -584,7 +593,7 @@ async def _upload_telegram(
 
         upload = TelegramUploader(sender_id, _id)
         upload.content_category = content_category
-        publish_dashboard_slot(upload, filepath)
+        await publish_dashboard_slot(upload, filepath, fsize)
         caption = nsfw_delivery_caption(caption, content_category, parse_mode=caption_parse_mode)
         up = await upload.start(chat_id, filepath, reply_msg, thumb, caption, message, **_up_base_kw)
         if upload.is_cancelled:

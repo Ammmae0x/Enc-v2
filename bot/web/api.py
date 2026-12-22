@@ -37,7 +37,10 @@ from bot.utils.queue_utils import (
 from bot.utils.telemetry import read_container_memory
 from bot.workers.auto import job_control
 from bot.workers.auto.pipeline import upload_pipeline
-from bot.workers.downloaders.dl_helpers import cancel_prefetch
+from bot.workers.downloaders.dl_helpers import (
+    cancel_prefetch,
+    dashboard_prefetch_context,
+)
 from bot.workers.encoders.encode import get_all_active_encoders
 from bot.workers.handlers import queue, settings
 
@@ -151,6 +154,22 @@ def _dashboard_disk():
     return disk
 
 
+def _prefetch_dashboard_sample():
+    owned = dashboard_prefetch_context()
+    if owned is None:
+        return latest("prefetch")
+    slot, expected_bytes = owned
+    fresh = latest("prefetch", slot=slot)
+    # A scheduled lookahead may wait on memory, Telegram or the first
+    # progress callback. Old samples cannot represent the new owner's work.
+    sample = dict(fresh) if fresh is not None else {"progress": None}
+    if not sample.get("display_name") and slot.display_name:
+        sample["display_name"] = slot.display_name
+    if sample.get("total_bytes") is None and expected_bytes is not None:
+        sample["total_bytes"] = expected_bytes
+    return sample
+
+
 def overview():
     disk = _dashboard_disk()
     history = dashboard_history_snapshot()
@@ -184,11 +203,11 @@ def overview():
     )
     if downloading and foreground_download is not None and download_name and not foreground_download.get("display_name"):
         foreground_download = dict(foreground_download, display_name=download_name)
-    prefetch_download = latest("prefetch") if foreground_download is None else None
+    prefetch_download = _prefetch_dashboard_sample() if foreground_download is None else None
     # A two-second completed standalone sample is useful only when it is not
     # masking a genuinely active prefetch. Keep an active job's own slot first.
     if current is None and foreground_download is not None and foreground_download.get("progress") == 100:
-        candidate = latest("prefetch")
+        candidate = _prefetch_dashboard_sample()
         if candidate is not None and candidate.get("progress") != 100:
             foreground_download = None
             prefetch_download = candidate

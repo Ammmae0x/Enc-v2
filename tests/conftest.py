@@ -210,6 +210,7 @@ def _isolate_global_bot_state(tmp_path, monkeypatch):
         dl_helpers.prefetch_manager.in_flight.clear()
         dl_helpers.prefetch_manager.stage_paths.clear()
         dl_helpers._cache_task = None
+        dl_helpers._cache_dashboard_binding = None
         dl_helpers._cache_dl_path = None
         dl_helpers._cache_stage_path = None
         dl_helpers._cache_target_qid = None

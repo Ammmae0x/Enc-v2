@@ -1715,6 +1715,10 @@
     sizes.append(el("strong", "", knownTotal ? `${fmtBytes(current)} of ${fmtBytes(total)}` : `${fmtBytes(current)} ${isUpload ? "uploaded" : "downloaded"}`));
     if (!knownTotal) sizes.append(el("span", "stage-idle", "Total size unknown"));
     card.append(sizes);
+   } else if (Number.isFinite(total) && total > 0) {
+    const sizes = el("div", "stage-transfer num");
+    sizes.append(el("strong", "", `Total ${fmtBytes(total)}`));
+    card.append(sizes);
    }
   }
   if (knownProgress) {

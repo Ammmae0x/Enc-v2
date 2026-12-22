@@ -30,7 +30,7 @@ from bot.utils.queue_utils import resolve_source_msg_id
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import render_transfer_card
-from bot.web.progress import TransferSlot, finish_transfer, transfer
+from bot.web.progress import TransferSlot, display_basename, finish_transfer, transfer
 
 _cache_task: asyncio.Task | None = None
 _cache_dl_path: str | None = None
@@ -40,6 +40,7 @@ _cache_target_qid = None
 _self_cached_qid = None
 _cache_run_token: str | None = None
 _cache_progress_slot: TransferSlot | None = None
+_cache_dashboard_binding: tuple[asyncio.Task, TransferSlot, int | None] | None = None
 _last_dl_heartbeat_seq: int = 0
 _prefetch_heartbeats: dict[object, int] = {}
 _last_progress_edit: float = 0.0
@@ -605,6 +606,17 @@ def _prefetch_stage_path(dl: str, target_qid, run_token: str) -> str:
     return PrefetchManager.part_path(dl, target_qid, run_token)
 
 
+def dashboard_prefetch_context():
+    """Return only the active lookahead task's own telemetry and known size."""
+    binding = _cache_dashboard_binding
+    if binding is None:
+        return None
+    task, slot, expected = binding
+    if task is not _cache_task or slot is not _cache_progress_slot or task.done() or slot.closed:
+        return None
+    return slot, expected
+
+
 def cancel_prefetch(target_qid=None, *, force: bool = False, preserve_ready: bool = False) -> bool:
     """Cancel an in-flight background prefetch task and remove orphaned cached artifacts.
 
@@ -613,7 +625,7 @@ def cancel_prefetch(target_qid=None, *, force: bool = False, preserve_ready: boo
     self-cache (`_self_cached_qid`) untouched unless `force=True` or `target_qid == _self_cached_qid`.
     When `preserve_ready=True`, completed `.ready` items remain cached across queue reorders (`/move`, `/sortq`).
     """
-    global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot, _self_cached_qid
+    global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot, _self_cached_qid, _cache_dashboard_binding
     if force or (target_qid is not None and _self_cached_qid == target_qid):
         _self_cached_qid = None
 
@@ -629,6 +641,7 @@ def cancel_prefetch(target_qid=None, *, force: bool = False, preserve_ready: boo
     _cache_run_token = None
     finish_transfer("prefetch", _cache_progress_slot)
     _cache_progress_slot = None
+    _cache_dashboard_binding = None
     task_running = _cache_task is not None and not _cache_task.done()
     if task_running:
         _cache_task.cancel()
@@ -714,12 +727,14 @@ async def download2(
     cascade_est_out: int = 0,
     expected_bytes: int = 0,
 ):
-    global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot
+    global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot, _cache_dashboard_binding
     if getattr(_bot, "draining", False) or "maintenance" in _bot.paused:
         return
     run_token = uuid.uuid4().hex
     dashboard_slot = TransferSlot()
     dashboard_name = str(dl)
+    dashboard_slot.display_name = display_basename(dashboard_name)
+    known_bytes = expected_bytes if type(expected_bytes) is int and expected_bytes > 0 else None
     stage_path = _prefetch_stage_path(dl, target_qid, run_token)
     isolated_ready = stage_as_ready and target_qid is not None
     ready_target = PrefetchManager.ready_path(dl, target_qid, run_token) if isolated_ready else dl
@@ -730,7 +745,7 @@ async def download2(
         return None
     try:
         async def _run_download(my_token: str, my_stage: str, my_ready: str):
-            global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot
+            global _cache_task, _cache_dl_path, _cache_stage_path, _cache_target_qid, _cache_run_token, _cache_progress_slot, _cache_dashboard_binding
             max_attempts = 2
             curr_attempt = 1
             should_cascade = False
@@ -883,6 +898,7 @@ async def download2(
                     _cache_stage_path = None
                     _cache_run_token = None
                     _cache_progress_slot = None
+                    _cache_dashboard_binding = None
                 if (
                     should_cascade
                     and not getattr(_bot, "shutting_down", False)
@@ -907,6 +923,7 @@ async def download2(
             _run_download(run_token, stage_path, ready_target),
             name=f"prefetch:{target_qid}",
         )
+        _cache_dashboard_binding = (_cache_task, dashboard_slot, known_bytes)
         if target_qid is not None:
             prefetch_manager.in_flight[target_qid] = _cache_task
             prefetch_manager.stage_paths[target_qid] = stage_path
@@ -920,6 +937,7 @@ async def download2(
             _cache_stage_path = None
             _cache_run_token = None
             _cache_progress_slot = None
+            _cache_dashboard_binding = None
         finish_transfer("prefetch", dashboard_slot)
         await file_io(s_remove, stage_path, f"{stage_path}.temp")
         await logger(exc)

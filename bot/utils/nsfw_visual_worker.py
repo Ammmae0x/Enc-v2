@@ -5,7 +5,6 @@ https://huggingface.co/OwenElliott/image-safety-classifier-xs
 """
 import fcntl
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -35,6 +34,9 @@ MODELS = {
     ),
 }
 MIB = 1024**2
+FRAME_SIDE = 224
+FRAME_BYTES = FRAME_SIDE * FRAME_SIDE * 3
+_phase = "setup"
 
 
 def _valid_model(path, size, sha256):
@@ -92,42 +94,59 @@ def _decode_frame(source, stamp, deadline):
         result = subprocess.run(
             ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
              "-threads", "1", "-filter_threads", "1", "-ss", str(stamp), "-i", source,
-             "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=224:224",
-             "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
+             "-map", "0:V:0", "-frames:v", "1", "-vf", f"scale={FRAME_SIDE}:{FRAME_SIDE}",
+             "-threads", "1", "-pix_fmt", "rgb24", "-vcodec", "rawvideo",
+             "-f", "rawvideo", "pipe:1"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             timeout=min(2.5, remaining - 1), check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if result.returncode == 0 and 0 < len(result.stdout) <= 512 * 1024:
+    if result.returncode == 0 and len(result.stdout) == FRAME_BYTES:
         return result.stdout
     return None
 
 
 def _frame_signature(frame):
     """Reject only fully dark frames and exact pixel duplicates, not subtle changes."""
-    from PIL import Image
+    # FFmpeg already returns one exact RGB24 frame. Avoid PNG encode/decode and
+    # importing a second native image runtime inside the bounded worker.
+    if not isinstance(frame, bytes) or len(frame) != FRAME_BYTES or max(frame) <= 16:
+        return None
+    return hashlib.blake2s(frame, digest_size=16).digest()
 
-    if frame is None:
-        return None
-    try:
-        with Image.open(io.BytesIO(frame)) as image:
-            rgb = image.convert("RGB")
-            if max(hi for _, hi in rgb.getextrema()) <= 16:
-                return None
-            return hashlib.blake2s(rgb.tobytes(), digest_size=16).digest()
-    except (OSError, ValueError, SyntaxError):
-        return None
+
+def _coverage_order(count):
+    """Cover both halves and the middle even if slow seeks exhaust the budget."""
+    if count <= 1:
+        return list(range(count))
+    # The quarter points avoid starting on an intro/outro. The midpoint and
+    # endpoints then establish broad coverage; fill the widest remaining gaps.
+    chosen = list(dict.fromkeys((count // 4, (3 * count) // 4, count // 2, 0, count - 1)))
+    while len(chosen) < count:
+        boundaries = sorted(chosen)
+        start, end = max(zip(boundaries, boundaries[1:]), key=lambda pair: pair[1] - pair[0])
+        chosen.append((start + end) // 2)
+    return chosen
 
 
 def _extract(source, timestamps, deadline):
-    # First take the entire original sparse, evenly spaced sample. Alternatives
-    # must never use up its deadline or replace a unique, readable frame.
-    frames = []
-    for stamp in timestamps:
+    # Take the same evenly spaced timestamps but in coverage-first order. On
+    # slow storage/decoding, a partial scan still reaches multiple video regions.
+    # Preserve chronological results and spend extra seeks only after originals.
+    frames = [None] * len(timestamps)
+    for index in _coverage_order(len(timestamps)):
         if deadline - time.monotonic() < 2:
-            break
-        frames.append(_decode_frame(source, stamp, deadline))
+            return [frame for frame in frames if frame is not None]
+        try:
+            frames[index] = _decode_frame(source, timestamps[index], deadline)
+        except MemoryError:
+            # Do not discard the earlier, already bounded samples. If memory
+            # failed before any frame, propagate it for a useful diagnostic.
+            partial = [frame for frame in frames if frame is not None]
+            if not partial:
+                raise
+            return partial
 
     if len(frames) < 2:
         return [frame for frame in frames if frame is not None]
@@ -156,7 +175,10 @@ def _extract(source, timestamps, deadline):
             if neighbor < 0:
                 neighbor = 1
             stamp = (3 * timestamps[idx] + timestamps[neighbor]) / 4
-            candidate = _decode_frame(source, stamp, deadline)
+            try:
+                candidate = _decode_frame(source, stamp, deadline)
+            except MemoryError:
+                break
             signature = _frame_signature(candidate)
             if signature is not None and signature not in seen:
                 frames[idx] = candidate
@@ -174,7 +196,6 @@ class InferenceFailed(RuntimeError):
 
 def _score_frames(session, frames, deadline):
     import numpy as np
-    from PIL import Image
 
     scores = []
     errors = 0
@@ -182,13 +203,13 @@ def _score_frames(session, frames, deadline):
     for frame in frames:
         if time.monotonic() >= deadline:
             break
-        try:
-            with Image.open(io.BytesIO(frame)) as image:
-                # The graph includes normalization/softmax and expects RGB 0–255.
-                rgb = image.convert("RGB").resize((224, 224), Image.BILINEAR)
-                pixels = np.asarray(rgb, dtype=np.float32).transpose(2, 0, 1)[None, ...]
-        except (OSError, ValueError, SyntaxError):
+        if not isinstance(frame, bytes) or len(frame) != FRAME_BYTES:
             continue
+        try:
+            # The graph includes normalization/softmax and expects RGB 0–255.
+            # No PNG decoder or resize is needed after the exact FFmpeg scale.
+            rgb = np.frombuffer(frame, dtype=np.uint8).reshape(FRAME_SIDE, FRAME_SIDE, 3)
+            pixels = rgb.astype(np.float32).transpose(2, 0, 1)[None, ...]
         except MemoryError:
             errors += 1
             break
@@ -219,6 +240,8 @@ def _score_frames(session, frames, deadline):
 
 
 def _scores(model, frames, deadline):
+    global _phase
+    _phase = "runtime_setup"
     # Import only once, after the resource limit and after FFmpeg has exited.
     try:
         import onnxruntime as ort
@@ -232,10 +255,25 @@ def _scores(model, frames, deadline):
         session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
     except Exception as exc:
         raise ModelUnavailable("runtime_setup") from exc
+    _phase = "inference"
     return _score_frames(session, frames, deadline)
 
 
+def _failure_details(exc):
+    """Controlled diagnostic values only; never log a path or exception text."""
+    kind = next((name for cls, name in (
+        (MemoryError, "memory"), (ImportError, "import"), (OSError, "os"),
+        (ValueError, "value"), (TypeError, "type"), (AttributeError, "attribute"),
+        (OverflowError, "overflow"), (RuntimeError, "runtime"),
+    ) if isinstance(exc, cls)), "other")
+    errno = getattr(exc, "errno", None) if isinstance(exc, OSError) else None
+    return {"failure": "worker", "stage": _phase, "error_kind": kind,
+            "errno": errno if type(errno) is int and 0 <= errno <= 4096 else None}
+
+
 def main():
+    global _phase
+    _phase = "setup"
     source, stamp_json, limit_text, mode = sys.argv[1:5]
     limit = int(limit_text)
     if limit not in (384, 768) or mode not in MODELS:
@@ -249,6 +287,7 @@ def main():
     if not isinstance(timestamps, list) or not 0 < len(timestamps) <= 16:
         raise ValueError("Invalid NSFW frame plan")
     deadline = time.monotonic() + 15
+    _phase = "model_prepare"
     try:
         model = _model_path(mode)
     except BlockingIOError:
@@ -257,8 +296,10 @@ def main():
         return
     except Exception as exc:
         raise ModelUnavailable("model_prepare") from exc
+    _phase = "frame_extract"
     frames = _extract(source, timestamps, deadline - 2)
     scores, errors = _scores(model, frames, deadline) if frames else ([], 0)
+    _phase = "result"
     print(json.dumps({"scores": scores, "decoded": len(frames), "inference_errors": errors,
                       "peak_rss_mib":
                       round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
@@ -275,7 +316,7 @@ if __name__ == "__main__":
     except InferenceFailed:
         print(json.dumps({"failure": "inference"}))
         sys.exit(1)
-    except Exception:
+    except Exception as exc:
         # Never expose a filename, frame, stack trace or arbitrary exception text.
-        print(json.dumps({"failure": "worker"}))
+        print(json.dumps(_failure_details(exc)))
         sys.exit(1)

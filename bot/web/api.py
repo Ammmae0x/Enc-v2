@@ -40,6 +40,7 @@ from bot.workers.auto.pipeline import upload_pipeline
 from bot.workers.downloaders.dl_helpers import (
     cancel_prefetch,
     dashboard_prefetch_context,
+    dashboard_ready_file,
     dashboard_ready_sizes,
 )
 from bot.workers.encoders.encode import get_all_active_encoders
@@ -489,6 +490,18 @@ async def inspect_queue_job(query):
             # The staged name can refer to a different or unknown owner.
             ambiguous_name = True
 
+    cached_source = None
+    if local_path is None:
+        # A verified queue receipt is stronger evidence than a basename, even
+        # when several queued videos share a filename.
+        cached_source = await asyncio.to_thread(dashboard_ready_file, qid)
+        if cached_source is not None:
+            async with queue_lock:
+                if _bot.queue.get(qid) is entry:
+                    local_path = cached_source[0]
+                else:
+                    cached_source = None
+
     if local_path is None and not ambiguous_name:
         try:
             cand = await asyncio.to_thread(os_utils.safe_join_under, "downloads", name)
@@ -505,19 +518,31 @@ async def inspect_queue_job(query):
         except (OSError, ValueError):
             local_path = None
 
+    async def source_unchanged(before):
+        if cached_source is None:
+            return await asyncio.to_thread(media._file_fingerprint, local_path) == before
+        current = await asyncio.to_thread(dashboard_ready_file, qid)
+        if (
+            current is None or current[:2] != cached_source[:2]
+            or current[2] is not cached_source[2]
+        ):
+            return False
+        async with queue_lock:
+            return _bot.queue.get(qid) is entry
+
     probed = False
     if local_path:
-        before = await asyncio.to_thread(media._file_fingerprint, local_path)
+        before = cached_source[1] if cached_source is not None else await asyncio.to_thread(media._file_fingerprint, local_path)
         if before is not None:
             try:
                 inspection = await build_media_inspection(local_path, filename=name)
             except (OSError, ValueError, RuntimeError, TimeoutError):
                 # A queue worker may consume or replace the source while
                 # FFprobe is running. Keep real errors on a stable file visible.
-                if await asyncio.to_thread(media._file_fingerprint, local_path) == before:
+                if await source_unchanged(before):
                     raise
             else:
-                probed = await asyncio.to_thread(media._file_fingerprint, local_path) == before
+                probed = await source_unchanged(before)
     if not probed:
         inspection = await asyncio.to_thread(
             build_queue_meta_inspection,

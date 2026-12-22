@@ -132,28 +132,40 @@ class PrefetchManager:
         with self._ready_lock:
             return list(self.ready.items())
 
+    def _verified_ready_file(self, qid, info):
+        if not isinstance(info, dict):
+            return None
+        size = info.get("size_bytes")
+        path = info.get("ready_path")
+        if type(size) is not int or size <= 0 or not path:
+            return None
+        try:
+            entry = os.stat(path, follow_symlinks=False)
+        except (OSError, TypeError, ValueError):
+            return None
+        if not stat.S_ISREG(entry.st_mode) or entry.st_size != size:
+            return None
+        # A claim/discard can change the receipt during the filesystem read.
+        with self._ready_lock:
+            if self.ready.get(qid) is info and qid not in self._promoting:
+                return path, self._file_identity(entry), info
+        return None
+
+    def dashboard_ready_file(self, qid):
+        """Read the exact ready receipt and file identity, without claiming it."""
+        with self._ready_lock:
+            info = self.ready.get(qid) if qid not in self._promoting else None
+        return self._verified_ready_file(qid, info)
+
     def dashboard_ready_sizes(self):
         """Read verified, unclaimed cached sizes without pruning or publishing files."""
         with self._ready_lock:
             candidates = [(qid, info) for qid, info in self.ready.items() if qid not in self._promoting]
         sizes = {}
         for qid, info in candidates:
-            if not isinstance(info, dict):
-                continue
-            size = info.get("size_bytes")
-            path = info.get("ready_path")
-            if type(size) is not int or size <= 0 or not path:
-                continue
-            try:
-                entry = os.stat(path, follow_symlinks=False)
-            except (OSError, TypeError, ValueError):
-                continue
-            if not stat.S_ISREG(entry.st_mode) or entry.st_size != size:
-                continue
-            # A claim/discard can change the receipt during the filesystem read.
-            with self._ready_lock:
-                if self.ready.get(qid) is info and qid not in self._promoting:
-                    sizes[qid] = size
+            verified = self._verified_ready_file(qid, info)
+            if verified is not None:
+                sizes[qid] = verified[1][2]
         return sizes
 
     def prune_missing(self) -> None:
@@ -632,6 +644,10 @@ def _prefetch_stage_path(dl: str, target_qid, run_token: str) -> str:
 
 def dashboard_ready_sizes():
     return prefetch_manager.dashboard_ready_sizes()
+
+
+def dashboard_ready_file(qid):
+    return prefetch_manager.dashboard_ready_file(qid)
 
 
 def dashboard_prefetch_context():

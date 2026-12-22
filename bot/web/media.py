@@ -444,10 +444,24 @@ async def _extract_dashboard_frame(path, seconds, width, height, quality):
     except (TimeoutError, asyncio.CancelledError, web.HTTPNotFound, _FrameTooLarge):
         with suppress(ProcessLookupError):
             proc.kill()
-        # Drain the pipe after killing to unblock the subprocess transport.
-        while await proc.stdout.read(65536):
-            pass
-        await proc.wait()
+        # Keep the caller's frame slot held until FFmpeg and its pipe have
+        # finished, even if a browser disconnect and a timeout both cancel us.
+        async def drain():
+            while await proc.stdout.read(65536):
+                pass
+            await proc.wait()
+
+        cleanup = asyncio.create_task(drain())
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError:
+            completion = asyncio.gather(cleanup, return_exceptions=True)
+            while not completion.done():
+                try:
+                    await asyncio.shield(completion)
+                except asyncio.CancelledError:
+                    continue
+            raise
         raise
     if proc.returncode or not data or len(data) > 262144:
         raise web.HTTPNotFound()

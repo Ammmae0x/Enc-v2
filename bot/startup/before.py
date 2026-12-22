@@ -6,6 +6,7 @@ from pymongo import MongoClient
 from bot import *
 from bot.config import _bot, conf
 from bot.utils.bot_utils import atomic_write_text, safe_read_text
+from bot.utils.deployment_revision import runtime_revision
 from bot.utils.local_db_utils import (
     DELETED_OVERRIDE_SENTINEL,
     OVERRIDE_STORES,
@@ -35,8 +36,10 @@ if file_exists(version_file):
     ver = safe_read_text(version_file, "Unknown", strip=True) or "Unknown"
     vmsg = f"Bot version: {ver}"
 
-LOGS.info(f"Branch: {_bot.repo_branch or 'Unknown!'}")
+revision = runtime_revision(_bot.repo_branch)
+LOGS.info(f"Branch: {revision.branch or 'Unknown!'}")
 LOGS.info(vmsg)
+LOGS.info(f"Revision: {revision.label or 'Unknown!'}")
 
 def _detect_container_or_railway() -> bool:
     """Detect Docker/Railway container runtime across legacy and PaaS environments."""

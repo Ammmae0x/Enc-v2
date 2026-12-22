@@ -20,6 +20,7 @@ from bot.utils.callback_protocol import (
     register_nav_panel_owner,
 )
 from bot.utils.db_utils import save2db2
+from bot.utils.deployment_revision import runtime_revision
 from bot.utils.msg_utils import (
     edit_message,
     extract_chat_id,
@@ -67,9 +68,10 @@ async def status(event, args, client):
     Requires no arguments."""
     if not user_is_allowed(event.sender_id):
         return await event.delete()
-    branch = _bot.repo_branch or "?"
+    revision = await file_io(runtime_revision, _bot.repo_branch)
+    branch = revision.branch or "?"
     last_commit = "UNAVAILABLE"
-    if await file_io(os.path.exists, ".git"):
+    if revision.source != "railway" and await file_io(os.path.exists, ".git"):
         proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -78,6 +80,7 @@ async def status(event, args, client):
                 "-1",
                 "--date=short",
                 "--pretty=format:%cd || %cr",
+                *([revision.sha] if revision.sha else []),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -139,9 +142,12 @@ async def status(event, args, client):
     ram_bar = render_progress_bar(mem_pct, width=8)
     disk_bar = render_progress_bar(disk_pct, width=8)
 
+    commit_label = revision.label or last_commit
+    if revision.source == "git" and last_commit != "UNAVAILABLE":
+        commit_label += f" | {last_commit}"
     ext_details = "\n".join(
         [
-            f"Version: {vercheck} ({branch}) | Commit: {last_commit}",
+            f"Version: {vercheck} ({branch}) | Commit: {commit_label}",
             f"Docker: {'Yes' if _bot.docker_deployed else 'No'} | System Uptime: {ostime}",
             f"Cores: {cpu_label}",
             f"RAM: {get_readable_file_size(mem_used_b)} / {get_readable_file_size(mem_total_b)} ({get_readable_file_size(mem_free_b)} free)",

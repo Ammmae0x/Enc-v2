@@ -418,35 +418,50 @@ async def test_target_size_crf_update_nvenc_and_audio_budget(tmp_path):
 async def test_screenshot_extract_frame_cleanup_and_cancel_kill(tmp_path):
     from bot.utils.screenshot_utils import _extract_frame
 
-    # Case 1: Non-zero exit code removes partial 0-byte file
+    # Case 1: Non-zero exit code removes its partial 0-byte candidate.
     out_fail = tmp_path / "fail.jpg"
-    out_fail.write_bytes(b"")
     proc_fail = MagicMock()
     proc_fail.returncode = 1
     proc_fail.communicate = AsyncMock(return_value=(b"", b"error"))
-    with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=proc_fail)):
+    failure_candidates = []
+
+    async def _failed_process(*args, **kwargs):
+        candidate = Path(args[-2])
+        candidate.write_bytes(b"")
+        failure_candidates.append(candidate)
+        return proc_fail
+
+    with patch("asyncio.create_subprocess_exec", new=AsyncMock(side_effect=_failed_process)):
         ok = await _extract_frame("in.mkv", 5.0, str(out_fail))
     assert ok is False
     assert not out_fail.exists()
+    assert len(failure_candidates) == 1 and not failure_candidates[0].exists()
 
-    # Case 2: CancelledError kills running subprocess and cleans up out_jpg
+    # Case 2: CancelledError kills the subprocess and removes its candidate.
     out_cancel = tmp_path / "cancel.jpg"
-    out_cancel.write_bytes(b"partial")
     proc_cancel = MagicMock()
     proc_cancel.returncode = None
+    cancel_candidates = []
 
     def _kill_side_effect():
         proc_cancel.returncode = -9
 
+    async def _cancelled_process(*args, **kwargs):
+        candidate = Path(args[-2])
+        candidate.write_bytes(b"partial")
+        cancel_candidates.append(candidate)
+        return proc_cancel
+
     proc_cancel.kill = MagicMock(side_effect=_kill_side_effect)
     proc_cancel.wait = AsyncMock(return_value=-9)
     proc_cancel.communicate = AsyncMock(side_effect=asyncio.CancelledError())
-    with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=proc_cancel)):
+    with patch("asyncio.create_subprocess_exec", new=AsyncMock(side_effect=_cancelled_process)):
         with pytest.raises(asyncio.CancelledError):
             await _extract_frame("in.mkv", 5.0, str(out_cancel))
     proc_cancel.kill.assert_called_once()
     proc_cancel.wait.assert_awaited_once()
     assert not out_cancel.exists()
+    assert len(cancel_candidates) == 1 and not cancel_candidates[0].exists()
 
 
 @pytest.mark.asyncio

@@ -301,15 +301,15 @@
   es: null, sseLive: false, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
   qSearch: "", qAddOpen: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssRunning: false, preEdit: null, preForm: false, opsSearch: "",
   hist: { page: 1, q: "", preset: "", codec: "", category: "", sort: "newest" },
-  setCat: "general", setSearch: "", pending: {},
+  setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
  };
  try {
   const qLayout = localStorage.getItem("enc_queue_layout");
   if (["auto", "cards", "table"].includes(qLayout)) S.qLayout = qLayout;
-  const sp = Number(localStorage.getItem("enc_poll_ms"));
-  if ([0, 3000, 5000, 15000].includes(sp)) S.pollMs = sp;
+  const sp = localStorage.getItem("enc_poll_ms");
+  if (["0", "3000", "5000", "15000"].includes(sp)) S.pollMs = Number(sp);
   const lp = localStorage.getItem("enc_live_interval_ms");
-  if (lp !== null && [0, 3000, 5000, 10000].includes(Number(lp))) S.liveIntervalMs = Number(lp);
+  if (["0", "3000", "5000", "10000"].includes(lp)) S.liveIntervalMs = Number(lp);
  } catch (_) {}
  // HTTP Client
  async function req(path, body, signal) {
@@ -2125,8 +2125,24 @@
   $("view-root").replaceChildren(kpi, restoreCard(), ...(d.webhooks ? [webhookCard(d.webhooks)] : []), hd, bar, host);
   draw();
  }
+ let latestSettingsData;
  function renderSettings(d) {
+  latestSettingsData = d;
   $("view-actions").replaceChildren();
+  const saveSettings = async (path, payload, message) => {
+   if (S.settingsBusy) return;
+   S.settingsBusy = true;
+   try {
+    renderSettings(d);
+    await req(path, payload);
+    S.pending = {};
+    toast(message, "ok");
+    await refresh();
+   } finally {
+    S.settingsBusy = false;
+    if (S.view === "settings") renderSettings(latestSettingsData);
+   }
+  };
   const vals = d.values || {}, choices = d.choices || {}, limits = d.limits || {}, profiles = d.profiles || [], details = d.profile_details || {};
   const seen = new Set();
   const groups = GROUPS.map((g) => {
@@ -2160,9 +2176,11 @@
      if (ent.length > 6) tags.append(el("span", "pill", `+${ent.length - 6} more`));
     }
     card.append(el("strong", "", titleCase(nm)), tags, btn("Apply Profile", async () => {
-     if (await confirmDialog({ title: `Apply "${titleCase(nm)}"?`, body: "Updates profile-managed settings to this profile's tuned values.", confirmText: "Apply" })) {
-      S.pending = {};
-      await mutate("/api/settings/profile", { profile: nm }, `Applied ${titleCase(nm)}`);
+     if (S.settingsBusy) return;
+     const unsaved = Object.keys(S.pending).length;
+     const discard = unsaved ? ` This will discard ${unsaved} unsaved change(s) if the profile is applied successfully.` : "";
+     if (await confirmDialog({ title: `Apply "${titleCase(nm)}"?`, body: "Updates profile-managed settings to this profile's tuned values." + discard, confirmText: "Apply" })) {
+      await saveSettings("/api/settings/profile", { profile: nm }, `Applied ${titleCase(nm)}`);
      }
     }, "btn sm primary"));
     pg.append(card);
@@ -2172,16 +2190,19 @@
   const fHost = el("div"), uHost = el("div");
   const drawUnsaved = () => {
    const n = Object.keys(S.pending).length;
+   if (S.settingsBusy) {
+    const status = el("div", "unsaved-bar", "Saving settings…");
+    status.setAttribute("role", "status");
+    uHost.replaceChildren(status);
+    return;
+   }
    if (!n) { uHost.replaceChildren(); return; }
    const ub = el("div", "unsaved-bar"), acts = el("div", "cell-actions");
    acts.append(
     btn("Discard", () => { S.pending = {}; renderSettings(d); }, "btn sm ghost"),
     btn("Save Changes", async () => {
      const payload = { ...S.pending };
-     await req("/api/settings", payload);
-     S.pending = {};
-     toast(`Saved ${Object.keys(payload).length} setting(s)`, "ok");
-     await refresh();
+     await saveSettings("/api/settings", payload, `Saved ${Object.keys(payload).length} setting(s)`);
     }, "btn sm primary")
    );
    ub.append(el("strong", "", `${n} unsaved change${n === 1 ? "" : "s"}`), acts);
@@ -2202,6 +2223,7 @@
      ? el("small", "", "Defaults to the original. Uses the delivered video if the original is no longer available.")
      : el("small", "mono", lim ? `${k} · range ${lim.min}–${lim.max}` : choices[k] ? `${k} · ${choices[k].join(" | ")}` : k));
     const setV = (nv) => {
+     if (S.settingsBusy) return;
      if (nv === orig) delete S.pending[k]; else S.pending[k] = nv;
      row.className = "setting-row" + (Object.prototype.hasOwnProperty.call(S.pending, k) ? " dirty" : "");
      drawUnsaved();
@@ -2233,7 +2255,11 @@
   };
   sr.addEventListener("input", () => { S.setSearch = sr.value; drawFields(); });
   drawFields(); drawUnsaved();
-  $("view-root").replaceChildren(tabs, bar, profHost, fHost, uHost);
+  const root = $("view-root");
+  root.replaceChildren(tabs, bar, profHost, fHost, uHost);
+  if (S.settingsBusy) {
+   for (const control of root.querySelectorAll("button, input, select")) control.disabled = true;
+  }
  }
  // Polling & Lifecycle
  const RENDERERS = { overview: renderOverview, live: renderLive, queue: renderQueue, presets: renderPresets, autorules: renderAutorules, rss: renderRss, history: renderHistory, quarantine: renderQuarantine, ops: renderOps, settings: renderSettings };

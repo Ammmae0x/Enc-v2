@@ -116,3 +116,31 @@ def test_dashboard_pipeline_card_renders_transfer_totals_and_unknown_progress():
         check=True,
         timeout=15,
     )
+
+
+async def test_dashboard_prefetch_is_visible_after_foreground_enters_encode(monkeypatch):
+    from bot.web import api
+
+    monkeypatch.setattr(progress.conf, "WEB_DASHBOARD_ENABLED", True)
+    monkeypatch.setattr(progress, "_samples", {})
+    monkeypatch.setattr(dl_helpers, "record_download_heartbeat", Mock())
+    monkeypatch.setattr(api, "get_all_active_encoders", lambda: ())
+    download = SimpleNamespace(dashboard_progress=progress.TransferSlot())
+    active = SimpleNamespace(
+        stage="download",
+        job=SimpleNamespace(download=download, sdt=None, queue_id=(7, 1)),
+    )
+    monkeypatch.setattr(api.job_control, "active", active)
+    # A transfer can finish (especially with an unknown total) without a final
+    # completed callback; its retained sample is not proof that it is active.
+    progress.transfer("download", "current.mkv", 8 * MIB, 0, slot=download.dashboard_progress)
+    await dl_helpers._prefetch_progress_cb(MIB, 10 * MIB, target_qid=(7, 2), stage_path="next.part")
+    assert api.overview()["stages"]["download"]["transfer_kind"] == "foreground"
+
+    active.stage = "encode"
+    stage = api.overview()["stages"]["download"]
+    assert stage["transfer_kind"] == "prefetch"
+    assert stage["current_bytes"] == MIB
+    assert stage["total_bytes"] == 10 * MIB
+    progress._samples.pop("prefetch")
+    assert api.overview()["stages"]["download"] is None

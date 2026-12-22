@@ -636,7 +636,9 @@ async def quarantine_action(action: str, data: dict[str, Any]) -> dict[str, Any]
 
 def live_logs_since(since_seq: int = 0, limit: int = 100) -> tuple[list[dict[str, Any]], int]:
     entries = log_utils.get_recent_live_logs(limit=limit, since_seq=since_seq)
-    seq = log_utils.get_live_log_seq()
+    # Advance only to a message included in this snapshot. A concurrent
+    # logger can append a newer sequence after get_recent_live_logs returns.
+    seq = int(entries[-1]["seq"]) if entries else since_seq
     return entries, seq
 
 

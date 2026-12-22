@@ -283,3 +283,39 @@ async def test_pwa_manifest_icon_and_html_meta(client):
         'name="apple-mobile-web-app-capable"',
     ):
         assert needle in index_html
+
+
+async def test_sse_log_burst_retains_every_available_entry(client):
+    log_utils.clear_live_log_ring()
+    async with client.get("/api/stream", headers=AUTH) as response:
+        assert (await _read_sse_event(response.content))[0] == "overview"
+        assert (await _read_sse_event(response.content))[0] == "logs"
+        logger = logging.getLogger("test.stage2.burst")
+        for idx in range(175):
+            logger.info("synthetic-burst-%03d", idx)
+        expected = {f"synthetic-burst-{idx:03d}" for idx in range(175)}
+        actual = set()
+        for _ in range(5):
+            event, data = await _read_sse_event(response.content)
+            if event == "logs":
+                actual.update(
+                    row["message"] for row in json.loads(data)["entries"]
+                    if row["logger"] == "test.stage2.burst"
+                )
+            if actual == expected:
+                break
+        assert actual == expected
+
+
+def test_live_logs_cursor_does_not_advance_past_the_snapshot(monkeypatch):
+    from bot.web import ops
+
+    snapshot = [{"seq": 101, "message": "fixture message"}]
+    monkeypatch.setattr(log_utils, "get_recent_live_logs", lambda **_kwargs: snapshot)
+    monkeypatch.setattr(log_utils, "get_live_log_seq", lambda: 102)
+
+    entries, seq = ops.live_logs_since(100)
+    assert entries == snapshot
+    assert seq == 101
+    snapshot.clear()
+    assert ops.live_logs_since(101) == ([], 101)

@@ -10,7 +10,7 @@ function el(tag, cls, text) {
   addEventListener(name, cb){this.events[name] = cb;},
   setAttribute(key, value){this[key]=value;},
   removeAttribute(name){delete this[name];},
-  pause(){this.paused=true;}, load(){this.loadCalls=(this.loadCalls || 0)+1;},
+  pause(){this.paused=true;}, load(){this.loadCalls=(this.loadCalls || 0)+1;this.currentTime=0;},
  };
  n.click = () => n.events.click?.();
  return n;
@@ -67,6 +67,27 @@ dialog.events.close();
 assert.equal(checks[3].options.signal.aborted,true);
 assert.equal(video.paused,true);
 assert.equal(video.src,undefined);
+
+// A network or decoder failure partway through playback should not restart
+// a long video at zero. Keep the position even if the first alternate fails.
+env.watch(row);
+const retryVideo=walk(dialog).find(n=>n.tag==="video");
+const retryButton=label=>walk(dialog).find(n=>n.tag==="button"&&n.textContent===label);
+retryVideo.duration=180;
+retryVideo.currentTime=95;
+retryVideo.error={code:2};retryVideo.onerror();
+retryButton("Try compatible copy").click();
+assert.equal(retryVideo.currentTime,0,"loading a different source resets media position");
+retryVideo.error={code:4};retryVideo.onerror();
+retryButton("Retry original").click();
+retryVideo.duration=120; retryVideo.onloadedmetadata();
+assert.equal(retryVideo.currentTime,95,"resume after retrying a failed alternate");
+retryVideo.currentTime=110;
+retryVideo.error={code:2};retryVideo.onerror();
+retryButton("Try compatible copy").click();
+retryVideo.duration=80;retryVideo.onloadedmetadata();
+assert.ok(retryVideo.currentTime>79 && retryVideo.currentTime<80,"clamp to the shorter alternate duration");
+dialog.events.close();
 
 const tile = env.historyThumb(row);
 const img = walk(tile).find(n=>n.tag==="img");

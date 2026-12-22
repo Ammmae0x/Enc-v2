@@ -638,7 +638,9 @@ _VALID_ACTION_KEYS = frozenset(
 def _normalize_loaded_rule(entry: Any) -> dict[str, Any] | None:
     if isinstance(entry, str):
         try:
-            return parse_autorule_spec(entry)
+            rule = parse_autorule_spec(entry)
+            rule["created_at"] = 0.0
+            return rule
         except ValueError:
             return None
     if not isinstance(entry, dict):
@@ -889,7 +891,14 @@ def _normalize_loaded_rule(entry: Any) -> dict[str, Any] | None:
     raw = entry.get("raw")
     if isinstance(raw, str) and raw.strip():
         try:
-            return parse_autorule_spec(raw)
+            rule = parse_autorule_spec(raw)
+            # Legacy raw-only rules must not acquire a new revision on every read.
+            try:
+                created = float(entry.get("created_at") or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                created = 0.0
+            rule["created_at"] = created if math.isfinite(created) else 0.0
+            return rule
         except ValueError:
             return None
     return None
@@ -961,11 +970,19 @@ def add_autorule(spec: str, *, path: str | None = None) -> tuple[int, dict[str, 
     return len(saved), saved[-1]
 
 
-def delete_autorule(index_1based: int, *, path: str | None = None) -> dict[str, Any]:
-    """Delete rule at 1-based index `index_1based`, persist, and return the removed rule."""
+class AutoruleRevisionConflict(Exception):
+    """The ordered rule snapshot changed before a positional mutation."""
+
+
+def delete_autorule(
+    index_1based: int, *, path: str | None = None, expected_revision: str | None = None
+) -> dict[str, Any]:
+    """Delete from the expected ordered snapshot, or use the legacy index-only API."""
     idx = int(index_1based)
     with _autorules_lock:
         rules = load_autorules(path=path)
+        if expected_revision is not None and autorule_revision(rules) != expected_revision:
+            raise AutoruleRevisionConflict("Autorules changed. Refresh and confirm the deletion again.")
         if idx < 1 or idx > len(rules):
             raise IndexError(f"Rule index {idx} out of range (1..{len(rules)}).")
         removed = rules.pop(idx - 1)

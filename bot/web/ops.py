@@ -571,6 +571,7 @@ async def preset_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
 def autorules_snapshot() -> dict[str, Any]:
     rules = autorule_utils.load_autorules()
     return {
+        "revision": autorule_utils.autorule_revision(rules),
         "total": len(rules),
         "items": [
             {
@@ -609,8 +610,13 @@ def autorule_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
         raw_idx = data.get("index")
         if isinstance(raw_idx, bool) or not isinstance(raw_idx, int) or raw_idx < 1:
             raise APIError("Valid 1-based rule index is required", 400)
+        expected_revision = data.get("revision")
+        if "revision" in data and (not isinstance(expected_revision, str) or not expected_revision):
+            raise APIError("Valid autorule revision is required", 400)
         try:
-            removed = autorule_utils.delete_autorule(raw_idx)
+            removed = autorule_utils.delete_autorule(raw_idx, expected_revision=expected_revision)
+        except autorule_utils.AutoruleRevisionConflict as exc:
+            raise APIError(str(exc), 409) from None
         except IndexError as exc:
             raise APIError(str(exc), 404) from None
         return {

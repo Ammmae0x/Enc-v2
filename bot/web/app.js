@@ -2102,7 +2102,7 @@
    st.append(el("span", "pill " + (r.needs_probe ? "info" : "ok"), r.needs_probe ? "Post-probe" : "Pre-probe"));
    act.append(btn("Delete", async () => {
     if (await confirmDialog({ title: `Delete autorule #${r.index}?`, body: r.summary, confirmText: "Delete", danger: true })) {
-     await mutate("/api/autorules/delete", { index: r.index, confirm: true }, "Autorule deleted");
+     await mutate("/api/autorules/delete", { index: r.index, revision: d.revision, confirm: true }, "Autorule deleted");
     }
    }, "btn xs danger"));
    tr.append(el("td", "num", `#${r.index}`), el("td", "cell-name mono", r.summary), st, act);

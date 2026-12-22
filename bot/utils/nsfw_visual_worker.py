@@ -3,6 +3,7 @@
 The pinned model is MIT-licensed (base SwiftFormer Apache-2.0):
 https://huggingface.co/OwenElliott/image-safety-classifier-xs
 """
+import errno
 import fcntl
 import hashlib
 import json
@@ -200,6 +201,7 @@ def _score_frames(session, frames, deadline):
     scores = []
     errors = 0
     consecutive = 0
+    allocation_exc = None
     for frame in frames:
         if time.monotonic() >= deadline:
             break
@@ -210,8 +212,9 @@ def _score_frames(session, frames, deadline):
             # No PNG decoder or resize is needed after the exact FFmpeg scale.
             rgb = np.frombuffer(frame, dtype=np.uint8).reshape(FRAME_SIDE, FRAME_SIDE, 3)
             pixels = rgb.astype(np.float32).transpose(2, 0, 1)[None, ...]
-        except MemoryError:
+        except MemoryError as exc:
             errors += 1
+            allocation_exc = exc
             break
         try:
             result = session.run(None, {"image": pixels})[0][0]
@@ -221,13 +224,14 @@ def _score_frames(session, frames, deadline):
             score = float(result[1])
             if not 0 <= score <= 1:
                 raise ValueError("Invalid visual model confidence")
-        except MemoryError:
+        except Exception as exc:
+            # A confirmed allocation failure cannot be cured by repeating the
+            # same inference under the same cap. Preserve any valid earlier
+            # scores; otherwise tell the parent it was a resource failure.
             errors += 1
-            break
-        except Exception:
-            # One broken frame must not erase earlier valid detections. Stop
-            # repeated failures promptly instead of retrying the runtime indefinitely.
-            errors += 1
+            if _allocation_failure(exc):
+                allocation_exc = exc
+                break
             consecutive += 1
             if consecutive >= 2:
                 break
@@ -235,23 +239,31 @@ def _score_frames(session, frames, deadline):
         scores.append(score)
         consecutive = 0
     if errors and not scores:
+        if allocation_exc is not None:
+            raise InferenceFailed("allocation") from allocation_exc
         raise InferenceFailed("No usable inference result")
     return scores, errors
 
 
 def _scores(model, frames, deadline):
     global _phase
-    _phase = "runtime_setup"
+    _phase = "runtime_import"
     # Import only once, after the resource limit and after FFmpeg has exited.
     try:
         import onnxruntime as ort
 
+        _phase = "runtime_options"
         ort.disable_telemetry_events()
         options = ort.SessionOptions()
         options.intra_op_num_threads = options.inter_op_num_threads = 1
         options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         options.enable_cpu_mem_arena = False
         options.enable_mem_pattern = False
+        # These small fixed-input models do not need graph rewrites. In a
+        # constrained process, ORT's default optimizer can duplicate tensors
+        # during session construction and exhaust address space before inference.
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+        _phase = "runtime_session"
         session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
     except Exception as exc:
         raise ModelUnavailable("runtime_setup") from exc
@@ -266,9 +278,75 @@ def _failure_details(exc):
         (ValueError, "value"), (TypeError, "type"), (AttributeError, "attribute"),
         (OverflowError, "overflow"), (RuntimeError, "runtime"),
     ) if isinstance(exc, cls)), "other")
+    if kind == "other" and type(exc).__module__.startswith("onnxruntime."):
+        kind = "runtime"
     errno = getattr(exc, "errno", None) if isinstance(exc, OSError) else None
     return {"failure": "worker", "stage": _phase, "error_kind": kind,
             "errno": errno if type(errno) is int and 0 <= errno <= 4096 else None}
+
+
+def _allocation_failure(exc):
+    """Recognize explicit allocator failures, not arbitrary import/model errors."""
+    seen = set()
+    for _ in range(4):
+        if exc is None or id(exc) in seen:
+            break
+        seen.add(id(exc))
+        if isinstance(exc, MemoryError) or (isinstance(exc, OSError) and exc.errno == errno.ENOMEM):
+            return True
+        try:
+            message = str(exc)[:2048].casefold()
+        except Exception:
+            message = ""
+        if any(marker in message for marker in (
+            "std::bad_alloc", "cannot allocate memory", "can't allocate memory",
+            "failed to allocate memory", "out of memory", "not enough memory",
+            "memory allocation failed", "unable to allocate memory",
+        )):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def _setup_failure_details(exc):
+    reason = str(exc)
+    reason = reason if reason in ("model_prepare", "runtime_setup") else "unknown"
+    cause = exc.__cause__ or exc
+    details = _failure_details(cause)
+    details["failure"] = reason
+    allocation = reason == "runtime_setup" and _allocation_failure(cause)
+    details["allocation_failure"] = allocation
+    fault = "allocation" if allocation else "other"
+    if not allocation and isinstance(cause, ImportError):
+        try:
+            message = str(cause)[:2048].casefold()
+        except Exception:
+            message = ""
+        fault = "native_dependency" if any(marker in message for marker in (
+            "cannot open shared object file", "undefined symbol", "glibcxx_", "glibc_",
+            "dll load failed", "failed to map segment",
+        )) else "import"
+        if fault == "native_dependency":
+            # Known runtime library basenames only, never an arbitrary path.
+            details["native_library"] = next((name for name in (
+                "libstdc++.so.6", "libgcc_s.so.1", "libgomp.so.1",
+                "libonnxruntime_providers_shared.so", "libc.so.6", "libm.so.6",
+            ) if name in message), None)
+    details["runtime_fault"] = fault
+    # Only the worker's own numeric memory counters are exposed. A virtual
+    # address space failure can happen with a much lower real RSS.
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmSize:"):
+                details["vm_mib"] = round(int(line.split()[1]) / 1024, 1)
+                break
+    except (OSError, ValueError, MemoryError):
+        pass
+    try:
+        details["peak_rss_mib"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+    except (OSError, ValueError):
+        pass
+    return details
 
 
 def _prepare_only(mode):
@@ -297,7 +375,7 @@ def main():
         return _prepare_only(sys.argv[2])
     source, stamp_json, limit_text, mode = sys.argv[1:5]
     limit = int(limit_text)
-    if limit not in (384, 768) or mode not in MODELS:
+    if limit not in (384, 512, 768) or mode not in MODELS:
         raise ValueError("Invalid visual process cap")
     # Applies to this process AND its sequential FFmpeg children.
     cap = limit * MIB
@@ -331,11 +409,14 @@ if __name__ == "__main__":
     try:
         main()
     except ModelUnavailable as exc:
-        reason = str(exc)
-        print(json.dumps({"failure": reason if reason in ("model_prepare", "runtime_setup") else "unknown"}))
+        print(json.dumps(_setup_failure_details(exc)))
         sys.exit(2)
-    except InferenceFailed:
-        print(json.dumps({"failure": "inference"}))
+    except InferenceFailed as exc:
+        cause = exc.__cause__ or exc
+        details = _failure_details(cause)
+        details["failure"] = "inference"
+        details["allocation_failure"] = _allocation_failure(cause)
+        print(json.dumps(details))
         sys.exit(1)
     except Exception as exc:
         # Never expose a filename, frame, stack trace or arbitrary exception text.

@@ -84,8 +84,14 @@ def read_container_memory(
     *,
     cgroup_v2_dir: str = "/sys/fs/cgroup",
     cgroup_v1_dir: str = "/sys/fs/cgroup/memory",
+    require_explicit_limit: bool = False,
 ) -> dict[str, Any]:
-    """Read real container memory usage & limit (cgroup v2 -> cgroup v1 -> psutil host fallback)."""
+    """Read container memory (cgroup v2/v1, then host fallback).
+
+    For an optional resource expansion, require an actual finite cgroup limit
+    and do not give credit for reclaimable cache or unavailable host memory.
+    """
+
     vm = psutil.virtual_memory()
     host_total = max(1, int(getattr(vm, "total", 0) or 1))
     host_used = max(0, int(getattr(vm, "used", 0) or 0))
@@ -103,13 +109,15 @@ def read_container_memory(
                 os.path.join(cgroup_v2_dir, "memory.stat"), "inactive_file"
             )
             used_b = max(0, raw_used_b - inactive_file)
-            if v2_max_raw.lower() == "max":
-                limit_b = host_total
-            else:
-                parsed_lim = int(v2_max_raw)
-                limit_b = parsed_lim if (0 < parsed_lim < _UNLIMITED_MEM_THRESHOLD) else host_total
+            parsed_lim = 0 if v2_max_raw.lower() == "max" else int(v2_max_raw)
+            finite_limit = 0 < parsed_lim < _UNLIMITED_MEM_THRESHOLD
+            if require_explicit_limit and not finite_limit:
+                raise ValueError("No explicit cgroup v2 memory limit")
+            limit_b = parsed_lim if finite_limit else host_total
             limit_b = max(1, min(limit_b, host_total) if limit_b >= host_total else limit_b)
             free_b = max(0, limit_b - used_b)
+            if require_explicit_limit:
+                free_b = min(max(0, limit_b - raw_used_b), host_avail)
             pct = min(100.0, max(0.0, (used_b / limit_b) * 100.0))
             return {
                 "used_bytes": used_b,
@@ -132,9 +140,14 @@ def read_container_memory(
             )
             used_b = max(0, raw_used_b - inactive_file)
             parsed_lim = int(v1_max_raw)
-            limit_b = parsed_lim if (0 < parsed_lim < _UNLIMITED_MEM_THRESHOLD) else host_total
+            finite_limit = 0 < parsed_lim < _UNLIMITED_MEM_THRESHOLD
+            if require_explicit_limit and not finite_limit:
+                raise ValueError("No explicit cgroup v1 memory limit")
+            limit_b = parsed_lim if finite_limit else host_total
             limit_b = max(1, min(limit_b, host_total) if limit_b >= host_total else limit_b)
             free_b = max(0, limit_b - used_b)
+            if require_explicit_limit:
+                free_b = min(max(0, limit_b - raw_used_b), host_avail)
             pct = min(100.0, max(0.0, (used_b / limit_b) * 100.0))
             return {
                 "used_bytes": used_b,

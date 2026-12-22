@@ -27,6 +27,7 @@ TOGGLES = [
 ]
 ENUMS = {
     "content_classifier_mode": ("off", "detect_only", "auto_tune"),
+    "nsfw_visual_mode": ("off", "balanced", "thorough"),
     "visual_diff_spoiler": ("nsfw_only", "always", "off"),
     "visual_diff_delivery": ("dm_only", "log_only", "both"),
     "screenshot_source": ("original", "encoded"),
@@ -45,6 +46,7 @@ PROFILE_PRESERVED = (
     "hd_photo_mode",
     "chapter_skip_frames",
     "anilist_video_cover",
+    "nsfw_visual_mode",
 )
 MAINTENANCE = (
     "oom_codec_fallback", "prefetch_max_ram_pct", "anomaly_alerts_enabled",

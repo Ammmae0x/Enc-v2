@@ -524,13 +524,11 @@ async def _preview_rule(event, owner, spec):
                 kind, _ = classify(
                     entry[0], profile or {}, overrides=_bot.classifier_overrides
                 )
-                if kind != "general" or (
-                    profile
-                    and (
-                        _bot.content_classifier_mode == "off"
-                        or not _bot.classifier_visual_probe
-                    )
-                ):
+                visual_nsfw = (_bot.content_classifier_mode != "off"
+                               and getattr(_bot, "nsfw_visual_mode", "off") != "off")
+                if kind == "nsfw" or (not visual_nsfw and (kind != "general" or (
+                    profile and (_bot.content_classifier_mode == "off" or not _bot.classifier_visual_probe)
+                ))):
                     row["category"] = kind
             rows.append(row)
     result = preview_autorule_impact([*rules, rule], rules, rows)
@@ -549,7 +547,9 @@ async def _preview_rule(event, owner, spec):
     if rule["matchers"].get("category"):
         known = sum(row.get("category") in rule["matchers"]["category"] for row in rows)
         pending = sum(not row.get("category") for row in rows)
-        visual = _bot.content_classifier_mode != "off" and _bot.classifier_visual_probe
+        visual = _bot.content_classifier_mode != "off" and (
+            _bot.classifier_visual_probe or getattr(_bot, "nsfw_visual_mode", "off") != "off"
+        )
         lines.append(
             f"Metadata/cached category matches {known} · Pending {'visual probe' if visual else 'metadata'} {pending}"
         )

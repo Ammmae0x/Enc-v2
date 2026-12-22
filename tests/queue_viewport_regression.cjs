@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 const shell = new Map();
-let scrollY = 0;
+let scrollY = 0, narrow = true;
 const viewport = { width: 390, header: 32, tableTop: 170, rowHeight: 46 };
 class Element {
  constructor(tag, cls = "", text = "") {
@@ -16,7 +16,8 @@ class Element {
  get firstElementChild() { return this.children[0]; }
  get childElementCount() { return this.children.length; }
  get rows() { return this.children; }
- setAttribute() {}
+ setAttribute(key,value) { this[key]=value; }
+ querySelectorAll(selector) { return walk(this).slice(1).filter(n=>n.matches(selector)); }
  add(option) { this.append(option); }
  addEventListener(name, callback) { this.events[name] = callback; }
  append(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node); } }
@@ -53,9 +54,9 @@ const btn = (label, fn, cls) => {
 };
 let mutation;
 const vars = {
- $, el, btn, S: {qSearch:"",qAddOpen:false}, fmtBytes:String, fmtDur:String,
+ $, el, btn, S: {qSearch:"",qAddOpen:false,qLayout:"auto"}, fmtBytes:String, fmtDur:String,
  document: {activeElement: null, querySelector: () => ({getBoundingClientRect: () => ({bottom: viewport.header})})},
- window: {scrollX:0, get scrollY(){ return scrollY; }, scrollTo({top}){scrollY = top;}},
+ window: {matchMedia:()=>({matches:narrow}),scrollX:0, get scrollY(){ return scrollY; }, scrollTo({top}){scrollY = top;}},
  uploadZone: () => el("div","card","Upload"), makeTable: (_headers, rows) => {
   const wrapper = el("div","table-wrap"), table = el("table"), tbody = el("tbody");
   tbody.append(...rows); table.append(tbody); wrapper.append(table); return wrapper;
@@ -74,6 +75,12 @@ const table = () => $("view-root").querySelector(".table-wrap");
 const rows = () => table().querySelector("tbody").rows;
 vars.draw(data);
 const previous = table();
+assert.equal(previous.dataset.queueLayout,"cards","auto layout chooses cards at phone width");
+const switcher = walk($("view-root")).find(n => n["aria-label"] === "Queue layout");
+switcher.value = "table";
+switcher.events.change();
+assert.equal(previous.dataset.queueLayout,"table");
+assert.equal(table(),previous,"changing view must keep queue controls and rows");
 const anchor = rows()[13];
 scrollY = anchor.getBoundingClientRect().top - 21;
 const top = anchor.getBoundingClientRect().top;
@@ -81,6 +88,7 @@ previous.scrollLeft = 122;
 vars.draw(data);
 assert.equal(table().scrollLeft,122,"unchanged refresh must preserve horizontal swipe");
 assert.equal(table(),previous,"unchanged refresh must not remount the scroll container");
+assert.equal(table().dataset.queueLayout,"table","manual layout must survive refresh");
 assert.equal(rows()[13],anchor,"unchanged refresh must not rebuild identical rows");
 
 const newItems = [{id:"inserted",name:"New arrival"}, ...items];
@@ -97,6 +105,14 @@ search.value = "Episode 13";
 search.events.input();
 assert.equal(rows().length,1);
 assert.equal(table().scrollLeft,122,"filtering must not reset horizontal scroll");
+vars.S.qSearch = "";
+vars.S.qLayout = "auto";
+narrow = false;
+vars.draw({...data,items:newItems,revision:"new"});
+assert.equal(table().dataset.queueLayout,"table","auto layout uses the full table on wider screens");
+narrow = true;
+vars.draw({...data,items:newItems,revision:"new"});
+assert.equal(table().dataset.queueLayout,"cards","auto layout responds after narrowing");
 const beforeEmpty = scrollY;
 vars.draw({...data,items:[],revision:"empty"});
 assert.equal(table(),null);

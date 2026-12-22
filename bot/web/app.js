@@ -3075,9 +3075,13 @@
     if (k === "nsfw_visual_mode") info.append(nsfwRuntimeTestControls());
     const setV = (nv) => {
      if (S.settingsBusy) return;
+     const wasDirty = Object.prototype.hasOwnProperty.call(S.pending, k);
      if (nv === orig) delete S.pending[k]; else S.pending[k] = nv;
-     row.className = "setting-row" + (Object.prototype.hasOwnProperty.call(S.pending, k) ? " dirty" : "");
-     drawUnsaved();
+     const dirty = Object.prototype.hasOwnProperty.call(S.pending, k);
+     if (wasDirty !== dirty) {
+      row.className = "setting-row" + (dirty ? " dirty" : "");
+      drawUnsaved();
+     }
     };
     if (choices[k]) {
      const s = el("select");
@@ -3090,15 +3094,20 @@
     } else if (typeof orig === "number") {
      const inp = el("input"); inp.type = "number"; inp.step = "any"; inp.value = String(cur);
      if (lim) { inp.min = String(k === "prefetch_max_ram_pct" ? 0 : lim.min); inp.max = String(lim.max); }
-     inp.addEventListener("change", () => {
+     const capture = () => {
       if (inp.value.trim() === "") { setV(""); return; }
       const p = Number(inp.value);
       setV(Number.isFinite(p) ? p : inp.value);
-     });
+     };
+     inp.addEventListener("input", capture);
+     inp.addEventListener("change", capture);
      ctrl.append(inp);
     } else {
      const inp = el("input"); inp.type = "text"; inp.value = String(cur ?? "");
-     inp.addEventListener("change", () => setV(inp.value)); ctrl.append(inp);
+     const capture = () => setV(inp.value);
+     inp.addEventListener("input", capture);
+     inp.addEventListener("change", capture);
+     ctrl.append(inp);
     }
     row.append(info, ctrl); list.append(row);
    }

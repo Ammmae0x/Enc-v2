@@ -610,6 +610,16 @@ def _parse_scale_dim_bound(expr: str) -> int | None:
         return int(num) if num and int(num) > 0 else None
     return -1  # unrecognized complex expression -> treat as active transform
 
+def _parse_even_min_cap(expr: str | None, axis: str) -> int | None:
+    """Recognize only the built-in even-rounded cap for the requested axis."""
+    match = re.fullmatch(
+        rf"trunc\(\s*min\(\s*(?:(\d+)\s*,\s*{axis}|{axis}\s*,\s*(\d+))\s*\)\s*/\s*2\s*\)\s*\*\s*2",
+        str(expr or "").strip().strip("'\""),
+        flags=re.IGNORECASE,
+    )
+    return int(match.group(1) or match.group(2)) // 2 * 2 if match else None
+
+
 def _parse_vf_for_smart_remux(vf_str: str, src_w: int, src_h: int) -> tuple[bool, int | None]:
     """Return `(is_noop, target_height)` if `-vf` only contains no-op scale filters for `(src_w, src_h)`."""
     raw = str(vf_str or "").strip()
@@ -653,25 +663,23 @@ def _parse_vf_for_smart_remux(vf_str: str, src_w: int, src_h: int) -> tuple[bool
                     h_expr = opt
                 pos_idx += 1
 
-        # The Railway even-height cap rounds down to an even number. A
-        # divisible-by-two auto width is unchanged only for even source
-        # dimensions when height is already within that cap. Accept this
-        # exact expression (and no extra aspect-ratio overrides) rather than
-        # treating all arithmetic expressions as safe no-op filters.
-        even_cap = re.fullmatch(
-            r"trunc\(\s*min\(\s*(?:(\d+)\s*,\s*ih|ih\s*,\s*(\d+))\s*\)\s*/\s*2\s*\)\s*\*\s*2",
-            str(h_expr or "").strip().strip("'\""),
-            flags=re.IGNORECASE,
-        )
-        if even_cap and str(w_expr or "").strip().strip("'\"") == "-2":
-            bound = int(even_cap.group(1) or even_cap.group(2)) // 2 * 2
+        # The built-in capped scale expressions round down to an even
+        # dimension. The complementary -2 dimension is unchanged only when
+        # both source dimensions are even and the capped axis fits. Recognize
+        # these precise expressions, not arbitrary arithmetic.
+        even_h = _parse_even_min_cap(h_expr, "ih") if str(w_expr or "").strip().strip("'\"") == "-2" else None
+        even_w = _parse_even_min_cap(w_expr, "iw") if str(h_expr or "").strip().strip("'\"") == "-2" else None
+        if even_h is not None or even_w is not None:
             if (
                 src_w <= 0 or src_h <= 0 or src_w % 2 or src_h % 2
-                or bound < src_h
+                or (even_h is not None and even_h < src_h)
+                or (even_w is not None and even_w < src_w)
                 or any(opt.split("=", 1)[0].strip().lower() in ("force_original_aspect_ratio", "force_divisible_by") for opt in opts)
             ):
-                return False, bound
-            target_h_bound = bound if target_h_bound is None else min(target_h_bound, bound)
+                return False, even_h
+            if even_h is not None:
+                target_h_bound = even_h if target_h_bound is None else min(target_h_bound, even_h)
+            # A width cap imposes no additional height limit on portrait media.
             continue
 
         w_bound = _parse_scale_dim_bound(w_expr) if w_expr is not None else None

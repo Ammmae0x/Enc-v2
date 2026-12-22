@@ -38,7 +38,7 @@ Telegram files / direct links / RSS / torrents
 | **Control the encode** | Use FFmpeg presets, target sizes, or resolution ladders. Enable HDR-to-SDR conversion, black-bar cropping, or loudness normalization when you need them. |
 | **Work on the media** | Inspect and select tracks, trim by time or chapter, make samples or contact sheets, and compare original and encoded frames with SSIM and PSNR. VMAF is available when FFmpeg supports it. |
 | **Automate repeat jobs** | Route releases with RSS and autorules. Match a preset, target size, or priority without setting the same flags every time. |
-| **Operate from a browser** | See live progress, inspect sources before adding them, manage the queue, and review compression history in the web dashboard. |
+| **Operate from a browser** | Monitor download, prefetch, encode and upload progress, manage the queue with mobile-friendly cards, and review encoded video history with thumbnails and playback. [Dashboard guide](./docs/operations.md#web-dashboard). |
 | **Recover and keep going** | Inspect failed jobs, back up queue settings, and keep queue state in SQLite or MongoDB. Upload destinations are handled separately. |
 
 ## Quick start

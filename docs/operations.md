@@ -40,9 +40,16 @@ The dashboard starts unless `WEB_DASHBOARD_ENABLED=false`. It listens on `WEB_DA
 - Send `/web` to the bot privately for a single-use link and a five-minute sign-in code. Approve only sign-ins you initiated. `/web status` lists session counts and `/web revoke` revokes sessions.
 - Keep a publicly reachable dashboard behind HTTPS. The local Docker example binds only to loopback. An optional `WEB_DASHBOARD_TOKEN` enables token sign-in and Bearer API authentication; revoking browser sessions does not rotate that token.
 - Browser sessions normally last eight hours; remembered sessions last up to 30 days. Persist `bot_state.sqlite3` if sessions must survive a redeploy.
-- History playback streams linked Telegram messages. Frame comparison is available while the relevant files are still on disk.
 - API clients use `Authorization: Bearer <token>`. Browser writes use same-origin requests with `X-Enc-Dashboard: 1`. Refresh after a queue revision conflict before trying the action again.
-- In History, Watch streams the original from Telegram by default. If the browser cannot decode it, **Try compatible copy** uses an existing AVC/MP4 Telegram alternate when available. This does not transcode or modify the original, and **Download original** still retrieves the exact encoded file. Some files have no compatible alternate; use a local player in that case.
+
+### Dashboard views and previews
+
+- **Queue:** use **Auto layout** for cards on narrow screens and a table on desktop, or select **Cards** or **Table** directly. The preference is saved in your browser; queue updates preserve the viewport where possible.
+- **Overview:** the Prefetch card identifies the video being cached and shows downloaded bytes, total size when known, speed and ETA. An unknown total stays unknown instead of displaying a misleading percentage.
+- **Analytics / History:** completed videos use labeled cards on narrow screens and a table on desktop. Watch streams the encoded file linked from Telegram by default. If the thumbnail cannot load, **Retry preview** requests it again without reloading the page. If playback fails in the browser, **Try compatible copy** uses an existing AVC/MP4 Telegram alternate when available. This does not transcode or modify the original, and **Download original** retrieves the exact encoded file. If no compatible alternate exists, use a local player.
+- **Live:** preview the current encode and use **Compare frames** while source and output files are available. **Last saved comparison** can display the most recent retained report pair after temporary media files are removed; it is an in-memory preview, not a permanent archive.
+- **Settings → Media Previews:** choose **Screenshots Source** and **Contact Sheet Source** independently for automatic previews. The default is the original video before encoding. Choose encoded output if you want the delivered video instead. When the original is unavailable, automatic previews use the output rather than downloading the original again.
+- **Settings → General & Profiles:** optionally enable `nsfw_visual_mode` with the Content Classifier in Detect Only or Auto Tune. Positive classifications display an NSFW badge in dashboard views and Telegram encoding/upload progress. The visual check is off by default and may skip under memory pressure; absence of a badge is not a safety guarantee. See [visual privacy and sampling settings](commands.md#encoding-controls-and-maintenance).
 
 ## Live controls and smart intake
 

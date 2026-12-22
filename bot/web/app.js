@@ -1443,6 +1443,7 @@
   if (Math.abs(window.scrollY - top) > 0.5) window.scrollTo({ left: window.scrollX, top, behavior: "instant" });
  }
  const QUEUE_TABLE_DATA = new WeakMap();
+ const QUEUE_TOOLBARS = new WeakMap();
  function applyQueueLayout(scroller) {
   if (!scroller) return;
   const cards = S.qLayout === "cards" ||
@@ -1466,7 +1467,7 @@
   $("view-actions").replaceChildren(addToggle,
    btn("Sort Episodes", () => mutate("/api/queue/sort", { mode: "natural", revision: d.revision }, "Episodes sorted"), "btn sm"), clearBtn);
   const activeRole = document.activeElement && document.activeElement.dataset.role;
-  const wasFocused = activeRole === "q-search" || activeRole === "q-url" || activeRole === "q-rename";
+  const wasFocused = activeRole === "q-url" || activeRole === "q-rename";
   const selPos = wasFocused && typeof document.activeElement.selectionStart === "number" ? document.activeElement.selectionStart : null;
   const nodes = [];
   if (S.qAddOpen) {
@@ -1529,22 +1530,30 @@
    fc.append(f1, gr, fa, probe);
    nodes.push(fc);
   }
-  const bar = el("div", "toolbar"), search = el("input", "grow");
-  search.type = "search"; search.dataset.role = "q-search"; search.placeholder = "Filter queue by filename, preset, or category…"; search.value = S.qSearch;
-  const layout = el("select", "queue-layout");
-  layout.setAttribute("aria-label", "Queue layout");
-  for (const [value, label] of [["auto", "Auto layout"], ["cards", "Cards"], ["table", "Table"]]) {
-   layout.add(new Option(label, value));
+  let toolbar = QUEUE_TOOLBARS.get(host);
+  if (!toolbar) {
+   const bar = el("div", "toolbar"), search = el("input", "grow"), count = el("span", "pill num");
+   search.type = "search"; search.dataset.role = "q-search"; search.placeholder = "Filter queue by filename, preset, or category…"; search.value = S.qSearch;
+   const layout = el("select", "queue-layout");
+   layout.setAttribute("aria-label", "Queue layout");
+   for (const [value, label] of [["auto", "Auto layout"], ["cards", "Cards"], ["table", "Table"]]) {
+    layout.add(new Option(label, value));
+   }
+   layout.value = S.qLayout || "auto";
+   toolbar = { bar, count, draw: null };
+   QUEUE_TOOLBARS.set(host, toolbar);
+   search.addEventListener("input", () => { S.qSearch = search.value; toolbar.draw(); });
+   layout.addEventListener("change", () => {
+    S.qLayout = layout.value;
+    try { localStorage.setItem("enc_queue_layout", S.qLayout); } catch (_) {}
+    const table = host.querySelector(".queue-table"), viewport = queueViewport(table);
+    applyQueueLayout(table);
+    restoreQueueViewport(host, viewport);
+   });
+   bar.append(search, layout, count);
   }
-  layout.value = S.qLayout || "auto";
-  layout.addEventListener("change", () => {
-   S.qLayout = layout.value;
-   try { localStorage.setItem("enc_queue_layout", S.qLayout); } catch (_) {}
-   const table = host.querySelector(".queue-table"), viewport = queueViewport(table);
-   applyQueueLayout(table);
-   restoreQueueViewport(host, viewport);
-  });
-  bar.append(search, layout, el("span", "pill num", `${items.length} total`));
+  const { bar, count } = toolbar;
+  count.textContent = `${items.length} total`;
   const draw = () => {
    const q = S.qSearch.trim().toLowerCase();
    const list = items.map((it, idx) => ({ it, idx })).filter(({ it }) =>
@@ -1636,15 +1645,15 @@
     host.replaceChildren(table);
    }
   };
-  search.addEventListener("input", () => { S.qSearch = search.value; draw(); });
+  toolbar.draw = draw;
   draw();
   const upload = uploadZone(d, root.querySelector(":scope > .queue-upload-zone"));
   if (previousHost) {
-   // Leave the scroll container and native file picker mounted during refresh.
-   for (const child of Array.from(root.children)) if (child !== host && child !== upload) child.remove();
-   if (upload.parentNode !== root) root.insertBefore(upload, host);
+   // Keep the scroller, search focus/composition, and native picker mounted.
+   for (const child of Array.from(root.children)) if (child !== host && child !== upload && child !== bar) child.remove();
+   if (bar.parentNode !== root) root.insertBefore(bar, host);
+   if (upload.parentNode !== root) root.insertBefore(upload, bar);
    for (const node of nodes) root.insertBefore(node, upload);
-   root.insertBefore(bar, host);
   } else {
    root.replaceChildren(...nodes, upload, bar, host);
   }

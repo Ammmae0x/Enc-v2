@@ -18,6 +18,8 @@ class Element {
  get childElementCount() { return this.children.length; }
  get rows() { return this.children; }
  setAttribute(key,value) { this[key]=value; }
+ focus() { vars.document.activeElement = this; }
+ setSelectionRange(start,end) { this.selectionStart=start; this.selectionEnd=end; }
  querySelectorAll(selector) { return walk(this).slice(1).filter(n=>n.matches(selector)); }
  add(option) { this.append(option); }
  addEventListener(name, callback) { this.events[name] = callback; }
@@ -88,6 +90,10 @@ const table = () => $("view-root").querySelector(".table-wrap");
 const rows = () => table().querySelector("tbody").rows;
 vars.draw(data);
 const previous = table();
+const composingSearch = $("view-root").querySelector('[data-role="q-search"]');
+composingSearch.focus();
+composingSearch.value = "typing";
+composingSearch.setSelectionRange(0, 6);
 const findControl = (label) => {
  const nodes = walk($("view-root"));
  const named = nodes.find(n => n["aria-label"] === label);
@@ -117,6 +123,10 @@ assert.equal(table().scrollLeft,122,"unchanged refresh must preserve horizontal 
 assert.equal(table(),previous,"unchanged refresh must not remount the scroll container");
 assert.equal(table().dataset.queueLayout,"table","manual layout must survive refresh");
 assert.equal(rows()[13],anchor,"unchanged refresh must not rebuild identical rows");
+assert.equal($("view-root").querySelector('[data-role="q-search"]'),composingSearch,"refresh must not replace the search input during text composition");
+assert.equal(vars.document.activeElement,composingSearch);
+assert.equal(composingSearch.value,"typing");
+assert.equal(composingSearch.selectionEnd,6);
 
 const newItems = [{id:"inserted",name:"New arrival"}, ...items];
 vars.draw({...data,items:newItems,revision:"new"});
@@ -128,9 +138,10 @@ walk(rows()[14]).find(n => n.textContent === "Top").click();
 assert.equal(mutation[1].revision,"new","kept table must use current revision in actions");
 
 const search = $("view-root").querySelector('[data-role="q-search"]');
-search.value = "Episode 13";
+search.value = "New arrival";
 search.events.input();
 assert.equal(rows().length,1);
+assert.equal(rows()[0].dataset.queueJob,"inserted","stable search must filter the latest response");
 assert.equal(table().scrollLeft,122,"filtering must not reset horizontal scroll");
 vars.S.qSearch = "";
 vars.S.qLayout = "auto";

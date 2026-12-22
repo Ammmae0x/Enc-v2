@@ -572,7 +572,9 @@
    resumeSeekFailed = false;
    compatible = alternate;
    diagnosed = false;
-   alt.hidden = compatible;
+   // Keep retrying the chosen source available even if playback stalls
+   // before an error; an unsupported original need not be loaded again.
+   alt.textContent = compatible ? "Retry compatible copy" : "Try compatible copy";
    notice.hidden = true;
    video.src = source + (alternate ? "?compatible=1" : "");
    video.load();
@@ -593,7 +595,6 @@
     : network
      ? "Playback connection failed. Retry the original or try a compatible copy."
      : "This browser may not support the video's container or codec. Try a compatible copy, if Telegram has one.";
-   alt.hidden = compatible;
    notice.hidden = false;
    // Only after playback fails: HEAD resolves the Telegram record without
    // downloading video bytes, so an unavailable file isn't blamed on the codec.

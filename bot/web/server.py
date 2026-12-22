@@ -470,23 +470,22 @@ def create_app(token=""):
             await response.prepare(request)
             last_ov_key = ""
             last_log_seq = 0
-            last_write = time.monotonic()
+            last_ov_signal = time.monotonic()
 
             def _ov_fingerprint(ov_data: dict) -> str:
                 comparable = {k: v for k, v in ov_data.items() if k != "uptime_seconds"}
                 return json.dumps(comparable, sort_keys=True, separators=(",", ":"))
 
             async def _send(event_name: str, payload) -> None:
-                nonlocal last_write
                 frame = f"event: {event_name}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
                 await asyncio.wait_for(
                     response.write(frame.encode("utf-8")), timeout=5.0
                 )
-                last_write = time.monotonic()
 
             ov = await asyncio.to_thread(api.overview)
             last_ov_key = _ov_fingerprint(ov)
             await _send("overview", ov)
+            last_ov_signal = time.monotonic()
             init_logs, last_log_seq = ops.live_logs_since(0, limit=250)
             await _send(
                 "logs", {"entries": init_logs, "seq": last_log_seq, "reset": True}
@@ -516,11 +515,10 @@ def create_app(token=""):
                     break
                 ov = await asyncio.to_thread(api.overview)
                 ov_key = _ov_fingerprint(ov)
-                wrote = False
                 if ov_key != last_ov_key:
                     last_ov_key = ov_key
                     await _send("overview", ov)
-                    wrote = True
+                    last_ov_signal = time.monotonic()
                 # The retained ring has 250 entries. Sending only the last 100
                 # would silently skip available messages during a burst.
                 new_logs, next_seq = ops.live_logs_since(last_log_seq, limit=250)
@@ -529,12 +527,15 @@ def create_app(token=""):
                     await _send(
                         "logs", {"entries": new_logs, "seq": next_seq, "reset": False}
                     )
-                    wrote = True
-                if not wrote and time.monotonic() - last_write >= keepalive:
+                # A successful unchanged overview is still fresh telemetry.
+                # Keep the proxy comment and deliver a small observable event,
+                # even when unrelated log events arrive frequently.
+                if time.monotonic() - last_ov_signal >= min(keepalive, 4.0):
                     await asyncio.wait_for(
-                        response.write(b": keepalive\n\n"), timeout=5.0
+                        response.write(b": keepalive\n\nevent: heartbeat\ndata: {}\n\n"),
+                        timeout=5.0,
                     )
-                    last_write = time.monotonic()
+                    last_ov_signal = time.monotonic()
         except (
             ConnectionResetError,
             BrokenPipeError,

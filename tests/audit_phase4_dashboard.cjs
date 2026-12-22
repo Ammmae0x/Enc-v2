@@ -140,6 +140,7 @@ async function runRefreshAndSse() {
     S,
     LIVE: { mounted: false },
     document: { hidden: false },
+    window: {},
     AbortController,
     clearTimeout: noop,
     setTimeout: () => 123,

@@ -162,7 +162,8 @@ def recommend(category, height, hdr, available):
         for r in _records()
         if _category(r) == category
         and not r.get("remuxed")
-        and r.get("preset") in available
+        and isinstance(r.get("preset"), str)
+        and r["preset"] in available
         and (not r.get("height") or res_bucket_for_height(r["height"]) == bucket)
         and bool(r.get("is_hdr") or r.get("hdr_tonemap")) == hdr
     ]

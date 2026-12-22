@@ -780,6 +780,16 @@ class Encoder:
 
             critical_gb = max(0.25, min_free_cfg * 0.5)
             d_stat = await check_disk_guard_fast(get_disk_guard_status, min_free_gb=critical_gb)
+            location = "workspace"
+            # Railway may mount encode storage independently of the application
+            # workspace. Keep its existing guard and also check the destination
+            # directory, which already exists even before FFmpeg creates a file.
+            output_dir = os.path.normpath(os.path.dirname(self._output_file or "") or ".")
+            if d_stat["ok"] and output_dir != ".":
+                d_stat = await check_disk_guard_fast(
+                    get_disk_guard_status, path=output_dir, min_free_gb=critical_gb
+                )
+                location = "output storage"
             if d_stat["ok"]:
                 self._low_disk_paused = False
                 return False
@@ -792,12 +802,12 @@ class Encoder:
                 self._paused_by_disk = True
                 self._last_disk_alert_mono = now
                 LOGS.critical(
-                    f"[Encoder] Low disk space ({d_stat['free_gb']:.2f} GB < {critical_gb:.2f} GB) — "
+                    f"[Encoder] Low disk space on {location} ({d_stat['free_gb']:.2f} GB < {critical_gb:.2f} GB) — "
                     f"auto-paused enc_id={self.enc_id}"
                 )
                 await self.refresh_progress_card()
                 alert_html = (
-                    f"🚨 <b>Low Disk Space Alert!</b> Only <code>{d_stat['free_gb']:.2f} GB</code> left.\n"
+                    f"🚨 <b>Low Disk Space Alert!</b> Only <code>{d_stat['free_gb']:.2f} GB</code> left on {location}.\n"
                     f"FFmpeg paused automatically. Free space with <code>/disk</code> then click <b>Resume</b>."
                 )
                 target = self.event or self.log_msg

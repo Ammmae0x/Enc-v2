@@ -44,6 +44,7 @@ async def test_owned_prefetch_waiting_and_stale_samples_preserve_known_size(monk
         assert waiting["transfer_kind"] == "prefetch"
         assert waiting["display_name"] == "Current.mkv"
         assert waiting["progress"] is None
+        assert waiting["transfer_state"] == "waiting"
         assert waiting["total_bytes"] == 10
         assert waiting.get("current_bytes") is None
         first_callback.set()
@@ -57,6 +58,7 @@ async def test_owned_prefetch_waiting_and_stale_samples_preserve_known_size(monk
         assert stale["display_name"] == "Current.mkv"
         assert stale["total_bytes"] == 10
         assert stale["progress"] is None and stale.get("speed") is None
+        assert stale["transfer_state"] == "stale"
         assert stale.get("current_bytes") is None
     finally:
         first_callback.set()

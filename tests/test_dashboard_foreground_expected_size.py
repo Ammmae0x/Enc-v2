@@ -33,6 +33,8 @@ async def test_exact_foreground_media_size_before_first_callback(monkeypatch):
         assert view["stages"]["download"]["total_bytes"] == 123
         assert view["stages"]["download"]["progress"] is None
         assert view["active_job"]["total_bytes"] == 123
+        assert view["active_job"]["transfer_state"] == "waiting"
+        assert view["stages"]["download"]["transfer_state"] == "waiting"
         progress.transfer("prefetch", "next.part", 20, 100, display_name="Next.mkv")
         view = api.overview()
         assert view["stages"]["download"]["display_name"] == "Next.mkv"

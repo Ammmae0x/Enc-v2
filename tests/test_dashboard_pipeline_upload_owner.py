@@ -36,7 +36,7 @@ def test_active_pipeline_uses_its_own_slot_not_global_upload(monkeypatch):
     own.display_name = "output.mkv"
     own.expected_bytes = 123
     pipeline._bind_dashboard_upload_slot(active, own)
-    assert api.overview()["stages"]["upload"] == {"progress": None, "category": "nsfw", "display_name": "output.mkv", "total_bytes": 123}
+    assert api.overview()["stages"]["upload"] == {"progress": None, "transfer_state": "waiting", "category": "nsfw", "display_name": "output.mkv", "total_bytes": 123}
     progress.transfer("upload", "output.mkv", 15, 100, slot=own, category="nsfw")
     progress.transfer("upload", "other.mkv", 90, 100, slot=standalone)
     visible = api.overview()["stages"]["upload"]

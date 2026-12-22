@@ -1424,7 +1424,9 @@
   const card = el("section", "card live-job spacer-bot");
   const head = el("div", "card-label");
   const knownProgress = job.progress_pct != null && Number.isFinite(Number(job.progress_pct));
-  head.append(el("span", "", "Active Job · " + titleCase(job.stage)), el("span", job.is_paused ? "pill warn" : "pill ok", job.is_paused ? "Paused" : knownProgress ? fmtNum(job.progress_pct, "%", 1) : "Active"));
+  const waiting = !knownProgress && job.transfer_state === "waiting";
+  const stale = !knownProgress && job.transfer_state === "stale";
+  head.append(el("span", "", "Active Job · " + titleCase(job.stage)), el("span", job.is_paused || stale ? "pill warn" : waiting ? "pill info" : "pill ok", job.is_paused ? "Paused" : knownProgress ? fmtNum(job.progress_pct, "%", 1) : stale ? "No recent update" : waiting ? "Waiting" : "Active"));
   const metrics = el("div", "cell-sub");
   if (job.category === "nsfw") metrics.append(el("span", "pill crit", "🔞 NSFW"));
   const scan = nsfwScanLabel(job.nsfw_scan);
@@ -1702,8 +1704,10 @@
   const isPrefetch = isDownload && stage?.transfer_kind === "prefetch";
   const pct = stage?.progress;
   const knownProgress = pct != null && Number.isFinite(Number(pct));
+  const waiting = !knownProgress && stage?.transfer_state === "waiting";
+  const stale = !knownProgress && stage?.transfer_state === "stale";
   top.append(el("span", "", `${number} · ${isPrefetch ? "Prefetch" : label}`),
-   el("span", "pill " + (stage ? "ok" : ""), stage ? (knownProgress ? `${Number(pct).toFixed(1)}%` : "Active") : "Idle"));
+   el("span", "pill " + (stale ? "warn" : waiting ? "info" : stage ? "ok" : ""), stage ? (knownProgress ? `${Number(pct).toFixed(1)}%` : stale ? "No recent update" : waiting ? "Waiting" : "Active") : "Idle"));
   card.append(top);
   if (!stage) {
    card.append(el("div", "stage-file stage-idle", "No active task"), svgBar(0, false),
@@ -1744,7 +1748,7 @@
    card.append(moving);
   }
   const foot = el("div", "stage-foot num");
-  foot.append(el("span", "", stage.speed ? `Speed ${stage.speed}` : "Active"),
+  foot.append(el("span", "", stage.speed ? `Speed ${stage.speed}` : stale ? "No recent progress" : waiting ? "Waiting for progress" : "Active"),
    el("span", "", stage.eta != null ? `ETA ${fmtDur(stage.eta)}` : "ETA —"));
   card.append(foot);
   return card;

@@ -28,7 +28,7 @@ async def test_active_download_does_not_show_previous_download_progress(monkeypa
     assert waiting["active_job"]["progress_pct"] is None
     assert waiting["active_job"]["display_name"] == "Episode.mkv"
     assert waiting["stages"]["download"] == {
-        "transfer_kind": "foreground", "progress": None, "display_name": "Episode.mkv",
+        "transfer_kind": "foreground", "progress": None, "transfer_state": "waiting", "display_name": "Episode.mkv",
     }
 
     await current.progress_for_pyrogram(10, 100, None, "", None, 100.0)

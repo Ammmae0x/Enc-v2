@@ -40,6 +40,13 @@ const waitingPrefetch = walk(vars.draw("download", "01", "Download", {
 assert.ok(waitingPrefetch.some(e=>e.text==="Total 1.25 GB"),"known prefetch size is shown before the first byte callback");
 assert.ok(waitingPrefetch.some(e=>e.attributes["aria-label"]==="Prefetch progress unknown"));
 assert.ok(!waitingPrefetch.some(e=>/0 B of/.test(e.text||"")),"do not invent a downloaded byte count");
+const waitingState=walk(vars.draw("download","01","Download",{transfer_kind:"prefetch",progress:null,transfer_state:"waiting",total_bytes:10}));
+assert.ok(waitingState.some(e=>e.text==="Waiting"));
+assert.ok(waitingState.some(e=>e.text==="Waiting for progress"));
+const staleState=walk(vars.draw("download","01","Download",{transfer_kind:"prefetch",progress:null,transfer_state:"stale",total_bytes:10}));
+assert.ok(staleState.some(e=>e.text==="No recent update"&&e.className.includes("warn")));
+assert.ok(staleState.some(e=>e.text==="No recent progress"));
+
 
 
 const foreground = walk(vars.draw("download", "01", "Download", {

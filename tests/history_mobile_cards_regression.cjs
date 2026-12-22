@@ -43,7 +43,7 @@ const env = vm.createContext({
  kpiCard:(label,value,meta)=>Object.assign(el("div","test-kpi",label),{value,meta}),svgDailyChart:()=>el("svg"),analyticsCard:()=>el("div"),
  secondaryPanelPlaceholder:()=>el("div"),Option: function(label,value){return Object.assign(el("option","",label),{value});},
  btn:(label,fn,cls)=>Object.assign(el("button",cls,label),{click:fn}),
- historyThumb:row=>Object.assign(el("button","history-thumb-button",row.history_id),{click:()=>{watched=row;}}),
+ pruneHistoryThumbTiles:()=>{}, historyThumb:row=>Object.assign(el("button","history-thumb-button",row.history_id),{click:()=>{watched=row;}}),
  watch:row=>{watched=row;},downloadLink:id=>Object.assign(el("a","btn xs","Download"),{href:`/api/media/stream/${id}?download=1`}),
  historyQueryParams:()=>new URLSearchParams({q:state.hist.q,category:state.hist.category}),
  exportHistoryCsv:(count,query)=>{exported={count,query};},refresh:()=>{refreshes++;},URLSearchParams,

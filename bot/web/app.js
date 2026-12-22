@@ -440,7 +440,29 @@
   link.href = "/api/media/stream/" + id + "?download=1";
   return link;
  }
+ // Retain at most two pages of thumbnail DOM nodes. Background history
+ // refreshes should not restart a failed image or an explicit pending retry.
+ const HISTORY_THUMB_TILES = new Map();
+ const HISTORY_THUMB_TILE_LIMIT = 100;
+ function pruneHistoryThumbTiles(items) {
+  // Do not keep detached old tables alive through cached child nodes.
+  const visible = new Set(items.map(row => row.history_id).filter(Boolean));
+  for (const key of HISTORY_THUMB_TILES.keys()) {
+   if (!visible.has(key)) HISTORY_THUMB_TILES.delete(key);
+  }
+ }
  function historyThumb(row, actions = null) {
+  const key = actions && row.history_id;
+  const cached = key && HISTORY_THUMB_TILES.get(key);
+  if (cached) {
+   cached.row = row;
+   cached.tile.setAttribute("aria-label", `Watch ${row.name || "encoded video"}`);
+   cached.retry.setAttribute("aria-label", `Retry preview for ${row.name || "encoded video"}`);
+   actions.append(cached.retry);
+   HISTORY_THUMB_TILES.delete(key);
+   HISTORY_THUMB_TILES.set(key, cached);
+   return cached.tile;
+  }
   const tile = el("button", "history-thumb-button");
   tile.type = "button";
   tile.setAttribute("aria-label", `Watch ${row.name || "encoded video"}`);
@@ -475,7 +497,14 @@
   };
   cover.src = source;
   tile.append(cover, fallback);
-  tile.addEventListener("click", () => watch(row));
+  const entry = { row, tile, retry };
+  tile.addEventListener("click", () => watch(entry.row));
+  if (key) {
+   HISTORY_THUMB_TILES.set(key, entry);
+   while (HISTORY_THUMB_TILES.size > HISTORY_THUMB_TILE_LIMIT) {
+    HISTORY_THUMB_TILES.delete(HISTORY_THUMB_TILES.keys().next().value);
+   }
+  }
   return tile;
  }
  function watch(row) {
@@ -2322,6 +2351,7 @@
   const selection = searchFocused ? [previousSearch.selectionStart, previousSearch.selectionEnd, previousSearch.selectionDirection] : null;
   S.hist.page = d.page;
   const sum = d.summary || {}, fac = d.facets || {}, items = d.items || [], life = d.lifetime || {};
+  pruneHistoryThumbTiles(items);
   const totalCount = d.total ?? items.length;
   const frozenQs = historyQueryParams(false).toString();
   const expBtn = btn("Export CSV", () => exportHistoryCsv(totalCount, frozenQs), "btn sm");

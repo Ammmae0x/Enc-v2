@@ -211,6 +211,29 @@ async def test_queue(client, monkeypatch):
     assert await change("resume") == 200 and not _bot.draining and not _bot.paused
 
 
+async def test_queue_distinguishes_protection_from_worker_stage(client, monkeypatch):
+    qids = [(1, i) for i in range(5)]
+    _bot.queue.update({qid: [str(i), (1, None), []] for i, qid in enumerate(qids)})
+    monkeypatch.setattr(api.einfo, "queue_id", qids[1])
+    running = SimpleNamespace(job=SimpleNamespace(queue_id=qids[1]), stage="download")
+    monkeypatch.setattr(api.job_control, "active", running)
+    monkeypatch.setattr(api.upload_pipeline, "_active_ctx", SimpleNamespace(queue_id=qids[2]))
+    monkeypatch.setattr(api.upload_pipeline, "_in_flight_qids", {qids[2], qids[3]})
+
+    async def states():
+        result = await (await client.get("/api/queue", headers=AUTH)).json()
+        return [(item["active"], item["stage"]) for item in result["items"]]
+
+    assert await states() == [
+        (True, "reserved"), (True, "download"), (True, "delivery"),
+        (True, "delivery_pending"), (False, "queued"),
+    ]
+    running.stage = "encode"
+    assert (await states())[1] == (True, "encode")
+    monkeypatch.setattr(api.job_control, "active", None)
+    assert (await states())[1] == (True, "reserved")
+
+
 async def test_overview_and_history(client, monkeypatch):
     from bot.web.progress import transfer
 

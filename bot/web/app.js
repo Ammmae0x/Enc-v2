@@ -1962,6 +1962,7 @@
     return;
    }
    const rowStates = new Map();
+   const stageLabels = {reserved: "Reserved", download: "Downloading", encode: "Encoding", delivery: "Delivering", delivery_pending: "Awaiting delivery", queued: "Queued"};
    const rows = list.map(({ it, idx }) => {
     // Retain unchanged rows even when another job's metadata changes.
     // Position and move-button bounds are part of a row's rendered state.
@@ -1992,7 +1993,9 @@
     if (it.target_size_label) sub.append(el("span", "pill warn", `Target ${it.target_size_label}`));
     if (sub.childElementCount) nm.append(sub);
     tr.append(nm);
-    const st = el("td", "queue-status"); st.append(el("span", "pill " + (it.active ? "ok" : ""), it.active ? "Active" : "Queued")); tr.append(st);
+    const stageLabel = Object.hasOwn(stageLabels, it.stage) ? stageLabels[it.stage] : it.active ? "Active" : "Queued";
+    const stageStyle = ["reserved", "delivery_pending"].includes(it.stage) ? "warn" : it.active ? "ok" : "";
+    const st = el("td", "queue-status"); st.append(el("span", "pill " + stageStyle, stageLabel)); tr.append(st);
     const pre = el("td", "queue-preset");
     if (it.active) pre.append(el("span", "pill", it.preset || "Default"));
     else {

@@ -679,7 +679,19 @@ async def compare(request):
         if live_comparison and live_comparison[0] == cache_key:
             return web.json_response(live_comparison[1], headers=NO_CACHE_HEADERS)
         images = {}
-        timestamps = await _comparison_midpoints(src, out, duration) if all(fp) else (duration / 2,) * 2
+        preview_duration = duration
+        active = job_control.active
+        if phase == "encode" and active is not None and id(active.job) == tag:
+            progress = getattr(getattr(active.job, "encode", None), "_progress_state", None)
+            try:
+                processed = float(progress.get_processed_seconds())
+                if math.isfinite(processed) and processed >= 0:
+                    # An in-progress container may not expose its video length
+                    # yet. Never fall back to a midpoint beyond encoded data.
+                    preview_duration = min(duration, processed) if duration > 0 else processed
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                pass
+        timestamps = await _comparison_midpoints(src, out, preview_duration) if all(fp) else (preview_duration / 2,) * 2
         for label, path, timestamp in zip(("before", "after"), (src, out), timestamps):
             images[label] = _image_url(await frame(path, timestamp))
         after = await _pair_fingerprint(src, out)

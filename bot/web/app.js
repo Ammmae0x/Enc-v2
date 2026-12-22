@@ -1892,15 +1892,31 @@
    const key = JSON.stringify([presets, list, idleIndex, items.length]);
    applyQueueLayout(oldTable);
    const previousState = oldTable && QUEUE_TABLE_DATA.get(oldTable);
+   const updateRowState = (state) => {
+    state.revision = d.revision;
+    state.data = d;
+   };
    if (previousState?.key === key) {
     // The revision can change without altering any visible row or action.
     // Update only the retained controls' revision, leaving native inputs open.
-    previousState.revision = d.revision;
+    for (const state of previousState.rows.values()) updateRowState(state);
     return;
    }
-   const rowState = { key, revision: d.revision };
+   const rowStates = new Map();
    const rows = list.map(({ it, idx }) => {
+    // Retain unchanged rows even when another job's metadata changes.
+    // Position and move-button bounds are part of a row's rendered state.
+    const rowKey = JSON.stringify([presets, it, idx, idx <= idleIndex, idx >= items.length - 1]);
+    const retained = previousState?.rows.get(rowKey);
+    if (retained) {
+     updateRowState(retained);
+     rowStates.set(rowKey, retained);
+     return retained.node;
+    }
     const tr = el("tr");
+    const rowState = { node: tr };
+    updateRowState(rowState);
+    rowStates.set(rowKey, rowState);
     if (it.id != null) tr.dataset.queueJob = String(it.id);
     tr.setAttribute("role", "row");
     tr.append(el("td", "num queue-position", `#${it.position ?? idx + 1}`));
@@ -1933,7 +1949,7 @@
     if (it.active) {
      bx.append(el("span", "pill", "Protected"));
     } else {
-     bx.append(btn("Configure", () => configureJob(it,d), "btn xs primary"));
+     bx.append(btn("Configure", () => configureJob(it,rowState.data), "btn xs primary"));
      const bTop = btn("Top", () => mutate("/api/queue/promote", { id: it.id, revision: rowState.revision }, "Promoted to top"), "btn xs");
      const bUp = btn("↑", () => mutate("/api/queue/move", { id: it.id, direction: "up", revision: rowState.revision }, "Moved up"), "btn xs");
      const bDn = btn("↓", () => mutate("/api/queue/move", { id: it.id, direction: "down", revision: rowState.revision }, "Moved down"), "btn xs");
@@ -1957,10 +1973,18 @@
    });
    if (oldTable) {
     // Keep the native scroll element mounted, including across changed queue responses.
-    const left = oldTable.scrollLeft;
-    oldTable.querySelector("tbody").replaceChildren(...rows);
+    const left = oldTable.scrollLeft, body = oldTable.querySelector("tbody");
+    const keep = new Set(rows);
+    for (const row of Array.from(body.rows)) if (!keep.has(row)) row.remove();
+    rows.forEach((row, index) => {
+     const current = body.rows[index];
+     if (current === row) return;
+     if (row.parentNode === body) row.remove();
+     if (current) body.insertBefore(row, current);
+     else body.append(row);
+    });
     oldTable.scrollLeft = left;
-    QUEUE_TABLE_DATA.set(oldTable, rowState);
+    QUEUE_TABLE_DATA.set(oldTable, { key, rows: rowStates });
    } else {
     const table = makeTable(["#", "Job", "Status", "Preset", "Actions"], rows);
     table.classList.add("queue-table");
@@ -1973,7 +1997,7 @@
     table.querySelector("thead tr")?.setAttribute("role", "row");
     for (const header of table.querySelectorAll("th")) header.setAttribute("role", "columnheader");
     applyQueueLayout(table);
-    QUEUE_TABLE_DATA.set(table, rowState);
+    QUEUE_TABLE_DATA.set(table, { key, rows: rowStates });
     host.replaceChildren(table);
    }
   };

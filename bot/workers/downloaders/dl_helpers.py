@@ -857,6 +857,40 @@ async def get_torrent(url):
         return await base_get_torrent(url)
 
 
+def _next_prefetch_target(active_id):
+    """Select the first currently eligible Telegram job with the queue locked."""
+    queue = get_queue()
+    items = list(queue.items())
+    try:
+        from bot.workers.auto.pipeline import upload_pipeline
+
+        in_flight_uploads = upload_pipeline.in_flight_qids
+    except Exception:
+        in_flight_uploads = frozenset()
+    if active_id is not None and active_id in queue:
+        candidates = items
+    else:
+        candidates = items[1:]
+    meta_map = getattr(_bot, "queue_meta", None) or {}
+    from bot.workers.auto.transcode import retry_deadlines, retry_eligible_at
+
+    deadlines = retry_deadlines()
+    now = time.time()
+    for k, val in candidates:
+        if k == active_id or k in in_flight_uploads or retry_eligible_at(k, deadlines) > now:
+            continue
+        if prefetch_manager.has_ready(k) or prefetch_manager.is_in_flight(k):
+            continue
+        try:
+            c_uri = val[2][4][1]
+        except (IndexError, KeyError, TypeError):
+            c_uri = None
+        if not c_uri:
+            c_meta = meta_map.get(k) if isinstance(meta_map.get(k), dict) else {}
+            return (k, val), int(c_meta.get("size_bytes") or 0)
+    return None, 0
+
+
 async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_est_output_bytes: int = 0):
     global _self_cached_qid, _cache_spawning
     prefetch_manager.prune_missing()
@@ -889,44 +923,8 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
     _cache_spawning = True
     try:
         active_id = active_queue_id or getattr(einfo, "queue_id", None)
-        target_pair = None
-        est_size_bytes = 0
         async with queue_lock:
-            queue = get_queue()
-            items = list(queue.items())
-            try:
-                from bot.workers.auto.pipeline import upload_pipeline
-
-                in_flight_uploads = upload_pipeline.in_flight_qids
-            except Exception:
-                in_flight_uploads = frozenset()
-            if active_id is not None and active_id in queue:
-                candidates = [
-                    (k, val) for k, val in items if k != active_id and k not in in_flight_uploads
-                ]
-            else:
-                candidates = [
-                    (k, val) for k, val in items[1:] if k not in in_flight_uploads
-                ]
-            meta_map = getattr(_bot, "queue_meta", None) or {}
-            from bot.workers.auto.transcode import retry_deadlines, retry_eligible_at
-
-            deadlines = retry_deadlines()
-            now = time.time()
-            for k, val in candidates:
-                if retry_eligible_at(k, deadlines) > now:
-                    continue
-                if prefetch_manager.has_ready(k) or prefetch_manager.is_in_flight(k):
-                    continue
-                try:
-                    c_uri = val[2][4][1]
-                except (IndexError, KeyError, TypeError):
-                    c_uri = None
-                if not c_uri:
-                    target_pair = (k, val)
-                    c_meta = meta_map.get(k) if isinstance(meta_map.get(k), dict) else {}
-                    est_size_bytes = int(c_meta.get("size_bytes") or 0)
-                    break
+            target_pair, est_size_bytes = _next_prefetch_target(active_id)
             if not target_pair:
                 return
             chat_id, msg_id = target_pair[0]
@@ -976,16 +974,29 @@ async def cache_dl(check=False, cached=False, active_queue_id=None, *, active_es
                 f"[PrefetchManager] Skipping prefetch for {filename}: file size {hbs(est_size_bytes)} exceeds disk budget."
             )
             return
-        if not prefetch_manager.ready:
-            _bot.cached = False
-        await download2(
-            dl,
-            file,
-            target_qid=target_pair[0],
-            stage_as_ready=True,
-            cascade_active_qid=active_id,
-            cascade_est_out=active_est_output_bytes,
-        )
+        # Telegram message resolution may have taken several seconds. Recheck
+        # the actual next eligible job, not just its old queue ID; unrelated
+        # appends are fine but removal/reprioritization must stop stale caching.
+        async with queue_lock:
+            if getattr(_bot, "draining", False) or getattr(_bot, "shutting_down", False) or "maintenance" in _bot.paused:
+                return
+            current_active = getattr(einfo, "queue_id", None) or active_id
+            current_pair, _ = _next_prefetch_target(current_active)
+            if not current_pair or current_pair[0] != target_pair[0] or current_pair[1][0] != filename:
+                return
+            if not prefetch_manager.ready:
+                _bot.cached = False
+            # Publish the in-flight task before queue mutations can cancel it.
+            # download2 only prepares its staging directory and schedules the
+            # background download; it does not wait for Telegram under this lock.
+            await download2(
+                dl,
+                file,
+                target_qid=target_pair[0],
+                stage_as_ready=True,
+                cascade_active_qid=current_active,
+                cascade_est_out=active_est_output_bytes,
+            )
     except Exception as exc:
         await logger(exc)
         if not prefetch_manager.ready:

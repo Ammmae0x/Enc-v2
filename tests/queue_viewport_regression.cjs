@@ -23,6 +23,7 @@ class Element {
  querySelectorAll(selector) { return walk(this).slice(1).filter(n=>n.matches(selector)); }
  add(option) { this.append(option); }
  addEventListener(name, callback) { this.events[name] = callback; }
+ click() { if (!this.disabled) return this.events.click?.(); }
  append(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node); } }
  insertBefore(node, sibling) {
   assert.ok(this.children.includes(sibling));
@@ -181,6 +182,46 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  vars.draw(data);
  const findButton = label => walk($("view-root")).find(n=>n.tag==="button"&&n.textContent===label);
  const urlField = () => $("view-root").querySelector('[data-role="q-url"]');
+ // A tab return can refresh Queue while Probe First is awaiting metadata.
+ const resultPanel = () => $("view-root").querySelector(".probe-result");
+ const inspection = name => ({video:{resolution:name,codec:"h264",hdr_label:"SDR"},
+  duration:30,audio:[],subtitles:[],chapters:{count:0},
+  recommendation:{preset:"HEVC",reason:"Matched"}});
+ const firstProbe = findButton("Probe First").click();
+ vars.draw({...data,items:newItems,revision:"probe-refresh"});
+ complete({inspection:inspection("1920x1080")});
+ await firstProbe;
+ assert.match(resultPanel().children[0]?.textContent || "",/1920x1080/,
+  "a result received after refresh must appear in the mounted form");
+ vars.draw({...data,items:newItems,revision:"probe-next-refresh"});
+ assert.match(resultPanel().children[0]?.textContent || "",/1920x1080/,
+  "a subsequent refresh must retain the result for the same URL");
+ const oldProbe = findButton("Probe First").click();
+ const oldResolve = complete;
+ const pendingProbe = findButton("Probing…");
+ assert.equal(pendingProbe.disabled,true);
+ await pendingProbe.click();
+ assert.equal(requests.length,2,"duplicate pending probe must not start a request");
+ urlField().value = "https://example.invalid/new.mkv";
+ urlField().events.input();
+ assert.equal(resultPanel().children.length,0,"editing the URL must discard the old result");
+ const newProbe = findButton("Probe First").click();
+ oldResolve({inspection:inspection("320x240")});
+ await oldProbe;
+ assert.equal(findButton("Probing…").disabled,true,"superseded request must not unlock a newer probe");
+ assert.match(resultPanel().children[0]?.textContent || "",/Inspecting media/);
+ complete({inspection:inspection("1280x720")});
+ await newProbe;
+ assert.match(resultPanel().children[0]?.textContent || "",/1280x720/,
+  "out-of-order response must not overwrite metadata for the new URL");
+ const failureProbe = findButton("Probe First").click();
+ fail(new Error("probe failed"));
+ await failureProbe;
+ assert.match(notice,/probe failed/);
+ assert.equal(findButton("Probe First").disabled,false,"failed probe can be retried");
+ urlField().value = "https://example.invalid/first.mkv";
+ urlField().events.input();
+ requests = [];
  const submit = findButton("Enqueue URL").click();
  assert.equal(urlField().disabled,true,"the draft must be locked while submission is pending");
  vars.draw({...data,items:newItems,revision:"during"});

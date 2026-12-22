@@ -1599,11 +1599,16 @@
   const dPct = Number(d.disk?.pct ?? (d.disk?.limit_bytes ? (100 * d.disk.used_bytes) / d.disk.limit_bytes : 0));
   const dFree = d.disk?.free_bytes ?? Math.max(0, (d.disk?.limit_bytes || 0) - (d.disk?.used_bytes || 0));
   const dCard = el("article", "card");
-  dCard.append(el("div", "card-label", "Disk Space"));
+  const separateVolumes = Array.isArray(d.disk?.volumes) ? d.disk.volumes : [];
+  dCard.append(el("div", "card-label", separateVolumes.length ? "Disk Space · App" : "Disk Space"));
   const dBody = el("div", "kpi-body"), dTxt = el("div");
   dTxt.append(el("div", "kpi-val num", fmtBytes(dFree) + " free"), el("div", "kpi-meta num", `${fmtBytes(d.disk?.used_bytes)} / ${fmtBytes(d.disk?.limit_bytes)}`));
   dBody.append(svgGauge(dPct), dTxt);
   dCard.append(dBody);
+  for (const volume of separateVolumes) {
+   dCard.append(el("div", "kpi-meta num",
+    `${volume.name}: ${fmtBytes(volume.free_bytes)} free / ${fmtBytes(volume.limit_bytes)}`));
+  }
   const qCard = el("article", "card"), qHead = el("div", "card-label");
   qHead.append(el("span", "", "Queue"), el("span", "pill " + (d.draining || d.paused ? "warn" : "ok"), d.draining ? "Draining" : d.paused ? "Paused" : "Running"));
   qCard.append(qHead, el("div", "kpi-val num", `${d.queue_length} job${d.queue_length === 1 ? "" : "s"}`), el("div", "kpi-meta", `Preset: ${d.active_preset?.name || "Custom"}`), el("div", "kpi-meta mono", d.active_preset?.summary || ""));

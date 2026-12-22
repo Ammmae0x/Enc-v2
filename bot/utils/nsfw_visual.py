@@ -116,6 +116,39 @@ def _stop_group(proc):
         pass
 
 
+async def _reap_worker(proc, task):
+    """Keep memory-admission slots held until the worker and its pipe are drained."""
+    if not task.done() or proc.returncode is None:
+        _stop_group(proc)
+
+    async def finish():
+        try:
+            if not task.done():
+                await task
+            elif not task.cancelled():
+                task.exception()  # Observe an already-finished communication failure.
+        finally:
+            if proc.returncode is None:
+                await proc.wait()
+
+    if task.done() and proc.returncode is not None:
+        await finish()
+        return
+    cleanup = asyncio.create_task(finish())
+    try:
+        await asyncio.shield(cleanup)
+    except asyncio.CancelledError:
+        # A second cancellation must not cancel communicate() and release the
+        # serial NSFW slot while the old worker's subprocess is still cleaning up.
+        completion = asyncio.gather(cleanup, return_exceptions=True)
+        while not completion.done():
+            try:
+                await asyncio.shield(completion)
+            except asyncio.CancelledError:
+                continue
+        raise
+
+
 def _worker_site_roots():
     """Preserve installed package directories, never cwd or arbitrary PYTHONPATH."""
     roots = []
@@ -240,12 +273,7 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
         LOG.warning("Visual NSFW %s worker communication failed", mode)
         return None
     finally:
-        if not task.done() or proc.returncode is None:
-            _stop_group(proc)
-        if not task.done():
-            await task
-        if proc.returncode is None:
-            await proc.wait()
+        await _reap_worker(proc, task)
 
 
 async def _prepare_model_cache(mode, timeout):
@@ -271,12 +299,7 @@ async def _prepare_model_cache(mode, timeout):
     except (TimeoutError, OSError, ValueError):
         return False
     finally:
-        if not task.done() or proc.returncode is None:
-            _stop_group(proc)
-        if not task.done():
-            await task
-        if proc.returncode is None:
-            await proc.wait()
+        await _reap_worker(proc, task)
 
 
 async def warm_visual_model(mode):

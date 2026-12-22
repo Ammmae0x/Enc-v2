@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from aiohttp import FormData, web
 from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
 
 import bot.web as dashboard
 from bot.config import _bot
@@ -164,18 +165,29 @@ async def test_session_rollback(client, monkeypatch, failure):
     )
 
 
+def _fixture_thumbnail():
+    out = BytesIO()
+    Image.new("RGB", (4, 4), "red").save(out, format="JPEG")
+    return out.getvalue()
+
+
 @pytest.fixture
 def movie(monkeypatch):
     row = {"output_chat": -100, "output_msg": 12, "name": "clip.mp4"}
     monkeypatch.setattr(_bot, "encode_history", {"records": [row]})
     monkeypatch.setattr(media, "CHUNK", 4)
     monkeypatch.setattr(media, "slots", asyncio.BoundedSemaphore(2))
-    video = NS(file_size=10, thumbs=[NS(file_size=3)])
+    thumb_bytes = _fixture_thumbnail()
+    picture = NS(file_size=len(thumb_bytes))
+    video = NS(file_size=10, thumbs=[picture])
     monkeypatch.setattr(
         media.tg_gate, "execute", AsyncMock(return_value=NS(video=video))
     )
 
     async def stream(msg, offset=0, limit=1):
+        if msg is picture:
+            yield thumb_bytes
+            return
         for i in range(offset, offset + limit):
             yield b"0123456789"[4 * i : 4 * i + 4]
 
@@ -222,7 +234,7 @@ async def test_thumbnail(client, movie):
     assert (await client.get(movie + "missing")).status == 404
     for _ in range(2):
         res = await client.get(movie.replace("/stream/", "/thumb/"))
-        assert res.content_type == "image/jpeg" and await res.read() == b"0123"
+        assert res.content_type == "image/jpeg" and await res.read() == _fixture_thumbnail()
     assert media.tg_gate.execute.await_count == 1
 
 
@@ -1149,7 +1161,7 @@ async def test_history_media_ignores_malformed_legacy_rows(client, movie):
     assert await response.read() == b"345678"
     thumb = await client.get(movie.replace("/stream/", "/thumb/"))
     assert thumb.status == 200
-    assert await thumb.read() == b"0123"
+    assert await thumb.read() == _fixture_thumbnail()
 
 
 async def test_history_media_missing_records_is_not_found(client, monkeypatch):

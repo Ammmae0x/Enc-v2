@@ -426,18 +426,60 @@
   link.href = "/api/media/stream/" + id + "?download=1";
   return link;
  }
+ function historyThumb(row) {
+  const tile = el("button", "history-thumb-button");
+  tile.type = "button";
+  tile.setAttribute("aria-label", `Watch ${row.name || "encoded video"}`);
+  const cover = el("img", "history-thumb");
+  const fallback = el("span", "history-thumb-fallback", "Preview unavailable");
+  fallback.hidden = true;
+  cover.loading = "lazy"; cover.alt = "";
+  cover.onerror = () => { cover.hidden = true; fallback.hidden = false; };
+  cover.onload = () => { cover.hidden = false; fallback.hidden = true; };
+  cover.src = "/api/media/thumb/" + row.history_id;
+  tile.append(cover, fallback);
+  tile.addEventListener("click", () => watch(row));
+  return tile;
+ }
  function watch(row) {
   const dialog = studio(row.name || "Playback");
   const video = el("video"), notice = el("div", "playback-error");
+  const message = el("p"), actions = el("div", "cell-actions");
+  const source = "/api/media/stream/" + row.history_id;
+  let compatible = false, closed = false;
   video.controls = video.playsInline = true;
   video.preload = "metadata";
   video.poster = "/api/media/thumb/" + row.history_id;
   notice.hidden = true;
-  notice.append(el("p", "", "This browser couldn’t play the video. Download it to watch in a compatible player."), downloadLink(row.history_id, "Direct Download"));
-  video.onerror = () => { notice.hidden = false; };
-  video.src = "/api/media/stream/" + row.history_id;
-  dialog.append(video, notice);
+  notice.setAttribute("role", "status");
+  const choose = (alternate) => {
+   if (closed) return;
+   compatible = alternate;
+   notice.hidden = true;
+   video.src = source + (alternate ? "?compatible=1" : "");
+   video.load();
+  };
+  const alt = btn("Try compatible copy", () => choose(true), "btn sm primary");
+  actions.append(btn("Retry original", () => choose(false), "btn sm"), alt);
+  notice.append(message, actions);
+  video.onerror = () => {
+   if (closed || video.error?.code === 1) return;
+   const network = video.error?.code === 2;
+   message.textContent = compatible
+    ? "A compatible copy could not be played or is unavailable. You can download the original."
+    : network
+     ? "Playback connection failed. Retry the original or try a compatible copy."
+     : "This browser may not support the video's container or codec. Try a compatible copy, if Telegram has one.";
+   alt.hidden = compatible;
+   notice.hidden = false;
+  };
+  video.onloadedmetadata = () => { notice.hidden = true; };
+  video.src = source;
+  const tools = el("div", "toolbar");
+  tools.append(downloadLink(row.history_id, "Download original"));
+  dialog.append(video, tools, notice);
   dialog.addEventListener("close", () => {
+   closed = true;
    video.pause();
    video.removeAttribute("src");
    video.load();
@@ -2018,10 +2060,7 @@
    const tr = el("tr"), nm = el("td", "cell-name"), tags = el("div", "cell-sub");
    nm.append(el("div", "", r.name || "—"));
    if (r.history_id) {
-    const cover = el("img","history-thumb");
-    cover.loading="lazy"; cover.alt=""; cover.onerror = () => cover.remove();
-    cover.src="/api/media/thumb/" + r.history_id;
-    nm.prepend(cover);
+    nm.prepend(historyThumb(r));
     tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
    }
    if (r.category) tags.append(el("span", "pill info", r.category));

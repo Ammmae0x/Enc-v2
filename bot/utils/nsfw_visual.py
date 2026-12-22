@@ -19,6 +19,8 @@ _SLOT = asyncio.Lock()
 _WORKER = Path(__file__).with_name("nsfw_visual_worker.py")
 _FAILURE_BACKOFF = 300
 _TRANSIENT_BACKOFF = 15
+# Leave time for the 17-second model worker and the 20-second caller deadline.
+_MEDIA_SLOT_WAIT = 1.0
 _failed_until = {}
 # Immutable tuple; read-only dashboard snapshot can be taken from another thread.
 _active_scan = None
@@ -122,12 +124,32 @@ async def _run_worker(src, stamps, cap, mode="balanced"):
             await proc.wait()
 
 
+async def _acquire_media_slot():
+    """Wait briefly for a queued screenshot/probe without overlapping decoding."""
+    deadline = time.monotonic() + _MEDIA_SLOT_WAIT
+    # The semaphore's locked() also accounts for queued waiters. Polling
+    # preserves their priority and never starts a second sampling process.
+    waited = False
+    while _MEDIA_SLOT.locked():
+        waited = True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        await asyncio.sleep(min(0.05, remaining))
+    if waited and time.monotonic() >= deadline:
+        return False
+    # Uncontended semaphore acquisition does not yield between this check and
+    # the acquisition (both run on the same event loop).
+    await _MEDIA_SLOT.acquire()
+    return True
+
+
 async def visual_score(src, profile, mode):
     """Return an affirmative NSFW score only; None also covers skipped/unknown."""
     global _active_scan
     if mode not in ("balanced", "thorough") or sys.platform != "linux":
         return None
-    if _SLOT.locked() or _MEDIA_SLOT.locked() or time.monotonic() < _failed_until.get(mode, 0.0):
+    if _SLOT.locked() or time.monotonic() < _failed_until.get(mode, 0.0):
         return None
     try:
         if not isinstance(src, (str, os.PathLike)) or not importlib.util.find_spec("onnxruntime") or not await asyncio.to_thread(os.path.isfile, src):
@@ -135,33 +157,43 @@ async def visual_score(src, profile, mode):
         stamps, cap = _plan(profile, mode)
     except (OSError, ImportError, TypeError, ValueError, OverflowError):
         return None
-    if not stamps or _SLOT.locked() or _MEDIA_SLOT.locked():
+    if not stamps or _SLOT.locked():
         return None
-    async with _SLOT, _MEDIA_SLOT:
+    async with _SLOT:
         if not _headroom(cap + 128):
             LOG.info("Visual NSFW scan skipped: insufficient container memory headroom")
             return None
-        _active_scan = (mode, len(stamps))
+        if not await _acquire_media_slot():
+            LOG.info("Visual NSFW scan skipped: media sampler remained busy")
+            return None
         try:
-            scores = await _run_worker(src, stamps, cap, mode)
-        except ModelUnavailable:
-            _failed_until[mode] = time.monotonic() + _FAILURE_BACKOFF
-            LOG.warning("Visual NSFW model unavailable; using metadata during model retry cooldown")
-            return None
-        except (OSError, ValueError, RuntimeError):
-            scores = None
+            # RAM may have changed while waiting for another media operation.
+            if not _headroom(cap + 128):
+                LOG.info("Visual NSFW scan skipped: insufficient container memory headroom")
+                return None
+            _active_scan = (mode, len(stamps))
+            try:
+                scores = await _run_worker(src, stamps, cap, mode)
+            except ModelUnavailable:
+                _failed_until[mode] = time.monotonic() + _FAILURE_BACKOFF
+                LOG.warning("Visual NSFW model unavailable; using metadata during model retry cooldown")
+                return None
+            except (OSError, ValueError, RuntimeError):
+                scores = None
+            finally:
+                _active_scan = None
+            if scores is None:
+                # Timeouts and resource drops are transient, not a broken installed model.
+                _failed_until[mode] = time.monotonic() + _TRANSIENT_BACKOFF
+                LOG.info("Visual NSFW scan did not complete; using metadata during brief retry cooldown")
+                return None
+            if not isinstance(scores, list) or not scores:
+                # An unreadable/too-short video cannot suppress scans for other files.
+                LOG.info("Visual NSFW scan had no usable frames; using metadata")
+                return None
+            score = _positive_score(scores)
+            LOG.info("Visual NSFW scan: %d sampled frame(s), %s",
+                     len(scores), "flagged" if score is not None else "no affirmative result")
+            return score
         finally:
-            _active_scan = None
-        if scores is None:
-            # Timeouts and resource drops are transient, not a broken installed model.
-            _failed_until[mode] = time.monotonic() + _TRANSIENT_BACKOFF
-            LOG.info("Visual NSFW scan did not complete; using metadata during brief retry cooldown")
-            return None
-        if not isinstance(scores, list) or not scores:
-            # An unreadable/too-short video cannot suppress scans for other files.
-            LOG.info("Visual NSFW scan had no usable frames; using metadata")
-            return None
-        score = _positive_score(scores)
-        LOG.info("Visual NSFW scan: %d sampled frame(s), %s",
-                 len(scores), "flagged" if score is not None else "no affirmative result")
-        return score
+            _MEDIA_SLOT.release()

@@ -34,6 +34,13 @@ assert.ok(unknown.some(e => e.text === "312.0 MB downloaded"));
 assert.ok(unknown.some(e => e.text === "Total size unknown"));
 assert.ok(unknown.some(e => e.attributes["aria-label"] === "Prefetch progress unknown" && e.value === undefined));
 assert.ok(!unknown.some(e => e.value === 100 || e.text === "100.0%"));
+const waitingPrefetch = walk(vars.draw("download", "01", "Download", {
+ transfer_kind:"prefetch", progress:null, display_name:"Next.mkv", total_bytes:1250000000,
+}));
+assert.ok(waitingPrefetch.some(e=>e.text==="Total 1.25 GB"),"known prefetch size is shown before the first byte callback");
+assert.ok(waitingPrefetch.some(e=>e.attributes["aria-label"]==="Prefetch progress unknown"));
+assert.ok(!waitingPrefetch.some(e=>/0 B of/.test(e.text||"")),"do not invent a downloaded byte count");
+
 
 const foreground = walk(vars.draw("download", "01", "Download", {
  transfer_kind:"foreground", progress:50, current_bytes:1000000, total_bytes:2000000,

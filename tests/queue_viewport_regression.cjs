@@ -154,17 +154,55 @@ assert.equal(mutation[0],"/api/queue/preset");
 assert.equal(mutation[1].id,"id13");
 assert.equal(mutation[1].revision,"revision-only","an open native preset selector uses the latest revision");
 
+// Cache availability and media classification can change on the very row
+// whose native mobile picker is open. Update the badges without replacing it.
+const sameRowUpdate = items.map((it,index)=>index===13?{...it,cached_bytes:256,category:"animation",media_seconds:27,rename:"new target",target_size:"400M"}:it);
+const beforeSameUpdate = createdRows;
+vars.draw({...data,items:sameRowUpdate,revision:"same-row-badges"});
+assert.equal(rows()[13],anchor,"same-job cache/metadata refresh must not remount the row");
+assert.equal(walk(rows()[13]).find(n=>n["aria-label"]==="Preset for Episode 13"),originalPreset);
+assert.equal(vars.document.activeElement,originalPreset);
+assert.equal(createdRows,beforeSameUpdate);
+assert.ok(walk(anchor).some(n=>n.textContent==="Cached · 256"));
+assert.ok(walk(anchor).some(n=>n.textContent==="animation"));
+assert.ok(walk(anchor).some(n=>n.textContent==="27"));
+originalPreset.events.change();
+assert.equal(mutation[1].revision,"same-row-badges");
+const configureBefore = vars.configureJob;
+let currentConfig;
+vars.configureJob = (item,snapshot)=>{currentConfig={item,snapshot};};
+walk(anchor).find(n=>n.textContent==="Configure").click();
+assert.equal(currentConfig.item.rename,"new target");
+assert.equal(currentConfig.item.target_size,"400M");
+assert.equal(currentConfig.snapshot.revision,"same-row-badges");
+vars.configureJob = configureBefore;
+
 // An unrelated row's metadata can change during a mobile preset selection.
 const otherRow = rows()[1];
 const beforeUnrelated = createdRows;
 const changedItems = items.map((it, index) => index === 1 ? {...it, size_bytes: 1024} : it);
 vars.draw({...data, items: changedItems, revision: "unrelated"});
-assert.notEqual(rows()[1], otherRow);
-assert.equal(createdRows, beforeUnrelated + 1, "only the modified row should be created");
+assert.equal(rows()[1], otherRow, "read-only metadata updates retain unrelated row controls too");
+assert.equal(createdRows, beforeUnrelated, "metadata changes should not create any rows");
+assert.ok(walk(otherRow).some(n=>n.textContent==="1024"));
 assert.equal(rows()[13], anchor, "unrelated updates must keep the open preset row mounted");
 assert.equal(walk(rows()[13]).find(n=>n["aria-label"] === "Preset for Episode 13"), originalPreset);
 originalPreset.events.change();
 assert.equal(mutation[1].revision, "unrelated", "retained selector still uses the current optimistic revision");
+
+// Protection is different from read-only badges: controls must be replaced
+// when the job becomes active, and never remain actionable in the old row.
+const protectedItems = changedItems.map((it,index)=>index===1?{...it,active:true,stage:"download"}:it);
+vars.draw({...data,items:protectedItems,revision:"protected"});
+const protectedRow=rows()[1];
+assert.notEqual(protectedRow,otherRow);
+assert.ok(walk(protectedRow).some(n=>n.textContent==="Protected"));
+assert.ok(!walk(protectedRow).some(n=>n.textContent==="Remove"));
+const encodingItems = protectedItems.map((it,index)=>index===1?{...it,stage:"encode"}:it);
+vars.draw({...data,items:encodingItems,revision:"encoding"});
+assert.equal(rows()[1],protectedRow,"protected stage updates can keep the read-only row");
+assert.ok(walk(protectedRow).some(n=>n.textContent==="Encoding"));
+vars.draw({...data,items:changedItems,revision:"unrelated"});
 
 const newItems = [{id:"inserted",name:"New arrival"}, ...changedItems]
  .map((it, idx) => ({...it,position:idx + 1}));

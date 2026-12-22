@@ -2107,28 +2107,15 @@
      state.moveButtons.down.disabled = cannotDown || state.moveButtons.down.dataset.queueBusy === "true";
     }
    };
-   const rowStates = new Map();
-   const rows = list.map(({ it, idx }) => {
-    // A completed job at the front renumbers every following row. Keep its
-    // native controls mounted; update only the position and movement bounds.
-    const { position, ...stableFields } = it;
-    const rowKey = JSON.stringify([presets, stableFields, it.id == null ? idx : null]);
-    const retained = previousState?.rows.get(rowKey);
-    if (retained) {
-     updateRowState(retained);
-     retained.item = it;
-     updatePosition(retained, it, idx);
-     rowStates.set(rowKey, retained);
-     return retained.node;
-    }
-    const tr = el("tr");
-    const rowState = { node: tr, item: it, positionCell: el("td", "num queue-position") };
-    updateRowState(rowState);
-    rowStates.set(rowKey, rowState);
-    if (it.id != null) tr.dataset.queueJob = String(it.id);
-    tr.setAttribute("role", "row");
-    tr.append(rowState.positionCell);
-    const nm = el("td", "cell-name"); nm.append(el("div", "", it.name));
+   const updatePresentation = (state, it) => {
+    // Media probes and prefetch completion can update badges in the same row
+    // while a native mobile preset selector is open. Refresh read-only cells,
+    // not the row's interactive controls.
+    const presentation = JSON.stringify([it.size_bytes, it.cached_bytes, it.media_seconds,
+     it.category, it.codec, it.height, it.ladder, it.target_size_label, it.stage]);
+    if (state.presentation === presentation) return;
+    state.presentation = presentation;
+    const name = el("div", "", it.name);
     const sub = el("div", "cell-sub");
     if (it.size_bytes) sub.append(el("span", "pill num", fmtBytes(it.size_bytes)));
     if (Number.isFinite(it.cached_bytes) && it.cached_bytes > 0) {
@@ -2140,11 +2127,34 @@
     if (it.height) sub.append(el("span", "pill num", `${it.height}p`));
     if (Array.isArray(it.ladder) && it.ladder.length) sub.append(el("span", "pill info", `Ladder ${it.ladder.map((h) => `${h}p`).join("/")}`));
     if (it.target_size_label) sub.append(el("span", "pill warn", `Target ${it.target_size_label}`));
-    if (sub.childElementCount) nm.append(sub);
-    tr.append(nm);
+    state.nameCell.replaceChildren(name, ...(sub.childElementCount ? [sub] : []));
     const stageLabel = QUEUE_STAGE_LABELS[queueStage(it)];
     const stageStyle = ["reserved", "delivery_pending"].includes(it.stage) ? "warn" : it.active ? "ok" : "";
-    const st = el("td", "queue-status"); st.append(el("span", "pill " + stageStyle, stageLabel)); tr.append(st);
+    state.statusCell.replaceChildren(el("span", "pill " + stageStyle, stageLabel));
+   };
+   const rowStates = new Map();
+   const rows = list.map(({ it, idx }) => {
+    // Rebuild only when the actual controls or their identity/labels change.
+    // Renumbering, read-only badges, or configuration metadata can update in place.
+    const rowKey = JSON.stringify([presets, it.id, it.name, it.active, it.preset, it.id == null ? idx : null]);
+    const retained = previousState?.rows.get(rowKey);
+    if (retained) {
+     updateRowState(retained);
+     retained.item = it;
+     updatePosition(retained, it, idx);
+     updatePresentation(retained, it);
+     rowStates.set(rowKey, retained);
+     return retained.node;
+    }
+    const tr = el("tr");
+    const rowState = { node: tr, item: it, positionCell: el("td", "num queue-position"),
+     nameCell: el("td", "cell-name"), statusCell: el("td", "queue-status") };
+    updateRowState(rowState);
+    rowStates.set(rowKey, rowState);
+    if (it.id != null) tr.dataset.queueJob = String(it.id);
+    tr.setAttribute("role", "row");
+    tr.append(rowState.positionCell, rowState.nameCell, rowState.statusCell);
+    updatePresentation(rowState, it);
     const pre = el("td", "queue-preset");
     if (it.active) pre.append(el("span", "pill", it.preset || "Default"));
     else {

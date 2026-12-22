@@ -25,7 +25,7 @@ _presets_lock = threading.Lock()
 
 BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
     "hevc720_railway": {
-        "command": '''ffmpeg -i "{}" -c:v libx265 -preset fast -crf 28 -pix_fmt yuv420p10le -x265-params "pools=2:frame-threads=1:rc-lookahead=15:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0" -vf "scale=-2:'min(720,ih)':flags=lanczos" -map 0:v:0 -map 0:a? -map 0:s? -c:a libopus -b:a 64k -ac 2 -c:s copy "{}" -y''',
+        "command": '''ffmpeg -i "{}" -c:v libx265 -preset fast -crf 28 -pix_fmt yuv420p10le -x265-params "pools=2:frame-threads=1:rc-lookahead=15:aq-mode=2:no-sao=1:deblock=-1,-1:strong-intra-smoothing=0" -vf "scale=-2:'trunc(min(720,ih)/2)*2':flags=lanczos" -map 0:V:0 -map 0:a? -map 0:s? -c:a libopus -b:a 64k -ac 2 -c:s copy "{}" -y''',
         "description": "Railway low-RAM 10-bit HEVC up to 720p (Opus 64k)",
     },
     "anime10": {

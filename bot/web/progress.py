@@ -50,6 +50,18 @@ def _positive_float(value):
     return number if number > 0 and math.isfinite(number) else None
 
 
+def display_basename(value):
+    """Return a bounded logical filename, not a URL, full path or transfer identity."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if "://" in value or value.lower().startswith(("http:", "https:", "magnet:")):
+        return None
+    label = value.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    label = "".join(ch for ch in label if ord(ch) >= 32 and ord(ch) != 127).strip()
+    return label[:256] if label and label not in (".", "..") else None
+
+
 def transfer(stage, filename, current, total, *, start=None, speed=None, slot=None, category=None, display_name=None):
     if not conf.WEB_DASHBOARD_ENABLED or (slot is not None and slot.closed):
         return
@@ -61,7 +73,7 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
     identity = str(filename or "").removeprefix("File: ")
     # A caller may explicitly supply a logical name. Never expose the
     # internal staging identity or its directory as the dashboard label.
-    label = display_name.replace("\\", "/").rsplit("/", 1)[-1].strip()[:256] if isinstance(display_name, str) else ""
+    label = display_basename(display_name)
     prior = slot.sample if slot is not None else _samples.get(stage)
     wall_start = _positive_float(start)
     if (

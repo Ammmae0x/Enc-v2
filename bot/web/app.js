@@ -1331,7 +1331,8 @@
    }, requeue ? "btn sm" : "btn sm danger"));
   }
   card.append(head);
-  if (job.name) card.append(el("div", "stage-file", job.name));
+  const jobName = job.name || job.display_name;
+  if (jobName) card.append(el("div", "stage-file", jobName));
   card.append(svgBar(job.progress_pct, !job.is_paused), metrics);
   if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));
   card.append(actions);
@@ -1564,7 +1565,7 @@
     el("div", "stage-foot", "Waiting for next item"));
    return card;
   }
-  const stageName = isPrefetch ? stage.display_name : kind === "encode" ? stage.name : null;
+  const stageName = kind === "encode" ? stage.name : stage.display_name;
   if (stageName) card.append(el("div", "stage-file", stageName));
   if (stage.preset || stage.codec || stage.category === "nsfw") {
    const badges = el("div", "stage-badges");

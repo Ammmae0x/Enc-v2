@@ -43,7 +43,7 @@ from bot.workers.handlers import queue, settings
 
 from . import intake, media, ops
 from .ops import APIError, build_gzip_backup
-from .progress import latest
+from .progress import display_basename, latest
 
 __all__ = [
     "EDITABLE",
@@ -110,22 +110,12 @@ def _encode_stage_meta(encoder, active_pre):
 
 def _encode_display_name(encoder, current):
     """Use the matching job's logical name, not an unrelated queue entry or full path."""
-    def basename(value):
-        if not isinstance(value, str):
-            return None
-        value = value.strip()
-        if "://" in value or value.lower().startswith(("http:", "https:", "magnet:")):
-            return None
-        label = value.replace("\\", "/").rsplit("/", 1)[-1].strip()
-        label = "".join(ch for ch in label if ord(ch) >= 32 and ord(ch) != 127).strip()
-        return label[:256] if label and label not in (".", "..") else None
-
     enc_id = getattr(encoder, "enc_id", None)
     if current and current.stage == "encode" and enc_id and enc_id == getattr(current.job, "_id", None):
-        logical = basename(getattr(current.job, "name", None))
+        logical = display_basename(getattr(current.job, "name", None))
         if logical:
             return logical
-    return basename(getattr(encoder, "_input_file", None))
+    return display_basename(getattr(encoder, "_input_file", None))
 
 
 def overview():

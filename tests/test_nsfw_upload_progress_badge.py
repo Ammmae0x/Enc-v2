@@ -98,3 +98,16 @@ def test_pipeline_upload_badge_uses_its_job_not_foreground_or_stale_sample(monke
     assert api.overview()["stages"]["upload"]["category"] == "nsfw"
     monkeypatch.setattr(progress, "_samples", {})
     assert api.overview()["stages"]["upload"] == {"progress": None, "category": "nsfw"}
+
+
+async def test_upload_progress_displays_friendly_filename_without_folder(monkeypatch):
+    monkeypatch.setattr(progress.conf, "WEB_DASHBOARD_ENABLED", True)
+    monkeypatch.setattr(progress, "_samples", {})
+    uploader = upload.Uploader(123, "test:display-name")
+    await uploader.progress_for_pyrogram(
+        1024, 2048, None, "Uploading", None, time.time() - 1,
+        ["From folder: /private/staging", "File: Final output.mkv"],
+    )
+    sample = progress.latest("upload", slot=uploader.dashboard_progress)
+    assert sample["display_name"] == "Final output.mkv"
+    assert "/private/staging" not in str(sample)

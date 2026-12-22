@@ -34,8 +34,9 @@ def test_active_pipeline_uses_its_own_slot_not_global_upload(monkeypatch):
 
     own = progress.TransferSlot()
     own.display_name = "output.mkv"
+    own.expected_bytes = 123
     pipeline._bind_dashboard_upload_slot(active, own)
-    assert api.overview()["stages"]["upload"] == {"progress": None, "category": "nsfw", "display_name": "output.mkv"}
+    assert api.overview()["stages"]["upload"] == {"progress": None, "category": "nsfw", "display_name": "output.mkv", "total_bytes": 123}
     progress.transfer("upload", "output.mkv", 15, 100, slot=own, category="nsfw")
     progress.transfer("upload", "other.mkv", 90, 100, slot=standalone)
     visible = api.overview()["stages"]["upload"]
@@ -73,6 +74,7 @@ async def test_coordinator_binds_fresh_slot_for_every_telegram_part(monkeypatch,
         async def start(self, *args, **kwargs):
             assert bound[-1] is self.dashboard_progress
             assert self.dashboard_progress.display_name == os.path.basename(args[1])
+            assert self.dashboard_progress.expected_bytes == os.path.getsize(args[1])
             return SimpleNamespace(id=len(created))
 
     monkeypatch.setattr(coordinator, "TelegramUploader", FakeUploader)

@@ -80,6 +80,10 @@ assert.ok(unknownUpload.some(e=>e.text==="150.0 MB uploaded"));
 assert.ok(unknownUpload.some(e=>e.text==="Total size unknown"));
 const noUploadSample = walk(vars.draw("upload", "03", "Upload", {progress:null}));
 assert.ok(!noUploadSample.some(e=>e.className==="stage-transfer num"));
+const waitingUpload = walk(vars.draw("upload", "03", "Upload", {progress:null,total_bytes:300000000}));
+assert.ok(waitingUpload.some(e=>e.text==="Total 300.0 MB"),"known part size is visible during upload setup");
+assert.ok(!waitingUpload.some(e=>/0 B of/.test(e.text||"")),"no invented uploaded byte count");
+
 
 const encoding = walk(vars.draw("encode", "02", "Encode", {
  name:"Current source & episode.mkv", progress:30, preset:"Fast", codec:"libx265",

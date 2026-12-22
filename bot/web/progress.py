@@ -15,6 +15,7 @@ class TransferSlot:
         self.sample = None
         self.closed = False
         self.display_name = None
+        self.expected_bytes = None
 
 
 def finish_transfer(stage, slot, *, keep_complete=False):

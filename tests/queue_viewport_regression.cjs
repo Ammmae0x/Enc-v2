@@ -149,6 +149,18 @@ assert.equal(mutation[0],"/api/queue/preset");
 assert.equal(mutation[1].id,"id13");
 assert.equal(mutation[1].revision,"revision-only","an open native preset selector uses the latest revision");
 
+// An unrelated row's metadata can change during a mobile preset selection.
+const otherRow = rows()[1];
+const beforeUnrelated = createdRows;
+const changedItems = items.map((it, index) => index === 1 ? {...it, size_bytes: 1024} : it);
+vars.draw({...data, items: changedItems, revision: "unrelated"});
+assert.notEqual(rows()[1], otherRow);
+assert.equal(createdRows, beforeUnrelated + 1, "only the modified row should be created");
+assert.equal(rows()[13], anchor, "unrelated updates must keep the open preset row mounted");
+assert.equal(walk(rows()[13]).find(n=>n["aria-label"] === "Preset for Episode 13"), originalPreset);
+originalPreset.events.change();
+assert.equal(mutation[1].revision, "unrelated", "retained selector still uses the current optimistic revision");
+
 const newItems = [{id:"inserted",name:"New arrival"}, ...items];
 vars.draw({...data,items:newItems,revision:"new"});
 assert.equal(table(),previous,"changed refresh must retain the scroll container");
@@ -156,7 +168,7 @@ assert.equal(table().scrollLeft,122,"changed refresh must preserve horizontal sw
 assert.equal(rows()[14].dataset.queueJob,"id13");
 assert.equal(rows()[14].getBoundingClientRect().top,top,"same job must remain at the same vertical offset");
 staleTop.click();
-assert.equal(mutation[1].revision,"revision-only","detached controls must not inherit the revision of new rows");
+assert.equal(mutation[1].revision,"unrelated","detached controls must not inherit the revision of new rows");
 walk(rows()[14]).find(n => n.textContent === "Top").click();
 assert.equal(mutation[1].revision,"new","kept table must use current revision in actions");
 

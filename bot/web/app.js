@@ -512,7 +512,7 @@
   const video = el("video"), notice = el("div", "playback-error");
   const message = el("p"), actions = el("div", "cell-actions");
   const source = "/api/media/stream/" + row.history_id;
-  let compatible = false, closed = false, diagnostic = null;
+  let compatible = false, closed = false, diagnostic = null, resumeAt = null;
   const cancelDiagnostic = () => {
    if (!diagnostic) return;
    const previous = diagnostic;
@@ -528,6 +528,11 @@
   const choose = (alternate) => {
    if (closed) return;
    cancelDiagnostic();
+   // Loading either source resets currentTime. Keep the previous position
+   // until metadata actually arrives, even if another retry is needed.
+   if (resumeAt == null && Number.isFinite(video.currentTime) && video.currentTime > 0) {
+    resumeAt = video.currentTime;
+   }
    compatible = alternate;
    notice.hidden = true;
    video.src = source + (alternate ? "?compatible=1" : "");
@@ -574,7 +579,18 @@
     if (diagnostic === check) diagnostic = null;
    });
   };
-  video.onloadedmetadata = () => { cancelDiagnostic(); notice.hidden = true; };
+  video.onloadedmetadata = () => {
+   if (closed) return;
+   cancelDiagnostic();
+   notice.hidden = true;
+   if (resumeAt != null) {
+    const duration = video.duration;
+    const target = Number.isFinite(duration) ? Math.min(resumeAt, Math.max(0, duration - 0.05)) : resumeAt;
+    // A compatible Telegram copy may be a little shorter or not seekable.
+    try { video.currentTime = target; } catch (_) {}
+    resumeAt = null;
+   }
+  };
   video.src = source;
   const tools = el("div", "toolbar");
   tools.append(downloadLink(row.history_id, "Download original"));

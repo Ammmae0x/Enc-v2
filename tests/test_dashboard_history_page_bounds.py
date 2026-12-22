@@ -52,6 +52,7 @@ const context = {
   refresh: noop,
 };
 vm.runInNewContext(
+  app.slice(app.indexOf(" const HISTORY_THUMB_TILES"), app.indexOf(" function historyThumb")) +
   app.slice(app.indexOf(" function renderHistory"), app.indexOf(" function renderQuarantine")),
   context,
 );

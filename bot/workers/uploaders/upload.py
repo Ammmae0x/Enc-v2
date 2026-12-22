@@ -27,7 +27,7 @@ from bot.utils.os_utils import (
 from bot.utils.tg_gate import normalize_parse_mode, tg_gate
 from bot.utils.time_utils import format_eta_value
 from bot.utils.ui_utils import clamp_telegram_caption, render_transfer_card, ui_button
-from bot.web.progress import transfer
+from bot.web.progress import TransferSlot, finish_transfer, transfer
 
 try:
     from wzgram.types import ReplyParameters as _ReplyParameters
@@ -142,6 +142,7 @@ class Uploader:
         self.unfin_str = conf.UN_FINISHED_PROGRESS_STR
         self.part_label = None
         self.content_category: str | None = None
+        self.dashboard_progress = TransferSlot()
 
     def __str__(self):
         return "#wip"
@@ -161,6 +162,8 @@ class Uploader:
         parse_mode=None,
         video_cover_override: str | None = None,
     ):
+        if self.dashboard_progress.closed:
+            self.dashboard_progress = TransferSlot()
         try:
             self.upload_error = None
             self.upload_retryable = True
@@ -357,6 +360,8 @@ class Uploader:
             await logger(exc)
             return None
         finally:
+            finish_transfer("upload", self.dashboard_progress,
+                            keep_complete=not self.is_cancelled and not self.upload_error)
             decode(self.id, pop=True)
 
     async def upload_video(
@@ -374,6 +379,8 @@ class Uploader:
         parse_mode=None,
         video_cover_override: str | None = None,
     ):
+        if self.dashboard_progress.closed:
+            self.dashboard_progress = TransferSlot()
         eff_part_label = part_label or self.part_label
         caption = clamp_telegram_caption(caption, 1024, parse_mode=parse_mode)
         parse_kw = (
@@ -582,6 +589,8 @@ class Uploader:
                     return None
             return None
         finally:
+            finish_transfer("upload", self.dashboard_progress,
+                            keep_complete=not self.is_cancelled and not self.upload_error)
             release_temp()
             if (
                 hd_cover
@@ -599,7 +608,7 @@ class Uploader:
         self, current, total, app, ud_type, message, start, file_info
     ):
         filename = file_info[1] if isinstance(file_info, (list, tuple)) and len(file_info) > 1 else None
-        transfer("upload", filename, current, total, start=start,
+        transfer("upload", filename, current, total, start=start, slot=self.dashboard_progress,
                  **({"category": "nsfw"} if self.content_category == "nsfw" else {}))
         if self.is_cancelled:
             app.stop_transmission()

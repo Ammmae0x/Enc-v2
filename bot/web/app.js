@@ -14,13 +14,17 @@
   if (attrs) for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
   return n;
  };
- const btn = (label, fn, cls = "btn") => {
+ const btn = (label, fn, cls = "btn", disabledWhen = null) => {
   const b = el("button", cls, label);
   b.type = "button";
   b.addEventListener("click", async () => {
    b.disabled = true;
+   if (disabledWhen) b.dataset.queueBusy = "true";
    try { await fn(); } catch (e) { toast(e.message || "Action failed", "err"); }
-   finally { b.disabled = false; }
+   finally {
+    if (disabledWhen) delete b.dataset.queueBusy;
+    b.disabled = disabledWhen ? Boolean(disabledWhen()) : false;
+   }
   });
   return b;
  };
@@ -2072,26 +2076,40 @@
     for (const state of previousState.rows.values()) updateRowState(state);
     return;
    }
+   const updatePosition = (state, it, idx) => {
+    const label = `#${it.position ?? idx + 1}`;
+    if (state.positionCell.textContent !== label) state.positionCell.textContent = label;
+    if (state.moveButtons) {
+     const cannotTopOrUp = idx <= movableStart;
+     const cannotDown = idx + 1 < movableStart || idx >= items.length - 1;
+     state.cannotTopOrUp = cannotTopOrUp;
+     state.cannotDown = cannotDown;
+     state.moveButtons.top.disabled = cannotTopOrUp || state.moveButtons.top.dataset.queueBusy === "true";
+     state.moveButtons.up.disabled = cannotTopOrUp || state.moveButtons.up.dataset.queueBusy === "true";
+     state.moveButtons.down.disabled = cannotDown || state.moveButtons.down.dataset.queueBusy === "true";
+    }
+   };
    const rowStates = new Map();
    const rows = list.map(({ it, idx }) => {
-    // Retain unchanged rows even when another job's metadata changes.
-    // Position and move-button bounds are part of a row's rendered state.
-    const cannotTopOrUp = idx <= movableStart;
-    const cannotDown = idx + 1 < movableStart || idx >= items.length - 1;
-    const rowKey = JSON.stringify([presets, it, idx, cannotTopOrUp, cannotDown]);
+    // A completed job at the front renumbers every following row. Keep its
+    // native controls mounted; update only the position and movement bounds.
+    const { position, ...stableFields } = it;
+    const rowKey = JSON.stringify([presets, stableFields, it.id == null ? idx : null]);
     const retained = previousState?.rows.get(rowKey);
     if (retained) {
      updateRowState(retained);
+     retained.item = it;
+     updatePosition(retained, it, idx);
      rowStates.set(rowKey, retained);
      return retained.node;
     }
     const tr = el("tr");
-    const rowState = { node: tr };
+    const rowState = { node: tr, item: it, positionCell: el("td", "num queue-position") };
     updateRowState(rowState);
     rowStates.set(rowKey, rowState);
     if (it.id != null) tr.dataset.queueJob = String(it.id);
     tr.setAttribute("role", "row");
-    tr.append(el("td", "num queue-position", `#${it.position ?? idx + 1}`));
+    tr.append(rowState.positionCell);
     const nm = el("td", "cell-name"); nm.append(el("div", "", it.name));
     const sub = el("div", "cell-sub");
     if (it.size_bytes) sub.append(el("span", "pill num", fmtBytes(it.size_bytes)));
@@ -2126,15 +2144,14 @@
     if (it.active) {
      bx.append(el("span", "pill", "Protected"));
     } else {
-     bx.append(btn("Configure", () => configureJob(it,rowState.data), "btn xs primary"));
-     const bTop = btn("Top", () => mutate("/api/queue/promote", { id: it.id, revision: rowState.revision }, "Promoted to top"), "btn xs");
-     const bUp = btn("↑", () => mutate("/api/queue/move", { id: it.id, direction: "up", revision: rowState.revision }, "Moved up"), "btn xs");
-     const bDn = btn("↓", () => mutate("/api/queue/move", { id: it.id, direction: "down", revision: rowState.revision }, "Moved down"), "btn xs");
+     bx.append(btn("Configure", () => configureJob(rowState.item,rowState.data), "btn xs primary"));
+     const bTop = btn("Top", () => mutate("/api/queue/promote", { id: it.id, revision: rowState.revision }, "Promoted to top"), "btn xs", () => rowState.cannotTopOrUp);
+     const bUp = btn("↑", () => mutate("/api/queue/move", { id: it.id, direction: "up", revision: rowState.revision }, "Moved up"), "btn xs", () => rowState.cannotTopOrUp);
+     const bDn = btn("↓", () => mutate("/api/queue/move", { id: it.id, direction: "down", revision: rowState.revision }, "Moved down"), "btn xs", () => rowState.cannotDown);
      bTop.setAttribute("aria-label", `Move ${it.name} to top`);
      bUp.setAttribute("aria-label", `Move ${it.name} up`);
      bDn.setAttribute("aria-label", `Move ${it.name} down`);
-     if (cannotTopOrUp) { bTop.disabled = true; bUp.disabled = true; }
-     if (cannotDown) bDn.disabled = true;
+     rowState.moveButtons = { top: bTop, up: bUp, down: bDn };
      const bRm = btn("Remove", async () => {
       const revision = rowState.revision;
       if (await confirmDialog({ title: "Remove job?", body: `Remove "${it.name}" from queue?`, confirmText: "Remove", danger: true })) {
@@ -2146,6 +2163,7 @@
     act.append(bx);
     tr.append(act);
     for (const cell of tr.children) cell.setAttribute("role", "cell");
+    updatePosition(rowState, it, idx);
     return tr;
    });
    if (oldTable) {

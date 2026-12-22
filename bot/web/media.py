@@ -454,6 +454,28 @@ async def _extract_dashboard_frame(path, seconds, width, height, quality):
     return data
 
 
+async def _preview_seek_seconds(path, processed_sec):
+    """Hold an in-bounds picture when the encoder reaches an audio-only tail."""
+    from bot.utils.media_profile import cached_media_profile, visual_track_seek_window
+
+    try:
+        profile = await cached_media_profile(path)
+        if not profile:
+            return processed_sec  # Never launch a new FFprobe per live refresh.
+        start, duration = visual_track_seek_window(profile)
+        end = start + duration
+        if duration <= 0 or not math.isfinite(end) or processed_sec < end:
+            return processed_sec
+        fps = float(profile.get("fps") or 0)
+        guard = max(1.0, 1.0 / fps) if math.isfinite(fps) and fps > 0 else 1.0
+        # Leave at least one frame (or one second) of margin so FFmpeg can
+        # decode a picture even with a small/slow video track.
+        seek = max(start, math.floor(end - guard))
+        return int(seek) if float(seek).is_integer() else seek
+    except (OSError, RuntimeError, TypeError, ValueError, OverflowError):
+        return processed_sec
+
+
 async def preview(request):
     global preview_cache
     fresh = request.query.get("fresh") == "1"
@@ -469,6 +491,7 @@ async def preview(request):
             num_sec = 0.0
         # Keep whole-second cache keys without seeking past the processed position.
         processed_sec = max(0, math.floor(num_sec)) if math.isfinite(num_sec) else 0
+        processed_sec = await _preview_seek_seconds(encoder._input_file, processed_sec)
         fingerprint = await asyncio.to_thread(_file_fingerprint, encoder._input_file)
         key = (id(encoder), encoder._input_file, processed_sec, fingerprint)
         now = time.monotonic()
@@ -476,9 +499,15 @@ async def preview(request):
         if same_job:
             cached_key, expires_at, extracted_at, cached_data = preview_cache
             if fresh:
-                use_cache = (now - extracted_at) < PREVIEW_FRESH_MIN_INTERVAL
+                # A restarted/retried encode can rewind on the same input.
+                # The throttle may reuse only a frame at or before progress.
+                use_cache = cached_key[2] <= processed_sec and (now - extracted_at) < PREVIEW_FRESH_MIN_INTERVAL
             else:
-                use_cache = cached_key == key and expires_at > now
+                # While paused, an unchanged local source and position cannot
+                # produce a newer image. Keep the bounded cache and explicit
+                # Fresh behavior, but avoid repeatedly spawning FFmpeg.
+                paused_unchanged = fingerprint is not None and bool(getattr(encoder, "_is_paused", False))
+                use_cache = cached_key == key and (expires_at > now or paused_unchanged)
         else:
             use_cache = False
         if not use_cache:

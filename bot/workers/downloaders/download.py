@@ -116,6 +116,30 @@ def validate_pyrogram_media(target: Any) -> tuple[bool, str, str]:
     return False, type(target).__name__, f"Unsupported target object type for Pyrogram download: {type(target).__name__}"
 
 
+def telegram_media_size(target: Any) -> int | None:
+    """Read the exact declared Telegram media's size, or leave it unknown."""
+    if target is None or isinstance(target, str):
+        return None
+    if hasattr(target, "media"):
+        media_type = target.media
+        if not media_type:
+            return None
+        attr = str(getattr(media_type, "name", str(media_type).rsplit(".", 1)[-1])).lower()
+        if attr not in ("video", "document", "audio", "photo", "animation", "voice", "video_note", "sticker"):
+            return None
+        target = getattr(target, attr, None)
+    elif not getattr(target, "file_id", None):
+        return None
+    raw = getattr(target, "file_size", None)
+    if isinstance(raw, bool):
+        return None
+    try:
+        size = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return size if size > 0 else None
+
+
 class Downloader:
     def __init__(
         self,
@@ -252,6 +276,12 @@ class Downloader:
         self.file_name = dl
         self.workspace_root=os.path.abspath(self.dl_folder or "downloads")
         self.register()
+        # Telegram's precise media metadata is available before the first
+        # progress callback. Never use stale Queue estimates or URL/torrent
+        # sizes from another transfer to populate this slot.
+        self.dashboard_progress.expected_bytes = (
+            telegram_media_size(message if message else file) if not (self.qbit or self.uri) else None
+        )
         if self.file_name and not (self.qbit or self.uri):
             await self.get_dl_info()
         if self.qbit:

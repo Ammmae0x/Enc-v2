@@ -15,7 +15,7 @@ class Node {
  insertBefore(node,before){node.remove();node.parentNode=this;this.children.splice(before?this.children.indexOf(before):this.children.length,0,node);}
  remove(){if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;}}
  get firstElementChild(){return this.children[0] || null;}
- querySelector(selector){return walk(this).slice(1).find(n=>"."+n.cls===selector)||null;}
+ querySelector(selector){return walk(this).slice(1).find(n=>selector.startsWith(".")&&String(n.cls).split(" ").includes(selector.slice(1)))||null;}
  get scrollHeight(){return this.children.length*40;}
  getBoundingClientRect(){
   if(this.cls==="log-row"){
@@ -47,12 +47,25 @@ S.liveLogs.push(record(253));
 S.opsLogDraw();
 assert.equal(list().scrollTop,333,"appending entries must not move a paused viewport");
 const pausedHost=list().parentNode;
+const filter=walk(root).find(n=>n.tag==="input" && n.type==="search");
+const level=walk(root).find(n=>n.tag==="select");
+assert.ok(filter && level);
+filter.value="line ";filter.events.input();
+filter.selectionStart=2;filter.selectionEnd=4;
+list().scrollTop=333;
 // A full REST Ops refresh (not just an SSE redraw) should use the same
 // scroll viewport. Drop two older records and append two newer ones.
 const nextRing=[...S.liveLogs.slice(3),record(254),record(255)];
 env.draw({logs:nextRing});
 assert.equal(list().parentNode,pausedHost,"full polling must keep the mounted log host");
 assert.equal(list().scrollTop,213,"full polling keeps the same visible message after three rows leave");
+assert.equal(walk(root).find(n=>n.tag==="input" && n.type==="search"),filter,"full polling must keep the native search control");
+assert.equal(walk(root).find(n=>n.tag==="select"),level,"full polling must keep the native level selector");
+assert.equal(filter.value,"line ");
+assert.deepEqual([filter.selectionStart,filter.selectionEnd],[2,4]);
+filter.value="line 2";filter.events.input();
+assert.ok(list().children.every(n=>walk(n).find(c=>c.cls==="log-msg").textContent.includes("line 2")),"retained control must target the newest log snapshot");
+filter.value="";filter.events.input();
 S.liveLogs=[record(1,"ERROR"),record(2,"CRITICAL"),record(3,"WARNING")];
 S.opsLevel="ERROR"; S.opsLogDraw();
 assert.deepEqual(list().children.map(n=>walk(n).find(c=>c.cls==="log-msg").textContent),["line 1","line 2"]);

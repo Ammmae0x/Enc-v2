@@ -3197,20 +3197,27 @@
   const logTitle = el("h2", "", `Live Bot Log Tail (${S.liveLogs.length})`);
   hd.append(logTitle, acts);
 
-  const bar = el("div", "toolbar"), sr = el("input", "grow");
-  sr.type = "search"; sr.placeholder = "Filter logs by logger or message…"; sr.value = S.opsSearch;
-  const lvlSel = el("select"); lvlSel.setAttribute("aria-label", "Log level filter");
-  for (const lv of ["ALL", "INFO", "WARN", "ERROR"]) {
-   const o = new Option(`Level: ${lv}`, lv); o.selected = S.opsLevel === lv; lvlSel.add(o);
+  let bar = root.querySelector(".ops-log-filters");
+  if (!bar) {
+   // Keep native input, caret, focus and mobile keyboard during full polling.
+   bar = el("div", "toolbar ops-log-filters");
+   const sr = el("input", "grow");
+   sr.type = "search"; sr.placeholder = "Filter logs by logger or message…"; sr.value = S.opsSearch;
+   const lvlSel = el("select"); lvlSel.setAttribute("aria-label", "Log level filter");
+   for (const lv of ["ALL", "INFO", "WARN", "ERROR"]) {
+    const o = new Option(`Level: ${lv}`, lv); o.selected = S.opsLevel === lv; lvlSel.add(o);
+   }
+   const autoLbl = el("label", "toggle-lbl"), autoCb = el("input");
+   autoCb.type = "checkbox"; autoCb.checked = S.opsAutoScroll;
+   autoCb.addEventListener("change", () => {
+    S.opsAutoScroll = autoCb.checked;
+    if (S.opsAutoScroll) S.opsLogDraw?.();
+   });
+   sr.addEventListener("input", () => { S.opsSearch = sr.value; S.opsLogDraw?.(false); });
+   lvlSel.addEventListener("change", () => { S.opsLevel = lvlSel.value; S.opsLogDraw?.(false); });
+   autoLbl.append(autoCb, el("span", "", "Auto-scroll"));
+   bar.append(sr, lvlSel, autoLbl);
   }
-  const autoLbl = el("label", "toggle-lbl"), autoCb = el("input");
-  autoCb.type = "checkbox"; autoCb.checked = S.opsAutoScroll;
-  autoCb.addEventListener("change", () => {
-   S.opsAutoScroll = autoCb.checked;
-   if (S.opsAutoScroll) draw();
-  });
-  autoLbl.append(autoCb, el("span", "", "Auto-scroll"));
-  bar.append(sr, lvlSel, autoLbl);
 
   const host = root.querySelector(".ops-log-host") || el("div", "ops-log-host");
   const draw = (keepPosition = true) => {
@@ -3254,8 +3261,6 @@
    }
   };
   S.opsLogDraw = draw;
-  sr.addEventListener("input", () => { S.opsSearch = sr.value; draw(false); });
-  lvlSel.addEventListener("change", () => { S.opsLevel = lvlSel.value; draw(false); });
   const nodes = [kpi, restoreCard(), hd, bar, host,
    ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : [])];
   // A full REST refresh must preserve the same log viewport as an SSE redraw.

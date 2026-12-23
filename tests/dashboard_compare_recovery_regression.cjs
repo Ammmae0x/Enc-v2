@@ -12,20 +12,26 @@ function build(response) {
    tag, cls, textContent, style:{}, dataset:{}, children:[], events:{}, attrs:{},
    classList:{add(){},remove(){},toggle(){}}, complete:true, naturalWidth:640, naturalHeight:360,
    addEventListener(name, fn){this.events[name]=fn;},
+   removeEventListener(name, fn){if(this.events[name]===fn)delete this.events[name];},
    setAttribute(k,v){this.attrs[k]=v;}, append(...children){this.children.push(...children);},
    replaceWith(...children){this.replacement=children;}, close(){this.events.close?.();},
   };
   if(tag==="img") Object.defineProperty(n,"src",{get(){return this.url;},set(v){this.url=v;if(v==="bad"){this.naturalWidth=0;this.naturalHeight=0;}if(v==="pending"){this.complete=false;this.naturalWidth=0;this.naturalHeight=0;} }});
   nodes.push(n);return n;
  }
- let requestCount=0;
+ let requestCount=0, signal, timerId=0;
+ const timers=new Map();
  const env=vm.createContext({AbortController,FormData:class{},el:element,svg:element,studio:()=>dialog,
   btn:(text,click)=>Object.assign(element("button","btn",text),{click}),
-  fetch:async()=>{requestCount++;if(response instanceof Error)throw response;return {ok:response.ok,status:response.status,json:async()=>response.data};},
+  fetch:async(_url,opts)=>{requestCount++;signal=opts.signal;if(response instanceof Error)throw response;
+   if(response.stallFetch)return new Promise(()=>{});
+   return {ok:response.ok,status:response.status,json:async()=>response.stallBody?new Promise(()=>{}):response.data};},
+  setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});return id;},
+  clearTimeout:id=>timers.delete(id),
   location:{replace(){}},
  });
  vm.runInContext(section(" async function req("," async function mutate(")+section(" async function compareFrames("," const LIVE ="),env);
- return {env,nodes,dialog,status:()=>nodes.find(n=>n.cls==="kpi-meta"),button:text=>nodes.find(n=>n.tag==="button"&&n.textContent===text),requests:()=>requestCount};
+ return {env,nodes,dialog,status:()=>nodes.find(n=>n.cls==="kpi-meta"),button:text=>nodes.find(n=>n.tag==="button"&&n.textContent===text),requests:()=>requestCount,signal:()=>signal,timers};
 }
 (async()=>{
  const unavailable=build({ok:false,status:503,data:{error:"unavailable"}});
@@ -59,8 +65,37 @@ function build(response) {
  await loading;
  assert.equal(pending.status().replacement,undefined,"closing while loading never renders a detached dialog");
  assert.ok(!pending.button("Try again"),"closing does not surface a spurious error");
+ for(const [saved,reply] of [
+  [true,{stallFetch:true}],
+  [false,{ok:true,status:200,stallBody:true}],
+  [false,{ok:true,status:200,data:{before:"pending",after:"good"}}],
+ ]){
+  const hanging=build(reply);
+  const running=hanging.env.compareFrames(saved);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(hanging.timers.size,1,"comparison has one end-to-end deadline");
+  const [{fn,ms}]=hanging.timers.values();
+  assert.equal(ms,saved?15000:30000);
+  fn();
+  await running;
+  assert.equal(hanging.signal().aborted,true);
+  assert.match(hanging.status().textContent,/timed out/i);
+  assert.equal(hanging.status().replacement,undefined);
+  assert.ok(hanging.button("Try again"));
+  assert.equal(!!hanging.button("Last saved comparison"),!saved);
+  assert.equal(hanging.timers.size,0);
+ }
+ const closedFetch=build({stallFetch:true});
+ const fetching=closedFetch.env.compareFrames(false);
+ await new Promise(resolve=>setImmediate(resolve));
+ closedFetch.dialog.close();
+ await fetching;
+ assert.equal(closedFetch.signal().aborted,true);
+ assert.equal(closedFetch.timers.size,0);
+ assert.ok(!closedFetch.button("Try again"));
  const good=build({ok:true,status:200,data:{before:"good",after:"good"}});
  await good.env.compareFrames(false);
  assert.ok(good.status().replacement?.some(n=>n.cls==="split-view"));
  assert.ok(!good.button("Try again"));
+ assert.equal(good.timers.size,0,"successful comparison clears deadline");
 })().catch(e=>{console.error(e);process.exitCode=1;});

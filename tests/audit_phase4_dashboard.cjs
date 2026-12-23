@@ -199,7 +199,7 @@ async function runCompareFramesGuards() {
   const els = [];
   const dialog = makeEl("dialog");
   const env = vm.createContext({
-    AbortController,
+    AbortController, setTimeout, clearTimeout,
     el: (tag, cls, txt) => { const n = makeEl(tag, cls, txt); els.push(n); return n; },
     svg: (tag) => makeEl(tag),
     studio: () => dialog,

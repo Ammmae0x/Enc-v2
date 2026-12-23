@@ -695,10 +695,19 @@
   const ac = new AbortController();
   const dialog = studio("Before vs. After"), status = el("p", "kpi-meta", "Extracting midpoint frames…");
   dialog.classList.add("compare-dialog");
-  dialog.addEventListener("close", () => ac.abort(), { once: true });
+  let closed = false, timedOut = false, onAbort;
+  dialog.addEventListener("close", () => { closed = true; ac.abort(); }, { once: true });
   dialog.append(status);
+  // A live comparison can require two bounded FFmpeg seeks. Allow that work
+  // time to finish, but do not leave a mobile dialog stranded on a hung
+  // response, body read or image decode. A saved pair needs no extraction.
+  const stopped = new Promise((_, reject) => {
+   onAbort = () => reject(Object.assign(new Error("Comparison interrupted"), { name: "AbortError" }));
+   ac.signal.addEventListener("abort", onAbort, { once: true });
+  });
+  const deadline = setTimeout(() => { timedOut = true; ac.abort(); }, saved ? 15000 : 30000);
   try {
-   const pair = await req("/api/encode/compare" + (saved ? "?saved=1" : ""), undefined, ac.signal);
+   const pair = await Promise.race([req("/api/encode/compare" + (saved ? "?saved=1" : ""), undefined, ac.signal), stopped]);
    if (ac.signal.aborted) return;
    if (!pair || typeof pair.before !== "string" || !pair.before || typeof pair.after !== "string" || !pair.after) {
     throw new Error("Incomplete comparison");
@@ -738,7 +747,7 @@
     img.src = src;
     if (img.complete) loaded();
    });
-   await Promise.all([loadImage(before, pair.before), loadImage(after, pair.after)]);
+   await Promise.race([Promise.all([loadImage(before, pair.before), loadImage(after, pair.after)]), stopped]);
    if (ac.signal.aborted) return;
    stage.style.aspectRatio = `${before.naturalWidth} / ${before.naturalHeight}`;
 
@@ -913,9 +922,12 @@
    setMode("slider");
    status.replaceWith(modes, stage, range, flipBtn, stacked, hint);
   } catch (e) {
-   if (ac.signal.aborted || (e && e.name === "AbortError")) return;
+   if (closed || (!timedOut && (ac.signal.aborted || e?.name === "AbortError"))) return;
+   // Free a sibling image load if the other image failed.
+   ac.abort();
    status.setAttribute("role", "alert");
-   status.textContent = e?.status === 404
+   status.textContent = timedOut ? "Comparison timed out. Try again."
+    : e?.status === 404
     ? (saved ? "No comparison is saved yet." : "Comparison requires both files. Try again during upload.")
     : e?.code === "comparison_decode" ? "Could not decode both comparison images."
     : saved ? "Could not load the saved comparison. Try again." : "Could not load the comparison. Try again.";
@@ -923,6 +935,9 @@
    actions.append(btn("Try again", () => { dialog.close(); return compareFrames(saved); }, "btn sm primary"));
    if (!saved) actions.append(btn("Last saved comparison", () => { dialog.close(); return compareFrames(true); }, "btn sm"));
    dialog.append(actions);
+  } finally {
+   clearTimeout(deadline);
+   ac.signal.removeEventListener("abort", onAbort);
   }
  }
  const LIVE = {

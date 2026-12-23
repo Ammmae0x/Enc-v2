@@ -1807,15 +1807,26 @@
   qHead.append(el("span", "", "Queue"), el("span", "pill " + (d.draining || d.paused ? "warn" : "ok"), d.draining ? "Draining" : d.paused ? "Paused" : "Running"));
   qCard.append(qHead, el("div", "kpi-val num", `${d.queue_length} job${d.queue_length === 1 ? "" : "s"}`), el("div", "kpi-meta", `Preset: ${d.active_preset?.name || "Custom"}`), el("div", "kpi-meta mono", d.active_preset?.summary || ""));
   kpi.append(mCard, dCard, qCard, renderTodayOutput(d.today || {}));
-  const strip = el("div", "health-strip");
-  const qJ = el("button", "pill pill-btn " + (d.quarantine_count ? "warn" : "ok"), `Quarantine: ${d.quarantine_count || 0}`);
-  qJ.type = "button"; qJ.addEventListener("click", () => go("quarantine"));
-  const eJ = el("button", "pill pill-btn " + (d.error_ring_count ? "crit" : "ok"), `Error Ring: ${d.error_ring_count || 0}`);
-  eJ.type = "button"; eJ.addEventListener("click", () => go("ops"));
-  const uptime = el("span", "pill num spacer", `Uptime ${fmtDur(d.uptime_seconds)}`);
-  uptime.id = "overview-uptime";
-  strip.append(qJ, eJ, uptime);
-  if (d.active_category === "nsfw" && !d.active_job?.category) strip.append(el("span", "pill crit", "🔞 NSFW · Active job"));
+  const root = $("view-root");
+  const oldStrip = Array.from(root.children).find(node => node.id === "overview-health-strip");
+  const strip = oldStrip || el("div", "health-strip");
+  if (!oldStrip) {
+   strip.id = "overview-health-strip";
+   const qJ = el("button"); qJ.type = "button"; qJ.addEventListener("click", () => go("quarantine"));
+   const eJ = el("button"); eJ.type = "button"; eJ.addEventListener("click", () => go("ops"));
+   const uptime = el("span", "pill num spacer");
+   uptime.id = "overview-uptime";
+   strip.append(qJ, eJ, uptime);
+  }
+  const [qJ, eJ, uptime, nsfw] = Array.from(strip.children);
+  qJ.className = "pill pill-btn " + (d.quarantine_count ? "warn" : "ok");
+  qJ.textContent = `Quarantine: ${d.quarantine_count || 0}`;
+  eJ.className = "pill pill-btn " + (d.error_ring_count ? "crit" : "ok");
+  eJ.textContent = `Error Ring: ${d.error_ring_count || 0}`;
+  uptime.textContent = `Uptime ${fmtDur(d.uptime_seconds)}`;
+  if (d.active_category === "nsfw" && !d.active_job?.category) {
+   if (!nsfw) strip.append(el("span", "pill crit", "🔞 NSFW · Active job"));
+  } else if (nsfw) nsfw.remove();
   const stHead = el("div", "section-head"); stHead.append(el("h2", "", "Active Pipeline"));
   const ready = d.prefetch_ready;
   if (Number.isInteger(ready?.count) && ready.count > 0 && Number.isFinite(ready.bytes) && ready.bytes > 0) {
@@ -1828,21 +1839,23 @@
   const chHead = el("div", "section-head"); chHead.append(el("h2", "", "14-Day Compression Savings (GB)"));
   const chCard = el("section", "card"); chCard.append(svgDailyChart(d.daily));
   const preflight = renderPreflightStatus(d.preflight);
-  const root = $("view-root"), job = d.active_job;
+  const job = d.active_job;
   const actionKey = job?.id == null ? null : JSON.stringify([job.id, job.stage, Boolean(job.is_paused), job.can_cancel !== false]);
   const prior = root.firstElementChild;
   const keepActive = actionKey !== null && prior?.getAttribute("data-overview-action-key") === actionKey;
   const activeCard = job ? liveCard(job, keepActive ? prior : null) : null;
   if (activeCard && actionKey !== null) activeCard.setAttribute("data-overview-action-key", actionKey);
-  const rest = [kpi, strip, stHead, ...(preflight ? [preflight] : []), stages, chHead, chCard];
-  if (keepActive) {
-   // Moving a retained node through replaceChildren would still detach
-   // native focus/taps. Keep the active card mounted in its original slot.
-   for (const child of Array.from(root.children).slice(1)) child.remove();
-   root.append(...rest);
-  } else {
-   root.replaceChildren(...(activeCard ? [activeCard] : []), ...rest);
-  }
+  const desired = [...(activeCard ? [activeCard] : []), kpi, strip, stHead, ...(preflight ? [preflight] : []), stages, chHead, chCard];
+  // Remove obsolete telemetry, then insert new siblings around retained
+  // controls instead of detaching the active card or health navigation.
+  const keep = new Set(desired);
+  for (const child of Array.from(root.children)) if (!keep.has(child)) child.remove();
+  desired.forEach((child, index) => {
+   const current = root.children[index];
+   if (current === child) return;
+   if (current) root.insertBefore(child, current);
+   else root.append(child);
+  });
  }
  function updatePreflightIdle(els, scan, category) {
   const running = scan?.kind === "nsfw_visual";

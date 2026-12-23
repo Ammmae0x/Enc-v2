@@ -6,12 +6,16 @@ const app=fs.readFileSync(process.argv[2],"utf8");
 const walk=n=>[n,...n.children.flatMap(walk)];
 class Node {
  constructor(tag,cls="",text=""){Object.assign(this,{tag,cls,text,children:[],attributes:{},events:{},value:""});}
+ get className(){return this.cls;}
+ set className(v){this.cls=v;}
+ get textContent(){return this.text;}
+ set textContent(v){this.text=v;}
  get firstElementChild(){return this.children[0]??null;}
  get lastElementChild(){return this.children.at(-1)??null;}
  setAttribute(k,v){this.attributes[k]=v;}
  getAttribute(k){return this.attributes[k]??null;}
  addEventListener(k,fn){this.events[k]=fn;}
- remove(){if(this.parent){this.parent.children=this.parent.children.filter(child=>child!==this);this.parent=null;}}
+ remove(){if(this.parent){this.detaches=(this.detaches||0)+1;this.parent.children=this.parent.children.filter(child=>child!==this);this.parent=null;}}
  append(...nodes){for(const node of nodes){node.remove();node.parent=this;this.children.push(node);}}
  insertBefore(node,ref){node.remove();node.parent=this;this.children.splice(this.children.indexOf(ref),0,node);}
  replaceChildren(...nodes){for(const child of [...this.children])child.remove();this.append(...nodes);}
@@ -33,8 +37,22 @@ const overview={memory:{pct:22},disk:{pct:5},queue_length:1,uptime_seconds:10};
 env.draw(overview);
 const before=walk(actions).find(n=>n.tag==="select");
 const pause=walk(actions).find(n=>n.text==="Pause");
+const quarantine=walk(root).find(n=>n.text==="Quarantine: 0");
+const errorRing=walk(root).find(n=>n.text==="Error Ring: 0");
+const health=quarantine.parent;
 pause.disabled=true; // request currently in flight
-env.draw({...overview,queue_length:2});
+env.draw({...overview,queue_length:2,quarantine_count:3,error_ring_count:2,uptime_seconds:11,active_category:"nsfw"});
+assert.equal(walk(root).find(n=>n.text==="Quarantine: 3"),quarantine,"health navigation must remain mounted during polling");
+assert.equal(walk(root).find(n=>n.text==="Error Ring: 2"),errorRing);
+assert.ok(quarantine.className.includes("warn"));
+assert.ok(errorRing.className.includes("crit"));
+assert.equal(health.detaches||0,0);
+assert.equal(quarantine.detaches||0,0);
+assert.ok(walk(health).some(n=>n.text==="Uptime 11"));
+assert.ok(walk(health).some(n=>n.text==="🔞 NSFW · Active job"));
+env.draw(overview);
+assert.equal(walk(root).find(n=>n.text==="Quarantine: 0"),quarantine);
+assert.ok(!walk(health).some(n=>n.text==="🔞 NSFW · Active job"));
 assert.equal(walk(actions).find(n=>n.tag==="select"),before,"live updates must not close the native interval picker");
 assert.equal(walk(actions).find(n=>n.text==="Pause"),pause);
 assert.equal(pause.disabled,true);
@@ -84,11 +102,15 @@ finishAction({});await pending;
 assert.equal(action.disabled,false);
 env.draw({...overview,active_job:{...active,is_paused:true}});
 assert.notEqual(root.firstElementChild,activeCard,"actual pause changes action semantics");
+assert.equal(walk(root).find(n=>n.text==="Quarantine: 0"),quarantine);
+assert.equal(health.detaches||0,0,"active job transitions must not detach navigation");
 assert.ok(walk(root.firstElementChild).some(n=>n.text==="resume encode"));
 const previousAttempt=root.firstElementChild;
 env.draw({...overview,active_job:{...active,id:"next-attempt",is_paused:true}});
 assert.notEqual(root.firstElementChild,previousAttempt,"a new attempt requires new action ownership");
 env.draw(overview);
 assert.ok(!walk(root).some(n=>n.text==="resume encode"));
+assert.equal(walk(root).find(n=>n.text==="Error Ring: 0"),errorRing);
+assert.equal(health.detaches||0,0);
 
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -22,7 +22,7 @@ class Element {
  addEventListener(k,f) { this.events[k] = f; }
  append(...nodes) { for(const n of nodes){n.remove();n.parentNode=this;this.children.push(n);} }
  prepend(...nodes) { for(const n of nodes.slice().reverse()){n.remove();n.parentNode=this;this.children.unshift(n);} }
- insertBefore(node, before) { node.remove();node.parentNode=this;this.children.splice(this.children.indexOf(before),0,node); }
+ insertBefore(node, before) { node.remove();node.parentNode=this;const at=before ? this.children.indexOf(before) : this.children.length;this.children.splice(at,0,node); }
  remove() { if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;} }
  replaceChildren(...nodes) { for(const n of this.children.slice())n.remove();this.append(...nodes); }
  add(option) { this.append(option); }
@@ -35,8 +35,9 @@ const $ = id => {
  if (!containers.has(id)) containers.set(id, el("div"));
  return containers.get(id);
 };
-let watched, exported, refreshes = 0;
+let watched, exported, refreshes = 0, tableBuilds = 0;
 const makeTable = (headers,rows) => {
+ tableBuilds++;
  const table = el("div","panel table-wrap");
  table.docTop=500; table.docBottom=500+rows.length*120;
  rows.forEach((row,index)=>{row.docTop=560+index*120;row.docBottom=row.docTop+120;});
@@ -55,7 +56,7 @@ const env = vm.createContext({
  historyQueryParams:()=>new URLSearchParams({q:state.hist.q,category:state.hist.category}),
  exportHistoryCsv:(count,query)=>{exported={count,query};},refresh:()=>{refreshes++;},URLSearchParams,
 });
-vm.runInContext(app.slice(app.indexOf(" function renderHistory("),app.indexOf(" function renderQuarantine(")),env);
+vm.runInContext(app.slice(app.indexOf(" const HISTORY_TABLE_SIGNATURES")>=0?app.indexOf(" const HISTORY_TABLE_SIGNATURES"):app.indexOf(" function renderHistory("),app.indexOf(" function renderQuarantine(")),env);
 const media={name:"Synthetic long filename "+"x".repeat(100),history_id:"first",category:"nsfw",preset:"high",codec:"libx265",input_bytes:20,output_bytes:5,saved_pct:75,ssim:.98,encode_seconds:80,timestamp:123};
 const legacy={name:"Legacy record",preset:"default"};
 env.renderHistory({page:1,total:51,items:[media,legacy]});
@@ -182,3 +183,26 @@ state.hist.q="new search";
 env.renderHistory({page:1,total:2,items:[rowA,rowB]});
 assert.equal(withClass($("view-root"),"history-table")[0].scrollLeft,0,"new filter must not inherit old table scroll");
 assert.equal(scrollY,770,"new filter does not restore the previous query's row anchor");
+
+// An unchanged retained page is the normal polling case. Do not allocate
+// another table or unmount its native Watch/thumbnail controls.
+scrollY=0;
+state.hist.q="same-history";
+const fifty=Array.from({length:50},(_,i)=>({...media,history_id:"id-"+i,name:"Record "+i}));
+env.renderHistory({page:1,total:50,items:fifty});
+const unchangedTable=withClass($("view-root"),"history-table")[0];
+const unchangedRows=all(unchangedTable).filter(n=>n.tag==="tr");
+const watchControl=all(unchangedRows[3]).find(n=>n.text==="Watch");
+watchControl.focus();
+const beforeBuild=tableBuilds;
+const cloned=fifty.map(row=>({...row}));
+for(let i=0;i<10;i++)env.renderHistory({page:1,total:50,items:cloned});
+assert.equal(tableBuilds,beforeBuild,"unchanged history polls must not rebuild 50 rows");
+assert.equal(withClass($("view-root"),"history-table")[0],unchangedTable);
+assert.equal(all(unchangedTable).filter(n=>n.tag==="tr")[3],unchangedRows[3]);
+assert.equal(document.activeElement,watchControl);
+const changed=cloned.map((row,i)=>i===3?{...row,saved_pct:42}:row);
+env.renderHistory({page:1,total:50,items:changed});
+assert.equal(tableBuilds,beforeBuild+1,"actual row changes invalidate the table");
+assert.notEqual(withClass($("view-root"),"history-table")[0],unchangedTable);
+assert.ok(all(withClass($("view-root"),"history-table")[0]).some(n=>n.text==="num:42"));

@@ -8,7 +8,9 @@ const requests=[], views=[], chrome=[], notices=[], timers=[];
 const state={view:"history",seq:0,pollMs:5000,backoffMs:5000,sseLive:true,sseOverviewAt:100,sseOverviewVersion:0,es:{},qAddOpen:false};
 const makeNode=(tag,cls,text)=>({tag,cls,text,children:[],dataset:{},scrollLeft:0,
  querySelectorAll(selector){return selector==="[data-analytics-table]"?this.children.flatMap(n=>n.dataset?.analyticsTable?[n]:n.querySelectorAll?.(selector)||[]):[];},
- setAttribute(k,v){this[k]=v;},append(...nodes){this.children.push(...nodes);},replaceChildren(...nodes){this.children=nodes;}});
+ setAttribute(k,v){this[k]=v;},append(...nodes){for(const n of nodes){n.remove?.();n.parentNode=this;this.children.push(n);}},
+ remove(){if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;}},
+ replaceChildren(...nodes){for(const n of this.children)n.parentNode=null;this.children=[];this.append(...nodes);}});
 let slot=null, scrollY=0, maxScroll=1000;
 const window={get scrollY(){return scrollY;},scrollTo({top}){scrollY=Math.min(top,maxScroll);}};
 const render=(view,data)=>{
@@ -68,6 +70,28 @@ const get=(path)=>requests.filter(r=>r.path===path).at(-1);
  const [newCodec,newPreset]=slot.querySelectorAll("[data-analytics-table]");
  assert.equal(newCodec.scrollLeft,95);
  assert.equal(newPreset.scrollLeft,210);
+ const retainedCard=slot.children[0];
+ // Reopening or manually refreshing History with identical analytics should
+ // keep the exact chart/table nodes mounted, not recreate them.
+ for(let i=0;i<15;i++){
+  const unchanged=env.refresh();
+  get("/api/history").d.resolve({items:[{name:"test.mkv"}]});await flush();
+  get("/api/analytics").d.resolve({tag:"updated tables",tables:["Codec","Preset"]});await unchanged;
+  assert.equal(slot.children[0],retainedCard);
+  assert.equal(slot.querySelectorAll("[data-analytics-table]")[1],newPreset);
+  assert.equal(newPreset.scrollLeft,210);
+ }
+ const failedRefresh=env.refresh();
+ get("/api/history").d.resolve({items:[{name:"test.mkv"}]});await flush();
+ get("/api/analytics").d.reject(new Error("503"));await failedRefresh;
+ assert.equal(slot.children[0],retainedCard,"Transient failure retains last successful results");
+ assert.match(slot.children[1].children[0].text,/last successful results/i);
+ const refreshRetry=slot.children[1].children[1].handler();
+ assert.equal(slot.children[0],retainedCard,"Retry must not remove the retained card");
+ get("/api/analytics").d.resolve({tag:"updated tables",tables:["Codec","Preset"]});await refreshRetry;
+ assert.equal(slot.children.length,1,"A successful retry clears the stale warning");
+ assert.equal(slot.children[0],retainedCard);
+ assert.equal(newPreset.scrollLeft,210);
  state.view="ops";
  const ops=env.refresh();
  get("/api/ops").d.resolve({logs:[1]});await flush();
@@ -95,7 +119,7 @@ const get=(path)=>requests.filter(r=>r.path===path).at(-1);
  const movingHistory=env.refresh();
  get("/api/history").d.resolve({items:[{name:"test.mkv"}]});await flush();
  scrollY=190;
- get("/api/analytics").d.resolve({tag:"long chart"});await movingHistory;
+ get("/api/analytics").d.resolve({tag:"updated long chart"});await movingHistory;
  assert.equal(scrollY,190,"Delayed chart must not override a new user scroll");
  // A slow independent chrome snapshot must not hold the primary History route either.
  state.view="history";state.sseLive=false;state.sseOverviewAt=null;

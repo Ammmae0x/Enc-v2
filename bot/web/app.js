@@ -4367,6 +4367,9 @@
   slot.append(el("div", "card kpi-meta", "Loading " + label + "…"));
   return slot;
  }
+ // Retain the last successful analytics card for its mounted panel only.
+ // Transient refresh failures must not erase readable data or its viewport.
+ const HISTORY_ANALYTICS_CARDS = new WeakMap();
  async function loadSecondaryPanel(view, id, ctrl, deferredScroll = null) {
   const history = view === "history";
   const label = history ? "Preset efficiency" : "Webhooks";
@@ -4379,33 +4382,56 @@
    const data = await reqSnapshot(path, ctrl.signal);
    if (!current()) return;
    const stillAtInitialScroll = deferredScroll && Math.abs(window.scrollY - deferredScroll.actual) <= 0.5;
-   const tableScroll = history ? new Map(Array.from(slot.querySelectorAll("[data-analytics-table]"),
-    table => [table.dataset.analyticsTable, table.scrollLeft])) : null;
-   slot.replaceChildren(history ? analyticsCard(data) : webhookCard(data));
-   if (tableScroll) {
-    for (const table of slot.querySelectorAll("[data-analytics-table]")) {
-     if (tableScroll.has(table.dataset.analyticsTable)) table.scrollLeft = tableScroll.get(table.dataset.analyticsTable);
+   if (history) {
+    const signature = JSON.stringify(data);
+    const previous = HISTORY_ANALYTICS_CARDS.get(slot);
+    if (previous?.signature === signature && previous.card.parentNode === slot) {
+     // No DOM churn or repeated announcements for an identical successful result.
+     previous.status?.remove();
+     previous.status = null;
+    } else {
+     const tableScroll = new Map(Array.from(slot.querySelectorAll("[data-analytics-table]"),
+      table => [table.dataset.analyticsTable, table.scrollLeft]));
+     const card = analyticsCard(data);
+     slot.replaceChildren(card);
+     HISTORY_ANALYTICS_CARDS.set(slot, { signature, card, status: null });
+     for (const table of slot.querySelectorAll("[data-analytics-table]")) {
+      if (tableScroll.has(table.dataset.analyticsTable)) table.scrollLeft = tableScroll.get(table.dataset.analyticsTable);
+     }
     }
-   }
+   } else slot.replaceChildren(webhookCard(data));
    // The primary view may have been shorter than the remembered viewport.
    // Complete restoration only when the reader has not scrolled elsewhere.
    if (stillAtInitialScroll) window.scrollTo({ left: 0, top: deferredScroll.top, behavior: "instant" });
   } catch (e) {
    if (!current() || e?.name === "AbortError" || e?.message === "Session expired") return;
+   const previous = history ? HISTORY_ANALYTICS_CARDS.get(slot) : null;
+   const retained = previous?.card.parentNode === slot;
    const error = el("section", "card");
-   error.append(el("p", "kpi-meta", label + " unavailable. The rest of this view is still available."),
+   error.append(el("p", "kpi-meta", retained
+    ? "Preset efficiency refresh failed. Showing the last successful results."
+    : label + " unavailable. The rest of this view is still available."),
     btn("Retry", async () => {
      if (!current()) return;
      const retryCtrl = new AbortController();
      S.refreshCtrl = retryCtrl;
-     slot.replaceChildren(el("div", "card kpi-meta", "Loading " + label.toLowerCase() + "…"));
+     const loading = el("div", "card kpi-meta", retained
+      ? "Refreshing preset efficiency… Last successful results shown."
+      : "Loading " + label.toLowerCase() + "…");
+     if (retained) {
+      previous.status?.remove();
+      slot.append(loading); previous.status = loading;
+     } else slot.replaceChildren(loading);
      try {
       await loadSecondaryPanel(view, id, retryCtrl);
      } finally {
       if (S.refreshCtrl === retryCtrl) S.refreshCtrl = null;
      }
     }, "btn sm"));
-   slot.replaceChildren(error);
+   if (retained) {
+    previous.status?.remove();
+    slot.append(error); previous.status = error;
+   } else slot.replaceChildren(error);
   }
  }
  function restoreNavigationScroll(view) {

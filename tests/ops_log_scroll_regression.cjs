@@ -27,7 +27,8 @@ class Node {
 }
 const root=new Node("div"),actions=new Node("div");
 const walk=n=>[n,...n.children.flatMap(walk)];
-const el=(...args)=>new Node(...args);
+let logRowBuilds=0;
+const el=(...args)=>{if(args[1]==="log-row")logRowBuilds++;return new Node(...args);};
 const record=(seq,level="INFO")=>({seq,level,logger:"fixture",message:"line "+seq,ts:seq});
 const S={liveLogs:[],opsSearch:"",opsLevel:"ALL",opsAutoScroll:false};
 const env={S,$:id=>id==="view-root"?root:actions,el,btn:el,kpiCard:el,
@@ -35,9 +36,22 @@ const env={S,$:id=>id==="view-root"?root:actions,el,btn:el,kpiCard:el,
  sessions:()=>{},downloadBackup:()=>{},Option:function(label,value){return Object.assign(el("option","",label),{value});}};
 vm.createContext(env);
 vm.runInContext(app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client")), env);
-vm.runInContext(app.slice(app.indexOf(" function renderOps("),app.indexOf(" function renderSettings("))+"\nthis.draw=renderOps;",env);
+vm.runInContext(app.slice(app.indexOf(" const OPS_LOG_SIGNATURES =")>=0?app.indexOf(" const OPS_LOG_SIGNATURES ="):app.indexOf(" function renderOps("),app.indexOf(" function renderSettings("))+"\nthis.draw=renderOps;",env);
 env.draw({logs:Array.from({length:250},(_,i)=>record(i+1))});
 const list=()=>root.querySelector(".log-list");
+const initialList=list(), initialBuilds=logRowBuilds;
+list().scrollTop=413;
+for(let i=0;i<10;i++)env.draw({logs:S.liveLogs.map(r=>({...r}))});
+console.log("250 unchanged records, ten polls: log rows constructed="+(logRowBuilds-initialBuilds));
+assert.equal(logRowBuilds-initialBuilds,0,"identical projected log snapshots do not require row rebuilds");
+assert.equal(list(),initialList);
+assert.equal(list().scrollTop,413);
+// Same sequence with corrected visible content must still redraw.
+S.liveLogs[0]={...S.liveLogs[0],message:"corrected text"};
+S.opsLogDraw();
+assert.ok(walk(list().children[0]).some(n=>n.textContent==="corrected text"));
+S.liveLogs[0]=record(1);
+S.opsLogDraw();
 list().scrollTop=413; // view record 11, 13 px inside the row
 S.liveLogs=[...S.liveLogs.slice(2),record(251),record(252)];
 S.opsLogDraw();

@@ -388,6 +388,10 @@ def _extract_command_preset(cmd: str) -> str | None:
 
 def _serialize_rss_feed(title: str, data: dict[str, Any]) -> dict[str, Any]:
     cmd = str(data.get("command") or "/l")
+    # Legacy subscriptions may store a scalar chat or chat:topic route.
+    # The sender accepts both scalar and list forms; project them as a list.
+    raw_chat = data.get("chat") or [None]
+    chats = list(raw_chat) if isinstance(raw_chat, (list, tuple)) else [raw_chat]
     return {
         "title": title,
         "link": str(data.get("link") or ""),
@@ -399,7 +403,7 @@ def _serialize_rss_feed(title: str, data: dict[str, Any]) -> dict[str, Any]:
         "paused": bool(data.get("paused", False)),
         "inf": _format_filter_expr(data.get("inf")),
         "exf": _format_filter_expr(data.get("exf")),
-        "chat": list(data.get("chat") or [None]),
+        "chat": chats,
     }
 
 

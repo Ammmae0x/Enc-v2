@@ -18,6 +18,7 @@ from pyrogram.errors import RPCError
 
 from bot import pyro
 from bot.config import _bot
+from bot.utils.media_profile import source_trim_offset
 from bot.utils.media_sampling import display_frame_scale
 from bot.utils.tg_gate import tg_gate
 from bot.workers.auto import job_control
@@ -623,17 +624,7 @@ async def _pair_fingerprint(src, out):
 
 
 def _source_offset(decisions):
-    if not hasattr(decisions, "get"):
-        return 0.0
-    try:
-        value = decisions.get("source_offset")
-        if value is None:
-            value = (decisions.get("trim") or (0,))[0]
-        actual = float(value)
-        return actual if math.isfinite(actual) and actual > 0 else 0.0
-    except (IndexError, KeyError, TypeError, ValueError, OverflowError):
-        return 0.0
-
+    return source_trim_offset(decisions)
 
 def _compare_key(src, out, duration, fp, tag, offset):
     return (src, out, duration, fp, offset, tag) if offset else (src, out, duration, fp, tag)

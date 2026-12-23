@@ -544,7 +544,7 @@ def apply_cgroup_tune(
             low.startswith(p) for p in ("-c:v=", "-codec:v=", "-vcodec=", "-c:v:0=", "-codec:v:0=")
         ):
             target_vcodec = low.split("=", 1)[1].strip()
-        elif low == "-threads" and idx + 1 < len(tokens):
+        elif (low == "-threads" or low.startswith("-threads:")) and idx + 1 < len(tokens):
             thread_val_indices.append(idx + 1)
         elif low == "-filter_threads" and idx + 1 < len(tokens):
             filter_thread_val_indices.append(idx + 1)
@@ -582,19 +582,27 @@ def apply_cgroup_tune(
     notes: list[str] = []
     inject: list[str] = []
 
-    if not thread_val_indices:
-        inject.extend(["-threads", str(vcpus)])
+    # FFmpeg's -threads is an input/output option. A decoder limit before
+    # the final -i does not constrain the encoder for the output file.
+    output_thread_indices = [t_idx for t_idx in thread_val_indices if t_idx >= last_in_end]
+    thread_insert_pos = None
+    if not any(rewritten[t_idx - 1].lower() == "-threads" for t_idx in output_thread_indices):
+        if output_thread_indices:
+            # FFmpeg uses the last matching stream option. Keep the generic
+            # fallback before specific output overrides, including smaller values.
+            thread_insert_pos = min(output_thread_indices) - 1
+        else:
+            inject.extend(["-threads", str(vcpus)])
         notes.append(f"threads={vcpus}")
-    else:
-        for t_idx in thread_val_indices:
-            try:
-                cur_threads = int(rewritten[t_idx])
-                if cur_threads <= 0 or cur_threads > vcpus:
-                    rewritten[t_idx] = str(vcpus)
-                    if f"threads={vcpus}" not in notes:
-                        notes.append(f"threads={vcpus}")
-            except ValueError:
-                pass
+    for t_idx in thread_val_indices:
+        try:
+            cur_threads = int(rewritten[t_idx])
+            if cur_threads <= 0 or cur_threads > vcpus:
+                rewritten[t_idx] = str(vcpus)
+                if f"threads={vcpus}" not in notes:
+                    notes.append(f"threads={vcpus}")
+        except ValueError:
+            pass
 
     flt_t = min(2, vcpus)
     if filter_thread_val_indices:
@@ -673,6 +681,8 @@ def apply_cgroup_tune(
     if inject:
         out_pos = _find_ffmpeg_output_pos(rewritten)
         rewritten = rewritten[:out_pos] + inject + rewritten[out_pos:]
+    if thread_insert_pos is not None:
+        rewritten[thread_insert_pos:thread_insert_pos] = ["-threads", str(vcpus)]
 
     note_str = ", ".join(notes)
     if is_list:

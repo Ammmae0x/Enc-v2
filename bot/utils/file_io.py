@@ -24,8 +24,17 @@ async def file_io(operation, /, *args, **kwargs):
 
 @asynccontextmanager
 async def temporary_directory(**kwargs):
-    folder = await file_io(tempfile.TemporaryDirectory, **kwargs)
+    folder = None
+
+    def create_folder():
+        nonlocal folder
+        folder = tempfile.TemporaryDirectory(**kwargs)
+
     try:
+        # Creation may finish after cancellation was requested. Keep the
+        # object in this owner rather than discarding the cancelled result.
+        await file_io(create_folder)
         yield folder.name
     finally:
-        await file_io(folder.cleanup)
+        if folder is not None:
+            await file_io(folder.cleanup)

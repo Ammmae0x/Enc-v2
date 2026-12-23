@@ -48,6 +48,7 @@ ENUMS = {
     "hd_photo_mode": ("off", "hd", "document"),
     "visual_restore": ("off", "auto", "anime_deband", "denoise"),
     "smart_audio_mode": ("off", "auto", "opus", "aac"),
+    "ytdlp_default_quality": ("best", "1080", "720"),
     "adaptive_per_title_mode": ("off", "recommend", "auto"),
     "studio_hdr_tonemap_mode": ("off", "auto", "hable", "mobius", "preserve"),
     "studio_denoise_preset": ("off", "light", "medium"),
@@ -61,6 +62,9 @@ PROFILE_PRESERVED = (
     "chapter_skip_frames",
     "anilist_video_cover",
     "nsfw_visual_mode",
+    "ytdlp_default_quality",
+    "ytdlp_concurrent_fragments",
+    "ytdlp_max_playlist_items",
 )
 MAINTENANCE = (
     "oom_codec_fallback", "prefetch_max_ram_pct", "anomaly_alerts_enabled",
@@ -95,6 +99,8 @@ LIMITS = {
     "quarantine_max_failures": (3, 1, 100),
     "quick_wins_max_mb": (150, 1, 100000),
     "day_night_heavy_mb": (1024, 1, 100000),
+    "ytdlp_concurrent_fragments": (6, 1, 12),
+    "ytdlp_max_playlist_items": (50, 1, 500),
     "adaptive_min_ssim_floor": (0.93, 0.85, 0.99),
     "adaptive_probe_slices": (2, 2, 3),
 }
@@ -192,6 +198,8 @@ CYCLES = {
     "day_night_heavy_mb": (512, 1024, 2048),
     "quality_ssim_threshold": (0.90, 0.93, 0.95),
     "min_ssim_threshold": (0.88, 0.91, 0.93, 0.95, 0.97),
+    "ytdlp_concurrent_fragments": (1, 2, 4, 6, 8, 12),
+    "ytdlp_max_playlist_items": (10, 25, 50, 100, 250, 500),
 }
 for key, (default, lo, hi) in LIMITS.items():
     step = max(1, abs(default) // 2)

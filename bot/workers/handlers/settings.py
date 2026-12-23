@@ -619,7 +619,7 @@ def intel_group(key):
         return "video"
     if key in intel_settings.MAINTENANCE:
         return "maintenance"
-    if key.startswith(("queue_", "quick_", "day_night_", "series_", "quarantine_")):
+    if key.startswith(("queue_", "quick_", "day_night_", "series_", "quarantine_", "ytdlp_")):
         return "queue"
     if key.startswith(
         (

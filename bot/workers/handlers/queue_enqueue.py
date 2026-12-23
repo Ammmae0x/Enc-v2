@@ -115,6 +115,341 @@ def _register_dup_force_token(
     return tok
 
 
+def _extract_yt_collection_flags(
+    raw_args: str,
+) -> tuple[str, int | None, int | None, int | None, str, bool, str | None]:
+    """Strip --limit/-limit, --start/-start, --end/-end, --order/-order, and -y from -yt args."""
+    import shlex
+
+    try:
+        tokens = shlex.split(raw_args)
+    except ValueError:
+        tokens = raw_args.split()
+    kept: list[str] = []
+    limit_val: int | None = None
+    start_val: int | None = None
+    end_val: int | None = None
+    order_val = "as-listed"
+    skip_preview = False
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        low = tok.lower()
+        if low in ("-y", "--yes"):
+            skip_preview = True
+            i += 1
+            continue
+        matched = False
+        for key, names in (
+            ("limit", ("--limit", "-limit")),
+            ("start", ("--start", "-start")),
+            ("end", ("--end", "-end")),
+            ("order", ("--order", "-order")),
+        ):
+            val = None
+            for nm in names:
+                if low == nm:
+                    if i + 1 >= len(tokens):
+                        return raw_args, None, None, None, order_val, skip_preview, f"Missing value for {nm}"
+                    val = tokens[i + 1]
+                    i += 2
+                    matched = True
+                    break
+                if low.startswith(nm + "="):
+                    val = tok.split("=", 1)[1]
+                    i += 1
+                    matched = True
+                    break
+            if matched:
+                if key == "order":
+                    ov = str(val).strip().lower()
+                    if ov not in ("as-listed", "newest", "oldest"):
+                        return (
+                            raw_args,
+                            None,
+                            None,
+                            None,
+                            order_val,
+                            skip_preview,
+                            "Order must be one of: as-listed, newest, oldest",
+                        )
+                    order_val = ov
+                else:
+                    if not str(val).strip().isdigit():
+                        return (
+                            raw_args,
+                            None,
+                            None,
+                            None,
+                            order_val,
+                            skip_preview,
+                            f"Invalid integer for --{key}: {val}",
+                        )
+                    num = int(str(val).strip())
+                    if key == "limit":
+                        if not 1 <= num <= 500:
+                            return raw_args, None, None, None, order_val, skip_preview, "Item limit must be between 1 and 500"
+                        limit_val = num
+                    elif key == "start":
+                        if num < 1:
+                            return raw_args, None, None, None, order_val, skip_preview, "Start index must be >= 1"
+                        start_val = num
+                    elif key == "end":
+                        if num < 1:
+                            return raw_args, None, None, None, order_val, skip_preview, "End index must be >= 1"
+                        end_val = num
+                break
+        if not matched:
+            kept.append(tok)
+            i += 1
+    if start_val is not None and end_val is not None and end_val < start_val:
+        return raw_args, None, None, None, order_val, skip_preview, "End index must be >= start index"
+    cleaned = " ".join(shlex.quote(t) for t in kept)
+    return cleaned, limit_val, start_val, end_val, order_val, skip_preview, None
+
+
+def _register_yt_collection_token(
+    *,
+    chat_id: Any,
+    sender_id: Any,
+    base_msg_id: Any,
+    items: list[dict[str, Any]],
+    options: dict[str, Any],
+    title: str,
+    kind: str,
+    total_discovered: int,
+    skipped_dups: int,
+) -> str:
+    from . import queue as facade
+
+    now = facade.time.time()
+    for k in list(facade._YT_COLLECTION_TOKENS.keys()):
+        if (now - float(facade._YT_COLLECTION_TOKENS[k].get("ts", 0.0))) > facade._YT_COLLECTION_TTL:
+            facade._YT_COLLECTION_TOKENS.pop(k, None)
+    tok = facade.secrets.token_hex(4)
+    facade._YT_COLLECTION_TOKENS[tok] = {
+        "chat_id": chat_id,
+        "sender_id": sender_id,
+        "base_msg_id": base_msg_id,
+        "items": list(items),
+        "options": dict(options),
+        "title": title,
+        "kind": kind,
+        "total_discovered": total_discovered,
+        "skipped_dups": skipped_dups,
+        "ts": now,
+    }
+    while len(facade._YT_COLLECTION_TOKENS) > facade._YT_COLLECTION_CAP:
+        facade._YT_COLLECTION_TOKENS.popitem(last=False)
+    return tok
+
+
+async def _enqueue_yt_collection_items(
+    items: list[dict[str, Any]],
+    *,
+    chat_id: Any,
+    user_id: Any,
+    base_msg_id: Any,
+    options: dict[str, Any],
+) -> tuple[int, int, bool]:
+    """Lazily enqueue yt-dlp collection entries with dedup and rollback-safe persistence."""
+    from bot.utils.history_utils import history_records_for_dedup
+    from bot.utils.ytdlp_utils import partition_duplicates, unique_queue_filename
+
+    from . import queue as facade
+
+    queue = facade.get_queue()
+    hist = getattr(facade._bot, "encode_history", None)
+    seen_ids = (
+        hist.get("seen_unique_ids")
+        if isinstance(hist, dict) and isinstance(hist.get("seen_unique_ids"), dict)
+        else {}
+    )
+    hist_records = history_records_for_dedup()
+    default_v = options.get("cust_v") or facade.get_v()
+    default_f = options.get("cust_fil") or await file_io(facade.get_f)
+    explicit_ar = set(options.get("explicit_ar_fields") or ())
+    yt_height = options.get("yt_height") or getattr(facade._bot, "ytdlp_default_quality", "best")
+    coll_title = str(options.get("collection_title") or "")
+    force_name = options.get("force_name")
+    added = 0
+    async with facade.queue_lock:
+        fresh, skipped = partition_duplicates(
+            items, queue, facade._bot.queue_meta, seen_ids, hist_records
+        )
+        if not fresh:
+            return 0, len(skipped), True
+        existing_names = {
+            str(item[0]) for item in queue.values() if isinstance(item, (list, tuple)) and item
+        }
+        before = QueueSnapshot()
+        for idx, item in enumerate(fresh):
+            item_name = (
+                force_name
+                if (force_name and len(fresh) == 1)
+                else unique_queue_filename(item.get("title") or "video", existing_names)
+            )
+            existing_names.add(item_name)
+            seed = f"yt_{base_msg_id}_{idx}_{facade.secrets.token_hex(3)}"
+            _l_qid = (chat_id, seed)
+            if _l_qid in queue:
+                _l_qid = (chat_id, f"{seed}_{facade.secrets.token_hex(2)}")
+            _l_entry = [
+                item_name,
+                (user_id, None),
+                (
+                    default_v,
+                    default_f,
+                    ("yt-dlp", options.get("mode") or "None"),
+                    force_name if (force_name and len(fresh) == 1) else None,
+                    (bool(options.get("anilist", True)), item["url"]),
+                ),
+            ]
+            (
+                _eff_pre,
+                _eff_tb,
+                _eff_tl,
+                _eff_sp,
+                _eff_pri,
+                _eff_tm,
+                _eff_ac,
+                _ar_actions,
+            ) = facade._apply_enqueue_autorules(
+                chat_id=chat_id,
+                filename=item_name,
+                size_bytes=0,
+                explicit_fields=explicit_ar,
+                preset_name=options.get("preset_name"),
+                target_size_bytes=options.get("target_size_bytes"),
+                target_size_label=options.get("target_size_label"),
+                spoiler_flag=options.get("spoiler_flag"),
+                priority_val=options.get("priority_val", 1),
+                tonemap_flag=options.get("tonemap_flag"),
+                autocrop_flag=options.get("autocrop_flag"),
+            )
+            facade._attach_queue_meta(
+                _l_qid,
+                media_seconds=float(item.get("duration") or 0.0),
+                preset=_eff_pre,
+                target_size_bytes=_eff_tb,
+                target_size_label=_eff_tl,
+                spoiler=_eff_sp,
+                watermark=options.get("wm_flag"),
+                priority=_eff_pri,
+                file_unique_id=item.get("canonical_id"),
+                tonemap=_eff_tm,
+                autocrop=_eff_ac,
+                norm=options.get("norm_flag"),
+                hardsub=options.get("hardsub_flag"),
+                smart_audio=options.get("sa_flag"),
+                adaptive_crf=options.get("acrf_flag"),
+                autorule_actions=_ar_actions,
+                source_chat_id=chat_id,
+                explicit_fields=explicit_ar,
+            )
+            meta = facade._bot.queue_meta.setdefault(_l_qid, {})
+            meta["yt_height"] = yt_height
+            meta["yt_url"] = item["canonical_url"]
+            if item.get("id"):
+                meta["yt_id"] = item["id"]
+            if item.get("extractor"):
+                meta["yt_extractor"] = item["extractor"]
+            if item.get("title"):
+                meta["yt_title"] = item["title"]
+            if item.get("uploader"):
+                meta["yt_uploader"] = item["uploader"]
+            if coll_title:
+                meta["yt_collection"] = coll_title
+            facade._insert_queue_item_with_priority(
+                queue, _l_qid, _l_entry, _eff_pri, facade._bot.queue_meta
+            )
+            added += 1
+        saved = await before.persist(facade.save2db)
+    return (added if saved else 0), len(skipped), saved
+
+
+async def yt_collection_callback(client, query):
+    """Handle `ytc_<all|10|no>_<tok>` callbacks for yt-dlp collection confirmation previews."""
+    from . import queue as facade
+
+    user_id, _, _, data = facade.extract_callback_identity(query)
+    if not facade.user_is_allowed(user_id):
+        return await facade.safe_callback_answer(
+            query, "You're not allowed to do this!", show_alert=True
+        )
+    parts = str(data or "").split("_", 2)
+    if len(parts) != 3 or parts[0] != "ytc":
+        return await facade.safe_callback_answer(query, "Invalid action.", show_alert=True)
+    action, tok = parts[1], parts[2].strip()
+    existing = facade._YT_COLLECTION_TOKENS.get(tok)
+    if existing:
+        tok_sender = existing.get("sender_id")
+        if not facade.user_is_owner(user_id) and (
+            tok_sender is None or int(tok_sender) != int(user_id)
+        ):
+            return await facade.safe_callback_answer(
+                query, "Only the owner or submitter can confirm this collection!", show_alert=True
+            )
+    entry = facade._YT_COLLECTION_TOKENS.pop(tok, None)
+    if (
+        not entry
+        or (facade.time.time() - float(entry.get("ts", 0.0))) > facade._YT_COLLECTION_TTL
+    ):
+        await facade.safe_callback_answer(query, "Collection preview expired.", show_alert=True)
+        return await facade.edit_message(
+            query,
+            "<b>⏱ Collection preview expired.</b> Re-send the URL with <code>/l -yt</code>.",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+    if action == "no":
+        await facade.safe_callback_answer(query, "Cancelled.")
+        return await facade.edit_message(
+            query,
+            "<b>Cancelled collection import.</b>",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+    items = entry["items"][:10] if action == "10" else entry["items"]
+    await facade.safe_callback_answer(query, f"Queuing {len(items)} video(s)…")
+    added_n, dup_n, saved = await _enqueue_yt_collection_items(
+        items,
+        chat_id=entry["chat_id"],
+        user_id=entry["sender_id"] or user_id,
+        base_msg_id=entry["base_msg_id"],
+        options=entry["options"],
+    )
+    if not saved:
+        return await facade.edit_message(
+            query,
+            f"<b>⚠️ {facade.html_escape(QUEUE_SAVE_ERROR)}</b>",
+            buttons=[],
+            force=True,
+            min_interval=0.0,
+            parse_mode="html",
+        )
+    skipped_total = int(entry.get("skipped_dups") or 0) + dup_n
+    status_html = (
+        f"<b>✅ Enqueued {added_n} video(s)</b> from "
+        f"<code>{facade.html_escape(str(entry.get('title') or 'Collection'))}</code>\n"
+        f"• Quality: <code>{facade.html_escape(str(entry['options'].get('yt_height') or 'best'))}</code> · "
+        f"Skipped duplicates: <code>{skipped_total}</code>\n"
+        f"• Videos will download lazily when their queue turn arrives."
+    )
+    await facade.edit_message(
+        query,
+        status_html,
+        buttons=[],
+        force=True,
+        min_interval=0.0,
+        parse_mode="html",
+    )
+
+
 def _resolve_priority_flag(flag) -> tuple[int, str | None]:
     from . import queue as facade
 
@@ -749,6 +1084,9 @@ async def enleech(event, args: str, client, direct=False):
 
     yt_requested = "-yt" in str(args or "").split()
     yt_height = None
+    yt_limit = yt_start = yt_end = None
+    yt_order = "as-listed"
+    yt_skip_preview = False
     if not facade._bot.sas and not yt_requested:
         return await _fail_reply(
             "⚠️ **Direct link and torrent processing is currently disabled on this backend.**\n"
@@ -792,6 +1130,12 @@ async def enleech(event, args: str, client, direct=False):
         )
         if intel_err:
             return await _fail_reply(intel_err)
+        if yt_requested:
+            args, yt_limit, yt_start, yt_end, yt_order, yt_skip_preview, yt_flag_err = (
+                _extract_yt_collection_flags(args)
+            )
+            if yt_flag_err:
+                return await _fail_reply(yt_flag_err)
         flag, args = facade.get_args(
             ["-yt", "store_true"],
             "-q",
@@ -813,7 +1157,9 @@ async def enleech(event, args: str, client, direct=False):
             get_unknown=True,
         )
         if yt_requested:
-            yt_height = getattr(flag, "q", None) or 1080
+            yt_height = getattr(flag, "q", None) or getattr(
+                facade._bot, "ytdlp_default_quality", "best"
+            )
         if flag.rm or flag.tc or flag.tf:
             cust_fil = flag.rm or "disabled__"
             cust_fil += "".join(f"\n{x}" if x else "\nauto" for x in [flag.tf, flag.tc])
@@ -857,7 +1203,7 @@ async def enleech(event, args: str, client, direct=False):
                 await event.reply("**Warning:** `Use /add for files instead.`")
                 return await facade.addqueue(event, o_args, client)
             if args and yt_requested:
-                return await event.reply("Reply with /l -yt [-q 720] to one media URL.")
+                return await event.reply("Reply with /l -yt [-q best|1080|720] [--limit N] to one media/playlist/profile URL.")
             if args:
                 if not args.isdigit():
                     return await event.reply(
@@ -998,12 +1344,146 @@ async def enleech(event, args: str, client, direct=False):
             return await _fail_reply(invalid_msg)
         if yt_requested:
             from types import SimpleNamespace
-            from bot.utils.ytdlp_utils import validate
+            from bot.utils.ytdlp_utils import (
+                dedup_url_key,
+                extract_collection,
+                looks_like_collection_url,
+                normalize_media_url,
+                partition_duplicates,
+                validate,
+            )
             from bot.web.ops import APIError
             try:
                 uri, yt_height = await validate(uri, yt_height)
             except (ValueError, APIError) as error:
                 return await _fail_reply(str(error))
+            want_collection = bool(
+                yt_limit is not None
+                or yt_start is not None
+                or yt_end is not None
+                or yt_order != "as-listed"
+                or looks_like_collection_url(uri)
+            )
+            if want_collection:
+                try:
+                    extracted = await extract_collection(
+                        uri,
+                        max_items=yt_limit,
+                        start=yt_start,
+                        end=yt_end,
+                        order=yt_order,
+                    )
+                except (ValueError, RuntimeError, APIError) as error:
+                    return await _fail_reply(str(error))
+                from bot.utils.history_utils import history_records_for_dedup
+
+                hist = getattr(facade._bot, "encode_history", None)
+                seen_ids = hist.get("seen_unique_ids") if isinstance(hist, dict) and isinstance(hist.get("seen_unique_ids"), dict) else {}
+                hist_records = history_records_for_dedup()
+                async with facade.queue_lock:
+                    fresh, skipped = partition_duplicates(
+                        extracted["items"],
+                        queue,
+                        facade._bot.queue_meta,
+                        seen_ids,
+                        hist_records,
+                    )
+                if not fresh:
+                    return await facade.reply_message(
+                        event,
+                        f"<b>No new videos to enqueue.</b>\n"
+                        f"Detected: <code>{extracted['total_discovered']}</code> · "
+                        f"Skipped duplicates: <code>{len(skipped)}</code>",
+                        parse_mode="html",
+                    )
+                options = {
+                    "yt_height": yt_height,
+                    "collection_title": extracted.get("title") if extracted["kind"] != "single" else "",
+                    "cust_v": cust_v,
+                    "cust_fil": cust_fil,
+                    "mode": mode,
+                    "force_name": force_name if len(fresh) == 1 else None,
+                    "anilist": anilist,
+                    "preset_name": preset_name,
+                    "target_size_bytes": target_size_bytes,
+                    "target_size_label": target_size_label,
+                    "spoiler_flag": spoiler_flag,
+                    "wm_flag": wm_flag,
+                    "priority_val": priority_val,
+                    "tonemap_flag": tonemap_flag,
+                    "autocrop_flag": autocrop_flag,
+                    "norm_flag": norm_flag,
+                    "hardsub_flag": hardsub_flag,
+                    "sa_flag": sa_flag,
+                    "acrf_flag": acrf_flag,
+                    "explicit_ar_fields": list(explicit_ar_fields),
+                }
+                if len(fresh) == 1 or yt_skip_preview or direct:
+                    added_n, dup_n, saved = await _enqueue_yt_collection_items(
+                        fresh,
+                        chat_id=chat_id,
+                        user_id=user_id,
+                        base_msg_id=event.id,
+                        options=options,
+                    )
+                    if not saved:
+                        return await _fail_reply(QUEUE_SAVE_ERROR)
+                    total_skip = len(skipped) + dup_n
+                    return await facade.reply_message(
+                        event,
+                        f"<b>✅ Enqueued {added_n} video(s)</b> from "
+                        f"<code>{facade.html_escape(extracted.get('title') or extracted['kind'])}</code>\n"
+                        f"• Quality: <code>{facade.html_escape(str(yt_height))}</code> · "
+                        f"Skipped duplicates: <code>{total_skip}</code>",
+                        parse_mode="html",
+                    )
+                tok = _register_yt_collection_token(
+                    chat_id=chat_id,
+                    sender_id=user_id,
+                    base_msg_id=event.id,
+                    items=fresh,
+                    options=options,
+                    title=extracted.get("title") or extracted["kind"],
+                    kind=extracted["kind"],
+                    total_discovered=extracted["total_discovered"],
+                    skipped_dups=len(skipped),
+                )
+                sample_lines = "\n".join(
+                    f"  {i + 1}. <code>{facade.html_escape(str(it.get('title') or 'Untitled')[:60])}</code>"
+                    for i, it in enumerate(fresh[:3])
+                )
+                btns = [
+                    [
+                        facade.ui_button(
+                            f"Enqueue All ({len(fresh)})",
+                            data=f"ytc_all_{tok}",
+                            style="primary",
+                        )
+                    ]
+                ]
+                if len(fresh) > 10:
+                    btns[0].append(
+                        facade.ui_button("First 10", data=f"ytc_10_{tok}")
+                    )
+                btns.append(
+                    [facade.ui_button("Cancel", data=f"ytc_no_{tok}", style="danger")]
+                )
+                trunc_note = " (limit reached)" if extracted.get("truncated") else ""
+                preview_html = (
+                    f"<b>📥 {facade.html_escape(extracted['kind'].title())} Detected</b>\n"
+                    f"<b>{facade.html_escape(extracted.get('title') or 'Collection')}</b>\n"
+                    f"• Discovered: <code>{extracted['total_discovered']}</code>{trunc_note}\n"
+                    f"• Skipped duplicates: <code>{len(skipped)}</code>\n"
+                    f"• Ready to queue (lazy): <code>{len(fresh)}</code> · "
+                    f"Quality: <code>{facade.html_escape(str(yt_height))}</code>\n"
+                    f"{sample_lines}"
+                )
+                return await facade.reply_message(
+                    event,
+                    preview_html,
+                    buttons=btns,
+                    parse_mode="html",
+                )
             file = SimpleNamespace(name=f"video_{event.id}.mkv", error=None)
         else:
             file = await facade.get_leech_name(uri)
@@ -1012,14 +1492,24 @@ async def enleech(event, args: str, client, direct=False):
         if not facade.is_video_file(file.name):
             return await _fail_reply(no_dl_spt_msg)
         already_in_queue = False
+        yt_norm_url = normalize_media_url(uri) if yt_requested else ""
+        yt_uid = dedup_url_key(uri) if yt_requested else ""
         async with (
             report_cancelled_queue_save(lambda: event.reply(QUEUE_SAVE_ERROR)),
             facade.queue_lock,
         ):
-            for item in queue.values():
+            for q_k, item in queue.items():
                 if file.name in item:
                     already_in_queue = True
                     break
+                if yt_requested and yt_uid:
+                    q_meta = facade._bot.queue_meta.get(q_k) or {}
+                    if isinstance(q_meta, dict) and (
+                        q_meta.get("file_unique_id") == yt_uid
+                        or (q_meta.get("yt_url") and dedup_url_key(str(q_meta["yt_url"])) == yt_uid)
+                    ):
+                        already_in_queue = True
+                        break
             if not already_in_queue:
                 _l_qid = _available_link_qid(queue, chat_id, event.id, or_event.id)
                 _l_entry = [
@@ -1075,9 +1565,13 @@ async def enleech(event, args: str, client, direct=False):
                     autorule_actions=_ar_actions,
                     source_chat_id=chat_id,
                     explicit_fields=explicit_ar_fields,
+                    **({"file_unique_id": yt_uid} if yt_requested and yt_uid else {}),
                 )
                 if yt_requested:
-                    facade._bot.queue_meta.setdefault(_l_qid, {})["yt_height"] = yt_height
+                    _qm = facade._bot.queue_meta.setdefault(_l_qid, {})
+                    _qm["yt_height"] = yt_height
+                    if yt_norm_url:
+                        _qm["yt_url"] = yt_norm_url
                 l_pos = facade._insert_queue_item_with_priority(
                     queue, _l_qid, _l_entry, _eff_pri, facade._bot.queue_meta
                 )
@@ -2297,6 +2791,12 @@ async def addqueue(event, args, client):
             if media.empty:
                 return await event.reply("Try again!")
             await facade.pencode(media, args, user_id)
+            return
+        if event_2.text and args and "-yt" in str(args).split() and facade.is_url(event_2.text.strip()):
+            yt_args = f"{args.strip()} {event_2.text.strip()}"
+            facade.track_background_task(
+                facade.enleech(event_2, yt_args, client, True), name="addqueue_enleech_yt"
+            )
             return
         if not facade.user_is_owner(user_id):
             return

@@ -67,7 +67,10 @@ async def test_yt_validation(monkeypatch):
     with pytest.raises(APIError):
         await yt.validate("http://10.0.0.1/video")
     with pytest.raises(ValueError, match="height"):
-        await yt.validate(URL, 2160)
+        await yt.validate(URL, 5000)
+    monkeypatch.setattr(yt.importlib.util, "find_spec", lambda _: object())
+    assert await yt.validate(URL, 2160) == (URL, 2160)
+    assert await yt.validate(URL, "best") == (URL, "best")
 
 
 async def test_dashboard_and_telegram_extractor(monkeypatch):

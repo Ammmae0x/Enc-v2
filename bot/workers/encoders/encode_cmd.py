@@ -414,13 +414,24 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
             parts = []
             for part in nxt.split(":"):
                 key, _, value = part.partition("=")
-                if key.strip().lower().replace("_", "-") == "rc-lookahead":
+                normalized = key.strip().lower().replace("_", "-")
+                if normalized == "rc-lookahead":
                     has_output_x264_lookahead = True
                     try:
                         explicit = int(value.strip())
                         value = str(min(explicit, 8)) if explicit >= 0 else "8"
                     except ValueError:
                         value = "8"
+                    part = f"{key.strip()}={value}"
+                elif normalized in ("threads", "lookahead-threads"):
+                    # The private x264 dictionary overrides FFmpeg's -threads;
+                    # zero for these options requests auto rather than no work.
+                    cap = 2 if normalized == "threads" else 1
+                    try:
+                        explicit = int(value.strip())
+                        value = str(min(explicit, cap)) if explicit > 0 else str(cap)
+                    except ValueError:
+                        value = str(cap)
                     part = f"{key.strip()}={value}"
                 parts.append(part)
             rewritten.extend([tok, ":".join(parts)])
@@ -529,6 +540,7 @@ def _merge_colon_params(existing: str, defaults: list[tuple[str, str]]) -> tuple
 
 def _cap_colon_param_ints(
     existing: str, caps: dict[str, int], *, zero_valid: tuple[str, ...] = (),
+    normalize_underscores: bool = False,
 ) -> tuple[str, list[str]]:
     """Cap integer parameters; keep explicit zero only where it disables work."""
     parts = [p.strip() for p in str(existing or "").split(":") if p.strip()]
@@ -538,6 +550,8 @@ def _cap_colon_param_ints(
         if "=" in p:
             k, v = p.split("=", 1)
             k_low = k.strip().lower()
+            if normalize_underscores:
+                k_low = k_low.replace("_", "-")
             if k_low in caps:
                 try:
                     iv = int(v.strip())
@@ -592,6 +606,7 @@ def apply_cgroup_tune(
     has_vf = False
     has_fc = False
     x265_idx: int | None = None
+    x264_indices: list[int] = []
     svt_idx: int | None = None
     for idx, tok in enumerate(tokens):
         low = tok.lower()
@@ -615,6 +630,8 @@ def apply_cgroup_tune(
             has_vf = True
         elif low in ("-filter_complex", "-lavfi"):
             has_fc = True
+        elif low in ("-x264-params", "-x264opts") and idx >= last_in_end and idx + 1 < len(tokens):
+            x264_indices.append(idx)
         elif low == "-x265-params" and idx + 1 < len(tokens):
             x265_idx = idx
         elif low == "-svtav1-params" and idx + 1 < len(tokens):
@@ -704,6 +721,17 @@ def apply_cgroup_tune(
     elif has_fc:
         inject.extend(["-filter_complex_threads", str(flt_t)])
         notes.append(f"filter_complex_threads={flt_t}")
+
+    if target_vcodec in ("libx264", "libx264rgb"):
+        lookahead_threads = 1 if ultra_low_ram else min(2, vcpus) if low_ram else vcpus
+        for idx in x264_indices:
+            capped, changed = _cap_colon_param_ints(
+                rewritten[idx + 1], {"threads": vcpus, "lookahead-threads": lookahead_threads},
+                normalize_underscores=True,
+            )
+            if changed:
+                rewritten[idx + 1] = capped
+                notes.append(f"x264:{':'.join(changed)}")
 
     if "x265" in target_vcodec:
         frame_threads = 1 if ultra_low_ram else min(2, vcpus)

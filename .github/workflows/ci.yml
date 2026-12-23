@@ -91,7 +91,7 @@ jobs:
             tests/test_ladder_and_probe.py
 
       - name: Run unit test shard
-        run: python scripts/ci_shard.py --index ${{ matrix.shard }} --count 7 -- -q
+        run: python scripts/ci_shard.py --index ${{ matrix.shard }} --count 7 --report-timing -- -q
 
   # Keep the existing stable "test" check: no shard failure or cancellation
   # can be mistaken for a successful test suite.

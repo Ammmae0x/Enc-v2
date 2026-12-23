@@ -526,7 +526,11 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
                 if explicit_paused is not None
                 else not bool(feed.get("paused", False))
             )
-            if not await rss_utils.persist_rss_locked(title, dict(feed, paused=new_paused), db_utils.save2db2):
+            # An idempotent request must preserve the in-flight poll's feed identity.
+            # Otherwise a redundant Resume can invalidate its successful delivery cursor.
+            if new_paused != bool(feed.get("paused", False)) and not await rss_utils.persist_rss_locked(
+                title, dict(feed, paused=new_paused), db_utils.save2db2
+            ):
                 raise web.HTTPServiceUnavailable()
         if not new_paused:
             _resume_rss_scheduler()

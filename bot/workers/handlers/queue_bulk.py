@@ -578,8 +578,11 @@ async def _execute_bulk_queue_action(
         facade.bump_queue_version()
 
         save = facade.save2db_queue_and_batches if deleted_keys else facade.save2db
-        if not await before.persist(save):
+        if not await before.persist(save, finalize_removals=False):
             return False, QUEUE_SAVE_ERROR, 0
+        # Record deletions before capturing the undo sequence; they belong to
+        # this operation, not to a later, independent removal.
+        removed = before.record_removals()
         save_queue_undo_snapshot(
             before.queue, before.meta, label_str,
             batches=before.batches, deleted_keys=deleted_keys,
@@ -587,6 +590,7 @@ async def _execute_bulk_queue_action(
         )
         if deleted_keys:
             facade._finish_removals(deleted_keys)
+        await before.discard_removed_subtitles(removed)
 
     if not deleted_keys and slot1_changed and old_next_key is not None:
         cancel_prefetch(target_qid=old_next_key, preserve_ready=True)

@@ -204,9 +204,11 @@ async def _remove_jobs_locked(keys):
     for key in keys:
         _bot.queue.pop(key, None)
         await clean_batch(key=key)
-    if not await before.persist(save2db_queue_and_batches):
+    if not await before.persist(save2db_queue_and_batches, finalize_removals=False):
         return False
+    removed = before.record_removals()
     _finish_removals(keys)
+    await before.discard_removed_subtitles(removed)
     return True
 
 

@@ -124,18 +124,30 @@ class QueueSnapshot:
         self.restore()
         return False
 
-    async def publish_removals(self):
-        """Publish irreversible removal effects once all stores have committed."""
+    def record_removals(self):
+        """Publish durable removal IDs synchronously before optional file I/O."""
         from .queue_query import record_completed_qid
-        from .web_subs import discard
 
         removed = self.queue.keys() - _bot.queue.keys()
         for key in removed:
             record_completed_qid(key)
-        for key in removed:
-            meta = self.meta.get(key)
-            if isinstance(meta, dict) and meta.get("web_subtitle"):
-                await asyncio.to_thread(discard, meta)
+        return removed
+
+    async def discard_removed_subtitles(self, removed):
+        from .web_subs import discard
+
+        metas = [meta for key in removed
+                 if isinstance((meta := self.meta.get(key)), dict) and meta.get("web_subtitle")]
+        if metas:
+            def discard_all():
+                for meta in metas:
+                    discard(meta)
+
+            await asyncio.to_thread(discard_all)
+
+    async def publish_removals(self):
+        """Publish irreversible removal effects once all stores have committed."""
+        await self.discard_removed_subtitles(self.record_removals())
 
 
 def bump_queue_version() -> int:
@@ -1211,7 +1223,13 @@ async def handle_queue_manage_callback(client, query):
         removed_key = None
         removed_idx = None
         denied = False
-        async with report_cancelled_queue_save(persistence_alert), queue_lock, batch_lock:
+        committed = False
+
+        async def report_uncommitted_removal():
+            if not committed:
+                await persistence_alert()
+
+        async with report_cancelled_queue_save(report_uncommitted_removal), queue_lock, batch_lock:
             items = list(_bot.queue.items())
             active_id = getattr(einfo, "queue_id", None)
             idx, key = resolve_qm_token(tok, items, active_id=active_id)
@@ -1227,17 +1245,20 @@ async def handle_queue_manage_callback(client, query):
                     _bot.queue.pop(key)
                     _remove_job_metadata([key])
                     await clean_batch(key=key)
-                    saved = await before.persist(save2db_queue_and_batches)
+                    saved = await before.persist(save2db_queue_and_batches, finalize_removals=False)
                     if saved:
+                        committed = True
+                        removed = before.record_removals()
                         remove_active_queue_uid(key)
+                        cancel_prefetch(target_qid=key)
                         bump_queue_version()
+                        await before.discard_removed_subtitles(removed)
             snap = list(_bot.queue.items())
         if denied:
             return await safe_callback_answer(query, "Only the owner or submitter can remove this job.", show_alert=True)
         if removed_key is not None:
             if not saved:
                 return await persistence_alert()
-            cancel_prefetch(target_qid=removed_key)
             toast = f"Removed job #{removed_idx} from queue."
         else:
             html, btns = render_queue_manager_page(page, items=snap)

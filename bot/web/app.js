@@ -1098,6 +1098,31 @@
    await Promise.race([Promise.all([loadImage(before, pair.before), loadImage(after, pair.after)]), stopped]);
    if (ac.signal.aborted) return;
    stage.style.aspectRatio = `${before.naturalWidth} / ${before.naturalHeight}`;
+   const originalRatio = before.naturalWidth / before.naturalHeight;
+   const encodedRatio = after.naturalWidth / after.naturalHeight;
+   const geometryDiffers = Math.abs(originalRatio - encodedRatio) / Math.max(originalRatio, encodedRatio) > 0.015;
+   // These are the decoded preview dimensions, not the full video streams.
+   const info = el("div", "compare-info");
+   for (const [label, img] of [["Original preview", before], ["Encoded preview", after]]) {
+    const item = el("div", "compare-info-card");
+    item.append(el("span", "kpi-meta", label), el("strong", "num", `${img.naturalWidth} × ${img.naturalHeight}`));
+    info.append(item);
+   }
+   const header = el("div", "compare-toolbar");
+   const context = el("span", "pill info", saved ? "Saved comparison" : "Current comparison");
+   const expand = el("button", "btn sm ghost", "Expand view");
+   expand.type = "button";
+   expand.setAttribute("aria-pressed", "false");
+   let expanded = false;
+   expand.addEventListener("click", () => {
+    expanded = !expanded;
+    dialog.classList.toggle("compare-expanded", expanded);
+    expand.setAttribute("aria-pressed", String(expanded));
+    expand.textContent = expanded ? "Normal view" : "Expand view";
+   }, { signal: ac.signal });
+   header.append(context, expand);
+   const geometryNote = el("p", "compare-geometry-note", "Preview aspect ratios differ. Use Side by side or Stacked to inspect each frame without relying on alignment.");
+   geometryNote.hidden = !geometryDiffers;
 
    const divider = el("div", "split-divider");
    divider.setAttribute("aria-hidden", "true");
@@ -1114,6 +1139,16 @@
    const range = el("input", "split-range");
    range.type = "range"; range.min = "0"; range.max = "100"; range.step = "0.5"; range.value = "50";
    range.setAttribute("aria-label", "Before vs. After split position");
+   const splitTools = el("div", "split-tools");
+   const splitReadout = el("div", "split-readout num");
+   const shortcuts = el("div", "split-shortcuts");
+   for (const [value, label] of [[100, "Original"], [50, "50 / 50"], [0, "Encoded"]]) {
+    const b = el("button", "btn sm ghost", label);
+    b.type = "button";
+    b.addEventListener("click", () => setSplit(value), { signal: ac.signal });
+    shortcuts.append(b);
+   }
+   splitTools.append(splitReadout, range, shortcuts);
 
    const flipBtn = el("button", "btn sm split-flip-btn", "Showing Encoded · Tap or hold for Original");
    flipBtn.type = "button";
@@ -1136,7 +1171,8 @@
 
    const hint = el("div", "card-label split-hint", "Drag the image or slider · Original left · Encoded right");
 
-   let mode = "slider";
+   const defaultMode = geometryDiffers ? "side" : "slider";
+   let mode = defaultMode;
    let splitPct = 50;
    let flipSide = "encoded";
    let dragging = false;
@@ -1152,6 +1188,9 @@
     }
     divider.style.left = `${splitPct.toFixed(2)}%`;
     range.value = String(splitPct);
+    const describe = `${Math.round(splitPct)}% Original · ${100 - Math.round(splitPct)}% Encoded`;
+    splitReadout.textContent = describe;
+    range.setAttribute("aria-valuetext", describe);
    };
    const applyFlip = (side) => {
     flipSide = side === "original" ? "original" : "encoded";
@@ -1172,9 +1211,12 @@
     flipPointer = null;
     stage.classList.remove("is-dragging");
     stage.classList.toggle("is-flip", mode === "flip");
-    stage.hidden = mode === "stacked";
-    stacked.hidden = mode !== "stacked";
+    const showBoth = mode === "stacked" || mode === "side";
+    stage.hidden = showBoth;
+    stacked.hidden = !showBoth;
+    stacked.classList.toggle("is-side-by-side", mode === "side");
     divider.hidden = mode !== "slider";
+    splitTools.hidden = mode !== "slider";
     range.hidden = mode !== "slider";
     flipBtn.hidden = mode !== "flip";
     if (mode === "slider") {
@@ -1186,11 +1228,11 @@
      applyFlip(flipSide);
      hint.textContent = "Tap to toggle or press and hold to peek";
     } else {
-     hint.textContent = "Original above · Encoded below";
+     hint.textContent = mode === "side" ? "Original left · Encoded right · Each frame keeps its own aspect ratio" : "Original above · Encoded below";
     }
    };
 
-   for (const [id, lbl] of [["slider", "Slider"], ["flip", "Flip"], ["stacked", "Stacked"]]) {
+   for (const [id, lbl] of [["slider", "Slider"], ["flip", "Flip"], ["side", "Side by side"], ["stacked", "Stacked"]]) {
     const mb = el("button", "split-mode-btn", lbl);
     mb.type = "button";
     mb.dataset.mode = id;
@@ -1267,8 +1309,8 @@
    }, { signal: ac.signal });
 
    range.addEventListener("input", () => setSplit(Number(range.value)), { signal: ac.signal });
-   setMode("slider");
-   status.replaceWith(modes, stage, range, flipBtn, stacked, hint);
+   setMode(defaultMode);
+   status.replaceWith(header, info, geometryNote, modes, stage, splitTools, flipBtn, stacked, hint);
   } catch (e) {
    if (closed || (!timedOut && (ac.signal.aborted || e?.name === "AbortError"))) return;
    // Free a sibling image load if the other image failed.

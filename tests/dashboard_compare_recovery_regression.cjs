@@ -16,7 +16,7 @@ function build(response) {
    setAttribute(k,v){this.attrs[k]=v;}, append(...children){this.children.push(...children);},
    replaceWith(...children){this.replacement=children;}, close(){this.events.close?.();},
   };
-  if(tag==="img") Object.defineProperty(n,"src",{get(){return this.url;},set(v){this.url=v;if(v==="bad"){this.naturalWidth=0;this.naturalHeight=0;}if(v==="pending"){this.complete=false;this.naturalWidth=0;this.naturalHeight=0;} }});
+  if(tag==="img") Object.defineProperty(n,"src",{get(){return this.url;},set(v){this.url=v;if(v==="bad"){this.naturalWidth=0;this.naturalHeight=0;}if(v==="pending"){this.complete=false;this.naturalWidth=0;this.naturalHeight=0;}if(v==="tall"){this.naturalWidth=360;this.naturalHeight=800;} }});
   nodes.push(n);return n;
  }
  let requestCount=0, signal, timerId=0;
@@ -97,6 +97,21 @@ function build(response) {
  const good=build({ok:true,status:200,data:{before:"good",after:"good"}});
  await good.env.compareFrames(false);
  assert.ok(good.status().replacement?.some(n=>n.cls==="split-view"));
+ const matchingMode=good.nodes.find(n=>n.dataset.mode==="slider");
+ assert.equal(matchingMode.attrs["aria-pressed"],"true");
+ assert.ok(good.nodes.some(n=>n.textContent==="640 × 360"),"decoded preview dimensions are visible");
+ assert.ok(good.nodes.some(n=>n.dataset.mode==="side"),"side-by-side mode is available without another request");
+ const shortcuts=good.nodes.find(n=>n.cls==="split-shortcuts"), slider=good.nodes.find(n=>n.cls==="split-range");
+ shortcuts.children[0].events.click();
+ assert.equal(slider.value,"100");assert.equal(slider.attrs["aria-valuetext"],"100% Original · 0% Encoded");
+ shortcuts.children[1].events.click();assert.equal(slider.value,"50");
+ shortcuts.children[2].events.click();assert.equal(slider.value,"0");
+ assert.equal(good.requests(),1,"comparison controls must reuse the decoded frames");
+ const mismatch=build({ok:true,status:200,data:{before:"tall",after:"good"}});
+ await mismatch.env.compareFrames(false);
+ assert.equal(mismatch.nodes.find(n=>n.dataset.mode==="side").attrs["aria-pressed"],"true");
+ assert.equal(mismatch.nodes.find(n=>n.cls==="compare-geometry-note").hidden,false);
+ assert.equal(mismatch.nodes.find(n=>n.cls==="split-view").hidden,true);
  assert.ok(!good.button("Try again"));
  assert.equal(good.timers.size,0,"successful comparison clears deadline");
 })().catch(e=>{console.error(e);process.exitCode=1;});

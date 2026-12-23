@@ -563,7 +563,9 @@ async def visual(src, out, d, info, client, requester, conf, s):
             canvas.close()
             return out_p
 
-        result = await asyncio.to_thread(_save_canvas)
+        # Pillow writes inside the owned temporary directory; cancellation
+        # must wait for the writer before temporary_directory tears it down.
+        result = await file_io(_save_canvas)
         a, b = profiles
         category = info.get("category") or "general"
         preset = info.get("preset") or "current"

@@ -12,6 +12,16 @@ from pathlib import Path
 from typing import Any
 
 from bot import LOGS
+from bot.utils.media_timing import (
+    _parse_pos_float as _parse_pos_float,
+    _parse_duration_any as _parse_duration_any,
+    _tagged_duration as _tagged_duration,
+    container_format_duration as container_format_duration,
+    stream_timeline_extent as stream_timeline_extent,
+    visual_track_duration as visual_track_duration,
+    visual_track_start_offset as visual_track_start_offset,
+    visual_track_seek_window as visual_track_seek_window,
+)
 
 _CACHE_MAX = 64
 _MediaCacheKey = tuple[str, int, int, int, int, int, int]
@@ -27,16 +37,6 @@ class _ProbeSlot:
 _PROFILE_PROBE_SLOTS: dict[tuple[asyncio.AbstractEventLoop, _MediaCacheKey], _ProbeSlot] = {}
 
 
-def _parse_pos_float(val: Any) -> float:
-    if val is None:
-        return 0.0
-    try:
-        parsed = float(val)
-    except (TypeError, ValueError, OverflowError):
-        return 0.0
-    return parsed if (math.isfinite(parsed) and parsed > 0.0) else 0.0
-
-
 def source_trim_offset(decisions: Any) -> float:
     """Resolve a valid source seek offset from optional legacy trim metadata."""
     if not hasattr(decisions, "get"):
@@ -46,108 +46,6 @@ def source_trim_offset(decisions: Any) -> float:
         trim = decisions.get("trim")
         value = trim[0] if isinstance(trim, (list, tuple)) and trim else 0
     return 0.0 if isinstance(value, bool) else _parse_pos_float(value)
-
-
-def _parse_duration_any(val: Any) -> float:
-    direct = _parse_pos_float(val)
-    if direct > 0.0:
-        return direct
-    if not isinstance(val, str):
-        return 0.0
-    parts = val.strip().split(":")
-    if len(parts) == 3:
-        try:
-            total = float(parts[0]) * 3600.0 + float(parts[1]) * 60.0 + float(parts[2])
-            return total if (math.isfinite(total) and total > 0.0) else 0.0
-        except (ValueError, TypeError):
-            return 0.0
-    return 0.0
-
-
-def _tagged_duration(tags: Any) -> float:
-    if not isinstance(tags, dict):
-        return 0.0
-    fallback = 0.0
-    for key, value in tags.items():
-        name = str(key).upper()
-        if name == "DURATION":
-            duration = _parse_duration_any(value)
-            if duration:
-                return duration
-        elif not fallback and name.startswith("DURATION"):
-            fallback = _parse_duration_any(value)
-    return fallback
-
-
-def container_format_duration(fmt: dict[str, Any]) -> float:
-    """Duration actually present in the container metadata, not a track fallback."""
-    return _parse_duration_any(fmt.get("duration")) or _tagged_duration(fmt.get("tags"))
-
-
-def stream_timeline_extent(stream: dict[str, Any], fmt: dict[str, Any]) -> float:
-    """Best known stream end relative to the container's start, when explicit."""
-    duration = _parse_duration_any(stream.get("duration"))
-    if not duration:
-        # Matroska-style tags may already describe the stream's end timestamp.
-        # Do not add a start offset to them without an explicit duration.
-        return _tagged_duration(stream.get("tags"))
-    try:
-        offset = float(stream.get("start_time")) - float(fmt.get("start_time"))
-    except (TypeError, ValueError, OverflowError):
-        return duration
-    end = duration + offset
-    return end if math.isfinite(offset) and offset > 0 and math.isfinite(end) else duration
-
-
-def visual_track_duration(meta: dict[str, Any]) -> float:
-    """Prefer the primary video stream length to a longer audio-only tail."""
-    container = _parse_duration_any(meta.get("duration"))
-    for stream in meta.get("video_streams") or []:
-        if not isinstance(stream, dict) or (stream.get("disposition") or {}).get("attached_pic"):
-            continue
-        duration = _parse_duration_any(stream.get("duration")) or _tagged_duration(stream.get("tags"))
-        if duration:
-            return min(duration, container) if container else duration
-        break
-    return container
-
-
-def visual_track_start_offset(meta: dict[str, Any]) -> float:
-    """FFmpeg input-seek offset of a primary video with explicit start and duration."""
-    fmt = meta.get("format")
-    if not isinstance(fmt, dict):
-        return 0.0
-    for track in meta.get("video_streams") or ():
-        if not isinstance(track, dict) or (track.get("disposition") or {}).get("attached_pic"):
-            continue
-        # A duration tag alone may contain a track ending timestamp rather than a length.
-        if not _parse_pos_float(track.get("duration")):
-            break
-        try:
-            delta = float(track.get("start_time")) - float(fmt.get("start_time"))
-        except (TypeError, ValueError, OverflowError):
-            break
-        return delta if math.isfinite(delta) and delta > 0 else 0.0
-    return 0.0
-
-
-def visual_track_seek_window(meta: dict[str, Any]) -> tuple[float, float]:
-    """Return input seek start and picture length without subtracting delay twice."""
-    start = visual_track_start_offset(meta)
-    length = visual_track_duration(meta)
-    fmt = meta.get("format")
-    if isinstance(meta.get("raw"), dict) and isinstance(fmt, dict):
-        # parse_ffprobe_payload may derive its top-level duration from track
-        # lengths when the container has no duration. These are lengths, not
-        # absolute end timestamps, so subtracting a delayed video's start
-        # from that fallback would incorrectly remove valid picture time.
-        container = container_format_duration(fmt)
-    else:
-        # Older/manual callers can provide only an explicit total duration.
-        container = _parse_duration_any(meta.get("duration"))
-    if container:
-        length = min(length, max(0.0, container - start))
-    return start, length
 
 
 def _cache_key(path: str, probe_tag: int = 0) -> _MediaCacheKey | None:

@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from bot.utils import nsfw_visual
+from bot.utils.media_profile import parse_ffprobe_payload
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "benchmark_nsfw.py"
 SPEC = importlib.util.spec_from_file_location("enc_nsfw_benchmark", SCRIPT)
@@ -53,6 +54,8 @@ def test_manifest_rejects_invalid_timestamp_and_missing_files_without_paths(tmp_
     entry = {"path": video.name, "label": "sfw", "timestamps": [0.5, 1.5]}
     manifest.write_text(json.dumps([entry]))
     assert bench.load_manifest(manifest, "balanced") == [(video, "sfw", [0.5, 1.5])]
+    manifest.write_text(json.dumps([{"path": video.name, "label": "sfw"}]))
+    assert bench.load_manifest(manifest, "balanced") == [(video, "sfw", None)]
     for changes in ({"timestamps": [1.5, 0.5]}, {"timestamps": [0.5, 0.5]},
                     {"timestamps": [True]}, {"timestamps": list(range(9))},
                     {"path": "missing-private-name.mp4"}, {"label": "other"}):
@@ -71,7 +74,10 @@ def test_cli_real_safe_synthetic_video_uses_pinned_model_without_reporting_path(
                     "color=blue:s=128x128:d=1", "-threads", "1", "-c:v", "libx264", str(source)],
                    check=True, timeout=15)
     manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps([{"path": source.name, "label": "sfw", "timestamps": [0.15, 0.5, 0.8]}]))
+    manifest.write_text(json.dumps([
+        {"path": source.name, "label": "sfw", "timestamps": [0.15, 0.5, 0.8]},
+        {"path": source.name, "label": "sfw"},
+    ]))
     result = subprocess.run([os.sys.executable, str(SCRIPT), "--manifest", str(manifest),
                              "--mode", "balanced", "--model", model, "--cap", "512"],
                             capture_output=True, text=True, check=True, timeout=30)
@@ -80,7 +86,15 @@ def test_cli_real_safe_synthetic_video_uses_pinned_model_without_reporting_path(
     assert data["results"][0]["sampled"] == 3
     assert len(data["results"][0]["nsfw_scores"]) == 3
     assert data["results"][0]["status"] == "no_flag"
-    assert data["summary"]["tn"] == 1
+    automatic = data["results"][1]
+    assert automatic["plan"] == "automatic" and automatic["planned"] == 4
+    # The real bounded decoder may miss a frame under CPU contention. The
+    # plan is deterministic; incomplete negative evidence must remain unavailable.
+    assert 1 <= automatic["sampled"] <= 4
+    complete = automatic["sampled"] == 4
+    assert automatic["status"] == ("no_flag" if complete else "unavailable")
+    assert data["summary"]["tn"] == (2 if complete else 1)
+    assert data["summary"]["unavailable_negative"] == (0 if complete else 1)
     assert data["summary"]["positive_recall_all_labelled"] is None
 
 
@@ -103,3 +117,49 @@ def test_benchmark_and_runtime_share_policy_source_and_boundary_rules():
             assert bench.verdict(scores, planned) == nsfw_visual.visual_scan_policy.verdict(scores, planned)
     assert bench.SCAN_POLICY.sample_plan(0, 60, 1920, 1080, "balanced") == nsfw_visual._plan(
         {"duration": 60, "width": 1920, "height": 1080}, "balanced")
+
+
+@pytest.mark.parametrize("fmt,streams,expected_cap", [
+    ({"start_time": "1", "duration": "30"}, [
+        {"codec_type": "audio", "duration": "30"},
+        {"codec_type": "video", "width": 1080, "height": 1920, "start_time": "4", "duration": "10"},
+    ], 384),
+    ({}, [
+        {"codec_type": "video", "width": 400, "height": 400, "disposition": {"attached_pic": 1}},
+        {"codec_type": "video", "width": 3840, "height": 2160, "tags": {"DURATION": "00:00:09.000"}},
+        {"codec_type": "audio", "duration": "15"},
+    ], 768),
+    ({"duration": "10"}, [
+        {"codec_type": "video", "width": 640, "height": 360, "duration": "0.2"},
+    ], 384),
+])
+def test_automatic_plan_matches_runtime_on_primary_video(monkeypatch, tmp_path, fmt, streams, expected_cap):
+    payload = {"format": fmt, "streams": streams}
+    fake = Mock(return_value=Mock(returncode=0, stdout=json.dumps(payload).encode()))
+    monkeypatch.setattr(bench.subprocess, "run", fake)
+    actual = bench.automatic_plan(tmp_path / "private.mp4", "thorough")
+    expected = nsfw_visual._plan(parse_ffprobe_payload(payload, "synthetic"), "thorough")
+    assert actual == expected
+    assert actual[1] == expected_cap
+    assert "-protocol_whitelist" in fake.call_args.args[0]
+
+
+def test_automatic_plan_never_runs_worker_below_required_cap(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "local-only.mp4"
+    source.touch()
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps([{"path": source.name, "label": "nsfw"}]))
+    monkeypatch.setattr(bench, "load_worker", lambda: type("Worker", (), {
+        "MODELS": {"thorough": ("model", "url", 1, "sha", "MODEL")},
+        "_valid_model": staticmethod(lambda *args: True),
+        "_SITE_ROOTS_ENV": "ROOTS",
+    })())
+    monkeypatch.setattr(bench, "automatic_plan", lambda *args: ([0.5, 1.5], 768))
+    run = Mock()
+    monkeypatch.setattr(bench, "run_worker", run)
+    bench.main(["--manifest", str(manifest), "--model", str(tmp_path / "model"), "--cap", "384"])
+    data = json.loads(capsys.readouterr().out)
+    assert data["results"][0]["reason"] == "cap_below_plan"
+    assert data["summary"]["unavailable_positive"] == 1
+    assert data["summary"]["positive_recall_all_labelled"] == 0
+    run.assert_not_called()

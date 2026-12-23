@@ -17,8 +17,18 @@ def sample_plan(start, duration, width, height, mode, *, frame_count=None):
     count = min(count, max(1, math.ceil(duration * 4)))
     # A single-frame clip may have no picture after its first presentation
     # timestamp. Seeking to the midpoint then produces an empty decode.
-    if count == 1 or (type(frame_count) is int and frame_count == 1) or frame_count == "1":
+    if isinstance(frame_count, str) and len(frame_count) <= 9 and frame_count.isascii() and frame_count.isdecimal():
+        frame_count = int(frame_count)
+    if count == 1 or (type(frame_count) is int and frame_count == 1):
         return [start], cap
+    if type(frame_count) is int and 1 < frame_count <= 2 * count:
+        # When there are only a few pictures, estimate their presentation
+        # positions instead of seeking into the duration after the last one.
+        # This is exact for regular timing and still bounded for VFR. Never
+        # plan more samples than known pictures or extend the decode budget.
+        count = min(count, frame_count)
+        return [start + duration * ((2 * i + 1) * frame_count // (2 * count)) / frame_count
+                for i in range(count)], cap
     return [start + duration * (i + 0.5) / count for i in range(count)], cap
 
 

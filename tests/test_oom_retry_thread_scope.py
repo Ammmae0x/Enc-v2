@@ -54,3 +54,26 @@ def test_oom_retry_caps_specific_decoder_threads_and_output(flag):
     output = capped[capped.index("-i") + 2:]
     assert output[output.index("-threads") + 1] == "2"
     assert build_low_memory_command(capped)[1] is False
+
+
+@pytest.mark.parametrize("as_string", [False, True])
+def test_oom_retry_adds_missing_video_decoder_cap_even_with_output_already_bounded(as_string):
+    argv = ["ffmpeg", "-i", "input clip.mkv", "-c:v", "libx265", "-threads", "2",
+            "-filter_threads", "1", "-filter_complex_threads", "1",
+            "-x265-params", "pools=1:frame-threads=1:rc-lookahead=10", "output.mkv"]
+    original = shlex.join(argv) if as_string else argv
+    tuned, changed, _ = build_low_memory_command(original)
+    assert changed
+    tokens = shlex.split(tuned) if as_string else tuned
+    before = tokens[:tokens.index("-i")]
+    assert before == ["ffmpeg", "-threads:v", "2"]
+    assert build_low_memory_command(tuned)[1] is False
+
+
+def test_oom_retry_decoder_default_preserves_smaller_specific_input_value():
+    argv = ["ffmpeg", "-threads:v:0", "1", "-i", "in.mkv", "-c:v", "libx264", "out.mkv"]
+    tuned, changed, _ = build_low_memory_command(argv)
+    assert changed
+    before = tuned[:tuned.index("-i")]
+    assert before == ["ffmpeg", "-threads:v", "2", "-threads:v:0", "1"]
+    assert build_low_memory_command(tuned)[1] is False

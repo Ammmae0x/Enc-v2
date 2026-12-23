@@ -48,7 +48,7 @@ def test_low_memory_command_idempotency_and_shell_ops():
 
     # Already low-mem -> changed=False
     already_list = [
-        "ffmpeg", "-i", "in.mkv", "-c:v", "libx265",
+        "ffmpeg", "-threads:v", "2", "-i", "in.mkv", "-c:v", "libx265",
         "-threads", "2", "-filter_threads", "1", "-filter_complex_threads", "1",
         "-x265-params", "aq-mode=3:pools=1:frame-threads=1:rc-lookahead=10",
         "out.mkv",

@@ -348,12 +348,15 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     tokens = _cmd_tokens(cmd)
     if not tokens:
         return cmd, False, ""
-    if _find_ffmpeg_token_index(tokens) is None:
+    ff_idx = _find_ffmpeg_token_index(tokens)
+    if ff_idx is None:
         return cmd, False, ""
 
     rewritten: list[str] = []
     i = 0
+    first_in_idx = next((j for j, tok in enumerate(tokens[:-1]) if tok.lower() == "-i"), None)
     last_in_end = max((j + 2 for j, tok in enumerate(tokens[:-1]) if tok.lower() == "-i"), default=0)
+    seen_first_input_video_threads = False
     seen_output_threads = False
     first_specific_output_pos = None
     seen_filter_options: set[str] = set()
@@ -375,6 +378,8 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
             i += 1
             continue
         if (low == "-threads" or low.startswith("-threads:")) and nxt is not None:
+            if first_in_idx is not None and i < first_in_idx and low in ("-threads", "-threads:v"):
+                seen_first_input_video_threads = True
             if i >= last_in_end:
                 if low == "-threads":
                     seen_output_threads = True
@@ -468,6 +473,12 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
 
     if not seen_output_threads and first_specific_output_pos is not None:
         rewritten[first_specific_output_pos:first_specific_output_pos] = ["-threads", "2"]
+
+    # OOM retry needs an input decoder budget as well as the output budget,
+    # even when automatic cgroup tuning was off. Insert before specific
+    # input flags so a smaller user's explicit setting still takes priority.
+    if first_in_idx is not None and not seen_first_input_video_threads and target_vcodec != "copy":
+        rewritten[ff_idx + 1:ff_idx + 1] = ["-threads:v", "2"]
 
     if rewritten == tokens:
         return cmd, False, ""

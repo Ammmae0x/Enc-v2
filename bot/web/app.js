@@ -1192,6 +1192,10 @@
    if (!res.ok) throw new Error(`HTTP ${res.status}`);
    const secHdr = res.headers.get("X-Frame-Seconds");
    const parsedSec = secHdr != null && secHdr !== "" && Number.isFinite(Number(secHdr)) ? Number(secHdr) : null;
+   const isStale = res.headers.get("X-Frame-Stale") === "1";
+   const ageHdr = res.headers.get("X-Frame-Age-Seconds");
+   const ageSec = isStale && ageHdr != null && ageHdr !== "" && Number.isFinite(Number(ageHdr)) && Number(ageHdr) >= 0
+    ? Number(ageHdr) : null;
    const blob = await Promise.race([res.blob(), stopped]);
    if (ctrl.signal.aborted || LIVE.gen !== myGen || S.view !== "live" || !LIVE.mounted || LIVE.jobId !== myJobId) return;
    nextUrl = URL.createObjectURL(blob);
@@ -1230,9 +1234,10 @@
    LIVE.hasFrame = true;
    if (prevUrl) URL.revokeObjectURL(prevUrl);
    LIVE.lastFrameSec = parsedSec;
-   LIVE.lastUpdatedAt = new Date();
-   LIVE.errorState = null;
-   setLiveBadge(LIVE.paused ? "Paused" : "Live", LIVE.paused ? "warn" : "ok");
+   LIVE.lastUpdatedAt = isStale ? (ageSec == null ? null : new Date(Date.now() - ageSec * 1000)) : new Date();
+   LIVE.errorState = isStale ? "retrying" : null;
+   if (isStale) setLiveBadge(!LIVE.paused && S.liveIntervalMs > 0 ? "Last frame · retrying…" : "Last frame · refresh", "warn");
+   else setLiveBadge(LIVE.paused ? "Paused" : "Live", LIVE.paused ? "warn" : "ok");
    updateLiveFrameMeta();
   } catch (err) {
    if (nextUrl) { URL.revokeObjectURL(nextUrl); nextUrl = null; }

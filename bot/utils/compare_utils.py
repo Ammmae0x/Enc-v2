@@ -402,12 +402,14 @@ async def _extract_single_frame_png(
         argv.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
     from .os_utils import _helper_ffmpeg_threads, _wrap_helper_ffmpeg_priority
 
+    threads = str(_helper_ffmpeg_threads())
     argv.extend([
+        "-threads", threads, "-filter_threads", threads,
         "-ss", f"{max(0.0, float(ts_sec)):.3f}",
         "-i", str(video_path),
         "-map", "0:V:0",
         "-frames:v", "1",
-        "-threads", str(_helper_ffmpeg_threads()),
+        "-threads", threads,
         "-an", "-sn", "-dn",
     ])
     if vf:

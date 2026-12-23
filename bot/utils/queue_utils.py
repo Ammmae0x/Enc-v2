@@ -143,7 +143,13 @@ class QueueSnapshot:
                 for meta in metas:
                     discard(meta)
 
-            await asyncio.to_thread(discard_all)
+            try:
+                await asyncio.to_thread(discard_all)
+            except Exception:
+                # Subtitle cleanup is best effort after durable retirement.
+                # A failed executor must not make a committed deletion look
+                # like a failed save or cause the encoder to retry it.
+                LOGS.warning("Could not finish optional subtitle cleanup", exc_info=True)
 
     async def publish_removals(self):
         """Publish irreversible removal effects once all stores have committed."""

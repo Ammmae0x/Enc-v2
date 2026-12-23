@@ -826,14 +826,18 @@ class UploadPipelineManager:
                 before = QueueSnapshot(deleting=True)
                 _tc.skip(ctx.queue_id, force=True, touch_ejob=False, defer_completion=True)
                 _tc.mark_file_as_done(ctx.select, ctx.queue_id, force=True)
-                if not await before.persist(_tc.save2db_queue_and_batches):
+                if not await before.persist(_tc.save2db_queue_and_batches, finalize_removals=False):
                     LOGS.critical(
                         "[pipeline] Queue retirement incomplete for %s. Retaining checkpoint and artifacts.",
                         ctx.queue_id,
                     )
                     return False
+                removed = before.record_removals()
                 _tc._finish_skip(ctx.queue_id)
-            retirement_pending = False
+                # The queue is durably retired; optional subtitle cleanup
+                # must not make cancellation retain a committed job's files.
+                retirement_pending = False
+                await before.discard_removed_subtitles(removed)
             return True
 
         try:

@@ -81,14 +81,16 @@ async def _finish_cancel(job, requeue):
             )
         else:
             tc.skip(qid, touch_ejob=False, defer_completion=True)
-        if not await before.persist(tc.save2db_queue_and_batches):
+        if not await before.persist(tc.save2db_queue_and_batches, finalize_removals=False):
             job.keep_job_map = True
             return False
+        removed = before.record_removals()
         if requeue:
             job.keep_job_map = True
             bump_queue_version()
         else:
             tc._finish_skip(qid, (before.meta.get(qid) or {}).get("file_unique_id"))
+        await before.discard_removed_subtitles(removed)
         return True
 
 

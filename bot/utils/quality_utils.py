@@ -14,6 +14,7 @@ from bot.utils.compare_utils import parse_psnr_stderr, parse_ssim_stderr
 from bot.utils.media_profile import (
     invalidate_media_profile,
     probe_media_profile,
+    source_trim_offset,
     visual_track_duration,
     visual_track_seek_window,
     visual_track_start_offset,
@@ -185,7 +186,7 @@ async def metrics(
 async def measure_and_retry(src, out, d, info, s, cmd, execute):
     from bot.utils.target_size import _extract_numeric_crf, replace_crf_in_command
 
-    offset = info.get("source_offset", info.get("trim", (0, 0))[0])
+    offset = source_trim_offset(info)
     info.update(
         await metrics(
             src,
@@ -281,7 +282,7 @@ async def min_ssim_guard(
     if remuxed or cancelled or not s.get("quality_guard_enabled"):
         return {"triggered": False, "retried": False, "reason": "disabled"}
 
-    offset = info.get("source_offset", info.get("trim", (0, 0))[0])
+    offset = source_trim_offset(info)
     threshold = float(s.get("min_ssim_threshold", 0.93))
     if info.get("ssim") is None:
         info.update(
@@ -509,7 +510,7 @@ async def visual(src, out, d, info, client, requester, conf, s):
         preview_row = (count - 1) // 2
         midpoint = []
         profiles = await asyncio.gather(probe_media_profile(src), probe_media_profile(out))
-        source_offset = info.get("source_offset", info.get("trim", (0, 0))[0])
+        source_offset = source_trim_offset(info)
         source_start, output_start, visible_duration = _comparison_window(*profiles, d, source_offset)
         canvas = Image.new(
             "RGB", ((width + 6) * 2, 68 + (height + 12) * count), "#10151b"

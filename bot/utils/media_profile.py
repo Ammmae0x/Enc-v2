@@ -37,6 +37,17 @@ def _parse_pos_float(val: Any) -> float:
     return parsed if (math.isfinite(parsed) and parsed > 0.0) else 0.0
 
 
+def source_trim_offset(decisions: Any) -> float:
+    """Resolve a valid source seek offset from optional legacy trim metadata."""
+    if not hasattr(decisions, "get"):
+        return 0.0
+    value = decisions.get("source_offset")
+    if value is None:
+        trim = decisions.get("trim")
+        value = trim[0] if isinstance(trim, (list, tuple)) and trim else 0
+    return 0.0 if isinstance(value, bool) else _parse_pos_float(value)
+
+
 def _parse_duration_any(val: Any) -> float:
     direct = _parse_pos_float(val)
     if direct > 0.0:

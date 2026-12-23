@@ -46,8 +46,14 @@ jobs:
           node --check bot/web/app.js
           node --check bot/web/login.js
 
-  test:
+  test-shard:
+    name: Test shard ${{ matrix.shard }}/20
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     steps:
       - uses: actions/checkout@v4
 
@@ -69,6 +75,7 @@ jobs:
           pip install -r requirements.txt pytest pytest-asyncio
 
       - name: Run dashboard & Stage 1-4 + Video Intel checks (strict ResourceWarning)
+        if: matrix.shard == 1
         run: |
           pytest -q -W error::ResourceWarning \
             tests/test_dashboard.py \
@@ -80,5 +87,18 @@ jobs:
             tests/test_chapters_and_anilist_cover.py \
             tests/test_ladder_and_probe.py
 
-      - name: Run unit test suite
-        run: pytest -q
+      - name: Run unit test shard
+        run: python scripts/ci_shard.py --index ${{ matrix.shard }} --count 20 -- -q
+
+  # Keep the existing stable "test" check: no shard failure or cancellation
+  # can be mistaken for a successful test suite.
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    needs: test-shard
+    if: always()
+    steps:
+      - name: Require success from every test shard
+        env:
+          SHARD_RESULT: ${{ needs.test-shard.result }}
+        run: test "$SHARD_RESULT" = success

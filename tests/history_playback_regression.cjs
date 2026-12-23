@@ -33,12 +33,33 @@ const button = label=>walk(dialog).find(n=>n.tag==="button"&&n.textContent===lab
 const download = walk(dialog).find(n=>n.tag==="a"&&n.href?.includes("download=1"));
 assert.equal(video.src,"/api/media/stream/test-key");
 assert.equal(video.playsInline,true);
+const playback = walk(dialog).find(n=>n.cls==="playback-status");
+const statusLabel = () => playback.children[0].textContent;
+assert.equal(statusLabel(),"Loading","slow metadata has a visible honest loading state");
+video.readyState=1; video.paused=true; video.onloadedmetadata();
+assert.equal(statusLabel(),"Ready","paused metadata-only preload is ready for user action, not falsely buffering");
+video.seeking=true; video.onseeking();
+assert.equal(statusLabel(),"Seeking");
+video.seeking=false; video.readyState=1; video.onwaiting();
+assert.equal(statusLabel(),"Buffering");
+video.onstalled();
+assert.equal(statusLabel(),"Waiting for data");
+video.readyState=3;video.paused=false;video.oncanplay();
+assert.equal(statusLabel(),"Ready","canplay alone does not confirm playback started");
+video.onplaying();
+assert.equal(statusLabel(),"Playing");
+video.onstalled();
+assert.equal(statusLabel(),"Playing","a stalled download must not label buffered playback as stalled");
+assert.equal(checks.length,0,"native buffering and seeking use no diagnostic requests");
 assert.ok(download,"exact encoded download stays available");
 const toolbar = walk(dialog).find(n=>n.cls==="toolbar");
 assert.ok(walk(toolbar).some(n=>n.textContent==="Retry encoded"),"a stalled player with no error still needs a visible retry");
 assert.ok(walk(toolbar).some(n=>n.textContent==="Try compatible copy"),"alternate playback must be reachable before an error");
 video.error={code:4};video.onerror();
 assert.equal(notice.hidden,false);
+assert.equal(playback.hidden,true,"an actual error supersedes the playback status");
+video.onwaiting();
+assert.equal(playback.hidden,true,"stale waiting events cannot replace a diagnosed error");
 assert.ok(button("Try compatible copy"),"unsupported source should offer an alternate playback route");
 assert.equal(checks.length,1,"an actual failed playback checks media availability once");
 assert.equal(checks[0].options.method,"HEAD");
@@ -48,6 +69,8 @@ assert.equal(checks.length,1,"repeated error while pending must not start anothe
 button("Try compatible copy").click();
 assert.equal(video.src,"/api/media/stream/test-key?compatible=1");
 assert.equal(notice.hidden,true);
+assert.equal(playback.hidden,false);
+assert.equal(statusLabel(),"Loading");
 assert.equal(checks[0].options.signal.aborted,true);
 video.error={code:4};video.onerror();
 assert.equal(notice.hidden,false);
@@ -306,4 +329,15 @@ env.watch(row);
 assert.equal(variantButton("Original (before encode)").disabled,true,"legacy output-only entries do not advertise a playable input");
 dialog.events.close();
 
+// A busy diagnostic HEAD does not establish why the original media GET failed.
+for (const status of [429,503]) {
+ env.watch(row);
+ const busyVideo=walk(dialog).find(n=>n.tag==="video");
+ busyVideo.error={code:2};busyVideo.onerror();
+ checks.at(-1).resolve({status,ok:false});
+ await new Promise(resolve=>setImmediate(resolve));
+ const busyNotice=walk(dialog).find(n=>n.cls==="playback-error");
+ assert.match(walk(busyNotice).find(n=>n.tag==="p").textContent,/availability check is temporarily busy/);
+ dialog.events.close();
+}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -6,7 +6,8 @@ from collections import defaultdict
 from statistics import fmean
 
 from bot.config import _bot
-from bot.utils.history_utils import res_bucket_for_height
+from bot.utils.history_utils import parse_history_timestamp, res_bucket_for_height
+from bot.utils.time_utils import get_display_tz
 
 CATEGORIES = ("anime", "movie", "series", "general")
 
@@ -151,15 +152,20 @@ def analytics(records=None, *, now=None):
         {"timestamp": now - day * 86400, "jobs": 0, "saved_bytes": 0, "measured_size_jobs": 0}
         for day in range(30, 0, -1)
     ]
+    timezone = get_display_tz()
     for r in rows:
-        age = now - number(r.get("timestamp"), -1e20)
-        if (
-            0 <= age < 30 * 86400
-            and r.get("status", "completed") in ("completed", "success")
-            and r.get("success") is not False
-            and not r.get("quarantined")
-        ):
-            day = daily[-1 - int(age // 86400)]
+        if (r.get("status", "completed") not in ("completed", "success")
+                or r.get("success") is False or r.get("quarantined")):
+            continue
+        timestamp = parse_history_timestamp(r.get("timestamp"), tz=timezone)
+        if timestamp is None:
+            continue
+        age = now - timestamp
+        if 0 <= age <= 30 * 86400:
+            # The stats windows include the exact cutoff. Treat every bucket's
+            # older edge as inclusive and put a shared boundary in the newer
+            # bucket, so the last seven buckets match the 7-day stats window.
+            day = daily[-1 - max(0, math.ceil(age / 86400) - 1)]
             day["jobs"] += 1
             if (sizes := _measured_sizes(r)) is not None:
                 day["saved_bytes"] += int(sizes[0] - sizes[1])

@@ -120,8 +120,8 @@
   const w = safePct(pct);
   const s = svg("svg", { viewBox: "0 0 100 9", preserveAspectRatio: "none", class: "stage-pbar", role: "progressbar", "aria-valuenow": w, "aria-valuemin": 0, "aria-valuemax": 100 });
   s.append(
-   svg("rect", { x: 0, y: 0, width: 100, height: 9, rx: 4.5, class: "pbar-bg" }),
-   svg("rect", { x: 0, y: 0, width: w.toFixed(1), height: 9, rx: 4.5, class: active ? "pbar-fill active" : "pbar-fill" })
+   svg("rect", { x: 0, y: 0, width: 100, height: 9, rx: .9, ry: 4.5, class: "pbar-bg" }),
+   svg("rect", { x: 0, y: 0, width: w.toFixed(1), height: 9, rx: .9, ry: 4.5, class: active ? "pbar-fill active" : "pbar-fill" })
   );
   return s;
  };
@@ -618,7 +618,13 @@
   refresh();
  };
  (() => {
+  const navGroups = {overview: "Monitor", presets: "Automation", history: "Insights", quarantine: "System"};
   for (const v of VIEWS) {
+   if (navGroups[v.id]) {
+    const group = el("div", "nav-group-title", navGroups[v.id]);
+    group.setAttribute("aria-hidden", "true");
+    $("sidebar-nav").append(group);
+   }
    const it = el("button", "nav-item");
    it.type = "button"; it.dataset.nav = v.id;
    const b = el("span", "nav-badge"); b.hidden = true; badges[v.id] = b;
@@ -2257,9 +2263,9 @@
    });
    actions.replaceChildren(
     btn("Pause", () => mutate("/api/queue/pause", {}, "Queue paused"), "btn sm"),
-    btn("Compare frames", compareFrames, "btn sm"),
-    btn("Drain", () => mutate("/api/queue/drain", {}, "Draining after active job"), "btn sm warn"),
     btn("Resume", () => mutate("/api/queue/resume", {}, "Queue resumed"), "btn sm primary"),
+    btn("Drain", () => mutate("/api/queue/drain", {}, "Draining after active job"), "btn sm warn"),
+    btn("Compare frames", compareFrames, "btn sm"),
     btn("Refresh", refresh, "btn sm ghost"),
     pSel
    );
@@ -2379,6 +2385,7 @@
  }
  function renderPipelineStage(kind, number, label, stage) {
   const card = el("article", "card stage-card"), top = el("div", "card-label");
+  card.setAttribute("data-stage", kind);
   const isDownload = kind === "download";
   const isUpload = kind === "upload";
   const isPrefetch = isDownload && stage?.transfer_kind === "prefetch";

@@ -90,3 +90,34 @@ def test_partial_decode_survives_memory_error(monkeypatch):
     decode.side_effect = MemoryError("synthetic first allocation")
     with pytest.raises(MemoryError):
         worker._extract("synthetic", list(range(8)), time.monotonic() + 10)
+
+
+def test_exact_duplicate_frames_reuse_only_successful_inference():
+    np = pytest.importorskip("numpy")
+    first = bytes((20, 40, 60)) * (worker.FRAME_SIDE ** 2)
+    second = bytes((80, 90, 100)) * (worker.FRAME_SIDE ** 2)
+    copied = bytes(bytearray(first))
+    assert copied == first and copied is not first
+    session = Mock()
+    session.run.side_effect = [
+        [np.array([[.01, .20, .79]], dtype=np.float32)],
+        [np.array([[.01, .70, .29]], dtype=np.float32)],
+    ]
+    scores, errors = worker._score_frames(session, [first, second, copied, second], time.monotonic() + 2)
+    assert scores == pytest.approx([.20, .70, .20, .70])
+    assert errors == 0
+    assert session.run.call_count == 2
+
+
+def test_duplicate_frame_inference_failure_is_not_cached():
+    np = pytest.importorskip("numpy")
+    frame = bytes((40, 0, 90)) * (worker.FRAME_SIDE ** 2)
+    session = Mock()
+    session.run.side_effect = [
+        RuntimeError("synthetic inference error"),
+        [np.array([[.01, .20, .79]], dtype=np.float32)],
+    ]
+    scores, errors = worker._score_frames(session, [frame] * 3, time.monotonic() + 2)
+    assert scores == pytest.approx([.20, .20])
+    assert errors == 1
+    assert session.run.call_count == 2

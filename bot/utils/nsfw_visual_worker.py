@@ -93,10 +93,13 @@ def _decode_frame(source, stamp, deadline):
     remaining = deadline - time.monotonic()
     if remaining < 2:
         return None
+    # Some still-image demuxers produce an empty output even with -ss 0.
+    # An explicit zero timestamp is already the start; omit the seek entirely.
+    seek = [] if stamp == 0 else ["-ss", str(stamp)]
     try:
         result = subprocess.run(
             ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-             "-threads", "1", "-filter_threads", "1", "-ss", str(stamp), "-i", source,
+             "-threads", "1", "-filter_threads", "1", *seek, "-i", source,
              "-map", "0:V:0", "-frames:v", "1", "-vf", f"scale={FRAME_SIDE}:{FRAME_SIDE}",
              "-threads", "1", "-pix_fmt", "rgb24", "-vcodec", "rawvideo",
              "-f", "rawvideo", "pipe:1"],

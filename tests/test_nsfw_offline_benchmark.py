@@ -188,3 +188,63 @@ def test_manifest_rejects_conflicting_labels_for_same_source(tmp_path):
     with pytest.raises(ValueError, match="Conflicting label") as exc:
         bench.load_manifest(manifest, "thorough")
     assert src.name not in str(exc.value)
+
+
+def test_labelled_directories_make_safe_deterministic_local_plan(tmp_path):
+    safe = tmp_path / "safe"
+    positive = tmp_path / "positive"
+    safe.mkdir()
+    positive.mkdir()
+    (safe / "b.mp4").touch()
+    (safe / "a.PNG").touch()
+    (safe / ".ignored.mp4").touch()
+    (safe / "ignore.txt").touch()
+    (safe / "nested").mkdir()
+    (safe / "nested" / "not-recursive.mp4").touch()
+    (positive / "fixture.mkv").touch()
+    (positive / "ignored-link.mp4").symlink_to(safe / "b.mp4")
+    items = bench.load_labelled_directories(safe, positive)
+    assert items == [
+        (safe / "a.PNG", "sfw", [0.0]),
+        (safe / "b.mp4", "sfw", None),
+        (positive / "fixture.mkv", "nsfw", None),
+    ]
+    with pytest.raises(ValueError, match="different directories"):
+        bench.load_labelled_directories(safe, safe)
+    with pytest.raises(ValueError, match="not available"):
+        bench.load_labelled_directories(safe / "missing", None)
+
+
+def test_folder_cli_requires_explicit_choice_and_keeps_labels(tmp_path, monkeypatch, capsys):
+    safe = tmp_path / "safe"
+    safe.mkdir()
+    (safe / "private.png").touch()
+    monkeypatch.setattr(bench, "load_worker", lambda: type("Worker", (), {
+        "MODELS": {"thorough": ("model", "url", 1, "sha", "MODEL")},
+        "_valid_model": staticmethod(lambda *args: True),
+        "_SITE_ROOTS_ENV": "ROOTS",
+    })())
+    run = Mock(return_value={"status": "no_flag", "sampled": 1, "planned": 1})
+    monkeypatch.setattr(bench, "run_worker", run)
+    bench.main(["--sfw-dir", str(safe), "--model", str(tmp_path / "model")])
+    output = capsys.readouterr().out
+    assert "private.png" not in output
+    data = json.loads(output)
+    assert data["summary"]["tn"] == 1 and data["results"][0]["plan"] == "explicit"
+    assert run.call_args.args[1] == [0.0]
+    with pytest.raises(SystemExit):
+        bench.main(["--manifest", str(tmp_path / "manifest.json"), "--sfw-dir", str(safe),
+                    "--model", str(tmp_path / "model")])
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
+def test_worker_can_decode_jpeg_still_at_zero_without_seek(tmp_path):
+    import time
+    from PIL import Image
+    worker = bench.load_worker()
+    source = tmp_path / "safe.jpg"
+    np = pytest.importorskip("numpy")
+    pixels = np.random.default_rng(22).integers(0, 256, (427, 640, 3), dtype=np.uint8)
+    Image.fromarray(pixels).save(source, format="JPEG")
+    frame = worker._decode_frame(str(source), 0.0, time.monotonic() + 8)
+    assert len(frame) == worker.FRAME_BYTES

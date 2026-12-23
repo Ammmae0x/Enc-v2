@@ -21,6 +21,7 @@ from .log_utils import log
 from .msg_utils import send_rss
 
 RSS_JOB_ID = "0"
+_rss_poll_slot = asyncio.Lock()
 
 
 def pause_rss_job() -> None:
@@ -108,10 +109,23 @@ def _entry_matches_cursor(data, entry, link, title) -> bool:
     )
 
 
+def rss_poll_running() -> bool:
+    """Shared scheduled/manual poll ownership on the bot event loop."""
+    return _rss_poll_slot.locked()
+
+
 async def rss_monitor():
-    """
-    An asynchronous function to get rss links
-    """
+    """Skip overlapping polls before fetching or delivering any entries."""
+    if _rss_poll_slot.locked():
+        return
+    # On this event loop an uncontended asyncio lock acquires without yielding.
+    # Do not queue duplicate checks behind a slow delivery.
+    async with _rss_poll_slot:
+        await _rss_monitor_once()
+
+
+async def _rss_monitor_once():
+    """Fetch RSS feeds and deliver new entries in cursor order."""
     from bot.web.intake import APIError, resolve_and_validate_public_http_url, validate_public_http_url
 
     if not conf.RSS_CHAT or str(conf.RSS_CHAT).strip() == "0":

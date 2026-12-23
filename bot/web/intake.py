@@ -405,6 +405,10 @@ def _serialize_rss_feed(title: str, data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _rss_check_running() -> bool:
+    return rss_utils.rss_poll_running() or bool(_rss_check_task is not None and not _rss_check_task.done())
+
+
 async def rss_snapshot() -> dict[str, Any]:
     async with rss_dict_lock:
         items = [
@@ -414,7 +418,7 @@ async def rss_snapshot() -> dict[str, Any]:
     rss_chat = str(getattr(conf, "RSS_CHAT", "") or "").strip()
     return {
         "total": len(items),
-        "running": bool(_rss_check_task is not None and not _rss_check_task.done()),
+        "running": _rss_check_running(),
         "rss_chat_configured": bool(rss_chat and rss_chat != "0"),
         "presets": list(await asyncio.to_thread(preset_utils.load_presets)),
         "items": items,
@@ -531,15 +535,15 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
         return {"ok": True, "title": title, "paused": new_paused}
 
     if action == "check":
-        if _rss_check_task is not None and not _rss_check_task.done():
-            return {
-                "ok": True,
-                "started": False,
-                "running": True,
-                "message": "RSS check is already running",
-            }
+        already_running = {"ok": True, "started": False, "running": True,
+                           "message": "RSS check is already running"}
+        if _rss_check_running():
+            return already_running
         async with rss_dict_lock:
             has_feeds = bool(_bot.rss_dict)
+        # Another manual or scheduled poll may have started during the lock wait.
+        if _rss_check_running():
+            return already_running
         if not has_feeds:
             return {
                 "ok": True,
@@ -558,7 +562,8 @@ async def rss_action(action: str, data: dict[str, Any]) -> dict[str, Any]:
             except Exception as exc:  # noqa: BLE001
                 LOGS.warning("[WebRSS] Manual RSS poll failed: %s", exc)
             finally:
-                _rss_check_task = None
+                if _rss_check_task is asyncio.current_task():
+                    _rss_check_task = None
 
         _rss_check_task = bot_utils.track_background_task(
             _run_poll(), name="web_rss_check"

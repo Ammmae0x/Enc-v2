@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict");
 const vm=require("node:vm");
 const fs=require("node:fs");
-const app=fs.readFileSync(process.argv[2],"utf8");
+const app=require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const env=vm.createContext({
  AbortController, S:{view:"queue",seq:0,pollMs:5000,backoffMs:5000}, LIVE:{mounted:false},
 });

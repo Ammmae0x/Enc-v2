@@ -22,7 +22,7 @@ const assets={"/":["index.html","text/html"],"/app.js":["app.js","application/ja
    const req=route.request(),u=new URL(req.url()),p=u.pathname;
    if(u.hostname!=="enc-dashboard-fixture.test"){external++;return route.abort();}
    if(req.method()!=="GET"){posts.push({p,data:req.postDataJSON()});return route.fulfill({contentType:"application/json",body:JSON.stringify({ok:true,name:"Synthetic job"})});}
-   const asset=assets[p];if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(p==="/app.js"?app:path.join(web,asset[0]))});
+   if(require("./dashboard_source.cjs").serveJsAsset(route,p,web))return;const asset=assets[p];if(require("./dashboard_source.cjs").serveJsAsset(route,p,web))return;if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(p==="/app.js"?app:path.join(web,asset[0]))});
    if(p==="/api/queue")return route.fulfill({contentType:"application/json",body:JSON.stringify({items:[],presets:[],revision:1})});
    return route.fulfill({contentType:"application/json",body:"{}"});
   });

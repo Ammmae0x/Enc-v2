@@ -65,7 +65,10 @@ def display_basename(value):
     return label[:256] if label and label not in (".", "..") else None
 
 
-def transfer(stage, filename, current, total, *, start=None, speed=None, slot=None, category=None, display_name=None, fragment_index=None, fragment_count=None):
+def transfer(
+    stage, filename, current, total, *, start=None, speed=None, slot=None,
+    category=None, display_name=None, fragment_index=None, fragment_count=None,
+):
     if not conf.WEB_DASHBOARD_ENABLED or (slot is not None and slot.closed):
         return
     current = _byte_count(current)
@@ -124,8 +127,15 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
     progress_token = None
     if slot is not None:
         progress_token = (prior[2].get("progress_token") if continuing else None) or uuid4().hex
-    frag_idx = _byte_count(fragment_index)
-    frag_cnt = _byte_count(fragment_count)
+    # Optional already-reported part counts are presentation metadata only.
+    # Never infer a byte percentage, completion, or network work from them.
+    parts = {}
+    if (
+        type(fragment_index) is int and type(fragment_count) is int
+        and 0 <= fragment_index <= fragment_count <= 2**53 - 1
+        and fragment_count > 0
+    ):
+        parts = {"fragment_index": fragment_index, "fragment_count": fragment_count}
     sample = (
         now,
         began,
@@ -139,8 +149,7 @@ def transfer(stage, filename, current, total, *, start=None, speed=None, slot=No
             **({"progress_token": progress_token} if progress_token else {}),
             **({"category": "nsfw"} if category == "nsfw" else {}),
             **({"display_name": label} if label else {}),
-            **({"fragment_index": frag_idx} if frag_idx is not None else {}),
-            **({"fragment_count": frag_cnt} if frag_cnt else {}),
+            **parts,
         },
         current,
         identity,  # Private transfer identity for timing. Only the metrics reach Overview.

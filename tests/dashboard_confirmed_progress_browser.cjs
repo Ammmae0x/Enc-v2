@@ -4,11 +4,11 @@ const fs=require("node:fs"),path=require("node:path"),assert=require("node:asser
 const {chromium}=require("playwright");
 const web=path.resolve(__dirname,"../bot/web");
 const assets={"/":["index.html","text/html"],"/app.js":["app.js","application/javascript"],"/app.css":["app.css","text/css"]};
-let pct=12,dl=25,ul=16,preview="attempt1",transfer="owned-transfer",uploadToken="owned-upload",paused=false,estimated=false;
+let pct=12,dl=25,ul=16,preview="attempt1",transfer="owned-transfer",uploadToken="owned-upload",paused=false,estimated=false,transferState=null,part=null,parts=null;
 const data=()=>({queue_length:2,memory:{pct:20},disk:{pct:30},active_job:{
  stage:"encode",id:"job",preview_id:preview,name:"Synthetic clip",progress_pct:pct,is_paused:paused,elapsed_seconds:30,eta_seconds:20,
  },stages:{encode:{progress:pct,preview_id:preview,name:"Synthetic clip",is_paused:paused},
- download:{progress:dl,progress_token:transfer,display_name:"Download",current_bytes:dl,total_bytes:100,progress_estimated:estimated,eta:estimated?33:null},
+ download:{progress:dl,progress_token:transfer,display_name:"Download",current_bytes:dl,total_bytes:100,progress_estimated:estimated,eta:estimated?33:null,transfer_state:transferState,fragment_index:part,fragment_count:parts},
  upload:{progress:ul,progress_token:uploadToken,display_name:"Upload",current_bytes:ul,total_bytes:100}}});
 const image='<svg xmlns="http://www.w3.org/2000/svg" width="540" height="720"><rect width="540" height="720" fill="#34506f"/></svg>';
 (async()=>{
@@ -21,7 +21,7 @@ const image='<svg xmlns="http://www.w3.org/2000/svg" width="540" height="720"><r
   const req=route.request(),p=new URL(req.url()).pathname;
   if(req.method()!=="GET"){posts++;return route.fulfill({status:400,body:"{}"});}
   const asset=assets[p];
-  if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
+  if(require("./dashboard_source.cjs").serveJsAsset(route,p,web))return;if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
   if(p==="/api/encode/preview")return route.fulfill({contentType:"image/svg+xml",body:image});
   return route.fulfill({contentType:"application/json",body:JSON.stringify(p==="/api/overview"?data():{})});
  });
@@ -62,6 +62,18 @@ const image='<svg xmlns="http://www.w3.org/2000/svg" width="540" height="720"><r
  await page.emulateMedia({reducedMotion:"reduce"});
  pct=60;await refresh();await waitActual(active,60);assert.equal(await visible(active),60);
  await page.emulateMedia({reducedMotion:"no-preference"});
+ // Part metadata is a label, never an invented byte percentage.
+ const downloadCard=page.locator(".stage-grid .stage-card:nth-child(1)");
+ dl=null;part=2;parts=5;await refresh();
+ await downloadCard.getByText("Part 2 of 5",{exact:true}).waitFor();
+ assert.equal(await downloadCard.locator("progress.stage-unknown-progress").count(),1);
+ transferState="stale";await refresh();
+ await downloadCard.getByText("No recent update",{exact:true}).waitFor();
+ assert.equal(await downloadCard.locator("progress.stage-unknown-progress").count(),0);
+ assert.ok(await downloadCard.locator(".stage-unknown-idle").isVisible());
+ transferState=null;part=6;parts=5;await refresh();
+ await downloadCard.locator("progress.stage-unknown-progress").waitFor();
+ assert.equal(await downloadCard.getByText(/^Part /).count(),0);
  // The dedicated Live view also retains a truthful confirmed accessible value.
  await page.getByRole("button",{name:"Live Preview",exact:true}).click();
  const live=".live-telemetry-card .stage-pbar";await waitActual(live,60);

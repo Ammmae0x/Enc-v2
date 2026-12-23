@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"), fs=require("node:fs"), vm=require("node:vm");
-const app=fs.readFileSync(process.argv[2],"utf8");
+const app=require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const requests=[], timers=new Map();
 let observer, dialog, seq=0;
 function el(tag,cls,text) {

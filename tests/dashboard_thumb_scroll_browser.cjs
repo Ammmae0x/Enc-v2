@@ -19,7 +19,7 @@ const app=process.env.THUMB_FIXTURE_APP||path.join(web,"app.js");
   await page.route("**/*",async route=>{
    const req=route.request(),p=new URL(req.url()).pathname;
    const asset=assets[p];
-   if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(p==="/app.js"?app:path.join(web,asset[0]))});
+   if(require("./dashboard_source.cjs").serveJsAsset(route,p,web))return;if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(p==="/app.js"?app:path.join(web,asset[0]))});
    if(p==="/api/history")return route.fulfill({contentType:"application/json",body:JSON.stringify({page:1,total:50,items:rows,summary:{total_jobs:50}})});
    if(p==="/api/analytics")return route.fulfill({contentType:"application/json",body:JSON.stringify({categories:{},trends:{},presets:[],codecs:[]})});
    if(p.startsWith("/api/media/thumb/")){

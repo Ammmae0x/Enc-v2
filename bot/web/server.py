@@ -21,6 +21,7 @@ MAX_SSE_STREAMS = 4
 SSE_INTERVAL_KEY = web.AppKey("sse_interval", float)
 SSE_KEEPALIVE_KEY = web.AppKey("sse_keepalive", float)
 MAX_SSE_STREAMS_KEY = web.AppKey("max_sse_streams", int)
+RBAC_KEY = web.RequestKey("rbac_key", dict)
 PUBLIC_PATHS = frozenset(
     {
         "/healthz",
@@ -28,10 +29,31 @@ PUBLIC_PATHS = frozenset(
         "/login/request_code",
         "/login/otp",
         "/login/poll",
+        "/api/auth/telegram",
         "/login.css",
         "/login.js",
         "/manifest.webmanifest",
         "/icon.svg",
+        "/icon-192.png",
+        "/icon-512.png",
+        "/sw.js",
+    }
+)
+JS_MODULES = frozenset(
+    {
+        "api.js",
+        "charts.js",
+        "router.js",
+        "store.js",
+        "ui.js",
+        "views/history.js",
+        "views/ops.js",
+        "views/overview.js",
+        "views/queue.js",
+        "views/rss.js",
+        "views/settings.js",
+        "views/studio.js",
+        "views/workflows.js",
     }
 )
 SECURITY_HEADERS = {
@@ -263,13 +285,25 @@ def create_app(token=""):
             if has_bearer_hdr:
                 if not public and _is_rate_limited(bearer_attempts, key, now):
                     raise web.HTTPTooManyRequests()
-                if matches(auth[7:]):
+                raw_bearer = auth[7:]
+                if matches(raw_bearer):
                     bearer = True
                     bearer_attempts.pop(key, None)
                 elif not public:
-                    if _record_failure(bearer_attempts, key, now):
-                        raise web.HTTPTooManyRequests()
-                    raise web.HTTPUnauthorized()
+                    from . import rbac as _rbac
+
+                    key_info = _rbac.verify_key(raw_bearer) if _rbac.is_enabled() else None
+                    if key_info is not None:
+                        perm = _rbac.required_permission(request.method, request.path)
+                        if not _rbac.role_allows(key_info["role"], perm):
+                            raise web.HTTPForbidden()
+                        bearer = True
+                        request[RBAC_KEY] = key_info
+                        bearer_attempts.pop(key, None)
+                    else:
+                        if _record_failure(bearer_attempts, key, now):
+                            raise web.HTTPTooManyRequests()
+                        raise web.HTTPUnauthorized()
             sid = current(request)
             if not public and not bearer and not await state.touch(sid):
                 if (
@@ -295,7 +329,7 @@ def create_app(token=""):
                         raise web.HTTPForbidden()
                     # Custom headers require a successful CORS preflight from foreign origins.
                     if (
-                        (not public or request.path == "/login/request_code")
+                        (not public or request.path in ("/login/request_code", "/api/auth/telegram"))
                         and request.headers.get("X-Enc-Dashboard") != "1"
                         and not (
                             request.path == "/login/request_code"
@@ -385,6 +419,27 @@ def create_app(token=""):
             return web.json_response({"ok": False}, status=202)
         del state.pending[key]
         return await issue(request, request.query.get("remember") == "true", False)
+
+    async def telegram_login(request):
+        from .telegram_webapp import is_enabled as tg_webapp_enabled
+        from .telegram_webapp import verify_init_data
+
+        if not tg_webapp_enabled():
+            raise web.HTTPForbidden()
+        key = _client_rate_limit_key(request)
+        now = time.monotonic()
+        if _record_failure(attempts, key, now):
+            raise web.HTTPTooManyRequests()
+        body = await json_body(request)
+        init_data = body.get("init_data")
+        try:
+            verify_init_data(init_data)
+        except PermissionError as exc:
+            raise web.HTTPForbidden() from exc
+        except ValueError as exc:
+            raise web.HTTPUnauthorized() from exc
+        attempts.pop(key, None)
+        return await issue(request, body.get("remember") is True, False)
 
     async def list_sessions(request):
         return web.json_response(
@@ -607,6 +662,7 @@ def create_app(token=""):
     app.router.add_post("/login/request_code", request_code)
     app.router.add_post("/login/otp", login)
     app.router.add_get("/login/poll", poll)
+    app.router.add_post("/api/auth/telegram", telegram_login)
     app.router.add_get("/api/auth/sessions", list_sessions)
     app.router.add_post("/api/auth/revoke", revoke)
     app.on_shutdown.append(on_shutdown)
@@ -640,13 +696,83 @@ def create_app(token=""):
             return web.Response(body=body, content_type=kind, charset="utf-8")
 
         app.router.add_get(url, asset)
+
+    async def pwa_sw(request):
+        body = await asyncio.to_thread((ROOT / "sw.js").read_bytes)
+        return web.Response(
+            body=body,
+            content_type="application/javascript",
+            charset="utf-8",
+            headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+        )
+
+    app.router.add_get("/sw.js", pwa_sw)
+
+    for icon_name in ("icon-192.png", "icon-512.png"):
+
+        async def pwa_icon(request, name=icon_name):
+            body = await asyncio.to_thread((ROOT / name).read_bytes)
+            return web.Response(body=body, content_type="image/png")
+
+        app.router.add_get("/" + icon_name, pwa_icon)
+
+    async def js_module(request):
+        rel = request.match_info["module_path"]
+        if rel not in JS_MODULES:
+            raise web.HTTPNotFound()
+        target = (ROOT / "js" / rel).resolve()
+        if not target.is_relative_to((ROOT / "js").resolve()):
+            raise web.HTTPNotFound()
+        body = await asyncio.to_thread(target.read_bytes)
+        return web.Response(body=body, content_type="application/javascript", charset="utf-8")
+
+    app.router.add_get("/js/{module_path:.*}", js_module)
+
+    async def wrapped_png(request):
+        from bot.utils.wrapped_report import (
+            build_wrapped_stats,
+            render_wrapped_card_png,
+        )
+
+        period = request.query.get("period", "weekly")
+        stats = await asyncio.to_thread(build_wrapped_stats, period)
+        png = await asyncio.to_thread(render_wrapped_card_png, stats)
+        return web.Response(body=png, content_type="image/png")
+
+    async def history_storyboard(request):
+        import re as _re
+
+        from bot.utils import storyboard
+
+        hid = request.match_info["history_id"]
+        if not _re.fullmatch(r"[a-fA-F0-9_-]{4,64}", hid):
+            raise web.HTTPBadRequest()
+        if not storyboard.is_enabled():
+            raise web.HTTPNotFound()
+        jpeg = storyboard.get_cached_strip(hid)
+        if jpeg is None:
+            jpeg = await asyncio.to_thread(storyboard.generate_placeholder_strip, hid)
+            storyboard.cache_strip(hid, jpeg)
+        return web.Response(body=jpeg, content_type="image/jpeg")
+
+    app.router.add_get("/api/wrapped.png", wrapped_png)
+    app.router.add_get("/api/history/storyboard/{history_id}", history_storyboard)
+    app.router.add_post("/api/history/tags", mutation)
+
     for name in (
         "overview",
         "analytics",
         "webhooks",
+        "alerts",
+        "timelines",
+        "adaptive",
+        "workflows",
+        "keys",
+        "wrapped",
         "queue",
         "queue/inspect",
         "history",
+        "history/tags",
         "presets",
         "autorules",
         "rss",
@@ -659,6 +785,17 @@ def create_app(token=""):
         "webhooks/save",
         "webhooks/test",
         "webhooks/delete",
+        "alerts/save",
+        "alerts/test",
+        "alerts/delete",
+        "timelines/replay",
+        "adaptive/decide",
+        "studio/plan",
+        "workflows/save",
+        "workflows/delete",
+        "workflows/dry_run",
+        "keys/create",
+        "keys/revoke",
         "encode/pause",
         "encode/resume",
         "encode/cancel",

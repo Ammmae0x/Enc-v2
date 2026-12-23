@@ -20,6 +20,7 @@ const assets = {
             await page.route("**/*", route => {
                 const request = route.request(), pathname = new URL(request.url()).pathname;
                 if (request.method() !== "GET") { posts++; return route.fulfill({status:400,body:"{}"}); }
+                if (require("./dashboard_source.cjs").serveJsAsset(route, pathname, web)) return;
                 const asset = assets[pathname];
                 return asset ? route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))})
                     : route.fulfill({contentType:"application/json",body:"{}"});

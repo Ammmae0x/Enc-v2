@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const app = fs.readFileSync(process.argv[2], "utf8");
+const app = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const block = app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client"));
 const stored = new Map();
 const makeEnv = () => {

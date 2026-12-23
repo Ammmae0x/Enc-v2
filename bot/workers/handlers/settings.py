@@ -948,6 +948,10 @@ async def settings_cmd(event, args, client=None):
         snap = snapshot_runtime_settings()
         payload = json.dumps(snap, indent=2, sort_keys=True)
         if len(html_escape(payload)) > 3800:
+            # Keep reply-based restore usable as the settings schema grows.
+            # A compact, complete JSON object still fits for ordinary exports.
+            payload = json.dumps(snap, sort_keys=True, separators=(",", ": "))
+        if len(html_escape(payload)) > 3800:
             import io
 
             with io.BytesIO(payload.encode()) as doc:

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const app = fs.readFileSync(process.argv[2], "utf8");
+const app = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 const state = {
  view:"rss", seq:0, pollMs:5000, backoffMs:5000, sseBackoffMs:5000,
  es:null, sseLive:false, sseErrs:0, sseOverviewAt:null, sseOverviewVersion:0,

@@ -42,3 +42,21 @@ def test_extreme_estimates_do_not_overflow(monkeypatch):
     row = progress.latest("upload")
     assert row["eta"] is None
     assert row["current_bytes"] == 1
+
+
+def test_optional_transfer_parts_are_display_only_and_owned(monkeypatch):
+    monkeypatch.setattr(progress.conf, "WEB_DASHBOARD_ENABLED", True)
+    monkeypatch.setattr(progress, "_samples", {})
+    slot = progress.TransferSlot()
+    progress.transfer("download", "fixture", 30, 100, slot=slot, fragment_index=2, fragment_count=5)
+    row = progress.latest("download", slot=slot)
+    assert (row["fragment_index"], row["fragment_count"]) == (2, 5)
+    assert row["progress"] == 30
+    for index, count in [(6, 5), (True, 5), (1.5, 5), (2, None), (0, 0), (1, 10**30)]:
+        progress.transfer("download", "fixture", 40, 100, slot=slot, fragment_index=index, fragment_count=count)
+        row = progress.latest("download", slot=slot)
+        assert "fragment_index" not in row and "fragment_count" not in row
+        assert row["progress"] == 40
+    progress.transfer("download", "next", 0, None, slot=progress.TransferSlot())
+    row = progress.latest("download")
+    assert "fragment_index" not in row and "fragment_count" not in row

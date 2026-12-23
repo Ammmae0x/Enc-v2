@@ -143,6 +143,8 @@ mux - Remux or encode replied video with custom flags
 mediainfo - Generate Telegraph MediaInfo report
 forward - Forward replied message to forward channel
 web - Sign in to the dashboard or revoke sessions
+dashboard - Open the Enc-v2 Telegram Mini App dashboard
+wrapped - Generate weekly or monthly Wrapped visual report card
 settings - Open interactive live settings panel and JSON sync
 preset - Switch, save, or delete named encoding presets
 autorule - Manage declarative auto-routing rules for media

@@ -1,0 +1,277 @@
+import { req } from "./api.js";
+
+const NS = "http://www.w3.org/2000/svg";
+const $ = (id) => document.getElementById(id);
+// Strict CSP DOM builders (createElement / textContent / createElementNS only)
+const el = (tag, cls, text) => {
+ const n = document.createElement(tag);
+ if (cls) n.className = cls;
+ if (text != null) n.textContent = String(text);
+ return n;
+};
+const svg = (tag, attrs) => {
+ const n = document.createElementNS(NS, tag);
+ if (attrs) for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+ return n;
+};
+const btn = (label, fn, cls = "btn", disabledWhen = null) => {
+ const b = el("button", cls, label);
+ b.type = "button";
+ b.addEventListener("click", async () => {
+  b.disabled = true;
+  if (disabledWhen) b.dataset.queueBusy = "true";
+  try { await fn(); } catch (e) { toast(e.message || "Action failed", "err"); }
+  finally {
+   if (disabledWhen) delete b.dataset.queueBusy;
+   b.disabled = disabledWhen ? Boolean(disabledWhen()) : false;
+  }
+ });
+ return b;
+};
+const makeTable = (headers, rows) => {
+ const panel = el("div", "panel table-wrap");
+ const t = el("table"), th = el("thead"), hr = el("tr"), tb = el("tbody");
+ for (const h of headers) hr.append(el("th", "", h));
+ th.append(hr);
+ for (const r of rows) tb.append(r);
+ t.append(th, tb);
+ panel.append(t);
+ return panel;
+};
+const kpiCard = (lbl, val, meta) => {
+ const c = el("article", "card");
+ c.append(el("div", "card-label", lbl), el("div", "kpi-val num", val), el("div", "kpi-meta num", meta));
+ return c;
+};
+const ICONS = {
+ overview: "M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z",
+ live: "M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+ queue: "M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h10v2H4v-2zm13 0l4 2.5-4 2.5v-5z",
+ presets: "M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M2 14h4m4-6h4m4 8h4",
+ autorules: "M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6m0 0l-3-3m3 3l3-3M6 3L3 6m3-3l3 3",
+ rss: "M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16M5 19a1 1 0 1 0 0 .01",
+ history: "M4 19h16M7 16V9m5 7V5m5 11v-4",
+ quarantine: "M12 3l9 16H3L12 3zm0 6v4m0 3h.01",
+ ops: "M4 5h16v14H4V5zm3 4l3 3-3 3m5 0h5",
+ settings: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm8.9 4a7 7 0 0 0-.1-1.2l2-1.5-2-3.5-2.4 1a7.4 7.4 0 0 0-2-1.2L16 3h-4l-.4 2.6a7.4 7.4 0 0 0-2 1.2l-2.4-1-2 3.5 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.5 2.4-1a7.4 7.4 0 0 0 2 1.2L12 21h4l.4-2.6a7.4 7.4 0 0 0 2-1.2l2.4 1 2-3.5-2-1.5c.1-.4.1-.8.1-1.2z",
+ more: "M5 12h.01M12 12h.01M19 12h.01",
+};
+const STROKE_ICONS = new Set(["live", "presets", "autorules", "rss", "history", "quarantine", "ops", "settings", "more"]);
+const icon = (name) => {
+ const st = STROKE_ICONS.has(name);
+ const s = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+ s.append(svg("path", { d: ICONS[name] || ICONS.overview, fill: st ? "none" : "currentColor", stroke: st ? "currentColor" : "none", "stroke-width": st ? "1.9" : "0", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+ return s;
+};
+// Formatters
+const fmtBytes = (b) => {
+ if (b == null || !Number.isFinite(Number(b))) return "—";
+ const neg = b < 0;
+ let v = Math.abs(Number(b)), i = 0;
+ const u = ["B", "KB", "MB", "GB", "TB"];
+ while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+ return (neg ? "-" : "") + v.toFixed(i === 0 ? 0 : v >= 100 ? 1 : 2) + " " + u[i];
+};
+const fmtDur = (sec) => {
+ if (sec == null || !Number.isFinite(Number(sec)) || Number(sec) < 0) return "—";
+ const t = Math.round(Number(sec)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+ const p = (n) => String(n).padStart(2, "0");
+ return h > 0 ? `${p(h)}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
+};
+const fmtTime = (v) => {
+ if (v == null || v === "") return "—";
+ const num = typeof v === "number" ? v : (typeof v === "string" && /^\d+(?:\.\d+)?$/.test(v.trim()) ? Number(v.trim()) : NaN);
+ const d = Number.isFinite(num) ? new Date(num * 1000) : new Date(v);
+ return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+const fmtNum = (v, suf = "", dig = 2) => (v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(dig) + suf);
+const titleCase = (s) => String(s || "").replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const tone = (pct) => (pct >= 88 ? "tone-crit" : pct >= 75 ? "tone-warn" : "tone-ok");
+const safePct = (pct) => { const n = Number(pct); return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0; };
+// Pure SVG Charts & Gauges
+const toast = (msg, kind = "info") => {
+ const stack = $("toast-stack"), node = el("div", "toast " + kind);
+ const close = el("button", "toast-close", "×");
+ close.type = "button";
+ close.setAttribute("aria-label", "Dismiss");
+ const rm = () => { if (node.parentNode) node.remove(); };
+ close.addEventListener("click", rm);
+ node.append(el("div", "toast-msg", msg), close);
+ stack.append(node);
+ while (stack.children.length > 4) stack.firstElementChild.remove();
+ setTimeout(rm, kind === "err" ? 6500 : 4200);
+};
+let modalRes = null, prevFocus = null;
+const closeModal = (val) => {
+ $("confirm-modal").hidden = true;
+ if (prevFocus && prevFocus.focus) prevFocus.focus();
+ prevFocus = null;
+ if (modalRes) { const r = modalRes; modalRes = null; r(val); }
+};
+const confirmDialog = ({ title, body, confirmText = "Confirm", danger = false }) => {
+ if (modalRes) closeModal(false);
+ prevFocus = document.activeElement;
+ $("modal-title").textContent = title;
+ $("modal-body").textContent = body;
+ const c = $("modal-confirm");
+ c.textContent = confirmText;
+ c.className = danger ? "btn danger" : "btn primary";
+ $("confirm-modal").hidden = false;
+ c.focus();
+ return new Promise((r) => { modalRes = r; });
+};
+let inspectController;
+const closeInspect = () => {
+ inspectController?.abort();
+ $("inspect-modal").hidden = true;
+};
+let moreTrigger = null;
+// The mobile More sheet is a modal navigation surface. Keep its focus
+// inside the sheet and restore the opener after any dismissal.
+const setMoreOpen = open => {
+ const sheet = $("more-sheet");
+ if (sheet.hidden === !open) return;
+ sheet.hidden = !open;
+ moreTrigger?.setAttribute("aria-expanded", String(open));
+ if (open) {
+  $("more-close").focus({ preventScroll: true });
+ } else if (moreTrigger?.isConnected && moreTrigger.getClientRects().length) {
+  moreTrigger.focus({ preventScroll: true });
+ }
+};
+const trapMoreFocus = e => {
+ const sheet = $("more-sheet");
+ if (sheet.hidden || !$("confirm-modal").hidden || !$("inspect-modal").hidden || e.key !== "Tab") return;
+ const buttons = [...sheet.querySelectorAll("button:not(:disabled)")];
+ if (!buttons.length) return;
+ const index = buttons.indexOf(document.activeElement);
+ if (index < 0 || (e.shiftKey ? index === 0 : index === buttons.length - 1)) {
+  e.preventDefault();
+  buttons[e.shiftKey ? buttons.length - 1 : 0].focus();
+ }
+};
+async function openInspectModal(jobId) {
+ inspectController?.abort();
+ const ctrl = inspectController = new AbortController();
+ $("inspect-title").textContent = "Inspecting media…";
+ $("inspect-body").replaceChildren(el("div", "kpi-meta", "Loading probe metadata…"));
+ $("inspect-modal").hidden = false;
+ let timedOut = false, onAbort;
+ const stopped = new Promise((_, reject) => {
+  onAbort = () => reject(Object.assign(new Error("Inspection interrupted"), { name: "AbortError" }));
+  ctrl.signal.addEventListener("abort", onAbort, { once: true });
+ });
+ // Queue inspection can run a bounded local media probe. Do not let an
+ // interrupted or stalled response strand the inspector on a mobile link.
+ const deadline = setTimeout(() => { timedOut = true; ctrl.abort(); }, 30000);
+ try {
+  const res = await Promise.race([req("/api/queue/inspect?id=" + encodeURIComponent(jobId), undefined, ctrl.signal), stopped]);
+  if (ctrl.signal.aborted) return;
+  const ins = res.inspection || {}, v = ins.video || {}, ch = ins.chapters || {}, cls = ins.classification || {}, rec = ins.recommendation || {};
+  $("inspect-title").textContent = res.name || "Media Inspector";
+  const nodes = [];
+  const topPills = el("div", "cell-sub");
+  topPills.append(el("span", "pill " + (res.probed ? "ok" : "warn"), res.probed ? "Probed local file" : "Queued metadata"));
+  if (cls.category) topPills.append(el("span", "pill info", `Category: ${cls.category}`));
+  if (v.hdr_label) topPills.append(el("span", "pill " + (v.is_hdr ? "warn" : ""), v.hdr_label));
+  if (Array.isArray(res.ladder) && res.ladder.length) topPills.append(el("span", "pill info", `Ladder: ${res.ladder.map((h) => `${h}p`).join(" / ")}`));
+  nodes.push(topPills);
+  const grid = el("div", "inspect-grid");
+  const mkBox = (title, lines) => {
+   const bx = el("div", "inspect-box");
+   bx.append(el("strong", "", title));
+   for (const ln of lines) bx.append(el("div", "mono", ln));
+   return bx;
+  };
+  grid.append(
+   mkBox("Video", [
+    `Codec: ${v.codec || "—"} (${v.bit_depth ? `${v.bit_depth}-bit` : "—"})`,
+    `Resolution: ${v.resolution || "—"} · ${v.fps ? `${v.fps} fps` : "—"}`,
+    `Bitrate: ${v.bitrate_kbps ? `${v.bitrate_kbps} kbps` : "—"}${v.interlaced_hint ? " · Interlaced" : ""}`,
+   ]),
+   mkBox("Recommendation", [
+    `Preset: ${rec.preset || res.preset || "default"} (CRF ${rec.crf ?? "—"})`,
+    `Assigned: ${res.preset || "Default active"}`,
+    rec.summary || res.preset_summary || "—",
+    ...(rec.reason ? [rec.reason] : []),
+   ]),
+   mkBox(`Audio (${(ins.audio || []).length})`, (ins.audio || []).length ? ins.audio.slice(0, 5).map((a) => `${a.codec} · ${a.channels}ch · ${a.language}${a.bitrate_kbps ? ` · ${a.bitrate_kbps}k` : ""}`) : ["No probed audio streams"]),
+   mkBox(`Subtitles (${(ins.subtitles || []).length})`, (ins.subtitles || []).length ? ins.subtitles.slice(0, 5).map((s) => `${s.codec} · ${s.language}${s.title ? ` (${s.title})` : ""}`) : ["No probed subtitle streams"])
+  );
+  nodes.push(grid);
+  const chLines = [`Total chapters: ${ch.count || 0}`];
+  if (ch.op_ed_count) chLines.push(`OP/ED/Intro/Outro detected: ${ch.op_ed_count} (${(ch.op_ed_titles || []).slice(0, 4).join(", ")})`);
+  nodes.push(mkBox("Chapters & Container", [`Duration: ${fmtDur(ins.duration)} · Size: ${fmtBytes(ins.size_bytes)}`, ...chLines]));
+  $("inspect-body").replaceChildren(...nodes);
+ } catch (e) {
+  if (inspectController !== ctrl || $("inspect-modal").hidden || (ctrl.signal.aborted && !timedOut)) return;
+  $("inspect-title").textContent = "Media Inspector";
+  $("inspect-body").replaceChildren(
+   el("div", "empty-state", timedOut ? "Inspection timed out. Try again." : (e.message || "Inspection failed")),
+   btn("Retry", () => openInspectModal(jobId), "btn sm primary")
+  );
+ } finally {
+  clearTimeout(deadline);
+  ctrl.signal.removeEventListener("abort", onAbort);
+  if (inspectController === ctrl) inspectController = null;
+ }
+}
+// Theme
+const setTheme = (t) => {
+ const v = t === "light" ? "light" : "dark";
+ document.documentElement.dataset.theme = v;
+ $("theme-toggle").textContent = v === "light" ? "Dark" : "Light";
+ $("mb-theme-toggle").textContent = v === "light" ? "Dark" : "Light";
+ try { localStorage.setItem("enc_theme", v); } catch (_) {}
+};
+let savedTheme = "dark";
+const flipTheme = () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+function studio(title) {
+ const dialog = el("dialog", "studio");
+ const head = el("div", "card-label");
+ head.append(el("strong", "", title), btn("Close", () => dialog.close(), "btn sm ghost"));
+ dialog.append(head);
+ document.body.append(dialog);
+ dialog.addEventListener("close", () => dialog.remove());
+ dialog.showModal();
+ return dialog;
+}
+// Preview a local export of direct media files. No remote profile fetching,
+// page discovery, extractor probing, or queue mutation is performed here.
+function choices(options, value) {
+ const select = el("select");
+ for (const [key, label] of options) select.add(new Option(label, key));
+ select.value = value ?? "";
+ return select;
+}
+function field(label, input) {
+ const box = el("label", "field");
+ box.append(el("span", "kpi-meta", label), input);
+ return box;
+}
+
+function setMoreTrigger(node) {
+ moreTrigger = node;
+}
+
+function initUI() {
+ $("modal-cancel").addEventListener("click", () => closeModal(false));
+ $("modal-confirm").addEventListener("click", () => closeModal(true));
+ $("confirm-modal").addEventListener("click", (e) => { if (e.target === $("confirm-modal")) closeModal(false); });
+ $("inspect-close").addEventListener("click", closeInspect);
+ $("inspect-modal").addEventListener("click", (e) => { if (e.target === $("inspect-modal")) closeInspect(); });
+ document.addEventListener("keydown", (e) => {
+  trapMoreFocus(e);
+  if (e.key === "Escape") {
+   if (!$("confirm-modal").hidden) closeModal(false);
+   if (!$("inspect-modal").hidden) closeInspect();
+   if (!$("more-sheet").hidden) setMoreOpen(false);
+  }
+ });
+ try { savedTheme = localStorage.getItem("enc_theme") || "dark"; } catch (_) {}
+ setTheme(savedTheme);
+ $("theme-toggle").addEventListener("click", flipTheme);
+ $("mb-theme-toggle").addEventListener("click", flipTheme);
+}
+
+export { NS, $, el, svg, btn, makeTable, kpiCard, ICONS, STROKE_ICONS, icon, fmtBytes, fmtDur, fmtTime, fmtNum, titleCase, tone, safePct, toast, modalRes, prevFocus, closeModal, confirmDialog, inspectController, closeInspect, moreTrigger, setMoreOpen, trapMoreFocus, openInspectModal, setTheme, savedTheme, flipTheme, studio, choices, field, setMoreTrigger, initUI };

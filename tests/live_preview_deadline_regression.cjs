@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const app = fs.readFileSync(process.argv[2], "utf8");
+const app = require("./dashboard_source.cjs").readDashboardSource(process.argv[2]);
 let nextTimer = 0, nextUrl = 0, scheduled = 0, fetchCount = 0, fetchMode = "hang", decodeMode = "ready";
 const timers = new Map(), revoked = [], badges = [];
 let visibilityChange, lastUrl;

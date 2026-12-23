@@ -105,23 +105,25 @@ def _measured_saved_pct(in_b: int, out_b: int) -> float | None:
         return None
 
 
+def _legacy_saved_pct(rec: dict[str, Any]) -> float | None:
+    reported = _finite_float(rec.get("saved_pct"))
+    return reported if reported is not None and reported <= 100 else None
+
+
 def _saved_pct(rec: dict[str, Any]) -> float | None:
-    val = _finite_float(rec.get("saved_pct"))
-    if val is not None:
-        return val
-    return _measured_saved_pct(
+    measured = _measured_saved_pct(
         _nonneg_int(rec.get("input_bytes")), _nonneg_int(rec.get("output_bytes"))
     )
+    return measured if measured is not None else _legacy_saved_pct(rec)
 
 
 def _history_display_value(rec: dict[str, Any], key: str) -> Any:
     val = rec.get(key)
     if key == "saved_pct":
-        recorded = _finite_float(val)
-        if recorded is not None:
-            return recorded
-        derived = _saved_pct(rec)
-        return round(derived, 2) if derived is not None else None
+        measured = _measured_saved_pct(
+            _nonneg_int(rec.get("input_bytes")), _nonneg_int(rec.get("output_bytes"))
+        )
+        return round(measured, 2) if measured is not None else _legacy_saved_pct(rec)
     if key in ("input_bytes", "output_bytes"):
         finite = _finite_float(val)
         if finite is None or finite < 0:
@@ -549,9 +551,9 @@ def history_snapshot(query, history_keys: tuple[str, ...]) -> dict[str, Any]:
             measured_jobs += 1
             measured_in += in_b
             measured_out += out_b
-        pct = _finite_float(row.get("saved_pct"))
+        pct = _measured_saved_pct(in_b, out_b)
         if pct is None:
-            pct = _measured_saved_pct(in_b, out_b)
+            pct = _legacy_saved_pct(row)
         if pct is not None:
             pct_vals.append(pct)
         if (ssim := _finite_float(row.get("ssim"))) is not None:

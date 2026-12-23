@@ -1,0 +1,344 @@
+import { mutate } from "../api.js";
+import { svgSpark } from "../charts.js";
+import { refresh, secondaryPanelPlaceholder } from "../router.js";
+import { DASHBOARD_PRIVACY, S, dashboardPrivacyText } from "../store.js";
+import { $, btn, confirmDialog, el, field, fmtDur, fmtNum, fmtTime, kpiCard, makeTable, titleCase, toast, tone } from "../ui.js";
+import { restoreCard, sessions } from "./settings.js";
+
+function webhookCard(data) {
+ const card = el("section", "card spacer-bot");
+ card.append(el("h2", "", "Webhooks"));
+ const name = el("input"), url = el("input"), secret = el("input"), format = el("select");
+ url.type = "url"; url.placeholder = "https://…"; secret.type = "password"; secret.autocomplete = "new-password";
+ const inputs = el("div", "form-grid"), flags = el("div", "toolbar");
+ for (const fmt of data.formats) format.add(new Option(titleCase(fmt), fmt));
+ format.value = "json";
+ inputs.append(field("Name", name), field("Endpoint", url), field("Format", format), field("JSON signing secret (optional)", secret));
+ const checks = data.events.map((event) => {
+  const cb = el("input"), label = el("label", "event-check");
+  cb.type = "checkbox"; cb.checked = true; cb.value = event;
+  label.append(cb, titleCase(event)); flags.append(label); return cb;
+ });
+ const save = btn("Save webhook", async () => {
+  const payload = { name: name.value.trim(), format: format.value, events: checks.filter(c => c.checked).map(c => c.value) };
+  if (url.value) payload.url = url.value.trim();
+  if (secret.value) payload.secret = secret.value;
+  await mutate("/api/webhooks/save", payload, "Webhook saved");
+ }, "btn sm primary");
+ for (const h of data.items) {
+  const row = el("div", "toolbar hook-row"), info = el("div", "grow");
+  info.append(el("strong", "", h.name), el("div", "kpi-meta", [h.format, h.url, h.secret && "Signed", h.enabled ? "Enabled" : "Disabled"].filter(Boolean).join(" · ")));
+  const key = { name: h.name };
+  row.append(info, btn("Edit", () => {
+   name.value = h.name; url.value = ""; url.placeholder = h.url; format.value = h.format;
+   secret.value = ""; secret.placeholder = h.secret ? "Keep saved secret" : "";
+   for (const cb of checks) cb.checked = h.events.includes(cb.value);
+   name.focus();
+  }, "btn sm"),
+  btn(h.enabled ? "Disable" : "Enable", () => mutate("/api/webhooks/save", { ...key, enabled: !h.enabled }), "btn sm"),
+  btn("Test", () => mutate("/api/webhooks/test", key, "Test queued"), "btn sm"),
+  btn("Delete", async () => {
+   if (await confirmDialog({ title: "Delete webhook?", body: h.name, confirmText: "Delete", danger: true })) await mutate("/api/webhooks/delete", key);
+  }, "btn sm danger"));
+  card.append(row);
+ }
+ card.append(inputs, flags, save);
+ return card;
+}
+
+function analyticsCard(data) {
+ const card = el("section", "card spacer-bot"), pills = el("div", "toolbar");
+ card.append(el("h2", "", "Preset efficiency"));
+ for (const [cat, value] of Object.entries(data.categories)) {
+  if (value.best_preset) pills.append(el("span", "pill info", titleCase(cat) + " · " + value.best_preset));
+ }
+ const trends = el("div", "form-grid");
+ for (const [period, value] of Object.entries(data.trends)) {
+  const panel = el("div");
+  const peak = Math.max(1, ...value.daily.map(d => d.jobs));
+  const measured = Number.isInteger(value.measured_size_jobs) ? value.measured_size_jobs : null;
+  const saved = value.saved_bytes;
+  const storage = measured === 0 || !Number.isFinite(saved) ? "Size savings unknown"
+   : saved === 0 ? "No net size change"
+   : fmtNum(Math.abs(saved) / 1e9, saved < 0 ? " GB growth" : " GB saved");
+  const coverage = measured == null ? "" : ` · ${measured}/${value.jobs} size samples`;
+  panel.append(el("strong", "", period + " · " + value.jobs + " jobs · " + storage + coverage),
+   svgSpark(value.daily.map(d => 100 * d.jobs / peak), 0), el("div", "kpi-meta", "Jobs per day"));
+  trends.append(panel);
+ }
+ card.append(trends, pills, el("p", "kpi-meta", "Savings coverage: samples / completed jobs. GB uses only jobs with both recorded file sizes."));
+ for (const [label, rows] of [["Preset", data.presets], ["Codec", data.codecs]]) {
+  if (!rows.length) continue;
+  const table = makeTable([label, "Jobs", "Saved", "GB", "Speed", "SSIM", "Success", "Quarantined", "Score"], rows.map(r => {
+   const tr = el("tr");
+   const withCoverage = (amount, samples) => Number.isInteger(samples) && Number.isInteger(r.completed)
+    ? `${amount} (${samples}/${r.completed})` : amount;
+   for (const cell of [r.name, r.jobs, withCoverage(fmtNum(r.avg_saved_pct, "%", 1), r.savings_samples), withCoverage(fmtNum(r.saved_gb), r.measured_size_jobs), fmtNum(r.avg_speed, "×"), fmtNum(r.avg_ssim, "", 3), fmtNum(r.success_rate, "%", 1), fmtNum(r.quarantine_rate, "%", 1), fmtNum(r.efficiency, "", 1)]) tr.append(el("td", "num", cell));
+   return tr;
+  }));
+  table.dataset.analyticsTable = label;
+  card.append(table);
+ }
+ return card;
+}
+
+function renderQuarantine(d) {
+ const root = $("view-root");
+ const tableScrollLeft = root.querySelector(":scope > .table-wrap")?.scrollLeft || 0;
+ const items = d.items || [];
+ const rAll = btn(`Replay All (${items.length})`, async () => {
+  if (!(await confirmDialog({ title: "Replay all quarantined jobs?", body: `Requeue all ${items.length} held job(s)?`, confirmText: "Replay All" }))) return;
+  const res = await mutate("/api/quarantine/replay_all", { revision: d.revision, confirm: true });
+  toast(res.message || "Replayed quarantined jobs", "ok");
+ }, "btn sm primary");
+ const cAll = btn("Clear All", async () => {
+  if (!(await confirmDialog({ title: "Clear all quarantined jobs?", body: `Permanently drop all ${items.length} held job(s)?`, confirmText: "Clear All", danger: true }))) return;
+  const res = await mutate("/api/quarantine/clear_all", { revision: d.revision, confirm: true });
+  toast(res.message || "Cleared quarantine", "ok");
+ }, "btn sm danger");
+ rAll.disabled = !items.length; cAll.disabled = !items.length;
+ $("view-actions").replaceChildren(rAll, cAll);
+ if (!items.length) { root.replaceChildren(el("div", "empty-state", "Quarantine is empty — no permanently held jobs.")); return; }
+ root.replaceChildren(makeTable(["Job", "Error Group", "Count", "Last Error", "Actions"], items.map((it) => {
+  const tr = el("tr"), nm = el("td", "cell-name"), gp = el("td"), act = el("td"), bx = el("div", "cell-actions");
+  nm.append(el("div", "", it.name));
+  if (it.timestamp) nm.append(el("div", "kpi-meta num", fmtTime(it.timestamp)));
+  const grp = it.error_group || it.reason || "Other";
+  gp.append(el("span", "pill " + (["OOM", "Corrupt", "Storage"].includes(grp) ? "crit" : "warn"), grp));
+  bx.append(
+   btn("Replay", async () => { const res = await mutate("/api/quarantine/replay", { id: it.id, revision: d.revision }); toast(res.message || "Requeued", "ok"); }, "btn xs primary"),
+   btn("Clear", async () => {
+    if (await confirmDialog({ title: "Clear quarantined job?", body: `Drop "${it.name}" from quarantine?`, confirmText: "Clear", danger: true })) {
+     const res = await mutate("/api/quarantine/clear", { id: it.id, revision: d.revision, confirm: true });
+     toast(res.message || "Cleared", "ok");
+    }
+   }, "btn xs danger")
+  );
+  act.append(bx);
+  tr.append(nm, gp, el("td", "num", `×${it.count}`), el("td", "cell-name mono", it.error_message || "—"), act);
+  return tr;
+ })));
+ const table = root.querySelector(":scope > .table-wrap");
+ if (table) table.scrollLeft = tableScrollLeft;
+}
+async function downloadBackup() {
+ const res = await fetch("/api/backup/download");
+ if (res.status === 401) { location.replace("/login"); return; }
+ if (!res.ok) throw new Error(`Backup download failed (${res.status})`);
+ const m = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+ const fname = m ? m[1] : "enc-v2-backup.json.gz";
+ const url = URL.createObjectURL(await res.blob()), a = document.createElement("a");
+ a.href = url; a.download = fname; document.body.append(a); a.click(); a.remove();
+ setTimeout(() => URL.revokeObjectURL(url), 1000);
+ const warnCount = Number(res.headers.get("X-Backup-Warnings") || 0);
+ toast(
+  warnCount > 0
+   ? `Downloaded ${fname} (${warnCount} warning${warnCount === 1 ? "" : "s"})`
+   : `Downloaded ${fname}`,
+  warnCount > 0 ? "warn" : "ok"
+ );
+ await refresh();
+}
+const OPS_LOG_SIGNATURES = new WeakMap();
+const OPS_LOG_INSIGHTS = new WeakMap();
+const opsSeverity = level => {
+ const name = String(level || "INFO").toUpperCase();
+ return name === "WARN" || name === "WARNING" ? "WARN"
+  : name === "ERROR" || name === "CRITICAL" ? "ERROR" : name;
+};
+const opsLogSummary = rows => {
+ const counts = { ALL: rows.length, ISSUES: 0, WARN: 0, ERROR: 0, INFO: 0 };
+ const sources = new Map();
+ let lastIssue = null;
+ for (const rec of rows) {
+  const level = opsSeverity(rec.level);
+  if (["WARN", "ERROR", "INFO"].includes(level)) counts[level]++;
+  if (level !== "WARN" && level !== "ERROR") continue;
+  counts.ISSUES++;
+  lastIssue = rec.ts;
+  const logger = dashboardPrivacyText(String(rec.logger || "bot"), false, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges);
+  sources.set(logger, (sources.get(logger) || 0) + 1);
+ }
+ return { counts, lastIssue, sources: [...sources].sort((a,b) => b[1]-a[1] || a[0].localeCompare(b[0])).slice(0,3) };
+};
+function renderOps(d) {
+ const root = $("view-root");
+ if (Array.isArray(d.logs)) S.liveLogs = d.logs.slice(-250);
+ $("view-actions").replaceChildren(
+  btn("Sessions", sessions, "btn sm"),
+  btn("Download .json.gz Backup", downloadBackup, "btn sm primary"),
+  btn("Run Safe Cleanup", async () => {
+   if (!(await confirmDialog({ title: "Run safe workspace cleanup?", body: "Removes stale orphan files (>1h) from inactive workspace/temp directories. Active jobs and SQLite files are protected.", confirmText: "Run cleanup" }))) return;
+   const res = await mutate("/api/ops/cleanup", {});
+   toast(`Removed ${res.files_removed || 0} file(s), reclaimed ${fmtNum(res.reclaimed_mb, " MB", 2)}`, "ok");
+  }, "btn sm")
+ );
+ const kpi = el("section", "kpi-grid");
+ const uptimeCard = kpiCard("Bot Uptime", fmtDur(d.uptime_seconds), `DB: ${d.db_mode || "Local"} · Stream: ${S.sseLive ? "SSE Live" : "Polling"}`);
+ const uptimeValue = uptimeCard.querySelector(".kpi-val");
+ if (uptimeValue) uptimeValue.id = "ops-uptime";
+ kpi.append(
+  uptimeCard,
+  kpiCard("Error Ring", String(d.error_count || 0), `Quarantine held: ${d.quarantine_count || 0}`),
+  kpiCard("Active Preset", d.active_preset?.name || "Custom", d.active_preset?.summary || "—"),
+  kpiCard("Last Backup", d.last_backup_at ? fmtTime(d.last_backup_at) : "None yet", d.last_cleanup_at ? `Cleanup: ${fmtTime(d.last_cleanup_at)}` : "No cleanup run")
+ );
+ const hd = el("div", "section-head");
+ const acts = el("div", "cell-actions");
+ acts.append(
+  btn("Clear Live Logs", async () => {
+   if (await confirmDialog({ title: "Clear live log ring?", body: "Clear all in-memory INFO/WARN/ERROR log entries?", confirmText: "Clear logs", danger: true })) {
+    await mutate("/api/ops/clear_logs", {}, "Live log ring cleared");
+    S.liveLogs = [];
+   }
+  }, "btn sm ghost"),
+  btn("Clear Error Ring", async () => {
+   if (await confirmDialog({ title: "Clear error ring?", body: "Clear all warning/error entries from the error ring?", confirmText: "Clear errors", danger: true })) {
+    await mutate("/api/ops/clear_errors", {}, "Error ring cleared");
+   }
+  }, "btn sm danger")
+ );
+ const logTitle = el("h2", "", `Live Bot Log Tail (${S.liveLogs.length})`);
+ hd.append(logTitle, acts);
+
+ let bar = root.querySelector(".ops-log-filters");
+ if (!bar) {
+  // Keep native input, caret, focus and mobile keyboard during full polling.
+  bar = el("div", "toolbar ops-log-filters");
+  const sr = el("input", "grow");
+  sr.type = "search"; sr.placeholder = "Filter logs by logger or message…"; sr.value = S.opsSearch;
+  sr.setAttribute("aria-label", "Filter logs by logger or message");
+  const lvlSel = el("select", "ops-level-select"); lvlSel.setAttribute("aria-label", "Log level filter");
+  for (const lv of ["ALL", "ISSUES", "INFO", "WARN", "ERROR"]) {
+   const o = new Option(`Level: ${lv}`, lv); o.selected = S.opsLevel === lv; lvlSel.add(o);
+  }
+  const autoLbl = el("label", "toggle-lbl"), autoCb = el("input");
+  autoCb.type = "checkbox"; autoCb.checked = S.opsAutoScroll;
+  autoCb.addEventListener("change", () => {
+   S.opsAutoScroll = autoCb.checked;
+   if (S.opsAutoScroll) S.opsLogDraw?.();
+  });
+  sr.addEventListener("input", () => { S.opsSearch = sr.value; S.opsLogDraw?.(false); });
+  lvlSel.addEventListener("change", () => { S.opsLevel = lvlSel.value; S.opsLogDraw?.(false); });
+  autoLbl.append(autoCb, el("span", "", "Auto-scroll"));
+  bar.append(sr, lvlSel, autoLbl);
+ }
+
+ const insights = root.querySelector(".ops-log-insights") || el("section", "card ops-log-insights");
+ let insightState = OPS_LOG_INSIGHTS.get(insights);
+ if (!insightState) {
+  const head = el("div", "card-label");
+  head.append(el("span", "", "Log health"), el("span", "pill", "Retained tail · up to 250"));
+  const buttons = el("div", "ops-log-counts");
+  buttons.setAttribute("role", "group");
+  buttons.setAttribute("aria-label", "Quick log filters");
+  const fields = new Map();
+  for (const [level, label, tone] of [["ALL","All",""], ["ISSUES","Issues","warn"], ["WARN","Warnings","warn"], ["ERROR","Errors","crit"], ["INFO","Info","info"]]) {
+   const b = el("button", "ops-log-filter" + (tone ? " " + tone : ""));
+   b.type = "button";
+   b.dataset.level = level;
+   const count = el("strong", "num", "0");
+   b.append(el("span", "", label), count);
+   b.addEventListener("click", () => {
+    S.opsLevel = level;
+    const select = bar.querySelector(".ops-level-select");
+    if (select) select.value = level;
+    S.opsLogDraw?.(false);
+   });
+   buttons.append(b);
+   fields.set(level, { b, count });
+  }
+  const last = el("p", "kpi-meta"), sources = el("div", "ops-log-sources");
+  insightState = { fields, last, sources, signature: null };
+  OPS_LOG_INSIGHTS.set(insights, insightState);
+  insights.append(head, buttons, last, sources);
+ }
+ const host = root.querySelector(".ops-log-host") || el("div", "ops-log-host");
+ const draw = (keepPosition = true) => {
+  const q = S.opsSearch.trim().toLowerCase(), lv = S.opsLevel;
+  const src = S.liveLogs;
+  logTitle.textContent = `Live Bot Log Tail (${src.length})`;
+  const digest = opsLogSummary(src);
+  for (const [level, field] of insightState.fields) {
+   const number = String(digest.counts[level]);
+   if (field.count.textContent !== number) field.count.textContent = number;
+   const selected = level === lv;
+   if (field.selected !== selected) { field.selected = selected; field.b.setAttribute("aria-pressed", String(selected)); }
+  }
+  const lastText = digest.counts.ISSUES
+   ? `Latest issue: ${digest.lastIssue != null ? fmtTime(digest.lastIssue) : "time unavailable"}`
+   : "No warnings or errors in the retained log tail.";
+  if (insightState.last.textContent !== lastText) insightState.last.textContent = lastText;
+  const digestSignature = JSON.stringify(digest.sources);
+  if (insightState.signature !== digestSignature) {
+   insightState.signature = digestSignature;
+   insightState.sources.replaceChildren(...digest.sources.map(([logger, count]) =>
+    el("span", "pill warn", `${logger} · ${count} issue${count === 1 ? "" : "s"}`)));
+  }
+  const rows = src.filter((r) => {
+   const rl = String(r.level || "INFO").toUpperCase(), severity = opsSeverity(rl);
+   if (lv === "ISSUES" && severity !== "WARN" && severity !== "ERROR") return false;
+   if (lv !== "ALL" && lv !== "ISSUES" && severity !== lv) return false;
+   return !q || `${rl} ${r.logger} ${r.message}`.toLowerCase().includes(q);
+  });
+  if (!rows.length) { host.replaceChildren(el("div", "empty-state", src.length ? "No log entries match your filter." : "No log events captured yet.")); return; }
+  // Anchor the paused viewport to the log sequence, not its list index:
+  // the bounded ring can discard older rows as new entries arrive.
+  const previous = host.querySelector(".log-list");
+  // A REST poll can return cloned but identical rows. Compare only the
+  // displayed projection, not private raw message text, and avoid rebuilding
+  // the bounded ring (including any current native selection/scroll state).
+  const projected = rows.map(rec => [
+   rec.seq != null ? String(rec.seq) : null,
+   String(rec.level || "INFO").toUpperCase(),
+   dashboardPrivacyText(rec.logger || "bot", false, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges),
+   fmtTime(rec.ts),
+   dashboardPrivacyText(rec.message || "", DASHBOARD_PRIVACY.dashboard_hide_filenames, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges),
+  ]);
+  const signature = JSON.stringify(projected);
+  if (keepPosition && previous && OPS_LOG_SIGNATURES.get(previous) === signature) {
+   if (S.opsAutoScroll) previous.scrollTop = previous.scrollHeight;
+   return;
+  }
+  let anchor = null;
+  if (keepPosition && !S.opsAutoScroll && previous) {
+   const viewportTop = previous.getBoundingClientRect().top;
+   const visible = Array.from(previous.children).find(row => row.getBoundingClientRect().bottom > viewportTop);
+   if (visible?.dataset.logSeq) anchor = {
+    seq: visible.dataset.logSeq, offset: visible.getBoundingClientRect().top - viewportTop,
+   };
+  }
+  const list = el("div", "log-list");
+  for (const [seq, rl, logger, timestamp, message] of projected) {
+   const row = el("div", "log-row"), meta = el("div", "log-meta");
+   if (seq != null) row.dataset.logSeq = seq;
+   const severity = opsSeverity(rl), cls = severity === "ERROR" ? "crit" : severity === "WARN" ? "warn" : "info";
+   meta.append(el("span", "pill " + cls, rl), el("span", "mono", logger), el("span", "num", timestamp));
+   row.append(meta, el("div", "log-msg", message));
+   list.append(row);
+  }
+  OPS_LOG_SIGNATURES.set(list, signature);
+  host.replaceChildren(list);
+  if (S.opsAutoScroll) list.scrollTop = list.scrollHeight;
+  else if (anchor) {
+   const row = Array.from(list.children).find(node => node.dataset.logSeq === anchor.seq);
+   if (row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - anchor.offset;
+  }
+ };
+ S.opsLogDraw = draw;
+ const nodes = [kpi, restoreCard(), hd, insights, bar, host,
+  ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : [])];
+ // A full REST refresh must preserve the same log viewport as an SSE redraw.
+ // Do not detach the native host while replacing the surrounding KPI controls.
+ if (host.parentNode === root) {
+  const wanted = new Set(nodes);
+  for (const child of Array.from(root.children)) if (!wanted.has(child)) child.remove();
+  nodes.forEach((node, index) => {
+   const current = root.children[index];
+   if (current !== node) root.insertBefore(node, current || null);
+  });
+ } else root.replaceChildren(...nodes);
+ draw();
+}
+
+export { webhookCard, analyticsCard, renderQuarantine, downloadBackup, OPS_LOG_SIGNATURES, OPS_LOG_INSIGHTS, opsSeverity, opsLogSummary, renderOps };

@@ -607,8 +607,10 @@ def render_compare_png(
             try:
                 src_im = Image.open(sp)
                 enc_im = Image.open(ep)
-                src_rgb = src_im.convert("RGB")
-                enc_rgb = enc_im.convert("RGB")
+                # FFmpeg's extracted PNG frames are usually RGB already.
+                # Keep the owned image handles instead of copying full-size pixels.
+                src_rgb = src_im if src_im.mode == "RGB" else src_im.convert("RGB")
+                enc_rgb = enc_im if enc_im.mode == "RGB" else enc_im.convert("RGB")
 
                 sw, sh = src_rgb.size
                 ew, eh = enc_rgb.size
@@ -684,7 +686,11 @@ def render_compare_png(
                     src_aligned.close()
                 if enc_aligned is not None and enc_aligned is not enc_rgb:
                     enc_aligned.close()
-                for img_obj in (src_rgb, enc_rgb, src_im, enc_im):
+                if src_rgb is not None and src_rgb is not src_im:
+                    src_rgb.close()
+                if enc_rgb is not None and enc_rgb is not enc_im:
+                    enc_rgb.close()
+                for img_obj in (src_im, enc_im):
                     if img_obj is not None:
                         img_obj.close()
 

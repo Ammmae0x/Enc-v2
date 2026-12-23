@@ -522,3 +522,17 @@ tbody tr:hover{background:var(--row-hover)}
 @media(min-width:360px) and (max-width:520px){
  .kpi-grid>.card>.card-label{min-height:44px;align-content:flex-start;align-items:flex-start}
 }
+
+/* Operations diagnostics: quick actionable severity counts without refetching. */
+.ops-log-insights{display:grid;gap:12px;margin-bottom:14px}
+.ops-log-counts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.ops-log-filter{display:flex;flex-direction:column;gap:3px;align-items:flex-start;text-align:left;min-width:0;min-height:55px;padding:10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);color:var(--ink-2);font:inherit;font-size:12px;cursor:pointer}
+.ops-log-filter strong{font-size:19px;font-weight:750;color:var(--ink)}
+.ops-log-filter.warn strong{color:var(--warn)}.ops-log-filter.crit strong{color:var(--crit)}.ops-log-filter.info strong{color:var(--info)}
+.ops-log-filter[aria-pressed="true"]{border-color:var(--accent-border);background:var(--accent-dim)}
+.ops-log-filter:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ops-log-insights>p{margin:0}
+.ops-log-sources{display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.ops-log-sources .pill{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.ops-log-sources:empty{display:none}
+@media(max-width:680px){.ops-log-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.ops-log-filter{min-height:53px}.ops-log-filter:first-child{grid-column:1/-1}}

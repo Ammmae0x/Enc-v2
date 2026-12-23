@@ -248,3 +248,49 @@ def test_worker_can_decode_jpeg_still_at_zero_without_seek(tmp_path):
     Image.fromarray(pixels).save(source, format="JPEG")
     frame = worker._decode_frame(str(source), 0.0, time.monotonic() + 8)
     assert len(frame) == worker.FRAME_BYTES
+
+
+def test_manifest_rejects_conflicting_labels_on_hardlinked_source(tmp_path):
+    source = tmp_path / "private.mp4"
+    source.touch()
+    alias = tmp_path / "another-private.mp4"
+    os.link(source, alias)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps([
+        {"path": source.name, "label": "sfw"},
+        {"path": alias.name, "label": "nsfw"},
+    ]))
+    with pytest.raises(ValueError, match="Conflicting label") as exc:
+        bench.load_manifest(manifest, "balanced")
+    assert source.name not in str(exc.value) and alias.name not in str(exc.value)
+
+
+def test_labelled_directories_reject_cross_label_hardlinks(tmp_path):
+    safe, positive = tmp_path / "safe", tmp_path / "positive"
+    safe.mkdir()
+    positive.mkdir()
+    source = safe / "private.png"
+    source.touch()
+    alias = positive / "another-private.png"
+    os.link(source, alias)
+    with pytest.raises(ValueError, match="Conflicting label"):
+        bench.load_labelled_directories(safe, positive)
+
+
+def test_same_label_hardlinks_do_not_inflate_independent_sources(tmp_path, monkeypatch, capsys):
+    safe = tmp_path / "safe"
+    safe.mkdir()
+    source = safe / "private.png"
+    source.touch()
+    os.link(source, safe / "duplicate.png")
+    monkeypatch.setattr(bench, "load_worker", lambda: type("Worker", (), {
+        "MODELS": {"thorough": ("model", "url", 1, "sha", "MODEL")},
+        "_valid_model": staticmethod(lambda *args: True),
+        "_SITE_ROOTS_ENV": "ROOTS",
+    })())
+    monkeypatch.setattr(bench, "run_worker", Mock(return_value={"status": "no_flag", "sampled": 1, "planned": 1}))
+    bench.main(["--sfw-dir", str(safe), "--model", str(tmp_path / "model")])
+    data = json.loads(capsys.readouterr().out)
+    assert data["entries"] == 2 and data["unique_sources"] == 1
+    assert data["repeated_sources"] is True
+    assert data["summary"]["negative_specificity_all_labelled_ci95"] is None

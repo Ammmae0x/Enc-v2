@@ -53,6 +53,18 @@ SCAN_POLICY = load_local_module("enc_nsfw_scan_policy", POLICY)
 MEDIA_TIMING = load_local_module("enc_media_timing", TIMING)
 
 
+def source_labels(items):
+    """Validate labels by filesystem identity, including hardlinked aliases."""
+    labels = {}
+    for index, (source, label, _) in enumerate(items, 1):
+        metadata = source.stat()
+        identity = (metadata.st_dev, metadata.st_ino)
+        if identity in labels and labels[identity] != label:
+            raise BenchmarkInputError(f"Conflicting label for source in entry {index}")
+        labels[identity] = label
+    return labels
+
+
 def load_manifest(path, mode):
     with path.open("rb") as stream:
         raw = stream.read(MAX_MANIFEST_BYTES + 1)
@@ -63,7 +75,6 @@ def load_manifest(path, mode):
         raise BenchmarkInputError("Manifest must contain 1–1000 labelled entries")
     max_samples = 8 if mode == "balanced" else 16
     items = []
-    labels_by_source = {}
     for index, entry in enumerate(data, 1):
         if not isinstance(entry, dict) or set(entry) not in ({"path", "label"}, {"path", "label", "timestamps"}):
             raise BenchmarkInputError(f"Invalid entry {index}")
@@ -83,10 +94,8 @@ def load_manifest(path, mode):
         full = (path.parent / source).resolve()
         if not full.is_file():
             raise BenchmarkInputError(f"Local media missing in entry {index}")
-        if full in labels_by_source and labels_by_source[full] != label:
-            raise BenchmarkInputError(f"Conflicting label for source in entry {index}")
-        labels_by_source[full] = label
         items.append((full, label, stamps))
+    source_labels(items)
     return items
 
 
@@ -114,6 +123,7 @@ def load_labelled_directories(sfw_dir, nsfw_dir):
                 raise BenchmarkInputError("Directories exceed 1000 recognized media entries")
     if not items:
         raise BenchmarkInputError("No recognized local media in selected directories")
+    source_labels(items)
     return items
 
 
@@ -206,7 +216,7 @@ def summary(rows, *, independent_entries=True):
         return round(n / d, 6) if d else None
     def interval(n, d):
         # Wilson 95% interval for independent Bernoulli observations.
-        # Repeated source paths are not independent; suppress their intervals.
+        # Repeated filesystem sources are not independent; suppress intervals.
         if not independent_entries or not d:
             return None
         z = 1.959963984540054
@@ -250,6 +260,7 @@ def main(argv=None):
         if not worker._valid_model(args.model, size, digest):
             raise BenchmarkInputError("Local model does not match the pinned checksum")
         items = load_labelled_directories(args.sfw_dir, args.nsfw_dir) if using_dirs else load_manifest(args.manifest, args.mode)
+        unique_sources = len(source_labels(items))
     except (OSError, ValueError, ImportError, TypeError, OverflowError) as exc:
         # Do not print raw exceptions for file paths or parse errors.
         message = str(exc) if isinstance(exc, BenchmarkInputError) else "Could not read local benchmark inputs"
@@ -272,7 +283,6 @@ def main(argv=None):
         except OSError:
             result = {"status": "unavailable"}
         rows.append({"entry": index, "label": label, "plan": plan_kind, **result})
-    unique_sources = len({source for source, _, _ in items})
     repeated_sources = unique_sources != len(items)
     print(json.dumps({"mode": args.mode, "cap_mib": args.cap, "model_sha256": digest,
                       "scope": "offline shared video planner or explicit frame plan; no metadata classifier or live queue",

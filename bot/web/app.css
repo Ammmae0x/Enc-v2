@@ -334,6 +334,7 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 @media(max-width:680px){
  .history-toolbar select,.history-toolbar input,.history-toolbar button{min-height:44px}
  .history-table{overflow:visible;border:0;background:transparent}
+ .history-refresh,.history-export{min-height:44px}
  .history-table table{display:block}
  .history-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
  .history-table tbody{display:grid;gap:12px}

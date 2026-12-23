@@ -276,7 +276,7 @@ def res_bucket_for_height(height: Any) -> str:
     """Map video pixel height into coarse resolution buckets for per-codec EWMA ETA."""
     try:
         h = int(height or 0)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return "any"
     if h <= 0:
         return "any"

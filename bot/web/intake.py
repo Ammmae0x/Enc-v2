@@ -576,6 +576,7 @@ async def probe_url(data):
     import aiofiles
     import aiohttp
 
+    from bot.utils.file_io import file_io
     from bot.utils.media_profile import build_media_inspection, inspect_local_media
     from bot.utils.public_http import request
 
@@ -584,9 +585,17 @@ async def probe_url(data):
     reserve = int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30))
     if (await asyncio.to_thread(shutil.disk_usage, ".")).free < reserve + 2 * limit:
         raise APIError("Insufficient free space for inspection", 503)
-    directory = await asyncio.to_thread(tempfile.mkdtemp, dir=".")
-    path = posixpath.join(directory, "probe.media")
+    directory = None
+
+    def create_owned_directory():
+        nonlocal directory
+        directory = tempfile.mkdtemp(dir=".")
+
     try:
+        # A cancelled to_thread can still create the directory after the
+        # await finishes. Keep ownership through the creation and cleanup.
+        await file_io(create_owned_directory)
+        path = posixpath.join(directory, "probe.media")
         async with asyncio.timeout(30), aiofiles.open(path, "wb") as file:
             start = 0
             for _ in range(2):
@@ -611,7 +620,8 @@ async def probe_url(data):
     except (TimeoutError, aiohttp.ClientError, ValueError) as exc:
         raise APIError("Media probe failed") from exc
     finally:
-        await asyncio.to_thread(shutil.rmtree, directory, ignore_errors=True)
+        if directory is not None:
+            await file_io(shutil.rmtree, directory, ignore_errors=True)
 
 
 AUX_LIMIT = 5 * 1024 * 1024

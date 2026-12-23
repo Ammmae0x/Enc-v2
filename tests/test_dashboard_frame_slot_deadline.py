@@ -8,23 +8,26 @@ from aiohttp import web
 from bot.web import media
 
 
-@pytest.mark.parametrize("endpoint,probe", [
-    ("preview", "get_all_active_encoders"),
-    ("compare", "_current_comparison_pair"),
+@pytest.mark.parametrize("endpoint,probe,query,expected_kwargs", [
+    ("preview", "get_all_active_encoders", {}, {}),
+    ("compare", "_current_comparison_pair", {}, {"live": False}),
+    ("compare", "_current_comparison_pair", {"live": "1"}, {"live": True}),
 ])
-async def test_waiting_frame_request_expires_without_running(monkeypatch, endpoint, probe):
+async def test_waiting_frame_request_expires_without_running(
+    monkeypatch, endpoint, probe, query, expected_kwargs,
+):
     lock = asyncio.Lock()
     monkeypatch.setattr(media, "frame_lock", lock)
     monkeypatch.setattr(media, "FRAME_SLOT_TIMEOUT", 0.015, raising=False)
     calls = []
 
-    def probe_current():
-        calls.append(probe)
+    def probe_current(**kwargs):
+        calls.append((probe, kwargs))
         return [] if endpoint == "preview" else (None, "last")
 
     monkeypatch.setattr(media, probe, probe_current)
     handler = getattr(media, endpoint)
-    request = SimpleNamespace(query={})
+    request = SimpleNamespace(query=query)
     async with lock:
         with pytest.raises(web.HTTPServiceUnavailable) as caught:
             await asyncio.wait_for(handler(request), 0.15)
@@ -34,7 +37,7 @@ async def test_waiting_frame_request_expires_without_running(monkeypatch, endpoi
 
     with pytest.raises(web.HTTPNotFound):
         await handler(request)
-    assert calls == [probe]
+    assert calls == [(probe, expected_kwargs)]
     assert not lock.locked(), "normal exception releases admitted slot"
 
 

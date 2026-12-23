@@ -280,12 +280,18 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         os.path.dirname(os.path.abspath(out_jpg)),
         f".shot_{uuid.uuid4().hex}.jpg",
     )
-    eff_threads = _helper_screenshot_threads_and_conc()[0]
+    eff_threads = str(max(1, int(_helper_screenshot_threads_and_conc()[0])))
+    # Budget each process's input decoder and scaling graph as well as
+    # the JPEG encoder: several frame extractions can run concurrently.
     raw_args = [
         "ffmpeg",
         "-hide_banner",
         "-loglevel",
         "error",
+        "-threads",
+        eff_threads,
+        "-filter_threads",
+        eff_threads,
     ]
     if _is_http_url(video_path):
         raw_args.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
@@ -307,7 +313,7 @@ async def _extract_frame(video_path: str, ts: float, out_jpg: str) -> bool:
         "-q:v",
         "2",
         "-threads",
-        str(max(1, int(eff_threads))),
+        eff_threads,
         candidate,
         "-y",
     ])

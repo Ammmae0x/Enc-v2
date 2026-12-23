@@ -707,28 +707,32 @@
   const actions = el("div", "cell-actions");
   const output = el("textarea"); output.readOnly = true; output.setAttribute("aria-label", "Selected direct media URLs");
   const selection = el("details"); selection.append(el("summary", "", "Show selected links to copy"), output); selection.hidden = true;
-  let entries = [], selected = new Set(), checks = [], generation = 0;
+  let entries = [], selected = new Set(), checks = [], generation = 0, reading = false;
   const update = () => {
-   selectAll.disabled = !entries.length || selected.size === entries.length;
-   clearAll.disabled = !selected.size;
-   prepare.disabled = selected.size !== 1;
-   selection.hidden = !selected.size;
-   output.value = entries.filter((_,i)=>selected.has(i)).map(e=>e.url).join("\n");
+   selectAll.disabled = reading || !entries.length || selected.size === entries.length;
+   clearAll.disabled = reading || !selected.size;
+   prepare.disabled = reading || selected.size !== 1;
+   selection.hidden = reading || !selected.size;
+   output.value = reading ? "" : entries.filter((_,i)=>selected.has(i)).map(e=>e.url).join("\n");
    count.textContent = `${selected.size} of ${entries.length} selected`;
+   checks.forEach(c=>c.disabled=reading);
   };
   const selectAll = el("button", "btn sm", "Select all"); selectAll.type = "button";
   const clearAll = el("button", "btn sm", "Clear selection"); clearAll.type = "button";
   const count = el("span", "pill num");
   const prepare = el("button", "btn sm primary", "Prepare one job"); prepare.type = "button";
-  selectAll.addEventListener("click", () => { selected = new Set(entries.map((_,i)=>i)); checks.forEach(c=>c.checked=true); update(); });
-  clearAll.addEventListener("click", () => { selected.clear(); checks.forEach(c=>c.checked=false); update(); });
+  selectAll.addEventListener("click", () => { if (reading) return; selected = new Set(entries.map((_,i)=>i)); checks.forEach(c=>c.checked=true); update(); });
+  clearAll.addEventListener("click", () => { if (reading) return; selected.clear(); checks.forEach(c=>c.checked=false); update(); });
   prepare.addEventListener("click", () => {
-   if (selected.size !== 1) return;
+   if (reading || selected.size !== 1) return;
    const entry = entries[[...selected][0]];
    if (entry && onPrepare(entry.url)) dialog.close();
   });
   actions.append(selectAll,clearAll,count,prepare);
-  const render = () => {
+  const render = (preserveSelection = false) => {
+   // Editing the export (including adding another pasted section) retains
+   // only choices whose exact direct-file URLs are still in the new list.
+   const prior = preserveSelection ? new Set(entries.filter((_,i)=>selected.has(i)).map(e=>e.url)) : new Set();
    selected.clear(); checks = []; entries = []; results.replaceChildren(); results.hidden = true;
    try {
     const parsed = parseExportedMediaList(source.value);
@@ -737,26 +741,32 @@
     entries.forEach((entry,i) => {
      const label = el("label");
      const check = el("input"); check.type = "checkbox";
+     if (prior.has(entry.url)) { check.checked = true; selected.add(i); }
      const name = DASHBOARD_PRIVACY.dashboard_hide_filenames ? `Video ${i+1}` : entry.name;
      label.append(check,el("span","",name));
-     check.addEventListener("change", () => { if(check.checked) selected.add(i); else selected.delete(i); update(); });
+     check.addEventListener("change", () => { if (reading) return; if(check.checked) selected.add(i); else selected.delete(i); update(); });
      checks.push(check); results.append(label);
     });
     results.hidden = !entries.length;
    } catch (e) { summary.textContent = e.message; }
    update();
   };
-  source.addEventListener("input", () => { generation++; render(); });
+  source.addEventListener("input", () => { generation++; reading=false; render(true); });
   file.addEventListener("change", async () => {
    const revision=++generation, chosen=file.files?.[0];
-   if (!chosen) return;
+   if (!chosen) { reading=false; render(true); return; }
+   // Prevent preparing an item from the old file while a replacement file
+   // is still being read. The source remains editable to supersede the read.
+   reading=true; summary.textContent="Reading local export…"; update();
    try {
     if (chosen.size > 65536) throw new Error("Media list is too large (maximum 64 KiB).");
     const text=await chosen.text();
     if (revision !== generation || !dialog.open) return;
-    source.value=text; render();
+    reading=false; source.value=text; render();
    } catch(e) {
-    if (revision===generation && dialog.open) summary.textContent=(e.message || "Could not read this export.") + " Previous preview unchanged.";
+    if (revision===generation && dialog.open) {
+     reading=false; summary.textContent=(e.message || "Could not read this export.") + " Previous preview unchanged."; update();
+    }
    }
   });
   dialog.addEventListener("close", () => { generation++; });

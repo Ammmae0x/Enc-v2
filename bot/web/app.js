@@ -865,6 +865,10 @@
   historyWatchCount++;
   interruptHistoryThumb(true);
   const video = el("video"), notice = el("div", "playback-error");
+  const playbackStatus = el("div", "playback-status");
+  const playbackBadge = el("span", "pill info"), playbackText = el("span", "kpi-meta");
+  playbackStatus.setAttribute("role", "status");
+  playbackStatus.append(playbackBadge, playbackText);
   const message = el("p"), actions = el("div", "cell-actions");
   const source = "/api/media/stream/" + row.history_id;
   let original = false;
@@ -876,7 +880,44 @@
    return source + (params.length ? "?" + params.join("&") : "");
   };
   let compatible = false, closed = false, diagnostic = null, resumeAt = null;
-  let lastPlaybackTime = 0, diagnosed = false, resumeSeekFailed = false;
+  let lastPlaybackTime = 0, diagnosed = false, resumeSeekFailed = false, playbackState = null;
+  const showPlaybackState = (state, label, detail, tone) => {
+   if (closed || (diagnosed && state !== "error") || playbackState === state) return;
+   playbackState = state;
+   playbackStatus.hidden = state === "error";
+   playbackBadge.className = "pill " + tone;
+   playbackBadge.textContent = label;
+   playbackText.textContent = detail;
+  };
+  const loadingPlayback = () => showPlaybackState("loading", "Loading", "Reading video information…", "info");
+  const seekingPlayback = () => showPlaybackState("seek", "Seeking", "Loading the requested position…", "info");
+  const waitingPlayback = () => {
+   if (video.seeking) seekingPlayback();
+   else if (video.readyState === 0) loadingPlayback();
+   else showPlaybackState("buffer", "Buffering", "Waiting for video data. Retry if this persists.", "warn");
+  };
+  const readyPlayback = () => {
+   if (video.seeking) seekingPlayback();
+   else if (video.ended) showPlaybackState("ended", "Finished", "Playback completed.", "ok");
+   // preload=metadata can deliberately stop before a decoded picture is ready.
+   // A paused player with metadata is ready for the user's choice, not stalled.
+   else if (video.paused && video.readyState >= 1) showPlaybackState("paused", "Ready", "Press play or seek to a new position.", "ok");
+   else if (video.readyState < 2) waitingPlayback();
+   else if (playbackState !== "playing") showPlaybackState("ready", "Ready", "Video data is ready; playback can resume.", "ok");
+  };
+  loadingPlayback();
+  video.onloadstart = loadingPlayback;
+  video.onwaiting = waitingPlayback;
+  video.onstalled = () => {
+   // A stalled network fetch may occur while the browser still has playable
+   // buffered frames. Do not label healthy playback as stalled.
+   if (video.readyState >= 3 && !video.seeking) return;
+   showPlaybackState("stall", "Waiting for data", "The video is taking longer to load. Retry if needed.", "warn");
+  };
+  video.onseeking = seekingPlayback;
+  video.onplaying = () => showPlaybackState("playing", "Playing", "Video is playing.", "ok");
+  video.onpause = readyPlayback;
+  video.onended = readyPlayback;
   const rememberPosition = (seeked = false) => {
    if (closed || video.error || !Number.isFinite(video.currentTime)) return;
    if (resumeAt != null) {
@@ -889,7 +930,7 @@
    lastPlaybackTime = Math.max(0, video.currentTime);
   };
   video.ontimeupdate = () => rememberPosition();
-  video.onseeked = () => rememberPosition(true);
+  video.onseeked = () => { rememberPosition(true); readyPlayback(); };
   const preservePosition = () => {
    if (resumeAt != null) return;
    if (Number.isFinite(video.currentTime) && video.currentTime > 0) {
@@ -940,6 +981,8 @@
    updateVariant();
    alt.textContent = compatible ? "Retry compatible copy" : "Try compatible copy";
    notice.hidden = true;
+   playbackState = null;
+   loadingPlayback();
    video.src = sourceUrl(original, alternate);
    video.load();
   };
@@ -964,6 +1007,7 @@
    // must not overwrite a specific response or initiate another Telegram HEAD.
    if (diagnosed) return;
    diagnosed = true;
+   showPlaybackState("error", "", "", "warn");
    const network = video.error?.code === 2;
    const variantName = original ? "original" : "encoded";
    message.textContent = compatible
@@ -990,7 +1034,7 @@
     } else if (response.status === 502 || response.status === 504) {
      message.textContent = "Telegram playback service is temporarily unavailable for this video. Retry later.";
     } else if (response.status === 503 || response.status === 429) {
-     message.textContent = "The dashboard is temporarily busy. Try playback again shortly.";
+     message.textContent = "Playback failed and the availability check is temporarily busy. Try playback again shortly.";
     } else if (response.status === 401 || response.status === 403) {
      message.textContent = "The dashboard could not authorize playback. Sign in again if needed.";
     }
@@ -1025,15 +1069,20 @@
    diagnosed = false;
    notice.hidden = true;
    restorePosition();
+   readyPlayback();
   };
-  video.oncanplay = video.ondurationchange = () => {
+  video.oncanplay = () => {
+   if (resumeSeekFailed) restorePosition();
+   readyPlayback();
+  };
+  video.ondurationchange = () => {
    if (resumeSeekFailed) restorePosition();
   };
   video.src = sourceUrl();
   const tools = el("div", "toolbar");
   // Keep recovery controls available even when playback stalls without firing error.
   tools.append(download, actions);
-  dialog.append(variants, sourceHint, video, tools, notice);
+  dialog.append(variants, sourceHint, video, playbackStatus, tools, notice);
   dialog.addEventListener("close", () => {
    if (closed) return;
    closed = true;

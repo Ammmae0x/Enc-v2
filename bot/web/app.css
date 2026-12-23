@@ -394,6 +394,9 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
  .history-table .history-cell-label{display:block;margin-bottom:2px;font-size:11px;font-weight:650;color:var(--muted)}
 }
 .playback-error{color:var(--warn)}
+.playback-status{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;background:var(--bg);border:1px solid var(--border);border-radius:9px;min-height:42px}
+.playback-status .kpi-meta{flex:1;min-width:0;overflow-wrap:anywhere}
+
 .drop-zone{display:flex;gap:10px;flex-wrap:wrap;align-items:center;border:1px dashed var(--border-strong);border-radius:var(--radius);padding:16px;background:var(--surface)}
 .drop-zone>*{max-width:100%}
 .drop-zone.dragging{background:var(--accent-dim);border-color:var(--accent)}

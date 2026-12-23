@@ -788,7 +788,7 @@ def test_live_preview_frontend_contract():
     assert 'if (S.view === "live") return "/api/overview";' in app_js
 
     # Old inline preview removed from Overview liveCard(); Open Live Preview button added
-    live_card_src = app_js.split("function liveCard(job)", 1)[1].split("function field(", 1)[0]
+    live_card_src = app_js.split("function liveCard(", 1)[1].split("function field(", 1)[0]
     assert "addFrame" not in live_card_src
     assert "live-frame" not in live_card_src
     assert "Open Live Preview" in live_card_src

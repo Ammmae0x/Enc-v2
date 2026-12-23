@@ -1578,7 +1578,7 @@
   }
   return null;
  }
- function liveCard(job) {
+ function liveCard(job, previous = null) {
   const card = el("section", "card live-job spacer-bot");
   const head = el("div", "card-label");
   const knownProgress = job.progress_pct != null && Number.isFinite(Number(job.progress_pct));
@@ -1592,15 +1592,15 @@
   for (const metric of [job.preset, job.fps != null && fmtNum(job.fps, " FPS", 1), job.speed, job.bitrate, job.eta_seconds != null && "ETA " + fmtDur(job.eta_seconds), fmtDur(job.elapsed_seconds) + " elapsed"]) {
    if (metric) metrics.append(el("span", "pill num", metric));
   }
-  const actions = el("div", "cell-actions");
-  if (job.stage === "encode") {
+  const actions = previous?.lastElementChild || el("div", "cell-actions");
+  if (!previous && job.stage === "encode") {
    const action = job.is_paused ? "resume" : "pause";
    actions.append(
     btn("Open Live Preview", () => go("live"), "btn sm"),
     btn(titleCase(action) + " encode", () => mutate("/api/encode/" + action, { id: job.id }), "btn sm primary")
    );
   }
-  for (const requeue of job.can_cancel === false ? [] : [false, true]) {
+  for (const requeue of previous || job.can_cancel === false ? [] : [false, true]) {
    const label = requeue ? "Cancel & requeue" : "Cancel job";
    actions.append(btn(label, async () => {
     if (await confirmDialog({ title: label + "?", body: requeue ? "The active job will move to the end of the queue." : "The active job will be removed from the queue.", confirmText: label, danger: true })) {
@@ -1635,6 +1635,13 @@
   }
   card.append(metrics);
   if (job.input_mb) card.append(el("div", "kpi-meta", fmtNum(job.input_mb, " MiB input", 1) + " → " + fmtNum(job.est_output_mb, " MiB estimated", 1)));
+  if (previous) {
+   // Preserve the existing action panel and its focus/busy state; only
+   // replace the changing telemetry nodes before it.
+   for (const child of Array.from(previous.children)) if (child !== actions) child.remove();
+   for (const child of Array.from(card.children)) previous.insertBefore(child, actions);
+   return previous;
+  }
   card.append(actions);
   return card;
  }
@@ -1819,7 +1826,21 @@
   const chHead = el("div", "section-head"); chHead.append(el("h2", "", "14-Day Compression Savings (GB)"));
   const chCard = el("section", "card"); chCard.append(svgDailyChart(d.daily));
   const preflight = renderPreflightStatus(d.preflight);
-  $("view-root").replaceChildren(...(d.active_job ? [liveCard(d.active_job)] : []), kpi, strip, stHead, ...(preflight ? [preflight] : []), stages, chHead, chCard);
+  const root = $("view-root"), job = d.active_job;
+  const actionKey = job?.id == null ? null : JSON.stringify([job.id, job.stage, Boolean(job.is_paused), job.can_cancel !== false]);
+  const prior = root.firstElementChild;
+  const keepActive = actionKey !== null && prior?.getAttribute("data-overview-action-key") === actionKey;
+  const activeCard = job ? liveCard(job, keepActive ? prior : null) : null;
+  if (activeCard && actionKey !== null) activeCard.setAttribute("data-overview-action-key", actionKey);
+  const rest = [kpi, strip, stHead, ...(preflight ? [preflight] : []), stages, chHead, chCard];
+  if (keepActive) {
+   // Moving a retained node through replaceChildren would still detach
+   // native focus/taps. Keep the active card mounted in its original slot.
+   for (const child of Array.from(root.children).slice(1)) child.remove();
+   root.append(...rest);
+  } else {
+   root.replaceChildren(...(activeCard ? [activeCard] : []), ...rest);
+  }
  }
  function updatePreflightIdle(els, scan, category) {
   const running = scan?.kind === "nsfw_visual";

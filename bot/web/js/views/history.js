@@ -637,13 +637,17 @@ function renderHistory(d) {
  const viewActions = $("view-actions");
  let refreshHistory = viewActions.querySelector(".history-refresh");
  if (!refreshHistory) refreshHistory = btn("Refresh History", () => refresh(), "btn sm history-refresh");
+ const wrapped = d.wrapped_report_enabled === true
+  ? viewActions.querySelector(".history-wrapped") || btn("Wrapped", () => openWrappedModal(), "btn sm history-wrapped")
+  : null;
  if (refreshHistory.parentNode === viewActions) {
   // Preserve the manual refresh control and its focus while replacing the
   // export button's frozen count/query with the new committed snapshot.
-  for (const child of Array.from(viewActions.children)) if (child !== refreshHistory) child.remove();
+  for (const child of Array.from(viewActions.children)) if (child !== refreshHistory && child !== wrapped) child.remove();
   viewActions.insertBefore(expBtn, refreshHistory);
+  if (wrapped && wrapped.parentNode !== viewActions) viewActions.append(wrapped);
  } else {
-  viewActions.replaceChildren(expBtn, refreshHistory);
+  viewActions.replaceChildren(expBtn, refreshHistory, ...(wrapped ? [wrapped] : []));
  }
  const kpi = el("section", "kpi-grid");
  const count = sum.total_jobs ?? totalCount;
@@ -824,11 +828,54 @@ async function openTimelineModal(jobId) {
 }
 
 async function openWrappedModal(period = "weekly") {
- const dialog = studio(`Enc-v2 ${period === "monthly" ? "Monthly" : "Weekly"} Wrapped`);
- const img = el("img", "wrapped-card-img");
- img.src = `/api/wrapped.png?period=${encodeURIComponent(period)}`;
- img.alt = "Enc-v2 Wrapped visual summary card";
- dialog.append(img);
+ const dialog = studio("Enc-v2 Wrapped");
+ const actions = el("div", "toolbar"), status = el("p", "kpi-meta");
+ status.setAttribute("role", "status");
+ const body = el("div", "wrapped-body");
+ const selectors = new Map();
+ let selected = period === "monthly" ? "monthly" : "weekly", active = null, closed = false;
+ const retry = btn("Retry", () => load(selected), "btn sm");
+ retry.hidden = true;
+ function load(next) {
+  if (closed) return;
+  selected = next;
+  for (const [value, button] of selectors) {
+   button.setAttribute("aria-pressed", String(value === selected));
+  }
+  retry.hidden = true;
+  status.textContent = "Preparing report…";
+  if (active) active.removeAttribute("src");
+  const img = el("img", "wrapped-card-img");
+  active = img;
+  img.alt = `Enc-v2 ${selected} Wrapped visual summary card`;
+  img.hidden = true;
+  img.addEventListener("load", () => {
+   if (closed || active !== img) return;
+   img.hidden = false;
+   status.textContent = "";
+  }, { once: true });
+  img.addEventListener("error", () => {
+   if (closed || active !== img) return;
+   status.textContent = "Could not load Wrapped report.";
+   retry.hidden = false;
+  }, { once: true });
+  const params = new URLSearchParams({period: selected});
+  if (DASHBOARD_PRIVACY.dashboard_hide_filenames) params.set("hide_filename", "1");
+  img.src = "/api/wrapped.png?" + params.toString();
+  body.replaceChildren(img);
+ }
+ for (const [value, label] of [["weekly", "Weekly"], ["monthly", "Monthly"]]) {
+  const button = btn(label, () => { if (value !== selected) load(value); }, "btn sm");
+  selectors.set(value, button);
+  actions.append(button);
+ }
+ actions.append(retry);
+ dialog.append(actions, status, body);
+ dialog.addEventListener("close", () => {
+  closed = true;
+  active?.removeAttribute("src");
+ }, { once: true });
+ load(selected);
  return dialog;
 }
 

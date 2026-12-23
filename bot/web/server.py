@@ -736,6 +736,8 @@ def create_app(token=""):
 
         period = request.query.get("period", "weekly")
         stats = await asyncio.to_thread(build_wrapped_stats, period)
+        if request.query.get("hide_filename") == "1" and isinstance(stats.get("top_saving"), dict):
+            stats = {**stats, "top_saving": {**stats["top_saving"], "name": "File name hidden"}}
         png = await asyncio.to_thread(render_wrapped_card_png, stats)
         return web.Response(body=png, content_type="image/png")
 

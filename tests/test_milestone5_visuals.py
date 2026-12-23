@@ -140,3 +140,34 @@ def test_wrapped_growth_label_uses_bytes_even_when_percentage_rounds_to_zero():
     assert stats["saved_pct"] == 0.0
     assert wrapped_report._storage_label(stats)[0] == "STORAGE GROWTH"
     assert stats["top_saving"] is None
+
+
+def test_history_reports_wrapped_opt_in_live_setting(monkeypatch):
+    from bot.config import _bot
+    from bot.web import ops
+
+    monkeypatch.setattr(ops.history_utils, "dashboard_history_snapshot", lambda: {"records": []})
+    monkeypatch.setattr(_bot, "wrapped_report_enabled", False, raising=False)
+    assert ops.history_snapshot({}, ("name",))["wrapped_report_enabled"] is False
+    monkeypatch.setattr(_bot, "wrapped_report_enabled", True, raising=False)
+    assert ops.history_snapshot({}, ("name",))["wrapped_report_enabled"] is True
+
+
+async def test_wrapped_web_image_can_hide_filename_without_mutating_stats(monkeypatch):
+    stats = {"period": "weekly", "top_saving": {"name": "Synthetic clip", "saved_bytes": 5}}
+    monkeypatch.setattr(wrapped_report, "build_wrapped_stats", lambda _period: stats)
+    captured = []
+
+    def render(report):
+        captured.append(report)
+        return b"synthetic image"
+
+    monkeypatch.setattr(wrapped_report, "render_wrapped_card_png", render)
+    async with TestClient(TestServer(create_app(SECRET))) as client:
+        assert (await client.get("/api/wrapped.png?hide_filename=1", headers=AUTH)).status == 200
+        assert (await client.get("/api/wrapped.png", headers=AUTH)).status == 200
+
+    assert captured[0]["top_saving"]["name"] == "File name hidden"
+    assert captured[0]["top_saving"]["saved_bytes"] == 5
+    assert captured[1]["top_saving"]["name"] == "Synthetic clip"
+    assert stats["top_saving"]["name"] == "Synthetic clip"

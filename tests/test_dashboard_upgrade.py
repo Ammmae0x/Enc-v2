@@ -834,7 +834,12 @@ def test_live_preview_frontend_contract():
     assert "scheduleLiveTimer(true)" not in steady_branch
     assert "clearLiveTimer()" not in steady_branch
     assert "scheduleLiveTimer(true);" in app_js.split("async function fetchLiveFrame", 1)[1].split("function teardownLive", 1)[0]
-    assert "scheduleLiveTimer(true);" in app_js.split("function mountLive()", 1)[1].split("function updateLive", 1)[0]
+    # Interval changes delegate to a single handler; steady snapshots still
+    # must not restart the timer. Manual interval changes intentionally do.
+    interval_src = app_js.split("const setLiveInterval =", 1)[1].split("function mountLive()", 1)[0]
+    assert "scheduleLiveTimer(true);" in interval_src
+    mount_src = app_js.split("function mountLive()", 1)[1].split("function updateLive", 1)[0]
+    assert "setLiveInterval(Number(intervalSel.value))" in mount_src
 
 
 def test_compare_frames_mobile_contract():

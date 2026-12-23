@@ -1229,8 +1229,11 @@
   paused: false,
   hasSavedComparison: false,
   timer: null,
+  ageTimer: null,
   ctrl: null,
   inFlight: false,
+  requestManual: false,
+  badge: null,
   gen: 0,
   pendingManual: false,
   objectUrl: null,
@@ -1247,6 +1250,7 @@
  const abortLiveFetch = () => {
   LIVE.gen += 1;
   LIVE.inFlight = false;
+  LIVE.requestManual = false;
   if (LIVE.ctrl) {
    const c = LIVE.ctrl;
    LIVE.ctrl = null;
@@ -1287,20 +1291,60 @@
   !document.hidden &&
   S.liveIntervalMs > 0
  );
+ const renderLiveBadge = () => {
+  if (!LIVE.els || !LIVE.badge) return;
+  let { label, cls } = LIVE.badge;
+  const manualOnly = S.liveIntervalMs === 0;
+  if (label === "Live" && manualOnly) { label = "Auto off"; cls = ""; }
+  else if (label === "Live" && LIVE.lastUpdatedAt &&
+           Date.now() - LIVE.lastUpdatedAt.getTime() >= Math.max(12000, 2 * S.liveIntervalMs + 3000)) {
+   // An automatic request may be slow without raising a network error.
+   // Distinguish an ageing still from a genuinely fresh live preview.
+   label = "Delayed frame"; cls = "warn";
+  }
+  else if (label === "Retrying…" || label === "Last frame · retrying…" || label === "Last frame · refresh") {
+   if (manualOnly || LIVE.paused) label = LIVE.hasFrame ? "Last frame · refresh" : "Refresh needed";
+   else if (label === "Last frame · refresh") label = "Last frame · retrying…";
+  }
+  const b = LIVE.els.frameBadge, classes = "pill" + (cls ? " " + cls : "");
+  if (b.textContent !== label) b.textContent = label;
+  if (b.className !== classes) b.className = classes;
+ };
  const setLiveBadge = (label, cls = "") => {
-  if (!LIVE.els) return;
-  LIVE.els.frameBadge.textContent = label;
-  LIVE.els.frameBadge.className = "pill" + (cls ? " " + cls : "");
+  LIVE.badge = { label, cls };
+  renderLiveBadge();
  };
  const fmtClockHMS = (d) => (
   d instanceof Date && !Number.isNaN(d.getTime())
    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
    : "—"
  );
+ const clearLiveAgeTimer = () => {
+  clearInterval(LIVE.ageTimer);
+  LIVE.ageTimer = null;
+ };
+ const updateLiveFrameAge = () => {
+  const ageEl = LIVE.els?.frameAge;
+  if (!ageEl) return;
+  const known = LIVE.lastUpdatedAt instanceof Date && Number.isFinite(LIVE.lastUpdatedAt.getTime());
+  const seconds = known ? Math.max(0, Math.floor((Date.now() - LIVE.lastUpdatedAt.getTime()) / 1000)) : null;
+  const text = seconds == null ? "Age —" : seconds < 60 ? `Age ${seconds}s` : `Age ${fmtDur(seconds)}`;
+  if (ageEl.textContent !== text) ageEl.textContent = text;
+  renderLiveBadge();
+ };
+ const syncLiveAgeTimer = () => {
+  updateLiveFrameAge();
+  if (!LIVE.mounted || !LIVE.active || document.hidden || !LIVE.hasFrame || !LIVE.lastUpdatedAt || !LIVE.els?.frameAge) {
+   clearLiveAgeTimer();
+   return;
+  }
+  if (LIVE.ageTimer == null) LIVE.ageTimer = setInterval(updateLiveFrameAge, 1000);
+ };
  const updateLiveFrameMeta = () => {
   if (!LIVE.els) return;
   LIVE.els.framePos.textContent = LIVE.lastFrameSec != null ? `Frame @ ${fmtDur(LIVE.lastFrameSec)}` : "Frame @ —";
   LIVE.els.frameUpdated.textContent = LIVE.lastUpdatedAt ? `Updated ${fmtClockHMS(LIVE.lastUpdatedAt)}` : "Not updated yet";
+  syncLiveAgeTimer();
  };
  const scheduleLiveTimer = (reset = false) => {
   if (reset) clearLiveTimer();
@@ -1324,6 +1368,7 @@
    return;
   }
   LIVE.inFlight = true;
+  LIVE.requestManual = manual;
   clearLiveTimer();
   const ctrl = new AbortController();
   LIVE.ctrl = ctrl;
@@ -1433,6 +1478,7 @@
    if (LIVE.gen === myGen) {
     if (LIVE.ctrl === ctrl) LIVE.ctrl = null;
     LIVE.inFlight = false;
+    LIVE.requestManual = false;
     if (LIVE.pendingManual && S.view === "live" && LIVE.mounted && LIVE.active) {
      LIVE.pendingManual = false;
      fetchLiveFrame(true);
@@ -1444,6 +1490,7 @@
  }
  function teardownLive() {
   clearLiveTimer();
+  clearLiveAgeTimer();
   abortLiveFetch();
   LIVE.pendingManual = false;
   revokeLiveUrl();
@@ -1456,33 +1503,55 @@
   LIVE.lastFrameSec = null;
   LIVE.lastUpdatedAt = null;
   LIVE.errorState = null;
+  LIVE.badge = null;
   LIVE.els = null;
  }
+ const setLiveInterval = interval => {
+  const prev = S.liveIntervalMs;
+  S.liveIntervalMs = interval;
+  try { localStorage.setItem("enc_live_interval_ms", String(interval)); } catch (_) {}
+  clearLiveTimer();
+  // Turning Auto off freezes a displayed frame immediately. An explicit
+  // manual request (including one queued behind an automatic request) is
+  // still owned by the user; initial loading with no still may finish once.
+  if (interval === 0 && LIVE.hasFrame && LIVE.inFlight && !LIVE.requestManual) {
+   const manual = LIVE.pendingManual;
+   abortLiveFetch();
+   if (manual) {
+    LIVE.pendingManual = false;
+    fetchLiveFrame(true);
+   } else if (LIVE.errorState === "retrying") {
+    setLiveBadge("Last frame · retrying…", "warn");
+   } else {
+    setLiveBadge(LIVE.paused ? "Paused" : "Live", LIVE.paused ? "warn" : "ok");
+   }
+  }
+  renderLiveBadge();
+  if (interval > 0 && shouldAutoRefreshLive()) {
+   if (prev === 0) {
+    if (LIVE.hasFrame && !LIVE.inFlight) setLiveBadge("Refreshing…", "info");
+    fetchLiveFrame(false);
+   } else scheduleLiveTimer(true);
+  }
+ };
  function mountLive() {
   const refreshBtn = btn("Refresh Now", () => fetchLiveFrame(true), "btn sm primary");
   const intervalSel = el("select");
   intervalSel.setAttribute("aria-label", "Live preview auto-refresh interval");
+  intervalSel.setAttribute("aria-describedby", "live-refresh-hint");
   for (const [v, l] of [[3000, "Auto: 3s"], [5000, "Auto: 5s"], [10000, "Auto: 10s"], [0, "Auto: Off"]]) {
    const o = new Option(l, String(v));
    o.selected = S.liveIntervalMs === v;
    intervalSel.add(o);
   }
-  intervalSel.addEventListener("change", () => {
-   const prev = S.liveIntervalMs;
-   S.liveIntervalMs = Number(intervalSel.value);
-   try { localStorage.setItem("enc_live_interval_ms", String(S.liveIntervalMs)); } catch (_) {}
-   clearLiveTimer();
-   if (S.liveIntervalMs > 0 && shouldAutoRefreshLive()) {
-    if (prev === 0) fetchLiveFrame(false);
-    else scheduleLiveTimer(true);
-   }
-  });
+  intervalSel.addEventListener("change", () => setLiveInterval(Number(intervalSel.value)));
   const compareBtn = btn("Compare frames", () => compareFrames(false), "btn sm");
   const toggleBtn = btn("Pause encode", async () => {
    if (!LIVE.jobId) return;
    const action = LIVE.paused ? "resume" : "pause";
    await mutate("/api/encode/" + action, { id: LIVE.jobId }, action === "pause" ? "Encode paused" : "Encode resumed");
   }, "btn sm");
+  for (const control of [refreshBtn, intervalSel, compareBtn, toggleBtn]) control.classList.add("live-preview-control");
   $("view-actions").replaceChildren(refreshBtn, intervalSel, compareBtn, toggleBtn);
 
   const root = el("div", "live-view");
@@ -1491,6 +1560,7 @@
   const vpCard = el("section", "card live-viewport-card");
   const vpHead = el("div", "card-label");
   const frameBadge = el("span", "pill info", "Loading frame…");
+  frameBadge.setAttribute("role", "status");
   vpHead.append(el("span", "", "Live Frame"), frameBadge);
   const stage = el("div", "live-stage");
   const img = el("img", "live-frame-xl");
@@ -1501,8 +1571,22 @@
   const frameMeta = el("div", "live-frame-meta num");
   const framePos = el("span", "", "Frame @ —");
   const frameUpdated = el("span", "", "Not updated yet");
-  frameMeta.append(framePos, frameUpdated);
-  vpCard.append(vpHead, stage, frameMeta);
+  // On a narrow portrait screen the frame can fill most of the viewport.
+  // Keep the essential encode progress visible without a scroll to telemetry.
+  const quick = el("div", "live-quick-stats");
+  quick.setAttribute("aria-label", "Encode summary");
+  const quickMetric = label => {
+   const cell = el("div"), value = el("strong", "num", "—");
+   cell.append(el("span", "", label), value);
+   quick.append(cell);
+   return value;
+  };
+  const quickPct = quickMetric("Progress"), quickSpeed = quickMetric("Speed"), quickEta = quickMetric("ETA");
+  const frameAge = el("span", "live-frame-age", "Age —");
+  frameMeta.append(framePos, frameUpdated, frameAge);
+  const refreshHint = el("p", "live-refresh-hint", "Auto refresh waits for the previous frame request to finish. Off keeps the last frame; Refresh Now captures one.");
+  refreshHint.id = "live-refresh-hint";
+  vpCard.append(vpHead, quick, stage, frameMeta, refreshHint);
 
   const telCard = el("section", "card live-telemetry-card");
   const telHead = el("div", "card-label");
@@ -1567,7 +1651,7 @@
   LIVE.els = {
    root, layout, idleCard, idleBadge, idleTitle, idleText, idleCompareBtn,
    refreshBtn, intervalSel, compareBtn, toggleBtn,
-   frameBadge, stage, img, placeholder, framePos, frameUpdated,
+   frameBadge, stage, img, placeholder, framePos, frameUpdated, frameAge, quickPct, quickSpeed, quickEta,
    stateBadge, presetName, presetBadge, codecBadge, categoryBadge, scanBadge, pctVal, videoTs, pbar, pbarFill,
    fps: mFps.val, speed: mSpeed.val, bitrate: mBitrate.val, eta: mEta.val,
    elapsedVal, sizeRow, sizeVal,
@@ -1615,7 +1699,7 @@
   e.compareBtn.hidden = false;
   e.toggleBtn.hidden = false;
   e.toggleBtn.textContent = LIVE.paused ? "Resume encode" : "Pause encode";
-  e.toggleBtn.className = LIVE.paused ? "btn sm primary" : "btn sm";
+  e.toggleBtn.className = "btn sm live-preview-control" + (LIVE.paused ? " primary" : "");
 
   e.stateBadge.textContent = LIVE.paused ? "Paused" : "Encoding";
   e.stateBadge.className = "pill " + (LIVE.paused ? "warn" : "ok");
@@ -1651,6 +1735,11 @@
   e.speed.textContent = job.speed || "—";
   e.bitrate.textContent = job.bitrate || "—";
   e.eta.textContent = job.eta_seconds != null ? fmtDur(job.eta_seconds) : "—";
+  if (e.quickPct) {
+   e.quickPct.textContent = e.pctVal.textContent;
+   e.quickSpeed.textContent = e.speed.textContent;
+   e.quickEta.textContent = e.eta.textContent;
+  }
   e.elapsedVal.textContent = fmtDur(job.elapsed_seconds);
   if (job.input_mb) {
    e.sizeVal.textContent = `${fmtNum(job.input_mb, " MiB", 1)} → ${fmtNum(job.est_output_mb, " MiB est.", 1)}`;
@@ -4066,12 +4155,13 @@
  });
  document.addEventListener("visibilitychange", () => {
   clearTimeout(S.timer); S.timer = null;
-  if (document.hidden) { closeSSE(); clearLiveTimer(); abortLiveFetch(); return; }
+  if (document.hidden) { closeSSE(); clearLiveTimer(); clearLiveAgeTimer(); abortLiveFetch(); return; }
   connectSSE();
   if (S.view === "overview" || S.view === "live" || S.view === "queue" || S.view === "ops" || S.view === "rss") refresh();
   // Restore an interrupted initial frame even when the encoder is paused
   // or periodic preview refresh is off. Do not restart an existing still.
   if (S.view === "live" && LIVE.mounted && LIVE.active) {
+   syncLiveAgeTimer();
    const manual = LIVE.pendingManual;
    if (manual || shouldAutoRefreshLive() || !LIVE.hasFrame) {
     // Consume a queued manual request here rather than sending an automatic

@@ -140,6 +140,8 @@ textarea{width:100%;min-height:90px;resize:vertical;font-family:var(--mono);font
  .queue-table .btn.xs{min-height:32px}
 }
 .queue-layout{min-width:108px}
+.queue-pages{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.queue-pages[hidden]{display:none}
 .queue-table[data-queue-layout=cards]{overflow:visible;border:0;background:transparent}
 .queue-table[data-queue-layout=cards] table{display:block}
 .queue-table[data-queue-layout=cards] thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

@@ -1947,6 +1947,7 @@
  }
  const QUEUE_TABLE_DATA = new WeakMap();
  const QUEUE_TOOLBARS = new WeakMap();
+ const QUEUE_HEADER_ACTIONS = new WeakMap();
  const QUEUE_ADD_FORMS = new WeakMap();
  const QUEUE_STAGE_LABELS = {
   reserved: "Reserved", download: "Downloading", encode: "Encoding", delivery: "Delivering",
@@ -1968,19 +1969,37 @@
   const host = previousHost || el("div", "queue-table-host");
   const items = d.items || [], presets = d.presets || [];
   const idleN = items.filter((i) => !i.active).length;
-  const addToggle = btn(S.qAddOpen ? "Hide Add Job" : "Add Job", () => {
-   if (S.qAddBusy) return;
-   S.qAddOpen = !S.qAddOpen; renderQueue(d); schedulePoll();
-  }, "btn sm primary");
-  addToggle.disabled = Boolean(S.qAddBusy);
-  const clearBtn = btn(`Clear Idle (${idleN})`, async () => {
-   if (!(await confirmDialog({ title: "Clear idle queue?", body: `Remove ${idleN} idle job(s) from the entire queue, regardless of filters? Protected jobs remain untouched.`, confirmText: "Clear idle", danger: true }))) return;
-   const res = await mutate("/api/queue/clear_idle", { revision: d.revision, confirm: true });
-   toast(`Removed ${res.removed ?? 0} idle job(s)`, "ok");
-  }, "btn sm danger");
-  clearBtn.disabled = !idleN;
-  $("view-actions").replaceChildren(addToggle,
-   btn("Sort Episodes", () => mutate("/api/queue/sort", { mode: "natural", revision: d.revision }, "Episodes sorted"), "btn sm"), clearBtn);
+  let header = QUEUE_HEADER_ACTIONS.get(host);
+  if (!header) {
+   header = { data: d, idleN };
+   header.add = btn("Add Job", () => {
+    if (S.qAddBusy) return;
+    S.qAddOpen = !S.qAddOpen; renderQueue(header.data); schedulePoll();
+   }, "btn sm primary", () => Boolean(S.qAddBusy));
+   header.sort = btn("Sort Episodes", () => mutate("/api/queue/sort", { mode: "natural", revision: header.data.revision }, "Episodes sorted"), "btn sm", () => false);
+   header.clear = btn("Clear Idle", async () => {
+    // Freeze the confirmed queue revision/count at click time. A refresh
+    // during confirmation must not expand the action to newly added jobs.
+    const snapshot = header.data, count = header.idleN;
+    if (!count || !(await confirmDialog({ title: "Clear idle queue?", body: `Remove ${count} idle job(s) from the entire queue, regardless of filters? Protected jobs remain untouched.`, confirmText: "Clear idle", danger: true }))) return;
+    const res = await mutate("/api/queue/clear_idle", { revision: snapshot.revision, confirm: true });
+    toast(`Removed ${res.removed ?? 0} idle job(s)`, "ok");
+   }, "btn sm danger", () => !header.idleN);
+   QUEUE_HEADER_ACTIONS.set(host, header);
+  }
+  header.data = d;
+  header.idleN = idleN;
+  const { add: addToggle, sort: sortBtn, clear: clearBtn } = header;
+  addToggle.textContent = S.qAddOpen ? "Hide Add Job" : "Add Job";
+  clearBtn.textContent = `Clear Idle (${idleN})`;
+  // Native taps and focus survive polling; do not enable a pending action.
+  addToggle.disabled = Boolean(S.qAddBusy) || addToggle.dataset.queueBusy === "true";
+  sortBtn.disabled = sortBtn.dataset.queueBusy === "true";
+  clearBtn.disabled = !idleN || clearBtn.dataset.queueBusy === "true";
+  const actionRoot = $("view-actions");
+  if ([addToggle, sortBtn, clearBtn].some(node => node.parentNode !== actionRoot)) {
+   actionRoot.replaceChildren(addToggle, sortBtn, clearBtn);
+  }
   const activeEl = document.activeElement;
   const activeRole = activeEl?.dataset?.role;
   const wasFocused = ["q-url", "q-rename", "q-ladder", "q-target", "q-preset", "q-extractor"].includes(activeRole);

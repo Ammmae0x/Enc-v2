@@ -817,6 +817,7 @@ async def inspect_local_media(path):
         "-show_format", "-show_streams", "-show_chapters", "-of", "json", probe_arg,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
+    completed = False
     try:
         async with asyncio.timeout(15):
             try:
@@ -826,15 +827,35 @@ async def inspect_local_media(path):
             else:
                 raise ValueError("Probe metadata too large")
             await proc.wait()
+            completed = True
     finally:
-        if proc.returncode is None:
+        if not completed:
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+
+            async def drain():
+                # Drain in chunks, including if the child exited but still
+                # has buffered output following an over-limit response.
+                while await proc.stdout.read(65536):
+                    pass
+                await proc.wait()
+
+            cleanup = asyncio.create_task(drain())
             try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-            # Release pipe backpressure before waiting for the child.
-            await proc.stdout.read()
-            await proc.wait()
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                # Do not leave a local probe operating after its temporary
+                # source or media admission owner is released.
+                completion = asyncio.gather(cleanup, return_exceptions=True)
+                while not completion.done():
+                    try:
+                        await asyncio.shield(completion)
+                    except asyncio.CancelledError:
+                        continue
+                raise
 
     def parse():
         return parse_ffprobe_payload(json.loads(raw), str(path))

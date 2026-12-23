@@ -66,6 +66,20 @@ function build(response) {
  await loading;
  assert.equal(pending.status().replacement,undefined,"closing while loading never renders a detached dialog");
  assert.ok(!pending.button("Try again"),"closing does not surface a spurious error");
+ // A newer encode can appear while the original request's JPEGs are decoding.
+ let activeAttempt="first";
+ const switched=build({ok:true,status:200,data:{before:"pending",after:"good"}});
+ const comparing=switched.env.compareFrames(false,()=>activeAttempt);
+ await new Promise(resolve=>setImmediate(resolve));
+ activeAttempt="second";
+ const pendingImage=switched.nodes.find(n=>n.tag==="img"&&n.url==="pending");
+ pendingImage.naturalWidth=640;pendingImage.naturalHeight=360;
+ pendingImage.events.load();
+ await comparing;
+ assert.equal(switched.status().replacement,undefined,"never render old current frames after attempt changes mid-decode");
+ assert.match(switched.status().textContent,/changed/);
+ assert.ok(switched.button("Try again"));
+ assert.equal(switched.requests(),1,"no automatic retry when the active encode changes");
  for(const [saved,reply] of [
   [true,{stallFetch:true}],
   [false,{ok:true,status:200,stallBody:true}],

@@ -16,7 +16,7 @@ const live = {
  }
 };
 const env = vm.createContext({
- LIVE:live, S:{view:"live"}, AbortController, Date,
+ LIVE:live, S:{view:"live"}, AbortController, Date, setTimeout, clearTimeout,
  URL:{revokeObjectURL(value){revoked.push(value)}},
  clearLiveTimer(){}, scheduleLiveTimer(){scheduled++},
  setLiveBadge(label){badges.push(label)}, updateLiveFrameMeta(){},

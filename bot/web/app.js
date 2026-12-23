@@ -761,6 +761,14 @@
   const video = el("video"), notice = el("div", "playback-error");
   const message = el("p"), actions = el("div", "cell-actions");
   const source = "/api/media/stream/" + row.history_id;
+  let original = false;
+  const sourceUrl = (useOriginal = original, alternate = false, download = false) => {
+   const params = [];
+   if (useOriginal) params.push("source=original");
+   if (alternate) params.push("compatible=1");
+   if (download) params.push("download=1");
+   return source + (params.length ? "?" + params.join("&") : "");
+  };
   let compatible = false, closed = false, diagnostic = null, resumeAt = null;
   let lastPlaybackTime = 0, diagnosed = false, resumeSeekFailed = false;
   const rememberPosition = (seeked = false) => {
@@ -800,24 +808,48 @@
   if (poster) video.poster = poster.cover.src;
   notice.hidden = true;
   notice.setAttribute("role", "status");
-  const choose = (alternate) => {
-   if (closed) return;
+  const updateVariant = () => {
+   encodedBtn.setAttribute("aria-pressed", String(!original));
+   originalBtn.setAttribute("aria-pressed", String(original));
+   encodedBtn.className = "btn sm" + (!original ? " primary" : "");
+   originalBtn.className = "btn sm" + (original ? " primary" : "");
+   retry.textContent = original ? "Retry original" : "Retry encoded";
+   download.textContent = original ? "Download original" : "Download encoded";
+   download.href = sourceUrl(original, false, true);
+   if (original) video.removeAttribute("poster");
+   else if (poster) video.poster = poster.cover.src;
+  };
+  const choose = (alternate, useOriginal = original) => {
+   if (closed || (useOriginal && !row.has_original_source)) return;
    cancelDiagnostic();
-   // Loading either source resets currentTime. Keep the previous position
-   // until metadata actually arrives, even if another retry is needed.
-   preservePosition();
+   // Retry of the same source restores playback position; original and
+   // encoded files can have different trims/durations, so a deliberate
+   // source switch starts that file independently at the beginning.
+   if (useOriginal === original) preservePosition();
+   else { resumeAt = null; lastPlaybackTime = 0; }
    resumeSeekFailed = false;
+   original = useOriginal;
    compatible = alternate;
    diagnosed = false;
-   // Keep retrying the chosen source available even if playback stalls
-   // before an error; an unsupported original need not be loaded again.
+   updateVariant();
    alt.textContent = compatible ? "Retry compatible copy" : "Try compatible copy";
    notice.hidden = true;
-   video.src = source + (alternate ? "?compatible=1" : "");
+   video.src = sourceUrl(original, alternate);
    video.load();
   };
+  const variants = el("div", "cell-actions");
+  const encodedBtn = btn("Encoded (output)", () => { if (original) choose(false, false); }, "btn sm primary");
+  const originalBtn = btn("Original (before encode)", () => { if (!original) choose(false, true); }, "btn sm");
+  originalBtn.disabled = !row.has_original_source;
+  variants.append(encodedBtn, originalBtn);
+  const sourceHint = el("p", "kpi-meta", row.has_original_source
+   ? "Original depends on the recorded Telegram message still being available."
+   : "No original Telegram media reference was recorded for this encode.");
   const alt = btn("Try compatible copy", () => choose(true), "btn sm primary");
-  actions.append(btn("Retry original", () => choose(false), "btn sm"), alt);
+  const retry = btn("Retry encoded", () => choose(false), "btn sm");
+  const download = downloadLink(row.history_id, "Download encoded");
+  actions.append(retry, alt);
+  updateVariant();
   notice.append(message);
   video.onerror = () => {
    if (closed || video.error?.code === 1) return;
@@ -827,19 +859,20 @@
    if (diagnosed) return;
    diagnosed = true;
    const network = video.error?.code === 2;
+   const variantName = original ? "original" : "encoded";
    message.textContent = compatible
-    ? "A compatible copy could not be played or is unavailable. You can download the original."
+    ? `A compatible copy could not be played or is unavailable. You can download the ${variantName} file.`
     : network
-     ? "Playback connection failed. Retry the original or try a compatible copy."
+     ? `Playback connection failed. Retry the ${variantName} file or try a compatible copy.`
      : "This browser may not support the video's container or codec. Try a compatible copy, if Telegram has one.";
    notice.hidden = false;
    // Only after playback fails: HEAD resolves the Telegram record without
    // downloading video bytes, so an unavailable file isn't blamed on the codec.
    cancelDiagnostic();
-   const check = { controller: new AbortController(), alternate: compatible };
+   const check = { controller: new AbortController(), alternate: compatible, original };
    diagnostic = check;
    check.timer = setTimeout(() => check.controller.abort(), 5000);
-   fetch(source + (check.alternate ? "?compatible=1" : ""), {
+   fetch(sourceUrl(check.original, check.alternate), {
     method: "HEAD", credentials: "same-origin", cache: "no-store",
     signal: check.controller.signal,
    }).then(response => {
@@ -847,7 +880,7 @@
     if (response.status === 404) {
      message.textContent = check.alternate
       ? "No compatible copy is available in Telegram."
-      : "The original video is unavailable in Telegram or History.";
+      : `The ${check.original ? "original" : "encoded"} video is unavailable in Telegram or History.`;
     } else if (response.status === 502 || response.status === 504) {
      message.textContent = "Telegram playback service is temporarily unavailable for this video. Retry later.";
     } else if (response.status === 503 || response.status === 429) {
@@ -890,11 +923,11 @@
   video.oncanplay = video.ondurationchange = () => {
    if (resumeSeekFailed) restorePosition();
   };
-  video.src = source;
+  video.src = sourceUrl();
   const tools = el("div", "toolbar");
   // Keep recovery controls available even when playback stalls without firing error.
-  tools.append(downloadLink(row.history_id, "Download original"), actions);
-  dialog.append(video, tools, notice);
+  tools.append(download, actions);
+  dialog.append(variants, sourceHint, video, tools, notice);
   dialog.addEventListener("close", () => {
    if (closed) return;
    closed = true;

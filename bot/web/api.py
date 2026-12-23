@@ -215,7 +215,7 @@ def overview():
     records = history["records"]
     daily_meta = history.get("daily")
     daily_hist = history.get("daily_history")
-    daily = ops.daily_series(records, daily_meta, daily_history=daily_hist, days=14)
+    daily = ops.overview_daily_series(records, daily_meta, daily_history=daily_hist)
     today_info = ops.today_summary(
         records, daily_meta, daily_history=daily_hist, today_bucket=daily[-1]
     )

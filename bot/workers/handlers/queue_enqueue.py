@@ -133,9 +133,14 @@ def _resolve_priority_flag(flag) -> tuple[int, str | None]:
 def _get_item_priority(meta_map: dict, qid: Any) -> int:
     meta = meta_map.get(qid)
     if isinstance(meta, dict):
+        value = meta.get("priority", 1)
+        # Restored legacy rows can contain booleans or non-finite numbers.
+        # Treat those as normal priority rather than stopping the scheduler.
+        if isinstance(value, bool):
+            return 1
         try:
-            return int(meta.get("priority", 1))
-        except (ValueError, TypeError):
+            return int(value)
+        except (ValueError, TypeError, OverflowError):
             return 1
     return 1
 

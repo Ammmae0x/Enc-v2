@@ -148,6 +148,22 @@ Owners can use `/qexport dm` for a private snapshot or `/qexport` for ordinary J
 | `RSS_DELAY` | int | 60 | RSS polling interval (seconds) |
 | `RSS_DIRECT` | bool | True | Auto-process RSS items directly |
 
+### Subscribe and route new releases
+
+RSS watches the feed URLs you subscribe to, rather than searching the web or monitoring Telegram groups. Each feed supplies titles and links to new items. Enc-v2 checks the feed at the configured interval, selects matching items and processes supported source links using the feed's command and preset.
+
+1. Configure `RSS_CHAT` with the destination chat ID (or space-separated chat IDs, optionally using `chat_id:topic_id`). The bot must be able to send messages there. The default value `0` disables polling, including manual checks.
+2. In the web dashboard, open **RSS → Add Feed**. Enter a unique name and the provider's RSS feed URL, select an optional encode preset, and add any title filters.
+3. The first successful web poll records the most recent item as the starting cursor; it does not import the feed's existing backlog. New matching entries are handled on subsequent polls. Pausing a feed stops subsequent deliveries (one already in flight can finish); resuming it continues monitoring. Keep the interval short enough that the provider still retains new entries between polls.
+4. By default, `RSS_DIRECT=True` sends the generated command to the destination and invokes the queue handler directly. Set `RSS_DIRECT=False` to send the command without that direct enqueue step for new subscriptions. Telegram subscriptions can also override this setting individually.
+5. Use **Check Feeds Now** to request a poll without waiting for the regular interval. A running scheduled or manual poll is not started a second time. **Pause/Resume** controls an individual feed without stopping the bot's other scheduled jobs.
+
+For example, an include filter `1080p|HEVC or x265` accepts items whose titles contain `1080p` and either `HEVC` or `x265`. An exclude filter `CAM|720p` rejects titles containing either excluded term. Matching is case-insensitive, and `|` separates filter groups while lowercase ` or ` separates alternatives inside a group. Leave filters blank to accept any title.
+
+For Telegram controls, send `/rss -l` to list subscriptions or `/rss -g MyFeed -a 5` to inspect up to five recent feed entries without enqueueing them. See [the RSS command reference](commands.md#rss-anime--system-admin) for subscription, edit and delete commands.
+
+If the web dashboard reports that RSS_CHAT is not configured, adding a feed alone will not enable automatic checks. Check that the destination is configured and that the feed is Active rather than Paused.
+
 ## AniList and metadata
 
 | Variable | Type | Default | Description |

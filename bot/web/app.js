@@ -1010,14 +1010,26 @@
   const myJobId = LIVE.jobId;
   if (manual || !LIVE.hasFrame) setLiveBadge(LIVE.hasFrame ? "Refreshing…" : "Loading frame…", "info");
   let nextUrl = null;
+  let timedOut = false, onAbort;
+  // A mobile connection or the image decoder can stall after the previous
+  // frame. Bound the whole request, including blob reading and image decode.
+  const stopped = new Promise((_, reject) => {
+   onAbort = () => {
+    const error = new Error("Preview interrupted");
+    error.name = "AbortError";
+    reject(error);
+   };
+   ctrl.signal.addEventListener("abort", onAbort, { once: true });
+  });
+  const deadline = setTimeout(() => { timedOut = true; ctrl.abort(); }, 15000);
   try {
    const url = "/api/encode/preview?t=" + Date.now() + (manual ? "&fresh=1" : "") +
     (LIVE.previewId ? "&preview_id=" + encodeURIComponent(LIVE.previewId) : "");
-   const res = await fetch(url, {
+   const res = await Promise.race([fetch(url, {
     cache: "no-store",
     credentials: "same-origin",
     signal: ctrl.signal,
-   });
+   }), stopped]);
    if (res.status === 401) {
     LIVE.active = false;
     clearLiveTimer();
@@ -1037,7 +1049,7 @@
    if (!res.ok) throw new Error(`HTTP ${res.status}`);
    const secHdr = res.headers.get("X-Frame-Seconds");
    const parsedSec = secHdr != null && secHdr !== "" && Number.isFinite(Number(secHdr)) ? Number(secHdr) : null;
-   const blob = await res.blob();
+   const blob = await Promise.race([res.blob(), stopped]);
    if (ctrl.signal.aborted || LIVE.gen !== myGen || S.view !== "live" || !LIVE.mounted || LIVE.jobId !== myJobId) return;
    nextUrl = URL.createObjectURL(blob);
    const loader = new Image();
@@ -1048,12 +1060,15 @@
     loader.onload = resolve;
     loader.onerror = failed;
    });
-   if (typeof loader.decode === "function") {
-    try { await loader.decode(); }
-    catch (_) { await waitForImage(); }
-   } else {
-    await waitForImage();
-   }
+   const decode = async () => {
+    if (typeof loader.decode === "function") {
+     try { await loader.decode(); }
+     catch (_) { await waitForImage(); }
+    } else {
+     await waitForImage();
+    }
+   };
+   await Promise.race([decode(), stopped]);
    if (ctrl.signal.aborted || LIVE.gen !== myGen || S.view !== "live" || !LIVE.mounted || LIVE.jobId !== myJobId) {
     URL.revokeObjectURL(nextUrl);
     nextUrl = null;
@@ -1078,7 +1093,7 @@
    updateLiveFrameMeta();
   } catch (err) {
    if (nextUrl) { URL.revokeObjectURL(nextUrl); nextUrl = null; }
-   if (err && err.name === "AbortError") return;
+   if (err && err.name === "AbortError" && !timedOut) return;
    if (LIVE.gen !== myGen || S.view !== "live" || !LIVE.mounted || LIVE.jobId !== myJobId) return;
    LIVE.errorState = "retrying";
    setLiveBadge("Retrying…", "warn");
@@ -1087,6 +1102,8 @@
     LIVE.els.placeholder.hidden = false;
    }
   } finally {
+   clearTimeout(deadline);
+   ctrl.signal.removeEventListener("abort", onAbort);
    if (LIVE.gen === myGen) {
     if (LIVE.ctrl === ctrl) LIVE.ctrl = null;
     LIVE.inFlight = false;

@@ -27,7 +27,7 @@ function el(tag, cls, textContent) {
 }
 const ids = {};
 const $ = id => ids[id] ??= el(id);
-const env = vm.createContext({el, $, AbortController, URLSearchParams});
+const env = vm.createContext({el, $, AbortController, URLSearchParams, setTimeout, clearTimeout});
 async function decode() {
   const revoked = [];
   Object.assign(env, {

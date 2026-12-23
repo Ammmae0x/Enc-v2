@@ -1111,9 +1111,15 @@
   const deadline = setTimeout(() => { timedOut = true; ac.abort(); }, saved ? 15000 : 30000);
   try {
    const attempt = getAttempt?.();
+   const requireCurrentAttempt = () => {
+    if (!saved && getAttempt && getAttempt() !== attempt) {
+     throw Object.assign(new Error("The active encode changed"), {status:409});
+    }
+   };
    const query = saved ? "?saved=1" : "?live=1" + (attempt ? "&preview_id=" + encodeURIComponent(attempt) : "");
    const pair = await Promise.race([req("/api/encode/compare" + query, undefined, ac.signal), stopped]);
    if (ac.signal.aborted) return;
+   requireCurrentAttempt();
    if (!pair || typeof pair.before !== "string" || !pair.before || typeof pair.after !== "string" || !pair.after) {
     throw new Error("Incomplete comparison");
    }
@@ -1154,6 +1160,9 @@
    });
    await Promise.race([Promise.all([loadImage(before, pair.before), loadImage(after, pair.after)]), stopped]);
    if (ac.signal.aborted) return;
+   // The server checked ownership before returning, but the browser may have
+   // received a newer encode's telemetry while the JPEG images were decoding.
+   requireCurrentAttempt();
    stage.style.aspectRatio = `${before.naturalWidth} / ${before.naturalHeight}`;
    const originalRatio = before.naturalWidth / before.naturalHeight;
    const encodedRatio = after.naturalWidth / after.naturalHeight;
@@ -1185,7 +1194,7 @@
     : "");
    timingNote.hidden = !measured;
    const header = el("div", "compare-toolbar");
-   const context = el("span", "pill info", saved ? "Saved comparison" : "Current comparison");
+   const context = el("span", "pill info", saved ? "Saved comparison" : "Captured frames");
    const expand = el("button", "btn sm ghost", "Expand view");
    expand.type = "button";
    expand.setAttribute("aria-pressed", "false");
@@ -1196,7 +1205,17 @@
     expand.setAttribute("aria-pressed", String(expanded));
     expand.textContent = expanded ? "Normal view" : "Expand view";
    }, { signal: ac.signal });
-   header.append(context, expand);
+   header.append(context);
+   if (!saved) {
+    const refreshPair = el("button", "btn sm", "Refresh pair");
+    refreshPair.type = "button";
+    refreshPair.addEventListener("click", () => {
+     dialog.close();
+     return compareFrames(false, getAttempt);
+    }, { signal: ac.signal });
+    header.append(refreshPair);
+   }
+   header.append(expand);
    const geometryNote = el("p", "compare-geometry-note", "Preview aspect ratios differ. Use Side by side or Stacked to inspect each frame without relying on alignment.");
    geometryNote.hidden = !geometryDiffers;
 
@@ -1394,7 +1413,7 @@
    status.setAttribute("role", "alert");
    status.textContent = timedOut ? "Comparison timed out. Try again."
     : e?.status === 404
-    ? (saved ? "No comparison is saved yet." : "Comparison requires both files. Try again during upload.")
+    ? (saved ? "No comparison is saved yet." : "The active comparison is unavailable. Try again during encoding, or open the last saved comparison.")
     : e?.status === 409 ? "The encode or available frame range changed. Try the current comparison again."
     : e?.code === "comparison_decode" ? "Could not decode both comparison images."
     : saved ? "Could not load the saved comparison. Try again." : "Could not load the comparison. Try again.";

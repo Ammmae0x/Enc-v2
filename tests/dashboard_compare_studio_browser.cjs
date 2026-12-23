@@ -54,8 +54,8 @@ const picture=(w,h,color)=>"data:image/svg+xml;base64,"+Buffer.from(`<svg xmlns=
   if(width>600)assert.ok(expandedWidth>initialWidth);
   assert.equal(await dialog.getByRole("button",{name:"Normal view",exact:true}).getAttribute("aria-pressed"),"true");
   assert.equal(requests,1,"mode, split and view-size changes must not re-extract frames");
-  await dialog.getByRole("button",{name:"Close",exact:true}).click();
-  mismatch=true;await open.click();
+  assert.ok(await dialog.getByText("Captured frames",{exact:true}).isVisible());
+  mismatch=true;await dialog.getByRole("button",{name:"Refresh pair",exact:true}).click();
   await dialog.locator(".split-stacked").waitFor({state:"visible"});
   assert.equal(await dialog.getByRole("button",{name:"Side by side",exact:true}).getAttribute("aria-pressed"),"true");
   assert.ok(await dialog.locator(".compare-geometry-note").isVisible());

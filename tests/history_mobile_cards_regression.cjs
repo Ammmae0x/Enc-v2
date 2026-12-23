@@ -5,16 +5,19 @@ const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[2], "utf8");
 const css = fs.readFileSync(process.argv[3], "utf8");
 
-const document = {activeElement:null};
+let scrollY = 0;
+const document = {activeElement:null,querySelector:()=>({getBoundingClientRect:()=>({bottom:56})})};
 class Element {
  constructor(tag, cls = "", text = "") {
-  Object.assign(this, {tag, className:cls, text, children:[], attributes:{}, events:{}, value:""});
+  Object.assign(this, {tag, className:cls, text, children:[], attributes:{}, events:{}, dataset:{}, scrollLeft:0, value:""});
   this.classList = {add: c => this.className += ` ${c}`};
  }
  get childElementCount() { return this.children.length; }
  focus(options) { document.activeElement = this; this.focusOptions = options; }
  setSelectionRange(start,end,direction) { Object.assign(this,{selectionStart:start,selectionEnd:end,selectionDirection:direction}); }
  querySelector(selector) { return all(this).slice(1).find(n => selector.startsWith(".") && n.className.split(" ").includes(selector.slice(1))) || null; }
+ querySelectorAll(selector) { return selector === "tbody tr" ? all(this).filter(n=>n.tag==="tr") : []; }
+ getBoundingClientRect() { return {top:(this.docTop ?? 0)-scrollY,bottom:(this.docBottom ?? 0)-scrollY}; }
  setAttribute(k,v) { this.attributes[k] = v; }
  addEventListener(k,f) { this.events[k] = f; }
  append(...nodes) { this.children.push(...nodes); }
@@ -33,17 +36,19 @@ const $ = id => {
 let watched, exported, refreshes = 0;
 const makeTable = (headers,rows) => {
  const table = el("div","panel table-wrap");
+ table.docTop=500; table.docBottom=500+rows.length*120;
+ rows.forEach((row,index)=>{row.docTop=560+index*120;row.docBottom=row.docTop+120;});
  table.append(el("thead","",headers.join(" | ")),...rows);
  return table;
 };
 const state = {hist:{page:1,q:"clip",sort:"newest",preset:"",codec:"",category:"nsfw"}};
 const env = vm.createContext({
- $,el,makeTable,S:state,document,fmtBytes:v=>`bytes:${v ?? "—"}`,fmtNum:v=>`num:${v ?? "—"}`,
+ $,el,makeTable,S:state,document,window:{get scrollY(){return scrollY;},scrollX:0,scrollTo({top}){scrollY=top;}},fmtBytes:v=>`bytes:${v ?? "—"}`,fmtNum:v=>`num:${v ?? "—"}`,
  fmtDur:v=>`dur:${v ?? "—"}`,fmtTime:v=>`time:${v ?? "—"}`,
  kpiCard:(label,value,meta)=>Object.assign(el("div","test-kpi",label),{value,meta}),svgDailyChart:()=>el("svg"),analyticsCard:()=>el("div"),
  secondaryPanelPlaceholder:()=>el("div"),Option: function(label,value){return Object.assign(el("option","",label),{value});},
  btn:(label,fn,cls)=>Object.assign(el("button",cls,label),{click:fn}),
- pruneHistoryThumbTiles:items=>items.map((row,index)=>row.history_id ? `${row.history_id}:${index}` : null), historyThumb:(row,_actions,key)=>Object.assign(el("button","history-thumb-button",row.history_id),{key,click:()=>{watched=row;}}),
+ pruneHistoryThumbTiles:items=>{const seen=new Map();return items.map(row=>{if(!row.history_id)return null;const n=seen.get(row.history_id)||0;seen.set(row.history_id,n+1);return `${row.history_id}:${n}`;});}, historyThumb:(row,_actions,key)=>Object.assign(el("button","history-thumb-button",row.history_id),{key,click:()=>{watched=row;}}),
  watch:row=>{watched=row;},downloadLink:id=>Object.assign(el("a","btn xs","Download"),{href:`/api/media/stream/${id}?download=1`}),
  historyQueryParams:()=>new URLSearchParams({q:state.hist.q,category:state.hist.category}),
  exportHistoryCsv:(count,query)=>{exported={count,query};},refresh:()=>{refreshes++;},URLSearchParams,
@@ -150,3 +155,22 @@ assert.ok(netCard().meta.includes("200.0% growth"));
 env.renderHistory({page:1,total:1,items:[legacy],summary:{...summary,total_jobs:1,measured_size_jobs:0,measured_input_bytes:null,measured_output_bytes:null,measured_saved_bytes:null}});
 assert.equal(netCard().value,"bytes:—");
 assert.ok(netCard().meta.includes("0/1 jobs with both sizes"));
+
+// Refreshing the same page must not throw a reader back to the beginning of
+// a wide table, or move the visible old row when a new encode arrives above.
+state.hist.page=1; state.hist.q="viewport";
+const rowA={...media,history_id:"anchor-a",name:"Older A"};
+const rowB={...media,history_id:"anchor-b",name:"Older B"};
+const rowN={...media,history_id:"newer",name:"New encode"};
+env.renderHistory({page:1,total:2,items:[rowA,rowB]});
+let scrollingTable=withClass($("view-root"),"history-table")[0];
+scrollingTable.scrollLeft=193;
+scrollY=650;
+env.renderHistory({page:1,total:3,items:[rowN,rowA,rowB]});
+scrollingTable=withClass($("view-root"),"history-table")[0];
+assert.equal(scrollingTable.scrollLeft,193,"background refresh preserves horizontal table scroll");
+assert.equal(scrollY,770,"visible History row stays in place after insertion");
+state.hist.q="new search";
+env.renderHistory({page:1,total:2,items:[rowA,rowB]});
+assert.equal(withClass($("view-root"),"history-table")[0].scrollLeft,0,"new filter must not inherit old table scroll");
+assert.equal(scrollY,770,"new filter does not restore the previous query's row anchor");

@@ -2745,6 +2745,18 @@
   const thumbKeys = pruneHistoryThumbTiles(items);
   const totalCount = d.total ?? items.length;
   const frozenQs = historyQueryParams(false).toString();
+  const viewportKey = JSON.stringify([frozenQs, d.page]);
+  const oldTable = root.querySelector(".history-table");
+  let viewport = null;
+  if (oldTable?.dataset.historyViewport === viewportKey) {
+   const stickyBottom = Math.max(0, document.querySelector(".mobile-bar")?.getBoundingClientRect().bottom || 0);
+   const rect = oldTable.getBoundingClientRect();
+   const anchor = rect.top <= stickyBottom && rect.bottom > stickyBottom
+    ? Array.from(oldTable.querySelectorAll("tbody tr")).find(row => row.getBoundingClientRect().bottom > stickyBottom)
+    : null;
+   viewport = {left:oldTable.scrollLeft, anchor:anchor?.dataset.historyRow
+    ? {id:anchor.dataset.historyRow, top:anchor.getBoundingClientRect().top} : null};
+  }
   const expBtn = btn("Export CSV", () => exportHistoryCsv(totalCount, frozenQs), "btn sm");
   expBtn.disabled = !totalCount;
   $("view-actions").replaceChildren(expBtn);
@@ -2817,6 +2829,7 @@
   };
   const tbl = items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r, idx) => {
    const tr = el("tr"), nm = el("td", "cell-name history-job" + (r.history_id ? " has-media" : "")), tags = el("div", "cell-sub history-actions");
+   if (thumbKeys[idx]) tr.dataset.historyRow = thumbKeys[idx];
    nm.append(el("div", "history-name", r.name || "—"));
    if (r.history_id) {
     tags.append(btn("Watch", () => watch(r), "btn xs primary"), downloadLink(r.history_id));
@@ -2837,7 +2850,10 @@
     historyCell("Completed", el("div", "num", fmtTime(r.timestamp))));
    return tr;
   })) : el("div", "empty-state", "No encode history matches the selected filters.");
-  if (items.length) tbl.classList.add("history-table");
+  if (items.length) {
+   tbl.classList.add("history-table");
+   tbl.dataset.historyViewport = viewportKey;
+  }
   const pages = Math.max(1, Math.ceil((d.total || 0) / 50));
   const pager = el("div", "pager"), pb = el("div", "cell-actions");
   const prev = btn("Previous", () => { S.hist.page = Math.max(1, S.hist.page - 1); return refresh(); }, "btn sm");
@@ -2849,6 +2865,18 @@
   if (d.analytics) nodes.push(analyticsCard(d.analytics));
   else if (d.secondaryPending) nodes.push(secondaryPanelPlaceholder("preset efficiency"));
   root.replaceChildren(...nodes);
+  if (viewport && items.length) {
+   // A background refresh can replace the native table and insert new
+   // records above the reader. Restore only the same filter/page's position.
+   tbl.scrollLeft = viewport.left;
+   if (viewport.anchor) {
+    const row = Array.from(tbl.querySelectorAll("tbody tr")).find(r => r.dataset.historyRow === viewport.anchor.id);
+    if (row) {
+     const correction = row.getBoundingClientRect().top - viewport.anchor.top;
+     if (Math.abs(correction) > 0.5) window.scrollTo({left:window.scrollX, top:window.scrollY + correction, behavior:"instant"});
+    }
+   }
+  }
   if (searchFocused) {
    qIn.focus({preventScroll:true});
    if (Number.isInteger(selection[0]) && Number.isInteger(selection[1])) qIn.setSelectionRange(...selection);

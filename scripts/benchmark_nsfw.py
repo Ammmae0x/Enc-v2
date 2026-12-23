@@ -26,6 +26,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "bot" / "utils" / "nsfw_visual_worker.py"
+POLICY = ROOT / "bot" / "utils" / "visual_scan_policy.py"
 MAX_ITEMS = 1000
 MAX_MANIFEST_BYTES = 1024 * 1024
 
@@ -34,11 +35,20 @@ class BenchmarkInputError(ValueError):
     """Controlled input error, safe to report without local paths."""
 
 
-def load_worker():
-    spec = importlib.util.spec_from_file_location("enc_nsfw_worker", WORKER)
+def load_local_module(name, path):
+    # Load the project's standalone modules without importing the bot's
+    # configuration, Telegram clients or runtime settings.
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_worker():
+    return load_local_module("enc_nsfw_worker", WORKER)
+
+
+SCAN_POLICY = load_local_module("enc_nsfw_scan_policy", POLICY)
 
 
 def load_manifest(path, mode):
@@ -72,17 +82,7 @@ def load_manifest(path, mode):
 
 
 def verdict(scores, planned):
-    # This mirrors the current parent decision: affirmative partial evidence
-    # is usable, but an incomplete negative is not a passed safety scan.
-    if (not isinstance(scores, list) or not 0 < len(scores) <= planned
-            or not all(type(v) in (int, float) and 0 <= v <= 1 for v in scores)):
-        return "unavailable"
-    if max(scores) >= .85 or sum(v >= .65 for v in scores) >= 2:
-        return "flagged"
-    if len(scores) < planned:
-        return "unavailable"
-    return "no_flag"
-
+    return SCAN_POLICY.verdict(scores, planned)
 
 def run_worker(source, stamps, mode, cap, env):
     start = time.monotonic()
@@ -97,9 +97,7 @@ def run_worker(source, stamps, mode, cap, env):
         payload = json.loads(stdout)
         scores = payload.get("scores") if isinstance(payload, dict) else None
         status = verdict(scores, len(stamps))
-        valid = isinstance(scores, list) and 0 < len(scores) <= len(stamps) and all(
-            type(v) in (int, float) and 0 <= v <= 1 for v in scores
-        )
+        valid = SCAN_POLICY.valid_scores(scores) and len(scores) <= len(stamps)
         return {"status": status, "elapsed_seconds": round(time.monotonic() - start, 3),
                 "sampled": len(scores) if valid else 0, "planned": len(stamps),
                 "max_nsfw_score": max(scores) if valid else None,

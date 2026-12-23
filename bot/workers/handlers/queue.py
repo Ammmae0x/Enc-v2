@@ -230,15 +230,16 @@ async def clearqueue(event, args, client):
     queue = get_queue()
     msg = None
 
-    def _is_active_protected(q_map, target_key):
-        if target_key in _get_in_flight_upload_qids():
-            return True
+    def _clear_protected_snapshot(q_map):
+        # Snapshot once per non-yielding scan. Recheck after any awaited
+        # backup, when the active encoder or uploads may have changed.
+        protected = set(_get_in_flight_upload_qids())
         active_id = getattr(einfo, "queue_id", None)
         if active_id is not None and active_id in q_map:
-            return target_key == active_id
-        if not _bot.paused and q_map:
-            return target_key == list(q_map.keys())[0]
-        return False
+            protected.add(active_id)
+        elif not _bot.paused and q_map:
+            protected.add(next(iter(q_map)))
+        return protected
 
     async def _execute_clear_all(actor_id: int) -> tuple[str, int, bool]:
         cleared_lines: list[str] = []
@@ -248,10 +249,12 @@ async def clearqueue(event, args, client):
         pre_clear_qm_snap: dict[Any, Any] | None = None
         pre_clear_batches = None
         async with queue_lock, batch_lock:
+            protected = _clear_protected_snapshot(queue)
+            owner = user_is_owner(actor_id)
             has_clearable = any(
                 val
-                and not _is_active_protected(queue, key)
-                and (user_is_owner(actor_id) or actor_id == val[1][0])
+                and key not in protected
+                and (owner or actor_id == val[1][0])
                 for key, val in queue.items()
             )
             if has_clearable:
@@ -277,14 +280,16 @@ async def clearqueue(event, args, client):
                 except Exception as _bk_exc:
                     await logger(_bk_exc)
 
+            protected = _clear_protected_snapshot(queue)
+            owner = user_is_owner(actor_id)
             for key, idx_n in zip(list(queue.keys()), itertools.count(start=1)):
                 val = queue.get(key)
                 if not val:
                     continue
-                if _is_active_protected(queue, key):
+                if key in protected:
                     continue
                 adder = val[1][0]
-                if not user_is_owner(actor_id) and actor_id != adder:
+                if not owner and actor_id != adder:
                     continue
                 cleared_lines.append(f"{idx_n}. {val[0]}")
                 cleared_keys.append(key)
@@ -343,9 +348,9 @@ async def clearqueue(event, args, client):
                 err_msg = "Enter a valid queue number"
             else:
                 key = list(queue.keys())[i]
-                q_values = list(queue.values())[i]
+                q_values = queue[key]
                 adder = q_values[1]
-                if _is_active_protected(queue, key):
+                if key in _clear_protected_snapshot(queue):
                     err_msg = "`Cannot clear the currently executing job.`"
                 elif not user_is_owner(user) and user != adder[0]:
                     err_msg = "You didn't add this to queue so you can't remove it!"
@@ -367,15 +372,17 @@ async def clearqueue(event, args, client):
             if x < 0 or y < x or x >= len(keys_list) or y >= len(keys_list):
                 range_err = "Given range is more than total items on queue "
             else:
+                protected = _clear_protected_snapshot(queue)
+                owner = user_is_owner(user)
                 for key, i in zip(keys_list[x : y + 1], itertools.count(start=1)):
                     val = queue.get(key)
                     if not val:
                         continue
-                    if _is_active_protected(queue, key):
+                    if key in protected:
                         skipped_active = True
                         continue
                     adder = val[1][0]
-                    if not user_is_owner(user) and user != adder:
+                    if not owner and user != adder:
                         continue
                     cleared_items.append(f"{i}. `{val[0]}`\n")
                     cleared_keys.append(key)
@@ -403,10 +410,12 @@ async def clearqueue(event, args, client):
     elif args.casefold() == "all":
         if not force_confirm:
             async with queue_lock:
+                protected = _clear_protected_snapshot(queue)
+                owner = user_is_owner(user)
                 eligible = sum(
                     1
                     for k, v in queue.items()
-                    if v and not _is_active_protected(queue, k) and (user_is_owner(user) or user == v[1][0])
+                    if v and k not in protected and (owner or user == v[1][0])
                 )
             if eligible == 0:
                 return await reply_message(

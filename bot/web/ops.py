@@ -5,9 +5,13 @@ from __future__ import annotations
 import asyncio
 import csv
 import gzip
+import hashlib
 import io
+import json
 import math
+import threading
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from statistics import mean
 from typing import Any
@@ -295,16 +299,86 @@ def history_export_csv(query) -> tuple[bytes, str, int]:
     return buf.getvalue().encode("utf-8"), filename, len(matches)
 
 
+@dataclass(frozen=True, slots=True)
+class _OverviewDailyCache:
+    key: tuple
+    computed_at: float
+    next_future: float
+    series: tuple[dict[str, Any], ...]
+
+
+_overview_daily_cache: _OverviewDailyCache | None = None
+_overview_daily_lock = threading.Lock()
+
+
+def _overview_daily_signature(records, daily_meta, daily_history):
+    """Identify only the fields that contribute to daily charts.
+
+    Include the timestamp type (bool and int compare equal in Python).
+    Unusual legacy objects fall back to the normal uncached path.
+    """
+    if len(records) > history_utils.MAX_HISTORY_RECORDS_LIMIT:
+        return None
+    rows = []
+    for row in records:
+        if not isinstance(row, dict):
+            continue
+        timestamp = row.get("timestamp")
+        if timestamp is not None and type(timestamp) not in (str, int, float, bool):
+            return None
+        rows.append((
+            type(timestamp), timestamp,
+            _nonneg_int(row.get("input_bytes")), _nonneg_int(row.get("output_bytes")),
+        ))
+    try:
+        rollups = json.dumps((daily_meta, daily_history), separators=(",", ":")).encode()
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return None
+    return tuple(rows), hashlib.sha256(rollups).digest()
+
+
+def overview_daily_series(records, daily_meta=None, *, daily_history=None):
+    """Reuse daily chart work across stable overview heartbeats.
+
+    A single bounded snapshot keeps only metric fields and derived buckets.
+    Recompute on history or rollup changes, local day/timezone changes,
+    backwards clock movement, or when a future-dated record becomes current.
+    """
+    global _overview_daily_cache
+    now = datetime.now(get_display_tz())
+    now_ts = now.timestamp()
+    signature = _overview_daily_signature(records, daily_meta, daily_history)
+    if signature is None:
+        return daily_series(records, daily_meta, daily_history=daily_history, days=14, _now=now)
+    key = (now.tzinfo, now.date(), signature)
+    with _overview_daily_lock:
+        cached = _overview_daily_cache
+        if cached is not None and cached.key == key and cached.computed_at <= now_ts < cached.next_future:
+            return [dict(row) for row in cached.series]
+        future: list[float] = []
+        series = daily_series(
+            records, daily_meta, daily_history=daily_history, days=14,
+            _now=now, _next_future=future,
+        )
+        _overview_daily_cache = _OverviewDailyCache(
+            key, now_ts, future[0] if future else math.inf,
+            tuple(dict(row) for row in series),
+        )
+        return series
+
+
 def daily_series(
     records: list[dict[str, Any]],
     daily_meta: Any = None,
     *,
     daily_history: Any = None,
     days: int = 14,
+    _now: datetime | None = None,
+    _next_future: list[float] | None = None,
 ) -> list[dict[str, Any]]:
     """Build an ordered `days`-length daily compression series ending today."""
-    tz = get_display_tz()
-    now = datetime.now(tz)
+    tz = _now.tzinfo if _now is not None else get_display_tz()
+    now = _now if _now is not None else datetime.now(tz)
     today = now.date()
     end = now.timestamp()
     if days <= 0:
@@ -331,7 +405,11 @@ def daily_series(
         if not isinstance(rec, dict):
             continue
         ts = history_utils.parse_history_timestamp(rec.get("timestamp"), tz=tz)
-        if ts is None or ts > end or ts < utc_floor:
+        if ts is None or ts < utc_floor:
+            continue
+        if ts > end:
+            if _next_future is not None and (not _next_future or ts < _next_future[0]):
+                _next_future[:] = [ts]
             continue
         try:
             d_str = datetime.fromtimestamp(ts, tz=tz).date().isoformat()

@@ -13,11 +13,11 @@ from bot.utils import nsfw_visual, nsfw_visual_worker as worker
 ])
 def test_failure_after_positive_preserves_result(outputs):
     np = pytest.importorskip("numpy")
-    image = bytes((0, 0, 255)) * (worker.FRAME_SIDE ** 2)
+    images = [bytes((i, 0, 255)) * (worker.FRAME_SIDE ** 2) for i in range(3)]
     session = Mock()
     session.run.side_effect = [np.array(x, dtype=np.float32)[None, ...] if not isinstance(x, Exception) else x
                                for x in outputs]
-    scores, errors = worker._score_frames(session, [image] * 3, time.monotonic() + 2)
+    scores, errors = worker._score_frames(session, images, time.monotonic() + 2)
     assert nsfw_visual._positive_score(scores) == pytest.approx(.98)
     assert errors == 2
 

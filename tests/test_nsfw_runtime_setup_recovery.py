@@ -180,7 +180,8 @@ def test_inference_allocation_error_stops_immediately_and_preserves_prior_scores
     session.run.assert_called_once()
     session.reset_mock(side_effect=True)
     session.run.side_effect = [[np.array([[.01, .98, .01]], dtype=np.float32)], MemoryError()]
-    scores, errors = worker._score_frames(session, [frame] * 4, time.monotonic() + 2)
+    distinct = bytes((126, 127, 127)) * (worker.FRAME_SIDE ** 2)
+    scores, errors = worker._score_frames(session, [frame, distinct, frame, distinct], time.monotonic() + 2)
     assert scores == pytest.approx([.98])
     assert errors == 1 and session.run.call_count == 2
 

@@ -204,10 +204,20 @@ def _score_frames(session, frames, deadline):
     errors = 0
     consecutive = 0
     allocation_exc = None
+    # Exact RGB duplicates are common in static segments even after enhanced
+    # sampling. The pinned classifiers are deterministic; keep chronological
+    # scores and coverage, but reuse a successful result for identical bytes.
+    # Retain at most the 16 already-decoded frame references, never copies.
+    score_cache = {}
     for frame in frames:
         if time.monotonic() >= deadline:
             break
         if not isinstance(frame, bytes) or len(frame) != FRAME_BYTES:
+            continue
+        cached = score_cache.get(frame)
+        if cached is not None:
+            scores.append(cached)
+            consecutive = 0
             continue
         try:
             # The graph includes normalization/softmax and expects RGB 0–255.
@@ -239,6 +249,8 @@ def _score_frames(session, frames, deadline):
                 break
             continue
         scores.append(score)
+        if len(score_cache) < 16:
+            score_cache[frame] = score
         consecutive = 0
     if errors and not scores:
         if allocation_exc is not None:

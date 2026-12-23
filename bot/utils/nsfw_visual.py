@@ -542,10 +542,21 @@ async def visual_score(src, profile, mode, *, outcome=None):
                 except (OSError, ValueError, RuntimeError):
                     return None, None
 
+            def shared_runtime_import_failure(failure):
+                return (isinstance(failure, ModelUnavailable) and failure.reason == "runtime_setup"
+                        and failure.stage == "runtime_import" and not failure.allocation_failure)
+
             def cooldown(attempt_mode, failure):
                 if isinstance(failure, ModelUnavailable):
-                    _failed_until[attempt_mode] = time.monotonic() + _FAILURE_BACKOFF
-                    LOG.warning("Visual NSFW %s model unavailable; model retry cooldown", attempt_mode)
+                    until = time.monotonic() + _FAILURE_BACKOFF
+                    # A non-allocation import failure is independent of the
+                    # model file: another job cannot fix it by selecting the
+                    # other mode. Share only this runtime cooldown.
+                    affected = ("balanced", "thorough") if shared_runtime_import_failure(failure) else (attempt_mode,)
+                    for affected_mode in affected:
+                        _failed_until[affected_mode] = max(until, _failed_until.get(affected_mode, 0.0))
+                    LOG.warning("Visual NSFW %s model unavailable; %s retry cooldown",
+                                attempt_mode, "shared runtime" if len(affected) == 2 else "model")
                 elif time.monotonic() >= _failed_until.get(attempt_mode, 0.0):
                     _failed_until[attempt_mode] = time.monotonic() + _TRANSIENT_BACKOFF
 
@@ -575,9 +586,7 @@ async def visual_score(src, profile, mode, *, outcome=None):
                     # If the runtime itself cannot import, Balanced uses the
                     # same runtime and cannot recover. Other failures can
                     # still fall back to the smaller model, within the cap.
-                    shared_import_failure = (isinstance(failure, ModelUnavailable) and failure.reason == "runtime_setup"
-                                             and failure.stage == "runtime_import"
-                                             and not failure.allocation_failure)
+                    shared_import_failure = shared_runtime_import_failure(failure)
                     remaining = 17 - (time.monotonic() - started)
                     if (not retried and not shared_import_failure and not isinstance(failure, WorkerMemoryPressure)
                             and mode == "thorough" and remaining >= 8

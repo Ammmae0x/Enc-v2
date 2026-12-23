@@ -283,3 +283,41 @@ async def test_expanded_worker_rechecks_strict_headroom_and_reaps(tmp_path, monk
         await asyncio.wait_for(nsfw_visual._run_worker("unused", [.5], 512), 2)
     strict.assert_called_once_with(128)
     assert processes[0].returncode is not None
+
+
+@pytest.mark.parametrize("mode", ["balanced", "thorough"])
+async def test_shared_runtime_import_failure_cools_both_modes_until_retry(scan_setup, monkeypatch, mode):
+    src, profile = scan_setup
+    monkeypatch.setattr(nsfw_visual, "_headroom", lambda _: True)
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(nsfw_visual, "time", SimpleNamespace(monotonic=clock))
+    run = AsyncMock(side_effect=nsfw_visual.ModelUnavailable(
+        "runtime_setup", stage="runtime_import", error_kind="import"
+    ))
+    monkeypatch.setattr(nsfw_visual, "_run_worker", run)
+    first = {}
+    assert await nsfw_visual.visual_score(src, profile, mode, outcome=first) is None
+    assert first["reason"] == "runtime"
+    for next_mode in ("thorough", "balanced"):
+        outcome = {}
+        assert await nsfw_visual.visual_score(src, profile, next_mode, outcome=outcome) is None
+        assert outcome == {"status": "skipped", "mode": next_mode, "reason": "cooldown"}
+    run.assert_awaited_once()
+    assert nsfw_visual._failed_until == {"balanced": 400.0, "thorough": 400.0}
+    clock.return_value = 401.0
+    run.side_effect = None
+    run.return_value = [.96]
+    assert await nsfw_visual.visual_score(src, profile, mode) == .96
+    assert run.await_count == 2
+
+
+async def test_model_specific_setup_failure_still_uses_balanced_fallback(scan_setup, monkeypatch):
+    src, profile = scan_setup
+    monkeypatch.setattr(nsfw_visual, "_headroom", lambda _: True)
+    run = AsyncMock(side_effect=[
+        nsfw_visual.ModelUnavailable("model_prepare", stage="model_prepare"), [.96]
+    ])
+    monkeypatch.setattr(nsfw_visual, "_run_worker", run)
+    assert await nsfw_visual.visual_score(src, profile, "thorough") == .96
+    assert [call.args[3] for call in run.await_args_list] == ["thorough", "balanced"]
+    assert "balanced" not in nsfw_visual._failed_until

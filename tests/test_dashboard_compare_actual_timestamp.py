@@ -54,6 +54,14 @@ async def test_actual_frame_time_aligns_different_output_cadence(monkeypatch, tm
     pair = json.loads(response.text)
     first, second = (base64.b64decode(pair[key].split(",", 1)[1]) for key in ("before", "after"))
     assert _distance(first, second) < 15
+    times = pair["frame_times"]
+    assert times["before_seconds"] == pytest.approx(1.4, abs=0.002)
+    assert times["after_seconds"] == pytest.approx(1.333, abs=0.002)
+    assert times["alignment_error_ms"] == pytest.approx(67, abs=2)
+    # Cached previews must preserve the actual timestamps with the two images,
+    # and not re-extract frames or use new telemetry for an old pair.
+    cached = await media.compare(NS(query={"live": "1", "preview_id": "test-attempt"}))
+    assert json.loads(cached.text) == pair
 
 
 async def test_measured_frame_diagnostics_remain_bounded():

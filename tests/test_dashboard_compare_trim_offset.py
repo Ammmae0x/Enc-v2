@@ -1,5 +1,6 @@
 """Live comparisons align the trimmed output with its source timeline."""
 import asyncio
+import json
 import shutil
 from types import SimpleNamespace as NS
 
@@ -46,8 +47,14 @@ async def test_compare_obeys_source_trim_offset(monkeypatch, tmp_path, phase):
         return await real_frame(path, seconds)
 
     monkeypatch.setattr(media, "timed_frame" if phase == "encode" else "frame", measured)
-    assert (await media.compare(NS(query={}))).status == 200
+    response = await media.compare(NS(query={"live": "1"} if phase == "encode" else {}))
+    assert response.status == 200
     assert timestamps == ([1.0, 5.0] if phase == "encode" else [5.0, 1.0])
+    data = json.loads(response.text)
+    if phase == "encode":
+        assert data["frame_times"] == {"before_seconds": 5.0, "after_seconds": 1.0, "alignment_error_ms": 0}
+    else:
+        assert "frame_times" not in data
 
 
 @pytest.mark.parametrize("saved_offset", [0, 4])

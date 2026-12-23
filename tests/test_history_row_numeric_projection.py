@@ -48,3 +48,37 @@ def test_history_keeps_iso_dates_and_rejects_negative_sizes_and_invalid_dates():
         assert ops._history_display_value({"timestamp": value}, "timestamp") is None
     for value in (-0.1, -500, "bad", True, "inf"):
         assert ops._history_display_value({"input_bytes": value}, "input_bytes") is None
+
+
+def test_legacy_naive_history_dates_project_the_same_instant_as_sort_and_csv(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Africa/Cairo")
+    monkeypatch.setattr(ops, "get_display_tz", lambda: tz)
+    monkeypatch.setattr(ops.history_utils, "get_display_tz", lambda: tz)
+    rows = [
+        {"name": "winter", "timestamp": "2026-12-22T13:00:00"},
+        {"name": "summer", "timestamp": "2026-07-15T00:30:00"},
+        {"name": "date-only", "timestamp": "2026-12-20"},
+        {"name": "compact", "timestamp": "20261222T130000+0200"},
+        {"name": "utc", "timestamp": "2026-12-22T11:00:00Z"},
+        {"name": "second-offset", "timestamp": "2026-12-22T13:00:00+02:00:30"},
+        {"name": "pre-epoch", "timestamp": "1900-01-01T00:00:00"},
+    ]
+    monkeypatch.setattr(ops.history_utils, "dashboard_history_snapshot", lambda: {"records": rows})
+    snapshot = ops.history_snapshot({}, ("name", "timestamp"))
+    items = {row["name"]: row["timestamp"] for row in snapshot["items"]}
+    payload, _, _ = ops.history_export_csv({})
+    exported = {row["name"]: row["timestamp"] for row in csv.DictReader(io.StringIO(payload.decode()))}
+    for row in rows[:-1]:
+        value = items[row["name"]]
+        dt = datetime.fromisoformat(value)
+        assert dt.tzinfo is not None, row["name"]
+        assert dt.timestamp() == ops.history_utils.parse_history_timestamp(row["timestamp"], tz=tz)
+        assert dt.utcoffset().total_seconds() % 60 == 0
+        # The browser and exported CSV receive a timezone-explicit ISO value.
+        assert "T" in value and ":" in value
+        assert exported[row["name"]] == value
+    assert items["pre-epoch"] is None
+    assert exported["pre-epoch"] == ""

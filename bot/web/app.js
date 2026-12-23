@@ -324,7 +324,7 @@
  const S = {
   view: "overview", seq: 0, timer: null, pollMs: 5000, liveIntervalMs: 5000, backoffMs: 5000, sseBackoffMs: 5000, refreshCtrl: null, ramRing: [],
   es: null, sseLive: false, sseOverviewAt: null, sseOverviewVersion: 0, sseLogsVersion: 0, opsPollCtrl: null, sseRetryTimer: null, sseErrs: 0, liveLogs: [], opsLevel: "ALL", opsAutoScroll: true, opsLogDraw: null,
-  qSearch: "", qStage: "all", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
+  queueSnapshotToken: null, qSearch: "", qStage: "all", qAddOpen: false, qAddBusy: false, qLayout: "auto", qDraft: { url: "", preset: "", rename: "" }, rssAddOpen: false, rssAddBusy: false, rssDraft: {}, rssRunning: false, preEdit: null, preForm: false, preBusy: false, opsSearch: "",
   hist: { page: 1, q: "", searchDraft: "", preset: "", codec: "", category: "", sort: "newest" },
   setCat: "general", setSearch: "", pending: {}, settingsBusy: false,
  };
@@ -3671,7 +3671,9 @@
     if (hasFreshStreamOverview()) return schedulePoll();
     return pollOpsLogs();
    }, S.backoffMs);
-  } else if ((S.view === "queue" && !S.qAddOpen) || (S.view === "rss" && S.rssRunning)) {
+  } else if (S.view === "queue" && !S.qAddOpen) {
+   S.timer = setTimeout(() => refresh(true), S.backoffMs);
+  } else if (S.view === "rss" && S.rssRunning) {
    S.timer = setTimeout(refresh, S.backoffMs);
   }
  }
@@ -3739,7 +3741,7 @@
    btn("Retry", refresh, "btn sm primary"));
   $("view-root").replaceChildren(card);
  }
- async function refresh() {
+ async function refresh(conditionalQueue = false) {
   clearTimeout(S.timer); S.timer = null;
   if (S.opsPollCtrl) { S.opsPollCtrl.abort(); S.opsPollCtrl = null; }
   if (S.refreshCtrl) { try { S.refreshCtrl.abort(); } catch (_) {} }
@@ -3756,18 +3758,29 @@
    // Queue and other views still refresh their own data. Skip the redundant
    // chrome-only overview request when a recent streaming snapshot exists.
    const freshStream = hasFreshStreamOverview();
-   const primaryRequest = reqSnapshot(endpoint(), ctrl.signal);
+   // Only quiet background queue polls may skip the renderer. Navigation,
+   // mutation and explicit refresh always retrieve a complete queue view.
+   const queueToken = view === "queue" && conditionalQueue === true && !S.pendingViewScroll
+    ? S.queueSnapshotToken : null;
+   const path = endpoint();
+   const primaryRequest = reqSnapshot(queueToken ? path + "?since=" + encodeURIComponent(queueToken) : path, ctrl.signal);
    const chromeRequest = primaryOverview || freshStream ? Promise.resolve() :
     reqSnapshot("/api/overview", ctrl.signal).then(ov => {
      if (ov && S.seq === id && !ctrl.signal.aborted && S.sseOverviewVersion === streamVersion) updateChrome(ov);
     }).catch(() => {});
    const data = await primaryRequest;
    if (S.seq !== id || ctrl.signal.aborted) return;
+   const queueUnchanged = view === "queue" && data?.unchanged === true;
+   if (queueUnchanged && (!queueToken || data.snapshot_token !== queueToken)) {
+    S.queueSnapshotToken = null;
+    throw new Error("Queue snapshot changed — retrying");
+   }
+   if (view === "queue" && !queueUnchanged) S.queueSnapshotToken = data?.snapshot_token || null;
    const secondary = view === "history" || view === "ops";
    if (secondary) data.secondaryPending = true;
    const newerStream = S.sseOverviewVersion !== streamVersion;
    let deferredScroll = null;
-   if (!primaryOverview || !newerStream) {
+   if (!queueUnchanged && (!primaryOverview || !newerStream)) {
     // Ops can receive new log entries while its full snapshot is in flight.
     // Keep the current streamed ring instead of erasing those entries with
     // an older REST response (which the live stream would not replay).

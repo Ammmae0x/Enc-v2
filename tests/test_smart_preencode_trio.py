@@ -408,7 +408,7 @@ class TestAdaptiveCRFPreCheck:
 class TestSettingsAndPipelineIntegration:
     @pytest.mark.asyncio
     async def test_settings_toggles_persistence_and_80_command_cap(self, tmp_path, monkeypatch):
-        assert len(COMMAND_SPECS) == 85
+        assert len(COMMAND_SPECS) == 87
         sfile = str(tmp_path / ".settings.json")
         monkeypatch.setattr(settings_handler, "SETTINGS_FILE", sfile)
 

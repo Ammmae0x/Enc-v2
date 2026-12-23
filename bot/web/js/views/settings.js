@@ -1,6 +1,6 @@
 import { req } from "../api.js";
 import { refresh } from "../router.js";
-import { DASHBOARD_PRIVACY_SETTINGS, GROUPS, PREVIEW_SOURCE_OPTIONS, PREVIEW_SOURCE_SETTINGS, S, setDashboardPrivacy } from "../store.js";
+import { DASHBOARD_PRIVACY, DASHBOARD_PRIVACY_SETTINGS, GROUPS, PREVIEW_SOURCE_OPTIONS, PREVIEW_SOURCE_SETTINGS, S, setDashboardPrivacy } from "../store.js";
 import { $, btn, confirmDialog, el, field, fmtTime, studio, titleCase, toast } from "../ui.js";
 
 async function sessions() {

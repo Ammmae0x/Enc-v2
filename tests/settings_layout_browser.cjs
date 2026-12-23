@@ -47,7 +47,7 @@ const assets = {
                 const request = route.request(), pathname = new URL(request.url()).pathname;
                 if (request.method() !== "GET") { posts++; return route.fulfill({status: 400, body: "{}"}); }
                 const asset = assets[pathname];
-                if (require("./dashboard_source.cjs").serveJsAsset(route, p, web)) return; if (asset) return route.fulfill({contentType: asset[1], body: fs.readFileSync(path.join(web, asset[0]))});
+                if (require("./dashboard_source.cjs").serveJsAsset(route, pathname, web)) return; if (asset) return route.fulfill({contentType: asset[1], body: fs.readFileSync(path.join(web, asset[0]))});
                 if (pathname.startsWith("/api/")) return route.fulfill({contentType: "application/json",
                     body: JSON.stringify(pathname === "/api/settings" ? settings : {})});
                 return route.fulfill({status: 404, body: ""});

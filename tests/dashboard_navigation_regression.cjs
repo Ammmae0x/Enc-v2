@@ -2,6 +2,32 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),vm=require("node:vm");
 const app=fs.readFileSync(process.argv[2],"utf8");
+// The mobile More modal must own keyboard focus while visible, then restore
+// the opener. Short viewports can scroll inside the sheet, not behind it.
+{
+ let focused; const mkButton=()=>({attrs:{},isConnected:true,getClientRects:()=>[{}],
+  setAttribute(k,v){this.attrs[k]=v;},focus(){focused=this;}});
+ const opener=mkButton(),close=mkButton(),first=mkButton(),last=mkButton();
+ const sheet={hidden:true,querySelectorAll:()=>[close,first,last]};
+ const nodes={"more-sheet":sheet,"more-close":close,"confirm-modal":{hidden:true},"inspect-modal":{hidden:true}};
+ const doc={get activeElement(){return focused}};
+ const modal=vm.createContext({$:id=>nodes[id],document:doc,opener});
+ const start=app.indexOf(" // The mobile More sheet"),end=app.indexOf(' document.addEventListener("keydown",',start);
+ assert.ok(start>=0&&end>start,"More modal must manage keyboard focus");
+ vm.runInContext(app.slice(start,end)+"\nmoreTrigger=opener; this.open=setMoreOpen; this.trap=trapMoreFocus;",modal);
+ modal.open(true);
+ assert.equal(sheet.hidden,false);assert.equal(opener.attrs["aria-expanded"],"true");assert.equal(focused,close);
+ const tab=(shiftKey=false)=>{let stopped=false;modal.trap({key:"Tab",shiftKey,preventDefault(){stopped=true;}});return stopped;};
+ assert.equal(tab(true),true);assert.equal(focused,last);
+ assert.equal(tab(),true);assert.equal(focused,close);
+ focused=first;assert.equal(tab(),false,"native tab order works inside the modal");
+ focused=opener;assert.equal(tab(),true);assert.equal(focused,close);
+ nodes["confirm-modal"].hidden=false;focused=opener;assert.equal(tab(),false,"a higher confirmation owns its own focus");
+ nodes["confirm-modal"].hidden=true;
+ modal.open(false);assert.equal(sheet.hidden,true);assert.equal(opener.attrs["aria-expanded"],"false");assert.equal(focused,opener);
+ opener.getClientRects=()=>[];modal.open(true);modal.open(false);
+ assert.equal(focused,close,"hidden desktop opener is not focused");
+}
 const make=(tag,cls,text)=>({tag,cls,text,children:[],setAttribute(k,v){this[k]=v;},append(...nodes){this.children.push(...nodes);},replaceChildren(...nodes){this.children=nodes;}});
 const nodes={"view-root":make("div"),"view-actions":make("div"),"more-sheet":make("div")};
 let scrollY=240,refreshes=0,teardowns=0,thumbnailStops=0;
@@ -9,7 +35,7 @@ const S={view:"queue",seq:0};
 const window={get scrollY(){return scrollY},scrollX:0,scrollTo({top}){scrollY=top;}};
 const labels=[{id:"queue",label:"Queue"},{id:"history",label:"Analytics"},{id:"ops",label:"Ops"},{id:"live",label:"Live"}];
 const env=vm.createContext({S,window,VIEWS:labels,$:id=>nodes[id],el:make,
- btn:(label,handler)=>({label,handler}),syncNav:()=>{},refresh:()=>{refreshes++},teardownLive:()=>{teardowns++},stopHistoryThumbWork:()=>{thumbnailStops++}});
+ btn:(label,handler)=>({label,handler}),syncNav:()=>{},setMoreOpen:open=>{nodes["more-sheet"].hidden=!open;},refresh:()=>{refreshes++},teardownLive:()=>{teardowns++},stopHistoryThumbWork:()=>{thumbnailStops++}});
 const root=nodes["view-root"],actions=nodes["view-actions"];
 root.append(make("button","","Remove queue job"));actions.append(make("button","","Clear idle"));
 vm.runInContext(app.slice(app.indexOf(" const go ="),app.indexOf("\n (() => {",app.indexOf(" const go =")))+"\nthis.navigate=go;",env);

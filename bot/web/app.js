@@ -204,11 +204,37 @@
  };
  $("inspect-close").addEventListener("click", closeInspect);
  $("inspect-modal").addEventListener("click", (e) => { if (e.target === $("inspect-modal")) closeInspect(); });
+ // The mobile More sheet is a modal navigation surface. Keep its focus
+ // inside the sheet and restore the opener after any dismissal.
+ let moreTrigger = null;
+ const setMoreOpen = open => {
+  const sheet = $("more-sheet");
+  if (sheet.hidden === !open) return;
+  sheet.hidden = !open;
+  moreTrigger?.setAttribute("aria-expanded", String(open));
+  if (open) {
+   $("more-close").focus({ preventScroll: true });
+  } else if (moreTrigger?.isConnected && moreTrigger.getClientRects().length) {
+   moreTrigger.focus({ preventScroll: true });
+  }
+ };
+ const trapMoreFocus = e => {
+  const sheet = $("more-sheet");
+  if (sheet.hidden || !$("confirm-modal").hidden || !$("inspect-modal").hidden || e.key !== "Tab") return;
+  const buttons = [...sheet.querySelectorAll("button:not(:disabled)")];
+  if (!buttons.length) return;
+  const index = buttons.indexOf(document.activeElement);
+  if (index < 0 || (e.shiftKey ? index === 0 : index === buttons.length - 1)) {
+   e.preventDefault();
+   buttons[e.shiftKey ? buttons.length - 1 : 0].focus();
+  }
+ };
  document.addEventListener("keydown", (e) => {
+  trapMoreFocus(e);
   if (e.key === "Escape") {
    if (!$("confirm-modal").hidden) closeModal(false);
    if (!$("inspect-modal").hidden) closeInspect();
-   if (!$("more-sheet").hidden) $("more-sheet").hidden = true;
+   if (!$("more-sheet").hidden) setMoreOpen(false);
   }
  });
  async function openInspectModal(jobId) {
@@ -520,7 +546,7 @@
    $("view-root").replaceChildren(loading);
    window.scrollTo({ left: 0, top: 0, behavior: "instant" });
   }
-  $("more-sheet").hidden = true;
+  setMoreOpen(false);
   syncNav();
   refresh();
  };
@@ -549,11 +575,18 @@
   }
   const more = el("button", "bnav-btn");
   more.type = "button"; more.dataset.nav = "__more";
+  more.setAttribute("aria-haspopup", "dialog");
+  more.setAttribute("aria-controls", "more-sheet");
+  more.setAttribute("aria-expanded", "false");
+  moreTrigger = more;
   more.append(icon("more"), el("span", "", "More"));
-  more.addEventListener("click", () => { $("more-sheet").hidden = !$("more-sheet").hidden; });
+  more.addEventListener("click", () => setMoreOpen($("more-sheet").hidden));
   $("bottom-nav").append(more);
-  $("more-close").addEventListener("click", () => { $("more-sheet").hidden = true; });
-  $("more-sheet").addEventListener("click", (e) => { if (e.target === $("more-sheet")) $("more-sheet").hidden = true; });
+  $("more-close").addEventListener("click", () => setMoreOpen(false));
+  $("more-sheet").addEventListener("click", (e) => { if (e.target === $("more-sheet")) setMoreOpen(false); });
+  window.matchMedia?.("(max-width: 899px)").addEventListener?.("change", e => {
+   if (!e.matches) setMoreOpen(false);
+  });
   const logout = () => { closeSSE(); return req("/logout", {}).then(() => location.replace("/login")).catch((e) => toast(e.message, "err")); };
   $("logout-btn").addEventListener("click", logout);
   $("mb-logout-btn").addEventListener("click", logout);

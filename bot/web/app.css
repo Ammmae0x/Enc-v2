@@ -235,8 +235,11 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 .modal-card p{margin:0 0 18px;color:var(--ink-2);font-size:13.5px;overflow-wrap:anywhere}
 .modal-actions{display:flex;justify-content:flex-end;gap:8px}
 .sheet-backdrop{place-items:end center;padding:0}
-.sheet-panel{width:min(520px,100%);background:var(--surface);border-top:1px solid var(--border-strong);border-radius:18px 18px 0 0;padding:18px 16px 26px;box-shadow:var(--shadow)}
-.sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.sheet-panel{width:min(520px,100%);max-height:100vh;max-height:100dvh;overflow-y:auto;overscroll-behavior:contain;background:var(--surface);border-top:1px solid var(--border-strong);border-radius:18px 18px 0 0;padding:18px 16px calc(26px + env(safe-area-inset-bottom,0px));box-shadow:var(--shadow)}
+.sheet-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+.sheet-panel .sheet-head{position:sticky;top:0;z-index:1;background:var(--surface)}
+.sheet-panel .sheet-head .btn,.sheet-grid .nav-item{min-height:44px}
+.sheet-grid .nav-item span{min-width:0;overflow-wrap:anywhere}
 .sheet-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:14px}
 .sheet-meters{padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
 

@@ -2787,38 +2787,44 @@
   }
   const chartCard = el("section", "card");
   chartCard.append(el("div", "card-label", "14-Day Daily Savings (GB)"), svgDailyChart(d.daily));
-  const bar = el("div", "toolbar spacer-top history-toolbar"), qIn = el("input", "grow history-search");
-  qIn.type = "search"; qIn.placeholder = "Search filename, preset, codec…";
-  qIn.setAttribute("aria-label", "Search encode history");
-  qIn.value = S.hist.searchDraft ?? S.hist.q;
-  qIn.addEventListener("input", () => { S.hist.searchDraft = qIn.value; });
-  // Keep the unsubmitted text separate from the query used for results/export.
-  const runSearch = () => {
-   S.hist.searchDraft = qIn.value;
-   S.hist.q = qIn.value; S.hist.page = 1; return refresh();
-  };
-  const mkSel = (lbl, opts, cur, cb) => {
-   const s = el("select"); s.setAttribute("aria-label", lbl); s.add(new Option(lbl, ""));
-   for (const o of opts || []) s.add(new Option(o, o));
-   if (cur && !(opts || []).includes(cur)) s.add(new Option(`${cur} (no retained matches)`, cur));
-   s.value = cur || "";
-   s.addEventListener("change", () => { cb(s.value); runSearch(); });
-   return s;
-  };
-  const sortS = el("select"); sortS.setAttribute("aria-label", "Sort order");
-  for (const [k, l] of [["newest", "Sort: Newest"], ["saved_pct", "Sort: Saved %"], ["size", "Sort: Input Size"], ["ssim", "Sort: SSIM"]]) {
-   const o = new Option(l, k); o.selected = S.hist.sort === k; sortS.add(o);
+  const toolbarKey = JSON.stringify([frozenQs, fac.presets || [], fac.codecs || [], fac.categories || []]);
+  let bar = root.querySelector(".history-toolbar"), qIn = bar?.querySelector(".history-search");
+  if (!bar || bar.dataset.historyToolbar !== toolbarKey || !qIn) {
+   bar = el("div", "toolbar spacer-top history-toolbar");
+   bar.dataset.historyToolbar = toolbarKey;
+   qIn = el("input", "grow history-search");
+   qIn.type = "search"; qIn.placeholder = "Search filename, preset, codec…";
+   qIn.setAttribute("aria-label", "Search encode history");
+   qIn.value = S.hist.searchDraft ?? S.hist.q;
+   qIn.addEventListener("input", () => { S.hist.searchDraft = qIn.value; });
+   // Keep the unsubmitted text separate from the query used for results/export.
+   const runSearch = () => {
+    S.hist.searchDraft = qIn.value;
+    S.hist.q = qIn.value; S.hist.page = 1; return refresh();
+   };
+   const mkSel = (lbl, opts, cur, cb) => {
+    const s = el("select"); s.setAttribute("aria-label", lbl); s.add(new Option(lbl, ""));
+    for (const o of opts || []) s.add(new Option(o, o));
+    if (cur && !(opts || []).includes(cur)) s.add(new Option(`${cur} (no retained matches)`, cur));
+    s.value = cur || "";
+    s.addEventListener("change", () => { cb(s.value); runSearch(); });
+    return s;
+   };
+   const sortS = el("select"); sortS.setAttribute("aria-label", "Sort order");
+   for (const [k, l] of [["newest", "Sort: Newest"], ["saved_pct", "Sort: Saved %"], ["size", "Sort: Input Size"], ["ssim", "Sort: SSIM"]]) {
+    const o = new Option(l, k); o.selected = S.hist.sort === k; sortS.add(o);
+   }
+   sortS.addEventListener("change", () => { S.hist.sort = sortS.value; runSearch(); });
+   qIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) runSearch(); });
+   bar.append(
+    qIn,
+    mkSel("All presets", fac.presets, S.hist.preset, (v) => (S.hist.preset = v)),
+    mkSel("All codecs", fac.codecs, S.hist.codec, (v) => (S.hist.codec = v)),
+    mkSel("All categories", fac.categories, S.hist.category, (v) => (S.hist.category = v)),
+    sortS,
+    btn("Search", runSearch, "btn sm primary")
+   );
   }
-  sortS.addEventListener("change", () => { S.hist.sort = sortS.value; runSearch(); });
-  qIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) runSearch(); });
-  bar.append(
-   qIn,
-   mkSel("All presets", fac.presets, S.hist.preset, (v) => (S.hist.preset = v)),
-   mkSel("All codecs", fac.codecs, S.hist.codec, (v) => (S.hist.codec = v)),
-   mkSel("All categories", fac.categories, S.hist.category, (v) => (S.hist.category = v)),
-   sortS,
-   btn("Search", runSearch, "btn sm primary")
-  );
   // Keep one semantic table on desktop and label every metric for its narrow card layout.
   const historyCell = (label, ...content) => {
    const td = el("td", "history-metric");
@@ -2864,7 +2870,16 @@
   nodes.push(chartCard, bar, tbl, pager);
   if (d.analytics) nodes.push(analyticsCard(d.analytics));
   else if (d.secondaryPending) nodes.push(secondaryPanelPlaceholder("preset efficiency"));
-  root.replaceChildren(...nodes);
+  if (bar.parentNode === root) {
+   // A background refresh must not unmount an active phone select popup
+   // or composing search input. Update the surrounding cards and table only.
+   const at = nodes.indexOf(bar);
+   for (const child of Array.from(root.children)) if (child !== bar) child.remove();
+   for (const node of nodes.slice(0, at)) root.insertBefore(node, bar);
+   root.append(...nodes.slice(at + 1));
+  } else {
+   root.replaceChildren(...nodes);
+  }
   if (viewport && items.length) {
    // A background refresh can replace the native table and insert new
    // records above the reader. Restore only the same filter/page's position.
@@ -2877,7 +2892,7 @@
     }
    }
   }
-  if (searchFocused) {
+  if (searchFocused && previousSearch !== qIn) {
    qIn.focus({preventScroll:true});
    if (Number.isInteger(selection[0]) && Number.isInteger(selection[1])) qIn.setSelectionRange(...selection);
   }

@@ -13,16 +13,18 @@ class Element {
   this.classList = {add: c => this.className += ` ${c}`};
  }
  get childElementCount() { return this.children.length; }
- focus(options) { document.activeElement = this; this.focusOptions = options; }
+ focus(options) { document.activeElement = this; this.focusOptions = options; this.focusCalls=(this.focusCalls||0)+1; }
  setSelectionRange(start,end,direction) { Object.assign(this,{selectionStart:start,selectionEnd:end,selectionDirection:direction}); }
  querySelector(selector) { return all(this).slice(1).find(n => selector.startsWith(".") && n.className.split(" ").includes(selector.slice(1))) || null; }
  querySelectorAll(selector) { return selector === "tbody tr" ? all(this).filter(n=>n.tag==="tr") : []; }
  getBoundingClientRect() { return {top:(this.docTop ?? 0)-scrollY,bottom:(this.docBottom ?? 0)-scrollY}; }
  setAttribute(k,v) { this.attributes[k] = v; }
  addEventListener(k,f) { this.events[k] = f; }
- append(...nodes) { this.children.push(...nodes); }
- prepend(...nodes) { this.children.unshift(...nodes); }
- replaceChildren(...nodes) { this.children = nodes; }
+ append(...nodes) { for(const n of nodes){n.remove();n.parentNode=this;this.children.push(n);} }
+ prepend(...nodes) { for(const n of nodes.slice().reverse()){n.remove();n.parentNode=this;this.children.unshift(n);} }
+ insertBefore(node, before) { node.remove();node.parentNode=this;this.children.splice(this.children.indexOf(before),0,node); }
+ remove() { if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;} }
+ replaceChildren(...nodes) { for(const n of this.children.slice())n.remove();this.append(...nodes); }
  add(option) { this.append(option); }
 }
 const el = (...args) => new Element(...args);
@@ -104,17 +106,23 @@ const search = () => all($("view-root")).find(n=>n.tag==="input" && n.type==="se
 const filter = label => all($("view-root")).find(n=>n.attributes["aria-label"]===label);
 let input = search(); input.focus(); input.value="unsubmitted Arabic عمار";
 input.setSelectionRange(4,11,"forward"); input.events.input?.();
+const previousInput=input, initialFocusCalls=input.focusCalls;
 env.renderHistory({page:2,total:51,items:[media,legacy]});
 input = search();
+assert.equal(input,previousInput,"ordinary refresh retains native search input");
+assert.equal(input.focusCalls,initialFocusCalls,"refresh must not refocus the composing search input");
 assert.equal(input.value,"unsubmitted Arabic عمار","A response must preserve an unsubmitted search draft");
 assert.equal(state.hist.q,"clip","The results and CSV still describe the last committed query");
-assert.equal(document.activeElement,input,"Typing resumes in the replacement search field");
-assert.equal(input.focusOptions.preventScroll,true);
+assert.equal(document.activeElement,input,"Typing resumes in the same search field");
 assert.deepEqual([input.selectionStart,input.selectionEnd,input.selectionDirection],[4,11,"forward"]);
 assert.equal(input.attributes["aria-label"],"Search encode history");
 $("view-actions").children[0].click(); assert.equal(exported.query,"q=clip&category=nsfw");
 // Choosing a filter or sort commits the visible search draft with that action.
-const preset=filter("All presets"); preset.focus(); preset.value="high"; preset.events.change();
+const preset=filter("All presets"); preset.focus();
+env.renderHistory({page:2,total:51,items:[media,legacy]});
+assert.equal(filter("All presets"),preset,"native filter popup survives an ordinary refresh");
+assert.equal(document.activeElement,preset);
+preset.value="high"; preset.events.change();
 assert.equal(state.hist.q,"unsubmitted Arabic عمار"); assert.equal(state.hist.preset,"high"); assert.equal(state.hist.page,1);
 env.renderHistory({page:1,total:51,items:[media,legacy]});
 input=search(); input.value="last edit"; input.events.input?.();

@@ -87,6 +87,7 @@ if(code.includes(" function queuePresetOptions(")) vm.runInContext(code.slice(co
 vm.runInContext(code.slice(code.indexOf(' let selectedJob ='), code.indexOf(" async function sessions(")) +
  code.slice(start, code.indexOf(" function renderPresets(")) + "\nthis.draw = renderQueue;", vars);
 
+(async () => {
 const items = Array.from({length:40}, (_, idx) => ({ id:`id${idx}`, name:`Episode ${idx}`, preset:"HEVC" }));
 const data = { items, presets:["HEVC"], revision:"old" };
 const table = () => $("view-root").querySelector(".table-wrap");
@@ -149,7 +150,7 @@ assert.equal(createdRows,previousRowCount);
 staleTop.click();
 assert.equal(mutation[1].revision,"revision-only","retained controls use the latest unchanged-row revision");
 originalPreset.value = "";
-originalPreset.events.change();
+await originalPreset.events.change();
 assert.equal(mutation[0],"/api/queue/preset");
 assert.equal(mutation[1].id,"id13");
 assert.equal(mutation[1].revision,"revision-only","an open native preset selector uses the latest revision");
@@ -166,7 +167,7 @@ assert.equal(createdRows,beforeSameUpdate);
 assert.ok(walk(anchor).some(n=>n.textContent==="Cached · 256"));
 assert.ok(walk(anchor).some(n=>n.textContent==="animation"));
 assert.ok(walk(anchor).some(n=>n.textContent==="27"));
-originalPreset.events.change();
+await originalPreset.events.change();
 assert.equal(mutation[1].revision,"same-row-badges");
 const configureBefore = vars.configureJob;
 let currentConfig;
@@ -187,7 +188,7 @@ assert.equal(createdRows, beforeUnrelated, "metadata changes should not create a
 assert.ok(walk(otherRow).some(n=>n.textContent==="1024"));
 assert.equal(rows()[13], anchor, "unrelated updates must keep the open preset row mounted");
 assert.equal(walk(rows()[13]).find(n=>n["aria-label"] === "Preset for Episode 13"), originalPreset);
-originalPreset.events.change();
+await originalPreset.events.change();
 assert.equal(mutation[1].revision, "unrelated", "retained selector still uses the current optimistic revision");
 
 // Protection is different from read-only badges: controls must be replaced
@@ -264,7 +265,7 @@ assert.equal(table().dataset.queueLayout,"table","auto layout uses the full tabl
 narrow = true;
 vars.draw({...data,items:newItems,revision:"new"});
 assert.equal(table().dataset.queueLayout,"cards","auto layout responds after narrowing");
-(async () => {
+
  assert.equal(findControl("Upload a subtitle or torrent file"),picker,"poll must not remount the phone file picker");
  assert.equal(findControl("Pending job for subtitles").value,"id13");
  await picker.onchange();
@@ -625,4 +626,36 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.equal(mutation[1].revision,"header-sort-refresh","confirmation remains tied to the original revision");
  assert.equal(realClear.disabled,false);
 
+ // Rejected preset updates must restore actual state, even when the
+ // refresh keeps the original row. A pending action locks its own select.
+ vars.draw({...data,items:[{id:"preset-fail",name:"Preset failure",preset:"HEVC"}],presets:["HEVC","AV1"],revision:"preset-start"});
+ const failSelect=walk(rows()[0]).find(n=>n.tag==="select");
+ let rejectPreset, presetRequests=0;
+ vars.mutate=(...args)=>{mutation=args;presetRequests++;return new Promise((_resolve,reject)=>{rejectPreset=reject;});};
+ vars.refresh=async()=>vars.draw({...data,items:[{id:"preset-fail",name:"Preset failure",preset:"HEVC"}],presets:["HEVC","AV1"],revision:"preset-rejected"});
+ failSelect.value="AV1";
+ const changingPreset=failSelect.events.change();
+ assert.equal(failSelect.disabled,true,"prevent competing preset requests");
+ vars.draw({...data,items:[{id:"preset-fail",name:"Preset failure",preset:"HEVC",size_bytes:123}],presets:["HEVC","AV1"],revision:"preset-in-flight"});
+ assert.equal(walk(rows()[0]).find(n=>n.tag==="select"),failSelect);
+ assert.equal(failSelect.disabled,true,"polling cannot unlock in-flight preset");
+ failSelect.events.change();
+ assert.equal(presetRequests,1);
+ rejectPreset(new Error("Queue revision changed"));
+ await changingPreset;
+ assert.equal(walk(rows()[0]).find(n=>n.tag==="select"),failSelect);
+ assert.equal(failSelect.value,"HEVC","rejected optimistic choice must not masquerade as saved");
+ assert.equal(failSelect.disabled,false);
+ assert.equal(notice,"Queue revision changed");
+ let finishPreset;
+ vars.mutate=(...args)=>{mutation=args;return new Promise(resolve=>{finishPreset=resolve;});};
+ failSelect.value="AV1";
+ const savingPreset=failSelect.events.change();
+ assert.equal(mutation[1].revision,"preset-rejected");
+ vars.draw({...data,items:[{id:"preset-fail",name:"Preset failure",preset:"AV1"}],presets:["HEVC","AV1"],revision:"preset-saved"});
+ const newSelect=walk(rows()[0]).find(n=>n.tag==="select");
+ assert.notEqual(newSelect,failSelect);
+ assert.equal(newSelect.value,"AV1");
+ finishPreset({});await savingPreset;
+ assert.ok(!newSelect.disabled,"new authoritative selector must remain actionable");
 })().catch(error => { console.error(error); process.exitCode = 1; });

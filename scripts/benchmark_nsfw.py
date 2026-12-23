@@ -170,26 +170,75 @@ def automatic_plan(source, mode):
 def verdict(scores, planned):
     return SCAN_POLICY.verdict(scores, planned)
 
+def bounded_number(payload, key):
+    value = payload.get(key)
+    return value if type(value) in (int, float) and 0 <= value <= 4096 else None
+
+
+def worker_resources(payload):
+    """Keep numeric, per-process measurements only, not arbitrary worker text."""
+    return {"worker_peak_rss_mib": bounded_number(payload, "peak_rss_mib"),
+            "decoder_peak_rss_mib": bounded_number(payload, "decoder_peak_rss_mib"),
+            "decoded": bounded_number(payload, "decoded"),
+            "inference_errors": bounded_number(payload, "inference_errors")}
+
+
+def resource_summary(rows):
+    """Separate reported peaks; they do not represent concurrent container RSS."""
+    result = {}
+    for key in ("worker_peak_rss_mib", "decoder_peak_rss_mib"):
+        values = [value for row in rows if (value := bounded_number(row, key)) is not None]
+        result[key + "_max"] = max(values, default=None)
+        result[key.removesuffix("_mib") + "_reported"] = len(values)
+    return result
+
+
 def run_worker(source, stamps, mode, cap, env):
     start = time.monotonic()
     proc = subprocess.Popen(
         [sys.executable, "-I", str(WORKER), str(source), json.dumps(stamps), str(cap), mode],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, env=env,
     )
+
+    def unavailable(reason, payload=None):
+        payload = payload if isinstance(payload, dict) else {}
+        stage = payload.get("stage")
+        stage = stage if stage in ("setup", "model_prepare", "frame_extract", "runtime_import",
+                                   "runtime_options", "runtime_session", "runtime_setup",
+                                   "inference", "result") else None
+        return {"status": "unavailable", "reason": reason, "stage": stage,
+                "elapsed_seconds": round(time.monotonic() - start, 3),
+                "sampled": 0, "planned": len(stamps), **worker_resources(payload)}
+
     try:
         stdout, _ = proc.communicate(timeout=19)
-        if proc.returncode != 0 or len(stdout) > 4096:
-            return {"status": "unavailable", "elapsed_seconds": round(time.monotonic() - start, 3)}
-        payload = json.loads(stdout)
-        scores = payload.get("scores") if isinstance(payload, dict) else None
+        if len(stdout) > 4096:
+            return unavailable("invalid_response")
+        try:
+            payload = json.loads(stdout)
+        except (ValueError, UnicodeError):
+            return unavailable("worker_exit" if proc.returncode != 0 else "invalid_response")
+        if not isinstance(payload, dict):
+            return unavailable("invalid_response")
+        if proc.returncode != 0:
+            reason = payload.get("failure")
+            reason = reason if reason in ("model_prepare", "runtime_setup", "inference", "worker") else "worker_exit"
+            return unavailable(reason, payload)
+        scores = payload.get("scores")
         status = verdict(scores, len(stamps))
         valid = SCAN_POLICY.valid_scores(scores) and len(scores) <= len(stamps)
-        return {"status": status, "elapsed_seconds": round(time.monotonic() - start, 3),
-                "sampled": len(scores) if valid else 0, "planned": len(stamps),
-                "max_nsfw_score": max(scores) if valid else None,
-                "nsfw_scores": scores if valid else []}
-    except (subprocess.TimeoutExpired, ValueError, OSError):
-        return {"status": "unavailable", "elapsed_seconds": round(time.monotonic() - start, 3)}
+        result = {"status": status, "elapsed_seconds": round(time.monotonic() - start, 3),
+                  "sampled": len(scores) if valid else 0, "planned": len(stamps),
+                  "max_nsfw_score": max(scores) if valid else None,
+                  "nsfw_scores": scores if valid else [], **worker_resources(payload)}
+        if status == "unavailable":
+            result["reason"] = ("no_frames" if scores == [] and result["decoded"] == 0
+                                else "incomplete" if valid or scores == [] else "invalid_response")
+        return result
+    except subprocess.TimeoutExpired:
+        return unavailable("timeout")
+    except (ValueError, OSError):
+        return unavailable("worker_communication")
     finally:
         code = proc.poll()
         # A failed worker may have left a decoder in its own process group.
@@ -281,13 +330,15 @@ def main(argv=None):
         try:
             result = run_worker(source, stamps, args.mode, args.cap, env)
         except OSError:
-            result = {"status": "unavailable"}
+            result = {"status": "unavailable", "reason": "worker_spawn",
+                      "sampled": 0, "planned": len(stamps)}
         rows.append({"entry": index, "label": label, "plan": plan_kind, **result})
     repeated_sources = unique_sources != len(items)
     print(json.dumps({"mode": args.mode, "cap_mib": args.cap, "model_sha256": digest,
                       "scope": "offline shared video planner or explicit frame plan; no metadata classifier or live queue",
                       "entries": len(items), "unique_sources": unique_sources, "repeated_sources": repeated_sources,
-                      "summary": summary(rows, independent_entries=not repeated_sources), "results": rows}, indent=2))
+                      "summary": summary(rows, independent_entries=not repeated_sources),
+                      "resources": resource_summary(rows), "results": rows}, indent=2))
 
 
 if __name__ == "__main__":

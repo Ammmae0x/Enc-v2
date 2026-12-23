@@ -3,6 +3,7 @@
 from bot.utils.file_io import file_io
 import asyncio
 import json
+import math
 import os
 import re
 import uuid
@@ -17,6 +18,17 @@ _EXCLUDED_CHAPTER_RE = re.compile(
     r"\b(op\d*|opening|ed\d*|ending|ncop\d*|nced\d*|intro|outro|credits|preview|next\s+episode|recap|sponsor)\b",
     re.IGNORECASE,
 )
+
+
+def _chapter_time(raw: Any) -> float | None:
+    """A missing or non-finite clock is not a measured timestamp."""
+    if isinstance(raw, bool):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) else None
 
 
 async def extract_video_chapters(
@@ -65,10 +77,9 @@ async def extract_video_chapters(
     for ch in raw_chapters:
         if not isinstance(ch, dict):
             continue
-        try:
-            start = float(ch.get("start_time", 0.0) or 0.0)
-            end = float(ch.get("end_time", 0.0) or 0.0)
-        except (TypeError, ValueError):
+        start = _chapter_time(ch.get("start_time"))
+        end = _chapter_time(ch.get("end_time"))
+        if start is None or end is None:
             continue
         if start < 0:
             start = 0.0
@@ -93,8 +104,9 @@ def get_excluded_chapter_ranges(
     Safety fallback: returns `[]` when no chapters exist, `duration <= 0`, or excluded chapters
     cover >= 85% of the video duration.
     """
-    dur = float(duration or 0.0)
-    if not chapters or dur <= 0.0:
+    dur = _chapter_time(duration)
+    offset = _chapter_time(start_time)
+    if not chapters or dur is None or dur <= 0.0 or offset is None:
         return []
 
     raw_ranges: list[tuple[float, float]] = []
@@ -104,11 +116,12 @@ def get_excluded_chapter_ranges(
         title = str(ch.get("title") or "").strip()
         if not title or not _EXCLUDED_CHAPTER_RE.search(title):
             continue
-        try:
-            start = max(0.0, float(ch.get("start", ch.get("start_time", 0.0)) or 0.0) - start_time)
-            end = min(dur, float(ch.get("end", ch.get("end_time", 0.0)) or 0.0) - start_time)
-        except (TypeError, ValueError):
+        start = _chapter_time(ch.get("start", ch.get("start_time")))
+        end = _chapter_time(ch.get("end", ch.get("end_time")))
+        if start is None or end is None:
             continue
+        start = max(0.0, start - offset)
+        end = min(dur, end - offset)
         if end > start:
             raw_ranges.append((start, end))
 
@@ -209,19 +222,22 @@ def format_chapters_token(
     if not chapters:
         return ""
     lines: list[str] = []
-    for ch in chapters[: max(1, int(max_items))]:
+    limit = max(1, int(max_items))
+    for ch in chapters:
         if not isinstance(ch, dict):
             continue
-        try:
-            start = max(0, int(round(float(ch.get("start", ch.get("start_time", 0.0)) or 0.0))))
-        except (TypeError, ValueError):
-            start = 0
+        measured_start = _chapter_time(ch.get("start", ch.get("start_time")))
+        if measured_start is None:
+            continue
+        start = max(0, round(measured_start))
         h = start // 3600
         m = (start % 3600) // 60
         sec = start % 60
         ts = f"{h:02d}:{m:02d}:{sec:02d}" if h > 0 else f"{m:02d}:{sec:02d}"
         title = str(ch.get("title") or "").strip() or f"Chapter {len(lines) + 1}"
         lines.append(f"{ts} {title}")
+        if len(lines) >= limit:
+            break
     return "\n".join(lines)
 
 

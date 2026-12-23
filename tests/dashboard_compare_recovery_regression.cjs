@@ -121,6 +121,19 @@ function build(response) {
  shortcuts.children[1].events.click();assert.equal(slider.value,"50");
  shortcuts.children[2].events.click();assert.equal(slider.value,"0");
  assert.equal(good.requests(),1,"comparison controls must reuse the decoded frames");
+ // View preferences are scoped to the exact live attempt, not a later job.
+ const previousView={attempt:"first",mode:"stacked",splitPct:25,flipSide:"original",expanded:true};
+ const sameAttempt=build({ok:true,status:200,data:{before:"good",after:"good"}});
+ await sameAttempt.env.compareFrames(false,()=>"first",previousView);
+ assert.equal(sameAttempt.nodes.find(n=>n.dataset.mode==="stacked").attrs["aria-pressed"],"true");
+ assert.ok(sameAttempt.button("Normal view"));
+ sameAttempt.nodes.find(n=>n.dataset.mode==="slider").events.click();
+ assert.equal(sameAttempt.nodes.find(n=>n.cls==="split-range").value,"25");
+ const newAttempt=build({ok:true,status:200,data:{before:"good",after:"good"}});
+ await newAttempt.env.compareFrames(false,()=>"second",previousView);
+ assert.equal(newAttempt.nodes.find(n=>n.dataset.mode==="slider").attrs["aria-pressed"],"true");
+ assert.equal(newAttempt.nodes.find(n=>n.cls==="split-range").value,"50");
+ assert.ok(newAttempt.button("Expand view"));
  const mismatch=build({ok:true,status:200,data:{before:"tall",after:"good"}});
  await mismatch.env.compareFrames(false);
  assert.equal(mismatch.nodes.find(n=>n.dataset.mode==="side").attrs["aria-pressed"],"true");

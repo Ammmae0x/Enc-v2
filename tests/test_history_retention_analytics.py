@@ -352,7 +352,7 @@ async def test_history_export_csv_all_filtered_rows_and_formula_safety(client, m
                 "codec": "libx265",
                 "category": "anime",
                 "input_bytes": 1_000_000 + i * 1000,
-                "output_bytes": 500_000 + i * 500,
+                "output_bytes": 1_052_000 if i == 0 else 500_000 + i * 500,
                 "saved_pct": -5.2 if i == 0 else 50.0,
                 "ssim": 0.96,
                 "encode_seconds": 30.0,

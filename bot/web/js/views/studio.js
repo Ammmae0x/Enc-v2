@@ -5,7 +5,7 @@ import { LIVE, S } from "../store.js";
 import { $, btn, el, fmtDur, fmtNum, studio, svg } from "../ui.js";
 import { nsfwScanLabel, updatePreflightIdle } from "./overview.js";
 
-async function compareFrames(saved = false, getAttempt = null) {
+async function compareFrames(saved = false, getAttempt = null, remembered = null) {
  const ac = new AbortController();
  const dialog = studio("Before vs. After"), status = el("p", "kpi-meta", "Extracting midpoint frames…");
  dialog.classList.add("compare-dialog");
@@ -22,6 +22,9 @@ async function compareFrames(saved = false, getAttempt = null) {
  const deadline = setTimeout(() => { timedOut = true; ac.abort(); }, saved ? 15000 : 30000);
  try {
   const attempt = getAttempt?.();
+  // A deliberate refresh is a new capture, not a new viewing session.
+  // Keep controls only for the same known live attempt.
+  const retainedView = !saved && attempt && remembered?.attempt === attempt ? remembered : null;
   const requireCurrentAttempt = () => {
    if (!saved && getAttempt && getAttempt() !== attempt) {
     throw Object.assign(new Error("The active encode changed"), {status:409});
@@ -108,13 +111,16 @@ async function compareFrames(saved = false, getAttempt = null) {
   const context = el("span", "pill info", saved ? "Saved comparison" : "Captured frames");
   const expand = el("button", "btn sm ghost", "Expand view");
   expand.type = "button";
-  expand.setAttribute("aria-pressed", "false");
-  let expanded = false;
-  expand.addEventListener("click", () => {
-   expanded = !expanded;
+  let expanded = Boolean(retainedView?.expanded);
+  const syncExpanded = () => {
    dialog.classList.toggle("compare-expanded", expanded);
    expand.setAttribute("aria-pressed", String(expanded));
    expand.textContent = expanded ? "Normal view" : "Expand view";
+  };
+  syncExpanded();
+  expand.addEventListener("click", () => {
+   expanded = !expanded;
+   syncExpanded();
   }, { signal: ac.signal });
   header.append(context);
   if (!saved) {
@@ -122,7 +128,9 @@ async function compareFrames(saved = false, getAttempt = null) {
    refreshPair.type = "button";
    refreshPair.addEventListener("click", () => {
     dialog.close();
-    return compareFrames(false, getAttempt);
+    return compareFrames(false, getAttempt, {
+     attempt, mode, splitPct, flipSide: flipPointer === null ? flipSide : flipPrev, expanded,
+    });
    }, { signal: ac.signal });
    header.append(refreshPair);
   }
@@ -177,10 +185,14 @@ async function compareFrames(saved = false, getAttempt = null) {
 
   const hint = el("div", "card-label split-hint", "Drag the image or slider · Original left · Encoded right");
 
-  const defaultMode = geometryDiffers ? "side" : "slider";
+  const preferred = retainedView?.mode;
+  // Mismatched aspect ratios should never silently restore an overlay.
+  // Both side-by-side and stacked views remain safe for any geometry.
+  const defaultMode = ["side", "stacked"].includes(preferred) ? preferred
+   : geometryDiffers ? "side" : preferred === "flip" ? "flip" : "slider";
   let mode = defaultMode;
-  let splitPct = 50;
-  let flipSide = "encoded";
+  let splitPct = Number.isFinite(retainedView?.splitPct) ? retainedView.splitPct : 50;
+  let flipSide = retainedView?.flipSide === "original" ? "original" : "encoded";
   let dragging = false;
   let dragPointer = null;
   let flipDownAt = 0;
@@ -329,7 +341,7 @@ async function compareFrames(saved = false, getAttempt = null) {
    : e?.code === "comparison_decode" ? "Could not decode both comparison images."
    : saved ? "Could not load the saved comparison. Try again." : "Could not load the comparison. Try again.";
   const actions = el("div", "toolbar");
-  actions.append(btn("Try again", () => { dialog.close(); return compareFrames(saved, getAttempt); }, "btn sm primary"));
+  actions.append(btn("Try again", () => { dialog.close(); return compareFrames(saved, getAttempt, remembered); }, "btn sm primary"));
   if (!saved) actions.append(btn("Last saved comparison", () => { dialog.close(); return compareFrames(true); }, "btn sm"));
   dialog.append(actions);
  } finally {

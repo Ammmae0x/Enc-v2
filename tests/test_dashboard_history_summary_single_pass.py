@@ -108,3 +108,29 @@ def test_saved_percent_order_display_and_csv_do_not_invent_missing_values(monkey
     assert [row["name"] for row in exported] == names
     assert [float(row["saved_pct"]) for row in exported[:4]] == [40, 10, -20, -50]
     assert all(row["saved_pct"] == "" for row in exported[4:])
+
+
+def test_history_saved_percent_matches_measured_sizes_and_analytics(monkeypatch):
+    import csv
+    import io
+
+    from bot.utils import analytics_utils
+
+    rows = [
+        {"name": "growth", "preset": "HD", "input_bytes": 100, "output_bytes": 150, "saved_pct": 95},
+        {"name": "reduction", "preset": "HD", "input_bytes": 100, "output_bytes": 75, "saved_pct": -10},
+        {"name": "legacy", "preset": "HD", "saved_pct": 10},
+        {"name": "invalid", "preset": "HD", "saved_pct": 120},
+    ]
+    monkeypatch.setattr(ops.history_utils, "dashboard_history_snapshot", lambda: {"records": rows})
+    query = {"sort": "saved_pct"}
+    result = ops.history_snapshot(query, ("name", "saved_pct"))
+    expected = [("reduction", 25.0), ("legacy", 10.0), ("growth", -50.0), ("invalid", None)]
+    assert [(row["name"], row["saved_pct"]) for row in result["items"]] == expected
+    rank = analytics_utils.analytics(rows)["presets"][0]
+    assert result["summary"]["avg_savings_pct"] == rank["avg_saved_pct"] == -5
+    data, _, count = ops.history_export_csv(query)
+    exported = list(csv.DictReader(io.StringIO(data.decode("utf-8"))))
+    assert count == len(rows)
+    assert [(row["name"], float(row["saved_pct"]) if row["saved_pct"] else None)
+            for row in exported] == expected

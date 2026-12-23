@@ -153,3 +153,18 @@ for (const nodes of [walk(vars.activeCard(hidden.active_job)),walk(vars.draw("en
  assert.ok(!nodes.some(e=>/private-video|NSFW/i.test(e.text||"")));
  assert.ok(nodes.some(e=>e.text==="fast"),"preserve useful preset details");
 }
+
+const withParts = walk(vars.draw("download", "01", "Download", {
+ progress:30, current_bytes:30, total_bytes:100, fragment_index:2, fragment_count:5,
+}));
+assert.ok(withParts.some(e=>e.text==="Part 2 of 5"));
+assert.ok(withParts.some(e=>e.text==="30.0%"));
+for(const [index,count] of [[6,5],[true,5],[1.5,5],[2,null],[0,0],[1,Number.MAX_VALUE]]){
+ const invalid=walk(vars.draw("download","01","Download",{progress:null,fragment_index:index,fragment_count:count}));
+ assert.ok(!invalid.some(e=>/^Part /.test(e.text||"")));
+}
+for(const state of [{transfer_state:"waiting"},{transfer_state:"stale"},{is_paused:true}]){
+ const stopped=walk(vars.draw("download","01","Download",{progress:null,...state}));
+ assert.ok(!stopped.some(e=>e.tag==="progress"),"unknown inactive transfer must not animate as if moving");
+ assert.ok(stopped.some(e=>e.className==="stage-unknown-idle"));
+}

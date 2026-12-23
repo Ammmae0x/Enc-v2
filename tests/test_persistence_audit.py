@@ -627,3 +627,66 @@ async def test_prefetch_requires_isolated_staging(monkeypatch):
     monkeypatch.setattr(dl_helpers.pyro, "download_media", AsyncMock())
     assert await dl_helpers.download2("downloads/test.mkv", "file-id", target_qid=QID) is None
     dl_helpers.pyro.download_media.assert_not_awaited()
+
+
+@pytest.mark.parametrize("operation", ["clear", "bulk", "manager"])
+async def test_committed_telegram_removal_finalizes_before_subtitle_cleanup(monkeypatch, jobs, operation):
+    _bot.queue_meta[QID]["web_subtitle"] = "temp/web_subs/" + "a" * 32 + ".srt"
+    prior = queue_query.save_queue_undo_snapshot({}, {}, "prior")
+    monkeypatch.setattr(queue, "save2db_queue_and_batches", AsyncMock(return_value=True))
+    monkeypatch.setattr(db_utils, "save2db_queue_and_batches", AsyncMock(return_value=True))
+    monkeypatch.setattr(queue_utils, "safe_callback_answer", AsyncMock())
+    entered = asyncio.Event()
+
+    async def blocked_cleanup(*args, **kwargs):
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(queue_utils.asyncio, "to_thread", blocked_cleanup)
+
+    async def direct_clear():
+        async with queue_lock, batch_lock:
+            return await queue._remove_jobs_locked([QID])
+
+    if operation == "clear":
+        coro = direct_clear()
+    elif operation == "bulk":
+        coro = queue._execute_bulk_queue_action("del", "ep3", actor_id=OWNER)
+    else:
+        token = queue_utils.register_qm_key(QID)
+        query = NS(sender_id=OWNER, chat_id=1, message_id=5, data=f"qm_del_{token}_1".encode())
+        coro = queue_utils.handle_queue_manage_callback(None, query)
+    task = asyncio.create_task(coro)
+    await asyncio.wait_for(entered.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert QID not in _bot.queue
+    assert "abc" not in queue._active_queue_uids
+    dl_helpers.cancel_prefetch.assert_called_once_with(target_qid=QID)
+    if operation == "manager":
+        queue_utils.safe_callback_answer.assert_not_awaited()
+    if operation == "bulk":
+        undo = queue_query.peek_queue_undo_snapshot()
+        assert undo is not prior and QID in undo["deleted_keys"]
+        assert QID not in undo["removed_again"]
+        assert QID not in queue_query.get_completed_qids_since_snapshot(undo)
+
+
+async def test_committed_snapshot_batches_owned_subtitle_cleanup(monkeypatch, jobs):
+    from bot.utils import web_subs
+
+    removed = [(1, 2), QID]
+    for i, key in enumerate(removed):
+        _bot.queue_meta.setdefault(key, {})["web_subtitle"] = "temp/web_subs/" + str(i) * 32 + ".srt"
+    before = queue_utils.QueueSnapshot(deleting=True)
+    for key in removed:
+        _bot.queue.pop(key)
+        _bot.queue_meta.pop(key)
+    discard = Mock()
+    monkeypatch.setattr(web_subs, "discard", discard)
+    to_thread = AsyncMock(wraps=asyncio.to_thread)
+    monkeypatch.setattr(queue_utils.asyncio, "to_thread", to_thread)
+    assert await before.persist(AsyncMock(return_value=True))
+    to_thread.assert_awaited_once()
+    assert discard.call_count == 2

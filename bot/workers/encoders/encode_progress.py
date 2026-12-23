@@ -46,6 +46,24 @@ def _buttons_signature(buttons: Any) -> tuple[tuple[tuple[str, str], ...], ...] 
     return tuple(sig_rows)
 
 
+def _parse_progress_text(text: str) -> float | None:
+    # A leading minus applies to the whole timestamp, including -00 hours.
+    text = text.strip()
+    negative = text.startswith("-")
+    if negative:
+        text = text[1:]
+    try:
+        parts = text.split(":")
+        if len(parts) == 3:
+            h, m, s = (float(part) for part in parts)
+            seconds = h * 3600.0 + m * 60.0 + s
+            if math.isfinite(seconds) and min(h, m, s) >= 0:
+                return 0.0 if negative else seconds
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return None
+
+
 class FFmpegProgressState:
     """Encapsulates parsed machine-readable progress emitted by FFmpeg."""
 
@@ -63,7 +81,7 @@ class FFmpegProgressState:
         self.raw_fields: dict[str, str] = {}
         self.last_update_time: float = 0.0
         self.source: str = "none"
-        self._last_stdout_time: float = 0.0
+        self._last_stdout_time: float | None = None
         self._last_stderr_time: float = 0.0
 
     def update(self, key: str, val: str, source: str = "stdout"):
@@ -72,21 +90,22 @@ class FFmpegProgressState:
         if not key:
             return
 
-        now = time.time()
-        # If stdout is actively streaming data within the last 3.0 seconds,
-        # don't let lower-precision stderr updates overwrite stdout data.
-        if source == "stderr" and (now - self._last_stdout_time < 3.0):
+        now = time.monotonic()
+        # Only a recent valid stdout media timestamp outranks real stderr
+        # progress. Wrapper logs or invalid/N/A clock fields cannot renew that
+        # preference. Use elapsed time rather than the adjustable wall clock.
+        if source == "stderr" and self._last_stdout_time is not None and now - self._last_stdout_time < 3.0:
             return
 
         if source == "stdout":
-            self._last_stdout_time = now
             self.source = "stdout"
         elif source == "stderr":
             self._last_stderr_time = now
             self.source = "stderr"
 
         self.raw_fields[key] = val
-        self.last_update_time = now
+        self.last_update_time = time.time()
+        valid_clock = False
 
         if key == "frame":
             if val.isdigit():
@@ -100,18 +119,17 @@ class FFmpegProgressState:
         elif key == "total_size":
             if val.isdigit():
                 self.total_size = int(val)
-        elif key == "out_time_us":
+        elif key in ("out_time_us", "out_time_ms"):
             try:
-                self.out_time_us = int(val)
-            except ValueError:
-                pass
-        elif key == "out_time_ms":
-            try:
-                self.out_time_ms = int(val)
-            except ValueError:
+                stamp = int(val)
+                if math.isfinite(stamp / 1_000_000.0):
+                    setattr(self, key, stamp)
+                    valid_clock = True
+            except (ValueError, OverflowError):
                 pass
         elif key == "out_time":
             self.out_time = val
+            valid_clock = _parse_progress_text(val) is not None
         elif key == "speed":
             self.speed_str = "N/A"
             self.speed_factor = None
@@ -128,6 +146,9 @@ class FFmpegProgressState:
         elif key == "progress":
             self.progress = val
 
+        if source == "stdout" and valid_clock:
+            self._last_stdout_time = now
+
     def get_processed_seconds(self) -> float:
         """Return processed media time in seconds."""
         # Older FFmpeg progress streams can emit only out_time_ms. Despite
@@ -140,21 +161,8 @@ class FFmpegProgressState:
                         return max(0.0, seconds)
                 except (TypeError, OverflowError):
                     pass
-        if self.out_time and self.out_time != "N/A":
-            text = self.out_time.strip()
-            # The leading minus applies to the entire HH:MM:SS value, not
-            # just the hours (including negative zero hours near startup).
-            if text.startswith("-"):
-                return 0.0
-            try:
-                parts = text.split(":")
-                if len(parts) == 3:
-                    h, m, s = (float(part) for part in parts)
-                    seconds = h * 3600.0 + m * 60.0 + s
-                    if math.isfinite(seconds) and min(h, m, s) >= 0:
-                        return seconds
-            except (ValueError, TypeError, OverflowError):
-                pass
+        if self.out_time:
+            return _parse_progress_text(self.out_time) or 0.0
         return 0.0
 
 

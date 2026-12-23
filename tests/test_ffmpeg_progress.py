@@ -782,7 +782,7 @@ def test_dual_stream_stdout_priority():
     assert state.source == "stdout"
 
     # Simulate stdout going quiet for > 3.0s
-    state._last_stdout_time = time.time() - 5.0
+    state._last_stdout_time = time.monotonic() - 5.0
     stderr_data2 = b"frame=  300 fps= 30.0 time=00:00:10.00 bitrate=1000kbits/s speed=2.0x\r"
     stderr_parser.feed_chunk(stderr_data2, state)
     assert state.out_time_us == 10000000  # Fallback to stderr took over
@@ -934,3 +934,57 @@ def test_zero_metrics_are_valid_startup_values_without_eta():
     state.update("speed", "1.25x")
     state.update("fps", "25.5")
     assert state.speed_factor == 1.25 and state.fps == 25.5
+
+
+def test_progress_source_preference_uses_monotonic_time(monkeypatch):
+    from types import SimpleNamespace
+    from bot.workers.encoders import encode_progress
+
+    wall, mono = [1000.0], [10.0]
+    monkeypatch.setattr(encode_progress, "time", SimpleNamespace(
+        time=lambda: wall[0], monotonic=lambda: mono[0]
+    ))
+    state = FFmpegProgressState()
+    state.update("out_time_us", "1000000", source="stdout")
+
+    # Clock correction forward must not prematurely overwrite recent stdout.
+    wall[0], mono[0] = 2000.0, 11.0
+    state.update("out_time_us", "2000000", source="stderr")
+    assert state.get_processed_seconds() == 1
+    # Clock correction backward must not indefinitely block stale stdout fallback.
+    wall[0], mono[0] = 500.0, 14.0
+    state.update("out_time_us", "3000000", source="stderr")
+    assert state.get_processed_seconds() == 3
+    assert state.source == "stderr"
+
+
+def test_non_time_stdout_noise_cannot_keep_stderr_fallback_blocked(monkeypatch):
+    from types import SimpleNamespace
+    from bot.workers.encoders import encode_progress
+
+    clock = [100.0]
+    monkeypatch.setattr(encode_progress, "time", SimpleNamespace(
+        time=lambda: clock[0], monotonic=lambda: clock[0]
+    ))
+    state = FFmpegProgressState()
+    state.update("out_time_us", "1000000", source="stdout")
+    clock[0] += 4
+    state.update("wrapper_status", "running", source="stdout")
+    state.update("out_time_ms", "N/A", source="stdout")
+    state.update("out_time", "invalid", source="stdout")
+    state.update("out_time_us", "5000000", source="stderr")
+    assert state.get_processed_seconds() == 5
+    assert state.source == "stderr"
+
+
+def test_first_stderr_clock_is_accepted_at_monotonic_zero(monkeypatch):
+    from types import SimpleNamespace
+    from bot.workers.encoders import encode_progress
+
+    monkeypatch.setattr(encode_progress, "time", SimpleNamespace(
+        time=lambda: 1000.0, monotonic=lambda: 0.0
+    ))
+    state = FFmpegProgressState()
+    state.update("out_time_us", "1000000", source="stderr")
+    assert state.get_processed_seconds() == 1
+    assert state.source == "stderr"

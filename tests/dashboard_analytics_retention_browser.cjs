@@ -5,7 +5,8 @@ const {chromium}=require("playwright");
 const web=path.resolve(__dirname,"../bot/web");
 const assets={"/":["index.html","text/html"],"/app.js":["app.js","application/javascript"],"/app.css":["app.css","text/css"]};
 const app=process.env.ANALYTICS_FIXTURE_APP||path.join(web,"app.js");
-const entries=Array.from({length:50},(_,i)=>({name:`fixture-preset-${i}`,jobs:i+1,avg_saved_pct:42,saved_gb:2.4,avg_speed:1.8,avg_ssim:0.97,success_rate:100,quarantine_rate:0,efficiency:80}));
+const entries=Array.from({length:50},(_,i)=>({name:`fixture-preset-${i}`,jobs:i+1,completed:i+1,avg_saved_pct:42,saved_gb:2.4,savings_samples:i+1,measured_size_jobs:i+1,avg_speed:1.8,avg_ssim:0.97,success_rate:100,quarantine_rate:0,efficiency:80}));
+Object.assign(entries[1],{avg_saved_pct:null,saved_gb:null,savings_samples:0,measured_size_jobs:0});
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined});
  try{
@@ -21,7 +22,7 @@ const entries=Array.from({length:50},(_,i)=>({name:`fixture-preset-${i}`,jobs:i+
    if(p==="/api/history")return route.fulfill({contentType:"application/json",body:JSON.stringify({page:1,total:1,items:[{name:"Synthetic job",input_bytes:2000,output_bytes:1000}],summary:{total_jobs:1}})});
    if(p==="/api/analytics"){
     analyticsRequests++;
-    return route.fulfill({status:unavailable?503:200,contentType:"application/json",body:JSON.stringify(unavailable?{}:{categories:{},trends:{},presets:changed?[{...entries[0],jobs:123},...entries.slice(1)]:entries,codecs:entries})});
+    return route.fulfill({status:unavailable?503:200,contentType:"application/json",body:JSON.stringify(unavailable?{}:{categories:{},trends:{"7d":{jobs:2,measured_size_jobs:0,saved_bytes:0,daily:[{jobs:2}]},"30d":{jobs:3,measured_size_jobs:1,saved_bytes:-1000000000,daily:[{jobs:3}]}},presets:changed?[{...entries[0],jobs:123},...entries.slice(1)]:entries,codecs:entries})});
    }
    return route.fulfill({contentType:"application/json",body:"{}"});
   });
@@ -30,6 +31,10 @@ const entries=Array.from({length:50},(_,i)=>({name:`fixture-preset-${i}`,jobs:i+
   const table=page.locator('[data-analytics-table="Preset"]'),slot=page.locator(".secondary-panel");
   await table.waitFor();
   assert.equal(await slot.locator("tbody tr").count(),100);
+  const unknown=table.locator("tbody tr").nth(1);
+  assert.equal(await unknown.getByText("— (0/2)",{exact:true}).count(),2);
+  assert.ok(await slot.getByText("7d · 2 jobs · Size savings unknown · 0/2 size samples",{exact:true}).isVisible());
+  assert.ok(await slot.getByText("30d · 3 jobs · 1.00 GB growth · 1/3 size samples",{exact:true}).isVisible());
   const refresh=page.getByRole("button",{name:"Refresh History",exact:true});
   await table.evaluate(t=>{t.dataset.fixtureIdentity="original";t.scrollLeft=180;});
   const left=await table.evaluate(t=>t.scrollLeft);

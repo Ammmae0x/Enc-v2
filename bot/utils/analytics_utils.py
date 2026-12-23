@@ -24,8 +24,13 @@ def _category(record):
     return value if value in CATEGORIES else "general"
 
 
-def _saved(record):
-    return number(record.get("input_bytes")) - number(record.get("output_bytes"))
+def _measured_sizes(record):
+    """Only two positive recorded file sizes establish measured storage savings."""
+    size_in = number(record.get("input_bytes"), None)
+    size_out = number(record.get("output_bytes"), None)
+    if size_in is None or size_out is None or size_in <= 0 or size_out <= 0:
+        return None
+    return size_in, size_out
 
 
 def _summary(label, rows):
@@ -45,19 +50,25 @@ def _summary(label, rows):
         ssim = number(r.get("ssim"), -1)
         if 0 <= ssim <= 1:
             scores.append(ssim)
-        size = number(r.get("input_bytes"))
-        saved = size - number(r.get("output_bytes"))
-        saved_sizes.append(saved)
-        savings.append(
-            number(100 * saved / size) if size > 0 else number(r.get("saved_pct"))
-        )
-    savings_pct = fmean(savings) if savings else 0
+        sizes = _measured_sizes(r)
+        if sizes is not None:
+            size, output = sizes
+            saved = size - output
+            saved_sizes.append(saved)
+            pct = number(100 * saved / size, None)
+        else:
+            # Older rows may retain a real percentage without both sizes. It
+            # contributes to the percentage average, never the measured bytes.
+            pct = number(r.get("saved_pct"), None)
+        if pct is not None and pct <= 100:
+            savings.append(pct)
+    savings_pct = fmean(savings) if savings else None
     speed = fmean(speeds) if speeds else 0
     quality = fmean(scores) if scores else None
     success = len(good) / len(rows)
     # Bound speed's contribution and discount unreliable presets. Unknown SSIM is neutral.
     efficiency = success * (
-        0.5 * max(0, min(100, savings_pct))
+        0.5 * max(0, min(100, savings_pct if savings_pct is not None else 0))
         + 30 * (quality if quality is not None else 0.9)
         + 20 * speed / (1 + speed)
     )
@@ -68,8 +79,10 @@ def _summary(label, rows):
         "name": label,
         "jobs": len(rows),
         "completed": len(good),
-        "avg_saved_pct": round(savings_pct, 2),
-        "saved_gb": round(sum(saved_sizes) / 1e9, 6),
+        "avg_saved_pct": round(savings_pct, 2) if savings_pct is not None else None,
+        "savings_samples": len(savings),
+        "saved_gb": round(sum(saved_sizes) / 1e9, 6) if saved_sizes else None,
+        "measured_size_jobs": len(saved_sizes),
         "avg_speed": round(speed, 3),
         "avg_ssim": round(quality, 5) if quality is not None else None,
         "success_rate": round(success * 100, 2),
@@ -135,7 +148,7 @@ def analytics(records=None, *, now=None):
             "presets": ranks,
         }
     daily = [
-        {"timestamp": now - day * 86400, "jobs": 0, "saved_bytes": 0}
+        {"timestamp": now - day * 86400, "jobs": 0, "saved_bytes": 0, "measured_size_jobs": 0}
         for day in range(30, 0, -1)
     ]
     for r in rows:
@@ -148,13 +161,16 @@ def analytics(records=None, *, now=None):
         ):
             day = daily[-1 - int(age // 86400)]
             day["jobs"] += 1
-            day["saved_bytes"] += int(_saved(r))
+            if (sizes := _measured_sizes(r)) is not None:
+                day["saved_bytes"] += int(sizes[0] - sizes[1])
+                day["measured_size_jobs"] += 1
     trends = {}
     for days in (7, 30):
         series = daily[-days:]
         trends[f"{days}d"] = {
             "jobs": sum(d["jobs"] for d in series),
             "saved_bytes": sum(d["saved_bytes"] for d in series),
+            "measured_size_jobs": sum(d["measured_size_jobs"] for d in series),
             "daily": series,
         }
     return {

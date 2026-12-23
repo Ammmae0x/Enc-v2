@@ -13,9 +13,11 @@ from bot.utils import adaptive_brain, history_utils
 
 def is_enabled(state: Any = None) -> bool:
     if state is None:
-        from bot.config import conf
+        from bot.config import _bot, conf
 
-        state = conf
+        # Live settings are stored on _bot. Only fall back to the startup
+        # configuration until the runtime flag has been initialized.
+        return bool(getattr(_bot, "wrapped_report_enabled", getattr(conf, "wrapped_report_enabled", False)))
     return bool(getattr(state, "wrapped_report_enabled", False))
 
 

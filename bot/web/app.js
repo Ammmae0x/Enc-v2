@@ -3154,12 +3154,26 @@
    nsfwRuntimeTest.running = mode;
    nsfwRuntimeTest.result = null;
    if (S.view === "settings") renderSettings(latestSettingsData);
+   const ctrl = new AbortController();
+   let timedOut = false, deadline;
+   // The server diagnostic has a bounded 25-second budget. Give the
+   // response some network margin, but do not strand the Settings controls
+   // indefinitely if a mobile connection or request adapter stalls.
+   const stopped = new Promise((_, reject) => {
+    deadline = setTimeout(() => {
+     timedOut = true;
+     ctrl.abort();
+     reject(new Error("Runtime test timed out"));
+    }, 35000);
+   });
    try {
-    const result = await req("/api/settings/nsfw-test", { mode });
+    const result = await Promise.race([req("/api/settings/nsfw-test", { mode }, ctrl.signal), stopped]);
     nsfwRuntimeTest.result = { mode, ...result };
    } catch (err) {
-    nsfwRuntimeTest.result = { mode, status: "failed", error: err.message || "Request failed" };
+    nsfwRuntimeTest.result = timedOut ? { mode, status: "timeout" }
+     : { mode, status: "failed", error: err.message || "Request failed" };
    } finally {
+    clearTimeout(deadline);
     nsfwRuntimeTest.running = null;
     if (S.view === "settings") renderSettings(latestSettingsData);
    }

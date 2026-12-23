@@ -8,10 +8,10 @@ const picture=(w,h,color)=>"data:image/svg+xml;base64,"+Buffer.from(`<svg xmlns=
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined});
  try{
- for(const width of [320,390,1363]){
+ for(const theme of ["dark","light"]) for(const width of [320,390,1363]){
   const page=await browser.newPage({viewport:{width,height:850}});
   let requests=0,posts=0,mismatch=false,scope=[];
-  await page.addInitScript(()=>localStorage.setItem("enc_poll_ms","0"));
+  await page.addInitScript(theme=>{localStorage.setItem("enc_poll_ms","0");localStorage.setItem("enc_theme",theme);},theme);
   await page.route("**/*",route=>{
    const req=route.request(),url=new URL(req.url()),p=url.pathname;
    if(req.method()!=="GET"){posts++;return route.fulfill({status:400,body:"{}"});}
@@ -55,6 +55,16 @@ const picture=(w,h,color)=>"data:image/svg+xml;base64,"+Buffer.from(`<svg xmlns=
   assert.equal(await dialog.getByRole("button",{name:"Normal view",exact:true}).getAttribute("aria-pressed"),"true");
   assert.equal(requests,1,"mode, split and view-size changes must not re-extract frames");
   assert.ok(await dialog.getByText("Captured frames",{exact:true}).isVisible());
+  // Refreshing the same active encode should preserve deliberate viewing
+  // choices rather than force the operator back to the default slider.
+  await dialog.getByRole("button",{name:"Refresh pair",exact:true}).click();
+  await dialog.locator(".split-mode-btn").first().waitFor({state:"visible"});
+  assert.equal(await dialog.getByRole("button",{name:"Flip",exact:true}).getAttribute("aria-pressed"),"true");
+  assert.equal(await dialog.locator(".split-flip-btn").getAttribute("aria-pressed"),"true");
+  assert.equal(await dialog.getByRole("button",{name:"Normal view",exact:true}).getAttribute("aria-pressed"),"true");
+  await dialog.getByRole("button",{name:"Slider",exact:true}).click();
+  assert.equal(await range.inputValue(),"100");
+  assert.equal(requests,2);
   mismatch=true;await dialog.getByRole("button",{name:"Refresh pair",exact:true}).click();
   await dialog.locator(".split-stacked").waitFor({state:"visible"});
   assert.equal(await dialog.getByRole("button",{name:"Side by side",exact:true}).getAttribute("aria-pressed"),"true");
@@ -65,8 +75,8 @@ const picture=(w,h,color)=>"data:image/svg+xml;base64,"+Buffer.from(`<svg xmlns=
   const layout=await dialog.evaluate(d=>({overflow:d.scrollWidth-d.clientWidth,modeButtons:[...d.querySelectorAll(".split-mode-btn")].map(e=>Math.round(e.getBoundingClientRect().height)),fits:[...d.querySelectorAll(".split-stack-item img")].map(e=>getComputedStyle(e).objectFit)}));
   assert.ok(layout.overflow<=1);
   if(width<=600)assert.ok(layout.modeButtons.every(h=>h>=44));
-  assert.deepEqual(layout.fits,["contain","contain"]);assert.equal(requests,2);assert.deepEqual(scope,[["1","attempt-one"],["1","attempt-one"]]);assert.equal(posts,0);
-  await page.close();console.log(`Comparison studio passed at ${width}px`);
+  assert.deepEqual(layout.fits,["contain","contain"]);assert.equal(requests,3);assert.deepEqual(scope,[["1","attempt-one"],["1","attempt-one"],["1","attempt-one"]]);assert.equal(posts,0);
+  await page.close();console.log(`Comparison studio passed at ${width}px · ${theme}`);
  }
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

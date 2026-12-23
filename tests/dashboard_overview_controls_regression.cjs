@@ -6,10 +6,15 @@ const app=fs.readFileSync(process.argv[2],"utf8");
 const walk=n=>[n,...n.children.flatMap(walk)];
 class Node {
  constructor(tag,cls="",text=""){Object.assign(this,{tag,cls,text,children:[],attributes:{},events:{},value:""});}
+ get firstElementChild(){return this.children[0]??null;}
+ get lastElementChild(){return this.children.at(-1)??null;}
  setAttribute(k,v){this.attributes[k]=v;}
+ getAttribute(k){return this.attributes[k]??null;}
  addEventListener(k,fn){this.events[k]=fn;}
- append(...nodes){this.children.push(...nodes);}
- replaceChildren(...nodes){this.children=[...nodes];}
+ remove(){if(this.parent){this.parent.children=this.parent.children.filter(child=>child!==this);this.parent=null;}}
+ append(...nodes){for(const node of nodes){node.remove();node.parent=this;this.children.push(node);}}
+ insertBefore(node,ref){node.remove();node.parent=this;this.children.splice(this.children.indexOf(ref),0,node);}
+ replaceChildren(...nodes){for(const child of [...this.children])child.remove();this.append(...nodes);}
  add(node){this.append(node);}
  querySelector(selector){return walk(this).slice(1).find(n=>selector==="."+n.cls)||null;}
 }
@@ -19,11 +24,11 @@ let pollSchedules=0;
 const S={pollMs:5000,ramRing:[]};
 const env={S,$:id=>id==="view-actions"?actions:root,el,btn:(label,click)=>Object.assign(el("button","",label),{click}),
  updateChrome:()=>{},fmtBytes:String,fmtDur:String,svgGauge:()=>el("svg"),svgSpark:()=>el("svg"),
- svgDailyChart:()=>el("svg"),renderPipelineStage:()=>el("div"),renderTodayOutput:()=>el("div"),
+ svgDailyChart:()=>el("svg"),svgBar:()=>el("svg"),fmtNum:(x,suffix="")=>String(x)+suffix,titleCase:x=>x,mutate:()=>Promise.resolve(),go:()=>{},renderPipelineStage:()=>el("div"),renderTodayOutput:()=>el("div"),
  compareFrames:()=>{},refresh:()=>{},schedulePoll:()=>pollSchedules++,
  localStorage:{setItem:()=>{}},Option:function(label,value){return Object.assign(el("option","",label),{value});}};
 vm.createContext(env);
-vm.runInContext(app.slice(app.indexOf(" function renderOverview("),app.indexOf(" function renderTodayOutput("))+"\nthis.draw=renderOverview;",env);
+vm.runInContext(app.slice(app.indexOf(" function nsfwScanLabel("),app.indexOf(" function field(")) + app.slice(app.indexOf(" function renderOverview("),app.indexOf(" function renderTodayOutput("))+"\nthis.draw=renderOverview;",env);
 const overview={memory:{pct:22},disk:{pct:5},queue_length:1,uptime_seconds:10};
 env.draw(overview);
 const before=walk(actions).find(n=>n.tag==="select");
@@ -57,3 +62,33 @@ env.draw({...overview,prefetch_ready:{count:2,bytes:500}});
 assert.ok(walk(root).some(n=>n.text==="Cache ready: 2 · 500"));
 env.draw({...overview,prefetch_ready:{count:0,bytes:0}});
 assert.ok(!walk(root).some(n=>n.text.startsWith("Cache ready:")));
+
+(async()=>{
+env.btn=vm.runInContext("(()=>{"+app.slice(app.indexOf(" const btn ="),app.indexOf(" const makeTable ="))+";return btn;})()",env);
+let finishAction, sent;
+env.mutate=(path,body)=>{sent={path,body};return new Promise(resolve=>{finishAction=resolve;});};
+const active = {id:"active-attempt",stage:"encode",progress_pct:10,elapsed_seconds:2,can_cancel:true};
+env.draw({...overview,active_job:active});
+const activeCard=root.firstElementChild;
+const action=walk(activeCard).find(n=>n.text==="pause encode");
+const pending=action.events.click();
+assert.equal(action.disabled,true);
+assert.equal(sent.path,"/api/encode/pause");
+assert.equal(sent.body.id,"active-attempt");
+env.draw({...overview,active_job:{...active,progress_pct:20}});
+assert.equal(root.firstElementChild,activeCard,"telemetry must retain the mounted active card");
+assert.equal(walk(activeCard).find(n=>n.text==="pause encode"),action);
+assert.equal(action.disabled,true,"telemetry must not unlock an in-flight action");
+assert.ok(walk(activeCard).some(n=>n.text==="20%"));
+finishAction({});await pending;
+assert.equal(action.disabled,false);
+env.draw({...overview,active_job:{...active,is_paused:true}});
+assert.notEqual(root.firstElementChild,activeCard,"actual pause changes action semantics");
+assert.ok(walk(root.firstElementChild).some(n=>n.text==="resume encode"));
+const previousAttempt=root.firstElementChild;
+env.draw({...overview,active_job:{...active,id:"next-attempt",is_paused:true}});
+assert.notEqual(root.firstElementChild,previousAttempt,"a new attempt requires new action ownership");
+env.draw(overview);
+assert.ok(!walk(root).some(n=>n.text==="resume encode"));
+
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -546,6 +546,16 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  assert.ok(clearAll,"clear-idle count remains queue-wide");
  await clearAll.click();
  assert.match(clearScope,/entire queue, regardless of filters/);
+ const headerButton = label => walk($("view-actions")).find(n=>n.tag==="button"&&n.textContent===label);
+ const headerAdd=headerButton("Add Job"), headerSort=headerButton("Sort Episodes");
+ assert.ok(headerAdd && headerSort);
+ vars.draw({...data,items:staged,revision:"header-updated"});
+ assert.equal(headerButton("Add Job"),headerAdd,"queue refresh must keep Add Job control mounted");
+ assert.equal(headerButton("Sort Episodes"),headerSort,"queue refresh must keep Sort control mounted");
+ assert.equal(headerButton("Clear Idle (1)"),clearAll,"queue refresh must keep Clear control mounted");
+ await headerSort.click();
+ assert.equal(mutation[0],"/api/queue/sort");
+ assert.equal(mutation[1].revision,"header-updated","retained Sort must use latest queue revision");
 
  stageFilter.value="all";stageFilter.events.change();
  assert.equal(rows().length,7);
@@ -588,5 +598,31 @@ assert.equal(table().dataset.queueLayout,"cards","auto layout responds after nar
  nameFilter.value="";nameFilter.events.input();
  assert.equal(table().dataset.queueLayout,"cards");
  assert.equal(table().scrollLeft,0,"do not restore a table swipe into cards mode");
+
+ // Exercise header buttons constructed with the real busy-state helper.
+ $("view-root").replaceChildren();
+ vars.draw({...data,items:movable,revision:"header-sort-start"});
+ const realSort=headerButton("Sort Episodes");
+ let finishSort;
+ vars.mutate=(...args)=>{mutation=args;return new Promise(resolve=>{finishSort=resolve;});};
+ const sorting=realSort.click();
+ assert.equal(realSort.disabled,true);
+ vars.draw({...data,items:movable,revision:"header-sort-refresh"});
+ assert.equal(headerButton("Sort Episodes"),realSort);
+ assert.equal(realSort.disabled,true,"refresh must not re-enable a pending Sort request");
+ finishSort({});await sorting;
+ assert.equal(realSort.disabled,false);
+ let answerClear;
+ vars.confirmDialog=()=>new Promise(resolve=>{answerClear=resolve;});
+ vars.mutate=(...args)=>{mutation=args;return Promise.resolve({removed:2});};
+ const realClear=headerButton("Clear Idle (2)");
+ const clearing=realClear.click();
+ vars.draw({...data,items:movable.slice(0,2),revision:"changed-during-confirmation"});
+ assert.equal(headerButton("Clear Idle (1)"),realClear);
+ assert.equal(realClear.disabled,true,"refresh must not re-enable a pending confirmation");
+ answerClear(true);await clearing;
+ assert.equal(mutation[0],"/api/queue/clear_idle");
+ assert.equal(mutation[1].revision,"header-sort-refresh","confirmation remains tied to the original revision");
+ assert.equal(realClear.disabled,false);
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

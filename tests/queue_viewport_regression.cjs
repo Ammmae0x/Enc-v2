@@ -83,6 +83,7 @@ const vars = {
 const code = fs.readFileSync(process.argv[2], "utf8");
 const start = code.includes(" function queueViewport(") ? code.indexOf(" function queueViewport(") : code.indexOf(" function renderQueue(");
 vm.createContext(vars);
+vm.runInContext(code.slice(code.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), code.indexOf(" // HTTP Client")), vars);
 if(code.includes(" function queuePresetOptions(")) vm.runInContext(code.slice(code.indexOf(" function queuePresetOptions("),code.indexOf(" function choices(")),vars);
 vm.runInContext(code.slice(code.indexOf(' let selectedJob ='), code.indexOf(" async function sessions(")) +
  code.slice(start, code.indexOf(" function renderPresets(")) + "\nthis.draw = renderQueue;", vars);

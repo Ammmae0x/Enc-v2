@@ -1,0 +1,64 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const app = fs.readFileSync(process.argv[2], "utf8");
+const block = app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client"));
+const stored = new Map();
+const makeEnv = () => {
+ const env = vm.createContext({S:{qDraft:{}},localStorage:{getItem:k=>stored.get(k),setItem:(k,v)=>stored.set(k,v)}});
+ vm.runInContext(block + "\nthis.prefs = DASHBOARD_PRIVACY;", env);
+ return env;
+};
+const env = makeEnv(), project = (path,data) => env.dashboardPrivacyProjection(path,data);
+const source = {
+ active_job:{id:"job-1",stage:"encode",name:"private-video.mkv",category:"nsfw",nsfw_scan:{status:"flagged"},progress_pct:42,preset:"fast"},
+ stages:{download:{display_name:"next-file.mp4",current_bytes:20,total_bytes:100},encode:{name:"private-video.mkv",category:"nsfw",progress:42}},
+ active_category:"nsfw", preflight:{kind:"nsfw_visual",mode:"thorough",samples:16}
+};
+assert.equal(project("/api/overview",source),source);
+env.setDashboardPrivacy("dashboard_hide_filenames",true);
+let view = project("/api/overview",source);
+assert.equal(view.active_job.name,"File name hidden");
+assert.equal(view.stages.download.display_name,"File name hidden");
+assert.equal(view.stages.encode.name,"File name hidden");
+assert.equal(view.active_job.category,"nsfw","filename privacy must not hide the category unless selected");
+assert.equal(view.active_job.progress_pct,42);
+assert.equal(source.active_job.name,"private-video.mkv","do not modify the original response");
+const queued = {revision:7,items:[{id:"real-job-id",name:"private-queue.mkv",category:"nsfw",rename:"actual-rename",preset:"fast"}]};
+let q = project("/api/queue",queued);
+assert.equal(q.items[0].name,"File name hidden");
+assert.equal(q.items[0]._search_name,"private-queue.mkv");
+assert.equal(q.items[0].rename,"actual-rename","keep the explicit editable rename untouched");
+assert.equal(q.items[0].id,"real-job-id");
+assert.equal(q.revision,7);
+assert.equal(project("/api/history?page=1",{items:[{name:"private-history",history_id:"same-id"}]}).items[0].name,"File name hidden");
+assert.equal(project("/api/quarantine",{items:[{name:"private-held",error_message:"private path"}]}).items[0].error_message,"Details hidden");
+assert.equal(project("/api/queue/inspect?id=1",{name:"private-inspect"}).name,"File name hidden");
+env.setDashboardPrivacy("dashboard_hide_nsfw_badges", true);
+view = project("/api/overview",source);
+assert.equal(view.active_job.category,null);
+assert.equal(view.active_job.nsfw_scan,null);
+assert.equal(view.active_category,null);
+assert.equal(view.stages.encode.category,null);
+assert.equal(view.preflight.kind,"visual_scan");
+assert.equal(view.preflight.samples,16);
+q = project("/api/queue",queued);
+assert.equal(q.items[0].category,null);
+assert.equal(q.items[0]._search_category,"nsfw");
+assert.equal(project("/api/queue/inspect?id=1",{inspection:{classification:{category:"nsfw"}}}).inspection.classification.category,null);
+assert.equal(source.active_job.category,"nsfw");
+assert.equal(env.dashboardPrivacyText("private.mkv",true,true),"Details hidden");
+assert.equal(env.dashboardPrivacyText("NSFW visual scan",false,true),"content visual scan");
+env.setDashboardPrivacy("dashboard_hide_filenames",false);
+view = project("/api/overview",source);
+assert.equal(view.active_job.name,"private-video.mkv");
+assert.equal(view.active_job.category,null);
+const reloaded = makeEnv();
+assert.equal(reloaded.prefs.dashboard_hide_filenames,false);
+assert.equal(reloaded.prefs.dashboard_hide_nsfw_badges,true,"local setting survives reload");
+const settings = {values:{nsfw_visual_mode:"thorough",screenshot_source:"original"}};
+assert.equal(project("/api/settings",settings),settings,"never alter backend settings");
+env.setDashboardPrivacy("dashboard_hide_nsfw_badges",false);
+assert.equal(project("/api/overview",source),source);
+console.log("Dashboard privacy projection and independent persistent controls passed");

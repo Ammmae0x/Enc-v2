@@ -38,6 +38,7 @@ const env=vm.createContext({
   if(body.revision!==current.revision)throw Error("State changed");
  },
 });
+vm.runInContext(app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client")), env);
 if(app.includes(" function queuePresetOptions(")) vm.runInContext(app.slice(app.indexOf(" function queuePresetOptions("),app.indexOf(" function choices(")),env);
 vm.runInContext(app.slice(app.indexOf(" async function configureJob("),app.indexOf(' let selectedJob =')),env);
 const item={id:"job-id",name:"episode.mkv",active:false,preset:"fast",rename:"",ladder:null,

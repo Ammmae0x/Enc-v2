@@ -26,6 +26,7 @@ const env=vm.createContext({
  toast:()=>{},
 });
 env.reqSnapshot = (path, signal) => env.req(path, undefined, signal);
+vm.runInContext(app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client")), env);
 vm.runInContext(app.slice(app.indexOf(" function closeSSE()"),app.indexOf(' window.matchMedia?.("(max-width: 680px)").addEventListener')),env);
 (async()=>{
  env.connectSSE();stream.fire("open");

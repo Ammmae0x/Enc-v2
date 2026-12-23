@@ -56,6 +56,7 @@ const env = vm.createContext({
  historyQueryParams:()=>new URLSearchParams({q:state.hist.q,category:state.hist.category}),
  exportHistoryCsv:(count,query)=>{exported={count,query};},refresh:()=>{refreshes++;},URLSearchParams,
 });
+vm.runInContext(app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client")), env);
 vm.runInContext(app.slice(app.indexOf(" const HISTORY_TABLE_SIGNATURES")>=0?app.indexOf(" const HISTORY_TABLE_SIGNATURES"):app.indexOf(" function renderHistory("),app.indexOf(" function renderQuarantine(")),env);
 const media={name:"Synthetic long filename "+"x".repeat(100),history_id:"first",category:"nsfw",preset:"high",codec:"libx265",input_bytes:20,output_bytes:5,saved_pct:75,ssim:.98,encode_seconds:80,timestamp:123};
 const legacy={name:"Legacy record",preset:"default"};
@@ -224,3 +225,18 @@ env.renderHistory({page:1,total:50,items:changed});
 assert.equal(tableBuilds,beforeBuild+1,"actual row changes invalidate the table");
 assert.notEqual(withClass($("view-root"),"history-table")[0],unchangedTable);
 assert.ok(all(withClass($("view-root"),"history-table")[0]).some(n=>n.text==="num:42"));
+
+// Privacy is applied before row rendering, retaining the Watch and Download controls.
+env.setDashboardPrivacy("dashboard_hide_filenames",true);
+env.setDashboardPrivacy("dashboard_hide_nsfw_badges",true);
+const maskedPage=env.dashboardPrivacyProjection("/api/history?page=1",{
+ page:1,total:1,items:[{...media,name:"private-history.mkv",category:"nsfw"}],
+ facets:{categories:["nsfw"]},
+});
+env.renderHistory(maskedPage);
+const privacyNodes=all($("view-root"));
+assert.ok(privacyNodes.some(n=>n.text==="File name hidden"));
+assert.ok(!privacyNodes.some(n=>/private-history|🔞 NSFW/.test(n.text||"")));
+assert.ok(privacyNodes.some(n=>n.text==="Watch"));
+env.setDashboardPrivacy("dashboard_hide_filenames",false);
+env.setDashboardPrivacy("dashboard_hide_nsfw_badges",false);

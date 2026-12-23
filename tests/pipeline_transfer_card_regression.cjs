@@ -141,3 +141,15 @@ assert.ok(standalone.some(e=>e.text==="pause encode"));
 assert.ok(!standalone.some(e=>e.text==="Cancel job"||e.text==="Cancel & requeue"));
 const owned=walk(vars.activeCard({stage:"encode",progress_pct:20,can_cancel:true,id:"queue-attempt"}));
 assert.ok(owned.some(e=>e.text==="Cancel job")&&owned.some(e=>e.text==="Cancel & requeue"));
+
+// Exercise the actual cards with the same projection used by REST and SSE.
+vm.runInContext(app.slice(app.indexOf(" const DASHBOARD_PRIVACY_SETTINGS ="), app.indexOf(" // HTTP Client")),vars);
+const secretJob = {stage:"encode",id:"job-secret",name:"private-video.mkv",category:"nsfw",
+ progress_pct:52,progress:52,nsfw_scan:{status:"flagged",samples:8},preset:"fast"};
+const hidden = vars.dashboardPrivacyProjection("/api/overview",{active_job:secretJob,stages:{encode:secretJob}},
+ {dashboard_hide_filenames:true,dashboard_hide_nsfw_badges:true});
+for (const nodes of [walk(vars.activeCard(hidden.active_job)),walk(vars.draw("encode","02","Encode",hidden.stages.encode))]) {
+ assert.ok(nodes.some(e=>e.text==="File name hidden"));
+ assert.ok(!nodes.some(e=>/private-video|NSFW/i.test(e.text||"")));
+ assert.ok(nodes.some(e=>e.text==="fast"),"preserve useful preset details");
+}

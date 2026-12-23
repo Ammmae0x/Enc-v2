@@ -30,6 +30,7 @@ function build(response) {
   clearTimeout:id=>timers.delete(id),
   location:{replace(){}},
  });
+ vm.runInContext(section(" const DASHBOARD_PRIVACY_SETTINGS =", " // HTTP Client"), env);
  vm.runInContext(section(" async function req("," async function mutate(")+section(" async function compareFrames("," const LIVE ="),env);
  return {env,nodes,dialog,status:()=>nodes.find(n=>n.cls==="kpi-meta"),button:text=>nodes.find(n=>n.tag==="button"&&n.textContent===text),requests:()=>requestCount,signal:()=>signal,timers};
 }

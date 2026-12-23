@@ -329,6 +329,61 @@ env.watch(row);
 assert.equal(variantButton("Original (before encode)").disabled,true,"legacy output-only entries do not advertise a playable input");
 dialog.events.close();
 
+// Reopening a Watch dialog offers an explicit page-local bookmark rather
+// than forcing a seek. Encoded and original positions must remain separate.
+const bookmarkRow={...row,history_id:"bookmark-demo",has_original_source:true};
+const bookmarkButton=()=>walk(dialog).find(n=>n.tag==="button"&&n.textContent.startsWith("Resume"));
+const bookmarkVideo=()=>walk(dialog).find(n=>n.tag==="video");
+const loadMetadata=video=>{video.duration=180;video.readyState=1;video.paused=true;video.error=null;video.currentTime=0;video.onloadedmetadata();};
+env.watch(bookmarkRow);
+let markVideo=bookmarkVideo();
+loadMetadata(markVideo);
+assert.equal(bookmarkButton().hidden,true);
+markVideo.currentTime=95;markVideo.ontimeupdate();
+walk(dialog).find(n=>n.textContent==="Original (before encode)").click();
+loadMetadata(markVideo);
+assert.equal(bookmarkButton().hidden,true,"original cannot inherit encoded bookmark");
+markVideo.currentTime=25;markVideo.ontimeupdate();
+dialog.events.close();
+env.watch(bookmarkRow);markVideo=bookmarkVideo();
+assert.equal(bookmarkButton().textContent,"Resume @ 01:35");
+assert.equal(bookmarkButton().disabled,true,"wait for metadata before explicit resume");
+loadMetadata(markVideo);
+assert.equal(bookmarkButton().disabled,false);
+assert.equal(markVideo.currentTime,0,"opening never starts with a surprise seek");
+dialog.events.close(); // a close without playback leaves bookmark intact
+env.watch(bookmarkRow);markVideo=bookmarkVideo();loadMetadata(markVideo);
+assert.equal(bookmarkButton().textContent,"Resume @ 01:35");
+bookmarkButton().click();
+assert.equal(markVideo.currentTime,95);
+assert.equal(bookmarkButton().hidden,true);
+walk(dialog).find(n=>n.textContent==="Original (before encode)").click();
+loadMetadata(markVideo);
+assert.equal(bookmarkButton().textContent,"Resume @ 00:25");
+assert.equal(markVideo.currentTime,0);
+bookmarkButton().click();
+assert.equal(markVideo.currentTime,25);
+markVideo.ended=true;markVideo.onended();
+dialog.events.close();
+env.watch(bookmarkRow);markVideo=bookmarkVideo();loadMetadata(markVideo);
+walk(dialog).find(n=>n.textContent==="Original (before encode)").click();
+markVideo.ended=false;loadMetadata(markVideo);
+assert.equal(bookmarkButton().hidden,true,"finished original should not offer an end-position bookmark");
+dialog.events.close();
+
+// The page-local cache is capped and does not accumulate arbitrary history.
+for(let i=0;i<105;i++){
+ env.watch({...row,history_id:"bookmark-limit-"+i});
+ const v=bookmarkVideo();loadMetadata(v);v.currentTime=10;v.ontimeupdate();dialog.events.close();
+}
+assert.equal(vm.runInContext("WATCH_POSITIONS.size",env),100);
+env.watch({...row,history_id:"bookmark-limit-0"});loadMetadata(bookmarkVideo());
+assert.equal(bookmarkButton().hidden,true,"old bookmarks are evicted");
+dialog.events.close();
+env.watch({...row,history_id:"bookmark-limit-104"});loadMetadata(bookmarkVideo());
+assert.equal(bookmarkButton().textContent,"Resume @ 00:10");
+dialog.events.close();
+
 // A busy diagnostic HEAD does not establish why the original media GET failed.
 for (const status of [429,503]) {
  env.watch(row);

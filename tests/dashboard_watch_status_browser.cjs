@@ -49,7 +49,21 @@ const folder=fs.mkdtempSync(path.join(os.tmpdir(),"enc-watch-status-")),file=pat
   assert.equal(head,0,"normal buffering and seeking make no diagnostic HEAD");
   assert.equal(posts,0);
   await dialog.getByRole("button",{name:"Close",exact:true}).click();
-  await page.close();console.log(`Playback status verified at ${width}px with actual synthetic video`);
+  await page.getByRole("button",{name:"Watch",exact:true}).click();
+  const resume=dialog.getByRole("button",{name:"Resume @ 00:03",exact:true});
+  await resume.waitFor();
+  await page.waitForFunction(()=>document.querySelector("dialog video")?.readyState>=1);
+  assert.ok(await video.evaluate(v=>v.currentTime<0.05&&v.paused),"reopening does not automatically seek or play");
+  await resume.click();
+  await page.waitForFunction(()=>{const v=document.querySelector("dialog video");return v&&!v.seeking&&v.currentTime>=2.9;});
+  assert.equal(await video.evaluate(v=>v.paused),true);
+  assert.equal(await resume.isVisible(),false);
+  await dialog.getByRole("button",{name:"Original (before encode)",exact:true}).click();
+  await page.waitForFunction(()=>{const v=document.querySelector("dialog video");return v&&v.readyState>=1&&v.currentSrc.includes("source=original");});
+  assert.equal(await dialog.getByRole("button",{name:/Resume @/}).count(),0,"original has no encoded bookmark");
+  assert.equal(head,0);
+  await dialog.getByRole("button",{name:"Close",exact:true}).click();
+  await page.close();console.log(`Playback status and optional resume verified at ${width}px with actual synthetic video`);
  }
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>fs.rmSync(folder,{recursive:true,force:true}));

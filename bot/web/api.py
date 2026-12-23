@@ -193,6 +193,12 @@ def _transfer_wait_state(slot):
     return {"transfer_state": "stale" if getattr(slot, "sample", None) is not None else "waiting"}
 
 
+def _compatible_expected_bytes(sample, expected):
+    """Only show a fallback size if it can still describe this owned sample."""
+    current = sample.get("current_bytes")
+    return type(expected) is int and expected > 0 and (current is None or (type(current) is int and 0 <= current <= expected))
+
+
 def _prefetch_dashboard_sample():
     owned = dashboard_prefetch_context()
     if owned is None:
@@ -204,7 +210,7 @@ def _prefetch_dashboard_sample():
     sample = dict(fresh) if fresh is not None else {"progress": None, **_transfer_wait_state(slot)}
     if not sample.get("display_name") and slot.display_name:
         sample["display_name"] = slot.display_name
-    if sample.get("total_bytes") is None and expected_bytes is not None:
+    if sample.get("total_bytes") is None and _compatible_expected_bytes(sample, expected_bytes):
         sample["total_bytes"] = expected_bytes
     return sample
 
@@ -247,7 +253,7 @@ def overview():
             download_total = expected_bytes
     if downloading and foreground_download is not None and download_name and not foreground_download.get("display_name"):
         foreground_download = dict(foreground_download, display_name=download_name)
-    if foreground_download is not None and foreground_download.get("total_bytes") is None and download_total is not None:
+    if foreground_download is not None and foreground_download.get("total_bytes") is None and _compatible_expected_bytes(foreground_download, download_total):
         foreground_download = dict(foreground_download, total_bytes=download_total)
     prefetch_download = _prefetch_dashboard_sample() if foreground_download is None else None
     # A two-second completed standalone sample is useful only when it is not
@@ -295,7 +301,7 @@ def overview():
                 stages["upload"]["display_name"] = upload_name
         if stages["upload"].get("total_bytes") is None and upload_slot is not None and not getattr(upload_slot, "closed", False):
             expected_bytes = getattr(upload_slot, "expected_bytes", None)
-            if type(expected_bytes) is int and expected_bytes > 0:
+            if _compatible_expected_bytes(stages["upload"], expected_bytes):
                 stages["upload"]["total_bytes"] = expected_bytes
         if upload_category == "nsfw":
             stages["upload"]["category"] = "nsfw"
@@ -353,7 +359,7 @@ def overview():
         active_category = "nsfw"
     if not active and downloading:
         transfer = dict(foreground_download) if foreground_download is not None else _transfer_wait_state(download_slot)
-        if transfer.get("total_bytes") is None and download_total is not None:
+        if transfer.get("total_bytes") is None and _compatible_expected_bytes(transfer, download_total):
             transfer["total_bytes"] = download_total
         active = dict(transfer, stage="download",
                       progress_pct=transfer.get("progress"), eta_seconds=transfer.get("eta"),

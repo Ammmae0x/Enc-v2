@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from bot.utils.file_io import file_io
 import asyncio
+import math
 import os
 import re
 import shlex
@@ -146,13 +147,26 @@ class _UnreadableSheetFrame(ValueError):
 
 
 @contextmanager
-def _open_sheet_frame(path):
+def _open_sheet_frame(path, tile_size=None):
     try:
         image = Image.open(path)
     except OSError as exc:
         raise _UnreadableSheetFrame("Could not open a contact sheet frame.") from exc
     with image:
         try:
+            if tile_size and image.format == "JPEG" and image.mode in ("RGB", "L"):
+                # A sheet only displays a small tile. Let libjpeg decode a reduced
+                # raster rather than allocating a full 4K/8K RGB frame and
+                # throwing nearly all of those pixels away. Keep at least 2x
+                # the fitted tile resolution for the final antialiased resize.
+                # Orientations that swap the axes must fit the upright image.
+                width, height = image.size
+                rotated = image.getexif().get(274, 1) in (5, 6, 7, 8)
+                display_w, display_h = (height, width) if rotated else (width, height)
+                scale = min(1.0, 2 * tile_size[0] / display_w, 2 * tile_size[1] / display_h)
+                target = (max(1, math.ceil(width * scale)), max(1, math.ceil(height * scale)))
+                if width >= target[0] * 2 and height >= target[1] * 2:
+                    image.draft(image.mode, target)
             image.load()
         except OSError as exc:
             raise _UnreadableSheetFrame("Could not decode a contact sheet frame.") from exc
@@ -260,7 +274,7 @@ def render_contact_sheet(
                 continue
 
             ts, img_path = valid_items[idx]
-            with _open_sheet_frame(img_path) as im:
+            with _open_sheet_frame(img_path, (tile_w, tile_h)) as im:
                 # Pillow normally returns a full-pixel copy even for an unrotated image.
                 # These frames are read-only and discarded after fitting the tile.
                 needs_transpose = ImageOps and im.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8)

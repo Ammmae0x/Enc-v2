@@ -467,7 +467,7 @@ async def visual_score(src, profile, mode, *, outcome=None):
     """Return an affirmative score; optionally capture this attempt's bounded status."""
     global _active_scan
 
-    def record(status, reason=None, samples=None):
+    def record(status, reason=None, samples=None, planned=None):
         if outcome is not None:
             outcome.clear()
             outcome.update(status=status, mode=mode)
@@ -475,6 +475,8 @@ async def visual_score(src, profile, mode, *, outcome=None):
                 outcome["reason"] = reason
             if samples is not None:
                 outcome["samples"] = samples
+                if planned is not None and samples < planned:
+                    outcome["planned"] = planned
 
     # A caller timeout or unexpected error should never look like a negative scan.
     record("unavailable", "incomplete")
@@ -627,9 +629,9 @@ async def visual_score(src, profile, mode, *, outcome=None):
                 # valid positive evidence, but not a completed negative scan.
                 LOG.info("Visual NSFW scan incomplete: scored=%d/%d; no affirmative result",
                          len(scores), planned)
-                record("unavailable", "incomplete", samples=len(scores))
+                record("unavailable", "incomplete", samples=len(scores), planned=planned)
                 return None
-            record("flagged" if score is not None else "no_flag", samples=len(scores))
+            record("flagged" if score is not None else "no_flag", samples=len(scores), planned=planned)
             return score
         finally:
             _MEDIA_SLOT.release()

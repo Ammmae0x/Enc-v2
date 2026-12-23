@@ -3557,7 +3557,7 @@
   }
   return box;
  }
- function renderSettings(d) {
+ function renderSettings(d, focusCategory = null) {
   latestSettingsData = d;
   $("view-actions").replaceChildren();
   const saveSettings = async (path, payload, message) => {
@@ -3584,14 +3584,16 @@
   const extra = Object.keys(vals).filter((k) => !seen.has(k));
   if (extra.length) groups[0].keys.push(...extra);
   const tabs = el("div", "subtabs"), categoryButtons = new Map();
+  tabs.setAttribute("role", "group");
+  tabs.setAttribute("aria-label", "Settings categories");
   const categoryLabel = g => {
    const dirty = g.keys.some((k) => Object.prototype.hasOwnProperty.call(S.pending, k));
    return `${g.label} (${g.keys.length})${dirty ? " •" : ""}`;
   };
   for (const g of groups) {
    const b = el("button", "subtab", categoryLabel(g));
-   b.type = "button"; b.setAttribute("aria-selected", String(S.setCat === g.id));
-   b.addEventListener("click", () => { S.setCat = g.id; renderSettings(d); });
+   b.type = "button"; b.setAttribute("aria-pressed", String(S.setCat === g.id));
+   b.addEventListener("click", () => { S.setCat = g.id; renderSettings(d, g.id); });
    categoryButtons.set(g.id, b);
    tabs.append(b);
   }
@@ -3666,11 +3668,21 @@
     const lim = limits[k];
     const sourceLabel = PREVIEW_SOURCE_SETTINGS[k];
     const localSetting = DASHBOARD_PRIVACY_SETTINGS[k];
-    info.append(el("strong", "", localSetting?.[0] || (k === "nsfw_visual_mode" ? "NSFW visual detection" : sourceLabel || titleCase(k))), localSetting ? el("small", "", localSetting[1]) : sourceLabel
+    const fieldId = "setting-" + encodeURIComponent(k);
+    const label = el("label", "", localSetting?.[0] || (k === "nsfw_visual_mode" ? "NSFW visual detection" : sourceLabel || titleCase(k)));
+    label.setAttribute("for", fieldId);
+    const help = localSetting ? el("small", "", localSetting[1]) : sourceLabel
      ? el("small", "", "Defaults to the original. Uses the delivered video if the original is no longer available.")
      : k === "nsfw_visual_mode"
       ? el("small", "", "Requires Content Classifier Detect Only or Auto Tune. Balanced: 8 frames; Thorough: 16 with a higher-capacity model. Skips under memory or time pressure; media stays on this server.")
-      : el("small", "mono", lim ? `${k} · range ${lim.min}–${lim.max}` : choices[k] ? `${k} · ${choices[k].join(" | ")}` : k));
+      : el("small", "mono", lim ? `${k} · range ${lim.min}–${lim.max}` : choices[k] ? `${k} · ${choices[k].join(" | ")}` : k);
+    help.setAttribute("id", fieldId + "-help");
+    info.append(label, help);
+    const attachControl = control => {
+     control.setAttribute("id", fieldId);
+     control.setAttribute("aria-describedby", fieldId + "-help");
+     ctrl.append(control);
+    };
     if (k === "nsfw_visual_mode") info.append(nsfwRuntimeTestControls());
     const setV = (nv) => {
      if (S.settingsBusy) return;
@@ -3689,13 +3701,11 @@
     };
     if (choices[k]) {
      const s = el("select");
-     if (sourceLabel) s.setAttribute("aria-label", sourceLabel);
      for (const o of choices[k]) s.add(new Option((sourceLabel && PREVIEW_SOURCE_OPTIONS[o]) || titleCase(o), o));
-     s.value = String(cur); s.addEventListener("change", () => setV(s.value)); ctrl.append(s);
+     s.value = String(cur); s.addEventListener("change", () => setV(s.value)); attachControl(s);
     } else if (typeof orig === "boolean") {
      const cb = el("input"); cb.type = "checkbox"; cb.checked = Boolean(cur);
-     if (localSetting) cb.setAttribute("aria-label", localSetting[0]);
-     cb.addEventListener("change", () => setV(cb.checked)); ctrl.append(cb);
+     cb.addEventListener("change", () => setV(cb.checked)); attachControl(cb);
     } else if (typeof orig === "number") {
      const inp = el("input"); inp.type = "number"; inp.step = "any"; inp.value = String(cur);
      if (lim) { inp.min = String(k === "prefetch_max_ram_pct" ? 0 : lim.min); inp.max = String(lim.max); }
@@ -3706,13 +3716,13 @@
      };
      inp.addEventListener("input", capture);
      inp.addEventListener("change", capture);
-     ctrl.append(inp);
+     attachControl(inp);
     } else {
      const inp = el("input"); inp.type = "text"; inp.value = String(cur ?? "");
      const capture = () => setV(inp.value);
      inp.addEventListener("input", capture);
      inp.addEventListener("change", capture);
-     ctrl.append(inp);
+     attachControl(inp);
     }
     row.append(info, ctrl); list.append(row);
    }
@@ -3727,6 +3737,7 @@
   drawFields(); drawUnsaved();
   const root = $("view-root");
   root.replaceChildren(tabs, bar, profHost, fHost, uHost);
+  if (focusCategory) categoryButtons.get(focusCategory)?.focus?.({ preventScroll: true });
   if (S.settingsBusy) {
    for (const control of root.querySelectorAll("button, input, select")) control.disabled = true;
   }

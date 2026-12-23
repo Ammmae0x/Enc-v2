@@ -11,8 +11,20 @@ from pathlib import Path
 from bot.utils.time_utils import get_display_tz, project_finish_datetime_with_window
 
 
+_MEDIA_SUFFIXES = frozenset({
+    ".mkv", ".mp4", ".m4v", ".webm", ".mov", ".avi", ".ts", ".m2ts", ".mts",
+    ".flv", ".f4v", ".wmv", ".asf", ".mpg", ".mpeg", ".m2v", ".3gp", ".3g2",
+    ".ogm", ".ogv", ".vob", ".mxf", ".rm", ".rmvb", ".divx",
+})
+
+
 def clean(name):
-    return " ".join(re.findall(r"\w+", Path(name).stem.casefold().replace("_", " ")))
+    # History titles often have no container suffix. Path.stem would mistake
+    # a dotted episode number (12.5) or year for an extension, causing both
+    # false duplicate warnings and missed matches to the corresponding file.
+    path = Path(name)
+    title = path.stem if path.suffix.casefold() in _MEDIA_SUFFIXES else path.name
+    return " ".join(re.findall(r"\w+", title.casefold().replace("_", " ")))
 
 
 def _positive(value):

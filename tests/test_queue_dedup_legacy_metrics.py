@@ -45,3 +45,21 @@ def test_dedup_history_snapshot_preserves_retained_boundary_without_mutation(mon
     monkeypatch.setattr(history_utils, "MAX_HISTORY_RECORDS", 2)
     assert [row["name"] for row in history_utils.history_records_for_dedup()] == ["kept-1", "kept-2"]
     assert history["records"] is rows and len(rows) == 5
+
+
+@pytest.mark.parametrize("scope", ["queue_only", "history_only"])
+@pytest.mark.parametrize("title,candidate,other", [
+    ("Series 12.5", "Series 12.5.MKV", "Series 12.mp4"),
+    ("Series.12.5", "Series.12.5.webm", "Series.12.6.mp4"),
+    ("Series.2026", "Series.2026.mp4", "Series.mp4"),
+    ("Series 12.25", "Series 12.25.mp4", "Series 12.5.mkv"),
+])
+def test_dedup_preserves_dotted_extensionless_titles(scope, title, candidate, other):
+    """A dot/episode number in a bare title is not a file extension."""
+    queue = {1: [title]}
+    meta = {1: {"size_bytes": 1000000, "media_seconds": 90.5}}
+    history = [{"title": title, "name": "encoded.mkv", "input_bytes": 1000000,
+                "media_seconds": 90.5}]
+    state = SimpleNamespace(queue_dedup_scope=scope)
+    assert not duplicate(other, 90.5, 1000000, queue, meta, history, state)
+    assert duplicate(candidate, 90.5, 1000000, queue, meta, history, state)

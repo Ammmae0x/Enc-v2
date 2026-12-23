@@ -2036,26 +2036,41 @@
     const draft = S.qDraft, url = draft.url.trim();
     if (S.qAddBusy || (draft.probe && !draft.probe.inspection)) return;
     if (!url) { toast("Enter an HTTP/HTTPS URL first.", "err"); return; }
-    const state = { url, inspection: null };
+    const controller = new AbortController();
+    const state = { url, inspection: null, controller };
     draft.probe = state;
     updateMountedProbe();
+    // The read-only media probe may need up to 30s for bounded ranges and
+    // 15s for local inspection. Leave room for that work, but allow a retry
+    // when the network or response body stalls indefinitely.
+    let timedOut = false, onAbort;
+    const stopped = new Promise((_, reject) => {
+     onAbort = () => reject(Object.assign(new Error("Media probe interrupted"), { name: "AbortError" }));
+     controller.signal.addEventListener("abort", onAbort, { once: true });
+    });
+    const deadline = setTimeout(() => { timedOut = true; controller.abort(); }, 60000);
     try {
-     const { inspection } = await req("/api/queue/probe_url", { url });
+     const { inspection } = await Promise.race([req("/api/queue/probe_url", { url }, controller.signal), stopped]);
      if (draft !== S.qDraft || draft.probe !== state) return;
      if (!inspection) throw new Error("No media inspection returned.");
      state.inspection = inspection;
     } catch (e) {
      if (draft !== S.qDraft || draft.probe !== state) return;
      draft.probe = null;
-     toast(e.message || "Media inspection failed.", "err");
+     if (timedOut || !controller.signal.aborted) toast(timedOut ? "Media probe timed out. Try again." : (e.message || "Media inspection failed."), "err");
     } finally {
+     clearTimeout(deadline);
+     controller.signal.removeEventListener("abort", onAbort);
      if (draft === S.qDraft) updateMountedProbe();
     }
    });
    probeBtn.dataset.role = "q-probe";
    uIn.addEventListener("input", () => {
     S.qDraft.url = uIn.value;
-    if (S.qDraft.probe?.url !== S.qDraft.url.trim()) S.qDraft.probe = null;
+    if (S.qDraft.probe?.url !== S.qDraft.url.trim()) {
+     S.qDraft.probe?.controller?.abort();
+     S.qDraft.probe = null;
+    }
     paintProbe(probe, probeBtn);
    });
    const submitBtn = btn(S.qAddBusy ? "Queuing…" : "Enqueue URL", async () => {
@@ -2077,6 +2092,7 @@
       renderQueue(latestQueueData || d);
       const res = await req("/api/queue/enqueue", payload);
       S.qAddOpen = false;
+      S.qDraft.probe?.controller?.abort();
       S.qDraft = { url: "", preset: "", rename: "" };
       toast(`Queued ${res.name || "direct URL"}`, "ok");
       await refresh();
@@ -2088,6 +2104,7 @@
     }, "btn primary");
    const cancelBtn = btn("Cancel", () => {
     if (S.qAddBusy) return;
+    S.qDraft.probe?.controller?.abort();
     S.qAddOpen = false; S.qDraft = { url: "", preset: "", rename: "" }; renderQueue(latestQueueData || d); schedulePoll();
    }, "btn ghost");
    fa.append(probeBtn, submitBtn, cancelBtn);

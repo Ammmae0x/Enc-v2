@@ -1,0 +1,48 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const app = fs.readFileSync(process.argv[2], "utf8");
+const badges = [], revoked = [];
+let stale = true, serial = 0, scheduled = 0;
+const live = {
+ mounted:true, active:true, paused:false, jobId:"job", previewId:"attempt",
+ gen:0, hasFrame:false, inFlight:false, lastFrameSec:null, lastUpdatedAt:null,
+ els:{stage:{style:{}},img:{hidden:true},placeholder:{hidden:false}}
+};
+const env = vm.createContext({
+ LIVE:live,S:{view:"live",liveIntervalMs:5000},document:{hidden:false},AbortController,Date,setTimeout,clearTimeout,
+ clearLiveTimer(){},scheduleLiveTimer(){scheduled++;},setLiveBadge(label){badges.push(label)},updateLiveFrameMeta(){},
+ fetch:async()=>({ok:true,headers:{get(name){
+  if(name==="X-Frame-Seconds")return stale?"12":"20";
+  if(name==="X-Frame-Stale")return stale?"1":null;
+  if(name==="X-Frame-Age-Seconds")return stale?"15":null;
+  return null;
+ }},blob:async()=>({})}),
+ URL:{createObjectURL:()=>`blob:${++serial}`,revokeObjectURL:value=>revoked.push(value)},
+ Image:class{constructor(){this.naturalWidth=720;this.naturalHeight=406;} decode(){return Promise.resolve();}},
+});
+vm.runInContext(app.slice(app.indexOf(" async function fetchLiveFrame("),app.indexOf(" function teardownLive(")),env);
+(async()=>{
+ const start=Date.now();
+ await env.fetchLiveFrame(false);
+ assert.equal(live.hasFrame,true,"a fresh viewer displays the server's last good image");
+ assert.equal(live.els.img.hidden,false);
+ assert.equal(live.lastFrameSec,12);
+ assert.ok(live.lastUpdatedAt.getTime()<=start-14900,"timestamp reflects actual extraction, not cache retrieval");
+ assert.equal(badges.at(-1),"Last frame · retrying…");
+ assert.equal(live.errorState,"retrying");
+ assert.equal(scheduled,1);
+
+ stale=false;
+ await env.fetchLiveFrame(false);
+ assert.equal(live.lastFrameSec,20);
+ assert.ok(live.lastUpdatedAt.getTime()>=start);
+ assert.equal(badges.at(-1),"Live");
+ assert.equal(live.errorState,null);
+ assert.deepEqual(revoked,["blob:1"]);
+
+ stale=true; live.paused=true;
+ await env.fetchLiveFrame(true);
+ assert.equal(badges.at(-1),"Last frame · refresh");
+})().catch(error=>{console.error(error);process.exitCode=1;});

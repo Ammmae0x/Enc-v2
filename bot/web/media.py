@@ -49,6 +49,7 @@ _thumb_locks: dict[str, _ThumbWait] = {}
 frame_lock = asyncio.Lock()
 FRAME_SLOT_TIMEOUT = 5.0
 PREVIEW_TTL = 2.0
+PREVIEW_STALE_MAX_AGE = 60.0
 PREVIEW_FRESH_MIN_INTERVAL = 1.0
 NO_CACHE_HEADERS = {
     "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
@@ -591,26 +592,42 @@ async def preview(request):
                 use_cache = cached_key == key and (expires_at > now or paused_unchanged)
         else:
             use_cache = False
+        extraction_error = None
         if not use_cache:
-            data = await frame(input_path, processed_sec)
+            try:
+                data = await frame(input_path, processed_sec)
+            except (web.HTTPGatewayTimeout, web.HTTPNotFound) as exc:
+                extraction_error = exc
             if await asyncio.to_thread(_file_fingerprint, input_path) != fingerprint:
                 raise web.HTTPConflict()
         # A source can be renamed or replaced even within an encode attempt.
         # Never return or cache a picture for a different source or successor.
         if not source_is_current():
             raise web.HTTPConflict()
+        stale_age = None
+        if extraction_error is not None:
+            # A newly opened browser has no local last-good picture. A slow
+            # seek can otherwise leave the entire panel empty even though the
+            # same source recently yielded a valid frame. Only use a bounded,
+            # verified, non-future picture; never renew its extraction time.
+            if same_job and fingerprint is not None and cached_key[2] <= processed_sec:
+                age = time.monotonic() - extracted_at
+                if 0 <= age <= PREVIEW_STALE_MAX_AGE:
+                    stale_age = age
+                    use_cache = True
+            if stale_age is None:
+                raise extraction_error
         if not use_cache:
             done_at = time.monotonic()
             preview_cache = (key, done_at + PREVIEW_TTL, done_at, data)
         cached_key, _, _, cached_data = preview_cache
-        return web.Response(
-            body=cached_data,
-            content_type="image/jpeg",
-            headers={
-                **NO_CACHE_HEADERS,
-                "X-Frame-Seconds": str(cached_key[2]),
-            },
-        )
+        headers = {**NO_CACHE_HEADERS, "X-Frame-Seconds": str(cached_key[2])}
+        if stale_age is not None:
+            headers.update({
+                "X-Frame-Stale": "1",
+                "X-Frame-Age-Seconds": f"{stale_age:.3f}",
+            })
+        return web.Response(body=cached_data, content_type="image/jpeg", headers=headers)
 
 
 def _image_url(data):

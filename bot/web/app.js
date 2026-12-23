@@ -3157,6 +3157,7 @@
   );
   await refresh();
  }
+ const OPS_LOG_SIGNATURES = new WeakMap();
  function renderOps(d) {
   const root = $("view-root");
   if (Array.isArray(d.logs)) S.liveLogs = d.logs.slice(-250);
@@ -3235,6 +3236,21 @@
    // Anchor the paused viewport to the log sequence, not its list index:
    // the bounded ring can discard older rows as new entries arrive.
    const previous = host.querySelector(".log-list");
+   // A REST poll can return cloned but identical rows. Compare only the
+   // displayed projection, not private raw message text, and avoid rebuilding
+   // the bounded ring (including any current native selection/scroll state).
+   const projected = rows.map(rec => [
+    rec.seq != null ? String(rec.seq) : null,
+    String(rec.level || "INFO").toUpperCase(),
+    dashboardPrivacyText(rec.logger || "bot", false, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges),
+    fmtTime(rec.ts),
+    dashboardPrivacyText(rec.message || "", DASHBOARD_PRIVACY.dashboard_hide_filenames, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges),
+   ]);
+   const signature = JSON.stringify(projected);
+   if (keepPosition && previous && OPS_LOG_SIGNATURES.get(previous) === signature) {
+    if (S.opsAutoScroll) previous.scrollTop = previous.scrollHeight;
+    return;
+   }
    let anchor = null;
    if (keepPosition && !S.opsAutoScroll && previous) {
     const viewportTop = previous.getBoundingClientRect().top;
@@ -3244,15 +3260,15 @@
     };
    }
    const list = el("div", "log-list");
-   for (const rec of rows) {
+   for (const [seq, rl, logger, timestamp, message] of projected) {
     const row = el("div", "log-row"), meta = el("div", "log-meta");
-    if (rec.seq != null) row.dataset.logSeq = String(rec.seq);
-    const rl = String(rec.level || "INFO").toUpperCase();
+    if (seq != null) row.dataset.logSeq = seq;
     const cls = rl === "ERROR" || rl === "CRITICAL" ? "crit" : rl === "WARNING" ? "warn" : "info";
-    meta.append(el("span", "pill " + cls, rl), el("span", "mono", dashboardPrivacyText(rec.logger || "bot", false, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges)), el("span", "num", fmtTime(rec.ts)));
-    row.append(meta, el("div", "log-msg", dashboardPrivacyText(rec.message || "", DASHBOARD_PRIVACY.dashboard_hide_filenames, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges)));
+    meta.append(el("span", "pill " + cls, rl), el("span", "mono", logger), el("span", "num", timestamp));
+    row.append(meta, el("div", "log-msg", message));
     list.append(row);
    }
+   OPS_LOG_SIGNATURES.set(list, signature);
    host.replaceChildren(list);
    if (S.opsAutoScroll) list.scrollTop = list.scrollHeight;
    else if (anchor) {

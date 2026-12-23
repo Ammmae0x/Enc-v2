@@ -1050,7 +1050,7 @@
   }, S.liveIntervalMs);
  };
  async function fetchLiveFrame(manual = false) {
-  if (S.view !== "live" || !LIVE.mounted || !LIVE.active) return;
+  if (S.view !== "live" || !LIVE.mounted || !LIVE.active || document.hidden) return;
   if (LIVE.inFlight) {
    if (manual) {
     LIVE.pendingManual = true;
@@ -3549,7 +3549,17 @@
   if (document.hidden) { closeSSE(); clearLiveTimer(); abortLiveFetch(); return; }
   connectSSE();
   if (S.view === "overview" || S.view === "live" || S.view === "queue" || S.view === "ops" || S.view === "rss") refresh();
-  if (S.view === "live" && shouldAutoRefreshLive()) fetchLiveFrame(false);
+  // Restore an interrupted initial frame even when the encoder is paused
+  // or periodic preview refresh is off. Do not restart an existing still.
+  if (S.view === "live" && LIVE.mounted && LIVE.active) {
+   const manual = LIVE.pendingManual;
+   if (manual || shouldAutoRefreshLive() || !LIVE.hasFrame) {
+    // Consume a queued manual request here rather than sending an automatic
+    // extraction followed immediately by the same user's refresh.
+    LIVE.pendingManual = false;
+    fetchLiveFrame(manual);
+   }
+  }
  });
  syncNav();
  connectSSE();

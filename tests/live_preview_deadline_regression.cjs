@@ -3,22 +3,28 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[2], "utf8");
-let nextTimer = 0, nextUrl = 0, scheduled = 0, fetchMode = "hang", decodeMode = "ready";
+let nextTimer = 0, nextUrl = 0, scheduled = 0, fetchCount = 0, fetchMode = "hang", decodeMode = "ready";
 const timers = new Map(), revoked = [], badges = [];
+let visibilityChange, lastUrl;
+const document = {hidden:false,addEventListener(name,fn){if(name==="visibilitychange") visibilityChange=fn;}};
+const state = {view:"live",liveIntervalMs:0};
 const never = () => new Promise(() => {});
 const live = {mounted:true, active:true, paused:false, jobId:"job", previewId:"attempt",
  gen:0, inFlight:false, hasFrame:false, els:{stage:{style:{}},img:{hidden:true,removeAttribute(){delete this.src}},placeholder:{hidden:false}}};
 const env = vm.createContext({
- LIVE:live,S:{view:"live"},AbortController,Date,
+ LIVE:live,S:state,document,AbortController,Date,
+ closeSSE(){},connectSSE(){},refresh(){},shouldAutoRefreshLive:()=>false,
  setTimeout(fn,ms){const id=++nextTimer;timers.set(id,{fn,ms});return id;},
  clearTimeout(id){timers.delete(id);},
  scheduleLiveTimer(){scheduled++;},setLiveBadge(label){badges.push(label)},updateLiveFrameMeta(){},
- fetch:()=>fetchMode==="hang"?never():Promise.resolve({ok:true,headers:{get:()=>"1"},blob:()=>fetchMode==="body"?never():Promise.resolve({})}),
+ fetch:url=>{fetchCount++;lastUrl=url;return fetchMode==="hang"?never():Promise.resolve({ok:true,headers:{get:()=>"1"},blob:()=>fetchMode==="body"?never():Promise.resolve({})});},
  URL:{createObjectURL:()=>`blob:${++nextUrl}`,revokeObjectURL:value=>revoked.push(value)},
  Image:class {constructor(){this.naturalWidth=360;this.naturalHeight=800;} decode(){return decodeMode==="hang"?never():Promise.resolve();}}
 });
 vm.runInContext(app.slice(app.indexOf(" const clearLiveTimer ="),app.indexOf(" const shouldAutoRefreshLive ="))
  + app.slice(app.indexOf(" async function fetchLiveFrame("),app.indexOf(" function teardownLive(")),env);
+vm.runInContext(app.slice(app.indexOf(' document.addEventListener("visibilitychange"'),
+ app.indexOf(" syncNav();",app.indexOf(' document.addEventListener("visibilitychange"'))),env);
 async function flush(){for(let i=0;i<12;i++)await Promise.resolve();}
 function expire(){
  const entry=[...timers.values()].find(x=>x.ms>=5000);
@@ -56,4 +62,36 @@ function expire(){
  assert.equal(nextUrl,3);vm.runInContext("abortLiveFetch()",env);await aborted;
  assert.deepEqual(revoked,["blob:2","blob:3"]);assert.equal(live.objectUrl,"blob:1");
  assert.equal(timers.size,0);assert.equal(live.inFlight,false);
+
+ // A REST snapshot can finish after the tab goes into the background.
+ // Do not start FFmpeg work from that hidden snapshot. The interrupted
+ // initial frame should still load once on return, even with Auto Off.
+ decodeMode="ready";fetchMode="ready";
+ vm.runInContext("resetLiveFrame()",env);
+ document.hidden=true;visibilityChange();
+ const beforeHidden=fetchCount;
+ await env.fetchLiveFrame(false);
+ assert.equal(fetchCount,beforeHidden,"hidden tab must not start another frame extraction");
+ assert.equal(live.hasFrame,false);
+ live.paused=true;
+ document.hidden=false;visibilityChange();await flush();
+ assert.equal(fetchCount,beforeHidden+1,"returning to an interrupted initial preview loads one frame even when paused or Auto Off");
+ assert.equal(live.hasFrame,true);
+ assert.equal(live.inFlight,false);
+ document.hidden=true;visibilityChange();
+ document.hidden=false;visibilityChange();await flush();
+ assert.equal(fetchCount,beforeHidden+1,"Auto Off with an existing picture must not restart frame extraction");
+
+ // A manual request queued behind an automatic extraction belongs to the
+ // user, even if they temporarily background the tab before it can run.
+ fetchMode="hang";
+ const active=env.fetchLiveFrame(false);await flush();
+ await env.fetchLiveFrame(true);assert.equal(live.pendingManual,true);
+ document.hidden=true;visibilityChange();await active;
+ fetchMode="ready";
+ const beforePending=fetchCount;
+ document.hidden=false;visibilityChange();await flush();
+ assert.equal(fetchCount,beforePending+1,"queued manual refresh resumes once with Auto Off");
+ assert.match(lastUrl,/fresh=1/);
+ assert.equal(live.pendingManual,false);
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -251,22 +251,51 @@ def _insert_normal_job(key, entry, meta):
     bump_queue_version()
 
 
+def _parse_optional_collection_args(data: dict[str, Any]) -> tuple[int | None, int | None, int | None, str]:
+    def _opt_int(key: str) -> int | None:
+        raw = data.get(key)
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            return None
+        if isinstance(raw, bool):
+            raise APIError(f"Invalid {key}", 400)
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            raise APIError(f"Invalid {key}", 400) from None
+
+    max_items = _opt_int("limit")
+    start = _opt_int("start")
+    end = _opt_int("end")
+    order = str(data.get("order") or "as-listed").strip().lower()
+    return max_items, start, end, order
+
+
+def _history_dedup_inputs() -> tuple[dict[str, Any], tuple[dict[str, Any], ...]]:
+    from bot.utils.history_utils import history_records_for_dedup
+
+    hist = getattr(_bot, "encode_history", None)
+    seen = hist.get("seen_unique_ids") if isinstance(hist, dict) and isinstance(hist.get("seen_unique_ids"), dict) else {}
+    return seen, history_records_for_dedup()
+
+
 async def enqueue_direct_url(
     data: dict[str, Any],
     *,
     identity_fn,
     save_fn,
 ) -> dict[str, Any]:
-    """Validate and enqueue a direct HTTP(S) media URL into `_bot.queue` and `_bot.queue_meta`."""
+    """Validate and enqueue a direct HTTP(S) media URL or lazy yt-dlp collection into `_bot.queue`."""
     clean_url = await resolve_and_validate_public_http_url(data.get("url"), fail_closed_on_dns_error=True)
 
     if type(data.get("yt", False)) is not bool:
         raise APIError("Invalid extractor option")
-    yt_height = None
-    if data.get("yt"):
+    yt_quality: str | int | None = None
+    yt_enabled = bool(data.get("yt"))
+    if yt_enabled:
         from bot.utils.ytdlp_utils import validate
+        raw_quality = data.get("quality")
         try:
-            clean_url, yt_height = await validate(clean_url, data.get("quality", 1080))
+            clean_url, yt_quality = await validate(clean_url, raw_quality)
         except ValueError as exc:
             raise APIError(str(exc)) from exc
     raw_preset = data.get("preset")
@@ -281,11 +310,155 @@ async def enqueue_direct_url(
             raise APIError(f"Unknown preset {wanted_preset!r}", 400)
         resolved_preset = low
 
+    ladder_heights = None
+    if data.get("ladder"):
+        from bot.workers.auto.transcode_ladder import parse_ladder_heights
+        spec = data["ladder"]
+        if isinstance(spec, list):
+            spec = ",".join(map(str, spec))
+        if not isinstance(spec, str):
+            raise APIError("Invalid ladder")
+        ladder_heights = list(parse_ladder_heights(spec))
+    target_bytes = target_label = None
+    if data.get("target_size"):
+        from bot.utils.target_size import parse_target_size_spec
+        target_bytes, target_label = parse_target_size_spec(str(data["target_size"]))
+
+    explicit_fields = [key for key in ("preset", "target") if data.get(key if key == "preset" else "target_size")]
+    owner_id = _primary_owner_id()
+
+    if yt_enabled:
+        from bot.utils.ytdlp_utils import (
+            extract_collection,
+            looks_like_collection_url,
+            partition_duplicates,
+            unique_queue_filename,
+        )
+        max_items, start, end, order = _parse_optional_collection_args(data)
+        want_collection = bool(
+            data.get("collection")
+            or max_items is not None
+            or start is not None
+            or end is not None
+            or looks_like_collection_url(clean_url)
+        )
+        if want_collection:
+            try:
+                extracted = await extract_collection(
+                    clean_url,
+                    max_items=max_items,
+                    start=start,
+                    end=end,
+                    order=order,
+                )
+            except (ValueError, RuntimeError) as exc:
+                raise APIError(str(exc), 400) from exc
+            force_name = _sanitize_optional_rename(data.get("rename")) if len(extracted["items"]) == 1 else None
+            seen_ids, hist_records = _history_dedup_inputs()
+            v_val = bot_utils.get_v()
+            f_val = await asyncio.to_thread(bot_utils.get_f)
+            added_ids: list[str] = []
+            added_names: list[str] = []
+            async with queue_lock:
+                fresh, skipped = partition_duplicates(
+                    extracted["items"],
+                    _bot.queue,
+                    _bot.queue_meta,
+                    seen_ids,
+                    hist_records,
+                )
+                if not fresh:
+                    return {
+                        "ok": True,
+                        "collection": True,
+                        "kind": extracted["kind"],
+                        "title": extracted["title"],
+                        "enqueued": 0,
+                        "duplicates_skipped": len(skipped),
+                        "total_discovered": extracted["total_discovered"],
+                        "revision": _bot.queue_version,
+                        "ids": [],
+                        "name": None,
+                        "preset": resolved_preset or None,
+                    }
+                existing_names = {
+                    str(item[0]) for item in _bot.queue.values() if isinstance(item, (list, tuple)) and item
+                }
+                before = QueueSnapshot()
+                stamp = int(time.time() * 1000)
+                for idx, item in enumerate(fresh):
+                    item_name = (
+                        force_name
+                        if (force_name and len(fresh) == 1)
+                        else unique_queue_filename(item.get("title") or "video", existing_names)
+                    )
+                    existing_names.add(item_name)
+                    qid = (owner_id, f"web_{stamp}_{idx}_{secrets.token_hex(3)}")
+                    entry = [
+                        item_name,
+                        (owner_id, None),
+                        (
+                            v_val,
+                            f_val,
+                            ("yt-dlp", "None"),
+                            force_name if (force_name and len(fresh) == 1) else None,
+                            (True, item["url"]),
+                        ),
+                    ]
+                    meta: dict[str, Any] = {
+                        "source": "web",
+                        "priority": 1,
+                        "source_chat_id": owner_id,
+                        "yt_height": yt_quality,
+                        "yt_url": item["canonical_url"],
+                        "file_unique_id": item["canonical_id"],
+                        "explicit_fields": list(explicit_fields),
+                    }
+                    if item.get("id"):
+                        meta["yt_id"] = item["id"]
+                    if item.get("extractor"):
+                        meta["yt_extractor"] = item["extractor"]
+                    if item.get("title"):
+                        meta["yt_title"] = item["title"]
+                    if item.get("uploader"):
+                        meta["yt_uploader"] = item["uploader"]
+                    if item.get("duration"):
+                        meta["media_seconds"] = float(item["duration"])
+                    if extracted.get("title") and extracted["kind"] != "single":
+                        meta["yt_collection"] = extracted["title"]
+                    if resolved_preset:
+                        meta["preset"] = resolved_preset
+                    if ladder_heights:
+                        meta["ladder"] = list(ladder_heights)
+                    if target_bytes is not None:
+                        meta["target_size_bytes"] = target_bytes
+                        meta["target_size_label"] = target_label
+                    _insert_normal_job(qid, entry, meta)
+                    added_ids.append(identity_fn(qid))
+                    added_names.append(item_name)
+                if not await before.persist(save_fn):
+                    raise web.HTTPServiceUnavailable()
+                rev = _bot.queue_version
+            return {
+                "ok": True,
+                "collection": extracted["kind"] != "single" or len(added_ids) > 1,
+                "kind": extracted["kind"],
+                "title": extracted["title"],
+                "enqueued": len(added_ids),
+                "duplicates_skipped": len(skipped),
+                "total_discovered": extracted["total_discovered"],
+                "truncated": extracted["truncated"],
+                "ids": added_ids,
+                "id": added_ids[0],
+                "revision": rev,
+                "name": added_names[0] if len(added_names) == 1 else f"{len(added_names)} videos",
+                "preset": resolved_preset or None,
+            }
+
     force_name = _sanitize_optional_rename(data.get("rename"))
     name = force_name or _derive_url_filename(clean_url)
-    if yt_height and not force_name:
+    if yt_quality is not None and not force_name:
         name = f"video_{secrets.token_hex(5)}.mkv"
-    owner_id = _primary_owner_id()
     qid = (owner_id, f"web_{int(time.time() * 1000)}_{secrets.token_hex(3)}")
 
     entry = [
@@ -294,33 +467,30 @@ async def enqueue_direct_url(
         (
             bot_utils.get_v(),
             await asyncio.to_thread(bot_utils.get_f),
-            ("yt-dlp" if yt_height else "aria2", "None"),
+            ("yt-dlp" if yt_quality is not None else "aria2", "None"),
             force_name,
             (True, clean_url),
         ),
     ]
 
-    meta: dict[str, Any] = {
+    meta = {
         "source": "web",
         "priority": 1,
         "source_chat_id": owner_id,
     }
-    if yt_height:
-        meta["yt_height"] = yt_height
+    if yt_quality is not None:
+        from bot.utils.ytdlp_utils import dedup_url_key, normalize_media_url
+
+        meta["yt_height"] = yt_quality
+        meta["yt_url"] = normalize_media_url(clean_url)
+        meta["file_unique_id"] = dedup_url_key(clean_url)
     if resolved_preset:
         meta["preset"] = resolved_preset
-    if data.get("ladder"):
-        from bot.workers.auto.transcode_ladder import parse_ladder_heights
-        spec = data["ladder"]
-        if isinstance(spec, list):
-            spec = ",".join(map(str, spec))
-        if not isinstance(spec, str):
-            raise APIError("Invalid ladder")
-        meta["ladder"] = list(parse_ladder_heights(spec))
-    if data.get("target_size"):
-        from bot.utils.target_size import parse_target_size_spec
-        meta["target_size_bytes"], meta["target_size_label"] = parse_target_size_spec(str(data["target_size"]))
-    meta["explicit_fields"] = [key for key in ("preset", "target") if data.get(key if key == "preset" else "target_size")]
+    if ladder_heights:
+        meta["ladder"] = list(ladder_heights)
+    if target_bytes is not None:
+        meta["target_size_bytes"], meta["target_size_label"] = target_bytes, target_label
+    meta["explicit_fields"] = explicit_fields
 
     async with queue_lock:
         if force_name is None:
@@ -592,6 +762,56 @@ async def probe_url(data):
     from bot.utils.public_http import request
 
     url = await resolve_and_validate_public_http_url(data.get("url"), fail_closed_on_dns_error=True)
+    if type(data.get("yt", False)) is not bool:
+        raise APIError("Invalid extractor option", 400)
+    from bot.utils.ytdlp_utils import (
+        extract_collection,
+        looks_like_collection_url,
+        partition_duplicates,
+    )
+
+    if data.get("yt") or looks_like_collection_url(url):
+        max_items, start, end, order = _parse_optional_collection_args(data)
+        try:
+            extracted = await extract_collection(
+                url,
+                max_items=max_items,
+                start=start,
+                end=end,
+                order=order,
+            )
+        except (ValueError, RuntimeError) as exc:
+            raise APIError(str(exc), 400) from exc
+        seen_ids, hist_records = _history_dedup_inputs()
+        async with queue_lock:
+            fresh, skipped = partition_duplicates(
+                extracted["items"],
+                _bot.queue,
+                _bot.queue_meta,
+                seen_ids,
+                hist_records,
+            )
+        return {
+            "ok": True,
+            "collection": {
+                "kind": extracted["kind"],
+                "title": extracted["title"],
+                "uploader": extracted["uploader"],
+                "extractor": extracted["extractor"],
+                "total_discovered": extracted["total_discovered"],
+                "new_count": len(fresh),
+                "duplicate_count": len(skipped),
+                "truncated": extracted["truncated"],
+                "sample": [
+                    {
+                        "title": item["title"],
+                        "duration": item["duration"],
+                        "url": item["canonical_url"],
+                    }
+                    for item in fresh[:5]
+                ],
+            },
+        }
     limit = 8 << 20
     reserve = int(float(conf.DISK_MIN_FREE_GB or 0) * (1 << 30))
     if (await asyncio.to_thread(shutil.disk_usage, ".")).free < reserve + 2 * limit:

@@ -1248,6 +1248,14 @@ async def dup_force_enqueue_callback(client, query):
 
 
 @wrap_callback_handler
+async def yt_collection_callback(client, query):
+    """Handle `ytc_*` confirmation callbacks for yt-dlp playlist/profile previews."""
+    from bot.workers.handlers.queue import yt_collection_callback as _handler
+
+    await _handler(client, query)
+
+
+@wrap_callback_handler
 async def health_panel_callback(client, query):
     """Handle `hlth_*` live /health dashboard Refresh callback."""
     from bot.workers.handlers.stuff import health_callback
@@ -1355,6 +1363,8 @@ def _resolve_callback_handler(data: str):
         return qfilter_actions_callback
     if data.startswith("dupf_"):
         return dup_force_enqueue_callback
+    if data.startswith("ytc_"):
+        return yt_collection_callback
     if data.startswith("web_"):
         from bot.web.auth import approval
         return approval
@@ -1443,6 +1453,7 @@ def register_authoritative_callback_handlers(client):
     client.add_handler(CallbackQueryHandler(queue_view_callback, filters=regex(r"^qv_")), group=0)
     client.add_handler(CallbackQueryHandler(qfilter_actions_callback, filters=regex(r"^qf_")), group=0)
     client.add_handler(CallbackQueryHandler(dup_force_enqueue_callback, filters=regex(r"^dupf_")), group=0)
+    client.add_handler(CallbackQueryHandler(yt_collection_callback, filters=regex(r"^ytc_")), group=0)
     from bot.web.auth import approval
     client.add_handler(CallbackQueryHandler(approval, filters=regex(r"^web_")), group=0)
     client.add_handler(CallbackQueryHandler(health_panel_callback, filters=regex(r"^hlth_")), group=0)

@@ -399,7 +399,7 @@
  const GROUPS = [
   { id: "general", label: "General & Profiles", keys: ["quiet_mode", "content_classifier_mode", "classifier_visual_probe", "nsfw_visual_mode", "anomaly_alerts_enabled", "smart_frame_avoid_black"] },
   { id: "video", label: "Video & Encoding", keys: ["hd_video_cover", "hd_photo_mode", "chapter_skip_frames", "anilist_video_cover", "quality_guard_enabled", "min_ssim_threshold", "visual_restore", "smart_audio_mode", "smart_remux", "bloat_guard", "hw_sw_fallback", "auto_crop", "oom_codec_fallback", "smart_fps_cap", "smart_fps_max", "auto_rotation_fix", "preserve_color_tags", "stream_faststart_gop", "auto_deinterlace", "auto_edge_trim", "edge_trim_max_pct", "smart_low_bitrate_bypass", "low_bitrate_codecs", "low_bitrate_480p_kbps", "low_bitrate_720p_kbps", "low_bitrate_1080p_kbps", "low_bitrate_4k_kbps", "subtitle_hygiene", "audio_lang_filter", "subtitle_lang_filter", "sample_crf_tuner", "sample_crf_profile", "sample_crf_min_duration", "sample_crf_min_delta", "sample_crf_max_delta", "sampling_min_free_ram_mb", "auto_quality_check", "quality_ssim_threshold", "auto_quality_retry", "quality_retry_crf_step", "quality_min_crf", "quality_max_retries", "post_encode_sanity_gate", "sanity_duration_tol_pct"] },
-  { id: "queue", label: "Queue & Automation", keys: ["queue_dedup_enabled", "queue_dedup_scope", "queue_dedup_size_tol_pct", "queue_dedup_dur_tol_sec", "series_grouping_enabled", "quick_wins_first", "quick_wins_max_mb", "quick_wins_fairness_streak", "day_night_size_split", "day_night_heavy_mb", "quarantine_max_failures"] },
+  { id: "queue", label: "Queue & Automation", keys: ["queue_dedup_enabled", "queue_dedup_scope", "queue_dedup_size_tol_pct", "queue_dedup_dur_tol_sec", "series_grouping_enabled", "quick_wins_first", "quick_wins_max_mb", "quick_wins_fairness_streak", "day_night_size_split", "day_night_heavy_mb", "quarantine_max_failures", "ytdlp_default_quality", "ytdlp_concurrent_fragments", "ytdlp_max_playlist_items"] },
   { id: "previews", label: "Media Previews", keys: ["screenshot_source", "auto_sheet", "contact_sheet_source", "auto_sample"] },
   { id: "privacy", label: "Dashboard Privacy", keys: ["dashboard_hide_filenames", "dashboard_hide_nsfw_badges"] },
   { id: "notify", label: "Notifications & Diff", keys: ["auto_visual_diff", "visual_diff_delivery", "visual_diff_log_channel", "visual_diff_spoiler", "visual_diff_frames", "visual_diff_hd"] },
@@ -2719,7 +2719,8 @@
    card.append(moving);
   }
   const foot = el("div", "stage-foot num");
-  foot.append(el("span", "", stage.speed ? `Speed ${stage.speed}` : stale ? "No recent progress" : waiting ? "Waiting for progress" : "Active"),
+  const fragText = Number.isFinite(stage.fragment_index) && Number.isFinite(stage.fragment_count) && stage.fragment_count > 0 ? ` · Frag ${stage.fragment_index}/${stage.fragment_count}` : "";
+  foot.append(el("span", "", (stage.speed ? `Speed ${stage.speed}` : stale ? "No recent progress" : waiting ? "Waiting for progress" : "Active") + fragText),
    el("span", "", stage.eta != null ? `${stage.progress_estimated ? "Est. ETA" : "ETA"} ${fmtDur(stage.eta)}` : "ETA —"));
   card.append(foot);
   return card;
@@ -2827,7 +2828,7 @@
   }
   const activeEl = document.activeElement;
   const activeRole = activeEl?.dataset?.role;
-  const wasFocused = ["q-url", "q-rename", "q-ladder", "q-target", "q-preset", "q-extractor"].includes(activeRole);
+  const wasFocused = ["q-url", "q-rename", "q-ladder", "q-target", "q-preset", "q-extractor", "q-limit"].includes(activeRole);
   const selection = wasFocused && typeof activeEl.selectionStart === "number"
    ? [activeEl.selectionStart, activeEl.selectionEnd ?? activeEl.selectionStart, activeEl.selectionDirection || "none"]
    : null;
@@ -2840,7 +2841,7 @@
    nodes.push(addForm.node);
   } else if (S.qAddOpen) {
    const fc = el("section", "card spacer-bot");
-   fc.append(el("div", "card-label", "Enqueue Direct HTTP/HTTPS Media URL"));
+   fc.append(el("div", "card-label", "Enqueue Media, Playlist, or Profile URL"));
    const uIn = el("input"); uIn.type = "url"; uIn.dataset.role = "q-url"; uIn.placeholder = "https://cdn.example.com/media/episode01.mkv"; uIn.value = S.qDraft.url;
    const rIn = el("input"); rIn.type = DASHBOARD_PRIVACY.dashboard_hide_filenames ? "password" : "text"; rIn.dataset.role = "q-rename"; rIn.placeholder = "Optional custom filename (e.g. Episode_01.mkv)"; rIn.value = S.qDraft.rename;
    const pSel = el("select"); pSel.dataset.role = "q-preset"; pSel.setAttribute("aria-label", "Preset override");
@@ -2849,22 +2850,26 @@
    pSel.value = presetState.value;
    rIn.addEventListener("input", () => { S.qDraft.rename = rIn.value; });
    pSel.addEventListener("change", () => { S.qDraft.preset = pSel.value; });
-   const f1 = el("div", "field"); f1.append(el("label", "", "Direct Media URL (http/https)"), uIn);
+   const f1 = el("div", "field"); f1.append(el("label", "", "Media / Playlist / Profile URL (http/https)"), uIn);
    const gr = el("div", "form-grid");
    const f2 = el("div", "field"); f2.append(el("label", "", "Preset (optional)"), pSel);
    const f3 = el("div", "field"); f3.append(el("label", "", "Rename (optional)"), rIn);
-   const ladder = el("input"), target = el("input"), extractor = el("select"), probe = el("div", "probe-result");
-   ladder.dataset.role = "q-ladder"; target.dataset.role = "q-target"; extractor.dataset.role = "q-extractor";
+   const ladder = el("input"), target = el("input"), extractor = el("select"), limitIn = el("input"), probe = el("div", "probe-result");
+   ladder.dataset.role = "q-ladder"; target.dataset.role = "q-target"; extractor.dataset.role = "q-extractor"; limitIn.dataset.role = "q-limit";
    ladder.placeholder = "720p,480p"; target.placeholder = "150MB";
+   limitIn.type = "number"; limitIn.min = "1"; limitIn.max = "500"; limitIn.placeholder = "50 (playlists/profiles)";
+   limitIn.value = S.qDraft.limit || "";
+   limitIn.addEventListener("input", () => { S.qDraft.limit = limitIn.value; });
    extractor.add(new Option("Direct URL", ""));
-   for (const height of [1080, 720, 480, 360]) extractor.add(new Option("yt-dlp · up to " + height + "p", String(height)));
+   extractor.add(new Option("yt-dlp · Best (uncapped)", "best"));
+   for (const height of [2160, 1440, 1080, 720, 480, 360]) extractor.add(new Option("yt-dlp · up to " + height + "p", String(height)));
    extractor.value = S.qDraft.quality || "";
    extractor.onchange = () => { S.qDraft.quality = extractor.value; };
    for (const [input, key] of [[ladder, "ladder"], [target, "target_size"]]) {
     input.value = S.qDraft[key] || "";
     input.oninput = () => { S.qDraft[key] = input.value; };
    }
-   gr.append(f2, f3, field("Resolution ladder", ladder), field("Target size", target), field("Download method", extractor));
+   gr.append(f2, f3, field("Resolution ladder", ladder), field("Target size", target), field("Download method", extractor), field("Item limit (yt-dlp)", limitIn));
    const fa = el("div", "toolbar");
    // Queue can refresh when returning to the tab, even with Add Job open.
    // Keep the metadata request/result on its draft rather than on a detached form.
@@ -2872,11 +2877,24 @@
     if (!panel || !button) return;
     const state = S.qDraft.probe;
     const r = state?.inspection;
-    const pending = Boolean(state && !r);
+    const c = state?.collection;
+    const pending = Boolean(state && !r && !c);
     button.disabled = Boolean(S.qAddBusy || pending);
     button.textContent = pending ? "Probing…" : "Probe First";
     panel.replaceChildren();
     if (pending) panel.append(el("div", "kpi-meta", "Inspecting media…"));
+    if (c) {
+     const kindLbl = c.kind === "profile" ? "Profile / Channel" : c.kind === "playlist" ? "Playlist" : "Single video";
+     const truncNote = c.truncated ? " (limit reached)" : "";
+     panel.append(
+      el("strong", "", [kindLbl, c.title || c.extractor || "Collection"].filter(Boolean).join(" · ")),
+      el("div", "", `Discovered ${c.total_discovered}${truncNote} · ${c.new_count} new · ${c.duplicate_count} duplicate(s) skipped`),
+     );
+     if (Array.isArray(c.sample) && c.sample.length) {
+      panel.append(el("div", "kpi-meta", "Next up · " + c.sample.slice(0, 3).map(s => s.title).join(" · ")));
+     }
+     return;
+    }
     if (!r) return;
     const v = r.video, rec = r.recommendation;
     panel.append(el("strong", "", [v.resolution, v.codec, v.hdr_label, fmtDur(r.duration)].join(" · ")),
@@ -2894,10 +2912,10 @@
    probeBtn.type = "button";
    probeBtn.addEventListener("click", async () => {
     const draft = S.qDraft, url = draft.url.trim();
-    if (S.qAddBusy || (draft.probe && !draft.probe.inspection)) return;
+    if (S.qAddBusy || (draft.probe && !draft.probe.inspection && !draft.probe.collection)) return;
     if (!url) { toast("Enter an HTTP/HTTPS URL first.", "err"); return; }
     const controller = new AbortController();
-    const state = { url, inspection: null, controller };
+    const state = { url, inspection: null, collection: null, controller };
     draft.probe = state;
     updateMountedProbe();
     // The read-only media probe may need up to 30s for bounded ranges and
@@ -2908,12 +2926,27 @@
      onAbort = () => reject(Object.assign(new Error("Media probe interrupted"), { name: "AbortError" }));
      controller.signal.addEventListener("abort", onAbort, { once: true });
     });
+    const probePayload = { url };
+    if (extractor.value) {
+     probePayload.yt = true;
+     const lim = limitIn.value.trim();
+     if (lim) probePayload.limit = Number(lim);
+    }
     const deadline = setTimeout(() => { timedOut = true; controller.abort(); }, 60000);
     try {
-     const { inspection } = await Promise.race([req("/api/queue/probe_url", { url }, controller.signal), stopped]);
+     const res = await Promise.race([req("/api/queue/probe_url", probePayload, controller.signal), stopped]);
      if (draft !== S.qDraft || draft.probe !== state) return;
-     if (!inspection) throw new Error("No media inspection returned.");
-     state.inspection = inspection;
+     if (res.collection) {
+      state.collection = res.collection;
+      if (!extractor.value) {
+       extractor.value = "best";
+       S.qDraft.quality = "best";
+      }
+     } else if (res.inspection) {
+      state.inspection = res.inspection;
+     } else {
+      throw new Error("No media inspection returned.");
+     }
     } catch (e) {
      if (draft !== S.qDraft || draft.probe !== state) return;
      draft.probe = null;
@@ -2940,7 +2973,11 @@
      const payload = { url };
      if (ladder.value.trim()) payload.ladder = ladder.value.trim();
      if (target.value.trim()) payload.target_size = target.value.trim();
-     if (extractor.value) { payload.yt = true; payload.quality = Number(extractor.value); }
+     if (extractor.value) {
+      payload.yt = true;
+      payload.quality = extractor.value === "best" ? "best" : Number(extractor.value);
+      if (limitIn.value.trim()) payload.limit = Number(limitIn.value.trim());
+     }
      if (pSel.value) {
       const selection = queuePresetOptions((latestQueueData || d).presets || [], pSel.value);
       if (selection.unavailable) { toast("Selected preset is unavailable. Choose another preset or Default.", "err"); return; }
@@ -2954,7 +2991,11 @@
       S.qAddOpen = false;
       S.qDraft.probe?.controller?.abort();
       S.qDraft = { url: "", preset: "", rename: "" };
-      toast(`Queued ${res.name || "direct URL"}`, "ok");
+      if (res.collection) {
+       toast(`Queued ${res.enqueued ?? 0} video(s) (${res.duplicates_skipped ?? 0} duplicate(s) skipped)`, "ok");
+      } else {
+       toast(`Queued ${res.name || "direct URL"}`, "ok");
+      }
       await refresh();
      } finally {
       S.qAddBusy = false;
@@ -2975,7 +3016,7 @@
     return true;
    }), "btn sm");
    fa.append(probeBtn, submitBtn, previewList, cancelBtn);
-   for (const control of [uIn, rIn, pSel, ladder, target, extractor, submitBtn, previewList, cancelBtn]) {
+   for (const control of [uIn, rIn, pSel, ladder, target, extractor, limitIn, submitBtn, previewList, cancelBtn]) {
     control.disabled = Boolean(S.qAddBusy);
    }
    paintProbe(probe, probeBtn);

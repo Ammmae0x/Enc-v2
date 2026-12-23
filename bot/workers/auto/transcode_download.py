@@ -562,8 +562,15 @@ async def acquire(ctx: tc.TranscodeJob):
                 ctx.sender_id_num, ctx.op, ctx._id, uri=tc.einfo.uri, dl_info=True, qbit=tc.einfo.qbit
             )
             if ctx.m[0] == "yt-dlp":
-                ctx.download.yt_height = (tc._bot.queue_meta.get(ctx.queue_id) or {}).get("yt_height") or 1080
+                _yt_meta = tc._bot.queue_meta.get(ctx.queue_id) or {}
+                ctx.download.yt_height = (
+                    _yt_meta.get("yt_height")
+                    or getattr(tc._bot, "ytdlp_default_quality", "best")
+                    or "best"
+                )
                 ctx.download.uri = tc.einfo.uri
+                if isinstance(_yt_meta, dict) and _yt_meta.get("yt_title"):
+                    ctx.download.dashboard_progress.display_name = str(_yt_meta["yt_title"])
             ctx.download._sender = ctx.sender
             downloaded = await ctx.download.start(
                 ctx.name, None, ctx.message, ctx.msg_p, select=tc.einfo.select

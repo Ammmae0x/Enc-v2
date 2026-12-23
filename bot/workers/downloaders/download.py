@@ -586,7 +586,23 @@ class Downloader:
             if self.yt_height is not None:
                 from bot.utils.ytdlp_utils import download
                 target = await asyncio.to_thread(safe_join_under, self.dl_folder or "downloads", dl)
-                self.path = await download(self.uri, target, self.yt_height, cancelled=lambda: self.is_cancelled)
+                display_name = (
+                    getattr(self.dashboard_progress, "display_name", None)
+                    or self.file_name
+                    or os.path.basename(target)
+                )
+                self.dashboard_progress.display_name = display_name
+
+                async def _on_yt_progress(ev):
+                    await self.progress_for_ytdlp(ev, ttt, e, display_name=display_name)
+
+                self.path = await download(
+                    self.uri,
+                    target,
+                    self.yt_height,
+                    cancelled=lambda: self.is_cancelled,
+                    on_progress=_on_yt_progress,
+                )
                 self.un_register()
                 return self.path
             await asyncio.sleep(3)
@@ -854,6 +870,87 @@ class Downloader:
                     pass
             finally:
                 self._progress_editing = False
+
+    async def progress_for_ytdlp(self, event, start, message, *, display_name=None):
+        slot = self.dashboard_progress
+        if slot.closed or self.is_cancelled:
+            return
+        downloaded = int(event.get("downloaded_bytes") or 0)
+        total = int(event.get("total_bytes") or 0)
+        speed = event.get("speed")
+        eta_sec = event.get("eta")
+        frag_idx = event.get("fragment_index")
+        frag_cnt = event.get("fragment_count")
+        status = str(event.get("status") or "downloading")
+        shown_name = display_name or self.file_name
+        transfer(
+            "download",
+            self.file_name or shown_name,
+            downloaded,
+            total,
+            start=start,
+            speed=speed,
+            slot=slot,
+            display_name=shown_name,
+            fragment_index=frag_idx,
+            fragment_count=frag_cnt,
+        )
+        if not message or tg_gate.is_flooded():
+            return
+        now = time.time()
+        interval = float(getattr(conf, "PROGRESS_UPDATE_INTERVAL", 30.0))
+        is_final = status == "finished" or (total > 0 and downloaded >= total)
+        if (now - self._last_progress_edit < interval and not is_final) or self._progress_editing:
+            return
+        self._progress_editing = True
+        self._last_progress_edit = now
+        try:
+            diff = max(0.0, now - start)
+            pct = (downloaded * 100.0 / total) if total > 0 else None
+            if speed is None and diff > 0:
+                speed = downloaded / diff
+            if eta_sec is None and speed and total > downloaded:
+                eta_sec = int((total - downloaded) / speed)
+            base_eta, eta_clock = format_eta_value(eta_sec)
+            src_line = f"via yt-dlp · Frag {int(frag_idx)}/{int(frag_cnt)}" if (frag_idx is not None and frag_cnt) else "via yt-dlp"
+            card_text = render_transfer_card(
+                title="⬇️ Downloading",
+                filename=os.path.basename(shown_name) if shown_name else None,
+                source_line=src_line,
+                pct=pct,
+                current_str=hbs(downloaded),
+                total_str=hbs(total) if total > 0 else "Unknown",
+                speed_str=hbs(speed) if speed else "—",
+                eta_base=base_eta,
+                eta_clock=eta_clock,
+                elapsed_str=time_formatter(diff) or "0 s",
+            )
+            _, _, _, cancel_button = self.gen_buttons()
+            res = await edit_progress_message(
+                message,
+                card_text,
+                reply_markup=InlineKeyboardMarkup([[cancel_button]]),
+                max_wait=0.0 if not is_final else 3.0,
+                priority=tg_gate.PRIORITY_P3_PROGRESS if not is_final else tg_gate.PRIORITY_P1_IMPORTANT,
+                parse_mode="html",
+                disable_preview=True,
+            )
+            if res:
+                self.message = res
+        except (pyro_errors.FloodWait, getattr(pyro_errors, "FloodPremiumWait", pyro_errors.FloodWait), errors.FloodWaitError) as exc:
+            wait_s = getattr(exc, "value", None)
+            if wait_s is None:
+                wait_s = getattr(exc, "seconds", 0)
+            await tg_gate.record_flood_wait(
+                float(wait_s),
+                method="edit",
+                chat_id=extract_chat_id(message),
+                msg_id=extract_message_id(message),
+            )
+        except Exception:
+            pass
+        finally:
+            self._progress_editing = False
 
     async def progress_for_aria2(self, download, start, message, silent=False):
         try:

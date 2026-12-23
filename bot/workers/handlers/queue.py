@@ -111,6 +111,7 @@ from .queue_enqueue import (
     pencode,
     remove_active_queue_uid,
     sync_active_queue_uids,
+    yt_collection_callback,
 )
 from .queue_views import (
     _queue_views_command,
@@ -127,6 +128,9 @@ _active_queue_uids: dict[str, Any] = {}
 _DUP_FORCE_TOKENS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
 _DUP_FORCE_CAP = 256
 _DUP_FORCE_TTL = 1800.0
+_YT_COLLECTION_TOKENS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_YT_COLLECTION_CAP = 128
+_YT_COLLECTION_TTL = 1800.0
 
 _PRIORITY_MAP = {
     "high": 2,
@@ -994,4 +998,5 @@ __all__ = [
     "valid_range",
     "video_mimetype",
     "weakref",
+    "yt_collection_callback",
 ]

@@ -63,6 +63,7 @@ def load_manifest(path, mode):
         raise BenchmarkInputError("Manifest must contain 1–1000 labelled entries")
     max_samples = 8 if mode == "balanced" else 16
     items = []
+    labels_by_source = {}
     for index, entry in enumerate(data, 1):
         if not isinstance(entry, dict) or set(entry) not in ({"path", "label"}, {"path", "label", "timestamps"}):
             raise BenchmarkInputError(f"Invalid entry {index}")
@@ -82,6 +83,9 @@ def load_manifest(path, mode):
         full = (path.parent / source).resolve()
         if not full.is_file():
             raise BenchmarkInputError(f"Local media missing in entry {index}")
+        if full in labels_by_source and labels_by_source[full] != label:
+            raise BenchmarkInputError(f"Conflicting label for source in entry {index}")
+        labels_by_source[full] = label
         items.append((full, label, stamps))
     return items
 
@@ -162,7 +166,7 @@ def run_worker(source, stamps, mode, cap, env):
             proc.communicate()
 
 
-def summary(rows):
+def summary(rows, *, independent_entries=True):
     counts = {"tp": 0, "tn": 0, "fp": 0, "fn": 0, "unavailable_positive": 0, "unavailable_negative": 0}
     for row in rows:
         positive = row["label"] == "nsfw"
@@ -173,12 +177,30 @@ def summary(rows):
         counts[key] += 1
     def ratio(n, d):
         return round(n / d, 6) if d else None
+    def interval(n, d):
+        # Wilson 95% interval for independent Bernoulli observations.
+        # Repeated source paths are not independent; suppress their intervals.
+        if not independent_entries or not d:
+            return None
+        z = 1.959963984540054
+        p = n / d
+        scale = 1 + z*z/d
+        center = (p + z*z/(2*d)) / scale
+        spread = z * math.sqrt(p*(1-p)/d + z*z/(4*d*d)) / scale
+        return [round(max(0, center-spread), 6), round(min(1, center+spread), 6)]
     tp, tn, fp, fn = (counts[k] for k in ("tp", "tn", "fp", "fn"))
+    positives = tp+fn+counts["unavailable_positive"]
+    negatives = tn+fp+counts["unavailable_negative"]
     return {**counts, "coverage": ratio(tp+tn+fp+fn, len(rows)),
+            "precision_scored": ratio(tp, tp+fp), "f1_scored": ratio(2*tp, 2*tp+fp+fn),
+            "accuracy_scored": ratio(tp+tn, tp+tn+fp+fn),
+            "accuracy_all_labelled": ratio(tp+tn, len(rows)),
             "positive_recall_scored_only": ratio(tp, tp+fn),
-            "positive_recall_all_labelled": ratio(tp, tp+fn+counts["unavailable_positive"]),
+            "positive_recall_all_labelled": ratio(tp, positives),
+            "positive_recall_all_labelled_ci95": interval(tp, positives),
             "negative_specificity_scored_only": ratio(tn, tn+fp),
-            "negative_specificity_all_labelled": ratio(tn, tn+fp+counts["unavailable_negative"])}
+            "negative_specificity_all_labelled": ratio(tn, negatives),
+            "negative_specificity_all_labelled_ci95": interval(tn, negatives)}
 
 
 def main(argv=None):
@@ -218,9 +240,12 @@ def main(argv=None):
         except OSError:
             result = {"status": "unavailable"}
         rows.append({"entry": index, "label": label, "plan": plan_kind, **result})
+    unique_sources = len({source for source, _, _ in items})
+    repeated_sources = unique_sources != len(items)
     print(json.dumps({"mode": args.mode, "cap_mib": args.cap, "model_sha256": digest,
                       "scope": "offline shared video planner or explicit frame plan; no metadata classifier or live queue",
-                      "summary": summary(rows), "results": rows}, indent=2))
+                      "entries": len(items), "unique_sources": unique_sources, "repeated_sources": repeated_sources,
+                      "summary": summary(rows, independent_entries=not repeated_sources), "results": rows}, indent=2))
 
 
 if __name__ == "__main__":

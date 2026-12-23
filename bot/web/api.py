@@ -664,6 +664,31 @@ def _restore_queue_and_batches_locked(prev_queue, prev_meta, prev_bqueue):
     _bot.batch_queue.update(prev_bqueue)
 
 
+async def _finalize_removed_queue_jobs(keys, previous_meta):
+    """Finish committed queue bookkeeping before any cancellable file cleanup."""
+    from bot.utils.queue_query import record_completed_qid
+    from bot.utils.web_subs import discard
+
+    for key in keys:
+        record_completed_qid(key)
+    queue._cleanup_cleared_job_state(keys)
+    queue.sync_active_queue_uids()
+
+    # Most queue entries have no owned subtitle. Avoid a separate executor
+    # round-trip per job while holding the queue and batch locks.
+    subtitle_meta = []
+    for key in keys:
+        meta = previous_meta.get(key)
+        if isinstance(meta, dict) and meta.get("web_subtitle"):
+            subtitle_meta.append(meta)
+    if subtitle_meta:
+        def discard_subtitles():
+            for meta in subtitle_meta:
+                discard(meta)
+
+        await asyncio.to_thread(discard_subtitles)
+
+
 async def queue_action(action, data):
     from bot.startup.before import entime
 
@@ -723,14 +748,7 @@ async def queue_action(action, data):
                 )
                 raise web.HTTPServiceUnavailable()
 
-            from bot.utils.queue_query import record_completed_qid
-            from bot.utils.web_subs import discard
-            for removed in idle_keys:
-                record_completed_qid(removed)
-            for removed in idle_keys:
-                await asyncio.to_thread(discard, prev_meta.get(removed))
-            queue._cleanup_cleared_job_state(idle_keys)
-            queue.sync_active_queue_uids()
+            await _finalize_removed_queue_jobs(idle_keys, prev_meta)
         return {"ok": True, "removed": len(idle_keys)}
 
     if action == "move":
@@ -849,12 +867,7 @@ async def queue_action(action, data):
                     prev_queue, prev_meta, prev_bqueue
                 )
                 raise web.HTTPServiceUnavailable()
-            from bot.utils.queue_query import record_completed_qid
-            from bot.utils.web_subs import discard
-            record_completed_qid(key)
-            await asyncio.to_thread(discard, prev_meta.get(key))
-            queue._cleanup_cleared_job_state([key])
-            queue.sync_active_queue_uids()
+            await _finalize_removed_queue_jobs([key], prev_meta)
         else:
             try:
                 queue_saved = bool(await save2db())

@@ -25,6 +25,7 @@ const env=vm.createContext({
  req:path=>{requests.push(path);if(path==="/api/overview"&&deferOverview)return new Promise(resolve=>{pending=resolve;});if(path==="/api/ops"){if(deferOps)return new Promise(resolve=>{pendingOps=resolve;});return Promise.resolve({logs:[{seq:3},{seq:4}],uptime_seconds:777});}return Promise.resolve({status:"rest"});},
  toast:()=>{},
 });
+env.reqSnapshot = (path, signal) => env.req(path, undefined, signal);
 vm.runInContext(app.slice(app.indexOf(" function closeSSE()"),app.indexOf(' window.matchMedia?.("(max-width: 680px)").addEventListener')),env);
 (async()=>{
  env.connectSSE();stream.fire("open");

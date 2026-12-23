@@ -330,6 +330,31 @@
   if (!res.ok) throw Object.assign(new Error((data && data.error) || (res.status === 409 ? "State changed. Refreshed — retry." : `Request failed (${res.status})`)), { status: res.status });
   return data;
  }
+ async function reqSnapshot(path, signal) {
+  // Background dashboard reads must not lose their polling cadence to a
+  // stalled mobile/network request. Keep mutation and other action requests unchanged.
+  const aborted = () => Object.assign(new Error("Snapshot interrupted"), { name: "AbortError" });
+  if (signal?.aborted) throw aborted();
+  const local = new AbortController();
+  let timedOut = false, onAbort;
+  const stopped = new Promise((_, reject) => {
+   onAbort = () => reject(aborted());
+   local.signal.addEventListener("abort", onAbort, { once: true });
+  });
+  const relayAbort = () => local.abort();
+  signal?.addEventListener("abort", relayAbort, { once: true });
+  const deadline = setTimeout(() => { timedOut = true; local.abort(); }, 20000);
+  try {
+   return await Promise.race([req(path, undefined, local.signal), stopped]);
+  } catch (error) {
+   if (timedOut) throw new Error("Dashboard update timed out");
+   throw error;
+  } finally {
+   clearTimeout(deadline);
+   local.signal.removeEventListener("abort", onAbort);
+   signal?.removeEventListener("abort", relayAbort);
+  }
+ }
  async function mutate(path, body = {}, msg = null) {
   const res = await req(path, body);
   if (msg) toast(msg, "ok");
@@ -3238,7 +3263,7 @@
     if (S.es !== es) return;
     closeSSE();
     S.sseErrs += 1;
-    if (S.sseErrs >= 2) req("/api/overview").catch(() => {});
+    if (S.sseErrs >= 2) reqSnapshot("/api/overview").catch(() => {});
     schedulePoll(true);
     if (!document.hidden && S.pollMs) {
      S.sseBackoffMs = Math.min(Math.max(S.sseBackoffMs * 2, 5000), 60000);
@@ -3264,7 +3289,7 @@
   const id = S.seq, logVersion = S.sseLogsVersion;
   const current = () => S.view === "ops" && S.seq === id && !ctrl.signal.aborted && !document.hidden && S.pollMs;
   try {
-   const data = await req("/api/ops", undefined, ctrl.signal);
+   const data = await reqSnapshot("/api/ops", ctrl.signal);
    if (!current() || S.sseLogsVersion !== logVersion || hasFreshStreamOverview()) return;
    if (Array.isArray(data?.logs)) {
     S.liveLogs = data.logs.slice(-250);
@@ -3314,7 +3339,7 @@
    $("view-root").querySelector(".secondary-panel") === slot;
   if (!slot || !current()) return;
   try {
-   const data = await req(path, undefined, ctrl.signal);
+   const data = await reqSnapshot(path, ctrl.signal);
    if (!current()) return;
    const stillAtInitialScroll = deferredScroll && Math.abs(window.scrollY - deferredScroll.actual) <= 0.5;
    slot.replaceChildren(history ? analyticsCard(data) : webhookCard(data));
@@ -3373,9 +3398,9 @@
    // Queue and other views still refresh their own data. Skip the redundant
    // chrome-only overview request when a recent streaming snapshot exists.
    const freshStream = hasFreshStreamOverview();
-   const primaryRequest = req(endpoint(), undefined, ctrl.signal);
+   const primaryRequest = reqSnapshot(endpoint(), ctrl.signal);
    const chromeRequest = primaryOverview || freshStream ? Promise.resolve() :
-    req("/api/overview", undefined, ctrl.signal).then(ov => {
+    reqSnapshot("/api/overview", ctrl.signal).then(ov => {
      if (ov && S.seq === id && !ctrl.signal.aborted && S.sseOverviewVersion === streamVersion) updateChrome(ov);
     }).catch(() => {});
    const data = await primaryRequest;

@@ -26,6 +26,7 @@ const env=vm.createContext({
   return d.promise;
  },
 });
+env.reqSnapshot = (path, signal) => env.req(path, undefined, signal);
 vm.runInContext(app.slice(app.indexOf(" function closeSSE()"),app.indexOf(' window.matchMedia?.("(max-width: 680px)").addEventListener')),env);
 const flush=async()=>{for(let i=0;i<6;i++)await Promise.resolve();};
 const get=(path)=>requests.filter(r=>r.path===path).at(-1);

@@ -121,7 +121,10 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | No
                         raw_img.draft("RGB", (max_edge, max_edge))
                 except Exception:
                     pass
-                work_img = ImageOps.exif_transpose(raw_img) if ImageOps else raw_img
+                # Orient only when metadata requires it. This opened image
+                # belongs to the badge operation and may be edited in memory.
+                needs_transpose = ImageOps and raw_img.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8)
+                work_img = ImageOps.exif_transpose(raw_img) if needs_transpose else raw_img
                 pill_base = None
                 overlay = None
                 composited = None
@@ -137,7 +140,7 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | No
                         if work_img is not raw_img:
                             work_img.close()
                         work_img = resized
-                    final_img = work_img.convert("RGB") if work_img.mode != "RGB" else work_img.copy()
+                    final_img = work_img.convert("RGB") if work_img.mode != "RGB" else work_img
                     w, h = final_img.size
 
                     font_size = max(16, min(40, int(h * 0.04)))
@@ -182,7 +185,8 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | No
                         draw.rounded_rectangle([0, 0, pw, ph], radius=int(font_size * 0.3), fill=(0, 0, 0, 185))
                         draw.text((pad_x, pad_y), badge_text, font=font, fill=(255, 255, 255, 245))
                         composited = Image.alpha_composite(pill_base, overlay)
-                        final_img.paste(composited.convert("RGB"), (x1, y1))
+                        with composited.convert("RGB") as pill_rgb:
+                            final_img.paste(pill_rgb, (x1, y1))
 
                     if photo_mode == "off":
                         final_img.save(tmp_overlay_path, "JPEG", quality=85, optimize=True)
@@ -191,7 +195,8 @@ def overlay_timestamp_badge(image_path: str, timestamp_str: str, title: str | No
                             tmp_overlay_path, "JPEG", quality=95, subsampling=0, optimize=True
                         )
                 finally:
-                    for _im in (composited, final_img, overlay, pill_base):
+                    distinct_final = final_img if final_img is not work_img else None
+                    for _im in (composited, distinct_final, overlay, pill_base):
                         if _im is not None:
                             try:
                                 _im.close()

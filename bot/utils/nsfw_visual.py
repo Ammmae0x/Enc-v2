@@ -12,6 +12,7 @@ import time
 
 from bot.utils.telemetry import read_container_memory
 from bot.utils.media_sampling import _SLOT as _MEDIA_SLOT
+from bot.utils import visual_scan_policy
 
 LOG = logging.getLogger(__name__)
 _MIB = 1024**2
@@ -58,29 +59,15 @@ def _plan(profile, mode):
     if not math.isfinite(duration) or duration <= 0:
         return [], 0
     width, height = int(profile.get("width") or 0), int(profile.get("height") or 0)
-    pixels = width * height
-    if min(width, height) <= 0 or pixels > 4096 * 2160:
-        return [], 0
-    # Larger decoder surfaces require a distinct cap and more cgroup headroom.
-    cap = 384 if pixels <= 1920 * 1080 else 768
-    count = 16 if mode == "thorough" else 8
-    count = min(count, max(1, math.ceil(duration * 4)))
-    return [start + duration * (i + 0.5) / count for i in range(count)], cap
+    return visual_scan_policy.sample_plan(start, duration, width, height, mode)
 
 
 def _valid_scores(scores):
-    return (isinstance(scores, list) and 0 < len(scores) <= 16
-            and all(type(v) in (int, float) and 0 <= v <= 1 for v in scores))
+    return visual_scan_policy.valid_scores(scores)
 
 
 def _positive_score(scores):
-    if not _valid_scores(scores):
-        return None
-    highest = float(max(scores))
-    # Conservative single-frame signal or corroboration across sampled frames.
-    if highest >= 0.85 or sum(v >= 0.65 for v in scores) >= 2:
-        return highest
-    return None
+    return visual_scan_policy.positive_score(scores)
 
 
 def _headroom(required):
@@ -630,17 +617,18 @@ async def visual_score(src, profile, mode, *, outcome=None):
                 record("unavailable", "invalid")
                 return None
             score = _positive_score(scores)
+            status = visual_scan_policy.verdict(scores, planned)
             LOG.info("Visual NSFW scan: %d sampled frame(s), max=%.3f, >=0.65=%d, %s",
                      len(scores), max(scores), sum(v >= 0.65 for v in scores),
                      "flagged" if score is not None else "no affirmative result")
-            if score is None and len(scores) < planned:
+            if status == "unavailable":
                 # A decode, inference or deadline interruption can still yield
                 # valid positive evidence, but not a completed negative scan.
                 LOG.info("Visual NSFW scan incomplete: scored=%d/%d; no affirmative result",
                          len(scores), planned)
                 record("unavailable", "incomplete", samples=len(scores), planned=planned)
                 return None
-            record("flagged" if score is not None else "no_flag", samples=len(scores), planned=planned)
+            record(status, samples=len(scores), planned=planned)
             return score
         finally:
             _MEDIA_SLOT.release()

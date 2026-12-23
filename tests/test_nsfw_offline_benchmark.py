@@ -94,3 +94,12 @@ def test_benchmark_reaps_process_group_on_nonzero_worker(monkeypatch, tmp_path):
     result = bench.run_worker(tmp_path / "local.mp4", [0], "balanced", 384, {})
     assert result["status"] == "unavailable"
     stop.assert_called_once_with(12345, bench.signal.SIGKILL)
+
+
+def test_benchmark_and_runtime_share_policy_source_and_boundary_rules():
+    assert Path(bench.SCAN_POLICY.__file__).resolve() == Path(nsfw_visual.visual_scan_policy.__file__).resolve()
+    for scores in ([.849999], [.85], [.65, .649999], [.65, .65], [.4] * 8):
+        for planned in (1, 2, 8, 16):
+            assert bench.verdict(scores, planned) == nsfw_visual.visual_scan_policy.verdict(scores, planned)
+    assert bench.SCAN_POLICY.sample_plan(0, 60, 1920, 1080, "balanced") == nsfw_visual._plan(
+        {"duration": 60, "width": 1920, "height": 1080}, "balanced")

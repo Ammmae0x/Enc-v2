@@ -49,7 +49,7 @@ const env = vm.createContext({
  $,el,makeTable,S:state,document,window:{get scrollY(){return scrollY;},scrollX:0,scrollTo({top}){scrollY=top;}},fmtBytes:v=>`bytes:${v ?? "—"}`,fmtNum:v=>`num:${v ?? "—"}`,
  fmtDur:v=>`dur:${v ?? "—"}`,fmtTime:v=>`time:${v ?? "—"}`,
  kpiCard:(label,value,meta)=>Object.assign(el("div","test-kpi",label),{value,meta}),svgDailyChart:()=>el("svg"),analyticsCard:()=>el("div"),
- secondaryPanelPlaceholder:()=>el("div"),Option: function(label,value){return Object.assign(el("option","",label),{value});},
+ secondaryPanelPlaceholder:()=>el("div","secondary-panel"),Option: function(label,value){return Object.assign(el("option","",label),{value});},
  btn:(label,fn,cls)=>Object.assign(el("button",cls,label),{click:fn}),
  pruneHistoryThumbTiles:items=>{const seen=new Map();return items.map(row=>{if(!row.history_id)return null;const n=seen.get(row.history_id)||0;seen.set(row.history_id,n+1);return `${row.history_id}:${n}`;});}, historyThumb:(row,_actions,key)=>Object.assign(el("button","history-thumb-button",row.history_id),{key,click:()=>{watched=row;}}),
  watch:row=>{watched=row;},downloadLink:id=>Object.assign(el("a","btn xs","Download"),{href:`/api/media/stream/${id}?download=1`}),
@@ -240,3 +240,14 @@ assert.ok(!privacyNodes.some(n=>/private-history|🔞 NSFW/.test(n.text||"")));
 assert.ok(privacyNodes.some(n=>n.text==="Watch"));
 env.setDashboardPrivacy("dashboard_hide_filenames",false);
 env.setDashboardPrivacy("dashboard_hide_nsfw_badges",false);
+
+// A primary History poll must leave the loaded auxiliary analytics panel in
+// place while its independent secondary request is still in flight.
+env.renderHistory({page:1,total:1,items:[legacy],secondaryPending:true});
+const analyticsSlot=$("view-root").querySelector(".secondary-panel");
+assert.ok(analyticsSlot);
+const loadedContent=el("div","analytics-loaded");
+analyticsSlot.append(loadedContent);
+env.renderHistory({page:1,total:1,items:[legacy],secondaryPending:true});
+assert.equal($("view-root").querySelector(".secondary-panel"),analyticsSlot);
+assert.equal(analyticsSlot.children[0],loadedContent);

@@ -106,8 +106,16 @@ def choose(items, state, *, claim=False):
     if not items:
         return None, None
     meta = state.queue_meta
-    priority = max(_get_item_priority(meta, k) for k, _ in items)
-    lane = [x for x in items if _get_item_priority(meta, x[0]) == priority]
+    priority = None
+    lane = []
+    # Selection is non-yielding: normalize each eligible priority once while
+    # retaining the original queue order among jobs in the highest lane.
+    for item in items:
+        rank = _get_item_priority(meta, item[0])
+        if priority is None or rank > priority:
+            priority, lane = rank, [item]
+        elif rank == priority:
+            lane.append(item)
     grouping = getattr(state, "series_grouping_enabled", False)
     if grouping:
         groups = {}
@@ -119,10 +127,16 @@ def choose(items, state, *, claim=False):
         heads.sort(key=lambda t: not (meta.get(t[1]) or {}).get("continue_series"))
         lane = [(k, v) for _, k, v in heads]
 
-    def size(row):
-        return _positive((meta.get(row[0]) or {}).get("size_bytes")) or float("inf")
-
     quick = getattr(state, "quick_wins_first", False)
+    split = getattr(state, "day_night_size_split", False)
+    sizes = {
+        qid: _positive((meta.get(qid) or {}).get("size_bytes")) or float("inf")
+        for qid, _ in lane
+    } if quick or split else {}
+
+    def size(row):
+        return sizes[row[0]]
+
     cap = getattr(state, "quick_wins_max_mb", 150) * 1024**2
     streak = int(_positive(getattr(state, "quick_streak", 0)))
     if quick and not streak:
@@ -130,17 +144,17 @@ def choose(items, state, *, claim=False):
             (int(_positive((meta.get(k) or {}).get("quick_streak"))) for k, _ in lane),
             default=0,
         )
-    large = [x for x in lane if size(x) > cap]
+    large = [x for x in lane if size(x) > cap] if quick else []
     fairness = getattr(state, "quick_wins_fairness_streak", 3)
     if quick and streak >= fairness and large:
         chosen = large[0]
     else:
-        if getattr(state, "day_night_size_split", False):
+        if split:
             heavy = getattr(state, "day_night_heavy_mb", 1024) * 1024**2
             prefer = night(state)
             if prefer is not None:
                 lane = [x for x in lane if (size(x) >= heavy) == prefer] or lane
-        chosen = next((x for x in lane if quick and size(x) <= cap), lane[0])
+        chosen = next((x for x in lane if size(x) <= cap), lane[0]) if quick else lane[0]
     if claim and grouping:
         series_key = series(chosen[1][0])
         if series_key:

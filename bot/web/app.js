@@ -1160,11 +1160,30 @@
    const geometryDiffers = Math.abs(originalRatio - encodedRatio) / Math.max(originalRatio, encodedRatio) > 0.015;
    // These are the decoded preview dimensions, not the full video streams.
    const info = el("div", "compare-info");
-   for (const [label, img] of [["Original preview", before], ["Encoded preview", after]]) {
+   // Only display measured presentation times; report/legacy comparisons may
+   // contain images without a trustworthy decoded-frame timestamp.
+   const clock = sec => {
+    if (typeof sec !== "number" || sec < 0 || !Number.isSafeInteger(Math.round(sec * 1000))) return null;
+    const ms = Math.round(sec * 1000), whole = Math.floor(ms / 1000);
+    const h = Math.floor(whole / 3600), m = Math.floor(whole % 3600 / 60), s = whole % 60;
+    const pad = n => String(n).padStart(2, "0");
+    return (h ? `${pad(h)}:` : "") + `${pad(m)}:${pad(s)}.${String(ms % 1000).padStart(3, "0")}`;
+   };
+   const times = pair.frame_times;
+   const beforeClock = clock(times?.before_seconds), afterClock = clock(times?.after_seconds);
+   const difference = times?.alignment_error_ms;
+   const measured = !saved && beforeClock !== null && afterClock !== null
+    && Number.isInteger(difference) && difference >= 0 && difference <= 250;
+   for (const [label, img, time] of [["Original preview", before, beforeClock], ["Encoded preview", after, afterClock]]) {
     const item = el("div", "compare-info-card");
     item.append(el("span", "kpi-meta", label), el("strong", "num", `${img.naturalWidth} × ${img.naturalHeight}`));
+    if (measured) item.append(el("span", "kpi-meta compare-frame-time", `Frame @ ${time}`));
     info.append(item);
    }
+   const timingNote = el("p", "kpi-meta compare-timing-note", measured
+    ? `Mapped original frame is ${difference} ms from the encoded moment. Timestamps use each file's timeline; trims and frame rates may differ.`
+    : "");
+   timingNote.hidden = !measured;
    const header = el("div", "compare-toolbar");
    const context = el("span", "pill info", saved ? "Saved comparison" : "Current comparison");
    const expand = el("button", "btn sm ghost", "Expand view");
@@ -1367,7 +1386,7 @@
 
    range.addEventListener("input", () => setSplit(Number(range.value)), { signal: ac.signal });
    setMode(defaultMode);
-   status.replaceWith(header, info, geometryNote, modes, stage, splitTools, flipBtn, stacked, hint);
+   status.replaceWith(header, info, timingNote, geometryNote, modes, stage, splitTools, flipBtn, stacked, hint);
   } catch (e) {
    if (closed || (!timedOut && (ac.signal.aborted || e?.name === "AbortError"))) return;
    // Free a sibling image load if the other image failed.

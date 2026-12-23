@@ -114,4 +114,12 @@ function build(response) {
  assert.equal(mismatch.nodes.find(n=>n.cls==="split-view").hidden,true);
  assert.ok(!good.button("Try again"));
  assert.equal(good.timers.size,0,"successful comparison clears deadline");
+ assert.equal(good.nodes.find(n=>n.cls==="kpi-meta compare-timing-note").hidden,true,"legacy or saved comparisons have no invented timestamp");
+ const measured=build({ok:true,status:200,data:{before:"good",after:"good",frame_times:{before_seconds:61.4,after_seconds:1.333,alignment_error_ms:67}}});
+ await measured.env.compareFrames(false);
+ assert.deepEqual(measured.nodes.filter(n=>n.cls==="kpi-meta compare-frame-time").map(n=>n.textContent),["Frame @ 01:01.400","Frame @ 00:01.333"]);
+ assert.match(measured.nodes.find(n=>n.cls==="kpi-meta compare-timing-note").textContent,/67 ms/);
+ const invalid=build({ok:true,status:200,data:{before:"good",after:"good",frame_times:{before_seconds:null,after_seconds:1.333,alignment_error_ms:0}}});
+ await invalid.env.compareFrames(false);
+ assert.equal(invalid.nodes.filter(n=>n.cls==="kpi-meta compare-frame-time").length,0,"partial timings must not display a fake zero");
 })().catch(e=>{console.error(e);process.exitCode=1;});

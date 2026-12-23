@@ -900,6 +900,15 @@ async def compare(request):
             if abs(source_time - source_target) > 0.25:
                 raise web.HTTPConflict(text="Source picture is too far from the encoded moment")
             images = {"before": _image_url(source), "after": _image_url(encoded)}
+            if live and source_time >= 0 and actual >= 0:
+                # These values belong to the decoded images, not the requested
+                # seek. Keep them with the cached pair and report each file's
+                # own media clock (including any source trim offset).
+                images["frame_times"] = {
+                    "before_seconds": round(source_time, 3),
+                    "after_seconds": round(actual, 3),
+                    "alignment_error_ms": round(abs(source_time - source_target) * 1000),
+                }
         else:
             for label, path, timestamp in zip(("before", "after"), (src, out), timestamps):
                 images[label] = _image_url(await frame(path, timestamp))

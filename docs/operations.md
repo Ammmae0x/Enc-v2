@@ -63,6 +63,24 @@ The dashboard starts unless `WEB_DASHBOARD_ENABLED=false`. It listens on `WEB_DA
 
 **Operations** accepts trusted `.json` and `.json.gz` backups. Both the multipart request and expanded JSON are limited to 8 MiB. Select merge or replace, review the dry run and confirm to apply. Replace preserves active and in-flight jobs. Review any custom FFmpeg templates before importing.
 
+### Offline NSFW evaluation
+
+The dashboard runtime test checks model execution on a synthetic frame; it does not measure detection recall. For an independently labelled, authorized local validation set (with positive and negative examples), use the standalone aggregate-only benchmark. Do not run it alongside an active production encoder. It requires Linux or WSL, an existing Python environment with ONNX Runtime, FFmpeg, and the exact pinned model file, and does not download or transmit the source media.
+
+Create a JSON manifest with local paths relative to the manifest, trusted labels (`sfw` or `nsfw`), and unique ascending sample timestamps in seconds (up to 8 Balanced or 16 Thorough). For example, a safe negative control:
+
+```json
+[
+  {"path": "safe-control.mp4", "label": "sfw", "timestamps": [0.5, 1.5, 2.5]}
+]
+```
+
+```bash
+python scripts/benchmark_nsfw.py --manifest labelled.json --mode thorough --model /path/to/swiftformer-s.onnx
+```
+
+The report contains per-entry scores (in returned order; a partial scan may omit sample positions), counts of correctly and incorrectly flagged items, uncompleted observations, coverage, and recall/specificity both among scored items and across all labelled items. It excludes source paths and images. Uncompleted scans are not counted as safe. An all-negative set cannot measure positive recall. This evaluates the explicit sample plan with the current visual decision thresholds, not the bot's automatic timestamps, metadata classification, or Railway behavior. Use independent, representative labels when interpreting the results.
+
 ### Webhook delivery
 
 Keep `bot_state.sqlite3` on persistent storage for named subscriptions. In **Operations**, choose JSON, Discord or Slack, select events, save and run a test. Use the dashboard for signing secrets. The list masks endpoint paths and secrets. Changing the URL clears the previous signing secret unless you provide a new one.

@@ -83,6 +83,14 @@ class FFmpegProgressState:
         self.source: str = "none"
         self._last_stdout_time: float | None = None
         self._last_stderr_time: float = 0.0
+        self._media_clock_source: str | None = None
+
+    def _accept_clock_source(self, source: str) -> None:
+        # Clock representations from the old producer must not outrank
+        # fresh timestamps from the new producer.
+        if self._media_clock_source is not None and self._media_clock_source != source:
+            self.out_time_us = self.out_time_ms = self.out_time = None
+        self._media_clock_source = source
 
     def update(self, key: str, val: str, source: str = "stdout"):
         key = key.strip()
@@ -123,13 +131,16 @@ class FFmpegProgressState:
             try:
                 stamp = int(val)
                 if math.isfinite(stamp / 1_000_000.0):
+                    self._accept_clock_source(source)
                     setattr(self, key, stamp)
                     valid_clock = True
             except (ValueError, OverflowError):
                 pass
         elif key == "out_time":
-            self.out_time = val
             valid_clock = _parse_progress_text(val) is not None
+            if valid_clock:
+                self._accept_clock_source(source)
+                self.out_time = val
         elif key == "speed":
             self.speed_str = "N/A"
             self.speed_factor = None

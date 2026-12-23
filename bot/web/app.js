@@ -3618,6 +3618,27 @@
   await refresh();
  }
  const OPS_LOG_SIGNATURES = new WeakMap();
+ const OPS_LOG_INSIGHTS = new WeakMap();
+ const opsSeverity = level => {
+  const name = String(level || "INFO").toUpperCase();
+  return name === "WARN" || name === "WARNING" ? "WARN"
+   : name === "ERROR" || name === "CRITICAL" ? "ERROR" : name;
+ };
+ const opsLogSummary = rows => {
+  const counts = { ALL: rows.length, ISSUES: 0, WARN: 0, ERROR: 0, INFO: 0 };
+  const sources = new Map();
+  let lastIssue = null;
+  for (const rec of rows) {
+   const level = opsSeverity(rec.level);
+   if (["WARN", "ERROR", "INFO"].includes(level)) counts[level]++;
+   if (level !== "WARN" && level !== "ERROR") continue;
+   counts.ISSUES++;
+   lastIssue = rec.ts;
+   const logger = dashboardPrivacyText(String(rec.logger || "bot"), false, DASHBOARD_PRIVACY.dashboard_hide_nsfw_badges);
+   sources.set(logger, (sources.get(logger) || 0) + 1);
+  }
+  return { counts, lastIssue, sources: [...sources].sort((a,b) => b[1]-a[1] || a[0].localeCompare(b[0])).slice(0,3) };
+ };
  function renderOps(d) {
   const root = $("view-root");
   if (Array.isArray(d.logs)) S.liveLogs = d.logs.slice(-250);
@@ -3664,8 +3685,9 @@
    bar = el("div", "toolbar ops-log-filters");
    const sr = el("input", "grow");
    sr.type = "search"; sr.placeholder = "Filter logs by logger or message…"; sr.value = S.opsSearch;
-   const lvlSel = el("select"); lvlSel.setAttribute("aria-label", "Log level filter");
-   for (const lv of ["ALL", "INFO", "WARN", "ERROR"]) {
+   sr.setAttribute("aria-label", "Filter logs by logger or message");
+   const lvlSel = el("select", "ops-level-select"); lvlSel.setAttribute("aria-label", "Log level filter");
+   for (const lv of ["ALL", "ISSUES", "INFO", "WARN", "ERROR"]) {
     const o = new Option(`Level: ${lv}`, lv); o.selected = S.opsLevel === lv; lvlSel.add(o);
    }
    const autoLbl = el("label", "toggle-lbl"), autoCb = el("input");
@@ -3680,16 +3702,61 @@
    bar.append(sr, lvlSel, autoLbl);
   }
 
+  const insights = root.querySelector(".ops-log-insights") || el("section", "card ops-log-insights");
+  let insightState = OPS_LOG_INSIGHTS.get(insights);
+  if (!insightState) {
+   const head = el("div", "card-label");
+   head.append(el("span", "", "Log health"), el("span", "pill", "Retained tail · up to 250"));
+   const buttons = el("div", "ops-log-counts");
+   buttons.setAttribute("role", "group");
+   buttons.setAttribute("aria-label", "Quick log filters");
+   const fields = new Map();
+   for (const [level, label, tone] of [["ALL","All",""], ["ISSUES","Issues","warn"], ["WARN","Warnings","warn"], ["ERROR","Errors","crit"], ["INFO","Info","info"]]) {
+    const b = el("button", "ops-log-filter" + (tone ? " " + tone : ""));
+    b.type = "button";
+    b.dataset.level = level;
+    const count = el("strong", "num", "0");
+    b.append(el("span", "", label), count);
+    b.addEventListener("click", () => {
+     S.opsLevel = level;
+     const select = bar.querySelector(".ops-level-select");
+     if (select) select.value = level;
+     S.opsLogDraw?.(false);
+    });
+    buttons.append(b);
+    fields.set(level, { b, count });
+   }
+   const last = el("p", "kpi-meta"), sources = el("div", "ops-log-sources");
+   insightState = { fields, last, sources, signature: null };
+   OPS_LOG_INSIGHTS.set(insights, insightState);
+   insights.append(head, buttons, last, sources);
+  }
   const host = root.querySelector(".ops-log-host") || el("div", "ops-log-host");
   const draw = (keepPosition = true) => {
    const q = S.opsSearch.trim().toLowerCase(), lv = S.opsLevel;
    const src = S.liveLogs;
    logTitle.textContent = `Live Bot Log Tail (${src.length})`;
+   const digest = opsLogSummary(src);
+   for (const [level, field] of insightState.fields) {
+    const number = String(digest.counts[level]);
+    if (field.count.textContent !== number) field.count.textContent = number;
+    const selected = level === lv;
+    if (field.selected !== selected) { field.selected = selected; field.b.setAttribute("aria-pressed", String(selected)); }
+   }
+   const lastText = digest.counts.ISSUES
+    ? `Latest issue: ${digest.lastIssue != null ? fmtTime(digest.lastIssue) : "time unavailable"}`
+    : "No warnings or errors in the retained log tail.";
+   if (insightState.last.textContent !== lastText) insightState.last.textContent = lastText;
+   const digestSignature = JSON.stringify(digest.sources);
+   if (insightState.signature !== digestSignature) {
+    insightState.signature = digestSignature;
+    insightState.sources.replaceChildren(...digest.sources.map(([logger, count]) =>
+     el("span", "pill warn", `${logger} · ${count} issue${count === 1 ? "" : "s"}`)));
+   }
    const rows = src.filter((r) => {
-    const rl = String(r.level || "INFO").toUpperCase();
-    if (lv === "WARN" && rl !== "WARNING") return false;
-    if (lv === "ERROR" && rl !== "ERROR" && rl !== "CRITICAL") return false;
-    if (lv === "INFO" && rl !== "INFO") return false;
+    const rl = String(r.level || "INFO").toUpperCase(), severity = opsSeverity(rl);
+    if (lv === "ISSUES" && severity !== "WARN" && severity !== "ERROR") return false;
+    if (lv !== "ALL" && lv !== "ISSUES" && severity !== lv) return false;
     return !q || `${rl} ${r.logger} ${r.message}`.toLowerCase().includes(q);
    });
    if (!rows.length) { host.replaceChildren(el("div", "empty-state", src.length ? "No log entries match your filter." : "No log events captured yet.")); return; }
@@ -3723,7 +3790,7 @@
    for (const [seq, rl, logger, timestamp, message] of projected) {
     const row = el("div", "log-row"), meta = el("div", "log-meta");
     if (seq != null) row.dataset.logSeq = seq;
-    const cls = rl === "ERROR" || rl === "CRITICAL" ? "crit" : rl === "WARNING" ? "warn" : "info";
+    const severity = opsSeverity(rl), cls = severity === "ERROR" ? "crit" : severity === "WARN" ? "warn" : "info";
     meta.append(el("span", "pill " + cls, rl), el("span", "mono", logger), el("span", "num", timestamp));
     row.append(meta, el("div", "log-msg", message));
     list.append(row);
@@ -3737,7 +3804,7 @@
    }
   };
   S.opsLogDraw = draw;
-  const nodes = [kpi, restoreCard(), hd, bar, host,
+  const nodes = [kpi, restoreCard(), hd, insights, bar, host,
    ...(d.webhooks ? [webhookCard(d.webhooks)] : d.secondaryPending ? [secondaryPanelPlaceholder("webhooks")] : [])];
   // A full REST refresh must preserve the same log viewport as an SSE redraw.
   // Do not detach the native host while replacing the surrounding KPI controls.

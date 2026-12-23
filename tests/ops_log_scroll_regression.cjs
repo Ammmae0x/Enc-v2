@@ -88,3 +88,22 @@ assert.equal(list().scrollTop,list().scrollHeight,"auto-scroll still follows the
 S.liveLogs=[]; S.opsLogDraw();
 assert.equal(list(),null);
 assert.ok(walk(root).some(n=>n.textContent==="Live Bot Log Tail (0)"));
+
+S.liveLogs=[record(1,"INFO"),record(2,"WARNING"),record(3,"WARN"),record(4,"ERROR"),record(5,"CRITICAL"),record(6,"DEBUG")];
+S.opsLevel="ALL";S.opsLogDraw();
+const chips=walk(root).filter(n=>n.dataset.level);
+const chip=level=>chips.find(n=>n.dataset.level===level);
+assert.ok(chip("ALL"),"quick severity counts should be mounted");
+assert.equal(chip("ALL").children[1].textContent,"6");
+assert.equal(chip("ISSUES").children[1].textContent,"4");
+assert.equal(chip("WARN").children[1].textContent,"2");
+assert.equal(chip("ERROR").children[1].textContent,"2");
+assert.equal(chip("INFO").children[1].textContent,"1");
+assert.ok(walk(root).some(n=>n.textContent==="fixture · 4 issues"));
+chip("ISSUES").events.click();
+assert.equal(S.opsLevel,"ISSUES");assert.equal(level.value,"ISSUES");
+assert.equal(list().children.length,4);
+chip("WARN").events.click();assert.equal(list().children.length,2);
+chip("ERROR").events.click();assert.equal(list().children.length,2);
+env.draw({logs:S.liveLogs.map(r=>({...r}))});
+assert.equal(walk(root).find(n=>n.dataset.level==="ERROR"),chip("ERROR"),"quick filter retains its native node while polling");

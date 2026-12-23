@@ -106,6 +106,20 @@ def choose(items, state, *, claim=False):
     if not items:
         return None, None
     meta = state.queue_meta
+
+    def row_meta(qid):
+        value = meta.get(qid)
+        return value if isinstance(value, dict) else {}
+
+    def mark(qid, key, value):
+        # Do not overwrite an opaque legacy row merely to save an advisory
+        # scheduling marker. Missing rows can safely receive a new map.
+        row = meta.setdefault(qid, {})
+        if not isinstance(row, dict):
+            return False
+        row[key] = value
+        return True
+
     priority = None
     lane = []
     # Selection is non-yielding: normalize each eligible priority once while
@@ -124,13 +138,13 @@ def choose(items, state, *, claim=False):
             groups.setdefault(key[0] if key else (k,), []).append((key, k, v))
         # Only the earliest episode from each series may compete in size lanes.
         heads = [min(group, key=lambda t: t[0]) for group in groups.values()]
-        heads.sort(key=lambda t: not (meta.get(t[1]) or {}).get("continue_series"))
+        heads.sort(key=lambda t: not row_meta(t[1]).get("continue_series"))
         lane = [(k, v) for _, k, v in heads]
 
     quick = getattr(state, "quick_wins_first", False)
     split = getattr(state, "day_night_size_split", False)
     sizes = {
-        qid: _positive((meta.get(qid) or {}).get("size_bytes")) or float("inf")
+        qid: _positive(row_meta(qid).get("size_bytes")) or float("inf")
         for qid, _ in lane
     } if quick or split else {}
 
@@ -141,7 +155,7 @@ def choose(items, state, *, claim=False):
     streak = int(_positive(getattr(state, "quick_streak", 0)))
     if quick and not streak:
         streak = max(
-            (int(_positive((meta.get(k) or {}).get("quick_streak"))) for k, _ in lane),
+            (int(_positive(row_meta(k).get("quick_streak"))) for k, _ in lane),
             default=0,
         )
     large = [x for x in lane if size(x) > cap] if quick else []
@@ -166,14 +180,16 @@ def choose(items, state, *, claim=False):
                 following = min(
                     (row for row in group if row[1] != chosen[0]), key=lambda t: t[0]
                 )
-                meta.setdefault(following[1], {})["continue_series"] = True
+                mark(following[1], "continue_series", True)
     if claim and quick:
         state.quick_streak = min(fairness, streak + 1) if size(chosen) <= cap else 0
         for k, _ in items:
             if isinstance(meta.get(k), dict):
                 meta[k].pop("quick_streak", None)
-        if state.quick_streak and large:
-            meta.setdefault(large[0][0], {})["quick_streak"] = state.quick_streak
+        if state.quick_streak:
+            for qid, _ in large:
+                if mark(qid, "quick_streak", state.quick_streak):
+                    break
     return chosen
 
 

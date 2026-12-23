@@ -46,6 +46,7 @@ class _ThumbWait:
 
 _thumb_locks: dict[str, _ThumbWait] = {}
 frame_lock = asyncio.Lock()
+FRAME_SLOT_TIMEOUT = 5.0
 PREVIEW_TTL = 2.0
 PREVIEW_FRESH_MIN_INTERVAL = 1.0
 NO_CACHE_HEADERS = {
@@ -511,10 +512,28 @@ def _preview_source_offset(encoder, path):
     return _source_offset(getattr(job, "decisions", None))
 
 
+@asynccontextmanager
+async def _frame_slot():
+    """Expire stale dashboard reads before starting another FFmpeg extraction."""
+    lock = frame_lock
+    acquired = False
+    try:
+        try:
+            async with asyncio.timeout(FRAME_SLOT_TIMEOUT):
+                await lock.acquire()
+                acquired = True
+        except TimeoutError:
+            raise web.HTTPServiceUnavailable(headers={"Retry-After": "1"}) from None
+        yield
+    finally:
+        if acquired:
+            lock.release()
+
+
 async def preview(request):
     global preview_cache
     fresh = request.query.get("fresh") == "1"
-    async with frame_lock:
+    async with _frame_slot():
         encoder = next(iter(get_all_active_encoders()), None)
         if not encoder:
             preview_cache = None
@@ -705,7 +724,7 @@ async def compare(request):
         if not saved:
             raise web.HTTPNotFound()
         return web.json_response(saved[1], headers=NO_CACHE_HEADERS)
-    async with frame_lock:
+    async with _frame_slot():
         pair, phase = _current_comparison_pair()
         if not pair:
             raise web.HTTPNotFound()

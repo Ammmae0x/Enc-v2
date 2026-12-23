@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from typing import Any
@@ -125,15 +126,30 @@ class FFmpegProgressState:
 
     def get_processed_seconds(self) -> float:
         """Return processed media time in seconds."""
-        if self.out_time_us is not None:
-            return max(0.0, self.out_time_us / 1_000_000.0)
+        # Older FFmpeg progress streams can emit only out_time_ms. Despite
+        # its historical name this field also uses microseconds (like _us).
+        for stamp in (self.out_time_us, self.out_time_ms):
+            if stamp is not None:
+                try:
+                    seconds = stamp / 1_000_000.0
+                    if math.isfinite(seconds):
+                        return max(0.0, seconds)
+                except (TypeError, OverflowError):
+                    pass
         if self.out_time and self.out_time != "N/A":
+            text = self.out_time.strip()
+            # The leading minus applies to the entire HH:MM:SS value, not
+            # just the hours (including negative zero hours near startup).
+            if text.startswith("-"):
+                return 0.0
             try:
-                parts = self.out_time.split(":")
+                parts = text.split(":")
                 if len(parts) == 3:
-                    h, m, s = float(parts[0]), float(parts[1]), float(parts[2])
-                    return max(0.0, h * 3600.0 + m * 60.0 + s)
-            except (ValueError, IndexError):
+                    h, m, s = (float(part) for part in parts)
+                    seconds = h * 3600.0 + m * 60.0 + s
+                    if math.isfinite(seconds) and min(h, m, s) >= 0:
+                        return seconds
+            except (ValueError, TypeError, OverflowError):
                 pass
         return 0.0
 

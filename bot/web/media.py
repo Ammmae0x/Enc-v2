@@ -433,6 +433,15 @@ class _FrameTooLarge(Exception):
 
 
 async def frame(path, seconds):
+    return await _dashboard_frame(path, seconds, measured=False)
+
+
+async def timed_frame(path, seconds):
+    """Extract one picture and its actual decoded media-relative presentation time."""
+    return await _dashboard_frame(path, seconds, measured=True)
+
+
+async def _dashboard_frame(path, seconds, *, measured):
     if not path or not await asyncio.to_thread(os.path.isfile, path):
         raise web.HTTPNotFound()
     try:
@@ -440,21 +449,50 @@ async def frame(path, seconds):
         # Retry only an oversized genuine JPEG at smaller dimensions.
         async with asyncio.timeout(5):
             try:
-                return await _extract_dashboard_frame(path, seconds, 720, 1280, 4)
+                return await _extract_dashboard_frame(path, seconds, 720, 1280, 4, **({"measured": True} if measured else {}))
             except _FrameTooLarge:
-                return await _extract_dashboard_frame(path, seconds, 480, 854, 6)
+                return await _extract_dashboard_frame(path, seconds, 480, 854, 6, **({"measured": True} if measured else {}))
     except TimeoutError:
         raise web.HTTPGatewayTimeout() from None
     except _FrameTooLarge:
         raise web.HTTPNotFound() from None
 
 
-async def _extract_dashboard_frame(path, seconds, width, height, quality):
+async def _frame_diagnostics(pipe):
+    # Drain stderr concurrently so FFmpeg cannot block writing diagnostics.
+    # Keep only a bounded prefix; a normal single-frame showinfo log is tiny.
+    chunks = bytearray()
+    overflow = False
+    while chunk := await pipe.read(4096):
+        if len(chunks) + len(chunk) > 65536:
+            overflow = True
+        if not overflow:
+            chunks.extend(chunk)
+    if overflow:
+        return None
+    match = re.search(
+        rb"^\[Parsed_showinfo_\d+[^\]]*\]\s+n:\s*0\s+pts:\s*-?\d+\s+pts_time:\s*([-+0-9.eE]+)",
+        chunks, re.MULTILINE,
+    )
+    if not match:
+        return None
+    try:
+        value = float(match.group(1))
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+async def _extract_dashboard_frame(path, seconds, width, height, quality, *, measured=False):
+    filters = display_frame_scale(width, height)
+    if measured:
+        filters = "showinfo=checksum=0," + filters
     proc = await asyncio.create_subprocess_exec(
         "ffmpeg",
         "-nostdin",
         "-loglevel",
-        "error",
+        "info" if measured else "error",
+        *(("-hide_banner", "-copyts", "-start_at_zero") if measured else ()),
         "-protocol_whitelist",
         "file,pipe",
         "-ss",
@@ -468,7 +506,7 @@ async def _extract_dashboard_frame(path, seconds, width, height, quality):
         "-frames:v",
         "1",
         "-vf",
-        display_frame_scale(width, height),
+        filters,
         "-q:v",
         str(quality),
         "-threads",
@@ -479,8 +517,10 @@ async def _extract_dashboard_frame(path, seconds, width, height, quality):
         "mjpeg",
         "pipe:1",
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE if measured else asyncio.subprocess.DEVNULL,
     )
+    diagnostic = asyncio.create_task(_frame_diagnostics(proc.stderr)) if measured else None
+    actual_time = None
     try:
         try:
             prefix = await proc.stdout.readexactly(262145)
@@ -491,6 +531,8 @@ async def _extract_dashboard_frame(path, seconds, width, height, quality):
                 raise _FrameTooLarge()
             raise web.HTTPNotFound()
         await proc.wait()
+        if diagnostic is not None:
+            actual_time = await asyncio.shield(diagnostic)
     except (TimeoutError, asyncio.CancelledError, web.HTTPNotFound, _FrameTooLarge):
         with suppress(ProcessLookupError):
             proc.kill()
@@ -500,6 +542,8 @@ async def _extract_dashboard_frame(path, seconds, width, height, quality):
             while await proc.stdout.read(65536):
                 pass
             await proc.wait()
+            if diagnostic is not None:
+                await diagnostic
 
         cleanup = asyncio.create_task(drain())
         try:
@@ -515,6 +559,10 @@ async def _extract_dashboard_frame(path, seconds, width, height, quality):
         raise
     if proc.returncode or not data or len(data) > 262144:
         raise web.HTTPNotFound()
+    if measured:
+        if actual_time is None:
+            raise web.HTTPNotFound(text="Decoded frame timestamp unavailable")
+        return data, actual_time
     return data
 
 
@@ -760,10 +808,10 @@ async def _comparison_midpoints(src, out, duration, offset=0.0):
     return src_start + shared / 2, out_start + shared / 2
 
 
-def _current_comparison_pair():
+def _current_comparison_pair(*, live=False):
     active = job_control.active
     uploading = upload_pipeline.active_context
-    if uploading and uploading.dl_to_clean and uploading.out:
+    if not live and uploading and uploading.dl_to_clean and uploading.out:
         return _compare_key(
             uploading.dl_to_clean, uploading.out, float(uploading.input_duration or 0),
             None, id(uploading), _source_offset(getattr(uploading, "lineage", None)),
@@ -774,7 +822,7 @@ def _current_comparison_pair():
             job.dl, job.out, float(job.input_duration or 0), None, id(job),
             _source_offset(getattr(job, "decisions", None)),
         ), "encode"
-    return last_pair, "last"
+    return (None, "encode") if live else (last_pair, "last")
 
 
 async def compare(request):
@@ -787,18 +835,37 @@ async def compare(request):
             raise web.HTTPNotFound()
         return web.json_response(saved[1], headers=NO_CACHE_HEADERS)
     async with _frame_slot():
-        pair, phase = _current_comparison_pair()
+        expected = request.query.get("preview_id")
+        live = request.query.get("live") == "1" or expected is not None
+
+        def current_attempt():
+            active = job_control.active
+            if getattr(active, "stage", None) != "encode":
+                return None
+            return preview_identity(getattr(active.job, "encode", None))
+
+        attempt = current_attempt() if live else None
+        if expected is not None and expected != attempt:
+            raise web.HTTPConflict()
+        pair, phase = _current_comparison_pair(live=live)
         if not pair:
             raise web.HTTPNotFound()
+
+        def pair_is_current():
+            return (
+                _current_comparison_pair(live=live) == (pair, phase)
+                and (not live or current_attempt() == attempt)
+            )
         src, out, duration, tag = pair[0], pair[1], float(pair[2] or 0), pair[-1]
         offset = pair[-2] if len(pair) == 6 else 0.0
         fp = await _pair_fingerprint(src, out)
         # Stat calls yield to the pipeline. Recheck ownership before returning
         # an already-cached comparison as well as after fresh frame extraction.
-        if _current_comparison_pair() != (pair, phase):
+        if not pair_is_current():
             raise web.HTTPConflict()
-        cache_key = _compare_key(src, out, duration, fp, None if all(fp) else tag, offset)
-        if comparison and comparison[0] == _compare_key(src, out, duration, fp, "report", offset):
+        cache_tag = ("live", attempt or tag) if live else (None if all(fp) else tag)
+        cache_key = _compare_key(src, out, duration, fp, cache_tag, offset)
+        if not live and comparison and comparison[0] == _compare_key(src, out, duration, fp, "report", offset):
             return web.json_response(comparison[1], headers=NO_CACHE_HEADERS)
         if live_comparison and live_comparison[0] == cache_key:
             return web.json_response(live_comparison[1], headers=NO_CACHE_HEADERS)
@@ -819,10 +886,24 @@ async def compare(request):
             await _comparison_midpoints(src, out, preview_duration, offset)
             if all(fp) else (offset + preview_duration / 2, preview_duration / 2)
         )
-        for label, path, timestamp in zip(("before", "after"), (src, out), timestamps):
-            images[label] = _image_url(await frame(path, timestamp))
+        if phase == "encode":
+            # Decode the actual output frame first: differing source/output
+            # cadence may round an identical requested seek to different scenes.
+            encoded, actual = await timed_frame(out, timestamps[1])
+            correction = actual - timestamps[1]
+            if correction < -0.05 or correction > max(0.1, preview_duration / 2 + 0.1):
+                raise web.HTTPConflict(text="Encoded frame is outside the comparison window")
+            source_target = max(0, timestamps[0] + correction)
+            source, source_time = await timed_frame(src, source_target)
+            # Sparse or damaged streams can seek far away from their requested
+            # media time. Prefer no comparison over unrelated scenes.
+            if abs(source_time - source_target) > 0.25:
+                raise web.HTTPConflict(text="Source picture is too far from the encoded moment")
+            images = {"before": _image_url(source), "after": _image_url(encoded)}
+        else:
+            for label, path, timestamp in zip(("before", "after"), (src, out), timestamps):
+                images[label] = _image_url(await frame(path, timestamp))
         after = await _pair_fingerprint(src, out)
-        current_pair, current_phase = _current_comparison_pair()
         # Two separate frame extractions must belong to one source and job.
         # An active encoder may legitimately append to the same output inode;
         # accept that picture but never cache it under a changing fingerprint.
@@ -831,7 +912,7 @@ async def compare(request):
             and fp[1][:2] == after[1][:2] and after[1][2] > fp[1][2]
         )
         if (
-            current_pair != pair or current_phase != phase or fp[0] != after[0]
+            not pair_is_current() or fp[0] != after[0]
             or (fp[1] != after[1] and not output_grew)
         ):
             raise web.HTTPConflict()

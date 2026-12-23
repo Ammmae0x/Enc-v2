@@ -43,14 +43,14 @@ async def test_active_comparison_falls_back_to_encoded_progress(monkeypatch, tmp
 
     monkeypatch.setattr(media_profile, "cached_media_profile", no_cached_profile)
     monkeypatch.setattr(media_profile, "inspect_local_media", unreadable)
-    real_frame = media.frame
+    real_frame = media.timed_frame
     timestamps = []
 
     async def measured(path, seconds):
         timestamps.append(seconds)
         return await real_frame(path, seconds)
 
-    monkeypatch.setattr(media, "frame", measured)
+    monkeypatch.setattr(media, "timed_frame", measured)
     response = await media.compare(NS(query={}))
     assert response.status == 200
     assert timestamps == [0.4, 0.4]

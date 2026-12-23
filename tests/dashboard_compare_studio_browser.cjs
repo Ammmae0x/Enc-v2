@@ -10,17 +10,20 @@ const picture=(w,h,color)=>"data:image/svg+xml;base64,"+Buffer.from(`<svg xmlns=
  try{
  for(const width of [320,390,1363]){
   const page=await browser.newPage({viewport:{width,height:850}});
-  let requests=0,posts=0,mismatch=false;
+  let requests=0,posts=0,mismatch=false,scope=[];
   await page.addInitScript(()=>localStorage.setItem("enc_poll_ms","0"));
   await page.route("**/*",route=>{
-   const req=route.request(),p=new URL(req.url()).pathname;
+   const req=route.request(),url=new URL(req.url()),p=url.pathname;
    if(req.method()!=="GET"){posts++;return route.fulfill({status:400,body:"{}"});}
    const asset=assets[p];
    if(asset)return route.fulfill({contentType:asset[1],body:fs.readFileSync(path.join(web,asset[0]))});
-   if(p==="/api/encode/compare"){requests++;return route.fulfill({contentType:"application/json",body:JSON.stringify({before:picture(540,720,"#34506f"),after:mismatch?picture(640,360,"#1a3344"):picture(360,480,"#1a3344")})});}
+   if(p==="/api/encode/compare"){requests++;scope.push([url.searchParams.get("live"),url.searchParams.get("preview_id")]);return route.fulfill({contentType:"application/json",body:JSON.stringify({before:picture(540,720,"#34506f"),after:mismatch?picture(640,360,"#1a3344"):picture(360,480,"#1a3344")})});}
+   if(p==="/api/overview")return route.fulfill({contentType:"application/json",body:JSON.stringify({active_job:{stage:"encode",id:"job",preview_id:"attempt-one",name:"Synthetic video",preset:"fast",codec:"libx265",progress_pct:32,processed_seconds:64,duration_seconds:200}})});
+   if(p==="/api/encode/preview")return route.fulfill({contentType:"image/svg+xml",body:Buffer.from(picture(540,720,"#34506f").split(",")[1],"base64")});
    return route.fulfill({contentType:"application/json",body:"{}"});
   });
   await page.goto("http://enc-dashboard-fixture.test/");
+  await page.locator("button:visible").filter({hasText:/^Live( Preview)?$/}).click();
   const open=page.getByRole("button",{name:"Compare frames",exact:true});
   await open.click();
   const dialog=page.locator(".compare-dialog"), stage=dialog.locator(".split-view"), range=dialog.getByRole("slider");
@@ -58,7 +61,7 @@ const picture=(w,h,color)=>"data:image/svg+xml;base64,"+Buffer.from(`<svg xmlns=
   const layout=await dialog.evaluate(d=>({overflow:d.scrollWidth-d.clientWidth,modeButtons:[...d.querySelectorAll(".split-mode-btn")].map(e=>Math.round(e.getBoundingClientRect().height)),fits:[...d.querySelectorAll(".split-stack-item img")].map(e=>getComputedStyle(e).objectFit)}));
   assert.ok(layout.overflow<=1);
   if(width<=600)assert.ok(layout.modeButtons.every(h=>h>=44));
-  assert.deepEqual(layout.fits,["contain","contain"]);assert.equal(requests,2);assert.equal(posts,0);
+  assert.deepEqual(layout.fits,["contain","contain"]);assert.equal(requests,2);assert.deepEqual(scope,[["1","attempt-one"],["1","attempt-one"]]);assert.equal(posts,0);
   await page.close();console.log(`Comparison studio passed at ${width}px`);
  }
  }finally{await browser.close();}

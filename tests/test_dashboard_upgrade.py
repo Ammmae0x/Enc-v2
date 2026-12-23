@@ -1030,7 +1030,11 @@ async def test_compare_cache_invalidates_on_file_replace_and_preserves_saved(
         calls.append((path, sec))
         return f"frame:{path}:{len(calls)}".encode()
 
+    async def fake_timed_frame(path, sec):
+        return await fake_frame(path, sec), sec
+
     monkeypatch.setattr(media, "frame", fake_frame)
+    monkeypatch.setattr(media, "timed_frame", fake_timed_frame)
     r1 = await client.get("/api/encode/compare")
     assert r1.status == 200
     assert r1.headers["Cache-Control"] == expected_cc

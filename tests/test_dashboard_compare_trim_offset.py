@@ -39,15 +39,15 @@ async def test_compare_obeys_source_trim_offset(monkeypatch, tmp_path, phase):
         media.remember_pair(job)
 
     timestamps = []
-    real_frame = media.frame
+    real_frame = media.timed_frame if phase == "encode" else media.frame
 
     async def measured(path, seconds):
         timestamps.append(seconds)
         return await real_frame(path, seconds)
 
-    monkeypatch.setattr(media, "frame", measured)
+    monkeypatch.setattr(media, "timed_frame" if phase == "encode" else "frame", measured)
     assert (await media.compare(NS(query={}))).status == 200
-    assert timestamps == [5.0, 1.0]
+    assert timestamps == ([1.0, 5.0] if phase == "encode" else [5.0, 1.0])
 
 
 @pytest.mark.parametrize("saved_offset", [0, 4])

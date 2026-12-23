@@ -8,7 +8,8 @@ from bot.web import media
 
 
 @pytest.mark.asyncio
-async def test_repeated_frame_cancel_waits_for_real_child_cleanup(monkeypatch):
+@pytest.mark.parametrize("measured", [False, True])
+async def test_repeated_frame_cancel_waits_for_real_child_cleanup(monkeypatch, measured):
     started = asyncio.Event()
     draining = asyncio.Event()
     release = asyncio.Event()
@@ -40,7 +41,7 @@ async def test_repeated_frame_cancel_waits_for_real_child_cleanup(monkeypatch):
 
     async def preview():
         async with slot:
-            return await media.frame(__file__, 0)
+            return await (media.timed_frame if measured else media.frame)(__file__, 0)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", tracked_spawn)
     task = asyncio.create_task(preview())
@@ -59,6 +60,8 @@ async def test_repeated_frame_cancel_waits_for_real_child_cleanup(monkeypatch):
             await task
         assert children[0][0].returncode is not None
         assert children[0][0].stdout.at_eof()
+        if measured:
+            assert children[0][0].stderr.at_eof()
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)

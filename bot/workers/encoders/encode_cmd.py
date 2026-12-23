@@ -542,9 +542,12 @@ def apply_cgroup_tune(
     if not tokens or ff_idx is None:
         return cmd, None
 
+    first_in_idx = None
     last_in_end = ff_idx + 1
     for idx in range(ff_idx + 1, len(tokens)):
         if str(tokens[idx]).lower() == "-i" and idx + 1 < len(tokens):
+            if first_in_idx is None:
+                first_in_idx = idx
             last_in_end = idx + 2
 
     target_vcodec = ""
@@ -605,6 +608,16 @@ def apply_cgroup_tune(
     rewritten = list(tokens)
     notes: list[str] = []
     inject: list[str] = []
+    # A bounded output encoder does not bound decoders. On the smallest
+    # containers, default the main input's video decoders to the same limit.
+    # Put this before explicit stream-specific input options so they retain
+    # precedence; existing generic/all-video options are already capped.
+    inject_decoder = ultra_low_ram and first_in_idx is not None and not any(
+        t_idx < first_in_idx and rewritten[t_idx - 1].lower() in ("-threads", "-threads:v")
+        for t_idx in thread_val_indices
+    )
+    if inject_decoder:
+        notes.append(f"decoder_threads={vcpus}")
 
     # FFmpeg's -threads is an input/output option. A decoder limit before
     # the final -i does not constrain the encoder for the output file.
@@ -712,6 +725,8 @@ def apply_cgroup_tune(
         rewritten = rewritten[:out_pos] + inject + rewritten[out_pos:]
     if thread_insert_pos is not None:
         rewritten[thread_insert_pos:thread_insert_pos] = ["-threads", str(vcpus)]
+    if inject_decoder:
+        rewritten[ff_idx + 1:ff_idx + 1] = ["-threads:v", str(vcpus)]
 
     note_str = ", ".join(notes)
     if is_list:

@@ -22,6 +22,7 @@ const env = vm.createContext({
  RENDERERS:{rss(data){state.rssRunning = data.running;}},
  req:async path=>{requests.push(path); return {running};},
 });
+env.reqSnapshot = (path, signal) => env.req(path, undefined, signal);
 vm.runInContext(app.slice(app.indexOf(" function closeSSE()"),
  app.indexOf(' window.matchMedia?.("(max-width: 680px)").addEventListener')),env);
 vm.runInContext(app.slice(app.indexOf(' document.addEventListener("visibilitychange"'),

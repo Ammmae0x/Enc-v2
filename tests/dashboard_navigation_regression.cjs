@@ -60,6 +60,7 @@ Object.assign(env,{
  RENDERERS:{history:d=>root.replaceChildren(make("div","","History result "+d.items[0]))},
  updateChrome:()=>{},toast:()=>{},renderOverview:()=>{},updateLive:()=>{},
 });
+env.reqSnapshot = (path, signal) => env.req(path, undefined, signal);
 vm.runInContext(app.slice(app.indexOf(" function closeSSE()"),app.indexOf(' window.matchMedia?.("(max-width: 680px)").addEventListener')),env);
 (async()=>{
  S.view="history";S.pendingViewScroll={view:"history",top:525};scrollY=0;

@@ -165,6 +165,7 @@ async function runRefreshAndSse() {
     },
     renderOverview: (d) => rendered.push(["overview", d]),
   });
+  env.reqSnapshot = (path, signal) => env.req(path, undefined, signal);
   vm.runInContext(section(appSrc, "function closeSSE", "document.addEventListener("), env);
 
   // SSE error must back off sseBackoffMs without touching HTTP backoffMs

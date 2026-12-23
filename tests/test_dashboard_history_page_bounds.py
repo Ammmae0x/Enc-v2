@@ -41,7 +41,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const app = fs.readFileSync("bot/web/app.js", "utf8");
 const noop = () => {};
-const el = () => ({add: noop, append: noop, setAttribute: noop,
+const el = () => ({dataset: {}, add: noop, append: noop, setAttribute: noop,
                    addEventListener: noop, replaceChildren: noop, querySelector: () => null});
 const buttons = {};
 const S = {hist: {page: 3, q: "", sort: "newest"}};

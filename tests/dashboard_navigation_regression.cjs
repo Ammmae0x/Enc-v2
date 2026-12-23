@@ -35,7 +35,7 @@ const S={view:"queue",seq:0};
 const window={get scrollY(){return scrollY},scrollX:0,scrollTo({top}){scrollY=top;}};
 const labels=[{id:"queue",label:"Queue"},{id:"history",label:"Analytics"},{id:"ops",label:"Ops"},{id:"live",label:"Live"}];
 const env=vm.createContext({S,window,VIEWS:labels,$:id=>nodes[id],el:make,
- btn:(label,handler)=>({label,handler}),syncNav:()=>{},setMoreOpen:open=>{nodes["more-sheet"].hidden=!open;},refresh:()=>{refreshes++},teardownLive:()=>{teardowns++},stopHistoryThumbWork:()=>{thumbnailStops++}});
+ btn:(label,handler)=>({label,handler}),syncNav:()=>{},clearProgressMotion:()=>{},setMoreOpen:open=>{nodes["more-sheet"].hidden=!open;},refresh:()=>{refreshes++},teardownLive:()=>{teardowns++},stopHistoryThumbWork:()=>{thumbnailStops++}});
 const root=nodes["view-root"],actions=nodes["view-actions"];
 root.append(make("button","","Remove queue job"));actions.append(make("button","","Clear idle"));
 vm.runInContext(app.slice(app.indexOf(" const go ="),app.indexOf("\n (() => {",app.indexOf(" const go =")))+"\nthis.navigate=go;",env);

@@ -13,7 +13,7 @@ const live = {mounted:true, active:true, paused:false, jobId:"job", previewId:"a
  gen:0, inFlight:false, hasFrame:false, els:{stage:{style:{}},img:{hidden:true,removeAttribute(){delete this.src}},placeholder:{hidden:false}}};
 const env = vm.createContext({
  LIVE:live,S:state,document,AbortController,Date,
- closeSSE(){},connectSSE(){},refresh(){},clearLiveAgeTimer(){},syncLiveAgeTimer(){},shouldAutoRefreshLive:()=>false,
+ closeSSE(){},connectSSE(){},refresh(){},clearLiveAgeTimer(){},syncLiveAgeTimer(){},clearProgressMotion(){},shouldAutoRefreshLive:()=>false,
  setTimeout(fn,ms){const id=++nextTimer;timers.set(id,{fn,ms});return id;},
  clearTimeout(id){timers.delete(id);},
  scheduleLiveTimer(){scheduled++;},setLiveBadge(label){badges.push(label)},updateLiveFrameMeta(){},

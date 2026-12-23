@@ -125,6 +125,69 @@
   );
   return s;
  };
+ // Visual interpolation is bounded by the most recent confirmed percent.
+ // The token is the attempt/transfer generation, never a filename. Unknown
+ // identities, regressions, paused transfers and reduced motion snap to truth.
+ const PROGRESS_MOTION = new Map();
+ const stopProgressMotion = slot => {
+  const old = PROGRESS_MOTION.get(slot);
+  if (old?.frame != null) cancelAnimationFrame(old.frame);
+  PROGRESS_MOTION.delete(slot);
+ };
+ const clearProgressMotion = () => {
+  for (const slot of PROGRESS_MOTION.keys()) stopProgressMotion(slot);
+ };
+ const paintConfirmedProgress = (slot, identity, pct, active, bar, labels = [], rect = null) => {
+  if (pct == null || !Number.isFinite(Number(pct))) { stopProgressMotion(slot); return; }
+  const target = safePct(pct), fill = rect || bar.querySelector(".pbar-fill");
+  bar.classList.add("smooth-pbar");
+  // Assistive technology gets the confirmed number, not the visual tween.
+  bar.setAttribute("aria-valuenow", String(target));
+  const paint = (state, value) => {
+   state.shown = Math.min(state.target, Math.max(0, value));
+   const rounded = state.shown.toFixed(1);
+   if (state.fill && state.fill.getAttribute("width") !== rounded) state.fill.setAttribute("width", rounded);
+   for (const node of state.labels) if (node && node.textContent !== rounded + "%") node.textContent = rounded + "%";
+  };
+  const old = PROGRESS_MOTION.get(slot);
+  const same = Boolean(identity && old?.identity === identity);
+  const motion = same && active && old.active && target >= old.target &&
+   !document.hidden && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches &&
+   typeof requestAnimationFrame === "function";
+  if (motion && target === old.target && old.frame != null) {
+   // SSE may rebuild Overview while a previous tween is still running.
+   // Transfer the existing animation to the replacement elements.
+   old.fill = fill; old.labels = labels; old.bar = bar;
+   paint(old, old.shown);
+   return;
+  }
+  const from = motion && target > old.shown ? old.shown : target;
+  stopProgressMotion(slot);
+  const state = { identity, target, shown: from, active, fill, labels, bar, frame: null };
+  if (identity) PROGRESS_MOTION.set(slot, state);
+  paint(state, from);
+  if (!identity || from >= target) return;
+  // Short enough to remain useful even when snapshots arrive rapidly.
+  // No speed-based extrapolation, future guesses or percentage creep.
+  const duration = target === 100 ? 650 : 1400, began = performance.now();
+  const step = now => {
+   if (PROGRESS_MOTION.get(slot) !== state) return;
+   if (document.hidden || !state.bar.isConnected || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    paint(state, state.target); state.frame = null; return;
+   }
+   const fraction = Math.max(0, Math.min(1, (now - began) / duration));
+   const eased = 1 - (1 - fraction) ** 2;
+   paint(state, from + (target - from) * eased);
+   state.frame = fraction < 1 ? requestAnimationFrame(step) : null;
+  };
+  state.frame = requestAnimationFrame(step);
+ };
+ const progressIdentity = stage => {
+  if (!stage) return null;
+  if (stage.preview_id) return "encode:" + stage.preview_id;
+  if (stage.progress_token) return "transfer:" + stage.progress_token;
+  return null;
+ };
  const svgDailyChart = (daily) => {
   const wrap = el("div", "chart-wrap");
   const rows = Array.isArray(daily) && daily.length ? daily : [];
@@ -530,6 +593,7 @@
  };
  const go = (id) => {
   if (S.view !== id) {
+   clearProgressMotion();
    S.viewScroll ??= new Map();
    // Do not replace a previously remembered position with the temporary
    // loading/error view when a slow navigation is abandoned.
@@ -1671,6 +1735,7 @@
   LIVE.hasSavedComparison = Boolean(ov.has_saved_comparison);
 
   if (!job) {
+   stopProgressMotion("live:encode");
    if (wasActive || LIVE.hasFrame || LIVE.inFlight) {
     clearLiveTimer();
     resetLiveFrame("No active encode running");
@@ -1740,6 +1805,9 @@
    e.quickSpeed.textContent = e.speed.textContent;
    e.quickEta.textContent = e.eta.textContent;
   }
+  paintConfirmedProgress("live:encode", progressIdentity(job), pctNum, !LIVE.paused,
+   e.pbar, [e.pctVal, e.quickPct], e.pbarFill);
+  if (pctNum == null) e.pbar.removeAttribute("aria-valuenow");
   e.elapsedVal.textContent = fmtDur(job.elapsed_seconds);
   if (job.input_mb) {
    e.sizeVal.textContent = `${fmtNum(job.input_mb, " MiB", 1)} → ${fmtNum(job.est_output_mb, " MiB est.", 1)}`;
@@ -1946,7 +2014,8 @@
   const knownProgress = job.progress_pct != null && Number.isFinite(Number(job.progress_pct));
   const waiting = !knownProgress && job.transfer_state === "waiting";
   const stale = !knownProgress && job.transfer_state === "stale";
-  head.append(el("span", "", "Active Job · " + titleCase(job.stage)), el("span", job.is_paused || stale ? "pill warn" : waiting ? "pill info" : "pill ok", job.is_paused ? "Paused" : knownProgress ? fmtNum(job.progress_pct, "%", 1) : stale ? "No recent update" : waiting ? "Waiting" : "Active"));
+  const pctLabel = el("span", job.is_paused || stale ? "pill warn" : waiting ? "pill info" : "pill ok", job.is_paused ? "Paused" : knownProgress ? fmtNum(job.progress_pct, "%", 1) : stale ? "No recent update" : waiting ? "Waiting" : "Active");
+  head.append(el("span", "", "Active Job · " + titleCase(job.stage)), pctLabel);
   const metrics = el("div", "cell-sub");
   if (job.category === "nsfw") metrics.append(el("span", "pill crit", "🔞 NSFW"));
   const scan = nsfwScanLabel(job.nsfw_scan);
@@ -1988,8 +2057,13 @@
    }
   }
   if (knownProgress || job.is_paused) {
-   card.append(svgBar(job.progress_pct, !job.is_paused));
+   const bar = svgBar(job.progress_pct, !job.is_paused);
+   card.append(bar);
+   paintConfirmedProgress("overview:active", progressIdentity(job), knownProgress ? job.progress_pct : null, !job.is_paused,
+    bar, job.is_paused ? [] : [pctLabel]);
+   if (!knownProgress) bar.removeAttribute("aria-valuenow");
   } else {
+   stopProgressMotion("overview:active");
    const moving = el("progress", "stage-unknown-progress");
    moving.max = 100;
    moving.setAttribute("aria-label", `${job.stage} progress unknown`);
@@ -2206,6 +2280,7 @@
   const prior = root.firstElementChild;
   const keepActive = actionKey !== null && prior?.getAttribute("data-overview-action-key") === actionKey;
   const activeCard = job ? liveCard(job, keepActive ? prior : null) : null;
+  if (!job) stopProgressMotion("overview:active");
   if (activeCard && actionKey !== null) activeCard.setAttribute("data-overview-action-key", actionKey);
   const desired = [...(activeCard ? [activeCard] : []), kpi, strip, stHead, ...(preflight ? [preflight] : []), stages, chHead, chCard];
   // Remove obsolete telemetry, then insert new siblings around retained
@@ -2266,10 +2341,12 @@
   const knownProgress = pct != null && Number.isFinite(Number(pct));
   const waiting = !knownProgress && stage?.transfer_state === "waiting";
   const stale = !knownProgress && stage?.transfer_state === "stale";
-  top.append(el("span", "", `${number} · ${isPrefetch ? "Prefetch" : label}`),
-   el("span", "pill " + (stale ? "warn" : waiting ? "info" : stage ? "ok" : ""), stage ? (knownProgress ? `${Number(pct).toFixed(1)}%` : stale ? "No recent update" : waiting ? "Waiting" : "Active") : "Idle"));
+  const paused = Boolean(stage?.is_paused);
+  const pctLabel = el("span", "pill " + (paused || stale ? "warn" : waiting ? "info" : stage ? "ok" : ""), stage ? (paused ? "Paused" : knownProgress ? `${Number(pct).toFixed(1)}%` : stale ? "No recent update" : waiting ? "Waiting" : "Active") : "Idle");
+  top.append(el("span", "", `${number} · ${isPrefetch ? "Prefetch" : label}`), pctLabel);
   card.append(top);
   if (!stage) {
+   stopProgressMotion("overview:" + kind);
    card.append(el("div", "stage-file stage-idle", "No active task"), svgBar(0, false),
     el("div", "stage-foot", "Waiting for next item"));
    return card;
@@ -2300,8 +2377,11 @@
    }
   }
   if (knownProgress) {
-   card.append(svgBar(pct, true));
+   const bar = svgBar(pct, !paused);
+   card.append(bar);
+   paintConfirmedProgress("overview:" + kind, progressIdentity(stage), pct, !paused, bar, paused ? [] : [pctLabel]);
   } else {
+   stopProgressMotion("overview:" + kind);
    const moving = el("progress", "stage-unknown-progress");
    moving.max = 100;
    moving.setAttribute("aria-label", isPrefetch ? "Prefetch progress unknown" : `${label} progress unknown`);
@@ -4155,7 +4235,7 @@
  });
  document.addEventListener("visibilitychange", () => {
   clearTimeout(S.timer); S.timer = null;
-  if (document.hidden) { closeSSE(); clearLiveTimer(); clearLiveAgeTimer(); abortLiveFetch(); return; }
+  if (document.hidden) { clearProgressMotion(); closeSSE(); clearLiveTimer(); clearLiveAgeTimer(); abortLiveFetch(); return; }
   connectSSE();
   if (S.view === "overview" || S.view === "live" || S.view === "queue" || S.view === "ops" || S.view === "rss") refresh();
   // Restore an interrupted initial frame even when the encoder is paused

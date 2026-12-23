@@ -29,6 +29,7 @@ const S={pollMs:5000,ramRing:[]};
 const env={S,$:id=>id==="view-actions"?actions:root,el,btn:(label,click)=>Object.assign(el("button","",label),{click}),
  updateChrome:()=>{},fmtBytes:String,fmtDur:String,svgGauge:()=>el("svg"),svgSpark:()=>el("svg"),
  svgDailyChart:()=>el("svg"),svgBar:()=>el("svg"),fmtNum:(x,suffix="")=>String(x)+suffix,titleCase:x=>x,mutate:()=>Promise.resolve(),go:()=>{},renderPipelineStage:()=>el("div"),renderTodayOutput:()=>el("div"),
+ paintConfirmedProgress:()=>{},stopProgressMotion:()=>{},progressIdentity:()=>null,
  compareFrames:()=>{},refresh:()=>{},schedulePoll:()=>pollSchedules++,
  localStorage:{setItem:()=>{}},Option:function(label,value){return Object.assign(el("option","",label),{value});}};
 vm.createContext(env);

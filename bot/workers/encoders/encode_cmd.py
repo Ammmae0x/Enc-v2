@@ -353,8 +353,10 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
 
     rewritten: list[str] = []
     i = 0
-    seen_threads = False
-    seen_filter_threads = False
+    last_in_end = max((j + 2 for j, tok in enumerate(tokens[:-1]) if tok.lower() == "-i"), default=0)
+    seen_output_threads = False
+    first_specific_output_pos = None
+    seen_filter_options: set[str] = set()
     has_x265_params = False
     target_vcodec = ""
 
@@ -372,8 +374,12 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
             rewritten.append(tok)
             i += 1
             continue
-        if low == "-threads" and nxt is not None:
-            seen_threads = True
+        if (low == "-threads" or low.startswith("-threads:")) and nxt is not None:
+            if i >= last_in_end:
+                if low == "-threads":
+                    seen_output_threads = True
+                elif first_specific_output_pos is None:
+                    first_specific_output_pos = len(rewritten)
             try:
                 cur_t = int(nxt)
                 new_t = str(cur_t) if 1 <= cur_t <= 2 else "2"
@@ -383,7 +389,7 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
             i += 2
             continue
         if low in ("-filter_threads", "-filter_complex_threads") and nxt is not None:
-            seen_filter_threads = True
+            seen_filter_options.add(low)
             rewritten.extend([tok, "1"])
             i += 2
             continue
@@ -422,10 +428,13 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
         i += 1
 
     inject: list[str] = []
-    if not seen_threads:
+    # The decoder flag before -i doesn't cap the output encoder; the
+    # generic output fallback must precede any specific stream overrides.
+    if not seen_output_threads and first_specific_output_pos is None:
         inject.extend(["-threads", "2"])
-    if not seen_filter_threads:
-        inject.extend(["-filter_threads", "1", "-filter_complex_threads", "1"])
+    for option in ("-filter_threads", "-filter_complex_threads"):
+        if option not in seen_filter_options:
+            inject.extend([option, "1"])
     if target_vcodec == "libsvtav1":
         positions = [j for j, arg in enumerate(rewritten[:-1]) if str(arg).lower() == "-svtav1-params"]
         if not positions:
@@ -447,6 +456,9 @@ def build_low_memory_command(cmd: Any) -> tuple[Any, bool, str]:
     if inject:
         out_pos = _find_ffmpeg_output_pos(rewritten)
         rewritten = rewritten[:out_pos] + inject + rewritten[out_pos:]
+
+    if not seen_output_threads and first_specific_output_pos is not None:
+        rewritten[first_specific_output_pos:first_specific_output_pos] = ["-threads", "2"]
 
     if rewritten == tokens:
         return cmd, False, ""

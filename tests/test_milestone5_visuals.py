@@ -91,3 +91,52 @@ async def test_wrapped_and_storyboard_api_endpoints(monkeypatch):
 
         tags_res = await (await client.get("/api/history/tags", headers=AUTH)).json()
         assert tags_res["ok"] is True
+
+
+def test_wrapped_ignores_unusable_samples_and_reports_actual_growth():
+    now = 1_800_000_000.0
+    common = {"timestamp": now - 10, "codec": "hevc", "preset": "standard"}
+    rows = [
+        {**common, "name": "growth", "input_bytes": 100 * 1024**2,
+         "output_bytes": 150 * 1024**2, "media_seconds": 100, "encode_seconds": 50},
+        {**common, "name": "reduction", "input_bytes": 100 * 1024**2,
+         "output_bytes": 70 * 1024**2, "media_seconds": 100, "encode_seconds": 1, "remuxed": True},
+        {**common, "name": "unknown", "input_bytes": "N/A", "output_bytes": 10,
+         "media_seconds": "invalid", "encode_seconds": "inf"},
+        {**common, "timestamp": None, "input_bytes": 200 * 1024**2, "output_bytes": 1},
+        {**common, "timestamp": now + 1, "input_bytes": 200 * 1024**2, "output_bytes": 1},
+        {**common, "timestamp": now - 8 * 86400, "input_bytes": 200 * 1024**2, "output_bytes": 1},
+        {**common, "status": "failed", "input_bytes": 200 * 1024**2, "output_bytes": 1},
+    ]
+    stats = wrapped_report.build_wrapped_stats("weekly", records=rows, now_ts=now)
+    assert stats["jobs_count"] == 3
+    assert stats["measured_size_jobs"] == 2
+    assert stats["saved_pct"] == -10.0
+    assert stats["saved_gb"] < 0
+    assert stats["avg_speed_x"] == 2.0
+    assert stats["top_saving"]["name"] == "reduction"
+    assert wrapped_report.render_wrapped_card_png(stats).startswith(b"\x89PNG")
+
+
+def test_wrapped_unknown_sizes_do_not_invent_a_saving_percentage():
+    now = 1_800_000_000.0
+    stats = wrapped_report.build_wrapped_stats(
+        "weekly", records=[{"timestamp": now, "input_bytes": 100, "output_bytes": None}], now_ts=now,
+    )
+    assert stats["jobs_count"] == 1
+    assert stats["measured_size_jobs"] == 0
+    assert stats["saved_pct"] is None
+    assert stats["saved_gb"] is None
+    assert stats["top_saving"] is None
+    assert wrapped_report.render_wrapped_card_png(stats).startswith(b"\x89PNG")
+
+
+def test_wrapped_growth_label_uses_bytes_even_when_percentage_rounds_to_zero():
+    now = 1_800_000_000.0
+    stats = wrapped_report.build_wrapped_stats("weekly", records=[
+        {"timestamp": now, "input_bytes": 1_000_000_000, "output_bytes": 1_000_000_001},
+    ], now_ts=now)
+    assert stats["saved_bytes"] == -1
+    assert stats["saved_pct"] == 0.0
+    assert wrapped_report._storage_label(stats)[0] == "STORAGE GROWTH"
+    assert stats["top_saving"] is None

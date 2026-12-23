@@ -517,8 +517,8 @@ def apply_cgroup_tune(
 ) -> tuple[Any, str | None]:
     """Proactively bound FFmpeg/x265/SVT-AV1 thread & pool counts to real container cgroup quotas.
 
-    Preserves smaller explicit user `-threads` / codec param values (`1 <= val <= vcpus`),
-    while capping missing, `0` (auto), or oversized values so container CPU quota is never exceeded.
+    Preserves smaller explicit user `-threads` / codec param values within the CPU
+    and low-memory bounds, while capping missing, `0` (auto), or oversized values.
     """
     if not cmd:
         return cmd, None
@@ -588,7 +588,8 @@ def apply_cgroup_tune(
     ultra_low_ram = 0 < mem_b <= (1024**3)
     if ultra_low_ram:
         vcpus = min(vcpus, 2)
-    low_ram_or_4k = ultra_low_ram or (0 < mem_b <= (4 * (1024**3))) or int(src_height or 0) >= 2160 or int(src_width or 0) >= 3840
+    low_ram = 0 < mem_b <= (4 * (1024**3))
+    low_ram_or_4k = low_ram or int(src_height or 0) >= 2160 or int(src_width or 0) >= 3840
 
     rewritten = list(tokens)
     notes: list[str] = []
@@ -655,6 +656,11 @@ def apply_cgroup_tune(
             cap_map["rc-lookahead"] = 12
             x265_defaults.extend([("frame-threads", "1"), ("rc-lookahead", "12")])
         elif low_ram_or_4k:
+            # On a small cgroup, explicit auto or oversized frame concurrency
+            # must respect the same bound as the default. For 4K with ample
+            # RAM, keep the existing behavior of honoring explicit values.
+            if low_ram:
+                cap_map["frame-threads"] = frame_threads
             x265_defaults.append(("frame-threads", str(frame_threads)))
         if x265_idx is not None and x265_idx + 1 < len(rewritten):
             cur_x265 = rewritten[x265_idx + 1]

@@ -2736,6 +2736,7 @@
   const count = Number.isFinite(parsedCount) && parsedCount >= 0 ? parsedCount : fallbackCount;
   toast(`Exported ${count} row(s) to CSV`, "ok");
  }
+ const HISTORY_TABLE_SIGNATURES = new WeakMap();
  function renderHistory(d) {
   const root = $("view-root"), previousSearch = root.querySelector(".history-search");
   const searchFocused = previousSearch && document.activeElement === previousSearch;
@@ -2833,7 +2834,10 @@
    td.append(heading, ...content);
    return td;
   };
-  const tbl = items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r, idx) => {
+  const rowSignature = JSON.stringify(items);
+  const reuseTable = items.length > 0 && oldTable?.dataset.historyViewport === viewportKey
+   && HISTORY_TABLE_SIGNATURES.get(oldTable) === rowSignature;
+  const tbl = reuseTable ? oldTable : items.length ? makeTable(["Job", "Preset / Codec", "Size", "Saved", "SSIM", "Encode Time", "Completed"], items.map((r, idx) => {
    const tr = el("tr"), nm = el("td", "cell-name history-job" + (r.history_id ? " has-media" : "")), tags = el("div", "cell-sub history-actions");
    if (thumbKeys[idx]) tr.dataset.historyRow = thumbKeys[idx];
    nm.append(el("div", "history-name", r.name || "—"));
@@ -2856,9 +2860,10 @@
     historyCell("Completed", el("div", "num", fmtTime(r.timestamp))));
    return tr;
   })) : el("div", "empty-state", "No encode history matches the selected filters.");
-  if (items.length) {
+  if (items.length && !reuseTable) {
    tbl.classList.add("history-table");
    tbl.dataset.historyViewport = viewportKey;
+   HISTORY_TABLE_SIGNATURES.set(tbl, rowSignature);
   }
   const pages = Math.max(1, Math.ceil((d.total || 0) / 50));
   const pager = el("div", "pager"), pb = el("div", "cell-actions");
@@ -2870,13 +2875,15 @@
   nodes.push(chartCard, bar, tbl, pager);
   if (d.analytics) nodes.push(analyticsCard(d.analytics));
   else if (d.secondaryPending) nodes.push(secondaryPanelPlaceholder("preset efficiency"));
-  if (bar.parentNode === root) {
-   // A background refresh must not unmount an active phone select popup
-   // or composing search input. Update the surrounding cards and table only.
-   const at = nodes.indexOf(bar);
-   for (const child of Array.from(root.children)) if (child !== bar) child.remove();
-   for (const node of nodes.slice(0, at)) root.insertBefore(node, bar);
-   root.append(...nodes.slice(at + 1));
+  if (bar.parentNode === root || tbl.parentNode === root) {
+   // Keep unchanged controls and rows mounted. A poll with identical history
+   // doesn't need to recreate 50 rows, restart thumbnail views, or steal focus.
+   const wanted = new Set(nodes);
+   for (const child of Array.from(root.children)) if (!wanted.has(child)) child.remove();
+   nodes.forEach((node, index) => {
+    const current = root.children[index];
+    if (current !== node) root.insertBefore(node, current || null);
+   });
   } else {
    root.replaceChildren(...nodes);
   }
